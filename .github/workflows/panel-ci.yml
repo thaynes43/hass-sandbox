@@ -96,10 +96,15 @@ jobs:
       - run: npm run lint
       - run: npm run check
       - run: npm test
+      # A fault above, or a viewer build over its limits, fails the job. It must not hide the sizes.
       - run: npm run build
+        if: ${{ !cancelled() }}
       - run: npm run check:bundle
+        if: ${{ !cancelled() }}
       - run: nice -n 19 npm run build:controls
+        if: ${{ !cancelled() }}
       - run: nice -n 19 npm run check:controls
+        if: ${{ !cancelled() }}
 
   gateway:
     needs: changes
@@ -190,7 +195,9 @@ jobs:
         with:
           version: "0.13.6"
           enable-cache: false
+      # One failing suite must not hide the others: each one after the build runs, and any failure fails the job.
       - name: Build the connected client and install the loopback runtime
+        id: build
         timeout-minutes: 3
         env:
           RAYON_NUM_THREADS: "1"
@@ -202,14 +209,14 @@ jobs:
           nice -n 19 npm --prefix panel/client run build
           nice -n 19 npm --prefix panel/client run build:controls
       - name: Exercise authorized and spectator sessions with a loopback HA peer
-        if: matrix.part == 'views'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'views' }}
         timeout-minutes: 3
         run: |
           export NODE_PATH="$PWD/panel/tools/node_modules"
           export TEST_PYTHON="$PWD/panel/gateway/.venv/bin/python"
           timeout 140 nice -n 19 node panel/runtime/tests/connected-controls.cjs
       - name: Generate a feature and render both sources offline
-        if: matrix.part == 'views'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'views' }}
         timeout-minutes: 1
         env:
           PYTHONPATH: panel/gateway
@@ -219,21 +226,21 @@ jobs:
           nice -n 19 panel/gateway/.venv/bin/python -m unittest discover -s panel/features -p test_generate.py
           nice -n 19 panel/gateway/.venv/bin/python panel/features/check_feature.py
       - name: Check isolated countdown edits against the existing publisher
-        if: matrix.part == 'views'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'views' }}
         timeout-minutes: 1
         run: |
           set -euo pipefail
           export NODE_PATH="$PWD/panel/tools/node_modules"
           timeout 45 nice -n 19 node panel/runtime/tests/countdown/check.cjs
       - name: Verify scoped power controls on all twelve room routes offline
-        if: matrix.part == 'views'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'views' }}
         timeout-minutes: 2
         run: |
           set -euo pipefail
           export NODE_PATH="$PWD/panel/tools/node_modules"
           timeout 75 nice -n 19 node panel/runtime/tests/room_power/check.cjs
       - name: Check room device gestures and level changes with the isolated gateway
-        if: matrix.part == 'views'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'views' }}
         timeout-minutes: 3
         run: |
           set -euo pipefail
@@ -241,14 +248,14 @@ jobs:
           timeout 75 nice -n 19 node panel/runtime/tests/room_levels/check.cjs
           timeout 75 nice -n 19 node panel/runtime/tests/devices/check.cjs
       - name: Exercise offline controls with the in-memory gateway and timer peer
-        if: matrix.part == 'views'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'views' }}
         timeout-minutes: 1
         run: |
           set -euo pipefail
           export NODE_PATH="$PWD/panel/tools/node_modules"
           timeout 45 nice -n 19 node panel/runtime/tests/controls/check.cjs
       - name: Test every view of the connected production build against a loopback HA protocol server
-        if: matrix.part == 'views'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'views' }}
         timeout-minutes: 5
         run: |
           set -euo pipefail
@@ -257,7 +264,7 @@ jobs:
       - name: Measure the connected production build against a loopback HA protocol server
         # Home idle and R10 include two independent 60 s observation windows.
         # Each performance assertion retains its own limit.
-        if: matrix.part == 'measured'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'measured' }}
         timeout-minutes: 5
         run: |
           set -euo pipefail
@@ -275,7 +282,7 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Measure the first usable tap on LAN Home in Chromium 134
-        if: matrix.part == 'measured'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'measured' }}
         timeout-minutes: 1
         run: |
           set -euo pipefail
@@ -290,7 +297,7 @@ jobs:
           grep '^LAN R8 {' <<< "$report" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check the disconnected camera grid using resized test images
-        if: matrix.part == 'views'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'views' }}
         timeout-minutes: 2
         env:
           PYTHONPATH: panel/gateway
@@ -301,7 +308,7 @@ jobs:
           timeout 60 nice -n 19 node panel/runtime/tests/media/check.cjs
 
       - name: Exercise the camera grid through a loopback display session
-        if: matrix.part == 'views'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'views' }}
         timeout-minutes: 2
         run: |
           set -euo pipefail

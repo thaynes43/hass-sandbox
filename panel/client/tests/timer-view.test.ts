@@ -435,8 +435,7 @@ test('the Timers card keeps its slot, names itself for what it shows and opens t
   const glance = readFileSync(new URL('../src/views/TimerGlance.svelte', import.meta.url), 'utf8')
   // While arranging, a countdown is one line of its own summary.
   assert.match(glance, /data-testid="timer-countdown-\{entry\.key\}">\{describe\(entry, \$now\)\.value\}</)
-  assert.match(glance, /data-testid="timer-glance" data-rows=\{board\.rows\.length\}/)
-  assert.match(glance, /\{:else if card\.stand\}/)
+  assert.match(glance, /\{#each board\.rows as row[^]+\{:else\}\s+\{#each card\.stand as entry[^]+\{:else\}/)
   assert.equal(/timerBoard/.test(glance), false)
   // Nothing is said to be off unless the board is quiet.
   assert.match(glance, /\{board\.quiet \? 'No timers running' : `\$\{board\.slots\.length\} of 3 timers reported`\}/)
@@ -485,19 +484,17 @@ test('the card part is spans only, and neither part sets a style, schedules or s
   // Only the bar's length is a style, and it is drawn without layout.
   assert.deepEqual([...detail.source.matchAll(/style:[^=]+="[^"]+"/g)].map(([style]) => style), ['style:transform="scaleX({share})"'])
   detail.attributes = detail.attributes.filter((name) => name !== 'onclick' && name !== 'transform')
-  assert.match(detail.source, /epoch: timerEpoch\(\), current: timerEpoch/)
+  // It acts only where the gateway says so, with the same sender as the card, on the connection it opened with.
+  assert.match(detail.source, /\$live\.cards\)\?\.includes\('timer'\) \? timerEpoch\(\) : undefined/)
+  assert.match(detail.source, /timerControls\(epoch, chime\.quiet\)/)
   assert.match(detail.source, /data-testid="timer-view-only">View only\. Timer buttons are not available here\.</)
-  // Only control displays load chime code on a ringing transition.
-  assert.ok(glance.source.includes("if (import.meta.env.VITE_PANEL_CONTROLS === '1' && ringing) {"))
-  assert.ok(glance.source.includes("void import('../core/timer-chime.ts').then(chime => chime.pageChime({ session, storage, view })"))
-  assert.equal(glance.source.match(/timer-chime/g)?.length, 1)
-  assert.ok(glance.source.includes("import { now, session, storage, view } from '../shell/runtime.ts'"))
-  assert.doesNotMatch(glance.source, /from '\.\.\/core\/timer-(?:chime|actions)/)
+  // The board that replaces it brings the buttons and the bell.
+  assert.doesNotMatch(glance.source, /import\(|from '\.\.\/core\/timer-(?:chime|actions|send)/)
   assert.match(detail.source, /data-testid="timer-detail"/)
   assert.match(detail.source, /data-testid="detail-\{slot\.timer\.key\}"/)
   assert.match(detail.source, /data-testid="detail-\{slot\.ring\.key\}"/)
   assert.equal(detail.source.match(/data-testid="detail-\{/g)?.length, 2)
-  assertFactCard(detail.source, /\{#each board\.others as entry \(entry\.key\)\}\s*<FactCard \{entry\} \{now\} look="read" \/>/)
+  assertFactCard(detail.source, /\{#each others as entry \(entry\.key\)\}\s*<FactCard \{entry\} \{now\} look="read" \/>/)
   assert.ok(detail.names.filter((name) => name === 'h2').length >= 2)
   for (const { names } of [detail, factCard, facts]) {
     assert.deepEqual(names.filter((name) => !allowed.has(name)), [])

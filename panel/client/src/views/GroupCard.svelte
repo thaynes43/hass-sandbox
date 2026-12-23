@@ -1,3 +1,8 @@
+<script module lang="ts">
+  // Outside the card: Home leaves the page behind a room, and the shelf is still there on the way back.
+  const turn: ShelfTurn = { time: 0, next: 0 }
+</script>
+
 <script lang="ts">
   import { accessCounts, accessFlag, garageName, type AccessStatus } from '../core/access-view.ts'
   import { planGlance, PLACE_ROWS, weatherIcon } from '../core/weather-view.ts'
@@ -6,16 +11,17 @@
   import { homeAgenda, previewCue } from '../core/agenda.ts'
   import { planCard } from '../core/card.ts'
   import { climateGlance } from '../core/climate-glance.ts'
-  import { movieGlance, movieTurn, type ShelfHold } from '../core/movie-view.ts'
-  import { noticeCard, swipeStep } from '../core/notice-view.ts'
+  import { GLANCE_MS, movieGlance, turnShelf, type ShelfHold, type ShelfTurn } from '../core/movie-view.ts'
+  import { noticeCard } from '../core/notice-view.ts'
   import { EVERYDAY_LAYOUT } from '../core/layout.ts'
-  import { accessState, boardNote, describe, healthReadings, isCheck } from '../core/view-model.ts'
+  import { accessState, boardNote, describe, healthFact, healthReadings, isCheck } from '../core/view-model.ts'
   import { bannerText } from '../core/status.ts'
   import { civilToday } from '../core/civil.ts'
   import CalendarGlance from './CalendarGlance.svelte'
   import ClimateGlance from './ClimateGlance.svelte'
   import CountdownGlance from './CountdownGlance.svelte'
   import PhotoGlance from './PhotoGlance.svelte'
+  import { photoFrame } from '../core/photo-reel.ts'
   import BoardFrame from './BoardFrame.svelte'
   import ScheduleGlance from './ScheduleGlance.svelte'
   import LunchGlance from './LunchGlance.svelte'
@@ -26,7 +32,7 @@
   import NoticeGlance from './NoticeGlance.svelte'
   import MusicGlance from './MusicGlance.svelte'
   import Icon from '../shell/Icon.svelte'
-  import { arrange, detail, themeOpen, now, movieDeadline, pickGroup, route, session, slotOrder, homeView as view } from '../shell/runtime.ts'
+  import { arrange, detail, homeHeld, themeOpen, now, movieDeadline, pickGroup, route, session, slotOrder, homeView as view } from '../shell/runtime.ts'
 
   let { slotId }: { slotId: string } = $props()
 
@@ -42,7 +48,15 @@
   const source = $derived($view.byGroup[group] ?? [])
   const onlyCountdown = $derived(group === 'timers' && !source.length && !!$view.byGroup.countdown?.length)
   const live = session.state
-  const health = $derived(group === 'health' ? healthReadings(source, $now, !!bannerText($live)) : null)
+  // Behind a room, and until Home answers after it, the checks are as old as the visit. Their ages are those
+  // of the moment they were last sent: neither newer nor already failing.
+  // An answer to Home that is late makes them old news after all.
+  let sent = now.get()
+  const healthTime = $derived.by(() => {
+    if (!$homeHeld) sent = $now
+    return sent
+  })
+  const health = $derived(group === 'health' ? healthReadings(source, healthTime, $route.kind === 'home' && !!bannerText($live)) : null)
   const checks = $derived(health && health.length > 2 && health.every((row) => row.healthHeartbeat || isCheck(row)))
   const entries = $derived(onlyCountdown ? $view.byGroup.countdown : health ?? source)
   // The Timers board, read once for the heading, the tap and the rows. Null for every other group.
@@ -60,22 +74,27 @@
   const label = $derived(
     face === 'garage' ? 'Garage Doors' : face === 'countdown' ? 'Countdown' : [...EVERYDAY_LAYOUT.slots, ...EVERYDAY_LAYOUT.fixed].find((slot) => slot.id === face)?.label ?? face,
   )
+  const half = $derived(EVERYDAY_LAYOUT.places[place]?.fit === 'half')
   const room = $derived(place >= 0 ? (PLACE_ROWS[place] ?? 3) : (FIXED_LINES[group] ?? 3))
   // Keep each garage door in the same place when its state changes.
   const doors = $derived(group === 'garage' ? entries.filter(accessState) : [])
   const counts = $derived(accessCounts(group === 'locks' ? entries : doors))
   const more = $derived(counts.slice(1).reduce((sum, { flag, count }) => (flag ? sum + count : sum), 0))
   const lost = $derived(entries.filter((entry) => entry.kind === 'camera' && describe(entry, $now).tone === 'na').length)
-  const floors = $derived(entries.filter((entry) => group === 'climate' && entry.kind === 'climate').slice(0, 4))
+  const thermostats = $derived(entries.filter((entry) => group === 'climate' && entry.kind === 'climate'))
+  // A third cell would cut the temperatures that are set. A tall place gives the others a line of their own.
+  const floors = $derived(thermostats.slice(0, 2))
   /** One line has no room for the longer word. */
   const reached = (text: string) => text.replace('Unavailable', 'Offline').replace('unavailable', 'offline')
-  // The reading under the name: what the doors or locks add up to, how the cameras are, what the thermostats do.
+  // The reading under the name: what the doors or locks add up to, how the cameras are, what the thermostats do,
+  // and whether all checks are well in a place too narrow to list them.
   // One lock that is not as expected gives the card its own name and state.
   const one = $derived(counts[0]?.entry)
-  const doing = $derived([...new Set(floors.map((floor) => climateGlance(floor).doing))])
+  const doing = $derived([...new Set(thermostats.map((entry) => climateGlance(entry).doing))])
   const fact = $derived(one ? reached(describe(one, $now).value)
     : counts.length ? (counts[0].status === 'closed' ? 'Closed' : reached(counts[0].text) + (more ? ` +${more}` : ''))
     : group === 'cameras' && entries.length ? (lost ? `${lost} offline` : 'All online')
+    : checks && half ? healthFact(entries)
     : reached(doing.length > 1 ? 'Mixed' : doing[0] ?? ''))
   // A short place holds the facts beside the icon. While arranging it holds only the heading.
   const facts = $derived(!!fact && (room > 2 || !$arrange.on))
@@ -83,12 +102,14 @@
   /** The surface behind a lock or a door: blue while it moves, red for a fault, amber for anything else to look at. */
   const surface = (flag?: string, status?: string | null) =>
     status === 'moving' ? 'tint busy' : flag === 'fail' ? flag : flag && 'warn'
-  const plan = $derived(planCard(entries.filter((entry) => !floors.includes(entry)), room, perLine))
+  // The rows left under the reading and the cells, on the lower display too. What a cell says needs no row.
+  const left = $derived(room - (fact ? 2 : 0) - (doors.length || floors.length ? 2 : 0))
+  const plan = $derived(planCard(entries.filter((entry) => ![...doors, ...floors].includes(entry)), left, perLine))
   const mode = $derived(!$arrange.on ? undefined : place < 0 ? 'fixed' : $arrange.picked === group ? 'picked' : 'movable')
 
   const weather = $derived(group === 'weather' ? planGlance(entries, place, $now) : null)
   // A small weather card has no other line for its age. The large one says it beside the temperature.
-  const old = $derived(place && !mode ? weather?.primary?.old : undefined)
+  const old = $derived(mode || weather?.hero ? undefined : weather?.primary?.old)
   const badge = $derived(group === 'weather'
     ? weatherIcon(weather?.primary?.state, weather?.primary?.night)
     : doors.some((door) => door.state === 'open') ? 'garage-open'
@@ -96,7 +117,7 @@
   const agenda = $derived(group === 'calendar' ? homeAgenda(entries, $now) : null)
   // Lunch and Schedule: the gateway's ready card. Its day words hold only while its today is still today.
   const school = $derived(entries.length === 1 ? entries[0].schoolCard : undefined)
-  const fresh = $derived(!!school && school.today === civilToday($now))
+  const fresh = $derived(school?.today === civilToday($now))
   const lunch = $derived(group === 'lunch' && (school?.when || school?.rows.length) ? school : null)
   const schedule = $derived(group === 'schedule' && school?.rows.length ? school : null)
   const music = $derived(group === 'music' ? entries.find((entry) => entry.kind === 'media_player' && entry.state === 'playing')
@@ -105,65 +126,26 @@
   // Board: the cells on the display now. Without a valid frame the flaps are blank and a line says why.
   const board = $derived(group === 'board' ? entries.find((entry) => entry.boardFrame || entry.hasBoardStatus) : undefined)
   const blank = $derived(group === 'board' ? boardNote(board) : '')
-  // Movies: one shelf of titles at a time, chosen by the shared clock. Without titles the usual rows show.
-  // A swipe or an arrow key pages the shelf shown and holds it for a while, on the same clock.
+  // Movies: one shelf of titles at a time, turned by the shared clock. Without titles the usual rows show.
+  // A touch holds the shelf shown for a while, on the same clock, and the shelf after it is next.
+  // The row itself scrolls natively.
   let held: ShelfHold | null = $state.raw(null)
-  // When a sheet covers the shelf, a ticking timer must not advance it.
-  let movieTime = $state.raw(now.get())
-  $effect.pre(() => {
-    if (group === 'movies' && !$detail && !$themeOpen) movieTime = $now
+  turn.next = 0
+  const movieTime = $derived.by(() => {
+    void held
+    return turnShelf(turn, $now, !!$detail || $themeOpen || $route.kind !== 'home')
   })
-  const movies = $derived(group === 'movies' ? movieGlance(entries, movieTime, room, held) : null)
+  const movies = $derived(group === 'movies' ? movieGlance(entries, movieTime, held) : null)
+  function hold(label: string) {
+    turn.time = movies!.shelves.findIndex(shelf => shelf.label === label) * GLANCE_MS
+    turn.next = Math.floor(movieDeadline() / GLANCE_MS) + 1
+    held = { label, until: turn.time + GLANCE_MS }
+  }
   // The countdowns take the whole card. In Arrange it stays a single move target.
   const scenes = $derived(timers?.stand && !$arrange.on ? countdownScenes(listedCountdowns(timers.stand, $now)) : [])
-  // What a swipe set out to turn. A gesture that ends on something else turns nothing.
-  const mark = $derived(movies?.label)
 
   /** Calendar rows that fit, for the count of the others. */
   let visible = $state.raw(0)
-
-  interface Contact { clientX: number; clientY: number; identifier: number }
-  interface Gesture {
-    target: unknown
-    touches: ArrayLike<Contact>
-    changedTouches: ArrayLike<Contact>
-    cancelable: boolean
-    preventDefault(): void
-  }
-  let from: { x: number; y: number; label: string; id: number } | undefined
-
-  function turn(step: number, event: { cancelable: boolean; preventDefault(): void }): void {
-    if (!step || mark === undefined || $arrange.on) return
-    if (event.cancelable) event.preventDefault()
-    else held = movieTurn(entries, $now, room, held, step, movieDeadline())
-  }
-
-  function press(event: Gesture): void {
-    const at = event.touches[0]
-    from = mark !== undefined && !$arrange.on && event.touches.length === 1
-      ? { x: at.clientX, y: at.clientY, label: mark, id: at.identifier } : undefined
-  }
-
-  function release(event: Gesture): void {
-    const start = from
-    from = undefined
-    const at = event.changedTouches[0]
-    if (!start || !at || at.identifier !== start.id || event.touches.length) return
-    const dx = at.clientX - start.x, dy = at.clientY - start.y
-    const step = swipeStep(dx, dy)
-    // Chromium may suppress the synthetic click of a tap right after a swipe.
-    // Handle a stationary touch here on the paging cards, exactly once.
-    if (!step) {
-      if (movies && mark !== start.label && event.cancelable) event.preventDefault()
-      if (event.cancelable && mark === start.label && !$arrange.on && Math.hypot(dx, dy) < 9) {
-        event.preventDefault()
-        tap(event)
-      }
-      return
-    }
-    if (mark === start.label) turn(step, event)
-    else if (event.cancelable) event.preventDefault()
-  }
 
   // Chromium delivers a touch hold as a context menu. Pointer duration also
   // covers mouse presses and displays whose webview disables that menu.
@@ -176,12 +158,6 @@
 
   function tap(event: { target: unknown }): void {
     if ($detail) return
-    // A stationary touch on the carousel follows the target's native action.
-    // release() already suppressed the synthetic click.
-    if (movies && !$arrange.on && event.target instanceof globalThis.Element) {
-      const button = event.target.closest('button')
-      if (button) return button.click()
-    }
     // Arranging always concerns the card's own group, whatever it shows.
     if ($arrange.on) pickGroup(group)
     else open(event.target, face)
@@ -200,9 +176,7 @@
 {:else if scenes.length}
   <CountdownGlance {scenes} count={entries.length} />
 {:else if movies && !$arrange.on}
-  <MovieGlance data-testid="movie-glance" {movies} {room} count={entries.length}
-    {press} {release} {turn} cancel={() => from = undefined}
-    select={label => held = { label, page: 0, until: movieDeadline() }} />
+  <MovieGlance data-testid="movie-glance" {movies} {room} count={entries.length} {hold} />
 {:else if music && !$arrange.on}
   <MusicGlance entry={music} count={entries.length} />
 {:else if group === 'notifications' && entries.length && !$arrange.on}
@@ -213,7 +187,7 @@
 <button
   type="button"
   class="card group {group === 'locks' ? surface(counts[0]?.flag, counts[0]?.status) : ''}"
-  class:hero={place === 0 && group === 'weather'}
+  class:hero={weather?.hero}
   class:schedule-ready={!!schedule}
   class:brief={facts && room < 3}
   data-slot={slotId}
@@ -245,9 +219,9 @@
       <span class="cal-open" data-testid="calendar-open">
         <span>{previewCue(agenda, visible)}</span>
       </span>
-    {:else if checks}
+    {:else if checks && !half}
       {@const beat = plan.rows[0]?.entry}
-      <span class="beat">AppDaemon · {beat?.healthHeartbeat ? describe(beat, $now).value : 'Unknown'}</span>
+      <span class="beat">AppDaemon <span>· {beat?.healthHeartbeat ? describe(beat, healthTime).value : 'Unknown'}</span></span>
     {:else if lunch}
       {#if lunch.flag}<span class="tag" data-testid="lunch-stale">{lunch.flag}</span>{/if}
       <span class="meal-date" data-testid="lunch-date">{fresh ? lunch.when : ''}{lunch.title}</span>
@@ -273,7 +247,7 @@
     <!-- In Arrange the whole card remains a single move target. -->
     <span class="reading muted">{music.label}</span>
   {:else if checks}
-    <HealthGlance {entries} now={$now} />
+    <HealthGlance {entries} now={healthTime} />
   {:else if group === 'board'}
     <BoardFrame frame={board?.boardFrame} note={blank} />
   {:else if weather}
@@ -289,7 +263,18 @@
     <span class="note" data-testid="notice-glance">{card?.slides[card.at].text}</span>
   {:else if movies}
     <!-- In Arrange the whole card remains a single move target. -->
-    <span class="reading muted">{movies.label}</span>
+    <span class="reading muted">{movies.shelf.label}</span>
+  {:else if group === 'photos' && entries.length}
+    <!-- Arranging keeps the photo. With no photo, the frame alone says why: its picker and fetcher do not. -->
+    <span class="still" inert>{#if frame}<PhotoGlance entry={frame} still />{:else}<Icon name="photos" />{/if}</span>
+    {#if !frame}
+      {@const row = photoFrame(entries)}
+      {@const said = row && describe(row, $now)}
+      <span class="reading">
+        <span class="grow ell">{said?.title ?? 'Photo frame'}</span>
+        <span class="val ell">{said?.value ?? 'Unavailable'}</span>
+      </span>
+    {/if}
   {:else if room > 3 || !(fact || doors.length)}
   {#each plan.rows as row (row.entry.key)}
     {@const reading = describe(row.entry, $now)}
@@ -297,7 +282,7 @@
       <span class="note l{row.lines}" class:dense={row.dense} data-testid="entry-{row.entry.key}" data-tone={reading.tone}>
         {reading.value}
       </span>
-    {:else if plan.tall}
+    {:else if plan.tall && !half}
       <span class="reading tall" data-testid="entry-{row.entry.key}" data-tone={reading.tone}>
         <span class="ell">{reading.title}</span>
         <span class="sub">
@@ -316,7 +301,7 @@
   {/each}
   {#if entries.length === 0}
     <span class="reading muted">Nothing reported</span>
-  {:else if plan.hidden > 0 && plan.rows.length < room}
+  {:else if plan.hidden > 0 && plan.rows.length < left}
     <span class="reading more">
       {plan.hidden} more{plan.hiddenAttention ? ` · ${plan.hiddenAttention} need${plan.hiddenAttention === 1 ? 's' : ''} attention` : ''}<Icon name="next" />
     </span>
@@ -327,6 +312,8 @@
 {/if}
 
 <style>
+  .still { display: flex; flex: 1; min-height: 0; color: var(--muted); }
+  .still > :global(svg) { width: 56px; height: 56px; margin: auto; opacity: .4; }
   /* Keep the schedule name and the two dates together for assistive technology. */
   .schedule-ready:not([data-arr]) > .head { position: absolute; clip-path: inset(50%); }
 </style>

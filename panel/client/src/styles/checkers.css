@@ -4,8 +4,6 @@
   scrollbar-color: var(--primary) transparent;
 }
 .group .beat { color: var(--muted); font-size: max(12px, 0.72em); }
-.home .place[data-fit='half'] .group .head:has(.beat) { flex-wrap: wrap; row-gap: 2px; }
-.home .place[data-fit='half'] .beat { width: 100%; }
 @container scroll-state(scrollable: bottom) {
   .head:has(+ .checkers)::after { content: '↓'; color: var(--primary); }
 }
@@ -78,7 +76,8 @@
 
 /* How long the fault has lasted, as on the original card. */
 .checkers .failing { font-weight: 400; }
-.checkers .rest { display: none; }
+/* Half a column says how the checks are in one line. They stay in the page, for the ring round a fault. */
+[data-fit='half'] .checkers, .checkers .rest, .failing:empty { display: none; }
 
 /* The worst fault rings the card, so it is seen from across the room. */
 .home .place > .group:has(> .checkers :is([data-state='warning'], [data-state='degraded'])):not([data-arr]) { box-shadow: inset 0 0 0 2px light-dark(#894b06, #ffca83); }

@@ -12,6 +12,7 @@ const source = view('MusicGlance')
 const group = view('GroupCard')
 const deck = view('MusicDeck')
 const tile = view('MusicTile')
+const acts = readFileSync(join(client, 'src/core/music-home.ts'), 'utf8')
 const css = (text: string) => postcss.parse(parse(text, { modern: true }).css?.content.styles ?? '')
 
 function rule(text: string, selector: string, within = '') {
@@ -42,19 +43,18 @@ test('a long title takes two lines before it is cut, in every layout that has th
 })
 
 test('a cover comes from the gateway and stays until the next one is here', () => {
-  assert.match(source, /<Icon name="speaker" \/>\s*\{#if entry\.art\}<Photo art keep revision=\{entry\.art\} \/>\{\/if\}/)
-  assert.match(view('Photo'), /if \(!keep\) show\(null\)/)
+  assert.match(source, /<Icon name="speaker" \/>\s*\{#if entry\.art\}<Photo keep revision=\{entry\.art\} \/>\{\/if\}/)
+  assert.ok(view('Photo').includes("$held.get(revision)?.src ?? (keep && shown)"))
 })
 
 test('the front card has the launch and every control, on 48px keys, for a display with grants only', () => {
   for (const key of ['previous', 'toggle', 'next', 'mute']) assert.ok(deck.includes(`'${key}')}`), key)
-  assert.match(tile, /\{#if \$sheet\.launcher \|\| !\$sheet\.current\}<MusicLaunch url=\{\$sheet\.launcher\} \/>\{\/if\}/,
-    'the launch does not depend on what the speaker is doing')
+  assert.match(tile, /^<MusicLaunch address=\{launcher\} wake=\{touch\.wake\} \/>$/m, 'the launch does not depend on what the speaker is doing')
   assert.match(deck, /<VolumeSlider/)
   assert.equal(rule(deck, '.deck')['--key'], '48px')
   assert.equal(rule(view('MusicLaunch'), '.launch')['min-height'], '48px')
-  assert.match(source, /\{#if acts && MusicTile\}\{#key entry\.key\}<MusicTile/)
-  // The rows are there before the controls load, so nothing moves when they do.
+  assert.match(source, /\{#if import\.meta\.env\.VITE_PANEL_CONTROLS === '1' && acts\}\{#key entry\.key\}<MusicTile/)
+  // The rows are there for a display with grants.
   assert.match(rule(source, '.acts')['grid-template'], /^minmax\(0, 1fr\) 48px 54px \//)
 })
 
@@ -67,8 +67,11 @@ test('a press shows at once and stays marked until the speaker reports it', () =
 })
 
 test('a covered or offline card sends nothing and looks it', () => {
-  assert.match(tile, /'grants' in \$live && \$sheet\.current \|\| idlePlayer\(entry\)/)
-  assert.match(tile, /\[live, detail, themeOpen, arrange, foreground, assistant\]\.map\(layer => layer\.subscribe\(sheet\.sync\)\)/)
+  assert.match(tile, /'grants' in \$live && view\.current \|\| restingPlayer\(entry, 'grants' in \$live\)/)
+  assert.match(acts, /\[session\.state, detail, themeOpen, arrange, foreground, assistant\]\.map\(layer => layer\.subscribe\(next\.sync\)\)/)
+  // A press counts only in the session it was made in.
+  assert.match(tile, /at !== undefined && at === tileEpoch\(\)/)
+  assert.equal(tile.match(/touch\.press\(.*, here\(\)\)/g)?.length, 2)
   const actions = readFileSync(join(client, 'src/core/card-actions.ts'), 'utf8')
   assert.match(actions, /^ {2}music: \['read', 'previous', 'play', 'pause', 'next', 'volume', 'mute', 'unmute'\],$/m, 'power stays in the sheet, with its confirmation')
   assert.match(actions, /if \(!tileOps\[name\]\.includes\(String\(body\.op\)\)\) throw new Error\('rejected'\)/)

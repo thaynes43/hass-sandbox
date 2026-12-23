@@ -14,6 +14,7 @@ import {
 import { writable, type Readable } from './store.ts'
 import { ROOMS } from './router.ts'
 import { toWireMetrics } from './telemetry.ts'
+import type { CommandDesk } from './commands.ts'
 
 export interface Socket {
   send(text: string): void
@@ -48,6 +49,15 @@ export interface Timings {
   /** How long command feedback stays up. */
   feedbackMs: number
 }
+
+/**
+ * How long a view asked for on a healthy link may take before the display says that it waits.
+ * The gateway asks Home Assistant for the view first, which takes a fraction of this when all is
+ * well. It is far short of a dropped link.
+ */
+export const GRACE_MS = 1000
+/** Home comes back with the readings it was left with. Older than this they are announced at once, without that second. */
+export const HELD_MS = 600_000
 
 export const DEFAULT_TIMINGS: Timings = {
   backoffBaseMs: 250,
@@ -95,12 +105,16 @@ export interface ReadOnlySessionState {
   available: boolean
   /** Liveness to the gateway is lost, so the model may be out of date. */
   stale: boolean
+  /** Another view was just asked for, and no outage came before it, so its answer is not overdue yet. */
+  asking?: boolean
   /**
    * The gateway closed the last connection with a refusal code and no snapshot
    * has been accepted since. Retries continue, so it clears by itself.
    */
   denied: boolean
   stats: SessionStats
+  /** The card actions this Home may use, such as `timer`. Only a session with grants has them. */
+  readonly cards?: readonly string[]
 }
 
 export interface SessionState extends ReadOnlySessionState {
@@ -128,18 +142,20 @@ export interface SessionOptions {
   timings?: Partial<Timings>
 }
 
-interface PendingCommand {
-  requestId: string
-  actionId: string
-  epoch: number
-  status: 'pending' | 'accepted'
-  overlay: Model
-  timer: ReturnType<typeof setTimeout>
-}
-
 type Timer = ReturnType<typeof setTimeout> | null
 type CommandSender = (message: CommandMessage) => void
-type SessionUnavailable = 'disconnected' | 'unavailable'
+export type SessionUnavailable = 'disconnected' | 'unavailable'
+
+/** What the command code gets from its session. */
+export interface CommandHost {
+  readonly timings: Timings
+  readonly newRequestId: () => string
+  readonly send: CommandSender
+  readonly publish: () => void
+  /** The epoch a command goes out in, or null while none may. */
+  readonly epoch: () => number | null
+  readonly grants: () => readonly string[] | undefined
+}
 
 function randomRequestId(): string {
   // getRandomValues also works on plain-HTTP LAN origins, unlike randomUUID.
@@ -203,6 +219,10 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
 
   #retryTimer: Timer = null
   #syncTimer: Timer = null
+  /** Runs for GRACE_MS after a view was asked for, or until its answer. */
+  #graceTimer: Timer = null
+  /** When Home was last left live. */
+  #homeAt = -Infinity
   #recoveryTimer: Timer = null
   #livenessTimer: Timer = null
 
@@ -219,7 +239,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
     this.#onReconnect = options.onReconnect ?? (() => {})
     this.#requestedViewId = options.initialViewId ?? HELLO_VIEW_ID
     this.#downSince = null
-    this.#store = writable(initialState(this.#connectionState()))
+    this.#store = writable(initialState(this.connectionState()))
     this.state = this.#store
     attachCommandSender?.((message) => this.#send(message))
   }
@@ -240,10 +260,16 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
   /** Requests a view. Navigating to the view that is already current sends nothing. */
   setView(viewId: string): void {
     if (viewId === this.#requestedViewId) return
+    if (this.#viewId === 'home' && this.currentPhase() === 'live') this.#homeAt = this.#now()
     this.onAuthorityInvalidated?.()
     this.#requestedViewId = viewId
-    if (this.#open) this.#requestView()
-    else this.publish()
+    if (!this.#open) return this.publish()
+    this.#graceTimer = cancel(this.#graceTimer)
+    if (viewId !== 'home' || this.#now() - this.#homeAt <= HELD_MS) this.#graceTimer = setTimeout(() => {
+      this.#graceTimer = null
+      this.publish()
+    }, GRACE_MS)
+    this.#requestView()
   }
 
   /** Call on link return, page show or wake. Safe to call at any time. */
@@ -344,6 +370,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
     this.#socket = null
     closeQuietly(socket)
     this.#syncTimer = cancel(this.#syncTimer)
+    this.#graceTimer = cancel(this.#graceTimer)
     this.#recoveryTimer = cancel(this.#recoveryTimer)
     this.#livenessTimer = cancel(this.#livenessTimer)
     this.#latestRequestId = null
@@ -480,6 +507,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
     }
     this.#awaitingSnapshot = false
     this.#syncTimer = cancel(this.#syncTimer)
+    this.#graceTimer = cancel(this.#graceTimer)
     this.#recoveryTimer = cancel(this.#recoveryTimer)
     // A snapshot taken while upstream is down is not one to send commands on.
     this.recovering = !message.available
@@ -544,7 +572,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
     return this.recovering && this.available ? 'syncing' : 'live'
   }
 
-  #connectionState(): ReadOnlySessionState {
+  protected connectionState(): ReadOnlySessionState {
     return {
       phase: this.currentPhase(),
       requestedViewId: this.#requestedViewId,
@@ -554,6 +582,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
       model: this.#model,
       available: this.available,
       stale: this.stale,
+      asking: !!this.#graceTimer && !this.recovering,
       denied: this.#denied,
       stats: { ...this.#stats },
     }
@@ -562,7 +591,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
   protected abstract snapshotState(state: ReadOnlySessionState): State
 
   protected publish(): void {
-    this.#store.set(this.snapshotState(this.#connectionState()))
+    this.#store.set(this.snapshotState(this.connectionState()))
   }
 }
 
@@ -577,54 +606,16 @@ export class ReadOnlyPanelSession extends GatewaySession<ReadOnlySessionState> {
   }
 }
 
-/** An explicit grant must also match the projected device and its view. */
-export function supportsAction(view: string, kind: unknown, group: unknown, action: string): boolean {
-  const home = view === 'home'
-  const garage = view === 'rooms/driveway-garage'
-  switch (kind) {
-    case 'light': case 'fan': return !home && group === kind + 's' && /^(set|level|warmth|color)$/.test(action)
-    case 'switch': return !home && group === 'switches' && action === 'set'
-    case 'scene': return !home && group === 'scenes' && action === 'activate'
-    case 'climate': return group === 'climate' && action === 'temperature'
-    case 'media_player': return group === (home ? 'music' : 'media') &&
-      (home ? /^(play|pause|volume)$/ : /^(play|pause|volume|next|previous|mute)$/).test(action)
-    case 'lock': return (home || garage || view === 'rooms/entrance') &&
-      group === (home ? 'locks' : 'doors') && (action === 'lock' || action === 'unlock')
-    case 'cover': return group === (home ? 'garage' : 'covers') && (
-      ((home || garage) && /^(open|close|stop)_door$/.test(action)) ||
-      (!home && /^(shade_(open|close|stop)|position|tilt)$/.test(action)))
-    default: return false
-  }
-}
-
-const MOTIONS: Record<string, RegExp | undefined> = {
-  stop_door: /\.(open|close)_door$/, shade_stop: /\.(shade_(open|close)|position|tilt)$/,
-}
-
-/** Whether this operation is the Stop for that action: a garage's or a shade's own. */
-export function stops(operation: string, id: string): boolean {
-  return !!MOTIONS[operation]?.test(id)
-}
-
-const SWITCHED = /^{"on":(true|false)}$/
-const PERCENT = /^{"percent":(\d\d?|100)}$/
-/** The exact arguments each granted command takes, as they go on the wire. Any other takes none. */
-const ARGUMENTS: Record<string, RegExp | undefined> = {
-  set: SWITCHED, mute: SWITCHED, level: /^{"percent":([1-9]\d?|100)}$/, volume: PERCENT, position: PERCENT, tilt: PERCENT,
-  temperature: /^{"step":([1-3]?\d|40)}$/, warmth: /^{"step":(\d\d?|100)}$/,
-  color: /^{"hue":([1-6]?\d|7[01]),"saturation":([2-9]\d|100)}$/,
-}
-
-/** The connected client can only submit an action from a live snapshot. */
-export class ConnectedPanelSession extends GatewaySession<SessionState> {
+/**
+ * The session of a display that may act. It keeps the grants of the snapshot on screen and
+ * withdraws them. Sending a command and following it to its end load with the first controls
+ * (commands.ts), so Home does not carry them.
+ */
+export class HomePanelSession extends GatewaySession<SessionState> {
   readonly #sendCommand: CommandSender
-  readonly #pending = new Map<string, PendingCommand>()
-  #feedback: Feedback | null = null
-  #activated?: string
-  #feedbackId = 0
-  #feedbackTimer: Timer = null
-  #grants: readonly string[] | undefined
-  readonly #kinds = new Map<string, unknown>()
+  /** The snapshot that granted what is granted now. */
+  #granted?: SnapshotMessage
+  #desk?: CommandDesk
 
   constructor(options: SessionOptions) {
     // Only the control session receives the private wire sender for commands.
@@ -637,55 +628,30 @@ export class ConnectedPanelSession extends GatewaySession<SessionState> {
     this.#sendCommand = sendCommand
   }
 
-  override stop(): void {
-    this.#feedbackTimer = cancel(this.#feedbackTimer)
-    super.stop()
-  }
-
-  sendGranted(actionId: string, args: Model): string | null {
-    if (!this.#grants?.includes(actionId)) return null
-    const op = actionId.split('.')[1]
-    if (!(ARGUMENTS[op] ?? /^{}$/).test(JSON.stringify(args))) return null
-    return this.submit(actionId, args, {}, op)
-  }
-
-  /**
-   * Submits a typed intent. `overlay` holds the top-level model keys to show
-   * optimistically while the command is in flight. Returns the request ID, or
-   * null when controls are disabled or the action is already pending. A refused
-   * command is not queued and nothing is ever replayed.
-   */
-  protected submit(actionId: string, args: Model, overlay: Model = {}, grantedOperation?: string): string | null {
-    if (!this.#controlsEnabled() || this.epoch === null) return null
-    for (const entry of this.#pending.values()) {
-      if (entry.actionId === actionId) return null
-      if (this.#grants && entry.actionId.split('.')[0] === actionId.split('.')[0] &&
-          !stops(grantedOperation ?? '', entry.actionId)) return null
+  /** Adds the command code once. Nothing could be sent before, so there is nothing to catch up on. */
+  equip(make: (host: CommandHost) => CommandDesk): CommandDesk {
+    if (!this.#desk) {
+      this.#desk = make({
+        timings: this.timings,
+        newRequestId: this.newRequestId,
+        send: this.#sendCommand,
+        publish: () => this.publish(),
+        epoch: () => this.#controlsEnabled() ? this.epoch : null,
+        grants: () => this.#granted?.grants,
+      })
+      // A grant that the command code does not accept goes before it can be used. The display
+      // hears of it a moment later, because this can run while a view reads its state.
+      if (this.#granted && !this.#desk.accepts(this.#granted, this.connectionState())) {
+        this.onAuthorityInvalidated()
+        queueMicrotask(() => this.publish())
+      }
     }
-    if (this.#feedback?.actionId === actionId || this.#activated === actionId) this.#clearFeedback()
-    const requestId = this.newRequestId()
-    // One deadline from dispatch. Allow 5s for service acceptance, then
-    // 30s/25s/10s/3s for observation and 2s for delivery. ACK never restarts it.
-    const expire = () => this.#onCommandDeadline(requestId)
-    const timer = !grantedOperation ? setTimeout(expire, this.timings.commandTimeoutMs) :
-      grantedOperation === 'stop_door' || stops('stop_door', actionId) ? setTimeout(expire, 37_000) :
-      stops('shade_stop', actionId) ? setTimeout(expire, 32_000) :
-      grantedOperation === 'lock' || grantedOperation === 'unlock' ? setTimeout(expire, 17_000) : setTimeout(expire, 10_000)
-    this.#pending.set(requestId, { requestId, actionId, epoch: this.epoch, status: 'pending', overlay, timer })
-    this.#sendCommand({ type: 'command', requestId, epoch: this.epoch, actionId, args })
-    this.publish()
-    return requestId
+    return this.#desk
   }
 
-  #clearFeedback(): void {
-    this.#feedbackTimer = cancel(this.#feedbackTimer)
-    this.#feedback = null
-    this.#activated = undefined
-  }
-
-  dismissFeedback(): void {
-    this.#clearFeedback()
-    this.publish()
+  override stop(): void {
+    this.#desk?.stop()
+    super.stop()
   }
 
   /**
@@ -693,87 +659,28 @@ export class ConnectedPanelSession extends GatewaySession<SessionState> {
    * first one. Nothing is re-sent.
    */
   protected override onUnavailable(reason: SessionUnavailable): void {
-    let failed: PendingCommand | null = null
-    for (const entry of [...this.#pending.values()]) {
-      clearTimeout(entry.timer)
-      this.#pending.delete(entry.requestId)
-      failed ??= entry
-    }
+    const failed = this.#desk?.end()
     this.onAuthorityInvalidated()
-    if (failed) this.#showFeedback(failed.actionId, reason)
+    if (failed) this.#desk?.tell(failed, reason)
   }
 
   protected override onAuthorityInvalidated(): void {
     // A replaced room/epoch must never inherit pending UI, a late result or
     // a gesture from the previous authority, even for the same target key.
-    if (this.#grants) {
-      for (const entry of this.#pending.values()) clearTimeout(entry.timer)
-      this.#pending.clear()
-      this.#clearFeedback()
+    if (this.#granted) {
+      this.#desk?.end()
+      this.#desk?.clear()
     }
-    this.#grants = undefined
-    this.#kinds.clear()
+    this.#granted = undefined
   }
 
   protected override onSnapshotAccepted(message: SnapshotMessage): void {
-    if (!message.available || !message.grants ||
-      !(message.viewId === 'home' || ROOMS.some(([slug]) => message.viewId === 'rooms/' + slug))) return
-    for (const id of message.grants) {
-      const key = id.split('.')[0]
-      const entry = message.model[key]
-      if (!isModel(entry)) return
-      this.#kinds.set(key, entry.kind)
-    }
-    this.#grants = message.grants
+    if (message.available && message.grants?.every((id) => isModel(message.model[id.split('.')[0]])) &&
+      (message.viewId === 'home' || ROOMS.some(([slug]) => message.viewId === 'rooms/' + slug))) this.#granted = message
   }
 
   protected override onResult(message: ResultMessage): boolean {
-    const entry = this.#pending.get(message.requestId)
-    if (!entry) return false
-    switch (message.status) {
-      case 'accepted':
-        entry.status = 'accepted'
-        break
-      case 'confirmed':
-        // A confirmation says the value was observed at some point after
-        // dispatch. It can arrive after the value was changed back elsewhere,
-        // and the gateway may have merged both changes into no diff at all. So
-        // it only ends the command: the optimistic value goes, and the latest
-        // model, which the diffs keep current, is what is shown and tapped next.
-        clearTimeout(entry.timer)
-        this.#pending.delete(entry.requestId)
-        if (this.#grants && entry.actionId.endsWith('.activate')) this.#showFeedback(entry.actionId, 'activated')
-        break
-      case 'interrupted':
-      case 'rejected':
-      case 'error': {
-        const ended = message.status === 'interrupted'
-        const shade = stops('shade_stop', entry.actionId)
-        if (ended && !shade && !stops('stop_door', entry.actionId)) return false
-        clearTimeout(entry.timer)
-        this.#pending.delete(entry.requestId)
-        // Home Assistant took the shade's Stop. That is no proof that the shade stands still, so say nothing.
-        if (!ended || !shade) this.#showFeedback(entry.actionId, message.status)
-        break
-      }
-    }
-    this.publish()
-    return true
-  }
-
-  #onCommandDeadline(requestId: string): void {
-    const entry = this.#pending.get(requestId)
-    if (!entry) return
-    this.#pending.delete(requestId)
-    this.#showFeedback(entry.actionId, 'timeout')
-    this.publish()
-  }
-
-  #showFeedback(actionId: string, reason: FeedbackReason | 'activated'): void {
-    this.#clearFeedback()
-    if (reason === 'activated') this.#activated = actionId
-    else this.#feedback = { id: ++this.#feedbackId, actionId, reason }
-    this.#feedbackTimer = setTimeout(() => this.dismissFeedback(), this.timings.feedbackMs)
+    return !!this.#desk?.onResult(message)
   }
 
   #controlsEnabled(): boolean {
@@ -781,37 +688,19 @@ export class ConnectedPanelSession extends GatewaySession<SessionState> {
   }
 
   protected snapshotState(state: ReadOnlySessionState): SessionState {
-    if (this.#grants && (
-      !this.#controlsEnabled() || state.denied || state.requestedViewId !== state.viewId ||
-      this.#grants.some(id => {
-        const [key, action] = id.split('.')
-        const entry = state.model?.[key]
-        return !isModel(entry) || entry.kind !== this.#kinds.get(key) ||
-          !supportsAction(state.requestedViewId, entry.kind, entry.group, action)
-      })
-    )) this.onAuthorityInvalidated()
-    let display = state.model
-    const pendingActions: string[] = []
-    for (const entry of this.#pending.values()) {
-      pendingActions.push(entry.actionId)
-      if (display && entry.epoch === this.epoch) display = { ...display, ...entry.overlay }
-    }
+    const controlsEnabled = this.#controlsEnabled()
+    if (this.#granted && (!controlsEnabled || state.denied || state.requestedViewId !== state.viewId ||
+      this.#desk?.accepts(this.#granted, state) === false)) this.onAuthorityInvalidated()
     return {
       ...state,
-      display,
-      controlsEnabled: this.#controlsEnabled(),
-      pendingActions,
-      feedback: this.#feedback,
-      ...(this.#activated ? { activated: this.#activated } : {}),
-      ...(this.#grants === undefined ? {} : { grants: this.#grants }),
+      display: state.model,
+      controlsEnabled,
+      pendingActions: [],
+      feedback: null,
+      ...(this.#granted && { grants: this.#granted.grants }),
+      ...(this.#granted?.cards && { cards: this.#granted.cards }),
+      ...this.#desk?.report(state),
     }
-  }
-}
-
-/** The isolated feature harnesses also exercise arbitrary intents and overlays. */
-export class PanelSession extends ConnectedPanelSession {
-  command(actionId: string, args: Model, overlay?: Model): string | null {
-    return this.submit(actionId, args, overlay)
   }
 }
 

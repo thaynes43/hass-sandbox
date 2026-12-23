@@ -67,7 +67,8 @@
 <style>
   /* From 18 to 13 px at 1080 lines and from 14 to 9 px at 720, which is the same size on the same glass. */
   .meal-board {
-    --meal-line: 1.22em;
+    /* Whole pixels, so that a scrolled menu comes to rest between two lines at its end too. */
+    --meal-line: round(1.22em, 1px);
     display: grid;
     grid-auto-rows: auto;
     flex: 1 1 auto;
@@ -88,7 +89,7 @@
   .meal-scroll:global([data-meal-overflow]) { padding-right: 1.1em; }
   .meal-scroll:focus-visible { outline: 1px solid var(--primary); outline-offset: -1px; }
   .meal-board .meal-school .lunch-menu { display: grid; font: inherit; line-height: var(--meal-line); overflow-wrap: anywhere; }
-  .meal-board:global([data-run]) { --meal-line: 1.17em; }
+  .meal-board:global([data-run]) { --meal-line: round(1.16em, 1px); }
   .meal-board:global([data-run]) .lunch-menu { display: block; }
   .lunch-menu > span { margin-right: 0.1em; }
   .quiet, .meal-out { color: var(--muted); }

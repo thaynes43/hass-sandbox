@@ -13,7 +13,7 @@ import { roomLayout, shadePresets } from '../src/core/room-sections.ts'
 import { devicePress } from '../src/views/device-press.ts'
 import { HOLD_MS, levelAt, levelSlide, REPEAT_MS, tileHold, tilePress } from '../src/views/room-gestures.ts'
 
-// Every label and reading is made up. The runtime and photo are stand-ins, so rendering opens no session.
+// Every label and reading is made up. The runtime, photo and lock buttons are stand-ins, so rendering opens no session.
 registerHooks({
   load(url, context, next) {
     const { pathname } = new URL(url)
@@ -22,7 +22,8 @@ registerHooks({
       return module(`import { writable } from 'svelte/store'; export const detail = writable(null); export const now = writable(${Date.parse('2031-01-06T12:00:00Z')})`)
     }
     if (!pathname.endsWith('.svelte')) return next(url, context)
-    const source = pathname.endsWith('/Photo.svelte') ? '<i></i>' : readFileSync(fileURLToPath(url), 'utf8')
+    const source = /\/(Photo|EntryControls)\.svelte$/.test(pathname) ? '<i></i>'
+      : readFileSync(fileURLToPath(url), 'utf8').replaceAll('import.meta.env.VITE_PANEL_CONTROLS', url.endsWith('?viewer') ? "'0'" : "'1'")
     return module(compile(source, { filename: pathname, generate: 'server' }).js.code)
   },
 })
@@ -311,6 +312,7 @@ test('Android reporting its long press first opens details once', () => {
   assert.deepEqual(events, ['open'])
 })
 
+const { default: DeviceDetail } = await import('../src/views/DeviceDetail.svelte')
 const { default: DeviceTile } = await import('../src/views/DeviceTile.svelte')
 const { default: YardMap } = await import('../src/views/YardMap.svelte')
 const ids = (html: string) => [...html.matchAll(/data-testid="(entry-[^"]+)"/g)].map(match => match[1])
@@ -370,6 +372,27 @@ const MOVES = ['shade_open', 'shade_stop', 'shade_close'].map(op => SHADE + '.' 
 const controlsOf = (html: string) => [...html.matchAll(/<button[^>]*class="control[^>]*>[\s\S]*?<\/button>/g)].map(([button]) => [
   /data-testid="entry-[^-]+-([^"]+)"/.exec(button)?.[1], / disabled/.test(button), button.replace(/<[^>]+>/g, '').trim(),
 ])
+
+test('a state the panel does not know is shown as it came, on the tile and in the sheet, never as On or Off', () => {
+  for (const [state, text] of [['21°C', '21°C'], ['warming_up', 'Warming up']]) {
+    const now = room().update({ ...MODEL, [LAMP]: { ...(MODEL[LAMP] as Model), state } })
+    const props = { entry: now.get(LAMP), controls: now.controls }
+    const tile = render(DeviceTile, { props }).body
+    assert.ok(tile.includes(`>${text}<`), 'the tile shows ' + text)
+    assert.doesNotMatch(tile, /class="device-tile[^"]* active|-power"/, 'the tile neither glows nor offers a switch')
+    const sheet = render(DeviceDetail, { props }).body
+    assert.ok(sheet.includes(`>${text}<`), 'the sheet shows ' + text)
+    assert.doesNotMatch(sheet, /class="key here/, 'neither side is marked as the present one')
+    assert.match(sheet, /disabled="" aria-label="Turn on Made-up lamp"/)
+    assert.match(sheet, /disabled="" aria-label="Turn off Made-up lamp"/)
+  }
+  for (const [state, here, other] of [['on', 'on', 'off'], ['off', 'off', 'on']]) {
+    const now = room().update({ ...MODEL, [LAMP]: { ...(MODEL[LAMP] as Model), state } })
+    const sheet = render(DeviceDetail, { props: { entry: now.get(LAMP), controls: now.controls } }).body
+    assert.match(sheet, new RegExp(`class="key here[^>]*Turn ${here} Made-up lamp`))
+    assert.match(sheet, new RegExp(`data-testid="device-power" aria-label="Turn ${other} Made-up lamp`))
+  }
+})
 
 test('a grouped shade carries its own scene buttons in the original order, and the room lists them nowhere else', () => {
   const grants = [...MOVES, ...PRESETS.map(id => id + '.activate')]
@@ -436,11 +459,11 @@ test('a lock tile says what Home says while the lock moves and when it did not',
   assert.match(tile(), />Locked</)
   assert.doesNotMatch(tile(), /class="symbol[^"]* pending|class="issue[ "]/)
   const moving = tile('unlocking')
-  assert.match(moving, />Unlocking</)
+  assert.match(moving, />Unlocking · Still locked</)
   assert.match(moving, /class="symbol[^"]* pending/)
   assert.doesNotMatch(moving, /class="issue[ "]/)
   const failed = tile('error')
-  assert.match(failed, />Error</)
+  assert.match(failed, />Error · Still locked</, 'a failed request also says how the door is')
   assert.match(failed, /class="issue[ "]/)
   assert.doesNotMatch(failed, /class="symbol[^"]* pending/)
 })
@@ -498,4 +521,26 @@ test('the room views compile without warnings', () => {
     const source = readFileSync(new URL(`../src/views/${name}.svelte`, import.meta.url), 'utf8')
     assert.deepEqual(compile(source, { filename: name + '.svelte', generate: 'client' }).warnings.map(warning => warning.code), [], name)
   }
+})
+
+test('the viewer build shows the same readings and opens details, with nothing to switch, slide or press', async () => {
+  const [Tile, Detail, Slide] = await Promise.all(['DeviceTile', 'DeviceDetail', 'Slider']
+    .map(async name => (await import(`../src/views/${name}.svelte?viewer`)).default))
+  const now = room().update()
+  // Even with controls in hand: the build decides, not the display.
+  for (const id of [LAMP, FAN, SCENE]) {
+    const html: string = render(Tile, { props: { entry: now.get(id), controls: now.controls } }).body
+    assert.deepEqual([...html.matchAll(/data-testid="(entry-[^"]*)"/g)].map(match => match[1]), ['entry-' + id])
+    assert.doesNotMatch(html, /aria-pressed|class="[^"]*\b(control|power)\b|\bdisabled\b/)
+    assert.match(html, /tile-detail/)
+  }
+  const lamp: string = render(Tile, { props: { entry: now.get(LAMP), controls: now.controls } }).body
+  assert.match(lamp, /style="width:\s*50%/)
+  const sheet: string = render(Detail, { props: { entry: now.get(LAMP), controls: now.controls } }).body
+  assert.match(sheet, /<strong[^>]*>50%<\/strong>/)
+  assert.doesNotMatch(sheet, /<button/)
+  const level = { enabled: true, pending: false, note: '', value: 50, invoke() {} }
+  const slider: string = render(Slide, { props: { level, of: 'x', shown: 50, name: 'Made-up lamp', text: '50%' } }).body
+  assert.match(slider, /--at:\s*0?\.5/)
+  assert.doesNotMatch(slider, /<input/)
 })

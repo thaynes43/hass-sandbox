@@ -2,7 +2,8 @@
   import { onMount } from 'svelte'
   import { cardEpoch, cardRequest } from '../core/card-actions.ts'
   import { countdownChannel, type Settings } from '../core/countdown-editor.ts'
-  import { session } from '../shell/runtime.ts'
+  import { targetText } from '../core/countdown-sheet.ts'
+  import { now, session } from '../shell/runtime.ts'
 
   let { available, managing, manage }: { available: boolean; managing: boolean; manage: (open: boolean) => void } = $props()
   // Capture once, before either the read or the optional editor import.
@@ -45,7 +46,7 @@
 
 {#if active && allowed}
   {#if managing && CountdownEditor && initial}
-    <CountdownEditor {initial} {channel} close={() => { manage(false); initial = undefined }} />
+    <CountdownEditor {initial} {channel} when={target => targetText(target, $now)} close={() => { manage(false); initial = undefined }} />
   {:else}
     <button type="button" class="chip manage" data-testid="countdown-manage" disabled={opening} onclick={open}>
       {opening ? 'Opening…' : 'Manage countdowns'}

@@ -1,7 +1,7 @@
 // In-memory only. The test supplies the simulated upstream, including all observations.
 import './app-styles.ts'
 import { mount, unmount } from 'svelte'
-import { PanelSession } from '../src/core/session.ts'
+import { PanelSession } from '../src/core/commands.ts'
 import { writable } from '../src/core/store.ts'
 import { MockNet, read } from './helpers.ts'
 import { CLIMATE_VIEW_ID, type Zone } from './climate-actions/climate-actions.ts'

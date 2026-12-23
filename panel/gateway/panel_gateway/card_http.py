@@ -28,7 +28,7 @@ from panel_gateway.camera_http import (
     _session_for,
 )
 from panel_gateway.card_context import CardContext
-from panel_gateway.connected import PROFILE_ID, ConnectedFeature
+from panel_gateway.connected import PROFILE_ID, ConnectedFeature, kitchen_alarm_pairs
 from panel_gateway.gateway import Gateway, TokenBucket
 from panel_gateway.lan_controls import CONTROL_PROFILE_ID
 from panel_gateway.room_power import item_key
@@ -146,6 +146,11 @@ def mount_card_actions(
     upstream = gateway.upstream
     upstream.configure_card_fields(fields)
     home = gateway.config.policy.view_entities("home")
+    # A card whose devices this Home does not have offers no buttons.
+    absent: set[str] = {name for name in ("music", "climate") if name in modules and not modules[name].targets}
+    if len(kitchen_alarm_pairs(gateway.config.policy)) < 3:
+        absent.add("timer")
+    gateway.card_names = tuple(sorted(modules.keys() - absent))
     busy: set[str] = set()
     requests = TokenBucket(gateway.clock, 16, 4)
     view_requests = TokenBucket(gateway.clock, 16, 4)

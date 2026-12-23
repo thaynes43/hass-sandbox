@@ -613,14 +613,32 @@ async def test_actual_ha_attribute_and_state_changes_revoke_cached_notice_art() 
             art.close()
 
 
+@pytest.mark.parametrize(("reason", "answer"), [
+    ("timeout", "unavailable"), ("transport", "unavailable"), ("credential", "unavailable"), ("status", "unavailable"),
+    ("missing", "not_found"), ("content_type", "not_found"), ("size", "not_found"), ("image", "not_found"),
+])
+def test_a_picture_that_was_not_read_is_not_a_picture_that_does_not_exist(
+    published: _Published, reason: str, answer: str,
+) -> None:
+    art, _, reader, clock = _art(CameraReadError(reason))
+    # A display soon asks again for the first kind, and seldom for the second.
+    assert _reason(art, _rev(A)) == answer and reader.calls == [A]
+    clock.t = 1.9
+    assert _reason(art, _rev(A)) == answer and reader.calls == [A]  # the same answer, and no read
+    reader.data = _image("JPEG")
+    clock.t = 2.0
+    assert _reason(art, _rev(A)) == "ok" and reader.calls == [A, A]
+    art.close()
+
+
 @pytest.mark.parametrize("data", [b"", b"not an image", b"GIF89a" + b"\x00" * 64, ValueError("boom /local/secret")])
 def test_failed_source_can_recover_after_a_short_cooldown(published: _Published, data: bytes | Exception) -> None:
     art, _, reader, clock = _art(data)
-    assert _reason(art, _rev(A)) == "unavailable"
+    assert _reason(art, _rev(A)) == "not_found"
     reader.data = _image("PNG")
-    clock.t = 4.9
-    assert _reason(art, _rev(A)) == "unavailable" and reader.calls == [A]
-    clock.t = 5.0
+    clock.t = 1.9
+    assert _reason(art, _rev(A)) == "not_found" and reader.calls == [A]
+    clock.t = 2.0
     assert _reason(art, _rev(A)) == "ok" and reader.calls == [A, A]
     art.close()
 
@@ -713,7 +731,7 @@ def test_reader_gets_only_approved_local_paths_without_credentials(published: _P
             assert await read("/local/synthetic-art/a.webp") == webp
             assert await read("/local/synthetic-art/b.png?t=17") == png
             assert await read("/local/synthetic-art/c.jpg") == jpeg
-            for name, reason in (("moved.jpg", "status"), ("gone.jpg", "status"), ("gif.jpg", "content_type"),
+            for name, reason in (("moved.jpg", "status"), ("gone.jpg", "missing"), ("gif.jpg", "content_type"),
                                  ("lie.webp", "image"), ("html.jpg", "image"), ("big.jpg", "size")):
                 with pytest.raises(CameraReadError, match=reason):
                     await read(f"/local/synthetic-art/{name}")

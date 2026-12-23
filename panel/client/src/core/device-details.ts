@@ -18,6 +18,19 @@ function whole(value: unknown, low: number, high: number): number | null {
   return typeof value === 'number' && Number.isInteger(value) && value >= low && value <= high ? value : null
 }
 
+/** The light's own color, for its slider. */
+const tintOf = (hue: number | null, saturation: number | null) =>
+  hue === null ? null : `hsl(${hue} ${Math.max(35, saturation ?? 0)}% 62%)`
+
+/** The readings among them, for the viewer build. It has no controls and leaves the rest out. */
+export function deviceReadings({ raw }: Entry) {
+  const { color, muted } = isModel(raw?.details) ? raw.details : {} as Record<string, unknown>
+  return {
+    tint: isModel(color) ? tintOf(whole(color.hue, 0, 360), whole(color.saturation, 0, 100)) : null,
+    muted: typeof muted === 'boolean' ? muted : undefined,
+  }
+}
+
 /**
  * The controls a device reports beyond its tile. The gateway sends `details` only for what the
  * device supports, and a grant only for a control display. Without both there is no control.
@@ -60,8 +73,7 @@ export function deviceDetails(controls: DeviceControls | undefined, entry: Entry
     hue: level(paint, spin, hue => ({ hue, saturation: depth })),
     vivid: hue === null ? undefined : level(paint, depth / 20, step => ({ hue: spin, saturation: step * 20 })),
     favorite: ({ hue, saturation }: Shade) => press(paint, { hue, saturation }),
-    /** The light's own color, for its slider. */
-    tint: hue === null ? null : `hsl(${hue} ${Math.max(35, saturation ?? 0)}% 62%)`,
+    tint: tintOf(hue, saturation),
     position: percent('position'),
     tilt: percent('tilt'),
     next: press(handle('next', found.next, track)),

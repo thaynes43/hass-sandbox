@@ -3,6 +3,7 @@
   import { nowPlaying } from '../core/now-playing.ts'
   import type { Entry } from '../core/view-model.ts'
   import { detail, session } from '../shell/runtime.ts'
+  import MusicTile from './MusicTile.svelte'
   import Photo from './Photo.svelte'
 
   // The speaker, as every display sees it. A control display adds the row of keys and the
@@ -21,13 +22,6 @@
   const said = $derived((playing.title ? [playing.status !== 'playing' && playing.state, entry.muted && 'Muted', playing.artist]
     : [playing.status === 'idle' ? 'Nothing playing' : playing.state, entry.muted && 'Muted']).filter(Boolean).join(' · '))
   let told = $state.raw('')
-  let MusicTile = $state.raw<typeof import('./MusicTile.svelte').default>()
-  // A failed load is tried again with the next change of the speaker.
-  $effect(() => {
-    if (import.meta.env.VITE_PANEL_CONTROLS === '1' && acts && !MusicTile && entry) {
-      void import('./MusicTile.svelte').then(module => MusicTile = module.default, () => {})
-    }
-  })
 </script>
 
 <div class="card group speaker" data-testid="group-music" data-slot="home.music" data-count={count}>
@@ -36,7 +30,7 @@
       onclick={() => detail.set({ title: 'Music', group: 'music' })}>
       <span class="cover" aria-hidden="true">
         <Icon name="speaker" />
-        {#if entry.art}<Photo art keep revision={entry.art} />{/if}
+        {#if entry.art}<Photo keep revision={entry.art} />{/if}
       </span>
       <span class="words">
         <span class="track">{playing.title || entry.label}</span>
@@ -46,7 +40,7 @@
         </span>
       </span>
     </button>
-    {#if acts && MusicTile}{#key entry.key}<MusicTile {entry} report={text => told = text} />{/key}{/if}
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && acts}{#key entry.key}<MusicTile {entry} report={text => told = text} />{/key}{/if}
   </div>
 </div>
 
@@ -66,7 +60,7 @@
     height: calc(100% + 9px);
     grid-template: minmax(0, 1fr) 48px 54px / var(--cover) minmax(0, 1fr);
   }
-  .acts :global(.deck) { --key: 54px; }
+  .acts :global(.deck) { --key: min(54px, 17cqw); }
   .now {
     grid-area: 1 / 1 / 2 / 3;
     display: grid;
@@ -109,6 +103,12 @@
   [data-state='playing'] .source { color: var(--primary); }
   .board:not(.acts) .track { font-size: 1.2em; -webkit-line-clamp: 3; line-clamp: 3; }
 
+  /* A tall place gives the launch the whole width, below the cover. */
+  @container speaker (aspect-ratio < 2) {
+    .acts { --cover: min(100cqh - 102px, 50cqw); }
+    .acts .now { grid-row: 1; grid-template-rows: minmax(0, 1fr); }
+    .acts :global(.launch) { grid-column: 1 / 3; }
+  }
   /* A shorter place puts the launch beside the track, and the smallest one keeps a single row. */
   @container speaker (height < 130px) {
     .board { column-gap: 8px; }
@@ -134,4 +134,6 @@
     .acts :global(.deck) { grid-area: 1 / 2; grid-template-columns: 48px; }
     .acts :global(.launch) { grid-area: 1 / 3; }
   }
+  /* Two buttons would leave no room for a name. The sheet has the keys. */
+  @container speaker (width < 140px) { .acts :global(.deck) { display: none; } }
 </style>

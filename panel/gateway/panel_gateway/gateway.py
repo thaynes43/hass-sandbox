@@ -25,7 +25,7 @@ from panel_gateway.connected import (
     checker_prefix,
     kitchen_alarm_pairs,
     lock_helpers,
-    overlay_checker_rows,
+    overlay_home,
 )
 from panel_gateway.entry_locks import Ask, EntryLocks
 from panel_gateway.policy import (
@@ -173,6 +173,8 @@ class Gateway:
                 "paused", "interval_seconds", "pause_auto_resume_s",
             }
         self._home_players: frozenset[str] = frozenset()
+        # The card actions installed for control displays, named to them with their Home snapshot.
+        self.card_names: tuple[str, ...] = ()
         self._alarm_pairs = kitchen_alarm_pairs(policy) if config.card_actions else ()
         self._alarm_entities = frozenset(entity for _, timer, indicator in self._alarm_pairs for entity in (timer, indicator))
         changed = config.policy.last_changed_entities
@@ -256,16 +258,15 @@ class Gateway:
                 if item is not None and item["state"]:
                     self._weather.overlay(
                         item, feature.entity,
-                        daily=self.upstream.forecasts.get(feature.entity),
-                        hourly=self.upstream.hourly.get(feature.entity),
+                        daily=self.upstream.forecast(feature.entity, "daily"),
+                        hourly=self.upstream.forecast(feature.entity, "hourly"),
                         attributes=self.upstream.attributes.get(feature.entity, {}),
                         updated=self.upstream.updated.get(feature.entity),
-                        sun=self.upstream.sun.get(feature.entity, {}),
+                        sun=self.upstream.forecast(feature.entity, "sun") or {},
                         now=self._wall(),
                     )
-            if self._checker_prefix is not None:
-                # Before the calendar overlay, which treats every model key as taken.
-                overlay_checker_rows(model, self._checker_prefix, self.upstream.states, self.upstream.attributes)
+            # Before the calendar overlay, which treats every model key as taken.
+            overlay_home(model, self._checker_prefix, self.upstream.states, self.upstream.attributes, now=self._wall())
         if self.calendar is not None:
             model = self.calendar.overlay(view_id, model)
         return model
@@ -406,6 +407,7 @@ class Session:
         limits = gw.config.limits
         self.limits = limits
         self.view_id: str | None = None
+        self._opening: asyncio.Task[None] | None = None
         self.request_id: str | None = None
         self.epoch: int | None = None
         self.generation: int | None = None  # upstream generation the current snapshot came from
@@ -447,10 +449,11 @@ class Session:
 
     # -- lifecycle -------------------------------------------------------------------
 
-    def _spawn(self, coro: Any) -> None:
+    def _spawn(self, coro: Any) -> asyncio.Task[None]:
         task: asyncio.Task[None] = asyncio.ensure_future(coro)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+        return task
 
     async def run(self) -> None:
         reader = asyncio.ensure_future(self._reader())
@@ -512,7 +515,7 @@ class Session:
             if not self._view_allowed(hello.view_id):
                 self.deny("view_not_allowed")
                 return await self.close(p.CLOSE_FORBIDDEN)
-            await self._activate(hello.view_id, hello.request_id)
+            self._open(hello.view_id, hello.request_id)
             self._spawn(self._heartbeat())
             self._spawn(self._pump())
             self._spawn(self._dispatcher())
@@ -547,7 +550,7 @@ class Session:
             if not self._view_allowed(msg.view_id):
                 self.deny("view_not_allowed")
                 return await self.close(p.CLOSE_FORBIDDEN)
-            await self._activate(msg.view_id, msg.request_id)
+            self._open(msg.view_id, msg.request_id)
         elif isinstance(msg, p.HeartbeatEcho):
             if msg.probe_id in self._probes:
                 self._probes.pop(msg.probe_id)
@@ -602,11 +605,24 @@ class Session:
 
     # -- state stream ----------------------------------------------------------------
 
+    def _open(self, view_id: str, request_id: str) -> None:
+        """Answer the newest request. A room that still waits for HA never holds up the way back Home."""
+        if self._opening is not None:
+            self._opening.cancel()
+        self.epoch = None  # no command is valid from here until the snapshot
+        self._opening = self._spawn(self._activate(view_id, request_id))
+        self._opening.add_done_callback(self._opened)
+
+    def _opened(self, opening: asyncio.Task[None]) -> None:
+        if not opening.cancelled() and opening.exception() is not None:
+            log.info("view failed kind=%s display=%s", type(opening.exception()).__name__, self.identity.display_id)
+            self._done.set()  # the display reconnects rather than wait for an answer that never comes
+
     async def _activate(self, view_id: str, request_id: str) -> None:
+        self.view_id = view_id
+        self.request_id = request_id
+        self.epoch = None  # no command is valid while the scope moves
         async with self._send_lock:
-            self.view_id = view_id
-            self.request_id = request_id
-            self.epoch = None  # no command is valid while the scope moves
             await self.gw.refresh_scope()
             await self._snapshot()
 
@@ -631,8 +647,20 @@ class Session:
                 self.ready,
                 self.model,
                 grants=self._snapshot_grants(),
+                cards=self._snapshot_cards(),
             )
         )
+
+    def _snapshot_cards(self) -> tuple[str, ...]:
+        """Name the card actions this Home may use, so its buttons need no question first.
+
+        Presentation metadata, as with grants: the card route checks every request again.
+        """
+        controls = (
+            self.gw.config.lan_controls is not None
+            and self.identity.profile_id == self.profile.profile_id == "lan-room-controls"
+        )
+        return self.gw.card_names if self.ready and controls and self.view_id == "home" else ()
 
     def _snapshot_grants(self) -> list[str] | None:
         """Advertise only explicitly compiled actions in this admitted view.

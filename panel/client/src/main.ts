@@ -9,6 +9,7 @@ import './styles/christmas.css'
 import './styles/checkers.css'
 import './styles/glance.css'
 import './styles/overlay.css'
+import './styles/timers.css'
 
 startRuntime()
 mount(App, { target: document.body })

@@ -7,7 +7,7 @@ const { EventEmitter, once } = require('node:events')
 const { createInterface } = require('node:readline')
 const { setTimeout: delay } = require('node:timers/promises')
 const { chromium } = require('playwright')
-const { homeCards, musicRoot } = require('./home-card-controls.cjs')
+const { homeCards, musicRoot, speaker } = require('./home-card-controls.cjs')
 
 async function bounded(promise, label, timeout = 10_000) {
   let timer
@@ -246,6 +246,8 @@ async function assertPhotoReadings(display) {
   const frame = detail.getByTestId('detail-frame')
   await frame.getByText('Playing', { exact: true }).waitFor()
   await frame.getByText('Sea & Sky', { exact: true }).waitFor()
+  // Home's one-line reading is also called .fact. A sheet's card must still wrap its text.
+  assert.deepEqual(await frame.evaluate(card => [card.className.includes('card fact'), window.getComputedStyle(card).whiteSpace]), [true, 'normal'])
   await display.page.waitForFunction(() => {
     const image = document.querySelector('[data-testid="detail"] .portrait .deck-slide[aria-hidden="false"] img')
     return image?.complete && image.naturalWidth > 0 && image.naturalHeight > 0 && image.checkVisibility()
@@ -292,6 +294,7 @@ async function photoEditor(wall) {
     const request = route.request()
     requests.push({ method: request.method(), epoch: request.headers()['x-panel-epoch'] })
     if (request.method() === 'GET') {
+      if (posts.length) await new Promise(resolve => setTimeout(resolve, 300))
       await route.fulfill(requests.length === 1
         ? { status: 503, headers: { 'Cache-Control': 'no-store' }, body: '' }
         : { status: 200, contentType: 'application/json', headers: { 'Cache-Control': 'no-store' }, body: JSON.stringify(synthetic) })
@@ -333,6 +336,28 @@ async function photoEditor(wall) {
     await editor.waitFor({ state: 'detached' })
     await wall.id('detail').waitFor({ state: 'detached' })
     await wall.page.locator('.sheet-exit').waitFor({ state: 'detached' })
+    // The sheet waits for a slow answer, and then shows its photo. The read-only layout never shows,
+    // nor loads a photo to throw away.
+    const photos = []
+    const count = request => { if (request.url().includes('/assets/frame/')) photos.push(request.url().split('/').at(-1)) }
+    wall.page.on('request', count)
+    await wall.page.evaluate(() => {
+      window.readOnlySeen = false
+      new MutationObserver(() => { window.readOnlySeen ||= !!document.querySelector('[data-testid="detail-frame"]') })
+        .observe(document.body, { childList: true, subtree: true })
+    })
+    try {
+      await wall.id('group-photos').getByTitle('Photo settings').tap()
+      await editor.locator('.deck-slide[aria-hidden="false"] img').waitFor()
+      assert.equal(await wall.page.evaluate(() => window.readOnlySeen), false, 'the read-only layout never shows')
+      // None when this size is still here from the last time. On a slow machine a neighbor may already
+      // follow. The same photo in two sizes is the fault.
+      const names = photos.map(photo => photo.split('-')[0])
+      assert.equal(new Set(names).size, names.length, 'opening the editor loads its photo once: ' + photos.join(' '))
+    } finally {
+      wall.page.off('request', count)
+    }
+    await closeDetail(wall)
   } finally {
     await wall.page.unroute(pattern, intercept)
   }
@@ -344,11 +369,13 @@ async function photoPlayback(wall, spectator, send) {
   const pattern = '**/assets/photo-settings'
   const card = wall.id('group-photos'), posts = []
   const button = name => card.getByRole('button', { name, exact: true })
+  let slow
   const intercept = async route => {
     const request = route.request()
     assert.equal(request.method(), 'POST')
     assert.equal(request.headers()['x-panel-epoch'], String(wall.observed.current().epoch))
     posts.push(request.postDataJSON())
+    await slow
     await route.fulfill({ status: posts.length === 1 ? 503 : 200, contentType: 'application/json', body: '{}' })
   }
   for (const name of ['Previous', 'Next', 'Pause', 'Play']) {
@@ -372,6 +399,16 @@ async function photoPlayback(wall, spectator, send) {
     assert.deepEqual(posts, [{ op: 'pause', paused: true }, { op: 'pause', paused: true }])
     assert.deepEqual(steps.map(({ op }) => op), ['show', 'show'])
     assert.ok(steps.every(({ photo }) => /^[0-9a-f]{24}$/.test(photo)) && steps[0].photo !== steps[1].photo)
+    // Play, then Pause, while Next is still on its way. The frame must end as the card says.
+    let answer
+    slow = new Promise(resolve => { answer = resolve })
+    await button('Next').tap()
+    await button('Play').tap()
+    await button('Pause').tap()
+    await button('Play').waitFor()
+    answer()
+    await button('Pause').waitFor()
+    assert.deepEqual(posts.slice(2).map(({ op, paused }) => [op, paused]), [['show', undefined], ['pause', true]])
     await wall.id('detail').waitFor({ state: 'detached' })
   } finally {
     await wall.page.unroute(pattern, intercept)
@@ -380,6 +417,14 @@ async function photoPlayback(wall, spectator, send) {
 
 async function check(browser, fixture, send) {
   const { origin, controls: { room, otherRoom, entity, key, otherKey, ungrantedKey, wallAgent, spectatorAgent, shade, thermostat, fan, media, entries } } = fixture
+  // The speaker card is untouched only on a page that has done nothing else yet.
+  const untouched = await display(browser, origin, wallAgent, true)
+  try {
+    await speaker(untouched)
+    untouched.observed.audit()
+  } finally {
+    await untouched.context.close()
+  }
   const wall = await display(browser, origin, wallAgent, true)
   const onTile = { [shade.key]: ['shade_open', 'shade_stop', 'shade_close'] }
   let spectator
@@ -746,7 +791,7 @@ async function check(browser, fixture, send) {
       await closeDetail(wall)
       await closeDetail(spectator)
     }
-    assert.equal((await send('controls stats')).controlCalls.length, 12)
+    assert.equal((await send('controls stats')).controlCalls.length, 15)
     wall.observed.audit()
     spectator.observed.audit()
   } catch (error) {

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { afterEach, mock, test } from 'node:test'
-import { photoPlace, photoReel, photoStep, playPhoto } from '../src/core/photo-reel.ts'
+import { MAX_PIXELS, photoFrame, photoPlace, photoReel, photoSize, photoStep, type Playback } from '../src/core/photo-reel.ts'
+import { askPhoto, photoQueue, playPhoto } from '../src/core/photo-play.ts'
 import { parseEntry, type Entry } from '../src/core/view-model.ts'
 
 // Made-up names. A real one is the gateway's opaque 24 hex characters.
@@ -97,4 +99,75 @@ test('a command goes out once for an admitted display, and waits only for a busy
   assert.equal(await waiting, true)
   assert.equal(asked.length, 3)
   mock.timers.reset()
+})
+
+test('without a photo, the frame is found among the readings of its group', () => {
+  const picker = frame({ state: 'photo_0009.jpg', photoRevision: undefined })
+  const fetcher = frame({ state: 'idle', photoRevision: undefined })
+  const playing = frame({ photoRevision: undefined })
+  const paused = frame({ state: 'paused', photoRevision: undefined })
+  assert.equal(photoFrame([picker, fetcher, playing]), playing)
+  assert.equal(photoFrame([fetcher, paused, picker]), paused)
+  assert.equal(photoFrame([picker, fetcher, frame({ state: 'unavailable', photoRevision: undefined })]), undefined)
+})
+
+test('a picture is asked for in device pixels, and never beyond what the gateway draws', () => {
+  assert.equal(photoSize(427, 570, 1), '427x570')
+  assert.equal(photoSize(284, 348, 1.5), '426x522')
+  assert.equal(photoSize(0, 0, 1), '')
+  assert.equal(photoSize(400, 6, 1), '')
+  const gateway = readFileSync(new URL('../../gateway/panel_gateway/photo_frame.py', import.meta.url), 'utf8')
+  assert.equal(Number(/^_MAX_PIXELS: Final = ([\d_]+)$/m.exec(gateway)?.[1].replaceAll('_', '')), MAX_PIXELS)
+  // Displays measured in review: 3840 x 2160, 1920 x 1080 at 2x and a large settings sheet.
+  for (const [width, height, scale] of [[897, 1197, 1], [427, 570, 2], [1253, 1616, 1], [505, 535, 2], [390, 527, 2]]) {
+    const [w, h] = photoSize(width, height, scale).split('x').map(Number)
+    assert.ok(w * h <= MAX_PIXELS && w * h > MAX_PIXELS * .99, `${w} x ${h}`)
+    assert.ok(Math.abs(w / h - width / height) < 0.002, 'the picture keeps its shape')
+  }
+})
+
+test('the gateway never sends a photo larger than the carousel accepts', () => {
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
+  const sent = /^_MAX_BYTES: Final = ([\d_]+)$/m.exec(read('../../gateway/panel_gateway/photo_frame.py'))?.[1]
+  const accepted = /const shared = pictures\(([\d_]+), ''/.exec(read('../src/views/Carousel.svelte'))?.[1]
+  assert.ok(sent && accepted && Number(sent.replaceAll('_', '')) <= Number(accepted.replaceAll('_', '')), `${sent} of ${accepted}`)
+})
+
+test('quick presses end where the last one points and drop no turn', () => {
+  const show = (n: number): Playback => ({ op: 'show', photo: name(n) })
+  const pause = (paused: boolean): Playback => ({ op: 'pause', paused })
+  const press = (...presses: Playback[]) => presses.reduce<Playback[]>(photoQueue, [])
+  assert.deepEqual(press(pause(false), pause(true)), [pause(true)], 'Play, then Pause while Next is on its way')
+  assert.deepEqual(press(show(5), pause(false)), [show(5), pause(false)], 'the turn goes first')
+  assert.deepEqual(press(show(5), pause(false), pause(true)), [show(5), pause(true)])
+  assert.deepEqual(press(show(5), show(6)), [show(6)], 'only the last photo counts')
+  assert.deepEqual(press(pause(false), show(6)), [show(6)], 'a turn pauses by itself')
+})
+
+test('presses made while the first is on its way go out in order, and everyone who pressed hears the end', async () => {
+  const asked: Playback[] = []
+  const answers: ((status: number) => void)[] = []
+  mock.method(globalThis, 'fetch', (_: string, init: RequestInit) => {
+    asked.push(JSON.parse(String(init.body)))
+    return new Promise((resolve) => answers.push((status) => resolve(new Response(null, { status }))))
+  })
+  const heard: string[] = []
+  const card = (done: boolean) => heard.push(`card ${done}`)
+  const sheet = (done: boolean) => heard.push(`sheet ${done}`)
+  const turn: Playback = { op: 'show', photo: name(5) }
+  const first = askPhoto(turn, () => 7, card)
+  void askPhoto({ op: 'pause', paused: false }, () => 7, card)
+  void askPhoto({ op: 'pause', paused: true }, () => 7, sheet)
+  assert.deepEqual(asked, [turn])
+  answers[0](503)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(asked, [turn, { op: 'pause', paused: true }], 'Play was taken back before it went out')
+  assert.deepEqual(heard, [], 'the first answer is not the end')
+  answers[1](200)
+  await first
+  assert.deepEqual(heard, ['card true', 'sheet true'])
+  const again = askPhoto(turn, () => 7, card)
+  answers[2](503)
+  await again
+  assert.deepEqual(heard.slice(2), ['card false'])
 })

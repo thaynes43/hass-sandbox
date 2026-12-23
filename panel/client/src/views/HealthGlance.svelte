@@ -12,9 +12,8 @@
     <span class={kind}>
       {#each entries.filter((entry) => entry.kind === kind) as entry (entry.key)}
         {@const state = entry.state ?? 'unknown'}
-        {@const time = failingFor(entry, now)}
         <span data-testid="entry-{entry.key}" data-state={state}>
-          <span role="img" aria-label={state}></span>{entry.label}{#if time}<span class="failing">{time}</span>{/if}
+          <span role="img" aria-label={state}></span>{entry.label}<span class="failing">{failingFor(entry, now)}</span>
         </span>
       {/each}
       {#if kind === 'checker' && rest.length}

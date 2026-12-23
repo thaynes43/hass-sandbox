@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount, untrack, type Snippet } from 'svelte'
   import { cardEpoch, cardRequest } from '../core/card-actions.ts'
-  import { doing, idlePlayer, labels, musicSheet, playerEntry, type Operation, type Player } from '../core/music-sheet.ts'
+  import { doing, labels, musicSheet, playerEntry, type Operation, type Player } from '../core/music-sheet.ts'
+  import { restingPlayer } from '../core/music-rest.ts'
   import { nowPlaying } from '../core/now-playing.ts'
   import type { Entry } from '../core/view-model.ts'
   import { assistant, detail, foreground, route, session, themeOpen } from '../shell/runtime.ts'
@@ -36,10 +37,10 @@
   const player = $derived($sheet.current)
   // Home reports its own speaker sooner, with its cover. Every other one comes from the read.
   const shown = $derived(!player || player.home === entry.key ? entry : playerEntry(player))
-  const ready = $derived(player && 'grants' in $live ? player : idlePlayer(entry))
+  const ready = $derived(player && 'grants' in $live ? player : restingPlayer(entry, false))
   let preview = $state.raw('')
   const note = $derived(preview || ($sheet.pending ? doing[$sheet.pending] : $sheet.note))
-  const act = (target: Player, op: Operation, percent?: number) => void sheet.act(target, op, percent)
+  const act = (target: Player, op: Operation, percent?: number, since?: number) => void sheet.act(target, op, percent, since)
 
   function line(option: Player) {
     const now = nowPlaying(playerEntry(option))
@@ -61,7 +62,7 @@
         {#each ready.actions.filter(op => op === 'on' || op === 'off') as op (op)}
           <button type="button" class="chip" data-testid="media-{op}" disabled={$sheet.sending} onclick={() => act(ready, op)}>{labels[op]}</button>
         {/each}
-        {#if $sheet.launcher}<MusicLaunch url={$sheet.launcher} />{/if}
+        {#if $sheet.launcher}<MusicLaunch address={() => $sheet.launcher} />{/if}
       </div>
     {/if}
   </section>

@@ -146,7 +146,7 @@ test('the board shows one player and leaves every action to the gated controls',
 test('the sheet has the whole title and artist, however long, and a cover only from the gateway', () => {
   assert.match(source, /\{#if playing\.title\}\s*<p class="track">\{playing\.title\}<\/p>\s*\{\/if\}/)
   assert.match(source, /\{#if playing\.artist\}\s*<p class="artist">\{playing\.artist\}<\/p>\s*\{\/if\}/)
-  assert.match(source, /\{#if shown\.art\}<Photo art keep revision=\{shown\.art\} \/>\{\/if\}/)
+  assert.match(source, /\{#if shown\.art\}<Photo keep revision=\{shown\.art\} \/>\{\/if\}/)
   const style = ast.css?.content.styles ?? ''
   assert.doesNotMatch(style, /line-clamp|text-overflow|nowrap/)
   assert.match(style, /\.words \{[^}]*max-height: 100%; overflow-y: auto;/)
@@ -194,8 +194,9 @@ test('the music views compile without warnings and reach nothing but the card ro
   assert.match(view('MusicControls'), /window\.clearInterval\(timer\)/)
   // Each surface may act only while it is in front, and only in the session it was admitted to.
   assert.match(view('MusicControls'), /home && detail\.get\(\) === layer && !assistant\.get\(\) \? cardEpoch\(\) : undefined/)
-  assert.match(view('MusicTile'), /assistant\.get\(\) \? undefined : tileEpoch\(\)/)
-  assert.match(view('VolumeSlider'), /onpointercancel=\{drag\.cancel\} onlostpointercapture=\{drag\.cancel\} onblur=\{drag\.cancel\}/)
+  assert.match(readFileSync(join(client, 'src/core/music-home.ts'), 'utf8'), /assistant\.get\(\) \? undefined : tileEpoch\(\)/)
+  assert.match(view('VolumeSlider'), /onpointercancel=\{cancel\} onlostpointercapture=\{cancel\} onblur=\{cancel\}/)
+  assert.match(view('VolumeSlider'), /const cancel = \(\) => step\(drag => drag\.cancel\(\)\)/)
   assert.ok(view('VolumeSlider').includes('<span class="volume-fill" style:width="{shown}%"></span>'))
 })
 

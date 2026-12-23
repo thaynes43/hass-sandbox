@@ -2,7 +2,7 @@
 import { GLANCE_MS, HOLD_MS, populatedShelves } from '../core/movie-view.ts'
 import { EVERYDAY_LAYOUT, loadOrder, resetOrder, saveOrder, swapSlots, type StorageLike } from '../core/layout.ts'
 import { hrefFor, resolveRoute, type Route } from '../core/router.ts'
-import { ConnectedPanelSession, ReadOnlyPanelSession, type ReadOnlySessionState, type SessionState } from '../core/session.ts'
+import { HomePanelSession, ReadOnlyPanelSession, type ReadOnlySessionState, type SessionState } from '../core/session.ts'
 import { writable } from '../core/store.ts'
 import { TelemetryCollector, MIN_REPORT_INTERVAL_MS, type Metrics } from '../core/telemetry.ts'
 import { applyTheme, loadTheme, type ThemeChoice } from '../core/theme.ts'
@@ -58,7 +58,7 @@ export const lastReport = writable<Metrics>({})
 export const telemetry = new TelemetryCollector()
 
 // A server grant cannot add a command sender to the read-only build.
-const Session = import.meta.env.VITE_PANEL_CONTROLS === '1' ? ConnectedPanelSession : ReadOnlyPanelSession
+const Session = import.meta.env.VITE_PANEL_CONTROLS === '1' ? HomePanelSession : ReadOnlyPanelSession
 export const session = new Session({
   connect: createWsConnect(),
   initialViewId: route.get().viewId ?? undefined,
@@ -69,17 +69,29 @@ export const session = new Session({
 export const view = writable<ViewData>(EMPTY_VIEW)
 /** The real Home readings behind a room, held only within a healthy admitted connection. */
 export const homeView = writable<ViewData>(EMPTY_VIEW)
+/**
+ * True while Home's last readings stand in for the ones a healthy link is about to send: behind a room,
+ * and until the answer after it. They are as old as the visit: the gateway sends a hidden view nothing.
+ * They keep their place on screen, but nothing on them acts or rings, and no lock or door reads as current.
+ */
+export const homeHeld = writable(false)
+/** Whether Home's own last answer granted this display its controls. They stay in place while Home is held. */
+export const homeActs = writable(false)
 let retainedHome = EMPTY_VIEW
 let latestSession: ReadOnlySessionState | SessionState
+// Grants retain their identity across ordinary diffs and heartbeats.
+const grants = (state: ReadOnlySessionState | SessionState) => (state as SessionState).grants
 function updateHomeView(): void {
   if (!latestSession) return
   const state = latestSession
   const next = view.get()
-  if (route.get().kind === 'diagnostics' || state.denied || state.stale || !state.available || state.epoch === null) {
-    retainedHome = EMPTY_VIEW
-  } else if (state.phase === 'live' && state.requestedViewId === 'home' && next.viewId === 'home') {
-    retainedHome = next
+  const lost = route.get().kind === 'diagnostics' || state.denied || state.stale || !state.available || state.epoch === null
+  const held = !lost && !(state.phase === 'live' && state.requestedViewId === 'home' && next.viewId === 'home')
+  if (!held) {
+    retainedHome = lost ? EMPTY_VIEW : next
+    homeActs.set(!!grants(state)?.length)
   }
+  homeHeld.set(held)
   // Home keeps its existing, warned outage behavior. A covered Home loses
   // retained readings on any loss of freshness and cannot revive on a room recovery.
   const shown = route.get().kind === 'home' && next.viewId === 'home' && !state.denied ? next : retainedHome
@@ -108,9 +120,6 @@ function tick(): void {
   const step = everySecond ? 1000 : rotating ? GLANCE_MS : 60_000
   clockTimer = setTimeout(tick, step - (time % step) + 20)
 }
-
-// Grants retain their identity across ordinary diffs and heartbeats.
-const grants = (state: ReadOnlySessionState | SessionState) => 'grants' in state && state.grants
 
 session.state.subscribe((state) => {
   // Calendar details, private movie actions and the garage camera belong to the opening session.

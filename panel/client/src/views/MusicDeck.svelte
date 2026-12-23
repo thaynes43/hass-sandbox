@@ -6,24 +6,30 @@
 
   // One row of controls for the Home card and the Music sheet. A press shows at once what
   // was asked, and pulses until the speaker itself reports it.
-  let { player, view, act, preview }: {
+  let { player, view, act, preview, wake }: {
     player: Player
     view: Sheet
-    act: (player: Player, op: Operation, percent?: number) => void
+    act: (player: Player, op: Operation, percent?: number, since?: number) => void
     preview: (text: string) => void
+    wake?: () => void
   } = $props()
   const { press, move, cancel, keyPress, invoke } = devicePress()
   const can = (op: Operation) => player.actions.includes(op)
+  // The operation is the one under the finger as it lands, whatever the key says when it lifts.
+  const run = (op: Operation) => () => act(player, op)
+  function down(event: globalThis.PointerEvent, op: Operation) {
+    wake?.()
+    press(event, run(op))
+  }
   const playing = $derived(view.pending === 'play' || (view.pending !== 'pause' && ['playing', 'buffering'].includes(player.state)))
   const muted = $derived(view.pending === 'mute' || (view.pending !== 'unmute' && player.muted === true))
 </script>
 
 {#snippet key(op: Operation, icon: string, label: string, id: string)}
-  {@const run = () => act(player, op)}
   <button type="button" class={id} data-testid="music-{id}" data-operation={op} aria-label="{label} {player.label}"
     disabled={!can(op)} aria-busy={view.pending === op}
-    onpointerdown={event => press(event, run)} onpointermove={move} onpointercancel={cancel} onblur={cancel}
-    onkeydown={event => keyPress(event, run)} onclick={event => invoke(event, run)}><Icon name={icon} /></button>
+    onpointerdown={event => down(event, op)} onpointermove={move} onpointercancel={cancel} onblur={cancel}
+    onkeydown={event => keyPress(event, run(op))} onclick={event => invoke(event, run(op))}><Icon name={icon} /></button>
 {/snippet}
 
 <div class="deck">
@@ -31,7 +37,7 @@
   {@render key(can('pause') ? 'pause' : 'play', playing ? 'pause' : 'play', can('pause') ? 'Pause' : 'Play', 'toggle')}
   {@render key('next', 'track-next', 'Next track,', 'next')}
   {@render key(can('unmute') ? 'unmute' : 'mute', muted ? 'muted' : 'volume', can('unmute') ? 'Unmute' : 'Mute', 'mute')}
-  <VolumeSlider {player} {view} {preview} send={percent => view.current && act(view.current, 'volume', percent)} />
+  <VolumeSlider {player} {view} {preview} {wake} send={(percent, since) => act(player, 'volume', percent, since)} />
 </div>
 
 <style>

@@ -131,9 +131,7 @@ def test_read_reports_screen_values_and_no_source_identifiers() -> None:
     lambda c: c.published.pop("current_source"),
     lambda c: c.published.pop("current_frame"),
     lambda c: c.published.update(current_frame=None, current_source="none"),  # before controller sync
-    lambda c: c.published.update(current_frame=None),
     lambda c: c.published.update(current_source=None),
-    lambda c: c.published.update(current_frame="broken", current_source="user"),
     lambda c: c.published.update(current_source=board_field("current_source", "user")),
     lambda c: c.published.update(sleeping=board_field("sleeping", False)),
 ])
@@ -145,6 +143,32 @@ def test_a_missing_publisher_or_lost_session_is_unavailable(change: Any) -> None
     refused(ctx, "unavailable", op="send", rev=current, frame=HELLO, minutes=5, stay=False)
     refused(ctx, "unavailable", op="delete", item=chosen["item"])
     refused(ctx, "unavailable", op="toggle", auto="clock", rev=clock["rev"], on=False)
+
+
+UNMAPPED = json.dumps([[62] + [0] * 21] + [[0] * 22] * 5)  # a tile the card has no character for
+
+
+@pytest.mark.parametrize("raw", [None, "broken", UNMAPPED])
+@pytest.mark.parametrize(("source", "manual"), [("external", False), ("calendar_clock", False), ("user", True)])
+def test_a_frame_that_cannot_be_drawn_hides_the_picture_and_not_the_controls(raw: str | None, source: str, manual: bool) -> None:
+    ctx = Context()
+    grants = ask(ctx, op="read")["grants"]
+    ctx.published.update(current_frame=raw, current_source=source)
+    read = ask(ctx, op="read")
+    assert (read["board"]["frame"], read["board"]["manual"]) == (None, manual)
+    assert read["grants"] == grants
+    assert sent(ctx, op="send", rev=read["board"]["rev"], frame=HELLO, minutes=5, stay=False)[0] == "push_frame"
+    assert sent(ctx, op="show", auto="clock", rev=auto(ctx, "clock")["rev"], board=read["board"]["rev"])[0] == "preview_automation"
+
+
+def test_a_message_that_cannot_be_drawn_is_never_replaced_unseen() -> None:
+    ctx = Context()
+    seen = rev(ctx)
+    ctx.published.update(current_frame="broken", current_source="user")
+    refused(ctx, "conflict", op="send", rev=seen, frame=HELLO, minutes=5, stay=False)
+    seen = rev(ctx)
+    ctx.published.update(current_frame=UNMAPPED)
+    refused(ctx, "conflict", op="send", rev=seen, frame=HELLO, minutes=5, stay=False)
 
 
 def test_an_explicitly_idle_controller_accepts_a_message() -> None:

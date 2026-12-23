@@ -33,6 +33,8 @@ Any lock may also carry ``pending`` (locking, unlocking or error), which the gat
 for the wall's request helper that Home binds beside it, or for a panel's own command
 (see entry_locks). A lock's change time is never sent: HA counts a return from an outage
 as a change, so the time would be wrong for every lock after each one.
+A Home camera whose label names its model or channel may carry ``cameraName``, the short
+name for its tile on the camera wall (see camera_names).
 Room scenes carry a last activation in household time or a null reading.
 The unknown flag distinguishes an unreported activation from a missing scene.
 The Home health binding of the health check publisher keeps its own reading; beside it
@@ -78,6 +80,9 @@ from panel_gateway.art_reference import (
 )
 from panel_gateway.board_frame import valid_frame
 from panel_gateway.board_status import BOARD_FIELDS, board_status
+from panel_gateway.camera_names import NAME_KEY as _CAMERA_NAME_KEY
+from panel_gateway.camera_names import WALL as _CAMERA_WALL
+from panel_gateway.camera_names import camera_names
 from panel_gateway.checker_rows import ATTRIBUTE as _CHECKER_KEY
 from panel_gateway.checker_rows import GROUP as _CHECKER_GROUP
 from panel_gateway.checker_rows import PUBLISHED as _CHECKER_STATES
@@ -332,6 +337,7 @@ class ConnectedFeature(FeatureSpec):
     unbound: frozenset[str] = frozenset()  # read for ``details`` only, so never shown as an attribute
     room_card: tuple[str, str, int] | None = None
     icon_switch: bool = False
+    camera_name: str | None = None
     shade_preset: tuple[str, int, str] | None = None
     speaker_card: bool = False
 
@@ -465,6 +471,8 @@ class ConnectedFeature(FeatureSpec):
         # A display label is not evidence of location. Send no entity ID or URL.
         if self.group == "cameras" and self.entity == "camera.garage_g5_dome_medium_resolution_channel":
             result["garageCamera"] = True
+        if self.camera_name is not None:
+            result[_CAMERA_NAME_KEY] = self.camera_name
         if self.expect_unlocked:
             result["expectUnlocked"] = True
         if self.glance is not None:
@@ -861,6 +869,12 @@ def load_policy(data: object) -> Policy:
             preset = SHADE_PRESETS.get((view_id, features[key].entity))
             if preset is not None and preset[0] in shades:
                 features[key] = replace(features[key], shade_preset=(shades[preset[0]], *preset[1:]))
+        if view_id == "home":
+            # A display puts its cameras in key order, and a number counts the places in that order.
+            wall = sorted(key for key in keys if features[key].group == "cameras" and features[key].kind == "camera")[:_CAMERA_WALL]
+            for key, name in zip(wall, camera_names([features[key].label for key in wall]), strict=True):
+                if name != features[key].label:
+                    features[key] = replace(features[key], camera_name=name)
         views[view_id] = ViewSpec(view_id, tuple(keys))
     private_inputs = {
         f.entity for f in features.values()
@@ -906,6 +920,18 @@ def overlay_checker_rows(
         model.setdefault(key, row)
 
 
+def overlay_home(
+    model: dict[str, Any],
+    prefix: str | None,
+    states: Mapping[str, str],
+    attributes: Mapping[str, Mapping[str, object]],
+    *, now: datetime,
+) -> None:
+    """What Home gets on top of the policy, for the live gateway and for ``project_view`` alike."""
+    overlay_checker_rows(model, prefix, states, attributes)
+    add_school_cards(model, now=now)
+
+
 def project_view(
     policy: Policy,
     view_id: str,
@@ -927,6 +953,5 @@ def project_view(
         clean[entity] = {k: v for k in allowed if k in data and (v := upstream_value(k, data[k])) is not None}
     model = policy.project(view_id, states, clean)
     if view_id == "home":
-        overlay_checker_rows(model, checker_prefix(policy), states, clean)
-        add_school_cards(model, now=datetime.now(UTC))
+        overlay_home(model, checker_prefix(policy), states, clean, now=datetime.now(UTC))
     return model

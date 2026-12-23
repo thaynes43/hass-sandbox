@@ -87,8 +87,9 @@ additional events. All test events are made up.
 - Weather uses the current reading and up to seven daily forecasts. The card
   adapts to its position. Each day's bar shows its low to its high on one scale.
   A color always means the same temperature (the scale is in °F), and a ring
-  marks the reading now. Open the card for the wind, the next 24 hours and every
-  forecast day. A source that reports no chance of rain shows the amount instead.
+  marks the reading now. Open the card for the wind, the air pressure, the next
+  24 hours and every forecast day. A source that reports no chance of rain shows
+  the amount instead.
   Without a daily feed the current reading stands alone in the same large layout.
   Weather that has not been updated for three hours says since when, and loses
   the ring, because its reading is no longer the one now.
@@ -121,14 +122,19 @@ additional events. All test events are made up.
   control display these move every display, as the deployed card does, and the bin
   dismisses the notice shown everywhere. A viewer turns only its own card. Either
   way the choice ends after ten minutes, or with Play. With no notices the card
-  shows the publisher's idle picture. It never shows a bare count. In the pop-up,
-  Back to live follows rotation again, and so does a removed selection.
+  shows the publisher's idle picture. It never shows a bare count. Dismiss always
+  means the notice on screen, also while a newer one still waits for its picture.
+  The pop-up turns the same way, for that reader alone. Back to live follows
+  rotation again, and so does a removed selection.
   A missing image leaves the full caption available.
 - `views/Carousel.svelte` is the one way to turn pictures on Home. The picture
   follows the finger, and the next one is fetched and decoded before it can
   appear. A picture that cannot be had leaves its caption over a placeholder and
-  is asked for again after 2, 6, 18, then every 54 seconds. Its props are
-  described at the top of the file.
+  is asked for again, after two seconds and then every ten, without holding up any
+  other. One that is only slow holds its caption back for three seconds at most.
+  The pictures come from a store in `core/posters.ts`, so the
+  pop-up shows what Home already has. Notices have their own, with a lower limit.
+  The props are described at the top of the file.
 - A matching kitchen timer and ringing indicator form one row. Ringing comes
   first, followed by running, paused and unknown timers. The fixed card can
   show the family countdown and its artwork when all matched timers report idle and silent.
@@ -181,7 +187,8 @@ additional events. All test events are made up.
 - Health on Home lists every dependency and check, faults first with how
   long they have failed, and rings the card in the color of the worst one.
   The 1280 x 720 display keeps every fault and counts the healthy checks it
-  leaves out. The sheet shows the heartbeat age and groups checks that need attention.
+  leaves out. In a half-width place the card says only **All OK**, how many
+  are failing, or **Unknown** when a check or the heartbeat is missing. The sheet shows the heartbeat age and groups checks that need attention.
   Tap a checker or dependency to see its reported status, last check time,
   passing count and individual results. The publisher may provide only
   counts for large groups. **Back to checks** returns to the list. A stale
@@ -225,8 +232,9 @@ timer counts down from the `finishes_at` the gateway sent. The shared clock
 ticks every second during a countdown. Otherwise it ticks every 15 seconds
 when the Home preview can cycle through at least two populated shelves
 and once a minute elsewhere. The Movies card
-cycles through populated shelves in category order, showing up to three
-titles as space allows. Tap the card to browse all four shelves. A changed heartbeat also
+cycles through populated shelves in category order, showing up to four
+titles as space allows. A shelf that was touched, or that a sheet or a room
+covered, stays for a while, and the shelf after it is always the next one. Tap the card to browse all four shelves. A changed heartbeat also
 refreshes the clock. Health reads the helper in the display's local time
 zone, which must match Home Assistant. The first clock update more than
 180 seconds after a heartbeat marks it stale. The detail shows the reported
@@ -261,7 +269,8 @@ board preview leads back to Now. Artwork supports single taps and strokes.
 
 Photos follows the published Immich frame. Every photo is shown whole. The
 gateway draws one of another shape over a blurred copy of itself, at the exact
-size of the picture, so the display scales and filters nothing. A control
+size of the picture, so the display scales and filters nothing. Only a picture
+of more than 800,000 pixels is drawn smaller and enlarged. A control
 display can swipe the picture or use previous, pause and next. All of them move
 the shared frame, and a step pauses it, as on the original dashboard. The
 neighbors load a moment after the photo itself, so a swipe already has its
@@ -336,6 +345,18 @@ tap the margin or × Close, or press Escape to dismiss one layer. Closing a nest
 detail preserves room scroll and focus. The shade behind a sheet follows it. The header and room dock stay inactive
 behind a sheet. Reduced motion skips the slide. CCTV keeps its full-screen wall.
 The gateway serves one view at a time.
+
+**Back to Home.** Home stays drawn behind a room with the readings it had when
+the room opened. Nothing updates them there, because the gateway releases what
+no display shows. The way back shows them at once: no notice, no other layout,
+every control in its place. Until Home answers they are as old as the visit, so
+the controls do nothing, the lock and garage cards are dimmed, no timer rings,
+the health card leaves out how long ago AppDaemon reported, and its failing times
+stay as they were left. A running timer counts on from the end time it was sent.
+An answer that takes more than a second (`GRACE_MS`) is announced with the usual
+notice, and after more than ten minutes away (`HELD_MS`) the notice is there at
+once. Reconnecting, a silent Home Assistant and a sign-out are told at once, and
+each of them drops the Home readings held behind a room.
 
 **Link states.** A view with no data shows one pane: "Connecting" until the
 first failure, "The panel cannot reach the house" after it, and "This display
@@ -516,8 +537,9 @@ time and frames from an earlier socket are ignored. While stale the last model
 stays on screen with controls disabled.
 
 **Builds and permissions.** The default shell uses `ReadOnlyPanelSession`.
-The controls build uses `ConnectedPanelSession` and checks the current view's
-grants before submitting a device command. Diagnostics offers no commands.
+The controls build uses `HomePanelSession`, which keeps the current view's
+grants. `CommandDesk` in `core/commands.ts` checks them before it submits a device
+command. It loads with the first controls that need it. Diagnostics offers no commands.
 
 **Telemetry.** The collector keeps ten integer aggregates on the device for
 Diagnostics (`tapCount`, `tapP95Ms`, `tapMaxMs`, `longTaskCount`,
@@ -619,9 +641,11 @@ allows 246,000 bytes for the whole package, including the editors for Photos,
 Board, calendars and other cards. Each detail loads on demand. `chunkGroups`
 in `vite.config.ts` puts related sheets in one file, because a file per sheet
 compresses worse and takes more requests. The first tap on a sheet loads the
-shared sheet file and that sheet's group. Rooms, Diagnostics, Theme, the ring,
-cameras, Photos, the Board and the editors keep files of their own. The editors
-use the current wall session and fall back to readings on other browsers.
+shared sheet file, that sheet's group and the one file that holds the styles of
+all sheets. What a press on a card does is in the file `acts`, which the first
+touch loads. Rooms, Diagnostics, Theme, the running timers, the ring and the
+countdown editor keep files of their own. The editors use the current wall session
+and fall back to readings on other browsers.
 The default package ceiling for other callers stays at 150,000 gzip bytes. The CLI accepts
 `--packaged-limit=BYTES` and the Node API accepts
 `checkBundle(directory, { packagedLimit: bytes })`. This setting applies

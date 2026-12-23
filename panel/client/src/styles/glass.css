@@ -9,10 +9,6 @@
   --on-primary: light-dark(#ffffff, #03243b);
   --selected: light-dark(#b9e7fe, #164e66);
   --on-selected: light-dark(#003b5b, #eefaff);
-  --attention: light-dark(#ffe3ae, #67441c);
-  --on-attention: light-dark(#512d04, #ffe7c1);
-  --error: light-dark(#ffd5dc, #732b41);
-  --on-error: light-dark(#7c0c2c, #ffe4ed);
   --card: 18px;
   --control: 14px;
 }

@@ -145,7 +145,7 @@ export interface Entry {
   night?: boolean
   /** When the source last answered, such as Updated 6 AM, once that is too long ago to be current. */
   old?: string
-  /** The hours ahead, the wind and the credit, checked by the weather sheet that shows them. */
+  /** The hours ahead, the wind and pressure, and the credit, checked by the weather sheet that shows them. */
   more?: unknown
   notices?: readonly Notice[]
   /** True while the publisher reports its Home rotation as paused. Read only beside a valid list. */
@@ -259,9 +259,24 @@ function isSchoolCard(card: unknown): card is SchoolCard {
       Array.isArray(row.icons) && row.icons.every((icon) => isText(icon, 24)))
 }
 
-const conditions = new Set([
-  'clear-night', 'cloudy', 'exceptional', 'fog', 'hail', 'lightning', 'lightning-rainy',
-  'partlycloudy', 'pouring', 'rainy', 'snowy', 'snowy-rainy', 'sunny', 'windy', 'windy-variant',
+/** Home Assistant's weather conditions and their names. The gateway sends no other one in a forecast. */
+export const CONDITIONS: ReadonlyMap<string, string> = new Map([
+  ['clear-night', 'Clear night'],
+  ['cloudy', 'Cloudy'],
+  ['exceptional', 'Exceptional'],
+  ['fog', 'Fog'],
+  ['hail', 'Hail'],
+  ['lightning', 'Lightning'],
+  ['lightning-rainy', 'Lightning and rain'],
+  ['partlycloudy', 'Partly cloudy'],
+  ['partlycloudy-night', 'Partly cloudy'],
+  ['pouring', 'Pouring'],
+  ['rainy', 'Rainy'],
+  ['snowy', 'Snowy'],
+  ['snowy-rainy', 'Snow and rain'],
+  ['sunny', 'Sunny'],
+  ['windy', 'Windy'],
+  ['windy-variant', 'Windy and cloudy'],
 ])
 
 /** Weather measurements share the scale supplied by their own source. Never convert or infer it. */
@@ -284,7 +299,7 @@ function dailyForecast(raw: unknown): ForecastDay[] | undefined {
     if (!isModel(row)) return
     const { date, condition, high, low, precipitation, amount } = row
     if (!isText(date, 10) || calendarInstant(date) === null || date <= previous) return
-    if (condition !== null && (!isText(condition, 24) || !conditions.has(condition))) return
+    if (condition !== null && (!isText(condition, 24) || !CONDITIONS.has(condition))) return
     if (!bounded(high, -1000, 1000) || !bounded(low, -1000, 1000) || !bounded(precipitation, 0, 100)) return
     days.push({ date, condition: condition ?? '', high, low, precipitation, ...(isText(amount, 12) && { amount }) })
     previous = date
@@ -744,6 +759,13 @@ export function healthReadings(entries: readonly Entry[], now: number, offline: 
   return !offline && beat && describe(beat, now).tone === 'idle'
     ? entries
     : entries.map((row) => isCheck(row) ? { ...row, state: null, healthReport: undefined } : row)
+}
+
+/** The state on a half-width Health card. Nothing is well until every check says so, AppDaemon's own status too. */
+export function healthFact(entries: readonly Entry[]): string {
+  const off = entries.filter((row) => isCheck(row) && row.state !== 'ok')
+  const bad = off.filter((row) => row.state && row.kind !== 'appdaemon').length
+  return bad ? `${bad} failing` : off[0] ? 'Unknown' : 'All OK'
 }
 
 /** The largest whole unit of a time, as the original health card counts: 40s, 12m, 3h or 2d. */

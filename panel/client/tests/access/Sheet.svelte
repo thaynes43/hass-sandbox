@@ -1,6 +1,6 @@
 <script lang="ts">
   import AccessDetail from '../../src/views/AccessDetail.svelte'
-  import type { PanelSession } from '../../src/core/session.ts'
+  import type { PanelSession } from '../../src/core/commands.ts'
   import type { Readable } from '../../src/core/store.ts'
   import type { Entry } from '../../src/core/view-model.ts'
   import { DEFAULT_LABELS, isEnabled, readAccess, type AccessKind } from './access-control.ts'
@@ -25,8 +25,11 @@
   <main>
     <section class="home">
       <div class="detail" data-testid="detail">
+        <!-- The same frame as Detail.svelte: a sheet over Home with its handle and title row. -->
+        <button type="button" class="sheet-handle" aria-label="Dismiss details"><span></span></button>
         <div class="line">
-          <h1 class="grow">{kind === 'lock' ? 'Locks' : 'Garage'}</h1>
+          <button type="button" class="chip close">Close</button>
+          <h1 class="grow ell">{kind === 'lock' ? 'Locks' : 'Garage'}</h1>
         </div>
         <AccessDetail entries={[entry]} {group} now={0}>
           {#snippet adjustments(tile)}

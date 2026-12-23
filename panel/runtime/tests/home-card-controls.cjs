@@ -141,25 +141,23 @@ async function timer(wall, spectator, send) {
   await checkCard(wall, 'timer', 'timers', body => body.op === 'read' ? { slots } : 409, async calls => {
     await id('timer1-cancel').tap()
     await id('timer1-note').filter({ hasText: 'Tap again to cancel' }).waitFor()
-    assert.deepEqual(calls(), [read])
-    await Promise.all([
-      wall.page.waitForResponse(response =>
-        response.url().endsWith('/assets/card-actions') && response.request().postDataJSON().body.op === 'read'),
-      id('timer1-cancel').tap(),
-    ])
+    assert.deepEqual(calls(), [], 'nothing is asked before a press is to be sent')
+    await id('timer1-cancel').tap()
     await id('timer1-note').filter({ hasText: 'Timer changed. Check it and try again.' }).waitFor()
     await wall.page.locator('[data-testid="timer1-cancel"]:enabled').waitFor()
-    assert.deepEqual(calls(), [read, { op: 'cancel', slot: 1, episode }, read])
+    assert.deepEqual(calls(), [read, { op: 'cancel', slot: 1, episode }])
   })
 }
 
 /** The row on Home: every tap is sent once and in order, however fast, and Cancel takes two taps. */
 async function homeTimer({ id, page }, slots, start) {
   const sent = []
+  let asked = 0
   let held
   let episode = slots[0].episode
   const intercept = async route => {
-    const { body } = route.request().postDataJSON()
+    const { name, body } = route.request().postDataJSON()
+    if (name === 'timer') asked += 1
     if (body.op !== 'read') sent.push(body)
     // The first answer waits until the taps after it are made.
     if (sent.length === 1 && !held) await new Promise(resolve => { held = resolve })
@@ -171,8 +169,10 @@ async function homeTimer({ id, page }, slots, start) {
     await start()
     const add = id('timer1-tile-add')
     await page.locator('[data-testid="timer1-tile-add"]:enabled').waitFor()
+    assert.equal(asked, 0, 'the buttons are there without a question')
+    // The code that sends loads with the first of these.
     for (let taps = 0; taps < 3; taps += 1) await add.tap()
-    assert.match(await add.innerText(), /\+3 min/)
+    await add.filter({ hasText: '+3 min' }).waitFor()
     await id('timer1-tile-cancel').tap()
     assert.match(await id('timer1-tile-cancel').innerText(), /Tap again/)
     assert.equal(sent.length, 1, 'one request at a time')
@@ -244,18 +244,17 @@ async function alarm(wall, spectator, send) {
     await page.locator('[data-testid="timer3-stop"]:enabled').waitFor()
     await back(wall)
     await stop.waitFor()
-    // The card keeps its reading under the sheet, so it asks nothing again.
-    assert.deepEqual(calls.map(call => call.payload.body), [read, read], 'opening and closing details never writes')
+    assert.deepEqual(calls, [], 'opening and closing details asks and writes nothing')
     await stop.tap()
     await stop.filter({ hasText: 'Timer changed' }).waitFor()
     assert.equal(await id('detail').count(), 0, 'a single Stop tap stays on Home')
     const write = { op: 'stop', slot: 3, episode }
-    assert.deepEqual(calls.map(call => call.payload.body), [read, read, write, read])
+    assert.deepEqual(calls.map(call => call.payload.body), [read, write])
     // A fresh tap on a valid ring sends one more stop. The report remains
     // visible and disabled until the authoritative indicator turns off.
     await stop.tap()
     await page.locator('[data-testid="timer3-tile-stop"]:disabled[aria-busy="false"]').waitFor()
-    const bodies = [read, read, write, read, write]
+    const bodies = [read, write, read, write]
     assert.deepEqual(calls, bodies.map(body => ({ method: 'POST', epoch, payload: { name: 'timer', body } })))
     assert.deepEqual(viewerRequests, [], 'ringing gives a viewer no controls or permission reads')
     await send('week silence')
@@ -286,6 +285,43 @@ async function notices(wall) {
     await id('notice-action-note').filter({ hasText: 'The display changed first, so nothing was sent.' }).waitFor()
     assert.deepEqual(calls(), [read, read, hold, release, read, hold, { op: 'dismiss', notice: notice.token }, release])
   })
+}
+
+// Home's button means the notice on screen. The publisher's newest can still be waiting for its picture.
+async function lateNotice(wall, send) {
+  const { id, page } = wall
+  const art = '**/assets/art/*'
+  const shown = id('group-notifications').locator('[aria-hidden=false] [data-testid=notice-glance]')
+  const calls = []
+  const intercept = route => {
+    const { name, body } = route.request().postDataJSON()
+    if (name === 'notice') calls.push(body)
+    return route.fulfill({ json: {} })
+  }
+  const never = () => {}
+  await shown.filter({ hasText: 'Recycling day' }).waitFor()
+  await page.route(art, never)
+  await page.route(endpoint, intercept)
+  try {
+    const asked = page.waitForRequest(request => request.url().includes('/assets/art/'))
+    await send('week notice_new')
+    await asked
+    // Long enough for a card that goes by the publisher to take the new one for settled.
+    await page.waitForTimeout(1000)
+    assert.equal((await shown.innerText()).trim(), 'Recycling day')
+    const sent = page.waitForRequest(request => request.url().endsWith('/assets/card-actions') && request.postDataJSON().name === 'notice')
+    await id('notice-clear').tap()
+    // The request event can come before the route above has noted the call. Its answer cannot.
+    await (await sent).response()
+    assert.deepEqual(calls, [{ op: 'clear', text: 'Recycling day', createdAt: null }])
+    // News does not wait for its picture for long. This one never comes, and the words do.
+    await shown.filter({ hasText: 'Side gate open' }).waitFor({ timeout: 4000 })
+    assert.equal(await id('group-notifications').locator('[aria-hidden=false] img').count(), 0)
+  } finally {
+    await page.unroute(endpoint, intercept)
+    await page.unroute(art, never)
+    await send('week notice_restore')
+  }
 }
 
 async function movies(wall) {
@@ -386,6 +422,11 @@ async function calendar(wall) {
     await browser.getByText(/Calendar changed or event already exists/).waitFor()
     assert.deepEqual(calls().slice(3), [{ ...bounds, op: 'delete', source: 'family', revision: selected, confirm: true }])
     assert.equal(await id('calendar-submit').count(), 0)
+    // The refusal hides the open day, so the arrows must load dates again instead of moving that day.
+    await button(browser, 'Next').tap()
+    await id('calendar-day-2028-02-29').waitFor()
+    assert.deepEqual(calls().slice(4), [{ ...read, start: '2028-02-27', end: '2028-04-02' }])
+    assert.equal(await browser.getByText(/Calendar changed or event already exists/).count(), 0)
   })
 }
 
@@ -433,7 +474,8 @@ async function musicLauncher({ id, page }, scope, name) {
   assert.equal(page.frames().length, 1)
 }
 
-// Every control on the front card, with a speaker that answers when the test lets it.
+// Every control on the front card, with a speaker that answers when the test lets it. This takes a
+// page of its own: a sheet or a timer loads the same code, and a page loads a module only once.
 async function speaker(wall) {
   const { id, page, observed } = wall
   const card = id('group-music')
@@ -445,26 +487,70 @@ async function speaker(wall) {
   }
   const change = patch => Object.assign(player, patch, { revision: String(Number(player.revision[0]) + 1).repeat(32) })
   const writes = []
+  let reads = 0
   const intercept = async route => {
     const { name, body } = route.request().postDataJSON()
-    assert.equal(name, 'music')
-    if (body.op === 'read') return route.fulfill({ json: { launcher: musicRoot, players: [player] } })
+    // The timer rows ask the same address on their own.
+    if (name !== 'music') return route.fallback()
+    if (body.op === 'read') {
+      reads++
+      return route.fulfill({ json: { launcher: musicRoot, players: [player] } })
+    }
     writes.push(body)
     await route.fulfill({ json: { sent: true } })
   }
   await page.route(endpoint, intercept)
   try {
-    // Opening and closing the sheet makes the covered card read again.
-    await id('music-glance').locator('.words').tap()
-    await id('detail').waitFor()
-    await back(wall)
     const slider = card.getByTestId('volume-slider')
-    await card.locator('[data-testid="volume-slider"][aria-valuenow="40"]').waitFor()
+    // Until a finger lands, the card draws Home's own reading and asks nothing.
+    await card.locator('[data-testid="volume-slider"][aria-valuenow="25"][aria-disabled="false"]').waitFor()
+    assert.equal(reads, 0, 'an untouched speaker card sends no request')
+    // The first touch asks for the code that sends. Hold it back: the knob follows the finger all
+    // the same, and of two slides made meanwhile the last one is sent, exactly once.
+    let release
+    const released = new Promise(resolve => { release = resolve })
+    const held = []
+    const hold = async route => {
+      if (route.request().resourceType() !== 'script') return route.fallback()
+      held.push(route.request().url())
+      await released
+      await route.fallback()
+    }
+    await page.route('**/*', hold)
+    const box = await slider.boundingBox()
+    const reach = async (from, to) => {
+      const y = box.y + box.height / 2
+      await page.mouse.move(box.x + box.width * from, y)
+      await page.mouse.down()
+      // Whatever file it is in, the page asks for it now, and so it does not have it yet.
+      for (let wait = 0; !held.length && wait < 20; wait++) await new Promise(resolve => setTimeout(resolve, 100))
+      assert.ok(held.length, 'the first touch asks for the code that sends')
+      await page.mouse.move(box.x + box.width * to, y, { steps: 3 })
+      const level = Number(await slider.getAttribute('aria-valuenow'))
+      assert.ok(Math.abs(level - 100 * to) <= 3, `the knob is under the finger: ${level} at ${100 * to}`)
+      await page.mouse.up()
+      return level
+    }
+    let percent
+    try {
+      await reach(0.6, 0.8)
+      percent = await reach(0.7, 0.55)
+      assert.deepEqual([reads, writes], [0, []], 'the code is not here yet')
+    } finally {
+      release()
+    }
+    await card.locator('[data-testid="volume-slider"][aria-busy="true"]').waitFor()
+    await page.unroute('**/*', hold)
+    for (let wait = 0; !writes.length && wait < 20; wait++) await new Promise(resolve => setTimeout(resolve, 100))
+    assert.deepEqual(writes, [{ op: 'volume', player: player.id, revision: '1'.repeat(32), percent }])
+    assert.equal(await slider.getAttribute('aria-valuenow'), String(percent))
+    change({ percent })
+    await card.locator('[data-testid="volume-slider"][aria-busy="false"]').waitFor()
     for (const key of ['music-previous', 'music-toggle', 'music-next', 'music-mute', 'music-launch', 'volume-slider']) {
       const box = await card.getByTestId(key).boundingBox()
       assert.ok(box.width >= 48 && box.height >= 48, key + ' is a full touch target')
     }
-    await volumeFill(slider, 40)
+    await volumeFill(slider, percent)
     // The level asked for shows at once, marked, and becomes plain only when the speaker reports it.
     await slider.focus()
     await page.keyboard.press('End')
@@ -485,7 +571,7 @@ async function speaker(wall) {
     await card.getByText('Pausing…').waitFor()
     await card.getByText('No confirmation').waitFor({ timeout: 9000 })
     assert.equal(await card.getByTestId('music-toggle').getAttribute('data-operation'), 'pause')
-    assert.deepEqual(writes.map(({ op, percent }) => [op, percent]), [['volume', 100], ['mute', undefined], ['next', undefined], ['pause', undefined]])
+    assert.deepEqual(writes.slice(1).map(body => [body.op, body.percent]), [['volume', 100], ['mute', undefined], ['next', undefined], ['pause', undefined]])
     assert.equal(await id('detail').count(), 0, 'no key opens the sheet')
     await musicLauncher(wall, card, 'Back to Home')
     assert.equal(await id('detail').count(), 0, 'Music Assistant returns to where it was opened')
@@ -559,10 +645,10 @@ async function homeCards(wall, spectator, send) {
   await timer(wall, spectator, send)
   await alarm(wall, spectator, send)
   await notices(wall)
+  await lateNotice(wall, send)
   await movies(wall)
   await calendar(wall)
-  await speaker(wall)
   await music(wall)
 }
 
-module.exports = { homeCards, musicRoot }
+module.exports = { homeCards, musicRoot, speaker }

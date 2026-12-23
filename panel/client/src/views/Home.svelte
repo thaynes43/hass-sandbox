@@ -4,7 +4,7 @@
   import { showsReadings } from '../core/status.ts'
   import ModuleSlot from '../shell/ModuleSlot.svelte'
   import { featureLoader } from '../shell/registry.ts'
-  import { arrange, detail, homeView as view, route, session, slotOrder } from '../shell/runtime.ts'
+  import { arrange, detail, homeHeld, homeView as view, route, session, slotOrder } from '../shell/runtime.ts'
   import StatePane from './StatePane.svelte'
 
   let { slotId }: { slotId: string } = $props()
@@ -51,6 +51,7 @@
 <section
   class="home"
   class:arranging={$arrange.on}
+  class:held={$homeHeld}
   data-view={slotId}
   data-layout={EVERYDAY_LAYOUT.id}
   data-testid="panel-home"
@@ -63,7 +64,7 @@
       {#if Detail}
         <Detail />
       {:else}
-        <div class="detail">
+        <div class="detail wait">
           <div class="line">
             <button type="button" class="chip" onclick={() => detail.set(null)}>Back to Home</button>
             <span role="status">{failed ? 'Could not open this card. Return Home and try again.' : 'Opening…'}</span>
@@ -95,3 +96,13 @@
     </div>
   {/if}
 </section>
+
+<style>
+  /* A lock or door never reads as current before Home itself has sent it again. Nothing moves. */
+  :global {
+    .place { transition: opacity var(--press); }
+    .held .place:has([data-slot='home.locks'], [data-slot='home.garage']) { opacity: 0.5; }
+    /* How long ago is true only of a reading from now. The words keep their room. */
+    .held .beat > span { visibility: hidden; }
+  }
+</style>

@@ -26,9 +26,8 @@ function declarations(root: postcss.Root, property: string, match: (selector: st
 test('every Home card and sheet has the same corner in every palette', () => {
   const own = declarations(stylesheet, 'border-radius', isCard)
   assert.deepEqual(own, [['.group', 'var(--radius)']], 'no card, place or palette sets a corner of its own')
-  for (const name of ['GroupCard', 'TimerAlarm']) {
-    assert.deepEqual(declarations(styleOf(view(name)), 'border-radius', (selector) => /\.(group|cinema|alarm|shared)$/.test(subject(selector))), [], name)
-  }
+  assert.deepEqual(declarations(styleOf(view('GroupCard')), 'border-radius', (selector) => /\.(group|cinema|shared)$/.test(subject(selector))), [])
+  assert.deepEqual(declarations(stylesheet, 'border-radius', (selector) => subject(selector) === '.kt'), [])
   const sheets = declarations(stylesheet, 'border-radius', (selector) => subject(selector) === '.detail').map(([, value]) => value)
   assert.ok(sheets.length && sheets.every((value) => /^var\(--radius\)( var\(--radius\) 0 0)?$/.test(value)), String(sheets))
   // No palette or place may change the card size behind the corner either.

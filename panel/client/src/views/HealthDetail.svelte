@@ -589,8 +589,14 @@
     border-radius: inherit;
   }
 
+  /* The whole tile opens, so the whole tile lights up. */
+  .drill:active:enabled {
+    transform: none;
+    box-shadow: none;
+  }
+
   .drill:active::after {
-    box-shadow: inset 0 0 0 2px var(--primary);
+    background: color-mix(in srgb, currentColor 18%, transparent);
   }
 
   .value {
