@@ -299,7 +299,9 @@ test('every palette defines its own colors once, and sets a meaning only where i
     for (const role of PALETTE_ROLES) {
       assert.match(own[role] ?? '', /^light-dark\(#[0-9a-f]{6}, #[0-9a-f]{6}\)$/, `${id} ${role}`)
     }
-    for (const name of Object.keys(own)) assert.ok([...ROLES, ...ISLAND_NAMES, 'card', 'control'].includes(name), `${id} sets --${name}, which no role names`)
+    for (const name of Object.keys(own)) assert.ok([...ROLES, ...ISLAND_NAMES, 'fault-fill', 'heads', 'card', 'control'].includes(name), `${id} sets --${name}, which no role names`)
+    if ('fault-fill' in own) assert.match(own['fault-fill'] ?? '', /^\d+%$/, id)
+    if ('heads' in own) assert.equal(own.heads, 'band', id)
     assert.match(own.card ?? '', /^\d+px$/, id)
     assert.match(own.control ?? '', /^\d+px$/, id)
   }
@@ -320,15 +322,19 @@ test('every role is a flat color in every palette and mode, and the states and t
 })
 
 test('text meets 4.5:1 on every fill it is drawn on, muted text included, in light and dark', () => {
-  for (const [id, { color }] of palettes) {
+  for (const [id, { color, own }] of palettes) {
     for (const scheme of SCHEMES) {
       const c = (role: string) => color(role, scheme)
       for (const [text, fill] of TEXT_PAIRS) {
         const ratio = contrast(c(text), c(fill))
         assert.ok(ratio >= 4.5, `${id} ${scheme}: ${text} on ${fill} is ${ratio.toFixed(2)}:1`)
       }
-      // A device in fault mixes its fill into the card (DeviceTile), and its words stay readable.
-      assert.ok(contrast(c('on-error'), mix(c('error'), 0.48, c('surface'))) >= 4.5, `${id} ${scheme}: on-error on a faulted tile`)
+      // A device or door in fault mixes its fill into the card (DeviceTile 48%, AccessDetail 50%, unless the
+      // palette sets --fault-fill), and its words stay readable.
+      for (const share of [48, 50]) {
+        const fill = Number.parseInt(own['fault-fill'] ?? `${share}`) / 100
+        assert.ok(contrast(c('on-error'), mix(c('error'), fill, c('surface'))) >= 4.5, `${id} ${scheme}: on-error on a faulted tile`)
+      }
       // The selected outline and the warning fill stand out from the card they sit on or beside.
       assert.ok(contrast(c('primary'), c('surface')) >= 3, `${id} ${scheme}: selected outline`)
       assert.notEqual(c('attention'), c('selected'), `${id} ${scheme}: warning and selected`)
@@ -450,6 +456,11 @@ test('Christmas sets its own states in its first-frame block, and its fault is n
       assert.ok(difference(c('critical'), c(deco)) >= 25, `${scheme}: critical is near ${deco}`)
     }
     assert.ok(difference(c('error'), c('selected')) >= 12, `${scheme}: a fault's fill is near the selected fill`)
+    // A fault's fill is a strong vermilion with light words, apart from the cranberry of the heads and cards.
+    for (const deco of ['primary', 'island-surface']) {
+      assert.ok(difference(c('error'), c(deco)) >= 20, `${scheme}: a fault's fill is near ${deco}`)
+    }
+    assert.ok(contrast(c('on-error'), '#000000') > contrast(c('on-error'), '#ffffff'), `${scheme}: a fault's words are dark`)
     // The ok tick is a Christmas green, a green the card already has: pine in light, a soft pine in dark.
     const [, a, b] = lab(c('ok'))
     assert.ok(a < -15 && b > 0, `${scheme}: ok is not a pine green`)
@@ -532,7 +543,7 @@ test('on a colored card every word, sign and key holds against that card, and th
 test('a dress that puts a surface in its own color-scheme keeps its words and icons readable on it', () => {
   let surfaces = 0
   for (const id of DRESSED) {
-    const palette = palettes.get(id)
+    const palette = palettes.get(id as (typeof PALETTES)[number]['id'])
     assert.ok(palette)
     dressOf(id).walkRules((rule) => {
       const set: Record<string, string> = {}
@@ -552,6 +563,20 @@ test('a dress that puts a surface in its own color-scheme keeps its words and ic
   }
   // Christmas's fir dock is one.
   assert.ok(surfaces >= 1)
+})
+
+test('a palette with banded heads has its dress draw both, a room head and a sheet head', () => {
+  for (const [id, { own }] of palettes) {
+    if (own.heads !== 'band') continue
+    assert.ok(DRESSED.includes(id), id)
+    const drawn: string[] = []
+    dressOf(id).walkRules((rule) => {
+      rule.walkDecls('color-scheme', () => void drawn.push(rule.selector))
+    })
+    assert.ok(drawn.some((selector) => /\.roomhead$/.test(selector)), `${id} draws no room head`)
+    assert.ok(drawn.some((selector) => /> \.line$/.test(selector)), `${id} draws no sheet head`)
+  }
+  assert.equal(palettes.get('christmas')?.own.heads, 'band')
 })
 
 test('a sign a dress paints in its own color keeps 3:1 on every color of the fill it paints under it', () => {

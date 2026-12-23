@@ -245,7 +245,7 @@
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--device-accent) 17%, transparent);
   }
   .active[data-state='unlocked'] { --device-accent: var(--on-attention); }
-  .fault { --device-accent: var(--on-error); background: color-mix(in srgb, var(--error) 48%, var(--surface)); }
+  .fault { --device-accent: var(--on-error); background: color-mix(in srgb, var(--error) var(--fault-fill, 48%), var(--surface)); }
   button { position: relative; display: flex; align-items: center; min-width: 0; min-height: 48px; color: inherit; text-align: left;
     border-radius: inherit; touch-action: pan-y; user-select: none; -webkit-touch-callout: none; }
   /* The whole tile shows a press, at once. Its text and neighbors stay still. */

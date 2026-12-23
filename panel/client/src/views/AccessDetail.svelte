@@ -190,7 +190,7 @@
   .access-card[data-status='locked'], .access-card[data-status='closed'] { --access-accent: var(--ok); }
   .access-card.moving { --access-accent: var(--ink); background: color-mix(in srgb, var(--moving) 45%, var(--surface)); }
   .access-card.warn { --access-accent: var(--on-attention); background: color-mix(in srgb, var(--attention) 42%, var(--surface)); }
-  .access-card.fail { --access-accent: var(--on-error); background: color-mix(in srgb, var(--error) 50%, var(--surface)); }
+  .access-card.fail { --access-accent: var(--on-error); background: color-mix(in srgb, var(--error) var(--fault-fill, 50%), var(--surface)); }
   .access-heading { display: flex; gap: 0.9em; min-width: 0; }
   .access-heading > div { min-width: 0; }
   .access-heading h2 { font: 500 1.15em/1.2 var(--font); }

@@ -88,22 +88,23 @@
   color: #3a2400;
 }
 
+/* A healthy check in the Health sheet is fir on a light fir disc, as on Home. */
+[data-palette='christmas'] .check[data-rank='ok'] .tick { background: light-dark(#cde5d4, #26402f); }
+
 /* Rooms open under a fir head, as the dock tile they come from; sheets under a cranberry one. Snow-white words,
- * gold accents, and the band reaches past the row by a shadow, so nothing in it moves. The calendar keeps its
- * own toolbar, whose chips carry its filters' state. */
+ * gold accents. The band is the row itself, edge to edge with the tiles, and its chips are its pill ends. The
+ * calendar keeps its own toolbar, whose chips carry its filters' state. */
 [data-palette='christmas'] .room .roomhead {
   color-scheme: dark;
   background: #1d4a38;
   color: var(--ink);
-  border-radius: var(--control);
-  box-shadow: 0 0 0 6px #1d4a38;
+  border-radius: var(--pill);
 }
 [data-palette='christmas'] .detail:not(.theme, .cctv, :has(> .browser > .tools)) > .line {
   color-scheme: dark;
   background: #7a1a2d;
   color: var(--ink);
-  border-radius: var(--control);
-  box-shadow: 0 0 0 6px #7a1a2d;
+  border-radius: var(--pill);
 }
 [data-palette='christmas'] .room .roomhead .chip {
   color-scheme: dark;
