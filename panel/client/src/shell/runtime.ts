@@ -5,7 +5,7 @@ import { hrefFor, resolveRoute, type Route } from '../core/router.ts'
 import { ConnectedPanelSession, ReadOnlyPanelSession, type ReadOnlySessionState, type SessionState } from '../core/session.ts'
 import { writable } from '../core/store.ts'
 import { TelemetryCollector, MIN_REPORT_INTERVAL_MS, type Metrics } from '../core/telemetry.ts'
-import { applyTheme, loadTheme, resolveTheme, saveTheme, type ThemeChoice } from '../core/theme.ts'
+import { applyTheme, loadTheme, type ThemeChoice } from '../core/theme.ts'
 import { VersionWatcher, parseVersion, reloadAttemptsFrom, reloadTargetFrom, reloadUrl } from '../core/version.ts'
 import { EMPTY_VIEW, isCountingDown, readView, type EntryCache, type ViewData } from '../core/view-model.ts'
 import { createWsConnect } from '../core/ws-transport.ts'
@@ -45,13 +45,6 @@ export const themeOpen = writable(false)
 /** False once a choice could not be stored: it then lasts until the page is loaded again. */
 export const themeKept = writable(true)
 applyTheme(document.documentElement, theme.get())
-
-export function chooseTheme(change: Partial<ThemeChoice>): void {
-  const next = resolveTheme({ ...theme.get(), ...change })
-  theme.set(next)
-  applyTheme(document.documentElement, next)
-  themeKept.set(saveTheme(storage(), next))
-}
 
 export function openTheme(): void {
   themeOpen.set(true)

@@ -241,6 +241,12 @@ function nestedView(file, node, parents, component) {
     .map(branch => text(branch.test))
   const method = name => component.scripts[0].statements.find(statement =>
     ts.isFunctionDeclaration(statement) && statement.name?.text === name)?.body?.statements ?? []
+  if (file === APP && branches.slice(-2).join() === '$themeOpen,Theme') {
+    const source = component.scripts[0].statements
+    if (source.some(step => ts.isExpressionStatement(step) && compact(step.getText()).startsWith(
+      "$effect(()=>{if(!$themeOpen||Theme)returnletactive=truethemeFailed=falsevoidimport('./views/Theme.svelte').then(module=>{if(active)Theme=module.default}",
+    ))) return 'src/views/Theme.svelte'
+  }
   if (file === GROUP && branches.at(-1) === 'alarm&&timers&&TimerAlarm') {
     const source = component.scripts[0].statements
     if (source.some(step => ts.isExpressionStatement(step) && compact(step.getText()).startsWith(
@@ -468,7 +474,7 @@ function inspectHome(files, components, scripts, report) {
       if (node.type === 'Component') {
         const imported = imports.get(node.name)
         const lazyDetail = file === DETAIL ? lazyDetails.get(node.name) : undefined
-        if ((file === BOARD && node.name === 'Studio') || (file === COUNTDOWN_SETTINGS && node.name === 'CountdownEditor') ||
+        if ((file === APP && node.name === 'Theme') || (file === BOARD && node.name === 'Studio') || (file === COUNTDOWN_SETTINGS && node.name === 'CountdownEditor') ||
             (file === GROUP && node.name === 'TimerAlarm') || (file === ACCESS && node.name === 'CameraDetail')) {
           const target = nestedView(file, node, parents, component)
           if (imported) complain(file, `${node.name} must load on demand`)

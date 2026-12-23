@@ -26,7 +26,19 @@
     version,
     view,
   } from './shell/runtime.ts'
-  import Theme from './views/Theme.svelte'
+  // Keep the editor off the cold Home path. A late import can never reopen it.
+  let Theme = $state.raw<typeof import('./views/Theme.svelte').default>()
+  let themeFailed = $state(false)
+  $effect(() => {
+    if (!$themeOpen || Theme) return
+    let active = true
+    themeFailed = false
+    void import('./views/Theme.svelte').then(
+      module => { if (active) Theme = module.default },
+      () => { if (active) themeFailed = true },
+    )
+    return () => { active = false }
+  })
 
   const live = session.state
   const versionState = version.state
@@ -82,14 +94,6 @@
     if (plain(event) && $route.kind === 'home') dismissLayers()
   }
 
-  // The dock works like a switcher: the room on screen closes back to Home, from its detail too.
-  // Any other room is a plain link, and the address change opens it.
-  function tapRoom(event: Tap, slug: string): void {
-    if (!plain(event) || $route.slug !== slug) return
-    event.preventDefault()
-    goHome()
-  }
-
   // Escape closes the top layer only: the picker, then a detail, then Arrange or the room.
   // A held key repeats, and a repeat closes nothing more.
   function onkeydown(event: Press): void {
@@ -104,9 +108,7 @@
     const current = $route
     const previous = previousRoom
     previousRoom = current.slug
-    if (current.kind === 'room') {
-      void tick().then(() => document.querySelector<globalThis.HTMLElement>('.room [data-sheet-handle]')?.focus({ preventScroll: true }))
-    } else if (previous && current.kind === 'home') {
+    if (previous && current.kind === 'home') {
       void tick().then(() => {
         // Preserve focus when Home itself was selected in the header.
         if (document.activeElement === document.body) {
@@ -226,7 +228,14 @@
       {/key}
     {/if}
     {#if $themeOpen}
-      <Theme onclose={shutTheme} />
+      {#if Theme}
+        <Theme onclose={shutTheme} />
+      {:else}
+        <section class="detail theme" role="status">
+          <button type="button" class="chip" onclick={shutTheme}>Back</button>
+          {themeFailed ? 'Theme unavailable. Close and try again.' : 'Loading themes…'}
+        </section>
+      {/if}
     {/if}
   </main>
 
@@ -236,8 +245,6 @@
         href={hrefFor(`rooms/${slug}`)}
         data-testid="nav-{slug}"
         aria-current={$route.slug === slug ? 'page' : undefined}
-        title={$route.slug === slug ? 'Open. Select again to go Home.' : undefined}
-        onclick={(event) => tapRoom(event, slug)}
       >
         <span><Icon name={slug} /></span>
         <span class="room-label">{slug === 'bed-bath-beyond' ? 'Bed & Bath' : slug === 'driveway-garage' ? 'Drive & Garage' : label}</span>

@@ -60,13 +60,14 @@
 
   async function run(what: string, body: Model, seen: (read: BoardRead) => boolean | Promise<boolean>, done: string, waits = QUICK) {
     if (locked) return false
+    const origin = tab
     busy = what
     note = undefined
     const outcome = await settle(ask, body, seen, waits, () => open)
     if (!open) return false
     if (outcome.read) read = outcome.read
     busy = ''
-    note = outcome.done ? { text: done, bad: false, tab } : { text: explain(outcome.code, body.op), bad: true, tab }
+    note = outcome.done ? { text: done, bad: false, tab: origin } : { text: explain(outcome.code, body.op), bad: true, tab: origin }
     return outcome.done
   }
 

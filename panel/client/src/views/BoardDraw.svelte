@@ -19,7 +19,8 @@
   }
   function draw(event: PointerEvent) {
     if (event.pointerId !== pointer || !area) return
-    for (const { clientX, clientY } of event.getCoalescedEvents?.() ?? [event]) {
+    const points = event.getCoalescedEvents?.()
+    for (const { clientX, clientY } of points?.length ? points : [event]) {
       put(cellAt(clientX, clientY, area.getBoundingClientRect()))
     }
   }

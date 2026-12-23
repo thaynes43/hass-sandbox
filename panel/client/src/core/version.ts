@@ -104,13 +104,13 @@ export function reloadUrl(href: string, target: string, attempt = 1): string {
 export class VersionWatcher {
   readonly state: Readable<VersionState>
 
-  private readonly store
+  readonly #store
   private readonly options: Required<VersionOptions>
-  private readonly startedAt: number
-  private lastActivityAt: number
+  readonly #startedAt: number
+  #lastActivityAt: number
   private timer: ReturnType<typeof setTimeout> | null = null
-  private running = false
-  private reloaded = false
+  #running = false
+  #reloaded = false
 
   constructor(options: VersionOptions) {
     this.options = {
@@ -127,69 +127,69 @@ export class VersionWatcher {
     }
     // An explicit undefined must not erase the default the bound depends on.
     this.options.reloadAttempts = options.reloadAttempts ?? 1
-    this.startedAt = this.options.now()
-    this.lastActivityAt = this.startedAt
-    this.store = writable<VersionState>({ current: options.current, served: null, updateAvailable: false })
-    this.state = this.store
+    this.#startedAt = this.options.now()
+    this.#lastActivityAt = this.#startedAt
+    this.#store = writable<VersionState>({ current: options.current, served: null, updateAvailable: false })
+    this.state = this.#store
   }
 
   start(): void {
-    if (this.running) return
-    this.running = true
-    void this.poll()
+    if (this.#running) return
+    this.#running = true
+    void this.#poll()
   }
 
   stop(): void {
-    this.running = false
+    this.#running = false
     if (this.timer !== null) clearTimeout(this.timer)
     this.timer = null
   }
 
   /** Call on user input. It only records a timestamp, so it is cheap on every tap. */
   noteActivity(): void {
-    this.lastActivityAt = this.options.now()
+    this.#lastActivityAt = this.options.now()
   }
 
   private schedule(run: () => void, delay: number): void {
-    if (!this.running) return
+    if (!this.#running) return
     this.timer = setTimeout(() => {
       this.timer = null
       run()
     }, delay)
   }
 
-  private async poll(): Promise<void> {
+  async #poll(): Promise<void> {
     let served: string | null
     try {
       served = await this.options.fetchVersion()
     } catch {
       served = null
     }
-    if (!this.running) return
+    if (!this.#running) return
     const { current, pollMs } = this.options
     if (served !== null) {
-      this.store.set({ current, served, updateAvailable: served !== current })
+      this.#store.set({ current, served, updateAvailable: served !== current })
       if (served !== current) {
-        const attempt = this.nextAttempt(served)
+        const attempt = this.#nextAttempt(served)
         // The retries for this version are used up: keep polling and stay put.
         // A different version is new information and starts again at one.
         if (attempt !== null) {
           // The first reload for a version only waits for idle. A retry also
           // waits out its delay, and this fresh read is what says it is still due.
-          const wait = attempt === 1 ? 0 : this.startedAt + this.retryDelay(attempt) - this.options.now()
+          const wait = attempt === 1 ? 0 : this.#startedAt + this.#retryDelay(attempt) - this.options.now()
           // The read that just finished is what makes this target current. Idle
           // and busy are judged here, after the fetch, never from before it.
-          if (wait <= 0) this.reloadWhenIdle(served, attempt, true)
-          else this.schedule(() => void this.poll(), Math.min(wait, pollMs))
+          if (wait <= 0) this.#reloadWhenIdle(served, attempt, true)
+          else this.schedule(() => void this.#poll(), Math.min(wait, pollMs))
           return
         }
       }
     }
-    this.schedule(() => void this.poll(), pollMs)
+    this.schedule(() => void this.#poll(), pollMs)
   }
 
   /** The number the next reload for `served` would carry, or null when none is left. */
-  private nextAttempt(served: string): number | null {
+  #nextAttempt(served: string): number | null {
     const { reloadedFor, reloadAttempts, maxReloadAttempts } = this.options
     if (served !== reloadedFor) return 1
     // A count that is not a positive integer cannot be trusted to bound anything.
@@ -198,7 +198,7 @@ export class VersionWatcher {
   }
 
   /** How long a page opened by attempt `attempt - 1` waits before making `attempt`. */
-  private retryDelay(attempt: number): number {
+  #retryDelay(attempt: number): number {
     const { retryBaseMs, retryCapMs } = this.options
     return Math.min(retryCapMs, retryBaseMs * 2 ** Math.min(attempt - 2, 16))
   }
@@ -212,18 +212,18 @@ export class VersionWatcher {
    * read decides again from the start: the version, the attempt and its delay,
    * then activity and pending work as they are after the fetch.
    */
-  private reloadWhenIdle(target: string, attempt: number, fresh: boolean): void {
-    if (this.reloaded) return
-    const remaining = this.options.idleMs - (this.options.now() - this.lastActivityAt)
+  #reloadWhenIdle(target: string, attempt: number, fresh: boolean): void {
+    if (this.#reloaded) return
+    const remaining = this.options.idleMs - (this.options.now() - this.#lastActivityAt)
     if (remaining > 0) {
-      this.schedule(() => this.reloadWhenIdle(target, attempt, false), Math.max(remaining, 1000))
+      this.schedule(() => this.#reloadWhenIdle(target, attempt, false), Math.max(remaining, 1000))
     } else if (this.options.isBusy()) {
-      this.schedule(() => this.reloadWhenIdle(target, attempt, false), this.options.busyRecheckMs)
+      this.schedule(() => this.#reloadWhenIdle(target, attempt, false), this.options.busyRecheckMs)
     } else if (!fresh) {
-      void this.poll()
+      void this.#poll()
     } else {
-      this.reloaded = true
-      this.running = false
+      this.#reloaded = true
+      this.#running = false
       this.options.reload(target, attempt)
     }
   }

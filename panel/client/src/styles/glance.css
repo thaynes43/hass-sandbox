@@ -46,6 +46,12 @@
 .home .place > .group:not([aria-disabled], [data-arr]):active {
   box-shadow: 0 0 0 2px var(--primary);
 }
+.home .place[data-place='6'] > .group[data-slot='home.climate'] {
+  padding-block: clamp(2px, calc(1vh - 5px), 5px);
+  gap: 0;
+  justify-content: safe center;
+}
+.home .place[data-place='6'] > .group[data-slot='home.climate'] > .head { margin: 0; }
 .home .place[data-place='6'] > .group,
 .home .place[data-keep='schedule'] > .group {
   padding-block: 5px;

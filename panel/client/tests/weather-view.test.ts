@@ -373,8 +373,9 @@ test('weather keeps one native tap and keyboard target, with Back and Close in d
   for (const key of ['Enter', ' ']) assert.equal(keyStep({ key }), 0)
   const sheet = source('src/views/Detail.svelte')
   assert.match(sheet, /homeGroup === 'weather' && WeatherDetail && entries.some\(\(entry\) => entry.forecast\?\.length\)\}\s*<WeatherDetail \{entries\} now=\{\$now\}/)
-  assert.match(sheet, /data-testid="back" onclick=\{\(\) => detail.set\(null\)\}/)
-  assert.match(sheet, /aria-label="Close" onclick=\{\(\) => detail.set\(null\)\}/)
+  assert.match(sheet, /data-testid="back" data-sheet-close/)
+  assert.match(sheet, /aria-label="Close" data-sheet-close/)
+  assert.match(sheet, /sheet\(sheetNode, \{ close: \(\) => detail\.set\(null\)/)
 })
 
 test('the glance keeps icons and words inside the card button and the detail keeps its hooks', () => {

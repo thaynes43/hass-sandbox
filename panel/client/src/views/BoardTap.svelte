@@ -9,13 +9,24 @@
   let armed = $state.raw(false)
   const { press, move, cancel, keyPress, invoke } = devicePress()
 
-  function tap() {
-    if (confirm && !armed) armed = true
-    else {
-      armed = false
-      act()
+  // Discard a held press if its operation changed or its confirmation expired.
+  function action() {
+    const handle = act, prompt = confirm, previous = armed, shown = text
+    return () => {
+      if (disabled || handle !== act || confirm !== prompt || text !== shown || armed !== previous) return
+      if (prompt && !previous) armed = true
+      else {
+        armed = false
+        handle()
+      }
     }
   }
+  $effect(() => {
+    void act
+    void confirm
+    void text
+    armed = false
+  })
   $effect(() => {
     if (disabled) armed = false
     if (!armed) return
@@ -26,6 +37,6 @@
 
 <button type="button" class="chip" class:primary={main && !armed} class:fail={armed} {disabled}
   aria-label={armed ? confirm : label}
-  onpointerdown={event => press(event, tap)} onpointermove={move} onpointercancel={cancel}
-  onkeydown={event => keyPress(event, tap)} onblur={event => { cancel(event); armed = false }}
-  onclick={event => invoke(event, tap)}>{armed ? confirm : text}</button>
+  onpointerdown={event => press(event, action())} onpointermove={move} onpointercancel={cancel}
+  onkeydown={event => keyPress(event, action())} onblur={event => { cancel(event); armed = false }}
+  onclick={event => invoke(event, action())}>{armed ? confirm : text}</button>

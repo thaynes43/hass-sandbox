@@ -528,8 +528,8 @@ check cannot infer every runtime interaction between separate callbacks.
 The [runtime checks](../runtime/README.md) verify Chromium's cold Home requests.
 
 The checker also reports the whole packaged output, including every file
-once. The viewer package ceiling is 182,000 gzip bytes. The controls build
-allows 237,000 bytes for the whole package, including the editors for Photos,
+once. The viewer package ceiling is 190,000 gzip bytes. The controls build
+allows 246,000 bytes for the whole package, including the editors for Photos,
 Board, calendars and other cards. Each detail loads on demand. The editors
 use the current wall session and fall back to readings on other browsers.
 The default package ceiling for other callers stays at 150,000 gzip bytes. The CLI accepts

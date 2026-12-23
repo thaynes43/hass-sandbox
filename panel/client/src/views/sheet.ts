@@ -46,6 +46,7 @@ function exitPicture(node: HTMLElement, reduce: boolean, state?: Readable<Lifeti
   }
   picture.setAttribute('inert', '')
   const style = getComputedStyle(node)
+  picture.style.setProperty('--sheet-pad', style.getPropertyValue('--sheet-pad'))
   Object.assign(picture.style, {
     position: 'fixed', inset: 'auto', top: `${rect.top}px`, left: `${rect.left}px`,
     width: `${rect.width}px`, height: `${rect.height}px`, maxWidth: 'none', maxHeight: 'none',
@@ -87,7 +88,9 @@ function exitPicture(node: HTMLElement, reduce: boolean, state?: Readable<Lifeti
     if (next.denied || (next.requestedViewId === opening.requestedViewId &&
       (next.epoch !== opening.epoch || next.available !== opening.available || next.grants !== opening.grants))) remove()
   })
-  shield.addEventListener('animationend', event => { if (event.target === shield) remove() })
+  const finished = (event: AnimationEvent) => { if (event.target === shield) remove() }
+  shield.addEventListener('animationend', finished)
+  shield.addEventListener('animationcancel', finished)
 }
 
 export function sheet(node: HTMLElement, initial: Options) {

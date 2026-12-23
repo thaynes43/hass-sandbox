@@ -100,72 +100,72 @@ function usable(value: number): boolean {
 }
 
 export class TelemetryCollector {
-  private readonly now: () => number
-  private readonly minIntervalMs: number
-  private lastReportAt = Number.NEGATIVE_INFINITY
+  readonly #now: () => number
+  readonly #minIntervalMs: number
+  #lastReportAt = Number.NEGATIVE_INFINITY
 
-  private tapSamples: number[] = []
-  private tapCount = 0
-  private tapMax = 0
-  private longTaskCount = 0
-  private longTaskMax = 0
-  private longTaskTotal = 0
-  private heapUsed: number | null = null
-  private reconnectCount = 0
-  private reconnectMax = 0
-  private reconnectTotal = 0
+  #tapSamples: number[] = []
+  #tapCount = 0
+  #tapMax = 0
+  #longTaskCount = 0
+  #longTaskMax = 0
+  #longTaskTotal = 0
+  #heapUsed: number | null = null
+  #reconnectCount = 0
+  #reconnectMax = 0
+  #reconnectTotal = 0
 
   constructor(options: { now?: () => number; minIntervalMs?: number } = {}) {
-    this.now = options.now ?? Date.now
-    this.minIntervalMs = options.minIntervalMs ?? MIN_REPORT_INTERVAL_MS
+    this.#now = options.now ?? Date.now
+    this.#minIntervalMs = options.minIntervalMs ?? MIN_REPORT_INTERVAL_MS
   }
 
   get sampleCount(): number {
-    return this.tapSamples.length
+    return this.#tapSamples.length
   }
 
   /** Tap to next paint, in milliseconds. */
   recordTap(ms: number): void {
     if (!usable(ms)) return
-    this.tapCount += 1
-    this.tapMax = Math.max(this.tapMax, ms)
+    this.#tapCount += 1
+    this.#tapMax = Math.max(this.#tapMax, ms)
     // A fixed ring keeps memory and the percentile cost bounded.
-    if (this.tapSamples.length < MAX_SAMPLES) this.tapSamples.push(ms)
-    else this.tapSamples[this.tapCount % MAX_SAMPLES] = ms
+    if (this.#tapSamples.length < MAX_SAMPLES) this.#tapSamples.push(ms)
+    else this.#tapSamples[this.#tapCount % MAX_SAMPLES] = ms
   }
 
   recordLongTask(ms: number): void {
     if (!usable(ms)) return
-    this.longTaskCount += 1
-    this.longTaskMax = Math.max(this.longTaskMax, ms)
-    this.longTaskTotal += ms
+    this.#longTaskCount += 1
+    this.#longTaskMax = Math.max(this.#longTaskMax, ms)
+    this.#longTaskTotal += ms
   }
 
   recordHeap(bytes: number): void {
-    if (usable(bytes)) this.heapUsed = bytes
+    if (usable(bytes)) this.#heapUsed = bytes
   }
 
   recordReconnect(ms: number): void {
     if (!usable(ms)) return
-    this.reconnectCount += 1
-    this.reconnectMax = Math.max(this.reconnectMax, ms)
-    this.reconnectTotal += ms
+    this.#reconnectCount += 1
+    this.#reconnectMax = Math.max(this.#reconnectMax, ms)
+    this.#reconnectTotal += ms
   }
 
   snapshot(): Metrics {
-    const sorted = [...this.tapSamples].sort((a, b) => a - b)
+    const sorted = [...this.#tapSamples].sort((a, b) => a - b)
     const p95 = sorted.length ? sorted[Math.max(0, Math.ceil(sorted.length * 0.95) - 1)] : 0
     return sanitizeMetrics({
-      tapCount: this.tapCount,
+      tapCount: this.#tapCount,
       tapP95Ms: p95,
-      tapMaxMs: this.tapMax,
-      longTaskCount: this.longTaskCount,
-      longTaskMaxMs: this.longTaskMax,
-      longTaskTotalMs: this.longTaskTotal,
-      heapUsedBytes: this.heapUsed ?? undefined,
-      reconnectCount: this.reconnectCount,
-      reconnectMaxMs: this.reconnectMax,
-      reconnectTotalMs: this.reconnectTotal,
+      tapMaxMs: this.#tapMax,
+      longTaskCount: this.#longTaskCount,
+      longTaskMaxMs: this.#longTaskMax,
+      longTaskTotalMs: this.#longTaskTotal,
+      heapUsedBytes: this.#heapUsed ?? undefined,
+      reconnectCount: this.#reconnectCount,
+      reconnectMaxMs: this.#reconnectMax,
+      reconnectTotalMs: this.#reconnectTotal,
     })
   }
 
@@ -175,20 +175,20 @@ export class TelemetryCollector {
    * `send` receives the full aggregates; the session maps them to wire fields.
    */
   flush(send: (metrics: Metrics) => boolean): boolean {
-    const now = this.now()
-    if (now - this.lastReportAt < this.minIntervalMs) return false
+    const now = this.#now()
+    if (now - this.#lastReportAt < this.#minIntervalMs) return false
     if (!send(this.snapshot())) return false
-    this.lastReportAt = now
-    this.tapSamples = []
-    this.tapCount = 0
-    this.tapMax = 0
-    this.longTaskCount = 0
-    this.longTaskMax = 0
-    this.longTaskTotal = 0
-    this.heapUsed = null
-    this.reconnectCount = 0
-    this.reconnectMax = 0
-    this.reconnectTotal = 0
+    this.#lastReportAt = now
+    this.#tapSamples = []
+    this.#tapCount = 0
+    this.#tapMax = 0
+    this.#longTaskCount = 0
+    this.#longTaskMax = 0
+    this.#longTaskTotal = 0
+    this.#heapUsed = null
+    this.#reconnectCount = 0
+    this.#reconnectMax = 0
+    this.#reconnectTotal = 0
     return true
   }
 }
