@@ -875,6 +875,9 @@ export function inspectPanel(files) {
   const scripts = new Map([...files].filter(([file]) => /\.[cm]?[jt]sx?$/.test(file))
     .map(([file, source]) => [file, script(source, file)]))
   const home = inspectHome(files, components, scripts, report)
+  // Controls that stay on a held Home follow one flag. Only the grants of Home's own answer set it.
+  const acts = [...files].flatMap(([file, source]) => [...source.matchAll(/\bhomeActs\.(?:set|update)\(.*/g)].map(([call]) => `${file} ${call}`))
+  if (files.has(RUNTIME) && acts.join() !== RUNTIME + ' homeActs.set(!!grants(state)?.length)') report('R11', RUNTIME, 'homeActs must follow the grants alone')
 
   const styles = [...files].filter(([file]) => file.endsWith('.css'))
   for (const [file, { ast, source }] of components) {
