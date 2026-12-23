@@ -103,8 +103,9 @@ function previewStyle(file, owner, directive) {
       (classes(owner).includes('deck-slide') && directive === "style:translate='{place(slide)*100}%'")
   }
   // Where a state began and ended in the day, an hour's name and the finger: fixed boxes placed once, not moved.
+  // A state's color is a role of the theme, which the gateway names (test_history_view.py).
   if (file === HISTORY && owner.name === 'span') {
-    return ["style:left='{left}%'", "style:width='{width}%'", "style:left='{place}%'",
+    return ["style:left='{left}%'", "style:width='{width}%'", "style:left='{place}%'", "style:background='{fill}'", "style:color='{ink}'",
       ...classes(owner).includes('finger') ? ["style:left='{touched}%'"] : []].includes(directive)
   }
   // How much of a timer is over: a bar drawn by transform alone.

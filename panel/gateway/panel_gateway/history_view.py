@@ -7,14 +7,15 @@ writes, and the words for a state are those of the device's tile (``room_glance`
 * ``note``: the lowest and highest reading, what the changes add up to or that there is none, and how
   long ago the device changed.
 * ``line``: up to three paths in a 300 by 100 box: the area, the line and a thermostat's targets.
-* ``bars``: ``[left, width, look, word]`` for each state. A narrow one has no word, and a rest
+* ``bars``: ``[left, width, fill, word, ink]`` for each state. A narrow one has no word, and a rest
   without one is left out, as it looks like the bar behind it.
 * ``marks``: ``[place, hour]`` at 12 and 6 on the clock.
 * ``points``: ``[end, text]`` in order: what a finger reads that is before ``end``.
-* ``rows``: ``[look, word, when]`` for each change, the newest first.
+* ``rows``: ``[fill, word, when]`` for each change, the newest first.
 
-A look is ``idle`` for a rest, ``na`` for no state, ``warm`` and ``cool`` for what a thermostat does,
-and ``s0`` to ``s3`` for every other word, in the order they came.
+A fill and the ink on it are roles of the display's theme (``LOOKS``): ``idle`` for a rest, ``na`` for no
+state, ``warm`` and ``cool`` for what a thermostat does, and ``s0`` to ``s3`` for every other word, in the
+order they came.
 """
 
 from __future__ import annotations
@@ -39,6 +40,13 @@ _SKIES = {
     "snowy-rainy": "Snow and rain", "windy-variant": "Windy and cloudy",
 }
 _ACTS = {"heating": "warm", "preheating": "warm", "cooling": "cool"}
+_INK, _PAPER = "var(--ink)", "var(--surface)"
+LOOKS = {
+    "s0": ("var(--primary)", _PAPER), "warm": ("var(--warm)", _PAPER), "cool": ("var(--cool)", _PAPER), "idle": ("var(--high)", _INK),
+} | {
+    look: (f"color-mix(in oklab, var(--{role}) {part}%, {_PAPER})", ink)
+    for look, role, part, ink in (("s1", "primary", 40, _INK), ("s2", "primary", 72, _PAPER), ("s3", "primary", 24, _INK), ("na", "muted", 34, _INK))
+}
 WIDE = 12  # percent of the bar that has room for a word
 
 Say = Callable[[str], tuple[str, str]]
@@ -184,7 +192,7 @@ def _note(text: str, changed: int | None, now: float) -> str:
 
 def messages(day: Day, now: float, *, changed: int | None) -> dict[str, Any]:
     """The day of the Vestaboard: its rows carry the 132 cells of each frame. A bar of frames says nothing."""
-    rows = [("none", word or "Not reported", when) for word, when in _changes(day, _parts(day, now - day.start), now)]
+    rows = [("", word or "Not reported", when) for word, when in _changes(day, _parts(day, now - day.start), now)]
     known = any(word for _, word in day.runs)
     note = _count(len(rows), "message") if rows else "No new messages" if known else "No messages recorded"
     return {"note": _note(note, changed, now), "rows": rows}
@@ -213,9 +221,9 @@ def picture(day: Day, say: Say, unit: str, now: float, *, changed: int | None, f
     shade = 0
     for _, _, word in parts:
         if word is not None and word not in told:
-            text, tone = say(word)
+            name, tone = say(word)
             # The display takes a text of CELLS characters for a frame of the Board.
-            told[word] = text if len(text) < CELLS else text[: CELLS - 2] + "…", tone
+            told[word] = name if len(name) < CELLS else name[: CELLS - 2] + "…", tone
             looks[word] = tone if tone != "on" else _ACTS.get(word) or f"s{shade % 4}"
             shade += looks[word].startswith("s")
 
@@ -223,6 +231,8 @@ def picture(day: Day, say: Say, unit: str, now: float, *, changed: int | None, f
         (percent(begin), percent(end - begin), looks[word], told[word][0] if percent(end - begin) > WIDE else "")
         for begin, end, word in parts
     ]
+    # Rests first: a short outage or change lies over them and stays visible.
+    bars.sort(key=lambda bar: {"idle": 0, "na": 1}.get(bar[2], 2))
     note = ""
     busy = [(end - begin, word) for begin, end, word in parts if looks[word] not in ("idle", "na")]
     if seen:
@@ -255,9 +265,8 @@ def picture(day: Day, say: Say, unit: str, now: float, *, changed: int | None, f
         begin = edge
     return answer | {
         "note": _note(note, changed, now),
-        # Rests first: a short outage or change lies over them and stays visible.
-        "bars": sorted((bar for bar in bars if bar[2] != "idle" or bar[3]), key=lambda bar: {"idle": 0, "na": 1}.get(bar[2], 2)),
+        "bars": [(left, width, LOOKS[look][0], word, LOOKS[look][1]) for left, width, look, word in bars if look != "idle" or word],
         "marks": hours(day.start, day.start + span),
         "points": points,
-        "rows": [(looks[word], told[word][0], when) for word, when in _changes(day, parts, now)],
+        "rows": [(LOOKS[looks[word]][0], told[word][0], when) for word, when in _changes(day, parts, now)],
     }

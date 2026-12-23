@@ -233,7 +233,6 @@
         <FactCard {entry} now={$now} />
         {#if entry.boardFrame}
           <article class="card"><BoardFrame frame={entry.boardFrame} /></article>
-          <History {entry} />
         {/if}
         {#if entry.photoRevision}
           <article class="card portrait"><PhotoGlance {entry} /></article>
@@ -241,6 +240,7 @@
       {:else}
         <p class="card muted">This is no longer reported.</p>
       {/each}
+      {#if board?.boardFrame}<div class="empty"><History entry={board} /></div>{/if}
     </div>
   {/if}
   {#snippet failed(error, reset)}
@@ -277,10 +277,6 @@
     .sheets.single {
       grid-template-columns: minmax(0, 920px);
     }
-
-    /* The day of the Board stands beside its facts, which keep their own heights. */
-    .sheets:has(.vb) { grid-template-rows: auto 1fr; }
-    .sheets > :has(> .vb) + * { grid-row: span 2; }
 
     .empty {
       grid-column: 1 / -1;

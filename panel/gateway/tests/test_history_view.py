@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from panel_gateway.history_view import (
+    LOOKS,
     Day,
     ago,
     amount,
@@ -26,6 +27,7 @@ from panel_gateway.state_history import DAY, Run, Series
 
 NOW = datetime.fromisoformat("2031-01-06T12:00:00-05:00").timestamp()
 START = int(NOW) - DAY
+LOOK = {fill: look for look, (fill, _) in LOOKS.items()}
 
 
 def row(kind: str, state: str = "on", **attributes: Any) -> dict[str, Any]:
@@ -68,7 +70,7 @@ def test_a_target_is_drawn_in_steps_on_the_scale_of_the_line_and_is_no_extreme()
     day = Day(START, 1200, [70.0] * 72, [[60.0] * 72], [(0, "heating"), (43_200, "idle")])
     found = drawn(day, row("climate"), "°")
     assert len(found["line"]) == 3 and found["note"] == "Low 70° · High 70°"
-    assert [bar[2:] for bar in found["bars"]] == [("idle", "Idle"), ("warm", "Heating")]
+    assert [bar[2:] for bar in found["bars"]] == [("var(--high)", "Idle", "var(--ink)"), ("var(--warm)", "Heating", "var(--surface)")]
     # A touch reads the temperature and what the thermostat did.
     assert found["points"][0] == (1.389, "Sun 12:00 PM · 70° · Heating") and found["points"][-1][1].endswith("70° · Idle")
 
@@ -109,10 +111,13 @@ def test_a_device_has_a_bar_in_its_words_and_its_changes_the_newest_first() -> N
     assert "line" not in found
     assert found["note"] == "Open 1 time, 10 h in all · Changed 1 hour ago"
     # A rest without a word looks like the bar behind it. Another state is drawn over a rest.
-    assert found["bars"] == [(0, 41.667, "idle", "Closed"), (91.667, 4.167, "na", ""), (41.667, 41.667, "s0", "Open")]
+    rest, away, on = "var(--high)", "color-mix(in oklab, var(--muted) 34%, var(--surface))", "var(--primary)"
+    assert found["bars"] == [
+        (0, 41.667, rest, "Closed", "var(--ink)"), (91.667, 4.167, away, "", "var(--ink)"), (41.667, 41.667, on, "Open", "var(--surface)"),
+    ]
     assert found["rows"] == [
-        ("idle", "Closed", "11:00 AM · now"), ("na", "Unavailable", "10:00 AM · 1 h"),
-        ("idle", "Closed", "8:00 AM · 2 h"), ("s0", "Open", "Sun 10:00 PM · 10 h"),
+        (rest, "Closed", "11:00 AM · now"), (away, "Unavailable", "10:00 AM · 1 h"),
+        (rest, "Closed", "8:00 AM · 2 h"), (on, "Open", "Sun 10:00 PM · 10 h"),
     ]
     assert found["points"] == [
         (41.667, "Closed · before – Sun 10:00 PM · over 10 h"), (83.333, "Open · Sun 10:00 PM – 8:00 AM · 10 h"),
@@ -123,18 +128,18 @@ def test_a_device_has_a_bar_in_its_words_and_its_changes_the_newest_first() -> N
 
 def test_each_word_has_a_look_and_only_one_that_says_it_all_is_summed_up() -> None:
     washer = drawn(Day(START, runs=[(0, "end"), (10, "running"), (20, "rinsing"), (30, "running")]), row("sensor"))
-    assert [look for look, *_ in washer["rows"]] == ["s0", "s1", "s0"] and washer["note"] == ""
+    assert [LOOK[fill] for fill, *_ in washer["rows"]] == ["s0", "s1", "s0"] and washer["note"] == ""
     heat = drawn(Day(START, runs=[(0, "off"), (5, "heating"), (10, "cooling"), (20, "fan")]), row("climate"))
-    assert [look for look, *_ in heat["rows"]] == ["s0", "cool", "warm"]
+    assert [LOOK[fill] for fill, *_ in heat["rows"]] == ["s0", "cool", "warm"]
     still = drawn(Day(START, runs=[(0, "on")]), row("light"), changed=int(NOW) - 3 * DAY)
     assert (still["note"], still["rows"]) == ("Changed 3 days ago", [])
     away = drawn(Day(START, runs=[(0, None)]), row("light"))
-    assert away["bars"] == [(0, 100, "na", "Unavailable")]
+    assert away["bars"] == [(0, 100, LOOKS["na"][0], "Unavailable", "var(--ink)")]
 
 
 def test_an_older_reading_still_ends_now() -> None:
     found = drawn(Day(START, 1200, [70.0] * 72, runs=[(0, "idle"), (DAY - 60, "heating")]), row("climate"), "°", now=NOW + 240)
-    assert found["rows"] == [("warm", "Heating", "11:59 AM · now")]
+    assert found["rows"] == [("var(--warm)", "Heating", "11:59 AM · now")]
     assert found["points"][-1] == (100, "Heating · 11:59 AM – now · 5 min")
     assert found["line"][1].endswith("L299.2,51"), "the line ends where its readings do"
 
@@ -154,6 +159,9 @@ def test_only_the_last_state_goes_on_even_right_after_a_change() -> None:
 
 def test_every_answer_is_whole_and_bounded_because_the_display_draws_it_as_it_comes() -> None:
     paths = re.compile(r"(?:[MLQVH,. \-0-9]|Z)*", re.ASCII)
+    # A color is always a role of the theme, whole or as a part over the card it lies on.
+    one = r"var\(--(?:primary|muted|warm|cool|high|ink|surface)\)"
+    role = re.compile(rf"{one}|color-mix\(in oklab, {one} \d\d%, {one}\)")
     kinds = {
         "light": ["on", "off"], "lock": ["locked", "unlocking", "jammed"], "climate": ["heating", "idle", "off"], "weather": ["sunny", "snowy-rainy"],
         "sensor": ["Ready", "a_b", "<b>", "x" * 255, " ", "2031-01-06T01:00:00+00:00"], "media_player": ["playing", "idle"],
@@ -172,10 +180,10 @@ def test_every_answer_is_whole_and_bounded_because_the_display_draws_it_as_it_co
         assert set(found) <= ({"note", "line"} if plain else {"note", "line", "bars", "marks", "points", "rows"}), seed
         assert type(found["note"]) is str and len(found["note"]) < 200
         assert all(paths.fullmatch(path) for path in found.get("line", [])) and len(found.get("line", [""] * 2)) in (2, 3)
-        for left, width, look, word in found.get("bars", []):
-            assert 0 <= left <= 100 and 0 <= width <= 100.001 - left and re.fullmatch(r"s[0-3]|idle|na|warm|cool", look) and type(word) is str
+        for left, width, fill, word, ink in found.get("bars", []):
+            assert 0 <= left <= 100 and 0 <= width <= 100.001 - left and role.fullmatch(fill) and type(word) is str and role.fullmatch(ink)
         # The display takes a text of 132 characters for a frame of the Board.
-        assert all(len(word) < 132 and re.fullmatch(r"s[0-3]|idle|na|warm|cool", look) and when for look, word, when in found.get("rows", []))
+        assert all(len(word) < 132 and role.fullmatch(fill) and when for fill, word, when in found.get("rows", []))
         for name in ("marks", "points"):  # each place is there once, from the left
             places = [place for place, _ in found.get(name, [])]
             assert places == sorted(set(places)) and all(0 < place <= 100.05 for place in places), (seed, name)
@@ -186,7 +194,7 @@ def test_every_answer_is_whole_and_bounded_because_the_display_draws_it_as_it_co
 def test_the_board_answers_with_its_frames() -> None:
     frame = "HI".ljust(132)
     found = messages(Day(START, runs=[(0, " " * 132), (3600, frame), (7200, None)]), NOW + 100, changed=int(NOW) - 60)
-    assert found["rows"] == [("none", "Not reported", "Sun 2:00 PM · now"), ("none", frame, "Sun 1:00 PM · 1 h")]
+    assert found["rows"] == [("", "Not reported", "Sun 2:00 PM · now"), ("", frame, "Sun 1:00 PM · 1 h")]
     assert found["note"] == "2 messages · Changed 2 minutes ago" and list(found) == ["note", "rows"]
     for word, note in ((frame, "No new messages"), (None, "No messages recorded")):
         assert messages(Day(START, runs=[(0, word)]), NOW, changed=None) == {"note": note, "rows": []}

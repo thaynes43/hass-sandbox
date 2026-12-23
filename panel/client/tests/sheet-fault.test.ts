@@ -16,7 +16,7 @@ registerHooks({
     if (pathname.endsWith('/shell/runtime.ts')) {
       return module(`import { writable } from '${new URL('../src/core/store.ts', import.meta.url).href}'
         export const session = { state: writable({ phase: 'live', viewId: 'home', requestedViewId: 'home', epoch: 1, available: true }) }
-        export const [detail, now, themeOpen, view] = [null, 0, false, null].map(writable)
+        export const [detail, homeActs, now, themeOpen, view] = [null, false, 0, false, null].map(writable)
         export const route = writable({ kind: 'home', viewId: 'home' })
         export const noteFault = () => {}`)
     }
