@@ -96,7 +96,7 @@ def no_waiting(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     async def sleep(seconds: float) -> None:
         slept.append(seconds)
 
-    monkeypatch.setattr(ta.asyncio, "sleep", sleep)
+    monkeypatch.setattr(asyncio, "sleep", sleep)
     return slept
 
 
@@ -202,7 +202,9 @@ def test_a_late_stop_never_reaches_the_next_ring_or_a_running_timer() -> None:
     house = House()
     house.ringing(1, 1_899_999_990)
     episode = slot_of(house, 1)["episode"]
-    for change in (lambda: house.ringing(1, 1_899_999_995), lambda: house.active(1, ring="on"), lambda: house.idle(1)):
+    changes: list[Callable[[], None]] = [
+        lambda: house.ringing(1, 1_899_999_995), lambda: house.active(1, ring="on"), lambda: house.idle(1)]
+    for change in changes:
         change()
         refused(house, {"op": "stop", "slot": 1, "episode": episode}, "conflict")
     assert house.calls == []
@@ -305,7 +307,7 @@ def test_a_result_that_arrives_late_is_confirmed(monkeypatch: pytest.MonkeyPatch
         if waits == 4:
             house.idle(1)
 
-    monkeypatch.setattr(ta.asyncio, "sleep", sleep)
+    monkeypatch.setattr(asyncio, "sleep", sleep)
     assert tap(house, "stop", 1)["confirmed"] is True
     assert waits == 4 and len(house.calls) == 1
 
