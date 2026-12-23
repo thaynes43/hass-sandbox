@@ -46,7 +46,10 @@
   // Behind a room the checks are as old as the visit, so they are judged by the time they were last sent.
   // An answer to Home that is late makes them old news after all.
   let sent = now.get()
-  const healthTime = $derived(sent = $homeHeld ? sent : $now)
+  const healthTime = $derived.by(() => {
+    if (!$homeHeld) sent = $now
+    return sent
+  })
   const health = $derived(group === 'health' ? healthReadings(source, healthTime, $route.kind === 'home' && !!bannerText($live)) : null)
   const checks = $derived(health && health.length > 2 && health.every((row) => row.healthHeartbeat || isCheck(row)))
   const entries = $derived(onlyCountdown ? $view.byGroup.countdown : health ?? source)
