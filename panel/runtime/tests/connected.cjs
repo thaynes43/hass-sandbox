@@ -1307,6 +1307,16 @@ async function checkBoard({ origin, page, cdp, home, id, send, faults, requests 
         top: Math.min(...cells.map(cell => cell.top)), bottom: Math.max(...cells.map(cell => cell.bottom)),
       }
       const range = document.createRange()
+      const pen = document.createElement('canvas').getContext('2d')
+      // The ink of a letter, not its line box: that keeps room for accents and tails no flap can show.
+      const ink = cell => {
+        range.selectNodeContents(cell)
+        const { left, right, top } = range.getBoundingClientRect()
+        pen.font = getComputedStyle(cell).font
+        const drawn = pen.measureText(cell.textContent)
+        const line = top + drawn.fontBoundingBoxAscent
+        return { left, right, top: line - drawn.actualBoundingBoxAscent, bottom: line + drawn.actualBoundingBoxDescent }
+      }
       const glyphs = [...frame.children].filter(cell => cell.textContent.trim())
       return {
         heightFill: (active.bottom - active.top) / tile.height,
@@ -1319,9 +1329,11 @@ async function checkBoard({ origin, page, cdp, home, id, send, faults, requests 
         portrait: cells.every(cell => cell.width > 0 && cell.height > cell.width),
         fits: cells.every(cell => inside(cell, bounds)) && inside(active, tile) &&
           inside(active, { left: 0, top: 0, right: innerWidth, bottom: innerHeight }),
+        // Whole on its flap, with the flap showing above and below it.
         glyphsFit: glyphs.length > 0 && glyphs.every(cell => {
-          range.selectNodeContents(cell)
-          return inside(range.getBoundingClientRect(), cell.getBoundingClientRect())
+          const flap = cell.getBoundingClientRect()
+          const letter = ink(cell)
+          return inside(letter, flap) && letter.top > flap.top + 1 && letter.bottom < flap.bottom - 1
         }),
         fontSize: Math.min(...glyphs.map(cell => parseFloat(getComputedStyle(cell).fontSize))),
       }
@@ -2518,6 +2530,7 @@ async function checkWeek(display) {
   const preview = id('movie-glance')
   const first = (startSlot + 4) * 15_000 + 2_000
   await setPanelTime(page, first)
+  await preview.getByRole('button', { name: 'In theaters', exact: true }).tap()
   // The row holds every title and scrolls. Only whole tiles inside it count as shown.
   const inRow = () => preview.locator('.titles').evaluate(row => {
     const frame = row.getBoundingClientRect()
@@ -2578,20 +2591,38 @@ async function checkWeek(display) {
   await swipe(0.2, 0.8)
   await swipe(0.2, 0.8)
   await pageOf(1)
-  await movies.getByRole('button', { name: 'Next titles' }).tap()
+  // A finger on the arrows, at the smaller size and with the row gliding as it does on the wall.
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.setViewportSize({ width: 1280, height: 720 })
+  const onward = movies.getByRole('button', { name: 'Next titles' })
+  const backward = movies.getByRole('button', { name: 'Previous titles', includeHidden: true })
+  await pageOf(1)
+  assert.ok(await backward.isDisabled())
+  await onward.tap()
   await pageOf(5)
-  await movies.getByRole('button', { name: 'Previous titles' }).tap()
+  assert.ok(await backward.isEnabled())
+  await onward.tap()
+  await pageOf(9)
+  await backward.tap()
+  await pageOf(5)
+  await backward.tap()
   await pageOf(1)
   await movies.press('ArrowRight')
   await pageOf(5)
   await movies.press('ArrowLeft')
   await pageOf(1)
-  await setPanelTime(page, first + 49_999)
-  await pageOf(1)
-  await setPanelTime(page, first + 50_000)
-  await pageOf(1, 'Coming soon')
-  await setPanelTime(page, first + 75_000)
+  await onward.tap()
+  await pageOf(5)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  // The last touch was in the second fifteen seconds. The shelf stays where it was left for two whole turns of
+  // the clock after that, and the next shelf starts at its first title.
+  await setPanelTime(page, first + 57_999)
+  await pageOf(5)
+  await setPanelTime(page, first + 58_000)
   await pageOf(1, 'Movies on Plex')
+  await setPanelTime(page, first + 75_000)
+  await pageOf(1, 'Shows on Plex')
   await library.tap()
   await id('movie-detail').waitFor()
   assert.equal(await id('movie-row').count(), 80)
