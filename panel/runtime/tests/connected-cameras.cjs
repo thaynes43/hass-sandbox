@@ -436,6 +436,14 @@ async function checkVideo(display) {
   assert.equal(await garage.getByTestId('camera-back').count(), 0)
   const playingUrl = await playing(garage).getAttribute('src')
   assert.ok(playingUrl.startsWith('blob:'))
+  for (const [width, height] of [[1280, 720], [1920, 1080]]) {
+    await page.setViewportSize({ width, height })
+    const stage = await garage.boundingBox()
+    const video = await playing(garage).boundingBox()
+    assert.ok(video.width >= width * .39 && video.height >= height * .39 &&
+      ['x', 'y', 'width', 'height'].every(k => Math.abs(stage[k] - video[k]) <= 1),
+    `Garage playback must fill the stage at ${width}×${height}: ${JSON.stringify({ stage, video })}`)
+  }
   await id('access-detail').locator('article[data-testid^="detail-"]').first().tap()
   await send(`camera-state ${keys[0]} unavailable`)
   await id('group-cameras').getByText('Unavailable', { exact: true }).waitFor({ state: 'attached' })

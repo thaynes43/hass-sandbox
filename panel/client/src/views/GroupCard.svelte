@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { accessFlag, accessView } from '../core/access-view.ts'
+  import { accessFlag, accessView, garageName } from '../core/access-view.ts'
   import { planGlance, PLACE_ROWS, weatherIcon } from '../core/weather-view.ts'
   import { timerCard } from '../core/timer-view.ts'
   import { countdownGlance, countdownMark, countdownTurn, countdownTurns, type CountdownHold } from '../core/countdown-view.ts'
@@ -56,10 +56,10 @@
   // The slot, the place and the arrangement stay those of the group itself.
   const face = $derived(timers?.stand || onlyCountdown ? 'countdown' : group)
   const label = $derived(
-    face === 'countdown' ? 'Countdown' : [...EVERYDAY_LAYOUT.slots, ...EVERYDAY_LAYOUT.fixed].find((slot) => slot.id === face)?.label ?? face,
+    face === 'garage' ? 'Garage Doors' : face === 'countdown' ? 'Countdown' : [...EVERYDAY_LAYOUT.slots, ...EVERYDAY_LAYOUT.fixed].find((slot) => slot.id === face)?.label ?? face,
   )
   const room = $derived(place >= 0 ? (PLACE_ROWS[place] ?? 3) : (FIXED_LINES[group] ?? 3))
-  // Keep each garage door in the same place when its state changes. Detail sorts by urgency.
+  // Keep each garage door in the same place when its state changes.
   const doors = $derived(group === 'garage' ? entries.filter(accessState) : [])
   const counts = $derived(group === 'locks' ? accessView(entries, $now).counts : [])
   const plan = $derived(planCard(entries, room, perLine))
@@ -273,11 +273,10 @@
   {:else if group === 'cameras' && entries.length}
     <span class="counts">{describe(entries.find((entry) => !entry.state) ?? entries[0], $now).value}</span>
   {:else if doors.length}
-    <span class="doors">
+    <span class="doors" class:many={doors.length > 2}>
       {#each doors as door (door.key)}
-        <span data-testid="entry-{door.key}">
-          {door.label}
-          <span class={accessFlag(accessState(door)?.status ?? null, false)}>{describe(door, $now).value}</span>
+        <span data-testid="entry-{door.key}" class={accessFlag(accessState(door)?.status ?? null, false)}>
+          {garageName(door)} · {describe(door, $now).value}
         </span>
       {/each}
     </span>

@@ -122,9 +122,16 @@ additional events. All test events are made up.
   All OK means their readings match those expectations. Tap for actual
   readings, including which lock normally stays unlocked. A missing or
   unknown reading prevents All OK. Other lock sets show counts by state.
-- Garage pairs each door name with its reported state. The names stay in
-  place when a door moves or a reading becomes unavailable. Tap Garage
-  for counts by state and the full list with urgent readings first.
+- Garage Doors shows each door's reported state in a fixed position. Tap
+  the card to watch the garage and see the doors together. The marked
+  garage camera starts automatically when live video is enabled, even
+  with the nine-camera wall disabled. **Pause video** leaves the door
+  controls alone. The viewer labels stills separately from live video.
+- On a control display, confirm a door or lock action to start feedback
+  on that button. Its pulse starts before the first sensor update. The
+  reported position or lock state only changes with Home Assistant.
+  **Stop** is available with a separate grant once the door reports motion.
+  Reduced motion keeps the progress indication without the pulse.
 - Climate groups readings by thermostat. It shows the current temperature,
   mode, activity, humidity and the reported target or heat and cool range.
   On a display with a setpoint grant, a heat or cool target between 60 and
@@ -519,8 +526,8 @@ check cannot infer every runtime interaction between separate callbacks.
 The [runtime checks](../runtime/README.md) verify Chromium's cold Home requests.
 
 The checker also reports the whole packaged output, including every file
-once. The viewer package ceiling is 180,000 gzip bytes. The controls build
-allows 235,000 bytes for the whole package, including the editors for Photos,
+once. The viewer package ceiling is 182,000 gzip bytes. The controls build
+allows 237,000 bytes for the whole package, including the editors for Photos,
 Board, calendars and other cards. Each detail loads on demand. The editors
 use the current wall session and fall back to readings on other browsers.
 The default package ceiling for other callers stays at 150,000 gzip bytes. The CLI accepts

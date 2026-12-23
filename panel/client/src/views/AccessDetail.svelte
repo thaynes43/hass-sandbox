@@ -5,7 +5,7 @@
   import EntryControls from './EntryControls.svelte'
   import Facts from './Facts.svelte'
   import Icon from '../shell/Icon.svelte'
-  import { accessView, type AccessTile } from '../core/access-view.ts'
+  import { accessSheet, doorTime, garageName, type AccessTile } from '../core/access-view.ts'
   import type { Entry } from '../core/view-model.ts'
 
   // The status of each lock, garage door and door sensor, and every other entry as reported.
@@ -14,7 +14,8 @@
   const live = session.state
   const camera = $derived(group === 'garage' && epoch && $view.viewId === 'home'
     ? garageCamera($view.byGroup.cameras ?? []) : undefined)
-  const access = $derived(accessView(entries, now))
+  const access = $derived(accessSheet(entries, now))
+  const doors = $derived(group === 'garage' && !adjustments && entries.length > 0 && entries.length <= 2 && entries.every(e => e.kind === 'cover'))
 
   function symbol({ entry, status }: AccessTile): string {
     if (status === 'unavailable') return 'access-unavailable'
@@ -42,8 +43,8 @@
   }
 </script>
 
-<div class="sheets access-sheets" class:single={entries.length < 2} data-testid="access-detail" data-group={group}>
-  {#if access.counts.length > 0}
+<div class="sheets access-sheets" class:single={entries.length < 2} class:watch={doors && !!camera} data-testid="access-detail" data-group={group}>
+  {#if !doors && access.counts.length > 0}
     <p class="row empty" data-testid="access-summary">
       {#each access.counts as count (count.status)}
         <span class={count.flag ? `tag ${count.flag}` : 'title'} data-status={count.status}>{count.text}</span>
@@ -51,6 +52,7 @@
     </p>
   {/if}
   {#each access.tiles as tile (tile.entry.key)}
+    {@const contact = tile.entry.kind === 'binary_sensor' && tile.entry.attributes.device_class === 'door'}
     <article
       class="card fact access-card {tile.flag}"
       data-testid="detail-{tile.entry.key}"
@@ -61,16 +63,30 @@
         <span class="access-symbol" aria-hidden="true">
           <Icon name={symbol(tile)} />
         </span>
-        <h2>{tile.entry.label}</h2>
+        {#if doors}
+          {@const position = tile.rows.find(([key]) => key === 'Position')?.[1]}
+          <div>
+            <h2>{garageName(tile.entry)}</h2>
+            <p><span class="big">{tile.value}</span> {doorTime(tile, now)}{position ? ' · ' + position : ''}</p>
+          </div>
+        {:else if contact}
+          <h2>{tile.entry.label.replace(/\s+USL Entry Contact$/i, '')}</h2>
+        {:else}
+          <h2>{tile.entry.label}</h2>
+        {/if}
       </div>
-      {#if tile.note}<p class="muted">Reported note</p>{/if}
-      <p class={tile.note ? 'full' : 'big'}>{tile.value}</p>
-      {#each supporting(tile) as line (line)}
-        <p class:muted={!tile.flag}>{line}</p>
-      {/each}
-      <Facts rows={tile.entry.kind === 'cover' && tile.entry.attributes.device_class === 'garage'
-        ? tile.rows.filter(([key]) => key !== 'Type') : tile.rows} muted={!tile.flag} />
-      {@render adjustments?.(tile.entry)}
+      {#if !doors}
+        <div class="reading-lines">
+          {#if tile.note}<p class="muted">Reported note</p>{/if}
+          <p class={tile.note ? 'full' : 'big'}>{tile.value}</p>
+          {#each contact ? [] : supporting(tile) as line (line)}
+            <p class:muted={!tile.flag}>{line}</p>
+          {/each}
+        </div>
+        <Facts rows={contact || (tile.entry.kind === 'cover' && tile.entry.attributes.device_class === 'garage')
+          ? tile.rows.filter(([key]) => key !== 'Type') : tile.rows} muted={!tile.flag} />
+        {@render adjustments?.(tile.entry)}
+      {/if}
       {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !adjustments && (tile.entry.kind === 'lock' || tile.entry.kind === 'cover')}
         <EntryControls entry={tile.entry} />
       {/if}
@@ -92,7 +108,21 @@
 </div>
 
 <style>
-  .access-sheets { grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); align-items: stretch; }
+  .access-sheets {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+    grid-auto-rows: max-content;
+    align-items: stretch;
+  }
+  .access-sheets.single { grid-template-columns: 1fr; }
+  .access-sheets > .empty { flex-wrap: wrap; }
+  .access-sheets[data-group='locks'] {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .access-sheets[data-group='locks'] .empty { width: 100%; }
+  .access-sheets[data-group='locks'] .access-card {
+    flex: 1 0 max(230px, 25% - var(--gap));
+  }
   .garage-camera {
     grid-column: 1 / -1;
     display: flex;
@@ -104,26 +134,28 @@
     background: var(--canvas);
     color: white;
   }
-  .access-sheets.single { grid-template-columns: 1fr; }
-  .access-sheets:has(> article:nth-last-of-type(2)):not(:has(> article:nth-last-of-type(3))) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .access-sheets.watch {
+    grid-template-columns: minmax(0, 1.9fr) minmax(320px, 1fr);
+    grid-template-rows: repeat(2, minmax(max-content, 1fr));
   }
-  @media (max-width: 1450px) {
-    .access-sheets:has(> article:nth-last-of-type(4)):not(:has(> article:nth-last-of-type(5))) {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-    .access-sheets:not(.single) .access-card { padding: 15px 18px; gap: 4px; }
-    .access-sheets:not(.single) .access-heading { margin-bottom: 2px; }
-    .access-sheets:not(.single) .access-symbol { width: 46px; height: 46px; }
-    .access-sheets:not(.single) .access-card > .big { font-size: 32px; }
+  .watch .garage-camera {
+    grid-area: 1 / 1 / 3 / 2;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    min-height: 330px;
   }
-  .access-sheets.single .access-card { padding: 18px 22px; gap: 6px; }
-  .single .access-heading { margin-bottom: 0; }
-  .single .access-symbol { width: 52px; height: 52px; }
-  .access-sheets > .empty { flex-wrap: wrap; }
+  .watch .access-card { grid-column: 2; }
+  .watch.single .access-card { grid-row: 1 / 3; }
+  @media (max-width: 760px) {
+    .access-sheets.watch { grid-template-columns: 1fr; grid-template-rows: auto; }
+    .watch .garage-camera { grid-area: 1 / 1; min-height: 0; }
+    .watch .access-card, .watch.single .access-card { grid-area: auto; }
+  }
   .access-card {
     --access-accent: var(--muted);
-    padding: clamp(18px, 2vw, 28px);
+    gap: 4px;
+    padding: clamp(12px, 1.4vh, 20px);
+    font: 400 clamp(15px, 1.6vh, 18px)/1.25 var(--font);
     background: var(--surface);
     color: var(--ink);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 45%, transparent);
@@ -131,17 +163,18 @@
   .access-card[data-status='locked'], .access-card[data-status='closed'] { --access-accent: var(--primary); }
   .access-card.warn { --access-accent: var(--on-attention); background: color-mix(in srgb, var(--attention) 42%, var(--surface)); }
   .access-card.fail { --access-accent: var(--on-error); background: color-mix(in srgb, var(--error) 50%, var(--surface)); }
-  .access-heading { display: flex; align-items: center; gap: 14px; min-width: 0; margin-bottom: 10px; }
-  .access-heading h2 { min-width: 0; font: var(--title); }
+  .access-heading { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .reading-lines, .watch .access-heading { flex: 1; }
+  .access-heading h2 { min-width: 0; font: 500 1.23em/1.2 var(--font); }
   .access-symbol {
     display: grid;
     place-items: center;
     flex: none;
-    width: 64px;
-    height: 64px;
-    border-radius: min(var(--card), 20px);
+    width: 42px;
+    height: 42px;
+    border-radius: var(--card);
     color: var(--access-accent);
     background: color-mix(in srgb, var(--access-accent) 10%, var(--surface));
   }
-  .access-card > .big { font-size: clamp(32px, 3.5vw, 48px); line-height: 1.15; color: var(--access-accent); }
+  .access-card .big { font: 500 1.1em/1.25 var(--font); color: var(--access-accent); }
 </style>
