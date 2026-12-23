@@ -26,7 +26,8 @@
 .yard.list { width: min(70cqw, 100cqh * var(--shape)); }
 .yard-bg { display: block; width: 100%; height: 100%; border-radius: inherit; }
 
-/* Coordinates follow the original's picture elements, in the order the
+/* These rules stay in the page after the room is left, so each names the yard's own buttons.
+ * Coordinates follow the original's picture elements, in the order the
  * gateway numbers them. Off is a pale flower on a dark disc, on is a disc
  * full of its color inside a ring that shows the level. */
 [data-yard] {
@@ -45,7 +46,7 @@
 [data-yard]::after { content: ''; position: absolute; inset: -14%; }
 [data-kind='lily'] { --off: #e9ddff; --lit: #8b5cf6; }
 :is([data-kind='porch'], [data-kind='door'], [data-kind='post']) { --off: #cfd6e6; --lit: #ffe58f; --glyph: #2b2410; }
-.mark {
+:where([data-yard]) > .mark {
   position: relative;
   flex: none;
   display: grid;
@@ -56,9 +57,9 @@
   border: max(2px, .2cqw) solid color-mix(in srgb, currentColor 60%, transparent);
   background: color-mix(in srgb, var(--disc) 78%, transparent);
 }
-.mark svg { width: 60%; height: auto; }
-.mark path { fill: currentColor; fill-rule: evenodd; }
-[data-state='on'] > .mark {
+:where([data-yard]) > .mark svg { width: 60%; height: auto; }
+:where([data-yard]) > .mark path { fill: currentColor; fill-rule: evenodd; }
+:where([data-yard])[data-state='on'] > .mark {
   color: var(--glyph);
   border: 0;
   /* A dimmed light has a duller disc as well as a shorter ring. */
@@ -66,10 +67,10 @@
   background: radial-gradient(closest-side, var(--fill) 80%, var(--disc) 82% 87%, transparent 88%),
     conic-gradient(var(--lit) var(--level), var(--disc) 0);
 }
-[data-state='unknown'] { color: #aab6c6; }
-[data-state='unknown'] > .mark { border-style: dashed; }
-[data-state='unknown'] svg { opacity: .45; }
-[data-state='unknown'] > .mark::after {
+:where([data-yard])[data-state='unknown'] { color: #aab6c6; }
+:where([data-yard])[data-state='unknown'] > .mark { border-style: dashed; }
+:where([data-yard])[data-state='unknown'] svg { opacity: .45; }
+:where([data-yard])[data-state='unknown'] > .mark::after {
   content: '';
   position: absolute;
   width: 64%;

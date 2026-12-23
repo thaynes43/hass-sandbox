@@ -135,6 +135,8 @@ body {
   color: var(--ink);
   font: var(--body);
   font-variant-numeric: tabular-nums;
+  /* The press style below answers a finger, not a square of the browser's own. */
+  -webkit-tap-highlight-color: transparent;
 }
 
 h1,
@@ -185,8 +187,10 @@ button {
   transition: transform var(--press) ease-out;
 }
 
-button:active:enabled {
+/* One answer to a finger, on everything that can be pressed: the control lights up in its own text color. */
+button:active:enabled, a.chip:active {
   transform: scale(0.97);
+  box-shadow: inset 0 0 0 50vmax color-mix(in srgb, currentColor 18%, transparent);
 }
 
 button:disabled,

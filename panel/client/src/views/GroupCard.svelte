@@ -100,7 +100,9 @@
   /** The surface behind a lock or a door: blue while it moves, red for a fault, amber for anything else to look at. */
   const surface = (flag?: string, status?: string | null) =>
     status === 'moving' ? 'tint busy' : flag === 'fail' ? flag : flag && 'warn'
-  const plan = $derived(planCard(entries.filter((entry) => !floors.includes(entry)), room, perLine))
+  // The rows left under the reading and the cells, on the lower display too. What a cell says needs no row.
+  const left = $derived(room - (fact ? 2 : 0) - (doors.length || floors.length ? 2 : 0))
+  const plan = $derived(planCard(entries.filter((entry) => ![...doors, ...floors].includes(entry)), left, perLine))
   const mode = $derived(!$arrange.on ? undefined : place < 0 ? 'fixed' : $arrange.picked === group ? 'picked' : 'movable')
 
   const weather = $derived(group === 'weather' ? planGlance(entries, place, $now) : null)
@@ -297,7 +299,7 @@
   {/each}
   {#if entries.length === 0}
     <span class="reading muted">Nothing reported</span>
-  {:else if plan.hidden > 0 && plan.rows.length < room}
+  {:else if plan.hidden > 0 && plan.rows.length < left}
     <span class="reading more">
       {plan.hidden} more{plan.hiddenAttention ? ` · ${plan.hiddenAttention} need${plan.hiddenAttention === 1 ? 's' : ''} attention` : ''}<Icon name="next" />
     </span>
