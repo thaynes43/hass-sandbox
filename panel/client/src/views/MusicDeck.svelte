@@ -26,7 +26,7 @@
 </script>
 
 {#snippet key(op: Operation, icon: string, label: string, id: string)}
-  <button type="button" class={id} data-testid="music-{id}" data-operation={op} aria-label="{label} {player.label}"
+  <button type="button" class="{id}" data-testid="music-{id}" data-operation={op} aria-label="{label} {player.label}"
     disabled={!can(op)} aria-busy={view.pending === op}
     onpointerdown={event => down(event, op)} onpointermove={move} onpointercancel={cancel} onblur={cancel}
     onkeydown={event => keyPress(event, run(op))} onclick={event => invoke(event, run(op))}><Icon name={icon} /></button>
