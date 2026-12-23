@@ -1131,10 +1131,10 @@ async function checkLan(display) {
 
   const detail = id('detail')
   const back = id('back')
-  // A sheet takes no press for its first 350 ms and while it leaves. tap() would try again only after long pauses,
-  // and there are some 90 sheets here.
+  // A sheet takes no press for its first 350 ms and while it leaves, and there are some 90 sheets here. The page looks
+  // for that on every frame. tap() and waitFor() look again only after pauses of up to half a second.
   const leave = async () => {
-    const pressable = () => page.locator('.sheet-exit').waitFor({ state: 'detached' })
+    const pressable = () => page.waitForFunction(() => !document.querySelector('.sheet-exit'))
     await pressable()
     await back.tap()
     await pressable()
@@ -2693,10 +2693,14 @@ async function checkWeek(display) {
   await page.waitForTimeout(300)
   assert.deepEqual(await inRow(), moved)
   assert.ok(await movies.getByRole('button', { name: 'Previous titles' }).isEnabled(), 'the way back stays while the clock runs')
-  await swipe(0.2, 0.8)
-  await swipe(0.2, 0.8)
-  await swipe(0.2, 0.8)
-  await swipe(0.2, 0.8)
+  // The first swipe has no pace of its own and may run up to the end of the row, so the way back takes as many
+  // swipes as it needs. Each of them must move the row.
+  for (let at = moved[0], swipes = 0; at > 1; swipes++) {
+    assert.ok(swipes < 8, 'eight swipes back reach the first title, now at ' + at)
+    await swipe(0.2, 0.8)
+    const [now] = await settled(titles => titles.length === 4 && titles[0] < at)
+    at = now
+  }
   await pageOf(1)
   // A finger on the arrows, at the smaller size and with the row gliding as it does on the wall.
   await page.emulateMedia({ reducedMotion: 'no-preference' })
