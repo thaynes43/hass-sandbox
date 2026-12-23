@@ -362,6 +362,7 @@ function watcher(
     reloadedFor = null as string | null,
     reloadAttempts = undefined as number | undefined,
     busy = { value: false },
+    open = { value: false },
   } = {},
 ) {
   const targets: string[] = []
@@ -377,6 +378,7 @@ function watcher(
       attempts.push(attempt)
     },
     isBusy: () => busy.value,
+    isOpen: () => open.value,
   })
   return { watch, reloads: () => targets.length, targets, attempts, calls: () => calls }
 }
@@ -714,6 +716,87 @@ test('a touch or a command that lands while the version is being read again hold
   await idle(3_600_000)
   assert.deepEqual(targets, ['2'])
   assert.equal(calls, 4)
+})
+
+test('a script that failed to load brings a new page as soon as the server answers again', async () => {
+  // The running build is the served one, so only the missing script asks for a new page.
+  const { watch, targets, attempts, calls } = watcher(['1', null, null, '1'], { current: '1' })
+  watch.start()
+  await flush()
+  await idle(60_000)
+  watch.noteActivity()
+  watch.scriptFailed()
+  await flush()
+  assert.equal(calls(), 2)
+  // The network is down: a reload now would leave the display on an error page.
+  await idle(5000)
+  assert.equal(calls(), 3)
+  assert.deepEqual(targets, [])
+  await idle(5000)
+  assert.deepEqual(targets, ['1'])
+  assert.deepEqual(attempts, [1])
+  assert.equal(read(watch.state).updateAvailable, false)
+  await idle(3_600_000)
+  assert.deepEqual(targets, ['1'])
+})
+
+test('a missing script does not reload under an open sheet or a pending command', async () => {
+  const open = { value: true }
+  const busy = { value: true }
+  const { watch, reloads } = watcher(['1'], { current: '1', open, busy })
+  watch.start()
+  await flush()
+  watch.noteActivity()
+  watch.scriptFailed()
+  await flush()
+  await idle(30_000)
+  assert.equal(reloads(), 0)
+  // The sheet closes, but its command is still pending.
+  open.value = false
+  watch.noteActivity()
+  await idle(10_000)
+  assert.equal(reloads(), 0)
+  busy.value = false
+  await idle(5000)
+  assert.equal(reloads(), 1)
+})
+
+test('an open sheet that nobody touches is reloaded after the idle minute', async () => {
+  const { watch, reloads } = watcher(['1'], { current: '1', open: { value: true } })
+  watch.start()
+  await flush()
+  watch.noteActivity()
+  watch.scriptFailed()
+  await idle(55_000)
+  assert.equal(reloads(), 0)
+  await idle(5000)
+  assert.equal(reloads(), 1)
+})
+
+test('a script that keeps failing spaces its reloads and never loops', async () => {
+  // Every page misses the script again at once. Each turn is one page life.
+  const waits: number[] = []
+  const counts: number[] = []
+  let search = ''
+  for (let page = 0; page < 6; page += 1) {
+    const opened = Date.now()
+    const { watch, targets, attempts } = watcher(['1'], {
+      current: '1', reloadedFor: reloadTargetFrom(search), reloadAttempts: reloadAttemptsFrom(search),
+    })
+    watch.start()
+    watch.scriptFailed()
+    watch.scriptFailed()
+    await flush()
+    while (!targets.length) await idle(5000)
+    watch.stop()
+    waits.push(Date.now() - opened)
+    counts.push(attempts[0])
+    search = new URL(reloadUrl('http://panel.invalid/ui/', targets[0], attempts[0])).search
+  }
+  assert.deepEqual(counts, [1, 2, 3, 4, 1, 2])
+  assert.ok(waits[1] >= 120_000 && waits[2] >= 240_000 && waits[3] >= 480_000 && waits[5] >= 120_000)
+  // After four, the page must have run for half an hour before a new fault counts as new.
+  assert.ok(waits[4] >= 1_800_000)
 })
 
 // Fixture gateway, end to end through the same session code

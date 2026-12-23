@@ -35,7 +35,7 @@ test('UniFi Connect Home keeps twelve movable groups and three fixed groups', ()
   assert.deepEqual([...order].sort(), [...V5].sort())
   assert.deepEqual(EVERYDAY_LAYOUT.fixed.map((slot) => slot.id), ['timers', 'lunch', 'schedule'])
   assert.deepEqual(EVERYDAY_LAYOUT.slots.map((slot) => slot.label), [
-    'Weather', 'Music', 'Notifications', 'Garage', 'Locks', 'Cameras', 'Climate', 'Board', 'Calendar', 'Movies', 'Photos', 'Health',
+    'Weather', 'Music', 'Notifications', 'Garage', 'Locks', 'Cameras', 'Climate', 'Vestaboard', 'Calendar', 'Movies', 'Photos', 'Health',
   ])
 })
 

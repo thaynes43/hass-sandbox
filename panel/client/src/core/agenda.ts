@@ -1,4 +1,5 @@
 import { DAY_MS, HOME_ZONE, isoDate, monthDay, shortWeekday } from './civil.ts'
+import { calendarColor } from './calendar-color.ts'
 import { calendarInstant, type AttributeValue, type Entry, type Tone } from './view-model.ts'
 
 /**
@@ -15,7 +16,7 @@ import { calendarInstant, type AttributeValue, type Entry, type Tone } from './v
  */
 /** Today and the six days after it. */
 export const WEEK_DAYS = 7
-/** UniFi Connect shows four events and accounts for the rest of the fourth event’s local day. */
+/** A further day is listed while fewer events than this are. */
 export const HOME_LIMIT = 4
 
 interface Stamp {
@@ -160,60 +161,92 @@ function anchorDay(event: AgendaEvent, today: number): number {
 }
 
 function shortDay(day: number, today: number): string {
-  if (day === today) return 'Today'
-  return day - today < WEEK_DAYS ? shortWeekday.format(day * DAY_MS) : monthDay.format(day * DAY_MS)
+  return (day - today < WEEK_DAYS ? shortWeekday : monthDay).format(day * DAY_MS)
+}
+
+/** A time as people say it: 4 PM, 4:45 PM. */
+function clock(at: number): string {
+  return timeLabel(at).replace(':00', '')
+}
+
+/** When it is, in full and for a narrow card: a range, what is left of it, or its last day. */
+function homeWhen({ start, end, allDay, active, lastDay }: AgendaEvent, day: number, today: number): [string, string?] {
+  if (lastDay !== null && lastDay > day && (allDay || active)) return [`until ${shortDay(lastDay, today)}`]
+  if (allDay) return ['All day']
+  if (start === null || (active && end === null)) return ['Now']
+  const from = clock(start)
+  if (end === null) return [from]
+  const to = clock(end)
+  if (active) return [`until ${to}`]
+  if (lastDay !== day) return [`${from} – ${shortDay(lastDay!, today)} ${to}`, from]
+  return [`${from.slice(-2) === to.slice(-2) ? from.slice(0, -3) : from} – ${to}`, from]
 }
 
 export interface HomeRow {
   entry: Entry
   title: string
-  date: string
   when: string
+  /** The start alone, for a card too narrow for the range. */
+  short: string
   tone: Tone
-  /** The local day the row belongs to, as `YYYY-MM-DD`. */
-  day: string
+  /** Its place among all rows, to hide the ones that do not fit. */
+  at: number
+}
+
+export interface HomeDay {
+  iso: string
+  name: string
+  number: number
+  today: boolean
+  rows: HomeRow[]
 }
 
 export interface HomeAgenda {
-  rows: HomeRow[]
-  /** Source notices and unavailable calendars, listed in detail. */
-  others: Entry[]
-  /** Further events on the last preview day, followed by the count on later days. */
-  continued: number
-  later: number
+  days: HomeDay[]
+  rows: number
+  /** Every event from now on, shown or not. */
+  events: number
+  /** Calendars without a reading, by name. */
+  down: string
+  /** The feed itself left events out, so a count is a minimum. */
+  partial: boolean
 }
 
-/** Keep the full final day in the count and the detail, even on a crowded day. */
+/** A household chore, listed after what people have to be at. */
+function chore({ entry }: AgendaEvent): boolean {
+  return calendarColor(entry.label) === 6
+}
+
+/**
+ * Whole days, as the household's own card: a day is started while fewer than
+ * four events are listed, and a started day is listed to its end.
+ */
 export function homeAgenda(entries: readonly Entry[], now: number): HomeAgenda | null {
+  if (!entries.some((entry) => entry.kind === 'calendar')) return null
   const today = localDay(now)
   const { events: all, others } = readEvents(entries, now)
-  const events = all.filter((event) => !event.ended)
-  if (events.length === 0) return null
-  const rows = events.slice(0, HOME_LIMIT).map((event): HomeRow => {
-    const day = anchorDay(event, today)
-    return {
-      entry: event.entry,
-      title: event.title,
-      date: shortDay(day, today),
-      when: event.allDay ? 'All day' : event.active || event.start === null ? 'Now' : timeLabel(event.start),
-      tone: event.active ? 'on' : 'idle',
-      day: dayIso(day),
+  // The sort is stable: within a day, what is on now and then the start order stay.
+  const events = all.filter((event) => !event.ended).map((event) => ({ event, day: anchorDay(event, today) }))
+    .sort((a, b) => a.day - b.day || Number(chore(a.event)) - Number(chore(b.event)))
+  const days: HomeDay[] = []
+  let rows = 0
+  let last = NaN
+  for (const { event, day } of events) {
+    if (day !== last) {
+      if (rows >= HOME_LIMIT) break
+      last = day
+      const at = day * DAY_MS
+      days.push({ iso: isoDate(at), name: shortWeekday.format(at), number: new Date(at).getUTCDate(), today: day === today, rows: [] })
     }
-  })
-  const last = anchorDay(events[rows.length - 1], today)
-  let end = rows.length
-  while (end < events.length && anchorDay(events[end], today) === last) end++
-  return { rows, others, continued: end - rows.length, later: events.length - end }
+    const [when, short = when] = homeWhen(event, day, today)
+    days[days.length - 1].rows.push({ entry: event.entry, title: event.title, when, short, tone: event.active ? 'on' : 'idle', at: rows++ })
+  }
+  const down = others.filter((entry) => unread(entry.state))
+  return { days, rows, events: events.length, down: down.map((entry) => entry.label).join(', '), partial: down.length < others.length }
 }
 
-/** Compact placements may have room for fewer complete rows. */
-export function previewCue({ rows, others, continued, later }: HomeAgenda, visible: number): string {
-  const hidden = Math.max(0, rows.length - visible)
-  const more = hidden + continued + later
-  if (others.length) return more ? `${more} more · Check feeds` : 'Check feeds'
-  if (!hidden && continued) {
-    const date = rows[rows.length - 1].date
-    return `${continued} more ${date === 'Today' ? 'today' : date}${later ? ` · ${later} later` : ''}`
-  }
-  return more ? `${more} more` : 'View all'
+/** What the card does not show. A calendar without a reading is named on the card itself. */
+export function previewCue({ events, partial }: HomeAgenda, visible: number): string {
+  const more = events - visible
+  return more > 0 ? `${more}${partial ? '+' : ''} more this week` : 'Open'
 }

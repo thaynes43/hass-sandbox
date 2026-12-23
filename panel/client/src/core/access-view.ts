@@ -15,6 +15,7 @@ export type AccessFlag = 'fail' | 'warn' | 'quiet' | ''
 /** Every status in the order the summary counts them, with its flag. */
 export const ACCESS_ORDER: readonly (readonly [AccessStatus, AccessFlag])[] = [
   ['jammed', 'fail'],
+  ['failed', 'fail'],
   ['unlocked', 'warn'],
   ['open', 'warn'],
   ['moving', 'warn'],
@@ -73,8 +74,11 @@ export function accessCounts(entries: readonly Entry[]): AccessCount[] {
     const rank = (row: (typeof states)[number]) => accessRank(row.status, row.entry === matched)
     const first = states.reduce((lead, row) => (rank(row) < rank(lead) ? row : lead))
     const flag = flagOf(first)
-    const text = !count ? 'All OK' : flag === 'fail' ? 'Jammed' :
-      count === 1 && first.entry.label.length <= 12 ? 'Check ' + first.entry.label : count + ' to check'
+    const text = !count ? 'All OK'
+      : flag === 'fail' ? (first.status === 'failed' ? 'Error' : 'Jammed') + (count > 1 ? ` +${count - 1}` : '')
+      : count === 1 ? `Check ${first.entry.label}`
+      : states.every((row) => !flagOf(row) || row.status === first.status) ? `${count} ${first.status}`
+      : `${count} to check`
     return [{ status: first.status ?? 'locked', flag, count, text, ...(count === 1 && { entry: first.entry }) }]
   }
   return ACCESS_ORDER.flatMap(([status, flag]) => {

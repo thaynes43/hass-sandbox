@@ -399,7 +399,7 @@ test('the Timers card keeps its slot, names itself for what it shows and opens t
   assert.match(card, /const place = \$derived\(\$slotOrder\.indexOf\(group\)\)/)
   assert.match(card, /if \(\$arrange\.on\) pickGroup\(group\)/)
   // Weather draws its condition, and an open door or lock its own icon. The shared slot follows its Timers or Countdown face.
-  assert.match(card, /const badge = \$derived\(group === 'weather'\s+\? weatherIcon\([^\n]+\)\s+: doors\.some\([^\n]+\) \? 'garage-open'\s+: counts[^\n]+ \? 'lock-open' : face\)/)
+  assert.match(card, /const badge = \$derived\(group === 'weather'\s+\? weatherIcon\([^\n]+\)\s+: doors\.some\([^\n]+\) \? 'garage-open'\s+: group === 'locks' && [^\n]+LOCK_ICONS\[[^\n]+\] \?\? face : face\)/)
   assert.match(card, /\{#if badge\}<span class="badge tint" class:warn=\{[^}]+\}><Icon name=\{badge\} \/><\/span>\{\/if\}/)
   // The board is read once. The heading and the tap follow the same reading as the rows.
   assert.equal(card.match(/timerCard\(/g)?.length, 1)
@@ -417,7 +417,8 @@ test('the Timers card keeps its slot, names itself for what it shows and opens t
   assert.match(card, /if \(group !== 'board'[^\n]+ return\s+event\.preventDefault\(\)\s+if \(!\$detail && !\$themeOpen\) detail\.set\(\{ title: label, group, boardInfo: true \}\)/)
   assert.match(card, /\{#if timers\}\s+<TimerGlance card=\{timers\} \{countdowns\} \/>/)
   // The other groups' branches are as they were.
-  for (const hook of ['calendar-preview', 'notice-glance', 'movie-glance', 'entry-{row.entry.key}']) {
+  assert.ok(card.includes('<CalendarGlance {agenda} {visible} fitted={rows => visible = rows} />'))
+  for (const hook of ['notice-glance', 'movie-glance', 'entry-{row.entry.key}']) {
     assert.ok(card.includes(`data-testid="${hook}"`), hook)
   }
 

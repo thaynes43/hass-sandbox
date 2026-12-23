@@ -60,6 +60,7 @@ def test_a_bound_position_survives_missing_or_unavailable_state(yard_entities: l
         "state": "off" if state == "off" else None,
         "attributes": {"brightness": 20} if state == "off" else {},
         "yard": 12,
+        "icon": "flower",
     }}
 
 

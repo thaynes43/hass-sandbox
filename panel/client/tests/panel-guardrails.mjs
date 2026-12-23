@@ -13,6 +13,7 @@ const GROUP = 'src/views/GroupCard.svelte'
 const ALARM = 'src/views/TimerAlarm.svelte'
 const ICON = 'src/shell/Icon.svelte'
 const PHOTO = 'src/views/Photo.svelte'
+const PHOTO_CARD = 'src/views/PhotoGlance.svelte'
 const CAROUSEL = 'src/views/Carousel.svelte'
 const DETAIL = 'src/views/Detail.svelte'
 const CAMERA = 'src/views/CameraDetail.svelte'
@@ -99,7 +100,7 @@ function previewStyle(file, owner, directive) {
 
 const homeTemplates = new Set([
   ...editorFields.keys(), COUNTDOWN_SETTINGS, DRAW,
-  ...photoEditors, HOME, PHOTO, CAMERA_VIDEO, GROUP, ALARM, SLOT, ICON, DETAIL,
+  ...photoEditors, HOME, PHOTO, PHOTO_CARD, CAMERA_VIDEO, GROUP, ALARM, SLOT, ICON, DETAIL,
   MUSIC_GLANCE, MUSIC_TILE, MUSIC_CONTROLS, MUSIC_LAUNCH, MUSIC_ASSISTANT, VOLUME,
   ...Array.from(lazyDetails.values(), ({ file }) => file), 'src/views/CalendarEvent.svelte', 'src/views/StatePane.svelte',
 ])

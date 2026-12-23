@@ -1,6 +1,8 @@
-"""Sanitise HA ``weather/subscribe_forecast`` daily events into bounded Home forecast rows.
+"""Sanitise HA ``weather/subscribe_forecast`` events into bounded Home forecast rows.
 
-Each row carries exactly ``date``, ``condition``, ``high``, ``low`` and ``precipitation``.
+A day carries ``date``, ``condition``, ``high``, ``low`` and ``precipitation``, the chance
+of it. An hour carries ``at``, ``condition``, ``temperature`` and ``precipitation``. Either
+also carries ``amount``, a positive number in the source's unit, when it reports no chance.
 Everything else in HA's forecast (wind, humidity, pressure, UV, free text) is discarded.
 
 ``date`` is the calendar date as the producer wrote it, with no timezone conversion.
@@ -18,8 +20,10 @@ import math
 from datetime import date, datetime
 
 MAX_DAYS = 7
+MAX_HOURS = 24
 _MAX_DATETIME_LEN = 40
 _MAX_TEMPERATURE = 1000.0
+_MAX_AMOUNT = 10_000.0
 
 # HA's weather condition vocabulary (homeassistant.components.weather.const ATTR_CONDITION_*).
 CONDITIONS = frozenset(
@@ -57,7 +61,7 @@ def forecast_date(value: object) -> str | None:
         return None
 
 
-def _number(value: object, low: float, high: float) -> int | float | None:
+def number(value: object, low: float, high: float) -> int | float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     if isinstance(value, float) and not math.isfinite(value):
@@ -72,14 +76,24 @@ def sanitize_row(item: object) -> Row | None:
     day = forecast_date(item.get("datetime"))
     if day is None:
         return None
-    condition = item.get("condition")
     return {
         "date": day,
-        "condition": condition if isinstance(condition, str) and condition in CONDITIONS else None,
-        "high": _number(item.get("temperature"), -_MAX_TEMPERATURE, _MAX_TEMPERATURE),
-        "low": _number(item.get("templow"), -_MAX_TEMPERATURE, _MAX_TEMPERATURE),
-        "precipitation": _number(item.get("precipitation_probability"), 0, 100),
+        "condition": _condition(item),
+        "high": number(item.get("temperature"), -_MAX_TEMPERATURE, _MAX_TEMPERATURE),
+        "low": number(item.get("templow"), -_MAX_TEMPERATURE, _MAX_TEMPERATURE),
+        **_rain(item),
     }
+
+
+def _condition(item: dict[str, object]) -> str | None:
+    condition = item.get("condition")
+    return condition if isinstance(condition, str) and condition in CONDITIONS else None
+
+
+def _rain(item: dict[str, object]) -> Row:
+    chance = number(item.get("precipitation_probability"), 0, 100)
+    amount = number(item.get("precipitation"), 0, _MAX_AMOUNT)
+    return {"precipitation": chance, **({"amount": amount} if chance is None and amount else {})}
 
 
 def sanitize_daily(event: object) -> list[Row] | None:
@@ -103,5 +117,35 @@ def sanitize_daily(event: object) -> list[Row] | None:
         last = str(row["date"])
         rows.append(row)
         if len(rows) == MAX_DAYS:
+            break
+    return rows or None
+
+
+def sanitize_hourly(event: object) -> list[Row] | None:
+    """Up to ``MAX_HOURS`` strictly later hours, each with an instant and a temperature."""
+    if not isinstance(event, dict) or event.get("type") != "hourly":
+        return None
+    forecast = event.get("forecast")
+    if not isinstance(forecast, list):
+        return None
+    rows: list[Row] = []
+    last = 0
+    for item in forecast[: MAX_HOURS * 4]:
+        if not isinstance(item, dict):
+            continue
+        written = item.get("datetime")
+        temperature = number(item.get("temperature"), -_MAX_TEMPERATURE, _MAX_TEMPERATURE)
+        if not isinstance(written, str) or len(written) > _MAX_DATETIME_LEN or temperature is None:
+            continue
+        try:
+            when = datetime.fromisoformat(written)
+        except ValueError:
+            continue
+        at = int(when.timestamp() * 1000) if when.tzinfo else 0
+        if at <= last:
+            continue
+        last = at
+        rows.append({"at": at, "condition": _condition(item), "temperature": temperature, **_rain(item)})
+        if len(rows) == MAX_HOURS:
             break
     return rows or None

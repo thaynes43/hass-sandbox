@@ -156,6 +156,8 @@ export const version = new VersionWatcher({
   reload: (target, attempt) => window.location.replace(reloadUrl(window.location.href, target, attempt)),
   // Touches inside Music Assistant never reach this page, so an open one is not idle.
   isBusy: () => !!assistant.get() || ('pendingActions' in latestSession && latestSession.pendingActions.length > 0),
+  // A card or room that failed to load has no sheet of its own to lose.
+  isOpen: () => themeOpen.get() || arrange.get().on || !!document.querySelector('[data-sheet]'),
 })
 
 export function noteFault(): void {
@@ -329,6 +331,11 @@ export function startRuntime(): void {
     { durationThreshold: 16 },
   )
   observe('longtask', (entry) => telemetry.recordLongTask(entry.duration))
+  // One place for every view that loads on demand, whatever it shows on a failure.
+  observe('resource', (entry) => {
+    const { name, responseStatus, decodedBodySize } = entry as PerformanceResourceTiming & { responseStatus?: number }
+    if (name.endsWith('.js') && !decodedBodySize && (responseStatus === 0 || Number(responseStatus) >= 400)) version.scriptFailed()
+  })
 
   tick()
   session.start()

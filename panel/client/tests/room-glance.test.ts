@@ -28,13 +28,46 @@ test('Primary keeps individual readings in gateway order, separate from other te
     g: { ...meter(0, 'Target', '85', 'temperature', '°F'), label: 'Bedroom temperature' },
   }
   const cache: EntryCache = new WeakMap()
-  const expected = ['Bedroom 71.3°F', 'Bedroom CO2 695 ppm', 'Bath 20.6°C', 'Bath RH 58%', 'Bath VOC 123 ppb', 'Closet Open']
+  const expected = ['Bedroom 71°F', 'Bedroom CO2 695 ppm', 'Bath 20.6°C', 'Bath RH 58%', 'Bath VOC 123 ppb', 'Closet Open']
   assert.deepEqual(texts('primary', model, cache), expected)
   const changed = { ...model, a: { ...model.a, state: 'off' }, c: { ...model.c, state: '800' } }
   assert.deepEqual(texts('primary', changed, cache), expected.with(1, 'Bedroom CO2 800 ppm').with(5, 'Closet Closed'))
   const view = readView('rooms/primary', changed, cache)
   assert.equal(view.byGroup.sensors.length, 7)
   assert.deepEqual(view.entries.map(e => e.key), Object.keys(model))
+})
+
+test("a room reads in the Connect card's words, one heading per group", () => {
+  const say = (order: number, glanceText: string, kind: string, state: string | null, attributes = {}, group = 'sensors') =>
+    ({ ...fact(order, `Plain name ${order}`, kind, state, attributes, group), glanceText })
+  const lux = { device_class: 'illuminance', unit_of_measurement: 'lx' }
+  const warmth = { device_class: 'temperature', unit_of_measurement: '°F' }
+  const model = {
+    a: say(1, 'Hall: {}', 'sensor', '73', lux),
+    // The gateway names the state: neither "Clear" nor "Off" is left to a guess from the device class.
+    b: say(2, 'Hall: Vacant', 'binary_sensor', 'off', { device_class: 'occupancy' }),
+    c: say(3, 'Hall: Shade {}', 'cover', 'open', { device_class: 'shade' }, 'covers'),
+    d: say(4, 'Yard: {}', 'sensor', '27.1', warmth),
+    e: say(5, 'Yard: {} Hum', 'sensor', '52.6', { device_class: 'humidity', unit_of_measurement: '%' }),
+    f: say(6, 'Yard: Daylight', 'binary_sensor', 'off'),
+    g: say(7, 'Yard: Lamp {}', 'light', 'on', {}, 'lights'),
+    h: say(8, 'Yard: Spa Connected', 'binary_sensor', 'on'),
+    i: say(9, 'Laundry: Washer Ready', 'sensor', 'Ready'),
+  }
+  assert.deepEqual(texts('entrance', model), ['Hall 73 lx', 'Vacant', 'Shade Open', 'Yard 27°F', '53% Hum', 'Daylight',
+    'Lamp On', 'Spa Connected', 'Laundry Washer Ready'])
+  const items = roomGlance(readView('rooms/entrance', model).entries)
+  assert.deepEqual(items.map(item => item.head), ['Hall', undefined, undefined, 'Yard', undefined, undefined, undefined, undefined, 'Laundry'])
+  assert.deepEqual(items.map(item => item.group), ['Hall', 'Hall', 'Hall', ...Array(5).fill('Yard'), 'Laundry'])
+  assert.deepEqual(items.map(item => item.tone), ['idle', 'idle', 'idle', 'idle', 'idle', 'idle', 'warm', 'idle', 'idle'])
+  // The heading moves to the next reading when the first is hidden or missing, and a missing one names itself.
+  const rest = Object.fromEntries(Object.entries(model).filter(([key]) => key !== 'a'))
+  assert.deepEqual(texts('entrance', rest).slice(0, 2), ['Hall Vacant', 'Shade Open'])
+  assert.deepEqual(texts('entrance', { a: { ...model.a, state: null }, b: { ...model.b, state: null, unknown: true, glanceText: 'Hall: {}' }, c: model.c }),
+    ['Plain name 1 Unavailable', 'Plain name 2 Unknown', 'Hall Shade Open'])
+  for (const glanceText of [7, null, '', 'Hall', 'hall: {}', 'Hall: <b>', 'Hall: ' + 'A'.repeat(41)]) {
+    assert.deepEqual(texts('entrance', { a: { ...model.a, glanceText } }), ['Plain name 1 73 lx'])
+  }
 })
 
 test('Kitchen reports the actual player state and shade direction even with a retained media title', () => {
