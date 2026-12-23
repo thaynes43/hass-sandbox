@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import random
 import re
 from datetime import datetime
 from typing import Any
@@ -148,6 +150,37 @@ def test_only_the_last_state_goes_on_even_right_after_a_change() -> None:
     for at, before in ((NOW, .3), (NOW + .123456, .3), (NOW, 0), (NOW, -.2)):
         found = drawn(Day(START, runs=[(0, "on"), (50_430, "off"), (at - START - before, "on")]), row("light"), now=at)
         assert [when.partition(" · ")[2] for _, _, when in found["rows"]] == ["now", "9 h 59 min"], at
+
+
+def test_every_answer_is_whole_and_bounded_because_the_display_draws_it_as_it_comes() -> None:
+    paths = re.compile(r"(?:[MLQVH,. \-0-9]|Z)*", re.ASCII)
+    kinds = {
+        "light": ["on", "off"], "lock": ["locked", "unlocking", "jammed"], "climate": ["heating", "idle", "off"], "weather": ["sunny", "snowy-rainy"],
+        "sensor": ["Ready", "a_b", "<b>", "x" * 255, " ", "2031-01-06T01:00:00+00:00"], "media_player": ["playing", "idle"],
+    }
+    seen: set[str] = set()
+    for seed in range(300):
+        rng = random.Random(seed)
+        kind = rng.choice(sorted(kinds))
+        size, plain = rng.choice([0, 36, 72]), rng.random() < .2
+        line: Series = [None if rng.random() < .2 else rng.choice([0, -3.25, 71, 1e6]) * rng.random() for _ in range(size)]
+        starts = sorted({0, *(rng.randrange(DAY + 30) for _ in range(rng.choice([0, 1, 40])))})
+        runs: list[Run] = [(at, rng.choice([*kinds[kind], None])) for at in starts] if rng.random() < .8 or not size else []
+        aims: list[Series] = [[rng.choice([None, 66.0, 72.0]) for _ in line]] if size and rng.random() < .5 else []
+        day = Day(START, DAY // size if size else 0, line, aims, runs)
+        found = json.loads(json.dumps(drawn(day, row(kind), rng.choice(["", "°F", "W"]), changed=rng.choice([None, int(NOW)]), plain=plain), allow_nan=False))
+        assert set(found) <= ({"note", "line"} if plain else {"note", "line", "bars", "marks", "points", "rows"}), seed
+        assert type(found["note"]) is str and len(found["note"]) < 200
+        assert all(paths.fullmatch(path) for path in found.get("line", [])) and len(found.get("line", [""] * 2)) in (2, 3)
+        for left, width, look, word in found.get("bars", []):
+            assert 0 <= left <= 100 and 0 <= width <= 100.001 - left and re.fullmatch(r"s[0-3]|idle|na|warm|cool", look) and type(word) is str
+        # The display takes a text of 132 characters for a frame of the Board.
+        assert all(len(word) < 132 and re.fullmatch(r"s[0-3]|idle|na|warm|cool", look) and when for look, word, when in found.get("rows", []))
+        for name in ("marks", "points"):  # each place is there once, from the left
+            places = [place for place, _ in found.get(name, [])]
+            assert places == sorted(set(places)) and all(0 < place <= 100.05 for place in places), (seed, name)
+        seen |= {name for name, value in found.items() if value}
+    assert seen == {"note", "line", "bars", "marks", "points", "rows"}
 
 
 def test_the_board_answers_with_its_frames() -> None:

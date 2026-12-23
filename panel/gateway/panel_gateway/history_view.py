@@ -26,6 +26,7 @@ from datetime import datetime
 from itertools import pairwise
 from typing import Any
 
+from panel_gateway.board_frame import CELLS
 from panel_gateway.calendar_feed import HOME_ZONE
 from panel_gateway.room_glance import _NUMBER, _QUIET, _reading, _words
 from panel_gateway.state_history import DAY, Run, Series
@@ -161,8 +162,8 @@ def hours(start: float, end: float) -> list[tuple[float, str]]:
 
 
 def _parts(day: Day, span: float) -> list[tuple[float, float, str | None]]:
-    """Each state with its begin and end. The last one is still going on."""
-    return [(begin, max(begin, end), word) for (begin, word), (end, _) in pairwise([*day.runs, (span, None)])]
+    """Each state with its begin and end. The last one is still going on, and none begins after now."""
+    return [(min(begin, span), min(end, span), word) for (begin, word), (end, _) in pairwise([*day.runs, (span, None)])]
 
 
 def _changes(day: Day, parts: list[tuple[float, float, str | None]], now: float) -> list[tuple[str | None, str]]:
@@ -212,8 +213,9 @@ def picture(day: Day, say: Say, unit: str, now: float, *, changed: int | None, f
     shade = 0
     for _, _, word in parts:
         if word is not None and word not in told:
-            told[word] = say(word)
-            tone = told[word][1]
+            text, tone = say(word)
+            # The display takes a text of CELLS characters for a frame of the Board.
+            told[word] = text if len(text) < CELLS else text[: CELLS - 2] + "…", tone
             looks[word] = tone if tone != "on" else _ACTS.get(word) or f"s{shade % 4}"
             shade += looks[word].startswith("s")
 
