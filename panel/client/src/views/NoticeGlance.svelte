@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
-  import { lifetimeText, noticeCard, type NoticeHold, type NoticeSlide } from '../core/notice-view.ts'
+  import { lifetimeText, noticeCard, noticePictures, type NoticeHold, type NoticeSlide } from '../core/notice-view.ts'
   import type { Entry } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
   import { homeActs } from '../shell/runtime.ts'
@@ -80,7 +80,7 @@
 
 {#if card}
   <div class="card group notices" data-testid={hook} data-slot="home.notifications" data-count={entries.length}>
-    <Carousel slides={card.slides} at={card.at} label="Notifications" icon="notifications" tap={open}
+    <Carousel slides={card.slides} at={card.at} label="Notifications" icon="notifications" store={noticePictures} tap={open}
       turn={(_, to) => choose(to)} {seen} paused={stopped} foot={slide?.notice && foot}
       pause={card.slides.length > 1 ? () => stopped ? play() : choose() : undefined}>
       {#snippet children({ text })}

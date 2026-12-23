@@ -122,14 +122,17 @@ additional events. All test events are made up.
   control display these move every display, as the deployed card does, and the bin
   dismisses the notice shown everywhere. A viewer turns only its own card. Either
   way the choice ends after ten minutes, or with Play. With no notices the card
-  shows the publisher's idle picture. It never shows a bare count. In the pop-up,
-  Back to live follows rotation again, and so does a removed selection.
+  shows the publisher's idle picture. It never shows a bare count. Dismiss always
+  means the notice on screen, also while a newer one still waits for its picture.
+  The pop-up turns the same way, for that reader alone. Back to live follows
+  rotation again, and so does a removed selection.
   A missing image leaves the full caption available.
 - `views/Carousel.svelte` is the one way to turn pictures on Home. The picture
   follows the finger, and the next one is fetched and decoded before it can
   appear. A picture that cannot be had leaves its caption over a placeholder and
-  is asked for again after 2, 6, 18, then every 54 seconds. Its props are
-  described at the top of the file.
+  is asked for again. The pictures come from a store in `core/posters.ts`, so the
+  pop-up shows what Home already has. Notices have their own, with a lower limit.
+  The props are described at the top of the file.
 - A matching kitchen timer and ringing indicator form one row. Ringing comes
   first, followed by running, paused and unknown timers. The fixed card can
   show the family countdown and its artwork when all matched timers report idle and silent.
