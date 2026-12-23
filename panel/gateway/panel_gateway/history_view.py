@@ -1,0 +1,251 @@
+"""One device's day as a display draws it: finished paths, places in percent and words.
+
+``picture`` turns what ``room_history`` read into rows a display only has to show. Places are in
+percent of the span drawn, times are the house's own, in the 12-hour form of every clock the gateway
+writes, and the words for a state are those of the device's tile (``room_glance``).
+
+* ``note``: the lowest and highest reading, what the changes add up to or that there is none, and how
+  long ago the device changed.
+* ``line``: up to three paths in a 300 by 100 box: the area, the line and a thermostat's targets.
+* ``bars``: ``[left, width, look, word]`` for each state. A narrow one has no word, and a rest
+  without one is left out, as it looks like the bar behind it.
+* ``marks``: ``[place, hour]`` at 12 and 6 on the clock.
+* ``points``: ``[end, text]`` in order: what a finger reads that is before ``end``.
+* ``rows``: ``[look, word, when]`` for each change, the newest first.
+
+A look is ``idle`` for a rest, ``na`` for no state, ``warm`` and ``cool`` for what a thermostat does,
+and ``s0`` to ``s3`` for every other word, in the order they came.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+from itertools import pairwise
+from typing import Any
+
+from panel_gateway.calendar_feed import HOME_ZONE
+from panel_gateway.room_glance import _NUMBER, _QUIET, _reading, _words
+from panel_gateway.state_history import DAY, Run, Series
+
+# A machine that has finished is at rest, whatever it calls that.
+_DONE = re.compile(r"power_off|end|ready|done|complete|initial", re.ASCII | re.IGNORECASE)
+_MOMENT = re.compile(r"\d{4}-\d\d-\d\dT\d", re.ASCII)
+_SKIES = {
+    "partlycloudy": "Partly cloudy", "partlycloudy-night": "Partly cloudy", "lightning-rainy": "Lightning and rain",
+    "snowy-rainy": "Snow and rain", "windy-variant": "Windy and cloudy",
+}
+_ACTS = {"heating": "warm", "preheating": "warm", "cooling": "cool"}
+WIDE = 12  # percent of the bar that has room for a word
+
+Say = Callable[[str], tuple[str, str]]
+
+
+@dataclass(frozen=True)
+class Day:
+    """What was read. ``step`` and ``values`` are the line, ``aims`` its targets and ``runs`` the states."""
+
+    start: int
+    step: int = 0
+    values: Series = field(default_factory=list)
+    aims: Sequence[Series] = ()
+    runs: Sequence[Run] = ()
+
+
+def clock(at: float, now: float) -> str:
+    """``8:05 AM``, with the weekday when it is not today."""
+    there, here = datetime.fromtimestamp(at, HOME_ZONE), datetime.fromtimestamp(now, HOME_ZONE)
+    return there.strftime("%-I:%M %p" if there.date() == here.date() else "%a %-I:%M %p")
+
+
+def _count(value: int, name: str) -> str:
+    return f"{value} {name}{'' if value == 1 else 's'}"
+
+
+def ago(at: float, now: float) -> str:
+    """How long ago, as Home Assistant says it."""
+    minutes = int((now - at) // 60)
+    if minutes < 1:
+        return "just now"
+    return (_count(minutes, "minute") if minutes < 60 else _count(minutes // 60, "hour") if minutes < 1440
+            else _count(minutes // 1440, "day")) + " ago"
+
+
+def lasted(seconds: float) -> str:
+    if seconds < 60:
+        return f"{max(1, round(seconds))} s"
+    hours, minutes = divmod(int(seconds // 60), 60)
+    return " ".join(part for part in (hours and f"{hours} h", minutes and f"{minutes} min") if part)
+
+
+def amount(value: float, unit: str) -> str:
+    short = round(value, 1 if abs(value) < 100 else 0) + 0.0  # never "-0"
+    return f"{short:,.1f}".removesuffix(".0") + ("" if unit[:1] in ("°", "%", "") else " ") + unit
+
+
+def said(row: Mapping[str, Any], state: str) -> tuple[str, str]:
+    """The word and the tone of a state the device had, as its tile would show them."""
+    kind = row["kind"]
+    if kind in ("climate", "weather"):  # their tiles show a temperature: here it is what they did
+        return _SKIES.get(state) or _words(state.replace("-", " ")), "idle" if state in ("off", "idle") else "on"
+    if _MOMENT.match(state):
+        try:
+            return datetime.fromisoformat(state).astimezone(HOME_ZONE).strftime("%a %-I:%M %p"), "idle"
+        except ValueError:
+            pass
+    text, tone = _reading({**row, "state": state, "pending": None})
+    if kind == "sensor" and tone == "idle" and not _NUMBER.fullmatch(state.strip()) and state not in _QUIET:
+        tone = "on"
+    return text, "idle" if tone == "on" and _DONE.fullmatch(state) else tone
+
+
+def _short(value: float) -> str:
+    return f"{value:.1f}".removesuffix(".0")
+
+
+def trace(values: Sequence[float | None], aims: Sequence[Series], *, from_zero: bool, width: float = 300) -> list[str]:
+    """The area, the line and the targets. A gap starts a new run and a lone reading is a dot. It needs one reading."""
+    known = [value for series in (values, *aims) for value in series if value is not None]
+    low, high = min(known), max(known)
+    # A steady reading stays a level line: a tenth of a degree must not fill the graph.
+    span = max(high - low, abs(high) * 0.03, 1)
+    ground = from_zero and low >= 0
+    floor = 0 if ground else (low + high - span) / 2
+    top = max(high, 1) if ground else floor + span
+    step = width / (len(values) - 1)
+
+    def y(value: float) -> str:
+        return _short(96 - (value - floor) / (top - floor) * 90)
+
+    runs: list[list[tuple[float, float]]] = [[]]
+    for place, value in enumerate(values):
+        if value is None:
+            runs.append([])
+        else:
+            runs[-1].append((place * step, 96 - (value - floor) / (top - floor) * 90))
+    line = area = ""
+    for run in filter(None, runs):
+        first, last = run[0], run[-1]
+        # Curves meet halfway between readings, so the line never passes a real high or low.
+        path = f"M{_short(first[0])},{_short(first[1])}" + "".join(
+            f"Q{_short(at[0])},{_short(at[1])} {_short((at[0] + to[0]) / 2)},{_short((at[1] + to[1]) / 2)}"
+            for at, to in pairwise(run[1:])
+        ) + f"L{_short(last[0])},{_short(last[1])}"
+        line += path
+        if len(run) > 1:
+            area += f"{path}V100H{_short(first[0])}Z"
+    # A target stands until it is changed, so it moves in steps.
+    target = "".join(
+        ("V" if place and aim[place - 1] is not None else f"M{_short(place * step)},") + y(value)
+        + f"H{_short(min(place + 1, len(values) - 1) * step)}"
+        for aim in aims for place, value in enumerate(aim) if value is not None
+    )
+    return [area, line, target] if target else [area, line]
+
+
+def hours(start: float, end: float) -> list[tuple[float, str]]:
+    """12 and 6 on the wall clock between two moments, also on the days the clock changes."""
+    found = []
+    for at in range(int(start // 3600 + 1) * 3600, int(end), 3600):
+        there, place = datetime.fromtimestamp(at, HOME_ZONE), round((at - start) / (end - start) * 100, 2)
+        if there.hour % 6 == 0 and 3 < place < 97:  # at the very edge the words would leave the picture
+            found.append((place, there.strftime("%-I %p")))
+    return found
+
+
+def _parts(day: Day, span: float) -> list[tuple[float, float, str | None]]:
+    """Each state with its begin and end. The last one is still going on."""
+    return [(begin, max(begin, end), word) for (begin, word), (end, _) in pairwise([*day.runs, (span, None)])]
+
+
+def _when(day: Day, begin: float, end: float, now: float) -> str:
+    return f"{clock(day.start + begin, now)} · {lasted(end - begin) if day.start + end < now - 1 else 'now'}"
+
+
+def _note(text: str, changed: int | None, now: float) -> str:
+    return " · ".join(filter(None, (text, "" if changed is None else f"Changed {ago(changed, now)}")))
+
+
+def messages(day: Day, now: float, *, changed: int | None) -> dict[str, Any]:
+    """The day of the Vestaboard: its rows carry the 132 cells of each frame. A bar of frames says nothing."""
+    rows = [
+        ("", word or "Not reported", _when(day, begin, end, now))
+        for begin, end, word in reversed(_parts(day, now - day.start)) if begin > 0
+    ]
+    return {"note": _note(_count(len(rows), "message"), changed, now), "rows": rows}
+
+
+def picture(day: Day, say: Say, unit: str, now: float, *, changed: int | None, from_zero: bool, plain: bool) -> dict[str, Any]:
+    """Everything one display shows of this day. ``plain`` is the line alone, for a tile that says the rest."""
+    length = day.step * len(day.values)
+    span = max(float(DAY), now - day.start) if day.runs else float(length)
+    seen = [value for value in day.values if value is not None]
+    answer: dict[str, Any] = {"note": ""}
+    if seen:
+        answer["line"] = trace(day.values, day.aims, from_zero=from_zero, width=300 * length / span)
+    if plain:
+        return answer if seen else {"note": "No readings for the last 3 hours"}
+
+    def percent(seconds: float) -> float:
+        return round(seconds / span * 100, 3)
+
+    def at(seconds: float) -> str:
+        return clock(day.start + seconds, now)
+
+    told: dict[str | None, tuple[str, str]] = {None: ("Unavailable", "na")}
+    looks: dict[str | None, str] = {None: "na"}
+    parts = _parts(day, span)
+    shade = 0
+    for _, _, word in parts:
+        if word is not None and word not in told:
+            told[word] = say(word)
+            tone = told[word][1]
+            looks[word] = tone if tone != "on" else _ACTS.get(word) or f"s{shade % 4}"
+            shade += looks[word].startswith("s")
+
+    bars = [
+        (percent(begin), percent(end - begin), looks[word], told[word][0] if percent(end - begin) > WIDE else "")
+        for begin, end, word in parts
+    ]
+    note = ""
+    busy = [(end - begin, word) for begin, end, word in parts if looks[word] not in ("idle", "na")]
+    if seen:
+        note = f"Low {amount(min(seen), unit)} · High {amount(max(seen), unit)}"
+    elif day.values:
+        note = "No readings"
+    elif busy and len({word for _, word in busy}) == 1 and len(busy) < len(parts):
+        # Only where one word says it: a washer has many.
+        note = f"{told[busy[0][1]][0]} {_count(len(busy), 'time')}, {lasted(sum(long for long, _ in busy))} in all"
+
+    points: list[tuple[float, str]] = []
+    lines = [(place * day.step, (place + 1) * day.step, value) for place, value in enumerate(day.values if seen else ())]
+    edges = sorted({end for _, end, _ in lines} | {end for _, end, _ in parts})
+    begin, line, part = 0.0, 0, 0
+    for edge in edges:
+        while line < len(lines) and lines[line][1] <= begin:
+            line += 1
+        while part < len(parts) and parts[part][1] <= begin:
+            part += 1
+        word = told[parts[part][2]][0] if part < len(parts) else ""
+        if line < len(lines):
+            value = lines[line][2]
+            text = [at(begin), "No reading" if value is None else amount(value, unit), word]
+        else:
+            since, until, _ = parts[part]
+            text = [word, f"{at(since) if since else 'before'} – {at(until) if until < span else 'now'}",
+                    ("" if since else "over ") + lasted(until - since)]
+        if edge > begin:
+            points.append((percent(edge), " · ".join(filter(None, text))))
+        begin = edge
+    return answer | {
+        "note": _note(note, changed, now),
+        # Rests first: a short outage or change lies over them and stays visible.
+        "bars": sorted((bar for bar in bars if bar[2] != "idle" or bar[3]), key=lambda bar: {"idle": 0, "na": 1}.get(bar[2], 2)),
+        "marks": hours(day.start, day.start + span),
+        "points": points,
+        "rows": [
+            (looks[word], told[word][0], _when(day, begin, end, now)) for begin, end, word in reversed(parts) if begin > 0
+        ],
+    }

@@ -529,33 +529,42 @@ returning data and sends responses with `Cache-Control: no-store`.
 ## Device history
 
 `GET /assets/room-history/{key}/{hours}` returns what one device did lately, for
-the sheet that shows it. Both control displays and viewers may read it. It has
-no body, no entity ID and no range other than 3 and 24 hours. Every answer has
-`start` and `changed`, when Home Assistant last changed the state, both in epoch
-seconds.
+the sheet that shows it, finished: a display draws its paths and shows its words
+(`history_view.py` lists the fields). It has no body, no entity ID and no range
+other than 24 hours, and 3 hours for a tile that shows only the line of a number.
 
-- A sensor with a unit answers `{step, values}`: 36 points for 3 hours or 72 for
-  24. Each point is a mean, or null when nothing was recorded. The gateway reads
-  Home Assistant's own five minute statistics, at most 289 short rows. A sensor
-  without a `state_class` has none, so its states are averaged instead.
-- Any other device answers for 24 hours with `runs`, a list of
-  `[seconds since start, word]`. The words pass the same projection as the
-  tile's own, and null is a time without a usable state. Above 400 runs the older
-  ones are drawn coarser: each word keeps its share of the time, and the newest
-  40 changes stay as they were.
-- A thermostat and the weather also have the temperature as `{step, values}`. A
-  thermostat has its targets as `aims`, and its words are what it did.
+- A sensor with a unit has a line of 72 means, or 36 for 3 hours, with a gap where
+  nothing was recorded. The gateway reads Home Assistant's own five minute
+  statistics, at most 289 short rows. A sensor without a `state_class` has none, so
+  its states are averaged instead.
+- Any other device has a bar and a list of its changes. The words are those of its
+  tile. Above 400 changes the older ones are drawn coarser: each word keeps its
+  share of the time, and the newest 40 changes stay as they were.
+- A thermostat and the weather have both: the temperature, and for a thermostat its
+  targets and what it did.
+- Home's Board has the frames its flaps showed.
+
+Times are the house's, in the 12-hour form of every clock text the gateway writes.
 
 The key must belong to an item of the view that display shows, in its current
 session and epoch, with current readings: any device of a room, or of Home's weather,
-speaker, climate, garage and lock cards. Scenes have no history in Home Assistant.
+speaker, climate, garage, lock and Board cards. Scenes have no history in Home
+Assistant.
+
+**Who may read it.** The admitted wall displays read all of it. When a door was
+locked or open and when somebody was at home is for them alone: for a lock, a garage
+door, a door or window contact, motion and occupancy a viewer gets 404, and shows no
+history there. A device whose kind or class the gateway does not know counts as one of
+these (`telling` in `room_history.py`). A viewer may read temperatures, power, lights,
+appliances, shades, speakers and the weather. Current readings are not affected.
 
 State history is read with `GET /api/history/period` on a connection of its own
 (`state_history.py`), with a limit of 1 MiB and 10 seconds. A message above the
 shared socket's limit would end every display's connection. Any signed-in user
-may read both sources, so they need no new grant or token scope. An answer is kept
-for two minutes, or until the device changes, and shared. New reads are rate
-limited.
+may read both sources, so they need no new grant or token scope. What was read is kept
+for five minutes, or until the device changes, and shared. The answer is drawn from it
+anew for each request, so a display that asks every minute shows times that are right.
+New reads are rate limited.
 
 ## Home detail projections
 

@@ -139,7 +139,7 @@
     {#if $detail}
       <button type="button" class="scrim room-scrim" tabindex="-1" aria-label="Dismiss details" onclick={closeDetail}></button>
       <Detail {controls}>
-        {#snippet device(entry: Entry)}<DeviceDetail {entry} {controls} />{#if followed(entry)}<History {entry} hours={24} />{/if}<DeviceFacts {entry} />{/snippet}
+        {#snippet device(entry: Entry)}<DeviceDetail {entry} {controls} />{#if followed(entry)}<History {entry} />{/if}<DeviceFacts {entry} />{/snippet}
       </Detail>
     {/if}
     <div class="line roomhead" inert={!!$detail}>

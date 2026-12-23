@@ -9,13 +9,14 @@ import { readView } from '../src/core/view-model.ts'
 // What a sheet shows before its own file has arrived (OP1451). Every reading here is made up.
 const source = readFileSync(new URL('../src/views/Detail.svelte', import.meta.url), 'utf8')
 const START = 'let coming = $state.raw(true)'
+const PAST = 'let past = $state.raw(false)'
 const OWN = ['calendar', 'notifications', 'countdown', 'timers', 'weather', 'health', 'climate', 'music', 'garage', 'locks', 'lunch', 'schedule']
 
 let vite: ViteDevServer
 let Detail: Component
 let render: typeof import('svelte/server').render
-let stores: Record<'detail' | 'route' | 'view', { set: (value: unknown) => void }>
-const waits = globalThis as { sheetComing?: boolean }
+let stores: Record<'detail' | 'homeActs' | 'route' | 'view', { set: (value: unknown) => void }>
+const waits = globalThis as { sheetComing?: boolean; sheetPast?: boolean }
 Object.assign(globalThis, { document: { baseURI: 'https://panel.example/', activeElement: null, getElementById: () => null } })
 
 before(async () => {
@@ -24,10 +25,12 @@ before(async () => {
     load: (id: string) => id !== '\0shell' ? undefined : `
       import { writable } from '/src/core/store.ts'
       export const detail = writable(null), route = writable({ kind: 'home', label: 'Home' }), view = writable(null)
-      export const now = writable(${Date.UTC(2031, 0, 6, 17)}), themeOpen = writable(false), foreground = writable(true)
+      export const now = writable(${Date.UTC(2031, 0, 6, 17)}), themeOpen = writable(false), homeActs = writable(false), foreground = writable(true)
       export const session = { state: writable({ epoch: 1, phase: 'live', available: true, stale: false, denied: false, model: {} }) }`,
     // The wait ends in the browser. Here the test says whether it has.
-    transform: (code: string, id: string) => id.endsWith('/Detail.svelte') ? code.replace(START, 'let coming = $state.raw(globalThis.sheetComing)') : undefined }
+    transform: (code: string, id: string) => id.endsWith('/Detail.svelte')
+      ? code.replace(START, 'let coming = $state.raw(globalThis.sheetComing)').replace(PAST, 'let past = $state.raw(!!globalThis.sheetPast)')
+      : id.endsWith('/History.svelte') ? '<script>let { entry, title } = $props()</script><p data-past={entry.key}>{title}</p>' : undefined }
   vite = await createServer({ appType: 'custom', logLevel: 'error', plugins: [shell], server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
   render = (await vite.ssrLoadModule('svelte/server')).render
   Detail = (await vite.ssrLoadModule('/src/views/Detail.svelte')).default
@@ -79,4 +82,28 @@ test('where that layout does not apply the plain rows are there at once', () => 
   // A list in a room, and one reading opened from a sheet.
   assert.deepEqual(rows(true, 'media', { a: raw('media', 'media_player') }, { viewId: 'rooms/shed' }), ['a'])
   assert.deepEqual(rows(true, 'health', { a: raw('health', 'sensor') }, { key: 'a' }), ['a'])
+})
+
+test('the last day has one part for each device, and a display that only looks has none for doors and locks', () => {
+  assert.equal(source.split(PAST).length, 2)
+  const group = (name: string, ...kinds: string[]) => Object.fromEntries(kinds.map((kind, at) => [kind, { ...raw(name, kind), label: `Made up ${at}` }]))
+  const past = (name: string, model: Model, wall: boolean, more = {}) => {
+    stores.homeActs.set(wall)
+    waits.sheetPast = true
+    try {
+      rows(false, name, model, more)
+      const html = render(Detail).body
+      return [html.includes('data-testid="switch-history"'), ...[...html.matchAll(/data-past="([^"]+)"[^>]*>([^<]*)/g)].map(match => match.slice(1).join(' '))]
+    } finally {
+      waits.sheetPast = false
+      stores.homeActs.set(false)
+    }
+  }
+  // The helper that says what a lock was asked for is no device.
+  const locks = group('locks', 'lock', 'input_text', 'binary_sensor', 'input_select')
+  assert.deepEqual(past('locks', locks, true), [true, 'binary_sensor Made up 2', 'lock Made up 0'])
+  assert.deepEqual(past('garage', group('garage', 'cover'), true), [true, 'cover Made up 0'])
+  for (const [name, model] of [['locks', locks], ['garage', group('garage', 'cover')]] as const) assert.deepEqual(past(name, model, false), [false], name)
+  assert.deepEqual(past('music', group('music', 'media_player'), false), [true, 'media_player Made up 0'])
+  assert.deepEqual(past('health', group('health', 'sensor'), true), [false])
 })

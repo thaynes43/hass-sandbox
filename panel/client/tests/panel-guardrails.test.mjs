@@ -123,7 +123,7 @@ const regressions = [
   ['a sheet that may close twice', 'src/views/sheet.ts', '      if (gone) return\n', '', /R12.*sheet\.ts.*LEFT_MS/],
   ['a second sheet motion', 'src/views/sheet.ts', '  return [\n    node.animate(', "  node.animate({ transform: ['none'] })\n  return [\n    node.animate(", /R12.*sheet\.ts.*Web Animation/],
   ['a history graph that carries a reference', 'src/views/History.svelte', '<path class="area"', '<path style="fill: url(#x)" class="area"', /R11.*History.*<path>/],
-  ['a history mark placed by another value', 'src/views/History.svelte', 'style:left="{place}%"', 'style:background="{text}"', /R11.*History.*StyleDirective/],
+  ['a history mark placed by another value', 'src/views/History.svelte', 'style:left="{place}%"', 'style:background="{hour}"', /R11.*History.*StyleDirective/],
   ['a second carousel animation', 'src/views/Carousel.svelte', "  $effect(() => {", "  track?.animate({ transform: ['none'] })\n  $effect(() => {", /R12.*Carousel.*Web Animation/],
   ['a second carousel image', 'src/views/Carousel.svelte', '<span class="deck-none">', '<img src={url} alt="" /><span class="deck-none">', /R11.*Carousel.*<img>/],
   ['a direct carousel image', 'src/views/Carousel.svelte', '<img src={url}', '<img src={slide.src}', /R11.*Carousel.*<img>/],

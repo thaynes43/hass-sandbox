@@ -59,7 +59,7 @@
   {:else}
     <p class="card muted">No daily forecast is reported.</p>
   {/each}
-  {#each entries as entry (entry.key)}{#if entry.kind === 'weather'}<History {entry} hours={24} />{/if}{/each}
+  {#each entries as entry (entry.key)}{#if entry.kind === 'weather'}<History {entry} />{/if}{/each}
 </div>
 
 <style>

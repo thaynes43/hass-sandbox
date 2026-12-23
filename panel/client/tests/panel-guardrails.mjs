@@ -103,8 +103,8 @@ function previewStyle(file, owner, directive) {
   }
   // Where a state began and ended in the day, an hour's name and the finger: fixed boxes placed once, not moved.
   if (file === HISTORY && owner.name === 'span') {
-    return ["style:left='{from/span*100}%'", "style:width='{(until-from)/span*100}%'", "style:left='{place}%'",
-      ...classes(owner).includes('finger') ? ["style:left='{touched/span*100}%'"] : []].includes(directive)
+    return ["style:left='{left}%'", "style:width='{width}%'", "style:left='{place}%'",
+      ...classes(owner).includes('finger') ? ["style:left='{touched}%'"] : []].includes(directive)
   }
   // How much of a timer is over: a bar drawn by transform alone.
   if ((file === ALARM || file === TIMER_DETAIL) && owner.name === 'span') {
@@ -543,9 +543,9 @@ function inspectHome(files, components, scripts, report) {
         const assistant = file === MUSIC_ASSISTANT && name === 'iframe' && ++musicFrames === 1 &&
           musicFrame(component, node, parents)
         if (!frame && !slide && !poster && !video && !assistant && !allowed.has(name) && !editorField(file, node, name)) complain(file, `unsupported <${name}>`)
-        // A graph is drawn from the readings. It is a path of a class, never an asset.
+        // The gateway draws a graph from the readings. It is a path of a class, never an asset.
         const drawn = file === HISTORY && node.attributes.every(({ type, name: of }) => type === 'Attribute' &&
-          (name === 'path' ? ['class', 'd'] : ['viewBox', 'preserveAspectRatio', 'role', 'aria-label', 'aria-hidden']).includes(of))
+          (name === 'path' ? ['class', 'd'] : ['viewBox', 'preserveAspectRatio', 'aria-hidden']).includes(of))
         if ((name === 'svg' || name === 'path') && file !== ICON && !drawn) complain(file, `unsupported <${name}> outside the icon component`)
         if (file === ENTRY && name === 'script') {
           const src = attr(node, 'src')

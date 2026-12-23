@@ -3,7 +3,7 @@
   import Icon from '../shell/Icon.svelte'
   import { detail, now } from '../shell/runtime.ts'
   import DeviceTile from './DeviceTile.svelte'
-  import GraphTile from './GraphTile.svelte'
+  import History from './History.svelte'
   import { tileHold } from './room-gestures.ts'
   import type { DeviceControls } from '../core/device-controls.ts'
 
@@ -33,7 +33,7 @@
     {/if}
     {#each entries as entry, index (entry.key)}
       {#if graphed(entry)}
-        <div class="power-graph" style:grid-row="span {plan.spans[index]}"><GraphTile {entry} /></div>
+        <div class="power-graph" style:grid-row="span {plan.spans[index]}"><DeviceTile {entry} span={plan.spans[index]} /><History {entry} plain /></div>
       {:else}
         <DeviceTile {entry} {controls} iconSwitch={entry.raw?.iconSwitch === true} presets={presets?.get(entry.key)} span={plan.spans[index]} />
       {/if}
@@ -84,7 +84,10 @@
     column-gap: 10px;
     min-width: 0;
   }
+  /* The tile's own words in the upper row, and the line over the rest of it. A touch anywhere is the tile's. */
   .power-graph { display: grid; min-width: 0; }
+  .power-graph > :global(*) { grid-area: 1 / 1; }
+  .power-graph :global(.whole) { padding-bottom: var(--snap-step); }
   .headed { grid-template-rows: var(--head); }
   /* A plain list has no planned rows: two of its 32px lines, and words that follow the screen. */
   .bank :global(.device-tile) { --snap-step: 64px; --name: clamp(15px, 1vw, 19px); --value: clamp(14px, .9vw, 17px); }

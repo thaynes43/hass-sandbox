@@ -247,20 +247,24 @@ not apply, such as timers without the board or a list in a room.
 
 ### History
 
-`History.svelte` shows what one device did in the last 24 hours, from the
-gateway's `/assets/room-history` route. A number has a line with its lowest and
-highest reading. Any other device has a bar in the words of its tile and a list
-of its changes, the newest first. A thermostat has both, with its targets dashed.
-Each says when the device last changed. A touch reads one moment.
+`History.svelte` shows what one device did in the last 24 hours. The gateway's
+`/assets/room-history` route sends it drawn and worded: paths, places in percent and
+text. The client only shows it and finds the text for the place a finger touches.
+A number has a line with its lowest and highest reading. Any other device has a bar
+in the words of its tile and a list of its changes, the newest first. A thermostat
+has both, with its targets dashed. Each says when the device last changed.
 
 - In a room it stands below the controls of every device sheet, and
   `DeviceFacts.svelte` lists the reported attributes after it. The Shed's power
-  tiles draw the last three hours (`GraphTile.svelte`).
-- On Home it is at the end of the weather sheet and of an opened climate reading.
-  The music, garage and lock sheets have a **Last 24 hours** button.
+  tiles draw the last three hours in their lower half.
+- On Home it is at the end of the weather sheet, of an opened climate reading and of
+  the Board's information, which lists the frames of the day. The music, garage and
+  lock sheets have a **Last 24 hours** button.
+- A display that only looks has no history of doors, locks, motion and occupancy. The
+  gateway answers 404 there and nothing is shown.
 
-It loads with the sheets, asks once when it is shown and then every five minutes.
-A change the panel hears of is added at once.
+It loads with the sheets and asks when it is shown, when the device changes and once
+a minute. After a failed read the last picture stays, and says that it is not the latest.
 
 The words in a room's header stay when the tile of the same device is hidden.
 **Summary** in the room's Arrange leaves one out.

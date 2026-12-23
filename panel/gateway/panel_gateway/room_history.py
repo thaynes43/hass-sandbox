@@ -1,31 +1,31 @@
 """Recent history of one device, for the display that has its sheet open.
 
-``GET /assets/room-history/{key}/{hours}``. Any admitted display may ask, a viewer too, because it only
-reads. Every answer has ``start`` in epoch seconds and ``changed``, when HA last changed the state.
+``GET /assets/room-history/{key}/{hours}``. Any display may ask, a viewer too, because it only reads.
+But when a door was locked or open and when somebody was at home is for the admitted wall displays
+alone: a viewer gets 404 for it and shows no history there. The answer is finished (``history_view.py``): a display draws its paths and shows its words, and
+asks again every minute, so each is as old as that at most.
 
-* A sensor with a unit: ``{step, values}``, seconds per point and one number or null per point.
-  ``hours`` is 3 (36 points) or 24 (72 points).
-* Any other device, for 24 hours only: ``runs`` of ``[seconds since start, word]``. The words are
-  the ones its tile shows, so they passed the same checks. ``null`` is a time without a usable state.
-* Home's Board: the same ``runs``, whose words are the 132 cells its flaps showed (``board_shown.py``).
-* A thermostat and the weather also have ``{step, values}``, the temperature, and a thermostat ``aims``,
-  its targets.
+* A sensor with a unit has a line of means. ``hours`` is 24 (72 points), or 3 (36 points) for the line alone.
+* Any other device, for 24 hours only, has its states, in the words its tile shows.
+* A thermostat and the weather have both: the temperature, with a thermostat's targets.
+* Home's Board has the frames its flaps showed (``board_shown.py``).
 
 A key names one item of the view the caller's own live session shows, at the epoch it sends, with
 current readings. No entity ID, time or range comes from the browser. A sensor's numbers are Home
 Assistant's own five minute means (``recorder/statistics_during_period``, at most 289 short rows).
 A sensor without statistics and every other device is read from the state history (``state_history.py``).
-Any signed-in user may read both: no new grant or token scope. One answer per item and range is kept
-for two minutes, or until the device changes, and shared. Callers that ask together share one read, and
-new reads are rate limited.
+Any signed-in user may read both: no new grant or token scope. What was read is kept for five minutes,
+or until the device changes, and shared. Callers that ask together share one read, and new reads are
+rate limited.
 """
 
 from __future__ import annotations
 
 import asyncio
 import math
+import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from fastapi import FastAPI
@@ -44,6 +44,8 @@ from panel_gateway.camera_http import (
 )
 from panel_gateway.connected import ConnectedFeature
 from panel_gateway.gateway import Gateway, TokenBucket
+from panel_gateway.history_view import Day, messages, picture, said
+from panel_gateway.lan_controls import CONTROL_PROFILE_ID
 from panel_gateway.state_history import (
     DAY,
     StateReader,
@@ -58,7 +60,7 @@ from panel_gateway.upstream import UpstreamError
 PATH = "/assets/room-history/{key}/{hours}"
 ROW = 300  # seconds in one of HA's short-term statistics rows
 RANGES = {"3": (36, 1), "24": (72, 4)}  # points, and rows in each point
-KEEP = 120.0
+KEEP = 300.0
 POINTS, STEP = RANGES["24"][0], RANGES["24"][1] * ROW
 # HA keeps no history for the first two. A picture, a camera and a calendar have no state to follow.
 _NO_HISTORY = frozenset({"scene", "zone", "button", "calendar", "camera", "image"})
@@ -67,12 +69,18 @@ _HOME = frozenset({"weather", "climate", "music", "garage", "locks"})
 # The temperature to draw, and the targets beside it.
 _LINES = {"climate": ("current_temperature", ("temperature", "target_temp_low", "target_temp_high")), "weather": ("temperature", ())}
 _ACTIVITY = frozenset({"off", "idle", "heating", "preheating", "cooling", "drying", "fan", "defrosting"})
+_POWER = re.compile(r"k?W", re.ASCII)  # drawn from zero up
+# What tells nothing about doors or people. A device this does not know counts as telling.
+_PLAIN_KINDS = frozenset({"climate", "fan", "light", "media_player", "sensor", "switch", "timer", "weather"})
+_PLAIN_CLASSES = frozenset({
+    "battery", "carbon_monoxide", "cold", "connectivity", "gas", "heat", "moisture", "plug", "power", "problem", "running", "smoke",
+})
+_DOORS = frozenset({"door", "garage", "gate"})
+_TELLING = re.compile(r"(?:\.|_)(?:lock|door|garage|gate|ratgdo|contact|motion|occupan|presence|person|people)", re.ASCII)
 _HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 
-Answer = dict[str, Any]
 
-
-def summarize(rows: object, start: int, points: int, size: int) -> Answer:
+def summarize(rows: object, start: int, points: int, size: int) -> Day:
     """Mean of each point's rows. A point with no reading is null, never zero or the last value."""
     found: list[list[float]] = [[] for _ in range(points)]
     for row in rows if isinstance(rows, list) else []:
@@ -83,10 +91,22 @@ def summarize(rows: object, start: int, points: int, size: int) -> Answer:
         place = int((at / 1000 - start) // (ROW * size))
         if 0 <= place < points:
             found[place].append(mean)
-    return {
-        "start": start, "step": ROW * size,
-        "values": [round(sum(means) / len(means), 2) if means else None for means in found],
-    }
+    return Day(start, ROW * size, [round(sum(means) / len(means), 2) if means else None for means in found])
+
+
+def telling(feature: ConnectedFeature, attributes: Mapping[str, Any]) -> bool:
+    """Whether this device's past says when a door was locked or open, or when somebody was at home."""
+    device = attributes.get("device_class")
+    if feature.group in ("garage", "locks"):
+        return True
+    if feature.kind == "cover":  # a shade, by the rule of the client's isShade
+        return feature.group != "covers" or device in _DOORS or bool(_TELLING.search(feature.entity))
+    if feature.kind == "binary_sensor":
+        return device not in _PLAIN_CLASSES
+    if feature.kind == "sensor":
+        words = not attributes.get("unit_of_measurement")
+        return device == "distance" or (words and bool(_TELLING.search(feature.entity)))
+    return feature.kind not in _PLAIN_KINDS
 
 
 def mount_room_history(app: FastAPI, gateway: Gateway, reader: StateReader, *, now: Callable[[], float] = time.time) -> None:
@@ -103,18 +123,28 @@ def mount_room_history(app: FastAPI, gateway: Gateway, reader: StateReader, *, n
                 items[key] = (view_id, feature)
     upstream = gateway.upstream
     reads = TokenBucket(gateway.clock, 24, 2)
-    kept: dict[tuple[str, str], tuple[int, float, int | None, Answer]] = {}
-    running: dict[tuple[str, str], asyncio.Task[Answer]] = {}
+    kept: dict[tuple[str, str], tuple[int, float, object, Day]] = {}
+    running: dict[tuple[str, str], asyncio.Task[Day]] = {}
+
+    def unit(feature: ConnectedFeature) -> str:
+        if feature.kind in _LINES:
+            return "°"
+        return str(upstream.attributes.get(feature.entity, {}).get("unit_of_measurement") or "")
 
     def measured(feature: ConnectedFeature) -> bool:
-        return feature.kind == "sensor" and bool(upstream.attributes.get(feature.entity, {}).get("unit_of_measurement"))
+        return feature.kind == "sensor" and bool(unit(feature))
+
+    def activity(entity: str) -> str | None:
+        """What a thermostat does now. HA gives no time for it, unlike for a state."""
+        found = upstream.attributes.get(entity, {}).get("hvac_action")
+        return str(found) if found in _ACTIVITY else None
 
     def newest(entity: str) -> tuple[str | None, int | None]:
         if entity == SHOWN:
             return upstream.optional.get(SHOWN, (None, None))
         return upstream.states.get(entity), upstream.changed.get(entity)
 
-    async def numbers(entity: str, hours: str, generation: int) -> Answer:
+    async def numbers(entity: str, hours: str, generation: int) -> Day:
         points, size = RANGES[hours]
         # End on the last whole row, so the points do not move between two reads.
         start = (int(now()) // ROW - points * size) * ROW
@@ -122,10 +152,10 @@ def mount_room_history(app: FastAPI, gateway: Gateway, reader: StateReader, *, n
         if not rows:  # Only a sensor with a state class has statistics.
             readings = [(at, number(state)) for at, state, _ in changes(await reader.read(entity, start, False), start)]
             step = ROW * size
-            return {"start": start, "step": step, "values": averaged(readings, points, step, points * step)}
+            return Day(start, step, averaged(readings, points, step, points * step))
         return summarize(rows, start, points, size)
 
-    async def states(feature: ConnectedFeature, entity: str) -> Answer:
+    async def states(feature: ConnectedFeature, entity: str) -> Day:
         lines = _LINES.get(feature.kind)
         start = int(now()) - DAY
         found = changes(await reader.read(entity, start, lines is not None), start)
@@ -147,33 +177,37 @@ def mount_room_history(app: FastAPI, gateway: Gateway, reader: StateReader, *, n
         if changed is not None and state is not None and (not found or found[-1][1] != state):
             last = found[-1] if found else (0.0, "", {})
             found.append((max(float(changed - start), last[0]), state, {**last[2], **upstream.attributes.get(entity, {})}))
-        answer: Answer = {"start": start, "runs": timeline((at, say(state, attributes)) for at, state, attributes in found)}
-        if lines:
-            def line(name: str) -> list[tuple[float, float | None]]:
-                return [(at, number(attributes.get(name))) for at, _, attributes in found]
+        elif found and (act := activity(entity)) and found[-1][2].get("hvac_action") != act:
+            found.append((now() - start, found[-1][1], {**found[-1][2], "hvac_action": act}))
+        runs = timeline((at, say(state, attributes)) for at, state, attributes in found)
+        if not lines:
+            return Day(start, runs=runs)
 
-            until = now() - start
-            aims = [held(line(name), POINTS, STEP, until) for name in lines[1]]
-            answer |= {
-                "step": STEP, "values": averaged(line(lines[0]), POINTS, STEP, until),
-                "aims": [aim for aim in aims if any(value is not None for value in aim)],
-            }
-        return answer
+        def line(name: str) -> list[tuple[float, float | None]]:
+            return [(at, number(attributes.get(name))) for at, _, attributes in found]
+
+        until = now() - start
+        aims = [held(line(name), POINTS, STEP, until) for name in lines[1]]
+        return Day(
+            start, STEP, averaged(line(lines[0]), POINTS, STEP, until),
+            [aim for aim in aims if any(value is not None for value in aim)], runs,
+        )
 
     def told_by(key: str) -> str:
         """The controller's sensor stands for the board, but the board's own says what it showed."""
         return SHOWN if key == board else items[key][1].entity
 
-    def standing(key: str) -> int | None:
-        """What ends a kept answer early. Numbers change all the time and only age."""
-        return None if measured(items[key][1]) else newest(told_by(key))[1]
+    def standing(key: str) -> object:
+        """What ends a kept reading early. Numbers change all the time and only age."""
+        feature = items[key][1]
+        return None if measured(feature) else (newest(told_by(key))[1], activity(feature.entity))
 
-    async def read(key: str, hours: str, generation: int) -> Answer:
+    async def read(key: str, hours: str, generation: int) -> Day:
         feature = items[key][1]
         changed = standing(key)
-        answer = await (numbers(feature.entity, hours, generation) if measured(feature) else states(feature, told_by(key)))
-        kept[key, hours] = (generation, gateway.clock.now() + KEEP, changed, answer)
-        return answer
+        day = await (numbers(feature.entity, hours, generation) if measured(feature) else states(feature, told_by(key)))
+        kept[key, hours] = (generation, gateway.clock.now() + KEEP, changed, day)
+        return day
 
     async def history(request: Request) -> Response:
         if request.method != "GET":
@@ -198,11 +232,21 @@ def mount_room_history(app: FastAPI, gateway: Gateway, reader: StateReader, *, n
                 and session.generation == generation == upstream.generation and upstream.scope_ready(frozenset({entity}))
             )
 
-        def reply(answer: Answer) -> Response:
-            return JSONResponse({**answer, "changed": newest(told_by(key))[1]}, headers=_HEADERS)
+        def reply(day: Day) -> Response:
+            _, changed = newest(told_by(key))
+            if key == board:
+                return JSONResponse(messages(day, now(), changed=changed), headers=_HEADERS)
+            row = feature.value(upstream.states, upstream.attributes)
+            return JSONResponse(picture(
+                day, lambda state: said(row or {"kind": feature.kind, "attributes": {}}, state), unit(feature), now(),
+                changed=changed, from_zero=bool(_POWER.fullmatch(unit(feature))), plain=hours == "3",
+            ), headers=_HEADERS)
 
         if not valid():
             return _deny(403)
+        wall = session.identity.profile_id == session.profile.profile_id == CONTROL_PROFILE_ID
+        if not wall and telling(feature, upstream.attributes.get(entity, {})):
+            return _deny(404)
         if hours not in RANGES or (hours != "24" and not measured(feature)):
             return _deny(404)
         saved = kept.get((key, hours))
@@ -215,9 +259,9 @@ def mount_room_history(app: FastAPI, gateway: Gateway, reader: StateReader, *, n
             task = running[key, hours] = asyncio.create_task(read(key, hours, generation))
             task.add_done_callback(lambda _: running.pop((key, hours), None))
         try:
-            answer = await asyncio.shield(task)
+            day = await asyncio.shield(task)
         except UpstreamError:
             return _deny(503)
-        return reply(answer) if valid() else _deny(403)
+        return reply(day) if valid() else _deny(403)
 
     app.router.routes.append(Route(PATH, _Endpoint(history), include_in_schema=False))

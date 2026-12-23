@@ -141,7 +141,7 @@
     {:else}
       <p class="card muted" role="status">This reading is no longer reported.</p>
     {/if}
-    {#if past}<History entry={past} hours={24} />{/if}
+    {#if past}<History entry={past} />{/if}
   </div>
 {:else}
   <div class="comfort" data-testid="climate-detail">
