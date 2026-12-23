@@ -36,6 +36,8 @@ export interface ClimateState {
   placing?: boolean
   pending?: string
   adjusting?: string[]
+  /** The `report` of each thermostat that took a change and has said nothing new since. */
+  late?: string[]
   note?: string
 }
 
@@ -92,6 +94,10 @@ export function matches(entry: Entry, reading: Targets | Modes): boolean {
     (a.temperature ?? null) === single && (a.target_temp_low ?? null) === low && (a.target_temp_high ?? null) === high
 }
 
+/** What a thermostat says of its mode and targets. A command shows when this changes. */
+export const report = ({ key, state, attributes: a }: Entry) =>
+  JSON.stringify([key, state, a.temperature, a.target_temp_low, a.target_temp_high])
+
 /**
  * The keys of one thermostat. Before the answer they stand in their places already, with what the last one said or
  * the usual modes. None of those can be pressed: the sheet draws them disabled, and a reading made up here is never
@@ -125,6 +131,9 @@ export function climateSession(epoch: () => number | undefined, request: Request
   let state: ClimateState = { ready: false, zones: closed ? [] : last }
   let entries: readonly Entry[] = []
   let adjusting: string[] = []
+  let late: string[] = []
+  /** What each thermostat said when its half-degree key was pressed. */
+  const asked: Record<string, string> = {}
   let signature: string | undefined
   let reading = false
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -133,7 +142,7 @@ export function climateSession(epoch: () => number | undefined, request: Request
   let placer: ReturnType<typeof setTimeout> | undefined
 
   function publish(next: ClimateState) {
-    state = { ...next, adjusting }
+    state = { ...next, adjusting, late }
     show(state)
   }
 
@@ -188,15 +197,38 @@ export function climateSession(epoch: () => number | undefined, request: Request
     void read()
   }
 
-  function observe(next: readonly Entry[], busy: string[] = []) {
+  /**
+   * Home Assistant asks an ecobee once, before it answers the command, and then at the next poll, three minutes on.
+   * What did not come with the answer is therefore not worth waiting for with grey keys.
+   */
+  function overdue(entry: Entry) {
+    late = [...late, report(entry)]
+    refresh()
+  }
+
+  function observe(next: readonly Entry[], buttons: (entry: Entry) => readonly { pending: boolean; note: string }[] = () => []) {
     if (!active()) return
     entries = next.filter(entry => entry.kind === 'climate' && entry.group === 'climate')
+    const busy: string[] = []
+    for (const entry of entries) {
+      const { key } = entry
+      const keys = buttons(entry)
+      if (keys.some(button => button.pending)) {
+        busy.push(key)
+        asked[key] ??= report(entry)
+      } else if (asked[key]) {
+        // "Not confirmed" or "No confirmation". A refusal has its own words, and a success has none.
+        if (keys.some(button => /confirm/.test(button.note))) late = [...late, asked[key]]
+        delete asked[key]
+      }
+    }
+    const reports = entries.map(report)
+    late = late.filter(said => reports.includes(said))
     if (busy.join() !== adjusting.join()) {
       adjusting = busy
       publish(state)
     }
-    const key = JSON.stringify(entries.map(({ key, state, attributes: a }) =>
-      [key, state, a.temperature, a.target_temp_low, a.target_temp_high]))
+    const key = reports.join()
     if (signature === key) return
     signature = key
     // Wait for both the ACK and a change in the submitted zone. An unrelated
@@ -229,9 +261,12 @@ export function climateSession(epoch: () => number | undefined, request: Request
       if (!active()) return
       if (!isObject(ack) || ack.status !== 'sent') return close('Change not confirmed.')
       if (reported()) return refresh()
-      timer = setTimeout(() => close('Change not confirmed. Check the thermostat.'), 3000)
+      timer = setTimeout(overdue, 3000, entry)
     } catch (error) {
-      close(error instanceof Error && error.message === 'conflict'
+      const why = error instanceof Error && error.message
+      // Sent, but the answer took too long. With the link lost there is nothing to go on with.
+      if (why === 'unconfirmed' && !closed && epoch() === opened) return overdue(entry)
+      close(why === 'conflict'
         ? 'The mode or target changed. Reopen Climate to adjust it.' : 'Change not confirmed. Check the thermostat.')
     }
   }

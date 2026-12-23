@@ -4,7 +4,8 @@
   import { controls } from '../shell/controls.ts'
 
   // `held` keeps the buttons in place, grey, while what they would change is being read.
-  let { entry, held }: { entry: Entry; held?: boolean } = $props()
+  // `quiet` leaves the words to the sheet, which says the same of its other keys.
+  let { entry, held, quiet }: { entry: Entry; held?: boolean; quiet?: boolean } = $props()
   const buttons = $derived($controls?.adjustments(entry) ?? [])
   const pending = $derived(buttons.some(button => button.pending))
   const note = $derived(buttons.find(button => button.note)?.note)
@@ -22,7 +23,7 @@
         onclick={event => invoke(event, button.invoke)}>{button.label}</button>
     {/each}
   </div>
-  {#if pending || note}<p class="muted" role="status">{pending ? entry.kind === 'scene' ? 'Activating…' : 'Updating…' : note}</p>{/if}
+  {#if !quiet && (pending || note)}<p class="muted" role="status">{pending ? entry.kind === 'scene' ? 'Activating…' : 'Updating…' : note}</p>{/if}
 {/if}
 
 <style>

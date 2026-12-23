@@ -154,7 +154,8 @@ automatic repairs. No additional entity or command is needed.
   is resolved server-side. The upstream refuses any `(domain, service, entity)`
   outside the declared set before sending anything.
 - **Results.** The HA acknowledgement produces `accepted`. `confirmed` needs,
-  within 3 s and on the same HA connection, a state event for the target
+  within 3 s (or the action's own `confirm_timeout`: 5 s for a player's Play)
+  and on the same HA connection, a state event for the target
   entity received after the call was sent (it may arrive before the ACK). When
   the call's result carries an HA context, only an event with that context
   counts. The states HA held once that event was applied, the target exactly as

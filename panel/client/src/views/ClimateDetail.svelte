@@ -3,7 +3,7 @@
   import { NOT_REPORTED, comfortView, groupReadings, sensorReading, type Zone } from '../core/comfort-view.ts'
   import { type Entry } from '../core/view-model.ts'
   import { connectClimate } from '../core/climate-connection.ts'
-  import { thermostatKeys, type ClimateState } from '../core/climate-range.ts'
+  import { report, thermostatKeys, type ClimateState } from '../core/climate-range.ts'
   import ClimateModes from './ClimateModes.svelte'
   import ClimateRange from './ClimateRange.svelte'
   import Icon from '../shell/Icon.svelte'
@@ -63,7 +63,10 @@
 
 {#snippet readings(zone: Zone)}
   {@const { range, modes } = thermostatKeys(zone.entry, climate, !!link?.allowed(zone.entry))}
-  {@const enabled = climate.ready && !climate.adjusting?.includes(zone.entry.key)}
+  {@const adjusting = climate.adjusting?.includes(zone.entry.key)}
+  {@const enabled = climate.ready && !adjusting}
+  {@const told = adjusting || climate.pending === zone.entry.key ? 'Waiting for thermostat…' :
+    climate.late?.includes(report(zone.entry)) && 'Change sent, not reported yet. It can take a few minutes.'}
   {#if zone.live}
     <div class="temps">
       {#each zone.temps as [name, value] (name)}
@@ -76,7 +79,7 @@
         {#if link && range}
           <ClimateRange entry={zone.entry} {range} {enabled} step={link.step} />
         {:else if (climate.ready || link?.allowed(zone.entry)) && (zone.entry.state === 'heat' || zone.entry.state === 'cool')}
-          <DeviceActions entry={zone.entry} held={!climate.ready} />
+          <DeviceActions entry={zone.entry} held={!climate.ready} quiet={!!told} />
         {/if}
       {/if}
     </div>
@@ -84,7 +87,7 @@
       {#if link && modes}
         <ClimateModes entry={zone.entry} {modes} {enabled} setMode={link.setMode} />
       {/if}
-      {#if climate.pending === zone.entry.key}<p class="muted" role="status">Waiting for thermostat…</p>{/if}
+      {#if told}<p class="muted" role="status">{told}</p>{/if}
     {/if}
   {:else}
     <p class="big">{zone.mode}</p>
