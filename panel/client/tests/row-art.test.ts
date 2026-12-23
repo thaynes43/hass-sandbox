@@ -79,9 +79,13 @@ test('no picture the gateway may serve is too large for the client', () => {
   const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
   const served = [...read('../../gateway/panel_gateway/art_frame.py').matchAll(/max_output_bytes=([\d_]+)/g)].map(([, bytes]) => bytes)
   const [, photo] = /art \? ([\d_]+) :/.exec(read('../src/views/Photo.svelte')) ?? []
-  const [, carousel] = /fetchPicture\(src, ([\d_]+)/.exec(read('../src/views/Carousel.svelte')) ?? []
+  const [, carousel] = /pictures\(([\d_]+), ''/.exec(read('../src/views/Carousel.svelte')) ?? []
+  const [, notices] = /pictures\(([\d_]+), ''/.exec(read('../src/core/notice-view.ts')) ?? []
   const bytes = (text: string) => Number(text.replaceAll('_', ''))
   assert.deepEqual(served, ['48_000', '64_000'])
   assert.equal(photo, '64_000')
   assert.ok(bytes(carousel) >= 64_000, carousel)
+  // Notices keep the smaller limit of their own, on Home and in the sheet.
+  assert.equal(notices, served[0])
+  for (const view of ['NoticeGlance', 'NoticeDetail']) assert.match(read(`../src/views/${view}.svelte`), /store=\{noticePictures\}/)
 })
