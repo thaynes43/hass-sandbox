@@ -582,8 +582,7 @@ export function supportsAction(view: string, kind: unknown, group: unknown, acti
   const home = view === 'home'
   const garage = view === 'rooms/driveway-garage'
   switch (kind) {
-    case 'light': return !home && group === 'lights' && (action === 'set' || action === 'level')
-    case 'fan': return !home && group === 'fans' && (action === 'set' || action === 'level')
+    case 'light': case 'fan': return !home && group === kind + 's' && (action === 'set' || action === 'level')
     case 'switch': return !home && group === 'switches' && action === 'set'
     case 'scene': return !home && group === 'scenes' && action === 'activate'
     case 'climate': return group === 'climate' && action === 'temperature'

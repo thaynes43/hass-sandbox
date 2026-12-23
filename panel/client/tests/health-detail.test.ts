@@ -6,7 +6,7 @@ import {
   HEALTH_RANKS, alertHistory, checkerReport, healthBoard, muteStatus, type HealthBoard, type HealthRank,
 } from '../src/core/health-detail.ts'
 import { attributeRows } from '../src/core/attribute-rows.ts'
-import { describe, healthReadings, readView, type Entry } from '../src/core/view-model.ts'
+import { clockText, describe, healthReadings, readView, type Entry } from '../src/core/view-model.ts'
 
 // Every value below is made up for the test. Nothing here is household data.
 
@@ -33,10 +33,10 @@ test('an empty Health group makes an empty board with no claim', () => {
 test('the heartbeat is graded only by its described age and keeps its raw timestamp', () => {
   const beat = (state: string | null, now: number) => healthBoard(health({ beat: { kind: 'input_datetime', state } }), now).heartbeat
   const fresh = beat(stamp, at + 12_000)
-  assert.deepEqual([fresh?.rank, fresh?.word, fresh?.reading.value, fresh?.reading.detail], ['ok', 'On time', '12s ago', `Last reported ${stamp}`])
+  assert.deepEqual([fresh?.rank, fresh?.word, fresh?.reading.value, fresh?.reading.detail], ['ok', 'On time', '12s ago', `Last reported ${clockText(stamp, at + 12_000)}`])
   assert.deepEqual([beat(stamp, at + 180_000)?.rank, beat(stamp, at + 180_000)?.reading.value], ['ok', '3m ago'])
   const late = beat(stamp, at + 180_001)
-  assert.deepEqual([late?.rank, late?.word, late?.reading.value, late?.reading.detail], ['overdue', 'Overdue', 'Stale · 3m', `Last reported ${stamp}`])
+  assert.deepEqual([late?.rank, late?.word, late?.reading.value, late?.reading.detail], ['overdue', 'Overdue', 'Stale · 3m', `Last reported ${clockText(stamp, at + 180_001)}`])
   assert.deepEqual([beat(stamp, at - 2000)?.rank, beat(stamp, at - 2000)?.reading.value], ['ok', 'Within 5s'])
   for (const state of [null, 'unavailable', 'unknown', '', 'garbled', '2032-01-01 00:00:00']) {
     const none = beat(state, at)

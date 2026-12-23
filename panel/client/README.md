@@ -85,8 +85,11 @@ additional events. All test events are made up.
 ### Connected Home details
 
 - Weather uses the current reading and up to seven daily forecasts. The card
-  adapts to its position. Open it to see high, low and precipitation chance.
-  A missing daily feed leaves the ordinary reading in place.
+  adapts to its position. Each day's bar shows its low to its high on one scale.
+  A color always means the same temperature (the scale is in °F), and a ring
+  marks the reading now. Open the card for the wind, the next 24 hours and every
+  forecast day. A source that reports no chance of rain shows the amount instead.
+  Without a daily feed the current reading stands alone in the same large layout.
 - Calendar matches each forecast to its date in the week view. A day without a
   forecast keeps its usual date heading. Multiple sources retain their labels.
 - Movies shows up to 20 distinct releases per category from theaters, the movie and show libraries
@@ -148,16 +151,27 @@ additional events. All test events are made up.
   falls between steps, the buttons show the exact temperatures they will request.
   The same display can choose a mode from the thermostat's reported list.
   The selection changes when the thermostat reports the new mode.
-- Lunch shows the selected schools together. If the cutoff date has no
-  listings, Home labels the next published menu with its date. Tap Lunch
+- Lunch shows the selected schools together, whole and without a touch. It
+  takes the largest type that fits. A crowded day runs its dishes together
+  before the type gets small, and only a menu too long for the smallest
+  size scrolls. The heading says which day the menu is for: today,
+  tomorrow, or the next listed one. On a day off it says **No school today**
+  and shows the first menu after the break. Tap Lunch
   for the Monday-to-Friday comparison, then a school for its published
   months and a date for the full menu. Warnings identify stale menus and
   missing schools. If the full menus are unavailable, the detail can still
   show the seven-day rows.
-- Schedule opens the six-day rotation by period when available. Choose a
+- Schedule shows today and the next school day with their dates. An amber
+  clock marks an early release or a delay. On a day off the first row gives
+  the calendar's reason, such as a holiday. **Schedule is not updating** or
+  **School lunch is not updating** means the source failed; a day off never
+  uses those words. Tap it for the six-day rotation by period. Choose a
   date to see that day's note, classes and reported times. **Rotation**
   returns to the grid. A partial report carries a warning.
-- Health shows the heartbeat age and groups checks that need attention.
+- Health on Home lists every dependency and check, faults first with how
+  long they have failed, and rings the card in the color of the worst one.
+  The 1280 x 720 display keeps every fault and counts the healthy checks it
+  leaves out. The sheet shows the heartbeat age and groups checks that need attention.
   Tap a checker or dependency to see its reported status, last check time,
   passing count and individual results. The publisher may provide only
   counts for large groups. **Back to checks** returns to the list. A stale
@@ -226,16 +240,24 @@ when the controller grants those actions. Open a copy from Library to edit a
 draft. Sending the draft or saving a new item is a separate step. The small
 board preview leads back to Now. Artwork supports single taps and strokes.
 
-Photos follows the published Immich frame. With photo settings enabled, tapping
-the card opens the frame and Immich Fetcher together on a control display.
+Photos follows the published Immich frame. Every photo is shown whole. The
+gateway draws one of another shape over a blurred copy of itself, at the exact
+size of the picture, so the display scales and filters nothing. A control
+display can swipe the picture or use previous, pause and next. All of them move
+the shared frame, and a step pauses it, as on the original dashboard. The
+neighbors load a moment after the photo itself, so a swipe already has its
+picture. A viewer gets the picture alone and never loads a neighbor.
+
+With photo settings enabled, tapping the photo or its name opens the frame and
+Immich Fetcher together on a control display.
 The current filter stays at the top of the list with its saved position.
 Tap a filter to edit its source, people, dates, or place. Use Preferences for
 batch size, timing, favorite people, and location aliases. Playback changes
 and explicit fetches apply immediately. Filter and preference edits wait for
 Save changes. The editor loads on demand and stores no settings on the device.
 Other browsers can view the frame without access to the private settings.
-During a brief retry, the previous image can stay visible within the same
-album. A new album clears that image while its own frame loads.
+The previous photo stays until the next one is loaded and decoded, also when a
+new album starts. Under an open sheet the Home card rests and loads nothing.
 Timers and Countdown share a single card. Active timers take precedence.
 Both details remain accessible from the same sheet. While a timer rings,
 a wall can stop that alarm directly on Home. After sound has been enabled
@@ -265,9 +287,15 @@ that recreates an earlier default stays as chosen.
 **Rooms** show their groups as banks in four columns that scroll when a room is
 dense. A tap on a line opens that entry's detail, a tap on a bank heading the
 group's. Device tiles show reported levels as a percentage and a background
-fill. Tap a power icon to switch it, or its caption to open details.
-Slide across a dimmable light or fan and release to set the level. A tap
-activates a granted scene. Hold for details. On the Front Yard map a tap
+fill. As on the original dashboard, tap a light, fan or switch by its name to
+switch it, and tap its icon to open details. The original wires one tile the
+other way round, and the gateway marks it with `iconSwitch`. Slide across a
+dimmable light or fan and release to set the level. Hold for details. The tile
+shows the press at once and what was asked for until the device answers. A
+second tap within 0.7 s does nothing, so a double tap cannot undo itself. With
+nothing to switch, such as on a viewer display or an unavailable device, the
+whole tile opens details. Garage doors and locks open details first and ask for
+confirmation there. A tap activates a granted scene. On the Front Yard map a tap
 toggles a granted light. The header shows up to twelve facts with fixed labels and order when
 the gateway matches the room's bindings. Values come from the same entries
 as the banks. Missing readings keep their place as unknown or unavailable.
@@ -299,7 +327,8 @@ shows the pane and none of the earlier readings.
 | `panel-home`, `panel-room` (with `data-room`), `panel-diagnostics` | The view on screen. |
 | `nav-home`, `nav-<slug>`, `nav-diagnostics`, `rail` | Navigation. The current one has `aria-current="page"`. |
 | `group-<group>` | A Home card or a room bank, with `data-count`. On Home its wrapper has `data-place` (`0` to `11`, or `fixed`). |
-| `entry-<key>` | One line, with `data-tone` (`on`, `idle`, `na`). |
+| `entry-<key>` | One line, with `data-tone` (`on`, `idle`, `na`). On a device that can be switched this is the part that opens details, normally the icon. |
+| `entry-<key>-power` | The part of a device tile that switches it, normally the name. |
 | `detail`, `detail-<key>`, `back`, `group-<group>-detail` | The detail sheet, its entries, Back, and a room bank's heading. |
 | `arrange`, `arrange-bar`, `arrange-undo`, `arrange-reset` | Arrange mode. Cards carry `data-arr` (`movable`, `picked`, `fixed`). |
 | `panel-state` (with `data-state`), `stale-banner` | `connecting`, `offline` or `unauthorized`, and the header notice. |
@@ -509,6 +538,17 @@ version is served, which starts again at one. A page reloads at most once in
 its life, so there is no loop. Nothing is stored for this, so it behaves the
 same with browser storage disabled. An address with a target and no count
 counts as one reload, and a count that cannot be read counts as used up.
+
+**A script that did not load.** Chromium keeps a failed script failed for as long
+as the page lives, also when only a file that it imports failed. A later tap
+cannot load it, so `runtime.ts` watches for a failed script of any view and
+hands it to the same watcher. The watcher reads `version.json` at once, and
+every 5 seconds while the server does not answer. When it answers, the page
+reloads by the rules above, with one difference: it waits for 2 seconds without
+a touch instead of 60 when no sheet, picker or arrangement is open. The next tap
+then opens the card. The same limit of four spaced reloads applies, and a page
+that ran for half an hour starts again at one. A file that is cut off halfway
+is not seen, because the browser reports it as delivered.
 
 ## Checks
 

@@ -13,8 +13,10 @@ from panel_gateway.art_reference import (
     art_reference,
     art_revision,
     countdown_art,
+    countdown_path,
     current_art,
     notice_art,
+    player_art,
     poster_art,
 )
 from panel_gateway.connected import load_policy, project_view
@@ -113,6 +115,15 @@ def test_each_kind_accepts_only_its_own_publisher_shape() -> None:
     assert notice_art(POSTER_A) is None and notice_art(COUNTDOWN_A) is None
     assert countdown_art({"image_url": POSTER_A, "image_version": 1}) is None
     assert countdown_art({"image_url": NOTICE_B, "image_version": 0}) is None
+    assert [countdown_path(path) for path in (COUNTDOWN_A, COUNTDOWN_FILE_A, POSTER_A, NOTICE_A, None)] == [True, True, False, False, False]
+    cover = "/api/media_player_proxy/media_player.synthetic?cache=0123456789abcdef"
+    assert player_art(cover) == art_reference(cover) == cover
+    assert poster_art(cover) is None and notice_art(cover) is None and not countdown_path(cover)
+    for refused in (
+        cover + "&token=x", cover.replace("cache", "token"), cover.replace("0123", "012G"), cover.split("?")[0],
+        cover.replace("media_player.", "camera."), "https://example.test" + cover, POSTER_A, None,
+    ):
+        assert player_art(refused) is None
 
 
 @pytest.mark.parametrize(
