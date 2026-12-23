@@ -30,8 +30,3 @@
   onpointerdown={event => press(event, tap)} onpointermove={move} onpointercancel={cancel}
   onkeydown={event => keyPress(event, tap)} onblur={event => { cancel(event); armed = false }}
   onclick={event => invoke(event, tap)}>{#if armed}{confirm}{:else}{@render children()}{/if}</button>
-
-<style>
-  .chip { min-height: 56px; padding: 0 18px; }
-  .chip:disabled { opacity: 0.55; }
-</style>
