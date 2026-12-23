@@ -14,18 +14,13 @@ import { calendarInstant, type AttributeValue, type Entry, type Tone } from './v
  */
 /** Today and the six days after it. */
 export const WEEK_DAYS = 7
-/** Events the Home card aims to show before it completes the last of their days. */
-export const HOME_TARGET = 3
+/** UniFi Connect shows four events and accounts for the rest of the fourth event’s local day. */
+export const HOME_LIMIT = 4
 
 interface Stamp {
   at: number
   day: number
   dateOnly: boolean
-}
-
-/** A civil date as a day count. It has no time zone, so daylight saving cannot move it. */
-function civilDay(year: number, month: number, day: number): number {
-  return Math.round(Date.UTC(year, month - 1, day) / DAY_MS)
 }
 
 // Match the server window even on a PC configured for another time zone.
@@ -67,13 +62,11 @@ export function dayIso(day: number): string {
 }
 
 function stamp(value: AttributeValue | undefined): Stamp | null {
-  if (typeof value !== 'string' || calendarInstant(value) === null) return null
-  const at = /(?:Z|[+-]\d{2}:?\d{2})$/.test(value) ? calendarInstant(value) : floating(value)
-  if (at === null) return null
-  const dateOnly = value.length === 10
-  if (!dateOnly) return { at, day: localDay(at), dateOnly }
-  const [year, month, day] = value.split('-').map(Number)
-  return { at, day: civilDay(year, month, day), dateOnly }
+  const parsed = calendarInstant(value)
+  if (typeof value !== 'string' || parsed === null) return null
+  // Floating dates, including all-day midnight, already resolve in the household zone.
+  const at = /(?:Z|[+-]\d{2}:?\d{2})$/.test(value) ? parsed : floating(value)
+  return at === null ? null : { at, day: localDay(at), dateOnly: value.length === 10 }
 }
 
 const dateFormat = utcFormat({ weekday: 'short', month: 'short', day: 'numeric' })
@@ -156,13 +149,20 @@ export function orderEvents(events: readonly AgendaEvent[]): AgendaEvent[] {
   return [...events].sort((a, b) => Number(b.active) - Number(a.active) || at(a) - at(b))
 }
 
-function readEvents(entries: readonly Entry[], now: number): AgendaEvent[] {
+/** Parse each reading once. In the week, past events stay in the list of sources. */
+function readEvents(entries: readonly Entry[], now: number, pastBefore = -Infinity) {
   const events: AgendaEvent[] = []
+  const empty: Entry[] = []
+  const others: Entry[] = []
+  let unavailable = 0
   for (const entry of entries) {
     const event = readEvent(entry, now)
-    if (event !== null) events.push(event)
+    if (event && (event.active || (event.lastDay ?? pastBefore) >= pastBefore)) events.push(event)
+    else if (isEmptySource(entry)) empty.push(entry)
+    else others.push(entry)
+    if (entry.kind === 'calendar' && unread(entry.state)) unavailable++
   }
-  return orderEvents(events)
+  return { events: orderEvents(events), empty, others, unavailable }
 }
 
 /** The day an event counts for from today on: today while it is happening, otherwise the day it starts. */
@@ -171,21 +171,14 @@ function anchorDay(event: AgendaEvent, today: number): number {
 }
 
 function shortDay(day: number, today: number): string {
-  if (day === today) return ''
+  if (day === today) return 'Today'
   return day - today < WEEK_DAYS ? shortWeekday.format(day * DAY_MS) : monthDay.format(day * DAY_MS)
-}
-
-/** When an event is, in the few words a Home row has. */
-function glanceWhen(event: AgendaEvent, today: number): string {
-  if (event.start === null || (event.active && !event.allDay)) return 'Now'
-  const prefix = shortDay(anchorDay(event, today), today)
-  if (event.allDay) return prefix === '' ? 'All day' : `${prefix} · all day`
-  return prefix === '' ? timeLabel(event.start) : `${prefix} ${timeLabel(event.start)}`
 }
 
 export interface HomeRow {
   entry: Entry
   title: string
+  date: string
   when: string
   tone: Tone
   /** The local day the row belongs to, as `YYYY-MM-DD`. */
@@ -194,34 +187,46 @@ export interface HomeRow {
 
 export interface HomeAgenda {
   rows: HomeRow[]
-  /** Readings that are not events and are not an empty calendar, such as an unavailable calendar. */
+  /** Source notices and unavailable calendars, listed in detail. */
   others: Entry[]
-  /** Events on later days. They are in the detail agenda only. */
+  /** Further events on the last preview day, followed by the count on later days. */
+  continued: number
   later: number
 }
 
-/**
- * What the Home calendar card lists: the first three events to come, then
- * every other event on the same local day as the third. Three is a target,
- * not a cap, so a day is never cut off part way. Events on later days are
- * counted, not listed. Null when no event is to come, so the card keeps its
- * ordinary rows.
- */
+/** Keep the full final day in the count and the detail, even on a crowded day. */
 export function homeAgenda(entries: readonly Entry[], now: number): HomeAgenda | null {
   const today = localDay(now)
-  const events = readEvents(entries, now).filter((event) => !event.ended)
+  const { events: all, others } = readEvents(entries, now)
+  const events = all.filter((event) => !event.ended)
   if (events.length === 0) return null
-  const cut = events.length > HOME_TARGET ? anchorDay(events[HOME_TARGET - 1], today) : null
-  const shown = events.filter((event, index) => index < HOME_TARGET || anchorDay(event, today) === cut)
-  const rows = shown.map((event): HomeRow => ({
-    entry: event.entry,
-    title: event.title,
-    when: glanceWhen(event, today),
-    tone: event.active ? 'on' : 'idle',
-    day: dayIso(anchorDay(event, today)),
-  }))
-  const others = entries.filter((entry) => readEvent(entry, now) === null && !isEmptySource(entry))
-  return { rows, others, later: events.length - shown.length }
+  const rows = events.slice(0, HOME_LIMIT).map((event): HomeRow => {
+    const day = anchorDay(event, today)
+    return {
+      entry: event.entry,
+      title: event.title,
+      date: shortDay(day, today),
+      when: event.allDay ? 'All day' : event.active || event.start === null ? 'Now' : timeLabel(event.start),
+      tone: event.active ? 'on' : 'idle',
+      day: dayIso(day),
+    }
+  })
+  const last = anchorDay(events[rows.length - 1], today)
+  let end = rows.length
+  while (end < events.length && anchorDay(events[end], today) === last) end++
+  return { rows, others, continued: end - rows.length, later: events.length - end }
+}
+
+/** Compact placements may have room for fewer complete rows. */
+export function previewCue({ rows, others, continued, later }: HomeAgenda, visible: number): string {
+  const hidden = Math.max(0, rows.length - visible)
+  const more = hidden + continued + later
+  if (others.length) return more ? `${more} more · Check feeds` : 'Check feeds'
+  if (!hidden && continued) {
+    const date = rows[rows.length - 1].date
+    return `${continued} more ${date === 'Today' ? 'today' : date}${later ? ` · ${later} later` : ''}`
+  }
+  return more ? `${more} more` : 'View all'
 }
 
 export interface AgendaItem {
@@ -303,16 +308,12 @@ export function weekAgenda(entries: readonly Entry[], now: number): WeekAgenda {
     days.push({ day, iso: dayIso(day), name, date: dateLabel(day), today: day === today, items: [] })
   }
   const later: AgendaItem[] = []
-  const past = new Set<Entry>()
+  const { events, empty, others, unavailable } = readEvents(entries, now, today)
   let count = 0
-  for (const event of readEvents(entries, now)) {
+  for (const event of events) {
     // An event that is on counts for today even when its times say otherwise.
     const from = Math.min(event.firstDay ?? today, event.active ? today : Number.MAX_SAFE_INTEGER)
     const to = Math.max(event.lastDay ?? from, event.active ? today : from)
-    if (to < today) {
-      past.add(event.entry)
-      continue
-    }
     const base = { entry: event.entry, title: event.title, source: event.source, span: span(from, to), recurring: event.recurring }
     if (!event.allDay && event.start !== null && (from < today || to > last)) {
       const begin = dateLabel(localDay(event.start)) + ' ' + timeLabel(event.start)
@@ -335,14 +336,6 @@ export function weekAgenda(entries: readonly Entry[], now: number): WeekAgenda {
         first: day === firstShown,
       })
     }
-  }
-  const empty: Entry[] = []
-  const others: Entry[] = []
-  let unavailable = 0
-  for (const entry of entries) {
-    if (isEmptySource(entry)) empty.push(entry)
-    else if (past.has(entry) || readEvent(entry, now) === null) others.push(entry)
-    if (entry.kind === 'calendar' && unread(entry.state)) unavailable += 1
   }
   const range = `${dateLabel(today)} – ${dateLabel(last)}`
   const summary = count === 0 ? 'No events reported for these seven days' : count === 1 ? '1 event reported' : `${count} events reported`

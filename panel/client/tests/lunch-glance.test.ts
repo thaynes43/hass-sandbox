@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import postcss from 'postcss'
 import { lunchGlance, type SchoolDay, type SchoolEntry } from '../src/core/school-view.ts'
-import { readView } from '../src/core/view-model.ts'
+import { readView, type LunchSchool } from '../src/core/view-model.ts'
 import { hasThemeRole } from './theme-source.ts'
 
 // Synthetic rows only. No school, menu or date here is a real one.
@@ -38,7 +38,7 @@ test('the card reads the whole menu of every selected school for the published d
   assert.ok(!JSON.stringify(glance).includes('Pizza') && !JSON.stringify(glance).includes('Pasta'))
 })
 
-test('the date comes from the summary alone: no clock, no cutoff and no nearest day', () => {
+test('without a published calendar only the summary can choose a date', () => {
   assert.equal(lunchGlance.length, 1, 'takes the entries and nothing to tell the time by')
   // A date far from any clock is still the one shown, exactly.
   assert.equal(lunchGlance([lunch('1999-01-04 · North School — Stew', [row('1999-01-04', 'North School', 'Stew')])])?.heading, 'Monday, January 4')
@@ -53,6 +53,69 @@ test('the date comes from the summary alone: no clock, no cutoff and no nearest 
   assert.equal(lunchGlance([lunch(SUMMARY)]), null)
   assert.equal(lunchGlance([lunch(SUMMARY, [])]), null)
   assert.equal(lunchGlance([]), null)
+})
+
+// After the cutoff both seven-day rows can be in the past, even though
+// the full menus include the first day back after a break.
+const TARGET = '2031-12-23'
+const RETURN = '2032-01-05'
+const north: LunchSchool = {
+  title: 'North', status: 'normal',
+  days: [
+    { date: '2031-12-22', options: ['Old pasta'] },
+    { date: RETURN, options: ['Soup', 'Salad'], includes: ['Bread', 'Milk'] },
+    { date: '2032-01-06', options: ['Later pasta'] },
+  ],
+}
+const south: LunchSchool = {
+  title: 'South', status: 'normal', days: [{ date: RETURN, options: ['Stew'] }],
+}
+
+function published(schools: LunchSchool[], state: string | null = null, target = TARGET) {
+  const menu = lunch(state, [row('2031-12-22', 'North', 'Old pasta'), row('2031-12-22', 'South', 'Old stew')])
+  return readView('home', { menu: { ...menu, lunchMenus: { target, schools } } }).entries
+}
+
+test('a break with a null summary shows both schools on the next listed day and preserves the browsing target', () => {
+  const entries = published([north, south])
+  const card = lunchGlance(entries)
+  assert.ok(card)
+  assert.deepEqual([card.date, card.heading, card.stale], [RETURN, 'Next · Monday, January 5', false])
+  assert.deepEqual(card.rows, [
+    row(RETURN, 'North', '1. Soup\n2. Salad\nIncludes: Bread & Milk'),
+    row(RETURN, 'South', '1. Stew'),
+  ])
+  assert.equal(entries[0].lunchMenus?.target, TARGET)
+  assert.deepEqual(entries[0].schoolDays?.map(day => day.date), ['2031-12-22', '2031-12-22'])
+  // The same menu is now the target. Only the heading changes.
+  const current = lunchGlance(published([north, south], RETURN + ' · North — Soup', RETURN))
+  assert.equal(current?.heading, 'Monday, January 5')
+  assert.deepEqual(current?.rows, card.rows)
+})
+
+test('a notice, an unreadable day or one published meal keeps every school on the cutoff date', () => {
+  for (const [day, text] of [
+    [{ notice: 'No school' }, 'No school'],
+    [{ unreadable: true }, 'Menu could not be read'],
+    [{ notice: 'Early release', options: ['Wrap'] }, 'Early release\n1. Wrap'],
+  ] as const) {
+    const card = lunchGlance(published([north, { ...south, days: [{ date: TARGET, ...day }, ...south.days] }]))
+    assert.equal(card?.date, TARGET)
+    assert.deepEqual(card?.rows.map(day => day.text), ['No menu listed', text])
+  }
+})
+
+test('no future listing retains the selected schools and distinguishes missing reports and stale data', () => {
+  const empty = { ...north, days: north.days.slice(0, 1) }
+  const missing = { ...south, status: 'unavailable' as const, days: [] }
+  const card = lunchGlance(published([empty, missing]))
+  assert.equal(card?.date, TARGET)
+  assert.deepEqual(card?.rows.map(day => [day.title, day.text]), [['North', 'No menu listed'], ['South', 'Menu unavailable']])
+  assert.equal(lunchGlance(published([{ ...north, status: 'stale' }, south]))?.stale, true)
+  assert.equal(lunchGlance(published([north, south], 'error'))?.stale, true)
+  for (const state of ['unknown', 'unavailable', SUMMARY]) {
+    assert.equal(lunchGlance(published([north, south], state)), null)
+  }
 })
 
 test('stale shows from the summary or from a row, keeps the date, and clears with fresh data', () => {

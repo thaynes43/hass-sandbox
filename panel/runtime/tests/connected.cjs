@@ -1590,12 +1590,72 @@ async function checkCuratedSummary({ page, id, home }) {
   await home()
 }
 
+async function checkViewerCalendar({ origin, page, id }, epoch) {
+  const endpoint = origin + '/assets/calendar-view'
+  const open = () => id('group-calendar').getByText('Late evening', { exact: true }).tap()
+  const calls = []
+  const record = request => {
+    if (!['/assets/calendar-view', '/assets/card-actions'].includes(new URL(request.url()).pathname)) return
+    calls.push({
+      url: request.url(), method: request.method(), epoch: request.headers()['x-panel-epoch'],
+      payload: request.postDataJSON(),
+    })
+  }
+  const read = { url: endpoint, method: 'POST', epoch: String(epoch), payload: { name: 'calendar', body: { op: 'read' } } }
+  const month = route => route.fulfill({ json: {
+    start: '2028-02-01', end: '2028-03-01', today: '2028-02-01',
+    calendars: [{
+      source: 'family', label: 'Family', available: true, create: false, revision: null,
+      events: [{
+        title: 'Practice', start: '2028-02-29T17:30:00-05:00', end: '2028-02-29T18:30:00-05:00',
+        recurring: false, location: '', notes: '', edit: false, remove: false, revision: null,
+      }],
+    }],
+  } })
+  page.on('request', record)
+  await page.route(endpoint, month)
+  try {
+    await open()
+    const browser = id('calendar-browser')
+    const leapDay = id('calendar-day-2028-02-29')
+    await leapDay.getByText('Practice', { exact: true }).waitFor()
+    assert.equal(await browser.locator('[data-testid^="calendar-day-"]').count(), 29)
+    assert.match(await leapDay.innerText(), /5:30pm/)
+    assert.deepEqual(calls, [read])
+    await leapDay.tap()
+    await id('calendar-list').getByRole('heading', { name: 'Practice' }).waitFor()
+    assert.equal(await id('calendar-list').getByRole('button').count(), 0)
+    assert.equal(await browser.getByRole('button', { name: /Add to|Edit|Delete/ }).count(), 0)
+    assert.equal(await id('calendar-editor').count(), 0)
+    await browser.getByRole('button', { name: 'Back to month' }).tap()
+    await id('calendar-week').tap()
+    await id('agenda').waitFor()
+    assert.equal(await page.locator('[data-testid^="agenda-day-"]').count(), 7)
+    assert.equal(await id('agenda-weather').count(), 7)
+    assert.match((await id('agenda-weather').allTextContents()).join(' '), /fog/i)
+    assert.equal(await id('agenda').getByText('Night walk', { exact: true }).count(), 1)
+    assert.equal(await id('agenda').getByText('Later in week', { exact: true }).count(), 2)
+    await id('back').tap()
+    assert.deepEqual(calls, [read], 'day details and Week use local data')
+  } finally {
+    await page.unroute(endpoint, month)
+  }
+  // This fixture serves the week feed without a monthly calendar handler.
+  await open()
+  await id('agenda').getByText('Month unavailable. Showing this week.', { exact: true }).waitFor()
+  assert.equal(await page.locator('[data-testid^="agenda-day-"]').count(), 7)
+  await id('back').tap()
+  page.off('request', record)
+  assert.deepEqual(calls, [read, read], 'each opening issues one viewer read and no card action')
+}
+
 async function checkWeek(display) {
   const { origin, page, cdp, home, id, send, faults, requests } = display
-  let photoReading, lunchReport, rotationReport
+  let photoReading, lunchReport, rotationReport, homeEpoch
   page.on('websocket', (ws) => {
     ws.on('framereceived', ({ payload }) => {
       const message = JSON.parse(String(payload))
+      if (message.type === 'snapshot' && message.viewId === 'home' && message.available) homeEpoch = message.epoch
       const model = message.type === 'snapshot' ? message.model : message.changes
       if (model?.frame) photoReading = model.frame
       if (model?.menu) lunchReport = model.menu
@@ -1612,16 +1672,20 @@ async function checkWeek(display) {
       .filter(el => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1)
       .map(el => el.dataset.slot)), [], 'clipped cards at ' + width)
     assert.ok((await calendar.boundingBox()).width > width * 0.22)
-    // Card dimensions alone miss clipped text inside the scrolling calendar.
+    // Check individual title and time lines, including a wrapped title at 720p.
     await calendar.getByText('Late evening', { exact: true }).waitFor()
-    assert.ok(await id('calendar-scroll').evaluate(list => {
+    assert.ok(await id('calendar-preview').evaluate(list => {
       const bounds = list.getBoundingClientRect()
-      return [...list.querySelectorAll('.cal-row > span')].every(el => {
-        const rect = el.getBoundingClientRect()
-        return rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1 &&
-          rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1
-      })
-    }), 'four calendar events must fit above the footer at ' + width)
+      return list.scrollHeight <= list.clientHeight + 1 &&
+        list.querySelectorAll('.cal-row[aria-hidden="false"]').length === 4 &&
+        [...list.querySelectorAll('.cal-row span')].every(el => {
+          const rect = el.getBoundingClientRect()
+          return rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1 &&
+            rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1 &&
+            el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1
+        })
+    }), 'four complete calendar events must fit at ' + width)
+    assert.match(await id('calendar-open').innerText(), /1 more [A-Z][a-z]{2} · 1 later/)
     // UniFi Connect Home, measured on screen independent of DOM order.
     const box = await homeCards.evaluateAll(cards => Object.fromEntries(cards.map(card =>
       [card.dataset.slot.slice('home.'.length), card.getBoundingClientRect().toJSON()])))
@@ -1653,15 +1717,10 @@ async function checkWeek(display) {
   }
   await calendar.getByText('Late evening', { exact: true }).waitFor()
   assert.equal(await calendar.getByText('Later in week').count(), 0)
+  assert.equal(await calendar.getByText('Night walk').count(), 0)
   assert.equal(await calendar.locator('[data-day]').count(), 4)
   await id('forecast-days').waitFor()
-  await calendar.getByText('Calendar', { exact: true }).tap()
-  await id('agenda').waitFor()
-  assert.equal(await page.locator('[data-testid^="agenda-day-"]').count(), 7)
-  assert.equal(await id('agenda-weather').count(), 7)
-  assert.match((await id('agenda-weather').allTextContents()).join(' '), /fog/i)
-  assert.equal(await id('agenda').getByText('Later in week', { exact: true }).count(), 2)
-  await id('back').tap()
+  await checkViewerCalendar(display, homeEpoch)
 
   const detail = id('detail')
   const text = async (needle, shown = true) => {

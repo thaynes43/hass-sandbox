@@ -135,7 +135,7 @@ test('the card adds no clock, timer, request or action and still opens the detai
   assert.doesNotMatch(source, /Date\.now|setTimeout|setInterval|requestAnimationFrame|\bfetch\b|callService|import\((?!'\.\/TimerAlarm\.svelte'\))/)
   assert.equal(markup.match(/<button\b/g)?.length, 1)
   assert.equal(source.match(/\bonclick=/g)?.length, 1)
-  assert.ok(source.includes('else if (entries.length > 0) detail.set({ title: label, group })'))
+  assert.ok(source.includes('if (entries.length > 0) detail.set({ title: label, group })'))
   // The usual rows are still the last branch, so a card without titles reads as it did.
   assert.ok(markup.includes('{#each plan.rows as row (row.entry.key)}'))
   assert.ok(markup.includes('<span class="reading muted">Nothing reported</span>'))
@@ -275,7 +275,7 @@ test('the card pages from a swipe and the arrow keys on its one button, on the s
   assert.ok(button.includes('ontouchstart={press}') && button.includes('ontouchend={release}'))
   assert.deepEqual([...markup.matchAll(/\bon[a-z]+=/g)].map((match) => match[0]).sort(), [
     'onclick=', 'oncontextmenu=', 'onkeydown=', 'onpointercancel=', 'onpointerdown=', 'onpointerleave=',
-    'onpointerup=', 'onscroll=', 'ontouchcancel=', 'ontouchend=', 'ontouchstart=',
+    'onpointerup=', 'ontouchcancel=', 'ontouchend=', 'ontouchstart=',
   ])
   assert.match(script, /function boardInfo[^{]*\{[^}]*\}\): void \{\s*if \(group !== 'board' \|\| \$arrange.on \|\| !entries.length\) return/)
   // One place turns the page: only a card with something to turn, never while arranging, and with the clock

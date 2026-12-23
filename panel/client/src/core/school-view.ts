@@ -1,5 +1,9 @@
 import { DAY_MS, HOME_ZONE, civilTime, civilToday, isoDate, monthDay, shortWeekday, utcFormat } from './civil.ts'
-import type { Entry, GlanceDay, LunchDay, LunchMenus, LunchSchool, SchoolDay } from './view-model.ts'
+import { fullFormat, RELATION_TAG, shiftDate, SUMMARY_DATE, WEEK_DAYS, type DayRelation } from './school-glance.ts'
+import type { Entry, LunchDay, LunchMenus, LunchSchool, SchoolDay } from './view-model.ts'
+
+export { RELATION_TAG, shiftDate, WEEK_DAYS, type DayRelation }
+export { lunchGlance, scheduleGlance, type LunchGlance, type ScheduleGlance, type ScheduleRow } from './school-glance.ts'
 
 /**
  * The weekly board of the Lunch and Schedule detail. The gateway sends the
@@ -15,19 +19,9 @@ export type SchoolEntry = Entry
 
 /** The schools publish in this zone, so "today" is its civil date wherever the display is. */
 export const SCHOOL_ZONE = HOME_ZONE
-export const WEEK_DAYS = 7
-const fullFormat = utcFormat({ weekday: 'long', month: 'long', day: 'numeric' })
 
 /** The civil date in the school's zone at this instant, or null without a usable clock. */
 export { civilToday }
-
-/** The civil date a number of whole days away, or null when the date is not valid. */
-export function shiftDate(date: string, days: number): string | null {
-  const at = civilTime(date)
-  return at === null ? null : isoDate(at + days * DAY_MS)
-}
-
-export type DayRelation = 'earlier' | 'today' | 'tomorrow' | 'later' | 'undated'
 
 export interface BoardDay {
   /** The civil date, or an empty string for rows that carry no valid date. */
@@ -50,15 +44,6 @@ export interface Board {
   today: string | null
   stale: number
   partial: number
-}
-
-/** The word that places a day next to today. Days later in the week need none. */
-export const RELATION_TAG: Readonly<Record<DayRelation, string>> = {
-  earlier: 'Earlier',
-  today: 'Today',
-  tomorrow: 'Tomorrow',
-  later: '',
-  undated: '',
 }
 
 function dayStatus(rows: readonly SchoolDay[]): BoardDay['status'] {
@@ -141,9 +126,6 @@ export function boardNotices(board: Board): BoardNotice[] {
   if (board.partial > 0) notices.push({ status: 'partial', text: `Partial: ${listings(board.partial)} may be incomplete.` })
   return notices
 }
-
-/** The civil date a published lunch summary opens with, after an optional stale mark. */
-const SUMMARY_DATE = /^(Stale · )?(\d{4}-\d{2}-\d{2}) · /
 
 /** Lunch browsing is limited to the schools and dates the gateway reports. */
 export function lunchDetail(entry: SchoolEntry, now: number, pickedSchool?: string, pickedDate?: string) {
@@ -282,72 +264,5 @@ export function lunchMonth(
     weekdays: Array.from({ length: width }, (_, offset) => shortWeekday.format(first + offset * DAY_MS)),
     weeks,
     shown,
-  }
-}
-
-export interface LunchGlance {
-  /** The date the publisher chose. The display's clock never moves it. */
-  date: string
-  /** "Tuesday, December 15". */
-  heading: string
-  stale: boolean
-  /** Every selected school's menu for that date, as reported. */
-  rows: readonly SchoolDay[]
-  /** Changes with the date or the schools listed, and with nothing else. */
-  mark: string
-}
-
-/**
- * The whole menu for the date of the Home summary, for the Lunch card. The
- * date is read from the summary and from nowhere else. Null when any entry has
- * no summary date or no row for it, or when two entries name different dates:
- * the card then shows the summaries as before.
- */
-export function lunchGlance(entries: readonly SchoolEntry[]): LunchGlance | null {
-  let date = ''
-  let stale = false
-  const rows: SchoolDay[] = []
-  for (const entry of entries) {
-    const match = SUMMARY_DATE.exec(entry.state ?? '')
-    const dated = match ? (entry.schoolDays ?? []).filter((row) => row.date === match[2]) : []
-    if (!match || !dated.length || (date && date !== match[2])) return null
-    date = match[2]
-    stale ||= !!match[1] || dated.some((row) => row.status === 'stale')
-    rows.push(...dated)
-  }
-  const at = civilTime(date)
-  return at === null ? null : { date, heading: fullFormat.format(at), stale, rows, mark: JSON.stringify([date, ...rows.map((row) => row.title)]) }
-}
-
-export interface ScheduleRow extends GlanceDay {
-  /** "Today", the weekday of a date in the next six days, or the month and day of a later one. */
-  when: string
-  dateLabel: string
-}
-
-export interface ScheduleGlance {
-  rows: readonly ScheduleRow[]
-  /** The summary or one of the week's rows is marked partial. */
-  partial: boolean
-}
-
-/**
- * Today and the next rotation for the Schedule card. The rows are the
- * publisher's. The clock only names them, and only refuses them: null when the
- * group is not one entry, the clock is not usable or a row is before today in
- * the school's zone. The card then shows the summary text as before.
- */
-export function scheduleGlance(entries: readonly SchoolEntry[], now: number): ScheduleGlance | null {
-  const today = civilToday(now)
-  const days = entries[0]?.scheduleGlance
-  if (entries.length !== 1 || !days || today === null || days[0].date < today) return null
-  const week = shiftDate(today, WEEK_DAYS) ?? ''
-  return {
-    rows: days.map((day) => ({
-      ...day,
-      when: day.date === today ? RELATION_TAG.today : (day.date < week ? shortWeekday : monthDay).format(civilTime(day.date) ?? 0),
-      dateLabel: monthDay.format(civilTime(day.date) ?? 0),
-    })),
-    partial: !!entries[0].state?.startsWith('Partial · ') || !!entries[0].schoolDays?.some((row) => row.status === 'partial'),
   }
 }

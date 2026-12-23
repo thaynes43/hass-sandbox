@@ -163,7 +163,13 @@ export default defineConfig(({ mode, command }) => {
       minify: 'terser',
       terserOptions: { ecma: 2022, compress: { passes: 3 }, mangle: false, maxWorkers: 1 },
       rolldownOptions: {
-        output: { minify: true },
+        output: {
+          minify: true,
+          // Imports and the preload table repeat these URLs across the lazy
+          // views. Keep the content hash and use the manifest for source names.
+          // The browser fault test intercepts Diagnostics by its public name.
+          chunkFileNames: chunk => chunk.name === 'Diagnostics' ? 'assets/[name]-[hash].js' : 'assets/c-[hash].js',
+        },
       },
       // Every chrome134 browser supports modulepreload natively, so the polyfill
       // is dead code there. The preload helper, and its `vite:preloadError`

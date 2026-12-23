@@ -57,10 +57,16 @@ def for_home(entities: Iterable[str], fetcher: CalendarFetcher | None) -> Module
     async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
         return await _handle(ctx, body, sources, fetcher)
 
+    async def read_view(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
+        if fetcher is None:
+            raise ValueError("unavailable")
+        today = datetime.fromtimestamp(ctx.now, HOME_ZONE).date()
+        return await _read(ctx, today, body, sources, fetcher, viewer=True)
+
     module = ModuleType(__name__)
     targets = frozenset(target for _, target in sources.values())
     module.__dict__.update(
-        handle=handle, TARGETS=targets, SERVICES=SERVICES,
+        handle=handle, read_view=read_view, TARGETS=targets, SERVICES=SERVICES,
         FIELDS={target: frozenset({"supported_features"}) for target in targets},
     )
     return module
@@ -172,18 +178,22 @@ def _event(raw: dict[str, Any], window: Window) -> _Event | None:
     return _Event(raw, fields, recurring, exact and instant < finish and bool(fields["title"]))
 
 
-def _features(ctx: CardContext, target: str) -> int:
+def _require_source(ctx: CardContext, target: str) -> None:
     if not ctx.valid() or target not in ctx.entities or ctx.states.get(target) not in ("on", "off"):
         raise ValueError("unavailable")
+
+
+def _features(ctx: CardContext, target: str) -> int:
+    _require_source(ctx, target)
     flags = ctx.attributes.get(target, {}).get("supported_features")
     return flags if type(flags) is int and flags >= 0 else 0
 
 
 async def _fetch(ctx: CardContext, fetcher: CalendarFetcher, target: str, window: Window) -> list[_Event]:
-    _features(ctx, target)
+    _require_source(ctx, target)
     try:
         raw = await fetcher.fetch(target, _midnight(window[0]).isoformat(), _midnight(window[1]).isoformat())
-        _features(ctx, target)
+        _require_source(ctx, target)
         if not isinstance(raw, bytes) or len(raw) > 262_144:
             raise ValueError("unavailable")
         rows = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_dupes, parse_constant=_reject_constant)
@@ -222,16 +232,28 @@ def _project(source: str, window: Window, events: list[_Event], features: int) -
     }
 
 
+def _viewer_projection(events: list[_Event]) -> dict[str, Any]:
+    """Only the week feed's display fields. Never derive a revision from private data."""
+    rows = [{
+        "title": event.fields["title"], "start": event.fields["start"], "end": event.fields["end"],
+        "recurring": event.recurring, "location": "", "notes": "", "revision": None, "edit": False, "remove": False,
+    } for event in events]
+    return {"available": True, "create": False, "events": rows, "revision": None}
+
+
 async def _read(
-    ctx: CardContext, today: date, window: Window, sources: Sources, fetcher: CalendarFetcher,
+    ctx: CardContext, today: date, body: dict[str, Any], sources: Sources, fetcher: CalendarFetcher, *, viewer: bool,
 ) -> dict[str, Any]:
+    if body.get("op") != "read" or body.keys() not in ({"op"}, {"op", "start", "end"}):
+        raise ValueError("rejected")
+    window = _window(body, today)
     calendars = []
     for source, (label, target) in sources.items():
         if target not in ctx.entities:
             continue
         try:
             events = await _fetch(ctx, fetcher, target, window)
-            view = _project(source, window, events, _features(ctx, target))
+            view = _viewer_projection(events) if viewer else _project(source, window, events, _features(ctx, target))
             # Narrower windows remain usable on very busy calendars.
             if len(json.dumps(view)) > 20000:
                 raise ValueError("unavailable")
@@ -282,9 +304,7 @@ async def _handle(
         raise ValueError("rejected")  # noqa: TRY004 - fixed card error contract
     today = datetime.fromtimestamp(ctx.now, HOME_ZONE).date()
     if op == "read":
-        if body.keys() not in ({"op"}, {"op", "start", "end"}):
-            raise ValueError("rejected")
-        return await _read(ctx, today, _window(body, today), sources, fetcher)
+        return await _read(ctx, today, body, sources, fetcher, viewer=False)
 
     keys = {"op", "source", "revision", "start", "end", "confirm" if op == "delete" else "event"}
     if op not in _ACTIONS or body.keys() != keys or not isinstance(source := body["source"], str) or source not in sources:

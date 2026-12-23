@@ -5,7 +5,6 @@
   import BoardFrame from './BoardFrame.svelte'
   import FactCard from './FactCard.svelte'
   import { useTimerBoard } from '../core/timer-view.ts'
-  import { hasCalendarReadings } from '../core/agenda.ts'
   import Icon from '../shell/Icon.svelte'
   import { cameraDemand, cameraEntries } from '../core/camera-demand.ts'
   import { detail, route, session, now, themeOpen, view } from '../shell/runtime.ts'
@@ -109,11 +108,10 @@
   let photoEditorVisible = $state(false)
   let PhotoSettings = $state.raw<typeof import('./PhotoSettings.svelte').default>()
   let MovieDetail = $state.raw<typeof import('./MovieDetail.svelte').default>()
-  // Home's calendar group with real calendar readings gets the week agenda. Anything else keeps the sheets.
-  const agenda = $derived(homeGroup === 'calendar' && hasCalendarReadings(entries))
+  const title = $derived(homeGroup === 'calendar' ? 'Family Calendar' : $detail?.title)
 </script>
 
-<div class="detail" class:cctv role="dialog" aria-modal={cctv ? 'true' : undefined} aria-label={$detail?.title} data-testid="detail" data-entry={$detail?.key ? entries[0]?.kind : undefined}>
+<div class="detail" class:cctv role="dialog" aria-modal={cctv ? 'true' : undefined} aria-label={title} data-testid="detail" data-entry={$detail?.key ? entries[0]?.kind : undefined}>
   {#if cctv}
     <button type="button" class="exit-cctv" id="detail-back" aria-label="Back to Home" data-testid="back" onclick={() => detail.set(null)}>
       <Icon name="home" />
@@ -123,11 +121,11 @@
       <button type="button" class="chip" id="detail-back" data-testid="back" onclick={() => detail.set(null)}>
         <Icon name="back" />{$view.viewId === 'home' ? 'Back to Home' : 'Back to room'}
       </button>
-      {#if instrument}<h1 class="grow ell">{$route.label}</h1>{:else}<h1 class="grow ell">{$detail?.title}</h1>{/if}
+      {#if instrument}<h1 class="grow ell">{$route.label}</h1>{:else}<h1 class="grow ell">{title}</h1>{/if}
       {#if alternate && $view.byGroup[alternate.group]?.length}
         <button type="button" class="chip" data-testid="switch-time" onclick={() => detail.set(alternate)}>{alternate.title}</button>
       {/if}
-      {#if !$detail?.key && homeGroup !== 'movies' && homeGroup !== 'photos' && homeGroup !== 'notifications' && homeGroup !== 'countdown' && homeGroup !== 'health' && homeGroup !== 'board'}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
+      {#if !$detail?.key && !['movies', 'photos', 'notifications', 'countdown', 'health', 'board', 'calendar'].includes(homeGroup ?? '')}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
       <button type="button" class="chip icon close" aria-label="Close" onclick={() => detail.set(null)}>×</button>
     </div>
   {/if}
@@ -140,7 +138,7 @@
     <div class="device-sheet" data-testid="detail-{entries[0].key}">
       {@render device(entries[0])}
     </div>
-  {:else if agenda && CalendarAgenda}
+  {:else if homeGroup === 'calendar' && CalendarAgenda}
     <CalendarAgenda {entries} now={$now} weather={$view.byGroup.weather} />
   {:else if BoardDetail && board && !$detail?.boardInfo}
     <BoardDetail frame={board.boardFrame} now={$now} raw={$live.model?.[board.key]} offline={!!bannerText($live)}

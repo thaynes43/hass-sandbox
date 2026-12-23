@@ -80,8 +80,16 @@
   .meal-scroll:focus-visible { outline: 1px solid var(--primary); outline-offset: -1px; }
   .meal-board .meal-school .lunch-menu { display: block; flex: none; font: inherit; line-height: var(--meal-line); white-space: pre-line; overflow-wrap: anywhere; }
   @media (max-height: 850px) {
+    /* Reserve the right of the heading for the date, except in Arrange. */
+    :global(button:not([data-arr])) > .meal-board { margin-block: -20px -2px; }
+    .meal-date { margin-left: auto; max-width: 70%; }
     .meal-board, .meal-schools { gap: 2px; }
     .meal-school { gap: 0; }
-    .meal-school + .meal-school { padding-top: 2px; }
+    .meal-school + .meal-school { padding-top: 1px; }
+
+    /* Let short menus yield their spare lines to longer ones. */
+    .meal-schools { grid-auto-rows: auto; }
+    .meal-window { container-type: normal; }
+    .meal-window .meal-scroll { height: auto; max-height: round(down, 100%, var(--meal-line)); }
   }
 </style>

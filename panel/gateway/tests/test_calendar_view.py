@@ -1,0 +1,178 @@
+"""The LAN calendar viewer has a separate read-only route and no card grants."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import Any
+
+import pytest
+
+from panel_gateway import calendar_actions
+from panel_gateway.card_context import CardContext
+from panel_gateway.lan_controls import compile_lan_controls
+from panel_gateway.room_power import item_key
+from tests.fakes import settle
+from tests.harness import async_test
+from tests.test_calendar_actions import (
+    MONTH,
+    SAVED,
+    SLOT,
+    SOURCES,
+    TARGET,
+    TARGETS,
+    FixedClockCard,
+    rest_event,
+)
+from tests.test_calendar_feed import CAL_ATTRS, FakeFetcher, body
+from tests.test_card_http import Cards, module
+from tests.test_lan_controls import FIRST, READER, SECOND, approval, identities
+from tests.test_room_device_policy import LAMP, ROOM, binding
+
+PATH = "/assets/calendar-view"
+
+
+def request(**fields: Any) -> bytes:
+    return json.dumps({"name": "calendar", "body": {"op": "read", **fields}}).encode()
+
+
+def calendars(
+    monkeypatch: pytest.MonkeyPatch, fetcher: FakeFetcher, *, room_only: str = "",
+) -> Cards:
+    monkeypatch.setattr(CardContext, "now", FixedClockCard.now)
+    monkeypatch.setattr(calendar_actions, "_KEYS", {
+        key: (label, item_key("home", entity)) for key, (label, entity) in SOURCES.items()
+    })
+    data = binding()
+    entities = TARGETS | {"calendar.unmapped"}
+    for entity in sorted(entities):
+        view = ROOM if entity == room_only else "home"
+        data["views"][view].append({
+            "id": item_key(view, entity), "entity": entity, "label": "Fixture",
+            "group": "calendar" if view == "home" else "sensors", "attributes": CAL_ATTRS,
+        })
+    compiled = compile_lan_controls(data, identities(), approval())
+    cards = Cards(result=compiled, calendar=calendar_actions.for_home(entities, fetcher))
+    for entity in entities:
+        cards.ha.states[entity] = "off"
+        cards.ha.attributes[entity] = {"supported_features": 7}
+    return cards
+
+
+def test_calendar_view_needs_an_explicit_reader() -> None:
+    for r in (Cards(), Cards(calendar=module())):
+        assert not any(getattr(route, "path", None) == PATH for route in r.app.routes)
+
+
+@async_test
+async def test_read_context_inherits_no_service_target_or_private_field_grants(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def inspect(ctx: CardContext, payload: dict[str, Any]) -> dict[str, Any]:
+        assert not ctx.entities and not ctx.attributes and not ctx.states
+        assert not ctx._services and not ctx._targets and not ctx._fields
+        with pytest.raises(ValueError, match="rejected"):
+            await ctx.call("light", "turn_on", LAMP, {})
+        with pytest.raises(ValueError, match="rejected"):
+            await ctx.change_calendar_event(TARGET, "delete", "id", None, None)
+        return {}
+
+    card = module()  # The action handler has private fields, a light target and service grants.
+    monkeypatch.setattr(card, "read_view", inspect, raising=False)
+    async with Cards(calendar=card) as r:
+        _, epoch = await r.display_epoch(READER)
+        assert (await r.request(epoch, address=READER, path=PATH, raw=request())).status_code == 200
+        assert not r.ha.service_calls
+
+
+@async_test
+async def test_viewer_and_wall_get_the_same_minimal_page_only_on_the_read_route(monkeypatch: pytest.MonkeyPatch) -> None:
+    fetcher = FakeFetcher(body([rest_event({**SAVED, "recurrence_id": "private-occurrence"})]))
+    async with calendars(monkeypatch, fetcher) as r:
+        _, guest = await r.display_epoch(READER)
+        _, wall = await r.display_epoch()
+        for ip, epoch, raw in ((READER, guest, request()), (FIRST, wall, request(**MONTH))):
+            reply = await r.request(epoch, address=ip, path=PATH, raw=raw)
+            assert reply.json() == {**MONTH, "today": "2026-03-31", "calendars": [
+                {"source": key, "label": label, "available": True, "create": False, "revision": None, "events": [{
+                    **SLOT, "title": "Lunch", "recurring": True, "location": "", "notes": "",
+                    "revision": None, "edit": False, "remove": False,
+                }]} for key, (label, _) in SOURCES.items()
+            ]}
+            assert fetcher.calls == [
+                (entity, "2026-03-01T00:00:00-05:00", "2026-04-01T00:00:00-04:00")
+                for _, entity in SOURCES.values()
+            ]
+            fetcher.calls.clear()
+        assert (await r.request(guest, address=READER, raw=request())).status_code == 403
+        assert (await r.request(guest, address=READER, raw=b"invalid")).status_code == 403
+        assert not fetcher.calls
+        source = (await r.request(wall, raw=request())).json()["calendars"][0]
+        event = source["events"][0]
+        assert source["create"] and source["revision"] and event["revision"] and event["edit"] and event["remove"]
+        assert event["location"] == "Park" and event["notes"] == "Bring drinks"
+        assert not r.ha.service_calls
+
+
+@async_test
+async def test_only_strict_calendar_reads_can_reach_the_fetcher(monkeypatch: pytest.MonkeyPatch) -> None:
+    fetcher = FakeFetcher()
+    async with calendars(monkeypatch, fetcher) as r:
+        _, epoch = await r.display_epoch(READER)
+        for raw in (
+            request(op="create"), request(op="edit"), request(op="delete", confirm=True),
+            request(source="family"), request(service="create_event"), request(target=TARGET),
+            request(start=MONTH["start"]), request(start=None, end=MONTH["end"]),
+            request(start=MONTH["start"], end="2026-04-13"), request(start="2099-01-01", end="2099-01-02"),
+            b'{"name":"board","body":{"op":"read"}}', b'{"name":"calendar","body":{"op":"delete","op":"read"}}',
+            b'{"name":"calendar","body":{"op":"read"},"extra":true}',
+        ):
+            reply = await r.request(epoch, address=READER, path=PATH, raw=raw)
+            assert reply.status_code in {400, 422}
+        assert (await r.request(epoch, address=READER, path=PATH, raw=b"x" * 65537)).status_code == 413
+        assert not fetcher.calls and not r.ha.service_calls
+
+
+@async_test
+async def test_live_same_origin_home_required_even_for_viewers(monkeypatch: pytest.MonkeyPatch) -> None:
+    fetcher = FakeFetcher()
+    async with calendars(monkeypatch, fetcher) as r:
+        client, epoch = await r.display_epoch(READER)
+        _, room = await r.display_epoch(SECOND, ROOM)
+        for attempt in (
+            r.request(epoch, address=FIRST, path=PATH, raw=request()),
+            r.request(room, address=SECOND, path=PATH, raw=request()),
+            r.request(epoch, address=READER, path=PATH, raw=request(), origin=None),
+            r.request(epoch, address=READER, path=PATH, raw=request(), sec_fetch_site="cross-site"),
+            r.request(epoch, address=READER, path=PATH, raw=request(), extra=[("x-panel-epoch", str(epoch))]),
+            r.request(epoch, address=READER, path=PATH, raw=request(), method="GET"),
+            r.request(epoch, address=READER, path=PATH + "?x", raw=request()),
+        ):
+            assert (await attempt).status_code in {400, 403, 405}
+        fetcher.gate = asyncio.Event()
+        pending = asyncio.create_task(r.request(epoch, address=READER, path=PATH, raw=request()))
+        await settle()
+        assert len(fetcher.calls) == 1
+        assert (await r.request(epoch, address=READER, path=PATH, raw=request())).status_code == 429
+        # The controller path stays usable during an unrelated viewer's slow read.
+        _, controller = await r.display_epoch(FIRST)
+        assert (await r.request(controller, raw=request(op="invalid"))).status_code == 422
+        await client.send({"type": "view", "viewId": ROOM, "requestId": "leave"})
+        fetcher.gate.set()
+        assert (await pending).status_code == 403
+        assert (await r.request(epoch, address=READER, path=PATH, raw=request())).status_code == 403
+        assert len(fetcher.calls) == 1 and not r.ha.service_calls
+
+
+@async_test
+async def test_shared_room_subscription_and_retained_state_grant_no_access(monkeypatch: pytest.MonkeyPatch) -> None:
+    fetcher = FakeFetcher()
+    async with calendars(monkeypatch, fetcher, room_only=TARGET) as r:
+        _, epoch = await r.display_epoch(READER)
+        await r.display_epoch(SECOND, ROOM)
+        assert TARGET in r.gateway.upstream.subscribed
+        result = (await r.request(epoch, address=READER, path=PATH, raw=request())).json()
+        assert [row["source"] for row in result["calendars"]] == ["holidays", "maintenance"]
+        assert {entity for entity, _, _ in fetcher.calls} == TARGETS - {TARGET}
+        r.ha.go_down()
+        await settle()
+        assert (await r.request(epoch, address=READER, path=PATH, raw=request())).status_code == 403
+        assert len(fetcher.calls) == 2 and not r.ha.service_calls

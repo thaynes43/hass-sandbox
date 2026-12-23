@@ -444,7 +444,7 @@ test('browsing on Home is kept in the card only: no timer, storage, request or c
   assert.doesNotMatch(card, /Date\.now|setTimeout|setInterval|requestAnimationFrame|\bfetch\b|callService|import\((?!'\.\/TimerAlarm\.svelte'\))|localStorage|sessionStorage|\bsend\(|WebSocket/)
   assert.equal(cardMarkup.match(/<button\b/g)?.length, 1)
   assert.equal(card.match(/\bonclick=/g)?.length, 1)
-  assert.ok(card.includes('else if (entries.length > 0) detail.set({ title: label, group })'))
+  assert.ok(card.includes('if (entries.length > 0) detail.set({ title: label, group })'))
   // One gesture path serves both cards, and Arrange turns neither.
   assert.ok(card.includes('if (!step || mark === undefined || $arrange.on) return'))
   assert.ok(card.includes('if (notice) pinned = noticeTurn(notice, pinned, step)'))

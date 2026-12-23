@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url'
 import type { Component } from 'svelte'
 import { compile } from 'svelte/compiler'
 import { render } from 'svelte/server'
+import { monthOf, type Page } from '../src/core/calendar-range.ts'
+import { calendarSession, type CalendarSession } from '../src/core/calendar-session.ts'
 import { readView, type Entry } from '../src/core/view-model.ts'
 
 // The agenda as rendered markup, with the day chosen or the event opened set in advance. Taps, focus and
@@ -16,14 +18,16 @@ const OPENED = 'let opened: { key: string; row: string; top: number } | null = $
 registerHooks({
   load(url, context, next) {
     const { pathname, searchParams } = new URL(url)
-    // No browser runtime on the server. The viewer must never ask for a grant or issue a request.
+    // Month demand starts only on mount. Server rendering never touches the network.
     if (pathname.endsWith('/core/card-actions.ts')) {
       return { format: 'module', shortCircuit: true, source:
-        "export function cardEpoch() { throw new Error('Viewer asked for an epoch') } export const cardRequest = cardEpoch" }
+        "export function calendarEpoch() { throw new Error('No browser') } export const calendarRequest = calendarEpoch" }
     }
     if (!pathname.endsWith('.svelte')) return next(url, context)
     let source = readFileSync(fileURLToPath(url.replace(/\?.*$/, '')), 'utf8')
     source = source.replaceAll('import.meta.env.VITE_PANEL_CONTROLS', "'0'")
+    if (searchParams.has('week')) source = source.replace('let week = $state(false)', 'let week = $state(true)')
+    if (searchParams.has('day')) source = source.replace("let picked = $state('')", "let picked = $state('2026-12-14')")
     for (const [name, line] of [['picked', PICKED], ['opened', OPENED]]) {
       const seed = searchParams.get(name)
       if (seed === null) continue
@@ -49,8 +53,9 @@ const WEEK = entries({
   more: event('4 more this week', '', ''),
 })
 
-async function draw(list: readonly Entry[], seed: { picked?: string; opened?: string } = {}, now = NOW): Promise<string> {
+async function draw(list: readonly Entry[], seed: { picked?: string; opened?: string; initial?: boolean } = {}, now = NOW): Promise<string> {
   const query = new URLSearchParams()
+  if (!seed.initial) query.set('week', '1')
   if (seed.picked) query.set('picked', JSON.stringify(seed.picked))
   if (seed.opened) query.set('opened', JSON.stringify({ key: seed.opened, row: `detail-${seed.opened}`, top: 0 }))
   const module = await import(`../src/views/CalendarAgenda.svelte?${query}`) as { default: Component<{ entries: readonly Entry[]; now: number }> }
@@ -60,6 +65,45 @@ async function draw(list: readonly Entry[], seed: { picked?: string; opened?: st
 const days = (html: string) => [...html.matchAll(/data-testid="agenda-day-([^"]+)"/g)].map(([, day]) => day)
 const tag = (html: string, id: string) => new RegExp(`<(?:button|div)[^>]*data-testid="${id}"[^>]*>`).exec(html)?.[0] ?? ''
 const off = (html: string, id: string) => /\sdisabled(?:=|\s|>)/.test(tag(html, id))
+
+test('the viewer opens directly into the month, with Week available while the first read is pending', async () => {
+  const html = await draw(WEEK, { initial: true })
+  assert.match(html, /Loading calendar…/)
+  assert.match(html, /Week/)
+  assert.deepEqual(days(html), [])
+})
+
+test('viewer month shows the event, its time and overflow, with the full day available but no editor', async () => {
+  const first = {
+    title: '<Practice>', start: '2026-12-14T17:30:00-05:00', end: '2026-12-14T18:00:00-05:00',
+    location: '', notes: '', recurring: true, revision: null, edit: true, remove: true,
+  }
+  const initial: Page = {
+    ...monthOf('2026-12-14'), today: '2026-12-14',
+    calendars: [{
+      source: 'one', label: 'Family', available: true, create: true, revision: null,
+      events: [first, { ...first, title: 'Also listed' }],
+    }],
+  }
+  const session = calendarSession(() => 1, () => { throw new Error('unexpected request') })
+  const props = { initial, session, now: NOW, exit: () => {} }
+  async function browse(query: string) {
+    const module = await import(`../src/views/CalendarBrowser.svelte?${query}`) as {
+      default: Component<{ initial: Page; session: CalendarSession; now: number; exit: () => void }>
+    }
+    return render(module.default, { props }).body
+  }
+  const month = await browse('month')
+  assert.equal(month.match(/data-testid="calendar-day-/g)?.length, 31)
+  assert.match(tag(month, 'calendar-day-2026-12-14'), /aria-current="date"/)
+  for (const text of ['December 2026', '5:30pm', '&lt;Practice', '+1 more', 'data-calendar-color="2"']) {
+    assert.ok(month.includes(text), text)
+  }
+  const day = await browse('day')
+  assert.match(day, /Also listed/)
+  assert.match(day, /5:30 PM EST – 6:00 PM EST/)
+  assert.doesNotMatch(day, /Add to|calendar-editor|calendar-submit|<Practice>/)
+})
 
 test('the week lists seven days, and each event is a button while other readings are not', async () => {
   const html = await draw(WEEK)

@@ -3,14 +3,15 @@
   import { planGlance, PLACE_ROWS, weatherIcon } from '../core/weather-view.ts'
   import { timerCard } from '../core/timer-view.ts'
   import { countdownGlance, countdownMark, countdownTurn, countdownTurns, type CountdownHold } from '../core/countdown-view.ts'
-  import { homeAgenda } from '../core/agenda.ts'
+  import { homeAgenda, previewCue } from '../core/agenda.ts'
+  import { calendarColor } from '../core/calendar-color.ts'
   import { planCard } from '../core/card.ts'
   import { movieGlance, movieTurn, type ShelfHold } from '../core/movie-view.ts'
   import { glanceFit, keyStep, noticeGlance, noticeMark, noticeTurn, swipeStep, type NoticeHold } from '../core/notice-view.ts'
   import { EVERYDAY_LAYOUT } from '../core/layout.ts'
   import { accessState, describe, healthReadings } from '../core/view-model.ts'
   import { bannerText } from '../core/status.ts'
-  import { lunchGlance, scheduleGlance } from '../core/school-view.ts'
+  import { lunchGlance, scheduleGlance } from '../core/school-glance.ts'
   import Photo from './Photo.svelte'
   import BoardFrame from './BoardFrame.svelte'
   import ScheduleGlance from './ScheduleGlance.svelte'
@@ -69,7 +70,6 @@
   const badge = $derived(group === 'weather'
     ? weatherIcon((weather?.primary ?? entries.find((entry) => entry.kind === 'weather'))?.state)
     : face)
-  // The calendar lists whole local days, so its rows scroll inside the card when they do not fit.
   const agenda = $derived(group === 'calendar' ? homeAgenda(entries, $now) : null)
   // Lunch: both schools keep their own space on the published date.
   const lunch = $derived(group === 'lunch' ? lunchGlance(entries) : null)
@@ -111,32 +111,22 @@
     if (pinned && notice?.live !== false) pinned = null
     if (chosen && !countdowns?.some((face) => !face.live)) chosen = null
   })
-  /** The parts of the scrolling rows this card reads. */
-  type Scroller = globalThis.Element & {
-    scrollHeight: number
-    clientHeight: number
-    scrollTop: number
-    contains(other: unknown): boolean
-  }
-  let scroller: Scroller | null | undefined = $state.raw()
-  let overflow = $state.raw(false)
-  let atEnd = $state.raw(false)
 
-  function measure(): void {
-    const box = scroller
-    // How far the rows can move.
-    const reach = box ? box.scrollHeight - box.clientHeight : 0
-    overflow = reach > 1
-    atEnd = !!box && box.scrollTop >= reach - 1
-  }
-
+  // Measure full, naturally wrapped rows, including after a font change or a swap.
+  // Keeping the overflow rows in layout means they can return when the card grows.
+  let preview = $state.raw<globalThis.HTMLSpanElement>()
+  let visible = $state(0)
+  const rowCount = $derived(agenda?.rows.length)
   $effect(() => {
-    // Measured again whenever the rows, the place or the mode change.
-    void [agenda, place, mode]
-    measure()
-    if (!scroller) return
-    const observer = new globalThis.ResizeObserver(measure)
-    observer.observe(scroller)
+    const box = preview
+    if (!box || !rowCount) return
+    const rows = [...box.children]
+    const observer = new globalThis.ResizeObserver(() => {
+      const bottom = box.getBoundingClientRect().bottom
+      visible = rows.filter(row => row.getBoundingClientRect().bottom <= bottom + 0.5).length
+    })
+    observer.observe(box)
+    for (const row of rows) observer.observe(row)
     return () => observer.disconnect()
   })
 
@@ -204,9 +194,7 @@
   function open(target: unknown, group: string): void {
     // An overflowing lunch menu keeps its touch and keyboard scroll area.
     if (group === 'lunch' && target instanceof globalThis.Element && target.closest('[data-meal-overflow]')) return
-    // A touch on rows that scroll is for scrolling. The heading and the footer still open the detail.
-    if (overflow && scroller?.contains(target)) return
-    else if (entries.length > 0) detail.set({ title: label, group })
+    if (entries.length > 0) detail.set({ title: label, group })
   }
 </script>
 
@@ -251,6 +239,10 @@
       <span class="tag quiet">Stays here</span>
     {:else if mode === 'picked'}
       <span class="tag">Picked</span>
+    {:else if agenda}
+      <span class="cal-open" data-testid="calendar-open">
+        <span>{previewCue(agenda, visible)}</span>
+      </span>
     {:else if checks}
       {@const beat = plan.rows[0]?.entry}
       <span class="beat">AppDaemon · {beat?.healthHeartbeat ? describe(beat, $now).value : 'Unknown'}</span>
@@ -309,32 +301,15 @@
   {:else if weather}
     <WeatherGlance now={$now} plan={weather} />
   {:else if agenda}
-    <span class="cal-scroll" bind:this={scroller} onscroll={measure} data-testid="calendar-scroll" data-overflow={overflow || undefined}>
-      {#each agenda.rows as row (row.entry.key)}
-        <span class="reading cal-row" data-testid="entry-{row.entry.key}" data-tone={row.tone} data-day={row.day}>
-          <span class="grow ell">{row.title}</span>
-          <span class="val ell">{row.when}</span>
-        </span>
-      {/each}
-      {#each agenda.others as entry (entry.key)}
-        {@const reading = describe(entry, $now)}
-        <span class="reading cal-row" data-testid="entry-{entry.key}" data-tone={reading.tone}>
-          <span class="grow ell">{reading.title}</span>
-          <span class="val ell">{reading.glance ?? reading.value}</span>
+    <span class="stack cal-preview" bind:this={preview} data-testid="calendar-preview">
+      {#each agenda.rows as row, index (index)}
+        <span class="cal-row" data-testid="entry-{row.entry.key}" data-tone={row.tone} data-day={row.day}
+          data-calendar-color={calendarColor(row.entry.label)} aria-hidden={index >= visible}>
+          <span class="cal-time"><span>{row.date}</span><span>{row.when}</span></span>
+          <span>{row.title}</span>
         </span>
       {/each}
     </span>
-    {#if overflow || agenda.later > 0}
-      <span class="reading cal-foot" data-testid="calendar-foot">
-        {#if overflow}
-          <span class="cal-cue" data-testid="calendar-cue">{atEnd ? 'End of list' : 'Scroll for more'}</span>
-        {/if}
-        <span class="grow"></span>
-        {#if agenda.later > 0}
-          <span class="cal-later" data-testid="calendar-later">{agenda.later} later<Icon name="next" /></span>
-        {/if}
-      </span>
-    {/if}
   {:else if lunch}
     <LunchGlance card={lunch} />
   {:else if schedule}

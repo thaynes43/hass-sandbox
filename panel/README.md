@@ -27,11 +27,16 @@ requires explicit grants for each authorized display.
 Tap a Home card for its [detailed view](client/README.md).
 The [gateway](gateway/README.md) requests the calendar week and daily
 forecasts only for eligible Home sources. Missing feeds retain the available
-entity readings. Room headers can show ordered facts from their existing
-bindings. Lunch compares the selected schools' week and offers
-each school's published months and dates. Schedule shows the six-day
-rotation and dated classes when available. Board shows the controller
-preview, queue and sleep schedule.
+entity readings. [Calendar](client/README.md#calendar-agenda) shows up to
+four whole events on Home and counts any extras. Tap to open the
+current month. Week opens automatically if the month is unavailable.
+Viewers can browse dates. Editing requires an authorized controller
+and a supported calendar.
+Room headers can show ordered facts from their existing bindings.
+Lunch shows the selected schools together and labels the next published
+date during a gap. Tap for the week or each school's published months.
+Schedule shows the six-day rotation and dated classes when available.
+Board shows the controller preview, queue and sleep schedule.
 Photos follows the current Immich frame. The [LAN runtime](runtime/README.md#home-cameras)
 can serve still previews on demand and optionally play one selected camera.
 Both media options default to off.

@@ -58,6 +58,23 @@ export function rangeLabel(range: Range, monthly: boolean): string {
   return monthly ? monthName.format(Date.parse(range.start)) : `${dateLabel(range.start)} – ${dateLabel(shift(range.end, -1))}`
 }
 
+/** The gateway already rendered timed starts in the household's zone. */
+export function cellTime(event: Range, date: string): string {
+  if (event.start.length === 10) return ''
+  if (!event.start.startsWith(date)) return 'Cont.'
+  const hour = Number(event.start.slice(11, 13))
+  const minutes = event.start.slice(14, 16)
+  return `${hour % 12 || 12}${minutes === '00' ? '' : ':' + minutes}${hour < 12 ? 'am' : 'pm'}`
+}
+
+/** Match CalendarBrowser's row gap, date header and event line heights. */
+export function cellFit(height: number, weeks: number) {
+  const row = Math.floor((height + 4) / weeks) - 4
+  const compact = row < 105
+  const lines = Math.floor(compact ? (row - 22) / 18 : (row - 30) / 25)
+  return { compact, limit: Math.max(1, Math.min(5, lines)) }
+}
+
 export function when(event: EventFields): string {
   if (event.start.length === 10) {
     const last = shift(event.end, -1)

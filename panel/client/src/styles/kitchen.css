@@ -98,8 +98,7 @@
 }
 .portrait { display: flex; height: min(62vh, 650px); }
 
-/* Short fields take their own lines. Long reports scroll inside the card
- * instead of losing the end of a label, event or menu. */
+/* Short fields take their own lines. Longer reports and menus can scroll. */
 .frame {
   grid-template-rows: clamp(50px, 5.7vh, 68px) minmax(0, 1fr) clamp(74px, 8.5vh, 104px);
   padding: 0.65vh 1.05vw 1.3vh;
@@ -156,27 +155,7 @@
 }
 .home .group :is(.reading, .sub, .note) { min-height: var(--row); }
 .home .group .reading > .val { max-width: 64%; }
-.home .group .reading.cal-row {
-  flex-direction: column;
-  align-items: stretch;
-}
-.home .group .cal-row .val { max-width: none; }
-/* Leave room for the entire fourth event and the footer. On shorter
- * screens and longer days, times can share a line or wrap below. */
-@media (max-height: 950px) {
-  .home .group .reading.cal-row {
-    flex-flow: row wrap;
-    align-items: baseline;
-  }
-  .home .group .cal-row > .grow { flex-basis: auto; }
-}
-.home .group .cal-scroll:has(:nth-child(5)) .reading.cal-row {
-  flex-flow: row wrap;
-  align-items: baseline;
-  column-gap: 0.6em;
-}
-.home .group .cal-scroll:has(:nth-child(5)) .cal-row > .grow { flex-basis: auto; }
-.home .group .cal-foot { min-height: 1.2em; }
+.home .place[data-fit='half'] .cal-open > span { display: none; }
 .home .group[data-slot='home.timers'] {
   background: linear-gradient(120deg, var(--surface), color-mix(in srgb, var(--surface), #a464ab 21%));
 }
@@ -341,7 +320,6 @@ main > .close {
   line-height: 1.08;
 }
 .home .group .timers[data-rows='3'] .time { font-size: min(1.68vw, 2.84vh); }
-.home .group .reading.cal-foot,
 .home .group .reading.more,
 .home .group .timer .hint,
 .home .group .sub, .home .group .reading .muted {
@@ -383,8 +361,7 @@ main > .close {
 .home .place[data-fit='half'] .group[data-arr='picked'] > :not(.head) { display: none; }
 .home .place[data-fit='half'] .group .reading { gap: 3px; font-size: max(12px, 0.89em); }
 .home .place:is([data-fit='half'], [data-fit='compact']) .group:not([data-slot='home.climate']) > .reading ~ .reading,
-.home .place:is([data-fit='half'], [data-fit='compact']) .group[data-slot='home.movies'] .reading.muted,
-.home .place:is([data-fit='half'], [data-fit='compact']) .group .cal-row .val { display: none; }
+.home .place:is([data-fit='half'], [data-fit='compact']) .group[data-slot='home.movies'] .reading.muted { display: none; }
 .home .place[data-fit='half'] .group:has(.photo) .reading { display: none; }
 .home .group .photo.muted { display: grid; place-items: center; }
 .home .place[data-fit='half'] .group .reading.tall .sub .muted,
@@ -395,8 +372,6 @@ main > .close {
 .home .place[data-fit='half'] .group .reading.tall > .ell { font-size: 1em; line-height: 1.14; }
 .home .place[data-fit='half'] .group .sub { flex: none; }
 .home .place[data-fit='half'] .group .reading .val { max-width: 100%; }
-.home .place[data-fit='half'] .group .cal-foot { display: none; }
-.home .place[data-fit='half'] .group[data-slot='home.calendar'] .head::after { content: '›'; }
 
 /* Fit the scroll window and all four columns to the same line grid. Each
  * bank has 8px insets. Together with 16px between banks and 8px at either

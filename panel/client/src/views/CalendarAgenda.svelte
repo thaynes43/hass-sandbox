@@ -1,27 +1,33 @@
 <script lang="ts">
-  import { onDestroy, tick } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import CalendarBrowser from './CalendarBrowser.svelte'
   import CalendarEvent from './CalendarEvent.svelte'
-  import { cardEpoch, cardRequest } from '../core/card-actions.ts'
-  import { calendarSession } from '../core/calendar-session.ts'
+  import { calendarEpoch, calendarRequest } from '../core/card-actions.ts'
+  import { calendarSession, type CalendarSession } from '../core/calendar-session.ts'
   import type { Page } from '../core/calendar-range.ts'
   import { isEmptySource, weekAgenda, type AgendaItem } from '../core/agenda.ts'
   import { weekWeather } from '../core/agenda-weather.ts'
   import { attributeRows, describe, type Entry } from '../core/view-model.ts'
 
-  // The Home calendar detail: seven local days from the readings already on Home.
-  // The weather readings are optional: a day gets a forecast line only when one of them reported that date.
+  // The live week is also the fallback if the on-demand month cannot be read.
   let { entries, now, weather }: { entries: readonly Entry[]; now: number; weather?: readonly Entry[] } = $props()
 
-  // Detail loads this sheet on demand. Capture its epoch before the first tap.
-  const session = import.meta.env.VITE_PANEL_CONTROLS === '1' ? calendarSession(cardEpoch, cardRequest) : null
-  if (session) onDestroy(session.close)
+  let session = $state.raw<CalendarSession>()
   let month = $state.raw<Page>()
+  let week = $state(false)
   let loading = $state(false)
   let failed = $state(false)
 
+  onMount(() => {
+    session = calendarSession(calendarEpoch, calendarRequest)
+    void browse()
+    return session.close
+  })
+
   async function browse(): Promise<void> {
-    if (loading || !session?.live()) return
+    if (!session) return
+    week = false
+    if (month || loading) return
     loading = true
     try {
       month = await session.request<Page>({ op: 'read' })
@@ -30,6 +36,11 @@
     } finally {
       loading = false
     }
+  }
+
+  function showWeek(): void {
+    month = undefined
+    week = true
   }
 
   const plan = $derived(weekAgenda(entries, now))
@@ -87,8 +98,15 @@
   </button>
 {/snippet}
 
-{#if import.meta.env.VITE_PANEL_CONTROLS === '1' && session && month}
-  <CalendarBrowser initial={month} {session} {now} exit={() => month = undefined} />
+{#if !week && !failed}
+  {#if session && month}
+    <CalendarBrowser initial={month} {session} {now} exit={showWeek} />
+  {:else}
+    <div class="agenda">
+      <p role="status">Loading calendar…</p>
+      <button type="button" class="chip" onclick={showWeek}>Week</button>
+    </div>
+  {/if}
 {:else if opened}
   <CalendarEvent entry={entries.find((entry) => entry.key === opened?.key)} {now} {back} />
 {:else}
@@ -101,11 +119,11 @@
     {/if}
   </p>
   <div class="agenda-nav" role="group" aria-label="Choose a day">
-    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && failed}
+    {#if failed}
       <span role="status" class="muted">Month unavailable. Showing this week.</span>
-    {:else if import.meta.env.VITE_PANEL_CONTROLS === '1' && session?.live()}
-      <button type="button" class="chip primary" data-testid="agenda-month" disabled={loading} onclick={browse}>
-        {loading ? 'Loading…' : 'Month & events'}
+    {:else if session?.live()}
+      <button type="button" class="chip primary" data-testid="agenda-month" onclick={browse}>
+        Month
       </button>
     {/if}
     <button type="button" class="chip" data-testid="agenda-prev" disabled={at < 1} onclick={() => pick(plan.days[at - 1].iso)}>Previous</button>

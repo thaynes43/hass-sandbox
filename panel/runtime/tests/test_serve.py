@@ -466,8 +466,8 @@ def test_optional_card_routes_need_control_config(config: Path, monkeypatch: pyt
         create_app()
 
 
-def test_card_adapters_start_only_on_opt_in(controls_startup: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    path = "/assets/card-actions"
+@pytest.mark.parametrize("path", ["/assets/card-actions", "/assets/calendar-view"])
+def test_card_adapters_start_only_on_opt_in(controls_startup: Path, monkeypatch: pytest.MonkeyPatch, path: str) -> None:
     assert not any(getattr(route, "path", None) == path for route in create_app().routes)
     monkeypatch.setenv("PANEL_CARD_ACTIONS", "1")
     app = create_app()
