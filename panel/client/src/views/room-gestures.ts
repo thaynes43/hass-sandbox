@@ -44,6 +44,14 @@ export function tilePress() {
     },
   }
 }
+/** Why a slide sent nothing: the device can no longer be set, or only the slide was cut off. */
+export type Lost = 'blocked' | 'broken'
+/** The same in the words of a tile and a sheet. */
+export function notSent(lost: Lost, entry: Entry, controls: DeviceControls | undefined): string {
+  return 'Not sent · ' + (lost === 'broken' ? 'Try again' : !controls?.live ? 'Connection lost' :
+    entry.state && entry.state !== 'unavailable' && !controls.has(entry) ? 'Not allowed here' : 'Unavailable')
+}
+
 const SLIDE_START = 12
 /** Sliding this far above or below the tile drops the level without sending it. */
 const SLIDE_EXIT = 48
@@ -122,7 +130,7 @@ interface Drag {
   x: number
   y: number
   box: Pick<DOMRect, 'left' | 'width' | 'top' | 'bottom'>
-  source: number
+  value: number
   steps?: readonly number[]
   set(percent: number): void
   off?: () => void
@@ -140,29 +148,35 @@ export function levelAt(x: number, { left, width }: Pick<DOMRect, 'left' | 'widt
 /**
  * Slide across a tile to set its level, sent once on release. The first
  * movement picks the axis, so a scroll that starts on a tile stays a scroll.
- * Zero turns the device off through its power grant; on a speaker it is a level like any other. All handles come from the
- * press, so a newer reading or grant makes the release do nothing. `sent`
- * hears the level just before it goes out, so the tile need not fall back to
- * its old reading while it waits.
+ * Zero turns the device off through its power grant; on a speaker it is a level like any other. A newer
+ * reading does not touch the slide: a light fades under the finger, and the person still gets the level they
+ * let go of. What is sent goes through the handles of that moment. A device that can no longer be set ends the
+ * slide, and `show` hears why. `sent` hears the level just before it goes out, so the tile need not fall back
+ * to its old reading while it waits.
  */
-export function levelSlide(show: (percent: number | null) => void, sent?: (percent: number) => void) {
+export function levelSlide(show: (percent: number | null, lost?: Lost) => void, sent?: (percent: number) => void) {
   let drag: Drag | undefined
 
-  function cancel() {
-    if (drag?.percent != null) show(null)
+  function cancel(lost?: Lost) {
+    const shown = drag?.percent != null
     drag = undefined
+    if (shown) show(null, lost)
+  }
+  /** What a level can do now. The press and every later reading ask this. */
+  function reach(entry: Entry, controls: Dial | undefined) {
+    const level = controls?.level(entry)
+    if (!level?.enabled || level.pending) return
+    const power = controls?.power(entry)
+    return {
+      entry, value: level.value, steps: level.steps, set: level.invoke,
+      off: power?.enabled ? power.invoke : undefined, zero: !!(power?.enabled || controls?.zero),
+    }
   }
   function down(event: PointerEvent, entry: Entry, controls: Dial | undefined, box: Drag['box'] | undefined) {
     cancel()
     if (!event.isTrusted || event.button !== 0 || !event.isPrimary || !box) return
-    const level = controls?.level(entry)
-    if (!level?.enabled || level.pending) return
-    const power = controls?.power(entry)
-    drag = {
-      entry, box, pointer: event.pointerId, x: event.clientX, y: event.clientY,
-      source: level.value, steps: level.steps, set: level.invoke,
-      off: power?.enabled ? power.invoke : undefined, zero: !!(power?.enabled || controls?.zero), percent: null,
-    }
+    const now = reach(entry, controls)
+    if (now) drag = { ...now, box, pointer: event.pointerId, x: event.clientX, y: event.clientY, percent: null }
   }
   function move(event: PointerEvent) {
     if (!drag || drag.pointer !== event.pointerId || !event.isTrusted) return
@@ -186,7 +200,7 @@ export function levelSlide(show: (percent: number | null) => void, sent?: (perce
   function lost(event: PointerEvent) {
     // Touch implicitly captures the text span. Its loss bubbles when the
     // button takes over the slide. Only losing the button cancels it.
-    if (event.target === event.currentTarget && event.pointerId === drag?.pointer) cancel()
+    if (event.target === event.currentTarget && event.pointerId === drag?.pointer) cancel('broken')
   }
   /** True when the release sent a level. */
   function up(event: PointerEvent) {
@@ -194,17 +208,18 @@ export function levelSlide(show: (percent: number | null) => void, sent?: (perce
     if (drag.percent !== null) move(event)
     const done = drag
     cancel()
-    if (!done || done.percent === null || done.percent === done.source) return false
+    if (!done || done.percent === null || done.percent === done.value) return false
     sent?.(done.percent)
     if (done.percent === 0 && done.off) done.off()
     else done.set(done.percent)
     return true
   }
-  /** Drop the preview as soon as its reading or permission changes. */
+  /** Keeps up with the device under the finger, and ends the slide once it can no longer be set. Ask before a release too. */
   function check(entry: Entry, controls: Dial | undefined) {
     if (!drag) return
-    const level = controls?.level(entry)
-    if (drag.entry !== entry || !level?.enabled || level.pending || level.value !== drag.source) cancel()
+    const now = drag.entry.key === entry.key && reach(entry, controls)
+    if (now) drag = { ...drag, ...now }
+    else cancel('blocked')
   }
   return { down, move, up, lost, cancel, check }
 }

@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from httpx2 import ASGITransport, AsyncClient, Response
 
-from panel_gateway import climate_actions
+from panel_gateway import climate_actions, lunch_actions
 from panel_gateway.card_context import CardContext
 from panel_gateway.card_http import mount_card_actions
 from panel_gateway.lan_controls import LanControls, compile_lan_controls
@@ -50,6 +50,7 @@ class FixtureModule(ModuleType):
     SERVICES: frozenset[tuple[str, str]]
     TARGETS: frozenset[str]
     FIELDS: dict[str, frozenset[str]]
+    SHARED: frozenset[str]
 
 
 def module(handler: Handler = handle) -> FixtureModule:
@@ -231,6 +232,33 @@ async def test_lock_spans_displays_and_cannot_outlive_home_admission() -> None:
 
 
 @async_test
+async def test_a_declared_read_needs_no_turn_and_takes_none() -> None:
+    held, release = asyncio.Event(), asyncio.Event()
+
+    async def hold(ctx: CardContext, body: Payload) -> Payload:
+        if body == {"op": "step"} or held.is_set():
+            return await handle(ctx, body)
+        held.set()
+        await release.wait()
+        return await handle(ctx, body)
+
+    shared = module(hold)
+    shared.SHARED = frozenset({"read"})
+    async with Cards(board=shared) as r:
+        _, epoch = await r.display_epoch()
+        _, other = await r.display_epoch(SECOND)
+        waiting = asyncio.create_task(r.request(epoch, "read"))
+        async with asyncio.timeout(2):
+            await held.wait()
+        # A display that waits for news holds back neither the other one's reads nor its commands.
+        assert (await r.request(other, "read", address=SECOND)).status_code == 200
+        assert (await r.request(other, address=SECOND)).status_code == 200
+        release.set()
+        assert (await waiting).status_code == 200
+        assert len(r.ha.service_calls) == 1
+
+
+@async_test
 async def test_uncertain_write_timeout_is_never_retried() -> None:
     async with Cards() as r:
         _, epoch = await r.display_epoch()
@@ -409,9 +437,12 @@ async def test_another_display_cannot_lend_its_room_subscription_to_home_music()
 _LOWER, _UPPER = sorted(climate_actions.TARGETS)
 _LOWER_SENSOR = "sensor.first_floor_ecobee_temperature"
 _UPPER_SENSOR = "binary_sensor.second_floor_ecobee_occupancy"
+_MENU = "sensor.school_lunch_menu"
+_SELECTED = "input_text.school_lunch_selected_schools"
+_SEASON = "binary_sensor.school_lunch_in_season"
 
 
-def climate_cards(home_grants: frozenset[str]) -> Cards:
+def climate_cards(home_grants: frozenset[str], *, lunch: bool = False) -> Cards:
     data = binding()
     grants: list[Payload] = []
     for view in (ROOM, "home"):
@@ -430,8 +461,21 @@ def climate_cards(home_grants: frozenset[str]) -> Cards:
         data["views"]["home"].append({
             "id": item_key("home", entity), "entity": entity, "label": "Reading", "group": "climate", "attributes": [],
         })
+    for entity in (_MENU, _SELECTED, _SEASON) if lunch else ():
+        data["views"]["home"].append({
+            "id": item_key("home", entity), "entity": entity, "label": "Lunch", "group": "lunch", "attributes": [],
+        })
     compiled = compile_lan_controls(data, identities(), approval() | {"device_grants": grants})
-    cards = Cards(result=compiled, climate=climate_actions)
+    cards = (
+        Cards(result=compiled, climate=climate_actions, lunch=lunch_actions) if lunch
+        else Cards(result=compiled, climate=climate_actions)
+    )
+    if lunch:
+        cards.ha.states |= {_MENU: "ok", _SELECTED: '["North"]', _SEASON: "on"}
+        cards.ha.attributes[_MENU] = {"schools": [
+            {"name": "North", "year": 2031, "month": 12, "next_month_id": "b" * 24, "days": []},
+            {"name": "South", "year": 2031, "month": 12, "days": []},
+        ]}
     for entity in (_LOWER, _UPPER):
         cards.ha.states[entity] = "heat_cool"
         cards.ha.attributes[entity] = {
@@ -481,3 +525,143 @@ async def test_home_temperature_grants_allow_both_floors_and_preserve_bound_read
                 assert (await r.request(opened, raw=command, address=address)).json() == {"status": "sent"}
                 assert r.ha.service_calls[-1]["target"] == {"entity_id": entity}
         assert [call["service"] for call in r.ha.service_calls] == ["set_hvac_mode", "set_temperature"] * 2
+
+
+@async_test
+async def test_a_slow_change_on_one_wall_never_ends_climate_on_the_other() -> None:
+    climate_actions._sent.clear()
+    async with climate_cards(climate_actions.TARGETS) as r:
+        _, epoch = await r.display_epoch()
+        _, other = await r.display_epoch(SECOND)
+        lower, upper = (await r.request(epoch, raw=climate_request("read"))).json()["zones"]
+
+        def change(row: Payload, action: str) -> bytes:
+            return climate_request("range", key=row["key"], revision=row["range"]["revision"], action=action)
+
+        async def first() -> asyncio.Task[Response]:
+            task = asyncio.create_task(r.request(epoch, raw=change(lower, "lowUp")))
+            await settle()
+            return task
+
+        r.ha.hold_acks = True
+        slow = await first()
+        assert len(r.ha.service_calls) == 1
+        # The other wall opens Climate, and changes the other thermostat, while the first waits for its answer.
+        reply = await r.request(other, raw=climate_request("read"), address=SECOND)
+        assert (reply.status_code, len(reply.json()["zones"])) == (200, 2)
+        second = asyncio.create_task(r.request(other, raw=change(upper, "highDown"), address=SECOND))
+        await settle()
+        assert len(r.ha.service_calls) == 1, "one change at a time"
+        r.ha.hold_acks = False
+        r.ha.release_acks()
+        assert (await slow).json() == (await second).json() == {"status": "sent"}
+        assert [call["target"] for call in r.ha.service_calls] == [{"entity_id": _LOWER}, {"entity_id": _UPPER}]
+
+        # For the same thermostat it is judged after the wait, by what is reported then.
+        r.ha.hold_acks = True
+        slow = await first()
+        second = asyncio.create_task(r.request(other, raw=change(lower, "highDown"), address=SECOND))
+        await settle()
+        r.ha.push_raw_event({"c": {_LOWER: {"+": {"a": {"target_temp_low": 68}}}}})
+        await settle()
+        r.ha.hold_acks = False
+        r.ha.release_acks()
+        assert (await slow).json() == {"status": "sent"}
+        assert (await second).status_code == 409
+        assert len(r.ha.service_calls) == 3
+
+
+@pytest.mark.parametrize("op", ["range", "mode"])
+@async_test
+async def test_a_climate_change_that_home_assistant_refuses_is_refused_and_one_it_never_answers_is_not(op: str) -> None:
+    climate_actions._sent.clear()
+    async with climate_cards(climate_actions.TARGETS) as r:
+        _, epoch = await r.display_epoch()
+        row = (await r.request(epoch, raw=climate_request("read"))).json()["zones"][0]
+        choice = "lowUp" if op == "range" else next(mode for mode in row["modes"]["choices"] if mode != row["modes"]["mode"])
+        raw = climate_request(op, key=row["key"], revision=row[op if op == "range" else "modes"]["revision"], action=choice)
+        r.ha.hold_acks = True
+        for reply, status in (({"success": False, "error": {}}, 422), ({"success": True, "result": None}, 504)):
+            pending = asyncio.create_task(r.request(epoch, raw=raw))
+            await settle()
+            r.ha.connections[0].push({"id": r.ha.service_calls[-1]["id"], "type": "result", **reply})
+            assert (await pending).status_code == status
+        assert len(r.ha.service_calls) == 2
+
+
+# Lunch and Climate share one endpoint and each has its own rule for two walls. Both cards are the
+# real ones here, because a merge can lose either rule and leave its lines in place.
+def lunch_request(op: str, **args: object) -> bytes:
+    return json.dumps({"name": "lunch", "body": {"op": op, **args}}).encode()
+
+
+async def menu_on_its_way(r: Cards, epoch: int, monkeypatch: pytest.MonkeyPatch) -> asyncio.Task[Response]:
+    """One wall sends for the next menu, has its first answer and waits on. Nothing arrives until ``arrive``."""
+    monkeypatch.setattr(lunch_actions, "_fetch", None)
+    revision = (await r.request(epoch, raw=lunch_request("read"))).json()["revision"]
+    with monkeypatch.context() as soon:
+        soon.setattr(lunch_actions, "_CONFIRM_SECONDS", 0)
+        tap = await r.request(epoch, raw=lunch_request("month", revision=revision, school="North", direction="next"))
+    assert tap.json()["waiting"] is True
+    waiting = asyncio.create_task(r.request(epoch, raw=lunch_request("read", wait=True)))
+    await settle()
+    assert not waiting.done()
+    return waiting
+
+
+async def arrive(r: Cards, waiting: asyncio.Task[Response]) -> None:
+    schools = [{**r.ha.attributes[_MENU]["schools"][0], "year": 2032, "month": 1, "next_month_id": "c" * 24}]
+    r.ha.push_raw_event({"c": {_MENU: {"+": {"a": {"schools": schools + r.ha.attributes[_MENU]["schools"][1:]}}}}})
+    async with asyncio.timeout(2):
+        reply = await waiting
+    assert reply.json()["months"][0]["month"] == "2032-01" and "waiting" not in reply.json()
+
+
+@async_test
+async def test_lunch_reads_and_settings_take_no_turn_beside_climate(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with climate_cards(climate_actions.TARGETS, lunch=True) as r:
+        _, epoch = await r.display_epoch()
+        _, other = await r.display_epoch(SECOND)
+        waiting = await menu_on_its_way(r, epoch, monkeypatch)
+        # The other wall looks and opens Settings while the first one waits, and its save is not held up.
+        assert (await r.request(other, raw=lunch_request("read"), address=SECOND)).json()["waiting"] is True
+        settings = (await r.request(other, raw=lunch_request("settings"), address=SECOND)).json()
+        save = lunch_request("save", revision=settings["revision"], indices=[0, 1])
+        saving = asyncio.create_task(r.request(other, raw=save, address=SECOND))
+        await settle()
+        assert len(r.ha.service_calls) == 2
+        # A save does take the turn: a second one is refused, a look is not.
+        assert (await r.request(epoch, raw=save)).status_code == 429
+        assert "choices" in (await r.request(epoch, raw=lunch_request("settings"))).json()
+        r.ha.push_raw_event({"c": {_SELECTED: {"+": {"s": '["North", "South"]'}}}})
+        async with asyncio.timeout(2):
+            assert [row["selected"] for row in (await saving).json()["choices"]] == [True, True]
+        await arrive(r, waiting)
+        assert len(r.ha.service_calls) == 2
+
+
+@async_test
+async def test_climate_reads_take_no_turn_and_changes_wait_for_theirs_beside_lunch(monkeypatch: pytest.MonkeyPatch) -> None:
+    climate_actions._sent.clear()
+    async with climate_cards(climate_actions.TARGETS, lunch=True) as r:
+        _, epoch = await r.display_epoch()
+        _, other = await r.display_epoch(SECOND)
+        waiting = await menu_on_its_way(r, epoch, monkeypatch)
+        rows = (await r.request(epoch, raw=climate_request("read"))).json()["zones"]
+        first, second = (
+            climate_request("range", key=row["key"], revision=row["range"]["revision"], action="lowUp") for row in rows
+        )
+        r.ha.hold_acks = True
+        slow = asyncio.create_task(r.request(epoch, raw=first))
+        await settle()
+        later = asyncio.create_task(r.request(other, raw=second, address=SECOND))
+        await settle()
+        # One change is out, the other wall's waits for it, and neither holds back a look at either card.
+        assert [call["domain"] for call in r.ha.service_calls] == ["script", "climate"]
+        for raw in (climate_request("read"), lunch_request("read"), lunch_request("settings")):
+            assert (await r.request(other, raw=raw, address=SECOND)).status_code == 200
+        r.ha.hold_acks = False
+        r.ha.release_acks()
+        assert (await slow).json() == (await later).json() == {"status": "sent"}
+        assert [call["target"] for call in r.ha.service_calls[1:]] == [{"entity_id": _LOWER}, {"entity_id": _UPPER}]
+        await arrive(r, waiting)

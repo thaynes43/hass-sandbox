@@ -7,10 +7,12 @@ import hashlib
 import json
 import re
 import secrets
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from panel_gateway.card_context import Refused
 from panel_gateway.lunch_week import _fits
 from panel_gateway.summaries import (
     _MAX_SCHOOLS,
@@ -30,7 +32,14 @@ TARGETS: frozenset[str] = frozenset()
 # The existing schools projection retains the month pointers server-side.
 FIELDS: dict[str, frozenset[str]] = {}
 _REVISION_KEY = secrets.token_bytes(32)
-_CONFIRM_SECONDS = 3.0
+# Reads change nothing. One that waits for a menu must not hold back the other display.
+SHARED = frozenset({"read", "settings"})
+# One answer waits this long, inside the 12 s of a card action.
+_CONFIRM_SECONDS = 11.0
+# AppDaemon fetches one menu at a time, behind a running refresh, and says
+# nothing when a fetch fails. After this long a person may ask again.
+_GIVE_UP_SECONDS = 30.0
+_clock = time.monotonic
 
 
 class CardContext(Protocol):
@@ -42,6 +51,9 @@ class CardContext(Protocol):
 
     @property
     def entities(self) -> frozenset[str]: ...
+
+    @property
+    def dispatched(self) -> bool: ...
 
     def valid(self) -> bool: ...
 
@@ -93,6 +105,60 @@ class _Report:
         return result
 
 
+@dataclass(frozen=True)
+class _Fetch:
+    """The menu a display sent for. While it is on its way nothing else is sent for."""
+
+    school: str
+    month: str
+    later: bool
+    pointer: str
+    sent: float
+
+    def over(self, report: _Report) -> bool:
+        school = next((s for s in report.schools if s.selected and s.title == self.school), None)
+        if school is None:
+            return True
+        # A refresh can publish its own month first. That one still links to
+        # the menu that was asked for, and no menu links to itself.
+        return (
+            school.month is not None and school.month != self.month
+            and (school.month > self.month) == self.later
+            and self.pointer not in (school.previous, school.next)
+        )
+
+
+_fetch: _Fetch | None = None
+
+
+def _news(report: _Report) -> dict[str, Any]:
+    """What to say about the menu that was sent for. Empty once it is there."""
+    global _fetch
+    if _fetch is not None and _fetch.over(report):
+        _fetch = None
+    if _fetch is None:
+        return {}
+    if _clock() - _fetch.sent < _GIVE_UP_SECONDS:
+        return {"waiting": True, "note": "The menu is still on its way."}
+    return {"note": "The menu did not arrive. Try again."}
+
+
+async def _follow(ctx: CardContext, until: float) -> dict[str, Any]:
+    """Watch for that menu. This never asks AppDaemon again."""
+    while True:
+        try:
+            report = _read(ctx)
+        except ValueError:
+            # A failed refresh marks the source until the next menu is published.
+            if _fetch is None or not ctx.valid() or _clock() >= until:
+                raise
+        else:
+            news = _news(report)
+            if "waiting" not in news or _clock() >= until:
+                return {**report.project(), **news}
+        await asyncio.sleep(0.1)
+
+
 def _read(ctx: CardContext) -> _Report:
     states = ctx.states
     if (
@@ -136,10 +202,23 @@ def _read(ctx: CardContext) -> _Report:
         raise ValueError("unavailable") from None
 
 
+async def _send(ctx: CardContext, command: str, payload: dict[str, Any]) -> None:
+    await ctx.call(*_RELAY, None, {"command": command, "payload": json.dumps(payload)})
+
+
 async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
+    global _fetch
+    until = _clock() + _CONFIRM_SECONDS
     op = body.get("op")
-    if op in ("read", "settings") and body.keys() == {"op"}:
-        return _read(ctx).project(settings=op == "settings")
+    if op == "settings" and body.keys() == {"op"}:
+        return _read(ctx).project(settings=True)
+    if op == "read" and body.keys() == {"op"}:
+        report = _read(ctx)
+        news = _news(report)
+        # An old failure is told to those who waited for it, not to a display that opens Lunch later.
+        return {**report.project(), **(news if "waiting" in news else {})}
+    if op == "read" and body.keys() == {"op", "wait"} and body["wait"] is True:
+        return await _follow(ctx, until)
     if not (
         (op == "save" and body.keys() == {"op", "revision", "indices"})
         or (op == "month" and body.keys() == {"op", "revision", "school", "direction"})
@@ -149,9 +228,6 @@ async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
     if body["revision"] != before.revision:
         raise ValueError("conflict")
 
-    expected = before.selected
-    source: _School | None = None
-    payload: dict[str, Any]
     if op == "save":
         indices = body["indices"]
         if (
@@ -164,34 +240,38 @@ async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
         # The publisher sets the 255-character helper with json.dumps defaults.
         if expected == before.selected or len(json.dumps(expected)) > 255:
             raise ValueError("rejected")
-        command, payload = "select_schools", {"schools": expected}
-    else:
-        source = next((s for s in before.schools if s.selected and s.title == body["school"]), None)
-        if not source or not source.month or body["direction"] not in ("previous", "next"):
-            raise ValueError("rejected")
-        pointer = source.previous if body["direction"] == "previous" else source.next
-        if not pointer:
-            raise ValueError("rejected")
-        command, payload = "fetch_month", {"school": source.title, "menu_id": pointer}
-
-    await ctx.call(*_RELAY, None, {"command": command, "payload": json.dumps(payload)})
-    # A relay ACK only starts AppDaemon work. Observe the helper or the
-    # publisher's month moving in the requested direction, including gaps.
-    try:
-        async with asyncio.timeout(_CONFIRM_SECONDS):
-            while True:
+        await _send(ctx, "select_schools", {"schools": expected})
+        # A relay ACK only starts AppDaemon work. The helper confirms it.
+        try:
+            while _clock() < until:
                 after = _read(ctx)
                 if after.selected == expected:
-                    if source is None:
-                        return after.project(settings=True)
-                    current = next(s for s in after.schools if s.title == source.title)
-                    if current.month and source.month and current.month != source.month:
-                        if (current.month > source.month) == (body["direction"] == "next"):
-                            return after.project()
-                        break
-                elif after.selected != before.selected:
+                    return after.project(settings=True)
+                if after.selected != before.selected:
                     break
                 await asyncio.sleep(0.1)
-    except (TimeoutError, ValueError):
-        pass
-    raise ValueError("unconfirmed")
+        except ValueError:
+            pass
+        raise ValueError("unconfirmed")
+
+    source = next((s for s in before.schools if s.selected and s.title == body["school"]), None)
+    if not source or not source.month or body["direction"] not in ("previous", "next"):
+        raise ValueError("rejected")
+    pointer = source.previous if body["direction"] == "previous" else source.next
+    if not pointer:
+        raise ValueError("rejected")
+    if "waiting" in _news(before):
+        raise ValueError("busy")
+    _fetch = _Fetch(source.title, source.month, body["direction"] == "next", pointer, _clock())
+    try:
+        await _send(ctx, "fetch_month", {"school": source.title, "menu_id": pointer})
+    except Refused:
+        # An answer, unlike silence: no menu is on its way.
+        _fetch = None
+        raise ValueError("rejected") from None
+    except ValueError:
+        # A lost answer proves nothing: the menu may still come.
+        if not ctx.dispatched:
+            _fetch = None
+            raise
+    return await _follow(ctx, until)

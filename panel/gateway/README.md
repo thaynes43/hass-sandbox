@@ -52,6 +52,7 @@ because the gateway checks message size only after receiving a frame.
 | `transport.py` | Production `websockets` client, used only when configured. |
 | `clock.py` | Injectable clock, so tests drive every timer deterministically. |
 | `calendar_feed.py` | Optional seven-day Home calendar feed (OP1156) over HA's read-only `GET /api/calendars/{entity_id}`. Inert unless a fetcher is passed. |
+| `health_actions.py` | Check again, mute, unmute and clear the alert history through the health controller's own relay script. |
 | `calendar_actions.py`, `card_http.py` | Serve on-demand calendar ranges and enforce separate access for viewers and controllers. |
 
 ## Wire contract v1 (JSON, camelCase, one WebSocket at `/ws`)
@@ -109,7 +110,34 @@ result began, so the panel can count the time on any clock.
 The gateway never forwards arbitrary device names, links, error messages,
 or repair details. The report can include the mute state and its end time.
 A shared limit of 20 transitions covers recent checks, alert muting and
-automatic repairs. No additional entity or command is needed.
+automatic repairs.
+
+### Health actions
+
+With card actions on, a control display on Home can ask the controller to
+check again, to mute or unmute a check and to clear the alert history.
+`health_actions.py` calls only `script.health_check_relay`, with a fixed set
+of commands. A check is named by its published label and the gateway turns it
+into the controller's ID, only while that check is published. Mutes last one
+day, seven days or until lifted. Nothing is sent while AppDaemon's heartbeat
+is late. A reply is `confirmed` only once `sensor.health_check_status` shows
+the result, and no command is ever repeated. Viewers get 403. The `read` with
+which a sheet opens takes no turn, so one display can open Health while
+another one's tap still waits for the house.
+
+`PANEL_HEALTH_REPAIR=1` adds the repairs of the deployed card. `healthReport`
+of a checker the controller can repair carries `repair`: `status`, `due`
+(epoch seconds, for a pending repair), `last`, `auto`, `delay`, `min`, `max`
+and `step`. The controller's own free text stays behind. The reply to `read`
+names what each repair would do, for the second tap. A repair request names
+the last attempt on the screen. It is refused while one is pending or
+running, once a newer attempt is published, and for five minutes after an
+unanswered one, so no copy of a tap can cut the power twice. Cancel needs a
+pending repair, and the reply is `started`, not `confirmed`, when the repair
+began first. An auto-repair delay has to fit the published limits. A change
+that can start a repair at the next check (auto-repair turned on, or its delay
+shortened, while the check is not `ok`) is refused unless the request says that
+the display `asked` first.
 
 ### Behaviour
 
@@ -154,7 +182,8 @@ automatic repairs. No additional entity or command is needed.
   is resolved server-side. The upstream refuses any `(domain, service, entity)`
   outside the declared set before sending anything.
 - **Results.** The HA acknowledgement produces `accepted`. `confirmed` needs,
-  within 3 s and on the same HA connection, a state event for the target
+  within 3 s (or the action's own `confirm_timeout`: 5 s for a player's Play)
+  and on the same HA connection, a state event for the target
   entity received after the call was sent (it may arrive before the ACK). When
   the call's result carries an HA context, only an event with that context
   counts. The states HA held once that event was applied, the target exactly as
@@ -173,7 +202,7 @@ automatic repairs. No additional entity or command is needed.
   context. Each entity keeps its last eight events. The ACK and cached state
   alone cannot confirm. A matching event shows the state reported by HA and
   cannot establish physical movement. An HA failure or a lost connection during
-  dispatch is `error`. Commands are dropped on disconnect and never replayed.
+  dispatch is `error`, or `rejected` for a thermostat. Commands are dropped on disconnect and never replayed.
 - **Bounded level steps (opt-in, OP1228).** Three declarations, all off by
   default, let a policy offer a fixed volume step. An arg kind `percent`
   accepts only an `int` in 0..100, never a bool. A `ServiceCall` may carry
@@ -197,6 +226,13 @@ automatic repairs. No additional entity or command is needed.
   without these declarations keeps no attribute history. No production or
   connected policy declares them; the synthetic two-speaker policy lives in
   `tests/volume_controls.py`.
+- **Climate from two walls.** A range or mode change waits for the one before it, up
+  to 12 seconds in all, and is then checked against what the thermostat reports.
+  A read never waits. Home Assistant takes both ends of a heat and cool range
+  together, so a change to one end also carries a change to the other end that
+  was sent in the last five minutes and is not reported yet. A change to a
+  thermostat that Home Assistant refuses is refused, on both routes. Only one
+  that it does not answer, or does not report, is unconfirmed.
 - **Command errors versus protocol errors.** A malformed command with a valid
   `requestId` is answered with `rejected`, and the session stays open. Any
   other malformed message, a binary frame, a second `hello` or an unknown type
@@ -469,7 +505,21 @@ returning data and sends responses with `Cache-Control: no-store`.
   and delete depend on the source's supported operations. Updates and
   deletions require an unambiguous event identity. The gateway checks
   the revision against a fresh read before writing, requires explicit
-  confirmation for deletion and reads back the result after one attempt.
+  confirmation for deletion and makes one attempt.
+- **Confirming a write.** Home Assistant syncs its copy of a Google calendar before
+  it answers a write. If that sync fails or misses the change, the copy is next
+  polled within 15 minutes. After the write the gateway reads the calendar until
+  the change shows, for up to 10 seconds from the request, also when Home
+  Assistant did not answer in time. A read of the calendar never waits for that. A
+  second change does not wait either: it gets `429`.
+- **An event that was not seen** is answered with `{"confirmed": false}` and
+  remembered for 16 minutes. The same event from any display is then not sent
+  again: the gateway only reads. Changed text is a new event. The gateway forgets an
+  event once it shows up, and all of them when it restarts. An edit or a deletion
+  that was not seen gets `504` and can be sent again at once, which does no harm.
+- **An error from Home Assistant** is answered with `503` and nothing is
+  remembered. Only `unknown_error`, or an error without a code, counts as no answer,
+  because it can follow a finished write.
 
 ## Room sensor history
 
@@ -562,3 +612,12 @@ supplies an entity ID, upstream URL or service name.
   each. A hidden date suppresses this overview. A rejected schedule field
   suppresses the reading until replaced or removed, so a fallback cannot
   reintroduce a hidden class. Selection and season inputs stay off the wire.
+
+A tap for another month of a menu waits up to 11 seconds in its own answer.
+AppDaemon fetches one menu at a time, behind a running refresh, and reports no
+failure. So a menu that is not there yet is a normal answer with `waiting` and
+a line to show, and `{"op": "read", "wait": true}` is held until it is there.
+Until then, or for 30 seconds, a second tap from any display gets `busy`. A
+command that Home Assistant refuses is `rejected` at once. The gateway never
+repeats the command. Reads that a card names in `SHARED` take no
+turn, so a display that waits does not hold back the other one.

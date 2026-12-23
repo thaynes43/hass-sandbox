@@ -5,6 +5,7 @@ const { once } = require('node:events')
 const { createInterface } = require('node:readline')
 const { chromium } = require('playwright')
 const { script } = require('../test-bundle.cjs')
+const { main: moving } = require('./moving.cjs')
 
 async function bounded(promise, task) {
   let timer
@@ -202,10 +203,12 @@ async function run() {
     await page.keyboard.press('Escape')
     await page.keyboard.up('ArrowRight')
     await exchange()
-    await drag(20, 80)
+    // A reading that changes under the finger leaves the slide alone, and its release still counts.
+    const steady = await drag(20, 80)
     await exchange([outside(light, 45)])
+    assert.equal(await level.inputValue(), String(steady))
     await touch('touchEnd')
-    await exchange()
+    await confirmLevel(light, steady)
     await drag(20, 80)
     await page.evaluate(() => window.driver.allow([]))
     await unavailable(level)
@@ -270,4 +273,4 @@ async function run() {
     }
   }
 }
-run().catch(error => { console.error(error); process.exitCode = 1 })
+run().then(moving).catch(error => { console.error(error); process.exitCode = 1 })

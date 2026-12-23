@@ -202,6 +202,8 @@ def _temperature_action(key: str, entity: str) -> ActionSpec:
         target = _temperature(value)
         return target is not None and target != 60 + args["step"] / 2
 
+    # HA answers for an ecobee only after it has asked the cloud once, and asks again at its next poll,
+    # three minutes on. A longer wait than the usual one would hold the keys and still see nothing.
     return ActionSpec(
         action_id=key + ".temperature", feature=key, args=MappingProxyType({"step": "percent"}),
         resolve=resolve, confirm=lambda args, value: _temperature(value) == 60 + args["step"] / 2,
@@ -237,14 +239,18 @@ def _media_action(key: str, entity: str, name: str) -> ActionSpec:
             allowed_calls=frozenset(calls.values()), eligible=lambda _args, state: state in _SETTLED_PLAYER,
             admit=admit, require_context=True, reserve_target=True, confirm_attributes=frozenset({"volume_level"}),
         )
+    # A player that buffers first has taken the Play, and the panel shows the state that it reports.
     service, eligible, wanted = (
-        ("media_play", {"paused", "idle"}, "playing") if name == "play" else ("media_pause", {"playing"}, "paused")
+        ("media_play", {"paused", "idle"}, {"playing", "buffering"}) if name == "play" else ("media_pause", {"playing"}, {"paused"})
     )
     call = ServiceCall("media_player", service, entity)
     return ActionSpec(
         action_id=key + "." + name, feature=key, args=MappingProxyType({}), resolve=lambda _args: call,
-        confirm=lambda _args, value: _state(value) == wanted, allowed_calls=frozenset({call}),
+        confirm=lambda _args, value: _state(value) in wanted, allowed_calls=frozenset({call}),
         eligible=lambda _args, state: state in eligible, require_context=True, reserve_target=True,
+        # A speaker or a TV can be slow to start. HA drops a call's context after 5 s, so what it reports
+        # later can no longer be told from another person's Play, and a longer wait would see nothing.
+        confirm_timeout=5.0 if name == "play" else None,
     )
 
 

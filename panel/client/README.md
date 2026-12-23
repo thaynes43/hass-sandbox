@@ -76,7 +76,10 @@ left out, not guessed.
 - **Access** depends on the current Home session. Viewers can browse dates
   and see event titles, times and recurrence. Only authorized controllers
   can receive locations, notes and editing options. Each calendar and
-  event determines which actions are available. See the
+  event determines which actions are available. When a change is refused or
+  not seen in the calendar yet, the form stays open with everything typed and a
+  line says why. It promises that another try only checks when the gateway said
+  so. Leaving the form reads the dates again. See the
   [gateway rules](../gateway/README.md#calendar-browsing-and-editing).
 
 The panel counts only reported events. An unavailable calendar may have
@@ -167,6 +170,10 @@ additional events. All test events are made up.
   falls between steps, the buttons show the exact temperatures they will request.
   The same display can choose a mode from the thermostat's reported list.
   The selection changes when the thermostat reports the new mode.
+  A thermostat behind a cloud can report minutes later. After three seconds
+  its keys return with the values it last reported, and a line says that the
+  change is not confirmed yet. The line stays until the thermostat reports
+  another mode or target. Nothing is sent again.
   The keys stand in their places as soon as the sheet opens and stay grey
   until the gateway has said what they may do. The first sheet after a page
   load also waits up to three seconds for the answer that says below which
@@ -180,7 +187,14 @@ additional events. All test events are made up.
   for the Monday-to-Friday comparison, then a school for its published
   months and a date for the full menu. Warnings identify stale menus and
   missing schools. If the full menus are unavailable, the detail can still
-  show the seven-day rows.
+  show the seven-day rows. On a control display a school's page can also load
+  the menu before or after the published one, and **Settings** chooses the
+  schools. Both change every display. A menu can take a while: the buttons
+  stay in place and grey, first with **Loading menu…** and then with a line
+  that it is still on its way. After 30 seconds without one they come back
+  with a line that says so. The menu opens by itself when it comes, also after
+  that, unless the person has gone to another month. A tap is sent once, and
+  only a refused read or a lost connection takes the controls away.
 - Schedule shows today and the next school day with their dates. An amber
   clock marks an early release or a delay. On a day off the first row gives
   the calendar's reason, such as a holiday. **Schedule is not updating** or
@@ -199,7 +213,22 @@ additional events. All test events are made up.
   heartbeat or lost connection clears the results, including passing counts.
   Alert history shows up to 20 recent transitions across the published
   checks. The list identifies muted alerts and a check can report when
-  its mute ends. Rechecks, paging changes and repairs stay in Home Assistant.
+  its mute ends. A control display has the buttons of the Home Assistant
+  sheet: **Force Re-check** for every check, **Mute 1d**, **Mute 7d**,
+  **Mute** and **Unmute** in a check, and **Clear Alert History**, which
+  takes a second tap. Each is sent once. What the sheet shows afterwards is
+  the controller's own report, so a change that never happened never looks
+  done. If a tap did not do what it says, a line in the place of the
+  heartbeat gives the reason for eight seconds. A viewer sees the same
+  readings without buttons.
+  Where the gateway allows repairs, a check that its controller can repair
+  also has **Repair**, which takes a second tap that names what it restarts,
+  the **Auto-repair** switch and its delay. The controller counts from the
+  start of an outage, so on a check that is not OK, turning auto-repair on or
+  shortening its delay can start the repair at the next check. That takes a
+  second tap, after a line that says so and names the device. A pending repair
+  shows its countdown and a one-tap **Cancel** on every page of the sheet. A
+  Cancel that arrives after the start says that it is too late.
 
 A sheet with a layout of its own loads that layout when it opens. Until
 then it shows only its header, or for Board, Movies, Cameras and Photos a
@@ -317,7 +346,11 @@ whole room shows at once. A room that cannot fit scrolls by whole rows and says
 fill. As on the original dashboard, tap a light, fan or switch by its name to
 switch it, and tap its icon to open details. The original wires one tile the
 other way round, and the gateway marks it with `iconSwitch`. Slide across a
-dimmable light or fan and release to set the level. Hold for details. The tile
+dimmable light or fan and release to set the level. New readings leave a slide
+alone, on a tile and in the details: a shade moves and a light fades under the
+finger, and the release still sends the chosen value once. If the link, the
+grant or the device goes meanwhile, nothing is sent and the tile or sheet says
+"Not sent" and why, for 5 s. Hold for details. The tile
 shows the press at once and what was asked for until the device answers. A
 second tap within 0.7 s does nothing, so a double tap cannot undo itself. With
 nothing to switch, such as on a viewer display or an unavailable device, the
@@ -382,7 +415,7 @@ shows the pane and none of the earlier readings.
 | `entry-<key>-power` | The part of a device tile that switches it, normally the name. |
 | `entry-<key>-<control>` | A button on a tile: `shade_open`, `shade_stop`, `shade_close`, `tilt_open`, `open`, `privacy`, `close`, `playback` or `volume`. |
 | `detail`, `detail-<key>`, `back`, `group-<group>-detail` | The detail sheet, its entries, Back, and a room bank's heading. |
-| `device-detail` (with `data-kind`), `device-power`, `device-level`, `device-warmth`, `device-hue`, `device-position`, `device-tilt`, `device-volume` | One room device's sheet and its controls. A slider shows only where the device reports it and this display may set it. |
+| `device-detail` (with `data-kind`), `device-power`, `device-level`, `device-warmth`, `device-hue`, `device-position`, `device-tilt`, `device-volume` | One room device's sheet and its controls. A slider shows only where the device reports it and this display may set it. A shade on its way takes any position, also the one it is passing. Tilt is grey with "Close the shade to tilt" unless the shade reports position 0, or a tilt above 0 while it stands still. |
 | `arrange`, `arrange-bar`, `arrange-undo`, `arrange-reset` | Arrange mode. Cards carry `data-arr` (`movable`, `picked`, `fixed`). |
 | `panel-state` (with `data-state`), `stale-banner` | `connecting`, `offline` or `unauthorized`, and the header notice. |
 | `clock`, `date`, `room-count`, `room-scroll` | Header clock and room details. |

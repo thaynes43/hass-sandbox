@@ -13,7 +13,7 @@
   const { press, move, cancel, keyPress, invoke } = devicePress()
 
   function handle(item: Entry, reading: Modes, mode: Mode) {
-    return () => { if (enabled && item === entry && reading === modes) setMode(item, reading, mode) }
+    return () => setMode(item, reading, mode)
   }
 </script>
 
