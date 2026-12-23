@@ -1,5 +1,15 @@
-import { faultText } from './notice-control.ts'
 import type { Notice } from './notice-view.ts'
+
+const FAULTS: Readonly<Record<string, string>> = {
+  conflict: 'The display changed first, so nothing was sent.',
+  unconfirmed: 'Not confirmed. Check the notices before you try again.',
+  busy: 'Another display is changing this. Try again in a moment.',
+}
+
+export function faultText(error: unknown): string {
+  const code = error instanceof Error ? error.message : ''
+  return Object.hasOwn(FAULTS, code) ? FAULTS[code] : 'Not available right now.'
+}
 
 /**
  * What Home's Notifications card does on every display. A control display loads this with the
