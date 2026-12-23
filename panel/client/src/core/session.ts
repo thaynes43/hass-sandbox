@@ -115,6 +115,8 @@ export interface ReadOnlySessionState {
 export interface SessionState extends ReadOnlySessionState {
   /** Exact actions from this view's accepted snapshot, absent once revoked. */
   readonly grants?: readonly string[]
+  /** The card actions this Home may use, such as `timer`. They come and go with the grants. */
+  readonly cards?: readonly string[]
   /**
    * The model with optimistic values of commands still in flight laid over it.
    * Once a command ends, however it ends, this is the model again.
@@ -643,6 +645,7 @@ export class ConnectedPanelSession extends GatewaySession<SessionState> {
   #feedbackId = 0
   #feedbackTimer: Timer = null
   #grants: readonly string[] | undefined
+  #cards: readonly string[] | undefined
   readonly #kinds = new Map<string, unknown>()
 
   constructor(options: SessionOptions) {
@@ -730,7 +733,7 @@ export class ConnectedPanelSession extends GatewaySession<SessionState> {
       this.#pending.clear()
       this.#clearFeedback()
     }
-    this.#grants = undefined
+    this.#grants = this.#cards = undefined
     this.#kinds.clear()
   }
 
@@ -744,6 +747,7 @@ export class ConnectedPanelSession extends GatewaySession<SessionState> {
       this.#kinds.set(key, entry.kind)
     }
     this.#grants = message.grants
+    this.#cards = message.cards
   }
 
   protected override onResult(message: ResultMessage): boolean {
@@ -823,6 +827,7 @@ export class ConnectedPanelSession extends GatewaySession<SessionState> {
       feedback: this.#feedback,
       ...(this.#activated ? { activated: this.#activated } : {}),
       ...(this.#grants === undefined ? {} : { grants: this.#grants }),
+      ...(this.#cards ? { cards: this.#cards } : {}),
     }
   }
 }
