@@ -110,6 +110,8 @@ export interface Entry {
   forecast?: readonly ForecastDay[]
   /** The sun is down at the house, so a clear sky has a moon. */
   night?: boolean
+  /** When the source last answered, such as Updated 6 AM, once that is too long ago to be current. */
+  old?: string
   /** The hours ahead, the wind and the credit, checked by the weather sheet that shows them. */
   more?: unknown
   notices?: readonly Notice[]
@@ -121,6 +123,9 @@ export interface Entry {
   /** The name of the filter a playing or paused photo frame has on display. Not the one chosen for later. */
   photoFilter?: string
   photoRevision?: string
+  /** The cover of the track on a Home speaker. */
+  art?: string
+  muted?: true
   /** The photos around the current one, in order, and its place in the album. Only beside a revision. */
   photoRail?: { readonly photos: readonly string[]; readonly place: number; readonly of: number }
   yard?: number
@@ -422,8 +427,8 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     entry.glanceOrder = glanceOrder
   }
   if (!room && group === 'cameras' && kind === 'camera' && raw.garageCamera === true) entry.garageCamera = true
-  if (group === 'locks' && kind === 'lock') {
-    if (raw.expectUnlocked === true) entry.expectUnlocked = true
+  if (kind === 'lock') {
+    if (group === 'locks' && raw.expectUnlocked === true) entry.expectUnlocked = true
     const pending = (['locking', 'unlocking', 'error'] as const).find((word) => word === raw.pending)
     if (pending && state !== null) entry.pending = pending
   }
@@ -450,6 +455,7 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     if (forecast) entry.forecast = forecast
     entry.night = raw.night === true
     entry.more = raw.more
+    if (isText(raw.old, 24)) entry.old = raw.old
   }
   if (group === 'movies' && kind === 'sensor' && (state === 'ok' || state === 'partial')) {
     const rows = raw.movieRows
@@ -505,6 +511,9 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     }
     const name = raw.photoFilter
     if (isText(name, 80) && /[\p{L}\p{N}\p{P}\p{S}]/u.test(name) && !NOT_A_NAME.test(name)) entry.photoFilter = name
+  }
+  if (group === 'music' && kind === 'media_player' && state !== null) {
+    Object.assign(entry, rowArt(raw.art), raw.muted === true && { muted: true })
   }
   if (group === 'board' && kind === 'sensor' && state === 'ok') {
     // Exactly 132 cells from the Board's own alphabet. The detail validates status separately.

@@ -318,16 +318,21 @@ failure is sent.
 - It is sent only beside a `locked` or `unlocked` reading.
 - A request ends when the lock arrives. After 90 s it is an `error`: the house's
   automation waits 60 s, and a failed call or a restart can end it before it
-  writes one. A panel's command is an `error` as soon as its result is.
+  writes one. A panel's command is an `error` at once when HA answers that it
+  failed. When nobody answers, it waits 60 s like the house does. The command's own
+  limit and result do not change.
 - A failure ends when the lock really changes, somebody asks again, the helper is
   reset, or after 30 minutes. A return from an outage or a restart is not a change.
 - A restarted gateway does not know a panel's command. It then sends only what
   the lock reports.
 
 The gateway writes no helper, makes no new call and never retries. A helper that
-is not bound is never read. A room page that shows an entry lock also reads that
-lock's helper. If HA stops reporting a helper for a minute, the gateway logs one
-WARNING with counts only. Only `expectUnlocked` needs the complete set of four.
+is not bound is never read. A bound helper belongs to its lock: it is no item of
+Home and no view waits for it. While any open view shows a lock, the helpers are
+read in one optional subscription of their own. If HA refuses it, does not know a
+helper or never answers, Home and the rooms open as usual without the wall's
+requests. If a helper is not reported for a minute, the gateway logs one WARNING
+with counts only. Only `expectUnlocked` needs the complete set of four.
 HA's change time of a lock is never sent: it also moves when the lock returns
 from an outage, so it would be wrong for every lock after each one.
 
@@ -486,8 +491,12 @@ supplies an entity ID, upstream URL or service name.
   own attributes. Those attributes never enter the shared projection.
 - The sun and the hours are extras with a subscription each. HA may refuse,
   omit or never answer either one: Home still goes live at once, and the
-  gateway neither reconnects nor asks again. An extra never joins the entity
+  gateway neither reconnects, asks again nor logs it. An extra never joins the entity
   subscription of a view, which names exactly that view's entities.
+- `old`, such as `Updated 6 AM`, says that the source has not answered for three
+  hours. met.no is read about every 57 minutes, so one missing answer stays
+  silent. Its hours start with the one after the last answer, which dates it. A
+  source without hours is dated by HA's last update of the entity.
 - A notification sensor can carry up to 32 visible `notices` with text
   and an active flag. The active item keeps a place even past the cutoff.
   Text is bounded to 512 UTF-16 units. Links and image metadata are excluded.
