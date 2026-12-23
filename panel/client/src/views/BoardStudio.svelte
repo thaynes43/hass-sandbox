@@ -174,7 +174,7 @@
         {#each lengths as value (value)}
           <button type="button" class="chip" aria-pressed={minutes === value} onclick={() => time = value + ''}>{value < 60 ? value + ' min' : value / 60 + ' h'}</button>
         {/each}
-        <label class="custom-time"><input class="time" type="text" inputmode="numeric" maxlength="4" aria-label="Minutes on the board" bind:value={time} /> min</label>
+        <span class="custom-time"><input class="time" type="text" inputmode="numeric" maxlength="4" aria-label="Minutes on the board" bind:value={time} /> min</span>
       </div>
       {#if !live}
         <button type="button" class="chip stay" role="switch" aria-checked={stay} onclick={() => stay = !stay}>Then stay until replaced</button>
