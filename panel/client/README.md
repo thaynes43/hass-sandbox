@@ -167,6 +167,10 @@ additional events. All test events are made up.
   falls between steps, the buttons show the exact temperatures they will request.
   The same display can choose a mode from the thermostat's reported list.
   The selection changes when the thermostat reports the new mode.
+  The keys stand in their places as soon as the sheet opens and stay grey
+  until the gateway has said what they may do. The first sheet after a page
+  load also waits up to three seconds for the answer that says below which
+  thermostat a sensor belongs.
 - Lunch shows the selected schools together, whole and without a touch. It
   takes the largest type that fits. A crowded day runs its dishes together
   before the type gets small, and only a menu too long for the smallest

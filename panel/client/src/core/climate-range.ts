@@ -32,6 +32,8 @@ export interface Floor {
 export interface ClimateState {
   zones: Floor[]
   ready: boolean
+  /** The first answer, which says below which thermostat a sensor stands, is still on its way. */
+  placing?: boolean
   pending?: string
   adjusting?: string[]
   note?: string
@@ -90,18 +92,45 @@ export function matches(entry: Entry, reading: Targets | Modes): boolean {
     (a.temperature ?? null) === single && (a.target_temp_low ?? null) === low && (a.target_temp_high ?? null) === high
 }
 
+/**
+ * The keys of one thermostat. Before the answer they stand in their places already, with what the last one said or
+ * the usual modes. None of those can be pressed: the sheet draws them disabled, and a reading made up here is never
+ * one of the session's own, which is all that `step` and `setMode` take.
+ */
+export function thermostatKeys(entry: Entry, { zones, ready }: ClimateState, allowed: boolean): { range?: Targets; modes?: Modes } {
+  if (!allowed) return {}
+  const floor = zones.find(({ key }) => key === entry.key)
+  const range = floor?.range && matches(entry, floor.range) ? floor.range : undefined
+  const modes = floor?.modes && matches(entry, floor.modes) ? floor.modes : undefined
+  const mode = entry.state as Mode
+  if (ready || !Object.hasOwn(modeNames, mode) || (floor ? !floor.modes : zones.length)) return { range, modes }
+  const { target_temp_low: low, target_temp_high: high } = entry.attributes
+  const pair = (mode === 'auto' || mode === 'heat_cool') && (!floor || floor.range || floor.modes?.mode !== mode)
+  const usual = (Object.keys(modeNames) as Mode[]).filter(name => name !== (mode === 'auto' ? 'heat_cool' : 'auto'))
+  return {
+    range: range ?? (pair && typeof low === 'number' && typeof high === 'number' ? { mode, low, high, revision: '', choices: {} } : undefined),
+    modes: modes ?? { mode, choices: floor?.modes?.choices ?? usual, targets: [], revision: '' },
+  }
+}
+
+/** What the last sheet was told, for the first picture of the next one. That sheet is not ready before its own answer. */
+let last: Floor[] = []
+
 type Request = (name: string, epoch: number, body: Record<string, unknown>) => Promise<unknown>
 
 /** One lifetime per open sheet. Only the projected entries supply displayed readings. */
 export function climateSession(epoch: () => number | undefined, request: Request, show: (state: ClimateState) => void) {
   const opened = epoch()
   let closed = opened === undefined
-  let state: ClimateState = { ready: false, zones: [] }
+  let state: ClimateState = { ready: false, zones: closed ? [] : last }
   let entries: readonly Entry[] = []
   let adjusting: string[] = []
   let signature: string | undefined
   let reading = false
   let timer: ReturnType<typeof setTimeout> | undefined
+  // A sensor that is drawn before its place is known would move. After three seconds that is better than no sensor.
+  let placed = state.zones.length > 0
+  let placer: ReturnType<typeof setTimeout> | undefined
 
   function publish(next: ClimateState) {
     state = { ...next, adjusting }
@@ -112,6 +141,7 @@ export function climateSession(epoch: () => number | undefined, request: Request
     if (closed) return
     closed = true
     clearTimeout(timer)
+    clearTimeout(placer)
     publish({ ready: false, zones: state.zones, note })
   }
 
@@ -124,13 +154,18 @@ export function climateSession(epoch: () => number | undefined, request: Request
     if (opened === undefined || !active() || reading || state.pending) return
     const before = signature
     reading = true
-    publish({ ...state, ready: false })
+    const placing = !placed && entries.length > 0
+    if (placing) placer ??= setTimeout(() => { placed = true; publish({ ...state, placing: false }) }, 3000)
+    publish({ ...state, ready: false, placing })
     try {
       const zones = readFloors(await request('climate', opened, { op: 'read' }))
       if (!active()) return
       if (!zones) return close('Climate controls unavailable.')
       reading = false
       if (before !== signature) return void read()
+      clearTimeout(placer)
+      placed = true
+      last = zones
       publish({ zones, ready: true })
     } catch {
       close('Climate controls unavailable.')

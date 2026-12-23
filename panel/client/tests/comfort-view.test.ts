@@ -331,8 +331,11 @@ test('comfort readings stay independent of optional device controls, timers and 
   assert.deepEqual([...attributes].sort(), ['aria-label', 'class', 'data-testid', 'data-tone', 'onclick', 'role', 'type'])
   assert.match(source, /<div class="comfort" data-testid="climate-detail">/)
   assert.ok(source.includes("{#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !stale}"))
-  assert.ok(source.includes('link && link.allowed(zone.entry) && range && matches(zone.entry, range)'))
-  assert.ok(source.includes('<DeviceActions entry={zone.entry} />'))
+  assert.ok(source.includes('thermostatKeys(zone.entry, climate, !!link?.allowed(zone.entry))'))
+  assert.ok(source.includes('(climate.ready || link?.allowed(zone.entry)) && '))
+  assert.ok(source.includes('<DeviceActions entry={zone.entry} held={!climate.ready} />'))
+  assert.equal(source.match(/\{enabled\}/g)?.length, 2)
+  assert.ok(source.includes('{@const enabled = climate.ready && '))
   // Once in the list and once on its own. The two are never mounted together.
   assert.equal(source.match(/<article class="card fact" data-testid="detail-\{zone\.entry\.key\}"[^>]*>\s*(?:<div class="climate-head">\s*)?<h2>\{zone\.entry\.label\}<\/h2>/g)?.length, 2)
   assertFactCard(source, /<FactCard entry=\{sensor\} \{now\} reading=\{sensorReading\(sensor, now\)\} \/>/)
