@@ -13,18 +13,25 @@
   const focused = $derived(entries.find(e => e.key === $detail?.key))
 </script>
 
-<section class="room" data-room="kitchen-dining">
-  {#if focused}
-    <div class="detail">
-      <div class="line">
-        <button type="button" class="chip" data-testid="back" onclick={() => detail.set(null)}><Icon name="back" />Back to room</button>
-        <h1 class="grow ell">Kitchen &amp; Dining</h1>
-        <button type="button" class="chip icon close" aria-label="Close" onclick={() => detail.set(null)}>×</button>
+<!-- As in the app: a room takes its place on the screen from `main`. -->
+<main>
+  <section class="room" data-room="kitchen-dining">
+    {#if focused}
+      <div class="detail">
+        <div class="line">
+          <button type="button" class="chip" data-testid="back" onclick={() => detail.set(null)}><Icon name="back" />Back to room</button>
+          <h1 class="grow ell">Kitchen &amp; Dining</h1>
+          <button type="button" class="chip icon close" aria-label="Close" onclick={() => detail.set(null)}>×</button>
+        </div>
+        <div class="device-sheet"><DeviceDetail entry={focused} {controls} /></div>
       </div>
-      <div class="device-sheet"><DeviceDetail entry={focused} {controls} /></div>
+    {/if}
+    <div class="banks curated" style:--snap-step="{plan.step}px" style:--head="{plan.head}px" inert={!!focused}>
+      <RoomBank {section} plan={plan.bands[0][0][0]} {controls} />
     </div>
-  {/if}
-  <div class="banks curated" style:--snap-step="{plan.step}px" style:--head="{plan.head}px" inert={!!focused}>
-    <RoomBank {section} plan={plan.bands[0][0][0]} {controls} />
-  </div>
-</section>
+  </section>
+</main>
+
+<style>
+  main { height: 100vh; }
+</style>

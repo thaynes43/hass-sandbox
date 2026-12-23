@@ -16,10 +16,7 @@ async function script(entry) {
   const config = await build({
     root, logLevel: 'error',
     ...(controls && { define: { 'import.meta.env.VITE_PANEL_CONTROLS': '"1"' } }),
-    ...(pilot && { resolve: { alias: {
-      '../shell/runtime.ts': resolve(root, 'tests/pilot/runtime.ts'),
-      '../shell/controls.ts': resolve(root, 'tests/pilot/runtime.ts'),
-    } } }),
+    ...(pilot && { resolve: { alias: { '../shell/runtime.ts': resolve(root, 'tests/pilot/runtime.ts') } } }),
     build: {
       write: false, minify: false,
       ...(pilot && { rolldownOptions: { output: { codeSplitting: false } } }),

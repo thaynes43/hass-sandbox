@@ -96,9 +96,9 @@
   let pressed = $state.raw<string>()
   const { press, move, cancel, keyPress, invoke, rest } = tilePress()
   const hold = tileHold()
-  const slide = import.meta.env.VITE_PANEL_CONTROLS === '1' ? levelSlide(percent => draft = percent, percent => goal = { on: loud ? on : percent > 0, level: percent || loud ? percent : undefined }) : undefined
-  $effect(() => slide?.check(entry, dial))
-  $effect(() => () => { hold.stop(); slide?.cancel() })
+  const slide = import.meta.env.VITE_PANEL_CONTROLS === '1' ? levelSlide(percent => draft = percent, percent => goal = { on: loud ? on : percent > 0, level: percent || loud ? percent : undefined }) : undefined!
+  $effect(() => { if (import.meta.env.VITE_PANEL_CONTROLS === '1') slide.check(entry, dial) })
+  $effect(() => () => { hold.stop(); if (import.meta.env.VITE_PANEL_CONTROLS === '1') slide.cancel() })
   $effect(() => {
     // An untouched volume slider closes itself.
     if (import.meta.env.VITE_PANEL_CONTROLS !== '1' || !loud || draft !== null || pending) return
@@ -109,25 +109,25 @@
   function down(event: globalThis.PointerEvent, part: string, run: (() => void) | undefined) {
     const { currentTarget } = event
     press(event, run, run !== open)
-    slide?.down(event, entry, dial, tile.getBoundingClientRect())
+    if (import.meta.env.VITE_PANEL_CONTROLS === '1') slide.down(event, entry, dial, tile.getBoundingClientRect())
     hold.down(event, open, () => drop({ currentTarget } as unknown as globalThis.Event))
     pressed = part
   }
   function moved(event: globalThis.PointerEvent) {
     if (move(event)) pressed = undefined
     hold.move(event)
-    slide?.move(event)
+    if (import.meta.env.VITE_PANEL_CONTROLS === '1') slide.move(event)
   }
   function up(event: globalThis.PointerEvent) {
     pressed = undefined
     hold.stop()
-    if (slide?.up(event)) rest(event)
+    if (import.meta.env.VITE_PANEL_CONTROLS === '1' && slide.up(event)) rest(event)
   }
   function drop(event: globalThis.Event) {
     pressed = undefined
     cancel(event)
     hold.stop()
-    slide?.cancel()
+    if (import.meta.env.VITE_PANEL_CONTROLS === '1') slide.cancel()
   }
 </script>
 
@@ -165,7 +165,7 @@
     aria-pressed={switches && !activation ? on : undefined} aria-busy={switches ? action?.pending : undefined}
     disabled={switches && !toggle}
     onpointerdown={event => down(event, name, run)} onpointermove={moved} onpointerup={up}
-    onpointercancel={drop} onblur={drop} onlostpointercapture={slide?.lost} oncontextmenu={event => hold.menu(event, open)}
+    onpointercancel={drop} onblur={drop} onlostpointercapture={import.meta.env.VITE_PANEL_CONTROLS === '1' ? slide.lost : undefined} oncontextmenu={event => hold.menu(event, open)}
     onkeydown={event => keyPress(event, run)} onclick={event => invoke(event, run)}>
     {#if name !== 'body'}{@render symbol()}{/if}{#if name !== 'lead'}{@render caption()}{/if}
     {#if humidity >= 0 && humidity <= 100}<span class="aside"><b>{Math.round(humidity)}%</b> humidity</span>{/if}
