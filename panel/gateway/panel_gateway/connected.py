@@ -694,6 +694,17 @@ def kitchen_alarm_pairs(policy: Policy) -> tuple[tuple[int, str, str], ...]:
     )
 
 
+def home_lock_counts(policy: Policy) -> tuple[int, int]:
+    """How many locks Home's locks group binds, and how many of them have their request helper."""
+    home = policy.views.get("home")
+    locks = [
+        feature for key in (home.features if home else ())
+        if isinstance(feature := policy.features[key], ConnectedFeature)
+        and feature.group == "locks" and feature.kind == "lock"
+    ]
+    return len(locks), sum(feature.pending_helper is not None for feature in locks)
+
+
 def _feature(view_id: str, item: object) -> ConnectedFeature:
     if not isinstance(item, dict) or set(item) != _ITEM_KEYS:
         raise PolicyError("item_shape")

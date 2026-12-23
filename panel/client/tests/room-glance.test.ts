@@ -61,7 +61,7 @@ test("a room reads in the Connect card's words, one heading per group", () => {
   assert.deepEqual(items.map(item => item.group), ['Hall', 'Hall', 'Hall', ...Array(5).fill('Yard'), 'Laundry'])
   assert.deepEqual(items.map(item => item.tone), ['idle', 'idle', 'idle', 'idle', 'idle', 'idle', 'warm', 'idle', 'idle'])
   // The heading moves to the next reading when the first is hidden or missing, and a missing one names itself.
-  const { a: _hidden, ...rest } = model
+  const rest = Object.fromEntries(Object.entries(model).filter(([key]) => key !== 'a'))
   assert.deepEqual(texts('entrance', rest).slice(0, 2), ['Hall Vacant', 'Shade Open'])
   assert.deepEqual(texts('entrance', { a: { ...model.a, state: null }, b: { ...model.b, state: null, unknown: true, glanceText: 'Hall: {}' }, c: model.c }),
     ['Plain name 1 Unavailable', 'Plain name 2 Unknown', 'Hall Shade Open'])
