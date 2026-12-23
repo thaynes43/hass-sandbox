@@ -2,22 +2,26 @@
   import { cameraFeedKeys, watchCameras, type CameraSelection } from '../core/camera-view.ts'
   import type { Entry } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
-  import { detail, session, themeOpen } from '../shell/runtime.ts'
+  import { session, themeOpen } from '../shell/runtime.ts'
   import CameraVideo from './CameraVideo.svelte'
   import type { CameraPhase } from './camera-video.ts'
 
   interface Named { cameraName?: string }
-  let { entries, epoch, demand, inline }: { inline?: boolean; entries: readonly Entry[]; epoch: number | null; demand: string } = $props()
+  let { entries, epoch: current, demand, inline }: { inline?: boolean; entries: readonly Entry[]; epoch: number | null; demand: string } = $props()
   const live = session.state
+  // A reading that changes leaves the session as it is. Without this, each one would restart the picture.
+  const epoch = $derived(current)
   let visible = $state.raw(!document.hidden)
   // Stable across unrelated diffs and label changes. Keep missing readings
   // in their slots, but never request a picture for one.
-  let paused = $state.raw(false)
   // The garage sheet has no grid. Only its one marked Home key can play.
   const keys = $derived((!inline || (entries.length === 1 && entries[0].garageCamera && entries[0].key === demand))
-    && !paused && visible ? demand : '')
+    && visible ? demand : '')
   let selection = $state.raw<CameraSelection | null>(null)
   const selected = $derived(inline ? keys : selection?.key ?? '')
+  // The garage picture grows out of its sheet and back with the same player, so it never restarts.
+  let full = $state.raw(false)
+  const large = $derived(inline ? full : !!selected)
   const feedKeys = $derived(cameraFeedKeys(keys, selection))
   let frames = $state.raw<ReadonlyMap<string, string> | null>()
   let grant = $state.raw<{ epoch: number; keys: string; wall: boolean }>()
@@ -26,8 +30,6 @@
   const wallKeys = $derived(!inline && wallEnabled && feedKeys.split(',').length === 9 ? feedKeys : '')
   let phase = $state.raw<CameraPhase>('idle')
   let feed: ReturnType<typeof watchCameras>
-  let idle: ReturnType<typeof setTimeout>
-  let wall: globalThis.HTMLElement
 
   function onphase(next: CameraPhase) {
     phase = next
@@ -35,40 +37,16 @@
     if (!document.hidden && videoEnabled) feed.setPlaying(next === 'playing')
   }
 
-  function touch(event?: globalThis.Event) {
-    if (event && (!event.isTrusted || document.hidden)) return
-    if (inline && event?.type === 'click') paused = false
-    clearTimeout(idle)
-    // Pausing the garage feed must not dismiss a door confirmation.
-    idle = inline ? setTimeout(() => paused = true, 120_000) : setTimeout(() => detail.set(null), 120_000)
-    if (event && videoEnabled && phase === 'playing') feed.activity()
-  }
-
   function onkeydown(event: globalThis.KeyboardEvent) {
     if ($themeOpen || event.defaultPrevented || event.repeat) return
-    if (!inline && event.key === 'Escape' && selected) {
-      // App handles the next Escape. Keep focus on this camera when the grid returns.
+    if (event.key === 'Escape' && large) {
+      // App handles the next Escape. Keep focus on this camera when the grid or the sheet returns.
       event.preventDefault()
       document.querySelector<globalThis.HTMLButtonElement>('.camera-wall .back')?.focus({ preventScroll: true })
       selection = null
-      touch()
+      full = false
     }
   }
-
-  $effect(() => {
-    // Include trusted taps on sibling door and confirmation controls. Only
-    // user activity extends the lease, never a sensor update or video frame.
-    const target = inline ? wall.closest('.access-sheets') : wall
-    const controller = new globalThis.AbortController()
-    for (const type of ['pointerdown', 'focusin', 'click']) {
-      target?.addEventListener(type, touch, { capture: true, signal: controller.signal })
-    }
-    touch()
-    return () => {
-      controller.abort()
-      clearTimeout(idle)
-    }
-  })
 
   $effect(() => {
     if (!epoch || !feedKeys) return
@@ -82,17 +60,13 @@
       feed.stop()
       frames = undefined
       phase = 'idle'
-      selection = null
     }
   })
 </script>
 
 <svelte:document {onkeydown} onvisibilitychange={() => visible = !document.hidden} />
 
-<section bind:this={wall} class="camera-wall" class:inline data-selected={selected} data-testid="cameras" aria-label={inline ? 'Garage camera' : 'Cameras'}>
-  {#if paused}
-    <button type="button" class="resume" onclick={() => { paused = false; touch() }}>Show camera</button>
-  {/if}
+<section class="camera-wall" class:inline class:full data-selected={selected} data-testid="cameras" aria-label={inline ? 'Garage camera' : 'Cameras'}>
   {#each entries.filter(e => !selected || e.key === selected) as entry (entry.key)}
     {@const url = frames?.get(entry.key)}
     {@const available = keys.split(',').includes(entry.key)}
@@ -104,26 +78,29 @@
       {:else}
         <span class="notice">{url === '' || frames === null || !available ? 'Preview unavailable' : 'Loading…'}</span>
       {/if}
-      {#if !inline}
-        <button type="button" class:back={!!selected} data-testid={selected ? 'camera-back' : 'camera-' + entry.key}
-          aria-label={selected ? 'Back to all cameras' : 'Enlarge ' + label}
-          disabled={!selected && (!available || frames === null)}
-          onclick={() => selection = selection ? null : { key: entry.key, gridKeys: keys }}>
-          {#if selected}
-            <Icon name="back" />Back
-          {:else}
-            <span class="name">{label}</span>
-          {/if}
-        </button>
-        {#if selected}<span class="name">{label}</span>{/if}
-      {/if}
+      <button type="button" class:back={large} data-testid={large ? 'camera-back' : 'camera-' + entry.key}
+        aria-label={large ? inline ? 'Back to Garage' : 'Back to all cameras' : 'Enlarge ' + label}
+        disabled={!large && (!available || frames === null)}
+        onclick={() => {
+          if (inline) full = !full
+          else selection = selection ? null : { key: entry.key, gridKeys: keys }
+        }}>
+        {#if large}
+          <Icon name="back" />Back
+        {:else if inline}
+          <span class="grow">Enlarge</span>
+        {:else}
+          <span class="name">{label}</span>
+        {/if}
+      </button>
+      {#if large}<span class="name">{label}</span>{/if}
     </article>
   {/each}
   {#if videoEnabled && frames && epoch && (selected || wallKeys)}
     <CameraVideo cameraKey={selected} {wallKeys} {wallEnabled} {inline} {epoch} {onphase} />
   {/if}
   {#if inline}
-    {#if phase === 'playing' || frames?.get(selected)}
+    {#if !full && (phase === 'playing' || frames?.get(selected))}
       <span class="wall-status" role="status">{phase === 'playing' ? 'Live' : 'Snapshots'}</span>
     {/if}
   {:else if !selected && frames && phase !== 'playing'}
@@ -136,6 +113,8 @@
 <style>
   .camera-wall {
     --camera-control: 400 clamp(14px, 1.5vh, 16px)/1.25 var(--font);
+    /* Keeps a control visible over a black edge of the picture. */
+    --camera-edge: inset 0 0 0 1px #fff4;
     position: relative;
     isolation: isolate;
     flex: 1;
@@ -151,12 +130,22 @@
     grid-template: 1fr / 1fr;
     height: 100%;
   }
-  .inline .resume {
+  /* The enlarged garage covers the sheet and the page. What it hides cannot be reached. */
+  .full { position: fixed; inset: 0; z-index: 8; }
+  :global(.detail:has(.camera-wall.full)) { z-index: 8; }
+  :global(.detail:has(.camera-wall.full) :is(.sheet-handle, .line, .access-sheets > :not(.garage-camera))) { visibility: hidden; }
+  .grow {
     position: absolute;
-    z-index: 3;
-    inset: 0;
-    background: #000;
-    color: #fff;
+    top: 8px;
+    right: 8px;
+    display: grid;
+    align-items: center;
+    min-height: 48px;
+    padding-inline: 16px;
+    background: #000a;
+    border-radius: 4px;
+    box-shadow: var(--camera-edge);
+    font: var(--camera-control);
   }
   .preview {
     position: relative;
@@ -175,6 +164,8 @@
     border-radius: 2px;
     pointer-events: none;
   }
+  /* On one line with Enlarge. */
+  .inline .wall-status { top: 32px; transform: translateY(-50%); }
   img {
     position: absolute;
     inset: 0;
@@ -214,7 +205,7 @@
   }
   .preview > .name {
     font: var(--camera-control);
-    max-width: calc(100% - 9em);
+    max-width: calc(100% - 20em);
   }
   .preview > button.back {
     inset: 8px auto auto 8px;
@@ -225,6 +216,7 @@
     min-height: 48px;
     background: #000a;
     border-radius: 4px;
+    box-shadow: var(--camera-edge);
     font: var(--camera-control);
   }
   .back :global(svg) { width: 23px; height: 23px; }

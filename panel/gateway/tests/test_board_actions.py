@@ -200,10 +200,10 @@ def test_a_missing_publisher_or_lost_session_is_unavailable(change: Any) -> None
     refused(ctx, "unavailable", op="toggle", auto="clock", rev=clock["rev"], on=False)
 
 
-UNMAPPED = json.dumps([[62] + [0] * 21] + [[0] * 22] * 5)  # a tile the card has no character for
+UNMAPPED = json.dumps([[43] + [0] * 21] + [[0] * 22] * 5)  # a code without a tile
 
 
-@pytest.mark.parametrize("raw", [None, "broken", UNMAPPED])
+@pytest.mark.parametrize("raw", [None, "broken", "[]"])
 @pytest.mark.parametrize(("source", "manual"), [("external", False), ("calendar_clock", False), ("user", True)])
 def test_a_frame_that_cannot_be_drawn_hides_the_picture_and_not_the_controls(raw: str | None, source: str, manual: bool) -> None:
     ctx = Context()
@@ -214,6 +214,25 @@ def test_a_frame_that_cannot_be_drawn_hides_the_picture_and_not_the_controls(raw
     assert read["grants"] == grants
     assert sent(ctx, op="send", rev=read["board"]["rev"], frame=HELLO, minutes=5, stay=False)[0] == "push_frame"
     assert sent(ctx, op="show", auto="clock", rev=auto(ctx, "clock")["rev"], board=read["board"]["rev"])[0] == "preview_automation"
+
+
+def test_one_code_without_a_tile_hides_only_that_flap() -> None:
+    ctx = Context()
+    ctx.published.update(current_source="user", current_frame=json.dumps([[0] * 22] * 6))
+    empty = ask(ctx, op="read")["board"]
+    ctx.published.update(current_frame=UNMAPPED)
+    assert ask(ctx, op="read")["board"] == {**empty, "rev": rev(ctx)}
+    # It looks the same and is another message, so what was written over the first is not sent.
+    refused(ctx, "conflict", op="send", rev=empty["rev"], frame=HELLO, minutes=5, stay=False)
+
+
+def test_a_degree_sign_is_sent_and_read_as_its_tile() -> None:
+    ctx = Context()
+    shed = "SHED 27°".ljust(132)
+    payload = sent(ctx, op="send", rev=rev(ctx), frame=shed, minutes=5, stay=False)[1]
+    assert payload["frame"][0][:9] == [19, 8, 5, 4, 0, 28, 33, 62, 0]
+    ctx.library = [saved("id-shed", "Shed", characters=payload["frame"])]
+    assert item(ctx)["frame"] == shed
 
 
 def test_a_message_that_cannot_be_drawn_is_never_replaced_unseen() -> None:
@@ -315,7 +334,7 @@ def test_a_saved_item_is_sent_by_its_own_record() -> None:
 def test_an_item_the_screen_cannot_preview_is_never_sent() -> None:
     ctx = Context()
     unknown = grid(HELLO)
-    unknown[0][0] = 62
+    unknown[0][0] = 43
     ctx.library = [saved("id-odd", "Odd", characters=unknown)]
     odd = item(ctx)
     assert odd["frame"] is None
