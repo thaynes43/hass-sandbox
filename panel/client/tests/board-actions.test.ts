@@ -115,10 +115,11 @@ test('a library write is done when the gateway finds exactly that item, or no lo
   assert.equal(await inLibrary(answers(true), item, 'art', null, false)(), false)
   // What the write said of live values is looked for too, and the item is known by its new token afterwards.
   const live = { live: { text: 'SHED [Shed]', every: 5, of: null } }
+  const said: unknown[] = []
   const found: unknown[] = []
-  const named = (saved: boolean) => async (body: unknown) => { asked.push(body); return { saved, item: saved ? token('f') : null } }
+  const named = (saved: boolean) => async (body: unknown) => { said.push(body); return { saved, item: saved ? token('f') : null } }
   assert.equal(await inLibrary(named(true), item, 'message', HELLO, true, live, token => found.push(token))(), true)
-  assert.deepEqual(asked.at(-1), { op: 'saved', name: 'Kite', creator: 'Ada', rating: 4, category: 'message', frame: HELLO, ...live })
+  assert.deepEqual(said, [{ op: 'saved', name: 'Kite', creator: 'Ada', rating: 4, category: 'message', frame: HELLO, ...live }])
   assert.equal(await inLibrary(named(false), item, 'message', HELLO, true, live, token => found.push(token))(), false)
   assert.deepEqual(found, [token('f')])
   // An answer that did not come shows nothing, for a deletion too.

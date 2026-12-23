@@ -101,6 +101,6 @@ test('deleting the end of a live value deletes all of it, and nothing else does'
   assert.deepEqual(dropMark('[Shed]', '[Shed', 5, values), ['', 0])
   for (const [was, text, at] of [
     ['a [Shed] b', 'a Shed] b', 2], ['a [Shed] b', 'a [Shd] b', 5], ['a [Shed] b', 'a [Shed]b', 8], ['[Gate]', '[Gate', 5],
-    ['Shed]', 'Shed', 4], ['[Shed', '[Shed]', 6], ['[Shed] [Shed]', '[Shed [Shed]', 12],
+    ['Shed]', 'Shed', 4], ['[Shed', '[Shed]', 6], ['[She', '[Shed', 5], ['[Shed] b', '[Shed', 5], ['[Shed] [Shed]', '[Shed [Shed]', 12],
   ] as const) assert.equal(dropMark(was, text, at, values), undefined, was + text)
 })
