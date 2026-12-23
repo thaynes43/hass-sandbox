@@ -1,11 +1,13 @@
 // Production client -> HTTPS/LAN runtime -> gateway -> simulated HA WebSocket.
-// Only the test ingress selects synthetic peers; all admission and commands are real.
+// Admission and WebSocket commands use the runtime. Playwright intercepts the
+// optional photo editor and Home card HTTP endpoints in their own checks.
 const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
 const { EventEmitter, once } = require('node:events')
 const { createInterface } = require('node:readline')
 const { setTimeout: delay } = require('node:timers/promises')
 const { chromium } = require('playwright')
+const { homeCards } = require('./home-card-controls.cjs')
 
 async function bounded(promise, label, timeout = 10_000) {
   let timer
@@ -21,7 +23,7 @@ function trace(page, origin) {
   const frames = [], errors = [], consoleErrors = [], requests = [], sockets = []
   let lastCommandAt = -Infinity
   const events = new EventEmitter()
-  page.on('pageerror', error => errors.push(error.message))
+  page.on('pageerror', error => errors.push(error.stack || error.message))
   page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text().slice(0, 500)) })
   page.on('request', request => requests.push(request.url()))
   page.on('websocket', socket => {
@@ -331,6 +333,7 @@ async function check(browser, fixture, send) {
     await readOnlyPhotos(spectator, 403)
     await readOnlyPhotos(wall, 404)
     await photoEditor(wall)
+    await homeCards(wall, spectator, send)
     await wall.visit(room) // Spectator still in Home: exercise the real shared scope union.
     await wall.id('entry-' + key + '-power').waitFor()
     await roomTileAlignment(wall, room, [key, shade.key])
@@ -452,6 +455,44 @@ async function check(browser, fixture, send) {
     }
 
     await wall.visit(room)
+    // Start on nested text. Real touch capture moves from that span to the
+    // button on drag, which a mouse or a synthetic pointer event won't test.
+    const tile = wall.id('entry-' + key)
+    await tile.scrollIntoViewIfNeeded()
+    const touch = await wall.context.newCDPSession(wall.page)
+    const finger = (type, x, y) => touch.send('Input.dispatchTouchEvent', {
+      type, touchPoints: x === undefined ? [] : [{ id: 1, x, y }],
+    })
+    const caption = await tile.locator('.name').boundingBox()
+    const x = caption.x + 5
+    const y = caption.y + caption.height / 2
+    await finger('touchStart', x, y)
+    await wall.id('device-detail').waitFor()
+    await finger('touchEnd')
+    assert.equal((await send('controls stats')).controlCalls.length, calls, 'a hold only opens details')
+    await wall.id('detail').getByTestId('back').tap()
+    await wall.id('device-detail').waitFor({ state: 'hidden' })
+    await tile.scrollIntoViewIfNeeded()
+    const box = await tile.locator('..').boundingBox()
+    await perform(key + '.level', { percent: 80 }, {
+      domain: 'light', service: 'turn_on', target: { entity_id: entity }, service_data: { brightness: 204 },
+    }, async () => {
+      await finger('touchStart', x, y)
+      await finger('touchMove', x + 22, y)
+      await finger('touchMove', box.x + box.width * 0.8, y)
+      await tile.getByText('Release for 80%').waitFor()
+      await delay(140) // settle at the chosen level before releasing
+      assert.equal((await send('controls stats')).controlCalls.length, calls, 'a drag waits for release')
+      await finger('touchEnd')
+    }, async state => {
+      assert.equal(state.controlBrightness, 255)
+    }, async () => {
+      await tile.getByText(/On.*80%/).waitFor()
+      assert.equal(await wall.id('device-detail').count(), 0, 'release must not open details')
+    })
+    // Chromium suppresses the click immediately following a swipe.
+    await wall.observed.pace()
+    await touch.detach()
     await wall.id('entry-' + shade.key).tap()
     await wall.id('device-detail').waitFor()
     await perform(shade.key + '.shade_open', {}, {
@@ -542,6 +583,11 @@ async function check(browser, fixture, send) {
       const before = wall.observed.messages('sent', 'command').length
       await row.getByTestId('entry-action').tap()
       await row.getByTestId('entry-confirm').waitFor()
+      if (entry.group === 'garage') {
+        await row.getByRole('status').filter({ hasText: 'Open Garage door?' }).waitFor()
+        await row.getByRole('button', { name: 'Confirm open', exact: true }).waitFor()
+        assert.equal(await row.getByTestId('entry-action').count(), 0)
+      }
       assert.equal(wall.observed.messages('sent', 'command').length, before, 'first entry press only asks for confirmation')
       assert.equal((await send('controls stats')).controlCalls.length, calls)
       await row.getByTestId('entry-cancel').tap()
@@ -559,7 +605,7 @@ async function check(browser, fixture, send) {
       await wall.id('detail').getByTestId('back').tap()
       await spectator.id('detail').getByTestId('back').tap()
     }
-    assert.equal((await send('controls stats')).controlCalls.length, 11)
+    assert.equal((await send('controls stats')).controlCalls.length, 12)
     wall.observed.audit()
     spectator.observed.audit()
   } catch (error) {
@@ -626,6 +672,7 @@ async function run() {
       if (completed) throw error
     }
   }
+  console.log('Intercepted Home sheets passed for Board, countdown, timer, notices, movies, calendar and music.')
   console.log('LAN controls: privileged + spectator, exact light/shade/thermostat/fan/media calls, 720p/1080p fan level confirmation, other-room denial, lock/garage confirmation and cancellation.')
 }
 

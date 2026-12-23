@@ -458,3 +458,23 @@ def test_only_immutable_scripts_and_styles_negotiate_gzip(config: Path) -> None:
         assert raw.headers["vary"] == "Accept-Encoding"
     partial = client.get(path, headers={"Range": "bytes=1-3", "Accept-Encoding": "gzip"})
     assert partial.status_code == 206 and partial.content == body[1:4]
+
+
+def test_optional_card_routes_need_control_config(config: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PANEL_CARD_ACTIONS", "1")
+    with pytest.raises(ConfigError, match="Card actions require"):
+        create_app()
+
+
+def test_card_adapters_start_only_on_opt_in(controls_startup: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = "/assets/card-actions"
+    assert not any(getattr(route, "path", None) == path for route in create_app().routes)
+    monkeypatch.setenv("PANEL_CARD_ACTIONS", "1")
+    app = create_app()
+    assert sum(getattr(route, "path", None) == path for route in app.routes) == 1
+    # Neither an IP alone nor a made-up epoch can open the handlers.
+    client = TestClient(app, base_url=ORIGIN)
+    reply = client.post(path, headers={
+        "X-Forwarded-For": "10.254.123.10", "Origin": ORIGIN, "X-Panel-Epoch": "99",
+    }, json={"name": "board", "body": {"op": "read"}})
+    assert reply.status_code == 403 and not reply.content

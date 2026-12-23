@@ -1,7 +1,10 @@
 <script lang="ts">
-  import { tick } from 'svelte'
-  import { NOT_REPORTED, comfortView, sensorReading, sensorSections, type Zone } from '../core/comfort-view.ts'
+  import { onMount, tick } from 'svelte'
+  import { NOT_REPORTED, comfortView, groupReadings, sensorReading, type Zone } from '../core/comfort-view.ts'
   import { type Entry } from '../core/view-model.ts'
+  import { connectClimate } from '../core/climate-connection.ts'
+  import { matches, type ClimateState } from '../core/climate-range.ts'
+  import ClimateRange from './ClimateRange.svelte'
   import Icon from '../shell/Icon.svelte'
   import FactCard from './FactCard.svelte'
   import Facts from './Facts.svelte'
@@ -11,7 +14,15 @@
   let { entries, now, stale }: { entries: readonly Entry[]; now: number; stale?: boolean } = $props()
 
   const comfort = $derived(comfortView(entries, now))
-  const sections = $derived(sensorSections(comfort.others))
+  let climate = $state.raw<ClimateState>({ zones: [], ready: false })
+  let link = $state.raw<ReturnType<typeof connectClimate>>()
+  const floors = $derived(groupReadings(comfort, climate.zones))
+
+  onMount(() => {
+    if (import.meta.env.VITE_PANEL_CONTROLS !== '1' || stale) return
+    link = connectClimate(next => climate = next)
+    return link.close
+  })
 
   // The reading on view, with how far the list was scrolled. It is looked up live, so a change or a removal shows here too.
   let opened: { key: string; top: number } | null = $state.raw(null)
@@ -59,7 +70,15 @@
         </p>
       {/each}
     </div>
-    {#if import.meta.env.VITE_PANEL_CONTROLS === '1'}<DeviceActions entry={zone.entry} />{/if}
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !stale}
+      {@const range = climate.zones.find(row => row.key === zone.entry.key)?.range}
+      {#if link && link.allowed(zone.entry) && range && matches(zone.entry, range)}
+        <ClimateRange entry={zone.entry} {range} enabled={climate.ready} step={link.step} />
+      {:else if climate.ready && (zone.entry.state === 'heat' || zone.entry.state === 'cool')}
+        <DeviceActions entry={zone.entry} />
+      {/if}
+      {#if climate.pending === zone.entry.key}<p class="muted" role="status">Waiting for thermostat…</p>{/if}
+    {/if}
   {:else}
     <p class="big">{zone.mode}</p>
   {/if}
@@ -70,6 +89,20 @@
     {/each}
   </dl>
 {/snippet}
+
+{#snippet tiles(items: readonly Entry[])}
+  <div class="tiles">
+    {#each items as entry (entry.key)}
+      {@const reading = sensorReading(entry, now)}
+      <button type="button" class="card tile" data-testid="open-{entry.key}" data-tone={reading.tone} onclick={() => open(entry.key)}>
+        <span class="muted">{entry.label}</span>
+        <span class="tile-value">{reading.value}</span>
+      </button>
+    {/each}
+  </div>
+{/snippet}
+
+{#if climate.note && !stale}<p class="muted" role="status">{climate.note}</p>{/if}
 
 {#if opened}
   <div class="comfort" data-testid="climate-reading">
@@ -99,28 +132,24 @@
     {#if comfort.zones.length > 0}
       <div class="zones">
         {#each comfort.zones as zone (zone.entry.key)}
-          <article class="card fact" data-testid="detail-{zone.entry.key}" data-tone={zone.tone}>
-            <div class="climate-head">
-              <h2>{zone.entry.label}</h2>
-              <button type="button" class="chip" data-testid="open-{zone.entry.key}" aria-label="Details for {zone.entry.label}" onclick={() => open(zone.entry.key)}>Details</button>
-            </div>
-            {@render readings(zone)}
-          </article>
+          {@const members = floors.grouped.get(zone.entry.key)}
+          <div class="floor">
+            <article class="card fact" data-testid="detail-{zone.entry.key}" data-tone={zone.tone}>
+              <div class="climate-head">
+                <h2>{zone.entry.label}</h2>
+                <button type="button" class="chip" data-testid="open-{zone.entry.key}" aria-label="Details for {zone.entry.label}" onclick={() => open(zone.entry.key)}>Details</button>
+              </div>
+              {@render readings(zone)}
+            </article>
+            {#if members}{@render tiles(members)}{/if}
+          </div>
         {/each}
       </div>
     {/if}
-    {#each sections as section (section.title)}
+    {#each floors.sections as section (section.title)}
       <section data-testid="climate-section">
         <h2>{section.title}</h2>
-        <div class="tiles">
-          {#each section.entries as entry (entry.key)}
-            {@const reading = sensorReading(entry, now)}
-            <button type="button" class="card tile" data-testid="open-{entry.key}" data-tone={reading.tone} onclick={() => open(entry.key)}>
-              <span class="muted">{entry.label}</span>
-              <span class="tile-value">{reading.value}</span>
-            </button>
-          {/each}
-        </div>
+        {@render tiles(section.entries)}
       </section>
     {/each}
     {#if entries.length === 0}
@@ -149,6 +178,9 @@
     gap: var(--gap);
   }
 
+  .floor { min-width: 0; }
+  .floor .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
   .climate-head {
     display: flex;
     align-items: center;
@@ -163,7 +195,7 @@
     background: var(--high);
   }
 
-  /* Sensors by type, four across. Each tile opens its own reading. */
+  /* Two columns under each controller. Unmatched readings stay four across. */
   section { flex: none; }
 
   .tiles {
@@ -174,6 +206,7 @@
   }
 
   .tile {
+    min-height: 64px;
     display: flex;
     flex-direction: column;
     gap: 6px;

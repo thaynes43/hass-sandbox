@@ -5,6 +5,7 @@ import type { Component } from 'svelte'
 import { compile } from 'svelte/compiler'
 import { render } from 'svelte/server'
 import { chosenTitle, isPicked, pickOf, titleFacts, type MoviePick } from '../src/core/movie-title.ts'
+import type { MovieExtra, MovieLists } from '../src/core/movie-actions.ts'
 import type { MovieEntry, MovieRow } from '../src/core/movie-view.ts'
 import { parseEntry } from '../src/core/view-model.ts'
 
@@ -97,17 +98,27 @@ test('a missing or malformed fact is left out, and nothing is invented for it', 
 const view = readFileSync(new URL('../src/views/MovieDetail.svelte', import.meta.url), 'utf8')
 const CHOICE = '$state.raw<MoviePick | null>(null)'
 
-/** The view's own server render with a title already open. The image, icon and fact card are stand-ins. */
-async function drawn(entries: readonly MovieEntry[], pick: MoviePick | null): Promise<string> {
+/** What the sheet would hold after its requests. Without it, the sheet is a display that only looks. */
+interface Held { held?: MovieLists; extra?: MovieExtra; loading?: boolean; missing?: string; asking?: boolean; note?: string; showHidden?: boolean; day?: string }
+
+/** The view's own server render with a title already open. The image, icon, fact card and requests are stand-ins. */
+async function drawn(entries: readonly MovieEntry[], pick: MoviePick | null, state: Held = {}, now = 0, controls = true): Promise<string> {
   assert.ok(view.includes(CHOICE))
-  const source = view.replace(CHOICE, `$state.raw<MoviePick | null>(${JSON.stringify(pick)})`)
+  let source = view.replace(CHOICE, `$state.raw<MoviePick | null>(${JSON.stringify(pick)})`)
+  source = source.replaceAll('import.meta.env.VITE_PANEL_CONTROLS', controls ? "'1'" : "'0'")
+  for (const [name, value] of Object.entries(state)) {
+    const start = new RegExp(`(let ${name} = \\$state\\.raw(?:<[^>]*>)?)\\([^)]*\\)`)
+    assert.match(source, start)
+    source = source.replace(start, (_, head: string) => `${head}(${JSON.stringify(value)})`)
+  }
   const { js } = compile(source, { filename: 'MovieDetail.svelte', generate: 'server' })
   const code = js.code
     .replace(/import (\w+) from '[^']*\/(\w+)\.svelte'/g, (_, name: string, file: string) => `const ${name} = (out) => out.push('[${file}]')`)
+    .replace(/from '[^']*\/card-actions\.ts'/, () => "from 'data:text/javascript,export const cardEpoch = () => undefined; export const cardRequest = () => { throw new Error() }'")
     .replace(/from '(svelte[^']*)'/g, (_, name: string) => `from '${import.meta.resolve(name)}'`)
     .replace(/from '(\.\.\/core\/[^']*)'/g, (_, name: string) => `from '${new URL(name, new URL('../src/views/', import.meta.url)).href}'`)
   const module = await import(`data:text/javascript,${encodeURIComponent(code)}`) as { default: Component<{ entries: readonly MovieEntry[]; now: number }> }
-  return render(module.default, { props: { entries, now: 0 } }).body.replaceAll(/<!--[^>]*-->/g, '')
+  return render(module.default, { props: { entries, now } }).body.replaceAll(/<!--[^>]*-->/g, '')
 }
 
 const pane = (html: string) => /<section class="card chosen[^]*?<\/section>/.exec(html)?.[0] ?? null
@@ -150,4 +161,64 @@ test('Back stays when the open title or its list goes away, and no old fact is l
     assert.doesNotMatch(open, /Harbor|PG-13|\[Poster\]/)
     assert.deepEqual(pressed(html), [])
   }
+})
+
+const KEY = '0123456789abcdef01234567'
+const LISTS: MovieLists = {
+  titles: [{ key: KEY, category: 'in_theaters', title: 'Harbor', year: '2031', liked: true }],
+  hidden: [{ key: 'f'.repeat(24), category: 'plex_shows', title: 'Ember', year: '', liked: false }],
+  updated: null, actions: ['detail', 'like', 'dismiss', 'restore', 'refresh'],
+}
+const EXTRA: MovieExtra = {
+  key: KEY, facts: { summary: 'A port town waits.', director: 'D. Sample' },
+  showtimes: { note: '', days: [{ date: '2031-01-10', theaters: [{ name: 'Example Cinema', times: ['7:00pm', '9:30pm'] }] }] },
+}
+const noon = new Date(2031, 0, 10, 12).getTime()
+const open = pickOf(row('Harbor'))
+
+test('a display that only looks is offered no command', async () => {
+  const html = await drawn([sensor([row('Harbor', { details: FACTS })])], open)
+  assert.doesNotMatch(html, /movie-(?:tools|like|dismiss|refresh|hidden|showtimes)|Loading/)
+})
+
+test('the viewer keeps title facts and has no commands even with prefilled list data', async () => {
+  const html = await drawn([sensor([row('Harbor', { details: FACTS })])], open, { held: LISTS, extra: EXTRA }, noon, false)
+  assert.match(html, /PG-13/)
+  assert.doesNotMatch(html, /movie-(?:tools|like|dismiss|refresh|hidden|showtimes)|A port town waits/)
+})
+
+test('an open title shows its synopsis, its chosen day and its own like', async () => {
+  const html = await drawn([sensor([row('Harbor', { details: FACTS }), row('Tide')])], open, { held: LISTS, extra: EXTRA, day: '2031-01-10' }, noon)
+  for (const text of ['A port town waits.', 'Dir. D. Sample', 'PG-13', 'Today · Fri, Jan 10', 'Example Cinema', '9:30pm', 'aria-pressed="true"', 'Hidden titles 1']) {
+    assert.ok(html.includes(text), text)
+  }
+  assert.doesNotMatch(html, /times are not available|Loading|Ember|movie-dismiss-yes/)
+  const folded = await drawn([sensor([row('Harbor')])], open, { held: LISTS, extra: EXTRA }, noon)
+  assert.ok(folded.includes('Today · Fri, Jan 10') && !folded.includes('9:30pm'))
+})
+
+test('another title never shows the open answer, and one without a key gets no command', async () => {
+  const html = await drawn([sensor([row('Tide')])], pickOf(row('Tide')), { held: LISTS, extra: EXTRA }, noon)
+  assert.doesNotMatch(html, /A port town|Example Cinema|movie-like|movie-dismiss/)
+})
+
+test('Dismiss asks first, with Keep before it, and hidden titles open to Restore', async () => {
+  const html = await drawn([sensor([row('Harbor')])], open, { held: LISTS, asking: true, showHidden: true })
+  assert.ok(html.indexOf('movie-keep') < html.indexOf('movie-dismiss-yes'))
+  assert.doesNotMatch(html, /data-testid="movie-(?:like|dismiss)"/)
+  assert.ok(html.includes('aria-label="Restore Ember"'))
+})
+
+test('waiting and failing for details each say so', async () => {
+  const entries = [sensor([row('Harbor', { details: FACTS })])]
+  const waiting = await drawn(entries, open, { held: LISTS, loading: true })
+  assert.ok(waiting.includes('Loading details…') && !waiting.includes('times are not available'))
+  const failed = await drawn(entries, open, { held: LISTS, missing: 'More details are not available right now.' })
+  assert.ok(failed.includes('More details are not available right now.') && failed.includes('The times are not available'))
+})
+
+test('an unconfirmed write still says so when the lists cannot be read after it', async () => {
+  const html = await drawn([sensor([row('Harbor')])], open, { note: 'Not confirmed. Check the list before trying again.' })
+  assert.ok(html.includes('Not confirmed.'))
+  assert.doesNotMatch(html, /movie-(?:refresh|hidden|like|dismiss)/)
 })

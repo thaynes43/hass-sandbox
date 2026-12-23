@@ -239,8 +239,10 @@ that recreates an earlier default stays as chosen.
 **Rooms** show their groups as banks in four columns that scroll when a room is
 dense. A tap on a line opens that entry's detail, a tap on a bank heading the
 group's. Device tiles show reported levels as a percentage and a background
-fill. On a tile with a power or scene action, the icon runs the action and
-the caption opens details. The header shows up to twelve facts with fixed labels and order when
+fill. Tap a power icon to switch it, or its caption to open details.
+Slide across a dimmable light or fan and release to set the level. A tap
+activates a granted scene. Hold for details. On the Front Yard map a tap
+toggles a granted light. The header shows up to twelve facts with fixed labels and order when
 the gateway matches the room's bindings. Values come from the same entries
 as the banks. Missing readings keep their place as unknown or unavailable.
 Rooms without matching facts keep their summary of available readings.
@@ -511,9 +513,10 @@ check cannot infer every runtime interaction between separate callbacks.
 The [runtime checks](../runtime/README.md) verify Chromium's cold Home requests.
 
 The checker also reports the whole packaged output, including every file
-once. The viewer package ceiling is 150,000 gzip bytes. The controls build
-has a separate 170,000 byte package ceiling to include the Photos editor.
-Its JS and styles load only when Photos is opened on a control display.
+once. The viewer package ceiling is 180,000 gzip bytes. The controls build
+allows 235,000 bytes for the whole package, including the editors for Photos,
+Board, calendars and other cards. Each detail loads on demand. The editors
+use the current wall session and fall back to readings on other browsers.
 The default package ceiling for other callers stays at 150,000 gzip bytes. The CLI accepts
 `--packaged-limit=BYTES` and the Node API accepts
 `checkBundle(directory, { packagedLimit: bytes })`. This setting applies

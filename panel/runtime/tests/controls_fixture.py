@@ -55,6 +55,10 @@ class ControlsFixture:
         records[FAN] = {"s": "on", "a": {"percentage": 16, "percentage_step": 16.6667}}
         home = views["home"]
         home[:] = [row for row in home if row["group"] not in {"locks", "garage"}]
+        # The music sheet binds its opening player to the compiled Home key.
+        for row in home:
+            if row["group"] == "music":
+                row["id"] = item_key("home", row["entity"])
         for entity, label, group, state, attrs in (
             (LOCK, "Entry lock", "locks", "locked", {}),
             (GARAGE, "Garage door", "garage", "closed", {"current_position": 0, "device_class": "garage"}),

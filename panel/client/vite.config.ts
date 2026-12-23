@@ -74,16 +74,13 @@ export function usesDeepState(code: string): boolean {
   return ts.forEachChild(module, visit) ?? false
 }
 
-// The controls build shares the same on-demand styles and Svelte imports
-// across room actions and detail sheets. Diagnostics keeps
-// its own loader so a failed sheet load cannot prevent troubleshooting.
-export function sheetEntry(id: string, controls: boolean): boolean {
-  return /[/]src[/]views[/](?:CalendarAgenda|NowPlaying|(?:Board|Notice|Countdown|Timer|Weather|School|Movie|Camera|Health|Climate|Access)Detail)\.svelte$/.test(id) ||
-    (controls && /[/]src[/]views[/]ConnectedRoom\.svelte$/.test(id))
-}
+// Compress Home together but let Rolldown split every lazy entry and its
+// shared dependencies. A ring only needs the chime, and a failed sheet must
+// not take the other sheets or Diagnostics with it.
+export const chunkGroups = [{ name: 'panel-initial', tags: ['$initial' as const] }]
 
 /** Specializes the production browser bundle for a mounted SPA that never hydrates server markup. */
-function browserRuntime(controls: boolean): Plugin {
+function browserRuntime(): Plugin {
   return {
     name: 'panel-browser-runtime',
     apply: 'build',
@@ -92,11 +89,7 @@ function browserRuntime(controls: boolean): Plugin {
     config(config) {
       // Keep Vite's single-file IIFE output for the browser test drivers.
       if (config.build?.lib) return
-      const groups = [
-        { name: 'panel-initial', tags: ['$initial' as const], priority: 100 },
-        { name: 'sheets', test: (id: string) => sheetEntry(id, controls) },
-      ]
-      return { build: { rolldownOptions: { output: { codeSplitting: { groups } } } } }
+      return { build: { rolldownOptions: { output: { codeSplitting: { groups: chunkGroups } } } } }
     },
     transform(code, id) {
       if (id.endsWith(`${clientRuntime}dom/hydration.js`)) {
@@ -160,7 +153,7 @@ export default defineConfig(({ mode, command }) => {
     plugins: [
       iconSprite(),
       svelte({ compilerOptions: command === 'build' ? { cssHash: componentScope() } : {} }),
-      browserRuntime(controls),
+      browserRuntime(),
       versionFile(version, controls),
     ],
     build: {

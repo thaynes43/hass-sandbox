@@ -1,0 +1,222 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import {
+  artCleared, explain, failure, hasArt, isSet, readBoard, readPage, serial, settingsChanges, settingsProblem, settle, SETTINGS, showsAuto, showsSent,
+  type BoardRead, type Setting,
+} from '../src/core/board-actions.ts'
+import { BLANK, cellAt, isFrame, layoutText, paint } from '../src/core/board-text.ts'
+
+// Board changes (OP1417). Every frame, name and reading here is made up.
+
+const token = (char: string) => char.repeat(24)
+const HELLO = layoutText('made up').frame
+const rows = (frame: string) => frame.match(/.{22}/g) as string[]
+const now = async () => {}
+const alive = () => true
+
+function raw(board: Record<string, unknown> = {}, patch: Record<string, unknown> = {}) {
+  return {
+    board: { rev: token('a'), source: 'clock', frame: BLANK, sleeping: false, manual: false, ...board },
+    library: { message: 2, art: 1 }, art: null, grants: ['send', 'library'],
+    autos: [{ auto: 'weather', name: 'Weather', rev: token('c'), on: true, next: 1800000000, settings: { ttl_minutes: 60, should_expire: true, time_list: ['07:30', '15:00'] } }],
+    ...patch,
+  }
+}
+function read(board: Record<string, unknown> = {}, patch: Record<string, unknown> = {}): BoardRead {
+  const value = readBoard(raw(board, patch))
+  assert.ok(value)
+  return value
+}
+
+test('text is centered, wrapped at words and always a whole frame', () => {
+  assert.equal(HELLO.length, 132)
+  assert.equal(rows(HELLO)[2], '       MADE UP        ')
+  const long = layoutText('one two three four five six seven')
+  assert.deepEqual(rows(long.frame).map(row => row.trim()).filter(Boolean), ['ONE TWO THREE FOUR', 'FIVE SIX SEVEN'])
+  assert.deepEqual(rows(layoutText('x'.repeat(25)).frame).map(row => row.trim()).filter(Boolean), ['X'.repeat(22), 'XXX'])
+  assert.deepEqual(rows(layoutText('a\n\nb').frame).map(row => row.trim()), ['', 'A', '', 'B', '', ''])
+  for (const text of ['', '   ', '\n\n']) assert.deepEqual(layoutText(text), { frame: BLANK, over: 0, missing: [] })
+})
+
+test('a border takes the edge and leaves twenty by four', () => {
+  const { frame, over } = layoutText('1\n2\n3\n4\n5', 'e')
+  assert.equal(over, 1)
+  assert.equal(rows(frame)[0], 'e'.repeat(22))
+  assert.equal(rows(frame)[5], 'e'.repeat(22))
+  for (const row of rows(frame).slice(1, 5)) assert.match(row, /^e {9}\d {10}e$/)
+  assert.equal(layoutText('hi', 'z').frame, layoutText('hi').frame)
+  assert.equal(layoutText('1\n2\n3\n4\n5\n6').over, 0)
+  assert.equal(layoutText('1\n2\n3\n4\n5\n6\n7').over, 1)
+})
+
+test('typed text can never become a colour tile and lost characters are named', () => {
+  assert.doesNotMatch(layoutText('abcdefgh').frame, /[a-h]/)
+  assert.deepEqual(layoutText('Café “ok” it’s—fine…').missing, [])
+  assert.equal(layoutText('Café “ok”').frame.trim(), 'CAFE "OK"')
+  const odd = layoutText('{sensor.made_up} 🎉🎉')
+  assert.deepEqual(odd.missing, ['{', '_', '}', '🎉'])
+  for (const text of ['🎉', 'ß', '½', '\u0000', '<b>', '😀'.repeat(50), 'İ']) assert.ok(isFrame(layoutText(text).frame), text)
+})
+
+test('painting changes one cell on the board only', () => {
+  assert.equal(paint(BLANK, 23, 'a').indexOf('a'), 23)
+  assert.equal(paint(paint(BLANK, 23, 'a'), 23, ' '), BLANK)
+  for (const [at, cell] of [[-1, 'a'], [132, 'a'], [1.5, 'a'], [NaN, 'a'], [0, 'A'], [0, 'i'], [0, 'ab'], [0, '']] as const) assert.equal(paint(BLANK, at, cell), BLANK)
+  const box = { left: 100, top: 50, width: 220, height: 60 }
+  assert.equal(cellAt(100, 50, box), 0)
+  assert.equal(cellAt(319, 109, box), 131)
+  for (const [x, y] of [[99, 50], [320, 50], [100, 49], [100, 110]]) assert.equal(cellAt(x, y, box), -1)
+  assert.equal(cellAt(0, 0, { left: 0, top: 0, width: 0, height: 0 }), -1)
+})
+
+test('a reading missing anything the controls rest on gives none', () => {
+  const good = read()
+  assert.equal(good.can('send'), true)
+  assert.equal(good.can('art'), false)
+  assert.equal(good.autos[0].next, 1800000000000)
+  for (const bad of [null, [], {}, raw({ rev: 'x' }), raw({ sleeping: 'no' }), raw({ manual: undefined }), raw({}, { autos: {} }), raw({}, { autos: [{}] }), raw({}, { grants: null })]) {
+    assert.equal(readBoard(bad), undefined)
+  }
+  assert.equal(read({ frame: 'broken' }).board.frame, undefined)
+  assert.equal(read({}, { library: null }).library, undefined)
+  assert.equal(readPage({ category: 'art', page: 0, pages: 1, items: [{ item: 'raw-id', name: 'x', rating: 0 }] }), undefined)
+  assert.equal(readPage({ category: 'art', page: 0, pages: 1, items: [{ item: token('d'), name: 'x', rating: 0, frame: null, live: false }] })?.items[0].frame, undefined)
+})
+
+test('only a reading that shows the change is success', () => {
+  const before = read()
+  assert.equal(showsSent(before, HELLO)(read({ manual: true, frame: HELLO })), true)
+  // Another person's message, and an automation that happens to show the same cells.
+  assert.equal(showsSent(before, HELLO)(read({ manual: true })), false)
+  assert.equal(showsSent(before, HELLO)(read({ frame: HELLO })), false)
+  const held = read({ manual: true, frame: HELLO })
+  assert.equal(showsSent(held, HELLO)(held), false)
+  assert.equal(showsSent(read({ frame: HELLO }), HELLO)(held), true)
+  assert.equal(showsSent(held)(read({ manual: true, frame: null })), false)
+  assert.equal(showsSent(held)(held), false)
+  assert.equal(showsSent(held)(read({ manual: true })), true)
+  assert.equal(showsAuto(before, 'clock')(before), false)
+  assert.equal(showsAuto(before, 'clock')(read({ frame: HELLO })), true)
+  assert.equal(showsAuto(before, 'weather')(read({ frame: HELLO })), false)
+  assert.equal(showsAuto(before, 'weather')(read({ source: 'weather' })), true)
+  const art = { token: token('f'), subject: 'kite', frame: HELLO }
+  assert.equal(hasArt(before)(read({}, { art })), true)
+  assert.equal(hasArt(read({}, { art }))(read({}, { art })), false)
+  assert.equal(isSet('weather', { time_list: ['15:00', '07:30'], ttl_minutes: 60 }, true)(before), true)
+  assert.equal(isSet('weather', {}, false)(before), false)
+  assert.equal(isSet('clock', {})(before), false)
+})
+
+test('a write is sent once and then only read', async () => {
+  const sent: string[] = []
+  const replies = [raw(), raw(), raw({ manual: true, frame: HELLO })]
+  const ask = async (body: Record<string, unknown>) => {
+    sent.push(String(body.op))
+    return body.op === 'read' ? replies.shift() : { status: 'sent' }
+  }
+  const outcome = await settle(ask, { op: 'send' }, showsSent(read(), HELLO), [1, 1, 1, 1], alive, now)
+  assert.equal(outcome.done, true)
+  assert.deepEqual(sent, ['send', 'read', 'read', 'read'])
+})
+
+test('an answer that was lost is looked for and never repeated', async () => {
+  for (const [landed, done] of [[true, true], [false, false]]) {
+    const sent: unknown[] = []
+    const outcome = await settle(async body => {
+      sent.push(body.op)
+      if (body.op !== 'read') throw new Error('timeout')
+      return landed ? raw({ manual: true, frame: HELLO }) : raw()
+    }, { op: 'send' }, showsSent(read(), HELLO), [1, 1], alive, now)
+    assert.equal(outcome.done, done)
+    assert.equal(outcome.code, done ? undefined : 'unconfirmed')
+    assert.equal(sent.filter(op => op === 'send').length, 1)
+  }
+})
+
+test('discard requires an explicitly empty preview and a working art feed', () => {
+  const grants = ['send', 'art']
+  assert.equal(artCleared(read({}, { grants, art: null })), true)
+  assert.equal(artCleared(read({}, { grants: ['send'], art: null })), false)
+  for (const art of [undefined, {}, { token: token('d'), subject: 'kite', frame: HELLO }]) {
+    assert.equal(artCleared(read({}, { grants, art })), false)
+  }
+})
+
+test('a failed repeat send stays unconfirmed while the old manual message is visible', async () => {
+  const held = { manual: true, source: 'manual', frame: HELLO }
+  const requests: unknown[] = []
+  const outcome = await settle(async body => {
+    requests.push(body.op)
+    if (body.op === 'send') throw new Error('unconfirmed')
+    return raw(held)
+  }, { op: 'send' }, showsSent(read(held), HELLO), [1, 1], alive, now)
+  assert.deepEqual([outcome.done, outcome.code], [false, 'unconfirmed'])
+  assert.deepEqual(requests, ['send', 'read', 'read'])
+})
+
+test('a refusal is reported with one fresh reading, and leaving stops the readings', async () => {
+  const sent: unknown[] = []
+  const refused = await settle(async body => {
+    sent.push(body.op)
+    if (body.op !== 'read') throw new Error('conflict')
+    return raw({ manual: true })
+  }, { op: 'send' }, () => true, [1, 1], alive, now)
+  assert.deepEqual([refused.done, refused.code, refused.read?.board.manual, sent], [false, 'conflict', true, ['send', 'read']])
+  let reads = 0
+  const left = await settle(async body => { if (body.op === 'read') reads += 1; return raw() }, { op: 'send' }, () => true, [1, 1], () => false, now)
+  assert.deepEqual([left.done, reads], [false, 0])
+})
+
+test('failures map to plain text without echoing the server', () => {
+  assert.equal(failure(new Error('busy')), 'busy')
+  assert.equal(failure(Object.assign(new Error('Request failed'), { code: 'rejected' })), 'rejected')
+  for (const odd of [new Error('script.private failed'), null, 'conflict', { code: 7 }]) assert.equal(failure(odd), 'unconfirmed')
+  assert.match(explain('unconfirmed'), /before trying again/)
+  assert.equal(explain('constructor'), explain(undefined))
+})
+
+test('requests run one at a time and a failure does not hold the next', async () => {
+  let open = 0
+  const order: unknown[] = []
+  const ask = serial(async body => {
+    assert.equal(open++, 0)
+    await new Promise(resolve => setTimeout(resolve, 1))
+    open -= 1
+    order.push(body.op)
+    if (body.op === 'b') throw new Error('busy')
+    return body.op
+  })
+  const results = await Promise.allSettled(['a', 'b', 'c'].map(op => ask({ op })))
+  assert.deepEqual(results.map(({ status }) => status), ['fulfilled', 'rejected', 'fulfilled'])
+  assert.deepEqual(order, ['a', 'b', 'c'])
+})
+
+test('a reading waits for another screen, and a write never does', async () => {
+  const sent: unknown[] = []
+  const ask = serial(async body => {
+    sent.push(body.op)
+    if (sent.length < 3 || body.op === 'send') throw new Error('busy')
+    return body.op
+  }, now)
+  assert.equal(await ask({ op: 'read' }), 'read')
+  await assert.rejects(ask({ op: 'send' }), /busy/)
+  assert.deepEqual(sent, ['read', 'read', 'read', 'send'])
+})
+
+test('settings keep to the gateway bounds and send only what changed', () => {
+  const [auto] = read().autos
+  assert.deepEqual(settingsChanges(auto, { ...auto.settings, ttl_minutes: 5, private: 1 }), { ttl_minutes: 5 })
+  assert.deepEqual(settingsChanges(auto, { ...auto.settings, time_list: ['15:00', '07:30'] }), {})
+  assert.equal(settingsProblem(auto.settings), '')
+  const wrong: Record<string, Setting>[] = [{ ttl_minutes: NaN }, { ttl_minutes: 0 }, { ttl_minutes: 1.5 }, { min_stars: 6 }, { time_list: [] }, { time_list: [''] }, { time_list: ['07:30', '07:30'] }, { frequency_min_minutes: 9, frequency_max_minutes: 8 }]
+  for (const bad of wrong) {
+    assert.notEqual(settingsProblem(bad), '', JSON.stringify(bad))
+  }
+  // The gateway's own table: every setting it accepts has a label here with the same bounds.
+  const gateway = readFileSync(new URL('../../gateway/panel_gateway/board_actions.py', import.meta.url), 'utf8')
+  for (const [key, { min, max }] of Object.entries(SETTINGS)) {
+    const bounds = min === undefined ? key === 'time_list' ? '' : 'None' : max === 1440 ? '_MINUTES' : `(${min}, ${max})`
+    assert.ok(gateway.includes(bounds ? `"${key}": ${bounds}` : `"${key}"`), key)
+  }
+})

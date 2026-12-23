@@ -1,9 +1,28 @@
 <script lang="ts">
-  import { lunchMonth, lunchWeek, STATUS_LABEL, type LunchCell } from '../core/school-view.ts'
+  import { untrack } from 'svelte'
+  import {
+    lunchChoice, lunchMonth, lunchMonthLabel, lunchWeek, STATUS_LABEL, type LunchAccess, type LunchCell, type LunchIntent,
+  } from '../core/school-view.ts'
   import type { LunchDay, LunchMenus } from '../core/view-model.ts'
 
-  // Read-only: every date shown is already in the entry. Browsing sends nothing.
-  let { menus, key, label, now }: { menus: LunchMenus; key: string; label: string; now: number } = $props()
+  let { menus, key, label, now, request }: {
+    menus: LunchMenus
+    key: string
+    label: string
+    now: number
+    request?: (intent: LunchIntent) => Promise<LunchAccess>
+  } = $props()
+
+  let access = $state.raw<LunchAccess>()
+  let pending = $state.raw('')
+  let feedback = $state.raw('')
+  let indices = $state.raw<number[]>([])
+  const controls = $derived(request && access)
+  const choices = $derived(controls?.choices)
+  const busy = $derived(!!pending && pending !== 'read')
+  const changed = $derived(choices?.some((choice, index) => choice.selected !== indices.includes(index)))
+  const current = $derived(choices?.filter(choice => choice.selected).length === menus.schools.length &&
+    menus.schools.every(item => choices?.some(choice => choice.selected && choice.title === item.title)))
 
   // Local choices survive refreshes and go away with the sheet.
   let tab = $state.raw('')
@@ -12,11 +31,67 @@
 
   const school = $derived(menus.schools.find((item) => item.title === tab))
   const week = $derived(lunchWeek(menus, now))
-  const month = $derived(school && lunchMonth(menus, school, now, pickedMonth, pickedDate))
+  const publication = $derived(school?.status === 'normal' ? controls?.months.find(item => item.title === school.title) : undefined)
+  const month = $derived(school && lunchMonth(menus, school, now, pickedMonth, pickedDate, publication?.month))
   const stale = $derived(menus.schools.filter((item) => item.status === 'stale').map((item) => item.title))
   const missing = $derived(menus.schools.filter((item) => item.status === 'unavailable').map((item) => item.title))
 
+  // A live replacement can carry another display's new month links. Refresh
+  // them without reopening an editor, overwriting a draft or retrying a write.
+  let previousMenus: LunchMenus | undefined
+  $effect(() => {
+    if (menus === previousMenus) return
+    const opening = !previousMenus
+    previousMenus = menus
+    untrack(() => {
+      if (request && (opening || (access && !choices))) void run({ op: 'read' })
+    })
+  })
+
+  async function run(intent: LunchIntent) {
+    if (!request || pending) return
+    pending = intent.op
+    feedback = ''
+    try {
+      const result = await request(intent)
+      if (!request) return
+      const editor = intent.op === 'settings' || intent.op === 'save'
+      if (typeof result?.revision !== 'string' || !result.revision || !Array.isArray(result.months) ||
+        result.months.some(item => typeof item.previous !== 'boolean' || typeof item.next !== 'boolean' ||
+          !/^(?!0000)\d{4}-(?:0[1-9]|1[0-2])$/.test(item.month)) || (!editor && result.choices)) throw new Error()
+      if (editor) {
+        if (!Array.isArray(result.choices) || !result.choices.length || result.choices.length > 32 ||
+          result.choices.some(item => typeof item.title !== 'string' || !item.title.trim() || item.title.length > 80 ||
+            typeof item.selected !== 'boolean') ||
+          new Set(result.choices.map(item => item.title)).size !== result.choices.length) throw new Error()
+        indices = result.choices.flatMap((choice, index) => choice.selected ? [index] : [])
+        if (!indices.length) throw new Error()
+        tab = ''
+        if (intent.op === 'save') feedback = 'Schools saved.'
+      } else if (intent.op === 'month') {
+        const updated = result.months.find(item => item.title === intent.school)
+        if (!updated) throw new Error()
+        browse(updated.month)
+      }
+      access = result
+    } catch {
+      access = undefined
+      if (intent.op === 'settings') feedback = 'School settings are unavailable. Reopen Lunch to check.'
+      if (intent.op === 'save') feedback = 'Could not confirm your school selection. Reopen Lunch to check.'
+      if (intent.op === 'month') feedback = 'Could not confirm the new menu. Reopen Lunch to check.'
+    } finally {
+      pending = ''
+    }
+  }
+
+  function toggle(index: number) {
+    indices = lunchChoice(indices, index)
+    feedback = ''
+  }
+
   function open(title: string) {
+    if (access?.choices) access = { revision: access.revision, months: access.months }
+    feedback = ''
     tab = title
     pickedMonth = pickedDate = undefined
   }
@@ -58,14 +133,39 @@
 {/if}
 
 <div class="lunch-tabs" role="group" aria-label="Views for {label}" data-testid="lunch-tabs-{key}">
-  <button type="button" class="chip" class:tint={!school} aria-pressed={!school} onclick={() => open('')}>This Week</button>
+  <button type="button" class="chip" class:tint={!school && !choices} aria-pressed={!school && !choices}
+    disabled={busy} onclick={() => open('')}>This Week</button>
   {#each menus.schools as item (item.title)}
     <button type="button" class="chip" class:tint={school === item} aria-pressed={school === item}
-      onclick={() => open(item.title)}>{item.title}</button>
+      disabled={busy} onclick={() => open(item.title)}>{item.title}</button>
   {/each}
+  {#if controls}
+    <button type="button" class="chip" class:tint={!!choices} aria-pressed={!!choices} data-testid="lunch-settings-{key}"
+      disabled={!!pending} onclick={() => { if (!choices || !current) void run({ op: 'settings' }) }}>Settings</button>
+  {/if}
 </div>
 
-{#if !school}
+{#if feedback || busy}
+  <p role="status">{feedback || (pending === 'save' ? 'Saving schools…' : pending === 'month' ? 'Loading menu…' : 'Loading schools…')}</p>
+{/if}
+
+{#if controls && choices}
+  <fieldset class="lunch-settings" disabled={!!pending || !current}>
+    <legend>Schools</legend>
+    <p>Choose at least one school. Saving changes the lunch menus on all displays.</p>
+    {#each choices as choice, index (choice.title)}
+      {@const checked = indices.includes(index)}
+      <label>
+        <input type="checkbox" checked={checked} disabled={checked && indices.length === 1}
+          onchange={() => toggle(index)} />
+        {choice.title}
+      </label>
+    {/each}
+    <button type="button" class="chip tint" disabled={!changed || !indices.length} data-testid="lunch-save-{key}"
+      onclick={() => run({ op: 'save', revision: controls.revision, indices })}>Save schools</button>
+  </fieldset>
+  {#if !current && !pending}<p role="status">The school list changed. Tap Settings to see the latest selection.</p>{/if}
+{:else if !school}
   <div class="lunch-week" role="table" aria-label="{label}, Monday to Friday" data-testid="lunch-week-{key}" data-target={menus.target}>
     <div class="lunch-line lunch-head" role="row">
       <span role="columnheader"><span class="lunch-hidden">School</span></span>
@@ -87,13 +187,27 @@
       </div>
     {/each}
   </div>
-{:else if month}
+{:else if controls && publication && (publication.previous || publication.next)}
+  <div class="lunch-more" role="group" aria-label="Load another published menu">
+    <span>Load a menu for all displays</span>
+    {#each ['previous', 'next'] as direction (direction)}
+      {@const previous = direction === 'previous'}
+      <button type="button" class="chip" data-testid="lunch-load-{direction}-{key}"
+        disabled={!!pending || !(previous ? publication.previous : publication.next)}
+        onclick={() => run({ op: 'month', revision: controls.revision, school: school.title, direction: previous ? 'previous' : 'next' })}>
+        {previous ? 'Before' : 'After'} {lunchMonthLabel(publication.month)}
+      </button>
+    {/each}
+  </div>
+{/if}
+
+{#if !choices && school && month}
   <div class="lunch-months">
     <button type="button" class="chip" data-testid="lunch-previous-{key}" aria-label="Previous month"
-      disabled={!month.previous} onclick={() => browse(month.previous)}>‹</button>
+      disabled={!month.previous || pending === 'month'} onclick={() => browse(month.previous)}>‹</button>
     <p class="school-heading" aria-live="polite" data-testid="lunch-month-{key}" data-month={month.month}>{month.label}</p>
     <button type="button" class="chip" data-testid="lunch-next-{key}" aria-label="Next month"
-      disabled={!month.next} onclick={() => browse(month.next)}>›</button>
+      disabled={!month.next || pending === 'month'} onclick={() => browse(month.next)}>›</button>
   </div>
   <div class="lunch-month" class:weekend={month.weekdays.length === 7} role="group" aria-label="{month.label} for {school.title}">
     {#each month.weekdays as name (name)}
@@ -129,15 +243,22 @@
       <div class="school-text">{@render menu(month.shown.day, school.status)}</div>
     </div>
   </section>
-{:else}
+{:else if !choices && school}
   <p class="school-none">No dated menus reported for {school.title}.</p>
 {/if}
 
 <style>
-  .lunch-tabs, .lunch-months { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap); }
+  .lunch-settings { border: 0; padding: 0; margin: 0; min-width: 0; }
+  .lunch-settings legend { font: var(--label); }
+  .lunch-settings label { display: flex; align-items: center; gap: var(--gap); min-height: 52px; overflow-wrap: anywhere; }
+  .lunch-settings input { width: 24px; height: 24px; accent-color: var(--primary); flex-shrink: 0; }
+  .lunch-settings button { margin-top: var(--gap); }
+  .lunch-more { border-bottom: 1px solid var(--line); padding-bottom: var(--gap); }
+  .lunch-more span { flex: 1 1 12rem; }
+  .lunch-tabs, .lunch-months, .lunch-more { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap); }
   .lunch-tabs .chip { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-  .lunch-tabs .chip:not(.tint), .lunch-months .chip { background: var(--high); }
-  .lunch-months .chip:disabled { opacity: 0.4; }
+  .lunch-tabs .chip:not(.tint), .lunch-months .chip, .lunch-more .chip { background: var(--high); }
+  .chip:disabled { opacity: 0.4; }
   .lunch-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .lunch-week { border: 1px solid var(--line); border-radius: var(--control); overflow: hidden; }
   .lunch-line { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }

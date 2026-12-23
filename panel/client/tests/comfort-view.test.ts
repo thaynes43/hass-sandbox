@@ -304,7 +304,7 @@ test('comfort readings stay independent of optional device controls, timers and 
     'StyleDirective', 'SpreadAttribute',
   ])
   for (const [file, text, fragment, expectedComponents] of [
-    [VIEW, source, ast.fragment, ['DeviceActions', 'FactCard', 'Facts', 'Icon']],
+    [VIEW, source, ast.fragment, ['ClimateRange', 'DeviceActions', 'FactCard', 'Facts', 'Icon']],
     ['FactCard.svelte', factCard, parse(factCard, { filename: 'FactCard.svelte', modern: true }).fragment, ['Facts']],
     ['Facts.svelte', facts, parse(facts, { filename: 'Facts.svelte', modern: true }).fragment, []],
   ] as const) {
@@ -323,13 +323,15 @@ test('comfort readings stay independent of optional device controls, timers and 
     // The arrow on the Back button is drawn by the shell's icon component. Nothing else of the shell is used.
     const script = text.slice(0, text.indexOf('</script>')).replace("import Icon from '../shell/Icon.svelte'", '')
     assert.doesNotMatch(script, /shell\/|runtime|fetch|WebSocket|setTimeout|setInterval|Date\.now|callService|\$effect/, file)
-    assert.equal(script.match(/\$state/g)?.length ?? 0, file === VIEW ? 1 : 0, file)
+    assert.equal(script.match(/\$state/g)?.length ?? 0, file === VIEW ? 3 : 0, file)
     assert.doesNotMatch(text, /°[FC]|fahrenheit|celsius/i, file)
   }
   assert.deepEqual([...elements].sort(), ['article', 'button', 'dd', 'div', 'dl', 'dt', 'h2', 'p', 'section', 'span'])
   assert.deepEqual([...attributes].sort(), ['aria-label', 'class', 'data-testid', 'data-tone', 'onclick', 'role', 'type'])
   assert.match(source, /<div class="comfort" data-testid="climate-detail">/)
-  assert.ok(source.includes("{#if import.meta.env.VITE_PANEL_CONTROLS === '1'}<DeviceActions entry={zone.entry} />{/if}"))
+  assert.ok(source.includes("{#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !stale}"))
+  assert.ok(source.includes('link && link.allowed(zone.entry) && range && matches(zone.entry, range)'))
+  assert.ok(source.includes('<DeviceActions entry={zone.entry} />'))
   // Once in the list and once on its own. The two are never mounted together.
   assert.equal(source.match(/<article class="card fact" data-testid="detail-\{zone\.entry\.key\}"[^>]*>\s*(?:<div class="climate-head">\s*)?<h2>\{zone\.entry\.label\}<\/h2>/g)?.length, 2)
   assertFactCard(source, /<FactCard entry=\{sensor\} \{now\} reading=\{sensorReading\(sensor, now\)\} \/>/)
@@ -365,5 +367,5 @@ test('mounted from the production detail, the view holds the Home and idle guard
   const detail = files.get(DETAIL) ?? ''
   assert.ok(detail.includes('<ClimateDetail {entries} now={$now} stale={!!bannerText($live)} />'))
   const without = detail.replace("void import('./ClimateDetail.svelte')", 'void Promise.resolve()')
-  assert.equal(coverage.homeTemplatesInspected, inspectPanel(new Map(files).set(DETAIL, without)).coverage.homeTemplatesInspected + 1)
+  assert.equal(coverage.homeTemplatesInspected, inspectPanel(new Map(files).set(DETAIL, without)).coverage.homeTemplatesInspected + 2)
 })

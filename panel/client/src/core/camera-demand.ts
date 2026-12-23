@@ -8,6 +8,12 @@ export function cameraEntries(entries: readonly Entry[]) {
   return entries.filter(e => e.group === 'cameras' && e.kind === 'camera').slice(0, 9)
 }
 
+// One existing Home wall key only. Never substitute a similarly named camera.
+export function garageCamera(entries: readonly Entry[]) {
+  const marked = cameraEntries(entries).filter(e => e.garageCamera)
+  return marked.length === 1 ? marked[0] : undefined
+}
+
 export function cameraDemand(rows: readonly Entry[], live: ReadOnlySessionState, epoch: number | null, visible: boolean) {
   if (!visible || !epoch || epoch !== live.epoch || live.viewId !== 'home' || bannerText(live)) return ''
   return rows.filter(e => e.state && describe(e, 0).tone !== 'na').map(e => e.key).join()

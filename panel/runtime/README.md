@@ -21,6 +21,8 @@ Set these values explicitly in the deployment environment.
 | `PANEL_BINDINGS_FILE` | Absolute path to the private connected-policy bindings JSON. |
 | `PANEL_ADMISSION` | `token` (default) or `lan` (read-only by default). |
 | `PANEL_DISPLAYS_FILE` | Absolute path to a private JSON object mapping each token digest or LAN address to a unique display ID. By default all displays use the read-only `everyday` profile. |
+| `PANEL_CARD_ACTIONS` | Set to `1` for Home card actions. Requires LAN controls and the current display session on Home. |
+| `PANEL_GARAGE_STOP` | Set to `1` to include confirmed Stop actions for the two mapped garage covers. Requires existing entry controls. |
 | `PANEL_PHOTO_SETTINGS` | Optional. Set to `1` only for the controls build and its admitted display addresses. |
 | `PANEL_CONTROLS_FILE` | Optional absolute path to the private grants file for the LAN controls client. |
 | `PANEL_DIST_DIR` | Absolute path to the built client directory containing `index.html`, `version.json`, and `assets/`. |
@@ -75,7 +77,7 @@ Office scenes and spa source before validating grants. Missing, ambiguous or
 unexpected source rows prevent startup. Scene activation confirms a reported
 activation time. It does not prove physical travel.
 
-To disable control, unset `PANEL_PHOTO_SETTINGS`, remove the controls file setting and select `/app/dist`
+To disable control, unset `PANEL_CARD_ACTIONS`, `PANEL_GARAGE_STOP` and `PANEL_PHOTO_SETTINGS`, remove the controls file setting and select `/app/dist`
 in the same rollout. The original display map and Home Assistant credential
 remain unchanged. Verify zero actions and check the live read-only views.
 OP1378 adds a separate, default-off Photos editor. It requires the LAN controls

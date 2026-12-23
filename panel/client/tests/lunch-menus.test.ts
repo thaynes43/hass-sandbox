@@ -4,7 +4,7 @@ import test from 'node:test'
 import type { Component } from 'svelte'
 import { compile } from 'svelte/compiler'
 import { render } from 'svelte/server'
-import { lunchMonth, lunchWeek } from '../src/core/school-view.ts'
+import { lunchChoice, lunchMonth, lunchWeek, type LunchAccess } from '../src/core/school-view.ts'
 import { readView, type LunchMenus } from '../src/core/view-model.ts'
 
 // Synthetic menus only. Wednesday 2031-10-29 10:00 in New York is 14:00 UTC.
@@ -123,15 +123,21 @@ const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf
 const source = read('../src/views/LunchDetail.svelte')
 
 /** The component's own server render. `tab` stands in for a tap on that school. */
-async function drawn(menus: LunchMenus, tab = ''): Promise<string> {
+async function drawn(menus: LunchMenus, tab = '', access?: LunchAccess, indices: number[] = []): Promise<string> {
   const start = "let tab = $state.raw('')"
   assert.ok(source.includes(start))
-  const { js, warnings } = compile(source.replace(start, `let tab = $state.raw(${JSON.stringify(tab)})`), { filename: 'LunchDetail.svelte', generate: 'server' })
+  // SSR cannot mount or request data. Seed the exact result of the granted read
+  // to check presentation separately from the gateway tests.
+  const seeded = source.replace(start, `let tab = $state.raw(${JSON.stringify(tab)})`)
+    .replace('$state.raw<LunchAccess>()', `$state.raw<LunchAccess>(${JSON.stringify(access)})`)
+    .replace('$state.raw<number[]>([])', `$state.raw<number[]>(${JSON.stringify(indices)})`)
+  const { js, warnings } = compile(seeded, { filename: 'LunchDetail.svelte', generate: 'server' })
   assert.deepEqual(warnings, [])
   const code = js.code.replace(/from '(svelte[^']*|\.\.[^']*)'/g, (_, name: string) =>
     `from '${name.startsWith('.') ? new URL(name, new URL('../src/views/', import.meta.url)).href : import.meta.resolve(name)}'`)
   const module = await import(`data:text/javascript,${encodeURIComponent(code)}`) as { default: Component<Record<string, unknown>> }
-  return render(module.default, { props: { menus, key: 'menu', label: 'Lunch', now: NOW } }).body
+  const request = access ? () => assert.fail('Rendering must not send a command') : undefined
+  return render(module.default, { props: { menus, key: 'menu', label: 'Lunch', now: NOW, request } }).body
     .replaceAll(/<!--[\s\S]*?-->/g, '').replaceAll(/\s+/g, ' ')
 }
 const words = (html: string) => html.replaceAll(/<[^>]+>/g, ' ').replaceAll(/\s+/g, ' ')
@@ -162,9 +168,68 @@ test('a school tab draws its month, disables months it does not hold and reads o
   assert.match(await drawn(MENUS, 'Gone'), /data-testid="lunch-week-menu"/)
 })
 
-test('browsing is local: the view has no action, relay or fetch path', () => {
+test('local browsing stays available without controls and the view has no direct relay path', async () => {
+  const viewer = await drawn(MENUS, 'North')
+  assert.doesNotMatch(viewer, /lunch-load-|lunch-settings-|lunch-save-|type="checkbox"/)
+  assert.match(viewer, /lunch-next-menu/)
+  const browse = source.match(/function browse[^{]+\{[^}]+\}/)?.[0]
+  assert.ok(browse)
+  assert.doesNotMatch(browse, /run\(|request\(/)
   assert.doesNotMatch(source, /fetch|callService|relay|session|send\(/)
   const detail = read('../src/views/SchoolDetail.svelte')
   assert.match(detail, /\{#if entry\.lunchMenus\}\s*<LunchDetail menus=\{entry\.lunchMenus\}/)
   assert.match(detail, /\{#if board && !entry\.lunchMenus\}/)
+})
+
+test('a local draft can switch to another school but never remove the last one', () => {
+  const was = [1]
+  assert.deepEqual(lunchChoice(was, 1), [1])
+  const both = lunchChoice(was, 0)
+  assert.deepEqual(both, [0, 1])
+  assert.deepEqual(lunchChoice(both, 1), [0])
+  assert.deepEqual(was, [1])
+  assert.deepEqual(both, [0, 1])
+})
+
+test('a newly published month is addressable even before the first dated menu arrives', () => {
+  const base = { ...NORTH, days: NORTH.days.slice(0, 4) }
+  const shown = lunchMonth(MENUS, base, NOW, '2032-02', undefined, '2032-02')
+  assert.equal(shown?.month, '2032-02')
+  assert.equal(shown?.previous, '2031-10')
+  assert.equal(shown?.shown.day, undefined)
+  assert.equal(lunchMonth(MENUS, base, NOW, '2032-02', undefined, '2032-13')?.month, '2031-10')
+  assert.equal(lunchMonth(MENUS, base, NOW, '2032-02')?.month, '2031-10')
+})
+
+const ACCESS: LunchAccess = {
+  revision: 'revision',
+  months: [{ title: 'North', month: '2031-10', previous: true, next: false }],
+}
+
+test('published links belong to the selected school and are separate from local month arrows', async () => {
+  const granted = await drawn(MENUS, 'North', ACCESS)
+  assert.match(granted, /lunch-settings-menu/)
+  assert.match(granted, /Before October 2031/)
+  assert.doesNotMatch(granted, /data-testid="lunch-load-previous-menu"[^>]*disabled/)
+  assert.match(granted, /data-testid="lunch-load-next-menu"[^>]*disabled/)
+  assert.match(granted, /data-testid="lunch-previous-menu"[^>]*disabled/)
+  assert.doesNotMatch(granted, /data-testid="lunch-next-menu"[^>]*disabled/)
+  assert.doesNotMatch(await drawn(MENUS, 'South', ACCESS), /lunch-load-/)
+  assert.doesNotMatch(granted, /type="checkbox"/)
+})
+
+test('only Settings lists other eligible schools and requires an explicit change to save', async () => {
+  const menus = { ...MENUS, schools: [NORTH] }
+  const editor = { ...ACCESS, choices: [{ title: 'North', selected: true }, { title: 'South', selected: false }] }
+  const html = await drawn(menus, '', editor, [0])
+  assert.match(html, /<input[^>]*disabled[^>]*> North/)
+  assert.match(html, /<input[^>]*> South/)
+  assert.match(html, /<button[^>]*disabled[^>]*data-testid="lunch-save-menu"/)
+  assert.doesNotMatch(html, /lunch-week-menu|lunch-load-|lunch-month-menu/)
+  const changed = await drawn(menus, '', editor, [0, 1])
+  assert.doesNotMatch(changed, /<button[^>]*disabled[^>]*data-testid="lunch-save-menu"/)
+  assert.match(changed, /Save schools/)
+  const stale = await drawn({ ...menus, schools: [SOUTH] }, '', editor, [0, 1])
+  assert.match(stale, /<fieldset[^>]*disabled/)
+  assert.match(stale, /The school list changed/)
 })

@@ -8,8 +8,8 @@
     "test": "node --test --test-concurrency=1",
     "build": "vite build",
     "build:controls": "VITE_PANEL_CONTROLS=1 vite build --outDir dist-controls",
-    "check:controls": "node scripts/check-bundle.mjs --controls --packaged-limit=170000",
-    "check:bundle": "node scripts/check-bundle.mjs"
+    "check:controls": "node scripts/check-bundle.mjs --controls --packaged-limit=235000",
+    "check:bundle": "node scripts/check-bundle.mjs --packaged-limit=180000"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

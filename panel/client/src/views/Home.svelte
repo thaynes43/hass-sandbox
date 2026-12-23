@@ -1,10 +1,10 @@
 <script lang="ts">
+  import { tick, untrack } from 'svelte'
   import { EVERYDAY_LAYOUT, leadingPlaces } from '../core/layout.ts'
   import { showsReadings } from '../core/status.ts'
   import ModuleSlot from '../shell/ModuleSlot.svelte'
   import { featureLoader } from '../shell/registry.ts'
   import { arrange, detail, homeView as view, route, session, slotOrder } from '../shell/runtime.ts'
-  import Detail from './Detail.svelte'
   import StatePane from './StatePane.svelte'
 
   let { slotId }: { slotId: string } = $props()
@@ -20,6 +20,32 @@
   const ready = $derived(showsReadings($live, 'home') && $live.requestedViewId === 'home')
   const shown = $derived($view.viewId === 'home' && (!$live.denied) &&
     (showsReadings($live, 'home') || ($live.available && !$live.stale && $live.epoch !== null)))
+
+  // The time switch changes the active group in place. Load once for the
+  // whole visit and capture focus before the card becomes inert.
+  const opening = $derived(shown && !!$detail && $route.kind === 'home' && ready)
+  let Detail = $state.raw<typeof import('./Detail.svelte').default>()
+  let failed = $state(false)
+  $effect.pre(() => {
+    if (!opening) return
+    const opener = document.activeElement as globalThis.HTMLElement
+    const epoch = untrack(() => $live.epoch)
+    let active = true
+    void import('./Detail.svelte').then(module => {
+      if (!active) return
+      // Never open controls for a session that replaced the one tapped.
+      if (epoch !== $live.epoch) failed = true
+      else Detail = module.default
+    }, () => { if (active) failed = true })
+    return () => {
+      active = false
+      Detail = undefined
+      failed = false
+      void tick().then(() => {
+        if (opener?.isConnected && !opener.closest('[inert]')) opener.focus({ preventScroll: true })
+      })
+    }
+  })
 </script>
 
 <section
@@ -33,8 +59,17 @@
   {#if !shown}
     {#if $route.kind === 'home'}<StatePane label="Home" />{/if}
   {:else}
-    {#if $detail && $route.kind === 'home' && ready}
-      <Detail />
+    {#if opening}
+      {#if Detail}
+        <Detail />
+      {:else}
+        <div class="detail">
+          <div class="line">
+            <button type="button" class="chip" onclick={() => detail.set(null)}>Back to Home</button>
+            <span role="status">{failed ? 'Could not open this card. Return Home and try again.' : 'Opening…'}</span>
+          </div>
+        </div>
+      {/if}
     {/if}
     <!-- The three lanes are in reading order. kitchen.css sets each place on the four columns. -->
     <div class="wide" inert={!!$detail || !ready}>

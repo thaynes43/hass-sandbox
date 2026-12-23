@@ -1,0 +1,430 @@
+"""Synthetic HA responses only. No services, credentials or external I/O."""
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import datetime
+from types import SimpleNamespace
+from typing import Any, cast
+
+import pytest
+
+from panel_gateway import calendar_actions
+from panel_gateway.calendar_actions import SERVICES, _handle
+from panel_gateway.calendar_feed import CalendarFetchError
+from panel_gateway.card_context import CardContext
+from panel_gateway.room_power import item_key
+from panel_gateway.upstream import Upstream, UpstreamError
+
+TARGET = "calendar.family"
+SOURCES = {name: (label, f"calendar.{name}") for name, (label, _) in calendar_actions._KEYS.items()}
+TARGETS = frozenset(entity for _, entity in SOURCES.values())
+
+
+def test_only_bind_known_home_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert not calendar_actions.for_home(TARGETS, None).TARGETS
+    monkeypatch.setattr(calendar_actions, "_KEYS", {"family": ("Family", item_key("home", TARGET))})
+    module = calendar_actions.for_home(TARGETS, None)
+    assert module.TARGETS == {TARGET}
+    assert module.FIELDS == {TARGET: frozenset({"supported_features"})}
+    ctx = Context(ROW)
+    with pytest.raises(ValueError, match="^unavailable$"):
+        asyncio.run(module.handle(ctx.card, {"op": "read"}))
+    module = calendar_actions.for_home(TARGETS, ctx)
+    result = asyncio.run(module.handle(ctx.card, {"op": "read"}))
+    assert [source["source"] for source in result["calendars"]] == ["family"]
+
+
+MONTH = {"start": "2026-03-01", "end": "2026-04-01"}
+SLOT = {"start": "2026-03-08", "end": "2026-03-09"}
+ROW = {**SLOT, "uid": "opaque-123", "summary": "Picnic"}
+DRAFT = {**SLOT, "title": "Lunch", "location": "Park", "notes": "Bring drinks"}
+SAVED = {**ROW, "summary": "Lunch", "location": "Park", "description": "Bring drinks"}
+
+
+def rest_event(row: dict[str, Any]) -> dict[str, Any]:
+    event = {**row}
+    for field in ("start", "end"):
+        if isinstance(point := row.get(field), str):
+            event[field] = {"dateTime" if "T" in point else "date": point}
+    return event
+
+
+class FixedClockCard(CardContext):
+    @property
+    def now(self) -> float:
+        return datetime.fromisoformat("2026-04-01T01:00:00Z").timestamp()
+
+
+class Context:
+    """Fake REST transport and HA socket behind the production card context."""
+
+    _limits = SimpleNamespace(service_timeout=3.0)
+    _conn = object()
+    generation = 1
+
+    def __init__(self, *events: dict[str, Any], flags: Any = 7) -> None:
+        self.entity_ids = frozenset({TARGET, "calendar.other"})
+        self.states = {target: "off" for target in self.entity_ids}
+        self.attributes = {TARGET: {"supported_features": flags}}
+        self.card_attributes = self.attributes
+        self.desired = self.subscribed = self.entity_ids
+        self.card = FixedClockCard(
+            cast(Upstream, self), 1, lambda: self.active, TARGETS,
+            {target: frozenset({"supported_features"}) for target in TARGETS}, SERVICES, TARGETS,
+        )
+        self.active = True
+        self.events = list(events)
+        self.after: list[dict[str, Any]] | None = None
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.fail: str | None = None
+        self.expire = False
+
+        self.raw: bytes | None = None
+        self.reply: dict[str, Any] | None = None
+
+    def controllable(self, target: str) -> bool:
+        return self.active and target in self.entity_ids and self.states.get(target) in ("on", "off")
+
+    async def fetch(self, entity_id: str, start: str, end: str) -> bytes:
+        assert self.active and entity_id == TARGET
+        self.calls.append(("GET", {"start": start, "end": end}))
+        if self.fail == "GET":
+            raise CalendarFetchError("private details")
+        if self.expire:
+            self.active = False
+        if self.raw is not None:
+            return self.raw
+        return json.dumps([rest_event(row) for row in self.events]).encode()
+
+    async def _request(self, conn: object, message: dict[str, Any], timeout: float) -> dict[str, Any]:
+        assert self.active and conn is self._conn and timeout == self._limits.service_timeout
+        kind = message["type"]
+        self.calls.append((kind, message))
+        if self.fail == kind:
+            raise UpstreamError("private details")
+        if self.reply is not None:
+            return self.reply
+        if self.after is not None:
+            self.events = self.after
+        result = {"context": {"id": "ack-only"}} if kind == "call_service" else None
+        return {"type": "result", "success": True, "result": result}
+
+    def run(self, **body: Any) -> dict[str, Any]:
+        return asyncio.run(_handle(self.card, body, SOURCES, self))
+
+    def request(self, op: str, index: int = 0) -> dict[str, Any]:
+        view = self.run(op="read")["calendars"][0]
+        revision = (view if op == "create" else view["events"][index])["revision"]
+        self.calls.clear()
+        return {"op": op, "source": view["source"], **MONTH, "revision": revision,
+                **({"confirm": True} if op == "delete" else {"event": DRAFT})}
+
+
+def test_contract_and_local_month() -> None:
+    ctx = Context({**ROW, "start": "2026-03-08T06:30:00Z", "end": "2026-03-08T07:30:00Z"})
+    result = ctx.run(op="read")
+    assert result["today"] == "2026-03-31"
+    assert result["start"] == MONTH["start"] and result["end"] == MONTH["end"]
+    assert ctx.calls == [("GET", {"start": "2026-03-01T00:00:00-05:00", "end": "2026-04-01T00:00:00-04:00"})]
+    assert not ctx.card.dispatched
+    assert len(result["calendars"]) == 1
+    event = result["calendars"][0]["events"][0]
+    assert event["start"] == "2026-03-08T01:30:00-05:00"
+    assert event["end"] == "2026-03-08T03:30:00-04:00"
+    assert TARGET not in json.dumps(result) and ROW["uid"] not in json.dumps(result)
+    assert SERVICES == {("calendar", "create_event")}
+
+
+@pytest.mark.parametrize("body", [
+    {"op": []}, {"op": "read", "source": TARGET}, {"op": "read", "start": True},
+    {"op": "read", **MONTH, "end": "2026-02-29"}, {"op": "read", **MONTH, "end": "2026-03-01"},
+    {"op": "read", **MONTH, "start": "20260301"}, {"op": "read", **MONTH, "end": "2026-04-13"},
+    {"op": "read", "start": "9999-01-01", "end": "9999-01-02"},
+])
+def test_reject_invalid_window_before_read(body: dict[str, Any]) -> None:
+    ctx = Context()
+    with pytest.raises(ValueError, match="^rejected$"):
+        ctx.run(**body)
+    assert not ctx.calls
+
+
+def test_partial_failure_and_unsafe_details() -> None:
+    ctx = Context({**ROW, "description": "https://example.test/private", "location": "sensor.private"},
+                  {**ROW, "uid": "other", "summary": "<script>"})
+    ctx.entity_ids = TARGETS
+    result = ctx.run(op="read", **SLOT)
+    assert [source["available"] for source in result["calendars"]] == [True, False, False]
+    good, hidden = result["calendars"][0]["events"]
+    assert not good["notes"] and not good["location"] and not good["edit"]
+    assert not hidden["title"] and hidden["revision"] is None
+    assert "private" not in json.dumps(result)
+
+
+@pytest.mark.parametrize("row", [
+    {"uid": None}, {"uid": ""}, {"uid": []}, {"uid": " x "}, {"uid": "abc\n"},
+    {"uid": None, "id": "not-a-uid"}, {"rrule": "FREQ=DAILY"}, {"recurring_event_id": "series"},
+    {"recurrence_id": []}, {"recurrence_id": ""}, {"recurrence_id": False},
+])
+def test_incomplete_or_invalid_identity_is_read_only(row: dict[str, Any]) -> None:
+    event = Context({**ROW, **row}).run(op="read")["calendars"][0]["events"][0]
+    assert not event["edit"] and not event["remove"] and event["revision"] is None
+
+
+def test_duplicate_id_never_resolved_by_position_or_title() -> None:
+    ctx = Context(ROW)
+    request = ctx.request("delete")
+    ctx.events.append(SAVED)
+    with pytest.raises(ValueError, match="^conflict$"):
+        ctx.run(**request)
+    assert all(not row["revision"] for row in ctx.run(op="read")["calendars"][0]["events"])
+    assert all(service == "GET" for service, _ in ctx.calls)
+
+
+@pytest.mark.parametrize(("flags", "create", "edit", "remove"), [
+    (1, True, False, False), (2, False, False, True), (4, False, True, False),
+    (-1, False, False, False), (True, False, False, False), ("7", False, False, False),
+])
+def test_independent_feature_bits(flags: object, create: bool, edit: bool, remove: bool) -> None:
+    view = Context(ROW, flags=flags).run(op="read")["calendars"][0]
+    event = view["events"][0]
+    assert (view["create"], event["edit"], event["remove"]) == (create, edit, remove)
+
+
+@pytest.mark.parametrize("patch", [
+    {"confirm": 1}, {"confirm": False}, {"source": TARGET}, {"source": "calendar.other"},
+    {"source": []}, {"revision": True}, {"uid": "opaque-123"}, {"recurrence_id": "injected"},
+    {"service": "delete_event"}, {"op": "update"}, {"event": DRAFT},
+])
+def test_no_direct_ids_or_unconfirmed_delete(patch: dict[str, Any]) -> None:
+    ctx = Context(ROW)
+    request = ctx.request("delete")
+    with pytest.raises(ValueError, match="^rejected$"):
+        ctx.run(**{**request, **patch})
+    assert not ctx.calls
+
+
+@pytest.mark.parametrize("patch", [
+    {"title": None}, {"title": ""}, {"title": "x" * 121}, {"notes": "a\nb"}, {"title": "  "},
+    {"location": "https://example.test"}, {"rrule": "FREQ=DAILY"}, {"start": "2026-03-07T08:00"},
+    {"end": "2026-03-08"}, {"start": "2026-03-08T02:30", "end": "2026-03-08T03:30"},
+    {"start": "2026-11-01T01:30", "end": "2026-11-01T03:30"},
+    {"start": "2026-03-08T09:00Z", "end": "2026-03-08T10:00Z"},
+])
+def test_bad_edit_including_dst_gaps_and_folds(patch: dict[str, Any]) -> None:
+    ctx = Context(ROW)
+    request = ctx.request("edit")
+    with pytest.raises(ValueError, match="^rejected$"):
+        ctx.run(**{**request, "event": {**DRAFT, **patch}})
+    assert not ctx.calls
+
+
+@pytest.mark.parametrize("op", ["create", "edit", "delete"])
+def test_stale_revision_or_expired_epoch_stops_before_write(op: str) -> None:
+    ctx = Context(ROW)
+    request = ctx.request(op)
+    ctx.events = [{**ROW, "description": "Changed"}]
+    with pytest.raises(ValueError, match="^conflict$"):
+        ctx.run(**request)
+    ctx.events = [ROW]
+    ctx.expire = True
+    with pytest.raises(ValueError, match="^unavailable$"):
+        ctx.run(**request)
+    assert [service for service, _ in ctx.calls] == ["GET", "GET"]
+
+
+@pytest.mark.parametrize("op", ["create", "edit", "delete"])
+def test_ack_alone_does_not_confirm_or_retry(op: str) -> None:
+    ctx = Context(ROW)
+    with pytest.raises(ValueError, match="^unconfirmed$"):
+        ctx.run(**ctx.request(op))
+    assert len(ctx.calls) == 3
+    assert ctx.calls[0][0] == ctx.calls[-1][0] == "GET"
+
+
+def test_create_with_exclusive_end_and_no_uid_in_result() -> None:
+    ctx = Context()
+    ctx.after = [{**SAVED, "uid": None}]
+    assert ctx.run(**ctx.request("create")) == {"confirmed": True}
+    assert ctx.calls[1] == ("call_service", {
+        "type": "call_service", "domain": "calendar", "service": "create_event", "target": {"entity_id": TARGET},
+        "service_data": {
+            "start_date": SLOT["start"], "end_date": SLOT["end"], "summary": "Lunch",
+            "location": "Park", "description": "Bring drinks",
+        },
+    })
+    with pytest.raises(ValueError, match="^conflict$"):
+        ctx.run(**ctx.request("create"))
+    assert len(ctx.calls) == 1
+
+
+def test_edit_moves_event_and_checks_same_uid_at_destination() -> None:
+    ctx = Context(ROW)
+    request = ctx.request("edit")
+    request["event"] = {**DRAFT, "start": "2026-06-10T18:00", "end": "2026-06-10T19:00"}
+    event = {**SAVED, "start": "2026-06-10T22:00:00Z", "end": "2026-06-10T23:00:00Z"}
+    ctx.after = [{**event, "uid": "other"}]
+    with pytest.raises(ValueError, match="^unconfirmed$"):
+        ctx.run(**request)
+    ctx.events = [ROW]
+    ctx.after = [event]
+    assert ctx.run(**request) == {"confirmed": True}
+    assert ctx.calls[-2] == ("calendar/event/update", {
+        "type": "calendar/event/update", "entity_id": TARGET, "uid": ROW["uid"],
+        "event": {
+            "summary": "Lunch", "description": "Bring drinks", "location": "Park",
+            "dtstart": "2026-06-10T18:00:00-04:00", "dtend": "2026-06-10T19:00:00-04:00",
+        },
+    })
+    assert ctx.calls[-1][1]["start"] == "2026-06-10T00:00:00-04:00"
+
+
+def test_delete_one_occurrence_only() -> None:
+    first = {**ROW, "rrule": "FREQ=DAILY", "recurrence_id": "20260308"}
+    second = {**ROW, "rrule": "FREQ=DAILY", "recurrence_id": "20260309",
+              "start": "2026-03-09", "end": "2026-03-10"}
+    ctx = Context(first, second)
+    ctx.after = [second]
+    assert ctx.run(**ctx.request("delete")) == {"confirmed": True}
+    assert ctx.calls[1] == ("calendar/event/delete", {
+        "type": "calendar/event/delete", "entity_id": TARGET, "uid": ROW["uid"], "recurrence_id": "20260308",
+    })
+
+
+def test_service_failure_is_sanitized_without_fallback() -> None:
+    ctx = Context(ROW)
+    ctx.fail = "calendar/event/update"
+    with pytest.raises(ValueError, match="^unconfirmed$"):
+        ctx.run(**ctx.request("edit"))
+    assert [service for service, _ in ctx.calls] == ["GET", "calendar/event/update"]
+
+
+def test_unavailable_or_revoked_calendar_never_dispatched() -> None:
+    ctx = Context(ROW)
+    request = ctx.request("delete")
+    ctx.attributes[TARGET]["supported_features"] = 1
+    with pytest.raises(ValueError, match="^rejected$"):
+        ctx.run(**request)
+    ctx.entity_ids = frozenset()
+    with pytest.raises(ValueError, match="^unavailable$"):
+        ctx.run(**request)
+    assert not ctx.calls
+
+
+def test_bad_or_missing_rest_response_never_falls_back_to_a_service() -> None:
+    ctx = Context(ROW)
+    request = ctx.request("delete")
+    raw = json.dumps([rest_event(ROW)]).encode()
+    for body in (
+        raw.replace(b'"uid":', b'"uid":"other","uid":'),
+        raw.replace(b'"date":', b'"dateTime":'),
+        raw.replace(b'"summary":', b'"value":NaN,"summary":'),
+        b'{"events":[]}', b'[null]', b'\xff', b' ' * 262_144 + raw,
+    ):
+        ctx.raw = body
+        with pytest.raises(ValueError, match="^unavailable$"):
+            ctx.run(**request)
+    ctx.fail = "GET"
+    with pytest.raises(ValueError, match="^unavailable$"):
+        ctx.run(**request)
+    assert not ctx.card.dispatched and all(kind == "GET" for kind, _ in ctx.calls)
+
+
+@pytest.mark.parametrize("sibling", [
+    {}, {"rrule": "FREQ=DAILY"}, {"recurrence_id": ""}, {"recurrence_id": "occurrence-1"},
+])
+def test_one_ambiguous_member_prevents_writes_to_that_series(sibling: dict[str, Any]) -> None:
+    ctx = Context({**ROW, "recurrence_id": "occurrence-1"})
+    request = ctx.request("delete")
+    ctx.events.append({**SAVED, **sibling})
+    with pytest.raises(ValueError, match="^conflict$"):
+        ctx.run(**request)
+    assert all(row["revision"] is None for row in ctx.run(op="read")["calendars"][0]["events"])
+    assert not ctx.card.dispatched
+
+
+def test_delete_cannot_confirm_loss_of_the_whole_series() -> None:
+    first = {**ROW, "recurrence_id": "one"}
+    second = {**ROW, "recurrence_id": "two", "start": "2026-03-09", "end": "2026-03-10"}
+    ctx = Context(first, second, flags=3)
+    ctx.after = []
+    with pytest.raises(ValueError, match="^unconfirmed$"):
+        ctx.run(**ctx.request("delete"))
+    assert [kind for kind, _ in ctx.calls] == ["GET", "calendar/event/delete", "GET"]
+
+
+def test_edit_all_day_occurrence_does_not_replace_the_series() -> None:
+    markers = {"rrule": "FREQ=DAILY", "recurrence_id": "occurrence-1", "status": None}
+    ctx = Context({**ROW, **markers}, flags=4)
+    ctx.after = [{**SAVED, **markers}]
+    assert ctx.run(**ctx.request("edit")) == {"confirmed": True}
+    assert ctx.card.dispatched
+    assert ctx.calls[1][1] == {
+        "type": "calendar/event/update", "entity_id": TARGET, "uid": ROW["uid"], "recurrence_id": "occurrence-1",
+        "event": {"dtstart": SLOT["start"], "dtend": SLOT["end"], "summary": "Lunch",
+                  "description": "Bring drinks", "location": "Park"},
+    }
+
+
+def test_ambiguous_destination_does_not_confirm_an_edit() -> None:
+    ctx = Context(ROW)
+    ctx.after = [SAVED, {**SAVED, "recurrence_id": "new-occurrence"}]
+    with pytest.raises(ValueError, match="^unconfirmed$"):
+        ctx.run(**ctx.request("edit"))
+
+
+@pytest.mark.parametrize("code", ["not_supported", "unauthorized", "not_allowed", "unknown_command", "not_found"])
+def test_unsupported_or_forbidden_operation_is_unavailable_without_retry(code: str) -> None:
+    ctx = Context(ROW)
+    ctx.reply = {"type": "result", "success": False, "error": {"code": code, "message": "private"}}
+    with pytest.raises(ValueError, match="^unavailable$"):
+        ctx.run(**ctx.request("edit"))
+    assert [kind for kind, _ in ctx.calls] == ["GET", "calendar/event/update"]
+
+
+def test_malformed_calendar_ack_never_confirms() -> None:
+    ctx = Context(ROW)
+    ctx.reply = {"type": "result", "success": True, "result": {"private": True}}
+    with pytest.raises(ValueError, match="^unconfirmed$"):
+        ctx.run(**ctx.request("delete"))
+    assert [kind for kind, _ in ctx.calls] == ["GET", "calendar/event/delete"]
+
+
+def test_context_limits_websocket_to_the_current_declared_target_and_fields() -> None:
+    ctx = Context(ROW)
+    update = {"summary": "Lunch", "location": "", "description": "", "dtstart": SLOT["start"], "dtend": SLOT["end"]}
+    change = ctx.card.change_calendar_event
+    for call in (
+        change("calendar.other", "delete", "id", None, None),
+        change(TARGET, "delete", "id", "", None),
+        change(TARGET, "delete", "id", None, update),
+        change(TARGET, "delete", "", None, None),
+        change(TARGET, "edit", "id", None, None),
+        change(TARGET, "edit", "id", None, {**update, "entity_id": "calendar.other"}),
+        change(TARGET, "edit", "id", None, {**update, "recurrence_range": "THISANDFUTURE"}),
+        change(TARGET, "calendar/event/create", "id", None, update),
+    ):
+        with pytest.raises(ValueError, match="^rejected$"):
+            asyncio.run(call)
+    ctx.attributes[TARGET]["supported_features"] = 3
+    with pytest.raises(ValueError, match="^rejected$"):
+        asyncio.run(change(TARGET, "edit", "id", None, update))
+    ctx.desired = frozenset()
+    with pytest.raises(ValueError, match="^unavailable$"):
+        asyncio.run(change(TARGET, "delete", "id", None, None))
+    ctx.desired = ctx.subscribed
+    ctx.generation += 1
+    with pytest.raises(ValueError, match="^unavailable$"):
+        asyncio.run(change(TARGET, "delete", "id", None, None))
+    assert not ctx.card.dispatched and not ctx.calls
+
+
+def test_exclusive_range_filters_the_extra_midnight_returned_by_holidays() -> None:
+    following = dict(ROW, start="2026-04-01", end="2026-04-02", uid=None)
+    earlier = dict(ROW, start="2026-02-28", end="2026-03-01", uid=None)
+    visible = dict(ROW, uid=None)
+    result = Context(earlier, visible, following, flags=0).run(op="read", **MONTH)
+    source = result["calendars"][0]
+    assert source["available"] and not source["create"]
+    assert len(source["events"]) == 1 and source["events"][0]["start"] == ROW["start"]
+    assert source["events"][0]["revision"] is None

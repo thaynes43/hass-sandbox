@@ -1,0 +1,163 @@
+import type { DeviceControls } from '../core/device-controls.ts'
+import type { Entry } from '../core/view-model.ts'
+
+export const HOLD_MS = 500
+const TAP_SLOP = 10
+const SLIDE_START = 12
+/** Sliding this far above or below the tile drops the level without sending it. */
+const SLIDE_EXIT = 48
+
+type Open = () => void
+
+/**
+ * Hold for details, as on the original room pages. A hold never writes: it
+ * drops the press underneath and swallows the click its release would send,
+ * which could otherwise land on the sheet that just opened.
+ */
+export function tileHold(root: () => EventTarget = () => window) {
+  let start: { pointer: number; x: number; y: number; fire: Open } | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  // Set once a press has moved or opened details, so a late long press adds nothing.
+  let spent = false
+
+  function stop() {
+    clearTimeout(timer)
+    start = undefined
+  }
+  function swallowClick() {
+    const target = root()
+    const click = (event: Event) => {
+      // Keyboard and assistive technology clicks have no pointer behind them.
+      if ((event as MouseEvent).detail === 0) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      done()
+    }
+    const done = () => {
+      target.removeEventListener('click', click, { capture: true })
+      target.removeEventListener('pointerdown', done, { capture: true })
+    }
+    target.addEventListener('click', click, { capture: true })
+    target.addEventListener('pointerdown', done, { capture: true })
+  }
+  /** `drop` abandons whatever this press would have done on release. */
+  function down(event: PointerEvent, open: Open, drop?: Open) {
+    stop()
+    spent = false
+    if (!event.isTrusted || event.button !== 0 || !event.isPrimary) return
+    const target = event.currentTarget as HTMLElement | null
+    start = { pointer: event.pointerId, x: event.clientX, y: event.clientY, fire() {
+      stop()
+      spent = true
+      drop?.()
+      swallowClick()
+      // The sheet returns focus to its opener. Touch has not focused it yet.
+      target?.focus?.({ preventScroll: true })
+      open()
+    } }
+    timer = setTimeout(start.fire, HOLD_MS)
+  }
+  function move(event: PointerEvent) {
+    if (start?.pointer !== event.pointerId || Math.hypot(event.clientX - start.x, event.clientY - start.y) <= TAP_SLOP) return
+    spent = true
+    stop()
+  }
+  /** Android reports its own long press here. Right click and the menu key also open details. */
+  function menu(event: MouseEvent, open: Open) {
+    event.preventDefault()
+    if (!event.isTrusted || spent) return
+    if (start) start.fire()
+    else open()
+  }
+  return { down, move, menu, stop }
+}
+
+interface Drag {
+  entry: Entry
+  pointer: number
+  x: number
+  y: number
+  box: Pick<DOMRect, 'left' | 'width' | 'top' | 'bottom'>
+  source: number
+  steps?: readonly number[]
+  set(percent: number): void
+  off?: () => void
+  percent: number | null
+}
+
+/** The level under the pointer. A fan has only its own speeds, plus off when power is granted. */
+export function levelAt(x: number, { left, width }: Pick<DOMRect, 'left' | 'width'>, steps?: readonly number[], off = false): number {
+  const raw = width > 0 ? Math.max(0, Math.min(100, (x - left) / width * 100)) : 0
+  if (!steps) return Math.max(off ? 0 : 1, Math.round(raw))
+  return (off ? [0, ...steps] : [...steps]).reduce((best, step) => Math.abs(step - raw) < Math.abs(best - raw) ? step : best)
+}
+
+/**
+ * Slide across a tile to set its level, sent once on release. The first
+ * movement picks the axis, so a scroll that starts on a tile stays a scroll.
+ * Zero turns the device off through its power grant. All handles come from the
+ * press, so a newer reading or grant makes the release do nothing.
+ */
+export function levelSlide(show: (percent: number | null) => void) {
+  let drag: Drag | undefined
+  let slid = false
+
+  function cancel() {
+    if (drag?.percent != null) show(null)
+    drag = undefined
+  }
+  function down(event: PointerEvent, entry: Entry, controls: DeviceControls | undefined, box: Drag['box'] | undefined) {
+    cancel()
+    slid = false
+    if (!event.isTrusted || event.button !== 0 || !event.isPrimary || !box) return
+    const level = controls?.level(entry)
+    if (!level?.enabled || level.pending) return
+    const power = controls?.power(entry)
+    drag = {
+      entry, box, pointer: event.pointerId, x: event.clientX, y: event.clientY,
+      source: level.value, steps: level.steps, set: level.invoke,
+      off: power?.enabled ? power.invoke : undefined, percent: null,
+    }
+  }
+  function move(event: PointerEvent) {
+    if (!drag || drag.pointer !== event.pointerId || !event.isTrusted) return
+    if (drag.percent === null) {
+      const dx = Math.abs(event.clientX - drag.x)
+      const dy = Math.abs(event.clientY - drag.y)
+      if (dy > TAP_SLOP) return cancel()
+      if (dx < SLIDE_START || dx < dy * 2) return
+      slid = true
+      const button = event.currentTarget as HTMLElement | null
+      try {
+        button?.setPointerCapture?.(event.pointerId)
+      } catch {
+        return cancel()
+      }
+    } else if (event.clientY < drag.box.top - SLIDE_EXIT || event.clientY > drag.box.bottom + SLIDE_EXIT) {
+      return cancel()
+    }
+    drag.percent = levelAt(event.clientX, drag.box, drag.steps, !!drag.off)
+    show(drag.percent)
+  }
+  function lost(event: PointerEvent) {
+    // Touch implicitly captures the text span. Its loss bubbles when the
+    // button takes over the slide. Only losing the button cancels it.
+    if (event.target === event.currentTarget && event.pointerId === drag?.pointer) cancel()
+  }
+  function up(event: PointerEvent) {
+    if (!drag || drag.pointer !== event.pointerId || !event.isTrusted) return
+    if (drag.percent !== null) move(event)
+    const done = drag
+    cancel()
+    if (!done || done.percent === null || done.percent === done.source) return
+    if (done.percent === 0) done.off?.()
+    else done.set(done.percent)
+  }
+  /** Drop the preview as soon as its reading or permission changes. */
+  function check(entry: Entry, controls: DeviceControls | undefined) {
+    if (!drag) return
+    const level = controls?.level(entry)
+    if (drag.entry !== entry || !level?.enabled || level.pending || level.value !== drag.source) cancel()
+  }
+  return { down, move, up, lost, cancel, check, slid: () => slid }
+}

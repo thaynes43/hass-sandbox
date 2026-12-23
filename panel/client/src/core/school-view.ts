@@ -216,14 +216,40 @@ export function lunchWeek(menus: LunchMenus, now: number) {
   }
 }
 
+export type LunchIntent =
+  | { op: 'read' | 'settings' }
+  | { op: 'save'; revision: string; indices: number[] }
+  | { op: 'month'; revision: string; school: string; direction: 'previous' | 'next' }
+
+export interface LunchAccess {
+  revision: string
+  months: { title: string; month: string; previous: boolean; next: boolean }[]
+  choices?: { title: string; selected: boolean }[]
+}
+
+/** Keep the selection in the editor's displayed order and never remove its final school. */
+export function lunchChoice(indices: number[], index: number): number[] {
+  if (!indices.includes(index)) return [...indices, index].sort((a, b) => a - b)
+  return indices.length > 1 ? indices.filter((value) => value !== index) : indices
+}
+
+export function lunchMonthLabel(month: string): string {
+  return monthFormat.format(Date.parse(`${month}-01`))
+}
+
 /**
  * One school's month, from the menus already reported. `previous` and `next`
  * are the neighbouring months the report covers, so browsing asks for nothing.
  * A picked month or date that is gone falls back to the target's month, then
- * to the nearest reported one. Null when the school has no dated menu.
+ * to the nearest reported one. An explicitly reported month can have
+ * no dated menu items, for example during a break.
  */
-export function lunchMonth(menus: LunchMenus, school: LunchSchool, now: number, pickedMonth?: string, pickedDate?: string) {
-  const months = [...new Set(school.days.map((day) => day.date.slice(0, 7)))]
+export function lunchMonth(
+  menus: LunchMenus, school: LunchSchool, now: number, pickedMonth?: string, pickedDate?: string, publishedMonth?: string,
+) {
+  const reported = new Set(school.days.map((day) => day.date.slice(0, 7)))
+  if (publishedMonth && /^(?!0000)\d{4}-(?:0[1-9]|1[0-2])$/.test(publishedMonth)) reported.add(publishedMonth)
+  const months = [...reported].sort()
   if (!months.length) return null
   const home = menus.target.slice(0, 7)
   const month = months.find((value) => value === pickedMonth) ?? months.find((value) => value >= home) ?? months[months.length - 1]
@@ -250,7 +276,7 @@ export function lunchMonth(menus: LunchMenus, school: LunchSchool, now: number, 
     cells.find((cell) => cell.day) ?? cells[0]
   return {
     month,
-    label: monthFormat.format(Date.parse(`${month}-01`)),
+    label: lunchMonthLabel(month),
     previous: months[at - 1],
     next: months[at + 1],
     weekdays: Array.from({ length: width }, (_, offset) => shortWeekday.format(first + offset * DAY_MS)),
