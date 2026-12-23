@@ -218,18 +218,19 @@
   }
 
   .tile {
-    min-height: 64px;
     display: flex;
-    flex-direction: column;
-    gap: 6px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 12px;
+    min-height: clamp(48px, 6.6vh, 72px);
+    padding-block: 4px;
+    font: 500 clamp(16px, 1.9vh, 20px)/1.2 var(--font);
     overflow-wrap: anywhere;
     touch-action: pan-y;
   }
 
-  .tile-value {
-    font: var(--value);
-    letter-spacing: -1px;
-  }
+  .tile > span { font: inherit; }
+  .tile > .tile-value { flex: none; max-width: 60%; font-size: 1.2em; }
 
   [data-tone='on'] > .tile-value { color: var(--primary); }
 
@@ -247,7 +248,7 @@
 
   /* The buttons that move the target stand beside it. Quiet, so that only the mode in use is filled. */
   .temps > :global(.actions) { flex: 1 1 200px; }
-  .temps > :global(.steps) { flex: 1 1 320px; }
+  .temps > :global(.steps) { flex: 1 1 460px; }
   .temps > :global([role='status']) { flex-basis: 100%; }
   .comfort .temps > :global(.actions > button) {
     background: var(--high);
@@ -293,17 +294,4 @@
   dd.cool { color: var(--cool); }
   article.warm { background: color-mix(in oklab, var(--warm) 14%, var(--surface)); }
   article.cool { background: color-mix(in oklab, var(--cool) 14%, var(--surface)); }
-
-  /* On a small display each sensor takes one line, so that they all fit under their floor. */
-  @media (max-height: 800px) {
-    .floor .tile {
-      flex-direction: row;
-      align-items: center;
-      justify-content: space-between;
-      min-height: 48px;
-      padding: 4px 14px;
-      font-size: 16px;
-    }
-    .floor .tile > span { font: 500 16px/1.2 var(--font); letter-spacing: 0; }
-  }
 </style>

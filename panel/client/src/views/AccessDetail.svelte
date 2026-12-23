@@ -195,19 +195,19 @@
   .access-card.moving { --access-accent: var(--ink); background: color-mix(in srgb, var(--moving) 45%, var(--surface)); }
   .access-card.warn { --access-accent: var(--on-attention); background: color-mix(in srgb, var(--attention) 42%, var(--surface)); }
   .access-card.fail { --access-accent: var(--on-error); background: color-mix(in srgb, var(--error) 50%, var(--surface)); }
-  .access-heading { display: flex; align-items: center; gap: 0.9em; min-width: 0; }
+  .access-heading { display: flex; gap: 0.9em; min-width: 0; }
   .access-heading > div { min-width: 0; }
   .access-heading h2 { font: 500 1.15em/1.2 var(--font); }
   .access-symbol {
     display: grid;
     place-items: center;
     flex: none;
-    width: 4.6em;
-    height: 4.6em;
+    width: 5em;
+    height: 5em;
     border-radius: var(--card);
     color: var(--access-accent);
     background: color-mix(in srgb, var(--access-accent) 10%, var(--surface));
   }
-  .access-card .big { font: 500 2em/1.2 var(--font); color: var(--access-accent); }
+  .access-card .big { font: 500 2.3em/1.2 var(--font); color: var(--access-accent); }
   .beside .access-card { justify-content: center; }
 </style>
