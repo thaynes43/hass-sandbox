@@ -156,8 +156,8 @@ additional events. All test events are made up.
   garage camera starts automatically when live video is enabled, even
   with the nine-camera wall disabled. **Pause video** leaves the door
   controls alone. The viewer labels stills separately from live video.
-  If the connection drops, reopen Garage after recovery to start a fresh
-  viewing session.
+  If the connection drops, the sheet closes. Reopened before the connection is
+  back, it stays, and the keys and a fresh viewing session come with the new one.
 - On a control display, confirm a door or lock action to start feedback
   on that button. Its pulse starts before the first sensor update. The
   reported position or lock state only changes with Home Assistant.

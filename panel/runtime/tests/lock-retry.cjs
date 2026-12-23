@@ -16,6 +16,8 @@ async function lockRetry(wall, lock, send) {
   const key = op => sheet.locator(`button[data-op="${op}"]`)
   const confirm = sheet.getByTestId('entry-confirm')
   const commands = () => wall.observed.messages('sent', 'command').length
+  /** The gateway can have a command before the browser reports the frame. */
+  const sent = async count => { for (let n = 0; commands() < count && n < 40; n++) await delay(25) }
   const services = async () => (await send('controls stats')).controlCalls.map(call => call.service)
   const offered = async () => [await key('unlock').isEnabled({ timeout: 2000 }), await key('lock').isEnabled({ timeout: 2000 })]
   const reads = (state, text) => page.locator(`[data-testid="detail-${lock.key}"][data-status="${state}"]`).filter({ hasText: text }).waitFor()
@@ -49,7 +51,7 @@ async function lockRetry(wall, lock, send) {
     if (answer === 'refuse') await send('controls refuse')
     await tap(at[both ? op : other[op]])
     await send('controls wait ' + (calls.length + 1))
-    for (let n = 0; commands() === before && n < 40; n++) await delay(25)
+    await sent(before + 1)
     assert.equal(commands(), before + 1)
     assert.deepEqual(await services(), [...calls, op])
     if (!answer) await send('controls confirm')
@@ -149,8 +151,10 @@ async function lockRetry(wall, lock, send) {
         await pass(pace)
         await tap(at[then])
       }
-      if (pace > 1000) await send('controls wait ' + (calls.length + 1))
-      else await delay(20)
+      if (pace > 1000) {
+        await send('controls wait ' + (calls.length + 1))
+        await sent(before + 1)
+      } else await delay(20)
       assert.deepEqual(await services(), pace > 1000 ? [...calls, then] : calls, label)
       assert.equal(commands(), before + (pace > 1000 ? 1 : 0), label)
       if (await confirm.count()) await tap(at[first])

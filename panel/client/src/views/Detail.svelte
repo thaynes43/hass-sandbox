@@ -191,7 +191,7 @@
   {:else if homeGroup === 'movies' && !movieFailed}
     <p class="muted wait" role="status">Loading titles…</p>
   {:else if (homeGroup === 'garage' || homeGroup === 'locks') && AccessDetail}
-    <AccessDetail {entries} now={$now} group={homeGroup} {epoch} />
+    <AccessDetail {entries} now={$now} group={homeGroup} epoch={epoch ?? $live.epoch} />
   {:else if cctv}
     {#if CameraDetail}
       <CameraDetail entries={cameras} {epoch} demand={cameraDemand(cameras, $live, epoch, !$themeOpen)} />
