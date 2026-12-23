@@ -122,7 +122,8 @@
   let PhotoSettings = $state.raw<typeof import('./PhotoSettings.svelte').default>()
   let movieFailed = $state(false)
   let MovieDetail = $state.raw<typeof import('./MovieDetail.svelte').default>()
-  const title = $derived(homeGroup === 'calendar' ? 'Family Calendar' : $detail?.title)
+  const title = $derived(homeGroup === 'movies' ? 'Media & Movies'
+    : homeGroup === 'calendar' ? 'Family Calendar' : $detail?.title)
 </script>
 
 <div class="detail" class:cinema={homeGroup === 'movies'} class:cctv bind:this={sheetNode} role="dialog" aria-modal={cctv ? 'true' : undefined} aria-label={title} data-testid="detail" data-entry={$detail?.key ? entries[0]?.kind : undefined}>

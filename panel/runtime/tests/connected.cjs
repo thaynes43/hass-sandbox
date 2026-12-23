@@ -2280,6 +2280,17 @@ async function checkWeek(display) {
   assert.equal(await category.getAttribute('aria-pressed'), 'true')
   await id('movie-glance').getByText('Blue Friday', { exact: true }).tap()
   await id('movie-title').getByRole('heading', { name: 'Blue Friday' }).waitFor()
+  const checkMediaTitle = async () => {
+    assert.equal(await id('detail').getAttribute('aria-label'), 'Media & Movies')
+    assert.equal(await id('detail').locator('h1').textContent(), 'Media & Movies')
+  }
+  await checkMediaTitle()
+  await id('back').tap()
+  // Blank card padding uses the group opener, bypassing the title buttons.
+  await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+  await id('group-movies').tap({ position: { x: 5, y: 32 } })
+  await id('movie-detail').waitFor()
+  await checkMediaTitle()
   await id('back').tap()
   await library.tap()
   await id('movie-detail').waitFor()
