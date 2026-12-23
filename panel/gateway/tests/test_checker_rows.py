@@ -232,6 +232,24 @@ def test_result_values_are_whole_measurements_or_known_states(detail: object, sh
     assert _details(_reading(detail=detail))["healthReport"]["results"][0]["value"] == shown
 
 
+def test_a_fault_carries_the_time_of_its_oldest_failing_result() -> None:
+    def since(status: str, *results: dict[str, Any]) -> object:
+        raw = {"spa": {"status": status, "last_check": CHECKED, "checks": list(results)}}
+        (row,) = checker_rows("critical", compact_checkers(raw), "hc").values()
+        return row["healthReport"].get("since")
+
+    def result(status: str, changed: object) -> dict[str, Any]:
+        return {"name": "Ping", "status": status, "last_changed": changed}
+
+    # Local wall time at home, in winter and in summer.
+    assert since("critical", result("critical", "2026-12-23T09:15:00"), result("warning", "2026-12-23T09:00:00"),
+                 result("ok", "2026-12-01T09:00:00")) == 1_798_034_400
+    assert since("warning", result("warning", "2026-07-01T09:00:00")) == 1_782_910_800
+    # A healthy checker, or one with no usable time, gives none.
+    assert since("ok", result("warning", "2026-12-23T09:00:00")) is None
+    assert since("critical", result("critical", "yesterday"), result("ok", "2026-12-23T09:00:00")) is None
+
+
 def test_summary_only_reports_and_invalid_or_contradictory_counts() -> None:
     summary = {"total": 45, "ok": 45, "non_ok": 0}
     assert _details(checks_summary=summary)["healthReport"] == {

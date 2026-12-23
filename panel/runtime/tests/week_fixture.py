@@ -31,6 +31,15 @@ def lunch_schools(today: date, *, long: bool = False):
             "Cucumber and tomato salad with fresh parsley",
             "Mixed greens with carrots and creamy herb dressing",
             "Fresh orange slices and chilled pineapple chunks",
+            # Longer than the smallest type can show, so each school's menu scrolls by itself.
+            "Black bean and corn salsa with baked tortilla strips",
+            "Creamy macaroni with cheddar and toasted breadcrumbs",
+            "Roasted butternut squash with maple and cinnamon",
+            "Chilled pasta salad with peppers and olive dressing",
+            "Turkey and cheese roll with lettuce and tomato",
+            "Hummus with cucumber sticks and warm flatbread",
+            "Three bean chili with sour cream and green onion",
+            "Oatmeal raisin square with a cold glass of milk",
         ]
         days = []
         for i in range(7):
