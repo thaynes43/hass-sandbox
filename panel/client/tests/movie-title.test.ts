@@ -182,6 +182,11 @@ test('the viewer keeps title facts and has no commands even with prefilled list 
   const html = await drawn([sensor([row('Harbor', { details: FACTS })])], open, { held: LISTS, extra: EXTRA }, noon, false)
   assert.match(html, /PG-13/)
   assert.doesNotMatch(html, /movie-(?:tools|like|dismiss|refresh|hidden|showtimes|shelf-like|shelf-dismiss)|A port town waits/)
+  // A condition with a call in it is worked out while the page runs, so the build cannot drop what it guards.
+  // `interactive` alone is known to the build, and the viewer's sheet then holds no command at all.
+  assert.match(view, /\{#if interactive\}\s*\{#if mine && \(can\('like'\) \|\| can\('dismiss'\)\)\}/)
+  assert.match(view, /\{#if interactive\}\s*\{@const hidden = /)
+  assert.doesNotMatch(view, /interactive && [^}\n]*(?:can|filter)\(/)
 })
 
 test('an open title shows its synopsis, its chosen day and its own like', async () => {

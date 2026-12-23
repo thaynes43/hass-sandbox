@@ -154,7 +154,7 @@
     note = ''
     await tick()
     sheet.scrollTop = 0
-    if (dismissing) await confirm()
+    if (interactive && dismissing) await confirm()
     else focusBack()
   }
 
@@ -220,17 +220,20 @@
               {#each facts.lines as line, index (index)}
                 <p class="muted">{line}</p>
               {/each}
-              {#if interactive && mine && (can('like') || can('dismiss'))}
-                <div class="actions">
-                  {#if asking && can('dismiss')}
-                    <span>Dismiss this title?</span>
-                    <!-- Keep comes first so a double tap cannot confirm Dismiss. -->
-                    <button type="button" data-testid="movie-keep" onclick={() => asking = false}>Keep</button>
-                    <button type="button" class="fail" data-testid="movie-dismiss-yes" disabled={!!pending} onclick={() => write('dismiss', mine.key)}>Dismiss</button>
-                  {:else}
-                    {@render actions(mine)}
-                  {/if}
-                </div>
+              <!-- `interactive` stands alone, here and below: only then does the viewer's build leave out what it guards. -->
+              {#if interactive}
+                {#if mine && (can('like') || can('dismiss'))}
+                  <div class="actions">
+                    {#if asking && can('dismiss')}
+                      <span>Dismiss this title?</span>
+                      <!-- Keep comes first so a double tap cannot confirm Dismiss. -->
+                      <button type="button" data-testid="movie-keep" onclick={() => asking = false}>Keep</button>
+                      <button type="button" class="fail" data-testid="movie-dismiss-yes" disabled={!!pending} onclick={() => write('dismiss', mine.key)}>Dismiss</button>
+                    {:else}
+                      {@render actions(mine)}
+                    {/if}
+                  </div>
+                {/if}
               {/if}
             </div>
           </div>
@@ -270,7 +273,6 @@
 
     <div class="catalog">
       {#each shelves as shelf (shelf.id)}
-        {@const hidden = interactive && held?.hidden.filter(title => title.category === shelf.id)}
         <section aria-label={shelf.label}>
           <h2><Icon name={shelf.icon} />{shelf.id.startsWith('plex') ? 'Plex ' + shelf.tab : shelf.label}</h2>
           <div class="railwrap">
@@ -292,7 +294,7 @@
                       <span data-testid="movie-row" class:clamp2={illustrated}>{row.title}</span>
                       <span class="muted" class:ell={illustrated}>{row.art && row.details?.subtitle?.replace('· Added', '·') || movieMeta(row)}</span>
                     </span>
-                    {#if item?.liked}<span class="liked" role="img" aria-label="Liked"><Icon name="heart" /></span>{/if}
+                    {#if interactive && item?.liked}<span class="liked" role="img" aria-label="Liked"><Icon name="heart" /></span>{/if}
                   </button>
                   {#if interactive && item}
                     <div class="quick">{@render actions(item, row)}</div>
@@ -303,18 +305,21 @@
               {/each}
             </div>
           </div>
-          {#if hidden && hidden.length}
-            <button type="button" class="hidden" data-testid="movie-hidden" aria-expanded={showHidden === shelf.id}
-              onclick={() => showHidden = showHidden === shelf.id ? '' : shelf.id}>Hidden titles {hidden.length}</button>
-            {#if showHidden === shelf.id}
-              {#each hidden as title, index (index)}
-                <div class="row">
-                  <span class="grow">{title.title}{#if title.year}<span class="muted"> · {title.year}</span>{/if}</span>
-                  {#if can('restore')}
-                    <button type="button" aria-label="Restore {title.title}" disabled={!!pending} onclick={() => write('restore', title.key)}><Icon name="undo" />Restore</button>
-                  {/if}
-                </div>
-              {/each}
+          {#if interactive}
+            {@const hidden = held?.hidden.filter(title => title.category === shelf.id)}
+            {#if hidden?.length}
+              <button type="button" class="hidden" data-testid="movie-hidden" aria-expanded={showHidden === shelf.id}
+                onclick={() => showHidden = showHidden === shelf.id ? '' : shelf.id}>Hidden titles {hidden.length}</button>
+              {#if showHidden === shelf.id}
+                {#each hidden as title, index (index)}
+                  <div class="row">
+                    <span class="grow">{title.title}{#if title.year}<span class="muted"> · {title.year}</span>{/if}</span>
+                    {#if can('restore')}
+                      <button type="button" aria-label="Restore {title.title}" disabled={!!pending} onclick={() => write('restore', title.key)}><Icon name="undo" />Restore</button>
+                    {/if}
+                  </div>
+                {/each}
+              {/if}
             {/if}
           {/if}
         </section>
