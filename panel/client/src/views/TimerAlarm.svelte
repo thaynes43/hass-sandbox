@@ -70,7 +70,7 @@
         if (act) return act()
         const made = controls ??= timerControls(at, slot => chime?.quiet(slot))
         made.observe(seen)
-        const late = made.hold(slot, op)
+        const late = made.hold(slot, op, false)
         made.observe(slots)
         late()
       }, () => at === epoch).then(() => felt = undefined)
