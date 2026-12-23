@@ -24,15 +24,17 @@ _SELECTORS = frozenset({
 
 
 class Refused(ValueError):
-    """HA answered that it could not carry out the call. No answer at all is a plain ``unconfirmed``."""
+    """Home Assistant answered that it did not do it. A handler that makes no difference reads ``unconfirmed``."""
+
+    def __init__(self, message: str, code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
 
 
-def _failure(reply: dict[str, Any]) -> ValueError:
-    """An unexpected error can follow a completed write, so it does not count as an answer."""
+def _refused(reply: dict[str, Any]) -> Refused:
     error = reply.get("error")
     code = error.get("code") if isinstance(error, dict) else None
-    known = reply.get("success") is False and isinstance(code, str) and code != "unknown_error"
-    return (Refused if known else ValueError)("unconfirmed")
+    return Refused("unconfirmed", code if isinstance(code, str) else None)
 
 
 @dataclass(frozen=True)
@@ -134,7 +136,7 @@ class CardContext:
                 "not_supported", "unauthorized", "not_allowed", "unknown_command", "not_found",
             ):
                 raise ValueError("unavailable")
-            raise _failure(reply)
+            raise _refused(reply)
         if "result" not in reply or reply["result"] is not None or "error" in reply:
             raise ValueError("unconfirmed")
 
@@ -178,7 +180,7 @@ class CardContext:
         if not isinstance(reply, dict) or reply.get("type") != "result":
             raise ValueError("unconfirmed")
         if reply.get("success") is not True:
-            raise _failure(reply)
+            raise _refused(reply)
         result = reply.get("result")
         if not isinstance(result, dict) or (response and "response" not in result):
             raise ValueError("unconfirmed")

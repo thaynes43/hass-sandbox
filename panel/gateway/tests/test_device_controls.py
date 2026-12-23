@@ -185,6 +185,24 @@ async def test_device_dispatch_is_fixed_and_ack_is_not_confirmation(
         assert statuses(client) == ["confirmed"]
 
 
+@pytest.mark.parametrize(("entity", "action", "args", "answer"), [
+    # Its display waits minutes for a report after an "error", so a refusal must not read like one.
+    (THERMOSTAT, "temperature", {"step": 21}, "rejected"),
+    (SWITCH, "set", {"on": True}, "error"),
+])
+@async_test
+async def test_a_refusal_by_home_assistant_is_no_late_report(entity: str, action: str, args: dict[str, Any], answer: str) -> None:
+    h = harness()
+    h.ha._ack = lambda conn, msg: conn.push({"id": msg["id"], "type": "result", "success": False})  # type: ignore[method-assign]
+    async with h:
+        client = await h.display()
+        snap = of_type(client.drain(), "snapshot")[-1]
+        await client.send(intent(snap["epoch"], entity, action, args))
+        await h.clock.advance(0)
+        assert statuses(client) == [answer]
+        assert len(h.ha.service_calls) == 1
+
+
 @pytest.mark.parametrize(("view", "mode", "observed", "step"), [
     ("home", "heat", 69.2, 18), ("home", "cool", 69.2, 19),
     (ROOM, "heat", 60.01, 0), (ROOM, "cool", 79.99, 40),
@@ -663,3 +681,60 @@ async def test_partial_shade_can_climb_for_twenty_seconds_without_claiming_early
             await h.clock.advance(0)
             assert statuses(client) == (["confirmed"] if position == 100 else [])
         assert len(h.ha.service_calls) == 1
+
+
+@pytest.mark.parametrize(("state", "after", "context", "answer"), [
+    ("playing", 4.5, "ctx-play", "confirmed"),
+    ("buffering", 1, "ctx-play", "confirmed"),
+    ("idle", 1, "ctx-play", "error"),
+    # HA gives a report a context of its own once the call is more than 5 s old.
+    ("playing", 5.5, "ctx-new", "error"),
+    ("buffering", 1, "ctx-other", "error"),
+])
+@async_test
+async def test_play_waits_five_seconds_for_a_player_that_starts_slowly(state: str, after: float, context: str, answer: str) -> None:
+    h = harness()
+    h.ha.states[PLAYER] = "paused"
+    waits = {name: h.config.policy.actions[f"{item_key(ROOM, entity)}.{name}"].confirm_timeout for entity, name in (
+        (PLAYER, "play"), (PLAYER, "pause"), (PLAYER, "volume"), (THERMOSTAT, "temperature"),
+    )}
+    assert waits == {"play": 5, "pause": None, "volume": None, "temperature": None}
+    async with h:
+        client = await h.display()
+        snap = of_type(client.drain(), "snapshot")[-1]
+        h.ha.ack_context = "ctx-play"
+        await client.send(intent(snap["epoch"], PLAYER, "play", {}))
+        assert statuses(client) == ["accepted"]
+        frames = await h.tick(client, after)
+        h.ha.push_raw_event({"c": {PLAYER: {"+": {"s": state, "c": context}}}})
+        frames += await h.tick(client, 5.1)
+        assert [message["status"] for message in of_type(frames, "result")] == [answer]
+        # The report itself is shown in every case.
+        changes = [m["changes"][item_key(ROOM, PLAYER)]["state"] for m in of_type(frames, "diff")]
+        assert changes == [state]
+        assert len(h.ha.service_calls) == 1
+
+
+@async_test
+async def test_a_target_reported_at_the_next_poll_is_shown_but_no_longer_confirms() -> None:
+    h = harness()
+    h.ha.states[THERMOSTAT], h.ha.attributes[THERMOSTAT] = "heat", {"temperature": 70}
+    async with h:
+        client = await h.display()
+        snap = of_type(client.drain(), "snapshot")[-1]
+        h.ha.ack_context = "ctx-late"
+        await client.send(intent(snap["epoch"], THERMOSTAT, "temperature", {"step": 21}))
+        assert statuses(client) == ["accepted"]
+        results = of_type(await h.tick(client, h.config.limits.confirm_timeout + 0.1), "result")
+        assert [message["status"] for message in results] == ["error"]
+        # The same target again is not a step further, and is allowed while the old one is reported.
+        await client.send(intent(snap["epoch"], THERMOSTAT, "temperature", {"step": 21}, request="again"))
+        assert statuses(client) == ["accepted"]
+        assert [call["service_data"] for call in h.ha.service_calls] == [{"temperature": 70.5}] * 2
+        await h.tick(client, 180)
+        h.ha.push_raw_event({"c": {THERMOSTAT: {"+": {"a": {"temperature": 70.5}, "c": "ctx-poll"}}}})
+        await h.clock.advance(0)
+        frames = client.drain()
+        assert not of_type(frames, "result")
+        changes = [m["changes"][item_key(ROOM, THERMOSTAT)] for m in of_type(frames, "diff")]
+        assert [change["attributes"]["temperature"] for change in changes] == [70.5]
