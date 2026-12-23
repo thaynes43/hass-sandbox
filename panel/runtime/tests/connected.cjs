@@ -593,6 +593,56 @@ async function checkFailedLoad({ origin, page, id, home }) {
   await recover(again)
 }
 
+// The first opening of a sheet waits for the sheet's own file and shows only its header, so nothing is drawn and then
+// replaced. The plain row is for a file that is lost, or that takes longer than a second.
+async function checkSheetFile({ origin, page, id, home }) {
+  const files = '**/assets/*.js'
+  // When each part first appeared, in the page's own time.
+  async function open(answer) {
+    await page.goto(origin + '/')
+    await home()
+    // Another sheet brings the files that all sheets share. A script asked for after it is the forecast's own.
+    await id('group-schedule').tap()
+    await id('detail').getByTestId(/^detail-/).first().waitFor()
+    await id('back').tap()
+    await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+    await home()
+    await page.route(files, answer)
+    await page.evaluate(() => {
+      const parts = { sheet: '[data-testid="detail"] h1', plain: '[data-testid="detail"] .sheets', real: '[data-testid="weather-detail"]' }
+      const seen = window.sheetParts = {}
+      new MutationObserver(() => {
+        for (const [name, part] of Object.entries(parts)) if (!(name in seen) && document.querySelector(part)) seen[name] = performance.now()
+      }).observe(document.body, { childList: true, subtree: true })
+    })
+    await Promise.all([page.waitForRequest(files), id('group-weather').tap()])
+  }
+  const seen = () => page.evaluate(() => window.sheetParts)
+  const plain = id('detail').locator('.sheets')
+
+  await open(route => route.continue())
+  await id('weather-detail').waitFor()
+  assert.deepEqual(Object.keys(await seen()), ['sheet', 'real'], 'the plain row is never drawn before the layout')
+  await page.unroute(files)
+
+  let release
+  const held = new Promise(resolve => { release = resolve })
+  await open(async route => { await held; await route.continue() })
+  await plain.waitFor()
+  const slow = await seen()
+  assert.ok(slow.plain - slow.sheet > 900 && !slow.real, 'a slow file leaves the header alone for a second: ' + JSON.stringify(slow))
+  release()
+  await id('weather-detail').waitFor()
+  assert.equal(await plain.count(), 0)
+  await page.unroute(files)
+
+  await open(route => route.abort('internetdisconnected'))
+  await plain.waitFor()
+  const lost = await seen()
+  assert.ok(lost.plain - lost.sheet < 1000 && !lost.real, 'a lost file brings the plain row at once: ' + JSON.stringify(lost))
+  await page.unroute(files)
+}
+
 // Multiple browsers on one LAN computer share a display identity. The HTML
 // can return 200 even when the gateway refuses the third WebSocket.
 async function checkSharedAddress({ ctx, origin, page, send }) {
@@ -3213,6 +3263,7 @@ const parts = {
     )
     await withDisplay(browser, 'lan', checkDesktopDock, false, null, false)
     await withDisplay(browser, 'lan', checkFailedLoad)
+    await withDisplay(browser, 'lan', checkSheetFile)
     await withDisplay(browser, 'lan', checkArtwork, 'art')
     await withDisplay(browser, 'lan', checkWeek, true)
     await checkConnectedCameras(browser, withDisplay)
