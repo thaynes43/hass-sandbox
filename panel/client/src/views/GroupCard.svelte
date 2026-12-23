@@ -68,6 +68,8 @@
   const more = $derived(counts.slice(1).reduce((sum, { flag, count }) => (flag ? sum + count : sum), 0))
   const lost = $derived(entries.filter((entry) => entry.kind === 'camera' && describe(entry, $now).tone === 'na').length)
   const floors = $derived(entries.filter((entry) => group === 'climate' && entry.kind === 'climate').slice(0, 4))
+  /** One line has no room for the longer word. */
+  const reached = (text: string) => (text === 'Unavailable' ? 'Offline' : text)
   // The reading under the name: what the locks add up to, how the cameras are, what the thermostats do.
   // One lock that is not as expected gives the card its own name and state.
   const one = $derived(counts[0]?.entry)
@@ -76,14 +78,13 @@
     : counts.length ? counts[0].text + (more ? ` +${more}` : '')
     : group === 'cameras' && entries.length ? (lost ? `${lost} offline` : 'All online')
     : reached(doing.length > 1 ? 'Mixed' : doing[0] ?? ''))
-  const reached = (text: string) => (text === 'Unavailable' ? 'Offline' : text)
   // A short place holds the facts beside the icon. While arranging it holds only the heading.
   const facts = $derived(!!(fact || doors.length) && (room > 2 || !$arrange.on))
   const title = $derived(facts && one ? one.label : label)
   /** The surface behind a lock or a door: blue while it moves, red for a fault, amber for anything else to look at. */
   const surface = (flag?: string, status?: string | null) =>
     status === 'moving' ? 'tint busy' : flag === 'fail' ? flag : flag && 'warn'
-  const plan = $derived(planCard(entries, room, perLine))
+  const plan = $derived(planCard(entries.filter((entry) => !floors.includes(entry)), room, perLine))
   const mode = $derived(!$arrange.on ? undefined : place < 0 ? 'fixed' : $arrange.picked === group ? 'picked' : 'movable')
 
   const weather = $derived(group === 'weather' && entries.some((entry) => entry.forecast?.length)
@@ -358,7 +359,7 @@
     <!-- In Arrange the whole card remains a single move target. -->
     <span class="reading muted">{movies.label}</span>
   {:else if room > 3 || !(fact || doors.length)}
-  {#each plan.rows.filter((row) => !floors.includes(row.entry)) as row (row.entry.key)}
+  {#each plan.rows as row (row.entry.key)}
     {@const reading = describe(row.entry, $now)}
     {#if reading.note}
       <span class="note l{row.lines}" class:dense={row.dense} data-testid="entry-{row.entry.key}" data-tone={reading.tone}>
