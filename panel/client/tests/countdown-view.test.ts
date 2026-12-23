@@ -8,7 +8,7 @@ import type { Component } from 'svelte'
 import { compile } from 'svelte/compiler'
 import { render } from 'svelte/server'
 import {
-  MAX_COUNTDOWNS, countdownFace, countdownPin, countdownSheets, countdownStep, countdownTurns, sceneOf,
+  countdownFace, countdownPin, countdownSheets, countdownStep, countdownTurns, sceneOf,
   targetText, type Countdown, type CountdownEntry, type CountdownFace, type CountdownPin,
 } from '../src/core/countdown-sheet.ts'
 import { countdownScenes, listedCountdowns, sceneAt } from '../src/core/countdown-view.ts'
@@ -104,7 +104,7 @@ test('NOW is the publisher’s word: it is flagged and shown as sent', () => {
 })
 
 test('without rows the page keeps the entry’s current summary', () => {
-  for (const reported of [undefined, [], 'Sample trip', { 0: countdown('One') }, null, 3]) {
+  for (const reported of [undefined, [], null]) {
     const source = entry(reported)
     const [result] = countdownSheets([source], NOW)
     assert.deepEqual(result.rows, [])
@@ -129,58 +129,15 @@ test('an unavailable, unknown or missing entry shows no countdowns, whatever it 
   }
 })
 
-test('a countdown outside the contract is left out and counted', () => {
+// At most 32 whole and bounded countdowns leave the gateway: its test_home_wire.py holds that contract.
+test('a countdown whose date cannot be read is left out and counted', () => {
+  const bad = ['2031-02-30T08:00', '2031-03-01T24:00', '2031-03-01T08:60', '2031-03-01T08:00Z', '2031-03-01', '2031-03-01 08:00']
   const good = countdown('T'.repeat(80), 'X'.repeat(40), '2031-12-31T23:59')
-  const bad: unknown[] = [
-    countdown('T'.repeat(81)),
-    countdown(''),
-    countdown('   '),
-    countdown('Long text', 'X'.repeat(41)),
-    countdown('Blank text', ' '),
-    countdown('Impossible day', '1D', '2031-02-30T08:00'),
-    countdown('Hour 24', '1D', '2031-03-01T24:00'),
-    countdown('Minute 60', '1D', '2031-03-01T08:60'),
-    countdown('Seconds', '1D', '2031-03-01T08:00:00'),
-    countdown('Offset', '1D', '2031-03-01T08:00Z'),
-    countdown('Date only', '1D', '2031-03-01'),
-    countdown('Spaced', '1D', '2031-03-01 08:00'),
-    countdown('Year zero', '1D', '0000-01-01T00:00'),
-    { ...countdown('Active as text'), active: 'true' },
-    { ...countdown('Numeric text'), text: 5 },
-    { ...countdown('Numeric target'), target: 20311225 },
-    { title: 'No fields' },
-    'Sample trip',
-    null,
-    7,
-    [countdown('Nested')],
-  ]
-  const result = sheet([...bad.slice(0, 10), good, ...bad.slice(10)])
-
-  assert.deepEqual(result.rows.map(({ index, title, text }) => [index, title, text]), [[10, 'T'.repeat(80), 'X'.repeat(40)]])
+  const result = sheet([...bad.slice(0, 4).map((target) => countdown('Sample', '1D', target)), good, ...bad.slice(4).map((target) => countdown('Sample', '1D', target))])
+  assert.deepEqual(result.rows.map(({ index, title, text }) => [index, title, text]), [[4, 'T'.repeat(80), 'X'.repeat(40)]])
   assert.equal(result.rows[0].when, `${dayWords(2031, 12, 31)} · ${clockWords(23, 59)}`)
   assert.equal(result.count, '1 countdown')
   assert.equal(result.missed, `${bad.length} more could not be read`)
-
-  const sparse = new Array<Countdown>(3)
-  sparse[1] = countdown('Middle')
-  assert.deepEqual(sheet(sparse).rows.map(({ index }) => index), [1])
-  assert.equal(sheet(sparse).missed, '2 more could not be read')
-})
-
-test('at most thirty-two countdowns are read and the rest are counted', () => {
-  assert.equal(MAX_COUNTDOWNS, 32)
-  const exact = sheet(Array.from({ length: 32 }, (_, index) => countdown(`Countdown ${index}`)))
-  assert.equal(exact.rows.length, 32)
-  assert.equal(exact.missed, '')
-
-  const many = Array.from({ length: 40 }, (_, index) => countdown(`Countdown ${index}`, '1D', '', index === 35))
-  const over = sheet(many)
-  assert.equal(over.rows.length, 32)
-  assert.equal(over.rows.at(-1)?.title, 'Countdown 31')
-  // The active claim past the limit is not read, so nothing is featured.
-  assert.equal(over.active, null)
-  assert.equal(over.missed, '8 more could not be read')
-  assert.equal(sheet(new Array(100_000).fill(null)).missed, '100000 more could not be read')
 })
 
 test('the target reads as written: today, tomorrow, the date, and the year when it differs', () => {
@@ -277,7 +234,7 @@ const LIST = [
 const STYLE = { size: 64, titleSize: 22, position: 80, titlePosition: 0, color: '#4dd0e1', shadow: false }
 /** As the card gets them: from an entry the view has checked. */
 const scenes = (reported: unknown, state: string | null = 'ok') => {
-  const checked = parseEntry('sample', { group: 'countdown', kind: 'sensor', label: 'Sample', state, attributes: {}, countdowns: reported }, new Set(['countdown']))
+  const checked = parseEntry('sample', { group: 'countdown', kind: 'sensor', label: 'Sample', state, attributes: {}, countdowns: reported })
   return countdownScenes(listedCountdowns(checked ? [checked] : [], NOW))
 }
 
@@ -290,7 +247,7 @@ test('Home turns through every countdown in the reported order, each with its ow
   // The carousel takes each key once.
   assert.equal(scenes([LIST[0], { ...LIST[0], text: '2D', active: false }]).length, 1)
   for (const state of ['unavailable', 'unknown', null]) assert.deepEqual(scenes(LIST, state), [])
-  for (const none of [[], undefined, 'x', [null, 3, { title: 'x' }]]) assert.deepEqual(scenes(none), [])
+  for (const none of [[], undefined]) assert.deepEqual(scenes(none), [])
 })
 
 test('a new reading or order keeps the scene on screen, and a new picture replaces it', () => {
@@ -311,21 +268,19 @@ test('Home shows the chosen countdown while it is listed, then the active one, t
   assert.equal(sceneAt(scenes(LIST.map((row) => ({ ...row, active: false })))), 0)
 })
 
-test('the saved text style is taken whole or left out, and never costs the countdown', () => {
+// Whole or left out, and never at the cost of the countdown: the gateway's test_home_wire.py holds that contract.
+test('the saved text style and the subtitle of a countdown reach its picture as sent', () => {
   const parse = (style: unknown) => parseEntry('sample', {
-    group: 'countdown', kind: 'sensor', label: 'Sample', state: 'ok', attributes: {}, countdowns: [{ ...LIST[0], style }],
-  }, new Set(['countdown']))?.countdowns
+    group: 'countdown', kind: 'sensor', label: 'Sample', state: 'ok', attributes: {}, countdowns: [{ ...LIST[0], ...(style ? { style } : {}) }],
+  })?.countdowns
   const { titlePosition, ...pinned } = STYLE
   assert.equal(titlePosition, 0)
   for (const good of [STYLE, pinned]) {
     assert.deepEqual(parse(good), [{ ...LIST[0], style: good }])
     assert.deepEqual(scenes([{ ...LIST[0], style: good }])[0].row.style, good)
   }
-  assert.deepEqual(parse({ ...STYLE, extra: 1 }), [{ ...LIST[0], style: STYLE }])
-  for (const bad of [
-    undefined, null, 'x', [], {}, { ...STYLE, size: 900 }, { ...STYLE, size: '64' }, { ...STYLE, titleSize: 9 }, { ...STYLE, position: 101 },
-    { ...STYLE, titlePosition: null }, { ...STYLE, color: 'red' }, { ...STYLE, color: '#fff;top:0' }, { ...STYLE, shadow: 'false' },
-  ]) assert.deepEqual(parse(bad), [LIST[0]], JSON.stringify(bad))
+  assert.deepEqual(parse(undefined), [LIST[0]])
+  assert.deepEqual(sheet([{ ...LIST[0], subtitle: 'At noon' }, LIST[2]]).rows.map((row) => row.subtitle), ['At noon', undefined])
 })
 
 test('twins stay apart by place, and a list without an active countdown starts at either end', () => {
@@ -335,22 +290,11 @@ test('twins stay apart by place, and a list without an active countdown starts a
   assert.deepEqual([none.shown, countdownTurns(none), countdownStep(none, 1)?.index, countdownStep(none, -1)?.index], [null, true, 0, 2])
 })
 
-test('one countdown, no countdowns or malformed ones leave nothing to turn', () => {
-  for (const reported of [[LIST[0]], [], undefined, 'x', [null, 3, { title: 'x' }], [LIST[0], { ...LIST[1], text: '' }]]) {
+test('one countdown or none leaves nothing to turn', () => {
+  for (const reported of [[LIST[0]], [], undefined, [LIST[0], { ...LIST[1], target: '2031-02-30T08:00' }]]) {
     const face = countdownFace(sheet(reported))
     assert.equal(countdownTurns(face), false)
     assert.equal(countdownStep(face, 1)?.index ?? 0, 0)
-  }
-})
-
-test('a subtitle is optional: a bad one is left out and the countdown stays', () => {
-  const parse = (subtitle: unknown) => parseEntry('sample', {
-    group: 'countdown', kind: 'sensor', label: 'Sample', state: 'ok', attributes: {}, countdowns: [{ ...LIST[0], subtitle }],
-  }, new Set(['countdown']))?.countdowns
-  assert.deepEqual(parse('At noon'), [{ ...LIST[0], subtitle: 'At noon' }])
-  for (const bad of [undefined, null, '', '  ', 7, ['x'], 'x'.repeat(121)]) {
-    assert.deepEqual(parse(bad), [LIST[0]])
-    assert.deepEqual(sheet([{ ...LIST[0], subtitle: bad }]).rows.map((row) => 'subtitle' in row), [false])
   }
 })
 

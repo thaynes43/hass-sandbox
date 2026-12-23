@@ -443,7 +443,6 @@ test('the complete entry group compares each lock to its own expected state and 
   }
   assert.equal(summary({ door1: raw('lock', 'unlocked') }).counts[0].flag, 'warn')
   assert.equal(summary({ door1: { ...model.door1, expectUnlocked: true } }).counts[0].text, '1 unlocked')
-  assert.equal(summary({ door4: { ...model.door4, expectUnlocked: 'true' } }).counts[0].text, '1 unlocked')
   assert.equal(summary({ door5: raw('lock', 'locked') }).counts[0].text, '1 unlocked')
   assert.equal(accessView(entriesOf({ door4: model.door4 }, 'locks'), NOW).counts[0].text, '1 unlocked')
 })
@@ -573,17 +572,14 @@ test('a lock recovers as soon as the gateway drops the request', () => {
   }
 })
 
-test('only the three known requests on a readable Home lock are believed', () => {
-  for (const pending of ['idle', '', 'Error', 'constructor', true, null, 1, ['error']]) assert.equal(house({ front: { pending } }).home, 'All OK')
+// The gateway sends no other word, and only beside a lock that reads: its test_home_wire.py holds that contract.
+test('a lock that does not read says so before anything else', () => {
   assert.equal(house({ front: { pending: 'error', state: null } }).home, 'Front: Unavailable')
-  const [cover] = entriesOf({ door: { ...raw('cover', 'closed', { device_class: 'garage' }, 'garage'), pending: 'error' } }, 'garage')
-  assert.equal(cover.pending, undefined)
 })
 
 test('a room page reads the same request beside its own lock', () => {
-  const [row] = readView('rooms/entrance', { z01: { ...raw('lock', 'locked', {}, 'doors', 'Sample door'), pending: 'unlocking', expectUnlocked: true } }).entries
+  const [row] = readView('rooms/entrance', { z01: { ...raw('lock', 'locked', {}, 'doors', 'Sample door'), pending: 'unlocking' } }).entries
   assert.equal(row.pending, 'unlocking')
   assert.equal(describe(row, NOW).value, 'Unlocking')
   assert.equal(row.state, 'locked')
-  assert.equal(row.expectUnlocked, undefined, 'only Home knows what the whole house expects')
 })

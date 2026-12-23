@@ -15,7 +15,7 @@ export type HealthIntent =
   | { op: 'auto'; checker: string; on: boolean; delay: number; asked: boolean }
 
 export interface HealthActionsView {
-  /** False on a display that cannot act and after the connection the sheet opened on is gone. */
+  /** False on a display that cannot act, and until the gateway has said so for the connection there is. */
   ready: boolean
   /** The tap on its way, until the gateway answers. */
   sending: HealthIntent | null
@@ -39,12 +39,14 @@ export interface HealthActions {
 
 const NOTES: Readonly<Record<string, string>> = {
   rejected: 'Not accepted',
-  unavailable: 'Not available now. Close Health and open it again.',
+  unavailable: 'Not available now. Try again in a moment.',
   conflict: 'Already changed. See the list.',
-  busy: 'Another display is busy with this. Try again.',
+  busy: 'An earlier request is still open. Try again in a minute.',
 }
 const UNCONFIRMED = 'Not confirmed. See the list.'
 const TOO_LATE = 'Too late, the repair has started.'
+/** A Cancel puts a repair off. Without this the next countdown looks as if the tap did nothing. */
+const PUT_OFF = 'Cancelled. The next failed check starts a new countdown.'
 
 /** The second tap of an accidental double tap is no answer to a question nobody has read yet. */
 const READ_MS = 500
@@ -53,14 +55,16 @@ const READ_MS = 500
 const same = (held: HealthIntent, intent: HealthIntent) =>
   JSON.stringify({ ...held, last: null }) === JSON.stringify({ ...intent, last: null })
 
-export function createHealthActions({ epoch, current, request, now = Date.now }: {
-  /** The epoch of the sheet, taken once when it opened. */
-  epoch: number | undefined
+export function createHealthActions({ link, current, request, now = Date.now }: {
+  /** Tells of every change of the connection. */
+  link: Readable<unknown>
+  /** The epoch of the connection, as long as this display may act on it. */
   current: () => number | undefined
   request: (epoch: number, body: HealthIntent | { op: 'read' }) => Promise<unknown>
   now?: () => number
 }): HealthActions {
   let state: HealthActionsView = { ready: false, sending: null, repairs: {}, armed: null, note: '', asked: '' }
+  let epoch: number | undefined
   let armedAt = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   let done = false
@@ -76,16 +80,22 @@ export function createHealthActions({ epoch, current, request, now = Date.now }:
   }
 
   // The gateway says whether this display may act. Without an answer the sheet only shows readings.
-  // One that was only busy is asked once more. Without that the sheet would stay without its buttons.
-  if (epoch !== undefined) {
-    const read = () => request(epoch, { op: 'read' }).then((reply) => {
-      const { actions, repairs } = (reply ?? {}) as { actions?: unknown; repairs?: Record<string, string> }
-      set({ ready: current() === epoch && Array.isArray(actions), repairs: repairs ?? {} })
+  // The readings are live, so a new connection needs no new sheet, only the gateway's word for it. A tap
+  // from before is never sent on it. A read that was only busy is asked once more.
+  const read = (at: number) => request(at, { op: 'read' }).then((reply) => {
+    const { actions, repairs } = (reply ?? {}) as { actions?: unknown; repairs?: Record<string, string> }
+    if (epoch === at) set({ ready: current() === at && Array.isArray(actions), repairs: repairs ?? {} })
+  })
+  const stop = link.subscribe(() => {
+    const at = current()
+    if (at === undefined || at === epoch) return
+    epoch = at
+    if (state.armed) disarm()
+    set({ ready: false, repairs: {}, armed: null })
+    void read(at).catch((error) => {
+      if (error?.message === 'busy') setTimeout(() => done || void read(at).catch(() => {}), 2000)
     })
-    void read().catch((error) => {
-      if (error?.message === 'busy') setTimeout(() => done || void read().catch(() => {}), 2000)
-    })
-  }
+  })
 
   return {
     view: store,
@@ -97,7 +107,7 @@ export function createHealthActions({ epoch, current, request, now = Date.now }:
       if (again && now() - armedAt < READ_MS) return
       disarm()
       if (current() !== epoch) {
-        set({ ready: false, armed: null })
+        set({ armed: null })
         return tell(NOTES.unavailable)
       }
       if (asks) {
@@ -115,6 +125,7 @@ export function createHealthActions({ epoch, current, request, now = Date.now }:
         const reply = await request(epoch, intent) as { confirmed?: unknown; asked?: unknown; started?: unknown } | null
         if (reply?.started === true) return tell(TOO_LATE)
         if (reply?.confirmed !== true) throw new Error()
+        if (intent.op === 'cancel') return tell(PUT_OFF)
         set({ sending: null, asked: intent.op === 'recheck' && typeof reply.asked === 'string' ? reply.asked : state.asked })
       } catch (error) {
         tell(NOTES[error instanceof Error ? error.message : ''] ?? UNCONFIRMED)
@@ -125,6 +136,7 @@ export function createHealthActions({ epoch, current, request, now = Date.now }:
       set({ armed: null, note: '' })
     },
     destroy() {
+      stop()
       disarm()
       done = true
     },

@@ -344,8 +344,9 @@ class CameraVideoReader:
 
     Bounds: each request has ``timeout`` seconds, the start (WebSocket and master playlist,
     which waits for the first two segments) ``start_timeout``. A stream with no new segment
-    for ``stall_timeout`` seconds, or older than ``max_seconds``, ends. A segment over
-    ``max_segment_bytes`` ends it. One whole segment is held in memory at a time.
+    for ``stall_timeout`` seconds ends, and so does one with a segment over
+    ``max_segment_bytes``. One whole segment is held in memory at a time, however long the
+    stream runs. It has no age limit: its caller stops reading when nobody watches.
     """
 
     def __init__(
@@ -356,11 +357,10 @@ class CameraVideoReader:
         timeout: float = 10.0,
         start_timeout: float = 30.0,
         stall_timeout: float = 20.0,
-        max_seconds: float = 900.0,
         max_segment_bytes: int = MAX_SEGMENT_BYTES,
     ) -> None:
         origin = self._origin(ha_url, token)
-        periods = (timeout, start_timeout, stall_timeout, max_seconds)
+        periods = (timeout, start_timeout, stall_timeout)
         if (
             origin is None
             or any(isinstance(period, bool) or not isinstance(period, (int, float)) for period in periods)
@@ -380,7 +380,6 @@ class CameraVideoReader:
         self._timeout = float(timeout)
         self._start_timeout = float(start_timeout)
         self._stall_timeout = float(stall_timeout)
-        self._max_seconds = float(max_seconds)
         self._max_segment_bytes = max_segment_bytes
         self._sleep: Callable[[float], Awaitable[object]] = asyncio.sleep
 
@@ -428,7 +427,6 @@ class CameraVideoReader:
         if not isinstance(entity, str) or not _CAMERA_ID.fullmatch(entity):
             raise _Failure
         loop = asyncio.get_running_loop()
-        ends = loop.time() + self._max_seconds
         base = f"/api/hls/{await self._start(entity)}"
         codecs, audio = await self._master_codecs(base)
         yield f"{codecs}\n".encode("ascii")
@@ -436,7 +434,7 @@ class CameraVideoReader:
         playlist = await self._playlist(base)
         discontinuity_sequence = playlist.discontinuity_sequence
         if discontinuity_sequence:
-            async with asyncio.timeout(min(self._start_timeout, ends - loop.time())):
+            async with asyncio.timeout(self._start_timeout):
                 playlist = await self._playlist_with_current_init(base, playlist)
                 if await self._master_codecs(base) != (codecs, audio):
                     raise _Failure
@@ -468,7 +466,7 @@ class CameraVideoReader:
                 pause = segment.duration
                 progressed = loop.time()
             now = loop.time()
-            if now - progressed > self._stall_timeout or now >= ends:
+            if now - progressed > self._stall_timeout:
                 raise _Failure
             pause = min(max(pause, _MIN_POLL_SECONDS), _MAX_POLL_SECONDS)
             await self._sleep(max(loaded + pause - now, 0.0))

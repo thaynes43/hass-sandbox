@@ -9,13 +9,14 @@ import type { Plugin } from 'vite'
  * data: one inert `<path>` per shape in a hidden sprite written into the built
  * page, and a component whose path takes its `d` attribute from that sprite.
  * The style rules are dropped from the build, so no geometry is left in CSS.
+ * A drawing that the gateway sends (`path`) needs no shape here and goes first.
  *
  * Nothing is fetched or injected at run time: the sprite is static markup in
  * the page, made only of ids and path data that match the patterns below.
  */
 
 const ICON = fileURLToPath(new URL('./src/shell/Icon.svelte', import.meta.url))
-const MARKUP = '<path data-icon={name} data-set={set} />'
+const MARKUP = '<path data-icon={name} data-set={set} d={path} />'
 const RULE = /^path(\[data-set\])?\[data-icon(?:="([a-z-]+)")?\] \{ d: path\("(M[\d\s.,MLHVCSQTAZmlhvcsqtaz-]+)"\); \}$/
 /** Sprite ids: `icon` and `subject` are the neutral shapes, `icon-<name>` and `subject-<name>` the named ones. */
 const LOOKUP = "(document.getElementById(`${set ?? 'icon'}-${name}`) ?? document.getElementById(set ?? 'icon'))?.getAttribute('d')"
@@ -37,7 +38,7 @@ export function iconBuild(source: string): { component: string; sprite: string }
 
   const paths = [...shapes].map(([id, d]) => `<path id="${id}" d="${d}"/>`).join('')
   return {
-    component: source.replace(style[0], '').replace(MARKUP, MARKUP.replace(' />', ` d={${LOOKUP}} />`)),
+    component: source.replace(style[0], '').replace(MARKUP, MARKUP.replace('{path}', `{path ?? ${LOOKUP}}`)),
     sprite: `<div hidden><svg>${paths}</svg></div>`,
   }
 }

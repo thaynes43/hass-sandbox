@@ -44,7 +44,10 @@ def test_every_supplied_date_and_blank_school_is_kept_without_internal_fields() 
             prev_month_id="internal", next_month_id="internal", last_successful_fetch="internal",
         ),
         school("Sample East"),
-        school("Not Selected", menu_day(WEDNESDAY, "Private")),
+        school("Not Selected", menu_day(WEDNESDAY, "Rice"), next_month_id="internal"),
+        school("Not Selected, hidden", menu_day(WEDNESDAY, "Private"), hidden=True),
+        school("Not Selected, private", menu_day(WEDNESDAY, "Private"), private=True),
+        {"name": "Not Selected, unreadable", "days": "Private"},
     )
     assert result == {"target": "2025-10-29", "schools": [
         {"title": "Sample West", "status": "normal", "days": [
@@ -53,7 +56,18 @@ def test_every_supplied_date_and_blank_school_is_kept_without_internal_fields() 
             {"date": "2025-11-28", "options": ["Later"]},
         ]},
         {"title": "Sample East", "status": "normal", "days": []},
+        # The sheet can open it. The mark keeps it out of the week and off Home.
+        {"title": "Not Selected", "status": "normal", "days": [{"date": "2025-10-29", "options": ["Rice"]}], "other": True},
     ]}
+    # With nothing selected there is no sheet to add it to.
+    assert menus(school("Not Selected", menu_day(WEDNESDAY, "Rice")), selection="[]") is None
+
+
+def test_past_the_cap_the_selected_schools_keep_their_days() -> None:
+    days = [menu_day(WEDNESDAY + timedelta(days=offset), "Rice") for offset in range(120)]
+    result = menus(*(school(name, *days) for name in ("Not Selected", "Sample West", "Sample East")))
+    assert result is not None
+    assert [len(row["days"]) for row in result["schools"]] == [16, 120, 120]  # type: ignore[attr-defined]
 
 
 def test_target_follows_the_cutoff_and_the_weekend() -> None:
@@ -91,6 +105,17 @@ def test_unpublished_selection_text_never_becomes_a_school_title() -> None:
         {"title": "Selected school 2", "status": "unavailable", "days": []},
         {"title": "Selected school 3", "status": "unavailable", "days": []},
     ]}
+
+
+def test_a_placeholder_never_takes_the_name_of_a_published_school() -> None:
+    result = menus(
+        school("Selected school 1", menu_day(WEDNESDAY, "Rice")), school("Sample West"),
+        selection=json.dumps(["Sample West", "Absent"]),
+    )
+    assert result is not None
+    assert [(row["title"], row["status"], row.get("other")) for row in result["schools"]] == [  # type: ignore[attr-defined]
+        ("Selected school 1", "normal", True), ("Sample West", "normal", None), ("Selected school 2", "unavailable", None),
+    ]
 
 
 def test_hidden_school_is_neither_named_nor_counted_as_missing() -> None:

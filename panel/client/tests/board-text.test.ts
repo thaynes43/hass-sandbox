@@ -23,8 +23,14 @@ test('every character and colour can be painted, and nothing else', () => {
   for (const at of [-2, -1, 132, 1.5, NaN]) assert.equal(paint(BLANK, at, 'A'), BLANK, String(at))
 })
 
+test('a degree sign can be typed and drawn over', () => {
+  const { frame, missing } = layoutText('Shed 27°')
+  assert.deepEqual([frame.trim(), missing], ['SHED 27°', []])
+  assert.ok(isFrame(paint(frame, 0, 'A')))
+})
+
 test('a saved message opens as the text and border that draw it again', () => {
-  for (const [text, border] of [['MADE UP', ''], ['ONE\n\nTWO, THREE', ''], ['MADE UP', 'c'], ['A\nB\nC\nD', 'h'], ['', 'a'], ['', '']] as const) {
+  for (const [text, border] of [['MADE UP', ''], ['SHED 27°', 'c'], ['ONE\n\nTWO, THREE', ''], ['MADE UP', 'c'], ['A\nB\nC\nD', 'h'], ['', 'a'], ['', '']] as const) {
     const { frame } = layoutText(text, border)
     assert.ok(isFrame(frame))
     assert.deepEqual(frameText(frame), { text, border })
