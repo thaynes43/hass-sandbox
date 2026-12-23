@@ -24,7 +24,8 @@ import {
 } from '../src/core/view-model.ts'
 import { ROOM_GROUPS } from '../src/core/room-sections.ts'
 import { sheetReading } from '../src/core/sheet-words.ts'
-import { HOME_GROUP_IDS, MockNet, read } from './helpers.ts'
+import { MockNet, read } from './helpers.ts'
+import { HOME_GROUP_IDS } from './home-groups.ts'
 
 // Every value below is made up for the test. Nothing here is household data.
 

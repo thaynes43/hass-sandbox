@@ -1,10 +1,5 @@
-import { readFileSync } from 'node:fs'
 import type { Connect, Socket, SocketHandlers } from '../src/core/session.ts'
 import type { Readable } from '../src/core/store.ts'
-
-/** Every group that the gateway may send to Home, from its own source. */
-export const HOME_GROUP_IDS = [.../^HOME_GROUPS = frozenset\(\s*\{([^}]*)\}/m
-  .exec(readFileSync(new URL('../../gateway/panel_gateway/connected.py', import.meta.url), 'utf8'))![1].matchAll(/"([a-z]+)"/g)].map(([, id]) => id)
 
 /** A value as it arrives: a field that was not set is not there. */
 export const sent = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
