@@ -868,7 +868,7 @@ class Session:
             ):
                 self.deny("target_ineligible_at_dispatch")
                 return await self._send(p.result(item.request_id, "rejected"))
-            if item.action.confirm_observation is not None:
+            if item.action.confirm_observation is not None or item.action.settled is not None:
                 feature = self.gw.config.policy.features[item.action.feature]
                 item.initial_value = feature.value(self.gw.upstream.states, self.gw.upstream.attributes)
             dispatch = await self.gw.upstream.call_service(call, item.generation)
@@ -884,12 +884,17 @@ class Session:
 
     async def _confirm(self, item: _Queued, entity_id: str, dispatch: Dispatch) -> None:
         try:
+            if item.action.settled is not None and item.action.settled(item.initial_value):
+                return await self._send(p.result(item.request_id, "confirmed"))
             await self._await_observation(item, entity_id, dispatch)
         finally:
             self._release_target(item)
 
     async def _await_observation(self, item: _Queued, entity_id: str, dispatch: Dispatch) -> None:
-        """Confirm only on a post-dispatch HA observation of the target, never on the ACK or cache."""
+        """Confirm only on a post-dispatch HA observation of the target, never on the ACK or cache.
+
+        ``_confirm`` has already answered an action whose ``settled`` rule held at dispatch.
+        """
         clock = self.gw.clock
         upstream = self.gw.upstream
         feature = self.gw.config.policy.features[item.action.feature]

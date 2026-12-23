@@ -257,8 +257,9 @@ async def test_home_grants_keep_readers_and_other_views_unprivileged() -> None:
 
 
 @pytest.mark.parametrize(("entity", "action", "args", "state", "attrs"), [
-    (SHADE, "shade_open", {}, "open", {}), (SHADE, "shade_stop", {}, "closed", {}),
+    (SHADE, "shade_open", {}, "open", {}), (SHADE, "shade_stop", {}, "unknown", {}), (SHADE, "shade_stop", {}, "unavailable", {}),
     (SHADE, "shade_open", {}, "closed", {"device_class": "garage"}),
+    *((SHADE, "shade_stop", {}, state, {"device_class": entry}) for entry in ("garage", "door", "gate") for state in ("open", "closed", "opening")),
     (THERMOSTAT, "temperature", {"step": 21}, "off", {"temperature": 70}),
     (THERMOSTAT, "temperature", {"step": 21}, "heat_cool", {"temperature": 70}),
     (THERMOSTAT, "temperature", {"step": 21}, "heat", {"temperature": 20}),
@@ -334,6 +335,38 @@ async def test_shade_stop_waits_for_correlated_movement_then_uses_its_own_observ
         h.ha.push_raw_event({"c": {SHADE: {"+": {"s": "open", "c": "ctx-stopping"}}}})
         await h.clock.advance(0)
         assert statuses(client) == ["confirmed"]
+
+
+@pytest.mark.parametrize("state", ["open", "closed"])
+@async_test
+async def test_shade_stop_works_while_ha_reports_only_an_end_state(state: str) -> None:
+    h = harness()
+    h.ha.states[SHADE] = state
+    async with h:
+        client = await h.display()
+        snap = of_type(client.drain(), "snapshot")[-1]
+        h.ha.apply_service_calls = False  # HA has nothing new to report about a shade at rest
+        await client.send(intent(snap["epoch"], SHADE, "shade_stop", {}))
+        assert statuses(client) == ["accepted", "confirmed"]
+        assert [call["service"] for call in h.ha.service_calls] == ["stop_cover"]
+        # The target is free again at once, so the shade can be moved straight away.
+        await client.send(intent(snap["epoch"], SHADE, "shade_close" if state == "open" else "shade_open", {}, request="next"))
+        assert statuses(client) == ["accepted"]
+
+
+@async_test
+async def test_stop_on_a_moving_shade_still_waits_for_its_own_observation() -> None:
+    h = harness()
+    h.ha.states[SHADE] = "closing"
+    async with h:
+        client = await h.display()
+        snap = of_type(client.drain(), "snapshot")[-1]
+        h.ha.ack_context, h.ha.apply_service_calls = "ctx-stop", False
+        await client.send(intent(snap["epoch"], SHADE, "shade_stop", {}))
+        assert statuses(client) == ["accepted"]
+        h.ha.push_raw_event({"c": {SHADE: {"+": {"s": "open", "c": "ctx-unrelated"}}}})
+        await h.clock.advance(0)
+        assert statuses(client) == []
 
 
 def test_shade_scene_provenance_preserves_verified_study_replacements() -> None:

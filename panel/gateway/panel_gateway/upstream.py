@@ -11,6 +11,7 @@ import random
 from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from panel_gateway.board_frame import board_frame
@@ -73,6 +74,14 @@ def attribute_value(value: object) -> AttributeValue | None:
     return None
 
 
+def color_text(value: object) -> str | None:
+    """HA's ``[hue, saturation]`` as whole-number text, or ``None`` when it is not one."""
+    if not isinstance(value, (list, tuple)) or len(value) != 2 or any(type(n) not in (int, float) for n in value):
+        return None
+    hue, saturation = value
+    return f"{round(hue)},{round(saturation)}" if 0 <= hue <= 360 and 0 <= saturation <= 100 else None
+
+
 def _json_size(value: object) -> int | None:
     try:
         return len(json.dumps(value, allow_nan=False, separators=(",", ":")))
@@ -82,6 +91,10 @@ def _json_size(value: object) -> int | None:
 
 def upstream_value(key: str, raw: object, updated: object = None) -> object:
     """Retain one bounded JSON value only for a declared Home summary field."""
+    if key == "hs_color":
+        return color_text(raw)
+    if key == "supported_color_modes":
+        return ",".join(raw) if isinstance(raw, list) and all(isinstance(m, str) and len(m) < 16 for m in raw[:12]) and len(raw) <= 12 else None
     if key == "categories":
         # Cache only plain display rows and, server-only, each row's poster path in its
         # exact published shape. No artwork field ever enters the view model.
@@ -393,6 +406,23 @@ class Upstream:
         }, self._limits.service_timeout)
         if reply.get("type") != "result" or reply.get("success") is not True:
             raise UpstreamError("service_failed")
+
+    async def five_minute_means(self, entity_id: str, start: int, generation: int) -> object:
+        """HA's own means of one subscribed sensor since ``start`` (epoch seconds). Reads only."""
+        conn = self._conn
+        if (
+            conn is None or generation != self.generation or not entity_id.startswith("sensor.")
+            or not self.scope_ready(frozenset({entity_id}))
+        ):
+            raise UpstreamError("unavailable")
+        reply = await self._request(conn, {
+            "type": "recorder/statistics_during_period", "statistic_ids": [entity_id], "period": "5minute", "types": ["mean"],
+            "start_time": datetime.fromtimestamp(start, UTC).isoformat(),
+        }, self._limits.service_timeout)
+        found = reply.get("result")
+        if reply.get("type") != "result" or reply.get("success") is not True or not isinstance(found, dict):
+            raise UpstreamError("history_failed")
+        return found.get(entity_id, [])
 
     def scope_ready(self, entities: frozenset[str]) -> bool:
         """True when HA is available and has sent the first event for every entity in ``entities``.

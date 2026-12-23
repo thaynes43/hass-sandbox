@@ -52,7 +52,7 @@
     if (homeGroup === 'climate') {
       void import('./ClimateDetail.svelte').then(module => ClimateDetail = module.default, () => {})
     }
-    if (homeGroup === 'music' || entries[0]?.kind === 'media_player') {
+    if (homeGroup === 'music' || (!device && entries[0]?.kind === 'media_player')) {
       void import('./NowPlaying.svelte').then(module => NowPlaying = module.default, () => {})
     }
     if (homeGroup === 'garage' || homeGroup === 'locks') {
@@ -92,7 +92,7 @@
   })
   const instrument = $derived(device && $detail?.key && entries.length === 1 &&
     (entries[0].roomOrder || controls?.has(entries[0])) &&
-    ['light', 'fan', 'cover', 'switch', 'lock', 'climate', 'scene'].includes(entries[0].kind))
+    ['light', 'fan', 'cover', 'switch', 'lock', 'climate', 'scene', 'media_player', 'sensor', 'binary_sensor'].includes(entries[0].kind))
 
   // Both views stay reachable when the other one occupies the shared Home slot.
   const alternate = $derived($detail?.group === 'timers' ? { group: 'countdown', title: 'Countdown' }
@@ -126,7 +126,7 @@
     : homeGroup === 'calendar' ? 'Family Calendar' : $detail?.title)
 </script>
 
-<div class="detail" class:cinema={homeGroup === 'movies'} class:cctv bind:this={sheetNode} role="dialog" aria-modal={cctv ? 'true' : undefined} aria-label={title} data-testid="detail" data-entry={$detail?.key ? entries[0]?.kind : undefined}>
+<div class="detail" class:cinema={homeGroup === 'movies'} class:cctv class:compact={instrument} bind:this={sheetNode} role="dialog" aria-modal={cctv ? 'true' : undefined} aria-label={title} data-testid="detail" data-entry={$detail?.key ? entries[0]?.kind : undefined}>
   {#if cctv}
     <button type="button" class="exit-cctv" id="detail-back" aria-label="Back to Home" data-testid="back" onclick={() => detail.set(null)}>
       <Icon name="home" />
@@ -137,7 +137,8 @@
       <button type="button" class="chip close" id="detail-back" data-testid="back" data-sheet-close>
         <Icon name="close" />Close
       </button>
-      {#if instrument}<h1 class="grow ell">{$route.label}</h1>{:else}<h1 class="grow ell">{title}</h1>{/if}
+      <h1 class="grow ell">{title}</h1>
+      {#if instrument}<span class="muted ell">{$route.label}</span>{/if}
       {#if alternate && $view.byGroup[alternate.group]?.length}
         <button type="button" class="chip" data-testid="switch-time" onclick={() => detail.set(alternate)}>{alternate.title}</button>
       {/if}
@@ -147,12 +148,12 @@
   {#if PhotoSettings && homeGroup === 'photos' && epoch && epoch === $live.epoch && $live.available && !$live.stale && !$live.denied && $live.phase === 'live'}
     <PhotoSettings {entries} {epoch} visible={photoEditorVisible} show={value => photoEditorVisible = value} />
   {/if}
-  {#if NowPlaying && entries.length === 1 && entries[0].kind === 'media_player' && ($detail?.key || $detail?.group === 'music')}
-    <NowPlaying entry={entries[0]} />
-  {:else if device && instrument}
+  {#if device && instrument}
     <div class="device-sheet" data-testid="detail-{entries[0].key}">
       {@render device(entries[0])}
     </div>
+  {:else if NowPlaying && entries.length === 1 && entries[0].kind === 'media_player' && ($detail?.key || $detail?.group === 'music')}
+    <NowPlaying entry={entries[0]} />
   {:else if homeGroup === 'calendar' && CalendarAgenda}
     <CalendarAgenda {entries} now={$now} weather={$view.byGroup.weather} />
   {:else if BoardDetail && board && !$detail?.boardInfo}
@@ -305,20 +306,22 @@
       display: none;
     }
 
-    .room > .detail:has(> .device-sheet) {
-      width: min(910px, 100% - 12vw);
-      height: min(550px, 100% - 96px);
+    /* One device: a centred card as tall as its controls, over the room it belongs to. */
+    .frame main .room > .detail.compact:not(.cctv) {
+      inset: 0;
+      width: min(720px, 100% - 2 * var(--inset));
+      height: fit-content;
+      max-height: calc(100% - 2 * var(--sheet-edge));
       margin: auto;
+      border-radius: calc(var(--card) + 4px);
     }
 
-    .device-sheet { display: flex; flex: 1; min-height: 0; overflow: auto; }
-
-    .room .detail:has(> .device-sheet) h1 { font-size: clamp(20px, 1.5vw, 26px); }
+    .compact > .line > .muted { max-width: 34%; }
 
     .frame main .room > .detail > .sheets.single,
     .frame main .home > .detail > .access-sheets { flex: 1; }
 
-    .frame main .room > .detail > .device-sheet { overflow-y: auto; min-height: 0; }
+    .device-sheet { overflow-y: auto; min-height: 0; }
 
     .sheet-handle {
       display: flex;
