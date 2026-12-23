@@ -52,7 +52,7 @@ test('missing, sleeping and offline readings are said plainly', () => {
   // The flaps say why they are blank, and the line beneath does not say it again.
   const asleep = draw({ sleeping: true, wake: '7:30 AM' }, { frame: undefined, note: 'Sleeping until 7:30 AM' })
   assert.equal(asleep.match(/Sleeping until 7:30 AM/g)?.length, 2, 'one line, and the name of the picture')
-  assert.match(asleep, /<strong[^>]*>Sleeping until 7:30 AM<\/strong>/)
+  assert.match(asleep, /<span class="say[^"]*">Sleeping until 7:30 AM<\/span>/)
   const empty = draw({ source: undefined, expires: undefined, sequence: undefined, scheduled: [] }, { frame: undefined, note: 'No frame available' })
   assert.match(empty, /No frame available/)
   assert.match(empty, /No expiry reported/)

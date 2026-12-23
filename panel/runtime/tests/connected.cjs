@@ -1204,8 +1204,8 @@ async function checkBoard({ origin, page, cdp, home, id, send, faults, requests 
   // Without a frame the flaps stay, blank, and one line on them says why. No raw reading shows.
   const showsNote = async (surface, note) => {
     const frame = surface.getByTestId('board-frame')
-    await frame.locator('strong').getByText(note, { exact: true }).waitFor()
-    assert.deepEqual(await frame.locator('span').evaluateAll(cells => cells.map(cell => cell.textContent)), Array(132).fill(' '))
+    await frame.locator('.say').getByText(note, { exact: true }).waitFor()
+    assert.deepEqual(await frame.locator('span:not(.say)').evaluateAll(cells => cells.map(cell => cell.textContent)), Array(132).fill(' '))
     assert.equal(await surface.getByText(/^ok$|\d{4}-\d\d-\d\dT/i).count(), 0)
     assert.equal(Object.hasOwn(boardReading, 'boardFrame'), false)
   }
