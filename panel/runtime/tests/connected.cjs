@@ -864,11 +864,18 @@ async function checkLan(display) {
       await id('open-row_0_' + i).tap()
       await id('climate-reading').getByText('20°C', { exact: true }).waitFor()
     }
-    await detail
-      .getByTestId(`detail-row_0_${i}`)
-      .getByRole('heading', { name: `Reading 0 group ${i}`, exact: true })
-      .waitFor()
-    assert.equal(await detailRows.count(), 1)
+    const label = `Reading 0 group ${i}`
+    const row = `detail-row_0_${i}`
+    if (group === 'calendar') {
+      // This fixture has only a sensor and no month adapter. Its generic
+      // heading disappears when the lazy agenda loads. Check the final
+      // source row in the Week fallback, after the month request settles.
+      await id('agenda-sources').getByTestId(row).getByText(label, { exact: true }).waitFor()
+      await id('agenda').getByText('Month unavailable. Showing this week.', { exact: true }).waitFor()
+    } else {
+      await detail.getByTestId(row).getByRole('heading', { name: label, exact: true }).waitFor()
+    }
+    assert.equal(await detailRows.count(), 1, group)
     if (group === 'climate') {
       await id('climate-back').tap()
       await id('open-row_0_' + i).waitFor()
