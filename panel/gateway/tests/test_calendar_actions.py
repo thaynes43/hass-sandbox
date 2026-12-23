@@ -8,9 +8,24 @@ from typing import Any
 
 import pytest
 
-from panel_gateway.calendar_actions import FIELDS, SERVICES, TARGETS, handle
+from panel_gateway import calendar_actions
+from panel_gateway.calendar_actions import SERVICES, _handle
+from panel_gateway.room_power import item_key
 
-TARGET = next(target for target in TARGETS if "gmail" in target)
+TARGET = "calendar.family"
+SOURCES = {name: (label, f"calendar.{name}") for name, (label, _) in calendar_actions._KEYS.items()}
+TARGETS = frozenset(entity for _, entity in SOURCES.values())
+
+
+def test_only_bind_known_home_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert not calendar_actions.for_home(TARGETS).TARGETS
+    monkeypatch.setattr(calendar_actions, "_KEYS", {"family": ("Family", item_key("home", TARGET))})
+    module = calendar_actions.for_home(TARGETS)
+    assert module.TARGETS == {TARGET}
+    assert module.FIELDS == {TARGET: frozenset({"supported_features"})}
+
+
+
 MONTH = {"start": "2026-03-01", "end": "2026-04-01"}
 SLOT = {"start": "2026-03-08", "end": "2026-03-09"}
 ROW = {**SLOT, "uid": "opaque-123", "summary": "Picnic"}
@@ -51,7 +66,7 @@ class Context:
         return {"context": {"id": "ack-only"}}
 
     def run(self, **body: Any) -> dict[str, Any]:
-        return asyncio.run(handle(self, body))
+        return asyncio.run(_handle(self, body, SOURCES))
 
     def request(self, op: str, index: int = 0) -> dict[str, Any]:
         view = self.run(op="read")["calendars"][0]
@@ -73,7 +88,6 @@ def test_contract_and_local_month() -> None:
     assert event["start"] == "2026-03-08T01:30:00-05:00"
     assert event["end"] == "2026-03-08T03:30:00-04:00"
     assert TARGET not in json.dumps(result) and ROW["uid"] not in json.dumps(result)
-    assert len(TARGETS) == 3 and FIELDS == {target: frozenset({"supported_features"}) for target in TARGETS}
     assert SERVICES == {("calendar", name) for name in ("get_events", "create_event", "update_event", "delete_event")}
 
 

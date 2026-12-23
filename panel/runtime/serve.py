@@ -514,11 +514,17 @@ def create_app() -> FastAPI:
         )
 
     if config.card_actions:
-        from panel_gateway import board_actions, calendar_actions, countdown_actions, movie_actions, notice_actions, timer_actions
+        from panel_gateway import (
+            board_actions, calendar_actions, climate_actions, countdown_actions,
+            lunch_actions, movie_actions, music_actions, notice_actions, timer_actions,
+        )
+        from panel_gateway.calendar_feed import calendar_sources
         from panel_gateway.card_http import mount_card_actions
 
         mount_card_actions(app, gateway, {
-            "board": board_actions, "calendar": calendar_actions, "countdown": countdown_actions,
+            "board": board_actions, "calendar": calendar_actions.for_home(calendar_sources(gateway.config.policy)),
+            "climate": climate_actions, "countdown": countdown_actions, "lunch": lunch_actions,
+            "music": music_actions,
             "movie": movie_actions, "notice": notice_actions, "timer": timer_actions,
         })
     if config.photo_settings:

@@ -137,8 +137,14 @@ class Gateway:
             attribute_keys[VIEWER] = attribute_keys.get(VIEWER, frozenset()) | {
                 "paused", "interval_seconds", "pause_auto_resume_s",
             }
+        self._home_players: frozenset[str] = frozenset()
         changed = config.policy.last_changed_entities
         if config.card_actions:
+            from panel_gateway.music_actions import TARGETS
+
+            self._home_players = TARGETS & policy.entity_ids & frozenset(
+                call.entity_id for call in policy.allowed_calls if call.domain == "media_player"
+            )
             # Tie a ringing slot to the start of that alarm, even if a later run
             # has the same duration and label. This mark is never a feature field.
             changed = changed | (policy.view_entities("home") & {
@@ -221,7 +227,13 @@ class Gateway:
     def scope(self) -> frozenset[str]:
         """Entities the authorised, active views of connected displays need right now."""
         policy = self.config.policy
-        return frozenset(e for s in self._sessions if s.view_id is not None for e in policy.view_entities(s.view_id))
+        scope = frozenset(e for s in self._sessions if s.view_id is not None for e in policy.view_entities(s.view_id))
+        if self._home_players and self.config.lan_controls is not None and any(
+            s.view_id == "home" and not s._closed and s.identity.profile_id == s.profile.profile_id == "lan-room-controls"
+            for s in self._sessions
+        ):
+            return scope | self._home_players
+        return scope
 
     @property
     def home_active(self) -> bool:

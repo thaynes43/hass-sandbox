@@ -9,13 +9,15 @@ import hashlib
 import json
 import re
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from types import ModuleType
 from typing import Any, Protocol, TypeGuard
 
 from panel_gateway.calendar_feed import HOME_ZONE
 from panel_gateway.connected import calendar_title
+from panel_gateway.room_power import item_key
 
 
 class CardContext(Protocol):
@@ -33,15 +35,31 @@ class CardContext(Protocol):
     ) -> dict[str, Any]: ...
 
 
-# Exact sources of the native wall-display calendar. Only mapped, live sources
-# are queried. Names on the wire are panel labels, never HA identifiers.
-_SOURCES = {
-    "family": ("Family", "calendar.hayneshome01886_gmail_com"),
-    "holidays": ("Holidays", "calendar.holidays_for_united_states_ma"),
-    "maintenance": ("Hot tub", "calendar.hot_tub_maintenance"),
+# Bind only the Home feed's existing opaque keys. Neither a browser nor
+# another mapped calendar can opt itself in by choosing a source label.
+_KEYS = {
+    "family": ("Family", "item_26aa2d059f8c981c7b19be71"),
+    "holidays": ("Holidays", "item_ccc930ba3f8bb41eb76e0a33"),
+    "maintenance": ("Hot tub", "item_0601ffaadfd38f8322ad33ec"),
 }
-TARGETS: frozenset[str] = frozenset(target for _, target in _SOURCES.values())
-FIELDS: dict[str, frozenset[str]] = {target: frozenset({"supported_features"}) for target in TARGETS}
+Sources = dict[str, tuple[str, str]]
+
+
+def for_home(entities: Iterable[str]) -> ModuleType:
+    mapped = {item_key("home", entity): entity for entity in entities}
+    sources = {alias: (label, mapped[key]) for alias, (label, key) in _KEYS.items() if key in mapped}
+
+    async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
+        return await _handle(ctx, body, sources)
+
+    module = ModuleType(__name__)
+    module.handle = handle
+    module.TARGETS = frozenset(target for _, target in sources.values())
+    module.FIELDS = {target: frozenset({"supported_features"}) for target in module.TARGETS}
+    module.SERVICES = SERVICES
+    return module
+
+
 # HA CalendarEntityFeature: CREATE_EVENT, DELETE_EVENT, UPDATE_EVENT.
 _ACTIONS = {"create": (1, "create_event"), "delete": (2, "delete_event"), "edit": (4, "update_event")}
 SERVICES: frozenset[tuple[str, str]] = frozenset(
@@ -185,9 +203,9 @@ def _project(source: str, window: Window, events: list[_Event], features: int) -
     }
 
 
-async def _read(ctx: CardContext, today: date, window: Window) -> dict[str, Any]:
+async def _read(ctx: CardContext, today: date, window: Window, sources: Sources) -> dict[str, Any]:
     calendars = []
-    for source, (label, target) in _SOURCES.items():
+    for source, (label, target) in sources.items():
         if target not in ctx.entities:
             continue
         try:
@@ -229,22 +247,22 @@ def _draft(value: object, today: date) -> tuple[dict[str, Any], dict[str, str], 
     return data, fields, window
 
 
-async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
+async def _handle(ctx: CardContext, body: dict[str, Any], sources: Sources) -> dict[str, Any]:
     if not isinstance(body, dict) or not isinstance(op := body.get("op"), str):
         raise ValueError("rejected")  # noqa: TRY004 - fixed card error contract
     today = datetime.fromtimestamp(ctx.now, HOME_ZONE).date()
     if op == "read":
         if body.keys() not in ({"op"}, {"op", "start", "end"}):
             raise ValueError("rejected")
-        return await _read(ctx, today, _window(body, today))
+        return await _read(ctx, today, _window(body, today), sources)
 
     keys = {"op", "source", "revision", "start", "end", "confirm" if op == "delete" else "event"}
-    if op not in _ACTIONS or body.keys() != keys or not isinstance(source := body["source"], str) or source not in _SOURCES:
+    if op not in _ACTIONS or body.keys() != keys or not isinstance(source := body["source"], str) or source not in sources:
         raise ValueError("rejected")
     if not isinstance(body["revision"], str) or not re.fullmatch(r"[a-f0-9]{32}", body["revision"]):
         raise ValueError("rejected")
     window = _window(body, today)
-    target = _SOURCES[source][1]
+    target = sources[source][1]
     bit, service = _ACTIONS[op]
     data: dict[str, Any] = {}
     after_window = window

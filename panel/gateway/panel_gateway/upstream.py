@@ -267,7 +267,12 @@ class Upstream:
         for key in fields.intersection(delta):
             value = delta[key]
             size = _json_size(value)
-            if size is None or size > 524_288 or value is None:
+            # The board uses explicit null to signal an idle source/preview. Omitted
+            # and invalid fields still leave the studio awaiting a fresh publication.
+            idle = eid == "sensor.vestaboard_configuration_status" and key in (
+                "current_frame", "current_source", "ai_art_preview",
+            )
+            if size is None or size > 524_288 or (value is None and not idle):
                 attrs.pop(key, None)
             else:
                 attrs[key] = value
