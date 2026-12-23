@@ -147,10 +147,12 @@ async function idleHome(page) {
   })
 }
 
+// Returns the limits as a check of its own: the caller runs it last, so a Home that is
+// too large still fails, and the same run shows what else is wrong.
 async function measureHome(display) {
-  const { checkBundle } = await import('../../client/scripts/check-bundle.mjs')
+  const { checkBundle, measureBundle } = await import('../../client/scripts/check-bundle.mjs')
   const { loadViolations } = await import('../../tools/budget.mjs')
-  const bundle = checkBundle('panel/client/dist', { packagedLimit: 190000 })
+  const bundle = measureBundle('panel/client/dist')
   const cold = await loadHome(display, false)
   const { js, css } = await measureInitialAssets(display.origin, cold, bundle)
   const warm = await loadHome(display, true)
@@ -170,7 +172,10 @@ async function measureHome(display) {
   const diagnostics = { warmTransferBytes: warm.transfer, warmRequests: warm.requests, heapSampleBytes }
   console.log('LAN Home desktop R1/R2/R4', JSON.stringify({ ...metrics, ...diagnostics }))
   assert.ok(Number.isFinite(heapSampleBytes) && heapSampleBytes > 0)
-  assert.deepEqual(loadViolations(metrics), [])
+  return () => {
+    assert.deepEqual(loadViolations(metrics), [])
+    checkBundle('panel/client/dist', { packagedLimit: 190000 })
+  }
 }
 
 module.exports = { measureHome }

@@ -29,9 +29,9 @@ const can: Record<TimerSlot, SlotControls> = {
   1: { ...still, act: { add: press, cancel: press } }, 2: { ...still, act: { add: press, cancel: press } }, 3: { ...still, act: { stop: press } },
 }
 
-interface Drawn { may?: boolean; slots?: Partial<Record<TimerSlot, SlotControls>>; sound?: string }
+interface Drawn { may?: boolean; held?: boolean; slots?: Partial<Record<TimerSlot, SlotControls>>; sound?: string }
 /** The card's markup on a display that may act, before a touch, or with what the loaded buttons say. */
-async function drawn(entries: SlottedEntry[], { may = true, slots, sound }: Drawn = {}): Promise<string> {
+async function drawn(entries: SlottedEntry[], { may = true, held = false, slots, sound }: Drawn = {}): Promise<string> {
   const file = new URL('../src/views/TimerAlarm.svelte', import.meta.url)
   const inline = (code: string) => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
   const store = 'const still = value => ({ subscribe: run => (run(value), () => {}) });'
@@ -42,12 +42,12 @@ async function drawn(entries: SlottedEntry[], { may = true, slots, sound }: Draw
     chime: sound && { status: still_(sound) },
   } })
   const stubs: Record<string, string> = {
-    'runtime.ts': `${store} export const session = { state: still({ cards: ${may ? "['timer']" : 'undefined'} }) }, foreground = still(true), detail = still(null), now = still(${at}), storage = null, view = null`,
-    'card-epoch.ts': 'export const timerEpoch = () => 1',
+    'runtime.ts': `${store} export const session = { state: still({ cards: ${may && !held ? "['timer']" : 'undefined'} }) }, foreground = still(true), detail = still(null), homeHeld = still(${held}), now = still(${at}), storage = null, view = null`,
+    'card-epoch.ts': `export const timerEpoch = () => ${held ? undefined : 1}`,
     'Icon.svelte': "export default (out, { name }) => out.push('<svg data-icon=\"' + name + '\"></svg>')",
   }
   // What loads later is put in place of nothing.
-  const source = readFileSync(file, 'utf8')
+  const source = readFileSync(file, 'utf8').replace('let mine = false', `let mine = ${may}`)
     .replace('$state.raw<TimerControls>()', `$state.raw(globalThis['${key}'].controls)`).replace('$state.raw<Chime>()', `$state.raw(globalThis['${key}'].chime)`)
   const code = compile(source, { filename: 'TimerAlarm.svelte', generate: 'server' }).js.code
     .replace(/from (['"])([^'"]+)\1/g, (_, quote: string, path: string) => {
@@ -126,4 +126,13 @@ test('Home draws the buttons itself, and what sends loads with the first touch',
   assert.equal(source.match(/onpointerdown=\{event => press\(event, hold\(/g)?.length, 2)
   assert.match(source, /code\.wake\(\)\n\s+const \[seen, at, act\] = \[slots, epoch, controls\?\.hold\(slot, op\)\]/)
   assert.match(source, /made\.observe\(seen\)\n\s+const late = made\.hold\(slot, op\)\n\s+made\.observe\(slots\)\n\s+late\(\)/)
+})
+
+test('on the way back Home the buttons are in their places before they take a press', async () => {
+  const entries = [...running, ...waiting, ...rung]
+  const held = await drawn(entries, { held: true })
+  const ids = (html: string) => buttons(html).map(([id]) => id)
+  assert.deepEqual(ids(held), ids(await drawn(entries)))
+  for (const [button] of held.matchAll(/<button[^>]*-tile-[^>]*>/g)) assert.match(button, /\sdisabled/)
+  assert.deepEqual(ids(await drawn(entries, { may: false, held: true })), ['timer-details'], 'a display that cannot act gets none')
 })

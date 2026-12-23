@@ -36,7 +36,7 @@ test('the rotation merges skipped periods, preserves repeated classes and explai
 test('the later published rotation can lie outside the weekly date buttons', () => {
   const scheduleGlance = [{ date: '2025-03-18', day: 6, note: '', icons: ['palette'] }]
   const matrix = rotationMatrix(entry(cycle, { schoolDays: [], scheduleGlance }), now)
-  assert.equal(matrix?.columns[5].tag, 'Tuesday')
+  assert.equal(matrix?.columns[5].tag, 'Tue, Mar 18')
 })
 
 test('bad rotation fields leave dated rows and legacy summaries usable', () => {

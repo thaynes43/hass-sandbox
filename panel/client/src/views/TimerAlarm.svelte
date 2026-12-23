@@ -5,7 +5,7 @@
   import { timerFacts, timerName } from '../core/timer-facts.ts'
   import type { TimerBoard, TimerSlot, TimerSlotView } from '../core/timer-view.ts'
   import Icon from '../shell/Icon.svelte'
-  import { detail, foreground, now, session, storage, view } from '../shell/runtime.ts'
+  import { detail, foreground, homeHeld, now, session, storage, view } from '../shell/runtime.ts'
   import { devicePress, firstTouch } from './device-press.ts'
 
   // The whole Timers card while a timer runs, waits or rings: one row for each, with its buttons
@@ -15,7 +15,9 @@
   const live = session.state
   // A new connection needs new buttons, so a press never acts on what an old one reported.
   const epoch = $derived($live && $foreground ? timerEpoch() : undefined)
-  const acts = $derived(epoch !== undefined && !!$live.cards?.includes('timer'))
+  // Behind a room, and until Home answers after it, the buttons keep their places and take no press.
+  let mine = false
+  const acts = $derived(epoch === undefined ? mine && $homeHeld : mine = !!$live.cards?.includes('timer'))
   const lone = $derived(board.rows.length === 1)
   const firstRing = $derived(board.rows.find(({ status }) => status === 'ringing')?.slot)
   const { press, move, cancel, keyPress, invoke } = devicePress()
@@ -74,7 +76,7 @@
 
 {#snippet button(slot: TimerSlot, op: TimerOp, name: string, text: string, own?: SlotControls, busy = false, armed = false)}
   <button type="button" class="kt-button" class:kt-busy={busy || armed || (felt?.slot === slot && felt.op === op)} data-op={op} data-testid="timer{slot}-tile-{op}" aria-label={name} aria-busy={busy}
-    disabled={own && !own.act[op]} onpointerdown={event => press(event, hold(slot, op))} onpointermove={move} onpointercancel={cancel} onblur={cancel}
+    disabled={epoch === undefined || (own && !own.act[op])} onpointerdown={event => press(event, hold(slot, op))} onpointermove={move} onpointercancel={cancel} onblur={cancel}
     onkeydown={event => keyPress(event, hold(slot, op))} onclick={event => invoke(event, () => hold(slot, op)())}>
     {#if text}{text}{#if armed && lone}<span class="kt-wide">&nbsp;to cancel</span>{/if}{:else}<Icon name="close" />{/if}
   </button>
@@ -97,7 +99,7 @@
       <div class="kt-row" class:kt-long={row.value.length > 5} data-timer={slot} data-status={row.status} data-testid="entry-{row.key}">
         {#if row.status === 'ringing'}
           {#if acts}
-            <button type="button" class="kt-ring" data-testid="timer{slot}-tile-stop" aria-busy={!!own?.sending} disabled={own && !own.act.stop}
+            <button type="button" class="kt-ring" data-testid="timer{slot}-tile-stop" aria-busy={!!own?.sending} disabled={epoch === undefined || (own && !own.act.stop)}
               onpointerdown={event => press(event, hold(slot, 'stop'))} onpointermove={move} onpointercancel={cancel} onblur={cancel}
               onkeydown={event => keyPress(event, hold(slot, 'stop'))} onclick={event => invoke(event, () => hold(slot, 'stop')())}
             >{@render rung(row, own?.sending || felt?.slot === slot ? 'Stopping…' : note)}</button>

@@ -134,7 +134,7 @@
 
 <div class="lunch-tabs" role="group" aria-label="Views for {label}" data-testid="lunch-tabs-{key}">
   <button type="button" class="chip" class:tint={!school && !choices} aria-pressed={!school && !choices}
-    disabled={busy} onclick={() => open('')}>This Week</button>
+    disabled={busy} onclick={() => open('')}>{week.label}</button>
   {#each menus.schools as item (item.title)}
     <button type="button" class="chip" class:tint={school === item} aria-pressed={school === item}
       disabled={busy} onclick={() => open(item.title)}>{item.title}</button>
@@ -166,7 +166,7 @@
   </fieldset>
   {#if !current && !pending}<p role="status">The school list changed. Tap Settings to see the latest selection.</p>{/if}
 {:else if !school}
-  <div class="lunch-week" role="table" aria-label="{label}, Monday to Friday" data-testid="lunch-week-{key}" data-target={menus.target}>
+  <div class="lunch-week" role="table" aria-label="{label}, Monday to Friday" data-testid="lunch-week-{key}" data-target={week.target}>
     <div class="lunch-line lunch-head" role="row">
       <span role="columnheader"><span class="lunch-hidden">School</span></span>
       {#each week.days as day (day.date)}

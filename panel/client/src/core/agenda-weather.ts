@@ -1,5 +1,5 @@
 import type { Entry } from './view-model.ts'
-import { forecastSections } from './weather-view.ts'
+import { forecastSections } from './forecast-words.ts'
 
 /**
  * The daily forecasts the weather readings carry, by civil date as
@@ -24,11 +24,9 @@ export function weekWeather(weather: readonly Entry[], now: number): Map<string,
       used.add(label)
     }
     const source = sections.length < 2 ? '' : `${label}: `
-    for (const { date, summary } of section.days) {
-      // The summary opens with the day and date, which the agenda heading already says.
-      const said = summary.slice(summary.indexOf(': ') + 2)
+    for (const { date, said } of section.days) {
       const lines = byDate.get(date) ?? []
-      lines.push(source ? source + said : said.charAt(0).toUpperCase() + said.slice(1))
+      lines.push(source ? source + said : said[0].toUpperCase() + said.slice(1))
       byDate.set(date, lines)
     }
   }
