@@ -2319,6 +2319,10 @@ async function checkWeek(display) {
     assert.equal(await id('notice-detail').count(), 0)
     assert.equal(await id('notice-clear').count(), 0, 'a viewer cannot dismiss')
   }
+  // Chromium takes a quick swipe that nobody claims for a fling, and then the next tap, on any
+  // button, for the finger that stops it: down and up arrive, and no click.
+  await page.evaluate(() => addEventListener('touchmove', event => { window.swipeClaimed = event.defaultPrevented }))
+  const swipeClaimed = async () => assert.equal(await page.evaluate(() => window.swipeClaimed), true, 'a swipe must not cost the next tap')
   const swipeNotice = async (from, to) => {
     await page.locator('.sheet-exit').waitFor({ state: 'detached' })
     const rect = await notices.boundingBox()
@@ -2329,6 +2333,7 @@ async function checkWeek(display) {
     await move('touchMove', (from + to) / 2)
     await move('touchMove', to)
     await move('touchEnd')
+    await swipeClaimed()
   }
   await noticeShows('Recycling day', false)
   await noticeView.press('ArrowRight')
@@ -2382,11 +2387,9 @@ async function checkWeek(display) {
   const touch = (x) => ({ x: Math.round(stage.x + stage.width * x), y: Math.round(stage.y + stage.height / 2) })
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [touch(0.7)] })
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [touch(0.5)] })
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [touch(0.31)] })
-  // End the drag at rest so Chromium does not treat the next tap as braking a fling.
-  await delay(160)
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [touch(0.30)] })
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [touch(0.3)] })
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await swipeClaimed()
   await readingIs('Pool reopening')
   await id('notice-live').tap()
   await following()
