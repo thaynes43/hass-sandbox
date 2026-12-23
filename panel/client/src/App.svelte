@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte'
   import { EVERYDAY_LAYOUT } from './core/layout.ts'
+  import { dropEarlyClicks } from './core/opening.ts'
   import { hrefFor } from './core/router.ts'
   import { bannerText, paneKind, paneText, showsReadings, staleNotice } from './core/status.ts'
   import { clockFace } from './core/view-model.ts'
@@ -46,6 +47,9 @@
   const versionState = version.state
   const cctv = $derived($route.kind === 'home' && $detail?.group === 'cameras' && !$detail.key)
   const popup = $derived($route.kind === 'room' || !!$detail)
+
+  // The second tap of a double tap must not close what the first one opened.
+  $effect(() => popup ? dropEarlyClicks() : undefined)
 
   const dateFormat = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' })
 
