@@ -1,4 +1,4 @@
-import { civilTime, civilToday, longWeekday } from './civil.ts'
+import { civilTime, civilToday, longWeekday, utcFormat } from './civil.ts'
 import { shiftDate } from './school-view.ts'
 import { isModel } from './protocol.ts'
 import { isLine, type Entry, type RotationClass, type ScheduleCycle } from './view-model.ts'
@@ -36,6 +36,8 @@ function readCycle(value: unknown): ScheduleCycle | undefined {
   if (columns.some(day => day.length)) return { status, days: columns }
 }
 
+const nextDate = utcFormat({ weekday: 'short', month: 'short', day: 'numeric' })
+
 /** The rotation is independent of date-specific substitutions, closures and bell times. */
 export function rotationMatrix(entry: Entry, now: number) {
   const cycle = readCycle(entry.scheduleCycle)
@@ -55,7 +57,9 @@ export function rotationMatrix(entry: Entry, now: number) {
   const limit = today && shiftDate(today, 14)
   const next = today && limit && [...dated.keys()].sort().find(date => date > today && date <= limit)
   const nextLabel = next && today
-    ? next === shiftDate(today, 1) ? 'Tomorrow' : longWeekday.format(civilTime(next) ?? 0)
+    ? next === shiftDate(today, 1) ? 'Tomorrow'
+      // From a week on, a weekday alone would name the wrong one.
+      : next < (shiftDate(today, 7) ?? '') ? longWeekday.format(civilTime(next) ?? 0) : nextDate.format(civilTime(next) ?? 0)
     : ''
 
   const codes = new Set<string>()

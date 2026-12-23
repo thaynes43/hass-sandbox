@@ -6,7 +6,7 @@
   import Icon from '../shell/Icon.svelte'
   import { classLine, rotationMatrix } from '../core/schedule-detail.ts'
   import {
-    boardNotices, lunchDetail, pickDay, RELATION_TAG, schoolBoard, STATUS_LABEL, type LunchAccess, type LunchIntent, type SchoolEntry,
+    boardNotices, dayOff, lunchDetail, lunchHeading, pickDay, RELATION_TAG, schoolBoard, STATUS_LABEL, type LunchAccess, type LunchIntent, type SchoolEntry,
   } from '../core/school-view.ts'
   import { attributeRows } from '../core/attribute-rows.ts'
   import { readSchool } from '../core/school-wire.ts'
@@ -63,11 +63,12 @@
               </button>
             {/if}
             {#each board.days as day (day.date)}
+              {@const listed = dayOff(entry, day.date) || (day.rows[0]?.title ?? 'Nothing listed')}
               <button type="button" data-testid="school-day-{entry.key}-{day.date}" data-when={day.relation}
-                aria-pressed={day === shown} aria-label="{day.heading} · {day.rows[0]?.title ?? 'Nothing listed'}"
+                aria-pressed={day === shown} aria-label="{day.heading} · {listed}"
                 onclick={() => picked = { ...picked, [entry.key]: day.date }}>
                 <span>{RELATION_TAG[day.relation] || day.weekday} · {day.monthDay}</span>
-                <span>{day.rows[0]?.title ?? 'Nothing listed'}</span>
+                <span>{listed}</span>
               </button>
             {/each}
           </div>
@@ -75,8 +76,10 @@
         {#if shown}
           <section class="selected-date" data-testid="school-rows-{entry.key}" data-date={shown.date}
             data-when={shown.relation} aria-label={shown.heading}>
+            {@const off = dayOff(entry, shown.date)}
             <p class="schedule-heading">{shown.heading}</p>
-            {#each shown.rows as row, index (index)}
+            {#if off}<p class="day-label">{off}</p>{/if}
+            {#each off ? [] : shown.rows as row, index (index)}
               <p class="day-label">{row.title}</p>
               {#if row.classLines}
                 <div class="class-list" role="list">
@@ -89,7 +92,7 @@
                 <p>{row.text || 'No classes listed.'}</p>
               {/if}
             {:else}
-              <p class="muted">Nothing is listed for this day.</p>
+              {#if !off}<p class="muted">Nothing is listed for this day.</p>{/if}
             {/each}
           </section>
         {:else if matrix}
@@ -130,6 +133,9 @@
     {:else}
       <article class="card school-entry" data-testid="detail-{entry.key}" data-tone={reading.tone}>
         <h2>{entry.label}</h2>
+        {#if entry.group === 'lunch' && lunchHeading(entry, now)}
+          <p data-testid="lunch-heading-{entry.key}">{lunchHeading(entry, now)}</p>
+        {/if}
         {#if entry.lunchMenus}
           <LunchDetail menus={entry.lunchMenus} key={entry.key} label={entry.label} {now}
             request={import.meta.env.VITE_PANEL_CONTROLS === '1' && granted ? request : undefined} />

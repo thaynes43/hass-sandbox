@@ -5,7 +5,9 @@ import postcss from 'postcss'
 import {
   boardNotices,
   civilToday,
+  dayOff,
   lunchDetail,
+  lunchHeading,
   pickDay,
   schoolBoard,
   shiftDate,
@@ -260,4 +262,24 @@ test('lunch school choices and dates wrap on narrow displays and long menus reta
   assert.equal(rules.get('.lunch-dates')?.['grid-template-columns'], 'repeat(auto-fit, minmax(min(100%, 9rem), 1fr))')
   assert.equal(rules.get('.lunch-dates + .school-day .school-row')?.['grid-template-columns'], 'minmax(0, 1fr)')
   assert.match(detail, /<p class="school-text">\{lunch && !row\.text\.trim\(\) \? 'No menu reported\.' : row\.text\}<\/p>/)
+})
+
+test('the sheets give a day off the words of Home', () => {
+  const row = { when: 'Today', title: 'Dec 24', text: 'Made-up Day · No school', day: null, icons: [] }
+  const card = { today: '2031-12-24', when: 'No school today · ', title: 'Next Mon, Jan 5', flag: '', note: '', rows: [row] }
+  const scheduleGlance = [{ date: '2031-12-24', day: null, note: 'Made-up Day - No School', icons: [] }, { date: '2032-01-05', day: 3, note: '', icons: ['flask'] }]
+  const entry = { schoolCard: card, scheduleGlance } as unknown as SchoolEntry
+  assert.equal(dayOff(entry, '2031-12-24'), 'Made-up Day · No school')
+  for (const date of ['2031-12-25', '2031-12-27', '2032-01-04']) assert.equal(dayOff(entry, date), 'No school', date)
+  // Back at school, before today, and where the publisher says nothing.
+  for (const date of ['2032-01-05', '2032-01-06', '2031-12-23']) assert.equal(dayOff(entry, date), '', date)
+  assert.equal(dayOff({ ...entry, scheduleGlance: scheduleGlance.slice(0, 1) }, '2031-12-25'), '')
+  assert.equal(dayOff({ ...entry, scheduleGlance: undefined }, '2031-12-24'), '')
+  assert.equal(dayOff({ ...entry, schoolCard: { ...card, rows: [{ ...row, text: 'No classes listed' }] } }, '2031-12-24'), '')
+  assert.equal(dayOff({ ...entry, schoolCard: { ...card, rows: [{ ...row, day: 2, icons: ['flask'], text: 'No school after noon' }] } }, '2031-12-24'), '')
+  const at = Date.parse('2031-12-24T08:00:00-05:00')
+  assert.equal(lunchHeading(entry, at), 'No school today · Next Mon, Jan 5')
+  // A display that slept over midnight does not call another day today.
+  assert.equal(lunchHeading(entry, at + 86_400_000), 'Next Mon, Jan 5')
+  assert.equal(lunchHeading({ ...entry, schoolCard: undefined }, at), '')
 })
