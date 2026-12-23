@@ -37,7 +37,7 @@ groups, in a room one of `lights`, `switches`, `climate`, `sensors`, `covers`,
 attributes and checks optional fields for their intended groups. An entry that fails a
 check is left out and counted (Diagnostics, "Entries shown and skipped"); it is
 never replaced by a default. Room banks and most details keep key order. The Home calendar
-and its detail put active events first, then other dated readings by start
+and its Week view put active events first, then other dated readings by start
 time, then undated and unavailable sources. Dates without a time stay on
 their local day.
 
@@ -51,34 +51,31 @@ time with an offset goes on its New York local day, even on a PC set to UTC. A f
 end is exclusive. An end that is missing, unreadable or not after the start is
 left out, not guessed.
 
-- **Home card.** It lists the first three events to come, then every other
-  event on the same local day as the third. Three is a target, not a cap.
-  Events on later days are counted in a `N later` footer and listed only in
-  the detail. Rows that do not fit scroll inside the card, which then shows a
-  line under the rows and a `Scroll for more` footer. A touch on rows that
-  scroll does not open the detail. The heading, the footer and the keyboard
-  still do. With no event to come the card keeps its ordinary rows.
-- **Detail.** `CalendarAgenda.svelte` replaces the generic sheets when Home's
-  calendar group has at least one `calendar` reading that is `on` or `off`. It
-  shows today and the next six days, then `Later`, then `Calendars` for every
-  reading that is not an event. Each reading keeps one `detail-<key>` hook. An
-  event covering several days repeats on each as `agenda-repeat-<key>`.
-  Previous, Next, `Week` and a button for each date choose one day or all
-  seven. The feed holds seven days, so there is no earlier or later week. Any
-  other group, a single selected entry and a feed with no such reading keep
-  the generic sheets.
+- **Home** shows up to four complete events without scrolling. The heading
+  counts anything that did not fit. When all four fit and their last day
+  has more events, it separates that day's extras from later dates.
+  **Check feeds** flags source notices or unavailable calendars. Tap
+  anywhere on the card to open Family Calendar.
+- **Month** requests the current New York month from Home Assistant when
+  the calendar opens. The colors match the calendar filters. Tap a calendar
+  to hide or show its events, or tap a date to see every reported event
+  for that day on the visible calendars, including those behind **+N more**.
+  Use the arrows to move between months, **Today** to return to the current
+  month, or **Date range** to browse 1–42 days. **Refresh** reads the dates
+  again. Reopen the calendar after a disconnect.
+- **Week** uses the live Home feed for today and the next six days. It
+  opens automatically if the initial month request fails. Select a date
+  or use **Previous** and **Next** to move within the week. Multi-day events
+  appear on each day they cover. Tap an event for its times, duration and
+  recurrence indicator. **Back to calendar** returns to the same row.
+- **Access** depends on the current Home session. Viewers can browse dates
+  and see event titles, times and recurrence. Only authorized controllers
+  can receive locations, notes and editing options. Each calendar and
+  event determines which actions are available. See the
+  [gateway rules](../gateway/README.md#calendar-browsing-and-editing).
 
-- **Event.** Tapping an event in the agenda opens `CalendarEvent.svelte` in its
-  place: calendar, start, end, length and `Repeats` for one of a series. An
-  all-day end shows the last day it covers. `Back to calendar` and Escape return
-  to the same day, scroll place and row. An event that leaves the feed says so.
-  Wall displays open the calendar editor separately. It offers only the
-  operations supported by the selected calendar and event. A viewer can
-  read the agenda without receiving editor permissions.
-
-The panel lists only the events the gateway sent. It cannot tell whether a
-calendar sent all of them, so it never says a day or the week is complete. An
-unavailable calendar is counted in a notice. All test events are made up.
+The panel counts only reported events. An unavailable calendar may have
+additional events. All test events are made up.
 
 ### Connected Home details
 
@@ -153,9 +150,9 @@ unavailable calendar is counted in a notice. All test events are made up.
   checks. The list identifies muted alerts and a check can report when
   its mute ends. Rechecks, paging changes and repairs stay in Home Assistant.
 
-Board, Cameras, Movies, Lunch, Schedule and Health load their specialized views on opening
-the detail. The ordinary live text readings remain available while the
-chunk loads or if it fails to load.
+Board, Calendar, Cameras, Movies, Lunch, Schedule and Health load their
+specialized views when opened. The ordinary live text readings remain
+available while the view loads or if it fails to load.
 
 ### Compact readings
 
@@ -224,8 +221,8 @@ Both details remain accessible from the same sheet. While a timer rings,
 a wall can stop that alarm directly on Home. After sound has been enabled
 on the display, a room can chime without closing the room or adding a second
 connection. Return Home to stop a ring.
-The calendar and lunch menu can scroll within their cards. Tap the heading
-to read the full detail. After a swipe, Lunch and room lists settle on the
+Each school's lunch menu scrolls independently when it needs more room.
+Tap the Lunch heading for details. After a swipe, Lunch and room lists settle on the
 nearest line in browsers with `scrollend` and container units. Room alignment
 also needs CSS `round()`. Older browsers keep native scrolling.
 Icons use native SVG path attributes in the built

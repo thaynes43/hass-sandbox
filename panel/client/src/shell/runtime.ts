@@ -116,7 +116,14 @@ function tick(): void {
   clockTimer = setTimeout(tick, step - (time % step) + 20)
 }
 
+// Grants retain their identity across ordinary diffs and heartbeats.
+const grants = (state: ReadOnlySessionState | SessionState) => 'grants' in state && state.grants
+
 session.state.subscribe((state) => {
+  // A month can hold private event details. Discard it even when the model
+  // is unchanged on disconnect and a restarted gateway reuses the epoch.
+  if (latestSession && (state.epoch !== latestSession.epoch || state.available !== latestSession.available ||
+    grants(state) !== grants(latestSession)) && detail.get()?.group === 'calendar') detail.set(null)
   latestSession = state
   if (state.model === seenModel && state.viewId === seenViewId) {
     updateHomeView()

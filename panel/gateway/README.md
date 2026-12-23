@@ -52,6 +52,7 @@ because the gateway checks message size only after receiving a frame.
 | `transport.py` | Production `websockets` client, used only when configured. |
 | `clock.py` | Injectable clock, so tests drive every timer deterministically. |
 | `calendar_feed.py` | Optional seven-day Home calendar feed (OP1156) over HA's read-only `GET /api/calendars/{entity_id}`. Inert unless a fetcher is passed. |
+| `calendar_actions.py`, `card_http.py` | Serve on-demand calendar ranges and enforce separate access for viewers and controllers. |
 
 ## Wire contract v1 (JSON, camelCase, one WebSocket at `/ws`)
 
@@ -404,6 +405,32 @@ gateway = Gateway(config, transport=..., calendar_fetcher=fetcher)
   warning during a disconnect. Logs carry a fixed reason only. `stop()` cancels a read in flight;
   a late result is discarded.
 
+## Calendar browsing and editing
+
+With LAN card actions enabled, opening Calendar requests the current New
+York month. The gateway fetches each eligible source on demand. Explicit
+ranges cover 1–42 local days within 730 days of today, with an exclusive
+end. A source that fails or exceeds the response limits appears unavailable.
+If no source can answer the initial request, the client shows the seven-day
+Home feed. Browsing leaves that shared feed unchanged.
+
+Both routes require a same-origin POST from a current, connected Home
+session with a matching epoch. The gateway checks the session again before
+returning data and sends responses with `Cache-Control: no-store`.
+
+- **Viewing** uses `/assets/calendar-view`. The gateway accepts only the
+  calendar `read` operation for sources in both the Home feed and the
+  calendar module's allowlist. Event fields are limited to a sanitized
+  title, start, end and recurrence flag. Locations and notes stay empty,
+  revisions are null and all write permissions are false. This route has
+  a separate request limit and cannot occupy the controller's edit slot.
+- **Controlling** uses `/assets/card-actions` and requires the LAN control
+  profile. A read can include sanitized location and notes. Create, edit
+  and delete depend on the source's supported operations. Updates and
+  deletions require an unambiguous event identity. The gateway checks
+  the revision against a fresh read before writing, requires explicit
+  confirmation for deletion and reads back the result after one attempt.
+
 ## Home detail projections
 
 The gateway derives these optional fields only from the connected policy.
@@ -431,6 +458,9 @@ supplies an entity ID, upstream URL or service name.
   error marks every reported menu stale. With an otherwise healthy report,
   a school reporting a failed fetch marks only its own menus stale. Older
   publishers without school-level status use the aggregate status.
+  A blank target date can leave the summary null while full menus are
+  available. Home can label the next listed date without changing the
+  week or the target used for browsing.
 - `scheduleCycle` contains six rotation days with up to 32 visible classes
   each. A hidden date suppresses this overview. A rejected schedule field
   suppresses the reading until replaced or removed, so a fallback cannot
