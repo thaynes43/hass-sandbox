@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { compile } from 'svelte/compiler'
-import { GLANCE_MS, HOLD_MS, SHELF_ROWS, SHELVES, movieGlance, populatedShelves, titlesShown, type MovieEntry, type MovieRow, type ShelfHold } from '../src/core/movie-view.ts'
+import { GLANCE_MS, HOLD_MS, SHELF_ROWS, SHELVES, movieGlance, populatedShelves, titlesShown, turnShelf, type MovieEntry, type MovieRow, type ShelfHold } from '../src/core/movie-view.ts'
 import type { Entry } from '../src/core/view-model.ts'
 
 // Every value below is made up for the test. Nothing here is household data.
@@ -114,7 +114,7 @@ test('the preview reads the entries it is handed and changes none of them', () =
 })
 
 const source = readFileSync(new URL('../src/views/GroupCard.svelte', import.meta.url), 'utf8')
-const markup = source.replace(/<script[\s\S]*?<\/script>/, '')
+const markup = source.replace(/<script[\s\S]*?<\/script>/g, '')
 
 const carousel = readFileSync(new URL('../src/views/MovieGlance.svelte', import.meta.url), 'utf8')
 
@@ -122,8 +122,9 @@ test('the Home card uses the shared clock and native sibling buttons outside Arr
   for (const [file, code] of [['GroupCard', source], ['MovieGlance', carousel]]) {
     assert.deepEqual(compile(code, { filename: file + '.svelte', generate: 'client' }).warnings.map((warning) => warning.code), [])
   }
-  // A covered shelf stays, and stays for one whole turn after the cover closes.
-  assert.match(source, /if \(\$detail \|\| \$themeOpen \|\| \$route\.kind !== 'home'\) resume = 0\s+else if \(\$now >= \(resume \|\|= \$now \+ GLANCE_MS\)\) turned = \$now\s+return turned/)
+  // A sheet, a room and the picker cover the card. The shelf outlives the card, which leaves the page behind a room.
+  assert.match(source, /<script module lang="ts">[^<]*const turn: ShelfTurn = \{ time: 0, next: 0 \}\s*<\/script>/)
+  assert.match(source, /\n  turn\.next = 0\n  const movieTime = \$derived\.by\(\(\) => \{\s*void held\s*return turnShelf\(turn, \$now, !!\$detail \|\| \$themeOpen \|\| \$route\.kind !== 'home'\)\s*\}\)/)
   assert.ok(source.includes("group === 'movies' ? movieGlance(entries, movieTime, held) : null"))
   assert.match(markup, /\{:else if movies && !\$arrange.on\}\s*<MovieGlance data-testid="movie-glance"[^]*?\{:else\}\s*<button/)
   assert.ok(carousel.includes('aria-label="All movies and shows" onclick={() => open()}>'))
@@ -139,7 +140,37 @@ test('the Home card uses the shared clock and native sibling buttons outside Arr
   assert.ok(carousel.includes('aria-label="Next titles" disabled={at + show >= rows.length} onclick={() => go(1)}'))
   // The space around the posters still opens the library.
   assert.ok(carousel.includes("if (!(event.target as globalThis.Element).closest('button, .ask')) open()"))
-  assert.doesNotMatch(carousel, /setTimeout|setInterval|fetch\(|callService|cardRequest|href|style=|url\(|\{@html/)
+  // One wait, for the posters of the next shelf.
+  assert.equal(carousel.match(/setTimeout/g)?.length, 1)
+  assert.doesNotMatch(carousel, /setInterval|fetch\(|callService|cardRequest|href|style=|url\(|\{@html/)
+})
+
+test('no shelf is passed over: the card starts at the first and goes on to the next, whatever covered it', () => {
+  const turn = { time: 0, next: 0 }
+  const seen = (seconds: number, covered = false) => labelAt(FULL, turnShelf(turn, seconds * 1000, covered))
+  // It opens late in a slot of the clock. The first shelf has its whole turn, and each boundary after it brings the next.
+  assert.deepEqual([44, 45, 59, 60, 60.5, 74, 75, 90, 105, 120].map(at => seen(at)),
+    [THEATERS, THEATERS, THEATERS, MOVIES, MOVIES, MOVIES, SHOWS, SOON, THEATERS, MOVIES])
+  // Under a sheet it stays, however long. After it closes it stays for one whole turn, and the shelf after it is next.
+  assert.deepEqual([121, 135, 400].map(at => seen(at, true)), [MOVIES, MOVIES, MOVIES])
+  assert.deepEqual([401, 405, 419, 420, 434, 435].map(at => seen(at)), [MOVIES, MOVIES, MOVIES, SHOWS, SHOWS, SOON])
+  // A clock that jumps ahead turns it once, not by as many shelves as it missed.
+  assert.deepEqual([4000, 4004, 4005].map(at => seen(at)), [THEATERS, THEATERS, MOVIES])
+})
+
+test('after a touch the shelf stays for at least thirty seconds, and the one after it follows', () => {
+  assert.match(source, new RegExp(String.raw`function hold\(label: string\) \{
+    turn\.time = movies!\.shelves\.findIndex\(shelf => shelf\.label === label\) \* GLANCE_MS
+    turn\.next = Math\.floor\(movieDeadline\(\) / GLANCE_MS\) \+ 1
+    held = \{ label, until: turn\.time \+ GLANCE_MS \}
+  \}`))
+  // What the card does with a touch on Shows at 61 s, read at each boundary.
+  const turn = { time: 2 * GLANCE_MS, next: Math.floor((61_000 + HOLD_MS) / GLANCE_MS) + 1 }
+  const hold: ShelfHold = { label: SHOWS, until: turn.time + GLANCE_MS }
+  assert.deepEqual([61, 75, 90, 91, 105, 120].map(at => {
+    const page = movieGlance(FULL, turnShelf(turn, at * 1000, false), hold)
+    return [page?.shelf.label, page?.held]
+  }), [[SHOWS, true], [SHOWS, true], [SHOWS, true], [SHOWS, true], [SOON, false], [THEATERS, false]])
 })
 
 test('a touched category stays for thirty seconds of the clock, then yields to it', () => {
@@ -192,12 +223,12 @@ test('only reported, populated shelves in the first listing drive rotation', () 
 })
 
 test('the row scrolls natively under the finger, and a touch holds the shelf before it can turn', () => {
-  const script = /<script[\s\S]*?<\/script>/.exec(source)?.[0] ?? ''
+  const script = source.slice(0, source.lastIndexOf('</script>'))
   // Native scrolling: no touch handler to swallow a swipe, and the page behind never moves with it.
   assert.doesNotMatch(carousel, /ontouch|touchstart|touchmove|touchend/)
   for (const rule of ['scroll-snap-type: x mandatory', 'scroll-snap-align: start', 'overscroll-behavior-x: contain', 'touch-action: pan-x']) assert.ok(carousel.includes(rule), rule)
   assert.ok(carousel.includes('onpointerdown={() => hold(shelf.label)}'))
-  assert.ok(markup.includes('hold={label => held = { label, until: movieDeadline() }}'))
+  assert.match(markup, /<MovieGlance [^>]*\{hold\} \/>/)
   // The arrow keys and the arrows share one path. The frame around the cards turns none of them.
   assert.ok(carousel.includes('const step = arrowStep(event)') && carousel.includes('go(step)'))
   assert.doesNotMatch(source, /swipeStep|keyStep|arrowStep|ontouch/)
@@ -208,7 +239,9 @@ test('the row scrolls natively under the finger, and a touch holds the shelf bef
 })
 
 test('the next posters are here before a turn, and a turn waits for them', () => {
-  assert.ok(carousel.includes('first(next).every(art => $held.has(art))'))
+  assert.ok(carousel.includes('movies.held || late === due || first(next).every(art => $held.has(art))'))
+  // The wait is short, starts once for each shelf that is due, and ends with it.
+  assert.match(carousel, /\$effect\(\(\) => \{\s*late = ''\s*if \(id === due\) return\s*const timer = setTimeout\(\(\) => late = due, 3000\)\s*return \(\) => clearTimeout\(timer\)\s*\}\)/)
   assert.ok(carousel.includes('[...artOf(rows, at, show * 2), ...movies.shelves.flatMap(first)]'))
   // Nothing is asked for behind a locked screen or the theme picker, or without a live session, and a refused display keeps nothing.
   assert.ok(carousel.includes("$foreground && !$themeOpen && $live.phase === 'live' && $live.available && !$live.stale"))

@@ -79,9 +79,29 @@ export function titlesShown(room: number): number {
   return room < 3 ? 1 : room < 5 ? 4 : 3
 }
 
+/** The turns the card has made, as a time of its own, and the first slot of the clock in which it may turn again. */
+export interface ShelfTurn {
+  time: number
+  next: number
+}
+
 /**
- * What the Home card shows at a clock time. The shelves that list a title take turns in shelf
- * order, one for each fifteen seconds of the clock handed in, and the first follows the last.
+ * Moves on to the shelf after this one, at most once in each slot of the clock, so none is passed over.
+ * Under a cover the shelf stays, and it stays for one whole turn after the cover closes.
+ */
+export function turnShelf(turn: ShelfTurn, now: number, covered: boolean): number {
+  const slot = Math.floor(now / GLANCE_MS)
+  if (covered) turn.next = 0
+  else if (slot >= (turn.next ||= slot + 2)) {
+    turn.next = slot + 1
+    turn.time += GLANCE_MS
+  }
+  return turn.time
+}
+
+/**
+ * What the Home card shows at a time of its own. The shelves that list a title take turns in shelf
+ * order, one for each fifteen seconds of the time handed in, and the first follows the last.
  * While a `hold` lasts and its shelf still lists a title, that shelf stays. Null when no shelf
  * lists a title, and the card then shows its usual readings.
  */

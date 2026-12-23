@@ -1576,7 +1576,8 @@ async function checkArtwork(display) {
   }
   await page.goto(origin + '/')
   await home()
-  const start = Math.floor(Date.now() / 60_000) * 60_000
+  // Home opens on the first shelf and gives it a whole turn. The clock is held in the fifteen seconds it stands in now.
+  const start = Math.floor(Date.now() / 15_000) * 15_000
   await setPanelTime(page, start + 1000)
   await glanceShows(page, 'In theaters', 'Paper Birds', ['Blue Friday'])
   await page.waitForFunction(() => [...document.querySelectorAll('img.art, .notices img, .scenes img')].filter(img => img.naturalWidth).length === 3)
@@ -1619,6 +1620,15 @@ async function checkArtwork(display) {
   assert.equal(await src(posters), first)
   assert.equal(count(), initial)
   await id('back').tap()
+  await id('detail').waitFor({ state: 'detached' })
+  // Closing a sheet never turns the shelf under the finger. It stays for one whole turn, and then the next one shows.
+  for (const seconds of [16, 30]) {
+    await setPanelTime(page, start + seconds * 1000)
+    await stable()
+    await glanceShows(page, 'In theaters', 'Paper Birds', ['Blue Friday'])
+    assert.equal(await src(posters), first)
+  }
+  await setPanelTime(page, start + 46_000)
   await glanceShows(page, 'Movies on Plex', 'Blue Friday', ['Paper Birds'])
   await page.waitForFunction(url => {
     const poster = document.querySelector('[data-testid="group-movies"] img.art')
@@ -1661,7 +1671,7 @@ async function checkArtwork(display) {
   const opened = artSince(beforeOpen)
   assert.ok(opened.length <= 14 && new Set(opened).size === opened.length, 'only posters in view, each asked for once')
   const reads = count()
-  await setPanelTime(page, start + 20_000)
+  await setPanelTime(page, start + 80_000)
   await stable()
   assert.equal(count(), reads)
   const next = sheet.getByRole('button', { name: 'Next In theaters' })
@@ -1751,11 +1761,52 @@ async function checkArtwork(display) {
   await id('back').tap()
   await id('group-timers').locator('[aria-hidden=false]').getByText('Birthday').waitFor()
   assert.equal(await timer.count(), 0)
+  await checkLatePosters(display)
   await checkYard(display)
   await checkCuratedSummary(display)
   assert.equal((await send('audit')).commands, 0)
   assert.deepEqual(faults, [])
   assert.ok(requests.every(r => r.startsWith(origin + '/') || r.startsWith('blob:' + origin + '/')))
+}
+
+// One poster of the next shelf does not exist and one is never sent. The shelf turns all the same,
+// after a short wait, with the two titles in place of their posters.
+async function checkLatePosters({ page, id, home, origin }) {
+  const art = new Map()
+  const note = value => {
+    if (!value || typeof value !== 'object') return
+    if (value.title && value.art) art.set(value.art, value.title)
+    Object.values(value).forEach(note)
+  }
+  page.once('websocket', ws => ws.on('framereceived', ({ payload }) => note(JSON.parse(String(payload)))))
+  const met = new Set()
+  const answer = route => {
+    const title = art.get(route.request().url().split('/').at(-1))
+    met.add(title)
+    if (title === 'Art feature number 1') return route.fulfill({ status: 404 })
+    if (title !== 'Art feature number 2') return route.continue()
+  }
+  await page.route('**/assets/art/*', answer)
+  await page.goto(origin + '/')
+  await home()
+  const start = Math.floor(Date.now() / 15_000) * 15_000
+  await setPanelTime(page, start)
+  const drawn = expected => page.waitForFunction(expected => {
+    const tiles = [...document.querySelectorAll('[data-testid="movie-glance"] .tile')].slice(0, expected.length)
+    return tiles.length === expected.length &&
+      tiles.every((tile, at) => !!tile.querySelector('img.art')?.naturalWidth === expected[at] && tile.textContent.includes('Art feature number ' + (at + 1)))
+  }, expected)
+  await drawn([false, false, true, true])
+  await id('movie-glance').getByRole('button', { name: 'Coming soon', exact: true }).tap()
+  await glanceShows(page, 'Coming soon', 'The Jetty', ['Art feature'])
+  const turned = now()
+  await setPanelTime(page, start + 45_000)
+  await glanceShows(page, 'In theaters', 'Art feature number 1', ['The Jetty'])
+  assert.ok(now() - turned > 2500, 'the shelf waits for a poster that may still come')
+  assert.ok(met.has('Art feature number 1') && met.has('Art feature number 2'))
+  await drawn([false, false, true, true])
+  await page.unroute('**/assets/art/*', answer)
+  await setPanelTime(page, null)
 }
 
 // Reuse the artwork session so the initial Home request budget is exercised first.
@@ -1807,7 +1858,7 @@ async function checkYard({ page, id, home, origin, send, requests, faults }) {
   await toggle.tap()
   await listed.waitFor({ state: 'hidden' })
   await lamp.tap()
-  await id('detail').getByText('Path 5', {exact:true}).first().waitFor()
+  await id('detail').getByText('Lamp Post', {exact:true}).first().waitFor()
   await page.locator('.sheet-exit').waitFor({ state: 'detached' })
   await page.touchscreen.tap(52, 520)
   await id('detail').waitFor({state:'hidden'})
@@ -2382,20 +2433,28 @@ async function checkWeek(display) {
     ['Shows on Plex', 'A small world'],
     ['Coming soon', 'The Jetty'],
   ]
-  const startSlot = Math.ceil((await page.evaluate(() => Date.now())) / 60_000) * 4
+  // Past the whole turn a shelf keeps after the last sheet closed. Which shelf that is depends on the visit so far.
+  const startSlot = Math.floor((await page.evaluate(() => Date.now())) / 15_000) + 2
+  await setPanelTime(page, startSlot * 15_000)
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  const standing = await id('movie-glance').locator('.tabs button[aria-pressed="true"]').getAttribute('aria-label')
+  const from = shelves.findIndex(([label]) => label === standing)
+  assert.ok(from >= 0)
+  const shelfShows = async turns => {
+    const [label, title] = shelves[(from + turns) % shelves.length]
+    await glanceShows(page, label, title, shelves.map(([, other]) => other).filter((other) => other !== title))
+  }
   // Start just before the next shelf, then let the real clock callback advance
   // the card without a second visibility event. A minute-only clock times out.
   await page.evaluate(start => {
-    window.realDateNow = Date.now
-    const offset = start + 14_000 - Date.now()
+    const offset = start + 14_000 - window.realDateNow()
     Date.now = () => window.realDateNow() + offset
     document.dispatchEvent(new Event('visibilitychange'))
   }, startSlot * 15_000)
-  await glanceShows(page, 'Movies on Plex', 'Blue Friday', ['Paper Birds'])
-  for (let step = 0; step <= shelves.length; step++) {
-    await setPanelTime(page, (startSlot + step) * 15_000 + 7500)
-    const [label, title] = shelves[step % shelves.length]
-    await glanceShows(page, label, title, shelves.map(([, other]) => other).filter((other) => other !== title))
+  await shelfShows(1)
+  for (let turns = 2; turns <= shelves.length + 1; turns++) {
+    await setPanelTime(page, (startSlot + turns) * 15_000 + 7500)
+    await shelfShows(turns)
   }
   assert.equal((await send('audit')).commands, 0)
   await setPanelTime(page, null)

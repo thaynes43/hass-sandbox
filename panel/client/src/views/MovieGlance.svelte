@@ -22,11 +22,14 @@
   const first = (shelf: Shelf) => room > 2 ? artOf(shelf.rows ?? [], 0, show) : []
 
   // The clock names the next shelf. The one on screen stays until the next one's posters are here,
-  // so a turn never shows an empty row. A shelf the reader chose shows at once.
+  // so a turn never shows an empty row. A shelf the reader chose shows at once. One known to have no
+  // poster counts as here, and no answer is waited for longer than three seconds.
   let on = ''
+  const due = $derived(movies.shelf.id)
+  let late = $state.raw('')
   const shelf = $derived.by(() => {
     const next = movies.shelf
-    const stay = movies.held || first(next).every(art => $held.has(art)) ? undefined : movies.shelves.find(({ id }) => id === on)
+    const stay = movies.held || late === due || first(next).every(art => $held.has(art)) ? undefined : movies.shelves.find(({ id }) => id === on)
     on = (stay ?? next).id
     return stay ?? next
   })
@@ -41,6 +44,12 @@
   $effect.pre(() => {
     void id
     at = aim = 0
+  })
+  $effect(() => {
+    late = ''
+    if (id === due) return
+    const timer = setTimeout(() => late = due, 3000)
+    return () => clearTimeout(timer)
   })
   // A liked title moves to the front. The browser stays with the poster it was on, which would leave
   // the new first one out of sight, so a row at its start is put back there. So is one nobody holds.

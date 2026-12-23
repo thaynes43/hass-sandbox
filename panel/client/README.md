@@ -222,8 +222,9 @@ timer counts down from the `finishes_at` the gateway sent. The shared clock
 ticks every second during a countdown. Otherwise it ticks every 15 seconds
 when the Home preview can cycle through at least two populated shelves
 and once a minute elsewhere. The Movies card
-cycles through populated shelves in category order, showing up to three
-titles as space allows. Tap the card to browse all four shelves. A changed heartbeat also
+cycles through populated shelves in category order, showing up to four
+titles as space allows. A shelf that was touched, or that a sheet or a room
+covered, stays for a while, and the shelf after it is always the next one. Tap the card to browse all four shelves. A changed heartbeat also
 refreshes the clock. Health reads the helper in the display's local time
 zone, which must match Home Assistant. The first clock update more than
 180 seconds after a heartbeat marks it stale. The detail shows the reported
