@@ -185,6 +185,24 @@ async def test_device_dispatch_is_fixed_and_ack_is_not_confirmation(
         assert statuses(client) == ["confirmed"]
 
 
+@pytest.mark.parametrize(("entity", "action", "args", "answer"), [
+    # Its display waits minutes for a report after an "error", so a refusal must not read like one.
+    (THERMOSTAT, "temperature", {"step": 21}, "rejected"),
+    (SWITCH, "set", {"on": True}, "error"),
+])
+@async_test
+async def test_a_refusal_by_home_assistant_is_no_late_report(entity: str, action: str, args: dict[str, Any], answer: str) -> None:
+    h = harness()
+    h.ha._ack = lambda conn, msg: conn.push({"id": msg["id"], "type": "result", "success": False})  # type: ignore[method-assign]
+    async with h:
+        client = await h.display()
+        snap = of_type(client.drain(), "snapshot")[-1]
+        await client.send(intent(snap["epoch"], entity, action, args))
+        await h.clock.advance(0)
+        assert statuses(client) == [answer]
+        assert len(h.ha.service_calls) == 1
+
+
 @pytest.mark.parametrize(("view", "mode", "observed", "step"), [
     ("home", "heat", 69.2, 18), ("home", "cool", 69.2, 19),
     (ROOM, "heat", 60.01, 0), (ROOM, "cool", 79.99, 40),

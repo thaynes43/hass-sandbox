@@ -37,7 +37,7 @@ export interface ClimateState {
   pending?: string
   /** By key, what a thermostat reported at the press of the half-degree key that it still has to answer. */
   adjusting?: Record<string, string>
-  /** By key, what a thermostat reported when it was sent a change that it has not reported yet. */
+  /** By key, what a thermostat reported at a press, for as long as it reports the same. */
   late?: Record<string, string>
   note?: string
 }
@@ -107,8 +107,9 @@ export const matches = (entry: Entry, reading: Targets | Modes) =>
 export function thermostatKeys(entry: Entry, { zones, ready }: ClimateState, allowed?: boolean): { range?: Targets; modes?: Modes } {
   if (!allowed) return {}
   const floor = zones.find(({ key }) => key === entry.key)
-  const range = floor?.range && matches(entry, floor.range) ? floor.range : undefined
-  const modes = floor?.modes && matches(entry, floor.modes) ? floor.modes : undefined
+  const live = <T extends Targets | Modes>(reading?: T | null) => reading && matches(entry, reading) ? reading : undefined
+  const range = live(floor?.range)
+  const modes = live(floor?.modes)
   const mode = entry.state as Mode
   if (ready || !Object.hasOwn(modeNames, mode) || (floor ? !floor.modes : zones.length)) return { range, modes }
   const { target_temp_low: low, target_temp_high: high } = entry.attributes
@@ -182,7 +183,7 @@ export function climateSession(epoch: () => number | undefined, request: Request
   }
 
   /** Whether the thermostat says what the last press asked for. */
-  let reported = () => false
+  let reported: () => boolean
 
   function refresh() {
     clearTimeout(timer)
@@ -227,23 +228,20 @@ export function climateSession(epoch: () => number | undefined, request: Request
     // A mode change must report that exact mode. A range change still reads
     // back both endpoints whenever the original pair stops matching.
     reported = () => mode ? now().state === action : report(now()) !== report(entry)
-    // Home Assistant asks an ecobee once, before it answers the command, and then at the next poll, three minutes on.
-    // What did not come with the answer is therefore not worth waiting for with grey keys.
-    const overdue = () => {
-      if (!reported()) late[entry.key] = report(now())
-      refresh()
-    }
+    late[entry.key] = report(entry)
     publish({ pending: entry.key })
     try {
       const ack = await request('climate', opened!, { op: mode ? 'mode' : 'range', key: entry.key, revision: reading.revision, action })
       if (!active()) return
       if (!isObject(ack) || ack.status !== 'sent') throw new Error()
       if (reported()) return refresh()
-      timer = setTimeout(overdue, 3000)
+      // Home Assistant asks an ecobee once, before it answers the command, and then at the next poll, three minutes on.
+      // What did not come with the answer is therefore not worth waiting for with grey keys.
+      timer = setTimeout(refresh, 3000)
     } catch (error) {
-      const why = error instanceof Error && error.message
+      const why = (error as Error).message
       // Sent, but the answer took too long. With the link lost there is nothing to go on with.
-      if (why === 'unconfirmed' && !closed && epoch() === opened) return overdue()
+      if (why === 'unconfirmed' && !closed && epoch() === opened) return refresh()
       close(why === 'conflict'
         ? 'The mode or target changed. Reopen Climate to adjust it.' : 'Change not confirmed. Check the thermostat.')
     }

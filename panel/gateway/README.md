@@ -174,7 +174,7 @@ automatic repairs. No additional entity or command is needed.
   context. Each entity keeps its last eight events. The ACK and cached state
   alone cannot confirm. A matching event shows the state reported by HA and
   cannot establish physical movement. An HA failure or a lost connection during
-  dispatch is `error`. Commands are dropped on disconnect and never replayed.
+  dispatch is `error`, or `rejected` for a thermostat. Commands are dropped on disconnect and never replayed.
 - **Bounded level steps (opt-in, OP1228).** Three declarations, all off by
   default, let a policy offer a fixed volume step. An arg kind `percent`
   accepts only an `int` in 0..100, never a bool. A `ServiceCall` may carry
@@ -202,7 +202,9 @@ automatic repairs. No additional entity or command is needed.
   to 12 seconds in all, and is then checked against what the thermostat reports.
   A read never waits. Home Assistant takes both ends of a heat and cool range
   together, so a change to one end also carries a change to the other end that
-  was sent in the last five minutes and is not reported yet.
+  was sent in the last five minutes and is not reported yet. A change to a
+  thermostat that Home Assistant refuses is refused, on both routes. Only one
+  that it does not answer, or does not report, is unconfirmed.
 - **Command errors versus protocol errors.** A malformed command with a valid
   `requestId` is answered with `rejected`, and the session stays open. Any
   other malformed message, a binary frame, a second `hello` or an unknown type

@@ -950,7 +950,9 @@ class Session:
         except UpstreamError as exc:
             item.silent = str(exc) in ("timeout", "disconnected")
             log.info("command error kind=%s display=%s", exc, self.identity.display_id)
-            return await self._answer(item, "error")
+            # A thermostat may report minutes later, so its display waits on after an "error". Not after a no.
+            refused = call.domain == "climate" and not item.silent
+            return await self._answer(item, "rejected" if refused else "error")
         await self._answer(item, "accepted")
         self._spawn(self._confirm(item, call.entity_id, dispatch))
         item.confirming = True

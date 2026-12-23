@@ -525,3 +525,21 @@ async def test_a_slow_change_on_one_wall_never_ends_climate_on_the_other() -> No
         assert (await slow).json() == {"status": "sent"}
         assert (await second).status_code == 409
         assert len(r.ha.service_calls) == 3
+
+
+@pytest.mark.parametrize("op", ["range", "mode"])
+@async_test
+async def test_a_climate_change_that_home_assistant_refuses_is_refused_and_one_it_never_answers_is_not(op: str) -> None:
+    climate_actions._sent.clear()
+    async with climate_cards(climate_actions.TARGETS) as r:
+        _, epoch = await r.display_epoch()
+        row = (await r.request(epoch, raw=climate_request("read"))).json()["zones"][0]
+        choice = "lowUp" if op == "range" else next(mode for mode in row["modes"]["choices"] if mode != row["modes"]["mode"])
+        raw = climate_request(op, key=row["key"], revision=row[op if op == "range" else "modes"]["revision"], action=choice)
+        r.ha.hold_acks = True
+        for reply, status in (({"success": False, "error": {}}, 422), ({"success": True, "result": None}, 504)):
+            pending = asyncio.create_task(r.request(epoch, raw=raw))
+            await settle()
+            r.ha.connections[0].push({"id": r.ha.service_calls[-1]["id"], "type": "result", **reply})
+            assert (await pending).status_code == status
+        assert len(r.ha.service_calls) == 2

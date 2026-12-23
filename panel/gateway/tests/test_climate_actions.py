@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 
 from panel_gateway import climate_actions as climate
+from panel_gateway.card_context import Refused
 from panel_gateway.room_power import item_key
 
 FIRST, SECOND = sorted(climate.TARGETS)
@@ -312,20 +313,31 @@ def test_a_sent_end_is_forgotten_once_the_thermostat_reports_or_has_had_time_to(
     assert pair(ctx) == (66.5, 73)
 
 
-def test_what_never_left_is_not_remembered_and_the_ends_never_meet() -> None:
+@pytest.mark.parametrize(("error", "answer"), [
+    (ValueError("unavailable"), "unavailable"),  # It never left.
+    (Refused("unconfirmed"), "rejected"),  # Home Assistant would not take it.
+])
+def test_an_end_that_was_not_taken_is_not_carried_along(error: ValueError, answer: str) -> None:
     ctx = Context()
+    ctx.attributes[FIRST]["hvac_modes"] = ["off", "auto"]
+    ctx.send(**ctx.step("highUp"))
 
-    async def refuse(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
-        raise ValueError("unavailable")
+    async def fail(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        raise error
 
-    call, ctx.call = ctx.call, refuse  # type: ignore[method-assign]
-    with pytest.raises(ValueError, match="^unavailable$"):
-        ctx.send(**ctx.step("lowUp"))
-    ctx.call = call  # type: ignore[method-assign]
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(ctx, "call", fail)
+        for request in (ctx.step("lowUp"), mode_request(ctx, "off")):
+            with pytest.raises(ValueError, match=f"^{answer}$"):
+                ctx.send(**request)
     ctx.send(**ctx.step("highDown"))
     assert pair(ctx) == (67, 72.5)
+    ctx.send(**ctx.step("lowDown"))
+    assert pair(ctx) == (66.5, 72.5), "the end that was sent before still is"
 
-    climate._sent.clear()
+
+def test_no_key_brings_the_ends_closer_than_the_reading_or_the_pair_that_was_sent_allows() -> None:
+    ctx = Context()
     ctx.attributes[FIRST].update(target_temp_low=70, target_temp_high=72.5)
     ctx.send(**ctx.step("lowUp"))
     assert pair(ctx) == (70.5, 72.5)

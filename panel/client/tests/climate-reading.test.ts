@@ -193,7 +193,7 @@ test('a thermostat that has not reported its change yet says so in one place', a
     return [...draw(false).matchAll(/<p[^>]*role="status"[^>]*>([^<]*)/g)].map(([, line]) => line)
   }
   // The same words for an answer that never came and for a change that Home Assistant would not take.
-  const LATE = 'Not confirmed yet. The thermostat can take a few minutes to report.'
+  const LATE = 'Not confirmed yet. That can take a few minutes.'
   assert.deepEqual(await lines('pending: "a1"'), ['Waiting for thermostat…'])
   assert.deepEqual(await lines('adjusting: { a1: "asked" }'), ['Waiting for thermostat…'])
   assert.deepEqual(await lines('late: { a1: "asked" }'), [LATE])
