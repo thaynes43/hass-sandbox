@@ -43,5 +43,7 @@ dedicated gateway account.
 The Home lunch group uses one binary sensor to permit school information
 and one text helper to select schools. Both stay inside the gateway. Binding
 either helper again under a different group fails validation. An absent or
-ambiguous season signal suppresses both school summaries. Lunch also needs a
+ambiguous season signal suppresses both school summaries. Out of season the
+summaries are empty and the listings stay, so the panel can say when school is
+back. Lunch also needs a
 valid selection and menu for the requested date in America/New_York.

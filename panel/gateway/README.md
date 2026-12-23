@@ -104,6 +104,8 @@ The Home Health publisher can add `healthReport` to a `checker` or
 Each result has a fixed or numbered `name`, a `state`, a recognized
 `value` and the local time `changed`. Unknown readings and times are
 null. The publisher can omit individual passing results for large groups.
+A failing report also carries `since`, the epoch second its oldest failing
+result began, so the panel can count the time on any clock.
 The gateway never forwards arbitrary device names, links, error messages,
 or repair details. The report can include the mute state and its end time.
 A shared limit of 20 transitions covers recent checks, alert muting and
@@ -479,7 +481,15 @@ supplies an entity ID, upstream URL or service name.
   With Home controls enabled, authorized walls in rooms can receive
   `ringingSlots` over their existing socket. Only slot numbers travel with
   the room. Timer commands require the active Home session.
-- In season, `schoolDays` contains date, title, text and status for up to 28
+- `scheduleGlance` has one or two dated rows: today, and the next school day.
+  A day off keeps the calendar's own note with no rotation day. For the few
+  seconds after midnight before the publisher moves on, the day that is over
+  is left out. A publisher that missed a whole day gets no glance.
+- `schoolOut` is true on both school sensors only while the season input reads
+  exactly `off`. The state is then null and the listings stay, so the panel can
+  say when school is back. A missing or unknown season input is a fault: it sends
+  neither the mark nor the listings.
+- `schoolDays` contains date, title, text and status for up to 28
   selected menu rows or seven schedule dates. Optional `menuLines` preserve
   numbered choices. Optional `classLines` preserve the day's note and up to
   32 visible classes, including repeated periods and reported time ranges.
