@@ -54,7 +54,7 @@ test('areas stand where the original has them', () => {
   const cols = (slug: string) => plan(slug, ROOMS[slug], 870).bands.map(band => band.map(side => side[0].cols))
   assert.deepEqual(cols('kitchen-dining'), [[4], [2, 2]])
   assert.deepEqual(cols('living-room'), [[4], [3]])
-  assert.deepEqual(cols('primary'), [[3], [2, 2]])
+  assert.deepEqual(cols('primary'), [[4], [2, 2]])
   assert.deepEqual(cols('shed'), [[2], [2]])
 })
 
@@ -80,6 +80,7 @@ test('a tall tile leaves no hole beside it', () => {
   assert.deepEqual(at('xxxS', 2), { spans: [1, 1, 2, 2], rows: 3 })
   assert.deepEqual(at('xxxxxSx', 2), { spans: [1, 1, 1, 1, 1, 2, 1], rows: 4 }, 'the next tile fills the space beside it')
   assert.deepEqual(at('xxSxxx', 3), { spans: [1, 1, 2, 1, 1, 1], rows: 3 })
+  assert.deepEqual(at('xxSxxx', 4), { spans: [1, 1, 2, 2, 1, 1], rows: 2 }, 'the last places of the second row belong to the tile above')
   assert.deepEqual(at('SxSx', 2), { spans: [2, 2, 2, 2], rows: 4 }, 'each graph stays beside its switch')
   assert.deepEqual(at('xxSxx', 2), { spans: [1, 1, 2, 1, 1], rows: 3 })
   assert.deepEqual(at('xxxxx', 2), { spans: [1, 1, 1, 1, 1], rows: 3 })

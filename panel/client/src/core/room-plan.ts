@@ -1,7 +1,11 @@
 import type { RoomSection } from './room-order.ts'
 
-/** Tiles across the top of a room, and in a list that has the whole width, where that is not 2 and 4. */
-const TOP: Record<string, number> = { 'kitchen-dining': 4, 'living-room': 4, primary: 3, 'bed-bath-beyond': 3 }
+/**
+ * Tiles across the top of a room, and in a list that has the whole width, where
+ * that is not 2 and 4. Primary has one more than the original's three, or its
+ * television would take a row for itself and the room would scroll at 720p.
+ */
+const TOP: Record<string, number> = { 'kitchen-dining': 4, 'living-room': 4, primary: 4, 'bed-bath-beyond': 3 }
 const WIDE: Record<string, number> = { 'living-room': 3, shed: 2 }
 /** The areas the original puts on the right. Everything else reads down the left. */
 const RIGHT = new Set(['Dining', 'Mudroom', 'Driveway', 'Study', 'Primary Bathroom', 'Primary Closet', 'Pink Room', 'White Room'])
@@ -48,9 +52,9 @@ export function spans(tall: readonly boolean[], cols: number): { spans: number[]
     for (let r = row; r < row + (big ? 2 : 1); r++) (taken[r] ??= [])[col] = index
     if (++col === cols) { col = 0; row++ }
   })
-  // A row that only continues a tall tile: let the tiles above it fill it.
+  // A row that continues a tall tile has no empty places: the tiles above fill them.
   taken.forEach((cells, r) => {
-    if (starts.has(r)) return
+    if (!cells.some(tile => taken[r - 1]?.includes(tile))) return
     for (let c = 0; c < cols; c++) {
       const above = taken[r - 1][c]
       if (cells[c] === undefined && above !== undefined) result[above] = 2

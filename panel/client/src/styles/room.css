@@ -25,7 +25,7 @@
   min-width: 0;
   max-height: 84px;
   overflow: hidden;
-  font: 400 clamp(14px, .95vw, 18px)/1.35 var(--font);
+  font: 400 clamp(14px, 1.02vw, 20px)/1.35 var(--font);
 }
 
 .room-facts > div { display: flex; flex-wrap: wrap; margin-right: 1.4em; }
