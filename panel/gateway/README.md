@@ -446,7 +446,17 @@ supplies an entity ID, upstream URL or service name.
 - A weather feature that allows temperature may receive `forecast`. The
   gateway subscribes to daily updates on the existing socket and keeps up to
   seven dates with condition, high, low and precipitation probability.
+  A source that reports no probability gets `amount` in words instead, such as
+  `0.6 in`. Snow gets none: sources report melted water, not depth.
   Recovery requests a fresh forecast. Unsupported sources keep current state.
+  Today's high and low also cover the temperatures measured since midnight at
+  the house while a display had Home open. A gateway restart forgets them.
+- The same weather item may carry `night` and `more`. `night` is set while
+  `sun.sun` is below the horizon. The gateway reads that entity only while a
+  display has Home open; it needs no binding, and without it nothing is said
+  about night. `more` holds up to 24 hours ahead, the wind and the forecast's
+  credit, all in words, from a second forecast subscription and the entity's
+  own attributes. Those attributes never enter the shared projection.
 - A notification sensor can carry up to 32 visible `notices` with text
   and an active flag. The active item keeps a place even past the cutoff.
   Text is bounded to 512 UTF-16 units. Links and image metadata are excluded.

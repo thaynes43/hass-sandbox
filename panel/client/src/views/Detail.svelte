@@ -141,7 +141,7 @@
       {#if alternate && $view.byGroup[alternate.group]?.length}
         <button type="button" class="chip" data-testid="switch-time" onclick={() => detail.set(alternate)}>{alternate.title}</button>
       {/if}
-      {#if !$detail?.key && !['movies', 'photos', 'notifications', 'countdown', 'health', 'board', 'calendar', 'garage', 'locks'].includes(homeGroup ?? '')}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
+      {#if !$detail?.key && !['movies', 'photos', 'notifications', 'countdown', 'health', 'board', 'calendar', 'garage', 'locks', 'weather'].includes(homeGroup ?? '')}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
     </div>
   {/if}
   {#if PhotoSettings && homeGroup === 'photos' && epoch && epoch === $live.epoch && $live.available && !$live.stale && !$live.denied && $live.phase === 'live'}
@@ -176,7 +176,7 @@
     <CountdownDetail {entries} now={$now} />
   {:else if homeGroup === 'timers' && TimerDetail && useTimerBoard(entries)}
     <TimerDetail {entries} now={$now} />
-  {:else if homeGroup === 'weather' && WeatherDetail && entries.some((entry) => entry.forecast?.length)}
+  {:else if homeGroup === 'weather' && WeatherDetail && entries.length}
     <WeatherDetail {entries} now={$now} />
   {:else if homeGroup === 'notifications' && NoticeDetail}
     <NoticeDetail {entries} now={$now} />

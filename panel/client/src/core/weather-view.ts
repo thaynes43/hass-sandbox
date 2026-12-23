@@ -16,6 +16,8 @@ export interface ForecastDay {
   low: number | null
   /** Chance of precipitation, 0 to 100. */
   precipitation: number | null
+  /** An amount in words, such as 0.6 in, from a source that reports no chance. */
+  amount?: string
 }
 
 /** An entry that may carry a daily forecast. */
@@ -36,11 +38,11 @@ export interface DayRow {
   /** Whole temperatures with the source's scale when available. */
   high: string | null
   low: string | null
-  /** A complete, increasing interval for comparing visible days. */
+  /** The day's low and high, when both are known and in order. */
   range?: [number, number]
   precipitation: string | null
-  /** A chance of precipitation is known and above zero. */
-  wet: boolean
+  /** The reading now, on today's row only. */
+  at?: number | null
   /** The whole day as one line of words. */
   summary: string
 }
@@ -61,6 +63,7 @@ const CONDITIONS: ReadonlyMap<string, string> = new Map([
   ['lightning', 'Lightning'],
   ['lightning-rainy', 'Lightning and rain'],
   ['partlycloudy', 'Partly cloudy'],
+  ['partlycloudy-night', 'Partly cloudy'],
   ['pouring', 'Pouring'],
   ['rainy', 'Rainy'],
   ['snowy', 'Snowy'],
@@ -70,8 +73,14 @@ const CONDITIONS: ReadonlyMap<string, string> = new Map([
   ['windy-variant', 'Windy and cloudy'],
 ])
 
+/** After dark a clear or partly cloudy sky is named and drawn with the moon. */
+function skyCode(code: unknown, night?: boolean): unknown {
+  return night ? code === 'sunny' ? 'clear-night' : code === 'partlycloudy' ? code + '-night' : code : code
+}
+
 /** Only exact HA codes select shapes. Never use an arbitrary state as a sprite name. */
-export function weatherIcon(code: unknown): string | undefined {
+export function weatherIcon(code: unknown, night?: boolean): string | undefined {
+  code = skyCode(code, night)
   if (typeof code !== 'string' || !CONDITIONS.has(code)) return
   if (code === 'sunny') return 'weather'
   if (code === 'clear-night') return 'moon'
@@ -114,6 +123,7 @@ export function forecastDays(entry: Entry, now: number): DayRow[] {
   if (!Array.isArray(raw)) return []
   const unit = temperatureUnit(entry.attributes)
   const today = civilToday(now)
+  const current = numeric(entry.attributes.temperature)
   const todayTime = civilTime(today)
   const tomorrow = todayTime === null ? null : isoDate(todayTime + DAY_MS)
   const seen = new Map<string, DayRow>()
@@ -125,12 +135,13 @@ export function forecastDays(entry: Entry, now: number): DayRow[] {
     const date = source.date as string
     // A day already over is not a forecast.
     if (seen.has(date) || (today !== null && date < today)) continue
-    const condition = conditionName(source.condition)
+    const sky = skyCode(source.condition, date === today && entry.night)
+    const condition = conditionName(sky)
     const upper = finite(source.high)
     const lower = finite(source.low)
     const chance = finite(source.precipitation)
-    const known = chance !== null && chance >= 0 && chance <= 100 ? Math.round(chance) : null
-    const precipitation = known === null ? null : `${known}%`
+    const known = chance !== null && chance >= 0 && chance <= 100
+    const rain = known ? `${Math.round(chance)}%` : typeof source.amount === 'string' ? source.amount : null
     const name = date === today ? 'Today' : date === tomorrow ? 'Tomorrow' : longWeekday.format(time)
     const dated = monthDay.format(time)
     // Calendar headings use the original scale-free summary.
@@ -138,7 +149,7 @@ export function forecastDays(entry: Entry, now: number): DayRow[] {
       condition,
       upper !== null && `high ${wholeDegrees(upper)}`,
       lower !== null && `low ${wholeDegrees(lower)}`,
-      precipitation && `${precipitation} chance of precipitation`,
+      rain && `${rain} ${known ? 'chance of ' : ''}precipitation`,
     ].filter(Boolean)
     seen.set(date, {
       date,
@@ -146,12 +157,13 @@ export function forecastDays(entry: Entry, now: number): DayRow[] {
       name,
       monthDay: dated,
       condition,
-      icon: weatherIcon(source.condition),
+      icon: weatherIcon(sky),
       high: wholeDegrees(upper, unit),
       low: wholeDegrees(lower, unit),
-      range: lower !== null && upper !== null && lower < upper ? [lower, upper] : undefined,
-      precipitation,
-      wet: known !== null && known > 0,
+      range: lower !== null && upper !== null && lower <= upper ? [lower, upper] : undefined,
+      // A dry day keeps its place empty. Its words still say 0%.
+      precipitation: rain === '0%' ? null : rain,
+      at: date === today ? current : null,
       summary: `${name}, ${dated}: ${said.length > 0 ? said.join(', ') : 'no forecast values reported'}`,
     })
   }
@@ -179,7 +191,7 @@ export function weatherReading(entry: Entry, now: number): WeatherReading {
   if (entry.kind !== 'weather') {
     return { ...base, condition: reading.title !== entry.label ? reading.title : null, detail: reading.detail }
   }
-  const condition = conditionName(entry.state)
+  const condition = conditionName(skyCode(entry.state, entry.night))
   const percent = numeric(entry.attributes.humidity)
   const humidity = percent !== null && percent >= 0 && percent <= 100 ? `${Math.round(percent)}% humidity` : ''
   // With no temperature the condition is the reading itself, so it is said once.
@@ -192,7 +204,6 @@ export function weatherReading(entry: Entry, now: number): WeatherReading {
 export interface ForecastSection {
   key: string
   label: string
-  unit: string | null
   days: DayRow[]
 }
 
@@ -202,14 +213,14 @@ export function forecastSections(entries: readonly Entry[], now: number): Foreca
   for (const entry of entries) {
     if (entry.kind !== 'weather') continue
     const days = forecastDays(entry, now)
-    if (days.length > 0) sections.push({ key: entry.key, label: entry.label, unit: temperatureUnit(entry.attributes), days })
+    if (days.length > 0) sections.push({ key: entry.key, label: entry.label, days })
   }
   return sections
 }
 
 /** One row of a Home card: a forecast day, or another reading of the group. */
 export type GlanceCell =
-  | { id: string; day: DayRow; percentages?: number[]; entry?: undefined }
+  | { id: string; day: DayRow; entry?: undefined }
   | { id: string; entry: Entry; day?: undefined }
 
 export interface GlancePlan {
@@ -217,8 +228,9 @@ export interface GlancePlan {
   primary: Entry | null
   /** The lead place shows conditions above five forecast rows. */
   hero: boolean
-  /** The rows can show the condition alongside the temperatures. */
-  roomy: boolean
+  /** The scale all shown ranges share. */
+  min?: number
+  max?: number
   /** Rows under the current conditions. */
   cells: GlanceCell[]
   /** Entries that did not fit and are behind the card. */
@@ -239,22 +251,17 @@ export function planGlance(entries: readonly Entry[], place: number, now: number
   const days = primary ? forecastDays(primary, now).slice(0, space) : []
   // Scale only against other complete ranges actually shown on this card.
   const bounds = days.flatMap((day) => day.range ?? [])
-  const min = Math.min(...bounds)
-  const span = Math.max(...bounds) - min
   const rest = entries.filter((entry) => entry !== primary)
   const others = rest.slice(0, space - days.length)
   const cells: GlanceCell[] = [
-    ...days.map((day): GlanceCell => ({
-      id: `day:${day.date}`,
-      day,
-      percentages: bounds.length > 2 && span > 0 ? day.range?.map((degree) => (degree - min) / span * 100) : undefined,
-    })),
+    ...days.map((day): GlanceCell => ({ id: `day:${day.date}`, day })),
     ...others.map((entry): GlanceCell => ({ id: `entry:${entry.key}`, entry })),
   ]
   return {
     primary,
+    min: Math.min(...bounds),
+    max: Math.max(...bounds),
     hero,
-    roomy: place !== 4 && place !== 5,
     cells,
     hidden: rest.length - others.length,
   }
