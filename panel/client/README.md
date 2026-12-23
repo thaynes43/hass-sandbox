@@ -163,6 +163,10 @@ additional events. All test events are made up.
   keeps moving, for the same ten seconds, and **Confirm** stops the door
   wherever it is by then. It closes when the door comes to rest or the
   connection changes.
+  When a question ends by itself, or a report changes the keys, **Open**,
+  **Close**, **Lock** and **Unlock** take no tap until that door or lock has had
+  none for 1.5 seconds. A late tap can therefore not start it again. **Stop**
+  never waits.
   Reduced motion keeps the progress indication without the pulse.
 - Climate groups readings by thermostat. It shows the current temperature,
   mode, activity, humidity and the reported target or heat and cool range.

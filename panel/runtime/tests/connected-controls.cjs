@@ -88,7 +88,7 @@ async function closeDetail(display) {
   await display.page.locator('.sheet-exit').waitFor({ state: 'detached' })
 }
 
-async function display(browser, origin, agent, musicFixture = false) {
+async function display(browser, origin, agent, musicFixture = false, clock = false) {
   const context = await browser.newContext({
     ignoreHTTPSErrors: true, userAgent: agent, hasTouch: true,
     viewport: { width: 1920, height: 1080 }, timezoneId: 'America/New_York',
@@ -110,6 +110,8 @@ async function display(browser, origin, agent, musicFixture = false) {
     }, { times: 1 })
   }
   page.setDefaultTimeout(6500)
+  // Time still passes on this clock, but a check can also move it on.
+  if (clock) await page.clock.install()
   // Keep a handle solely for deliberate hostile wire probes on this same socket.
   // Normal navigation and writes still originate in the unmodified built client.
   await page.addInitScript(() => {
@@ -846,8 +848,17 @@ async function check(browser, fixture, send) {
   }
 }
 
-async function run() {
-  const whole = process.argv[2] !== 'door'
+/** The door and lock keys, on a clock that is moved on. `door all` runs every pattern at every pace. */
+async function keys(browser, { origin, controls: { wallAgent, garage, entries } }, send) {
+  const wall = await display(browser, origin, wallAgent, false, true)
+  try {
+    await garageStop(wall, garage, entries.find(entry => entry.group === 'locks'), send, process.argv[3] === 'all')
+    assert.deepEqual(wall.observed.diagnostics().errors, [])
+  } finally { await wall.context.close() }
+}
+
+/** Runs one part against a server and a browser of its own. */
+async function serve(part) {
   const proc = spawn(process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python', ['panel/runtime/tests/browser_server.py'], {
     env: {
       PATH: process.env.PATH, HOME: process.env.HOME,
@@ -870,14 +881,7 @@ async function run() {
     const fixture = await read()
     assert.ok(fixture.origin.startsWith('https://127.0.0.1:'))
     browser = await chromium.launch({ args: ['--disable-background-networking', '--mute-audio'] })
-    const { origin, controls: { wallAgent, garage } } = fixture
-    // `door` runs the garage Stop alone, for a lab run.
-    if (whole) await check(browser, fixture, send)
-    const wall = await display(browser, origin, wallAgent)
-    try {
-      await garageStop(wall, garage, send)
-      assert.deepEqual(wall.observed.diagnostics().errors, [])
-    } finally { await wall.context.close() }
+    await part(browser, fixture, send)
     completed = true
   } finally {
     await browser?.close()
@@ -890,6 +894,14 @@ async function run() {
       if (completed) throw error
     }
   }
+}
+
+async function run() {
+  // `door` runs the keys alone. The other part mostly waits, so the two run side by side.
+  const whole = process.argv[2] !== 'door'
+  const parts = await Promise.allSettled((whole ? [check, keys] : [keys]).map(serve))
+  const failed = parts.filter(part => part.status === 'rejected').map(part => part.reason)
+  if (failed.length) throw failed.length > 1 ? new AggregateError(failed, 'both parts failed') : failed[0]
   if (!whole) return
   console.log('Intercepted Home sheets passed for Board, countdown, timer, notices, movies, calendar and music.')
   console.log('LAN controls: privileged + spectator, exact light/shade/thermostat/fan/media calls, 720p/1080p fan level confirmation, other-room denial, lock/garage confirmation and cancellation.')

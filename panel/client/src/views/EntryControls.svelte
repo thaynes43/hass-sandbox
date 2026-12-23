@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import { controls } from '../shell/controls.ts'
   import { entryButtons } from '../core/device-controls.ts'
   import { session } from '../shell/runtime.ts'
@@ -21,6 +22,25 @@
       late = false
     }
   })
+  // Once a question ends by itself, or a report changes the keys, the next tap was meant for what was there
+  // before. Every key that starts something then waits for 1.5 s without a tap on the row. Stop never waits.
+  let held = $state.raw(false)
+  // A finger that went down before the change belongs to what was there then, however long it rests.
+  let stale = false
+  let wait: ReturnType<typeof setTimeout> | undefined
+  function hold() {
+    held = stale = true
+    clearTimeout(wait)
+    wait = setTimeout(() => held = false, 1500)
+  }
+  const press = () => { if (held) hold(); else stale = false }
+  const lift = () => { if (stale) hold() }
+  let shown = untrack(() => intent)
+  $effect(() => {
+    if (shown !== intent) hold()
+    shown = intent
+  })
+  $effect(() => () => clearTimeout(wait))
   // Capture one gesture for one observed state. A stale handle is invalid even
   // when a later session reports the same target and action again.
   const live = session.state
@@ -29,17 +49,18 @@
   // `asked` stays the same object through a moving door's reports, so they don't restart the time limit.
   $effect(() => {
     if (!request) return
-    if (!asked) {
+    function end() {
       request = null
-      return
+      hold()
     }
-    const timeout = setTimeout(() => request = null, 10000)
+    if (!asked) return end()
+    const timeout = setTimeout(end, 10000)
     return () => clearTimeout(timeout)
   })
 
   function arm(event: globalThis.MouseEvent, op: string) {
     const action = row?.next?.action
-    if (!event.isTrusted || op !== intent || !action?.enabled) return
+    if (!event.isTrusted || op !== intent || !action?.enabled || (held && op !== 'stop_door')) return
     request = { item: entry, op, epoch: $live.epoch, invoke: action.invoke, until: performance.now() + 10000 }
   }
 
@@ -54,28 +75,26 @@
 </script>
 
 {#if row}
-  {#if asked && row.next}
-    <p role="status">{row.next.verb} {entry.label}?</p>
-    <div class="entry-buttons">
+  <p role="status">{#if asked && row.next}{row.next.verb} {entry.label}?{:else if feedback}{feedback.verb} · {feedback.note || (late ? 'Not confirmed yet' : 'Waiting for response…')}{/if}</p>
+  <!-- A key that is off gets no click, but a tap on it counts, so the row listens. -->
+  <div class="entry-buttons" role="presentation" onpointerdown={press} onpointerup={lift}>
+    {#if asked && row.next}
       <!-- A second tap at the original position can only cancel, including Stop in the middle. -->
       <button type="button" class="chip" data-testid="entry-cancel"
         class:right={row.next === row.buttons.at(-1)} class:middle={intent === 'stop_door'}
         onclick={() => request = null}>Cancel</button>
       <button type="button" class="chip primary" data-testid="entry-confirm" onclick={confirm}>Confirm {row.next.verb.toLowerCase()}</button>
-    </div>
-  {:else}
-    <p role="status">{#if feedback}{feedback.verb} · {feedback.note || (late ? 'Not confirmed yet' : 'Waiting for response…')}{/if}</p>
-    <div class="entry-buttons">
+    {:else}
       {#each row.buttons as button (button.op)}
         <button type="button" class="chip" data-op={button.op}
           data-testid={button === (row.next ?? row.busy) ? 'entry-action' : undefined}
-          disabled={!button.action?.enabled} aria-busy={button === row.busy}
+          disabled={!button.action?.enabled} aria-disabled={held && button.op !== 'stop_door'} aria-busy={button === row.busy}
           class:busy={button === row.busy} class:current={button.current && button !== row.busy} onclick={event => arm(event, button.op)}>
           <Icon name={button.icon} />{button.verb}
         </button>
       {/each}
-    </div>
-  {/if}
+    {/if}
+  </div>
 {/if}
 
 <style>
@@ -89,7 +108,7 @@
   }
   button :global(svg) { width: 1.34em; height: 1.34em; }
   button[data-op='stop_door'] :global(svg) { fill: currentColor; }
-  button:disabled { color: var(--muted); }
+  button:disabled, button[aria-disabled='true'] { color: var(--muted); }
   button.primary { background: var(--primary); color: var(--on-primary); }
   button.current { background: light-dark(#f2d7c0, #654636); color: var(--ink); }
   button.current[data-op='close_door'] { background: light-dark(#d0d8ed, #394666); }
