@@ -1322,7 +1322,13 @@ async function checkBoard({ origin, page, cdp, home, id, send, faults, requests 
   await id('board-schedule').getByText('Weather', { exact: true }).waitFor()
   assert.equal(await detail.getByText('Calendar clock', { exact: true }).count(), 0)
   await id('board-info').tap()
-  await id('detail-board_status').getByText(/^ok$/i).waitFor()
+  await id('detail-board_status').getByText('Board connection', { exact: true }).waitFor()
+  await id('detail-board_status').getByText('Working', { exact: true }).waitFor()
+  assert.equal(await id('detail-board_status').getByText(/^ok$/i).count(), 0)
+  // The image's own reading is a time to read, never the raw timestamp.
+  await send('board image')
+  await id('detail-board_image').getByText(/\b\d{1,2}:58 [AP]M\b/).waitFor()
+  assert.doesNotMatch(await id('detail-board_image').innerText(), /\d{4}-\d\d-\d\d|T\d\d:|\+00/)
   await back.tap()
   await card.tap()
   await id('board-schedule').waitFor()
@@ -2387,6 +2393,18 @@ async function checkWeek(display) {
     await move('touchMove', (from + to) / 2)
     await move('touchMove', to)
     await move('touchEnd')
+  }
+  await pageOf(1)
+  // A line of a caption is whole or absent, never cut through its letters.
+  for (const [width, height] of [[1280, 720], [1920, 1080]]) {
+    await page.setViewportSize({ width, height })
+    assert.deepEqual(await preview.locator('.caption').evaluateAll(all => all.flatMap(caption => {
+      const box = caption.getBoundingClientRect()
+      return [...caption.children].filter(line => {
+        const text = line.getBoundingClientRect()
+        return text.height && text.left < box.right - 1 && text.bottom > box.bottom + 1
+      }).map(line => line.textContent)
+    })), [], 'whole caption lines at ' + width)
   }
   await pageOf(1)
   // The posters follow the finger and come to rest on whole tiles, as far on as it went.

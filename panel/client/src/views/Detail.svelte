@@ -9,6 +9,7 @@
   import Icon from '../shell/Icon.svelte'
   import { cameraDemand, cameraEntries } from '../core/camera-demand.ts'
   import { detail, route, session, now, themeOpen, view } from '../shell/runtime.ts'
+  import { boardFact } from '../core/board-detail.ts'
   import { bannerText } from '../core/status.ts'
   import { boardNote, healthReadings, type Entry } from '../core/view-model.ts'
 
@@ -88,7 +89,8 @@
     }
     if (target.key) return $view.entries.filter((entry) => entry.key === target.key)
     const rows = $view.byGroup[target.group ?? ''] ?? []
-    return target.group === 'health' ? healthReadings(rows, $now, !!bannerText($live)) : rows
+    return target.group === 'health' ? healthReadings(rows, $now, !!bannerText($live))
+      : target.boardInfo ? rows.map(boardFact) : rows
   })
   const instrument = $derived(device && $detail?.key && entries.length === 1 &&
     (entries[0].roomOrder || controls?.has(entries[0])) &&

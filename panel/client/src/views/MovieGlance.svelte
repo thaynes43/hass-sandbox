@@ -181,8 +181,12 @@
     flex: 0 0 calc((100% - (var(--show) - 1) * var(--gap)) / var(--show));
     scroll-snap-align: start;
   }
-  .cinema .tile .reading { position: relative; display: block; width: var(--print); margin: auto; font-size: max(12px, .71em); }
-  .caption { display: block; height: var(--caption); padding: 4px 2px 0; line-height: 1.15; overflow: hidden; text-align: center; }
+  .cinema .tile .reading { position: relative; display: block; width: 100%; font-size: max(12px, .71em); }
+  .reading > :global(.print) { width: var(--print); margin: auto; }
+  /* Two lines, whole: a long title takes both, a short one leaves the second to its detail.
+     The detail that does not fit wraps into a column outside the caption. */
+  .caption { display: flex; flex-flow: column wrap; align-content: start; height: var(--caption); padding-top: 4px; line-height: 1.2; overflow: hidden; text-align: center; }
+  .caption span { width: 100%; }
   .caption span:first-child {
     display: -webkit-box;
     -webkit-line-clamp: 2;
@@ -191,10 +195,9 @@
     overflow: hidden;
     font-weight: 600;
     white-space: normal;
-    overflow-wrap: anywhere;
   }
   .caption span + span { display: block; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .heart { position: absolute; top: 5px; left: 5px; color: #ff4d4f; }
+  .heart { position: absolute; top: 5px; left: calc((100% - var(--print)) / 2 + 5px); color: #ff4d4f; }
   .heart :global(svg) { display: block; width: 20px; height: 20px; fill: currentColor; stroke: #0008; stroke-width: 1; }
   /* The cross is small, its touch area is not. */
   .hide {
@@ -231,6 +234,8 @@
   :global(path[data-icon='plex']) { stroke: none; fill: currentColor; }
   @media (max-width: 1550px) {
     .tabs button { flex-direction: column; gap: 1px; }
+    /* Room for one line. */
+    .caption span:first-child { display: block; white-space: nowrap; text-overflow: ellipsis; }
   }
 
   /* Music's place fits the controls but no art. */

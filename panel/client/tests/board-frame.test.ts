@@ -6,7 +6,7 @@ import type { Component } from 'svelte'
 import { compile } from 'svelte/compiler'
 import { render } from 'svelte/server'
 import { EVERYDAY_LAYOUT } from '../src/core/layout.ts'
-import { boardDetail, boardTime } from '../src/core/board-detail.ts'
+import { boardDetail, boardFact, boardTime } from '../src/core/board-detail.ts'
 import { attributeRows } from '../src/core/attribute-rows.ts'
 import { HOME_GROUP_IDS, ROOM_GROUPS, boardNote, describe, parseEntry, readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
 
@@ -230,6 +230,19 @@ test('a board with nothing to show says why, and never shows a raw reading', asy
   // The line sits on blank flaps, which are all still there, and names the picture.
   const { html } = await drawn(undefined, 'Vestaboard is not reporting')
   assert.match(html, /aria-label="Vestaboard is not reporting">(?:<span> <\/span>){132}<span class="say">Vestaboard is not reporting<\/span><\/span>$/)
+})
+
+test('More info names the board\'s connection in words, and never the publisher\'s own state', () => {
+  const board = parseEntry('board_001', raw(), HOME)
+  assert.ok(board)
+  const shown = describe(boardFact(board), NOW)
+  assert.deepEqual([shown.title, shown.value], ['Board connection', 'Working'])
+  assert.equal(boardFact(board).boardFrame, board.boardFrame)
+  const lost = describe(boardFact({ ...board, state: null }), NOW)
+  assert.deepEqual([lost.title, lost.value, lost.tone], ['Board connection', 'Unavailable', 'na'])
+  const image = parseEntry('board_002', raw({ kind: 'image', boardFrame: undefined }), HOME)
+  assert.ok(image)
+  assert.equal(boardFact(image), image)
 })
 
 test('the grid has 132 cells in order: one character each, and a colour in place of its letter', async () => {
