@@ -138,7 +138,7 @@ class CameraReader:
             raise CameraReadError("response")
         status, *fields = head[:-4].split(b"\r\n")
         if not _OK_STATUS.fullmatch(status):
-            raise CameraReadError("status")
+            raise CameraReadError("missing" if status[8:13] == b" 404 " else "status")
         headers: dict[bytes, bytes] = {}
         for field in fields:
             match = _HEADER.fullmatch(field)

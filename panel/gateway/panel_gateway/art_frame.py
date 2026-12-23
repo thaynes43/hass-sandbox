@@ -28,11 +28,11 @@ up a countdown, notice or cover. A lookup drops entries that are known to be wit
 While Home is closed or HA is away nothing is served and the answer is ``unavailable``,
 but the rendered bytes stay: reading every picture again is what left cards without one
 after each visit to a room. Reads of one revision share a fetch, and one image is
-transformed at a time. A read that times out or breaks is tried once more at once. A picture
-that still fails is ``not_found``, so a display goes on with the others, and can be tried again
-after two seconds. Fetches and refusals draw on separate token buckets, so refusals cannot
-delay a valid read. Errors carry a fixed reason only, and nothing here logs a path, URL or
-upstream error text.
+transformed at a time. A picture that HA could not send is ``unavailable``, so a display asks
+again soon. One that HA does not have, or that is no picture, is ``not_found``, and a display
+asks for it seldom. Both can be read again after two seconds. Fetches and refusals draw on
+separate token buckets, so refusals cannot delay a valid read. Errors carry a fixed reason
+only, and nothing here logs a path, URL or upstream error text.
 """
 
 from __future__ import annotations
@@ -92,6 +92,7 @@ _EMPTY_ART: Final[Mapping[str, str]] = MappingProxyType({})
 _MAX_PENDING: Final = 96  # one full burst of posters; a waiting load holds no image
 _MAX_FAILED: Final = 64
 _FAILURE_COOLDOWN: Final = 2.0  # as long as a display's carousel waits before it asks again
+_UNREAD: Final = frozenset({"timeout", "transport", "credential", "status"})  # says nothing about the picture
 ART_LIMITS: Final = StillLimits(
     max_input_bytes=MAX_CAMERA_BYTES,
     max_width=480,
@@ -324,7 +325,7 @@ class ArtFrame:
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="art-frame")
         self._current_key: tuple[int, int, frozenset[str], frozenset[str]] | None = None
         self._current_art: Mapping[str, str] = _EMPTY_ART
-        self._failed_until: dict[str, float] = {}
+        self._failed_until: dict[str, tuple[float, str]] = {}
         self._certain = False  # whether a revision missing from the current set is withdrawn
         self._closed = False
 
@@ -404,9 +405,9 @@ class ArtFrame:
         if hit is not None:
             lane.cache.move_to_end(revision)
             return hit[1]
-        if (retry_at := self._failed_until.get(revision)) is not None:
-            if self._clock.now() < retry_at:
-                raise FrameError("not_found")
+        if (failed := self._failed_until.get(revision)) is not None:
+            if self._clock.now() < failed[0]:
+                raise FrameError(failed[1])
             del self._failed_until[revision]
         pending = lane.inflight.get(revision)
         if pending is not None and pending[0] == path:
@@ -446,38 +447,30 @@ class ArtFrame:
             return self._render, POSTER_LIMITS
         return self._render, COVER_LIMITS if player_art(path) else ART_LIMITS
 
-    async def _read(self, path: str) -> bytes:
-        """Read the source. A slow or broken connection is tried once more at once."""
-        try:
-            return await self._reader(path)
-        except CameraReadError as exc:
-            if str(exc) not in ("timeout", "transport"):
-                raise
-            return await self._reader(path)
-
     async def _load(self, lane: _Lane, revision: str, path: str) -> bytes:
         data: bytes | None = None
+        reason = "not_found"
         try:
             # A body holds its place until it is rendered, so few wait in memory for the one worker.
             async with lane.reads:
-                raw = await self._read(path) if self._is_current(revision, path) else None
+                raw = await self._reader(path) if self._is_current(revision, path) else None
                 if raw is not None and self._is_current(revision, path):
                     loop = asyncio.get_running_loop()
                     # One worker: images are transformed strictly one at a time.
                     render, limits = self._shape(path)
                     data = await loop.run_in_executor(self._worker, render, bytes(raw), limits)
-        except Exception:  # noqa: BLE001 - reader and decoder faults are not logged or exposed
-            data = None
+        except Exception as exc:  # noqa: BLE001 - reader and decoder faults are not logged or exposed
+            if isinstance(exc, CameraReadError) and str(exc) in _UNREAD:
+                reason = "unavailable"
         if not self._is_current(revision, path):
             raise FrameError(self._gone())  # stale after the fetch or render: drop it
         if not data or not data.startswith(_JPEG):
             now = self._clock.now()
-            self._failed_until = {key: until for key, until in self._failed_until.items() if now < until}
+            self._failed_until = {key: each for key, each in self._failed_until.items() if now < each[0]}
             while len(self._failed_until) >= _MAX_FAILED:
                 del self._failed_until[next(iter(self._failed_until))]
-            self._failed_until[revision] = now + _FAILURE_COOLDOWN
-            # "unavailable" would make a display wait with every picture. This is about one.
-            raise FrameError("not_found")
+            self._failed_until[revision] = (now + _FAILURE_COOLDOWN, reason)
+            raise FrameError(reason)
         lane.keep(revision, path, data)
         return data
 
