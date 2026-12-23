@@ -163,7 +163,7 @@ def _movies(row: dict[str, Any]) -> None:
 
 
 def _board(row: dict[str, Any]) -> None:
-    assert "boardFrame" not in row or re.fullmatch(r"[ A-Z0-9!@#$()+&=;:'\"%,./?a-h-]{132}", row["boardFrame"])
+    assert "boardFrame" not in row or re.fullmatch(r"[ A-Z0-9!@#$()+&=;:'\"%,./?a-h°-]{132}", row["boardFrame"])
     status = row.get("boardStatus", {})
     assert set(status) <= {"source", "expires", "sleeping", "wake", "sequence", "scheduled"}
     assert type(status.get("sleeping", False)) is bool and status.get("source", "Manual") in _BOARD_NAMES

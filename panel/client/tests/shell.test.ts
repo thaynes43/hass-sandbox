@@ -16,12 +16,14 @@ import { TelemetryCollector, toWireMetrics, type Metrics } from '../src/core/tel
 import { sanitizeMetrics } from '../src/core/telemetry-report.ts'
 import {
   VersionWatcher,
+  heldFor,
   parseVersion,
   reloadAttemptsFrom,
   reloadTargetFrom,
   reloadUrl,
   scriptMissing,
 } from '../src/core/version.ts'
+import { writable } from '../src/core/store.ts'
 import { flush, read } from './helpers.ts'
 
 beforeEach(() => mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 }))
@@ -673,6 +675,39 @@ test('a delayed reload moves to the newer version read at idle', async () => {
   await idle(60_000)
   assert.deepEqual(targets, ['3'])
   assert.deepEqual(attempts, [1])
+})
+
+test('Music Assistant holds a waiting version for two hours after it opened, and stays open without one', async () => {
+  const hour = 3_600_000
+  const open = writable<object | null>(null)
+  const targets: string[] = []
+  let served = '1'
+  const watch = new VersionWatcher({
+    current: '1', fetchVersion: async () => served, reload: target => targets.push(target), isBusy: heldFor(open, 2 * hour),
+  })
+  watch.start()
+  await flush()
+  // Nothing new: hours pass and it stays.
+  open.set({})
+  await idle(5 * hour)
+  assert.deepEqual(targets, [])
+  // Closed and opened again: the two hours start over, and the new version comes in between.
+  open.set(null)
+  open.set({})
+  await idle(hour)
+  served = '2'
+  await idle(hour - 5000)
+  assert.deepEqual(targets, [])
+  await idle(10_000)
+  assert.deepEqual(targets, ['2'])
+})
+
+test('closing Music Assistant lets a waiting version in at once', async () => {
+  const open = writable<object | null>({})
+  const hold = heldFor(open, 7_200_000)
+  assert.equal(hold(), true)
+  open.set(null)
+  assert.equal(hold(), false)
 })
 
 test('a touch or a command that lands while the version is being read again holds the reload', async () => {

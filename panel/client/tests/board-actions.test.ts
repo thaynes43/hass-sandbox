@@ -58,7 +58,7 @@ test('painting changes one cell on the board only', () => {
   assert.equal(paint(BLANK, 23, 'a').indexOf('a'), 23)
   assert.equal(paint(paint(BLANK, 23, 'a'), 23, ' '), BLANK)
   assert.equal(paint(BLANK, 131, 'A'), BLANK.slice(1) + 'A')
-  for (const [at, cell] of [[-1, 'a'], [132, 'a'], [1.5, 'a'], [NaN, 'a'], [0, '°'], [0, 'i'], [0, 'ab'], [0, '']] as const) assert.equal(paint(BLANK, at, cell), BLANK)
+  for (const [at, cell] of [[-1, 'a'], [132, 'a'], [1.5, 'a'], [NaN, 'a'], [0, 'é'], [0, 'i'], [0, 'ab'], [0, '']] as const) assert.equal(paint(BLANK, at, cell), BLANK)
   const box = { left: 100, top: 50, width: 220, height: 60 }
   assert.equal(cellAt(100, 50, box), 0)
   assert.equal(cellAt(319, 109, box), 131)
