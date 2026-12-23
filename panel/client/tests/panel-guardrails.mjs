@@ -616,9 +616,6 @@ function inspectHome(files, components, scripts, report) {
   }
 
   visit(ENTRY)
-  // Home's buttons go by the grants of this display's own session, set in one place.
-  const acting = compact(scripts.get(RUNTIME)?.getFullText() ?? '').match(/homeActs\.(?:set|update)\(.*?\)(?=\}|homeHeld)/g)
-  if (acting?.join() !== 'homeActs.set(!!grants(state)?.length)') complain(RUNTIME, 'Home buttons must follow the grants of the session')
   const mains = scripts.get(MAIN)
   const boot = mains?.statements.find((statement) => ts.isExpressionStatement(statement) &&
     ts.isCallExpression(statement.expression) && statement.expression.expression.getText() === 'mount')

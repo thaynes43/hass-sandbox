@@ -6,11 +6,11 @@ import random
 from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
+from unittest.mock import Mock
 from zoneinfo import ZoneInfo
 
 import pytest
 
-from panel_gateway import connected
 from panel_gateway.connected import load_policy, project_view
 from panel_gateway.gateway import Gateway
 from panel_gateway.server import create_app
@@ -60,12 +60,9 @@ async def _received(states: Mapping[str, str]) -> dict[str, Any]:
 
 @pytest.fixture(autouse=True)
 def _today(monkeypatch: pytest.MonkeyPatch) -> None:
-    class Clock(datetime):
-        @classmethod
-        def now(cls, tz: Any = None) -> datetime:  # type: ignore[override]
-            return NOW.astimezone(tz)
-
-    monkeypatch.setattr(connected, "datetime", Clock)
+    clock = Mock(wraps=datetime)
+    clock.now.return_value = NOW
+    monkeypatch.setattr("panel_gateway.connected.datetime", clock)
 
 
 @async_test
@@ -92,7 +89,11 @@ async def test_a_display_is_told_when_the_season_is_off_or_a_publisher_is_lost()
 async def test_the_running_gateway_and_project_view_give_the_same_home() -> None:
     """Tests and tools read ``project_view``. A card that only one of the two knows is a card nobody sees."""
     policy = load_policy(_config(SEASON))
-    for changes in ({}, {SEASON: "off"}, {SEASON: "unknown"}, {MENU: "unavailable"}, {SCHEDULE: "partial"}, {SCHEDULE: "unavailable", SEASON: "off"}):
+    cases: list[dict[str, str]] = [
+        {}, {SEASON: "off"}, {SEASON: "unknown"}, {MENU: "unavailable"},
+        {SCHEDULE: "partial"}, {SCHEDULE: "unavailable", SEASON: "off"},
+    ]
+    for changes in cases:
         states = {**STATES, **changes}
         assert await _received(states) == project_view(policy, "home", states, _attributes()), changes
         assert "schoolOut" not in str(await _received(states))

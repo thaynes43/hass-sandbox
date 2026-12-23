@@ -36,7 +36,7 @@
       onclick={() => detail.set({ title: 'Music', group: 'music' })}>
       <span class="cover" aria-hidden="true">
         <Icon name="speaker" />
-        {#if entry.art}<Photo art keep revision={entry.art} />{/if}
+        {#if entry.art}<Photo keep revision={entry.art} />{/if}
       </span>
       <span class="words">
         <span class="track">{playing.title || entry.label}</span>

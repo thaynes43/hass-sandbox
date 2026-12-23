@@ -18,7 +18,7 @@
       {#if shown.group === 'music'}
         <span class="cover" aria-hidden="true">
           <Icon name="speaker" />
-          {#if shown.art}<Photo art keep revision={shown.art} />{/if}
+          {#if shown.art}<Photo keep revision={shown.art} />{/if}
         </span>
       {/if}
       <div class="words">

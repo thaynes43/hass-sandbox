@@ -170,11 +170,11 @@
     <BoardDetail frame={board.boardFrame} note={boardNote(board)} now={$now} raw={$live.model?.[board.key]} offline={!!bannerText($live)}
       more={() => $detail && detail.set({ ...$detail, boardInfo: true })} />
   {:else if board && !boardFailed && !$detail?.boardInfo}
-    <p class="muted" role="status">Opening the board…</p>
+    <p class="muted wait" role="status">Opening the board…</p>
   {:else if homeGroup === 'movies' && MovieDetail}
     <MovieDetail {entries} now={$now} initial={$detail?.movie} />
   {:else if homeGroup === 'movies' && !movieFailed}
-    <p class="muted" role="status">Loading titles…</p>
+    <p class="muted wait" role="status">Loading titles…</p>
   {:else if (homeGroup === 'garage' || homeGroup === 'locks') && AccessDetail}
     <AccessDetail {entries} now={$now} group={homeGroup} {epoch} />
   {:else if cctv}

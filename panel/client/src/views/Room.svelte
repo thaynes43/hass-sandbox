@@ -198,7 +198,6 @@
   .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: clamp(18px, 1.5vw, 32px); }
   /* The Kitchen's four top columns continue through the two pairs below. */
   .room[data-room='kitchen-dining'] .pair { column-gap: 10px; }
-  .room .roomhead { font: 450 clamp(15px, 1vw, 18px)/1.25 var(--font); }
   .roomhead > .chip, h1 { flex: none; }
   .roomhead > .chip { font: inherit; }
   .count { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
