@@ -312,7 +312,8 @@ async function lateNotice(wall, send) {
     assert.equal((await shown.innerText()).trim(), 'Recycling day')
     const sent = page.waitForRequest(request => request.url().endsWith('/assets/card-actions') && request.postDataJSON().name === 'notice')
     await id('notice-clear').tap()
-    await sent
+    // The request event can come before the route above has noted the call. Its answer cannot.
+    await (await sent).response()
     assert.deepEqual(calls, [{ op: 'clear', text: 'Recycling day', createdAt: null }])
   } finally {
     await page.unroute(endpoint, intercept)
