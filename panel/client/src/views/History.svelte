@@ -104,8 +104,9 @@
   .mark { position: absolute; bottom: 0; translate: -50%; }
   .finger { position: absolute; inset: 0 auto 28px; width: 2px; background: var(--ink); }
   .log { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 0 36px; width: 100%; }
-  .log p { display: flex; align-items: center; gap: 12px; min-height: 44px; border-bottom: 1px solid var(--line); }
-  .log :global(.vb) { width: 210px; margin-block: 10px; }
+  .log p { display: flex; align-items: center; gap: 12px; min-height: 44px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  .log .grow { white-space: normal; }
+  .log :global(.vb) { flex: 1; max-width: 210px; margin-block: 10px; }
   /* Beside the words there is room for it in a sheet of its own width only. */
   .history:not(.few) button { order: 1; }
   .few .bar { display: block; }
