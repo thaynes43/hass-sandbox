@@ -64,7 +64,7 @@ test('each movable place has a column and a fit, in reading order, and the fixed
   assert.equal(places.length, slots.length)
   assert.deepEqual(places.map((place) => place.column), [1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 4, 4])
   assert.deepEqual(places.map((place) => place.fit), [
-    'lead', 'regular', 'regular', 'compact', 'half', 'half', 'snug', 'regular', 'regular', 'regular', 'portrait', 'regular',
+    'lead', 'regular', 'regular', 'compact', 'half', 'half', 'compact', 'regular', 'regular', 'regular', 'portrait', 'regular',
   ])
   assert.deepEqual(keep, { column: 2, fit: 'snug' })
   assert.equal(leadingPlaces(EVERYDAY_LAYOUT), 7)
@@ -100,7 +100,8 @@ test('Home marks every place with a stable index and its fit, and the stylesheet
   // UniFi Connect puts the check badges directly below the photo at the bottom right.
   const area = (slot: string) => areas.get(`place:${CONNECT.indexOf(slot)}`)!
   assert.deepEqual(area('health'), [36, 7, 13, 2])
-  assert.deepEqual(area('notifications'), [27, 1, 22, 2])
+  assert.deepEqual(area('music'), [19, 1, 10, 2])
+  assert.deepEqual(area('notifications'), [29, 1, 20, 2])
   assert.ok(area('music')[2] < area('notifications')[2])
 
   // A place starts in the column the layout names, and only the two halves take a single half-column.

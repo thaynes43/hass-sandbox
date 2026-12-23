@@ -81,7 +81,7 @@
   .meal-board .meal-school .lunch-menu { display: block; flex: none; font: inherit; line-height: var(--meal-line); white-space: pre-line; overflow-wrap: anywhere; }
   @media (max-height: 850px) {
     /* Reserve the right of the heading for the date, except in Arrange. */
-    :global(button:not([data-arr])) > .meal-board { margin-block: -20px -2px; }
+    :global(button:not([data-arr])) > .meal-board { margin-block: calc(-1 * var(--badge)) -2px; }
     .meal-date { margin-left: auto; max-width: 70%; }
     .meal-board, .meal-schools { gap: 2px; }
     .meal-school { gap: 0; }
