@@ -103,6 +103,7 @@ from panel_gateway.room_facts import GlanceFact, GlanceWords, glance_fact, glanc
 from panel_gateway.room_icons import ICON_KEY as _ICON_KEY
 from panel_gateway.room_icons import room_icon
 from panel_gateway.room_main import ROOMS as _MAIN_ROOMS
+from panel_gateway.room_names import NAMES as ROOM_NAMES
 from panel_gateway.room_upstairs import ROOMS as _UPSTAIRS_ROOMS
 from panel_gateway.schedule_cycle import Rotation, schedule_cycle
 from panel_gateway.schedule_glance import GlanceRow, schedule_glance
@@ -718,10 +719,12 @@ def _feature(view_id: str, item: object) -> ConnectedFeature:
         or len(set(attributes)) != len(attributes)
     ):
         raise PolicyError("item_attributes")
-    # Some integrations publish the bare object name as the friendly name.
-    # Match the compiler's fallback for these room rows. Keep custom labels verbatim.
-    if view_id != "home" and "_" in label and label == entity.partition(".")[2]:
-        label = label.replace("_", " ").title()
+    # Some integrations publish the bare object name as the friendly name, alone or before
+    # the reading's own name. Match the compiler's fallback for these room rows. Keep custom
+    # labels verbatim.
+    name, _, reading = label.partition(" ")
+    if view_id != "home" and "_" in name and (entity.partition(".")[2] + "_").startswith(name + "_"):
+        label = " ".join(filter(None, (name.replace("_", " ").title(), reading)))
     return ConnectedFeature(
         key=feature_id,
         entities=frozenset({entity}),
@@ -779,6 +782,8 @@ def load_policy(data: object) -> Policy:
                 reference = _BACK_YARD_SPA_REFERENCE if use_current_spa and entity == _BACK_YARD_SPA_ENTITY else entity
                 if (fact := glance_fact(view_id, feature.kind, reference)) is not None:
                     feature = replace(feature, glance=fact, glance_words=glance_words(view_id, reference))
+                if feature.room_card is None and (name := ROOM_NAMES.get((view_id, entity)) or (fact and fact[0])):
+                    feature = replace(feature, label=name)
             if feature.group == "timers" and feature.entity in timer_names:
                 feature = replace(feature, timer_name=timer_names[feature.entity])
             if view_id == "home" and feature.kind == "sensor" and feature.group in KEYS:
