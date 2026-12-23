@@ -140,7 +140,7 @@ const recovery = () => ({
   evidence: recoveryEvidence,
   clock: recoveryClock,
   restart: { faultAt: 1000, servingAt: 2000, freshAt: 12_000, before: '73', after: '61' },
-  drop: { downAt: 20_000, staleAt: 30_000, upAt: 80_000, freshAt: 85_000, before: '61', after: '62', refused: 3, admitted: 0 },
+  drop: { downAt: 20_000, staleAt: 30_000, upAt: 80_000, freshAt: 85_000, before: '61', after: '62', refused: 1, asked: 2, admitted: 0 },
   wake: { frozenAt: 90_000, activeAt: 95_000, tapAt: 95_100, shownAt: 97_000 },
 })
 const seed = (path, value) => {
@@ -185,10 +185,11 @@ test('R10 rejects absent, mislabelled, unmeasured and reordered evidence', () =>
   for (const report of bad) assert.ok(measureRecovery(report).failures.length, JSON.stringify(report))
 })
 
-test('R10 rejects unchanged values, an interrupted drop and no self-retry', () => {
+test('R10 rejects unchanged values, an interrupted drop and no self-retry or a row of sockets', () => {
   for (const report of [seed('restart.after', '73'), seed('drop.after', '61'), seed('drop.before', undefined),
     seed('restart.after', ''), seed('drop.admitted', 1), seed('drop.admitted', undefined),
-    seed('drop.refused', 0), seed('drop.refused', 1.5), seed('drop.refused', undefined)]) {
+    seed('drop.asked', 1), seed('drop.asked', 2.5), seed('drop.asked', undefined),
+    seed('drop.refused', 2), seed('drop.refused', 0.5), seed('drop.refused', undefined)]) {
     const { metrics, failures } = measureRecovery(report)
     assert.ok(failures.length, JSON.stringify(report))
     assert.ok(failures.some((f) => /R10 (restart|drop) (evidence|was not)/.test(f)), failures.join('; '))
