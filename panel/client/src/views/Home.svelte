@@ -63,7 +63,7 @@
       {#if Detail}
         <Detail />
       {:else}
-        <div class="detail">
+        <div class="detail wait">
           <div class="line">
             <button type="button" class="chip" onclick={() => detail.set(null)}>Back to Home</button>
             <span role="status">{failed ? 'Could not open this card. Return Home and try again.' : 'Opening…'}</span>

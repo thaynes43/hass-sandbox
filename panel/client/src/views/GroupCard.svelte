@@ -16,6 +16,7 @@
   import ClimateGlance from './ClimateGlance.svelte'
   import CountdownGlance from './CountdownGlance.svelte'
   import PhotoGlance from './PhotoGlance.svelte'
+  import { photoFrame } from '../core/photo-reel.ts'
   import BoardFrame from './BoardFrame.svelte'
   import ScheduleGlance from './ScheduleGlance.svelte'
   import LunchGlance from './LunchGlance.svelte'
@@ -26,7 +27,7 @@
   import NoticeGlance from './NoticeGlance.svelte'
   import MusicGlance from './MusicGlance.svelte'
   import Icon from '../shell/Icon.svelte'
-  import { arrange, detail, themeOpen, now, movieDeadline, pickGroup, route, session, slotOrder, homeView as view } from '../shell/runtime.ts'
+  import { arrange, detail, themeOpen, now, movieDeadline, pickGroup, session, slotOrder, homeView as view } from '../shell/runtime.ts'
 
   let { slotId }: { slotId: string } = $props()
 
@@ -290,6 +291,17 @@
   {:else if movies}
     <!-- In Arrange the whole card remains a single move target. -->
     <span class="reading muted">{movies.label}</span>
+  {:else if group === 'photos' && entries.length}
+    <!-- Arranging keeps the photo. With no photo, the frame alone says why: its picker and fetcher do not. -->
+    <span class="still" inert>{#if frame}<PhotoGlance entry={frame} still />{:else}<Icon name="photos" />{/if}</span>
+    {#if !frame}
+      {@const row = photoFrame(entries)}
+      {@const said = row && describe(row, $now)}
+      <span class="reading">
+        <span class="grow ell">{said?.title ?? 'Photo frame'}</span>
+        <span class="val ell">{said?.value ?? 'Unavailable'}</span>
+      </span>
+    {/if}
   {:else if room > 3 || !(fact || doors.length)}
   {#each plan.rows as row (row.entry.key)}
     {@const reading = describe(row.entry, $now)}
@@ -327,6 +339,8 @@
 {/if}
 
 <style>
+  .still { display: flex; flex: 1; min-height: 0; color: var(--muted); }
+  .still > :global(svg) { width: 56px; height: 56px; margin: auto; opacity: .4; }
   /* Keep the schedule name and the two dates together for assistive technology. */
   .schedule-ready:not([data-arr]) > .head { position: absolute; clip-path: inset(50%); }
 </style>
