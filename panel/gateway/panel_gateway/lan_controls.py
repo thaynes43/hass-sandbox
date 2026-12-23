@@ -190,7 +190,9 @@ def _refresh_sources(binding: object) -> object:
     return {"version": binding["version"], "views": views}
 
 
-def compile_lan_controls(binding: object, lan_displays: object, control_doc: object = None) -> LanControls:
+def compile_lan_controls(
+    binding: object, lan_displays: object, control_doc: object = None, *, garage_stop: bool = False,
+) -> LanControls:
     """Compile independent exact grants for selected, already admitted LAN displays."""
     base = load_policy(binding)
     identities = _identities(lan_displays)
@@ -218,7 +220,8 @@ def compile_lan_controls(binding: object, lan_displays: object, control_doc: obj
     if "entry_grants" in control_doc:
         from panel_gateway.access_commands import compile_entry_commands
 
-        composed = _compose(composed, compile_entry_commands(binding, control_doc["entry_grants"]))
+        entries = compile_entry_commands(binding, control_doc["entry_grants"], garage_stop=garage_stop)
+        composed = _compose(composed, entries)
     if not composed.actions:
         raise PolicyError("controls_grants")
     # Duplicate aliases in one room make the exact entity selection ambiguous.

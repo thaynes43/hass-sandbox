@@ -201,5 +201,5 @@ def heartbeat(probe_id: str, available: bool) -> dict[str, Any]:
 
 
 def result(request_id: str, status: str) -> dict[str, Any]:
-    assert status in ("accepted", "confirmed", "rejected", "error")
+    assert status in ("accepted", "confirmed", "rejected", "error", "interrupted")
     return {"type": "result", "requestId": request_id, "status": status}

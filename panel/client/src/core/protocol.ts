@@ -7,7 +7,7 @@ export const SCHEMA_VERSION = 1
 export const HELLO_VIEW_ID = 'home'
 
 export type Model = Record<string, unknown>
-export type ResultStatus = 'accepted' | 'confirmed' | 'rejected' | 'error'
+export type ResultStatus = 'accepted' | 'confirmed' | 'rejected' | 'error' | 'interrupted'
 
 export interface HelloMessage {
   type: 'hello'
@@ -83,8 +83,8 @@ export interface ResultMessage {
 export type ServerMessage = SnapshotMessage | DiffMessage | ResultMessage | HeartbeatMessage
 
 const MAX_ID_LENGTH = 128
-const RESULT_STATUSES: readonly string[] = ['accepted', 'confirmed', 'rejected', 'error']
-const DEVICE_ACTION = /^item_[0-9a-f]{24}\.(level|set|shade_open|shade_close|shade_stop|activate|temperature|play|pause|volume|lock|unlock|open_door|close_door)$/
+const RESULT_STATUSES: readonly string[] = ['accepted', 'confirmed', 'rejected', 'error', 'interrupted']
+const DEVICE_ACTION = /^item_[0-9a-f]{24}\.(level|set|shade_open|shade_close|shade_stop|activate|temperature|play|pause|volume|lock|unlock|open_door|close_door|stop_door)$/
 
 function snapshotGrants(value: unknown): readonly string[] | undefined {
   // The gateway accepts up to 128 items per view, with at most three intents each.
