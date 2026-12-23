@@ -818,6 +818,9 @@ async function checkMargins({ page, cdp, id, home, slugs, requests }) {
         // The finger moved it until the release, so the next frame already shows it further down.
         still = top > last + 1 ? 0 : still + 1
         assert.ok(index ? still < 4 : !still, 'sheet stood still after the release: ' + evidence)
+      }
+      // While any of it is to be seen. A room is taken away a frame after its address has changed.
+      if (top < trace.screen) {
         assert.ok(frame.shield && frame.hash === trace.hash && frame.shade !== undefined, 'the way out began before the sheet was gone: ' + evidence)
         assert.ok(Math.abs(frame.shade - Math.max(0, 1 - (top - trace.rest) / trace.screen)) < 0.05, 'the dark background must fade with the sheet: ' + evidence)
       }
@@ -826,27 +829,38 @@ async function checkMargins({ page, cdp, id, home, slugs, requests }) {
     assert.ok(gone && last > trace.screen * 0.75, 'the sheet must leave the screen before it goes: ' + evidence)
     assert.ok(trace.frames[0].at < 250, 'the first moved frame came late: ' + evidence)
   }
-  const swipe = async (layer, handle, distance, trace = false, { back = 0, rest = 0 } = {}) => {
+  const swipe = async (layer, handle, distance, trace = false, { back = 0, rest = 0, flick = false } = {}) => {
     const box = await settled(layer)
     const from = handle ? await layer.locator(':scope > [data-sheet-handle]').boundingBox() : box
     const x = handle ? from.x + from.width / 2 : from.x + 32
     const y = from.y + (handle ? from.height / 2 : 9)
-    const touch = (type, dy = 0) => cdp.send('Input.dispatchTouchEvent', {
-      type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: y + dy }],
+    const touch = (type, dy = 0, at = Date.now()) => cdp.send('Input.dispatchTouchEvent', {
+      type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: y + dy }], timestamp: at / 1000,
     })
+    // What is asked of the page below takes a while, and a finger that waits near the start does not
+    // close. So a flick makes the second half of its way only now, at a pace of its own.
+    const lift = async () => {
+      const now = Date.now()
+      if (flick) {
+        await touch('touchMove', distance * 0.75, now - 32)
+        await touch('touchMove', distance, now - 16)
+      }
+      await touch('touchEnd', 0, now)
+    }
+    const shown = flick ? distance / 2 : distance
     await touch('touchStart')
     await touch('touchMove', distance / 2)
     if (back) await touch('touchMove', distance + back)
-    await touch('touchMove', distance)
+    await touch('touchMove', shown)
     // What is behind the sheet comes back as it goes down.
     const shade = await layer.evaluate(node => {
       const scrim = document.querySelector('.room-scrim') ?? document.querySelector('.scrim')
       return scrim && [Number(getComputedStyle(scrim).opacity), node.clientHeight, matchMedia('(prefers-reduced-motion: reduce)').matches]
     })
-    if (shade) assert.ok(Math.abs(shade[0] - (shade[2] ? 1 : 1 - distance / shade[1])) < 0.05, 'the dark background must follow the sheet: ' + shade)
+    if (shade) assert.ok(Math.abs(shade[0] - (shade[2] ? 1 : 1 - shown / shade[1])) < 0.05, 'the dark background must follow the sheet: ' + shade)
     if (rest) await delay(rest)
-    if (trace) await traceExit(layer, 'touchend', box.y + distance, () => touch('touchEnd'))
-    else await touch('touchEnd')
+    if (trace) await traceExit(layer, 'touchend', box.y + distance, lift)
+    else await lift()
     if (shade && (back || rest)) await page.waitForFunction(() => getComputedStyle(document.querySelector('.scrim')).opacity === '1')
   }
   const tapOutside = async (layer, side) => {
@@ -887,7 +901,7 @@ async function checkMargins({ page, cdp, id, home, slugs, requests }) {
         await settled(sheet)
         await swipe(sheet, handle, 186, false, { back: 120 })
         assert.ok(await sheet.isVisible())
-        await swipe(sheet, handle, distance, true)
+        await swipe(sheet, handle, distance, true, { flick: distance < 100 })
         await sheet.waitFor({ state: 'detached' })
         await page.locator('.sheet-exit').waitFor({ state: 'detached' })
         await bareHome()
