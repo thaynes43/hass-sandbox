@@ -134,7 +134,7 @@
           {#each ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as name (name)}
             <span class="muted">{name}</span>
           {/each}
-          {#each Array(blank) as _, index (index)}<span></span>{/each}
+          {#each Array.from({ length: blank }, (_, index) => index) as index (index)}<span></span>{/each}
           {#each days as item (item.date)}
             <button type="button" class:tint={picked === item.date} aria-pressed={picked === item.date}
               aria-current={today === item.date ? 'date' : undefined} data-testid="calendar-day-{item.date}"

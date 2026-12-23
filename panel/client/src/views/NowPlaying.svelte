@@ -2,8 +2,6 @@
   import { nowPlaying } from '../core/now-playing.ts'
   import type { Entry } from '../core/view-model.ts'
   import type { Snippet } from 'svelte'
-  import { route } from '../shell/runtime.ts'
-  import DeviceActions from './DeviceActions.svelte'
   import MusicControls from './MusicControls.svelte'
 
   // One media player's board under the detail header.
@@ -31,12 +29,7 @@
 {/snippet}
 
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1'}
-  {#if $route.kind === 'home'}
-    <MusicControls {entry} {board} />
-  {:else}
-    {#snippet roomActions()}<DeviceActions {entry} />{/snippet}
-    {@render board(entry, roomActions)}
-  {/if}
+  <MusicControls {entry} {board} />
 {:else}
   {@render board(entry)}
 {/if}

@@ -53,10 +53,11 @@ def for_home(entities: Iterable[str]) -> ModuleType:
         return await _handle(ctx, body, sources)
 
     module = ModuleType(__name__)
-    module.handle = handle
-    module.TARGETS = frozenset(target for _, target in sources.values())
-    module.FIELDS = {target: frozenset({"supported_features"}) for target in module.TARGETS}
-    module.SERVICES = SERVICES
+    targets = frozenset(target for _, target in sources.values())
+    module.__dict__.update(
+        handle=handle, TARGETS=targets, SERVICES=SERVICES,
+        FIELDS={target: frozenset({"supported_features"}) for target in targets},
+    )
     return module
 
 

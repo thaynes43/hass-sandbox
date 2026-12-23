@@ -5,11 +5,13 @@
   import { volumeDrag } from '../core/music-volume.ts'
   import type { Entry } from '../core/view-model.ts'
   import { controls as deviceControls } from '../shell/controls.ts'
-  import { detail, session, themeOpen } from '../shell/runtime.ts'
+  import DeviceActions from './DeviceActions.svelte'
+  import { detail, route, session, themeOpen } from '../shell/runtime.ts'
   import { devicePress } from './device-press.ts'
 
   let { entry, board }: { entry: Entry; board: Snippet<[Entry, Snippet?]> } = $props()
 
+  const home = route.get().kind === 'home'
   const key = untrack(() => entry.key)
   const layer = detail.get()
   const sheet = musicSheet(key, cardEpoch(), epoch =>
@@ -17,7 +19,7 @@
 
   onMount(() => {
     // Observe every invalidation, even a disconnect followed by the same numeric epoch.
-    if (!sheet.live()) return
+    if (!home || !sheet.live()) return
     const check = () => { sheet.live() }
     const stops = [session.state.subscribe(check), detail.subscribe(check), themeOpen.subscribe(check)]
     void sheet.read()
@@ -146,7 +148,12 @@
   {/if}
 {/snippet}
 
-{@render board(player && !original ? playerEntry(player) : entry, controls)}
+{#if home}
+  {@render board(player && !original ? playerEntry(player) : entry, controls)}
+{:else}
+  {#snippet roomActions()}<DeviceActions {entry} />{/snippet}
+  {@render board(entry, roomActions)}
+{/if}
 
 <style>
   .controls { display: grid; flex: none; gap: 8px; }

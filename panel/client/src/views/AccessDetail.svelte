@@ -101,7 +101,7 @@
     min-height: 140px;
     border-radius: var(--card);
     overflow: hidden;
-    background: #000;
+    background: var(--canvas);
     color: white;
   }
   .access-sheets.single { grid-template-columns: 1fr; }
