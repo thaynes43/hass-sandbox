@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test } from 'node:test'
 import type { Model } from '../src/core/protocol.ts'
-import { DEFAULT_TIMINGS, PanelSession } from '../src/core/session.ts'
+import { PanelSession } from '../src/core/commands.ts'
+import { DEFAULT_TIMINGS } from '../src/core/session.ts'
 import { MockNet, read } from './helpers.ts'
 import { TRANSPORT_VIEW_ID, createTransport } from './transport/playback.ts'
 
