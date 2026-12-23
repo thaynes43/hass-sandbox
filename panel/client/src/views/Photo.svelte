@@ -8,7 +8,7 @@
   // the previous artwork never shows under the next caption.
   let { revision, yard, keep }: { revision: string; yard?: boolean; keep?: boolean } = $props()
   // svelte-ignore state_referenced_locally
-  const store = yard ? pictures(275_000, './assets/yard/', 0) : posters
+  const store = yard ? pictures(275_000, './assets/yard/', 0, true) : posters
   const { held } = store
   const live = session.state
   const active = $derived(yard ? $route.slug === 'front-yard' : $route.kind === 'home')

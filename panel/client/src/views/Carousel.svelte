@@ -2,7 +2,7 @@
   import { pictures } from '../core/posters.ts'
 
   // For the cards that bring no store of their own. A few pictures stay for the way back.
-  const shared = pictures(96_000, '', 8)
+  const shared = pictures(96_000, '', 8, true)
 </script>
 
 <script lang="ts" generics="T extends Slide">
