@@ -95,6 +95,10 @@ refused. Room items also carry a `details` field with these readings for every
 display. To turn it off, unset it or set `0` and restart: the policy is then the
 same as without the feature, and the room sheets hide these controls.
 
+Set it only after every control display runs a client from the same release or a
+later one. An older client refuses a room's whole list of grants when it finds a
+command it does not know, so that room would show no controls at all.
+
 To disable control, unset `PANEL_MUSIC_ORIGIN`, `PANEL_CARD_ACTIONS`, `PANEL_GARAGE_STOP`, `PANEL_ROOM_DETAILS` and `PANEL_PHOTO_SETTINGS`, remove the controls file setting and select `/app/dist`
 in the same rollout. The original display map and Home Assistant credential
 remain unchanged. Verify zero actions and check the live read-only views.
