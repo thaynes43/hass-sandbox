@@ -494,18 +494,35 @@ returning data and sends responses with `Cache-Control: no-store`.
   title, start, end and recurrence flag. Locations and notes stay empty,
   revisions are null and all write permissions are false. This route has
   a separate request limit and cannot occupy the controller's edit slot.
+- **Words.** Every event carries what the display shows: `day`, `when`, the short
+  `times` for the cells of its first and last day, and `rank`, its order within a day.
 - **Controlling** uses `/assets/card-actions` and requires the LAN control
   profile. A read can include a location of up to 240 characters and notes of
   up to 1,000, with their line breaks. A line that holds a link, HTML, an
   entity ID or a hidden character is replaced by `[not shown]`. When a calendar's
-  answer would exceed 20,000 bytes, notes that cannot be edited are left out
-  first. A plain repeat rule is sent in words. What can be written is still one
-  line of up to 120 characters, and an event whose stored text differs from
-  that cannot be edited here. Create, edit
-  and delete depend on the source's supported operations. Updates and
-  deletions require an unambiguous event identity. The gateway checks
-  the revision against a fresh read before writing, requires explicit
-  confirmation for deletion and makes one attempt.
+  answer would exceed 40,000 bytes, its longest notes are left out first. The
+  answer also holds the form's choices with their labels: the calendars that take
+  a new event, the repeat units, weekdays and ends, and for a series what a
+  change or a deletion covers. Create, edit and delete depend on the source's
+  supported operations. Updates and deletions require an unambiguous event
+  identity. The gateway checks the revision against a fresh read before writing
+  and requires explicit confirmation for deletion.
+- **The form** goes back as it was typed: `title`, `location`, `notes`, `allDay`,
+  `start`, `end`, `from`, `to`, `repeat`, `every`, `days`, `ends` and `limit`. The
+  gateway checks it and answers in words, `{"confirmed": false, "text": "..."}`
+  when it cannot be saved. Text that was not changed is written back exactly as it
+  was stored, and a line that was not shown survives a change next to it. Notes
+  that were only partly shown can be kept or removed, not changed.
+- **A repeating event** is created with a daily, weekly, monthly or yearly rule that
+  never ends, ends on a date or ends after a number of times. A rule the form cannot
+  hold is `KEEP` and stays as it is. A change or a deletion names its `scope`:
+  `one` date, `future` for this and all later dates, or `all`. A
+  calendar without an update operation, such as Google's, is changed by adding the
+  new event and then removing the old one. So is every change of more than one date.
+- **Several calendars and copies.** `into` lists the calendars for a new event, or the
+  one an edited event moves to. A new event with the `source`, `revision` and dates of
+  another is a copy of it, with its stored text. The new event is always added before
+  the old one is removed.
 - **Confirming a write.** Home Assistant syncs its copy of a Google calendar before
   it answers a write. If that sync fails or misses the change, the copy is next
   polled within 15 minutes. After the write the gateway reads the calendar until

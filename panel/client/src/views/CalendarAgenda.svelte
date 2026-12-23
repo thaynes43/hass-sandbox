@@ -17,7 +17,7 @@
   const session = calendarSession(calendarEpoch, calendarRequest)
   onMount(() => session.close)
   let week = $state(false)
-  let failed = $state(false)
+  let failed = $state.raw(false)
 
   /** The month reads its dates as it opens. When that fails, the week says so. */
   function showWeek(unread = false): void {
