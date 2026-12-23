@@ -207,9 +207,13 @@
           {@const warned = asked?.op === 'auto' && asked.checker === checker && current.state !== 'ok' ? asked : null}
           <div class="card row" role="group" aria-label="Repair" data-testid="health-repair-row">
             <div class="grow">
-              <p>{repairText(repair, now) || `Auto-repair ${repair.auto ? `starts ${repair.delay} min after a failure` : 'is off'}`}</p>
-              {#if repair.tried}<p class="stamp">Last repair {wallLabel(repair.tried, now)}</p>{/if}
-              {#if warned}<p class="warned" role="alert" data-testid="health-warned">This check is not OK now, so the next one can {cure} at once: no countdown, no Cancel.</p>{/if}
+              {#if warned}
+                <!-- In place of the other lines: below them it ends under the fold at 720p. -->
+                <p class="warned" role="alert" data-testid="health-warned">This check is not OK now, so the next one can {cure} at once: no countdown, no Cancel.</p>
+              {:else}
+                <p>{repairText(repair, now) || `Auto-repair ${repair.auto ? `starts ${repair.delay} min after a failure` : 'is off'}`}</p>
+                {#if repair.tried}<p class="stamp">Last repair {wallLabel(repair.tried, now)}</p>{/if}
+              {/if}
             </div>
             {#if cure}
               {@const turning = warned && !repair.auto && warned.delay === repair.delay}
