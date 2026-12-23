@@ -84,11 +84,11 @@
     column-gap: 10px;
     min-width: 0;
   }
-  /* The tile's own words in the upper row, and the line over the rest of it. A touch anywhere is the tile's. */
+  /* The tile's own words in the upper row, and the line over the rest of it, so it is positioned like the tile. A touch anywhere is the tile's. */
   .power-graph { display: grid; min-width: 0; }
   .power-graph > :global(*) { grid-area: 1 / 1; }
   .power-graph :global(.whole) { padding-bottom: var(--snap-step); }
-  .power-graph > :global(.plain) { align-self: end; height: calc(var(--snap-step) - 4px); margin-bottom: 4px; overflow: hidden; border-radius: 0 0 17px 17px; font: var(--detail); text-indent: 16px; pointer-events: none; }
+  .power-graph > :global(.plain) { position: relative; align-self: end; height: calc(var(--snap-step) - 4px); margin-bottom: 4px; overflow: hidden; border-radius: 0 0 17px 17px; font: var(--detail); text-indent: 16px; pointer-events: none; }
   .power-graph > :global(.plain svg) { height: 100%; }
   .headed { grid-template-rows: var(--head); }
   /* A plain list has no planned rows: two of its 32px lines, and words that follow the screen. */

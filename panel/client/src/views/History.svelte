@@ -97,9 +97,9 @@
   .area { fill: var(--primary); stroke: none; opacity: 0.16; }
   .aim { stroke: var(--muted); stroke-dasharray: 2 7; }
   .bar { position: relative; height: 48px; margin-top: 10px; overflow: hidden; border-radius: var(--inner); background: var(--high); }
-  .bar > *, .mark, .finger { position: absolute; bottom: 0; }
+  .bar > *, .mark, .finger { position: absolute; bottom: 0; white-space: nowrap; }
   /* A moment of motion stays visible: a day is wider than any screen. */
-  .bar > * { top: 0; min-width: 2px; overflow: hidden; align-content: center; text-indent: 8px; white-space: nowrap; }
+  .bar > * { top: 0; min-width: 2px; overflow: hidden; align-content: center; text-indent: 8px; }
   .mark { translate: -50%; }
   .finger { top: 0; bottom: 28px; width: 2px; background: var(--ink); }
   .log { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 0 36px; align-content: start; }

@@ -93,3 +93,11 @@ test('a tile has only its line, or the reason there is none', () => {
   assert.match(shown({ note: '', line: DAY.line }, { plain: true }).body, /class="plain/)
   assert.match(shown({ note: 'No readings for the last 3 hours' }, { plain: true }).text, /No readings for the last 3 hours$/)
 })
+
+test('the last hour stays on one line at the edge, and a tile does not cover the line it draws', () => {
+  const styles = (name: string) => readFileSync(new URL(`../src/views/${name}.svelte`, import.meta.url), 'utf8').split('<style>')[1]
+  assert.match(styles('History'), /\.mark\b[^{}]*\{[^}]*white-space: nowrap/)
+  // The tile is positioned, so whatever comes after it without a position lies under it.
+  assert.match(styles('DeviceTile'), /position: relative/)
+  assert.match(styles('RoomBank'), /:global\(\.plain\) \{[^}]*position: relative/)
+})
