@@ -120,8 +120,10 @@ automatic repairs and notes (`time`, `name`, `note`). A note is what a person or
 an agent wrote, and no filter knows every secret in a sentence. So only the two
 displays with controls get its text and its author. Every other display gets
 the line with **Note** and **Note hidden**. The displays with controls get that
-too for a note that seems to tell a password, PIN, token or key. `alerts` counts the lines
-the controller holds for the check.
+too for a note that seems to tell a secret: one that has a word such as
+password, PIN, code, token or key and, anywhere, three digits in a row or a word
+of letters and digits. So a harmless note is hidden now and then. `alerts`
+counts the lines the controller holds for the check.
 
 ### Health actions
 

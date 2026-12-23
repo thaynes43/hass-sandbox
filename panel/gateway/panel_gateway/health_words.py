@@ -25,10 +25,16 @@ _NAMED = (
 _SECRET = re.compile(
     _NAMED + r"\s*[:=]\s*(?:(?:bearer|basic)\s+)?(?:\"[^\"]*\"|'[^']*'|\S+)|\b(?:bearer|basic)\s+\S{8,}", re.IGNORECASE,
 )
-# In a sentence: "password is …", "changed the PIN to …", "token abc123". A time of day is no value.
+# A note with one of these words, and anywhere in it three digits in a row or a word of letters and digits, is hidden.
+# So a harmless note is hidden now and then. Its line in the history stays.
+_SECRETIVE = re.compile(
+    r"token|secret|passw(?:or)?d|passcode|passphrase|pwd|(?<![^\W\d_])(?:code|pin|pass|pw|psk|key|combination)s?(?![^\W\d_])",
+    re.IGNORECASE,
+)
+_VALUE = re.compile(r"[0-9](?:[ -]?[0-9]){2}|[^\W\d_]\S*[0-9]|[0-9]\S*[^\W\d_]")
+# A value of plain words: "password: …", "password is …", "changed the PIN to …".
 _TOLD = re.compile(
-    _NAMED + r"(?:\s*[:=]|(?:\s+[a-z']+){0,3}\s+(?:(?:is|was|to|now)\s+\S|(?=[^\s:]*[0-9])[^\s:]{4,}(?=[\s,;.!?)]|$)))"
-    r"|\b(?:bearer|basic)\s+\S{8,}", re.IGNORECASE,
+    _NAMED + r"(?:\s*[:=]|(?:\s+[a-z']+){0,3}\s+(?:is|was|to|now)\s+\S)|\b(?:bearer|basic)\s+\S{8,}", re.IGNORECASE,
 )
 _SPACED_MAC = re.compile(r"(?<!\w)[0-9a-f]{2}(?: [0-9a-f]{2}){5}(?!\w)", re.IGNORECASE)
 _OBJECT = re.compile(r"\b\w+\([^()=]*=[^()]*\)")  # As Python prints one.
@@ -86,7 +92,8 @@ def _plain(raw: str) -> str:
 
 def tells_secret(raw: str) -> bool:
     """Whether a sentence seems to say what a password, PIN, token or key is. In doubt it does."""
-    return _TOLD.search(_plain(raw)) is not None
+    text = _plain(raw)
+    return _TOLD.search(text) is not None or _SECRETIVE.search(text) is not None and _VALUE.search(text) is not None
 
 
 def words(raw: object, limit: int) -> str | None:

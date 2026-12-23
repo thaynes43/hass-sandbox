@@ -45,17 +45,23 @@ def test_addresses_links_paths_and_secrets_are_left_out(text: str, shown: str | 
 
 
 @pytest.mark.parametrize("text", [
-    "Password is hunter2", "token abcdef12345", "password: correct horse battery", "passcode: 4821", "PIN: 4821", "The PIN is 4821",
-    "psk: hunter2", "key=abc123def", "auth=abc123", "access_key=AKIA1234", "Changed the wifi password to swordfish", "ｐａｓｓｗｏｒｄ is hunter2",
-    "The new password for the plug hunter2, it works", "Sent Bearer abcdefgh1", "API key abcd1234",
+    "Password is hunter2", "password: correct horse battery", "Changed the wifi password to swordfish", "ｐａｓｓｗｏｒｄ is swordfish",
+    "Sent Bearer abcdefghi",
+    # One of the words, and digits or a word that mixes both, in any order.
+    "token abcdef12345", "PIN: 4821", "4711 is the PIN", "the pin for the front door is now ４７１１", "door code 4711", "Access Code 47-11",
+    "unlock code changed to 4 7 1 1", "CODES (4711)", "Try 4711, it is the new combination", "use hunter2 as password", "pass hunter2", "PW hunter2",
+    "psk hunter2", "access_key AKIA1234", "wifi-key2 hunter2", "The new passphrase for the plug works: h2o", "secret abc-1",
+    # Harmless, and hidden all the same.
+    "Exit code 137, restarted it", "Changed the code on 2031-12-16", "The token expired, back after 5m",
 ])
 def test_a_note_that_seems_to_tell_a_secret_is_known(text: str) -> None:
     assert tells_secret(text)
 
 
 @pytest.mark.parametrize("text", [
-    "Restarted the plug at 05:16. The token expired, so I renewed it.", "The keypad was offline", "The token expired at 05:16", "Monkey: banana", "Pinned the fan to 40%",
-    "Password reset by hand", "The printer was out of paper", "Moved talos-made-01 and made-7d9f8b6c5-xk2lp",
+    "Restarted the plug at 05:16. The token expired, so I renewed it.", "The keypad was offline for 300 seconds", "The monkey took 300 bananas",
+    "Pinned the fan to 400", "Password reset by hand", "Passed 4711 on, decoded h264", "The printer was out of paper",
+    "Moved talos-made-01 and made-7d9f8b6c5-xk2lp", "Attempt 2 of 3 with the new key",
 ])
 def test_an_ordinary_note_is_no_secret(text: str) -> None:
     assert not tells_secret(text)
@@ -99,7 +105,7 @@ def test_nothing_hides_or_turns_the_text_and_it_has_an_end() -> None:
 
 def test_no_text_takes_long() -> None:
     # Far above what a wall needs, for patterns that would take seconds if one of them ran away.
-    parts = ("a", "a.", "_a", "a_", "a-", "1:", "(", "token", "error ", "failed ", "…", "\"'", "a@", "0", "a=", "sensor.a_", "a/", "key ", "a( =", "0a ", "\ufdfa")
+    parts = ("a", "a.", "_a", "a_", "a-", "1:", "(", "token", "error ", "failed ", "…", "\"'", "a@", "0", "a=", "code ", "pass ", "1 ", "is ", "as a ", "sensor.a_", "a/", "key ", "a( =", "0a ", "\ufdfa")
     started = time.process_time()
     for part in parts:
         words(part * 5000, 200)
