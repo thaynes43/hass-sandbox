@@ -136,7 +136,7 @@
  * for each door or floor. In a short place the icon tile stands beside both lines, at one inset. */
 .fact[data-active='Heating'] { color: var(--warm); }
 .fact[data-active='Cooling'] { color: var(--cool); }
-.fact, .cells > span > :last-child { font-size: 1.08em; font-weight: 500; line-height: 1.2; }
+span.fact, .cells > span > :last-child { font-size: 1.08em; font-weight: 500; line-height: 1.2; }
 .cells > span > :first-child { color: var(--muted); font-size: 0.89em; font-weight: 500; line-height: 1.2; }
 .cells > :is(.tint, .warn, .fail) > span { color: inherit; }
 .cells { display: grid; gap: 6px; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); min-width: 0; }
@@ -149,7 +149,7 @@
   border-radius: var(--inner);
 }
 .cells > span:not(.tint, .warn, .fail) { background: color-mix(in srgb, var(--ink) 6%, transparent); }
-.cells > span > span, .fact, .home .brief:not(:has(> .cells)) .title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cells > span > span, span.fact, .home .brief:not(:has(> .cells)) .title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .home .place > .brief {
   --badge: clamp(26px, 3.4vh, 36px);
   display: grid;

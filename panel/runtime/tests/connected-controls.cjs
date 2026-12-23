@@ -241,6 +241,8 @@ async function assertPhotoReadings(display) {
   const frame = detail.getByTestId('detail-frame')
   await frame.getByText('Playing', { exact: true }).waitFor()
   await frame.getByText('Sea & Sky', { exact: true }).waitFor()
+  // Home's one-line reading is also called .fact. A sheet's card must still wrap its text.
+  assert.deepEqual(await frame.evaluate(card => [card.className.includes('card fact'), window.getComputedStyle(card).whiteSpace]), [true, 'normal'])
   await display.page.waitForFunction(() => {
     const image = document.querySelector('[data-testid="detail"] .portrait .deck-slide[aria-hidden="false"] img')
     return image?.complete && image.naturalWidth > 0 && image.naturalHeight > 0 && image.checkVisibility()
