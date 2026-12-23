@@ -1,0 +1,119 @@
+<script lang="ts">
+  import { untrack } from 'svelte'
+  import {
+    draft, formFor, when, writeBody, type CalendarEvent, type CalendarSource, type Page,
+  } from '../core/calendar-range.ts'
+  import { devicePress } from './device-press.ts'
+
+  let { page, calendar, event, date, pending, live, save, back }: {
+    page: Page; calendar: CalendarSource; event?: CalendarEvent; date: string
+    pending: boolean; live: boolean; save: (body: Record<string, unknown>) => Promise<void>; back: () => void
+  } = $props()
+
+  let editing = $state(untrack(() => !event))
+  let confirming = $state(false)
+  let form = $state(untrack(() => formFor(date, event)))
+  const fields = $derived(editing ? draft(form) : undefined)
+  const body = $derived(writeBody(page, calendar, event, fields, confirming))
+  const { press, move, cancel, keyPress, invoke } = devicePress()
+
+  function action(): (() => void) | undefined {
+    const selected = body
+    if (!selected || !live || pending) return
+    return () => {
+      if (live && !pending && body === selected) void save(selected)
+    }
+  }
+
+  function dismiss(): void {
+    if (!event || (!editing && !confirming)) return back()
+    editing = confirming = false
+    form = formFor(date, event)
+  }
+</script>
+
+<div class="editor" data-testid="calendar-editor">
+  <div class="tools">
+    <button type="button" class="chip" disabled={pending} onclick={dismiss}>
+      {editing || confirming ? 'Cancel' : 'Back to dates'}
+    </button>
+    <h2>{calendar.label}{event?.recurring ? ' · Repeats' : ''}</h2>
+    {#if pending}<span role="status">Checking calendar…</span>{/if}
+  </div>
+  {#if editing}
+    <div class="card fields">
+      <h2>{event ? (event.recurring ? 'Edit this occurrence' : 'Edit event') : 'Add event'}</h2>
+      <button type="button" class="chip" class:tint={form.allDay} aria-pressed={form.allDay} disabled={pending}
+        onclick={() => form.allDay = !form.allDay}>All day {form.allDay ? 'on' : 'off'}</button>
+      <label class="wide">Title <input maxlength="120" autocomplete="off" bind:value={form.title} disabled={pending} /></label>
+      <label>Start date <input type="date" bind:value={form.start} disabled={pending} /></label>
+      <label>{form.allDay ? 'Last day included' : 'End date'} <input type="date" bind:value={form.end} disabled={pending} /></label>
+      {#if !form.allDay}
+        <label>Start time · New York <input type="time" bind:value={form.from} disabled={pending} /></label>
+        <label>End time · New York <input type="time" bind:value={form.to} disabled={pending} /></label>
+      {/if}
+      <label>Location <input maxlength="120" autocomplete="off" bind:value={form.location} disabled={pending} /></label>
+      <label>Notes <input maxlength="120" autocomplete="off" bind:value={form.notes} disabled={pending} /></label>
+      {#if !fields}
+        <p class="wide muted">Enter a title and 1 to 42 days. End after the start and avoid skipped or repeated clock times.</p>
+      {:else if !body && !event}
+        <p class="wide muted">Start within the displayed dates.</p>
+      {/if}
+    </div>
+  {:else if event}
+    <article class="card facts">
+      <span class="muted">Event</span><h2>{event.title || 'Untitled event'}</h2>
+      <span class="muted">When</span><p>{when(event)}</p>
+      {#if event.location}<span class="muted">Location</span><p>{event.location}</p>{/if}
+      {#if event.notes}<span class="muted">Notes</span><p>{event.notes}</p>{/if}
+    </article>
+    {#if confirming}
+      <p role="alert">{event.recurring ? 'Delete only this occurrence?' : 'Delete this event?'} This cannot be undone.</p>
+    {:else}
+      <div class="tools">
+        {#if event.edit}
+          <button type="button" class="chip primary" disabled={!live} onclick={() => editing = true}>
+            {event.recurring ? 'Edit this occurrence' : 'Edit'}
+          </button>
+        {/if}
+        {#if event.remove}
+          <button type="button" class="chip danger" disabled={!live} onclick={() => confirming = true}>Delete…</button>
+        {/if}
+        {#if !event.edit && !event.remove}<p class="muted">View only</p>{/if}
+      </div>
+    {/if}
+  {/if}
+  {#if editing || confirming}
+    <div class="tools commit">
+      <button type="button" class="chip" class:danger={confirming} class:primary={!confirming}
+        data-testid="calendar-submit" disabled={!live || !body || pending}
+        onpointerdown={e => press(e, action())} onpointermove={move} onpointercancel={cancel} onblur={cancel}
+        onkeydown={e => keyPress(e, action())} onclick={e => invoke(e, action())}>
+        {confirming ? 'Confirm delete' : event ? 'Save changes' : 'Add event'}
+      </button>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .editor {
+    display: flex; flex-direction: column; gap: var(--gap); width: min(100%, 960px); margin-inline: auto;
+    font: var(--body); overflow-wrap: anywhere;
+  }
+  .tools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .commit { justify-content: flex-end; }
+  .editor .card { flex: none; min-height: auto; }
+  .fields {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 20px; align-items: center;
+  }
+  .fields button { justify-self: end; }
+  .wide { grid-column: 1 / -1; }
+  label { display: grid; gap: 4px; font: var(--detail); }
+  input {
+    box-sizing: border-box; width: 100%; min-width: 0; min-height: 48px; padding: 8px;
+    color: inherit; background: var(--canvas); border: 1px solid var(--line); border-radius: var(--control);
+    font: var(--label);
+  }
+  .chip { min-height: 52px; }
+  .danger { background: var(--error); color: var(--on-error); }
+</style>
