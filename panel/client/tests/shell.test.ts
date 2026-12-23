@@ -5,11 +5,9 @@ import {
   EVERYDAY_LAYOUT,
   layoutKey,
   loadOrder,
-  moveSlot,
-  resetOrder,
   resolveOrder,
-  saveOrder,
 } from '../src/core/layout.ts'
+import { moveSlot, resetOrder, saveOrder } from '../src/core/layout-change.ts'
 import { createModuleSlot } from '../src/core/modules.ts'
 import { TELEMETRY_WIRE_LIMITS, parseServerMessage } from '../src/core/protocol.ts'
 import { ROUTES, hrefFor, resolveRoute } from '../src/core/router.ts'

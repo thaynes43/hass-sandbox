@@ -48,6 +48,7 @@ class Harness:
     def __init__(self, states: dict[str, str] | None = None, policy: Policy | None = None, **limits: Any) -> None:
         self.clock = FakeClock()
         self.ha = MockHA(states)
+        self.ha.clock = self.clock
         self.config = make_config(policy, **limits)
         self.gateway = Gateway(self.config, transport=self.ha, clock=self.clock, rng=random.Random(7))
         self.app = create_app(self.gateway)

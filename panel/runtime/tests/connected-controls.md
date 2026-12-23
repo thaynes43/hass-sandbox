@@ -32,7 +32,9 @@ confirmation sends one exact fixed-target command. No live camera stream is open
 Side by side with that, `garage-stop.cjs` moves the synthetic door on a server of its
 own. The door reports a new position every 0.5 s. The check covers its Stop from the
 Home sheet and from the room at both sizes, and somebody who taps on while the door or
-a lock changes: no late tap may start it again. Run it alone with
+a lock changes: no late tap may start it again. Before that, `lock-retry.cjs` takes
+the synthetic lock through a jam, an unknown reading, an outage and refused
+requests: both keys, another try each time, and no accidental Confirm. Run both with
 `connected-controls.cjs door`, or `door all` for every pattern at every pace.
 Fan keyboard preview and release run at 1280×720 and 1920×1080. Media play, volume
 and pause each require their own correlated HA event. The browser measures

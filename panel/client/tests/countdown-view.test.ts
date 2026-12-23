@@ -491,7 +491,7 @@ test('the view keeps its hooks, its fallback and no clock of its own', () => {
   assert.equal(source.match(/<article class="sheet"[^>]*data-testid="detail-\{entry\.key\}"/g)?.length, 1)
   assert.equal(source.match(/<h2[^>]*>\{entry\.label\}<\/h2>/g)?.length, 1)
   assert.match(source, /\{:else\}\s*<p class="card muted">This is no longer reported\.<\/p>/)
-  assert.match(factCard, /const shown = \$derived\(reading \?\? describe\(entry, now\)\)/)
+  assert.match(factCard, /const shown = \$derived\(reading \?\? sheetReading\(entry, now\)\)/)
   assert.match(factCard, /\{shown\.value\}<\/p>/)
   assert.match(source, /entries: readonly Entry\[\]\s+now: number/)
   // The sole effect forgets missing selections without scheduling a clock.

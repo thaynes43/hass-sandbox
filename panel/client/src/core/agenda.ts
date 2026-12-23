@@ -1,4 +1,4 @@
-import { DAY_MS, HOME_ZONE, isoDate, monthDay, shortWeekday } from './civil.ts'
+import { DAY_MS, isoDate, monthDay, shortWeekday, wall } from './civil.ts'
 import { calendarColor } from './calendar-color.ts'
 import { calendarInstant, type AttributeValue, type Entry, type Tone } from './view-model.ts'
 
@@ -25,21 +25,8 @@ interface Stamp {
   dateOnly: boolean
 }
 
-// Match the server window even on a PC configured for another time zone.
+// The household's day, to match the server window even on a PC configured for another time zone.
 // The ISO offsets in a feed event disambiguate both occurrences of a repeated hour.
-const eastern = new Intl.DateTimeFormat('en-US', {
-  timeZone: HOME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
-})
-
-function wall(at: number): number {
-  const parts: Record<string, number> = {}
-  for (const part of eastern.formatToParts(at)) {
-    if (part.type !== 'literal') parts[part.type] = Number(part.value)
-  }
-  return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second)
-}
-
 export function localDay(at: number): number {
   return Math.floor(wall(at) / DAY_MS)
 }
@@ -47,15 +34,11 @@ export function localDay(at: number): number {
 /** Resolve a floating HA state in New York. Reject nonexistent spring-forward times. */
 function floating(value: string): number | null {
   const target = Date.parse(value.length === 10 ? value : value.replace(' ', 'T') + 'Z')
-  if (!Number.isFinite(target)) return null
-  const whole = Math.floor(target / 1000) * 1000
-  let guess = whole
-  for (let pass = 0; pass < 3; pass++) {
-    const diff = whole - wall(guess)
-    if (diff === 0) return guess + (target - whole)
-    guess += diff
-  }
-  return null
+  const off = (at: number) => Math.floor(target / 1000) * 1000 - wall(at)
+  // The zone's offset at the time itself, then once more in case the clock changed in between.
+  const near = target + off(target)
+  const at = near + off(near)
+  return off(at) ? null : at
 }
 
 /** The day as `YYYY-MM-DD`. */

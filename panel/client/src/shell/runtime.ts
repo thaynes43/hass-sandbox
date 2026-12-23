@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import { GLANCE_MS, HOLD_MS, populatedShelves } from '../core/movie-view.ts'
-import { EVERYDAY_LAYOUT, loadOrder, resetOrder, saveOrder, swapSlots, type StorageLike } from '../core/layout.ts'
+import { EVERYDAY_LAYOUT, loadOrder, type StorageLike } from '../core/layout.ts'
 import { hrefFor, resolveRoute, type Route } from '../core/router.ts'
 import { HomePanelSession, ReadOnlyPanelSession, type ReadOnlySessionState, type SessionState } from '../core/session.ts'
 import { writable } from '../core/store.ts'
@@ -125,10 +125,11 @@ session.state.subscribe((state) => {
   // Calendar details, private movie actions and the garage camera belong to the opening session.
   // Drop the whole garage sheet before fresh door controls could appear
   // alongside an expired feed, even if a restarted gateway reuses the epoch.
+  // Opened while the link was down, it has no feed yet and stays.
   if (latestSession && (state.epoch !== latestSession.epoch || state.available !== latestSession.available ||
     grants(state) !== grants(latestSession))) {
     const group = detail.get()?.group
-    if (group === 'calendar' || group === 'garage' || group === 'movies') detail.set(null)
+    if (group === 'calendar' || (group === 'garage' && latestSession.epoch) || group === 'movies') detail.set(null)
   }
   latestSession = state
   if (state.model === seenModel && state.viewId === seenViewId) {
@@ -224,17 +225,23 @@ export interface ArrangeState {
   picked: string | null
   undo: readonly (readonly string[])[]
 }
-export const arrange = writable<ArrangeState>({ on: false, picked: null, undo: [] })
+const STILL: ArrangeState = { on: false, picked: null, undo: [] }
+export const arrange = writable(STILL)
 
-function setOrder(order: readonly string[], undo: ArrangeState['undo']): void {
-  saveOrder(storage(), DISPLAY_ID, EVERYDAY_LAYOUT, order)
-  slotOrder.set([...order])
-  arrange.set({ on: true, picked: null, undo })
+/**
+ * How cards change places loads with the first tap on Arrange, and a tap made before that waits for it.
+ * If it cannot load, Arrange ends, and the page loads again once nothing is open (version.ts).
+ */
+function arranging(act: (how: typeof import('./arrange.ts')) => void): void {
+  void import('./arrange.ts').then(act, () => arrange.set(STILL))
 }
 
 export function toggleArrange(): void {
   detail.set(null)
-  arrange.set({ on: !arrange.get().on, picked: null, undo: [] })
+  // Done works at once, also while the file is on its way. A tap that still waits for it then moves nothing.
+  if (arrange.get().on) return arrange.set(STILL)
+  arrange.set({ ...STILL, on: true })
+  arranging(() => {})
 }
 
 /** Closes whatever lies over the view: the detail sheet, the picker and Arrange. A closed layer is left alone. */
@@ -242,7 +249,7 @@ export function dismissLayers(): void {
   editingRoom.set(false)
   if (detail.get() !== null) detail.set(null)
   closeTheme()
-  if (arrange.get().on) arrange.set({ on: false, picked: null, undo: [] })
+  if (arrange.get().on) arrange.set(STILL)
 }
 
 /** Leaving a room runs the hash handler once, including when a detail is open. */
@@ -250,32 +257,9 @@ export function goHome(): void {
   window.location.hash = hrefFor('home')
 }
 
-/** First tap picks a group, the second swaps the two places. Tapping the picked one lets go. */
-export function pickGroup(groupId: string): void {
-  const state = arrange.get()
-  const order = slotOrder.get()
-  if (!state.on || !order.includes(groupId)) return
-  if (state.picked === null || state.picked === groupId) {
-    arrange.set({ ...state, picked: state.picked === groupId ? null : groupId })
-    return
-  }
-  setOrder(swapSlots(order, state.picked, groupId), [...state.undo, order])
-}
-
-export function undoArrange(): void {
-  const { on, undo } = arrange.get()
-  const last = undo.at(-1)
-  if (on && last) setOrder(last, undo.slice(0, -1))
-}
-
-/** Back to the default order. While arranging, Undo brings the previous order back. */
-export function resetLayout(): void {
-  const state = arrange.get()
-  const order = slotOrder.get()
-  const defaults = resetOrder(storage(), DISPLAY_ID, EVERYDAY_LAYOUT)
-  slotOrder.set(defaults)
-  if (state.on) arrange.set({ on: true, picked: null, undo: defaults.join() === order.join() ? state.undo : [...state.undo, order] })
-}
+export const pickGroup = (group: string) => arranging((how) => how.pickGroup(group))
+export const undoArrange = () => arranging((how) => how.undoArrange())
+export const resetLayout = () => arranging((how) => how.resetLayout())
 
 // Event Timing's threshold is missing from the DOM typings in use.
 type ObserverInit = PerformanceObserverInit & { durationThreshold?: number }
