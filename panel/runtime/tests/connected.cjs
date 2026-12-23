@@ -2685,8 +2685,12 @@ async function checkWeek(display) {
   await id('arrange').tap()
   assert.equal(await climate.locator('[data-testid^="entry-"]').count(), 2)
   assert.doesNotMatch(await climate.innerText(), /more/, 'a count of other readings explains nothing')
-  for (const row of [range, id('entry-zone_1')]) {
-    assert.ok(await row.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+  // The cell hides what does not fit, so each temperature answers for its own width.
+  for (const [width, height] of [[1280, 720], [1440, 900], [1728, 1072], [1920, 1080]]) {
+    await page.setViewportSize({ width, height })
+    for (const part of ['entry-dual', 'climate-current-dual', 'climate-target-dual', 'entry-zone_1', 'climate-current-zone_1', 'climate-target-zone_1']) {
+      assert.ok(await id(part).evaluate(el => el.scrollWidth <= el.clientWidth + 1), part + ' is whole at ' + width)
+    }
   }
   await send('week no_current')
   await reading('dual', '—', '64–74°')
