@@ -9,8 +9,6 @@
   }
   const PRESET = { tilt_open: 'Tilt Open', open: 'Open', privacy: 'Privacy', close: 'Close' }
   const SHADE = [['shade_open', 'up', 'Open'], ['shade_stop', 'stop', 'Stop'], ['shade_close', 'down', 'Close']] as const
-  /** An untouched volume slider closes itself. */
-  const QUIET_MS = 8000
 </script>
 
 <script lang="ts">
@@ -96,8 +94,9 @@
   $effect(() => slide.check(entry, dial))
   $effect(() => () => { hold.stop(); slide.cancel() })
   $effect(() => {
+    // An untouched volume slider closes itself.
     if (!loud || draft !== null || pending) return
-    const timer = setTimeout(() => tuning = false, QUIET_MS)
+    const timer = setTimeout(() => tuning = false, 8000)
     return () => clearTimeout(timer)
   })
 
@@ -203,10 +202,11 @@
 
 <style>
   .device-tile {
-    /* Every size follows the height of a row. At the Kitchen's 94px they are the
-       ones approved there. The icon keeps one track in every kind of tile. */
-    --symbol: clamp(34px, calc(var(--snap-step) * .51), 60px);
-    --icon-track: calc(var(--symbol) + clamp(12px, calc(var(--snap-step) * .3), 32px));
+    /* Every size follows the height of a row, within the width of the tile. At the
+       Kitchen's 94px they are the ones approved there. The icon keeps one track. */
+    container-type: inline-size;
+    --symbol: clamp(34px, min(var(--snap-step) * .51, 17cqi), 96px);
+    --icon-track: calc(var(--symbol) + clamp(12px, var(--snap-step) * .3, 32px));
     --row: calc(var(--snap-step) - 8px);
     position: relative;
     --device-accent: var(--primary);
@@ -236,7 +236,13 @@
   button:active:enabled { transform: none; }
   .body { flex: 1; padding: 0 8px 0 0; }
   .whole { flex: 1; display: grid; grid-template-columns: var(--icon-track) minmax(0, 1fr) auto; padding: 0 8px 0 0; }
+  /* Three buttons leave less room for the words. The arrows already say it is a shade. */
+  .sided { --wide: 5; }
   .sided .whole { padding-right: 0; }
+  @container (max-width: 320px) {
+    .sided .symbol { display: none; }
+    .sided .whole { grid-template-columns: minmax(0, 1fr); padding-left: 14px; }
+  }
   .lead { flex: 0 0 var(--icon-track); justify-content: center; }
   [data-pressed='lead']::after, [data-pressed='body']::after, [data-pressed='whole']::after {
     content: ''; position: absolute; inset: 0; border-radius: inherit; background: var(--ink); opacity: .12; pointer-events: none; }
@@ -248,10 +254,10 @@
   .symbol .filled { fill: currentColor; fill-rule: evenodd; stroke: none; }
   .active .symbol { color: var(--device-accent); background: color-mix(in srgb, var(--device-accent) 14%, transparent); }
   .caption { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: clamp(0px, calc((var(--snap-step) - 62px) * .1), 4px); }
-  .name { color: var(--ink); font: 500 clamp(14px, calc(var(--snap-step) * .2), 23px)/1.15 var(--font); overflow-wrap: anywhere; }
-  .value { color: var(--muted); font: 400 clamp(13px, calc(var(--snap-step) * .18), 20px)/1.15 var(--font); overflow-wrap: anywhere; }
+  .name { color: var(--ink); font: 500 clamp(14px, min(var(--snap-step) * .2, var(--wide, 6.5) * 1cqi), 30px)/1.15 var(--font); overflow-wrap: anywhere; }
+  .value { color: var(--muted); font: 400 clamp(13px, min(var(--snap-step) * .18, var(--wide, 6.5) * .87cqi), 25px)/1.15 var(--font); overflow-wrap: anywhere; }
   .active .value { color: var(--device-accent); }
-  .aside { color: var(--muted); font: 400 clamp(13px, calc(var(--snap-step) * .16), 17px)/1.15 var(--font); text-align: right; }
+  .aside { color: var(--muted); font: 400 clamp(13px, min(var(--snap-step) * .16, 4.2cqi), 22px)/1.15 var(--font); text-align: right; }
   .aside b { display: block; color: var(--ink); font-size: 1.25em; font-weight: 500; }
   .fault :is(.symbol, .value) { color: var(--on-error); }
   .action-note { color: var(--on-error); font: 400 12px/1.15 var(--font); overflow-wrap: anywhere; }
@@ -268,16 +274,16 @@
   .level > span { display: block; height: 100%; background: var(--primary); opacity: .2; }
   .warm .level > span { background: light-dark(#ffbd43, #ffab40); opacity: .26; }
   /* The button is the full height of the tile. Only its face is inset. */
-  .control { flex: 0 0 clamp(48px, calc(var(--snap-step) * .62), 60px); justify-content: center; gap: 6px; padding: 5px 2px; border-radius: 14px;
-    background: color-mix(in srgb, var(--muted) 13%, transparent) content-box; font: 500 clamp(13px, calc(var(--snap-step) * .18), 18px)/1.1 var(--font); }
+  .control { flex: 0 0 clamp(48px, min(var(--snap-step) * .62, 14.4cqi), 96px); justify-content: center; gap: 6px; padding: 5px 2px; border-radius: 14px;
+    background: color-mix(in srgb, var(--muted) 13%, transparent) content-box; font: 500 clamp(13px, min(var(--snap-step) * .17, 4.2cqi), 24px)/1.1 var(--font); }
   .control:last-child { margin-right: 3px; }
-  .control svg { flex: none; width: clamp(20px, calc(var(--snap-step) * .28), 28px); height: clamp(20px, calc(var(--snap-step) * .28), 28px); fill: currentColor; }
+  .control svg { flex: none; width: clamp(20px, min(var(--snap-step) * .28, 6.7cqi), 40px); height: clamp(20px, min(var(--snap-step) * .28, 6.7cqi), 40px); fill: currentColor; }
   .control:disabled svg { opacity: .35; }
   .control[aria-pressed='true'], .control[aria-busy='true'] { color: var(--device-accent); }
   .control[aria-busy='true'] svg { opacity: 1; }
   .control.pressed { background-color: color-mix(in srgb, var(--ink) 30%, transparent); }
   .presets { position: relative; display: flex; flex: 1; align-items: center; gap: 6px; padding: 0 8px 8px; }
-  .presets .control { flex: 1 1 0; height: 100%; max-height: 68px; margin: 0; padding: 0 4px; background-clip: border-box; }
+  .presets .control { flex: 1 1 0; height: 100%; max-height: 96px; margin: 0; padding: 0 4px; background-clip: border-box; }
   .presets .control:disabled { opacity: .5; }
   .issue { position: absolute; right: -2px; bottom: -2px; display: grid; place-items: center; width: 15px; height: 15px;
     border-radius: 50%; background: var(--on-error); color: var(--error); font: 700 11px/1 var(--font); }

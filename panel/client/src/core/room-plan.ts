@@ -8,6 +8,8 @@ const RIGHT = new Set(['Dining', 'Mudroom', 'Driveway', 'Study', 'Primary Bathro
 
 /** A touch target for the heading, which also opens the whole area. */
 export const HEAD = 48
+/** The most a row may take, as a part of the sheet: a room with four devices gets four large targets. */
+const MOST = .27
 /** The least a row may take: a 48 px tile and the space around it. */
 export const MIN_STEP = 56
 
@@ -29,7 +31,11 @@ export interface RoomPlan<S> {
   bands: Bank<S>[][][]
 }
 
-/** Where the grid puts each tile, so that a short last row does not leave a hole beside a tall one. */
+/**
+ * Where the grid puts each tile, so that a short last row does not leave a hole
+ * beside a tall one. Two tall tiles never overlap by half: each graph in the
+ * shed stays beside its own switch.
+ */
 export function spans(tall: readonly boolean[], cols: number): { spans: number[]; rows: number } {
   const result = tall.map(big => big ? 2 : 1)
   const taken: number[][] = []
@@ -37,7 +43,7 @@ export function spans(tall: readonly boolean[], cols: number): { spans: number[]
   let row = 0
   let col = 0
   tall.forEach((big, index) => {
-    while (taken[row]?.[col] !== undefined) if (++col === cols) { col = 0; row++ }
+    while (taken[row]?.[col] !== undefined || (big && taken[row] && !starts.has(row))) if (++col === cols) { col = 0; row++ }
     starts.add(row)
     for (let r = row; r < row + (big ? 2 : 1); r++) (taken[r] ??= [])[col] = index
     if (++col === cols) { col = 0; row++ }
@@ -76,7 +82,7 @@ export function planRoom<S extends Pick<RoomSection, 'id' | 'label' | 'entries'>
   ]
   const need = (step: number, head: number) => bands.reduce((sum, band) => sum + Math.max(...band.map(side =>
     side.reduce((n, b) => n + b.rows * step + (b.headed ? head : 0), 0))), 0)
-  for (let step = Math.max(MIN_STEP, Math.min(132, Math.floor(height * .15))); step >= MIN_STEP; step--) {
+  for (let step = Math.max(MIN_STEP, Math.floor(height * MOST)); step >= MIN_STEP; step--) {
     if (need(step, HEAD) <= height) return { step, head: HEAD, height: need(step, HEAD), bands }
   }
   return { step: MIN_STEP, head: MIN_STEP, height: 0, bands }

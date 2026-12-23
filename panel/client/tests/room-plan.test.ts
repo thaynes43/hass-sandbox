@@ -31,7 +31,7 @@ const height = (result: RoomPlan<Section>) => result.bands.reduce((sum, band) =>
 
 test('every room shows all its tiles at once on both displays, with rows of at least 48 px and no needless gap', () => {
   // The space under the header at 1920x1080 and at 1280x720.
-  for (const [window, roomy] of [[870, 88], [556, MIN_STEP]]) {
+  for (const [window, roomy] of [[870, 72], [556, MIN_STEP]]) {
     for (const [slug, sections] of Object.entries(ROOMS)) {
       const result = plan(slug, sections, window)
       const name = `${slug} at ${window}: ${result.step}`
@@ -40,7 +40,7 @@ test('every room shows all its tiles at once on both displays, with rows of at l
       assert.equal(result.height, height(result), name)
       assert.ok(result.height <= window, name)
       // One step more would not have fitted, unless a tile is as large as it should get.
-      assert.ok(result.step === Math.min(132, Math.floor(window * .15)) || height({ ...result, step: result.step + 1 }) > window, name + ' leaves room unused')
+      assert.ok(result.step === Math.floor(window * .27) || height({ ...result, step: result.step + 1 }) > window, name + ' leaves room unused')
     }
   }
 })
@@ -80,6 +80,8 @@ test('a tall tile leaves no hole beside it', () => {
   assert.deepEqual(at('xxxS', 2), { spans: [1, 1, 2, 2], rows: 3 })
   assert.deepEqual(at('xxxxxSx', 2), { spans: [1, 1, 1, 1, 1, 2, 1], rows: 4 }, 'the next tile fills the space beside it')
   assert.deepEqual(at('xxSxxx', 3), { spans: [1, 1, 2, 1, 1, 1], rows: 3 })
+  assert.deepEqual(at('SxSx', 2), { spans: [2, 2, 2, 2], rows: 4 }, 'each graph stays beside its switch')
+  assert.deepEqual(at('xxSxx', 2), { spans: [1, 1, 2, 1, 1], rows: 3 })
   assert.deepEqual(at('xxxxx', 2), { spans: [1, 1, 1, 1, 1], rows: 3 })
   assert.deepEqual(at('', 2), { spans: [], rows: 0 })
 })
