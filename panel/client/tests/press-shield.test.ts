@@ -139,12 +139,16 @@ test('until the sheet is there, an early pointer click is stopped and the keyboa
     dropEarly({ timeStamp, detail, stopPropagation: () => { stops++ } } as unknown as MouseEvent)
     return stops === 1
   }
-  opening()
+  opening(true)
   assert.deepEqual([stopped(1120, 1), stopped(1250, 2), stopped(1349, 1)], [true, true, true])
   assert.equal(stopped(1120, 0), false, 'Enter on a button is a click without detail')
   assert.equal(stopped(1350, 1), false, 'the first tap after the time works')
   time = 5000
-  opening()
+  opening(true)
   assert.deepEqual([stopped(5349, 1), stopped(5350, 1)], [true, false], 'the next sheet has its own time')
+  time = 9000
+  opening(true)
+  opening(false)
+  assert.equal(stopped(9200, 1), false, 'Escape closed the sheet, so the next tap on Home counts')
   clock.mock.restore()
 })

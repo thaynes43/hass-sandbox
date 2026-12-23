@@ -2,7 +2,8 @@
 export const OPENING_MS = 350
 let until = 0
 
-export function opening(): void { until = performance.now() + OPENING_MS }
+/** Call it on every change: a sheet that closes early leaves nothing behind. */
+export function opening(open: boolean): void { until = open ? performance.now() + OPENING_MS : 0 }
 
 /**
  * Stops a pointer click that comes too early. While the code of a sheet still loads there is only

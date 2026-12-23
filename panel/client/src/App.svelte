@@ -49,7 +49,7 @@
   const popup = $derived($route.kind === 'room' || !!$detail)
 
   // The second tap of a double tap must not close what the first one opened.
-  $effect(() => { if (popup) opening() })
+  $effect(() => opening(popup))
 
   const dateFormat = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' })
 
