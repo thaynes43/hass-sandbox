@@ -2159,28 +2159,28 @@ async function checkWeek(display) {
   await photos.locator('img').waitFor({ state: 'detached' })
   assert.equal(photoReading.photoRevision, undefined)
   assert.ok(!requests.some((url) => url.includes('/local/')))
-  // A late name for the photo on display needs no new request.
+  // A photo that was here a moment ago is still here. A late name for it needs no request either.
   await publishPhoto('week portrait')
   const samePhoto = await currentFrame('group-photos')
+  assert.equal(samePhoto, portraitOnCard)
   await send('week photo_rename')
   await photos.getByText(renamedFilter, { exact: true }).waitFor()
   assert.equal(await picture('group-photos').getAttribute('src'), samePhoto)
-  // A photo that is slow to arrive never blanks the picture.
+  assert.equal(photoRequests().length, 5)
+  // A new photo that is slow to arrive never blanks the picture.
   let release
   const pending = new Promise(resolve => { release = resolve })
   await page.route('**/assets/frame/*', async route => { await pending; await route.continue() }, { times: 1 })
   const loading = page.waitForRequest(r => r.url().includes('/assets/frame/'))
   try {
-    await send('week landscape')
+    await send('week new_album')
     await loading
     assert.equal(await picture('group-photos').getAttribute('src'), samePhoto)
   } finally {
     release()
   }
   assert.notEqual(await currentFrame('group-photos'), samePhoto)
-  assert.equal(photoRequests().length, 7)
-  await publishPhoto('week new_album')
-  await currentFrame('group-photos')
+  assert.equal(photoRequests().length, 6)
   await photos.getByText(initialFilter, { exact: true }).waitFor()
   await send('week no_photo')
   await photos.locator('img').waitFor({ state: 'detached' })
