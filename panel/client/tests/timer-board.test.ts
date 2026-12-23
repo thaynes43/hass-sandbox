@@ -30,14 +30,14 @@ const can: Record<TimerSlot, SlotControls> = {
 }
 
 /** The card's markup with its connection, its buttons and its sound replaced by plain values. */
-async function drawn(entries: SlottedEntry[], view: Partial<TimerControlsView> = {}, sound = 'on'): Promise<string> {
+async function drawn(entries: SlottedEntry[], view: Partial<TimerControlsView> = {}, sound = 'on', held = false): Promise<string> {
   const file = new URL('../src/views/TimerAlarm.svelte', import.meta.url)
   const inline = (code: string) => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
   const store = 'const still = value => ({ subscribe: run => (run(value), () => {}) });'
   const key = `panel${Math.random()}`
   Object.assign(globalThis, { [key]: { mode: 'ready', slots: can, ...view } })
   const stubs: Record<string, string> = {
-    'runtime.ts': `${store} export const session = { state: still({}) }, foreground = still(true), detail = still(null), now = still(${at}), storage = null, view = null`,
+    'runtime.ts': `${store} export const session = { state: still({}) }, foreground = still(true), detail = still(null), homeHeld = still(${held}), homeActs = still(true), now = still(${at}), storage = null, view = null`,
     'card-actions.ts': 'export const timerEpoch = () => 1, timerRequest = null',
     'timer-actions.ts': `${store} export const createTimerControls = () => ({ view: still(globalThis['${key}']), observe() {}, destroy() {} })`,
     'timer-chime.ts': `${store} export const pageChime = () => ({ status: still('${sound}'), quiet() {}, tap() {} })`,
@@ -109,4 +109,14 @@ test('a display that cannot act has the same rows and no button but the sheet', 
   const html = await drawn([...running, ...rung], { mode: 'view', slots: { 1: still, 2: still, 3: still } }, 'off')
   assert.deepEqual(buttons(html), [['timer-details', '']])
   assert.match(words(html), /Garlic bread in the oven 12 min · done at .+ 8:00 Pasta timer done Ringing/)
+})
+
+test('on the way back Home the buttons are in their places before they take a press', async () => {
+  const none = { mode: 'view' as const, slots: { 1: still, 2: still, 3: still } }
+  const entries = [...running, ...waiting, ...rung]
+  const held = await drawn(entries, none, 'on', true)
+  const ids = (html: string) => buttons(html).map(([id]) => id)
+  assert.deepEqual(ids(held), ids(await drawn(entries)))
+  for (const [button] of held.matchAll(/<button[^>]*-tile-[^>]*>/g)) assert.match(button, /\sdisabled/)
+  assert.deepEqual(ids(await drawn(entries, none)), ['timer-details'], 'a display that cannot act gets none')
 })

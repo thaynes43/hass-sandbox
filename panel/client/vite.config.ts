@@ -76,10 +76,10 @@ export function usesDeepState(code: string): boolean {
 
 // Compress Home together, then the views that open over it. A file of its own
 // for every sheet costs each one a fresh gzip window, an import list and more
-// requests on its first tap, so related sheets share a file. Rolldown keeps
-// everything not named here apart: rooms, Diagnostics, Theme, the ring's Stop
-// button, cameras, Photos, the Board and the editors. A module goes to the first
-// group that claims it, so each group brings only what nothing before it holds.
+// requests on its first tap, so what is used together shares a file. Rolldown keeps
+// everything not named here apart: rooms, Diagnostics and Theme. A module goes to the
+// first group that claims it, together with whatever it imports that no group before
+// it holds. So the parts that several groups use must stand first.
 const views = (names: string) => new RegExp(`/src/views/(${names})[^/]*\\.svelte$`)
 // Svelte's index lists these for every page, but only a field one can type in or pick
 // from uses them, and Home has none. The tag already covers all that Home imports, so
@@ -89,17 +89,24 @@ export const chunkGroups = [
   { name: 'panel-initial', priority: 4, tags: ['$initial' as const], test: (id: string) => !fields.test(id), includeDependenciesRecursively: false },
   // A ring needs its sound at once, and nothing else that opens.
   { name: 'chime', priority: 3, test: /\/src\/core\/timer-chime\.ts$/ },
-  // The speaker card loads its controls after Home has painted. The Music sheet uses the same ones.
-  // Music Assistant's own page is apart from them: it waits for a tap.
-  { name: 'music', priority: 3, test: /\/src\/(core\/music-(sheet|volume)\.ts|views\/(Music(Tile|Deck|Launch)|VolumeSlider)\.svelte)/ },
-  // Small parts that the timers' and notices' buttons on Home, Theme and Diagnostics
-  // share with the sheets. Those must keep working when a sheet cannot load.
-  { name: 'common', priority: 3, test: new RegExp(`${fields.source}|/src/(core/(card-actions|theme-choices|timer-actions|timer-facts)\\.ts|views/(Facts\\.svelte|device-press\\.ts))$`) },
+  // Small parts that Home's buttons, Theme and Diagnostics share with the sheets. Those
+  // must keep working when a sheet cannot load.
+  { name: 'common', priority: 3, test: new RegExp(`${fields.source}|/src/(core/(card-actions|theme-choices|timer-actions|notice-tile)\\.ts|views/(Facts\\.svelte|device-press\\.ts))$`) },
+  // The running timers, which Home loads with nothing tapped. All of it counts as Home.
+  { name: 'timers', priority: 3, test: /\/src\/(core\/timer-facts\.ts|views\/TimerAlarm\.svelte)$/ },
+  // The speaker card draws its controls after Home has painted, and the Music sheet the same ones.
+  // What reads, sends and follows the finger is apart: it waits for the first touch.
+  { name: 'music', priority: 3, test: /\/src\/(core\/music-rest\.ts|views\/(Music(Tile|Deck|Launch)|VolumeSlider)\.svelte)/ },
+  { name: 'music-acts', priority: 3, test: /\/src\/core\/music-(home|sheet|volume)\.ts$/ },
+  // The styles of all sheets, in one file: apart they are many small ones. A room must use
+  // none of these views, or it loads them all and goes over its limit.
+  { name: 'sheet-styles', priority: 3, test: /\/src\/views\/(Access|Board|Calendar|Camera|Climate|Countdown|DeviceActions|GraphTile|Health|History|Lunch|Movie|MusicControls|Notice|NowPlaying|Photo|School|TimerDetail|Weather)\w*\.svelte\?.*type=style/ },
   // The sheet itself, and whatever else two or more views use.
   { name: 'sheet', priority: 2, minShareCount: 2 },
   { name: 'day', priority: 1, test: views('Calendar|School|Lunch') },
   { name: 'status', priority: 1, test: views('(Weather|Climate|Health|Notice|Access|Timer|Countdown)Detail') },
-  { name: 'media', priority: 1, test: views('NowPlaying|Movie') },
+  { name: 'media', priority: 1, test: views('NowPlaying|Movie|Camera|PhotoSettings') },
+  { name: 'editors', priority: 1, test: views('Board(Detail|Studio)|CountdownEditor') },
 ]
 
 /** Specializes the production browser bundle for a mounted SPA that never hydrates server markup. */

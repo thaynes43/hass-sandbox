@@ -67,6 +67,8 @@ export interface SnapshotMessage {
   schemaVersion: 1
   /** Optional, view-scoped capabilities. Invalid lists are discarded in full. */
   readonly grants?: readonly string[]
+  /** The card actions this display may use on Home. The gateway checks each request again. */
+  readonly cards?: readonly string[]
 }
 export interface DiffMessage {
   type: 'diff'
@@ -137,6 +139,7 @@ export function parseServerMessage(text: string): ServerMessage | null {
         raw.schemaVersion === SCHEMA_VERSION
       ) {
         const grants = snapshotGrants(raw.grants)
+        const { cards } = raw
         return {
           type: 'snapshot',
           requestId: raw.requestId,
@@ -147,6 +150,7 @@ export function parseServerMessage(text: string): ServerMessage | null {
           model: raw.model,
           schemaVersion: SCHEMA_VERSION,
           ...(grants === undefined ? {} : { grants }),
+          ...(Array.isArray(cards) && cards.length < 33 && cards.every(name => typeof name === 'string' && /^[a-z]{1,16}$/.test(name)) ? { cards } : {}),
         }
       }
       return null

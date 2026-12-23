@@ -3,22 +3,24 @@
   import Icon from '../shell/Icon.svelte'
   import { assistant } from '../shell/runtime.ts'
 
-  // The only way into Music Assistant: a tap, with the address the gateway gave this display.
-  let { url }: { url?: string } = $props()
+  // The only way into Music Assistant: a tap, with the address the gateway gives this display.
+  let { address, wake }: { address: () => string | undefined | Promise<string | undefined>; wake?: () => void } = $props()
   let here = true
   let opening = $state.raw(false)
   let failed = $state.raw(false)
   onDestroy(() => { here = false })
 
   // The page itself loads with the tap: Home has no use for it before. Meanwhile the card can
-  // go and the display can lose the address, so both are checked again.
+  // go and the display can lose the address, so both are asked last.
   async function open() {
-    if (!url || opening) return
+    if (opening) return
     opening = true
     failed = false
     try {
       const { default: View } = await import('./MusicAssistant.svelte')
+      const url = await address()
       if (here && url) assistant.set({ View, url })
+      failed = !url
     } catch {
       failed = true
     }
@@ -26,8 +28,8 @@
   }
 </script>
 
-<button type="button" class="launch" data-testid="music-launch" disabled={!url} aria-busy={opening} onclick={open}>
-  <Icon name="music" />{#if failed}Did not load. Try again.{:else}<span><span>Launch</span> Music Assistant</span>{/if}
+<button type="button" class="launch" data-testid="music-launch" aria-busy={opening} onpointerdown={wake} onclick={open}>
+  <Icon name="music" />{#if failed}Not available. Try again.{:else}<span><span>Launch</span> Music Assistant</span>{/if}
 </button>
 
 <style>
@@ -48,7 +50,6 @@
     font: 500 max(15px, 1em)/1.15 var(--font);
   }
   .launch:active:enabled { background-color: var(--primary); color: var(--on-primary); }
-  .launch:disabled { opacity: .5; }
   .launch[aria-busy='true'] { background-color: var(--primary); color: var(--on-primary); }
   .launch:focus-visible { outline: 3px solid var(--primary); outline-offset: -4px; }
   .launch :global(svg) { width: 22px; height: 22px; }
