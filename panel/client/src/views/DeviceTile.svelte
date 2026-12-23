@@ -98,6 +98,9 @@
   const hold = tileHold()
   const slide = import.meta.env.VITE_PANEL_CONTROLS === '1' ? levelSlide(percent => draft = percent, percent => goal = { on: loud ? on : percent > 0, level: percent || loud ? percent : undefined }) : undefined!
   $effect(() => { if (import.meta.env.VITE_PANEL_CONTROLS === '1') slide.check(entry, dial) })
+  // Left alone, Chromium takes the end of a quick slide for a fling and the next tap, on any button,
+  // for the finger that stops it: no click follows. It must not be passive, so it is not in the markup.
+  $effect(() => { if (import.meta.env.VITE_PANEL_CONTROLS === '1') tile.addEventListener('touchmove', event => { if (draft !== null) event.preventDefault() }, { passive: false }) })
   $effect(() => () => { hold.stop(); if (import.meta.env.VITE_PANEL_CONTROLS === '1') slide.cancel() })
   $effect(() => {
     // An untouched volume slider closes itself.
