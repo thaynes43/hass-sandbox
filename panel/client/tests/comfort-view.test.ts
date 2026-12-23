@@ -304,7 +304,7 @@ test('comfort readings stay independent of optional device controls, timers and 
     'StyleDirective', 'SpreadAttribute',
   ])
   for (const [file, text, fragment, expectedComponents] of [
-    [VIEW, source, ast.fragment, ['ClimateRange', 'DeviceActions', 'FactCard', 'Facts', 'Icon']],
+    [VIEW, source, ast.fragment, ['ClimateModes', 'ClimateRange', 'DeviceActions', 'FactCard', 'Facts', 'Icon']],
     ['FactCard.svelte', factCard, parse(factCard, { filename: 'FactCard.svelte', modern: true }).fragment, ['Facts']],
     ['Facts.svelte', facts, parse(facts, { filename: 'Facts.svelte', modern: true }).fragment, []],
   ] as const) {
@@ -367,5 +367,5 @@ test('mounted from the production detail, the view holds the Home and idle guard
   const detail = files.get(DETAIL) ?? ''
   assert.ok(detail.includes('<ClimateDetail {entries} now={$now} stale={!!bannerText($live)} />'))
   const without = detail.replace("void import('./ClimateDetail.svelte')", 'void Promise.resolve()')
-  assert.equal(coverage.homeTemplatesInspected, inspectPanel(new Map(files).set(DETAIL, without)).coverage.homeTemplatesInspected + 2)
+  assert.equal(coverage.homeTemplatesInspected, inspectPanel(new Map(files).set(DETAIL, without)).coverage.homeTemplatesInspected + 3)
 })

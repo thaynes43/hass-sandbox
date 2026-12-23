@@ -4,6 +4,7 @@
   import { type Entry } from '../core/view-model.ts'
   import { connectClimate } from '../core/climate-connection.ts'
   import { matches, type ClimateState } from '../core/climate-range.ts'
+  import ClimateModes from './ClimateModes.svelte'
   import ClimateRange from './ClimateRange.svelte'
   import Icon from '../shell/Icon.svelte'
   import FactCard from './FactCard.svelte'
@@ -71,9 +72,15 @@
       {/each}
     </div>
     {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !stale}
-      {@const range = climate.zones.find(row => row.key === zone.entry.key)?.range}
+      {@const floor = climate.zones.find(row => row.key === zone.entry.key)}
+      {@const range = floor?.range}
+      {@const modes = floor?.modes}
+      {@const enabled = climate.ready && !climate.adjusting?.includes(zone.entry.key)}
+      {#if link && link.allowed(zone.entry) && modes && matches(zone.entry, modes)}
+        <ClimateModes entry={zone.entry} {modes} {enabled} setMode={link.setMode} />
+      {/if}
       {#if link && link.allowed(zone.entry) && range && matches(zone.entry, range)}
-        <ClimateRange entry={zone.entry} {range} enabled={climate.ready} step={link.step} />
+        <ClimateRange entry={zone.entry} {range} {enabled} step={link.step} />
       {:else if climate.ready && (zone.entry.state === 'heat' || zone.entry.state === 'cool')}
         <DeviceActions entry={zone.entry} />
       {/if}
