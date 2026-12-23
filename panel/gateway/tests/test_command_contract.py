@@ -58,7 +58,8 @@ def test_a_described_key_takes_only_arguments_of_its_own_kind() -> None:
             for wrong in (1 if value is True else True, 1.0, "1", None, -1, 101, [1]):
                 with pytest.raises(PolicyError, match="^args_type$"):
                     action.validate_args(right | {name: wrong})
-        for odd in (right | {"extra": 1}, {"other": 1}, None, []):
+        shapes: list[object] = [right | {"extra": 1}, {"other": 1}, None, []]
+        for odd in shapes:
             with pytest.raises(PolicyError, match="^args_shape$"):
                 action.validate_args(odd)
 
