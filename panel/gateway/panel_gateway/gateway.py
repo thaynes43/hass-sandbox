@@ -258,11 +258,11 @@ class Gateway:
                 if item is not None and item["state"]:
                     self._weather.overlay(
                         item, feature.entity,
-                        daily=self.upstream.forecasts.get(feature.entity),
-                        hourly=self.upstream.hourly.get(feature.entity),
+                        daily=self.upstream.forecast(feature.entity, "daily"),
+                        hourly=self.upstream.forecast(feature.entity, "hourly"),
                         attributes=self.upstream.attributes.get(feature.entity, {}),
                         updated=self.upstream.updated.get(feature.entity),
-                        sun=self.upstream.sun.get(feature.entity, {}),
+                        sun=self.upstream.forecast(feature.entity, "sun") or {},
                         now=self._wall(),
                     )
             # Before the calendar overlay, which treats every model key as taken.
