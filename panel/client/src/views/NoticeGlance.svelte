@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
+  import { tileEpoch } from '../core/card-epoch.ts'
   import { lifetimeText, noticeCard, noticePictures, type NoticeHold, type NoticeSlide } from '../core/notice-view.ts'
   import type { Entry } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
@@ -41,8 +42,11 @@
   })
 
   /** Does it on every display too, from a control display. The code comes with the first tap that needs it. */
-  async function share<T>(act: (tile: typeof import('../core/notice-share.ts')) => T): Promise<Awaited<T> | undefined> {
-    if (import.meta.env.VITE_PANEL_CONTROLS === '1' && acts) return await act(await import('../core/notice-share.ts'))
+  async function share<T>(act: (tile: ReturnType<typeof import('../core/notice-share.ts').share>) => T): Promise<Awaited<T> | undefined> {
+    if (import.meta.env.VITE_PANEL_CONTROLS === '1' && acts) {
+      const epoch = tileEpoch()
+      return await act((await import('../core/notice-share.ts')).share(epoch))
+    }
   }
 
   function choose(to = slide): void {

@@ -407,6 +407,26 @@ test('the publisher pause is reported apart from a hold, and the entries are onl
   assert.equal(JSON.stringify(entries), before)
 })
 
+test('a press keeps the session it was made in, however long it waits', async () => {
+  const sent: (number | undefined)[] = []
+  let answer = () => {}
+  const share = noticeTile((_, epoch) => {
+    sent.push(epoch)
+    return new Promise<void>((resolve) => { answer = resolve })
+  })
+  const settle = async () => { for (let turn = 0; turn < 8; turn += 1) await Promise.resolve() }
+  void share(4).play()
+  const waiting = share(4).clear(notice('Sample one'))
+  void share(5).play()
+  await settle()
+  answer()
+  await settle()
+  answer()
+  assert.equal(await waiting, '')
+  await settle()
+  assert.deepEqual(sent, [4, 4, 5], 'one queue for all, each with its own session')
+})
+
 test('shared actions go one at a time, only the last of several quick turns is sent, and none is repeated', async () => {
   const sent: Record<string, unknown>[] = []
   let answer: (() => void) | undefined
@@ -414,7 +434,7 @@ test('shared actions go one at a time, only the last of several quick turns is s
   const tile = noticeTile((body) => {
     sent.push(body)
     return new Promise((resolve, reject) => { answer = () => faults.length ? reject(new Error(faults[0])) : resolve({}) })
-  })
+  })()
   const settle = async () => {
     for (let turn = 0; turn < 8; turn += 1) await Promise.resolve()
     answer?.()
@@ -461,7 +481,7 @@ test('Home shows notices only through the carousel, never through the generic ro
   // The request code loads with a tap, never at start, and never on a viewer.
   assert.match(glance, /const acts = \$derived\(import\.meta\.env\.VITE_PANEL_CONTROLS === '1' && 'grants' in \$live/)
   assert.equal(glance.split("'../core/notice-share.ts'").length - 1, 2, 'its type and one import')
-  assert.match(glance, /if \(import\.meta\.env\.VITE_PANEL_CONTROLS === '1' && acts\) return await act\(await import\('\.\.\/core\/notice-share\.ts'\)\)/)
+  assert.match(glance, /if \(import\.meta\.env\.VITE_PANEL_CONTROLS === '1' && acts\) \{\n\s+const epoch = tileEpoch\(\)\n\s+return await act\(\(await import\('\.\.\/core\/notice-share\.ts'\)\)\.share\(epoch\)\)\n/)
   assert.doesNotMatch(/\$effect\(\(\) => \{[^]*?\n {2}\}\)/.exec(glance)?.[0] ?? 'share', /share|import/)
   assert.doesNotMatch(glance, /card-actions|tileRequest/)
   assert.match(glance, /\{#if acts && slide\?\.notice\}[\s\S]*data-testid="notice-clear"/)
