@@ -58,14 +58,9 @@ export function newDraft(): Draft {
   }
 }
 
-const homeClock = new Intl.DateTimeFormat('en-US', {
-  timeZone: HOME_ZONE, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric',
-})
 /** How far the home clock is ahead of UTC at a moment. */
-function homeOffset(at: number): number {
-  const part = Object.fromEntries(homeClock.formatToParts(at).map(({ type, value }) => [type, +value]))
-  return Date.UTC(part.year, part.month - 1, part.day, part.hour, part.minute) - Math.floor(at / 60_000) * 60_000
-}
+const homeOffset = (at: number) =>
+  Date.parse(new Date(at).toLocaleString('en-US', { timeZone: HOME_ZONE, hourCycle: 'h23' }) + ' UTC') - at
 
 /** The time left until a target that is not saved yet, in the publisher's words. */
 export function previewText(target: string, now: number): string {

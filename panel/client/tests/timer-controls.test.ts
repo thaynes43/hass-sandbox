@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { Buffer } from 'node:buffer'
+import { readFileSync } from 'node:fs'
+import { stripTypeScriptTypes } from 'node:module'
 import { afterEach, beforeEach, mock, test } from 'node:test'
 import { createTimerControls, readGrants, type TimerOp } from '../src/core/timer-actions.ts'
 import { timerBoard, type SlottedEntry, type TimerSlot } from '../src/core/timer-view.ts'
@@ -464,4 +467,75 @@ test('no tile stop on unknown timer state, closed surface, stale epoch or loss o
     await settle()
     assert.deepEqual([r.sent.length, r.quieted], [0, []])
   }
+})
+
+/** The card's own `hold`, taken from its source, while the code that sends takes so long to load. */
+async function card(loadMs: number) {
+  const r = rig()
+  const source = readFileSync(new URL('../src/views/TimerAlarm.svelte', import.meta.url), 'utf8')
+  const hold = /^ {2}function hold\(.*?^ {2}\}$/ms.exec(source)?.[0]
+  assert.ok(hold)
+  const key = `card${Math.random()}`
+  const load = () => new Promise((resolve) => setTimeout(() => resolve({ timerControls: () => r.controls }), loadMs))
+  Object.assign(globalThis, { [key]: load })
+  const text = `import { firstTouch } from '${new URL('../src/views/device-press.ts', import.meta.url).href}'
+    let controls, felt, chime, lost, slots = [], epoch = 7
+    const code = firstTouch(globalThis['${key}'], state => { lost = state === 'failed' ? felt?.slot : undefined })
+    export const show = next => { slots = next; controls?.observe(next) }
+    export const failed = () => lost
+    ${stripTypeScriptTypes(hold)}
+    export { hold }`
+  const { hold: made, show, failed } = await import(`data:text/javascript;base64,${Buffer.from(text).toString('base64')}`) as {
+    hold: (slot: TimerSlot, op: TimerOp) => () => void; show: (slots: unknown) => void; failed: () => TimerSlot | undefined
+  }
+  const tap = (slot: TimerSlot, op: TimerOp) => made(slot, op)()
+  const pass = async (ms: number) => { mock.timers.tick(ms); await settle() }
+  show(timerBoard([...pair(1, 'active', 'off', running()), ...others], 0).slots)
+  return { ...r, tap, pass, failed }
+}
+
+test('two Cancel taps made before the code was there only show the question', async () => {
+  for (const [load, gap] of [[900, 400], [4500, 4000]]) {
+    const c = await card(load)
+    c.tap(1, 'cancel')
+    await c.pass(gap)
+    c.tap(1, 'cancel')
+    await c.pass(load - gap)
+    assert.deepEqual([c.sent.length, c.slot(1).armed, c.slot(1).note], [0, true, 'Tap again to cancel'], `loaded after ${load} ms`)
+    // It stands for its three seconds from then. A tap in them confirms, and one after them asks again.
+    await c.pass(load === 900 ? 2999 : 3000)
+    c.tap(1, 'cancel')
+    await c.pass(0)
+    if (load === 900) {
+      await c.tell()
+      assert.deepEqual(c.writes(), [{ op: 'cancel', slot: 1, episode: token('a') }])
+    } else assert.deepEqual([c.sent.length, c.slot(1).armed], [0, true])
+    c.controls.destroy()
+  }
+})
+
+test('every +1 min and a Stop made before the code was there still go out', async () => {
+  const c = await card(900)
+  for (let taps = 0; taps < 3; taps += 1) c.tap(1, 'add')
+  c.tap(3, 'stop')
+  assert.equal(c.sent.length, 0)
+  await c.pass(900)
+  assert.deepEqual([c.slot(1).adding, c.quieted], [3, [3]])
+  await c.tell()
+  for (const next of ['d', 'e', 'f']) await c.confirm({ ...ALL, 1: ['active', next] })
+  await c.confirm({ ...ALL, 1: ['active', 'f'], 3: ['idle', '0'] })
+  assert.deepEqual(c.writes().map(({ op, slot }) => [op, slot]), [['add', 1], ['add', 1], ['add', 1], ['stop', 3]])
+  assert.equal(c.failed(), undefined)
+})
+
+test('a finger that landed before the question cannot confirm it', async () => {
+  const r = ready()
+  const [first, second] = [r.controls.hold(1, 'cancel'), r.controls.hold(1, 'cancel')]
+  first()
+  second()
+  await settle()
+  assert.deepEqual([r.sent.length, r.slot(1).armed], [0, true])
+  r.controls.hold(1, 'cancel')()
+  await r.tell()
+  assert.deepEqual(r.writes(), [{ op: 'cancel', slot: 1, episode: token('a') }])
 })
