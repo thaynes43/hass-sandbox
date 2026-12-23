@@ -46,8 +46,8 @@ function characters(file: Buffer): Set<number> {
 
 const font = characters(readFileSync(new URL('src/styles/Roboto.woff2', client)))
 
-// Signs the published font never had. The display's own font has always drawn them.
-const BORROWED = '→←↑↓★▾▸↻≤≥'
+// Signs the published font never had. The display's own font draws them.
+const BORROWED = '→←↑↓★▾▸↻≤≥✓✗'
 
 test('the font has every sign the panel writes itself', () => {
   const missing = new Map<string, string>()
