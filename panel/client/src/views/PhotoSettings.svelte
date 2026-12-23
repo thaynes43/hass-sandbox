@@ -8,7 +8,7 @@
   import PhotoFilter from './PhotoFilter.svelte'
   import PhotoPreferences from './PhotoPreferences.svelte'
 
-  let { entries, epoch }: { entries: readonly Entry[]; epoch: number } = $props()
+  let { entries, epoch, readOnly }: { entries: readonly Entry[]; epoch: number; readOnly: () => void } = $props()
   let model = $state.raw<Settings | null>(null)
   let draft = $state.raw<Config | null>(null)
   let page = $state.raw<'filters' | 'preferences' | 'edit'>('filters')
@@ -72,10 +72,11 @@
     try {
       const result = await photoSettings(epoch, abort.signal, body)
       if (abort.signal.aborted) return
+      // A spectator or disabled editor gets the same live detail as the read-only build.
+      if (!result) return readOnly()
       unfinished = false
       model = result
-      draft = result?.config ?? null
-      if (!result) return
+      draft = result.config
       seconds = result.viewer.interval
       resume = result.viewer.resume
       if (body?.op === 'save') notice = 'Saved'
@@ -169,8 +170,8 @@
           </div>
         {/each}
       </div>
-    {:else if !failed}
-      <p class="muted" role="status">{pending ? 'Loading photo settings…' : 'Manage Immich filters on either wall display.'}</p>
+    {:else if pending}
+      <p class="muted" role="status">Loading photo settings…</p>
     {/if}
   </section>
 
