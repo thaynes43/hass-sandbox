@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import {
-  explain, failure, hasArt, isSet, readBoard, readPage, serial, settingsChanges, settingsProblem, settle, SETTINGS, showsAuto, showsSent,
+  artCleared, explain, failure, hasArt, isSet, readBoard, readPage, serial, settingsChanges, settingsProblem, settle, SETTINGS, showsAuto, showsSent,
   type BoardRead, type Setting,
 } from '../src/core/board-actions.ts'
 import { BLANK, cellAt, isFrame, layoutText, paint } from '../src/core/board-text.ts'
@@ -91,6 +91,9 @@ test('only a reading that shows the change is success', () => {
   assert.equal(showsSent(before, HELLO)(read({ manual: true })), false)
   assert.equal(showsSent(before, HELLO)(read({ frame: HELLO })), false)
   const held = read({ manual: true, frame: HELLO })
+  assert.equal(showsSent(held, HELLO)(held), false)
+  assert.equal(showsSent(read({ frame: HELLO }), HELLO)(held), true)
+  assert.equal(showsSent(held)(read({ manual: true, frame: null })), false)
   assert.equal(showsSent(held)(held), false)
   assert.equal(showsSent(held)(read({ manual: true })), true)
   assert.equal(showsAuto(before, 'clock')(before), false)
@@ -129,6 +132,27 @@ test('an answer that was lost is looked for and never repeated', async () => {
     assert.equal(outcome.code, done ? undefined : 'unconfirmed')
     assert.equal(sent.filter(op => op === 'send').length, 1)
   }
+})
+
+test('discard requires an explicitly empty preview and a working art feed', () => {
+  const grants = ['send', 'art']
+  assert.equal(artCleared(read({}, { grants, art: null })), true)
+  assert.equal(artCleared(read({}, { grants: ['send'], art: null })), false)
+  for (const art of [undefined, {}, { token: token('d'), subject: 'kite', frame: HELLO }]) {
+    assert.equal(artCleared(read({}, { grants, art })), false)
+  }
+})
+
+test('a failed repeat send stays unconfirmed while the old manual message is visible', async () => {
+  const held = { manual: true, source: 'manual', frame: HELLO }
+  const requests: unknown[] = []
+  const outcome = await settle(async body => {
+    requests.push(body.op)
+    if (body.op === 'send') throw new Error('unconfirmed')
+    return raw(held)
+  }, { op: 'send' }, showsSent(read(held), HELLO), [1, 1], alive, now)
+  assert.deepEqual([outcome.done, outcome.code], [false, 'unconfirmed'])
+  assert.deepEqual(requests, ['send', 'read', 'read'])
 })
 
 test('a refusal is reported with one fresh reading, and leaving stops the readings', async () => {

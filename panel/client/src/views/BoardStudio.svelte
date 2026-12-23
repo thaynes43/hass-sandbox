@@ -1,6 +1,6 @@
 <script lang="ts">
   import {
-    explain, hasArt, QUICK, reading, settle, showsAuto, showsSent, SLOW, type Ask, type BoardItem, type BoardRead,
+    artCleared, explain, hasArt, QUICK, reading, settle, showsAuto, showsSent, SLOW, type Ask, type BoardItem, type BoardRead,
   } from '../core/board-actions.ts'
   import type { Model } from '../core/protocol.ts'
   import { BLANK, isFrame, layoutText, MAX_TEXT, SWATCHES } from '../core/board-text.ts'
@@ -135,7 +135,7 @@
       {#if tab === 'ai' && read.art}
         {@const { token, frame } = read.art}
         {#if frame}<button type="button" class="chip" onclick={() => copy(frame)}>Copy to Artwork</button>{/if}
-        <BoardTap confirm="Discard it?" disabled={locked} act={() => run('Discarding…', { op: 'art_clear', art: token }, ({ art }) => !art, 'Discarded.')}>Discard</BoardTap>
+        <BoardTap confirm="Discard it?" disabled={locked || !read.can('art')} act={() => run('Discarding…', { op: 'art_clear', art: token }, artCleared, 'Discarded.')}>Discard</BoardTap>
       {/if}
       {#if tab === 'library' && picked?.frame}
         {@const { frame } = picked}

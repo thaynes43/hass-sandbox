@@ -44,7 +44,7 @@ class Context:
     def __init__(self) -> None:
         self.states = {board.CONFIGURATION: "ok"}
         self.library: list[Any] = [saved("id-one", "First"), saved("id-two", "Picture", OTHER, category="art", created_at=NOW)]
-        self.controller: dict[str, Any] = {
+        self.published: dict[str, Any] = {
             "current_frame": json.dumps(grid(OTHER)), "current_source": "calendar_clock", "sleeping": False, "ai_art_preview": None,
             "automations": [
                 automation("calendar_clock", ttl_minutes=None, update_interval_minutes=1),
@@ -61,7 +61,7 @@ class Context:
 
     @property
     def attributes(self) -> dict[str, dict[str, Any]]:
-        return {board.CONFIGURATION: {"library": json.dumps(self.library), **self.controller}}
+        return {board.CONFIGURATION: {"library": json.dumps(self.library), **self.published}}
 
     def valid(self) -> bool:
         return self.live
@@ -127,28 +127,29 @@ def test_read_reports_screen_values_and_no_source_identifiers() -> None:
     lambda c: setattr(c, "entities", frozenset()),
     lambda c: c.states.update({board.CONFIGURATION: "unavailable"}),
     lambda c: c.states.clear(),
-    lambda c: c.controller.pop("sleeping"),
+    lambda c: c.published.pop("sleeping"),
+    lambda c: c.published.pop("current_source"),
+    lambda c: c.published.pop("current_frame"),
+    lambda c: c.published.update(current_frame=None, current_source="none"),  # before controller sync
+    lambda c: c.published.update(current_frame=None),
+    lambda c: c.published.update(current_source=None),
+    lambda c: c.published.update(current_frame="broken", current_source="user"),
+    lambda c: c.published.update(current_source=board_field("current_source", "user")),
+    lambda c: c.published.update(sleeping=board_field("sleeping", False)),
 ])
 def test_a_missing_publisher_or_lost_session_is_unavailable(change: Any) -> None:
     ctx = Context()
-    current = rev(ctx)
+    current, chosen, clock = rev(ctx), item(ctx), auto(ctx, "clock")
     change(ctx)
     refused(ctx, "unavailable", op="read")
     refused(ctx, "unavailable", op="send", rev=current, frame=HELLO, minutes=5, stay=False)
+    refused(ctx, "unavailable", op="delete", item=chosen["item"])
+    refused(ctx, "unavailable", op="toggle", auto="clock", rev=clock["rev"], on=False)
 
 
-def test_the_normalized_sleeping_field_reads_the_same() -> None:
+def test_an_explicitly_idle_controller_accepts_a_message() -> None:
     ctx = Context()
-    before = rev(ctx)
-    ctx.controller["sleeping"] = board_field("sleeping", False)
-    assert rev(ctx) == before
-
-
-def test_an_idle_board_and_a_frame_already_held_as_cells_are_read() -> None:
-    ctx = Context()
-    ctx.controller["current_frame"] = OTHER
-    assert ask(ctx, op="read")["board"]["frame"] == OTHER
-    ctx.controller.update(current_source="none", current_frame=None)
+    ctx.published.update(current_source=None, current_frame=None)
     idle = ask(ctx, op="read")["board"]
     assert (idle["frame"], idle["source"], idle["manual"]) == (None, "", False)
     sent(ctx, op="send", rev=idle["rev"], frame=HELLO, minutes=5, stay=False)
@@ -161,7 +162,7 @@ def test_a_broken_library_leaves_the_editor_working(library: str) -> None:
     class Broken(Context):
         @property
         def attributes(self) -> dict[str, dict[str, Any]]:
-            return {board.CONFIGURATION: {"library": library, **self.controller}}
+            return {board.CONFIGURATION: {"library": library, **self.published}}
 
     ctx = Broken()
     result = ask(ctx, op="read")
@@ -208,17 +209,17 @@ def test_every_operation_needs_its_exact_keys() -> None:
 def test_a_clock_tick_keeps_the_revision_and_a_new_message_changes_it() -> None:
     ctx = Context()
     before = rev(ctx)
-    ctx.controller["current_frame"] = json.dumps(grid(HELLO))
+    ctx.published["current_frame"] = json.dumps(grid(HELLO))
     assert rev(ctx) == before
-    ctx.controller["current_source"] = "user"
+    ctx.published["current_source"] = "user"
     first = rev(ctx)
     assert ask(ctx, op="read")["board"]["source"] == "manual"
     assert first != before and ask(ctx, op="read")["board"]["manual"] is True
     refused(ctx, "conflict", op="send", rev=before, frame=HELLO, minutes=5, stay=False)
-    ctx.controller["current_frame"] = json.dumps(grid(OTHER))
+    ctx.published["current_frame"] = json.dumps(grid(OTHER))
     refused(ctx, "conflict", op="send", rev=first, frame=HELLO, minutes=5, stay=False)
     current = rev(ctx)
-    ctx.controller["sleeping"] = True
+    ctx.published["sleeping"] = True
     refused(ctx, "conflict", op="send", rev=current, frame=HELLO, minutes=5, stay=False)
 
 
@@ -290,7 +291,8 @@ def test_the_payload_survives_ha_reading_it_as_a_python_literal() -> None:
 def test_ai_art_is_a_preview_until_it_is_sent() -> None:
     ctx = Context()
     assert sent(ctx, op="art", art=None, subject="a red kite") == ("generate_art", {"subject": "a red kite"})
-    ctx.controller["ai_art_preview"] = {"characters": json.dumps(grid(HELLO)), "subject": "a red kite", "generated_at": NOW}
+    preview = {"characters": json.dumps(grid(HELLO)), "subject": "a red kite", "generated_at": NOW}
+    ctx.published["ai_art_preview"] = json.dumps(preview)
     art = ask(ctx, op="read")["art"]
     assert (art["frame"], art["subject"]) == (HELLO, "a red kite")
     refused(ctx, "conflict", op="art", art=None, subject="a boat")
@@ -299,8 +301,21 @@ def test_ai_art_is_a_preview_until_it_is_sent() -> None:
     for subject in ("", " a", "a\nb", "x" * 121, None):
         refused(ctx, "rejected", op="art", art=art["token"], subject=subject)
     assert sent(ctx, op="art_clear", art=art["token"]) == ("clear_art_preview", {})
-    ctx.controller["ai_art_preview"]["characters"] = json.dumps(grid(" " * 132))
+    ctx.published["ai_art_preview"] = json.dumps({**preview, "characters": json.dumps(grid(" " * 132))})
     assert ask(ctx, op="read")["art"]["frame"] is None
+
+
+@pytest.mark.parametrize("bad", [None, "null", "{", "{}", "x" * 4097])
+def test_a_lost_preview_does_not_authorize_replacement_or_discard(bad: str | None) -> None:
+    ctx = Context()
+    if bad is None:
+        ctx.published.pop("ai_art_preview")
+    else:
+        ctx.published["ai_art_preview"] = bad
+    result = ask(ctx, op="read")
+    assert "art" not in result["grants"] and "send" in result["grants"]
+    refused(ctx, "unavailable", op="art", art=None, subject="a boat")
+    refused(ctx, "unavailable", op="art_clear", art="0" * 24)
 
 
 def test_ai_needs_its_own_app() -> None:
@@ -308,7 +323,7 @@ def test_ai_needs_its_own_app() -> None:
     current = rev(ctx)
     assert sent(ctx, op="message", rev=current) == ("generate_ai_message", {})
     refused(ctx, "conflict", op="message", rev="0" * 24)
-    ctx.controller["automations"] = []
+    ctx.published["automations"] = []
     assert ask(ctx, op="read")["grants"] == ["send", "library"]
     refused(ctx, "unavailable", op="message", rev=current)
     refused(ctx, "unavailable", op="art", art=None, subject="a boat")
@@ -327,9 +342,9 @@ def test_automations_change_only_from_the_state_that_was_read() -> None:
     for name in ("calendar_clock", "someone_elses_app", "", None, ["clock"]):
         refused(ctx, "rejected", op="toggle", auto=name, rev=clock["rev"], on=False)
     refused(ctx, "unavailable", op="toggle", auto="holidays", rev=clock["rev"], on=False)
-    ctx.controller["automations"][0]["next_fire_time"] = NOW + 5
+    ctx.published["automations"][0]["next_fire_time"] = NOW + 5
     assert auto(ctx, "clock")["rev"] == clock["rev"]
-    ctx.controller["automations"][0]["enabled"] = False
+    ctx.published["automations"][0]["enabled"] = False
     refused(ctx, "conflict", op="toggle", auto="clock", rev=clock["rev"], on=False)
 
 
@@ -352,6 +367,25 @@ def test_settings_are_typed_bounded_and_ordered() -> None:
         refused(ctx, "rejected", op="settings", auto="weather", rev=weather, set={"time_list": times})
 
 
+def test_authorization_is_checked_at_dispatch_and_after_the_reply() -> None:
+    class Expiring(Context):
+        remaining = 0
+
+        def valid(self) -> bool:
+            self.remaining -= 1
+            return self.remaining >= 0
+
+    ctx = Expiring()
+    ctx.remaining = 1
+    request = {"op": "send", "rev": rev(ctx), "frame": HELLO, "minutes": 5, "stay": False}
+    ctx.remaining = 1
+    refused(ctx, "unavailable", **request)
+    ctx.remaining = 2
+    with pytest.raises(ValueError, match="^unconfirmed$"):
+        ask(ctx, **request)
+    assert len(ctx.calls) == 1
+
+
 def test_a_failed_call_is_not_retried_and_says_nothing_more() -> None:
     for failure, code in ((ValueError("rejected"), "rejected"), (ValueError("unavailable"), "unconfirmed"), (ValueError("script.private failed"), "unconfirmed")):
         ctx = Context()
@@ -364,10 +398,10 @@ def test_a_failed_call_is_not_retried_and_says_nothing_more() -> None:
 
 def test_reading_and_refusing_leave_the_cache_alone() -> None:
     ctx = Context()
-    before = copy.deepcopy(ctx.controller)
+    before = copy.deepcopy(ctx.published)
     ask(ctx, op="read")
     refused(ctx, "rejected", op="settings", auto="weather", rev=auto(ctx, "weather")["rev"], set={"time_list": []})
-    assert ctx.controller == before
+    assert ctx.published == before
 
 
 # The deployed apps. A changed command, bound or ID there must fail here first.
@@ -386,8 +420,12 @@ def test_commands_and_relay_match_the_configuration_app() -> None:
     assert board._COMMANDS <= {_literal(key) for key in handlers.keys if key}
     assert f'RELAY_SCRIPT_ID = "{board.RELAY[1]}"' in source
     assert f'SENSOR_ENTITY = "{board.CONFIGURATION}"' in source
-    for name in board.FIELDS[board.CONFIGURATION]:
-        assert f'"{name}":' in source
+    assert board.FIELDS == {board.CONFIGURATION: frozenset(Context().attributes[board.CONFIGURATION])}
+    publisher = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_publish_status")
+    attrs = next(n.value for n in ast.walk(publisher) if isinstance(n, ast.Assign)
+                 and isinstance(n.targets[0], ast.Name) and n.targets[0].id == "attrs")
+    assert isinstance(attrs, ast.Dict)
+    assert board.FIELDS[board.CONFIGURATION] <= {_literal(k) for k in attrs.keys if k}
 
 
 def test_settings_match_each_apps_schema() -> None:

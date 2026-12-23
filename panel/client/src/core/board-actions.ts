@@ -91,10 +91,12 @@ export function readBoard(raw: unknown): BoardRead | undefined {
   }
   const { library, art } = raw
   const grants = new Set(raw.grants)
+  const preview = isModel(art) && isToken(art.token) && typeof art.subject === 'string' ? { token: art.token, subject: art.subject, frame: frameOf(art.frame) } : undefined
+  if (art !== null && !preview) grants.delete('art')
   return {
     board: { rev, source, frame: frameOf(frame), sleeping, manual },
     library: isModel(library) && isCount(library.message) && isCount(library.art) ? { message: library.message, art: library.art } : undefined,
-    art: isModel(art) && isToken(art.token) && typeof art.subject === 'string' ? { token: art.token, subject: art.subject, frame: frameOf(art.frame) } : undefined,
+    art: preview,
     autos,
     can: grant => grants.has(grant),
   }
@@ -135,12 +137,14 @@ export function settingsChanges(auto: BoardAuto, draft: Record<string, Setting>)
 
 // Whether a later reading shows the change. None of these accepts the relay's own answer.
 type Seen = (read: BoardRead) => boolean
-/** A hand-sent frame, by its cells. A live item is filled in by the controller, so any new one counts. */
+/** The feed has no frame IDs. An unchanged manual frame cannot prove a repeat send. */
 export const showsSent = (before: BoardRead, frame?: string): Seen =>
-  ({ board }) => board.manual && (frame ? board.frame === frame : !before.board.manual || board.frame !== before.board.frame)
+  ({ board }) => board.manual && board.frame !== undefined && (frame === undefined || board.frame === frame)
+    && (!before.board.manual || board.frame !== before.board.frame)
 export const showsAuto = (before: BoardRead, auto: string): Seen =>
   ({ board }) => board.source === auto && (before.board.source !== auto || board.frame !== before.board.frame)
 export const hasArt = (before: BoardRead): Seen => ({ art }) => !!art && art.token !== before.art?.token
+export const artCleared: Seen = read => read.can('art') && !read.art
 export const isSet = (auto: string, settings: Record<string, Setting>, on?: boolean): Seen => ({ autos }) => {
   const now = autos.find(row => row.auto === auto)
   return !!now && (on === undefined || now.on === on) && Object.entries(settings).every(([key, value]) => key in now.settings && same(value, now.settings[key]))
