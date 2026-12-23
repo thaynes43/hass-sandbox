@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from panel_gateway.health_words import words
+from panel_gateway.health_words import tells_secret, words
 
 
 @pytest.mark.parametrize("text", [
@@ -33,9 +33,37 @@ def test_plain_words_pass_unchanged(text: str) -> None:
     ("ghp_abcdefghij0123456789abcdefghij", None), ("a1b2c3d4-1111-2222-3333-444455556666", None), ("id 0123456789ab", "id …"),
     ("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3", None), ("object at 0x7f3a5c", "object at …"), ("x" * 70, None),
     ("a, 192.0.2.7, 192.0.2.8, 192.0.2.9", "a, …"),
+    ("192-0-2-7", None), ("192.0.2.x", None), ("192.0.2/24", None), ("１９２.０.２.７", None), ("made．example", None), ("made。example", None),
+    ("02.00.5e.10.00.0a", None), ("AA BB CC DD EE FF lost", "… lost"),
+    ("grafana.k8s", None), ("printer.iot1", None), ("made.example-1", None),
+    ("passcode: 4821", None), ("PIN: 4821", None), ("psk: hunter2", None), ("key=abc123def", None), ("auth=abc123", None),
+    ("access_key=AKIA1234", None), ("sk-ant-api03-abcdEFGH", None), ("xoxb-1234-5678-abc", None),
+    ("MadePool(host='made', port=443) down", "… down"),
 ])
 def test_addresses_links_paths_and_secrets_are_left_out(text: str, shown: str | None) -> None:
     assert words(text, 200) == shown
+
+
+@pytest.mark.parametrize("text", [
+    "Password is hunter2", "token abcdef12345", "password: correct horse battery", "passcode: 4821", "PIN: 4821", "The PIN is 4821",
+    "psk: hunter2", "key=abc123def", "auth=abc123", "access_key=AKIA1234", "Changed the wifi password to swordfish", "ｐａｓｓｗｏｒｄ is hunter2",
+    "The new password for the plug hunter2, it works", "Sent Bearer abcdefgh1", "API key abcd1234",
+])
+def test_a_note_that_seems_to_tell_a_secret_is_known(text: str) -> None:
+    assert tells_secret(text)
+
+
+@pytest.mark.parametrize("text", [
+    "Restarted the plug at 05:16. The token expired, so I renewed it.", "The keypad was offline", "The token expired at 05:16", "Monkey: banana", "Pinned the fan to 40%",
+    "Password reset by hand", "The printer was out of paper", "Moved talos-made-01 and made-7d9f8b6c5-xk2lp",
+])
+def test_an_ordinary_note_is_no_secret(text: str) -> None:
+    assert not tells_secret(text)
+
+
+@pytest.mark.parametrize("text", ["talos-made-01", "made-7d9f8b6c5-xk2lp", "Cannot connect to host nas", "1.31.5", "1.31.x", "v2.0.1-rc1", "2031-12-16"])
+def test_the_bare_name_of_a_machine_and_a_version_stay(text: str) -> None:
+    assert words(text, 200) == text
 
 
 @pytest.mark.parametrize(("text", "shown"), [
@@ -71,9 +99,11 @@ def test_nothing_hides_or_turns_the_text_and_it_has_an_end() -> None:
 
 def test_no_text_takes_long() -> None:
     # Far above what a wall needs, for patterns that would take seconds if one of them ran away.
-    parts = ("a", "a.", "_a", "a_", "a-", "1:", "(", "token", "error ", "failed ", "…", "\"'", "a@", "0", "a=", "sensor.a_", "a/")
+    parts = ("a", "a.", "_a", "a_", "a-", "1:", "(", "token", "error ", "failed ", "…", "\"'", "a@", "0", "a=", "sensor.a_", "a/", "key ", "a( =", "0a ", "\ufdfa")
     started = time.process_time()
     for part in parts:
         words(part * 5000, 200)
         words((part * 30)[:60] + " " + part * 5000, 200)
+        tells_secret(part * 5000)
+        tells_secret((part + " ") * 5000)
     assert time.process_time() - started < 2

@@ -3,7 +3,11 @@
 The Health sheet shows the names, readings and notes that the deployed card shows. A checker writes
 them for its administrator, though, so they can quote an address, a link, a path, a secret or an
 exception. ``words`` leaves those out and puts "…" in their place. An entity or an ID in snake case
-reads as words. Nothing here is ever logged.
+reads as words. The bare name of a machine stays. Nothing here is ever logged.
+
+A note is what a person or an agent wrote, and no filter knows every secret in a sentence. So a note
+goes to the displays that may act only (``checker_rows.hide_notes``), and not even there when it
+seems to tell a secret (``tells_secret``).
 """
 
 from __future__ import annotations
@@ -13,11 +17,21 @@ import unicodedata
 
 _READ = 2000  # No published text is longer. More is not worth reading.
 _LONG = re.compile(r"\S{65,}")  # No word is. It also keeps the patterns below quick on any text.
+_NAMED = (
+    r"(?<![\w.-])(?:[\w.-]*?(?:token|secret|passw(?:or)?d|passcode|passphrase|pwd|api[_ -]?key|credential|authorization|cookie)[\w-]*"
+    r"|(?:[\w.-]*[_.-])?(?:pin|psk|key|auth)s?)[\"']?"
+)
 # "token=…", "password: …", "Bearer …".
 _SECRET = re.compile(
-    r"(?<![\w.-])[\w.-]*?(?:token|secret|passw(?:or)?d|passphrase|pwd|api[_ -]?key|credential|authorization|cookie)[\w-]*"
-    r"[\"']?\s*[:=]\s*(?:(?:bearer|basic)\s+)?(?:\"[^\"]*\"|'[^']*'|\S+)|\b(?:bearer|basic)\s+\S{8,}", re.IGNORECASE,
+    _NAMED + r"\s*[:=]\s*(?:(?:bearer|basic)\s+)?(?:\"[^\"]*\"|'[^']*'|\S+)|\b(?:bearer|basic)\s+\S{8,}", re.IGNORECASE,
 )
+# In a sentence: "password is …", "changed the PIN to …", "token abc123". A time of day is no value.
+_TOLD = re.compile(
+    _NAMED + r"(?:\s*[:=]|(?:\s+[a-z']+){0,3}\s+(?:(?:is|was|to|now)\s+\S|(?=[^\s:]*[0-9])[^\s:]{4,}(?=[\s,;.!?)]|$)))"
+    r"|\b(?:bearer|basic)\s+\S{8,}", re.IGNORECASE,
+)
+_SPACED_MAC = re.compile(r"(?<!\w)[0-9a-f]{2}(?: [0-9a-f]{2}){5}(?!\w)", re.IGNORECASE)
+_OBJECT = re.compile(r"\b\w+\([^()=]*=[^()]*\)")  # As Python prints one.
 _DOMAINS = (
     "binary_sensor|sensor|switch|light|lock|climate|cover|fan|camera|media_player|device_tracker|button|number"
     "|select|event|update|person|timer|script|automation|image|stt|tts|conversation|assist_satellite|input_[a-z]+"
@@ -30,10 +44,11 @@ _SNAKE = re.compile(r"(?<![\w-])[A-Za-z0-9]+(?:_+[A-Za-z0-9]+)+(?![\w-])")
 _TIME = re.compile(r"(?:20[0-9]{2}-[0-9]{2}-[0-9]{2}T)?[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?")
 _PRIVATE = re.compile(
     r"://|^www\.|\S@\S|\\|~|0x[0-9a-f]{4,}"
-    r"|[0-9]{1,3}(?:\.[0-9]{1,3}){3}"  # IPv4
-    r"|(?:[0-9a-f]{0,4}:){2,}|[0-9a-f]{2}(?:-[0-9a-f]{2}){5}"  # IPv6 and MAC
+    r"|[0-9]{1,3}(?:([.-])[0-9]{1,3})(?:\1[0-9]{1,3}){2}|[0-9]{1,3}(?:\.[0-9]{1,3}){2}(?:\.[x*]|/[0-9])"  # IPv4, whole or a network
+    r"|(?:[0-9a-f]{0,4}:){2,}|[0-9a-f]{2}(?:[.-][0-9a-f]{2}){5}"  # IPv6 and MAC
     r"|[a-z0-9_-]*[a-z][a-z0-9_-]*:[0-9]{2,5}(?![0-9])"  # host:port
-    r"|(?<![\w.])(?:[a-z0-9_-]+\.)+[a-z]{2,24}(?![\w-])"  # a host or file name
+    r"|(?<![\w.])(?:[a-z0-9_-]+\.)+[a-z][a-z0-9-]{1,23}(?![\w-])"  # a full host name or a file, but no version
+    r"|(?<![a-z0-9])(?:sk|xox[a-z]|gh[a-z]|glpat)[-_](?=\S*[0-9])[\w-]{6,}"  # a key, by its first letters
     r"|[0-9a-f]{12,}|(?=[a-z+=]*[0-9])[a-z0-9+=]{16,}|[a-z0-9+=]{25,}",  # an ID, a key, a hash
     re.IGNORECASE,
 )
@@ -60,15 +75,25 @@ def _word(word: str) -> str:
     return before + _SNAKE.sub(lambda found: re.sub("_+", " ", found[0]), core) + after
 
 
+def _plain(raw: str) -> str:
+    """Full-width letters, digits and stops as the usual ones, and no character that hides or turns what follows."""
+    raw = unicodedata.normalize("NFKC", raw[:_READ + 1]).replace("\u3002", ".")
+    if len(raw) > _READ:
+        raw = raw[:_READ].rpartition(" ")[0]
+    text = "".join(" " if unicodedata.category(char)[0] in "CZ" else char for char in raw).strip()
+    return _LONG.sub("…", text)
+
+
+def tells_secret(raw: str) -> bool:
+    """Whether a sentence seems to say what a password, PIN, token or key is. In doubt it does."""
+    return _TOLD.search(_plain(raw)) is not None
+
+
 def words(raw: object, limit: int) -> str | None:
     """The text a person can read in it, at most ``limit`` characters long. ``None`` if nothing is left."""
     if type(raw) is not str:
         return None
-    if len(raw) > _READ:
-        raw = raw[:_READ].rpartition(" ")[0]
-    # A control or format character could hide or turn what follows.
-    text = "".join(" " if unicodedata.category(char)[0] in "CZ" else char for char in raw).strip()
-    text = _SECRET.sub("…", _LONG.sub("…", text))
+    text = _OBJECT.sub("…", _SPACED_MAC.sub("…", _SECRET.sub("…", _plain(raw))))
     text = _ENTITY.sub(lambda found: (found[1] or found[2]).replace("_", " ").strip(), text)
     text = " ".join(map(_word, text.split()))
     if failure := _FAILURE.fullmatch(text):

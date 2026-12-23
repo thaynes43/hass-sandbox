@@ -16,7 +16,7 @@ from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from panel_gateway.health_words import words
+from panel_gateway.health_words import tells_secret, words
 
 PUBLISHER = "sensor.health_check_status"
 ATTRIBUTE = "checkers"
@@ -87,6 +87,7 @@ _FANS = ("Pink Room", "Blue Room", "White Room", "Primary Bedroom", "Living Room
 _NAME_LENGTH = 48
 _VALUE_LENGTH = 160
 _NOTE_LENGTH = 280  # The controller's own limit.
+_NOTE, _HIDDEN = "Note", "Note hidden"
 _STAMP = re.compile(r"20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}")
 _METRIC = re.compile(r"(humidity|temperature): (-?[0-9]{1,3}\.[0-9])((?: \((?:below|above) (?:warning|critical) -?[0-9.]{1,5}\))?)")
 
@@ -279,7 +280,9 @@ def _transition(raw: object) -> _Transition | None:
         return None
     stamp = _stamp(raw.get("timestamp"))
     if raw.get("is_note_event"):
-        return None if stamp is None else _Transition(stamp, raw.get("check"), "", "", None, raw.get("detail"))
+        detail = raw.get("detail")
+        note = detail if type(detail) is str else ""
+        return None if stamp is None else _Transition(stamp, raw.get("check"), "", "", None, note)
     before, after = raw.get("from_status"), raw.get("to_status")
     if stamp is None or type(before) is not str or type(after) is not str:
         return None
@@ -299,12 +302,23 @@ def _transition(raw: object) -> _Transition | None:
     return _Transition(stamp, name, before, after, seconds)
 
 
-def _readable(event: _Transition) -> _Transition | None:
-    """The same line in words a wall may show, or ``None`` for a note with nothing left to read."""
-    note = words(event.note, _NOTE_LENGTH)
-    if event.note is not None and note is None:
-        return None
-    return replace(event, name=_name(event.name) or ("Note" if note else "Check"), note=note)
+def _readable(event: _Transition) -> _Transition:
+    """The same line in words a wall may show."""
+    if event.note is None:
+        return replace(event, name=_name(event.name) or "Check")
+    if tells_secret(f"{event.name} {event.note}"):
+        return replace(event, name=_NOTE, note=_HIDDEN)
+    return replace(event, name=_name(event.name) or _NOTE, note=words(event.note, _NOTE_LENGTH) or _HIDDEN)
+
+
+def hide_notes(model: dict[str, Any]) -> None:
+    """Home for a display that may only look: that somebody wrote a note and when, but not who or what."""
+    for key, row in model.items():
+        report = row.get("healthReport") if isinstance(row, dict) else None
+        if report and any("note" in event for event in report.get("history", ())):
+            model[key] = {**row, "healthReport": {**report, "history": [
+                {**event, "name": _NOTE, "note": _HIDDEN} if "note" in event else event for event in report["history"]
+            ]}}
 
 
 @dataclass(frozen=True)
@@ -395,7 +409,7 @@ def compact_checkers(raw: object) -> CheckerReport | None:
     if not found:
         return None
     history.sort(key=lambda pair: pair[1].time, reverse=True)
-    shown = tuple((index, line) for index, event in history[:_HISTORY_LIMIT] if (line := _readable(event)))
+    shown = tuple((index, _readable(event)) for index, event in history[:_HISTORY_LIMIT])
     return CheckerReport(tuple(found), tuple(details), shown, tuple(counts))
 
 

@@ -3265,7 +3265,7 @@ async function checkWeek(display) {
   await history.getByText('Latest 20 of 25', { exact: true }).waitFor()
   const line = history.getByRole('row')
   assert.deepEqual([await line.nth(1).getByRole('cell').allTextContents(), await line.nth(1).locator('[data-sign]').getAttribute('data-sign')],
-    [['2:31 PM', 'Agent', 'Restarted the made-up broker, see …'], 'note'])
+    [['2:31 PM', 'Note', 'Note hidden'], 'note'], 'a viewer learns of a note, but not what it says')
   assert.deepEqual([await line.nth(2).getByRole('cell').allTextContents(), await line.nth(2).locator('[data-sign]').getAttribute('data-sign')],
     [['2:30 PM', 'Broker Connectivity', 'OK for 1h → critical'], 'critical'])
   assert.doesNotMatch(await history.innerText(), /NeverShow/)

@@ -309,9 +309,10 @@ def test_history_keeps_transitions_notes_and_the_current_mute() -> None:
         {"time": CHECKED, "name": "Auto-repair", "before": "in_progress", "after": "failed", "seconds": 325},
         {"time": CHECKED, "name": "Agent", "note": "Restarted the synthetic plug, see …"},
         {"time": CHECKED, "name": "Note", "note": "Looks fine"},
+        # Nothing of these two is for reading.
+        *[{"time": CHECKED, "name": "Ping", "note": "Note hidden"}] * 2,
         {"time": CHANGED, "name": "Alerts", "before": "unmuted", "after": "muted", "seconds": 325},
     ]
-    # The notes with nothing to read count, as on the deployed card.
     assert data["alerts"] == 8
     for private in ("invalid", "movie_room_sonos", "http", "2026-02-29", "private"):
         assert private not in repr(upstream_value(ATTRIBUTE, raw)) and private not in json.dumps(model)

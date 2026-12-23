@@ -110,13 +110,17 @@ result began, so the panel can count the time on any clock.
 A dependency carries its `icon`, path data that is fixed here (`_SIGNS`).
 
 Names, readings, notes and what a checker says about its repair go through
-`health_words.py`. It leaves out what is not for a wall: addresses, links, host
-names, paths, IDs, tokens and the inside of an exception, with "…" in their
-place. An entity ID reads as words. A name has at most 48 characters, a reading
+`health_words.py`. It leaves out what is not for a wall: addresses, links, full
+host names, paths, IDs, tokens and the inside of an exception, with "…" in
+their place. The bare name of a machine stays, and an entity ID reads as words. A name has at most 48 characters, a reading
 160, repair words 240 and a note 280. Only a display that may open Health gets
 them, and they are never logged. The report can include the mute state and its
 end time. `history` has the newest 20 lines of all checks: transitions, mutes,
-automatic repairs and notes (`time`, `name`, `note`). `alerts` counts the lines
+automatic repairs and notes (`time`, `name`, `note`). A note is what a person or
+an agent wrote, and no filter knows every secret in a sentence. So only the two
+displays with controls get its text and its author. Every other display gets
+the line with **Note** and **Note hidden**. The displays with controls get that
+too for a note that seems to tell a password, PIN, token or key. `alerts` counts the lines
 the controller holds for the check.
 
 ### Health actions

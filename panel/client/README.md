@@ -222,8 +222,9 @@ additional events. All test events are made up.
   counts for large groups. **Back to checks** returns to the list. A stale
   heartbeat or lost connection clears the results, including passing counts.
   **Alert history** has the newest 20 changes and notes across the published
-  checks, each with a sign, and says how many there are. The list identifies muted alerts and a check can report when
-  its mute ends. A control display has the buttons of the Home Assistant
+  checks, each with a sign, and says how many there are. A display without
+  controls sees **Note hidden** in place of what somebody wrote. The list
+  identifies muted alerts and a check can report when its mute ends. A control display has the buttons of the Home Assistant
   sheet: **Force Re-check** for every check, **Mute 1d**, **Mute 7d**,
   **Mute** and **Unmute** in a check, and **Clear Alert History**, which
   takes a second tap. Each is sent once. What the sheet shows afterwards is

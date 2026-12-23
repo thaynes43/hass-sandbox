@@ -953,6 +953,10 @@ async function musicViewer(display) {
 async function repairs({ id, page }, calls, answer, send) {
   await send('week beat')
   await id('health-results').getByRole('button', { name: 'Back to checks' }).tap()
+  // This display may act, so it also reads what somebody wrote. A viewer does not: see checkWeek.
+  await id('health-detail').getByRole('button', { name: 'Alert history' }).tap()
+  await id('health-history').getByText('Restarted the made-up broker, see …', { exact: true }).waitFor()
+  await id('health-detail').getByRole('button', { name: 'Back to checks' }).tap()
   await id('health-detail').getByRole('button', { name: 'Printer', exact: true }).tap()
   const row = id('health-repair-row')
   await row.filter({ hasText: 'Repair failed · Did not recover after 300s (attempt 2; retry at 2:55 PM)' }).waitFor()

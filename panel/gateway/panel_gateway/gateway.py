@@ -18,6 +18,7 @@ from starlette.websockets import WebSocket
 
 from panel_gateway import protocol as p
 from panel_gateway.calendar_feed import CalendarFeed, CalendarFetcher, CalendarLimits
+from panel_gateway.checker_rows import hide_notes
 from panel_gateway.clock import Clock, MonotonicClock, wait_for
 from panel_gateway.config import DisplayIdentity, GatewayConfig, token_digest
 from panel_gateway.connected import (
@@ -601,7 +602,16 @@ class Session:
                 # Reserved camelCase key outside the binding ID alphabet.
                 # No timer names, command tickets or Home grants enter a room.
                 model["ringingSlots"] = ringing
+        if self.view_id == "home" and not self._may_act():
+            hide_notes(model)
         return model
+
+    def _may_act(self) -> bool:
+        """One of the displays that the household chose for control. Every other one only looks."""
+        return (
+            self.gw.config.lan_controls is not None
+            and self.identity.profile_id == self.profile.profile_id == "lan-room-controls"
+        )
 
     def _view_allowed(self, view_id: str) -> bool:
         return p.valid_view_id(view_id) and view_id in self.gw.config.policy.views and view_id in self.profile.views
