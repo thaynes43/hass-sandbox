@@ -2,9 +2,9 @@ import { faultText } from './notice-control.ts'
 import type { Notice } from './notice-view.ts'
 
 /**
- * The shared controls of Home's Notifications card, loaded with the first press on a control
- * display. Requests go one at a time, in order. The server checks each against the
- * publisher's current list and permissions, and nothing here repeats one.
+ * What Home's Notifications card does on every display. A control display loads this with the
+ * first tap that needs it. Requests go one at a time, in order. The server checks each against
+ * the publisher's current list and permissions, and nothing here repeats one.
  */
 export function noticeTile(request: (body: Record<string, unknown>) => Promise<unknown>) {
   let queue: Promise<unknown> = Promise.resolve()

@@ -27,9 +27,6 @@ test('connected client source holds the Home and idle guardrails', (t) => {
 const regressions = [
   ['a changed theme import', 'src/App.svelte', "void import('./views/Theme.svelte')", "void import('./Other.svelte')", /R11.*untraced component Theme/],
   ['a changed alarm import', 'src/views/GroupCard.svelte', "void import('./TimerAlarm.svelte')", "void import('./Other.svelte')", /R11.*untraced component TimerAlarm/],
-  ['a changed notice controls import', 'src/views/NoticeGlance.svelte', "void import('./NoticeControls.svelte')", "void import('./Other.svelte')", /R11.*untraced component NoticeControls/],
-  ['notice controls on a viewer', 'src/views/NoticeGlance.svelte', '{#if acts && NoticeControls}', '{#if NoticeControls}', /R11.*untraced component NoticeControls/],
-  ['notice controls without a grant', 'src/views/NoticeGlance.svelte', "&& 'grants' in $live &&", '&&', /R11.*untraced component NoticeControls/],
   ['an embedded alarm frame', 'src/views/TimerAlarm.svelte', '</button>', '<iframe></iframe></button>', /R11.*TimerAlarm.*<iframe>/],
   ...['CalendarAgenda', 'NoticeDetail', 'TimerDetail', 'CountdownDetail'].map(name => [
     `a changed ${name} import`, 'src/views/Detail.svelte', `void import('./${name}.svelte')`,

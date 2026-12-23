@@ -54,7 +54,7 @@ test('a chosen notice follows its own current revision through a publisher updat
     const card = noticeCard(entries(art), 0, hold)
     return card?.slides[card.at]
   }
-  const hold = { key: 'sample', pin: { text: 'Later', index: 1 }, until: 1 }
+  const hold = { key: 'sample', id: noticeCard(entries(second), 0)!.slides[1].id, until: 1 }
   assert.equal(shown(second)?.src, './assets/art/' + first)
   assert.equal(shown(second, hold)?.src, './assets/art/' + second)
   assert.deepEqual(shown('/bad', hold)?.notice, { text: 'Later', active: false })

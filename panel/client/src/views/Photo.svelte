@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fetchPicture } from '../core/carousel.ts'
   import type { PosterQueue } from '../core/movie-posters.ts'
   import { staleNotice } from '../core/status.ts'
   import { route, session, themeOpen } from '../shell/runtime.ts'
@@ -60,16 +61,9 @@
       // Only time work after the sheet admits it, including a transient retry.
       limit ??= setTimeout(() => { controller.abort(); show('') }, 18_000)
       try {
-        const response = await fetch(path, {
-          signal, mode: 'same-origin', redirect: 'error',
-          cache: 'no-store', headers: { 'X-Panel-Frame': '1' },
-        })
-        if (response.status === 429 || response.status === 503) throw new Error()
-        if (signal.aborted) return
-        if (!response.ok || response.headers.get('content-type') !== 'image/jpeg') return show('')
-        const image = await response.blob()
-        if (signal.aborted) return
-        show(image.size && image.size <= (yard ? 275_000 : art ? 64_000 : 48_000) ? URL.createObjectURL(image) : '')
+        const image = await fetchPicture(path, yard ? 275_000 : art ? 64_000 : 48_000, signal)
+        if (signal.aborted) return URL.revokeObjectURL(image)
+        show(image)
         shownSource = path
       } catch {
         if (signal.aborted) return
