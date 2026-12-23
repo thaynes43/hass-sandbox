@@ -1,20 +1,22 @@
 <script module lang="ts">
-  // The original's symbols, drawn here because only a room uses them.
-  const DRAWN = {
-    up: 'M12 4l8 8h-5v8H9v-8H4Z', down: 'M12 20l-8-8h5V4h6v8h5Z', stop: 'M6 6h12v12H6Z',
-    play: 'M8 5v14l11-7Z', pause: 'M6 5h4v14H6ZM14 5h4v14h-4Z',
-    volume: 'M3 9v6h4l5 5V4L7 9ZM16.5 12A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4ZM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6Z',
-    tilt_open: 'M3 3h18v2H3ZM4 8h16v1.5H4Zm0 4h16v1.5H4Zm0 4h16v1.5H4Zm0 4h16v1.5H4Z',
-    privacy: 'M3 3h18v2H3ZM4 6h16v3.4H4Zm0 4.2h16v3.4H4Zm0 4.2h16v3.4H4Zm0 4.2h16V22H4Z',
+  // The other symbols come from the panel's own set. Only a room uses these.
+  const DRAWN: Record<string, string> = {
+    volume: 'M4 9h4l5-4v14l-5-4H4ZM16.5 9a4.5 4.5 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11',
+    tilt_open: 'M4 4h16M4 9h16M4 14h16M4 19h16', privacy: 'M4 4h16v16H4ZM4 9h16M4 14h16',
   }
-  const PRESET = { tilt_open: 'Tilt Open', open: 'Open', privacy: 'Privacy', close: 'Close' }
-  const SHADE = [['shade_open', 'up', 'Open'], ['shade_stop', 'stop', 'Stop'], ['shade_close', 'down', 'Close']] as const
+  /** Each button's symbol and word. */
+  const LOOK: Record<string, [symbol: string, verb: string]> = {
+    shade_open: ['entry-up', 'Open'], shade_stop: ['entry-stop', 'Stop'], shade_close: ['entry-down', 'Close'],
+    tilt_open: ['tilt_open', 'Tilt Open'], open: ['entry-up', 'Open'], privacy: ['privacy', 'Privacy'], close: ['entry-down', 'Close'],
+    volume: ['volume', 'Volume of'], play: ['play', 'Play'], pause: ['pause', 'Pause'],
+  }
 </script>
 
 <script lang="ts">
   import { describe, type Entry } from '../core/view-model.ts'
   import type { DeviceControls } from '../core/device-controls.ts'
   import type { Preset } from '../core/room-sections.ts'
+  import Icon from '../shell/Icon.svelte'
   import { detail, now } from '../shell/runtime.ts'
   import { isShade, tileLevel } from './device-level.ts'
   import { deviceIcon } from './device-icons.ts'
@@ -36,31 +38,33 @@
   // A device with no reading has no opposite to ask for. Its whole tile opens details instead.
   const action = $derived(activation ?? (on || entry.state === 'off' ? power : undefined))
   const unavailable = $derived(reading.tone === 'na' && !(activation && entry.state === 'unknown'))
-  const fault = $derived(!unavailable && (['jammed', 'error', 'fault', 'problem'].includes(entry.state ?? '') ||
+  const fault = $derived(!unavailable && (entry.pending === 'error' || ['jammed', 'error', 'fault', 'problem'].includes(entry.state ?? '') ||
     (entry.state === 'on' && ['problem', 'smoke', 'gas', 'moisture', 'battery'].includes(String(entry.attributes.device_class)))))
   const warm = $derived(entry.kind === 'light' || entry.group === 'lights')
   const shade = $derived(isShade(entry))
 
   // The original's own buttons: presets on a grouped shade, up, stop and down on
   // a single one, play or pause and the volume on a speaker.
-  const scenes = $derived((presets ?? []).flatMap(({ entry: scene, button }) => {
-    const run = controls?.action(scene, 'activate')
-    return run ? [{ button, run }] : []
-  }))
-  const moves = $derived(!shade || scenes.length ? [] : SHADE.flatMap(([op, symbol, verb]) => {
-    const run = controls?.action(entry, op)
-    return run ? [{ op, symbol, verb, run }] : []
-  }))
-  const playback = $derived(controls?.playback(entry))
+  const button = (id: string, run?: Action, look = id) => run ? [{ id, run, look: LOOK[look] }] : []
+  const scenes = $derived((presets ?? []).flatMap(preset => button(preset.button, controls?.action(preset.entry, 'activate'))))
   const volume = $derived(controls?.volume(entry))
   let tuning = $state.raw(false)
   const loud = $derived(tuning && !!volume)
+  const side = $derived.by(() => {
+    const playback = controls?.playback(entry)
+    return [
+      ...(shade && !scenes.length ? (['shade_open', 'shade_stop', 'shade_close'] as const).flatMap(op => button(op, controls?.action(entry, op))) : []),
+      ...button('volume', volume && { ...volume, enabled: volume.enabled || loud, invoke: () => tuning = !loud }),
+      ...button('playback', playback, playback?.operation),
+    ]
+  })
   const dial = $derived<Dial | undefined>(loud && controls ? { level: controls.volume, power: () => undefined, zero: true } : controls)
   const reported = $derived(loud ? volume!.value : tileLevel(entry))
   const adjusting = $derived(dial?.level(entry))
-  const pending = $derived(!!action?.pending || !!adjusting?.pending)
-  const note = $derived(power?.note || adjusting?.note || playback?.note ||
-    [...scenes, ...moves].find(({ run }) => run.note && run.note !== 'Scene activated')?.run.note)
+  // A lock also moves without a command from this display.
+  const pending = $derived(!!action?.pending || !!adjusting?.pending || ['locking', 'unlocking'].includes(entry.pending ?? ''))
+  const note = $derived(power?.note || adjusting?.note ||
+    [...scenes, ...side].find(({ run }) => run.note && run.note !== 'Scene activated')?.run.note)
   let draft = $state.raw<number | null>(null)
   // What this tile asked for. It shows at once, worded as a request, until the
   // reading agrees or the command ends. A refusal brings the reading back.
@@ -166,15 +170,14 @@
   </button>
 {/snippet}
 
-{#snippet control(id: string, symbol: keyof typeof DRAWN, label: string, run: Omit<Action, 'note'>, words = '')}
+{#snippet control({ id, run, look: [symbol, verb] }: ReturnType<typeof button>[number], words?: string)}
   <button type="button" class="control" class:pressed={pressed === id} data-testid="entry-{entry.key}-{id}"
-    aria-label={words ? `${words} ${entry.label}` : `${label} ${entry.label}`} aria-busy={run.pending}
-    aria-pressed={id === 'volume' ? loud : undefined} disabled={!run.enabled}
+    aria-label="{verb} {entry.label}" aria-busy={run.pending} aria-pressed={id === 'volume' ? loud : undefined} disabled={!run.enabled}
     onpointerdown={event => { press(event, run.invoke, id === 'playback'); pressed = id }}
     onpointermove={event => { if (move(event)) pressed = undefined }} onpointerup={() => pressed = undefined}
     onpointercancel={drop} onblur={drop} oncontextmenu={event => event.preventDefault()}
     onkeydown={event => keyPress(event, run.invoke)} onclick={event => invoke(event, run.invoke)}>
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d={DRAWN[symbol]} /></svg>{words}
+    {#if DRAWN[symbol]}<svg viewBox="0 0 24 24" aria-hidden="true"><path d={DRAWN[symbol]} /></svg>{:else}<Icon name={symbol} />{/if}{words}
   </button>
 {/snippet}
 
@@ -184,18 +187,13 @@
   {#if level !== null && level > 0}
     <span class="level" data-testid="level-{entry.key}" aria-hidden="true"><span style:width="{level}%"></span></span>
   {/if}
-  <div class="main" class:sided={moves.length > 0}>
+  <div class="main" class:sided={side.length > 2}>
     {#if action && !activation}{@render part('lead')}{@render part('body')}{:else}{@render part('whole')}{/if}
-    {#each moves as { op, symbol, verb, run } (op)}{@render control(op, symbol, verb, run)}{/each}
-    {#if volume}{@render control('volume', 'volume', loud ? 'Close the volume of' : 'Set the volume of',
-      { enabled: volume.enabled || loud, pending: volume.pending, invoke: () => tuning = !loud })}{/if}
-    {#if playback}{@render control('playback', playback.operation, playback.operation === 'play' ? 'Play' : 'Pause', playback)}{/if}
+    {#each side as item (item.id)}{@render control(item)}{/each}
   </div>
   {#if scenes.length}
     <div class="presets">
-      {#each scenes as { button, run } (button)}
-        {@render control(button, button === 'open' ? 'up' : button === 'close' ? 'down' : button, '', run, PRESET[button])}
-      {/each}
+      {#each scenes as item (item.id)}{@render control(item, item.look[1])}{/each}
     </div>
   {/if}
 </div>
@@ -279,10 +277,10 @@
   .control { flex: 0 0 clamp(48px, var(--snap-step) * .62, max(60px, var(--snap-step) * .32)); justify-content: center; gap: 6px; padding: 5px 2px; border-radius: 14px;
     background: color-mix(in srgb, var(--muted) 13%, transparent) content-box; font: 500 var(--value)/1.1 var(--font); }
   .control:last-child { margin-right: 3px; }
-  .control svg { flex: none; width: calc(var(--value) + 9px); height: calc(var(--value) + 9px); fill: currentColor; }
-  .control:disabled svg { opacity: .35; }
+  .control :global(svg) { width: calc(var(--value) + 9px); height: calc(var(--value) + 9px); stroke-width: 2.2; }
+  .control:disabled :global(svg) { opacity: .35; }
   .control[aria-pressed='true'], .control[aria-busy='true'] { color: var(--device-accent); }
-  .control[aria-busy='true'] svg { opacity: 1; }
+  .control[aria-busy='true'] :global(svg) { opacity: 1; }
   .control.pressed { background-color: color-mix(in srgb, var(--ink) 30%, transparent); }
   .presets { position: relative; display: flex; flex: 1; align-items: center; gap: 6px; padding: 0 8px 8px; }
   .presets .control { flex: 1 1 auto; white-space: nowrap; height: 100%; max-height: 96px; margin: 0; padding: 0 4px; background-clip: border-box; }

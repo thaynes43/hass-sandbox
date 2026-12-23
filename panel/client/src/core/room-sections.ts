@@ -10,15 +10,13 @@ export interface Preset { entry: Entry; button: typeof PRESETS[number] }
  * gateway names the shade.
  */
 export function shadePresets(view: ViewData): Map<string, Preset[]> {
-  const found = new Map<string, (Preset & { order: number })[]>()
-  for (const entry of view.entries) {
-    const { raw } = entry
-    if (entry.kind !== 'scene' || typeof raw?.shadeOrder !== 'number') continue
-    const shade = view.entries.find(e => e.key === raw.shade && e.kind === 'cover' && e.roomOrder)
-    const button = PRESETS.find(name => name === raw.shadeAction)
-    if (shade && button) found.set(shade.key, [...found.get(shade.key) ?? [], { entry, button, order: raw.shadeOrder }])
+  const order = (entry: Entry) => Number(entry.raw?.shadeOrder)
+  const found = new Map<string, Preset[]>()
+  for (const entry of view.entries.filter(e => e.kind === 'scene' && order(e)).sort((a, b) => order(a) - order(b))) {
+    const shade = view.entries.find(e => e.key === entry.raw?.shade && e.kind === 'cover' && e.roomOrder)
+    const button = PRESETS.find(name => name === entry.raw?.shadeAction)
+    if (shade && button) found.set(shade.key, [...found.get(shade.key) ?? [], { entry, button }])
   }
-  for (const list of found.values()) list.sort((a, b) => a.order - b.order)
   return found
 }
 
@@ -45,7 +43,7 @@ export function roomLayout(view: ViewData, grants?: readonly string[], presets?:
   }))
   // A scene that sits on its shade's tile is not an item of its own. Bring any
   // other granted one out of Arrange. Saved visibility still wins.
-  const placed = new Set(Array.from(presets?.values() ?? [], list => list.map(p => p.entry.key)).flat())
+  const placed = new Set([...presets?.values() ?? []].flat().map(p => p.entry.key))
   for (const [id, label] of [['readings', 'Other readings'], ['scenes', 'Scenes']]) {
     const entries = view.entries.filter(e => !e.roomOrder && !placed.has(e.key) && (e.group === 'scenes') === (id === 'scenes'))
     if (entries.length) result.push({

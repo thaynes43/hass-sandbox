@@ -42,25 +42,24 @@ export interface RoomPlan<S> {
  */
 export function spans(tall: readonly boolean[], cols: number): { spans: number[]; rows: number } {
   const result = tall.map(big => big ? 2 : 1)
-  const taken: number[][] = []
-  const starts = new Set<number>()
-  let row = 0
-  let col = 0
-  tall.forEach((big, index) => {
-    while (taken[row]?.[col] !== undefined || (big && taken[row] && !starts.has(row))) if (++col === cols) { col = 0; row++ }
-    starts.add(row)
-    for (let r = row; r < row + (big ? 2 : 1); r++) (taken[r] ??= [])[col] = index
-    if (++col === cols) { col = 0; row++ }
+  const cells: (number | undefined)[] = []
+  /** The row of this cell also holds the lower half of a tall tile. */
+  const lower = (cell: number) => {
+    const start = cell - cell % cols
+    return cells.slice(start, start + cols).some((tile, col) => tile !== undefined && tile === cells[start + col - cols])
+  }
+  let at = 0
+  tall.forEach((big, tile) => {
+    while (cells[at] !== undefined || (big && lower(at))) at++
+    cells[at] = tile
+    if (big) cells[at + cols] = tile
   })
-  // A row that continues a tall tile has no empty places: the tiles above fill them.
-  taken.forEach((cells, r) => {
-    if (!cells.some(tile => taken[r - 1]?.includes(tile))) return
-    for (let c = 0; c < cols; c++) {
-      const above = taken[r - 1][c]
-      if (cells[c] === undefined && above !== undefined) result[above] = 2
-    }
-  })
-  return { spans: result, rows: taken.length }
+  const rows = Math.ceil(cells.length / cols)
+  for (let cell = cols; cell < rows * cols; cell++) {
+    const above = cells[cell - cols]
+    if (cells[cell] === undefined && above !== undefined && lower(cell)) result[above] = 2
+  }
+  return { spans: result, rows }
 }
 
 /**

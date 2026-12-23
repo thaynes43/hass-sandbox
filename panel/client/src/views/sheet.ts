@@ -18,9 +18,8 @@ export function sheetSpace(target: Element, root: HTMLElement): boolean {
   return true
 }
 
-/** The dimmed background, unless this sheet covers another one and leaves it alone. */
-const backdrop = (node: HTMLElement) =>
-  node.parentElement?.closest('[data-sheet]') ? null : document.querySelector<HTMLElement>('.scrim')
+/** What dims the page behind this sheet: Home's own, or the room's when a detail covers a room. */
+const backdrop = (node: HTMLElement) => (node.parentElement?.closest('[data-sheet]') ?? document).querySelector<HTMLElement>('.scrim')
 
 let cancelExit: (() => void) | undefined
 
