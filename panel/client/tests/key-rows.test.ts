@@ -8,19 +8,16 @@ import { createServer, type ViteDevServer } from 'vite'
 let vite: ViteDevServer
 let render: typeof import('svelte/server').render
 let KeyRows: Component<Record<string, unknown>>
-let drawing: unknown
 before(async () => {
   vite = await createServer({ appType: 'custom', logLevel: 'error', server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
   render = (await vite.ssrLoadModule('svelte/server')).render
   KeyRows = (await vite.ssrLoadModule('/src/views/KeyRows.svelte')).default
-  const { createRawSnippet } = await vite.ssrLoadModule('svelte')
-  drawing = createRawSnippet((path: () => string) => ({ render: () => `<svg><path d="${path()}"></path></svg>` }))
 })
 after(() => vite?.close())
 
 /** Each button as `test id | label | pressed | busy | disabled | drawing`. */
-function keys(rows: unknown[], asked?: Record<string, string>, more: Record<string, unknown> = { drawing }) {
-  const html = render(KeyRows, { props: { rows, of: 'Hall', asked, press: () => {}, ...more } }).body.replaceAll(/<!--[^>]*-->/g, '')
+function keys(rows: unknown[], asked?: Record<string, string>) {
+  const html = render(KeyRows, { props: { rows, of: 'Hall', asked, press: () => {} } }).body.replaceAll(/<!--[^>]*-->/g, '')
   const buttons = [...html.matchAll(/<button([^>]*)>([\s\S]*?)<\/button>/g)].map(([, tag, inside]) => {
     const read = (name: string) => tag.match(new RegExp(`${name}="([^"]*)"`))?.[1]
     return [read('data-testid'), inside.replaceAll(/<svg[\s\S]*<\/svg>/g, '').trim(), read('aria-pressed') ?? '-', read('aria-busy'),
@@ -54,17 +51,12 @@ test('a row is named for a screen reader with its device, and shows its own name
   assert.doesNotMatch(html, /<span/)
 })
 
-test('a long row is closed behind its name and what it is at, and has the same keys', () => {
+test('a long row is closed behind its name and what it is at', () => {
   const { html, buttons } = keys([{ ...PRESET, fold: true }])
-  assert.match(html, /<details[^>]*><summary[^>]*>Preset<span[^>]*>Home<\/span><\/summary>/)
-  assert.doesNotMatch(html, /<details[^>]* open/)
-  assert.deepEqual(buttons, keys([PRESET]).buttons)
+  assert.match(html, /<button[^>]* aria-expanded="false"[^>]*>\s*Preset<span[^>]*>Home<\/span>/)
+  assert.equal(buttons.length, 1, 'its keys are drawn when it is opened')
   assert.doesNotMatch(keys([{ ...PRESET, fold: true, now: null }]).html, /undefined|null/, 'a light that names no effect says nothing')
-  assert.doesNotMatch(keys([PRESET]).html, /<details/)
-})
-
-test('without a way to draw, a key has its word alone', () => {
-  assert.deepEqual(keys([{ all: [['louder', 'Louder', { draw: 'M5 12h14' }]] }], {}, {}).buttons, ['louder | Louder | - | false | false | '])
+  assert.doesNotMatch(keys([PRESET]).html, /aria-expanded/)
 })
 
 test('a label is text', () => assert.match(keys([{ op: 'source', all: [['0', '<b>One & two']] }]).html, /&lt;b>One &amp; two/))

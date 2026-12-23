@@ -191,6 +191,22 @@ def order_actions(feature: ConnectedFeature) -> list[ActionSpec]:
     ]
 
 
+def picked(reported: Reported, op: str, args: object) -> tuple[str, dict[str, Any]] | None:
+    """The media player's service and data for one of these keys, for a card that has the same rows and no policy
+    of its own. The caller has compared ``args`` with the row (``offered``). Here only their kinds are left to check."""
+    if not isinstance(args, dict):
+        return None
+    at, on = args.get("at"), args.get("on")
+    if op == "key_shuffle" and type(on) is bool:
+        return "shuffle_set", {"shuffle": on}
+    if op == "key_repeat" and type(at) is int and 0 <= at < len(_REPEATS):
+        return "repeat_set", {"repeat": _REPEATS[at]}
+    names = _names(reported, "source_list")
+    if op == "key_source" and type(at) is int and type(args.get("mark")) is int and 0 <= at < len(names):
+        return "select_source", {"source": names[at]}
+    return None
+
+
 def source_action(feature: ConnectedFeature) -> ActionSpec:
     """A TV starts an app for its source, which can take a while."""
     return _pick(feature, "key_source", "select_source", "source", slow="source_list")

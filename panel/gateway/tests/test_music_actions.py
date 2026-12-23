@@ -67,10 +67,12 @@ def test_mapped_only_opaque_projection_and_declarations() -> None:
     assert all(word not in json.dumps(result) for word in ("media_player.", "internal", "https:", "supported_features"))
     assert not ctx.calls
     assert len(TARGETS) == 10 and TARGETS.isdisjoint({NEAR, TV})
-    assert FIELDS == {entity: {"is_volume_muted", "supported_features"} for entity in TARGETS}
+    assert FIELDS == {
+        entity: {"is_volume_muted", "supported_features", "source", "source_list", "shuffle", "repeat"} for entity in TARGETS
+    }
     assert SERVICES == {("media_player", service) for service in (
         "media_previous_track", "media_next_track", "media_pause", "media_play", "volume_set",
-        "volume_mute", "turn_on", "turn_off",
+        "volume_mute", "turn_on", "turn_off", "select_source", "shuffle_set", "repeat_set",
     )}
     assert Context(TV, NEAR).send(op="read") == {"players": []}
 
@@ -98,6 +100,87 @@ def test_only_declared_direction_and_service(
         request["confirm"] = True
     assert ctx.send(**request) == {"sent": True}
     assert ctx.calls == [("media_player", service, SECOND, data)]
+
+
+# As ``upstream_value`` keeps a list.
+CHOICES = {"supported_features": ALL | 2048 | 32768 | 262144, "source_list": "TV\nLine-in", "source": "TV", "shuffle": False, "repeat": "off"}
+
+
+def choosing(**changed: Any) -> Context:
+    ctx = Context()
+    ctx.attributes[FIRST].update(CHOICES | changed)
+    return ctx
+
+
+def key(ctx: Context, value: str) -> dict[str, Any]:
+    """The arguments that the reading gives this key."""
+    rows = ctx.send(op="read")["players"][0]["keys"]
+    return dict(next(found[2]["with"] for line in rows for found in line["all"] if found[0] == value))
+
+
+def test_a_speaker_offers_the_choices_of_its_room() -> None:
+    order, source = choosing().send(op="read")["players"][0]["keys"]
+    assert [found[1] for found in order["all"]] == ["Shuffle", "Repeat"]
+    assert (source["op"], source["now"], [found[1] for found in source["all"]]) == ("key_source", "TV", ["TV", "Line-in"])
+    for silent in (Context(), choosing(supported_features=ALL)):
+        assert "keys" not in silent.send(op="read")["players"][0]
+
+
+@pytest.mark.parametrize("state", ["off", "standby", "unavailable", "unknown", "buffering"])
+def test_a_speaker_that_does_not_run_offers_no_choice(state: str) -> None:
+    ctx = choosing()
+    args = key(ctx, "Line-in")
+    ctx.states[FIRST] = state
+    assert "keys" not in ctx.send(op="read")["players"][0]
+    with pytest.raises(ValueError, match="^rejected$"):
+        ctx.send(**ctx.request("key_source", args=args))
+    assert not ctx.calls
+
+
+@pytest.mark.parametrize(("op", "value", "service", "data"), [
+    ("key_source", "Line-in", "select_source", {"source": "Line-in"}),
+    ("key_shuffle", "key_shuffle", "shuffle_set", {"shuffle": True}),
+    ("key_repeat", "key_repeat", "repeat_set", {"repeat": "all"}),
+])
+def test_a_choice_goes_out_once_with_the_speakers_own_name(op: str, value: str, service: str, data: dict[str, Any]) -> None:
+    ctx = choosing()
+    assert ctx.send(**ctx.request(op, args=key(ctx, value))) == {"sent": True}
+    assert ctx.calls == [("media_player", service, FIRST, data)]
+
+
+@pytest.mark.parametrize(("op", "args"), [
+    ("key_source", {"at": 0, "mark": 0}), ("key_source", {"at": 9, "mark": 0}), ("key_source", {"at": 1}), ("key_source", {}),
+    ("key_source", {"at": True, "mark": 0}), ("key_source", None), ("key_source", "Line-in"), ("key_source", {"source": "Line-in"}),
+    ("key_shuffle", {"on": False}), ("key_shuffle", {"on": 1}), ("key_shuffle", {"on": True, "at": 1}),
+    ("key_repeat", {"at": 2}), ("key_repeat", {"at": True}), ("key_repeat", {"at": 1.0}), ("key_effect", {"at": 0, "mark": 0}), ("key_", {}),
+])
+def test_only_exactly_an_offered_choice_is_sent(op: str, args: Any) -> None:
+    ctx = choosing()
+    with pytest.raises(ValueError, match="^rejected$"):
+        ctx.send(**ctx.request(op, args=args))
+    assert not ctx.calls
+
+
+def test_where_it_is_already_and_without_arguments_nothing_is_sent() -> None:
+    ctx = choosing()
+    with pytest.raises(ValueError, match="^rejected$"):
+        ctx.send(**ctx.request("key_source", args=key(ctx, "TV")))
+    for body in (ctx.request("key_source"), ctx.request("next", args={}), ctx.request("key_shuffle", args={"on": True}, percent=5)):
+        with pytest.raises(ValueError, match="^rejected$"):
+            ctx.send(**body)
+    assert not ctx.calls
+
+
+def test_a_changed_list_is_a_changed_speaker() -> None:
+    ctx = choosing()
+    body = ctx.request("key_source", args=key(ctx, "Line-in"))
+    ctx.attributes[FIRST]["source_list"] = "Fixture Radio\nTV\nLine-in"
+    with pytest.raises(ValueError, match="^conflict$"):
+        ctx.send(**body)
+    # The display asks again with the new reading. The old place now has another name, and the mark says so.
+    with pytest.raises(ValueError, match="^rejected$"):
+        ctx.send(**ctx.request("key_source", args=body["args"]))
+    assert not ctx.calls
 
 
 @pytest.mark.parametrize("percent", [0, 1, 29, 57, 58, 99, 100])

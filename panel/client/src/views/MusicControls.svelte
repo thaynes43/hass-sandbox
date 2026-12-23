@@ -7,6 +7,7 @@
   import type { Entry } from '../core/view-model.ts'
   import { assistant, detail, foreground, route, session, themeOpen } from '../shell/runtime.ts'
   import DeviceActions from './DeviceActions.svelte'
+  import KeyRows from './KeyRows.svelte'
   import MusicDeck from './MusicDeck.svelte'
   import MusicLaunch from './MusicLaunch.svelte'
 
@@ -47,6 +48,8 @@
   // there they are grey and inert: the list as the last answer had it, and empty the first time.
   // A sheet that has ended waits for nothing any more.
   const asking = $derived(!$sheet.players.length && !sheet.ended())
+  // The same holds for the rows of keys: the last ones, until this speaker's own are there.
+  const rows = $derived((player ?? lastPlayers.find(each => each.home === entry.key))?.keys)
   let preview = $state.raw('')
   const note = $derived(preview || ($sheet.pending ? doing[$sheet.pending] : $sheet.note))
   const act = (target: Player, op: Operation, percent?: number, since?: number) => void sheet.act(target, op, percent, since)
@@ -65,6 +68,12 @@
         <button type="button" class="chip" data-testid="music-cancel" onclick={() => sheet.select(player.id)}>Cancel</button>
       </div>
     {:else}
+      {#if rows}
+        <div class="rows" inert={asking}>
+          <KeyRows {rows} of={ready.label} asked={$sheet.choice && { [$sheet.choice.op]: $sheet.choice.value }}
+            press={(row, value, more) => void sheet.act(ready, 'key', undefined, undefined, { op: row.op ?? value, value, args: more?.with })} />
+        </div>
+      {/if}
       {#key ready.id}<MusicDeck player={ready} view={$sheet} {act} preview={text => preview = text} />{/key}
       <div class="foot">
         <p class="muted" role="status" data-testid="music-note">{note}</p>
@@ -103,6 +112,8 @@
   .controls { display: grid; flex: none; gap: 8px; }
   /* One column: the keys' two, for the Home card, would let the note beside the launch push it about. */
   .controls :global(.deck) { --key: 64px; --knob: 30px; grid-column: 1; gap: 10px; }
+  .rows { display: grid; gap: 8px; }
+  .rows :global(section > div) { max-height: 200px; overflow-y: auto; }
   .foot { display: flex; align-items: center; gap: 12px; min-height: 56px; }
   .foot p { flex: 1; min-width: 0; font: var(--detail); }
   .foot .chip { min-height: 56px; padding-inline: 22px; }

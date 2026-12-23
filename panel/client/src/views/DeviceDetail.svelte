@@ -105,15 +105,13 @@
   }
 </script>
 
-{#snippet drawing(path: string)}<svg viewBox="0 0 24 24" aria-hidden="true"><path d={path} /></svg>{/snippet}
-
 {#snippet key(action: Act | undefined, name: string, text = '', icon?: keyof typeof glyphs, testid?: string, look = '', tint?: string)}
   {@const act = action?.enabled && !action.pending ? action.invoke : undefined}
   {#if import.meta.env.VITE_PANEL_CONTROLS === '1'}
   <button type="button" class="key {look}" data-testid={testid} disabled={!act} aria-label={name} aria-busy={!!action?.pending} style:--tint={tint}
     onpointerdown={event => press(event, act)} onpointermove={move} onpointercancel={cancel} onblur={cancel}
     onkeydown={event => keyPress(event, act)} onclick={event => invoke(event, act)}>
-    {#if icon}{@render drawing(glyphs[icon])}{/if}{text}
+    {#if icon}<svg viewBox="0 0 24 24" aria-hidden="true"><path d={glyphs[icon]} /></svg>{/if}{text}
   </button>
   {/if}
 {/snippet}
@@ -185,7 +183,7 @@
     {/if}
 
     {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && described}
-      <KeyRows {rows} of={label} asked={described.asked} {drawing}
+      <KeyRows {rows} of={label} asked={described.asked}
         press={(row, value, more) => { if (row.op) picked = { ...picked, [row.op]: value }; described.press(row, value, more) }} />
     {/if}
     {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && more.tilt}

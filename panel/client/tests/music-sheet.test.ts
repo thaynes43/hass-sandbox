@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test } from 'node:test'
+import type { KeyRow } from '../src/core/device-keys.ts'
 import { restingPlayer } from '../src/core/music-rest.ts'
 import { musicSheet, playerEntry, type Player, type Sheet } from '../src/core/music-sheet.ts'
 import { nowPlaying } from '../src/core/now-playing.ts'
@@ -182,6 +183,47 @@ test('a press shows at once, and only the speaker itself confirms it', async () 
   assert.deepEqual([view(sheet).pending, view(sheet).wanted, view(sheet).current?.percent, view(sheet).note], [undefined, undefined, 29, ''])
   assert.deepEqual(writes(), [{ op: 'volume', player: first.id, revision: first.revision, percent: 29 }])
   void input
+})
+
+const source = (now: string) => ({ op: 'key_source', name: 'Source', now, all: [['TV', 'TV', { with: { at: 0, mark: 7 } }], ['Line-in', 'Line-in', { with: { at: 1, mark: 9 } }]] }) as KeyRow
+const shuffle = (on: boolean) => ({ all: [['key_shuffle', 'Shuffle', { on, with: { on: !on } }]] }) as KeyRow
+const line = { op: 'key_source', value: 'Line-in', args: { at: 1, mark: 9 } }
+const mix = { op: 'key_shuffle', value: 'key_shuffle', args: { on: true } }
+
+test('a source or shuffle goes out with its own arguments, and is done when its row shows it', async () => {
+  for (const [choice, done] of [[line, [shuffle(false), source('Line-in')]], [mix, [shuffle(true), source('TV')]]] as const) {
+    const { sheet, change, pass, writes, input } = setup()
+    input.players[0] = { ...first, keys: [shuffle(false), source('TV')] }
+    await sheet.read()
+    await sheet.act(view(sheet).current!, 'key', undefined, undefined, choice)
+    assert.deepEqual(writes(), [{ op: choice.op, player: first.id, revision: first.revision, args: choice.args }])
+    assert.deepEqual([view(sheet).pending, view(sheet).choice], ['key', choice])
+    // Another change, and a speaker that has no rows any more, prove nothing.
+    change({ percent: 60 })
+    await pass(1000)
+    assert.equal(view(sheet).pending, 'key')
+    change({ keys: undefined })
+    await pass(1000)
+    assert.equal(view(sheet).pending, 'key')
+    change({ keys: done as unknown as KeyRow[] })
+    await pass(1000)
+    assert.deepEqual([view(sheet).pending, view(sheet).choice, view(sheet).note], [undefined, undefined, ''])
+    assert.equal(writes().length, 1)
+  }
+})
+
+test('the source it already has sends nothing, and one that never comes says so', async () => {
+  const { sheet, pass, writes, input } = setup()
+  input.players[0] = { ...first, keys: [source('Line-in')] }
+  await sheet.read()
+  await sheet.act(view(sheet).current!, 'key', undefined, undefined, line)
+  assert.deepEqual([writes(), view(sheet).pending], [[], undefined])
+  await sheet.act(view(sheet).current!, 'key', undefined, undefined, { op: 'key_source', value: 'TV', args: { at: 0, mark: 7 } })
+  await pass(7000)
+  assert.deepEqual([view(sheet).pending, view(sheet).note, writes().length], [undefined, 'No confirmation', 1])
+  input.writeErrors = ['conflict', 'rejected']
+  await sheet.act(view(sheet).current!, 'key', undefined, undefined, { op: 'key_source', value: 'TV', args: { at: 0, mark: 7 } })
+  assert.deepEqual([view(sheet).note, writes().length], ['Player changed · try again', 3], 'the list changed under the finger')
 })
 
 test('an accepted request that changes nothing says so, then lets the artist back', async () => {
