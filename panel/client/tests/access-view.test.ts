@@ -525,6 +525,21 @@ test('a lock that was asked to move, or gave up, is never All OK', () => {
   }
 })
 
+test('a missing lock leaves the others their own request and error, and the card never says All OK', () => {
+  for (const missing of Object.keys(HOUSE).filter((key) => HOUSE[key as keyof typeof HOUSE].kind === 'lock')) {
+    for (const [pending, value, flag] of [['unlocking', 'Unlocking', 'warn'], ['error', 'Error', 'fail']]) {
+      const left = Object.entries(HOUSE).filter(([key]) => key !== missing)
+      const model = Object.fromEntries(left.map(([key, row]) =>
+        [key, row.kind === 'lock' ? { ...row, state: 'locked', expectUnlocked: undefined, pending } : row]))
+      const { tiles, counts } = accessSheet(entriesOf(model, 'locks'), NOW)
+      const locks = tiles.filter((tile) => tile.entry.kind === 'lock')
+      assert.deepEqual(locks.map((tile) => [tile.value, tile.flag]), Array(3).fill([value, flag]), `without ${missing}`)
+      assert.equal(counts[0].flag, flag)
+      assert.ok(counts.every((count) => count.text !== 'All OK'))
+    }
+  }
+})
+
 test('each lock in the sheet shows its own request, and a failed one still says how the lock stands', () => {
   const { tiles } = house({ front: { pending: 'unlocking' }, side: { pending: 'error' } })
   const by = Object.fromEntries(tiles.map((tile) => [tile.entry.label, tile]))

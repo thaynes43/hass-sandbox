@@ -170,14 +170,14 @@ def test_an_error_ends_when_the_lock_changes_after_it(
     assert _asked(entry_binding, "locked", "error", moved, asked).get("pending") == expected
 
 
-def test_a_request_helper_must_be_bound_once_beside_the_exact_set(entry_binding: dict[str, Any]) -> None:
+def test_a_request_helper_must_be_bound_once_in_the_same_group(entry_binding: dict[str, Any]) -> None:
     states = {**dict.fromkeys(_LOCKS, "locked"), **dict.fromkeys(_HELPERS, "error")}
     base = entry_binding["views"]["home"]
     for extra in (
         _locks(_LOCKS),
         [*_locks(_LOCKS), _item("elsewhere", _HELPERS[0], "garage")],
         [*_locks(_LOCKS), *_helpers()[:1], _item("again", _HELPERS[0], "locks")],
-        [*_locks(_LOCKS[1:]), *_helpers()],
+        [*_locks(_LOCKS, "garage"), *_helpers()],
     ):
         entry_binding["views"]["home"] = [*base, *extra]
         policy = load_policy(entry_binding)
@@ -187,13 +187,34 @@ def test_a_request_helper_must_be_bound_once_beside_the_exact_set(entry_binding:
         assert not policy.actions and not policy.allowed_calls
 
 
-def test_only_the_exact_set_carries_change_times(entry_binding: dict[str, Any]) -> None:
+@pytest.mark.parametrize("missing", range(4))
+def test_a_missing_or_renamed_lock_leaves_the_other_three_their_requests(
+    entry_binding: dict[str, Any], missing: int,
+) -> None:
+    gone = _LOCKS[missing]
+    present = tuple(_OTHER_LOCK if lock == gone else lock for lock in _LOCKS)
+    states = {**dict.fromkeys(_LOCKS, "locked"), _OTHER_LOCK: "locked", **dict.fromkeys(_HELPERS, "idle")}
+    base = entry_binding["views"]["home"]
+    for locks in ([i for i in _locks(present) if i["entity"] != _OTHER_LOCK], _locks(present)):
+        entry_binding["views"]["home"] = [*base, *locks, *_helpers()]
+        policy = load_policy(entry_binding)
+        for request in ("unlocking", "error"):
+            model = project_view(policy, "home", {**states, **dict.fromkeys(_HELPERS, request)}, {})
+            assert {key: row["pending"] for key, row in model.items() if "pending" in row} == {
+                f"locks_gate_{i}": request for i in range(4) if i != missing
+            }
+            # The card may not call three doors the whole house.
+            assert all("expectUnlocked" not in row for row in model.values())
+
+
+def test_only_the_entry_locks_carry_change_times(entry_binding: dict[str, Any]) -> None:
     row = _asked(entry_binding, "locked", "idle", _LATE)
     assert row["attributes"] == {"last_changed": "2023-11-14T22:14:20Z"}
     policy = load_policy(entry_binding)
     assert policy.last_changed_entities == {*_LOCKS, *_HELPERS}
     entry_binding["views"]["home"] = [i for i in entry_binding["views"]["home"] if i["entity"] != _LOCKS[1]]
-    assert not load_policy(entry_binding).last_changed_entities
+    entry_binding["views"]["home"] += [_item("other_gate", _OTHER_LOCK, "locks")]
+    assert load_policy(entry_binding).last_changed_entities == {*_LOCKS, *_HELPERS} - {_LOCKS[1]}
 
 
 @async_test
