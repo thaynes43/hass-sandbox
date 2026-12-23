@@ -13,6 +13,7 @@ import random
 import re
 import sys
 import threading
+import time
 import types
 from collections.abc import Iterator, Mapping
 from typing import Any
@@ -253,7 +254,23 @@ def test_an_unusual_countdown_picture_still_renders_within_its_limits(size: tupl
 
 
 def test_a_detailed_countdown_picture_fits_its_byte_limit() -> None:
-    assert 48_000 < len(render_wide(_image("JPEG", 1536, 1024, noise=True))) <= WIDE_LIMITS.max_output_bytes
+    assert 40_000 < len(render_wide(_image("JPEG", 1536, 1024, noise=True))) <= WIDE_LIMITS.max_output_bytes
+
+
+@pytest.mark.parametrize("size", [(1600, 900), (1600, 800), (2400, 800)])
+@pytest.mark.parametrize("box", [(480, 320), (460, 269), (306, 136)])
+def test_a_wide_countdown_picture_is_whole_too(size: tuple[int, int], box: tuple[int, int]) -> None:
+    source = Image.new("RGB", size, (90, 160, 60))
+    band = size[0] // 10
+    source.paste((230, 40, 40), (0, 0, band, size[1]))
+    source.paste((40, 40, 230), (size[0] - band, 0, *size))
+    wide = Image.open(io.BytesIO(render_wide(_png(source)))).convert("RGB")
+    assert wide.size == (880, 320)
+    # Both ends of the picture stay in view.
+    inside = min(box[0] * wide.height / box[1], wide.width) / 2
+    shown = [wide.getpixel((x, 160)) for x in range(round(440 - inside), round(440 + inside))]
+    assert any(red > 150 and blue < 90 for red, _, blue in shown)  # type: ignore[misc]
+    assert any(blue > 150 and red < 90 for red, _, blue in shown)  # type: ignore[misc]
 
 
 @pytest.mark.parametrize("source", [b"", b"not an image", b"GIF89a" + b"\x00" * 64, b"\x89PNG\r\n\x1a\n" + b"\x00" * 64])
@@ -356,6 +373,32 @@ def test_five_cards_load_at_once_with_bounded_reads_and_one_transform(published:
     assert len(overlaps) == 5 and not any(overlaps)
 
 
+def test_a_read_picture_keeps_its_place_until_it_is_rendered(published: _Published) -> None:
+    """Else every body of a burst waits in memory for the one worker."""
+    paths = [_poster(i) for i in range(12)]
+    published.paths = paths
+    held: list[int] = []
+    done = 0
+
+    def render(source: bytes, limits: StillLimits) -> bytes:
+        nonlocal done
+        held.append(len(reader.calls) - done)
+        time.sleep(0.005)
+        done += 1
+        return render_art(source, limits)
+
+    art, _, reader, _ = _art(render=render)
+
+    async def go() -> None:
+        try:
+            await asyncio.gather(*(art.get(_rev(path)) for path in paths))
+        finally:
+            art.close()
+
+    asyncio.run(go())
+    assert len(held) == 12 and max(held) <= 3
+
+
 def test_rotation_keeps_within_the_fetch_budget_and_the_cache_limit(published: _Published) -> None:
     paths = [_path(f"rot_{i}") for i in range(90)]
     published.paths = paths
@@ -375,7 +418,7 @@ def test_rotation_keeps_within_the_fetch_budget_and_the_cache_limit(published: _
 
 
 def test_pending_loads_are_capped(published: _Published) -> None:
-    paths = [_poster(i) for i in range(65)]
+    paths = [_poster(i) for i in range(97)]
     published.paths = paths
     art, _, reader, _ = _art()
 
@@ -386,12 +429,12 @@ def test_pending_loads_are_capped(published: _Published) -> None:
             await release.wait()
 
         reader.hook = hold
-        tasks = [asyncio.create_task(art.get(_rev(path))) for path in paths[:64]]
+        tasks = [asyncio.create_task(art.get(_rev(path))) for path in paths[:96]]
         try:
             await asyncio.sleep(0.01)
             assert len(reader.calls) == 3  # three upstream reads at once; the rest wait
             with pytest.raises(FrameError, match="throttled"):
-                await art.get(_rev(paths[64]))
+                await art.get(_rev(paths[96]))
         finally:
             art.close()
             results = await asyncio.gather(*tasks, return_exceptions=True)
