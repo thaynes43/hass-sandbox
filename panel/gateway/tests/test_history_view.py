@@ -144,8 +144,9 @@ def test_a_tile_gets_the_line_alone_or_the_reason_there_is_none() -> None:
 
 
 def test_only_the_last_state_goes_on_even_right_after_a_change() -> None:
-    for at in (NOW, NOW + .123456):
-        found = drawn(Day(START, runs=[(0, "on"), (50_400, "off"), (at - START - .3, "on")]), row("light"), now=at)
+    # The house's clock may also be a moment ahead of the gateway's.
+    for at, before in ((NOW, .3), (NOW + .123456, .3), (NOW, 0), (NOW, -.2)):
+        found = drawn(Day(START, runs=[(0, "on"), (50_430, "off"), (at - START - before, "on")]), row("light"), now=at)
         assert [when.partition(" · ")[2] for _, _, when in found["rows"]] == ["now", "9 h 59 min"], at
 
 

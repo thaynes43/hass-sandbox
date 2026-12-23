@@ -165,9 +165,16 @@ def _parts(day: Day, span: float) -> list[tuple[float, float, str | None]]:
     return [(begin, max(begin, end), word) for (begin, word), (end, _) in pairwise([*day.runs, (span, None)])]
 
 
-def _when(day: Day, begin: float, end: float, now: float) -> str:
-    # A display reads again as soon as something changes, so the state before this one may have ended a moment ago.
-    return f"{clock(day.start + begin, now)} · {lasted(end - begin) if day.start + end < now - .01 else 'now'}"
+def _changes(day: Day, parts: list[tuple[float, float, str | None]], now: float) -> list[tuple[str | None, str]]:
+    """Each state that began in this day, the newest first, with when it began and how long it lasted.
+
+    Only the newest is still going on. Its place says so and not the time: the house's clock can be a moment
+    ahead, and a display reads again as soon as something changes.
+    """
+    return [
+        (word, f"{clock(day.start + begin, now)} · {lasted(end - begin) if older else 'now'}")
+        for older, (begin, end, word) in enumerate(reversed(parts)) if begin > 0
+    ]
 
 
 def _note(text: str, changed: int | None, now: float) -> str:
@@ -176,10 +183,7 @@ def _note(text: str, changed: int | None, now: float) -> str:
 
 def messages(day: Day, now: float, *, changed: int | None) -> dict[str, Any]:
     """The day of the Vestaboard: its rows carry the 132 cells of each frame. A bar of frames says nothing."""
-    rows = [
-        ("none", word or "Not reported", _when(day, begin, end, now))
-        for begin, end, word in reversed(_parts(day, now - day.start)) if begin > 0
-    ]
+    rows = [("none", word or "Not reported", when) for word, when in _changes(day, _parts(day, now - day.start), now)]
     known = any(word for _, word in day.runs)
     note = _count(len(rows), "message") if rows else "No new messages" if known else "No messages recorded"
     return {"note": _note(note, changed, now), "rows": rows}
@@ -253,7 +257,5 @@ def picture(day: Day, say: Say, unit: str, now: float, *, changed: int | None, f
         "bars": sorted((bar for bar in bars if bar[2] != "idle" or bar[3]), key=lambda bar: {"idle": 0, "na": 1}.get(bar[2], 2)),
         "marks": hours(day.start, day.start + span),
         "points": points,
-        "rows": [
-            (looks[word], told[word][0], _when(day, begin, end, now)) for begin, end, word in reversed(parts) if begin > 0
-        ],
+        "rows": [(looks[word], told[word][0], when) for word, when in _changes(day, parts, now)],
     }
