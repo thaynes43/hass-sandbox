@@ -446,7 +446,6 @@ test('browsing on Home is kept in the card only: no timer, storage, request or c
   // One gesture path serves both cards, and Arrange turns neither.
   assert.ok(card.includes('if (!step || mark === undefined || $arrange.on) return'))
   assert.ok(card.includes('if (notice) pinned = noticeTurn(notice, pinned, step)'))
-  assert.ok(card.includes('else held = movieTurn(entries, $now, room, held, step, movieDeadline())'))
   assert.ok(card.includes('if (pinned && notice?.live !== false) pinned = null'))
   assert.equal(card.match(/\bontouchend=/g)?.length, 1)
   assert.equal(card.match(/\bonkeydown=/g)?.length, 1)

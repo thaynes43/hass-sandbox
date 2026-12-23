@@ -39,10 +39,16 @@ export async function cardRequest<T>(name: string, epoch: number, body: Record<s
   return post<T>(name, epoch, body, cardEpoch)
 }
 
-/** The one Home tile allowed to use card-actions outside an open sheet. */
+/** The timers tile may read and stop outside an open sheet. */
 export async function timerTileRequest(epoch: number, body: Record<string, unknown>): Promise<unknown> {
   if (body.op !== 'read' && body.op !== 'stop') throw new Error('rejected')
   return post('timer', epoch, body, timerTileEpoch)
+}
+
+/** Home's movie tile may look up the keys and dismiss one title, and nothing else. */
+export async function movieTileRequest<T>(name: string, epoch: number, body: Record<string, unknown>): Promise<T> {
+  if (name !== 'movie' || (body.op !== 'read' && body.op !== 'dismiss')) throw new Error('rejected')
+  return post<T>(name, epoch, body, timerTileEpoch)
 }
 
 async function post<T>(

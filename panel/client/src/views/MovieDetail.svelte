@@ -4,13 +4,12 @@
   import { ago, daysLeft, failure, listMark, movieRequests, showDay, titleOf, withExtra, type MovieExtra, type MovieLists, type MovieTitle, type Write } from '../core/movie-actions.ts'
   import { chosenTitle, isPicked, movieMeta, pickOf, titleFacts, type MoviePick } from '../core/movie-title.ts'
   import { movieShelves, type MovieEntry, type MovieRow } from '../core/movie-view.ts'
-  import { moviePosters as queue } from '../core/movie-posters.ts'
+  import { posters } from '../core/posters.ts'
   import FactCard from './FactCard.svelte'
   import Poster from './Poster.svelte'
   import Icon from '../shell/Icon.svelte'
 
   let { entries, now, initial }: { entries: readonly MovieEntry[]; now: number; initial?: MoviePick } = $props()
-  const priority: typeof queue = (path, signal, load) => queue(path, signal, load, true)
   const lists: Record<string, globalThis.HTMLDivElement> = {}
   const shelves = $derived(movieShelves(entries))
   const illustrated = $derived(shelves.some(shelf => shelf.rows?.some(row => row.art)))
@@ -55,6 +54,26 @@
     if (pick && document.activeElement?.id === 'detail-back') focusBack()
   })
 
+  // Only posters in view are asked for, the chosen title's first. Those Home holds are here already.
+  const me = {}
+  const shown: Record<string, string> = {}
+  const ask = () => posters.want(me, [chosen?.row?.art ?? [], Object.values(shown)].flat())
+  const near = (place: string, art?: string) => (tile: globalThis.Element) => {
+    if (!art) return
+    const watch = new globalThis.IntersectionObserver(seen => {
+      if (seen[seen.length - 1].isIntersecting) shown[place] = art
+      else delete shown[place]
+      ask()
+    })
+    watch.observe(tile)
+    return () => {
+      watch.disconnect()
+      delete shown[place]
+    }
+  }
+  $effect(ask)
+  onMount(() => () => posters.want(me, []))
+
   function focusBack() {
     sheet.querySelector<globalThis.HTMLButtonElement>('.back')?.focus({ preventScroll: true })
   }
@@ -64,8 +83,9 @@
     try {
       const next = await requests.read()
       if (next) held = next
-    } catch {
+    } catch (error) {
       held = null
+      missing = failure(error, 'detail')
     }
   }
 
@@ -94,7 +114,7 @@
     if (wanted === key || !wanted) loading = false
   }
 
-  async function ask() {
+  async function confirm() {
     asking = true
     await tick()
     sheet.querySelector<globalThis.HTMLButtonElement>('[data-testid="movie-keep"]')?.focus({ preventScroll: true })
@@ -122,13 +142,13 @@
     pending = null
   }
 
-  async function open(row: MovieRow, confirm = false) {
+  async function open(row: MovieRow, dismissing = false) {
     pick = pickOf(row)
-    asking = confirm
+    asking = dismissing
     note = ''
     await tick()
     sheet.scrollTop = 0
-    if (confirm) await ask()
+    if (dismissing) await confirm()
     else focusBack()
   }
 
@@ -156,13 +176,13 @@
   {#if can('like')}
     <button type="button" data-testid={row ? 'movie-shelf-like' : 'movie-like'} aria-label={row && 'Like ' + item.title}
       aria-pressed={item.liked} disabled={!!pending} onclick={() => write('like', item.key, !item.liked)}>
-      <span aria-hidden="true">{item.liked ? '♥' : '♡'}</span>
+      <span class="love"><Icon name="heart" /></span>
       {#if !row}{item.liked ? 'Liked' : 'Like'}{/if}
     </button>
   {/if}
   {#if can('dismiss')}
     <button type="button" data-testid={row ? 'movie-shelf-dismiss' : 'movie-dismiss'} aria-label={row && 'Dismiss ' + item.title}
-      disabled={!!pending} onclick={() => row ? open(row, true) : ask()}>
+      disabled={!!pending} onclick={() => row ? open(row, true) : confirm()}>
       <span class="dismiss"><Icon name="close" /></span>
       {#if !row}Dismiss{/if}
     </button>
@@ -180,7 +200,7 @@
         {#if chosen.row && facts}
           <div class="about">
             {#if chosen.row.art}
-              <div class="print"><Poster queue={priority} revision={chosen.row.art} title={chosen.row.title} /></div>
+              <div class="print"><Poster revision={chosen.row.art} /></div>
             {/if}
             <div class="words">
               <h2>{chosen.row.title}</h2>
@@ -212,7 +232,7 @@
           {#if interactive && more?.facts.summary}<p class="summary" data-testid="movie-summary">{more.facts.summary}</p>{/if}
           {#if interactive && wanted && loading && !more}<p class="muted" role="status">Loading details…</p>
           {:else if interactive && missing && !more}<p class="muted" role="status">{missing}</p>{/if}
-          {#if facts.showing && !more && !(wanted && loading)}<p>A local theater lists showtimes. The times are not available on this display.</p>{/if}
+          {#if facts.showing && !more && !loading && (!requests || missing || held && !mine)}<p>A local theater lists showtimes. The times are not available on this display.</p>{/if}
           {#if interactive && more && (days.length || more.showtimes.note)}
             <div class="shows" data-testid="movie-showtimes">
               <h2>Showtimes</h2>
@@ -259,14 +279,14 @@
             <div class="films" bind:this={lists[shelf.id]} data-testid="movie-shelf-{shelf.id}">
               {#each shelf.rows ?? [] as row, index (index)}
                 {@const item = interactive ? titleOf(held, row) : undefined}
-                <div class="tile" class:selected={isPicked(row, chosen)}>
+                <div class="tile" class:selected={isPicked(row, chosen)} {@attach near(shelf.id + index, row.art)}>
                   <button type="button" class="film" aria-pressed={isPicked(row, chosen)} onclick={() => open(row)}>
-                    {#if illustrated}<Poster {queue} revision={row.art} title={row.title} />{/if}
+                    {#if illustrated}<Poster revision={row.art} />{/if}
                     <span class="caption">
                       <span data-testid="movie-row" class:clamp2={illustrated}>{row.title}</span>
                       <span class="muted" class:ell={illustrated}>{row.art && row.details?.subtitle || movieMeta(row)}</span>
                     </span>
-                    {#if item?.liked}<span class="liked" role="img" aria-label="Liked">♥</span>{/if}
+                    {#if item?.liked}<span class="liked" role="img" aria-label="Liked"><Icon name="heart" /></span>{/if}
                   </button>
                   {#if interactive && item}
                     <div class="quick">{@render actions(item, row)}</div>
@@ -333,9 +353,6 @@
   .movies :global(svg) { width: 1.4em; height: 1.4em; }
   h2 {
     font: 700 1em/1.3 var(--font);
-    color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: .1em;
     margin-bottom: 8px;
   }
 
@@ -359,21 +376,17 @@
   .film > span { display: block; }
   .film .muted { display: block; font-size: .92em; font-weight: 400; }
   .dismiss { display: flex; border: 1px solid; border-radius: 50%; font-size: 11px; }
-  .film .liked {
-    position: absolute;
-    left: 6px;
-    top: 3px;
-    color: #ff5757;
-    font-size: 22px;
-    text-shadow: 0 1px 4px black;
-  }
+  .film .liked { position: absolute; left: 5px; top: 5px; color: #ff4d4f; }
+  .film .liked :global(svg) { display: block; width: 22px; height: 22px; fill: currentColor; stroke: #0008; stroke-width: 1; }
+  .film :global(.print) { border-radius: 0; }
   .movies:not(.illustrated) .liked { left: auto; right: 6px; }
   .movies:not(.illustrated) .film { padding-right: 26px; }
   .selected { outline: 2px solid var(--primary); outline-offset: -2px; }
   .quick { gap: 0; }
   .quick button { flex: 1; justify-content: center; border-top: 1px solid var(--line); }
-  button > span[aria-hidden] { font: 22px/1 Arial, sans-serif; }
-  button[aria-pressed='true']:not(.film) { color: #ff6262; }
+  .love { display: flex; }
+  [aria-pressed='true'] > .love { color: #ff4d4f; }
+  [aria-pressed='true'] > .love :global(svg) { fill: currentColor; }
 
   /* Keep whole 2:3 prints between the arrows. A swipe and a page step
      land on the same snap points even when the scrollbar takes space. */
@@ -393,7 +406,7 @@
     scroll-snap-align: start;
     overflow: hidden;
     border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: var(--inner);
     background: var(--surface);
   }
   .illustrated .film { padding: 0; }
@@ -453,12 +466,9 @@
   }
   .back, .footer button, .catalog .row button { color: var(--primary); }
   .about { align-items: flex-start; gap: 14px; margin-bottom: 10px; }
-  .print { flex: none; width: clamp(90px, 12vh, 130px); border-radius: 6px; overflow: hidden; }
+  .print { flex: none; width: clamp(90px, 12vh, 130px); }
   .words { display: grid; gap: 6px; min-width: 0; }
   .words h2 {
-    color: inherit;
-    text-transform: none;
-    letter-spacing: 0;
     font-size: 1.3em;
     margin: 0;
   }

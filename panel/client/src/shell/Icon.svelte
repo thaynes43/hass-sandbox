@@ -17,6 +17,7 @@
   path[data-icon="close"] { d: path("M6 6l12 12M18 6 6 18"); }
   path[data-icon="swap"] { d: path("M7 4 3 8l4 4M3 8h14m0 4 4 4-4 4m4-4H7"); }
   path[data-icon="undo"] { d: path("M8 5 3 10l5 5M3 10h11a5 5 0 0 1 0 10h-3"); }
+  path[data-icon="heart"] { d: path("M12 21l-1.5-1.3C5.4 15.1 2 12 2 8.3 2 5.3 4.4 3 7.4 3c1.8 0 3.5.8 4.6 2.1C13.1 3.8 14.8 3 16.6 3 19.6 3 22 5.3 22 8.3c0 3.7-3.4 6.8-8.5 11.4Z"); }
   path[data-icon="check"] { d: path("M4 12l5 5L20 6"); }
   path[data-icon="alert"] { d: path("M12 3 1 21h22Zm0 7v4m0 3v.1"); }
 
