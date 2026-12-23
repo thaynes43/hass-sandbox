@@ -10,7 +10,7 @@ import type { Model } from '../src/core/protocol.ts'
 import type { SessionState } from '../src/core/session.ts'
 import { readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
 import { devicePress } from '../src/views/device-press.ts'
-import { HOLD_MS, levelAt, levelSlide, tileHold } from '../src/views/room-gestures.ts'
+import { HOLD_MS, levelAt, levelSlide, REPEAT_MS, tileHold, tilePress } from '../src/views/room-gestures.ts'
 
 // Every label and reading is made up. The runtime and photo are stand-ins, so rendering opens no session.
 registerHooks({
@@ -67,23 +67,71 @@ const at = (clientX: number, clientY = 230, more = {}) => ({
 function sliding(id: string, setup = room()) {
   const now = setup.update()
   const shown: (number | null)[] = []
-  const slide = levelSlide(percent => shown.push(percent))
+  const sent: number[] = []
+  const slide = levelSlide(percent => shown.push(percent), percent => sent.push(percent))
   slide.down(at(300), now.get(id), now.controls, BOX)
-  return { ...setup, slide, shown, now }
+  return { ...setup, slide, shown, sent, now }
 }
 
 test('a slide previews under the finger and sends one level on release', () => {
-  const { slide, shown, calls } = sliding(LAMP)
+  const { slide, shown, sent, calls } = sliding(LAMP)
   slide.move(at(306))
   assert.deepEqual(shown, [])
   for (const x of [320, 400, 380]) slide.move(at(x))
   assert.deepEqual(shown, [55, 75, 70])
   assert.deepEqual(calls, [])
-  slide.up(at(380))
-  slide.up(at(380))
+  assert.equal(slide.up(at(380)), true)
+  assert.equal(slide.up(at(380)), false)
   assert.deepEqual(calls, [[LAMP + '.level', { percent: 70 }]])
   assert.equal(shown.at(-1), null)
-  assert.equal(slide.slid(), true, 'the click after a slide must not open details')
+  assert.deepEqual(sent, [70], 'the tile keeps showing what it asked for')
+})
+
+test('a slide on the switching part of a tile never switches it, even back where it began', () => {
+  const { slide, now, calls } = sliding(LAMP)
+  const { press, move, invoke, rest } = tilePress()
+  const toggle = () => now.controls.power(now.get(LAMP))?.invoke()
+  const step = (x: number) => { move(at(x)); slide.move(at(x)) }
+  press(at(300, 230, { timeStamp: 1000 }), toggle, true)
+  step(340)
+  step(301)
+  assert.equal(slide.up(at(301)), false)
+  invoke(at(301, 230, { timeStamp: 1200 }), toggle)
+  assert.deepEqual(calls, [], 'back at the reported level')
+  slide.down(at(300), now.get(LAMP), now.controls, BOX)
+  press(at(300, 230, { timeStamp: 2000 }), toggle, true)
+  step(400)
+  const release = at(400, 230, { timeStamp: 2300 })
+  if (slide.up(release)) rest(release)
+  invoke(release, toggle)
+  // The finger bounces: the light must not go off just after its level was set.
+  press(at(400, 230, { timeStamp: 2400 }), toggle, true)
+  invoke(at(400, 230, { timeStamp: 2450 }), toggle)
+  assert.deepEqual(calls, [[LAMP + '.level', { percent: 75 }]])
+})
+
+test('the second tap of a double tap does nothing, and the next real tap works', () => {
+  const hits: string[] = []
+  const { press, invoke } = tilePress()
+  const tap = (timeStamp: number, name: string) => {
+    press(at(10, 10, { timeStamp }), () => hits.push(name), true)
+    invoke(at(10, 10, { timeStamp: timeStamp + 60 }), undefined)
+  }
+  tap(1000, 'on')
+  // The light has already answered, so an unguarded second tap would switch it back off.
+  tap(1250, 'off')
+  tap(1060 + REPEAT_MS - 1, 'off')
+  tap(1060 + REPEAT_MS, 'off, on purpose')
+  assert.deepEqual(hits, ['on', 'off, on purpose'])
+  // Details send nothing, so they open at once and hold nothing else up.
+  const look = (timeStamp: number) => {
+    press(at(10, 10, { timeStamp }), () => hits.push('details'), false)
+    invoke(at(10, 10, { timeStamp: timeStamp + 60 }), undefined)
+  }
+  look(1900)
+  look(2000)
+  tap(1860 + REPEAT_MS, 'on again')
+  assert.deepEqual(hits.slice(2), ['details', 'details', 'on again'])
 })
 
 test('a caption can hand a touch slide to the button without losing the preview', () => {
@@ -111,9 +159,10 @@ test('taps, scrolls, diagonals, exits and cancelled or foreign pointers send not
     ['back to the start', s => { s.move(at(400)); s.up(at(300)) }],
   ]
   for (const [name, act] of paths) {
-    const { slide, calls, shown } = sliding(LAMP)
+    const { slide, calls, shown, sent } = sliding(LAMP)
     act(slide)
     assert.deepEqual(calls, [], name)
+    assert.deepEqual(sent, [], name)
     assert.ok(!shown.length || shown.at(-1) === null, name + ' leaves no preview')
   }
   const second = sliding(LAMP)
@@ -161,7 +210,6 @@ test('an absent grant, a pending change or a lost link never starts a slide', ()
     slide.down(at(300), get(LAMP), controls, BOX)
     slide.move(at(400))
     slide.up(at(400))
-    assert.equal(slide.slid(), false)
     assert.deepEqual(calls, [])
   }
 })
@@ -274,10 +322,37 @@ test('a granted scene is one button that runs it, and otherwise the tile only op
   assert.deepEqual(ids(tile(SCENE, update(MODEL, {}, []))), [`entry-${SCENE}`])
   const gone = { ...MODEL, [SCENE]: { ...(MODEL[SCENE] as Model), state: 'unavailable' } }
   assert.deepEqual(ids(tile(SCENE, update(gone))), [`entry-${SCENE}`])
-  assert.deepEqual(ids(tile(LAMP, update())), [`entry-${LAMP}-power`, `entry-${LAMP}`])
+  assert.deepEqual(ids(tile(LAMP, update())), [`entry-${LAMP}`, `entry-${LAMP}-power`])
   assert.deepEqual(ids(tile(LAMP, update(MODEL, {}, []))), [`entry-${LAMP}`])
   const refused = update(MODEL, { feedback: { id: 1, actionId: LAMP + '.level', reason: 'rejected' } as unknown as SessionState['feedback'] })
   assert.match(tile(LAMP, refused), /Change refused/, 'a refused slide is reported on its tile')
+})
+
+/** What each button of a tile holds: [test ID, shows the icon, shows the name]. */
+const buttons = (html: string) => [...html.matchAll(/<button[^>]*data-testid="([^"]+)"[^>]*>([\s\S]*?)<\/button>/g)]
+  .map(([, id, inside]) => [id, inside.includes('data-device-icon'), inside.includes('class="name')].map(part =>
+    typeof part === 'string' ? part.replace(/^entry-item_[a-z]{24}/, '') || 'details' : part))
+
+test('as on the original, the name switches a device and the icon opens its details', () => {
+  const { update } = room()
+  const tile = (id: string, now = update(), props = {}) =>
+    render(DeviceTile, { props: { entry: now.get(id), controls: now.controls, ...props } }).body
+  for (const id of [LAMP, FAN]) {
+    assert.deepEqual(buttons(tile(id)), [['details', true, false], ['-power', false, true]])
+    assert.match(tile(id), /aria-label="Turn off Made-up/)
+    // One fan in the house is wired the other way round.
+    assert.deepEqual(buttons(tile(id, undefined, { iconSwitch: true })), [['-power', true, false], ['details', false, true]])
+  }
+  // With nothing to switch, the whole tile opens details: a viewer, a missing reading or a lost link.
+  const whole = [['details', true, true]]
+  assert.deepEqual(buttons(tile(LAMP, update(MODEL, {}, []))), whole)
+  assert.deepEqual(buttons(tile(LAMP, update(MODEL, { stale: true }))), whole)
+  for (const state of [null, 'unavailable', 'unknown']) {
+    assert.deepEqual(buttons(tile(LAMP, update({ ...MODEL, [LAMP]: { ...(MODEL[LAMP] as Model), state } }))), whole, String(state))
+  }
+  // A slide's own command also blocks the switch until it ends.
+  const busy = tile(LAMP, update(MODEL, { pendingActions: [LAMP + '.level'] }))
+  assert.match(busy, /data-testid="entry-item_a+-power"[^>]*disabled/)
 })
 
 test('the yard map toggles only with a grant and reports what it cannot show', () => {

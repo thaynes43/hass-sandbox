@@ -100,12 +100,12 @@ async def test_viewer_and_wall_get_the_same_minimal_page_only_on_the_read_route(
             reply = await r.request(epoch, address=ip, path=PATH, raw=raw)
             assert reply.json() == {**MONTH, "today": "2026-03-31", "calendars": [
                 {"source": key, "label": label, "available": True, "create": False, "revision": None, "events": [{
-                    **SLOT, "title": "Lunch", "recurring": True, "location": "", "notes": "",
+                    **SLOT, "title": "Lunch", "recurring": True, "repeat": "", "location": "", "notes": "",
                     "revision": None, "edit": False, "remove": False,
                 }]} for key, (label, _) in SOURCES.items()
             ]}
             assert fetcher.calls == [
-                (entity, "2026-03-01T00:00:00-05:00", "2026-04-01T00:00:00-04:00")
+                (entity, "2026-03-01T00:00:00-05:00", "2026-04-05T00:00:00-04:00")
                 for _, entity in SOURCES.values()
             ]
             fetcher.calls.clear()

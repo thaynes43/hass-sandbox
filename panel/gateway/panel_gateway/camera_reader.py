@@ -100,16 +100,19 @@ class CameraReader:
         # Keep transport frames and their request data out of the exposed traceback.
         raise CameraReadError(reason)
 
-    def _request(self, entity_id: str) -> bytes:
+    def _credential(self) -> str:
         try:
             token = self._token()
         except Exception:  # noqa: BLE001 - a credential provider can fail with private details
             token = ""
         if not isinstance(token, str) or not _TOKEN.fullmatch(token):
             raise CameraReadError("credential")
+        return token
+
+    def _request(self, entity_id: str) -> bytes:
         return (
             f"GET /api/camera_proxy/{entity_id} HTTP/1.1\r\n"
-            f"Host: {self._authority}\r\nAuthorization: Bearer {token}\r\n"
+            f"Host: {self._authority}\r\nAuthorization: Bearer {self._credential()}\r\n"
             "Accept: image/jpeg, image/png\r\nAccept-Encoding: identity\r\n"
             "Cache-Control: no-cache, no-store\r\nConnection: close\r\n\r\n"
         ).encode("ascii")

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte'
   import { lifetimeText, noticeCard, pinAt, type NoticeHold, type NoticeSlide } from '../core/notice-view.ts'
   import type { Entry } from '../core/view-model.ts'
   import { session } from '../shell/runtime.ts'
@@ -50,16 +51,17 @@
   }
 </script>
 
+{#snippet foot(dots: Snippet)}
+  <span class="life">{slide?.notice && lifetimeText(slide.notice, now)}{@render dots()}</span>
+{/snippet}
+
 {#if card && slide}
   <div class="card group notices" data-testid={hook} data-slot="home.notifications" data-count={entries.length}>
     <Carousel slides={card.slides} at={card.at} label="Notifications" icon="notifications" tap={open}
-      turn={(_, to) => choose(to)} paused={stopped}
+      turn={(_, to) => choose(to)} paused={stopped} foot={slide.notice && foot}
       pause={card.slides.length > 1 ? () => stopped ? play() : choose(slide) : undefined}>
       {#snippet children({ text })}
         <span class="words" class:many={card.slides.length > 1} data-testid="notice-glance"><span class="text">{text}</span></span>
-      {/snippet}
-      {#snippet foot()}
-        {#if slide.notice}<span class="life">{lifetimeText(slide.notice, now)}</span>{/if}
       {/snippet}
     </Carousel>
     {#if acts && NoticeControls}
@@ -74,8 +76,8 @@
   .notices > :global(.deck) { flex: 1; height: auto; margin: calc(-1 * var(--pad)); }
   /* The same height for every notice, so the picture never changes size as they turn. */
   .many { height: 4.35em; }
-  .words { padding: .45em var(--pad) 0; }
-  .life { color: var(--muted); font-size: .78em; line-height: 1.25; }
+  .words { padding: .45em var(--pad); }
+  .life { display: grid; flex: 1; gap: 5px; min-width: 0; color: var(--muted); font-size: .78em; line-height: 1.25; text-wrap: balance; }
   .text {
     display: -webkit-box;
     font-size: .94em;

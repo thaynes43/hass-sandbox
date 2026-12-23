@@ -238,7 +238,8 @@ test('only a cover in the Home garage group shows the time', () => {
     ['cover', 'climate', 'closed', { device_class: 'garage' }],
     ['cover', 'cameras', 'closed', { device_class: 'garage' }],
     ['cover', 'health', 'closed', { device_class: 'garage' }],
-    ['lock', 'locks', 'locked', {}],
+    ['lock', 'garage', 'locked', {}],
+    ['lock', 'locks', 'open', {}],
     ['timer', 'timers', 'idle', {}],
     ['calendar', 'calendar', 'off', {}],
   ]

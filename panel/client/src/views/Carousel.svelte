@@ -15,7 +15,7 @@
    *   </Carousel>
    *
    * Style it from the parent through .deck, .deck-view, .deck-slide, .deck-none, .deck-bar,
-   * .deck-foot, .deck-dots and .deck-step.
+   * .deck-dots and .deck-step.
    */
   import type { Snippet } from 'svelte'
   import { beside, fetchPicture, flung, sideOf, type Slide } from '../core/carousel.ts'
@@ -44,8 +44,8 @@
     tap?: () => void
     /** The words of one slide, which move with it. */
     children?: Snippet<[slide: T]>
-    /** Words for the button bar, above the dots. With `more` there are no dots. */
-    foot?: Snippet
+    /** The start of the button bar, in place of the dots, which it is given to place or leave out. */
+    foot?: Snippet<[dots: Snippet]>
   } = $props()
 
   const live = session.state
@@ -215,6 +215,16 @@
   })
 </script>
 
+{#snippet dots()}
+  {#if turns}
+    <span class="deck-dots" role="img" aria-label="{at + 1} of {slides.length}">
+      {#if slides.length > 12}{at + 1} of {slides.length}{:else}
+        {#each slides as slide, place (slide.key)}<span class:on={place === at}></span>{/each}
+      {/if}
+    </span>
+  {/if}
+{/snippet}
+
 {#snippet step(label: string, name: string, act: () => void)}
   <button type="button" class="deck-step" aria-label={label} onclick={act}><Icon {name} /></button>
 {/snippet}
@@ -245,16 +255,7 @@
   </button>
   {#if turns || pause || foot}
     <div class="deck-bar">
-      <span class="deck-foot">
-        {@render foot?.()}
-        {#if turns && !more}
-          <span class="deck-dots" role="img" aria-label="{at + 1} of {slides.length}">
-            {#if slides.length > 12}{at + 1} of {slides.length}{:else}
-              {#each slides as slide, place (slide.key)}<span class:on={place === at}></span>{/each}
-            {/if}
-          </span>
-        {/if}
-      </span>
+      {#if foot}{@render foot(dots)}{:else}{@render dots()}{/if}
       {#if turns}{@render step('Previous', 'back', () => ask(-1))}{/if}
       {#if pause}{@render step(paused ? 'Play' : 'Pause', paused ? 'play' : 'pause', pause)}{/if}
       {#if turns}{@render step('Next', 'next', () => ask(1))}{/if}
@@ -276,8 +277,7 @@
   .deck-none { display: grid; place-items: center; color: var(--muted); background: linear-gradient(140deg, var(--high), var(--surface)); }
   .deck-none > :global(svg) { width: 56px; height: 56px; opacity: .4; }
   .deck-bar { display: flex; align-items: center; }
-  .deck-foot { display: grid; flex: 1; gap: 5px; min-width: 0; text-wrap: balance; }
-  .deck-dots { display: flex; gap: 6px; }
+  .deck-dots { display: flex; flex: 1; flex-wrap: wrap; gap: 6px; }
   .deck-dots > span { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); opacity: .5; }
   .deck-dots > .on { background: var(--primary); opacity: 1; }
   .deck-step { display: grid; place-items: center; min-width: 48px; min-height: 48px; border-radius: 50%; }

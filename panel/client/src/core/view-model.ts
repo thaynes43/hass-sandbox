@@ -64,6 +64,8 @@ export interface ForecastDay {
   high: number | null
   low: number | null
   precipitation: number | null
+  /** An amount in words, such as 0.6 in, from a source that reports no chance. */
+  amount?: string
 }
 
 export interface NoticeMeta {
@@ -90,6 +92,8 @@ export interface Countdown {
 }
 
 export interface Entry {
+  /** A room row as the gateway sent it. The room's own files check any other field before they use it. */
+  raw?: Model
   /** The gateway selects and names room readings. Neither field supplies a value. */
   glanceLabel?: string
   glanceOrder?: number
@@ -97,11 +101,17 @@ export interface Entry {
   roomOrder?: number
   roomSection?: string
   expectUnlocked?: true
+  /** What this lock was asked to do and has not done yet, or that it gave up. The gateway joins it. */
+  pending?: 'locking' | 'unlocking' | 'error'
   garageCamera?: true
   movieCategories?: readonly string[]
   movieRows?: readonly { category: string; title: string; year: string; runtime: string; art?: string; details?: Record<string, string> }[]
   countdowns?: readonly Countdown[]
   forecast?: readonly ForecastDay[]
+  /** The sun is down at the house, so a clear sky has a moon. */
+  night?: boolean
+  /** The hours ahead, the wind and the credit, checked by the weather sheet that shows them. */
+  more?: unknown
   notices?: readonly Notice[]
   /** True while the publisher reports its Home rotation as paused. Read only beside a valid list. */
   notificationPaused?: boolean
@@ -111,6 +121,8 @@ export interface Entry {
   /** The name of the filter a playing or paused photo frame has on display. Not the one chosen for later. */
   photoFilter?: string
   photoRevision?: string
+  /** The photos around the current one, in order, and its place in the album. Only beside a revision. */
+  photoRail?: { readonly photos: readonly string[]; readonly place: number; readonly of: number }
   yard?: number
   schoolDays?: readonly SchoolDay[]
   lunchMenus?: LunchMenus
@@ -122,6 +134,8 @@ export interface Entry {
   boardFrame?: string
   /** The controller can report its schedule even while there is no current frame. */
   hasBoardStatus?: true
+  /** Set while the Board sleeps: when it wakes, in words. */
+  boardSleep?: string
   key: string
   label: string
   group: string
@@ -178,7 +192,7 @@ export type AttributeName = (typeof ATTRIBUTES)[number]
 const KEY_PATTERN = /^[a-z][a-z0-9_]{0,39}$/
 const MAX_TEXT = 512
 
-function isText(value: unknown, max = MAX_TEXT): value is string {
+export function isText(value: unknown, max = MAX_TEXT): value is string {
   return typeof value === 'string' && value.length <= max
 }
 
@@ -296,11 +310,11 @@ function dailyForecast(raw: unknown): ForecastDay[] | undefined {
   let previous = ''
   for (const row of raw) {
     if (!isModel(row)) return
-    const { date, condition, high, low, precipitation } = row
+    const { date, condition, high, low, precipitation, amount } = row
     if (!isText(date, 10) || calendarInstant(date) === null || date <= previous) return
     if (condition !== null && (!isText(condition, 24) || !conditions.has(condition))) return
     if (!bounded(high, -1000, 1000) || !bounded(low, -1000, 1000) || !bounded(precipitation, 0, 100)) return
-    days.push({ date, condition: condition ?? '', high, low, precipitation })
+    days.push({ date, condition: condition ?? '', high, low, precipitation, ...(isText(amount, 12) && { amount }) })
     previous = date
   }
   return days
@@ -376,14 +390,12 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     if (humidity === null || humidity < 0 || humidity > 100) delete clean.humidity
     if (numeric(clean.temperature) === null) delete clean.temperature
   }
-  // Only a garage cover in a state of its own keeps a last change, and only as one exact UTC second.
+  // Only a garage cover or a lock in a state of its own keeps a last change, and only as one exact UTC second.
   // A real date reads back as it was written, so text a date parser would repair is dropped.
   // Match the gateway range of 2000 through 2099.
   const changed = clean.last_changed
   if (
-    group !== 'garage' ||
-    kind !== 'cover' ||
-    !/^(open(ing)?|clos(ed|ing))$/.test(state ?? '') ||
+    !/^(garage cover (open(ing)?|clos(ed|ing))|locks lock (unlock|lock)(ed|ing))$/.test(`${group} ${kind} ${state}`) ||
     typeof changed !== 'string' ||
     !changed.startsWith('20') ||
     new Date(changed).toJSON() !== changed.replace('Z', '.000Z')
@@ -391,6 +403,7 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     delete clean.last_changed
   }
   const entry: Entry = { key, label, group, kind, state, attributes: clean }
+  if (room) entry.raw = raw
   if (!room && group === 'health' && (kind === 'checker' || kind === 'dependency') && isModel(raw.healthReport)) {
     entry.healthReport = raw.healthReport
   }
@@ -407,7 +420,11 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     entry.glanceOrder = glanceOrder
   }
   if (!room && group === 'cameras' && kind === 'camera' && raw.garageCamera === true) entry.garageCamera = true
-  if (group === 'locks' && kind === 'lock' && raw.expectUnlocked === true) entry.expectUnlocked = true
+  if (group === 'locks' && kind === 'lock') {
+    if (raw.expectUnlocked === true) entry.expectUnlocked = true
+    const pending = (['locking', 'unlocking', 'error'] as const).find((word) => word === raw.pending)
+    if (pending && state !== null) entry.pending = pending
+  }
   if (group === 'lights' && kind === 'light' && whole(raw.yard, 1, 19)) entry.yard = raw.yard
   if (state === null && raw.unknown === true && (entry.glanceLabel || kind === 'media_player' || (kind === 'scene' && group === 'scenes') || ['climate', 'garage', 'locks'].includes(group))) {
     const device = clean.device_class
@@ -428,6 +445,8 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
   if (group === 'weather' && kind === 'weather' && state !== null) {
     const forecast = dailyForecast(raw.forecast)
     if (forecast) entry.forecast = forecast
+    entry.night = raw.night === true
+    entry.more = raw.more
   }
   if (group === 'movies' && kind === 'sensor' && (state === 'ok' || state === 'partial')) {
     const rows = raw.movieRows
@@ -473,7 +492,14 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
   if (group === 'photos' && kind === 'sensor' && (state === 'playing' || state === 'paused')) {
     // A bad or missing name leaves the reading as it was. The name is kept as sent.
     const revision = raw.photoRevision
-    if (isRevision(revision)) entry.photoRevision = revision
+    if (isRevision(revision)) {
+      entry.photoRevision = revision
+      const rail = raw.photoRail
+      if (isModel(rail) && Array.isArray(rail.photos) && rail.photos.length < 8 && rail.photos.every(isRevision) &&
+        rail.photos.includes(revision) && Number.isInteger(rail.place) && Number.isInteger(rail.of)) {
+        entry.photoRail = { photos: rail.photos, place: rail.place as number, of: rail.of as number }
+      }
+    }
     const name = raw.photoFilter
     if (isText(name, 80) && /[\p{L}\p{N}\p{P}\p{S}]/u.test(name) && !NOT_A_NAME.test(name)) entry.photoFilter = name
   }
@@ -481,7 +507,11 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     // Exactly 132 cells from the Board's own alphabet. The detail validates status separately.
     const frame = raw.boardFrame
     if (typeof frame === 'string' && /^[ A-Z0-9!@#$()+&=;:'"%,./?a-h-]{132}$/.test(frame)) entry.boardFrame = frame
-    if (isModel(raw.boardStatus)) entry.hasBoardStatus = true
+    if (isModel(raw.boardStatus)) {
+      entry.hasBoardStatus = true
+      const sleep = boardSleep(raw.boardStatus)
+      if (sleep) entry.boardSleep = sleep
+    }
   }
   if (group === 'timers' && (kind === 'timer' || kind === 'input_boolean')) {
     const slot = raw.timerSlot
@@ -756,7 +786,7 @@ function describeHeartbeat(label: string, state: string, now: number): Reading {
   }
 }
 
-export type AccessStatus = 'jammed' | 'unlocked' | 'open' | 'moving' | 'unavailable' | 'unknown' | 'locked' | 'closed'
+export type AccessStatus = 'jammed' | 'failed' | 'unlocked' | 'open' | 'moving' | 'unavailable' | 'unknown' | 'locked' | 'closed'
 
 type AccessStates = ReadonlyMap<string, AccessStatus>
 const stateTable = (states: Record<string, AccessStatus>): AccessStates => new Map(Object.entries(states))
@@ -777,12 +807,13 @@ const ACCESS_SENSORS: ReadonlyMap<unknown, readonly [string, AccessStates]> = ne
 ])
 
 /** The state comes from exact values for this kind and device class. */
-export function accessState({ kind, state, attributes }: Entry): { label: string; status: AccessStatus } | null {
+export function accessState({ kind, state, attributes, pending }: Entry): { label: string; status: AccessStatus } | null {
   const type = kind === 'binary_sensor' ? ACCESS_SENSORS.get(attributes.device_class) : ACCESS_ENTITIES.get(kind)
   if (!type) return null
   return {
     label: kind === 'cover' && attributes.device_class === 'garage' ? 'Garage door' : type[0],
-    status: state === null || state === 'unavailable' ? 'unavailable' : (type[1].get(state) ?? 'unknown'),
+    status: state === null || state === 'unavailable' ? 'unavailable'
+      : pending ? (pending === 'error' ? 'failed' : 'moving') : (type[1].get(state) ?? 'unknown'),
   }
 }
 
@@ -815,6 +846,17 @@ export function isCountingDown(entry: Entry): boolean {
  * Turns one entry into the words shown for it. Only the entry's own state and
  * attributes are used, plus the local clock for times.
  */
+export function boardSleep({ sleeping, wake }: Record<string, unknown>): string {
+  return sleeping !== true ? '' : 'Sleeping' +
+    (typeof wake === 'string' && /^(?:1[0-2]|[1-9]):[0-5]\d [AP]M$/.test(wake) ? ' until ' + wake : '')
+}
+
+/** Why the Board's flaps are blank, or nothing while they show a frame. */
+export function boardNote(entry?: Entry): string {
+  if (entry?.boardFrame?.trim()) return ''
+  return entry?.boardSleep ?? (entry?.boardFrame ? '' : entry?.hasBoardStatus ? 'No frame available' : 'Vestaboard is not reporting')
+}
+
 export function describe(entry: Entry, now: number): Reading {
   const { label, kind, state, attributes: a } = entry
   const message = typeof a.message === 'string' && a.message !== '' ? a.message : null
@@ -830,8 +872,9 @@ export function describe(entry: Entry, now: number): Reading {
     const { status } = access
     return {
       title: label,
-      value: kind === 'binary_sensor' ? words(status) : plain,
-      detail: kind === 'cover' ? (percent(a.current_position) ?? '') : kind === 'lock' ? (message ?? '') : '',
+      value: kind === 'binary_sensor' ? words(status) : words(entry.pending ?? state),
+      detail: kind === 'cover' ? (percent(a.current_position) ?? '') : kind !== 'lock' ? ''
+        : entry.pending === 'error' ? `Still ${state}` : (message ?? ''),
       tone: status === 'locked' || status === 'closed' ? 'idle' : 'on',
     }
   }
@@ -934,9 +977,11 @@ export function describe(entry: Entry, now: number): Reading {
       }
     }
     default: {
-      const parsed = a.device_class === 'timestamp' ? null : numeric(state)
+      // An image or a button reports the moment it changed, without saying that it is one.
+      const moment = a.device_class === 'timestamp' || /^\d{4}-\d\d-\d\dT\d/.test(state)
+      const parsed = moment ? null : numeric(state)
       const value =
-        a.device_class === 'timestamp'
+        moment
           ? (clockText(state, now) ?? plain)
           : parsed !== null
             ? withUnit(trim(parsed), a.unit_of_measurement)

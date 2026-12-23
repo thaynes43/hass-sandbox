@@ -1,5 +1,5 @@
 import { isModel } from './protocol.ts'
-import { span } from './view-model.ts'
+import { boardSleep, span } from './view-model.ts'
 
 // Only these gateway labels describe Board sources. The names and extra
 // fields in the original automation records never enter the view.
@@ -41,12 +41,10 @@ const homeTime = new Intl.DateTimeFormat('en-US', {
 export function boardDetail(raw: unknown) {
   const data = isModel(raw) && raw.kind === 'sensor' && raw.group === 'board' && raw.state === 'ok' &&
     isModel(raw.boardStatus) ? raw.boardStatus : {}
-  const wake = data.wake
   return {
     source: source(data.source),
     expires: timestamp(data.expires),
-    sleep: data.sleeping === true ? 'Sleeping' +
-      (typeof wake === 'string' && /^(?:1[0-2]|[1-9]):[0-5]\d [AP]M$/.test(wake) ? ' until ' + wake : '') : '',
+    sleep: boardSleep(data),
     sequence: rows(data.sequence, true),
     scheduled: rows(data.scheduled, false),
   }

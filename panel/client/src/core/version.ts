@@ -28,10 +28,14 @@ export interface VersionOptions {
   reload: (target: string, attempt: number) => void
   /** True while something must not be interrupted, such as a pending command. */
   isBusy: () => boolean
+  /** True while a sheet or an editor is open, which a reload would close under someone's hands. */
+  isOpen?: () => boolean
   now?: () => number
   pollMs?: number
   idleMs?: number
   busyRecheckMs?: number
+  /** The idle wait when a file is missing and nothing is open. */
+  brokenIdleMs?: number
   /** Most reloads ever made for one served version, across page loads. */
   maxReloadAttempts?: number
   /** A page opened by a reload waits this long before the first retry. It doubles per retry. */
@@ -111,15 +115,18 @@ export class VersionWatcher {
   private timer: ReturnType<typeof setTimeout> | null = null
   #running = false
   #reloaded = false
+  #broken = false
 
   constructor(options: VersionOptions) {
     this.options = {
       reloadedFor: null,
       reloadAttempts: 1,
+      isOpen: () => true,
       now: Date.now,
       pollMs: 300_000,
       idleMs: 60_000,
       busyRecheckMs: 5000,
+      brokenIdleMs: 2000,
       maxReloadAttempts: 4,
       retryBaseMs: 120_000,
       retryCapMs: 1_800_000,
@@ -150,6 +157,24 @@ export class VersionWatcher {
     this.#lastActivityAt = this.options.now()
   }
 
+  /**
+   * Call when a script of this build could not be loaded. The browser keeps
+   * that failure for as long as the page lives, so no later tap can load the
+   * script and only a new page can. The version is read at once, and every few
+   * seconds while the server does not answer. The page then reloads as it does
+   * for a new version, with the same limits, but without the idle minute when
+   * nothing is open.
+   */
+  scriptFailed(): void {
+    if (this.#broken) return
+    this.#broken = true
+    // Without a timer the watcher is stopped, or a read is under way that will see this.
+    if (this.timer === null) return
+    clearTimeout(this.timer)
+    this.timer = null
+    void this.#poll()
+  }
+
   private schedule(run: () => void, delay: number): void {
     if (!this.#running) return
     this.timer = setTimeout(() => {
@@ -166,10 +191,11 @@ export class VersionWatcher {
       served = null
     }
     if (!this.#running) return
-    const { current, pollMs } = this.options
+    const { current, busyRecheckMs } = this.options
+    const pollMs = this.#broken && served === null ? busyRecheckMs : this.options.pollMs
     if (served !== null) {
       this.#store.set({ current, served, updateAvailable: served !== current })
-      if (served !== current) {
+      if (served !== current || this.#broken) {
         const attempt = this.#nextAttempt(served)
         // The retries for this version are used up: keep polling and stay put.
         // A different version is new information and starts again at one.
@@ -190,8 +216,10 @@ export class VersionWatcher {
 
   /** The number the next reload for `served` would carry, or null when none is left. */
   #nextAttempt(served: string): number | null {
-    const { reloadedFor, reloadAttempts, maxReloadAttempts } = this.options
+    const { reloadedFor, reloadAttempts, maxReloadAttempts, retryCapMs, now } = this.options
     if (served !== reloadedFor) return 1
+    // A page that has run this long was loaded well. A script it misses now is a new fault.
+    if (this.#broken && now() - this.#startedAt >= retryCapMs) return 1
     // A count that is not a positive integer cannot be trusted to bound anything.
     if (!Number.isSafeInteger(reloadAttempts) || reloadAttempts < 1) return null
     return reloadAttempts < maxReloadAttempts ? reloadAttempts + 1 : null
@@ -214,7 +242,11 @@ export class VersionWatcher {
    */
   #reloadWhenIdle(target: string, attempt: number, fresh: boolean): void {
     if (this.#reloaded) return
-    const remaining = this.options.idleMs - (this.options.now() - this.#lastActivityAt)
+    const { idleMs, brokenIdleMs, busyRecheckMs, isOpen, now } = this.options
+    const quiet = now() - this.#lastActivityAt
+    const wait = (this.#broken && !isOpen() ? brokenIdleMs : idleMs) - quiet
+    // With a script missing, look again soon: the open sheet may close.
+    const remaining = this.#broken ? Math.min(wait, busyRecheckMs) : wait
     if (remaining > 0) {
       this.schedule(() => this.#reloadWhenIdle(target, attempt, false), Math.max(remaining, 1000))
     } else if (this.options.isBusy()) {
