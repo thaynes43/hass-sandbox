@@ -25,7 +25,7 @@ function drawn(name: string, set?: string): string | undefined {
 
 test('the build draws every icon as a path with its own geometry, not through a style rule', () => {
   const weather = rules.filter(({ name }) => name?.startsWith('weather-'))
-  assert.equal(rules.length - weather.length, 90)
+  assert.equal(rules.length - weather.length, 91)
   assert.equal(weather.length, 12)
   // The source keeps its declared form; the build output carries no geometry in CSS.
   assert.match(source, /<svg viewBox="0 0 24 24" aria-hidden="true"><path data-icon=\{name\} data-set=\{set\} \/><\/svg>/)

@@ -13,6 +13,7 @@ const GROUP = 'src/views/GroupCard.svelte'
 const ALARM = 'src/views/TimerAlarm.svelte'
 const ICON = 'src/shell/Icon.svelte'
 const PHOTO = 'src/views/Photo.svelte'
+const CAROUSEL = 'src/views/Carousel.svelte'
 const DETAIL = 'src/views/Detail.svelte'
 const CAMERA = 'src/views/CameraDetail.svelte'
 const CAMERA_VIDEO = 'src/views/CameraVideo.svelte'
@@ -82,6 +83,11 @@ function previewStyle(file, owner, directive) {
   if (file === DRAW && owner.name === 'span' && classes(owner).includes('cursor')) {
     return directive === "style:left='{cursor%COLUMNS/COLUMNS*100}%'" ||
       directive === "style:top='{Math.floor(cursor/COLUMNS)/6*100}%'"
+  }
+  // The carousel moves whole slides and their track, by transform and translate alone.
+  if (file === CAROUSEL && owner.name === 'span') {
+    return (classes(owner).includes('deck-track') && directive === "style:transform='translateX({x*100}%)'") ||
+      (classes(owner).includes('deck-slide') && directive === "style:translate='{place(slide)*100}%'")
   }
   if (file === COUNTDOWN_EDITOR && owner.name === 'div' && classes(owner).includes('caption')) {
     return ["style:top={draft.style.titlePosition+'%'}", "style:top={draft.style.position+'%'}",
@@ -475,13 +481,18 @@ function inspectHome(files, components, scripts, report) {
           name === 'img' && ++photos === 1 &&
           attr(node, 'src').length === 1 && attr(node, 'src')[0].expression?.name === 'url' &&
           node.attributes.every((item) => ['class', 'src', 'alt', 'decoding', 'onerror'].includes(item.name))
+        // One image per slide, from an object URL that fetchPicture made. It is not draggable,
+        // so a finger moves the slide, and it reports when it is decoded or cannot be.
+        const slide = file === CAROUSEL && name === 'img' && ++photos === 1 && component.source.includes(
+          '{@const url = slide.src && held[slide.src]}') && compact(component.source.slice(node.start, node.end)) ===
+          "<imgsrc={url}alt=''decoding='sync'draggable='false'onerror={()=>fail(slide.src!)}onload={(event)=>voiddecoded(event,slide.key)}/>"
         // Allow only the source-less video controlled by the camera driver.
         const video = file === CAMERA_VIDEO && name === 'video' && ++videos === 1 &&
           component.source.slice(node.start, node.end) ===
             "<video bind:this={video} muted playsinline class:playing={phase === 'playing'}></video>"
         const assistant = file === MUSIC_ASSISTANT && name === 'iframe' && ++musicFrames === 1 &&
           musicFrame(component, node, parents)
-        if (!frame && !video && !assistant && !allowed.has(name) && !editorField(file, node, name)) complain(file, `unsupported <${name}>`)
+        if (!frame && !slide && !video && !assistant && !allowed.has(name) && !editorField(file, node, name)) complain(file, `unsupported <${name}>`)
         if ((name === 'svg' || name === 'path') && file !== ICON) complain(file, `unsupported <${name}> outside the icon component`)
         if (file === ENTRY && name === 'script') {
           const src = attr(node, 'src')
@@ -689,6 +700,23 @@ function inspectTimers(scripts, components, report) {
       compact(stop?.body?.getText() ?? '') === '{clearTimeout(timer)start=undefined}'
   }
 
+  // A slide glides once per turn or spring back: one transform, at most 280 ms, never repeated.
+  function carouselGlide(node, owner) {
+    if (owner?.name?.getText() !== 'glide' || compact(node.getText()) !==
+        "track?.animate({transform:[from,to].map((part)=>`translateX(${part*100}%)`)},{duration:still?0:280,easing:'cubic-bezier(.2,.7,.3,1)'})") return false
+    const still = owner.body.statements.filter(ts.isVariableStatement).flatMap(step => [...step.declarationList.declarations])
+      .find(item => item.name.getText() === 'still')
+    return compact(still?.initializer?.getText() ?? '') === "globalThis.matchMedia('(prefers-reduced-motion:reduce)').matches"
+  }
+
+  // A missing picture is asked for again, more slowly each time and never faster than once a second.
+  function carouselRetry(node, owner, tree) {
+    const delays = variable(tree, 'RETRY_MS')
+    return owner?.name?.getText() === 'fail' && compact(node.getText()) === 'setTimeout(()=>forget([src]),RETRY_MS[count])' &&
+      delays && ts.isArrayLiteralExpression(delays) && delays.elements.length === 4 &&
+      delays.elements.every((item, index, all) => numeric(item) >= 1000 && (!index || numeric(item) > numeric(all[index - 1])))
+  }
+
   // The player has two watchdog arms, one delayed restart and a one-shot
   // stop at the original deadline. Check their actual delays and callbacks.
   function cameraTimer(node, owner) {
@@ -734,7 +762,8 @@ function inspectTimers(scripts, components, report) {
       const [callback, delay] = node.arguments
       const delayText = delay ? compact(delay.getText()) : ''
       if (callee === 'animate' && !ts.isIdentifier(node.expression)) {
-        complain(file, 'unreviewed Web Animation API call')
+        if (file === CAROUSEL && carouselGlide(node, owner)) exception(file, 'carousel glide')
+        else complain(file, 'unreviewed Web Animation API call')
       }
       if (file === VERSION && node.expression.getText() === 'this.schedule') {
         const knownDelay = new Set(['pollMs', 'Math.min(wait,pollMs)', 'Math.max(remaining,1000)', 'this.options.busyRecheckMs'])
@@ -764,6 +793,8 @@ function inspectTimers(scripts, components, report) {
           exception(file, 'version scheduling adapter')
         } else if (knownTimeout && file === ROOM_GESTURES && roomHold(node, owner)) {
           exception(file, 'room tile hold')
+        } else if (knownTimeout && file === CAROUSEL && carouselRetry(node, owner, node.getSourceFile())) {
+          exception(file, 'carousel retry')
         } else if (!(knownTimeout && file === CAMERA_DRIVER && cameraTimer(node, owner))) {
           let ms = numeric(delay)
           if (knownTimeout && file === RUNTIME && delayText === 'MIN_REPORT_INTERVAL_MS') ms = reportInterval
@@ -802,7 +833,8 @@ function inspectTimers(scripts, components, report) {
     })
   }
   for (const key of ['aligned display clock', 'reconnect backoff', 'version scheduling adapter',
-    'camera startup watchdog', 'camera progress watchdog', 'camera retry', 'camera deadline', 'room tile hold']) {
+    'camera startup watchdog', 'camera progress watchdog', 'camera retry', 'camera deadline', 'room tile hold',
+    'carousel glide', 'carousel retry']) {
     if (!seen.has(key)) complain('client', `missing coverage of ${key}`)
   }
   if (sites === 0) complain('client', 'no timer sites inspected')

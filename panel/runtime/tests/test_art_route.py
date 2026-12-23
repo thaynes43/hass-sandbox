@@ -135,8 +135,8 @@ def test_published_art_is_read_only_for_admitted_same_origin_home(
             denied = client.get(poster, headers=GOOD)
             assert denied.status_code == 403 and not denied.content and denied.headers["cache-control"] == "no-store"
             assert client.post("/activate", data={"token": DISPLAY_TOKEN}, headers={"Origin": ORIGIN}).status_code == 303
-            # Admitted, but no display has Home open yet: nothing is published.
-            assert client.get(poster, headers=GOOD).status_code == 404
+            # Admitted, but no display has Home open yet: nothing is published, which is not the end of the picture.
+            assert client.get(poster, headers=GOOD).status_code == 503
             with client.websocket_connect(SOCKET, headers={"Origin": ORIGIN}) as ws:
                 ws.send_json({"type": "hello", "version": 1, "viewId": "home", "requestId": "hello"})
                 snapshot(ws, "hello")
@@ -179,14 +179,14 @@ def test_published_art_is_read_only_for_admitted_same_origin_home(
                 assert "access-control-allow-origin" not in ok.headers and "location" not in ok.headers
                 assert "etag" not in ok.headers and "last-modified" not in ok.headers
                 assert len(ok.content) <= 48_000 and b"SyntheticCam" not in ok.content
-                assert Image.open(io.BytesIO(ok.content)).size == (200, 300)
+                assert Image.open(io.BytesIO(ok.content)).size == (320, 480)
                 assert client.get(poster, headers=GOOD).content == ok.content
 
-                for url in (notice, countdown):
+                for url, size, most in ((notice, (480, 300), 48_000), (countdown, (880, 320), 64_000)):
                     other = client.get(url, headers=GOOD)
                     assert other.status_code == 200 and other.headers["content-type"] == "image/jpeg"
                     im = Image.open(io.BytesIO(other.content))
-                    assert im.format == "JPEG" and im.size == (480, 300) and len(other.content) <= 48_000
+                    assert im.format == "JPEG" and im.size == size and len(other.content) <= most
                 # Each image is read once, from /local only, with no credentials.
                 assert [path for path, _ in fetched] == [POSTER, NOTICE, COUNTDOWN]
                 for _, sent in fetched:
@@ -204,13 +204,14 @@ def test_published_art_is_read_only_for_admitted_same_origin_home(
                 # A room keeps the same entity subscribed, but art is for an open Home only.
                 ws.send_json({"type": "view", "viewId": "rooms/shed", "requestId": "shed"})
                 snapshot(ws, "shed")
-                assert client.get(notice, headers=GOOD).status_code in (404, 429)
+                assert client.get(notice, headers=GOOD).status_code in (503, 429)
                 ws.send_json({"type": "view", "viewId": "home", "requestId": "back"})
                 snapshot(ws, "back")
                 assert client.get(notice, headers=GOOD).status_code == 200
             # Closing the socket ends Home demand.
-            assert client.get(notice, headers=GOOD).status_code in (404, 429)
-            assert len(fetched) <= 6
+            assert client.get(notice, headers=GOOD).status_code in (503, 429)
+            # Home closing costs no picture its cached copy.
+            assert [path for path, _ in fetched] == [POSTER, NOTICE, COUNTDOWN, POSTER]
 
     async def exercise() -> None:
         async with serve(synthetic_ha, "127.0.0.1", 0, process_request=http) as server:
@@ -228,9 +229,9 @@ def test_lan_art_requires_ingress_identity(config: Path, monkeypatch: pytest.Mon
     url = f"/assets/art/{_rev(POSTER)}"
     assert client.get(url, headers=GOOD).status_code == 403
     assert client.get(url, headers={**GOOD, "X-Forwarded-For": "192.168.1.9"}).status_code == 403
-    # Admitted but nothing published (upstream unavailable): not found, no bytes.
+    # Admitted but nothing published (upstream unavailable): try again later, no bytes.
     r = client.get(url, headers={**GOOD, "X-Forwarded-For": "192.168.1.2"})
-    assert r.status_code == 404 and not r.content and r.headers["cache-control"] == "no-store"
+    assert r.status_code == 503 and not r.content and r.headers["cache-control"] == "no-store"
     statuses = [client.get(url, headers=GOOD).status_code for _ in range(40)]
     assert statuses[-1] == 429  # repeated denials are clamped
 
@@ -240,4 +241,4 @@ def test_art_is_refused_while_the_reference_module_is_absent(config: Path, monke
     client = TestClient(create_app(), base_url=ORIGIN, follow_redirects=False)
     client.cookies.set("panel_session", DISPLAY_TOKEN)
     r = client.get(f"/assets/art/{_rev(POSTER)}", headers=GOOD)
-    assert r.status_code == 404 and not r.content
+    assert r.status_code == 503 and not r.content
