@@ -1,10 +1,20 @@
-import { faultText } from './notice-control.ts'
 import type { Notice } from './notice-view.ts'
 
+const FAULTS: Readonly<Record<string, string>> = {
+  conflict: 'The display changed first, so nothing was sent.',
+  unconfirmed: 'Not confirmed. Check the notices before you try again.',
+  busy: 'Another display is changing this. Try again in a moment.',
+}
+
+export function faultText(error: unknown): string {
+  const code = error instanceof Error ? error.message : ''
+  return Object.hasOwn(FAULTS, code) ? FAULTS[code] : 'Not available right now.'
+}
+
 /**
- * The shared controls of Home's Notifications card, loaded with the first press on a control
- * display. Requests go one at a time, in order. The server checks each against the
- * publisher's current list and permissions, and nothing here repeats one.
+ * What Home's Notifications card does on every display. A control display loads this with the
+ * first tap that needs it. Requests go one at a time, in order. The server checks each against
+ * the publisher's current list and permissions, and nothing here repeats one.
  */
 export function noticeTile(request: (body: Record<string, unknown>) => Promise<unknown>) {
   let queue: Promise<unknown> = Promise.resolve()

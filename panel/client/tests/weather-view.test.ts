@@ -3,7 +3,6 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { posix as path } from 'node:path'
 import test from 'node:test'
 import { iconBuild } from '../icon-sprite.ts'
-import { keyStep } from '../src/core/notice-view.ts'
 import { ReadOnlyPanelSession } from '../src/core/session.ts'
 import { staleNotice } from '../src/core/status.ts'
 import { attributeRows } from '../src/core/attribute-rows.ts'
@@ -427,8 +426,8 @@ test('weather keeps one native tap and keyboard target, with Back and Close in d
   assert.match(card, /<button\s+type="button"[^>]*onclick=\{tap\}/)
   assert.match(card, /if \(\$arrange.on\) pickGroup\(group\)\s+else open\(event.target, face\)/)
   assert.match(card, /if \(entries.length > 0\) detail.set\(\{ title: label, group \}\)/)
-  assert.match(card, /if \(!step \|\| mark === undefined \|\| \$arrange.on\) return/)
-  for (const key of ['Enter', ' ']) assert.equal(keyStep({ key }), 0)
+  // The card itself turns nothing. Swipes and arrow keys belong to the picture cards.
+  assert.doesNotMatch(card, /onkeydown|swipeStep|keyStep/)
   const sheet = source('src/views/Detail.svelte')
   assert.match(sheet, /homeGroup === 'weather' && WeatherDetail && entries\.length\}\s*<WeatherDetail \{entries\} now=\{\$now\}/)
   assert.match(sheet, /data-testid="back" data-sheet-close/)

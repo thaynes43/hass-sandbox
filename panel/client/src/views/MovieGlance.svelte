@@ -1,57 +1,132 @@
 <script lang="ts">
-  import type { movieGlance, MovieRow } from '../core/movie-view.ts'
+  import { untrack } from 'svelte'
+  import { titlesShown, type movieGlance, type MovieRow, type Shelf } from '../core/movie-view.ts'
   import { keyStep } from '../core/notice-view.ts'
+  import { artOf, posters } from '../core/posters.ts'
   import Icon from '../shell/Icon.svelte'
-  import { detail } from '../shell/runtime.ts'
-  import Photo from './Photo.svelte'
+  import { detail, foreground, session, themeOpen } from '../shell/runtime.ts'
+  import Poster from './Poster.svelte'
 
-  let { movies, room, count, press, release, cancel, turn, select, 'data-testid': hook }: {
+  let { movies, room, count, hold, 'data-testid': hook }: {
     movies: NonNullable<ReturnType<typeof movieGlance>>
     room: number
     count: number
-    press: (event: globalThis.TouchEvent) => void
-    release: (event: globalThis.TouchEvent) => void
-    cancel: () => void
-    turn: (step: number, event: { cancelable: boolean; preventDefault(): void }) => void
-    select: (label: string) => void
+    /** Keeps this shelf for a while. The shelves take turns again after it. */
+    hold: (label: string) => void
     'data-testid': string
   } = $props()
 
-  function show(movie?: MovieRow) {
+  const live = session.state
+  const { held } = posters
+  const show = $derived(titlesShown(room))
+  const first = (shelf: Shelf) => room > 2 ? artOf(shelf.rows ?? [], 0, show) : []
+
+  // The clock names the next shelf. The one on screen stays until the next one's posters are here,
+  // so a turn never shows an empty row. A shelf the reader chose shows at once.
+  let on = ''
+  const shelf = $derived.by(() => {
+    const next = movies.shelf
+    const stay = movies.held || first(next).every(art => $held.has(art)) ? undefined : movies.shelves.find(({ id }) => id === on)
+    on = (stay ?? next).id
+    return stay ?? next
+  })
+  const rows = $derived(shelf.rows ?? [])
+
+  // The row scrolls natively, so the posters follow the finger. `at` is the first title in view.
+  let row = $state.raw<globalThis.HTMLDivElement>()
+  let at = $state.raw(0)
+  let aim = 0
+  // Compared by value: the shelf itself is a new object at every tick of the clock.
+  const id = $derived(shelf.id)
+  $effect.pre(() => {
+    void id
+    at = aim = 0
+  })
+  // A liked title moves to the front. The browser stays with the poster it was on, which would leave
+  // the new first one out of sight, so a row at its start is put back there. So is one nobody holds.
+  const lead = $derived(rows[0]?.title)
+  $effect(() => {
+    void lead
+    if (!movies.held || !untrack(() => at)) row?.scrollTo({ left: aim = 0, behavior: movies.held ? 'instant' : 'smooth' })
+  })
+  function go(step: number) {
+    hold(shelf.label)
+    aim = Math.max(0, Math.min(rows.length - show, aim + step * show))
+    // It comes to rest on the tile nearest to this.
+    if (row) row.scrollTo({ left: aim / rows.length * row.scrollWidth, behavior: 'smooth' })
+  }
+
+  // This page and the next one first, then the first page of every other shelf, ready for its turn.
+  const me = {}
+  $effect(() => posters.want(me, $foreground && !$themeOpen && $live.phase === 'live' && $live.available && !$live.stale && room > 2
+    ? [...artOf(rows, at, show * 2), ...movies.shelves.flatMap(first)] : []))
+  $effect(() => () => posters.want(me, []))
+  $effect(() => { if ($live.denied) posters.clear() })
+
+  function open(movie?: MovieRow) {
     detail.set({ title: 'Media & Movies', group: 'movies', movie })
+  }
+
+  // The question names one title and takes the row's place. It closes when that title or its shelf goes.
+  // A display without grants only looks.
+  const may = $derived(room > 2 && 'grants' in $live && Array.isArray($live.grants) && $live.grants.length > 0)
+  const name = (movie: MovieRow) => shelf.id + movie.year + '/' + movie.title
+  let asked = $state.raw('')
+  const asking = $derived(rows.find(row => name(row) === asked))
+  let Dismiss = $state.raw<typeof import('./MovieDismiss.svelte').default>()
+  $effect(() => { if (!movies.held) asked = '' })
+  function ask(movie: MovieRow) {
+    hold(shelf.label)
+    asked = name(movie)
+    void import('./MovieDismiss.svelte').then(module => Dismiss = module.default, () => asked = '')
   }
 </script>
 
 <div class="card group cinema" data-testid="group-movies" data-slot="home.movies" data-count={count}
-  role="presentation" tabindex="-1" onkeydown={event => turn(keyStep(event), event)}
-  ontouchstart={press} ontouchend={release} ontouchcancel={cancel}>
-  <div class="reel" class:compact={room <= 2} data-testid={hook}>
+  role="presentation" tabindex="-1" onpointerdown={() => hold(shelf.label)}
+  onclick={event => { if (!(event.target as globalThis.Element).closest('button, .ask')) open() }}
+  onkeydown={event => {
+    const step = keyStep(event)
+    if (!step) return
+    event.preventDefault()
+    go(step)
+  }}>
+  <div class="reel" class:compact={room < 3} data-testid={hook}>
     {#if room > 2}
       <div class="browsing">
-        <button type="button" class="browse" aria-label="All movies and shows" onclick={() => show()}>Media &amp; Movies</button>
-        {#if movies.pages > 1}
-          <button type="button" class="page" aria-label="Previous titles" disabled={!movies.page} onclick={event => turn(-1, event)}><Icon name="back" /></button>
-          <button type="button" class="page" aria-label="Next titles" disabled={movies.page === movies.pages - 1} onclick={event => turn(1, event)}><Icon name="next" /></button>
+        <button type="button" class="browse head" aria-label="All movies and shows" onclick={() => open()}>
+          <span class="badge tint"><Icon name="movies" /></span><span class="title">Media &amp; Movies</span>
+        </button>
+        {#if rows.length > show}
+          <button type="button" class="page" aria-label="Previous titles" disabled={!at} onclick={() => go(-1)}><Icon name="back" /></button>
+          <button type="button" class="page" aria-label="Next titles" disabled={at + show >= rows.length} onclick={() => go(1)}><Icon name="next" /></button>
         {/if}
       </div>
     {/if}
-    <div class="titles">
-      {#each movies.rows as row (row.year + '/' + row.title)}
-        <button type="button" class="reading" onclick={() => show(row)}>
-          {#if room > 2}
-            <span class="cover" aria-hidden="true">
-              {#if row.art}<Photo art revision={row.art} />{/if}
-            </span>
-          {/if}
-          <span class="caption"><span>{row.title}</span><span>{row.details?.subtitle}</span></span>
-        </button>
-      {/each}
-    </div>
+    {#key shelf.id}
+      <div class="titles" class:three={show === 3} class:one={show === 1} bind:this={row}
+        onscroll={() => { if (row) at = Math.round(row.scrollLeft / row.scrollWidth * rows.length) }}
+        onscrollend={() => aim = at}>
+        {#each rows as movie (movie.year + '/' + movie.title)}
+          <div class="tile">
+            <button type="button" class="reading" onclick={() => open(movie)}>
+              {#if room > 2}<Poster revision={movie.art} />{/if}
+              <span class="caption"><span>{movie.title}</span>{#if movie.details?.subtitle}<span>{movie.details.subtitle.replace('Added ', '')}</span>{/if}</span>
+              {#if movie.details?.liked}<span class="heart" role="img" aria-label="Liked"><Icon name="heart" /></span>{/if}
+            </button>
+            {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && may}
+              <button type="button" class="hide" aria-label="Dismiss {movie.title}" data-testid="movie-tile-dismiss" onclick={() => ask(movie)}><Icon name="close" /></button>
+            {/if}
+          </div>
+        {/each}
+      </div>
+    {/key}
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && may && Dismiss && asking}<Dismiss movie={asking} close={() => asked = ''} />{/if}
     {#if room > 2}
       <div class="tabs">
-        {#each movies.shelves as shelf (shelf.id)}
-          <button type="button" aria-label={shelf.label} aria-pressed={shelf.label === movies.label}
-            onclick={() => select(shelf.label)}><Icon name={shelf.icon} />{shelf.tab}</button>
+        {#each movies.shelves as each (each.id)}
+          <button type="button" aria-label={each.label} aria-pressed={each.id === shelf.id}
+            onclick={() => hold(each.label)}><Icon name={each.icon} />{each.tab}</button>
         {/each}
       </div>
     {/if}
@@ -59,24 +134,26 @@
 </div>
 
 <style>
-  .group.cinema { padding: 0 .85em clamp(4px, 2vh - 10px, 12px); }
+  .group.cinema { padding-block: 0 clamp(4px, 2vh - 10px, 12px); }
   .reel {
     display: grid;
     height: 100%;
     min-height: 0;
-    grid-template: clamp(30px, 5vh - 5px, 50px) minmax(0, 1fr) clamp(39px, 4.35vh, 48px) / minmax(0, 1fr);
+    grid-template: calc(var(--pad) + var(--badge) + 8px) minmax(0, 1fr) clamp(39px, 4.35vh, 48px) / minmax(0, 1fr);
   }
   .reel button { min-width: 0; min-height: 0; }
-  .browsing, .browse, .tabs, .tabs button, .titles { display: flex; }
-  .browse, .tabs button {
+  .browsing, .tabs, .tabs button, .titles { display: flex; }
+  /* The row reaches the top of the card for the touch, with its heading at the usual inset. */
+  .browsing > button { padding: var(--pad) 0 8px; }
+  .browse { flex: 1; gap: 8px; }
+  .tabs button {
     flex: 1;
     align-items: center;
     gap: .35em;
     font-weight: 650;
     text-transform: uppercase;
   }
-  .browse { font-size: max(11px, .75em); color: var(--muted); letter-spacing: .12em; }
-  .page { display: grid; place-items: center; flex: none; width: 44px; }
+  .page { display: grid; place-items: center end; flex: none; width: 48px; }
   .page :global(svg) {
     width: clamp(23px, 2.7vh, 30px);
     height: auto;
@@ -87,57 +164,62 @@
   }
   .page:disabled { visibility: hidden; }
 
-  /* A short shelf keeps the same portrait proportions as a full one. */
-  .titles { container-type: size; gap: .4em; align-items: center; justify-content: center; }
-  .cinema .titles .reading {
-    --caption: clamp(31px, 3.15vh, 38px);
-    flex: 1;
-    height: 100%;
-    max-height: calc(50cqw + var(--caption));
-    max-width: max(25%, (100cqh - var(--caption)) * .7);
+  .titles, .reel > :global(.ask) { grid-area: 2 / 1; }
+  .titles {
+    --show: 4;
+    --gap: 8px;
+    --caption: clamp(16px, 3.3vh, 36px);
+    /* As large as the row allows either way, and always a whole 2:3 poster. */
+    --print: min((100cqw - (var(--show) - 1) * var(--gap)) / var(--show), (100cqh - var(--caption)) / 1.5);
+    container-type: size;
+    gap: var(--gap);
+    justify-content: safe center;
+    overflow: auto hidden;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+    touch-action: pan-x;
+  }
+  .titles.three { --show: 3; }
+  .titles.one { --show: 1; }
+  .tile {
+    position: relative;
     display: grid;
-    grid-template: minmax(0, 1fr) var(--caption) / minmax(0, 1fr);
-    gap: 0;
-    overflow: hidden;
-    color: white;
-    background: #0a0a0ecc;
-    border-radius: 8px;
-    font-size: max(12px, .71em);
-    font-weight: 600;
+    align-content: center;
+    flex: 0 0 calc((100% - (var(--show) - 1) * var(--gap)) / var(--show));
+    scroll-snap-align: start;
   }
-  .cover {
+  .cinema .tile .reading { position: relative; display: block; width: 100%; font-size: max(12px, .71em); }
+  .reading > :global(.print) { width: var(--print); margin: auto; }
+  /* Two whole lines: a title and its date or age, or a title alone on both. The sheet has the full text. */
+  .caption { display: block; height: var(--caption); padding: 4px 2px 0; line-height: 1.2; overflow: hidden; text-align: center; }
+  .caption span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .caption span:first-child { font-weight: 600; }
+  .caption span + span { font-size: 12px; color: var(--muted); }
+  .caption span + span::first-letter { text-transform: uppercase; }
+  @media (min-width: 1551px) {
+    .caption span:only-child { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; }
+  }
+  .heart { position: absolute; top: 5px; left: calc((100% - var(--print)) / 2 + 5px); color: #ff4d4f; }
+  .heart :global(svg) { display: block; width: 20px; height: 20px; fill: currentColor; stroke: #0008; stroke-width: 1; }
+  /* The cross is small, its touch area is not. */
+  .hide {
+    position: absolute;
+    top: 0;
+    right: calc((100% - var(--print)) / 2);
     display: grid;
-    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-    place-items: center;
-    height: 100%;
-    background: var(--high);
-    color: var(--primary);
-    font-size: 2em;
+    place-items: start end;
+    width: min(48px, var(--print) * .55);
+    height: 48px;
+    padding: 4px;
   }
-  .cover:empty { background: linear-gradient(140deg, var(--high), var(--surface)); }
-  .cover :global(img) { width: 100%; height: 100%; object-fit: cover; border-radius: 0; }
-  /* The title gets the second caption line whenever it needs one. */
-  .caption { line-height: 1.1; padding-inline: .35em; overflow: hidden; max-height: 2.2em; }
-  .caption span:first-child {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
-    white-space: normal;
-    overflow-wrap: anywhere;
-    overflow: hidden;
-  }
-  .caption span + span {
-    display: block;
-    font: 400 .88em/1.2 var(--font);
-    color: #ccd2df;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  @container (height < 150px) {
-    .cinema .titles .reading { --caption: 27px; font-size: 11px; }
-  }
+  .hide :global(svg) { width: 24px; height: 24px; padding: 6px; border-radius: 50%; background: #000a; color: #fffd; stroke-width: 3; }
+  .hide:active :global(svg) { background: #b3363e; }
+
+  .compact { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+  /* The question stands in for the row, which nobody can reach meanwhile. */
+  .titles:has(~ :global(.ask)) { visibility: hidden; }
+  .compact .titles { grid-row: 1; --print: 100%; }
 
   .tabs {
     gap: .25em;
@@ -157,17 +239,15 @@
   :global(path[data-icon='plex']) { stroke: none; fill: currentColor; }
   @media (max-width: 1550px) {
     .tabs button { flex-direction: column; gap: 1px; }
+    /* Room for one line. */
+    .caption span + span { display: none; }
+    .hide { padding: 3px; }
+    .hide :global(svg) { width: 20px; height: 20px; padding: 5px; }
   }
 
-  /* The smallest places show a single title. Music fits the controls but no art. */
-  .compact { grid-template-rows: minmax(0, 1fr); }
+  /* Music's place fits the controls but no art. */
   :global([data-place='1']) .reel { grid-template-rows: repeat(3, minmax(0, 1fr)); }
   :global([data-place='1']) .tabs { margin: 0; }
-  :global([data-place='1']) .cover { display: none; }
-  .cinema .compact .reading, :global([data-place='1']) .cinema .titles .reading {
-    grid-template-rows: 1fr;
-    max-width: none;
-    background: none;
-    color: inherit;
-  }
+  :global([data-place='1']) .titles { --print: 100%; }
+  :global([data-place='1']) .tile :global(:is(.print, .heart, .hide)) { display: none; }
 </style>

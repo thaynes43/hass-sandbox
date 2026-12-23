@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { readSchool } from '../src/core/school-wire.ts'
 import { readView } from '../src/core/view-model.ts'
 
 const meal = { date: '2026-12-15', title: 'North', text: 'Soup', status: 'normal' }
 const entry = { label: 'School', group: 'lunch', kind: 'sensor', state: 'Current menu', attributes: {} }
 function days(schoolDays: unknown, changes = {}) {
-  return readView('home', { menu: { ...entry, ...changes, schoolDays } }).entries[0].schoolDays
+  return readSchool(readView('home', { menu: { ...entry, ...changes, schoolDays } }).entries[0]).schoolDays
 }
 
 test('school details keep only the approved display fields and status for this group', () => {
@@ -25,7 +26,7 @@ test('a malformed optional week cannot break or replace the Home summary', () =>
     null, [], {}, [null], Array(29).fill(meal), [{ ...meal, date: '2026-02-29' }],
     [{ ...meal, text: 'A'.repeat(513) }], [{ ...meal, title: '' }], [{ ...meal, status: 'ok' }],
   ]) {
-    const [result] = readView('home', { menu: { ...entry, schoolDays } }).entries
+    const result = readSchool(readView('home', { menu: { ...entry, schoolDays } }).entries[0])
     assert.equal(result.schoolDays, undefined)
     assert.equal(result.state, entry.state)
   }
@@ -58,7 +59,7 @@ test('malformed optional schedule class lines fall back to legacy text and prese
     'English\u2028Art', 'English\u2029Art', 'English\u202eArt',
     'English\u2066Art', 'English\ud800Art', 'English\udfffArt',
   ]) {
-    const [result] = readView('home', { schedule: { ...entry, group: 'schedule', schoolDays: [{ ...meal, classLines }] } }).entries
+    const result = readSchool(readView('home', { schedule: { ...entry, group: 'schedule', schoolDays: [{ ...meal, classLines }] } }).entries[0])
     assert.deepEqual(result.schoolDays, [meal])
     assert.equal(result.state, entry.state)
     assert.equal('classLines' in result.schoolDays![0], false)

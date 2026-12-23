@@ -54,7 +54,7 @@ def test_a_bound_position_survives_missing_or_unavailable_state(yard_entities: l
     states = {} if state is None else {entity: state}
     model = project_view(load_policy(data), _VIEW, states, {entity: {"brightness": 20, "yard": 1}})
     assert model == {"lamp": {
-        "label": "Item",
+        "label": "Left Calla 3",
         "group": "lights",
         "kind": "light",
         "state": "off" if state == "off" else None,

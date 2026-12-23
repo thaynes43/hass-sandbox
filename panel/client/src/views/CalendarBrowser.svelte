@@ -8,7 +8,7 @@
     type CalendarEvent, type CalendarSource, type Page, type Range,
   } from '../core/calendar-range.ts'
   import type { CalendarSession } from '../core/calendar-session.ts'
-  import { swipeStep } from '../core/notice-view.ts'
+  import { swipeStep } from '../core/swipe.ts'
   import CalendarEditor from './CalendarEditor.svelte'
 
   let { initial, session, now, exit }: {
