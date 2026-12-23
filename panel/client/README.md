@@ -340,6 +340,8 @@ picture. A viewer gets the picture alone and never loads a neighbor.
 
 With photo settings enabled, tapping the photo or its name opens the frame and
 Immich Fetcher together on a control display.
+Any photo of the album can be chosen by its number, and the frame pauses on it. The
+fetcher names the filter of its last fetch and the photos it brought.
 The current filter stays at the top of the list with its saved position.
 Tap a filter to edit its source, people, dates, or place. Use Preferences for
 batch size, timing, favorite people, and location aliases. Playback changes
