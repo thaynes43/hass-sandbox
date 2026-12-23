@@ -952,7 +952,9 @@ class Upstream:
             if attrs is not None:
                 attrs.pop(LAST_CHANGED_MARKER, None)
         else:
-            self.attributes.setdefault(eid, {})[LAST_CHANGED_MARKER] = seconds
+            # The garage shows whole seconds. Alarm episode checks need the exact
+            # validated change time, including fractions, for rapid replacements.
+            self.attributes.setdefault(eid, {})[LAST_CHANGED_MARKER] = data["lc"] if alarm else seconds
 
     def _reported(self, eid: str, state: str | None, delta: object) -> Mapping[str, object]:
         """The target's confirmation attribute keys this event itself reported, sanitised.

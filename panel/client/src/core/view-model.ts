@@ -531,6 +531,8 @@ export interface ViewData {
   viewId: string | null
   entries: readonly Entry[]
   byGroup: Readonly<Record<string, readonly Entry[]>>
+  /** Optional room-only alarm signal. Never a room reading or a control grant. */
+  ringingSlots?: readonly number[]
   /** Top-level keys that were not valid entries for this view. */
   skipped: number
 }
@@ -582,8 +584,14 @@ export function readView(viewId: string | null, model: Model | null, cache: Entr
   const entries: Entry[] = []
   const byGroup: Record<string, Entry[]> = {}
   let skipped = 0
+  let ringingSlots: number[] | undefined
   for (const key of Object.keys(model).sort()) {
     const raw = model[key]
+    if (room && key === 'ringingSlots' && Array.isArray(raw) && raw.length <= 3 &&
+        raw.every(slot => slot === 1 || slot === 2 || slot === 3) && new Set(raw).size === raw.length) {
+      ringingSlots = raw
+      continue
+    }
     // A value object belongs to one key of one model, so its parse can be kept.
     let entry = isModel(raw) ? cache.get(raw) : undefined
     if (entry === undefined) {
@@ -608,7 +616,7 @@ export function readView(viewId: string | null, model: Model | null, cache: Entr
       entries[entries.indexOf(date)] = heartbeat
     }
   }
-  return { viewId, entries, byGroup, skipped }
+  return { viewId, entries, byGroup, skipped, ...(ringingSlots && { ringingSlots }) }
 }
 
 export type Tone = 'on' | 'idle' | 'na'

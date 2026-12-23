@@ -1,4 +1,5 @@
 import type { StorageLike } from './layout.ts'
+import type { SessionState } from './session.ts'
 import { bannerText } from './status.ts'
 import { writable, type Readable } from './store.ts'
 import { timerBoard } from './timer-view.ts'
@@ -22,6 +23,8 @@ export interface Chime {
   readonly status: Readable<ChimeStatus>
   /** Turns the sound on or off, or tries again while it is blocked. Call it from a tap. */
   tap(): void
+  /** A Stop tap cuts off the current sound. Only a live reading ends the alarm. */
+  quiet(slot: number): void
   /** The rings sounding now, or null while that is not known: then it is silent. */
   rings(keys: readonly string[] | null): void
 }
@@ -35,7 +38,7 @@ export interface ChimeOptions {
 }
 
 /** A soft C6-E6-G6 bell, about 1.8 s: the kitchen card's own. */
-function bell(context: AudioContext): void {
+function bell(context: AudioContext): GainNode {
   const master = context.createGain()
   master.gain.value = VOLUME
   master.connect(context.destination)
@@ -55,6 +58,7 @@ function bell(context: AudioContext): void {
       tone.stop(at + 1.45)
     }
   })
+  return master
 }
 
 export function createChime({ audio, storage, touches, now = Date.now }: ChimeOptions): Chime {
@@ -74,7 +78,13 @@ export function createChime({ audio, storage, touches, now = Date.now }: ChimeOp
 
   const audible = () => wanted && context?.state === 'running'
   const due = () => known?.some((key) => now() - (since.get(key) ?? now()) < MAX_RING_MS) ?? false
+  let playing: GainNode | null = null
+  const cut = () => {
+    playing?.disconnect()
+    playing = null
+  }
   const hush = () => {
+    cut()
     if (timer) clearTimeout(timer)
     timer = null
   }
@@ -82,7 +92,8 @@ export function createChime({ audio, storage, touches, now = Date.now }: ChimeOp
     timer = null
     if (!audible() || !context || !due()) return
     sample = false
-    bell(context)
+    cut()
+    playing = bell(context)
     timer = setTimeout(beat, 5000)
   }
   function listen(on: boolean): void {
@@ -103,7 +114,8 @@ export function createChime({ audio, storage, touches, now = Date.now }: ChimeOp
     // Someone just turned it on: one bell says it works.
     if (next === 'on' && sample && context) {
       sample = false
-      bell(context)
+      cut()
+      playing = bell(context)
     }
   }
   function unlock(): void {
@@ -130,7 +142,7 @@ export function createChime({ audio, storage, touches, now = Date.now }: ChimeOp
         void context?.suspend().catch(() => {})
       } else {
         wanted = true
-        sample = true
+        sample = !due()
       }
       try {
         storage?.setItem(CHIME_KEY, wanted ? 'on' : 'off')
@@ -138,33 +150,49 @@ export function createChime({ audio, storage, touches, now = Date.now }: ChimeOp
       unlock()
       settle()
     },
+    quiet(slot) {
+      if (known?.length === 1 && known[0] === String(slot)) cut()
+    },
     rings(keys) {
       known = keys
-      if (keys) {
-        for (const key of [...since.keys()]) if (!keys.includes(key)) since.delete(key)
-        for (const key of keys) if (!since.has(key)) since.set(key, now())
+      if (!keys) {
+        // Mute even notes already scheduled in Web Audio. Keep the next beat
+        // during a brief view change so a rapid return cannot double the bell.
+        cut()
+        sample = false
+        return
       }
+      for (const key of [...since.keys()]) if (!keys.includes(key)) since.delete(key)
+      if (keys.length && !since.size) hush()
+      for (const key of keys) if (!since.has(key)) since.set(key, now())
       if (!due()) hush()
       else if (!timer) beat()
     },
   }
 }
 
+type Link = Parameters<typeof bannerText>[0] & Pick<SessionState, 'viewId' | 'requestedViewId' | 'epoch' | 'grants'>
 export interface ChimePage {
-  view: Readable<ViewData>
-  session: { state: Readable<Parameters<typeof bannerText>[0]> }
+  view: { get(): ViewData }
+  session: { state: Readable<Link> }
   storage: () => StorageLike | null
 }
 
-/** The slots ringing now, or null while Home is not the live view: old readings make no sound. */
-export function ringing(view: ViewData, link: Parameters<typeof bannerText>[0]): string[] | null {
-  if (view.viewId !== 'home' || bannerText(link)) return null
-  return timerBoard(view.byGroup.timers ?? [], 0).rows.filter(({ status }) => status === 'ringing').map(({ key }) => key)
+/** Identical slot keys across views keep one cadence and one ten-minute limit.
+ * Only a wall receives the room projection. Never consult retained Home data. */
+export function ringing(view: ViewData, link: Link): string[] | null {
+  if (bannerText(link) || link.epoch === null || !view.viewId ||
+    view.viewId !== link.viewId || view.viewId !== link.requestedViewId) return null
+  if (view.viewId.startsWith('rooms/')) return view.ringingSlots?.map(String) ?? []
+  if (view.viewId !== 'home' || !link.grants?.length) return null
+  return timerBoard(view.byGroup.timers ?? [], 0).rows
+    .filter(({ status, timer }) => status === 'ringing' && timer.state === 'idle')
+    .map(({ slot }) => String(slot))
 }
 
 let page: Chime | null = null
 
-/** The page's one chime. It follows Home for as long as the page lasts, whatever sheet is open. */
+/** The page's one chime. It follows the current snapshot, whatever sheet is open. */
 export function pageChime({ view, session, storage }: ChimePage): Chime {
   if (page) return page
   const chime = createChime({
@@ -178,18 +206,8 @@ export function pageChime({ view, session, storage }: ChimePage): Chime {
     storage: storage(),
     touches: window,
   })
-  let shown: ViewData | null = null
-  let link: Parameters<typeof bannerText>[0] | null = null
-  const follow = () => {
-    if (shown && link) chime.rings(ringing(shown, link))
-  }
-  view.subscribe((next) => {
-    shown = next
-    follow()
-  })
-  session.state.subscribe((next) => {
-    link = next
-    follow()
-  })
+  // The shell sets view synchronously before this subscriber runs. Reading
+  // both here avoids briefly pairing a new model with the previous admission.
+  session.state.subscribe(link => chime.rings(ringing(view.get(), link)))
   return (page = chime)
 }

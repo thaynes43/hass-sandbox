@@ -2,7 +2,7 @@ import { writable, type Readable } from './store.ts'
 import type { TimerSlot, TimerSlotView } from './timer-view.ts'
 
 /**
- * The kitchen timer buttons on the detail board: +1 min, a two-tap cancel and
+ * The kitchen timer buttons on Home and the detail board: +1 min, a two-tap cancel and
  * stop. Every press names the run of the timer it was made for, and the gateway
  * judges it again. Nothing here changes what a timer shows: that is always the
  * reported state. A press is sent once, and never again by itself.
@@ -16,6 +16,8 @@ const READ_TRIES = 7
 export interface SlotControls {
   /** The buttons that take a press now. */
   ops: readonly TimerOp[]
+  /** Capture this handle at pointer/key down. Replacing a ring invalidates it. */
+  stop?: () => void
   /** The next Cancel tap is sent. */
   armed: boolean
   /** The press on its way, until the gateway answers. */
@@ -41,6 +43,7 @@ export interface TimerControlsOptions {
   /** The epoch now. A sheet from an earlier one sends nothing. */
   current: () => number | undefined
   request: (epoch: number, body: Record<string, unknown>) => Promise<unknown>
+  onStop?: (slot: TimerSlot) => void
   now?: () => number
 }
 
@@ -77,6 +80,7 @@ export function readGrants(reply: unknown): Grants | null {
     if (state !== null && typeof state !== 'string') return null
     if (episode !== null && (typeof episode !== 'string' || !/^[0-9a-f]{32}$/.test(episode))) return null
     if (actions.length > 0 && episode === null) return null
+    if (actions.some(op => op === 'stop' ? state !== 'ringing' : state !== 'active' && state !== 'paused')) return null
     grants[at] = { state, episode, ops: actions as TimerOp[] }
   }
   return grants as Grants
@@ -90,12 +94,12 @@ function reported({ timer, ring, status }: TimerSlotView): string {
 
 const quiet = (): SlotControls => ({ ops: [], armed: false, sending: null, note: '' })
 
-export function createTimerControls({ epoch, current, request, now = Date.now }: TimerControlsOptions): TimerControls {
+export function createTimerControls({ epoch, current, request, onStop, now = Date.now }: TimerControlsOptions): TimerControls {
   let mode: TimerControlsView['mode'] = epoch === undefined ? 'view' : 'loading'
   let live: Partial<Record<TimerSlot, { status: string; report: string }>> = {}
   let grants: Grants | null = null
   /** The report each slot had when `grants` was asked for. A later one is not covered by it. */
-  let asked: Partial<Record<TimerSlot, string>> = {}
+  let asked: typeof live = {}
   let notes: Partial<Record<TimerSlot, string>> = {}
   let armed: { slot: TimerSlot; episode: string; at: number; timer: ReturnType<typeof setTimeout> } | null = null
   let sending: { slot: TimerSlot; op: TimerOp } | null = null
@@ -110,7 +114,15 @@ export function createTimerControls({ epoch, current, request, now = Date.now }:
   const grantFor = (slot: TimerSlot): Grant | null => {
     const grant = grants?.[slot]
     const seen = live[slot]
-    return mode === 'ready' && grant && seen && seen.report === asked[slot] && seen.status === grant.state ? grant : null
+    return mode === 'ready' && grant && seen && seen === asked[slot] && seen.status === grant.state ? grant : null
+  }
+  const stopFor = (slot: TimerSlot) => {
+    const grant = grantFor(slot)
+    if (sending || !grant?.ops.includes('stop')) return
+    const seen = live[slot]
+    return () => {
+      if (live[slot] === seen && grantFor(slot)?.episode === grant.episode) void controls.press(slot, 'stop')
+    }
   }
   const publish = () => {
     if (done) return
@@ -118,6 +130,7 @@ export function createTimerControls({ epoch, current, request, now = Date.now }:
       mode,
       slots: Object.fromEntries(SLOTS.map((slot) => [slot, {
         ops: sending ? [] : grantFor(slot)?.ops ?? [],
+        stop: stopFor(slot),
         armed: armed?.slot === slot,
         sending: sending?.slot === slot ? sending.op : null,
         note: armed?.slot === slot ? 'Tap again to cancel' : notes[slot] ?? '',
@@ -146,12 +159,10 @@ export function createTimerControls({ epoch, current, request, now = Date.now }:
     asked = reports
     if (armed && grantFor(armed.slot)?.episode !== armed.episode) disarm()
   }
-  const reports = (): typeof asked =>
-    Object.fromEntries(SLOTS.flatMap((slot) => (live[slot] ? [[slot, live[slot].report]] : [])))
 
   const read = async (tries: number): Promise<void> => {
     if (!fresh() || epoch === undefined) return
-    const at = reports()
+    const at = live
     let next: Grants | null = null
     let busy = false
     try {
@@ -191,13 +202,20 @@ export function createTimerControls({ epoch, current, request, now = Date.now }:
     })
   }
 
-  return {
+  const controls: TimerControls = {
     view: store,
     observe(slots) {
       if (done || mode === 'view') return
       const next: typeof live = {}
-      for (const view of slots) next[view.slot] = { status: view.status, report: reported(view) }
-      const changed = SLOTS.filter((slot) => next[slot]?.report !== live[slot]?.report)
+      for (const view of slots) {
+        if (view.status === 'ringing' && view.timer.state !== 'idle') continue
+        const previous = live[view.slot]
+        const report = reported(view)
+        // Preserve only continuous reports. Off then on, even with the same
+        // duration and name, must wait for the new episode from the gateway.
+        next[view.slot] = previous?.report === report ? previous : { status: view.status, report }
+      }
+      const changed = SLOTS.filter((slot) => next[slot] !== live[slot])
       if (changed.length === 0) return
       live = next
       for (const slot of changed) {
@@ -239,13 +257,17 @@ export function createTimerControls({ epoch, current, request, now = Date.now }:
         if (!fresh()) return false
         const latest = grantFor(slot)
         if (latest?.episode !== episode || !latest.ops.includes(op)) throw new Error('conflict')
-        const at = reports()
+        const at = live
+        if (op === 'stop') onStop?.(slot)
         const reply = await request(epoch, { op, slot, episode })
         const next = isRecord(reply) && reply.confirmed === true ? readGrants(reply) : null
-        if (!next) throw new Error('unconfirmed')
+        if (!next || (op === 'stop' && next[slot].state !== 'idle')) throw new Error('unconfirmed')
         confirmed = true
         if (fresh()) take(next, at)
       } catch (error) {
+        // A denied or uncertain Stop cannot be offered again until a fresh
+        // read identifies the ring. Never retry the write.
+        if (op === 'stop') grants = null
         const code = error instanceof Error ? error.message : ''
         notes[slot] = Object.hasOwn(NOTES, code) ? NOTES[code] : UNCONFIRMED
       } finally {
@@ -264,4 +286,5 @@ export function createTimerControls({ epoch, current, request, now = Date.now }:
       done = true
     },
   }
+  return controls
 }

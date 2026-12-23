@@ -569,6 +569,22 @@ def _timer_names(features: list[ConnectedFeature]) -> dict[str, str]:
     return names
 
 
+def kitchen_alarm_pairs(policy: Policy) -> tuple[tuple[int, str, str], ...]:
+    """Only Home pairs verified by the timer binding compiler. Room alarms need no names."""
+    home = policy.views.get("home")
+    bound = {
+        feature.entity: feature.timer_name
+        for key in (home.features if home else ())
+        if isinstance(feature := policy.features[key], ConnectedFeature)
+        and feature.group == "timers" and feature.entities == {feature.entity}
+    }
+    return tuple(
+        (slot, timer, indicator)
+        for slot, (timer, name, indicator) in enumerate(_KITCHEN_TIMER_SLOTS, start=1)
+        if bound.get(timer) == name == bound.get(indicator)
+    )
+
+
 def _feature(view_id: str, item: object) -> ConnectedFeature:
     if not isinstance(item, dict) or set(item) != _ITEM_KEYS:
         raise PolicyError("item_shape")

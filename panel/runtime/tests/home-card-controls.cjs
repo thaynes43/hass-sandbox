@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict')
 
 const endpoint = '**/assets/card-actions'
+const musicRoot = 'https://music.test/'
 const read = { op: 'read' }
 const button = (scope, name) => scope.getByRole('button', { name, exact: true })
 
@@ -133,6 +134,83 @@ async function timer(wall, spectator, send) {
   })
 }
 
+async function alarm(wall, spectator, send) {
+  const { id, page, observed } = wall
+  const epoch = String(observed.current().epoch)
+  const calls = []
+  const episode = 'd'.repeat(32)
+  const slots = [
+    { slot: 1, state: 'paused', episode: 'c'.repeat(32), actions: ['add', 'cancel'] },
+    { slot: 2, state: 'idle', episode: null, actions: [] },
+    { slot: 3, state: 'ringing', episode, actions: ['stop'] },
+  ]
+  const intercept = async route => {
+    const request = route.request()
+    const payload = request.postDataJSON()
+    calls.push({ method: request.method(), epoch: request.headers()['x-panel-epoch'], payload })
+    if (payload.body.op === 'read') return route.fulfill({ json: { slots } })
+    if (calls.filter(call => call.payload.body.op !== 'read').length === 1) {
+      return route.fulfill({ status: 409, body: '' })
+    }
+    const idle = { slot: 3, state: 'idle', episode: null, actions: [] }
+    await route.fulfill({ json: { confirmed: true, slots: [...slots.slice(0, 2), idle] } })
+  }
+  const viewerRequests = []
+  const deny = route => {
+    viewerRequests.push(route.request().method())
+    return route.fulfill({ status: 403, body: '' })
+  }
+  await page.route(endpoint, intercept)
+  await spectator.page.route(endpoint, deny)
+  try {
+    // A ring arriving while the tab is hidden needs a fresh read on
+    // return, even when the WebSocket and its epoch have stayed alive.
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await send('week ring')
+    await id('group-timers').locator('[data-status="ringing"]').waitFor()
+    assert.equal(calls.length, 0)
+    await page.evaluate(() => {
+      delete document.hidden
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await spectator.id('group-timers').locator('[data-status="ringing"]').waitFor()
+    assert.equal(await spectator.id('timer3-tile-stop').count(), 0)
+    await spectator.id('group-timers').tap()
+    await spectator.id('timer-view-only').waitFor()
+    assert.equal(await spectator.id('timer-sound').count(), 0)
+    await back(spectator)
+    const stop = page.locator('[data-testid="timer3-tile-stop"]:enabled')
+    await stop.waitFor()
+    assert.equal(await id('alarm-sound').innerText(), 'Turn on sound')
+    assert.equal(await spectator.id('alarm-sound').count(), 0)
+    await id('timer-details').tap()
+    await page.locator('[data-testid="timer3-stop"]:enabled').waitFor()
+    await back(wall)
+    await stop.waitFor()
+    assert.deepEqual(calls.map(call => call.payload.body), [read, read, read], 'opening and closing details never writes')
+    await stop.tap()
+    await stop.filter({ hasText: 'Timer changed' }).waitFor()
+    assert.equal(await id('detail').count(), 0, 'a single Stop tap stays on Home')
+    const write = { op: 'stop', slot: 3, episode }
+    assert.deepEqual(calls.map(call => call.payload.body), [read, read, read, write, read])
+    // A fresh tap on a valid ring sends one more stop. The report remains
+    // visible and disabled until the authoritative indicator turns off.
+    await stop.tap()
+    await page.locator('[data-testid="timer3-tile-stop"]:disabled[aria-busy="false"]').waitFor()
+    const bodies = [read, read, read, write, read, write]
+    assert.deepEqual(calls, bodies.map(body => ({ method: 'POST', epoch, payload: { name: 'timer', body } })))
+    assert.deepEqual(viewerRequests, [], 'ringing gives a viewer no controls or permission reads')
+    await send('week silence')
+    await id('timer3-tile-stop').waitFor({ state: 'detached' })
+  } finally {
+    await spectator.page.unroute(endpoint, deny)
+    await page.unroute(endpoint, intercept)
+  }
+}
+
 async function notices(wall) {
   const { id } = wall
   const notice = { text: 'Recycling day', token: 'd'.repeat(32), dismissible: true }
@@ -238,13 +316,50 @@ async function calendar(wall) {
   })
 }
 
+async function volumeFill(scope, percent) {
+  const { width, track, height } = await scope.locator('.volume-fill').evaluate(fill => ({
+    width: fill.getBoundingClientRect().width, height: fill.getBoundingClientRect().height,
+    track: fill.parentElement.getBoundingClientRect().width,
+  }))
+  assert.ok(track > 0 && height > 0, 'volume track is visible')
+  assert.ok(Math.abs(width - track * percent / 100) < 0.5, `volume fill ${width}px should be ${percent}% of ${track}px`)
+}
+
+async function musicLauncher({ id, page }) {
+  const start = page.url()
+  const frame = page.locator('iframe[title="Music Assistant"]')
+  await id('music-launch').waitFor()
+  assert.equal(await page.locator('iframe').count(), 0, 'reading music must leave the app closed')
+  const intercepted = []
+  await page.route(musicRoot, route => {
+    const request = route.request()
+    intercepted.push([request.method(), request.resourceType(), request.headers().referer])
+    return route.fulfill({ contentType: 'text/html', body: '<p>Mock music library</p>' })
+  }, { times: 1 })
+  await id('music-launch').tap()
+  await page.frameLocator('iframe[title="Music Assistant"]').getByText('Mock music library').waitFor()
+  assert.deepEqual(intercepted, [['GET', 'document', undefined]])
+  assert.equal(await frame.getAttribute('sandbox'), 'allow-scripts allow-same-origin')
+  assert.equal(await id('volume-slider').count(), 0)
+  const back = id('music-return')
+  assert.ok((await back.boundingBox()).height >= 48, 'return remains a large touch target')
+  const app = page.frame({ url: musicRoot })
+  assert.ok(app && app.parentFrame() === page.mainFrame())
+  await Promise.all([page.waitForEvent('framedetached', detached => detached === app), back.tap()])
+  await frame.waitFor({ state: 'detached' })
+  await id('music-launch').waitFor()
+  assert.equal(page.url(), start, 'the kiosk stays on the panel')
+  assert.equal(page.frames().length, 1)
+}
+
 async function music(wall) {
   const { id, page } = wall
+  await volumeFill(id('music-volume'), 25)
   const model = wall.observed.current().model
   const home = Object.keys(model).find(key => model[key].group === 'music')
   const first = {
     home, id: 'item_' + 'a'.repeat(24), revision: '1'.repeat(32), label: 'Kitchen',
-    state: 'playing', title: 'Paper Sails', artist: 'Test Artist', percent: 25, muted: false, actions: ['volume', 'pause'],
+    state: 'playing', title: 'Paper Sails', artist: 'Test Artist', percent: 1, muted: false, actions: ['volume', 'pause'],
   }
   const other = {
     ...first, home: 'item_' + 'b'.repeat(24), id: 'item_' + 'c'.repeat(24), label: 'Dining room',
@@ -256,17 +371,29 @@ async function music(wall) {
       updated = true
       return { sent: true }
     }
-    return { players: [first, updated ? { ...other, revision: '3'.repeat(32), percent: 41 } : other] }
+    return { launcher: musicRoot, players: [first, updated ? { ...other, revision: '3'.repeat(32), percent: 41 } : other] }
   }, async calls => {
     const writes = () => calls().filter(body => body.op !== 'read')
+    const slider = id('volume-slider')
+    await volumeFill(slider, 1)
+    await slider.focus()
+    await page.keyboard.down('Home')
+    await volumeFill(slider, 0)
+    await page.keyboard.press('Escape')
+    await page.keyboard.up('Home')
+    await volumeFill(slider, 1)
+    await musicLauncher(wall)
+    await volumeFill(slider, 1)
+    assert.deepEqual(writes(), [], 'preview, launch and return must stay local')
     await id('music-choose').tap()
     await button(id('detail'), other.label).tap()
     await id('media-off').tap()
     await button(id('detail'), 'Turn off Dining room?').waitFor()
     await id('music-cancel').tap()
-    const slider = id('volume-slider')
+    await volumeFill(slider, 40)
     await slider.focus()
     await page.keyboard.down('ArrowRight')
+    await volumeFill(slider, 41)
     assert.equal(await slider.getAttribute('aria-valuetext'), '41%')
     assert.deepEqual(writes(), [], 'choosing, cancelling and previewing must all stay local')
     await page.keyboard.up('ArrowRight')
@@ -282,10 +409,11 @@ async function homeCards(wall, spectator, send) {
   await board(wall)
   await countdown(wall)
   await timer(wall, spectator, send)
+  await alarm(wall, spectator, send)
   await notices(wall)
   await movies(wall)
   await calendar(wall)
   await music(wall)
 }
 
-module.exports = { homeCards }
+module.exports = { homeCards, musicRoot }

@@ -22,6 +22,7 @@ declare const __PANEL_VERSION__: string
 // The gateway resolves the real display identity from its session. Browser
 // storage is already per display, so one fixed key is enough on the client.
 export const DISPLAY_ID = 'this-display'
+export const foreground = writable(!document.hidden)
 
 export function storage(): StorageLike | null {
   try {
@@ -287,6 +288,7 @@ export function startRuntime(): void {
   window.addEventListener('online', () => session.wake())
   window.addEventListener('pageshow', () => session.wake())
   document.addEventListener('visibilitychange', () => {
+    foreground.set(!document.hidden)
     if (document.visibilityState === 'visible') {
       session.wake()
       tick()

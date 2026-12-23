@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { onMount, untrack, type Snippet } from 'svelte'
+  import { onMount, tick, untrack, type Snippet } from 'svelte'
   import { cardEpoch, cardRequest } from '../core/card-actions.ts'
-  import { labels, musicSheet, playerEntry, type Operation, type Player } from '../core/music-sheet.ts'
+  import { labels, musicSheet, playerEntry, type Launcher, type Operation, type Player } from '../core/music-sheet.ts'
   import { volumeDrag } from '../core/music-volume.ts'
   import type { Entry } from '../core/view-model.ts'
   import { controls as deviceControls } from '../shell/controls.ts'
@@ -15,7 +15,8 @@
   const key = untrack(() => entry.key)
   const layer = detail.get()
   const sheet = musicSheet(key, cardEpoch(), epoch =>
-    layer !== null && detail.get() === layer && entry?.key === key && !themeOpen.get() && cardEpoch() === epoch, cardRequest)
+    layer !== null && detail.get() === layer && entry?.key === key && !themeOpen.get() && cardEpoch() === epoch,
+    cardRequest, window.location.origin)
 
   onMount(() => {
     // Observe every invalidation, even a disconnect followed by the same numeric epoch.
@@ -47,7 +48,7 @@
   const drag = volumeDrag(value => draft = value)
   const volume = $derived.by(() => {
     const source = player
-    if (!source || source.percent === null || !source.actions.includes('volume') || choosing || $sheet.confirming) return
+    if (!source || source.percent === null || !source.actions.includes('volume') || $sheet.launched || choosing || $sheet.confirming) return
     return {
       value: source.percent, enabled: !pending, pending,
       invoke: (percent: number) => void sheet.act(source, 'volume', percent),
@@ -74,6 +75,23 @@
   function granted(source: Player, send: () => void) {
     return () => { if (player === source && !pending && sheet.live()) send() }
   }
+  function launch(target: Launcher) {
+    return () => {
+      drag.cancel()
+      sheet.launch(target)
+      void tick().then(() => document.getElementById('music-return')?.focus())
+    }
+  }
+  function back() {
+    sheet.back()
+    void tick().then(() => document.querySelector<globalThis.HTMLButtonElement>('[data-testid="music-launch"]')?.focus())
+  }
+  function onkeydown(event: globalThis.KeyboardEvent) {
+    if ($sheet.launched && event.key === 'Escape' && !event.repeat && !event.defaultPrevented) {
+      event.preventDefault()
+      back()
+    }
+  }
   function choose(id: string) {
     return () => {
       sheet.select(id)
@@ -81,6 +99,8 @@
     }
   }
 </script>
+
+<svelte:document {onkeydown} onvisibilitychange={() => { if (document.hidden) sheet.back() }} />
 
 {#snippet button(label: string, id: string, run: () => void, disabled = false)}
   <button type="button" class="chip" data-testid={id} disabled={pending || disabled}
@@ -116,7 +136,7 @@
                 onpointerdown={event => player && drag.down(event, player, volume)} onpointermove={drag.move} onpointerup={drag.up}
                 onpointercancel={drag.cancel} onlostpointercapture={drag.cancel} onblur={drag.cancel}
                 onkeydown={event => player && drag.keydown(event, player, volume)} onkeyup={drag.keyup}>
-                <span class="track"><span class="volume-fill" data-width={shown}></span></span>
+                <span class="track"><span class="volume-fill" style:width="{shown}%"></span></span>
               </div>
               {#if !local.length}
                 {@render button('+5%', 'volume-up', action(player, 'volume', Math.min(100, volume.value + 5)), volume.value === 100)}
@@ -136,10 +156,15 @@
               {/if}
             {/each}
           </div>
-          <p class="muted" role="status" data-testid="volume-preview">
-            {draft !== null ? 'Release to set ' + draft + '%' : pending ? ($sheet.pending ? $sheet.note : 'Updating…') :
-              note || (player.muted ? 'Muted' : !player.actions.length && !local.length ? 'View only' : '')}
-          </p>
+          <div class="row footer">
+            <p class="muted grow" role="status" data-testid="volume-preview">
+              {draft !== null ? 'Release to set ' + draft + '%' : pending ? ($sheet.pending ? $sheet.note : 'Updating…') :
+                note || (player.muted ? 'Muted' : !player.actions.length && !local.length ? 'View only' : '')}
+            </p>
+            {#if $sheet.launcher}
+              {@render button('Music Assistant', 'music-launch', granted(player, launch($sheet.launcher)))}
+            {/if}
+          </div>
         {/if}
       </section>
     {/key}
@@ -148,7 +173,15 @@
   {/if}
 {/snippet}
 
-{#if home}
+{#if home && $sheet.launched && $sheet.launcher}
+  <section class="assistant" aria-label="Music Assistant">
+    <div class="row">
+      <button type="button" class="chip primary" id="music-return" data-testid="music-return" onclick={back}>Back to Music</button>
+      <h2>Music Assistant</h2>
+    </div>
+    <iframe title="Music Assistant" sandbox="allow-scripts allow-same-origin" referrerpolicy="no-referrer" src={$sheet.launcher.url}></iframe>
+  </section>
+{:else if home}
   {@render board(player && !original ? playerEntry(player) : entry, controls)}
 {:else}
   {#snippet roomActions()}<DeviceActions {entry} />{/snippet}
@@ -156,6 +189,17 @@
 {/if}
 
 <style>
+  /* The fixed return bar stays outside the remote app, even on a blocked load. */
+  :global(.frame:has(.assistant) > :is(header, .rail)),
+  :global(.detail:has(> .assistant) > .line) { visibility: hidden; }
+  .assistant {
+    position: fixed; inset: 0; display: grid; grid-template-rows: auto minmax(0, 1fr);
+    background: var(--canvas); color: var(--ink);
+  }
+  .assistant .row { padding: 8px 16px; gap: 24px; }
+  .assistant .chip { min-height: 56px; }
+  .assistant h2 { font: var(--value); }
+  .assistant iframe { width: 100%; height: 100%; border: 0; }
   .controls { display: grid; flex: none; gap: 8px; }
   .actions, .choices { display: flex; align-items: center; gap: 10px; }
   .choices { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
@@ -164,11 +208,12 @@
     background: var(--selected); color: var(--on-selected);
     font: 500 19px/1.2 var(--font); touch-action: pan-y; white-space: normal;
   }
+  .controls .footer .chip { flex: none; padding-inline: 24px; }
   .controls .chip:disabled, .slider[aria-disabled='true'] { opacity: .6; cursor: default; }
   .controls .chip:focus-visible, .slider:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
   .slider { display: flex; align-items: center; min-height: 64px; flex: 8; margin-inline: 18px; cursor: pointer; touch-action: none; user-select: none; }
   .track { flex: 1; height: 16px; border-radius: 8px; background: var(--line); pointer-events: none; }
-  .volume-fill { position: relative; display: block; --music-fill: attr(data-width %); width: var(--music-fill); height: 100%; border-radius: inherit; background: var(--primary); }
+  .volume-fill { position: relative; display: block; height: 100%; border-radius: inherit; background: var(--primary); }
   .volume-fill::after {
     content: ''; position: absolute; top: 50%; right: -16px; width: 32px; height: 32px; margin-top: -16px;
     border-radius: 50%; background: var(--primary); box-shadow: 0 0 0 4px var(--surface);

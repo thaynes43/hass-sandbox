@@ -29,10 +29,12 @@ const answer = (rows: Record<number, [string, string]>, extra: Body = {}) => ({
 
 function rig({ epoch }: { epoch: number | undefined } = { epoch: 7 }) {
   const sent: { epoch: number; body: Body; reply: (value: unknown) => Promise<void>; fail: (code: string) => Promise<void> }[] = []
+  const quieted: TimerSlot[] = []
   const link: { epoch: number | undefined } = { epoch }
   const controls = createTimerControls({
     epoch,
     current: () => link.epoch,
+    onStop: slot => quieted.push(slot),
     request: (at, body) => new Promise((resolve, reject) => sent.push({
       epoch: at, body,
       reply: async (value) => { resolve(value); await settle() },
@@ -40,7 +42,7 @@ function rig({ epoch }: { epoch: number | undefined } = { epoch: 7 }) {
     })),
   })
   return {
-    controls, sent, link,
+    controls, sent, link, quieted,
     show: (...entries: SlottedEntry[]) => controls.observe(timerBoard(entries, 0).slots),
     slot: (slot: TimerSlot) => read(controls.view).slots[slot],
     mode: () => read(controls.view).mode,
@@ -228,7 +230,60 @@ test('an answer is taken whole or not at all', () => {
   const [one, two, three] = good.slots
   for (const slots of [
     undefined, {}, [one, two], [one, one, three], [one, two, { ...three, slot: 4 }], [one, two, { ...three, slot: '3' }], [one, two, null],
+    [{ ...one, actions: ['stop'] }, two, three], [{ ...one, state: 'ringing' }, two, three],
     [{ ...one, actions: ['start'] }, two, three], [{ ...one, actions: 'add' }, two, three], [{ ...one, episode: 'a' }, two, three],
     [{ ...one, episode: null }, two, three], [{ ...one, state: 5 }, two, three],
   ]) assert.equal(readGrants({ slots }), null)
+})
+
+test('the Home stop handle captures one exact ring and quiets it once on dispatch', async () => {
+  const r = await ready()
+  assert.equal(r.slot(1).stop, undefined)
+  const stop = r.slot(3).stop
+  assert.ok(stop)
+  stop()
+  stop()
+  assert.equal(r.slot(3).stop, undefined)
+  assert.deepEqual(r.writes(), [{ op: 'stop', slot: 3, episode: token('c') }])
+  assert.deepEqual(r.quieted, [3])
+  await r.sent[1].reply(answer({ 3: ['ringing', 'c'] }, { confirmed: true }))
+  assert.match(r.slot(3).note, /Not confirmed/)
+  assert.equal(r.slot(3).stop, undefined)
+  stop()
+  await r.sent[2].reply(answer({ 3: ['ringing', 'c'] }))
+  assert.ok(r.slot(3).stop)
+  assert.equal(r.writes().length, 1)
+})
+
+test('off and back on during a press cannot reuse a previous ring, even while a read is pending', async () => {
+  const r = await ready()
+  const held = r.slot(3).stop
+  assert.ok(held)
+  r.show(...pair(3, 'idle', 'off'))
+  r.show(...pair(3, 'idle', 'on'))
+  assert.equal(r.slot(3).stop, undefined)
+  await r.sent[1].reply(answer({ 3: ['ringing', 'c'] }))
+  assert.equal(r.slot(3).stop, undefined)
+  await r.sent[2].reply(answer({ 3: ['ringing', 'd'] }))
+  held()
+  assert.deepEqual([r.writes(), r.quieted], [[], []])
+  r.slot(3).stop?.()
+  assert.deepEqual(r.writes(), [{ op: 'stop', slot: 3, episode: token('d') }])
+})
+
+test('no tile stop on unknown timer state, closed surface, stale epoch or loss of display access', async () => {
+  for (const revoke of [
+    (r: ReturnType<typeof rig>) => r.show(...pair(3, 'unknown', 'on')),
+    (r: ReturnType<typeof rig>) => r.controls.destroy(),
+    (r: ReturnType<typeof rig>) => { r.link.epoch = 8 },
+    (r: ReturnType<typeof rig>) => { r.link.epoch = undefined },
+  ]) {
+    const r = await ready()
+    const held = r.slot(3).stop
+    assert.ok(held)
+    revoke(r)
+    held()
+    await settle()
+    assert.deepEqual([r.writes(), r.quieted], [[], []])
+  }
 })

@@ -203,21 +203,23 @@ def test_a_late_stop_never_reaches_the_next_ring_or_a_running_timer() -> None:
     house.ringing(1, 1_899_999_990)
     episode = slot_of(house, 1)["episode"]
     changes: list[Callable[[], None]] = [
-        lambda: house.ringing(1, 1_899_999_995), lambda: house.active(1, ring="on"), lambda: house.idle(1)]
+        lambda: house.ringing(1, 1_899_999_990.5), lambda: house.ringing(1, 1_899_999_995),
+        lambda: house.active(1, ring="on"), lambda: house.idle(1)]
     for change in changes:
         change()
         refused(house, {"op": "stop", "slot": 1, "episode": episode}, "conflict")
     assert house.calls == []
 
 
-def test_without_a_ring_time_the_name_and_length_tell_rings_apart() -> None:
+@pytest.mark.parametrize("since", [None, "1899999990", False, -1, 1_899_999_990_000, float("nan")])
+def test_stop_needs_a_verified_ring_timestamp(since: object) -> None:
     house = House()
-    house.ringing(1, None)
+    house.ringing(1)
     house.states["input_text.kitchen_timer_1_name"] = "Pasta"
     episode = slot_of(house, 1)["episode"]
-    assert slot_of(house, 1)["actions"] == ["stop"]
-    house.states["input_text.kitchen_timer_1_name"] = "Rice"
-    refused(house, {"op": "stop", "slot": 1, "episode": episode}, "conflict")
+    house.ringing(1, since)
+    assert slot_of(house, 1) == {"slot": 1, "state": None, "episode": None, "actions": []}
+    refused(house, {"op": "stop", "slot": 1, "episode": episode}, "unavailable")
     assert house.calls == []
 
 

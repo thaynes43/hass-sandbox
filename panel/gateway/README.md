@@ -104,7 +104,9 @@ Each result has a fixed or numbered `name`, a `state`, a recognized
 `value` and the local time `changed`. Unknown readings and times are
 null. The publisher can omit individual passing results for large groups.
 The gateway never forwards arbitrary device names, links, error messages,
-repair details or alert history. No additional entity or action is needed.
+or repair details. The report can include the mute state and its end time.
+A shared limit of 20 transitions covers recent checks, alert muting and
+automatic repairs. No additional entity or command is needed.
 
 ### Behaviour
 
@@ -417,6 +419,9 @@ supplies an entity ID, upstream URL or service name.
   Text is bounded to 512 UTF-16 units. Links and image metadata are excluded.
 - Verified kitchen timer and alarm pairs carry a numeric `timerSlot` from
   one to three. A complete, unique timer, name and alarm set is required.
+  With Home controls enabled, authorized walls in rooms can receive
+  `ringingSlots` over their existing socket. Only slot numbers travel with
+  the room. Timer commands require the active Home session.
 - In season, `schoolDays` contains date, title, text and status for up to 28
   selected menu rows or seven schedule dates. Optional `menuLines` preserve
   numbered choices. Optional `classLines` preserve the day's note and up to

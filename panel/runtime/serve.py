@@ -238,6 +238,19 @@ class _CameraGateway(Gateway):
                 return
 
 
+def _music_origin(config: GatewayConfig) -> str | None:
+    """A deployment pin for an optional, wall-only Music Assistant subview."""
+    origin = os.environ.get("PANEL_MUSIC_ORIGIN", "")
+    if not origin:
+        return None
+    if (
+        not config.card_actions or origin in config.allowed_origins or len(origin) > 261
+        or not re.fullmatch(r"https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", origin)
+    ):
+        raise ConfigError("PANEL_MUSIC_ORIGIN requires card actions and an independent HTTPS origin")
+    return origin
+
+
 def _opt_in(name: str) -> bool:
     value = os.environ.get(name, "")
     if value in ("", "0"):
@@ -426,6 +439,7 @@ def create_app() -> FastAPI:
         if path.suffix in (".js", ".css") and _ASSET.fullmatch(path.name) and _client_file(path)
     }
     config = gateway.config
+    music_origin = _music_origin(config)
     frame = PhotoFrame(gateway, FrameReader(config.ha_url))
     # Published art has its own cache, budgets and worker; it does not need the photo publisher.
     art = ArtFrame(gateway, ArtReader(config.ha_url))
@@ -536,7 +550,7 @@ def create_app() -> FastAPI:
             "climate": climate_actions, "countdown": countdown_actions, "lunch": lunch_actions,
             "music": music_actions,
             "movie": movie_actions, "notice": notice_actions, "timer": timer_actions,
-        })
+        }, music_origin=music_origin)
     if config.photo_settings:
         from panel_gateway.photo_http import mount_photo_settings
 
@@ -563,7 +577,16 @@ def create_app() -> FastAPI:
                 )
             return RedirectResponse("/activate", status_code=303, headers=_NO_STORE)
         response = _file_response(dist / "index.html", "text/html")
-        response.headers["Content-Security-Policy"] = "frame-ancestors 'none'; base-uri 'none'"
+        frame_src = "'none'"
+        if music_origin:
+            from panel_gateway.lan_controls import CONTROL_PROFILE_ID
+
+            identity = config.via_ingress(request.headers.getlist("x-forwarded-for"))
+            if identity is not None and identity.profile_id == CONTROL_PROFILE_ID:
+                frame_src = music_origin
+        response.headers["Content-Security-Policy"] = (
+            f"frame-ancestors 'none'; base-uri 'none'; frame-src {frame_src}"
+        )
         return response
 
     @app.api_route("/version.json", methods=["GET", "HEAD"], include_in_schema=False)

@@ -6,6 +6,15 @@ export const endpoints = [
 ] as const
 export type Step = (typeof endpoints)[number]['down' | 'up']
 
+export const modeNames = { off: 'Off', heat: 'Heat', cool: 'Cool', auto: 'Auto', heat_cool: 'Heat/Cool' }
+export type Mode = keyof typeof modeNames
+export interface Modes {
+  mode: Mode
+  choices: Mode[]
+  targets: (number | null)[]
+  revision: string
+}
+
 export interface Targets {
   mode: 'auto' | 'heat_cool'
   low: number
@@ -17,12 +26,14 @@ export interface Floor {
   key: string
   members: string[]
   range: Targets | null
+  modes?: Modes | null
 }
 
 export interface ClimateState {
   zones: Floor[]
   ready: boolean
   pending?: string
+  adjusting?: string[]
   note?: string
 }
 
@@ -30,8 +41,19 @@ const keyPattern = /^item_[a-f0-9]{24}$/
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const target = (value: unknown): value is number => typeof value === 'number' && value >= 60 && value <= 80
 
-function targets(value: unknown): value is Targets {
+function modes(value: unknown): value is Modes {
   if (!isObject(value)) return false
+  const { mode, choices, targets, revision } = value
+  return typeof revision === 'string' && /^[0-9a-f]{32}$/.test(revision) &&
+    Array.isArray(choices) && choices.length >= 2 && choices.length <= 5 &&
+    choices.every(name => typeof name === 'string' && Object.hasOwn(modeNames, name)) &&
+    new Set(choices).size === choices.length && choices.includes(mode) &&
+    Array.isArray(targets) && targets.length === 3 &&
+    targets.every(t => t === null || (typeof t === 'number' && Math.abs(t) <= 1000))
+}
+
+function targets(value: unknown): value is Targets {
+  if (!isObject(value) || 'targets' in value) return false
   const { mode, low, high, revision, choices } = value
   if ((mode !== 'auto' && mode !== 'heat_cool') || !target(low) || !target(high) || high - low < 2 ||
     typeof revision !== 'string' || !/^[0-9a-f]{32}$/.test(revision) || !isObject(choices)) return false
@@ -50,7 +72,9 @@ export function readFloors(value: unknown): Floor[] | undefined {
   const keys = new Set<string>()
   for (const zone of value.zones) {
     if (!isObject(zone) || !Array.isArray(zone.members) || zone.members.length > 6 ||
-      (zone.range !== null && !targets(zone.range))) return
+      (zone.range !== null && !targets(zone.range)) || (zone.modes != null && !modes(zone.modes))) return
+    if (zone.modes && zone.range && (zone.modes.mode !== zone.range.mode || zone.modes.targets[0] !== null ||
+      zone.modes.targets[1] !== zone.range.low || zone.modes.targets[2] !== zone.range.high)) return
     for (const key of [zone.key, ...zone.members]) {
       if (typeof key !== 'string' || !keyPattern.test(key) || keys.has(key)) return
       keys.add(key)
@@ -59,10 +83,11 @@ export function readFloors(value: unknown): Floor[] | undefined {
   return value.zones
 }
 
-export function matches(entry: Entry, range: Targets): boolean {
+export function matches(entry: Entry, reading: Targets | Modes): boolean {
   const a = entry.attributes
-  return entry.kind === 'climate' && entry.group === 'climate' && entry.state === range.mode &&
-    a.temperature == null && a.target_temp_low === range.low && a.target_temp_high === range.high
+  const [single, low, high] = 'targets' in reading ? reading.targets : [null, reading.low, reading.high]
+  return entry.kind === 'climate' && entry.group === 'climate' && entry.state === reading.mode &&
+    (a.temperature ?? null) === single && (a.target_temp_low ?? null) === low && (a.target_temp_high ?? null) === high
 }
 
 type Request = (name: string, epoch: number, body: Record<string, unknown>) => Promise<unknown>
@@ -73,13 +98,14 @@ export function climateSession(epoch: () => number | undefined, request: Request
   let closed = opened === undefined
   let state: ClimateState = { ready: false, zones: [] }
   let entries: readonly Entry[] = []
+  let adjusting: string[] = []
   let signature: string | undefined
   let reading = false
   let timer: ReturnType<typeof setTimeout> | undefined
 
   function publish(next: ClimateState) {
-    state = next
-    show(next)
+    state = { ...next, adjusting }
+    show(state)
   }
 
   function close(note?: string) {
@@ -111,10 +137,12 @@ export function climateSession(epoch: () => number | undefined, request: Request
     }
   }
 
-  let pending: { key: string; range: Targets } | undefined
-  function changed() {
-    const current = pending
-    return current && !entries.some(entry => entry.key === current.key && matches(entry, current.range))
+  let pending: Targets | Mode | undefined
+  function reported() {
+    const current = entries.find(entry => entry.key === state.pending)
+    // A mode change must report that exact mode. A range change still reads
+    // back both endpoints whenever the original pair stops matching.
+    return typeof pending === 'string' ? current?.state === pending : pending && (!current || !matches(current, pending))
   }
 
   function refresh() {
@@ -125,9 +153,13 @@ export function climateSession(epoch: () => number | undefined, request: Request
     void read()
   }
 
-  function observe(next: readonly Entry[]) {
+  function observe(next: readonly Entry[], busy: string[] = []) {
     if (!active()) return
     entries = next.filter(entry => entry.kind === 'climate' && entry.group === 'climate')
+    if (busy.join() !== adjusting.join()) {
+      adjusting = busy
+      publish(state)
+    }
     const key = JSON.stringify(entries.map(({ key, state, attributes: a }) =>
       [key, state, a.temperature, a.target_temp_low, a.target_temp_high]))
     if (signature === key) return
@@ -135,27 +167,39 @@ export function climateSession(epoch: () => number | undefined, request: Request
     // Wait for both the ACK and a change in the submitted zone. An unrelated
     // update never releases a pending press. No inference about who changed it.
     if (state.pending) {
-      if (timer !== undefined && changed()) refresh()
+      if (timer !== undefined && reported()) refresh()
     } else void read()
   }
 
-  async function step(entry: Entry, range: Targets, action: Step) {
-    if (opened === undefined || !active() || !state.ready || !entries.includes(entry) ||
-      !matches(entry, range) || state.zones.find(zone => zone.key === entry.key)?.range !== range ||
+  function step(entry: Entry, range: Targets, action: Step) {
+    if (state.zones.find(zone => zone.key === entry.key)?.range !== range ||
       !Object.hasOwn(range.choices, action)) return
-    pending = { key: entry.key, range }
+    return submit(entry, range, action, range)
+  }
+
+  function setMode(entry: Entry, modes: Modes, action: Mode) {
+    if (state.zones.find(zone => zone.key === entry.key)?.modes !== modes ||
+      action === modes.mode || !modes.choices.includes(action)) return
+    return submit(entry, modes, action, action)
+  }
+
+  async function submit(entry: Entry, reading: Targets | Modes, action: Step | Mode, expected: Targets | Mode) {
+    if (opened === undefined || !active() || !state.ready || !entries.includes(entry) ||
+      adjusting.includes(entry.key) || !matches(entry, reading)) return
+    pending = expected
+    const op = typeof pending === 'string' ? 'mode' : 'range'
     publish({ zones: state.zones, ready: false, pending: entry.key })
     try {
-      const ack = await request('climate', opened, { op: 'range', key: entry.key, revision: range.revision, action })
+      const ack = await request('climate', opened, { op, key: entry.key, revision: reading.revision, action })
       if (!active()) return
       if (!isObject(ack) || ack.status !== 'sent') return close('Change not confirmed.')
-      if (changed()) return refresh()
+      if (reported()) return refresh()
       timer = setTimeout(() => close('Change not confirmed. Check the thermostat.'), 3000)
     } catch (error) {
       close(error instanceof Error && error.message === 'conflict'
-        ? 'The target changed. Reopen Climate to adjust it.' : 'Change not confirmed. Check the thermostat.')
+        ? 'The mode or target changed. Reopen Climate to adjust it.' : 'Change not confirmed. Check the thermostat.')
     }
   }
 
-  return { observe, step, close, allowed: (entry: Entry) => !closed && entries.includes(entry) }
+  return { observe, step, setMode, close, allowed: (entry: Entry) => !closed && entries.includes(entry) }
 }

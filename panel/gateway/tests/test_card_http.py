@@ -11,12 +11,22 @@ from typing import Any
 import pytest
 from httpx2 import ASGITransport, AsyncClient, Response
 
+from panel_gateway import climate_actions
 from panel_gateway.card_context import CardContext
 from panel_gateway.card_http import mount_card_actions
+from panel_gateway.lan_controls import LanControls, compile_lan_controls
+from panel_gateway.room_power import item_key
 from tests.fakes import PanelClient, settle
 from tests.harness import ORIGIN, async_test, of_type
-from tests.test_lan_controls import FIRST, READER, SECOND, LanHarness
-from tests.test_room_device_policy import FAN, LAMP, ROOM
+from tests.test_lan_controls import (
+    FIRST,
+    READER,
+    SECOND,
+    LanHarness,
+    approval,
+    identities,
+)
+from tests.test_room_device_policy import FAN, LAMP, ROOM, binding, grant
 
 PATH = "/assets/card-actions"
 Payload = dict[str, Any]
@@ -52,8 +62,8 @@ def module(handler: Handler = handle) -> FixtureModule:
 
 
 class Cards(LanHarness):
-    def __init__(self, handler: Handler = handle, **additional: ModuleType) -> None:
-        super().__init__()
+    def __init__(self, handler: Handler = handle, *, result: LanControls | None = None, **additional: ModuleType) -> None:
+        super().__init__(result)
         self.ha.attributes[LAMP] = {**self.ha.attributes[LAMP], "queue": [{"index": 1}]}
         mount_card_actions(self.app, self.gateway, {"board": module(handler), **additional})
 
@@ -318,13 +328,13 @@ async def test_target_must_be_in_scope_and_available_even_if_declared() -> None:
         await ctx.call("fan", "turn_on", FAN, {})
         return {}
 
-    climate = module(controls)
-    climate.SERVICES = frozenset({("fan", "turn_on")})
-    climate.TARGETS = frozenset({FAN})
-    async with Cards(climate=climate) as r:
+    movie = module(controls)
+    movie.SERVICES = frozenset({("fan", "turn_on")})
+    movie.TARGETS = frozenset({FAN})
+    async with Cards(movie=movie) as r:
         _, epoch = await r.display_epoch()
         assert FAN in r.gateway.upstream.entity_ids and FAN not in r.gateway.upstream.subscribed
-        assert (await r.request(epoch, raw=b'{"name":"climate","body":{"op":"start"}}')).status_code == 503
+        assert (await r.request(epoch, raw=b'{"name":"movie","body":{"op":"start"}}')).status_code == 503
         r.ha.set_state(LAMP, "unavailable")
         await settle()
         assert (await r.request(epoch, "dim")).status_code == 503
@@ -394,3 +404,80 @@ async def test_another_display_cannot_lend_its_room_subscription_to_home_music()
         reply = await r.request(epoch, raw=b'{"name":"music","body":{"op":"read"}}')
         assert reply.json() == {"players": []}
         assert not r.ha.service_calls
+
+
+_LOWER, _UPPER = sorted(climate_actions.TARGETS)
+_LOWER_SENSOR = "sensor.first_floor_ecobee_temperature"
+_UPPER_SENSOR = "binary_sensor.second_floor_ecobee_occupancy"
+
+
+def climate_cards(home_grants: frozenset[str]) -> Cards:
+    data = binding()
+    grants: list[Payload] = []
+    for view in (ROOM, "home"):
+        for entity in (_LOWER, _UPPER):
+            # Without Home grants one floor is still readable there while
+            # the second exists only in another display's room subscription.
+            if view == "home" and not home_grants and entity == _UPPER:
+                continue
+            data["views"][view].append({
+                "id": item_key(view, entity), "entity": entity, "label": "Thermostat", "group": "climate",
+                "attributes": ["temperature", "target_temp_low", "target_temp_high"],
+            })
+            if view == ROOM or entity in home_grants:
+                grants.append({**grant(entity, view), "actions": ["temperature"]})
+    for entity in (_LOWER_SENSOR, _UPPER_SENSOR):
+        data["views"]["home"].append({
+            "id": item_key("home", entity), "entity": entity, "label": "Reading", "group": "climate", "attributes": [],
+        })
+    compiled = compile_lan_controls(data, identities(), approval() | {"device_grants": grants})
+    cards = Cards(result=compiled, climate=climate_actions)
+    for entity in (_LOWER, _UPPER):
+        cards.ha.states[entity] = "heat_cool"
+        cards.ha.attributes[entity] = {
+            "hvac_modes": ["off", "heat", "cool", "heat_cool"], "target_temp_low": 67, "target_temp_high": 73,
+            "supported_features": 3, "min_temp": 45, "max_temp": 92,
+        }
+    return cards
+
+
+def climate_request(op: str, **args: str) -> bytes:
+    return json.dumps({"name": "climate", "body": {"op": op, **args}}).encode()
+
+
+@pytest.mark.parametrize("authorized", [frozenset(), frozenset({_LOWER})])
+@async_test
+async def test_room_temperature_grants_never_supply_home_climate_controls(authorized: frozenset[str]) -> None:
+    async with climate_cards(authorized) as r:
+        _, epoch = await r.display_epoch()
+        await r.display_epoch(SECOND, ROOM)
+        assert {_LOWER, _UPPER} <= r.gateway.upstream.subscribed
+        zones = (await r.request(epoch, raw=climate_request("read"))).json()["zones"]
+        assert [row["key"] for row in zones] == [item_key("home", entity) for entity in authorized]
+        for entity in climate_actions.TARGETS - authorized:
+            assert entity not in r.gateway.upstream.card_attributes
+            for op, action in (("mode", "heat"), ("range", "lowUp")):
+                raw = climate_request(op, key=item_key("home", entity), revision="a" * 32, action=action)
+                assert (await r.request(epoch, raw=raw)).status_code == 422
+        assert not r.ha.service_calls
+
+
+@async_test
+async def test_home_temperature_grants_allow_both_floors_and_preserve_bound_readings() -> None:
+    async with climate_cards(climate_actions.TARGETS) as r:
+        _, epoch = await r.display_epoch()
+        _, other = await r.display_epoch(SECOND)
+        _, viewer = await r.display_epoch(READER)
+        raw = climate_request("read")
+        assert (await r.request(viewer, raw=raw, address=READER)).status_code == 403
+        zones = (await r.request(epoch, raw=raw)).json()["zones"]
+        assert [row["key"] for row in zones] == [item_key("home", e) for e in (_LOWER, _UPPER)]
+        assert [row["members"] for row in zones] == [[item_key("home", e)] for e in (_LOWER_SENSOR, _UPPER_SENSOR)]
+        for row, entity, address, opened in ((zones[0], _LOWER, FIRST, epoch), (zones[1], _UPPER, SECOND, other)):
+            assert row["modes"]["choices"] == ["off", "heat", "cool", "heat_cool"]
+            for op, field, action in (("mode", "modes", "heat"), ("range", "range", "lowUp")):
+                revision = row[field]["revision"]
+                command = climate_request(op, key=row["key"], revision=revision, action=action)
+                assert (await r.request(opened, raw=command, address=address)).json() == {"status": "sent"}
+                assert r.ha.service_calls[-1]["target"] == {"entity_id": entity}
+        assert [call["service"] for call in r.ha.service_calls] == ["set_hvac_mode", "set_temperature"] * 2

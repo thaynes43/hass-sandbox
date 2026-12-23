@@ -140,7 +140,5 @@
   .home .place > .group .reading.cal-row { padding-block: 0.19em; }
 }
 
-@supports (width: attr(data-width %)) {
-  .home .music .level { display: block; width: 100%; height: 4px; overflow: hidden; border-radius: 8px; background: var(--line); }
-  .home .music .level::before { content: ''; display: block; width: attr(data-width %); height: 100%; background: var(--primary); }
-}
+.home .music .level { display: block; width: 100%; height: 4px; overflow: hidden; border-radius: 8px; background: var(--line); }
+.home .music .volume-fill { display: block; height: 100%; background: var(--primary); }

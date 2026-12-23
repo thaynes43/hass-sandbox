@@ -20,7 +20,7 @@
   import MusicGlance from './MusicGlance.svelte'
   import MusicPlayback from './MusicPlayback.svelte'
   import Icon from '../shell/Icon.svelte'
-  import { arrange, detail, themeOpen, now, movieDeadline, pickGroup, route, session, slotOrder, homeView as view } from '../shell/runtime.ts'
+  import { arrange, detail, foreground, themeOpen, now, movieDeadline, pickGroup, route, session, slotOrder, homeView as view } from '../shell/runtime.ts'
 
   let { slotId }: { slotId: string } = $props()
 
@@ -41,6 +41,16 @@
   const entries = $derived(onlyCountdown ? $view.byGroup.countdown : health ?? source)
   // The Timers board, read once for the heading, the tap and the rows. Null for every other group.
   const timers = $derived(group === 'timers' ? timerCard(entries, $view.byGroup.countdown ?? [], $now) : null)
+  // Keep the ordinary detail button until the ringing controls load. A
+  // covered or retained Home never mounts a second set of timer controls.
+  const alarm = $derived(timers?.board.rows[0]?.status === 'ringing' && $route.kind === 'home' &&
+    'grants' in $live && $foreground && !$detail && !$themeOpen && !$arrange.on)
+  let TimerAlarm = $state.raw<typeof import('./TimerAlarm.svelte').default>()
+  $effect(() => {
+    if (import.meta.env.VITE_PANEL_CONTROLS === '1' && alarm && !TimerAlarm) {
+      void import('./TimerAlarm.svelte').then(module => TimerAlarm = module.default, () => {})
+    }
+  })
   // While the countdown stands in for a quiet board, the card is named for it and opens its detail.
   // The slot, the place and the arrangement stay those of the group itself.
   const face = $derived(timers?.stand || onlyCountdown ? 'countdown' : group)
@@ -200,6 +210,11 @@
   }
 </script>
 
+{#if alarm && timers && TimerAlarm}
+  {#key $live.epoch}
+    <TimerAlarm board={timers.board} count={entries.length} />
+  {/key}
+{:else}
 <button
   type="button"
   class="card group"
@@ -387,6 +402,8 @@
 </button>
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && music && $route.kind === 'home' && !$arrange.on}
   <MusicPlayback entry={music} report={(note) => (playbackNote = note)} />
+{/if}
+
 {/if}
 
 <style>

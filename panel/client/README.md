@@ -72,8 +72,9 @@ left out, not guessed.
   place: calendar, start, end, length and `Repeats` for one of a series. An
   all-day end shows the last day it covers. `Back to calendar` and Escape return
   to the same day, scroll place and row. An event that leaves the feed says so.
-  Location, notes and guests are not sent to the panel, and nothing here edits
-  a calendar.
+  Wall displays open the calendar editor separately. It offers only the
+  operations supported by the selected calendar and event. A viewer can
+  read the agenda without receiving editor permissions.
 
 The panel lists only the events the gateway sent. It cannot tell whether a
 calendar sent all of them, so it never says a day or the week is complete. An
@@ -96,8 +97,8 @@ unavailable calendar is counted in a notice. All test events are made up.
   genres, director, release date, box office and tagline, each only when the movie list
   carries it. The details follow every refresh. A film that leaves the list says so.
   Back to titles, or Escape, returns to the shelves; the next Back closes the pop-up.
-  Opening a film sends no command and asks no movie service for more, so the synopsis
-  and showtimes are not shown.
+  On authorized displays the detail offers showtimes when available.
+  Opening a film leaves its saved preferences unchanged.
 - Cameras opens a full-screen 3×3 wall. Location names sit over the picture.
   With wall playback enabled, all nine feeds play as a single muted video.
   Tap a tile for that camera’s full frame. Back or Escape restores the wall,
@@ -132,6 +133,8 @@ unavailable calendar is counted in a notice. All test events are made up.
   On a display with a setpoint grant, a heat or cool target between 60 and
   80 °F can move to the next half-degree in either direction. If the target
   falls between steps, the buttons show the exact temperatures they will request.
+  The same display can choose a mode from the thermostat's reported list.
+  The selection changes when the thermostat reports the new mode.
 - Lunch opens a Monday-to-Friday comparison. Tap a school for its published
   months, then pick a date for the full menu. Warnings identify stale menus
   and missing schools. If the full menus are unavailable, the detail can
@@ -144,8 +147,9 @@ unavailable calendar is counted in a notice. All test events are made up.
   passing count and individual results. The publisher may provide only
   counts for large groups. **Back to checks** returns to the list. A stale
   heartbeat or lost connection clears the results, including passing counts.
-  The view is read-only. Alert history, rechecks and repairs remain in Home
-  Assistant.
+  Alert history shows up to 20 recent transitions across the published
+  checks. The list identifies muted alerts and a check can report when
+  its mute ends. Rechecks, paging changes and repairs stay in Home Assistant.
 
 Board, Cameras, Movies, Lunch, Schedule and Health load their specialized views on opening
 the detail. The ordinary live text readings remain available while the
@@ -214,7 +218,10 @@ Other browsers can view the frame without access to the private settings.
 During a brief retry, the previous image can stay visible within the same
 album. A new album clears that image while its own frame loads.
 Timers and Countdown share a single card. Active timers take precedence.
-Both details remain accessible from the same sheet.
+Both details remain accessible from the same sheet. While a timer rings,
+a wall can stop that alarm directly on Home. After sound has been enabled
+on the display, a room can chime without closing the room or adding a second
+connection. Return Home to stop a ring.
 The calendar and lunch menu can scroll within their cards. Tap the heading
 to read the full detail. After a swipe, Lunch and room lists settle on the
 nearest line in browsers with `scrollend` and container units. Room alignment

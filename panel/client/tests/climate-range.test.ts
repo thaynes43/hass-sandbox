@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { climateSession, matches, readFloors, type ClimateState, type Floor, type Targets } from '../src/core/climate-range.ts'
+import { climateSession, matches, readFloors, type ClimateState, type Floor, type Modes, type Targets } from '../src/core/climate-range.ts'
 import { comfortView, groupReadings } from '../src/core/comfort-view.ts'
 import type { Entry } from '../src/core/view-model.ts'
 
@@ -168,5 +168,89 @@ test('no replay on timeout, conflict, malformed ACK or failure', async (t) => {
     await s.step(s.live, pair, 'highDown')
     s.observe([entry(1, 68)])
     assert.equal(s.requests.length, 2)
+  }
+})
+
+const options = (): Modes => ({
+  mode: 'auto', choices: ['off', 'heat', 'auto', 'heat_cool'], targets: [null, 67, 73], revision: 'b'.repeat(32),
+})
+
+test('mode choices require a known current mode and match the projected setpoints', () => {
+  const modes = options()
+  const row = { ...floor(), modes }
+  assert.deepEqual(readFloors({ zones: [row] }), [row])
+  assert.ok(matches(entry(1), modes))
+  assert.ok(!matches(entry(1, 68), modes))
+  assert.ok(!matches({ ...entry(1), state: 'heat_cool' }, modes))
+  for (const change of [
+    { choices: [] }, { choices: ['auto'] }, { choices: ['auto', 'auto'] }, { choices: ['auto', 'dry'] },
+    { choices: ['auto', 'toString'] }, { choices: ['auto', null] }, { choices: ['heat', 'cool'] },
+    { mode: 'heat_cool' }, { revision: 'bad' }, { targets: [] }, { targets: [null, null, NaN] },
+    { targets: [null, 68, 73] }, { targets: [68, 67, 73] }, { targets: ['70', null, null] },
+  ]) assert.equal(readFloors({ zones: [{ ...row, modes: { ...modes, ...change } }] }), undefined)
+  const off = { ...modes, mode: 'off', targets: [null, null, null] } as const
+  assert.ok(readFloors({ zones: [{ ...row, range: null, modes: off }] }))
+})
+
+test('mode submits once for the current floor and waits for the exact mode report as well as the ACK', async () => {
+  for (const before of [false, true]) {
+    const s = setup(4)
+    const modes = options()
+    const row = { ...floor(), modes }
+    s.replies[0].resolve({ zones: [row] })
+    await settle()
+    await s.setMode(s.live, modes, 'auto')
+    await s.setMode(s.live, modes, 'cool')
+    await s.setMode(s.live, options(), 'heat_cool')
+    await s.setMode(entry(1), modes, 'heat_cool')
+    s.observe([s.live], [key(1)])
+    await s.setMode(s.live, modes, 'heat_cool')
+    assert.equal(s.requests.length, 1)
+    s.observe([s.live])
+    const sent = s.setMode(s.live, modes, 'heat_cool')
+    await s.setMode(s.live, modes, 'heat')
+    await s.step(s.live, row.range!, 'lowUp')
+    assert.deepEqual(s.requests, [{ op: 'read' }, { op: 'mode', key: key(1), revision: modes.revision, action: 'heat_cool' }])
+    const reported = { ...entry(1), state: 'heat_cool' }
+    if (before) s.observe([reported])
+    assert.equal(s.requests.length, 2)
+    s.replies[1].resolve({ status: 'sent' })
+    await sent
+    if (!before) {
+      assert.equal(s.state().zones[0].modes?.mode, 'auto')
+      s.observe([entry(1, 68), { ...entry(2), state: 'heat_cool' }])
+      s.observe([{ ...entry(1), state: 'heat' }])
+      assert.equal(s.state().pending, key(1))
+      assert.equal(s.requests.length, 2)
+      s.observe([reported])
+    }
+    assert.deepEqual(s.requests[2], { op: 'read' })
+    assert.equal(s.state().ready, false)
+    s.close()
+  }
+})
+
+test('no mode write from a viewer, a revoked floor, a different epoch or an inconsistent reading', async () => {
+  const modes = options()
+  const viewer = setup(undefined)
+  await viewer.setMode(viewer.live, modes, 'off')
+  assert.deepEqual(viewer.requests, [])
+  for (const guard of ['revoke', 'epoch', 'mode', 'target']) {
+    const s = setup(4)
+    const reading = { ...modes }
+    if (guard === 'mode') reading.mode = 'heat_cool'
+    if (guard === 'target') reading.targets = [null, 68, 73]
+    s.replies[0].resolve({ zones: [{ ...floor(), range: null, modes: reading }] })
+    await settle()
+    if (guard === 'epoch') s.change()
+    if (guard === 'revoke') {
+      s.observe([])
+      s.replies[1].resolve({ zones: [{ ...floor(), range: null, modes: reading }] })
+      await settle()
+      assert.equal(s.allowed(s.live), false)
+    }
+    await s.setMode(s.live, reading, 'off')
+    assert.ok(s.requests.every(request => request.op === 'read'))
+    s.close()
   }
 })

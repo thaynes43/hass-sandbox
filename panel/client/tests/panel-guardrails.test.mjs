@@ -25,6 +25,8 @@ test('connected client source holds the Home and idle guardrails', (t) => {
 })
 
 const regressions = [
+  ['a changed alarm import', 'src/views/GroupCard.svelte', "void import('./TimerAlarm.svelte')", "void import('./Other.svelte')", /R11.*untraced component TimerAlarm/],
+  ['an embedded alarm frame', 'src/views/TimerAlarm.svelte', '</button>', '<iframe></iframe></button>', /R11.*TimerAlarm.*<iframe>/],
   ...['CalendarAgenda', 'NoticeDetail', 'TimerDetail', 'CountdownDetail'].map(name => [
     `a changed ${name} import`, 'src/views/Detail.svelte', `void import('./${name}.svelte')`,
     "void import('./Other.svelte')", new RegExp(`R11.*untraced component ${name}`),
@@ -55,6 +57,23 @@ const regressions = [
   ['a changed camera import', 'src/views/Detail.svelte', "void import('./CameraDetail.svelte')", "void import('./Other.svelte')", /R11.*untraced component CameraDetail/],
   ['a changed school import', 'src/views/Detail.svelte', "void import('./SchoolDetail.svelte')", "void import('./Other.svelte')", /R11.*untraced component SchoolDetail/],
   ['a changed movie import', 'src/views/Detail.svelte', "void import('./MovieDetail.svelte')", "void import('./Other.svelte')", /R11.*untraced component MovieDetail/],
+  ['a player title as volume', 'src/views/MusicGlance.svelte', 'parseInt(playing.volume, 10)', 'playing.title', /R11.*MusicGlance.*StyleDirective/],
+  ['a slider using an image', 'src/views/MusicControls.svelte', 'style:width=', 'style:background=', /R11.*MusicControls.*StyleDirective/],
+  ['an arbitrary volume width', 'src/views/MusicControls.svelte', 'style:width="{shown}%"', 'style:width={entry.label}', /R11.*MusicControls.*StyleDirective/],
+  ['music controls in a viewer', 'src/views/NowPlaying.svelte', "import.meta.env.VITE_PANEL_CONTROLS === '1'", 'true', /R11.*MusicControls must mount/],
+  ...[
+    ['without a tap', 'home && $sheet.launched && $sheet.launcher', 'home && $sheet.launcher'],
+    ['without authorization', 'home && $sheet.launched && $sheet.launcher', 'home && $sheet.launched'],
+    ['outside Home', 'home && $sheet.launched && $sheet.launcher', '$sheet.launched && $sheet.launcher'],
+    ['with a different source', 'src={$sheet.launcher.url}', 'src={entry.label}'],
+    ['with a hardcoded source', 'src={$sheet.launcher.url}', 'src="https://other.test/"'],
+    ['with a referrer', 'referrerpolicy="no-referrer"', 'referrerpolicy="origin"'],
+    ['with top navigation', 'sandbox="allow-scripts allow-same-origin"', 'sandbox="allow-scripts allow-same-origin allow-top-navigation"'],
+    ['without a sandbox', 'sandbox="allow-scripts allow-same-origin"', ''],
+    ['with an extra frame', '</iframe>', '</iframe><iframe></iframe>'],
+  ].map(([label, before, after]) => [
+    `a music frame ${label}`, 'src/views/MusicControls.svelte', before, after, /R11.*MusicControls.*<iframe>/,
+  ]),
   ['a second camera image', 'src/views/CameraDetail.svelte', '</section>', '<img src={url} /></section>', /R11.*CameraDetail.*<img>/],
   ['a direct camera image', 'src/views/CameraDetail.svelte', 'src={url}', 'src="/camera.jpg"', /R11.*CameraDetail.*<img>/],
   ['camera video without an active still feed', 'src/views/CameraDetail.svelte', 'videoEnabled && frames && epoch', 'videoEnabled && epoch', /R11.*CameraDetail.*CameraVideo/],

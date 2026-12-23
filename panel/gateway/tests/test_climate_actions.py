@@ -48,11 +48,11 @@ class Context:
         return {"op": "range", "key": key, "revision": self.reading(key)["range"]["revision"], "action": action}
 
 
-def test_scoped_membership_no_labels_states_or_identifiers() -> None:
+def test_scoped_membership_no_labels_or_identifiers() -> None:
     ctx = Context()
     assert climate.TARGETS == {"climate.first_floor_ecobee", "climate.second_floor_ecobee"}
-    assert climate.SERVICES == {("climate", "set_temperature")}
-    assert climate.FIELDS == {target: {"min_temp", "max_temp", "target_temp_step", "supported_features"}
+    assert climate.SERVICES == {("climate", "set_temperature"), ("climate", "set_hvac_mode")}
+    assert climate.FIELDS == {target: {"min_temp", "max_temp", "target_temp_step", "supported_features", "hvac_modes"}
                               for target in climate.TARGETS}
     first = "binary_sensor.ecobee_study_sensor_occupancy"
     second = "sensor.second_floor_ecobee_temperature"
@@ -124,7 +124,7 @@ def test_unsupported_ambiguous_or_invalid_cache_is_read_only(changes: dict[str, 
 
 
 @pytest.mark.parametrize("mode", ["unknown", "unavailable", "off", "heat", "cool", "fan_only", ""])
-def test_no_mode_or_single_target_writes(mode: str) -> None:
+def test_no_range_writes_without_an_active_pair(mode: str) -> None:
     ctx = Context()
     request = ctx.step()
     ctx.states[FIRST] = mode
@@ -180,3 +180,75 @@ def test_closed_payloads_and_no_retries() -> None:
     with pytest.raises(ValueError, match="^unconfirmed$"):
         ctx.send(**request)
     assert len(ctx.calls) == 1
+
+
+def mode_request(ctx: Context, action: str, entity: str = FIRST) -> dict[str, str]:
+    key = item_key("home", entity)
+    return {"op": "mode", "key": key, "revision": ctx.reading(key)["modes"]["revision"], "action": action}
+
+
+@pytest.mark.parametrize("entity", [FIRST, SECOND])
+@pytest.mark.parametrize("action", ["heat", "cool", "auto", "heat_cool", "off"])
+def test_mode_uses_exact_advertised_choice_and_never_sets_temperature(entity: str, action: str) -> None:
+    ctx = Context()
+    ctx.states[entity] = "heat" if action == "off" else "off"
+    ctx.attributes[entity] = {"hvac_modes": ["heat_cool", "dry", "heat", "off", "cool", "auto"]}
+    modes = ctx.reading(item_key("home", entity))["modes"]
+    assert modes == {
+        "mode": ctx.states[entity], "revision": modes["revision"], "targets": [None, None, None],
+        "choices": ["off", "heat", "cool", "auto", "heat_cool"],
+    }
+    assert ctx.send(**mode_request(ctx, action, entity)) == {"status": "sent"}
+    assert ctx.calls == [("climate", "set_hvac_mode", entity, {"hvac_mode": action})]
+
+
+@pytest.mark.parametrize("offered", [
+    None, [], "off,auto", ["off"], ["auto", "dry"], ["off", "heat_cool"], ["auto", "off", 1],
+    ["auto", "off", "off"], ["auto", "off", []], ["auto", "off", "bad value"],
+])
+def test_missing_malformed_or_inconsistent_capabilities_hide_only_modes(offered: object) -> None:
+    ctx = Context()
+    ctx.attributes[FIRST]["hvac_modes"] = offered
+    assert ctx.reading()["modes"] is None
+    assert ctx.reading()["range"] is not None
+    with pytest.raises(ValueError, match="^unavailable$"):
+        ctx.send(**{**ctx.step(), "op": "mode", "action": "off"})
+    assert not ctx.calls
+
+
+def test_recheck_mode_capabilities_targets_floor_grant_and_epoch_at_dispatch() -> None:
+    ctx = Context()
+    for entity in ctx.entities:
+        ctx.states[entity] = "heat_cool"
+        ctx.attributes[entity]["hvac_modes"] = ["heat_cool", "heat", "off", "fan_only"]
+    request = mode_request(ctx, "heat")
+    overrides: dict[str, Any]
+    for overrides in (
+        {"action": "auto"}, {"action": "heat_cool"}, {"action": "fan_only"}, {"action": "cool"},
+        {"action": "lowUp"}, {"action": []}, {"temperature": 70}, {"op": "range"}, {"key": FIRST},
+    ):
+        with pytest.raises(ValueError, match="^rejected$"):
+            ctx.send(**{**request, **overrides})
+    with pytest.raises(ValueError, match="^conflict$"):
+        ctx.send(**{**request, "key": item_key("home", SECOND)})
+    ctx.states[FIRST] = "off"
+    with pytest.raises(ValueError, match="^conflict$"):
+        ctx.send(**request)
+    ctx.states[FIRST] = "unavailable"
+    with pytest.raises(ValueError, match="^unavailable$"):
+        ctx.send(**request)
+    ctx.states[FIRST] = "heat_cool"
+    ctx.attributes[FIRST]["target_temp_low"] = 66
+    with pytest.raises(ValueError, match="^conflict$"):
+        ctx.send(**request)
+    ctx.attributes[FIRST]["target_temp_low"] = 67
+    ctx.attributes[FIRST]["hvac_modes"] = ["heat_cool", "off"]
+    with pytest.raises(ValueError, match="^conflict$"):
+        ctx.send(**request)
+    ctx.entities -= {FIRST}
+    with pytest.raises(ValueError, match="^rejected$"):
+        ctx.send(**request)
+    ctx.connected = False
+    with pytest.raises(ValueError, match="^unavailable$"):
+        ctx.send(**request)
+    assert not ctx.calls

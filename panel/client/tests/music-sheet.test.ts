@@ -20,18 +20,19 @@ function view(sheet: ReturnType<typeof musicSheet>) {
 
 function setup(key = first.home, viewer = false) {
   const calls: Record<string, unknown>[] = []
-  const input = { epoch: 7, time: 1000, players: [first, second], readError: false, writeError: '', result: { sent: true } }
+  const input = { launcher: undefined as unknown, epoch: 7, time: 1000, players: [first, second], readError: false, busy: false, writeError: '', result: { sent: true } }
   const sheet = musicSheet(key, viewer ? undefined : 7, epoch => input.epoch === epoch, async (name, epoch, body) => {
     assert.equal(name, 'music')
     assert.equal(epoch, 7)
     calls.push(body)
     if (body.op === 'read') {
+      if (input.busy) throw new Error('busy')
       if (input.readError) throw new Error('unavailable')
-      return { players: structuredClone(input.players) }
+      return { players: structuredClone(input.players), launcher: input.launcher }
     }
     if (input.writeError) throw new Error(input.writeError)
     return input.result
-  }, () => input.time)
+  }, 'https://panel.test', () => input.time)
   return { input, calls, sheet, writes: () => calls.filter(call => call.op !== 'read') }
 }
 
@@ -207,5 +208,97 @@ test('a grant change cancels confirmation even if the reading revision is reused
   assert.equal(view(sheet).confirming, false)
   await sheet.act(start, 'off')
   await sheet.act(view(sheet).current!, 'off')
+  assert.deepEqual(writes(), [])
+})
+
+test('only a separate canonical HTTPS root on a live music read offers a launcher', async () => {
+  const { sheet, input } = setup()
+  input.players[0] = { ...first, title: 'https://track.test/' }
+  for (const raw of [undefined, null, {}, ['https://music.test/'], 'javascript:alert(1)', 'http://music.test/',
+    'https://panel.test/', 'https://music.test', '//music.test/', 'https://user@music.test/',
+    'https://music.test:443/', 'https://music.test/?q', 'https://music.test/#', 'https://music.test/library',
+    'https://music.test/../', 'https://music.test/\n', 'https://127.0.0.1/', 'https://music..test/',
+    'https://' + 'x'.repeat(64) + '.test/']) {
+    input.launcher = raw
+    await sheet.read()
+    assert.equal(view(sheet).launcher, undefined, String(raw))
+    assert.equal(view(sheet).current?.id, first.id)
+  }
+  input.launcher = 'https://music.test/'
+  await sheet.read()
+  assert.equal(view(sheet).launcher?.url, input.launcher)
+  assert.equal(view(sheet).launched, false)
+})
+
+test('only a fresh press opens the launcher and reads keep the frame only while the grant persists', async () => {
+  const { sheet, input, writes } = setup()
+  input.launcher = 'https://music.test/'
+  await sheet.read()
+  const initial = view(sheet).launcher!
+  sheet.launch({ ...initial })
+  assert.equal(view(sheet).launched, false)
+  sheet.launch(initial)
+  const current = view(sheet).current!
+  await sheet.act(current, 'next')
+  sheet.select(second.id)
+  await sheet.read()
+  assert.equal(view(sheet).current, current)
+  assert.equal(view(sheet).launched, true)
+  sheet.back()
+  await sheet.read()
+  assert.equal(view(sheet).launched, false)
+  sheet.launch(initial)
+  input.launcher = 'https://other.test/'
+  await sheet.read()
+  assert.equal(view(sheet).launched, false)
+  input.launcher = initial.url
+  await sheet.read()
+  sheet.launch(initial)
+  assert.equal(view(sheet).launched, false)
+  sheet.launch(view(sheet).launcher!)
+  assert.equal(view(sheet).launched, true)
+  input.launcher = undefined
+  await sheet.read()
+  assert.equal(view(sheet).launched, false)
+  assert.equal(view(sheet).launcher, undefined)
+  assert.deepEqual(writes(), [])
+})
+
+test('confirmation, session loss and failed reads prevent opening or retaining a frame', async () => {
+  for (const failure of ['epoch', 'error', 'opening player removed']) {
+    const { sheet, input, writes } = setup()
+    input.launcher = 'https://music.test/'
+    await sheet.read()
+    const target = view(sheet).launcher!
+    await sheet.act(view(sheet).current!, 'off')
+    sheet.launch(target)
+    assert.equal(view(sheet).launched, false)
+    sheet.select(first.id)
+    sheet.launch(target)
+    assert.equal(view(sheet).launched, true)
+    if (failure === 'epoch') input.epoch++
+    if (failure === 'error') input.readError = true
+    if (failure === 'opening player removed') input.players = [second]
+    await sheet.read()
+    sheet.launch(target)
+    assert.equal(view(sheet).launcher, undefined)
+    assert.ok(!view(sheet).launched)
+    assert.deepEqual(writes(), [])
+  }
+})
+
+
+test('a busy read keeps the open player while permission loss closes it', async () => {
+  const { input, sheet, writes } = setup()
+  input.launcher = 'https://music.test/'
+  await sheet.read()
+  sheet.launch(view(sheet).launcher!)
+  input.busy = true
+  await sheet.read()
+  assert.equal(view(sheet).launched, true)
+  input.busy = false
+  input.readError = true
+  await sheet.read()
+  assert.equal(view(sheet).launched, false)
   assert.deepEqual(writes(), [])
 })

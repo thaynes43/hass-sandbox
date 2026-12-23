@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { posix as path } from 'node:path'
 import test from 'node:test'
-import { HEALTH_RANKS, checkerReport, healthBoard, type HealthBoard, type HealthRank } from '../src/core/health-detail.ts'
+import {
+  HEALTH_RANKS, alertHistory, checkerReport, healthBoard, muteStatus, type HealthBoard, type HealthRank,
+} from '../src/core/health-detail.ts'
 import { attributeRows, describe, healthReadings, readView, type Entry } from '../src/core/view-model.ts'
 
 // Every value below is made up for the test. Nothing here is household data.
@@ -299,4 +301,46 @@ test('a selected result loses its passing rows and summary on disconnect or hear
   assert.equal(latest(at + 180_001, false), null)
   assert.equal(checkerReport(healthReadings([resultEntry(report)], at, false)[0]), null)
   assert.equal(latest(at, false)?.results[1].value, '12ms')
+})
+
+test('the newest 20 public changes across checkers and dependencies keep their reported wall times', () => {
+  const event = { name: 'Ping', time: checked, before: 'critical', after: 'ok', seconds: 121 }
+  const older = { ...event, time: '2031-12-25T00:00:00' }
+  const mute = { ...event, name: 'Alerts', before: 'unmuted', after: 'muted', seconds: null }
+  const repair = { ...event, name: 'Auto-repair', before: 'in_progress', after: 'success', seconds: null }
+  const rows = [
+    resultEntry({ ...report, history: Array(20).fill(older) }),
+    resultEntry({ ...report, history: [event, mute, repair] }, 'dependency'),
+  ]
+  const alerts = alertHistory(rows)
+  assert.equal(alerts.length, 20)
+  assert.deepEqual(alerts[0], {
+    name: 'Ping', label: 'Made-up monitor', time: '2031-12-31 23:57:32', before: 'critical', after: 'OK', elapsed: '2m',
+  })
+  assert.equal(alerts[1].after, 'muted')
+  assert.equal(alerts[2].before, 'in progress')
+  assert.equal(alerts[3].time, '2031-12-25 00:00:00')
+  assert.deepEqual(alertHistory([
+    resultEntry({ history: Array(21).fill(event) }),
+    resultEntry({ history: [event] }, 'sensor'),
+    resultEntry({ history: [
+      null, { ...event, name: 'sensor.private' }, { ...event, after: 'https://synthetic.invalid' },
+      { ...event, time: '2031-02-29T00:00:00' }, { ...event, before: 'note' }, { ...event, after: 'muted' },
+    ] }),
+  ]), [])
+})
+
+test('alert history and paging status are live readings and disappear with an expired heartbeat', () => {
+  const event = { name: 'Alerts', time: checked, before: 'unmuted', after: 'muted' }
+  const checker = resultEntry({ ...report, history: [event], muted: true, until: '2032-01-01T12:00:00' })
+  assert.equal(muteStatus(checker), 'Alerts muted until 2032-01-01 12:00:00')
+  assert.equal(muteStatus(resultEntry({ muted: true, until: 'bad' })), 'Alerts muted')
+  assert.equal(muteStatus(resultEntry({ muted: 'true' })), null)
+  assert.equal(muteStatus(resultEntry({ muted: false, until: checked })), null)
+  const entries = [...health({ beat: { kind: 'input_datetime', state: stamp } }), checker]
+  assert.equal(alertHistory(healthReadings(entries, at, false)).length, 1)
+  for (const readings of [healthReadings(entries, at, true), healthReadings(entries, at + 180_001, false)]) {
+    assert.deepEqual(alertHistory(readings), [])
+    assert.equal(muteStatus(readings.at(-1)!), null)
+  }
 })
