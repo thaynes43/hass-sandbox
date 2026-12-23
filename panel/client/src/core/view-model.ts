@@ -163,31 +163,14 @@ export const HOME_GROUP_IDS: readonly string[] = [
   'health',
 ]
 
-const ATTRIBUTE_LABELS: Readonly<Record<string, string>> = {
-  unit_of_measurement: 'Unit',
-  temperature: 'Temperature',
-  current_temperature: 'Current temperature',
-  target_temp_low: 'Heat target',
-  target_temp_high: 'Cool target',
-  current_humidity: 'Current humidity',
-  humidity: 'Humidity',
-  brightness: 'Brightness',
-  percentage: 'Speed',
-  percentage_step: 'Speed step',
-  current_position: 'Position',
-  media_title: 'Title',
-  media_artist: 'Artist',
-  volume_level: 'Volume',
-  message: 'Message',
-  start_time: 'Starts',
-  end_time: 'Ends',
-  remaining: 'Remaining',
-  finishes_at: 'Finishes',
-  last_changed: 'Last changed',
-  duration: 'Duration',
-  device_class: 'Type',
-  hvac_action: 'Activity',
-}
+/** The attributes a reading may carry. `attribute-rows.ts` names them for the details. */
+const ATTRIBUTES = [
+  'unit_of_measurement', 'temperature', 'current_temperature', 'target_temp_low', 'target_temp_high',
+  'current_humidity', 'humidity', 'brightness', 'percentage', 'percentage_step', 'current_position',
+  'media_title', 'media_artist', 'volume_level', 'message', 'start_time', 'end_time', 'remaining',
+  'finishes_at', 'last_changed', 'duration', 'device_class', 'hvac_action',
+] as const
+export type AttributeName = (typeof ATTRIBUTES)[number]
 
 const KEY_PATTERN = /^[a-z][a-z0-9_]{0,39}$/
 const MAX_TEXT = 512
@@ -395,7 +378,7 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
   if (!isText(label, 120) || label === '' || !isText(group, 40) || !groups.has(group)) return null
   if (!isText(kind, 40) || !(state === null || isText(state)) || !isModel(attributes)) return null
   const clean: Record<string, AttributeValue> = {}
-  for (const name of Object.keys(ATTRIBUTE_LABELS)) {
+  for (const name of ATTRIBUTES) {
     const value = attributes[name]
     if (isText(value) || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) {
       clean[name] = value
@@ -652,7 +635,7 @@ export interface Reading {
 
 const UNAVAILABLE = 'Unavailable'
 
-function words(text: string): string {
+export function words(text: string): string {
   const spaced = text.replaceAll('_', ' ').trim()
   return spaced.charAt(0).toUpperCase() + spaced.slice(1)
 }
@@ -667,12 +650,12 @@ export function trim(value: number): string {
   return String(Number.isFinite(value * 10) ? Math.round(value * 10) / 10 : value)
 }
 
-function withUnit(value: string, unit: AttributeValue | undefined): string {
+export function withUnit(value: string, unit: AttributeValue | undefined): string {
   if (typeof unit !== 'string' || unit === '') return value
   return /^[°%]/.test(unit) ? `${value}${unit}` : `${value} ${unit}`
 }
 
-function degrees(value: AttributeValue | undefined, unit = '°'): string | null {
+export function degrees(value: AttributeValue | undefined, unit = '°'): string | null {
   const parsed = numeric(value)
   return parsed === null ? null : withUnit(trim(parsed), unit)
 }
@@ -682,12 +665,12 @@ export function brightnessPercent(raw: number): number {
   return raw > 0 ? Math.max(1, Math.round(raw * 100 / 255)) : 0
 }
 
-function brightnessText(raw: AttributeValue | undefined): string | null {
+export function brightnessText(raw: AttributeValue | undefined): string | null {
   const parsed = numeric(raw)
   return parsed === null || parsed < 0 || parsed > 255 ? null : `${brightnessPercent(parsed)}%`
 }
 
-function percent(value: AttributeValue | undefined, scale = 1): string | null {
+export function percent(value: AttributeValue | undefined, scale = 1): string | null {
   const parsed = numeric(value)
   return parsed === null ? null : `${Math.round(parsed * scale)}%`
 }
@@ -713,7 +696,7 @@ export function clockText(value: AttributeValue | undefined, now: number): strin
   return formatClock(at, now)
 }
 
-function calendarClockText(value: AttributeValue | undefined, now: number): string | null {
+export function calendarClockText(value: AttributeValue | undefined, now: number): string | null {
   if (typeof value !== 'string' || value.trim() === '') return null
   const at = calendarInstant(value)
   return at === null || value.length === 10 ? value : formatClock(at, now)
@@ -987,216 +970,4 @@ export function describe(entry: Entry, now: number): Reading {
       }
     }
   }
-}
-
-type Gauge = 'illuminance' | 'temperature' | 'humidity' | 'carbon_dioxide' | 'volatile_organic_compounds_parts' | 'volatile_organic_compounds'
-
-/** A selected reading or an aggregate in the room header. */
-export interface GlanceItem {
-  id: Gauge | 'lights' | 'covers' | 'media' | `fact-${string}`
-  text: string
-  tone: Tone
-}
-
-const GLANCE_TEXT = 32
-const GLANCE_UNIT = 12
-/** Media states that say outright the player is not playing. Any other state but playing is unknown. */
-const NOT_PLAYING = new Set(['off', 'idle', 'paused', 'standby', 'on', 'buffering'])
-
-/** Text on one line and no longer than the header can carry, ending in an ellipsis when cut. */
-function brief(value: AttributeValue | undefined, max = GLANCE_TEXT): string {
-  if (typeof value !== 'string') return ''
-  const text = value.replace(/[\p{Cc}\s]+/gu, ' ').trim()
-  const chars = Array.from(text)
-  return chars.length > max ? `${chars.slice(0, max - 1).join('').trimEnd()}…` : text
-}
-
-type Span = readonly [unit: string, low: number, high: number]
-const NO_SPAN: Span = ['', 0, Infinity]
-/**
- * The sensor device classes the header sums up, in order, each with its word
- * and the units it is read in with the span a reading must fall in. A class
- * with no units listed is read in any unit, from zero up.
- */
-const GAUGES: readonly (readonly [id: Gauge, word: string, spans?: readonly Span[]])[] = [
-  ['illuminance', 'Illuminance'],
-  ['temperature', 'Temp', [['°F', -76, 212], ['°C', -60, 100]]],
-  ['humidity', 'Humidity', [['%', 0, 100]]],
-  ['carbon_dioxide', 'CO₂', [['ppm', 0, 1_000_000]]],
-  ['volatile_organic_compounds_parts', 'VOC', [['ppb', 0, 1_000_000_000], ['ppm', 0, 1_000_000]]],
-  ['volatile_organic_compounds', 'VOC', [['µg/m³', 0, Infinity], ['mg/m³', 0, Infinity], ['ppb', 0, 1_000_000_000]]],
-]
-
-function unknownPart(count: number): string | false {
-  return count > 0 && `${count} unknown`
-}
-
-function range(values: readonly number[]): string {
-  const low = trim(Math.min(...values))
-  const high = trim(Math.max(...values))
-  return low === high ? low : `${low}–${high}`
-}
-
-function measurement(state: string | null, span?: Span): number | null {
-  const value = numeric(state ?? undefined)
-  return value !== null && span && (value < span[1] || value > span[2]) ? null : value
-}
-
-/** Use the bank's words for states. A named meter still needs a real reading.
- * A unitless reading keeps its number without guessing a scale from its label. */
-function roomFact(entry: Entry): GlanceItem {
-  const { kind, state, attributes } = entry
-  let { value, tone } = describe(entry, 0)
-  if (tone !== 'na' && kind === 'sensor') {
-    const gauge = GAUGES.find(([id]) => id === attributes.device_class)
-    const unit = brief(attributes.unit_of_measurement)
-    const span = gauge?.[2] ? gauge[2].find(([name]) => name === unit) : gauge && NO_SPAN
-    if ((gauge || unit) && measurement(state, span) === null) {
-      value = 'Unknown'
-      tone = 'na'
-    }
-  }
-  return { id: `fact-${entry.key}`, text: `${entry.glanceLabel ?? brief(entry.label, 26)} ${brief(value) || 'Unknown'}`, tone }
-}
-
-/** Keep whole facts in gateway order. The shell carries the stale warning. */
-export function roomGlance(entries: readonly Entry[]): GlanceItem[] {
-  const selected = entries.filter(e => e.glanceOrder && e.glanceLabel)
-  if (selected.length) {
-    selected.sort((a, b) => Number(a.glanceOrder) - Number(b.glanceOrder))
-    return selected.slice(0, 12).map(roomFact)
-  }
-
-  // Keep the names of individual covers beside a lock or garage door, even
-  // when a missing reading strips a cover's device class.
-  const nameCovers = entries.some(e =>
-    (e.kind === 'lock' && e.group === 'doors') || (e.kind === 'cover' && e.attributes.device_class === 'garage')
-  )
-  const items = entries.filter(e =>
-    (e.kind === 'lock' && e.group === 'doors') ||
-    (e.kind === 'binary_sensor' && accessState(e)) ||
-    (e.kind === 'cover' && nameCovers)
-  ).map(roomFact)
-  const plural = (count: number, noun: string): string => (count === 1 ? noun : `${noun}s`)
-
-  const lights = entries.filter((entry) => entry.kind === 'light')
-  if (lights.length > 0) {
-    const on = lights.filter((entry) => entry.state === 'on').length
-    const unknown = lights.length - on - lights.filter((entry) => entry.state === 'off').length
-    const noun = plural(lights.length, 'light')
-    items.push({
-      id: 'lights',
-      text: unknown === lights.length ? `${unknown} ${noun} unknown` : [`${on} of ${lights.length} ${noun} on`, unknownPart(unknown)].filter(Boolean).join(', '),
-      tone: on > 0 ? 'on' : unknown > 0 ? 'na' : 'idle',
-    })
-  }
-
-  for (const [id, word, spans] of GAUGES) {
-    const values: number[] = []
-    const units = new Set<string>()
-    let unknown = 0
-    for (const { kind, state, attributes } of entries) {
-      if (kind !== 'sensor' || attributes.device_class !== id) continue
-      const unit = typeof attributes.unit_of_measurement === 'string' ? attributes.unit_of_measurement.trim() : ''
-      const span = spans ? spans.find((known) => known[0] === unit) : NO_SPAN
-      if (!span) continue
-      const value = measurement(state, span)
-      if (value === null) {
-        unknown++
-        continue
-      }
-      units.add(unit)
-      values.push(value)
-    }
-    if (values.length + unknown === 0) continue
-    // Readings in different units are counted, not put on one scale.
-    const reading = values.length === 0 ? 'unknown' : units.size > 1 ? `${values.length} readings` : withUnit(range(values), brief([...units][0], GLANCE_UNIT))
-    items.push({
-      id,
-      text: [`${word} ${reading}`, values.length > 0 && unknownPart(unknown)].filter(Boolean).join(', '),
-      tone: values.length === 0 ? 'na' : 'idle',
-    })
-  }
-
-  const covers = nameCovers ? [] : entries.filter((entry) => entry.kind === 'cover')
-  if (covers.length > 0) {
-    const open = covers.filter((entry) => entry.state === 'open')
-    const moving = covers.filter((entry) => entry.state === 'opening' || entry.state === 'closing').length
-    const unknown = covers.length - open.length - moving - covers.filter((entry) => entry.state === 'closed').length
-    const noun = plural(covers.length, 'cover')
-    // A position is given only when every open cover sent one between 0 and 100.
-    const positions = open.map((entry) => numeric(entry.attributes.current_position)).filter((at): at is number => at !== null && at >= 0 && at <= 100)
-    const at = open.length > 0 && positions.length === open.length ? ` at ${range(positions.map(Math.round))}%` : ''
-    items.push({
-      id: 'covers',
-      text:
-        unknown === covers.length
-          ? `${unknown} ${noun} unknown`
-          : [`${open.length} of ${covers.length} ${noun} open${at}`, moving > 0 && `${moving} moving`, unknownPart(unknown)].filter(Boolean).join(', '),
-      tone: open.length + moving > 0 ? 'on' : unknown > 0 ? 'na' : 'idle',
-    })
-  }
-
-  const players = entries.filter((entry) => entry.kind === 'media_player')
-  const playing = players.filter((entry) => entry.state === 'playing')
-  const silent = players.filter((entry) => entry.state !== null && NOT_PLAYING.has(entry.state)).length
-  const unheard = players.length - playing.length - silent
-  // A room where every player says it is not playing has no media part: the header makes no claim of silence.
-  if (playing.length > 0 || unheard > 0) {
-    const title = playing.length === 1 ? brief(playing[0].attributes.media_title) : ''
-    const label = playing.length === 1 ? brief(playing[0].label) : ''
-    const what =
-      playing.length === 0
-        ? null
-        : playing.length > 1
-          ? `${playing.length} playing`
-          : title !== ''
-            ? `Playing ${title}`
-            : label !== ''
-              ? `Playing on ${label}`
-              : 'Playing'
-    items.push({
-      id: 'media',
-      text: what === null ? `Media ${unheard} unknown` : [what, unknownPart(unheard)].filter(Boolean).join(', '),
-      tone: playing.length > 0 ? 'on' : 'na',
-    })
-  }
-  return compact(items)
-}
-
-function compact(items: GlanceItem[]): GlanceItem[] {
-  let remaining = 180
-  for (const [index, item] of items.entries()) {
-    if (item.text.length > remaining) return items.slice(0, index)
-    remaining -= item.text.length + 3
-  }
-  return items
-}
-
-/** Every attribute the gateway sent for the entry, named and formatted for reading. */
-export function attributeRows(entry: Entry, now: number): [name: string, value: string][] {
-  const rows: [string, string][] = []
-  for (const [name, value] of Object.entries(entry.attributes)) {
-    if (entry.kind === 'weather') {
-      if (name === 'temperature_unit' || name === 'unit_of_measurement') continue
-      if (name === 'temperature') {
-        const temperature = degrees(value, temperatureUnit(entry.attributes) ?? '°')
-        if (temperature !== null) rows.push([ATTRIBUTE_LABELS[name], temperature])
-        continue
-      }
-    }
-    let text: string | null
-    if (typeof value === 'boolean') text = value ? 'Yes' : 'No'
-    else if (name === 'brightness') text = brightnessText(value)
-    else if (name === 'volume_level') text = percent(value, 100)
-    else if (name === 'percentage' || name === 'current_position' || name.endsWith('humidity')) text = percent(value)
-    else if (name.endsWith('temperature') || name === 'target_temp_low' || name === 'target_temp_high') text = degrees(value)
-    else if (name === 'start_time' || name === 'end_time') {
-      text = entry.kind === 'calendar' ? calendarClockText(value, now) : clockText(value, now)
-    } else if (name === 'finishes_at' || name === 'last_changed' || name.endsWith(' fetch')) text = clockText(value, now)
-    else if (name === 'device_class' || name === 'hvac_action') text = words(String(value))
-    else text = typeof value === 'number' ? trim(value) : value
-    rows.push([ATTRIBUTE_LABELS[name] ?? words(name), text ?? String(value)])
-  }
-  return rows
 }

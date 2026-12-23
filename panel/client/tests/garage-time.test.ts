@@ -13,8 +13,9 @@ after(() => {
   if (previousZone === undefined) delete env.TZ
   else env.TZ = previousZone
 })
-const { attributeRows, describe, readView } = await import('../src/core/view-model.ts')
-const { accessView } = await import('../src/core/access-view.ts')
+const { attributeRows } = await import('../src/core/attribute-rows.ts')
+const { describe, readView } = await import('../src/core/view-model.ts')
+const { accessView } = await import('../src/core/access-sheet.ts')
 
 const timeText = (at: number): string => new Intl.DateTimeFormat(undefined, { timeZone: ZONE, hour: 'numeric', minute: '2-digit' }).format(at)
 const dayText = (at: number): string =>

@@ -5,7 +5,8 @@
   import EntryControls from './EntryControls.svelte'
   import Facts from './Facts.svelte'
   import Icon from '../shell/Icon.svelte'
-  import { accessSheet, doorTime, garageName, type AccessTile } from '../core/access-view.ts'
+  import { accessSheet, doorTime, type AccessTile } from '../core/access-sheet.ts'
+  import { garageName } from '../core/access-view.ts'
   import type { Entry } from '../core/view-model.ts'
 
   // The status of each lock, garage door and door sensor, and every other entry as reported.

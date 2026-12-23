@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { accessFlag, accessView, garageName } from '../core/access-view.ts'
+  import { accessCounts, accessFlag, garageName } from '../core/access-view.ts'
   import { planGlance, PLACE_ROWS, weatherIcon } from '../core/weather-view.ts'
   import { timerCard } from '../core/timer-view.ts'
   import { countdownGlance, countdownMark, countdownTurn, countdownTurns, type CountdownHold } from '../core/countdown-view.ts'
@@ -63,7 +63,7 @@
   const room = $derived(place >= 0 ? (PLACE_ROWS[place] ?? 3) : (FIXED_LINES[group] ?? 3))
   // Keep each garage door in the same place when its state changes.
   const doors = $derived(group === 'garage' ? entries.filter(accessState) : [])
-  const counts = $derived(group === 'locks' ? accessView(entries, $now).counts : [])
+  const counts = $derived(group === 'locks' ? accessCounts(entries) : [])
   const plan = $derived(planCard(entries, room, perLine))
   const mode = $derived(!$arrange.on ? undefined : place < 0 ? 'fixed' : $arrange.picked === group ? 'picked' : 'movable')
 

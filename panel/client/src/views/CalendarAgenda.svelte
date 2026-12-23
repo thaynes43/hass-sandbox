@@ -7,7 +7,8 @@
   import type { Page } from '../core/calendar-range.ts'
   import { isEmptySource, weekAgenda, type AgendaItem } from '../core/agenda.ts'
   import { weekWeather } from '../core/agenda-weather.ts'
-  import { attributeRows, describe, type Entry } from '../core/view-model.ts'
+  import { attributeRows } from '../core/attribute-rows.ts'
+  import { describe, type Entry } from '../core/view-model.ts'
 
   // The live week is also the fallback if the on-demand month cannot be read.
   let { entries, now, weather }: { entries: readonly Entry[]; now: number; weather?: readonly Entry[] } = $props()

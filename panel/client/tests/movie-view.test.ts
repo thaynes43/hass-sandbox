@@ -4,7 +4,8 @@ import { test } from 'node:test'
 import postcss from 'postcss'
 import { compile } from 'svelte/compiler'
 import { SHELF_ROWS, SHELVES, movieMeta, movieShelves, type MovieEntry, type MovieRow } from '../src/core/movie-view.ts'
-import { attributeRows, describe, type Entry } from '../src/core/view-model.ts'
+import { attributeRows } from '../src/core/attribute-rows.ts'
+import { describe, type Entry } from '../src/core/view-model.ts'
 import { assertFactCard, factCard, facts } from './fact-card-source.ts'
 
 // Every value below is made up for the test. Nothing here is household data.
@@ -182,7 +183,7 @@ test('the sheet uses only approved poster revisions, and its only requests are t
   }, source)
   for (const [text, allowedImports] of [
     [markup, ['svelte', '../core/card-actions.ts', '../core/movie-actions.ts', '../core/movie-title.ts', '../core/movie-view.ts', '../core/movie-posters.ts', './FactCard.svelte', './Poster.svelte', '../shell/Icon.svelte']],
-    [factCard, ['./Facts.svelte', '../core/view-model.ts']],
+    [factCard, ['./Facts.svelte', '../core/attribute-rows.ts', '../core/view-model.ts']],
     [facts, []],
   ] as const) {
     assert.doesNotMatch(text, /<(?:img|picture|video|canvas|iframe|a|button|input|select|form)\b/)

@@ -8,7 +8,8 @@
   import {
     boardNotices, lunchDetail, pickDay, RELATION_TAG, schoolBoard, STATUS_LABEL, type LunchAccess, type LunchIntent, type SchoolEntry,
   } from '../core/school-view.ts'
-  import { attributeRows, describe } from '../core/view-model.ts'
+  import { attributeRows } from '../core/attribute-rows.ts'
+  import { describe } from '../core/view-model.ts'
 
   let { entries, now }: { entries: readonly SchoolEntry[]; now: number } = $props()
 

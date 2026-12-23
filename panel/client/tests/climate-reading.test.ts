@@ -8,7 +8,8 @@ import { compile, parse } from 'svelte/compiler'
 import { render } from 'svelte/server'
 import ts from 'typescript'
 import { NOT_REPORTED, comfortView, groupReadings, sensorReading, sensorSections } from '../src/core/comfort-view.ts'
-import { attributeRows, readView, type AttributeValue, type Entry } from '../src/core/view-model.ts'
+import { attributeRows } from '../src/core/attribute-rows.ts'
+import { readView, type AttributeValue, type Entry } from '../src/core/view-model.ts'
 
 // The climate detail's nested readings. The markup is rendered on the server with a reading already open, and the
 // component's own handlers run against a stand-in document. Real touch, focus and scrolling need a browser.

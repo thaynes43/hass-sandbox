@@ -2,7 +2,8 @@
   import { onMount } from 'svelte'
   import { sheet } from './sheet.ts'
   import { showsReadings } from '../core/status.ts'
-  import { roomGlance, type Entry } from '../core/view-model.ts'
+  import { roomGlance } from '../core/room-glance.ts'
+  import type { Entry } from '../core/view-model.ts'
   import { loadRoomPreference, roomSections, resetRoomPreference, saveRoomPreference,
     type RoomPreference, type RoomSection } from '../core/room-order.ts'
   import { roomLayout } from '../core/room-sections.ts'

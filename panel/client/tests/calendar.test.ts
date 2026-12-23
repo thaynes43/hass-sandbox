@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { env } from 'node:process'
 import test from 'node:test'
-import { attributeRows, describe, readView } from '../src/core/view-model.ts'
+import { attributeRows } from '../src/core/attribute-rows.ts'
+import { describe, readView } from '../src/core/view-model.ts'
 
 function calendar(state: string | null, start?: string | number) {
   return {

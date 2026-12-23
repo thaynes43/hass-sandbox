@@ -7,7 +7,8 @@ import { compile } from 'svelte/compiler'
 import { render } from 'svelte/server'
 import { EVERYDAY_LAYOUT } from '../src/core/layout.ts'
 import { boardDetail, boardTime } from '../src/core/board-detail.ts'
-import { HOME_GROUP_IDS, ROOM_GROUPS, attributeRows, describe, parseEntry, readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
+import { attributeRows } from '../src/core/attribute-rows.ts'
+import { HOME_GROUP_IDS, ROOM_GROUPS, describe, parseEntry, readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
 
 // The Board's display as a grid of cells (OP1043 H12). Every frame, key and label below is made up for the test.
 

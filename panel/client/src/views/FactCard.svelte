@@ -1,6 +1,7 @@
 <script lang="ts">
   import Facts from './Facts.svelte'
-  import { attributeRows, describe, type Entry, type Reading } from '../core/view-model.ts'
+  import { attributeRows } from '../core/attribute-rows.ts'
+  import { describe, type Entry, type Reading } from '../core/view-model.ts'
 
   // One entry's card in a detail sheet: its label, value and lines, then its attribute list.
   // The reading defaults to describe(). `look` names the value's style; by default a

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { cardOrder, planCard } from '../src/core/card.ts'
-import { HOME_GROUP_IDS, ROOM_GROUPS, attributeRows, describe, parseEntry, readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
+import { attributeRows } from '../src/core/attribute-rows.ts'
+import { HOME_GROUP_IDS, ROOM_GROUPS, describe, parseEntry, readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
 import { assertFactCard, factCard, facts } from './fact-card-source.ts'
 
 // The filter a photo frame has on display (OP1255). Every name, key and label below is made up for the test.
