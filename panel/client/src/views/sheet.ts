@@ -225,20 +225,22 @@ export function sheet(node: HTMLElement, initial: Options) {
       stops[event.shiftKey ? stops.length - 1 : 0].focus({ preventScroll: true })
     }
   }
-  node.addEventListener('keydown', keydown)
-  node.addEventListener('sheet-dismiss', dismiss)
-  node.addEventListener('click', click)
-  node.addEventListener('pointerdown', start)
-  node.addEventListener('pointermove', move)
-  node.addEventListener('pointerup', end)
-  node.addEventListener('pointercancel', pointercancel)
-  node.addEventListener('touchstart', touchstart, { passive: true })
-  node.addEventListener('touchmove', touchmove, { passive: false })
-  node.addEventListener('touchend', touchend)
-  node.addEventListener('touchcancel', settle)
+  const listeners = new globalThis.AbortController()
+  const { signal } = listeners
+  node.addEventListener('keydown', keydown, { signal })
+  node.addEventListener('sheet-dismiss', dismiss, { signal })
+  node.addEventListener('click', click, { signal })
+  node.addEventListener('pointerdown', start, { signal })
+  node.addEventListener('pointermove', move, { signal })
+  node.addEventListener('pointerup', end, { signal })
+  node.addEventListener('pointercancel', pointercancel, { signal })
+  node.addEventListener('touchstart', touchstart, { signal, passive: true })
+  node.addEventListener('touchmove', touchmove, { signal, passive: false })
+  node.addEventListener('touchend', touchend, { signal })
+  node.addEventListener('touchcancel', settle, { signal })
   if (options.enabled !== false && !reduced()) node.classList.add('sheet-enter')
   const entered = (event: AnimationEvent) => { if (event.target === node) node.classList.remove('sheet-enter') }
-  node.addEventListener('animationend', entered)
+  node.addEventListener('animationend', entered, { signal })
   return {
     update(next: Options) {
       options = next
@@ -247,18 +249,7 @@ export function sheet(node: HTMLElement, initial: Options) {
     destroy() {
       node.classList.remove('sheet-enter', 'sheet-settle')
       reset()
-      node.removeEventListener('animationend', entered)
-      node.removeEventListener('keydown', keydown)
-      node.removeEventListener('sheet-dismiss', dismiss)
-      node.removeEventListener('click', click)
-      node.removeEventListener('pointerdown', start)
-      node.removeEventListener('pointermove', move)
-      node.removeEventListener('pointerup', end)
-      node.removeEventListener('pointercancel', pointercancel)
-      node.removeEventListener('touchstart', touchstart)
-      node.removeEventListener('touchmove', touchmove)
-      node.removeEventListener('touchend', touchend)
-      node.removeEventListener('touchcancel', settle)
+      listeners.abort()
     },
   }
 }

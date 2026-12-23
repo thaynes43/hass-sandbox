@@ -131,7 +131,7 @@ test('the Home card uses the shared clock and native sibling buttons outside Arr
   assert.ok(source.includes("group === 'movies' ? movieGlance(entries, movieTime, room, held) : null"))
   assert.match(markup, /\{:else if movies && !\$arrange.on\}\s*<MovieGlance data-testid="movie-glance"[^]*?\{:else\}\s*<button/)
   assert.ok(carousel.includes('aria-label="All movies and shows" onclick={() => show()}>Media &amp; Movies</button>'))
-  assert.ok(carousel.includes('{#each movies.rows as row (row)}'))
+  assert.ok(carousel.includes("{#each movies.rows as row (row.year + '/' + row.title)}"))
   assert.ok(carousel.includes('{#if row.art}<Photo art revision={row.art} />{/if}'))
   assert.ok(carousel.includes('{row.details?.subtitle}'))
   assert.ok(carousel.includes('<Icon name={shelf.icon} />{shelf.tab}'))

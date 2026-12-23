@@ -36,10 +36,10 @@
       </div>
     {/if}
     <div class="titles">
-      {#each movies.rows as row (row)}
+      {#each movies.rows as row (row.year + '/' + row.title)}
         <button type="button" class="reading" onclick={() => show(row)}>
           {#if room > 2}
-            <span class="cover" aria-hidden="true" data-letter={row.title.slice(0, 1)}>
+            <span class="cover" aria-hidden="true">
               {#if row.art}<Photo art revision={row.art} />{/if}
             </span>
           {/if}
@@ -114,7 +114,7 @@
     color: var(--primary);
     font-size: 2em;
   }
-  .cover:empty::before { content: attr(data-letter); }
+  .cover:empty { background: linear-gradient(140deg, var(--high), var(--surface)); }
   .cover :global(img) { width: 100%; height: 100%; object-fit: cover; border-radius: 0; }
   /* The title gets the second caption line whenever it needs one. */
   .caption { line-height: 1.1; padding-inline: .35em; overflow: hidden; max-height: 2.2em; }

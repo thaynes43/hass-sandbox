@@ -1528,11 +1528,16 @@ async function checkArtwork(display) {
     return poster?.naturalWidth && poster.src !== url
   }, first)
   assert.equal(count(), initial + 1)
+  const plex = await src(posters)
 
   // Open the photo shelves while the Home movie stays on Plex. Keep the
   // number of reads bounded even for a full publisher category.
   await send('week catalog_art_20')
-  const baseline = count()
+  await stable()
+  assert.equal(await src(posters), plex, 'a refresh on another shelf keeps the current poster')
+  const beforeOpen = requests.length
+  const started = performance.now()
+  const artSince = at => requests.slice(at).filter(url => url.startsWith(origin + '/assets/art/'))
   await id('group-movies').getByRole('button', { name: 'All movies and shows' }).tap()
   const sheet = id('movie-detail')
   const cinema = id('movie-shelf-in_theaters')
@@ -1548,37 +1553,45 @@ async function checkArtwork(display) {
   await decoded(firstFilm)
   await stable()
   assert.equal(await lastFilm.locator('img').count(), 0)
-  assert.ok(count() > baseline && count() <= baseline + 8)
+  const burst = new Set(artSince(beforeOpen))
+  assert.ok(burst.size > 0 && burst.size <= 8 + Math.floor((performance.now() - started) / 1000),
+    'first eight cold posters then at most one additional poster per second')
   // A wider shelf fills past the initial burst at the existing one-per-second rate.
   const loadedShelf = () => page.waitForFunction(() => {
     const rail = document.querySelector('[data-testid="movie-shelf-in_theaters"]')
     return [...rail.querySelectorAll('img.art')].filter(image => image.naturalWidth > 0).length === 14
   }, null, { timeout: 20_000 })
   await loadedShelf()
+  // The other two visible shelves each have one poster on this screen.
+  // Let both finish before measuring additional reads for paging.
+  await decoded(sheet.getByTestId('movie-shelf-plex_movies').locator('.film').first())
+  await decoded(sheet.getByTestId('movie-shelf-plex_shows').locator('.film').first())
   const reads = count()
   await setPanelTime(page, start + 20_000)
   await stable()
   assert.equal(count(), reads)
   const next = sheet.getByRole('button', { name: 'Next In theaters' })
   const previous = sheet.getByRole('button', { name: 'Previous In theaters' })
+  // Measure the first page turn, before any movement back and forth can
+  // warm the cache. Fourteen of twenty covers fit. Eight remain in view.
+  const beforeLast = requests.length
+  const kept = await src(cinema.locator('.film').nth(9).locator('img.art'))
   await next.tap()
-  assert.ok(await cinema.evaluate(el => el.scrollLeft > 0))
+  // IntersectionObserver can still report the first fourteen on the tap frame.
+  await firstFilm.locator('img').waitFor({ state: 'detached' })
+  await loadedShelf()
+  await decoded(lastFilm)
+  assert.ok(await cinema.evaluate(el => el.scrollLeft > 0 && el.scrollHeight <= el.clientHeight + 1))
+  assert.equal(await src(cinema.locator('.film').nth(9).locator('img.art')), kept)
+  const lastPage = artSince(beforeLast)
+  assert.equal(new Set(lastPage).size, 6)
+  assert.ok(lastPage.every(url => lastPage.filter(item => item === url).length <= 2))
   await previous.tap()
   assert.equal(await cinema.evaluate(el => el.scrollLeft), 0)
   await decoded(firstFilm)
   await stable()
-  const beforeLast = requests.length
   await lastFilm.scrollIntoViewIfNeeded()
-  // The visible queue admits only eight cold images before pacing reads.
   await decoded(lastFilm)
-  await loadedShelf()
-  await firstFilm.locator('img').waitFor({ state: 'detached' })
-  assert.ok(await cinema.evaluate(el => el.scrollLeft > 0 && el.scrollHeight <= el.clientHeight + 1))
-  // The last screen overlaps by eight posters. Only the six new positions
-  // should need artwork, with at most one retry per revision.
-  const lastPage = requests.slice(beforeLast).filter(url => url.startsWith(origin + '/assets/art/'))
-  assert.equal(new Set(lastPage).size, 6)
-  assert.ok(lastPage.every(url => lastPage.filter(item => item === url).length <= 2))
   await lastFilm.getByText('2020').waitFor()
   await page.setViewportSize({ width: 1280, height: 720 })
   await stable()
