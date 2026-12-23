@@ -15,14 +15,6 @@ export function photoSize(width: number, height: number, scale: number): string 
 }
 
 /**
- * What still has to be asked after `next`. A turn pauses the frame, so it replaces all that waits.
- * Play or pause replaces only another one: a turn that waits still goes first.
- */
-export function photoQueue(waiting: Playback[], next: Playback): Playback[] {
-  return [...(next.op === 'pause' ? waiting.filter(({ op }) => op !== 'pause') : []), next]
-}
-
-/**
  * The slides of one frame at the picture's size in device pixels. `at` is the photo `held` by the
  * reader while the frame has yet to report it, else the one on display. A long album is a window
  * around the display's photo: its ends are not neighbors, so a step over them has no slide.

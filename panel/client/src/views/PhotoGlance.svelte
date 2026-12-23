@@ -1,6 +1,6 @@
 <script lang="ts">
   import { cardEpoch, tileEpoch } from '../core/card-actions.ts'
-  import { photoPlace, photoQueue, photoReel, photoSize, photoStep, type Playback } from '../core/photo-reel.ts'
+  import { photoPlace, photoReel, photoSize, photoStep, type Playback } from '../core/photo-reel.ts'
   import type { Entry } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
   import { detail, session } from '../shell/runtime.ts'
@@ -48,44 +48,36 @@
   const alone = $derived(shown.photoRail?.of === 1)
   const paused = $derived(wish ?? entry.state === 'paused')
 
-  let queued: Playback[] = []
-  let busy = false
   let settled: ReturnType<typeof setTimeout> | undefined
-  async function send(next: Playback): Promise<void> {
-    queued = photoQueue(queued, next)
-    failed = false
-    clearTimeout(settled)
-    if (busy) return
-    busy = true
-    let done: boolean | undefined
-    for (let body; (body = queued.shift());) {
-      const { playPhoto } = await import('../core/photo-play.ts').catch(() => ({ playPhoto: undefined }))
-      done = await playPhoto?.(body, () => cardEpoch() ?? tileEpoch())
-    }
-    busy = false
-    failed = !done
+  function answer(done: boolean): void {
     const settle = () => { held = wish = undefined }
+    failed = !done
     // The answer can come just before the published state.
     if (done) settled = setTimeout(settle, 1000)
     else settle()
+  }
+  function send(next: Playback): void {
+    failed = false
+    clearTimeout(settled)
+    import('../core/photo-play.ts').then((play) => play.askPhoto(next, () => cardEpoch() ?? tileEpoch(), answer), () => answer(false))
   }
 
   function turn(step: 1 | -1): void {
     near = true
     if (!shown.photoRail) {
       wish = true
-      return void send({ op: step > 0 ? 'next' : 'previous' })
+      return send({ op: step > 0 ? 'next' : 'previous' })
     }
     const photo = photoStep(photoReel(shown, size, held), step)
     if (!photo) return
     held = photo
     wish = true
-    void send({ op: 'show', photo })
+    send({ op: 'show', photo })
   }
 
   function pause(): void {
     wish = !paused
-    void send({ op: 'pause', paused: wish })
+    send({ op: 'pause', paused: wish })
   }
 </script>
 

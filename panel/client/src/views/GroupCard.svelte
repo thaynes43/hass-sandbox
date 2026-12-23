@@ -311,9 +311,10 @@
     <span class="still" inert>{#if frame}<PhotoGlance entry={frame} still />{:else}<Icon name="photos" />{/if}</span>
     {#if !frame}
       {@const row = photoFrame(entries)}
+      {@const said = row && describe(row, $now)}
       <span class="reading">
-        <span class="grow ell">{row ? describe(row, $now).title : 'Photo frame'}</span>
-        <span class="val ell">{row ? describe(row, $now).value : 'Unavailable'}</span>
+        <span class="grow ell">{said?.title ?? 'Photo frame'}</span>
+        <span class="val ell">{said?.value ?? 'Unavailable'}</span>
       </span>
     {/if}
   {:else if room > 3 || !(fact || doors.length)}

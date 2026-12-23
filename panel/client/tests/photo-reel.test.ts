@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { afterEach, mock, test } from 'node:test'
-import { MAX_PIXELS, photoFrame, photoPlace, photoQueue, photoReel, photoSize, photoStep, type Playback } from '../src/core/photo-reel.ts'
-import { playPhoto } from '../src/core/photo-play.ts'
+import { MAX_PIXELS, photoFrame, photoPlace, photoReel, photoSize, photoStep, type Playback } from '../src/core/photo-reel.ts'
+import { askPhoto, photoQueue, playPhoto } from '../src/core/photo-play.ts'
 import { parseEntry, type Entry } from '../src/core/view-model.ts'
 
 // Made-up names. A real one is the gateway's opaque 24 hex characters.
@@ -142,4 +142,32 @@ test('quick presses end where the last one points and drop no turn', () => {
   assert.deepEqual(press(show(5), pause(false), pause(true)), [show(5), pause(true)])
   assert.deepEqual(press(show(5), show(6)), [show(6)], 'only the last photo counts')
   assert.deepEqual(press(pause(false), show(6)), [show(6)], 'a turn pauses by itself')
+})
+
+test('presses made while the first is on its way go out in order, and everyone who pressed hears the end', async () => {
+  const asked: Playback[] = []
+  const answers: ((status: number) => void)[] = []
+  mock.method(globalThis, 'fetch', (_: string, init: RequestInit) => {
+    asked.push(JSON.parse(String(init.body)))
+    return new Promise((resolve) => answers.push((status) => resolve(new Response(null, { status }))))
+  })
+  const heard: string[] = []
+  const card = (done: boolean) => heard.push(`card ${done}`)
+  const sheet = (done: boolean) => heard.push(`sheet ${done}`)
+  const turn: Playback = { op: 'show', photo: name(5) }
+  const first = askPhoto(turn, () => 7, card)
+  void askPhoto({ op: 'pause', paused: false }, () => 7, card)
+  void askPhoto({ op: 'pause', paused: true }, () => 7, sheet)
+  assert.deepEqual(asked, [turn])
+  answers[0](503)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(asked, [turn, { op: 'pause', paused: true }], 'Play was taken back before it went out')
+  assert.deepEqual(heard, [], 'the first answer is not the end')
+  answers[1](200)
+  await first
+  assert.deepEqual(heard, ['card true', 'sheet true'])
+  const again = askPhoto(turn, () => 7, card)
+  answers[2](503)
+  await again
+  assert.deepEqual(heard.slice(2), ['card false'])
 })
