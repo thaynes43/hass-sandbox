@@ -56,7 +56,7 @@ def harness() -> LanHarness:
 
 def test_each_device_offers_its_own_names_in_plain_words() -> None:
     lamp, fan, speaker = reading(LAMP, "off", GLOW), reading(FAN, "off", BLADES), reading(PLAYER, "idle", SPEAKS)
-    assert words(lamp, "key_effect") == ["Blink", "Candle", "Channel change", "None"]
+    assert words(lamp, "key_effect") == ["None", "Blink", "Candle", "Channel change"]
     assert words(fan, "key_mode") == ["Normal", "Breeze"] and words(fan, "key_direction") == ["Forward", "Reverse"]
     assert words(speaker, "key_source") == INPUTS
     assert [(line["name"], line["now"]) for value in (lamp, fan, speaker) for line in value["details"]["keys"] if "op" in line] == [
@@ -64,6 +64,14 @@ def test_each_device_offers_its_own_names_in_plain_words() -> None:
     ]
     # The names stay out of the item's own attributes.
     assert not {"effect_list", "preset_modes", "source_list", "source"} & {*lamp["attributes"], *fan["attributes"], *speaker["attributes"]}
+
+
+@pytest.mark.parametrize("plain", ["none", "None", "off", "Off"])
+def test_the_way_back_to_normal_light_comes_first_and_keeps_its_place_in_the_lamps_list(plain: str) -> None:
+    names = ["blink", "candle", plain, "sunset"]
+    keys = (row(reading(LAMP, "on", GLOW | {"effect_list": names}), "key_effect") or {})["all"]
+    assert [found[0] for found in keys] == [plain, "blink", "candle", "sunset"]
+    assert all(found[2]["with"] == pick(names, found[0]) for found in keys)
 
 
 def test_a_long_list_folds_behind_its_name_and_a_short_one_does_not() -> None:
@@ -151,14 +159,15 @@ async def test_a_choice_sends_the_devices_own_name_and_waits_until_it_is_so(
         assert statuses(wall) == ["confirmed"]
 
 
+@pytest.mark.parametrize("name", ["candle", "none"])
 @async_test
-async def test_an_effect_is_done_when_home_assistant_took_it() -> None:
+async def test_an_effect_is_done_when_home_assistant_took_it(name: str) -> None:
     async with harness() as h:
         wall = await h.display(view=ROOM)
         epoch = of_type(wall.drain(), "snapshot")[-1]["epoch"]
-        await wall.send(intent(epoch, LAMP, "key_effect", pick(EFFECTS, "candle")))
+        await wall.send(intent(epoch, LAMP, "key_effect", pick(EFFECTS, name)))
         assert statuses(wall) == ["accepted", "confirmed"]
-        assert [(call["service"], call["service_data"]) for call in h.ha.service_calls] == [("turn_on", {"effect": "candle"})]
+        assert [(call["service"], call["service_data"]) for call in h.ha.service_calls] == [("turn_on", {"effect": name})]
 
 
 @pytest.mark.parametrize("args", [

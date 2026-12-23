@@ -32,6 +32,8 @@ from panel_gateway.room_keys import Key, Row, key, offered_as, row
 
 MAX_NAMES = 64
 _LONG = 6  # more keys than this fold away behind the row's name
+# What lights call having no effect.
+_PLAIN = frozenset({"none", "off"})
 # HA feature bits.
 _EFFECT, _DIRECTION, _MODE, _SOURCE, _SHUFFLE, _REPEAT = 4, 4, 8, 2048, 32768, 262144
 _REPEATS = ("off", "all", "one")
@@ -123,6 +125,7 @@ def _pick(feature: ConnectedFeature, op: str, service: str, name: str, *, blind:
 def effect_details(reported: Reported) -> Details:
     found = light_details(reported)
     names = _choices(reported, "effect_list") if _features(reported) & _EFFECT else []
+    names.sort(key=lambda each: each[0].lower() not in _PLAIN)  # the way back to normal light comes first
     rows = _choice_row(reported, "key_effect", "Effect", names, reported.get("effect"))
     return {**found, "keys": rows} if rows else found
 
