@@ -1,5 +1,10 @@
 /* The room sheet and its device banks. Room.svelte loads it. */
 
+.glance > [data-tone='on'] { color: var(--primary); }
+.glance > [data-tone='na'] { font-style: italic; }
+
+.unit + .unit { border-top: 1px solid var(--line); }
+
 .bank {
   padding: 8px 16px;
   background: var(--surface);

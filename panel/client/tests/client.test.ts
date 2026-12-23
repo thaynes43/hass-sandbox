@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, mock, test } from 'node:test'
 import { EVERYDAY_LAYOUT, resolveOrder, swapSlots } from '../src/core/layout.ts'
 import { ROOMS, ROUTES } from '../src/core/router.ts'
-import { DENIED_CLOSE_CODES, PanelSession } from '../src/core/session.ts'
+import { PanelSession } from '../src/core/commands.ts'
+import { DENIED_CLOSE_CODES } from '../src/core/session.ts'
 import { planCard } from '../src/core/card.ts'
 import { bannerText, paneKind, paneText, showsReadings, staleNotice } from '../src/core/status.ts'
 import { roomGlance } from '../src/core/room-glance.ts'
@@ -1024,7 +1025,7 @@ test('nothing under src is a fixture, demo or sample, and only the gated binding
     assert.doesNotMatch(text, /createFixtureGateway|fixture-gateway|VITE_PANEL_TRANSPORT|lamp\.set|\bdemo\b|sample data/i, path)
     // Generic command API stays in the isolated harness. Only the view binding
     // calls the connected session's grant-checked sender.
-    if (!path.endsWith(join('core', 'session.ts'))) assert.doesNotMatch(text, /\.command\(/, path)
+    if (!path.endsWith(join('core', 'commands.ts'))) assert.doesNotMatch(text, /\.command\(/, path)
     grantedCalls.push(...Array.from(text.matchAll(/\.sendGranted\s*\(/g), () => path))
     // Same origin only: no address is written into the client.
     assert.doesNotMatch(text, /https?:\/\/|wss?:\/\//, path)

@@ -1,5 +1,5 @@
 import { mount, unmount } from 'svelte'
-import type { PanelSession } from '../../src/core/session.ts'
+import type { PanelSession } from '../../src/core/commands.ts'
 import Power from './Power.svelte'
 
 export interface PowerProps {

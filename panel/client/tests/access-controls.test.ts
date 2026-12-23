@@ -3,7 +3,8 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { afterEach, beforeEach, mock, test } from 'node:test'
 import { compile } from 'svelte/compiler'
 import type { Model } from '../src/core/protocol.ts'
-import { DEFAULT_TIMINGS, PanelSession } from '../src/core/session.ts'
+import { PanelSession } from '../src/core/commands.ts'
+import { DEFAULT_TIMINGS } from '../src/core/session.ts'
 import { writable } from '../src/core/store.ts'
 import {
   ACCESS_KINDS,
@@ -669,7 +670,7 @@ test('the controls stay test code: no runtime or transport, and nothing in src i
     'AccessControl.svelte': ['./access-control.ts'],
     'ConfirmActions.svelte': ['svelte', './access-control.ts'],
     'Sheet.svelte': [
-      '../../src/views/AccessDetail.svelte', '../../src/core/session.ts', '../../src/core/store.ts',
+      '../../src/views/AccessDetail.svelte', '../../src/core/commands.ts', '../../src/core/store.ts',
       '../../src/core/view-model.ts', './access-control.ts', './ConfirmActions.svelte',
     ],
     'AccessControls.svelte': ['./AccessControl.svelte', './access-control.ts'],

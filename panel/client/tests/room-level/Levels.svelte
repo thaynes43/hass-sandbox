@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { PanelSession } from '../../src/core/session.ts'
+  import type { PanelSession } from '../../src/core/commands.ts'
   import { createLevels, type LevelRow, type Levels, type LevelsView, type LevelStep } from './levels.ts'
 
   // Test-mounted only (OP1317). The session is always injected, never imported.

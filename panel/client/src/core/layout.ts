@@ -126,10 +126,7 @@ function oldDefault(order: unknown): boolean {
     'notifications weather countdown calendar music movies photos garage locks climate cameras health board',
     'weather calendar notifications cameras garage locks music movies climate photos health board',
     'weather notifications health garage locks cameras climate board calendar movies photos music',
-  ].some((previous) => {
-    const ids = previous.split(' ')
-    return ids.length === order.length && ids.every((id, index) => id === order[index])
-  })
+  ].includes(order.join(' '))
 }
 
 /** Missing, unreadable or wrongly shaped preferences load the default. */

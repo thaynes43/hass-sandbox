@@ -1,7 +1,7 @@
 // Offline only. The host moves protocol frames, never Home Assistant entity IDs.
 import { mount } from 'svelte'
 import { fromStore, writable } from 'svelte/store'
-import { PanelSession } from '../src/core/session.ts'
+import { PanelSession } from '../src/core/commands.ts'
 import { MockNet, read } from './helpers.ts'
 import Power from './room-power/Power.svelte'
 import '../src/styles/app.css'
