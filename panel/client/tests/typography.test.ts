@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { paletteRules, rulesFor, stylesheet } from './theme-source.ts'
 
@@ -86,9 +87,11 @@ test('the healthy checks are muted and every check that needs a look takes the f
   assert.equal(value(".checkers [data-state='critical']", 'font-weight'), '600')
 })
 
-test('Christmas keeps its gold rim and the other palettes share a quieter one', () => {
+test('Christmas keeps its brass rim and the other palettes share a quieter one', () => {
   assert.ok(paletteRules.has('christmas'))
-  assert.equal(value("[data-palette='christmas']", '--rim'), 'light-dark(#905c223d, #ffdc934d)')
-  assert.notEqual(value(':root', '--rim'), value("[data-palette='christmas']", '--rim'))
+  // The rim is one of the small colors its dress brings.
+  const dress = readFileSync(join(import.meta.dirname, '..', 'src', 'styles', 'christmas.css'), 'utf8')
+  assert.match(dress, /^\[data-palette='christmas'\] \{[^}]*\n {2}--rim: light-dark\(#a8803f66, #e7c47a4d\);/m)
+  assert.notEqual(value(':root', '--rim'), 'light-dark(#a8803f66, #e7c47a4d)')
   assert.match(value('.home .place > .group:not([aria-disabled], [data-arr])', 'box-shadow'), /0 0 0 1px var\(--rim\)/)
 })

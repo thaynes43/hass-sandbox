@@ -143,8 +143,9 @@ const MEANING_ROLES = [
   'ok', 'caution', 'critical', 'unknown',
   'attention', 'on-attention', 'error', 'on-error', 'moving',
   'warm', 'cool', 'lit', 'glow',
-  'alarm', 'on-alarm', 'alarm-edge',
+  'alarm', 'alarm-deep', 'on-alarm', 'alarm-edge',
   'cue-house', 'cue-plans', 'cue-kitchen', 'cue-media',
+  'cal-family', 'cal-holiday', 'cal-tub',
   'sky-cloud', 'sky-sun', 'sky-rain', 't10', 't32', 't52', 't70', 't85', 't100',
   'sheen', 'rim', 'shade', 'scrim',
 ]
@@ -170,6 +171,7 @@ const TEXT_PAIRS: readonly (readonly [text: string, fill: string])[] = [
   ['on-error', 'error'],
   ['ink', 'moving'],
   ['on-alarm', 'alarm'],
+  ['on-alarm', 'alarm-deep'],
   // Words in a state's or a reading's color: a healthy check, heating and cooling, a light that is on.
   ['ok', 'surface'],
   ['warm', 'surface'],
@@ -178,7 +180,7 @@ const TEXT_PAIRS: readonly (readonly [text: string, fill: string])[] = [
 ]
 
 /** Marks: a state's sign, a family's icon and the sky. Each keeps 3:1 on the card. */
-const SIGNS = ['ok', 'caution', 'critical', 'unknown', 'cue-house', 'cue-plans', 'cue-kitchen', 'cue-media', 'sky-cloud', 'sky-sun', 'sky-rain']
+const SIGNS = ['ok', 'caution', 'critical', 'unknown', 'cue-house', 'cue-plans', 'cue-kitchen', 'cue-media', 'cal-family', 'cal-holiday', 'cal-tub', 'sky-cloud', 'sky-sun', 'sky-rain']
 const STATES = ['ok', 'caution', 'critical', 'unknown']
 const SCALE = ['t10', 't32', 't52', 't70', 't85', 't100']
 const SCHEMES = ['light', 'dark'] as const
@@ -259,19 +261,45 @@ function seenWith(vision: keyof typeof VISION, hex: string): string {
 const root = rulesFor(':root').find((rule) => rule.selector === ':root')
 assert.ok(root)
 const rootValues = declared(root)
+
+// The dresses: what a palette adds beyond its colors. One may also hold a block of the small colors that need
+// not be right in the first frame; the first frame, before it arrives, has to hold with the root's.
+const DRESSED = ['glass', 'christmas']
+const dressOf = (id: string) => postcss.parse(readFileSync(join(src, 'styles', `${id}.css`), 'utf8'))
+const LATE = ['cue-house', 'cue-plans', 'cue-kitchen', 'cue-media', 'cal-family', 'cal-holiday', 'cal-tub',
+  'sky-cloud', 'sky-sun', 'sky-rain', 't10', 't32', 't52', 't70', 't85', 't100', 'rim', 'shade', 'scrim']
+function lateBlock(id: string): postcss.Rule | undefined {
+  if (!DRESSED.includes(id)) return undefined
+  const blocks = dressOf(id).nodes.flatMap((node) => (node.type === 'rule' && node.selector === `[data-palette='${id}']` ? [node] : []))
+  assert.ok(blocks.length <= 1, `${id}: one block of small colors`)
+  return blocks[0]
+}
+
+// Colored cards: a palette that turns them on gives Weather, Movies and Health these roles of its own.
+const ISLAND = ['surface', 'high', 'line', 'muted', 'primary', 'selected', 'critical', 'unknown']
+const ISLAND_NAMES = ['islands', 'island-scheme', ...ISLAND.map((role) => `island-${role}`)]
+
 const palettes = new Map([...paletteRules].map(([id, rule]) => {
   const own = declared(rule)
-  const values = { ...rootValues, ...own }
+  const block = lateBlock(id)
+  const late = block ? declared(block) : {}
+  const first = { ...rootValues, ...own }
+  const values = { ...first, ...late }
   const color = (role: string, scheme: Scheme) => resolve(values, role, scheme)
-  return [id, { rule, own, values, color }]
+  const before = (role: string, scheme: Scheme) => resolve(first, role, scheme)
+  return [id, { rule, own, late, first, values, color, before }]
 }))
 
 test('every palette defines its own colors once, and sets a meaning only where it needs its own', () => {
-  for (const [id, { own }] of palettes) {
+  for (const [id, { own, late }] of palettes) {
+    for (const name of Object.keys(late)) {
+      assert.ok(LATE.includes(name), `${id}'s dress sets --${name}, which has to be right in the first frame`)
+      assert.ok(!(name in own), `${id} sets --${name} twice`)
+    }
     for (const role of PALETTE_ROLES) {
       assert.match(own[role] ?? '', /^light-dark\(#[0-9a-f]{6}, #[0-9a-f]{6}\)$/, `${id} ${role}`)
     }
-    for (const name of Object.keys(own)) assert.ok([...ROLES, 'card', 'control'].includes(name), `${id} sets --${name}, which no role names`)
+    for (const name of Object.keys(own)) assert.ok([...ROLES, ...ISLAND_NAMES, 'card', 'control'].includes(name), `${id} sets --${name}, which no role names`)
     assert.match(own.card ?? '', /^\d+px$/, id)
     assert.match(own.control ?? '', /^\d+px$/, id)
   }
@@ -299,9 +327,6 @@ test('text meets 4.5:1 on every fill it is drawn on, muted text included, in lig
         const ratio = contrast(c(text), c(fill))
         assert.ok(ratio >= 4.5, `${id} ${scheme}: ${text} on ${fill} is ${ratio.toFixed(2)}:1`)
       }
-      // A ringing timer's words hold at the dark end of its gradient too (timers.css).
-      const deep = mix(c('alarm'), 0.8, '#000000')
-      assert.ok(contrast(c('on-alarm'), deep) >= 4.5, `${id} ${scheme}: on-alarm at the end of the ring`)
       // A device in fault mixes its fill into the card (DeviceTile), and its words stay readable.
       assert.ok(contrast(c('on-error'), mix(c('error'), 0.48, c('surface'))) >= 4.5, `${id} ${scheme}: on-error on a faulted tile`)
       // The selected outline and the warning fill stand out from the card they sit on or beside.
@@ -325,6 +350,17 @@ test('every sign keeps 3:1 on its card, and the mark drawn inside a state keeps 
         const ratio = contrast(c('surface'), c(state))
         assert.ok(ratio >= 3, `${id} ${scheme}: the mark on ${state} is ${ratio.toFixed(2)}:1`)
       }
+    }
+  }
+})
+
+test('before a dress arrives, every word and sign of the first frame holds with the small colors of the root', () => {
+  for (const [id, { late, before }] of palettes) {
+    if (!Object.keys(late).length) continue
+    for (const scheme of SCHEMES) {
+      const c = (role: string) => before(role, scheme)
+      for (const [text, fill] of TEXT_PAIRS) assert.ok(contrast(c(text), c(fill)) >= 4.5, `${id} ${scheme} before its dress: ${text} on ${fill}`)
+      for (const sign of SIGNS) assert.ok(contrast(c(sign), c('surface')) >= 3, `${id} ${scheme} before its dress: ${sign}`)
     }
   }
 })
@@ -405,7 +441,7 @@ test('Christmas sets its own states in its first-frame block, and its fault is n
   }
   for (const scheme of SCHEMES) {
     const c = (role: string) => christmas.color(role, scheme)
-    // Headings and readings stay legible at the cranberry end of the gradients.
+    // Headings and readings stay legible on the selected fill, sage in light and cranberry in dark.
     for (const role of ['ink', 'muted', 'primary']) {
       assert.ok(contrast(c(role), c('selected')) >= 4.5, `${scheme} ${role} on selected`)
     }
@@ -418,6 +454,103 @@ test('Christmas sets its own states in its first-frame block, and its fault is n
     const [, a, b] = lab(c('ok'))
     assert.ok(a < -15 && b > 0, `${scheme}: ok is not a pine green`)
   }
+})
+
+// Colored cards. Every role used on one is resolved against that card, in its color-scheme, and holds there.
+
+const islandRules: postcss.Rule[] = []
+stylesheet.walkAtRules('container', (rule) => {
+  if (rule.params === 'style(--islands: on)') rule.walkRules((inner) => void islandRules.push(inner))
+})
+
+function islandColor(values: Record<string, string>, scheme: Scheme) {
+  return (role: string) => resolve(values, ISLAND.includes(role) ? `island-${role}` : role, scheme)
+}
+
+test('colored cards are one rule for every palette, and a palette only fills in their colors', () => {
+  assert.equal(islandRules.length, 1)
+  const [rule] = islandRules
+  assert.equal(rule.selector, ".home .place > .group:is([data-slot='home.weather'], [data-slot='home.movies'], [data-slot='home.health'])")
+  const set: Record<string, string> = {}
+  rule.walkDecls((declaration) => void (set[declaration.prop] = declaration.value))
+  assert.deepEqual(set, {
+    'color-scheme': 'var(--island-scheme)',
+    ...Object.fromEntries(ISLAND.map((role) => [`--${role}`, `var(--island-${role})`])),
+    // Text inherits its color, so the card sets its own ink or every word in it keeps the page's.
+    color: 'var(--ink)',
+  })
+  // Nothing else reads the island colors, in Home or in a dress.
+  const sheets = [stylesheet, ...DRESSED.map(dressOf)]
+  for (const sheet of sheets) {
+    sheet.walkDecls((declaration) => {
+      if (declaration.parent !== rule) assert.doesNotMatch(declaration.value, /var\(--island/, `${declaration.prop}: ${declaration.value}`)
+    })
+  }
+  for (const [id, { own }] of palettes) {
+    const named = ISLAND_NAMES.filter((name) => name in own)
+    assert.ok(named.length === 0 || named.length === ISLAND_NAMES.length, `${id} sets only ${named.join(', ')}`)
+    if (named.length) {
+      assert.equal(own.islands, 'on', id)
+      assert.match(own['island-scheme'] ?? '', /^(light|dark)$/, id)
+    }
+  }
+  assert.equal(palettes.get('christmas')?.own.islands, 'on')
+})
+
+test('on a colored card every word, sign and key holds against that card, and the states stay apart', () => {
+  for (const [id, { own, first, values }] of palettes) {
+    if (own.islands !== 'on') continue
+    const scheme = own['island-scheme'] as Scheme
+    for (const [frame, set] of [['first frame', first], ['dressed', values]] as const) {
+      const c = islandColor(set, scheme)
+      const at = `${id} ${frame}, on its colored cards`
+      for (const role of ISLAND) assert.equal(c(role).length, 7, `${at}: ${role} is see-through`)
+      for (const [text, fill] of TEXT_PAIRS) {
+        assert.ok(contrast(c(text), c(fill)) >= 4.5, `${at}: ${text} on ${fill} is ${contrast(c(text), c(fill)).toFixed(2)}:1`)
+      }
+      for (const sign of SIGNS) assert.ok(contrast(c(sign), c('surface')) >= 3, `${at}: ${sign} is ${contrast(c(sign), c('surface')).toFixed(2)}:1`)
+      for (const state of STATES) assert.ok(contrast(c('surface'), c(state)) >= 3, `${at}: the mark on ${state}`)
+      assert.ok(contrast(c('primary'), c('surface')) >= 3, `${at}: selected outline`)
+      assert.ok(contrast(c('high'), c('surface')) >= 1.4, `${at}: a key is ${contrast(c('high'), c('surface')).toFixed(2)}:1`)
+      for (const vision of Object.keys(VISION) as (keyof typeof VISION)[]) {
+        for (const [index, firstState] of STATES.entries()) {
+          for (const second of STATES.slice(index + 1)) {
+            const apart = difference(seenWith(vision, c(firstState)), seenWith(vision, c(second)))
+            assert.ok(apart >= 15, `${at} ${vision}: ${firstState} and ${second} differ by ${apart.toFixed(1)}`)
+          }
+        }
+      }
+      // On a colored card the fault is not the strongest hue but the strongest contrast: the first thing seen.
+      for (const state of ['ok', 'caution', 'unknown']) {
+        assert.ok(contrast(c('critical'), c('surface')) > contrast(c(state), c('surface')), `${at}: ${state} is as loud as critical`)
+      }
+    }
+  }
+})
+
+test('a dress that puts a surface in its own color-scheme keeps its words and icons readable on it', () => {
+  let surfaces = 0
+  for (const id of DRESSED) {
+    const palette = palettes.get(id)
+    assert.ok(palette)
+    dressOf(id).walkRules((rule) => {
+      const set: Record<string, string> = {}
+      rule.walkDecls((declaration) => void (set[declaration.prop] = declaration.value))
+      if (!set['color-scheme']) return
+      surfaces += 1
+      const scheme = set['color-scheme'] as Scheme
+      assert.ok(SCHEMES.includes(scheme), `${id}: ${rule.selector}`)
+      const fill = set.background ?? set['background-color'] ?? ''
+      assert.match(fill, /^#[0-9a-f]{6}$/, `${id}: ${rule.selector} is one flat color`)
+      assert.equal(set.color, 'var(--ink)', `${id}: ${rule.selector} sets its own ink`)
+      for (const role of ['ink', 'muted', 'primary']) {
+        const ratio = contrast(palette.color(role, scheme), fill)
+        assert.ok(ratio >= 4.5, `${id}: ${role} on ${rule.selector} is ${ratio.toFixed(2)}:1`)
+      }
+    })
+  }
+  // Christmas's fir dock is one.
+  assert.ok(surfaces >= 1)
 })
 
 test('the palettes look different, and Noctis keeps its navy and a tighter card', () => {
@@ -491,10 +624,7 @@ test('the picker is one in-flow surface with the agreed hooks, and it adds no ro
   assert.doesNotMatch(opening, /missing|session|detail|route|slotOrder/)
 })
 
-// The dresses: what a palette adds beyond its colors
-
-const DRESSED = ['glass', 'christmas']
-const dressOf = (id: string) => postcss.parse(readFileSync(join(src, 'styles', `${id}.css`), 'utf8'))
+// The dresses
 
 test('every palette paints its colors from Home itself, and only a dress waits for the picker file', () => {
   assert.deepEqual(PALETTES.map(({ id }) => id).filter(dressed), DRESSED)
@@ -503,10 +633,15 @@ test('every palette paints its colors from Home itself, and only a dress waits f
   for (const id of DRESSED) {
     assert.doesNotMatch(home, new RegExp(`styles/${id}\\.css`), `Home loads the ${id} dress`)
     assert.match(picker, new RegExp(`^  import '\\.\\./styles/${id}\\.css'$`, 'm'), `the picker brings the ${id} dress`)
-    // paletteRules reads only what Home loads, so the colors are there. A dress holds none of them.
+    // paletteRules reads only what Home loads, so the colors are there. A dress holds none of them, but for
+    // its one block of small colors (checked with the palette above).
     dressOf(id).walkRules((rule) => {
+      const late = rule.parent?.type === 'root' && rule.selector === `[data-palette='${id}']`
       for (const selector of rule.selectors) assert.match(selector, new RegExp(`data-palette='${id}'`), `${id}: ${selector}`)
-      rule.walkDecls(/^--/, (declaration) => assert.ok(!ROLES.includes(declaration.prop.slice(2)), `${id} sets ${declaration.prop}`))
+      rule.walkDecls(/^--/, (declaration) => {
+        const name = declaration.prop.slice(2)
+        assert.ok(late ? LATE.includes(name) : ![...ROLES, ...ISLAND_NAMES].includes(name), `${id} sets ${declaration.prop}`)
+      })
     })
   }
   // A saved palette with a dress loads the picker file at startup, with nothing else changed.

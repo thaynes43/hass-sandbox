@@ -59,6 +59,7 @@
   --glow: light-dark(#ffbd43, #ffab40);
   /* A ringing timer, the loudest thing on the page. */
   --alarm: #c2410c;
+  --alarm-deep: #9a3412;
   --on-alarm: #ffffff;
   --alarm-edge: #fcd34d;
   /* One small cue per family of cards, on its icon. */
@@ -66,6 +67,10 @@
   --cue-plans: light-dark(#674196, #c9afff);
   --cue-kitchen: light-dark(#8d4f0b, #ffca83);
   --cue-media: light-dark(#a52953, #ffabc1);
+  /* Each calendar's own color: the family's, the holidays' and the hot tub's. */
+  --cal-family: light-dark(#00657d, #00d1ff);
+  --cal-holiday: light-dark(#785300, #ffd24a);
+  --cal-tub: light-dark(#674196, #c9afff);
   /* The sky, and one temperature scale: the color of 10, 32, 52, 70, 85 and 100 °F. */
   --sky-cloud: light-dark(#4f6276, #dbe6f3);
   --sky-sun: light-dark(#a86a00, #ffc94d);
@@ -178,46 +183,43 @@
   --control: 14px;
 }
 
-/* Christmas: pine and gold. Its lights and gradients are its dress, in christmas.css. */
+/* Christmas: snow, fir, cranberry and gold. Weather, Movies and Health are cranberry from the first frame;
+ * its lights, snow, fir dock and small colors (cues, sky, scale, calendars, rim) are its dress, christmas.css. */
 [data-palette='christmas'] {
-  --canvas: light-dark(#e5ebdd, #041c19);
-  --surface: light-dark(#fffcf3, #0e362e);
-  --high: light-dark(#cad7cd, #285045);
+  --canvas: light-dark(#efe8dc, #100e0d);
+  --surface: light-dark(#fffcf6, #211e1c);
+  --high: light-dark(#e0d4c0, #3b3733);
   --ink: light-dark(#12382e, #fff9eb);
-  --muted: light-dark(#435949, #c4d9ca);
-  --line: light-dark(#c3c9b1, #527264);
+  --muted: light-dark(#435949, #d6cfc4);
+  --line: light-dark(#d4c6ad, #4f4943);
   --primary: light-dark(#952037, #ffdb8d);
   --on-primary: light-dark(#ffffff, #39230a);
-  --selected: light-dark(#ffd8db, #881c37);
-  --on-selected: light-dark(#68162e, #fff4df);
-  /* States: a pine tick, an amber warning, a vermilion fault that is never the cranberry of the dress. */
+  --selected: light-dark(#d9e7dc, #7a1a33);
+  --on-selected: light-dark(#173f2e, #fff4df);
+  /* States: a pine tick, an amber warning, a vermilion fault that is never the cranberry of the cards. */
   --ok: light-dark(#14462f, #9fdcaa);
   --caution: light-dark(#c26a00, #fbc837);
   --critical: light-dark(#cf513c, #f26847);
   --unknown: light-dark(#7d827f, #868f88);
-  --error: light-dark(#ffcbb8, #b3321c);
+  --error: light-dark(#ffb8a0, #b3321c);
   --on-error: light-dark(#751709, #fff3ec);
-  /* A ringing timer is a gold bell tied with cranberry. */
-  --alarm: light-dark(#e0a420, #ec9a30);
+  --lit: light-dark(#8a5d00, #ffd08a);
+  --glow: light-dark(#f2c14e, #f5c451);
+  /* A ringing timer is bright gold tied with cranberry. */
+  --alarm: light-dark(#f6c445, #f2ae35);
+  --alarm-deep: light-dark(#e39a1c, #de8a18);
   --on-alarm: #2b1a00;
   --alarm-edge: light-dark(#952037, #a3243f);
-  /* Pine, cranberry, gold and frost. */
-  --cue-plans: light-dark(#952037, #ffa5b3);
-  --cue-kitchen: light-dark(#8c5c00, #f5cd6a);
-  --cue-media: light-dark(#2b5d86, #a9d1f0);
-  --sky-cloud: light-dark(#5b6b63, #dfe9e2);
-  --sky-sun: light-dark(#9a6400, #ffd25e);
-  --sky-rain: light-dark(#2e6a9a, #9fd0f5);
-  /* Frost, ice and eucalyptus, then gold, ember and cranberry. */
-  --t10: #c9def0;
-  --t32: #7db4dc;
-  --t52: #79c2b2;
-  --t70: #e9c45e;
-  --t85: #e08e45;
-  --t100: #b8344f;
-  --rim: light-dark(#905c223d, #ffdc934d);
-  --shade: light-dark(#12382e1f, #00000077);
-  --scrim: #021512a8;
+  --islands: on;
+  --island-scheme: dark;
+  --island-surface: #7a1a2d;
+  --island-high: #95354c;
+  --island-line: #a8495c;
+  --island-muted: #f3cfd4;
+  --island-primary: #ffdb8d;
+  --island-selected: #9a3348;
+  --island-critical: #fffaf2;
+  --island-unknown: #b8a2a6;
   --card: 16px;
   --control: 14px;
 }
@@ -755,9 +757,9 @@ main.theming > :not(.theme) {
 }
 
 /* A calendar keeps its accent across Home and the month view. */
-[data-calendar-color='2'] { --calendar-color: light-dark(#00657d, #00d1ff); }
-[data-calendar-color='5'] { --calendar-color: light-dark(#785300, #ffd24a); }
-[data-calendar-color='6'] { --calendar-color: light-dark(#674196, #c9afff); }
+[data-calendar-color='2'] { --calendar-color: var(--cal-family); }
+[data-calendar-color='5'] { --calendar-color: var(--cal-holiday); }
+[data-calendar-color='6'] { --calendar-color: var(--cal-tub); }
 
 /* The heading always opens the calendar. CalendarGlance has the rows. */
 .cal-open { color: var(--primary); font-size: max(12px, 0.86em); font-weight: 500; white-space: nowrap; }

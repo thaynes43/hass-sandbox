@@ -99,7 +99,7 @@
   padding-inline: 0.62vw;
   border: 2px solid var(--alarm-edge);
   border-radius: inherit;
-  background: linear-gradient(160deg, var(--alarm), color-mix(in srgb, var(--alarm) 80%, #000));
+  background: linear-gradient(160deg, var(--alarm), var(--alarm-deep));
   color: var(--on-alarm);
 }
 .kt .kt-ring > svg { width: 2.8vh; height: 2.8vh; grid-row: 1 / 3; color: var(--alarm-edge); animation: kt-ring 1s ease-in-out infinite; }

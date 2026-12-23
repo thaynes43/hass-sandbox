@@ -7,7 +7,6 @@ import { type Literal, literals, scanCss, scanScript } from './theme-colors.ts'
  * app.css, so that a palette can change it. A new entry needs a reason a person would accept.
  */
 const KEPT: readonly { file: string; where: RegExp; why: string }[] = [
-  { file: 'styles/app.css', where: /^\[data-calendar-color='\d'\]/, why: 'a calendar keeps the color it has in the calendar app' },
   { file: 'styles/yard.css', where: /./, why: 'the yard map draws each light in the color it shines' },
   { file: 'views/BoardFrame.svelte', where: /./, why: 'the Vestaboard is drawn as the board on the wall: black, with its own tile colors' },
   { file: 'views/BoardDetail.svelte', where: /\.vb\b/, why: 'the hung Vestaboard is the same black board' },
