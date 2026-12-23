@@ -362,6 +362,7 @@ async function compiledView(name: string): Promise<unknown> {
     `export default (out, props) => out.push('<i data-child="${child}">' + (props.revision ?? props.reading?.value ?? '') + '</i>')`)
   const code = compile(readFileSync(file, 'utf8'), { filename: `${name}.svelte`, generate: 'server' }).js.code
     .replace(/from (['"])([^'"]+)\1/g, (_, quote: string, path: string) => {
+      if (path === '../shell/runtime.ts') return `from ${quote}${inline('export const session = null, storage = null, view = null')}${quote}`
       const child = /(\w+)\.svelte$/.exec(path)?.[1]
       return `from ${quote}${child ? stub(child) : path.startsWith('.') ? new URL(path, file).href : import.meta.resolve(path)}${quote}`
     })

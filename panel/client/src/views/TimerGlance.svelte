@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { session, storage, view } from '../shell/runtime.ts'
   import Photo from './Photo.svelte'
   import type { TimerCard } from '../core/timer-view.ts'
   import type { CountdownFace } from '../core/countdown-view.ts'
@@ -16,7 +17,7 @@
   // The first ring loads the chime. It sounds only on a screen where someone turned it on.
   const ringing = $derived(board.rows.some(({ status }) => status === 'ringing'))
   $effect(() => {
-    if (ringing) void Promise.all([import('../core/timer-chime.ts'), import('../shell/runtime.ts')]).then(([chime, runtime]) => chime.pageChime(runtime), () => {})
+    if (ringing) void import('../core/timer-chime.ts').then(chime => chime.pageChime({ session, storage, view }), () => {})
   })
 </script>
 
