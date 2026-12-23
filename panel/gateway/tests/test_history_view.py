@@ -46,6 +46,14 @@ def test_a_gap_breaks_the_line_a_lone_reading_is_a_dot_and_extremes_stay_real() 
     assert drawn(steps(0, 40, 10), row("sensor"), "W")["note"] == "Low 0 W · High 40 W"
 
 
+def test_an_interval_that_is_not_recorded_yet_leaves_no_gap_at_either_end() -> None:
+    edge: Series = [None, *[5.0] * 4, None]
+    area, line = trace(edge, [], from_zero=True)
+    assert line.startswith("M0,") and line.endswith("L300,6") and area.endswith("V100H0Z")
+    # Two of them are a gap.
+    assert trace([None, *edge, None], [], from_zero=True)[1].startswith("M85.7,")
+
+
 def test_a_steady_reading_is_a_level_line_power_on_the_floor_and_a_temperature_in_the_middle() -> None:
     assert trace([0.0] * 36, [], from_zero=True)[1].startswith("M0,96")
     assert trace([71.0] * 36, [], from_zero=False)[1].startswith("M0,51")
@@ -139,6 +147,8 @@ def test_the_board_answers_with_its_frames() -> None:
     found = messages(Day(START, runs=[(0, " " * 132), (3600, frame), (7200, None)]), NOW + 100, changed=int(NOW) - 60)
     assert found["rows"] == [("", "Not reported", "Sun 2:00 PM · now"), ("", frame, "Sun 1:00 PM · 1 h")]
     assert found["note"] == "2 messages · Changed 2 minutes ago" and list(found) == ["note", "rows"]
+    for word, note in ((frame, "No new messages"), (None, "No messages recorded")):
+        assert messages(Day(START, runs=[(0, word)]), NOW, changed=None) == {"note": note, "rows": []}
 
 
 def test_ages_and_lengths_read_as_words() -> None:

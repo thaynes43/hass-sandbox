@@ -74,6 +74,7 @@ test('a sheet in the middle has every part it will need before the answer, and n
     assert.equal(shown(null, { few: true }, -1, item).text, '')
   }
   assert.deepEqual(parts(of('sensor', '°F'), { note: '', line: DAY.line }), [true, false, false])
+  assert.equal(shown(undefined, { few: true }).text, 'Last 24 hours Loading…')
 })
 
 test('a row of the Board is the frame its flaps showed', () => {
