@@ -760,7 +760,7 @@ function inspectTimers(scripts, components, report) {
         compact(timer.parent.getText()) !== 'consttimer=setTimeout(end,OPENING_MS)' || !imported ||
         !(numeric(delay) > 0 && numeric(delay) <= 350) || !(delay.parent.parent.flags & ts.NodeFlags.Const)) return false
     const end = owner.body.statements.find(step => ts.isFunctionDeclaration(step) && step.name?.text === 'end')
-    if (compact(end?.body?.getText() ?? '') !== "{clearTimeout(timer)document.removeEventListener('visibilitychange',end)release()}" ||
+    if (compact(end?.body?.getText() ?? '') !== "{clearTimeout(timer)document.removeEventListener('visibilitychange',hidden)release()}" ||
         compact(owner.body.statements.at(-1).getText()) !== 'returnend') return false
     // Its declaration here, and the import and the one call in the sheet.
     const uses = [...scripts].map(([file, tree]) => [file, tree.text])

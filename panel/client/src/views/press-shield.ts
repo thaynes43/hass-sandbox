@@ -37,10 +37,11 @@ export function coverOpening(): () => void {
   if (document.hidden) return () => {}
   const release = cover()
   const timer = setTimeout(end, OPENING_MS)
-  document.addEventListener('visibilitychange', end)
+  document.addEventListener('visibilitychange', hidden)
+  function hidden() { if (document.hidden) end() }
   function end() {
     clearTimeout(timer)
-    document.removeEventListener('visibilitychange', end)
+    document.removeEventListener('visibilitychange', hidden)
     release()
   }
   return end

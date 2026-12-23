@@ -107,6 +107,8 @@ test('Escape during the entrance closes the sheet and leaves no shield', () => {
 test('a page in the background never keeps a shield', () => {
   const opened = open()
   assert.equal(shields(), 1)
+  show(false)
+  assert.equal(shields(), 1, 'news that the page is in view does not end it early')
   show(true)
   assert.equal(shields(), 0, 'it goes as the page is hidden, not when a slow timer runs')
   opened.sheet.destroy()
