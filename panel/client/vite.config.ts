@@ -91,9 +91,9 @@ export const chunkGroups = [
   { name: 'chime', priority: 3, test: /\/src\/core\/timer-chime\.ts$/ },
   // The speaker card loads its controls after Home has painted. The Music sheet uses the same ones.
   { name: 'music', priority: 3, test: /\/src\/(core\/music-(sheet|volume)\.ts|views\/(Music(Tile|Deck|Launch|Assistant)|VolumeSlider)\.svelte)/ },
-  // Small parts that the Stop button, Theme and Diagnostics share with the
-  // sheets. Those three must keep working when a sheet cannot load.
-  { name: 'common', priority: 3, test: new RegExp(`${fields.source}|/src/(core/(card-actions|theme-choices|timer-actions)\\.ts|views/Facts\\.svelte)$`) },
+  // Small parts that the timers' and notices' buttons on Home, Theme and Diagnostics
+  // share with the sheets. Those must keep working when a sheet cannot load.
+  { name: 'common', priority: 3, test: new RegExp(`${fields.source}|/src/(core/(card-actions|theme-choices|timer-actions|timer-facts)\\.ts|views/(Facts\\.svelte|device-press\\.ts))$`) },
   // The sheet itself, and whatever else two or more views use.
   { name: 'sheet', priority: 2, minShareCount: 2 },
   { name: 'day', priority: 1, test: views('Calendar|School|Lunch') },

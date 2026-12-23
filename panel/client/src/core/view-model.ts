@@ -82,12 +82,24 @@ export interface Notice extends NoticeMeta {
   art?: string
 }
 
+/** How the household set a countdown's words on its picture: sizes in pixels of the wall card, positions in percent. */
+export interface CountdownStyle {
+  size: number
+  titleSize: number
+  position: number
+  /** Without one the title stays at the top. */
+  titlePosition?: number
+  color: string
+  shadow: boolean
+}
+
 export interface Countdown {
   title: string
   text: string
   target: string
   active: boolean
   subtitle?: string
+  style?: CountdownStyle
   art?: string
 }
 
@@ -361,12 +373,22 @@ function readNotice(row: Model): Notice | undefined {
   }
 }
 
-/** Copy only approved countdown fields. The optional subtitle and art may fail independently. */
+/** The whole style or none of it. */
+function countdownStyle(raw: unknown): { style: CountdownStyle } | undefined {
+  if (!isModel(raw)) return
+  const { size, titleSize, position, titlePosition, color, shadow } = raw
+  if (!whole(size, 20, 80) || !whole(titleSize, 10, 40) || !whole(position, 0, 100) || typeof shadow !== 'boolean' ||
+    !isText(color, 7) || !/^#[0-9a-f]{6}$/.test(color)) return
+  if (titlePosition === undefined) return { style: { size, titleSize, position, color, shadow } }
+  if (whole(titlePosition, 0, 100)) return { style: { size, titleSize, position, titlePosition, color, shadow } }
+}
+
+/** Copy only approved countdown fields. The optional subtitle, style and art may fail independently. */
 export function readCountdown(row: Model): Countdown | undefined {
   const { title, text, target, active, subtitle } = row
   if (!isText(title, 80) || !title.trim() || !isText(text, 40) || !text.trim() || typeof active !== 'boolean') return
   if (!isText(target, 16) || (target && (target.length !== 16 || calendarInstant(target) === null))) return
-  return { title, text, target, active, ...(isText(subtitle, 120) && subtitle.trim() && { subtitle }), ...rowArt(row.art) }
+  return { title, text, target, active, ...(isText(subtitle, 120) && subtitle.trim() && { subtitle }), ...countdownStyle(row.style), ...rowArt(row.art) }
 }
 
 // Not a name to read: control and layout characters, slashes, markup, and dotted words such as hosts and entity IDs.
@@ -701,7 +723,7 @@ export function percent(value: AttributeValue | undefined, scale = 1): string | 
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
 const dayFormat = new Intl.DateTimeFormat(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })
 
-function instant(value: AttributeValue | undefined): number | null {
+export function instant(value: AttributeValue | undefined): number | null {
   if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d/.test(value)) return null
   const parsed = Date.parse(value.replace(' ', 'T'))
   return Number.isNaN(parsed) ? null : parsed

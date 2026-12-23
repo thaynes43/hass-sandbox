@@ -22,11 +22,11 @@ test('Home, the chime and the sheets group apart, leaving rooms, the ring, Theme
   const groupOf = (file: string) => groups.find(({ test }) => test?.test('/panel/client/src/' + file))?.name
   assert.equal(groupOf('core/timer-chime.ts'), 'chime')
   // These load without the sheets, so a sheet that fails to load cannot stop them.
-  for (const view of ['TimerAlarm', 'Theme', 'Diagnostics', 'ConnectedRoom', 'Room', 'CameraDetail', 'PhotoSettings', 'BoardDetail', 'BoardStudio', 'CountdownEditor']) {
+  for (const view of ['TimerAlarm', 'NoticeControls', 'Theme', 'Diagnostics', 'ConnectedRoom', 'Room', 'CameraDetail', 'PhotoSettings', 'BoardDetail', 'BoardStudio', 'CountdownEditor']) {
     assert.equal(groupOf(`views/${view}.svelte`), undefined, view)
   }
   // Nor do they share a file with a sheet through the parts they have in common.
-  for (const file of ['core/card-actions.ts', 'core/theme-choices.ts', 'core/timer-actions.ts', 'views/Facts.svelte']) {
+  for (const file of ['core/card-actions.ts', 'core/theme-choices.ts', 'core/timer-actions.ts', 'core/timer-facts.ts', 'views/device-press.ts', 'views/Facts.svelte']) {
     assert.equal(groupOf(file), 'common', file)
   }
   // Home keeps all it imports, but for the two Svelte modules that only a form field uses.
