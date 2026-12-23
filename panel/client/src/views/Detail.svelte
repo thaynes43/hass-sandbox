@@ -303,7 +303,7 @@
 
     .chip.close svg { width: 22px; height: 22px; }
 
-    .detail .clamp2 { overflow: visible; overflow-wrap: anywhere; -webkit-line-clamp: unset; }
+    .detail .clamp2 { overflow: visible; overflow-wrap: anywhere; -webkit-line-clamp: unset; line-clamp: unset; }
 
     .device-sheet { overflow-y: auto; min-height: 0; }
 
