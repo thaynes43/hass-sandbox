@@ -155,7 +155,7 @@ h1 {
 h2,
 .title {
   font: var(--title);
-  letter-spacing: -0.5px;
+  letter-spacing: -0.01em;
 }
 
 small {
@@ -316,7 +316,7 @@ main.theming > :not(.theme) {
 }
 
 .clock {
-  font: 500 54px/1 var(--font);
+  font: 400 54px/1 var(--font);
   white-space: nowrap;
 }
 
@@ -492,6 +492,9 @@ main.theming > :not(.theme) {
   line-height: 1.2;
 }
 
+/* A value is never smaller than the name beside it. */
+.group .reading:not(.tall) > .val { font-size: 1em; }
+
 .group .reading { gap: 8px; }
 .group .reading.tall { gap: 0; }
 .group .tall > .ell { line-height: var(--row); }
@@ -603,7 +606,7 @@ main.theming > :not(.theme) {
 .roomhead h1,
 .detail h1 {
   font: var(--value);
-  letter-spacing: -1px;
+  letter-spacing: -0.015em;
 }
 
 .roomhead > .glance {
@@ -919,6 +922,7 @@ main.theming > :not(.theme) {
   border-left: 3px solid var(--calendar-color);
   border-radius: 0 8px 8px 0;
   background: color-mix(in srgb, var(--calendar-color) 6%, transparent);
+  font-size: max(13px, 0.94em);
   font-weight: 500;
   line-height: 1.2;
   overflow-wrap: anywhere;
@@ -931,8 +935,8 @@ main.theming > :not(.theme) {
   color: var(--muted);
   font-weight: 400;
 }
-.cal-time > :last-child { color: var(--ink); font-weight: 550; }
-.cal-row[data-tone='on'] .cal-time > :last-child { color: var(--calendar-color); }
+.cal-time > :last-child { color: var(--ink); }
+.cal-row[data-tone='on'] .cal-time > :last-child { color: var(--calendar-color); font-weight: 500; }
 
 /* Board: 22 by six portrait flaps (0.58:1), fitted to both available axes.
  * Keep the gaps inside that budget so every row and column stays visible. */
@@ -1019,7 +1023,7 @@ main.theming > :not(.theme) {
 
 .agenda-range {
   font: var(--title);
-  letter-spacing: -0.5px;
+  letter-spacing: -0.01em;
 }
 
 .agenda-caution {
@@ -1210,7 +1214,7 @@ main.theming > :not(.theme) {
 
 .school-dow {
   font: var(--title);
-  letter-spacing: -0.5px;
+  letter-spacing: -0.01em;
 }
 
 .school-date,
@@ -1254,7 +1258,7 @@ main.theming > :not(.theme) {
 
 .school-heading {
   font: var(--value);
-  letter-spacing: -1px;
+  letter-spacing: -0.015em;
 }
 
 .school-row {
@@ -1272,7 +1276,7 @@ main.theming > :not(.theme) {
   align-items: center;
   gap: 8px 12px;
   font: var(--title);
-  letter-spacing: -0.5px;
+  letter-spacing: -0.01em;
 }
 
 .school-text {
@@ -1306,7 +1310,6 @@ main.theming > :not(.theme) {
   flex-direction: column;
   justify-content: center;
   gap: 0.18em;
-  font-size: 1.04em;
   text-align: center;
   align-items: center;
   font-weight: 500;
