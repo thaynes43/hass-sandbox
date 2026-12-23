@@ -241,7 +241,7 @@
       <span class="tag">Picked</span>
     {:else if agenda}
       <span class="cal-open" data-testid="calendar-open">
-        <span>{previewCue(agenda, visible)}</span><Icon name="next" />
+        <span>{previewCue(agenda, visible)}</span>
       </span>
     {:else if checks}
       {@const beat = plan.rows[0]?.entry}
@@ -301,7 +301,7 @@
   {:else if weather}
     <WeatherGlance now={$now} plan={weather} />
   {:else if agenda}
-    <span class="cal-preview" bind:this={preview} data-testid="calendar-preview">
+    <span class="stack cal-preview" bind:this={preview} data-testid="calendar-preview">
       {#each agenda.rows as row, index (index)}
         <span class="cal-row" data-testid="entry-{row.entry.key}" data-tone={row.tone} data-day={row.day}
           data-calendar-color={calendarColor(row.entry.label)} aria-hidden={index >= visible}>

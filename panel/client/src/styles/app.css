@@ -543,8 +543,7 @@ main.theming > :not(.theme) {
 }
 
 .more svg,
-.tag svg,
-.cal-open svg {
+.tag svg {
   width: 22px;
   height: 22px;
 }
@@ -894,30 +893,22 @@ main.theming > :not(.theme) {
 }
 
 /* A calendar keeps its accent across Home and the month view. */
-[data-calendar-color='0'] { --calendar-color: light-dark(#344eb1, #98afff); }
-[data-calendar-color='1'] { --calendar-color: light-dark(#9b345d, #ffa8cc); }
+[data-calendar-color='0'] { --calendar-color: light-dark(#0b5cb8, #74b9ff); }
+[data-calendar-color='1'] { --calendar-color: light-dark(#a52953, #ffabc1); }
 [data-calendar-color='2'] { --calendar-color: light-dark(#00657d, #00d1ff); }
-[data-calendar-color='3'] { --calendar-color: light-dark(#31652a, #9bd58d); }
-[data-calendar-color='4'] { --calendar-color: light-dark(#993f20, #ffac8a); }
+[data-calendar-color='3'] { --calendar-color: light-dark(#31652a, #a6d288); }
+[data-calendar-color='4'] { --calendar-color: light-dark(#8d4f0b, #ffca83); }
 [data-calendar-color='5'] { --calendar-color: light-dark(#785300, #ffd24a); }
-[data-calendar-color='6'] { --calendar-color: light-dark(#714098, #cfafff); }
-[data-calendar-color='7'] { --calendar-color: light-dark(#00695b, #81d9c3); }
+[data-calendar-color='6'] { --calendar-color: light-dark(#674196, #c9afff); }
+[data-calendar-color='7'] { --calendar-color: light-dark(#006959, #80dfc9); }
 
 /* Keep the entire Home preview inside the card. The heading always opens the calendar. */
-.cal-open {
-  display: flex;
-  align-items: center;
-  color: var(--primary);
-  font-size: max(12px, 0.86em);
-  font-weight: 500;
-  white-space: nowrap;
-}
+.cal-open { color: var(--primary); font-weight: 500; }
+.cal-open::after { content: ' ›'; }
+.cal-open, .cal-time { font-size: max(12px, 0.86em); white-space: nowrap; }
 
 .cal-preview {
-  display: flex;
   flex: 1;
-  flex-direction: column;
-  min-height: 0;
   overflow: clip;
   gap: clamp(3px, 0.5vh, 6px);
 }
@@ -942,9 +933,7 @@ main.theming > :not(.theme) {
 .cal-time {
   display: grid;
   color: var(--muted);
-  font-size: max(12px, 0.86em);
   font-weight: 400;
-  white-space: nowrap;
 }
 .cal-time > :last-child { color: var(--ink); font-weight: 550; }
 .cal-row[data-tone='on'] .cal-time > :last-child { color: var(--calendar-color); }
