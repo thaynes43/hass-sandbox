@@ -65,6 +65,7 @@ COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/board_status.py \
      panel/gateway/panel_gateway/calendar_feed.py \
      panel/gateway/panel_gateway/camera_http.py \
+     panel/gateway/panel_gateway/camera_names.py \
      panel/gateway/panel_gateway/camera_reader.py \
      panel/gateway/panel_gateway/camera_stills.py \
      panel/gateway/panel_gateway/camera_video.py \
