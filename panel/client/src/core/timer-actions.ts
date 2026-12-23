@@ -3,14 +3,15 @@ import type { TimerSlot, TimerSlotView } from './timer-view.ts'
 
 /**
  * The kitchen timer buttons on Home and the detail board: +1 min, a two-tap cancel and
- * stop. Every press names the run of the timer it was made for, and the gateway
- * judges it again. Nothing here changes what a timer shows: that is always the
- * reported state.
+ * stop. It loads with the first touch. Every press names the run of the timer it was made
+ * for, and the gateway judges it again. Nothing here changes what a timer shows: that is
+ * always the reported state.
  *
  * No press is lost and none is repeated. Presses wait in line and go out one at a time, in
- * order. One goes out again only after an answer that says nothing was sent: the gateway was
- * busy, or +1 min named a reading that had just changed. An answer that never came is not
- * tried again, and the presses that waited behind it on that timer are dropped with a note.
+ * order. The gateway is asked what a timer is only when a press needs it. A press goes out
+ * again only after an answer that says nothing was sent: the gateway was busy, or +1 min
+ * named a reading that had just changed. An answer that never came is not tried again, and
+ * the presses that waited behind it on that timer are dropped with a note.
  */
 export type TimerOp = 'add' | 'cancel' | 'stop'
 /** A second Cancel tap counts only when it lands strictly inside this window. */
@@ -30,21 +31,23 @@ export interface SlotControls {
   note: string
 }
 export interface TimerControlsView {
-  /** `view`: this display cannot act, so no buttons are drawn. */
-  mode: 'view' | 'loading' | 'ready'
+  /** `view`: this display cannot act, or no longer. */
+  mode: 'view' | 'ready'
   slots: Readonly<Record<TimerSlot, SlotControls>>
 }
 export interface TimerControls {
   readonly view: Readable<TimerControlsView>
-  /** Takes the slots as reported now. A change of any of them asks the gateway again. */
+  /** Takes the slots as reported now. */
   observe(slots: readonly TimerSlotView[]): void
+  /** A button's handle at pointer or key down. It acts on the timer seen now, or says that it changed. */
+  hold(slot: TimerSlot, op: TimerOp): () => void
   /** Handles one tap. Resolves to true only when the gateway confirmed the result. */
   press(slot: TimerSlot, op: TimerOp): Promise<boolean>
   /** Takes no more presses. Those already made are still sent. */
   destroy(): void
 }
 export interface TimerControlsOptions {
-  /** The epoch of the sheet, taken once when it opened. Undefined on a display that cannot act. */
+  /** The epoch the buttons were drawn with. Undefined on a display that cannot act. */
   epoch: number | undefined
   /** The epoch now. Buttons from an earlier one send nothing. */
   current: () => number | undefined
@@ -119,14 +122,11 @@ interface Press {
 }
 
 export function createTimerControls({ epoch, current, request, onStop, now = Date.now }: TimerControlsOptions): TimerControls {
-  let mode: TimerControlsView['mode'] = epoch === undefined ? 'view' : 'loading'
+  let mode: TimerControlsView['mode'] = epoch === undefined ? 'view' : 'ready'
   let live: Reports = {}
   let grants: Grants | null = null
   /** The report each slot had when `grants` was asked for. A later one is not covered by it. */
   let asked: Reports = {}
-  let dirty = false
-  /** Changes of a timer that our own +1 min makes, not seen yet. They surprise nobody and need no new reading. */
-  const owed: Partial<Record<TimerSlot, number>> = {}
   let notes: Partial<Record<TimerSlot, string>> = {}
   let armed: { slot: TimerSlot; run: object; at: number; timer: ReturnType<typeof setTimeout> } | null = null
   /** Presses not answered yet, in order. The first is the one on its way. */
@@ -146,26 +146,29 @@ export function createTimerControls({ epoch, current, request, onStop, now = Dat
     const seen = live[slot]
     // A timer that is ending takes nothing more.
     if (done || mode !== 'ready' || !seen || line.some((press) => press.slot === slot && press.op !== 'add')) return []
-    // +1 min and Cancel stay while the same timer is read again. The press waits for that reading.
-    return grantFor(slot)?.ops ?? (seen.run === asked[slot]?.run ? grants?.[slot].ops.filter((op) => op !== 'stop') : undefined) ?? []
+    if (seen === asked[slot]) return grantFor(slot)?.ops ?? []
+    // Nothing is known of this report yet. The press waits for a reading.
+    return RUNS.includes(seen.status) ? ['add', 'cancel'] : seen.status === 'ringing' ? ['stop'] : []
+  }
+  const hold = (slot: TimerSlot, op: TimerOp) => {
+    const run = live[slot]?.run
+    return () => {
+      if (live[slot]?.run === run) return void controls.press(slot, op)
+      say(slot, NOTES.conflict)
+      publish()
+    }
   }
   const publish = () => {
     if (done) return
     store.set({
       mode,
-      slots: Object.fromEntries(SLOTS.map((slot) => {
-        const run = live[slot]?.run
-        const act = Object.fromEntries(opsFor(slot).map((op) => [op, () => {
-          if (live[slot]?.run === run) void controls.press(slot, op)
-        }]))
-        return [slot, {
-          act,
-          armed: armed?.slot === slot,
-          sending: line.find((press) => press.slot === slot)?.op ?? null,
-          adding: line.filter((press) => press.slot === slot && press.op === 'add').length,
-          note: armed?.slot === slot ? 'Tap again to cancel' : notes[slot] ?? '',
-        }]
-      })) as unknown as TimerControlsView['slots'],
+      slots: Object.fromEntries(SLOTS.map((slot) => [slot, {
+        act: Object.fromEntries(opsFor(slot).map((op) => [op, hold(slot, op)])),
+        armed: armed?.slot === slot,
+        sending: line.find((press) => press.slot === slot)?.op ?? null,
+        adding: line.filter((press) => press.slot === slot && press.op === 'add').length,
+        note: armed?.slot === slot ? 'Tap again to cancel' : notes[slot] ?? '',
+      }])) as unknown as TimerControlsView['slots'],
     })
   }
   /** The note gives way to the timer's own words again. */
@@ -186,90 +189,77 @@ export function createTimerControls({ epoch, current, request, onStop, now = Dat
     line = line.filter((press) => !presses.includes(press))
     for (const press of presses) press.settle(confirmed)
   }
-  const viewOnly = () => {
-    disarm()
-    settle(line)
-    mode = 'view'
-    grants = null
-    publish()
+  /** Drops presses that were not sent, or whose end is not known. The next one asks for a new reading. */
+  const drop = (presses: readonly Press[], note: string) => {
+    asked = {}
+    for (const { slot } of presses) say(slot, note)
+    settle(presses)
   }
   /** False once the connection the buttons came with is gone. Then only readings show. */
   const fresh = (): boolean => {
-    if (mode === 'view' || epoch === undefined) return false
+    if (mode === 'view') return false
     if (current() === epoch) return true
-    viewOnly()
+    disarm()
+    settle(line)
+    mode = 'view'
+    publish()
     return false
-  }
-  const take = (next: Grants, reports: Reports) => {
-    grants = next
-    asked = reports
-    dirty = SLOTS.some((slot) => live[slot] !== asked[slot])
   }
   const rest = () => new Promise<void>((resolve) => setTimeout(resolve, 2000))
 
-  /** Asks what each timer is and may do. A busy gateway is asked again, and so is one that has not answered yet. */
+  /** Asks what each timer is and may do. A busy gateway is asked again. */
   async function read(at: number): Promise<void> {
     for (let tries = TRIES; fresh(); await rest()) {
       const reports = live
-      dirty = false
-      let again = mode === 'loading'
       try {
-        const next = readGrants(await request(at, { op: 'read' }))
-        if (!fresh()) return
-        if (next) {
-          mode = 'ready'
-          return take(next, reports)
-        }
+        grants = readGrants(await request(at, { op: 'read' }))
+        asked = reports
+        if (grants) return
       } catch (error) {
-        again ||= error instanceof Error && error.message === 'busy'
+        if (error instanceof Error && error.message === 'busy' && --tries) continue
       }
-      if (!again || !--tries) break
+      if (fresh()) drop(line, NOTES.unavailable)
+      return
     }
-    if (!fresh()) return
-    if (mode === 'loading') return viewOnly()
-    grants = null
-    disarm()
-    for (const { slot } of line) say(slot, NOTES.unavailable)
-    settle(line)
   }
 
   async function send(press: Press, at: number): Promise<void> {
     const { slot, op, run } = press
-    const drop = (note: string) => {
-      say(slot, note)
-      settle(line.filter((other) => other.slot === slot))
-    }
+    const refuse = (note: string) => drop(line.filter((other) => other.slot === slot), note)
     const grant = grantFor(slot)
     // +1 min is meant for the timer, whatever it says by now. Cancel and Stop are for exactly what was seen.
-    if (live[slot]?.run !== run || !grant?.ops.includes(op) || (op !== 'add' && grant.episode !== press.episode)) return drop(NOTES.conflict)
+    if (live[slot]?.run !== run || !grant || (op !== 'add' && press.episode && grant.episode !== press.episode)) return refuse(NOTES.conflict)
+    if (!grant.ops.includes(op)) return refuse(NOTES.unavailable)
     const reports = live
-    if (op === 'add') owed[slot] = (owed[slot] ?? 0) + 1
     try {
       const reply = await request(at, { op, slot, episode: grant.episode })
       const next = isRecord(reply) && reply.confirmed === true ? readGrants(reply) : null
       if (!next || (op === 'stop' && next[slot].state !== 'idle')) throw new Error('unconfirmed')
-      take(next, op === 'add' && live[slot]?.run === run ? { ...reports, [slot]: live[slot] } : reports)
+      grants = next
+      asked = op === 'add' && live[slot]?.run === run ? { ...reports, [slot]: live[slot] } : reports
       for (const other of line) if (other.slot === slot && other.episode === grant.episode) other.episode = next[slot].episode
       settle([press], true)
     } catch (error) {
       const code = error instanceof Error ? error.message : ''
-      dirty = true
-      owed[slot] = 0
-      // A denied or uncertain Stop is not offered again until a fresh read identifies the ring.
-      if (op === 'stop') grants = null
+      asked = {}
       if ((code === 'busy' || (code === 'conflict' && op === 'add')) && --press.tries) return code === 'busy' ? rest() : undefined
-      drop(Object.hasOwn(NOTES, code) ? NOTES[code] : UNCONFIRMED)
+      refuse(Object.hasOwn(NOTES, code) ? NOTES[code] : UNCONFIRMED)
     }
   }
 
-  /** One request at a time: a fresh reading when one is due, then the oldest press. */
-  async function work(): Promise<void> {
-    if (running || epoch === undefined) return
+  /** One request at a time: a fresh reading when the oldest press needs one, then that press. */
+  async function work(at: number): Promise<void> {
+    if (running) return
     running = true
-    while ((line.length || (dirty && !done)) && fresh()) {
+    while (line.length && fresh()) {
       const [press] = line
-      if (dirty || !grantFor(press.slot)) await read(epoch)
-      if (line.includes(press) && fresh()) await send(press, epoch)
+      const { slot, run } = press
+      if (!grantFor(slot)) {
+        await read(at)
+        // It changed once more before the answer: that answer is not about it either.
+        if (line.includes(press) && live[slot]?.run === run && live[slot] !== asked[slot] && --press.tries) continue
+      }
+      if (line.includes(press) && fresh()) await send(press, at)
       publish()
     }
     running = false
@@ -277,45 +267,33 @@ export function createTimerControls({ epoch, current, request, onStop, now = Dat
 
   const controls: TimerControls = {
     view: store,
+    hold,
     observe(slots) {
       if (done || epoch === undefined) return
-      const next: Reports = {}
+      const before = live
+      live = {}
       for (const view of slots) {
         const { slot, status, timer } = view
         if (status === 'ringing' && timer.state !== 'idle') continue
-        const before = live[slot]
+        const old = before[slot]
         const report = reported(view)
         // Preserve only continuous reports. Off then on, even with the same
         // duration and name, must wait for the new episode from the gateway.
-        if (before?.report === report) next[slot] = before
-        else {
-          const same = before?.name === timer.label && RUNS.includes(before.status) && RUNS.includes(status)
-          next[slot] = { status, report, name: timer.label, run: same ? before.run : {} }
-        }
+        const same = old && (old.report === report || (old.name === timer.label && RUNS.includes(old.status) && RUNS.includes(status)))
+        live[slot] = old?.report === report ? old : { status, report, name: timer.label, run: same ? old.run : {} }
       }
-      const changed = SLOTS.filter((slot) => next[slot] !== live[slot])
-      if (changed.length === 0) return
-      // The card stays on Home for hours: without an answer before, a change of a timer is a reason to ask again.
-      if (mode === 'view' && current() === epoch) mode = 'loading'
-      const before = live
-      live = next
+      const changed = SLOTS.filter((slot) => live[slot] !== before[slot])
+      if (!changed.length || !fresh()) return
       for (const slot of changed) {
-        const ours = next[slot]?.run === before[slot]?.run && owed[slot]
-        owed[slot] = ours ? ours - 1 : 0
-        if (ours) {
-          asked = { ...asked, [slot]: next[slot] }
-          continue
-        }
-        dirty = true
+        // Another timer: what was said and begun about the one before it ends.
+        if (live[slot]?.run === before[slot]?.run) continue
         delete notes[slot]
         if (armed?.slot === slot) disarm()
       }
-      if (!fresh()) return
       publish()
-      void work()
     },
     async press(slot, op) {
-      if (done || !fresh() || !opsFor(slot).includes(op)) return false
+      if (done || epoch === undefined || !fresh() || !opsFor(slot).includes(op)) return false
       const { run } = live[slot]!
       const held = armed
       disarm()
@@ -336,10 +314,12 @@ export function createTimerControls({ epoch, current, request, onStop, now = Dat
       }
       if (op === 'stop') onStop?.(slot)
       const sent = new Promise<boolean>((resolve) => {
-        line = [...line, { slot, op, run, episode: grants?.[slot].episode ?? null, tries: TRIES, settle: resolve }]
+        // What the gateway last said of this very run. Without a reading there is nothing to compare.
+        const episode = asked[slot]?.run === run ? grants?.[slot].episode ?? null : null
+        line = [...line, { slot, op, run, episode, tries: TRIES, settle: resolve }]
       })
       publish()
-      void work()
+      void work(epoch)
       return sent
     },
     destroy() {

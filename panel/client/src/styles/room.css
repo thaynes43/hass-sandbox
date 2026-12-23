@@ -1,19 +1,15 @@
 /* The room sheet and its device banks. Room.svelte loads it. */
 
-.roomhead {
-  flex: none;
-}
-
 .bank {
   padding: 8px 16px;
   background: var(--surface);
   border-radius: var(--card);
 }
 
-/* A pressed row must not paint over the sheet as the finger lifts. */
-.room .unit:active:enabled { transform: none; }
+/* A pressed row keeps its place, and must not paint over the sheet as the finger lifts. */
+.room :is(.unit, .section-name):active:enabled { transform: none; }
 
-.room .roomhead { min-height: 54px; }
+.room .roomhead { flex: none; min-height: 54px; font: 450 clamp(15px, 1vw, 18px)/1.25 var(--font); }
 
 /* The readings, grouped as on the original: a bold place, then what it reports.
    They share the title's line and wrap beside it, never inside a reading. */
@@ -76,7 +72,5 @@
 /* Explicit class also works before :has support on older Android WebViews. */
 .frame main .room.sheet-covered { z-index: 4; }
 
-.frame main .room > .room-scrim { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 2; height: 100%; width: 100%; padding: 0; border: 0; border-radius: 0; }
-
-/* Device rows keep their place as a finger lifts, including section headings. */
-.room .section-name:active:enabled { transform: none; }
+/* As the scrim over Home, but under the detail. */
+.room > .room-scrim { z-index: 2; }

@@ -147,7 +147,7 @@ def mount_card_actions(
     upstream.configure_card_fields(fields)
     home = gateway.config.policy.view_entities("home")
     # A card whose devices this Home does not have offers no buttons.
-    absent = {name for name in ("music", "climate") if name in modules and not modules[name].targets}
+    absent: set[str] = {name for name in ("music", "climate") if name in modules and not modules[name].targets}
     if len(kitchen_alarm_pairs(gateway.config.policy)) < 3:
         absent.add("timer")
     gateway.card_names = tuple(sorted(modules.keys() - absent))
