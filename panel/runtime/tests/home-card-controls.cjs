@@ -97,7 +97,8 @@ async function board(wall) {
       board: { rev: sent ? 'b'.repeat(24) : rev, source: sent ? 'user' : 'clock',
         frame: sent ? frame : ' '.repeat(132), sleeping: false, manual: sent },
       grants: ['send', 'schedule'],
-      autos: [{ auto: 'rotation', name: 'Synthetic rotation', rev, on: false, settings: { rotation_floor_minutes: 5 } }],
+      autos: [{ auto: 'rotation', name: 'Synthetic rotation', rev, on: false, settings: { rotation_floor_minutes: 5 },
+        fields: [{ key: 'rotation_floor_minutes', label: 'Least time per event', min: 1, max: 60, unit: 'min' }] }],
     }
   }, async calls => {
     await button(id('board-tabs'), 'Artwork').tap()
