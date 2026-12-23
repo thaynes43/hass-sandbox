@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import postcss from 'postcss'
-import { parse } from 'svelte/compiler'
+import { compile, parse } from 'svelte/compiler'
 import { nowPlaying, type NowPlaying } from '../src/core/now-playing.ts'
 import type { AttributeValue, Entry } from '../src/core/view-model.ts'
 import { hasThemeRole } from './theme-source.ts'
@@ -120,7 +120,7 @@ const source = readFileSync(join(client, VIEW), 'utf8')
 const core = readFileSync(join(client, CORE), 'utf8')
 const ast = parse(source, { filename: VIEW, modern: true })
 
-test('the board only delegates actions to the gated device component and has no picture, timer or network', () => {
+test('the board only delegates actions to the gated music component and has no picture, timer or network', () => {
   const elements = new Set<string>()
   const attributes = new Set<string>()
   const tags = new Set<string>()
@@ -132,19 +132,19 @@ test('the board only delegates actions to the gated device component and has no 
     else if (node.type) tags.add(node.type)
   })
   assert.deepEqual([...elements].sort(), ['article', 'div', 'h2', 'p', 'span'])
-  assert.deepEqual([...attributes].sort(), ['class', 'data-state', 'data-testid', 'data-tone', 'entry'])
-  assert.deepEqual(components, ['DeviceActions'])
-  assert.ok(source.includes("{#if import.meta.env.VITE_PANEL_CONTROLS === '1'}<DeviceActions {entry} />{/if}"))
+  assert.deepEqual([...attributes].sort(), ['board', 'class', 'data-state', 'data-testid', 'data-tone', 'entry'])
+  assert.deepEqual(components, ['MusicControls'])
+  assert.match(source, /\{#if import\.meta\.env\.VITE_PANEL_CONTROLS === '1'\}\s*<MusicControls \{entry\} \{board\} \/>\s*\{:else\}\s*\{@render board\(entry\)\}/)
   for (const type of ['OnDirective', 'BindDirective', 'UseDirective', 'HtmlTag', 'SvelteElement', 'StyleDirective', 'EachBlock']) {
     assert.ok(!tags.has(type), type)
   }
-  assert.match(source, /<article class="card board" data-testid="detail-\{entry\.key\}" data-tone=\{playing\.tone\}>\s*<h2 class="ell">\{entry\.label\}<\/h2>/)
+  assert.match(source, /<article class="card board" data-testid="detail-\{entry\.key\}" data-tone=\{playing\.tone\}>\s*<h2 class="ell">\{shown\.label\}<\/h2>/)
   assert.equal(source.match(/data-testid="now-playing"/g)?.length, 1)
   assert.match(source, /<div class="now" data-testid="now-playing" data-state=\{playing\.status\}>/)
   assert.match(source, /let \{ entry \}: \{ entry: Entry \} = \$props\(\)/)
   const script = source.slice(0, source.indexOf('</script>'))
   assert.deepEqual([...script.matchAll(/from '([^']+)'/g)].map((match) => match[1]),
-    ['../core/now-playing.ts', '../core/view-model.ts', './DeviceActions.svelte'])
+    ['../core/now-playing.ts', '../core/view-model.ts', 'svelte', './MusicControls.svelte'])
   assert.deepEqual([...core.matchAll(/from '([^']+)'/g)].map((match) => match[1]), ['./view-model.ts'])
   for (const text of [source, core]) {
     assert.doesNotMatch(text, /shell\/|runtime|fetch|WebSocket|setTimeout|setInterval|requestAnimationFrame|addEventListener|Date\.now|new Date/)
@@ -160,7 +160,7 @@ test('the title and artist are only rendered when there is one, and long text is
   const style = postcss.parse(ast.css?.content.styles ?? '')
   const rules = new Map<string, Record<string, string>>()
   style.walkRules((rule) => {
-    const found: Record<string, string> = {}
+    const found: Record<string, string> = rules.get(rule.selector.replace(/\s+/g, ' ')) ?? {}
     rule.walkDecls((declaration) => void (found[declaration.prop] = declaration.value))
     rules.set(rule.selector.replace(/\s+/g, ' '), found)
   })
@@ -202,5 +202,19 @@ test('once mounted from the detail, the view holds the Home and idle guardrails'
   const { violations, coverage } = inspectPanel(files)
   assert.deepEqual(violations, [])
   const without = detail.replace("void import('./NowPlaying.svelte')", 'void Promise.resolve()')
-  assert.equal(coverage.homeTemplatesInspected, inspectPanel(new Map(files).set(DETAIL, without)).coverage.homeTemplatesInspected + 1)
+  assert.equal(coverage.homeTemplatesInspected, inspectPanel(new Map(files).set(DETAIL, without)).coverage.homeTemplatesInspected + 2)
+})
+
+test('the lazy music detail compiles without warnings and has no external navigation or service escape', () => {
+  const controls = readFileSync(join(client, 'src/views/MusicControls.svelte'), 'utf8')
+  for (const [filename, component] of [['NowPlaying', source], ['MusicControls', controls]]) {
+    assert.deepEqual(compile(component, { filename: filename + '.svelte', generate: 'client' }).warnings, [])
+  }
+  assert.match(controls, /musicSheet\(key, cardEpoch\(\)/)
+  assert.match(controls, /data-testid="volume-slider"/)
+  assert.match(controls, /onpointercancel=\{drag\.cancel\} onlostpointercapture=\{drag\.cancel\} onblur=\{drag\.cancel\}/)
+  assert.match(controls, /data-width=\{shown\}/)
+  assert.match(controls, /attr\(data-width %\)/)
+  assert.match(controls, /window\.clearInterval\(timer\)/)
+  assert.doesNotMatch(controls, /media_player\.|fetch\(|callService|WebSocket|href=|https?:|window\.open/)
 })
