@@ -21,7 +21,7 @@ const token = (char: string) => char.repeat(24)
 const FRAME = 'MADE UP'.padEnd(132)
 function draw(tab: string, board: Record<string, unknown> = {}, patch: Record<string, unknown> = {}, offline = false) {
   const first = readBoard({
-    board: { rev: token('a'), shown: token('b'), source: 'clock', frame: FRAME, sleeping: false, manual: false, wrote: true, ...board },
+    board: { rev: token('a'), source: 'clock', frame: FRAME, sleeping: false, manual: false, ...board },
     library: { message: 2, art: 1 }, art: null, grants: ['send', 'library', 'art', 'message', 'schedule'],
     autos: [{ auto: 'weather', name: 'Weather', rev: token('c'), on: true, next: null, settings: { ttl_minutes: 60 } }], ...patch,
   })
@@ -43,7 +43,6 @@ test('the screen says when a send will not behave as expected', () => {
   assert.doesNotMatch(draw('message'), /asleep|keeps its start time/)
   assert.match(draw('message', { sleeping: true }), /asleep/)
   assert.match(draw('message', { manual: true }), /keeps its start time/)
-  assert.match(draw('message', { wrote: false }), /last write to the board failed/)
   assert.match(draw('ai'), /There is no preview\. It goes straight to the board\./)
 })
 

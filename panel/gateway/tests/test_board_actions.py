@@ -42,19 +42,18 @@ def automation(key: str, on: bool = True, **config: Any) -> dict[str, Any]:
 
 class Context:
     def __init__(self) -> None:
-        self.states = {board.CONFIGURATION: "ok", board.CONTROLLER: "active"}
+        self.states = {board.CONFIGURATION: "ok"}
         self.library: list[Any] = [saved("id-one", "First"), saved("id-two", "Picture", OTHER, category="art", created_at=NOW)]
         self.controller: dict[str, Any] = {
-            "displayed_frame": {"frame_id": "f1", "source": "calendar_clock", "characters": json.dumps(grid(OTHER))},
-            "displayed_source": "calendar_clock", "last_write_ok": True, "sleeping": False, "ai_art_preview": None,
-            "all_automations": [
+            "current_frame": json.dumps(grid(OTHER)), "current_source": "calendar_clock", "sleeping": False, "ai_art_preview": None,
+            "automations": [
                 automation("calendar_clock", ttl_minutes=None, update_interval_minutes=1),
                 automation("art_from_library", frequency_min_minutes=60, frequency_max_minutes=240, min_stars=2),
                 automation("art_generated_by_ai"), automation("message_generated_by_ai"),
                 automation("weather_schedule", time_list=["15:00:00", "07:30:00"]), automation("someone_elses_app"),
             ],
         }
-        self.entities = frozenset({board.CONFIGURATION, board.CONTROLLER})
+        self.entities = frozenset({board.CONFIGURATION})
         self.now = NOW
         self.live = True
         self.calls: list[tuple[Any, ...]] = []
@@ -62,7 +61,7 @@ class Context:
 
     @property
     def attributes(self) -> dict[str, dict[str, Any]]:
-        return {board.CONFIGURATION: {"library": json.dumps(self.library)}, board.CONTROLLER: self.controller}
+        return {board.CONFIGURATION: {"library": json.dumps(self.library), **self.controller}}
 
     def valid(self) -> bool:
         return self.live
@@ -118,17 +117,16 @@ def test_read_reports_screen_values_and_no_source_identifiers() -> None:
     assert weather["settings"] == {"ttl_minutes": 10, "should_expire": True, "time_list": ["07:30", "15:00"]}
     assert weather["next"] == int(NOW + 600)
     text = json.dumps([result, ask(ctx, op="library", category="message", page=0)])
-    for private in ("sensor.", "calendar_clock", "id-one", "Someone", "keep out", "Raw", "someone_elses", '"f1"'):
+    for private in ("sensor.", "calendar_clock", "id-one", "Someone", "keep out", "Raw", "someone_elses"):
         assert private not in text
     assert ctx.calls == []
 
 
 @pytest.mark.parametrize("change", [
     lambda c: setattr(c, "live", False),
-    lambda c: setattr(c, "entities", frozenset({board.CONFIGURATION})),
+    lambda c: setattr(c, "entities", frozenset()),
     lambda c: c.states.update({board.CONFIGURATION: "unavailable"}),
-    lambda c: c.states.update({board.CONTROLLER: "unknown"}),
-    lambda c: c.states.pop(board.CONTROLLER),
+    lambda c: c.states.clear(),
     lambda c: c.controller.pop("sleeping"),
 ])
 def test_a_missing_publisher_or_lost_session_is_unavailable(change: Any) -> None:
@@ -146,6 +144,16 @@ def test_the_normalized_sleeping_field_reads_the_same() -> None:
     assert rev(ctx) == before
 
 
+def test_an_idle_board_and_a_frame_already_held_as_cells_are_read() -> None:
+    ctx = Context()
+    ctx.controller["current_frame"] = OTHER
+    assert ask(ctx, op="read")["board"]["frame"] == OTHER
+    ctx.controller.update(current_source="none", current_frame=None)
+    idle = ask(ctx, op="read")["board"]
+    assert (idle["frame"], idle["source"], idle["manual"]) == (None, "", False)
+    sent(ctx, op="send", rev=idle["rev"], frame=HELLO, minutes=5, stay=False)
+
+
 @pytest.mark.parametrize("library", ["{", "null", '"text"', "[" * 5000, "x" * (board.FIELD_LIMITS["library"] + 1)])
 def test_a_broken_library_leaves_the_editor_working(library: str) -> None:
     ctx = Context()
@@ -153,7 +161,7 @@ def test_a_broken_library_leaves_the_editor_working(library: str) -> None:
     class Broken(Context):
         @property
         def attributes(self) -> dict[str, dict[str, Any]]:
-            return {board.CONFIGURATION: {"library": library}, board.CONTROLLER: self.controller}
+            return {board.CONFIGURATION: {"library": library, **self.controller}}
 
     ctx = Broken()
     result = ask(ctx, op="read")
@@ -200,14 +208,14 @@ def test_every_operation_needs_its_exact_keys() -> None:
 def test_a_clock_tick_keeps_the_revision_and_a_new_message_changes_it() -> None:
     ctx = Context()
     before = rev(ctx)
-    ctx.controller["displayed_frame"] = {"frame_id": "f2", "characters": json.dumps(grid(HELLO))}
+    ctx.controller["current_frame"] = json.dumps(grid(HELLO))
     assert rev(ctx) == before
-    ctx.controller["displayed_source"] = "user"
+    ctx.controller["current_source"] = "user"
     first = rev(ctx)
     assert ask(ctx, op="read")["board"]["source"] == "manual"
     assert first != before and ask(ctx, op="read")["board"]["manual"] is True
     refused(ctx, "conflict", op="send", rev=before, frame=HELLO, minutes=5, stay=False)
-    ctx.controller["displayed_frame"]["frame_id"] = "f3"
+    ctx.controller["current_frame"] = json.dumps(grid(OTHER))
     refused(ctx, "conflict", op="send", rev=first, frame=HELLO, minutes=5, stay=False)
     current = rev(ctx)
     ctx.controller["sleeping"] = True
@@ -300,7 +308,7 @@ def test_ai_needs_its_own_app() -> None:
     current = rev(ctx)
     assert sent(ctx, op="message", rev=current) == ("generate_ai_message", {})
     refused(ctx, "conflict", op="message", rev="0" * 24)
-    ctx.controller["all_automations"] = []
+    ctx.controller["automations"] = []
     assert ask(ctx, op="read")["grants"] == ["send", "library"]
     refused(ctx, "unavailable", op="message", rev=current)
     refused(ctx, "unavailable", op="art", art=None, subject="a boat")
@@ -319,9 +327,9 @@ def test_automations_change_only_from_the_state_that_was_read() -> None:
     for name in ("calendar_clock", "someone_elses_app", "", None, ["clock"]):
         refused(ctx, "rejected", op="toggle", auto=name, rev=clock["rev"], on=False)
     refused(ctx, "unavailable", op="toggle", auto="holidays", rev=clock["rev"], on=False)
-    ctx.controller["all_automations"][0]["next_fire_time"] = NOW + 5
+    ctx.controller["automations"][0]["next_fire_time"] = NOW + 5
     assert auto(ctx, "clock")["rev"] == clock["rev"]
-    ctx.controller["all_automations"][0]["enabled"] = False
+    ctx.controller["automations"][0]["enabled"] = False
     refused(ctx, "conflict", op="toggle", auto="clock", rev=clock["rev"], on=False)
 
 
@@ -345,7 +353,7 @@ def test_settings_are_typed_bounded_and_ordered() -> None:
 
 
 def test_a_failed_call_is_not_retried_and_says_nothing_more() -> None:
-    for failure, code in ((ValueError("busy"), "busy"), (ValueError("script.private failed"), "unconfirmed")):
+    for failure, code in ((ValueError("rejected"), "rejected"), (ValueError("unavailable"), "unconfirmed"), (ValueError("script.private failed"), "unconfirmed")):
         ctx = Context()
         current = rev(ctx)
         ctx.failure = failure
@@ -377,10 +385,9 @@ def test_commands_and_relay_match_the_configuration_app() -> None:
     handlers = next(n for n in ast.walk(dispatch) if isinstance(n, ast.Dict))
     assert board._COMMANDS <= {_literal(key) for key in handlers.keys if key}
     assert f'RELAY_SCRIPT_ID = "{board.RELAY[1]}"' in source
-    assert f'SENSOR_ENTITY = "{board.CONFIGURATION}"' in source and f'CONTROLLER_STATUS_ENTITY = "{board.CONTROLLER}"' in source
-    published = (APPS / "vestaboard_controller/status_publisher.py").read_text()
-    for name in board.FIELDS[board.CONTROLLER]:
-        assert f'"{name}":' in published
+    assert f'SENSOR_ENTITY = "{board.CONFIGURATION}"' in source
+    for name in board.FIELDS[board.CONFIGURATION]:
+        assert f'"{name}":' in source
 
 
 def test_settings_match_each_apps_schema() -> None:
