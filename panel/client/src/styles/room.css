@@ -70,6 +70,9 @@
   }
 }
 
+/* A detail stands inside the room's edges, so the room stays visible behind it. */
+.frame main .room > .detail:not(.cctv) { left: calc(var(--inset) + 12px); right: calc(var(--inset) + 12px); }
+
 /* Explicit class also works before :has support on older Android WebViews. */
 .frame main .room.sheet-covered { z-index: 4; }
 

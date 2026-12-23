@@ -14,7 +14,7 @@ const dock = [
   ['front-yard', 'post-lamp', 'M7 8l2 7h6l2-7'],
   ['back-yard', 'grass', 'M12 20Q13 9 21 5'],
   ['driveway-garage', 'road-variant', 'M12 3v2m0 4v3m0 4v5'],
-  ['entrance', 'coat-rack', 'M6 4q0 5 6 5t6-5'],
+  ['entrance', 'coat-rack', 'M4 9a4 4 0 0 0 8 1'],
   ['kitchen-dining', 'countertop-outline', 'M6 10V6a3 3 0 0 1 6 0v1'],
   ['living-room', 'sofa-outline', 'M2 16v-4a2 2 0 0 1 4 0v2h12'],
   ['study-foyer', 'globe-model', 'M5 2.5a9.9 9.9 0 0 0 14 14'],

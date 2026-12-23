@@ -288,6 +288,40 @@ async function notices(wall) {
   })
 }
 
+// Home's button means the notice on screen. The publisher's newest can still be waiting for its picture.
+async function lateNotice(wall, send) {
+  const { id, page } = wall
+  const art = '**/assets/art/*'
+  const shown = id('group-notifications').locator('[aria-hidden=false] [data-testid=notice-glance]')
+  const calls = []
+  const intercept = route => {
+    const { name, body } = route.request().postDataJSON()
+    if (name === 'notice') calls.push(body)
+    return route.fulfill({ json: {} })
+  }
+  const never = () => {}
+  await shown.filter({ hasText: 'Recycling day' }).waitFor()
+  await page.route(art, never)
+  await page.route(endpoint, intercept)
+  try {
+    const asked = page.waitForRequest(request => request.url().includes('/assets/art/'))
+    await send('week notice_new')
+    await asked
+    // Long enough for a card that goes by the publisher to take the new one for settled.
+    await page.waitForTimeout(1500)
+    assert.equal((await shown.innerText()).trim(), 'Recycling day')
+    const sent = page.waitForRequest(request => request.url().endsWith('/assets/card-actions') && request.postDataJSON().name === 'notice')
+    await id('notice-clear').tap()
+    // The request event can come before the route above has noted the call. Its answer cannot.
+    await (await sent).response()
+    assert.deepEqual(calls, [{ op: 'clear', text: 'Recycling day', createdAt: null }])
+  } finally {
+    await page.unroute(endpoint, intercept)
+    await page.unroute(art, never)
+    await send('week notice_restore')
+  }
+}
+
 async function movies(wall) {
   const { id } = wall
   const key = 'e'.repeat(24)
@@ -447,17 +481,20 @@ async function speaker(wall) {
   const writes = []
   const intercept = async route => {
     const { name, body } = route.request().postDataJSON()
-    assert.equal(name, 'music')
+    // The timer rows ask the same address on their own.
+    if (name !== 'music') return route.fallback()
     if (body.op === 'read') return route.fulfill({ json: { launcher: musicRoot, players: [player] } })
     writes.push(body)
     await route.fulfill({ json: { sent: true } })
   }
+  // The checks before this one answered the card without its speaker, which ends its controls
+  // for good. Home stays mounted behind a room and a sheet, but not behind Diagnostics.
+  await id('nav-diagnostics').tap()
+  await id('panel-diagnostics').waitFor()
   await page.route(endpoint, intercept)
   try {
-    // Opening and closing the sheet makes the covered card read again.
-    await id('music-glance').locator('.words').tap()
-    await id('detail').waitFor()
-    await back(wall)
+    await id('nav-home').tap()
+    await id('panel-home').waitFor()
     const slider = card.getByTestId('volume-slider')
     await card.locator('[data-testid="volume-slider"][aria-valuenow="40"]').waitFor()
     for (const key of ['music-previous', 'music-toggle', 'music-next', 'music-mute', 'music-launch', 'volume-slider']) {
@@ -559,6 +596,7 @@ async function homeCards(wall, spectator, send) {
   await timer(wall, spectator, send)
   await alarm(wall, spectator, send)
   await notices(wall)
+  await lateNotice(wall, send)
   await movies(wall)
   await calendar(wall)
   await speaker(wall)

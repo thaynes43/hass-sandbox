@@ -1,9 +1,17 @@
 import { DAY_MS, HOME_ZONE, civilTime, civilToday, isoDate, monthDay, shortWeekday, utcFormat } from './civil.ts'
-import { fullFormat, shiftDate, SUMMARY_DATE, WEEK_DAYS } from './school-glance.ts'
 import type { Entry, LunchDay, LunchMenus, LunchSchool, SchoolDay } from './view-model.ts'
 
-export { shiftDate, WEEK_DAYS }
-export { lunchGlance, scheduleGlance, type LunchGlance, type ScheduleGlance, type ScheduleRow } from './school-glance.ts'
+export const WEEK_DAYS = 7
+export const fullFormat = utcFormat({ weekday: 'long', month: 'long', day: 'numeric' })
+
+/** The civil date a number of whole days away, or null when the date is not valid. */
+export function shiftDate(date: string, days: number): string | null {
+  const at = civilTime(date)
+  return at === null ? null : isoDate(at + days * DAY_MS)
+}
+
+/** The civil date a published lunch summary opens with, after an optional stale mark. */
+export const SUMMARY_DATE = /^(Stale · )?(\d{4}-\d{2}-\d{2}) · /
 
 /**
  * The weekly board of the Lunch and Schedule detail. The gateway sends the

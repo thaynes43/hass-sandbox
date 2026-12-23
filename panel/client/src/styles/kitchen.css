@@ -67,33 +67,6 @@
   padding: 0.65vh 1.05vw 1.3vh;
   --gap: clamp(8px, 1.1vh, 12px);
 }
-/* All twelve rooms use the same icon and caption tracks. */
-.rail { gap: clamp(5px, .55vw, 10px); }
-.rail a {
-  --tint: #77c7a7;
-  background: linear-gradient(165deg, color-mix(in srgb, var(--tint) 18%, var(--surface)), color-mix(in srgb, var(--tint) 8%, var(--surface)));
-  border: 1px solid color-mix(in srgb, var(--tint) 22%, var(--surface));
-  border-radius: clamp(12px, 1.55vh, 18px);
-  overflow-wrap: normal;
-  gap: clamp(4px, .55vh, 6px);
-}
-.rail a:nth-child(2) { --tint: #e69b86; }
-.rail a:nth-child(3) { --tint: #a6d288; }
-.rail a:nth-child(4) { --tint: #99aff3; }
-.rail a:nth-child(5) { --tint: #dda4b6; }
-.rail a:nth-child(6) { --tint: #f0c481; }
-.rail a:nth-child(7) { --tint: #aca2ef; }
-.rail a:nth-child(8) { --tint: #7bc9de; }
-.rail a:nth-child(9) { --tint: #d09ccc; }
-.rail a:nth-child(10) { --tint: #a9adde; }
-.rail a:nth-child(11) { --tint: #81b3eb; }
-.rail a:nth-child(12) { --tint: #8bccc1; }
-.rail a:not([aria-current]) span:first-child { color: color-mix(in srgb, var(--tint) 60%, var(--ink)); }
-.rail span:first-child { height: clamp(32px, 3.7vh, 42px); }
-.rail svg { width: clamp(30px, 3.4vh, 38px); height: auto; }
-@media (hover: hover) and (pointer: fine) {
-  .rail a:not([aria-current]):hover { border-color: var(--tint); }
-}
 .frame header .chip { min-height: clamp(48px, 5vh, 58px); font-size: clamp(14px, 1.4vh, 15px); gap: 7px; }
 .frame header .chip svg { width: clamp(21px, 2.2vh, 25px); height: auto; }
 .frame .clock { font-size: clamp(34px, 4.3vh, 48px); letter-spacing: -.02em; }
@@ -198,7 +171,6 @@ main {
   padding: var(--gap) 1.2vw;
   border: 1px solid var(--line);
 }
-.room:has(> .detail) { z-index: auto; }
 .room > .detail { inset: 48px 6vw; }
 .roomhead, .detail:not(.theme) > .line, .close { --tap: 54px; }
 .roomhead, .detail:not(.theme) > .line { gap: var(--gap); }
