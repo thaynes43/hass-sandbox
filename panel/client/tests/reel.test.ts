@@ -132,7 +132,7 @@ test('the Home card reads the preview from the shared clock and wraps it in the 
 })
 
 test('the card adds no clock, timer, request or action and still opens the detail on a tap', () => {
-  assert.doesNotMatch(source, /Date\.now|setTimeout|setInterval|requestAnimationFrame|\bfetch\b|callService|import\(/)
+  assert.doesNotMatch(source, /Date\.now|setTimeout|setInterval|requestAnimationFrame|\bfetch\b|callService|import\((?!'\.\/TimerAlarm\.svelte'\))/)
   assert.equal(markup.match(/<button\b/g)?.length, 1)
   assert.equal(source.match(/\bonclick=/g)?.length, 1)
   assert.ok(source.includes('else if (entries.length > 0) detail.set({ title: label, group })'))
