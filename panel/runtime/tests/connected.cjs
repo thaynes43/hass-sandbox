@@ -1520,10 +1520,10 @@ async function checkArtwork(display) {
   const start = Math.floor(Date.now() / 60_000) * 60_000
   await setPanelTime(page, start + 1000)
   await glanceShows(page, 'In theaters', 'Paper Birds', ['Blue Friday'])
-  await page.waitForFunction(() => [...document.querySelectorAll('img.art')].filter(img => img.naturalWidth).length === 3)
+  await page.waitForFunction(() => [...document.querySelectorAll('img.art, .notices img')].filter(img => img.naturalWidth).length === 3)
   const posters = id('group-movies').locator('img.art')
-  const notice = id('group-notifications').locator('img.art')
-  assert.ok(await id('notice-glance').evaluate(text => {
+  const notice = id('group-notifications').locator('img')
+  assert.ok(await id('group-notifications').locator('[aria-hidden=false] [data-testid=notice-glance]').evaluate(text => {
     const card = text.closest('.group').getBoundingClientRect()
     const image = text.previousElementSibling.getBoundingClientRect()
     const note = text.getBoundingClientRect()
@@ -2101,18 +2101,18 @@ async function checkWeek(display) {
   assert.equal((await send('audit')).commands, 0)
   assert.deepEqual(faults, [])
 
-  // H3: the Home card browses one notice at a time without changing the publisher.
+  // H3: a viewer turns and holds its own Home card without changing the publisher.
   const notices = id('group-notifications')
-  const glance = notices.getByTestId('notice-glance')
-  const paused = notices.getByTestId('notice-paused')
-  const allNotices = ['Recycling day', 'Pool reopening', 'Delivery expected']
-  const noticeShows = async (message, browsing) => {
-    await glance.filter({ hasText: new RegExp(`^\\s*${message}\\s*$`) }).waitFor()
-    await notices.getByTestId('notice-browsing').waitFor({ state: browsing ? 'attached' : 'detached' })
-    const displayed = await notices.innerText()
-    assert.deepEqual(allNotices.filter(item => displayed.includes(item)), [message])
-    assert.doesNotMatch(displayed, /NeverShow/)
+  const noticeView = notices.getByTestId('carousel-view')
+  const noticePress = (name) => notices.getByRole('button', { name, exact: true }).tap()
+  const noticeShows = async (message, held) => {
+    await notices.locator('[aria-hidden=false] [data-testid=notice-glance]')
+      .filter({ hasText: new RegExp(`^\\s*${message}\\s*$`) }).waitFor()
+    await notices.getByRole('button', { name: held ? 'Play' : 'Pause', exact: true }).waitFor()
+    assert.equal(await notices.locator('[aria-hidden=false]').count(), 1)
+    assert.doesNotMatch(await notices.innerText(), /NeverShow/)
     assert.equal(await id('notice-detail').count(), 0)
+    assert.equal(await id('notice-clear').count(), 0, 'a viewer cannot dismiss')
   }
   const swipeNotice = async (from, to) => {
     await page.locator('.sheet-exit').waitFor({ state: 'detached' })
@@ -2126,33 +2126,31 @@ async function checkWeek(display) {
     await move('touchEnd')
   }
   await noticeShows('Recycling day', false)
-  assert.equal(await paused.count(), 0)
-  await notices.press('ArrowRight')
+  await noticeView.press('ArrowRight')
   await noticeShows('Pool reopening', true)
-  await notices.press('ArrowLeft')
+  await noticeView.press('ArrowLeft')
+  await noticeShows('Recycling day', true)
+  await noticePress('Play')
   await noticeShows('Recycling day', false)
   await swipeNotice(0.8, 0.2)
   await noticeShows('Pool reopening', true)
+  // A held notice stays through the publisher's own turn. Play goes to the one on display.
   await send('week notice_rotate_paused')
-  // The pause marker confirms the same publisher update that changed the active notice arrived.
-  await paused.waitFor()
-  assert.equal((await paused.innerText()).trim(), 'Paused')
   await noticeShows('Pool reopening', true)
-  await notices.press('ArrowRight')
+  await noticePress('Play')
   await noticeShows('Delivery expected', false)
-  await notices.press('ArrowLeft')
+  await noticePress('Previous')
   await noticeShows('Pool reopening', true)
   await send('week notice_remove')
   await noticeShows('Delivery expected', false)
   await send('week notice_restore')
   await noticeShows('Recycling day', false)
-  await paused.waitFor({ state: 'detached' })
-  await notices.press('ArrowRight')
+  await noticePress('Next')
   await noticeShows('Pool reopening', true)
   await swipeNotice(0.2, 0.8)
-  await noticeShows('Recycling day', false)
+  await noticeShows('Recycling day', true)
 
-  await glance.tap()
+  await noticeView.tap()
   await id('notice-detail').waitFor()
   await id('notice-following').waitFor()
   await text('Recycling day')

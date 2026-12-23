@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 
 from panel_gateway.connected import load_policy, project_view
+from panel_gateway.photo_reference import photo_revision
 from panel_gateway.policy import PolicyError
 from panel_gateway.summaries import notification_paused, notification_rows, summary
 from tests.harness import Harness, async_test, of_type
@@ -194,7 +195,7 @@ def test_flag_needs_an_explicit_usable_source_state(state: str | None) -> None:
 
 def test_only_eligible_notice_sensors_retain_the_raw_pause_key() -> None:
     policy = _pause_policy()
-    assert policy.entity_attributes[_PAUSE_SOURCE] == {"notifications", "active_index", "paused"}
+    assert policy.entity_attributes[_PAUSE_SOURCE] == {"notifications", "active_index", "paused", "placeholder_url"}
     assert "paused" not in policy.entity_attributes[_PAUSE_SWITCH]
     assert "paused" not in policy.entity_attributes[_PAUSE_OTHER]
     # A notifications binding outside Home is rejected, so no room view can ask for it.
@@ -286,3 +287,70 @@ def test_metadata_never_reveals_a_hidden_notice_or_reaches_another_entry() -> No
     model = project_view(_pause_policy(), "home", states, {_PAUSE_SOURCE: raw, _PAUSE_SWITCH: raw})
     assert [row["text"] for row in model["source"]["notices"]] == ["Reminder"]
     assert "createdAt" not in repr(model["status"])
+
+
+GARAGE = "A car pulled into the garage."
+
+
+@pytest.mark.parametrize(("source", "text"), [
+    ("garage", GARAGE),
+    ("garage", "Garage: two people unloaded a car."),
+    ("doorbell", "Someone rang the doorbell."),
+    ("driveway", "A van stopped in the driveway."),
+    ("porch", "A package is on the porch."),
+])
+def test_a_caption_may_use_the_ordinary_word_its_source_is_named_with(source: str, text: str) -> None:
+    item = {"id": f"detection_{source}", "source_id": source, "text": text}
+    attrs = {"notifications": [item], "active_index": 0}
+    assert notification_rows(attrs) == [{"text": text, "active": True}]
+    assert summary("notifications", attrs) == text
+
+
+@pytest.mark.parametrize("identifier", [
+    "detection_garage", "side-garage", "garage.door", "garage2", "Garage", "GARAGE", "gärage", "garage door",
+    "qwrtpsdf", "xkcdqz", "abcdefghijklm", "go", "57a96470-a794-4a94-99b8-394fbdcb8141", "camera.garage",
+])
+def test_every_other_shape_of_source_name_still_withholds_its_notice(identifier: str) -> None:
+    item = {"id": "unrelated-1", "source_id": identifier, "text": f"Seen by {identifier} today"}
+    assert notification_rows({"notifications": [item], "active_index": 0}) == []
+
+
+@pytest.mark.parametrize("extra", [
+    {"id": "garage"},  # only a source may be an ordinary word, never the notice's own ID
+    {"id": "garage", "source_id": "garage"},
+    {"private": True}, {"private": "true"}, {"hidden": True}, {"hide_on_calendars": "1"},
+    {"text": GARAGE + " See sensor.garage_door"},
+    {"text": GARAGE + " See camera.garage"},
+    {"text": GARAGE + " Reference 57a96470-a794-4a94-99b8-394fbdcb8141"},
+    {"text": GARAGE + " Reference 0123456789abcdef01234567"},
+    {"text": GARAGE + " Visit 192.0.2.1"},
+    {"text": GARAGE + " Visit https://example.test"},
+    {"text": GARAGE + " Visit /local/garage.png"},
+    {"text": GARAGE + " From detection_garage", "id": "detection_garage"},
+])
+def test_an_ordinary_source_word_never_excuses_anything_else(extra: dict[str, object]) -> None:
+    item = {"id": "detection_garage", "source_id": "garage", "text": GARAGE, **extra}
+    assert notification_rows({"notifications": [item], "active_index": 0}) == []
+
+
+def test_the_idle_picture_is_named_only_while_no_notice_is_shown() -> None:
+    sensor = "sensor.synthetic_notices"
+    path = "/local/dashboard-notify/no_notifications_1765700000.png?v=1765700001"
+    data = binding()
+    data["views"]["home"] += [_item("source", sensor, "notifications", label="Notifications")]
+    policy = load_policy(data)
+
+    def source(items: list[object], state: str = "0 notifications", idle: object = path) -> dict[str, object]:
+        attrs = {sensor: {"notifications": items, "active_index": 0, "paused": False, "placeholder_url": idle}}
+        model = project_view(policy, "home", {sensor: state}, attrs)
+        assert "no_notifications" not in str(model) and "placeholder" not in str(model)
+        return dict(model["source"])
+
+    assert source([])["idleArt"] == photo_revision(path)
+    assert source([{"text": "Withheld", "private": True}], "1 notification")["idleArt"] == photo_revision(path)
+    assert "idleArt" not in source([{"text": "Shown"}], "1 notification")
+    for other in (None, "", "/local/dashboard-notify/other.png", "/local/dashboard-notify/no_notifications_x.png",
+                  "/local/dashboard-notify/../no_notifications_1.png", "https://example.test/no_notifications_1.png"):
+        assert "idleArt" not in source([], idle=other)
+    for state in ("unavailable", "unknown"):
+        assert "idleArt" not in source([], state)

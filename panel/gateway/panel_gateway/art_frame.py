@@ -52,6 +52,7 @@ from PIL import Image, ImageFilter, ImageOps
 from panel_gateway.art_reference import (
     MAX_PATH_SEGMENT,
     countdown_path,
+    idle_art,
     player_art,
     poster_art,
 )
@@ -222,7 +223,7 @@ def _approved(path: object) -> str | None:
     try:
         from panel_gateway.art_reference import art_reference
 
-        return path if art_reference(path) == path else None
+        return path if path in (art_reference(path), idle_art(path)) else None
     except Exception:  # noqa: BLE001 - a missing or failing reference policy approves nothing
         return None
 

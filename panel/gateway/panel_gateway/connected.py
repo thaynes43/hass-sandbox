@@ -67,6 +67,7 @@ from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from panel_gateway.art_reference import IDLE_KEY, IDLE_URL_KEY
 from panel_gateway.board_frame import valid_frame
 from panel_gateway.board_status import BOARD_FIELDS, board_status
 from panel_gateway.checker_rows import ATTRIBUTE as _CHECKER_KEY
@@ -112,6 +113,7 @@ from panel_gateway.schedule_week import schedule_week
 from panel_gateway.summaries import (
     _UNSAFE_TEXT,
     KEYS,
+    notification_idle_art,
     notification_paused,
     notification_rows,
     summary,
@@ -346,6 +348,7 @@ class ConnectedFeature(FeatureSpec):
         cycle: Rotation | None = None
         countdowns: list[dict[str, str | bool]] = []
         notices: list[dict[str, str | bool | int]] = []
+        idle: str | None = None
         paused: bool | None = None
         attrs: dict[str, AttributeValue] = {}
         # The deployed dashboard hides both school cards while this input is off. An input
@@ -413,6 +416,7 @@ class ConnectedFeature(FeatureSpec):
                         notices = notification_rows(reported)
                         # The pause flag only describes a published list the panel can show.
                         paused = notification_paused(reported) if notices else None
+                        idle = None if notices else notification_idle_art(reported)
                     text = summary(
                         self.group, reported, selection=selected, now=now, source_state=state
                     )
@@ -488,6 +492,8 @@ class ConnectedFeature(FeatureSpec):
             result["notices"] = notices
             if paused is not None:
                 result["notificationPaused"] = paused
+        if idle is not None:
+            result[IDLE_KEY] = idle
         if self.entity == _PHOTO_PUBLISHER and self.group == "photos" and state in _PHOTO_STATES:
             name = photo_filter((attributes or {}).get(self.entity, {}).get(_PHOTO_FILTER_KEY))
             if name is not None:
@@ -779,7 +785,7 @@ def load_policy(data: object) -> Policy:
                     attributes=feature.attributes | KEYS[feature.group] | (
                         {"days", "cycle"} if feature.group == "schedule" else
                         {"countdowns"} if feature.group == "countdown" else
-                        {"paused"} if feature.group == "notifications" else set()
+                        {"paused", IDLE_URL_KEY} if feature.group == "notifications" else set()
                     ),
                 )
             if view_id == "home" and feature.group == "garage" and feature.kind == "cover":
