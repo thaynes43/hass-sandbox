@@ -76,7 +76,8 @@ async def main() -> None:
     clients = set()
     outage = False
     link_down = False  # R10: the display's app link to the gateway is severed.
-    refused = 0
+    refused = 0  # Sockets of the display turned away during the drop.
+    asked = 0  # Its /session requests turned away in the same time.
     admitted = []  # Monotonic times of display connections that reached the gateway.
     active = {}
     records = {}
@@ -447,7 +448,7 @@ async def main() -> None:
                 patcher.stop()
 
             async def simulated_ingress(scope, receive, send):
-                nonlocal refused
+                nonlocal asked, refused
                 # During an R10 drop, refuse the display at the ingress so the link
                 # stays down for the whole window, and count its own retries.
                 if link_down and scope["type"] == "websocket":
@@ -457,6 +458,8 @@ async def main() -> None:
                     await send({"type": "websocket.close", "code": 1013})
                     return
                 if link_down and scope["type"] == "http":
+                    if scope["path"] == "/session":
+                        asked += 1
                     await send({"type": "http.response.start", "status": 503, "headers": [(b"content-length", b"0")]})
                     await send({"type": "http.response.body", "body": b""})
                     return
@@ -557,7 +560,7 @@ async def main() -> None:
                         assert lan and not link_down
                         down_at = mono_ms()
                         link_down = True
-                        refused = 0
+                        asked = refused = 0
                         for connection in tuple(server.server_state.connections):
                             connection.shutdown()
                         print(json.dumps({"downAt": down_at, "before": records[weather]["s"]}), flush=True)
@@ -567,7 +570,7 @@ async def main() -> None:
                         up_at = mono_ms()
                         link_down = False
                         during = sum(down_at <= t <= up_at for t in admitted)
-                        print(json.dumps({"upAt": up_at, "refused": refused, "admitted": during}), flush=True)
+                        print(json.dumps({"upAt": up_at, "refused": refused, "asked": asked, "admitted": during}), flush=True)
                         continue
                     if cmd == "burst":
                         # R9: send unique, increasing readings for the Home weather

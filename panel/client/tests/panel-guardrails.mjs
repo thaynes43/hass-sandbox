@@ -784,6 +784,36 @@ function inspectTimers(scripts, components, report) {
     return compact(still?.initializer?.getText() ?? '') === "globalThis.matchMedia('(prefers-reduced-motion:reduce)').matches"
   }
 
+  // A sheet leaves once, with what dims the page behind it: one position, one opacity, over in
+  // 300 ms and never repeated. With reduced motion, or unseen, it closes without a motion.
+  function sheetExit(node, owner) {
+    const parts = ['node.animate({transform:[`translateY(${from}px)`,`translateY(${height}px)`]},timing)', 'scrim?.animate({opacity:[1-from/height,0]},timing)']
+    const part = parts.indexOf(compact(node.getText()))
+    const value = (scope, key) => compact(variable(scope, key)?.getText() ?? '')
+    const dismiss = scripts.get(SHEET).statements.find(step => ts.isFunctionDeclaration(step) && step.name?.text === 'sheet')
+      ?.body.statements.find(step => ts.isFunctionDeclaration(step) && step.name?.text === 'dismiss')
+    const steps = dismiss?.body.statements.map(step => compact(step.getText())) ?? []
+    const still = steps.indexOf('if(reduced()||document.hidden){options.close();return}')
+    const starts = steps.findIndex(step => step.includes('slideOut('))
+    const whole = variable(scripts.get(SHEET), 'EXIT_MS')
+    if (owner?.name?.getText() !== 'slideOut' || part < 0 || still < 0 || starts < still ||
+        !(numeric(whole) > 0 && numeric(whole) <= 300) || !(whole.parent.parent.flags & ts.NodeFlags.Const) ||
+        value(owner.body, 'least') !== 'height/EXIT_MS' || value(owner.body, 'fast') !== 'Math.max(speed,least)' ||
+        !/^\{duration:Math\.max\(90,\(height-from\)\/fast\),fill:'forwards',easing:`cubic-bezier\([^`]*\)`,?\}$/.test(value(owner.body, 'timing'))) return false
+    exception(SHEET, 'sheet exit ' + part)
+    return true
+  }
+
+  // A sheet that leaves closes even if the browser never says that its motion ended. One timer per
+  // exit, due well after the longest motion, and it does nothing once the sheet is gone.
+  function sheetGone(node, owner) {
+    const [whole, late] = ['EXIT_MS', 'LEFT_MS'].map(key => variable(scripts.get(SHEET), key))
+    const end = variable(owner?.body, 'end')
+    return owner?.name?.getText() === 'dismiss' && node.parent.parent === owner.body && compact(node.getText()) === 'setTimeout(end,LEFT_MS)' &&
+      numeric(late) >= numeric(whole) + 500 && numeric(late) <= 1000 && !!(late.parent.parent.flags & ts.NodeFlags.Const) &&
+      compact(end?.getText() ?? '').startsWith('()=>{if(gone)returngone=true')
+  }
+
   // The player has two watchdog arms, one delayed restart and a one-shot
   // stop at the original deadline. Check their actual delays and callbacks.
   function cameraTimer(node, owner) {
@@ -830,7 +860,7 @@ function inspectTimers(scripts, components, report) {
       const delayText = delay ? compact(delay.getText()) : ''
       if (callee === 'animate' && !ts.isIdentifier(node.expression)) {
         if (file === CAROUSEL && carouselGlide(node, owner)) exception(file, 'carousel glide')
-        else complain(file, 'unreviewed Web Animation API call')
+        else if (file !== SHEET || !sheetExit(node, owner)) complain(file, 'unreviewed Web Animation API call')
       }
       if (file === VERSION && node.expression.getText() === 'this.schedule') {
         const knownDelay = new Set(['pollMs', 'Math.min(wait,pollMs)', 'Math.max(remaining,1000)', 'this.options.busyRecheckMs'])
@@ -862,6 +892,8 @@ function inspectTimers(scripts, components, report) {
           exception(file, 'room tile hold')
         } else if (knownTimeout && file === PRESS_SHIELD && openingShield(node, owner)) {
           exception(file, 'opening shield')
+        } else if (knownTimeout && file === SHEET && sheetGone(node, owner)) {
+          exception(file, 'sheet deadline')
         } else if (!(knownTimeout && file === CAMERA_DRIVER && cameraTimer(node, owner))) {
           let ms = numeric(delay)
           if (knownTimeout && file === RUNTIME && delayText === 'MIN_REPORT_INTERVAL_MS') ms = reportInterval
@@ -905,7 +937,7 @@ function inspectTimers(scripts, components, report) {
   }
   for (const key of ['aligned display clock', 'reconnect backoff', 'version scheduling adapter',
     'camera startup watchdog', 'camera progress watchdog', 'camera retry', 'camera deadline', 'room tile hold', 'opening shield',
-    'carousel glide']) {
+    'carousel glide', 'sheet exit 0', 'sheet exit 1', 'sheet deadline']) {
     if (!seen.has(key)) complain('client', `missing coverage of ${key}`)
   }
   if (sites === 0) complain('client', 'no timer sites inspected')

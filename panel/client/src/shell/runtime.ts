@@ -313,9 +313,10 @@ export function startRuntime(): void {
     session.setView(next.viewId ?? 'home')
   })
 
-  // Link return and wake retry at once. The session also retries on its own timers.
-  window.addEventListener('online', () => session.wake())
-  window.addEventListener('pageshow', () => session.wake())
+  // Link return, wake and a touch retry at once. The session also retries on its own timers.
+  for (const type of ['online', 'pageshow', 'pointerdown']) {
+    window.addEventListener(type, () => session.wake(), { capture: true, passive: true })
+  }
   document.addEventListener('visibilitychange', () => {
     foreground.set(!document.hidden)
     if (document.visibilityState === 'visible') {
