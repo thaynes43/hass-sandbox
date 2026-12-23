@@ -93,7 +93,7 @@ appdaemon/apps/countdown_app/
 | `media_subdir` | `countdown-app` | Subdirectory under media root for images |
 | `www_subdir` | `countdown/images` | Subdirectory for `/local/` URL construction |
 | `image_sync_shell_command` | `countdown_sync_images` | Shell command to sync images to www |
-| `rotation_interval_s` | `15` | Seconds between auto-rotation ticks, until `set_rotation_interval` saves another number |
+| `rotation_interval_s` | `15` | Seconds between auto-rotation ticks |
 | `countdown_refresh_s` | `60` | Seconds between countdown text refreshes |
 
 ## Manual Setup Required
@@ -151,7 +151,6 @@ relay_script: countdown_relay
 | `generate_image` | `{id, prompt?}` | Generate AI background image |
 | `update_style` | `{id, text_style: {font_size, color, position_y, text_shadow}}` | Update text overlay style |
 | `set_active` | `{index}` | Set the active countdown rotation index |
-| `set_rotation_interval` | `{seconds}` | Save the rotation interval, 1 to 120 seconds. It applies at once: the next turn comes that long after the change |
 
 ## Dependencies
 
