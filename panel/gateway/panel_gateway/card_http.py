@@ -93,7 +93,9 @@ async def _body(request: Request) -> tuple[str, dict[str, Any]]:
     return item["name"], body
 
 
-def mount_card_actions(app: FastAPI, gateway: Gateway, handlers: Mapping[str, ModuleType]) -> None:
+def mount_card_actions(
+    app: FastAPI, gateway: Gateway, handlers: Mapping[str, ModuleType], *, music_origin: str | None = None,
+) -> None:
     """Install only the enabled server modules, before starting the gateway."""
     if not handlers.keys() <= _NAMES:
         raise ValueError("unknown card")
@@ -164,6 +166,8 @@ def mount_card_actions(app: FastAPI, gateway: Gateway, handlers: Mapping[str, Mo
                 return _deny(504 if ctx.dispatched else 403)
             if not isinstance(result, dict):
                 return _deny(503)
+            if music_origin and name == "music" and body == {"op": "read"} and handler.targets:
+                result = {**result, "launcher": music_origin + "/"}
             response = JSONResponse(result, headers=_HEADERS)
             return response if len(response.body) <= _MAX_RESPONSE else _deny(503)
         except ValueError as exc:

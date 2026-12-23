@@ -478,3 +478,34 @@ def test_card_adapters_start_only_on_opt_in(controls_startup: Path, monkeypatch:
         "X-Forwarded-For": "10.254.123.10", "Origin": ORIGIN, "X-Panel-Epoch": "99",
     }, json={"name": "board", "body": {"op": "read"}})
     assert reply.status_code == 403 and not reply.content
+
+
+def test_music_frame_only_for_registered_walls(controls_startup: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    headers = {"X-Forwarded-For": "10.254.123.10"}
+    spectator = {"X-Forwarded-For": "10.254.123.11"}
+    (controls_startup.parent / "displays.json").write_text(json.dumps({
+        "10.254.123.10": "test-display", "10.254.123.11": "test-viewer",
+    }))
+    monkeypatch.setenv("PANEL_CARD_ACTIONS", "1")
+    client = TestClient(create_app(), base_url=ORIGIN)
+    csp = "content-security-policy"
+    assert "frame-src 'none'" in client.get("/", headers=headers).headers[csp]
+    monkeypatch.setenv("PANEL_MUSIC_ORIGIN", "https://music.test")
+    client = TestClient(create_app(), base_url=ORIGIN)
+    assert client.get("/", headers=headers).headers[csp].endswith("frame-src https://music.test")
+    viewer = client.get("/", headers=spectator)
+    assert viewer.status_code == 200 and viewer.headers[csp].endswith("frame-src 'none'")
+    assert "music.test" not in viewer.text
+
+
+@pytest.mark.parametrize("value", [
+    ORIGIN, "http://music.test", "https://music.test/", "https://music.test/start",
+    "https://user@music.test", "https://music.test?x=1", "https://music.test; default-src *",
+])
+def test_music_frame_rejects_untrusted_origins(
+    controls_startup: Path, monkeypatch: pytest.MonkeyPatch, value: str,
+) -> None:
+    monkeypatch.setenv("PANEL_CARD_ACTIONS", "1")
+    monkeypatch.setenv("PANEL_MUSIC_ORIGIN", value)
+    with pytest.raises(ConfigError, match="PANEL_MUSIC_ORIGIN"):
+        create_app()
