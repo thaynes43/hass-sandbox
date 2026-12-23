@@ -45,7 +45,8 @@
   const ready = $derived(player && 'grants' in $live ? player : restingPlayer(entry, false))
   // The list and the launch have their places from the start, so that the answer moves no key. Until it is
   // there they are grey and inert: the list as the last answer had it, and empty the first time.
-  const asking = $derived(!$sheet.players.length)
+  // A sheet that has ended waits for nothing any more.
+  const asking = $derived(!$sheet.players.length && !sheet.ended())
   let preview = $state.raw('')
   const note = $derived(preview || ($sheet.pending ? doing[$sheet.pending] : $sheet.note))
   const act = (target: Player, op: Operation, percent?: number, since?: number) => void sheet.act(target, op, percent, since)
