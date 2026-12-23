@@ -552,17 +552,13 @@ def _saved(ctx: CardContext, body: Mapping[str, Any], live: _Live | None) -> str
 
 
 async def _group(ctx: CardContext, house: tuple[Reading, ...], group: object) -> dict[str, Any]:
-    """The readings of one card or room with their values, and the groups there are."""
+    """The cards and rooms that have readings, and those of one with their values now. No group is only the list."""
     groups = list(dict.fromkeys(reading.group for reading in house))
-    chosen = group or next(iter(groups), "")
-    if not isinstance(chosen, str) or chosen not in groups:
+    if group != "" and group not in groups:
         raise ValueError("rejected")
-    rows = [reading for reading in house if reading.group == chosen]
-    states = await ctx.peek(frozenset(reading.entity for reading in rows))
-    return {
-        "groups": groups, "group": chosen,
-        "rows": [(reading.name, value[1]) for reading in rows if (value := told(reading, states)) is not None],
-    }
+    rows = [reading for reading in house if reading.group == group]
+    states = await ctx.peek(frozenset(reading.entity for reading in rows)) if rows else {}
+    return {"groups": groups, "rows": [(reading.name, value[1]) for reading in rows if (value := told(reading, states)) is not None]}
 
 
 def _worded(house: tuple[Reading, ...], saved: str | None) -> tuple[str, dict[str, str]]:
@@ -585,7 +581,7 @@ async def _values(ctx: CardContext, house: tuple[Reading, ...], token: object) -
             pass
         else:
             values.update({name: value_of(place, states) for name, place in shown.items()})
-    return {"text": text, "every": item.every, "values": values}
+    return {"text": text, "every": item.every, "values": list(values.items())}
 
 
 async def _live(ctx: CardContext, house: tuple[Reading, ...], live: object) -> _Live:
@@ -754,10 +750,7 @@ async def handle(ctx: CardContext, body: dict[str, Any], house: tuple[Reading, .
     if not isinstance(op, str) or op not in _KEYS or body.keys() - ({"live"} if op in _WITH_LIVE else ()) != _KEYS[op] | {"op"}:
         raise ValueError("rejected")
     if op == "read":
-        reply = _read(ctx)
-        if house:
-            reply["grants"].append("live")
-        return reply
+        return _read(ctx)
     if op == "library":
         return _page(ctx, body)
     if op == "readings":

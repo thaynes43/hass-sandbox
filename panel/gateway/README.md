@@ -473,7 +473,7 @@ the Board itself), scenes, dropdowns and moments in time have no reading.
 
 | Request to the `board` card | Answer |
 | --- | --- |
-| `readings {group}` | The groups, and the names of one with their values now |
+| `readings {group}` | The cards and rooms that have readings, and the names of one with their values now. An empty group is only the list |
 | `value {item}` | A saved message with names in place of its placeholders, their values, and its minutes |
 | `send`, `save`, `edit`, `saved` with `live: {text, every, of}` | As without it. `every` is 1 to 60 minutes, or null for a value that is filled in once, when it is sent |
 

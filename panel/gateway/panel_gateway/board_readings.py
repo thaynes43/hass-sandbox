@@ -46,6 +46,11 @@ _TITLES = {
     ("countdown", "sensor"): "Countdown", ("health", "sensor"): "Health", ("notifications", "sensor"): "Notifications",
     ("locks", "input_text"): "Entry locks", ("weather", "weather"): "Weather",
 }
+# A room is called as on the display (``ROOMS`` in the client's router.ts). The others are their address in words.
+_ROOMS = {
+    "bed-bath-beyond": "Bed, Bath, & Beyond", "driveway-garage": "Driveway & Garage", "kitchen-dining": "Kitchen & Dining",
+    "study-foyer": "Study & Foyer",
+}
 _SKIES = (
     "clear-night=Clear night;partlycloudy=Partly cloudy;lightning-rainy=Lightning and rain;"
     "snowy-rainy=Snow and rain;windy-variant=Windy and cloudy"
@@ -80,7 +85,7 @@ State = tuple[str, Mapping[str, object]]
 @dataclass(frozen=True)
 class Reading:
     name: str
-    group: str  # Home's group, or the room's view
+    group: str  # the card or the room, as the display calls it
     entity: str
     attribute: str | None
     how: str
@@ -128,13 +133,14 @@ def readings(policy: Policy) -> tuple[Reading, ...]:
     """What the cards and rooms of ``policy`` show, in their order."""
     rows: list[tuple[tuple[str, str, str], str, Source, str]] = []
     for view_id, view in policy.views.items():
-        room = "" if view_id == "home" else view_id.partition("/")[2].replace("-", " ").title()
+        slug = view_id.partition("/")[2]
+        room = slug.replace("-", " ").title()
         features = [feature for key in view.features if isinstance(feature := policy.features[key], ConnectedFeature)]
         for feature in sorted(features, key=lambda feature: feature.room_card[2] if feature.room_card else 0):
             if feature.kind not in _KINDS or feature.group in _LISTS:
                 continue
             name = _TITLES.get((feature.group, feature.kind), feature.label)
-            part, group = feature.room_card[1] if feature.room_card else "", room and view_id or feature.group
+            part, group = feature.room_card[1] if feature.room_card else "", _ROOMS.get(slug, room) or feature.group.title()
             rows.append(((room, part, f"{name} mode" if feature.kind == "climate" else name), group, (feature.entity, None), feature.kind))
             rows += [
                 ((room, part, f"{name} {more}"), group, (feature.entity, attribute), how)

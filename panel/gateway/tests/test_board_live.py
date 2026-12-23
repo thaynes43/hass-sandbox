@@ -83,24 +83,22 @@ SAVE = {"op": "save", "frame": "NEW".ljust(132), "name": "New", "creator": "Ada"
 # --- what a display may ask ------------------------------------------------------------
 
 
-def test_the_picker_lists_one_group_with_its_values() -> None:
+def test_the_picker_lists_the_groups_and_then_one_with_its_values() -> None:
     ctx = Context()
     first = ask(ctx, op="readings", group="")
-    assert first["groups"] == list(dict.fromkeys(reading.group for reading in READINGS)) and first["group"] == first["groups"][0] == "weather"
-    shed = ask(ctx, op="readings", group="rooms/shed")
-    assert shed["rows"] == [("Shed temperature", "69°F"), ("Shed Night Light", "N/A"), ("Gate", "open")]
+    assert first == {"groups": list(dict.fromkeys(reading.group for reading in READINGS)), "rows": []} and ctx.peeked == []
+    assert first["groups"][:3] == ["Weather", "Climate", "Music"] and "Kitchen & Dining" in first["groups"]
+    shed = ask(ctx, op="readings", group="Shed")
+    assert shed == {**first, "rows": [("Shed temperature", "69°F"), ("Shed Night Light", "N/A"), ("Gate", "open")]}
     # Only what is listed was read, and no answer names a device of Home Assistant.
-    assert ctx.peeked[-1] == {SHED, GATE, "light.made_up_night"}
+    assert ctx.peeked == [{SHED, GATE, "light.made_up_night"}]
     assert not any(entity in json.dumps([first, shed]) for entity in HOUSE.entity_ids)
-    for wrong in ("shed", SHED, 7, ["weather"]):
+    for wrong in ("shed", "rooms/shed", SHED, 7, None, ["Weather"]):
         refused(ctx, "rejected", op="readings", group=wrong)
-
-
-def test_only_a_gateway_with_readings_offers_them() -> None:
-    ctx = Context()
-    assert "live" in ask(ctx, op="read")["grants"]
-    assert "live" not in asyncio.run(board.handle(ctx, {"op": "read"}))["grants"]
-    refused(ctx, "rejected", **SEND, rev=rev(ctx), live=live("[Nothing]"))
+    # A gateway without readings has an empty list and takes no name.
+    assert asyncio.run(board.handle(ctx, {"op": "readings", "group": ""})) == {"groups": [], "rows": []}
+    with pytest.raises(ValueError, match="rejected"):
+        asyncio.run(board.handle(ctx, {**SEND, "rev": rev(ctx), "live": live("[Gate]")}))
 
 
 # --- sending and saving ----------------------------------------------------------------
@@ -198,12 +196,12 @@ def test_a_saved_message_is_told_in_names_and_only_in_values_the_displays_have()
     answer = ask(ctx, op="value", item=saved_live(ctx))
     assert answer == {
         "text": "Load [Other reading]% at [Shed temperature]°F, [Attic Speaker title] [Gate]", "every": 15,
-        "values": {"Other reading": None, "Shed temperature": "69.44", "Attic Speaker title": "A Song", "Gate": "UP"},
+        "values": [("Other reading", None), ("Shed temperature", "69.44"), ("Attic Speaker title", "A Song"), ("Gate", "UP")],
     }
     assert ctx.peeked == [frozenset({SHED, SPEAKER, GATE})] and "secret" not in json.dumps(answer) and "sensor." not in json.dumps(answer)
     # Home Assistant away: no value, and still the message.
     ctx.away = True
-    assert ask(ctx, op="value", item=item(ctx))["values"] == dict.fromkeys(answer["values"])
+    assert ask(ctx, op="value", item=item(ctx))["values"] == [(name, None) for name, _ in answer["values"]]
     refused(ctx, "conflict", op="value", item="0" * 24)
 
 

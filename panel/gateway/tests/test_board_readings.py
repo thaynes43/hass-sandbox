@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -86,16 +87,20 @@ def test_the_list_is_what_the_cards_show_under_their_own_groups() -> None:
     groups: dict[str, list[str]] = {}
     for reading in live.readings(HOUSE):
         groups.setdefault(reading.group, []).append(reading.name)
-    assert {group: groups[group] for group in ("weather", "climate", "music", "countdown", "garage")} == {
-        "weather": ["Weather", "Weather temperature", "Weather humidity", "Weather wind", "Weather pressure"],
-        "climate": ["Attic mode", "Attic temperature", "Attic action"],
-        "music": ["Attic Speaker", "Attic Speaker title"],
-        "countdown": ["Countdown"],
-        "garage": ["Gate"],
+    assert {group: groups[group] for group in ("Weather", "Climate", "Music", "Countdown", "Garage")} == {
+        "Weather": ["Weather", "Weather temperature", "Weather humidity", "Weather wind", "Weather pressure"],
+        "Climate": ["Attic mode", "Attic temperature", "Attic action"],
+        "Music": ["Attic Speaker", "Attic Speaker title"],
+        "Countdown": ["Countdown"],
+        "Garage": ["Gate"],
     }
-    assert groups["rooms/shed"] == ["Shed temperature", "Shed Night Light", "Gate"]
+    assert groups["Shed"] == ["Shed temperature", "Shed Night Light", "Gate"]
     # Pictures, lists and buttons have no reading.
-    assert not {"lunch", "cameras"} & groups.keys() and "Tilt" not in LIST
+    assert not {"Lunch", "Cameras"} & groups.keys() and "Tilt" not in LIST
+    # A room has the name of its button on the display.
+    router = (Path(__file__).resolve().parents[2] / "client/src/core/router.ts").read_text()
+    rooms = re.findall(r"^  \['[a-z-]+', '([^']+)'\],$", router, re.MULTILINE)
+    assert len(rooms) == 12 and set(rooms) == groups.keys() - {"Weather", "Climate", "Music", "Countdown", "Garage"}
 
 
 def test_a_name_stands_for_one_reading_only() -> None:
