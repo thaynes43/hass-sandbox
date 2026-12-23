@@ -144,7 +144,7 @@ class EntryLocks:
     # -- requests made on a panel ----------------------------------------------------
 
     def ask(self, lock: str, service: str) -> Ask | None:
-        """A panel's command now holds the lock. It clears an older failure on every display."""
+        """A panel's command is on its way to HA. It clears an older failure on every display."""
         if (word := SERVICES.get(service)) is None:
             return None
         now = self._clock.now()

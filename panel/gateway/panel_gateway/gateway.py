@@ -75,7 +75,7 @@ class _Queued:
     initial_value: Any = None
     interrupted: bool = False
     answer: str | None = None  # the last result sent to the display
-    asked: Ask | None = None  # what every display shows of a lock command
+    asked: Ask | None = None  # what every display shows of a lock command, once it was sent
 
     @property
     def door_stop(self) -> bool:
@@ -745,8 +745,6 @@ class Session:
             self._queue.put_nowait(item)
             if target is not None:
                 self._reserved_targets.setdefault(target, []).append(item)
-                if call.domain == "lock":
-                    item.asked = self.gw.locks.ask(target, call.service)
         except asyncio.QueueFull:
             self.deny("command_queue_full")
             await self._send(p.result(cmd.request_id, "rejected"))
@@ -880,7 +878,14 @@ class Session:
             if item.action.confirm_observation is not None:
                 feature = self.gw.config.policy.features[item.action.feature]
                 item.initial_value = feature.value(self.gw.upstream.states, self.gw.upstream.attributes)
-            dispatch = await self.gw.upstream.call_service(call, item.generation)
+
+            def sending() -> None:
+                # Every display shows this as asked of the lock. A command that is still queued,
+                # or is refused before it leaves, is news only to the display that made it.
+                if call.domain == "lock":
+                    item.asked = self.gw.locks.ask(call.entity_id, call.service)
+
+            dispatch = await self.gw.upstream.call_service(call, item.generation, sending)
         except PolicyError as exc:
             self.deny(str(exc))
             return await self._answer(item, "rejected")
