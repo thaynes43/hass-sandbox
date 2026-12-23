@@ -158,7 +158,7 @@ def install_week(views, records):
         add(f"lock_{n}", f"lock.test_lock_{n}", "locks", state, {})
     # The auto range comes first so the compact Home card lists it above the single-target zone.
     add("dual", "climate.test_range", "climate", "heat_cool", {
-        "current_temperature": 68, "target_temp_low": 64, "target_temp_high": 74,
+        "current_temperature": 68.5, "target_temp_low": 62.5, "target_temp_high": 78.5,
     }, ("current_temperature", "target_temp_low", "target_temp_high"))
     for n, state in enumerate(("heat", "off"), 1):
         add(f"zone_{n}", f"climate.test_zone_{n}", "climate", state, {

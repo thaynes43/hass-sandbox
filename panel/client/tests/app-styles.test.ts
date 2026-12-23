@@ -53,6 +53,16 @@ test('whatever is pressed lights up, in place of the square the browser would dr
   assert.match(read('src/views/DeviceTile.svelte'), /\[data-pressed='whole'\]::after \{\s*content: '';[^}]*opacity: \.12/)
 })
 
+test('today lights up under a finger like every other day, and keeps its ring', () => {
+  const light = /box-shadow: (inset 0 0 0 50vmax [^;]*);/.exec(read('src/styles/app.css'))![1]
+  for (const [file, today] of [['CalendarBrowser', '.dates button[aria-current]'], ['SchoolDetail', ".schedule-dates [data-when='today']"]]) {
+    const rules = read(`src/views/${file}.svelte`).split('<style>')[1].split('\n').map(line => line.trim())
+    const ring = rules.find(line => line.startsWith(today + ' {'))
+    assert.ok(ring?.includes('box-shadow: inset 0 0 0 2px var(--primary);'), file)
+    assert.ok(rules.includes(`${today}:active { box-shadow: inset 0 0 0 2px var(--primary), ${light}; }`), file)
+  }
+})
+
 test("a room's rules touch nothing outside it once the room has been opened", () => {
   // A file that a room brings stays in the page. A bare class or state in it would restyle Home and its sheets.
   const loose = ['room', 'yard'].flatMap(file => [...read(`src/styles/${file}.css`).replace(/\/\*[^]*?\*\//g, '').matchAll(/([^{};]+)\{/g)]

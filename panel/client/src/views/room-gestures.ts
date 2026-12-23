@@ -5,28 +5,33 @@ import { devicePress } from './device-press.ts'
 export const HOLD_MS = 500
 /** A second tap this soon after the first is part of the same gesture. */
 export const REPEAT_MS = 700
+/** A finger that bounces after a slide can land on another button. Nobody reaches one on purpose this soon. */
+export const BOUNCE_MS = 250
 const TAP_SLOP = 10
 
 /**
  * A press on part of a tile. One that sends something does nothing within
- * REPEAT_MS of the last one that did, so a double tap cannot undo itself once
- * the first tap has landed.
+ * REPEAT_MS of the last one that did on the same button, so a double tap cannot
+ * undo itself once the first tap has landed. Another button waits only for BOUNCE_MS.
  */
 export function tilePress() {
   type Run = (() => void) | undefined
   const { press, move, cancel, keyPress, invoke } = devicePress()
   let acted = -Infinity
+  let actor: EventTarget | null
   let stamp = 0
   let x = 0
   let y = 0
-  /** Something on this tile just acted, such as a slide. */
-  const rest = (event: Event) => { acted = event.timeStamp }
+  /** This button just acted in another way, such as a slide. */
+  const rest = (event: Event) => { acted = event.timeStamp; actor = event.currentTarget }
   return {
     cancel, keyPress, rest,
     press(event: PointerEvent, run: Run, sends: boolean) {
       x = event.clientX
       y = event.clientY
-      press(event, !sends ? run : run && event.timeStamp - acted >= REPEAT_MS ? () => { acted = stamp; run() } : undefined)
+      const { currentTarget } = event
+      const again = event.timeStamp - acted < (currentTarget === actor ? REPEAT_MS : BOUNCE_MS)
+      press(event, !sends || !run ? run : again ? undefined : () => { acted = stamp; actor = currentTarget; run() })
     },
     /** True once the finger has gone too far for a tap. */
     move(event: PointerEvent) {
