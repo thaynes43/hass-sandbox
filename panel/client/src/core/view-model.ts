@@ -64,6 +64,8 @@ export interface ForecastDay {
   high: number | null
   low: number | null
   precipitation: number | null
+  /** An amount in words, such as 0.6 in, from a source that reports no chance. */
+  amount?: string
 }
 
 export interface NoticeMeta {
@@ -102,6 +104,10 @@ export interface Entry {
   movieRows?: readonly { category: string; title: string; year: string; runtime: string; art?: string; details?: Record<string, string> }[]
   countdowns?: readonly Countdown[]
   forecast?: readonly ForecastDay[]
+  /** The sun is down at the house, so a clear sky has a moon. */
+  night?: boolean
+  /** The hours ahead, the wind and the credit, checked by the weather sheet that shows them. */
+  more?: unknown
   notices?: readonly Notice[]
   /** True while the publisher reports its Home rotation as paused. Read only beside a valid list. */
   notificationPaused?: boolean
@@ -176,7 +182,7 @@ export type AttributeName = (typeof ATTRIBUTES)[number]
 const KEY_PATTERN = /^[a-z][a-z0-9_]{0,39}$/
 const MAX_TEXT = 512
 
-function isText(value: unknown, max = MAX_TEXT): value is string {
+export function isText(value: unknown, max = MAX_TEXT): value is string {
   return typeof value === 'string' && value.length <= max
 }
 
@@ -294,11 +300,11 @@ function dailyForecast(raw: unknown): ForecastDay[] | undefined {
   let previous = ''
   for (const row of raw) {
     if (!isModel(row)) return
-    const { date, condition, high, low, precipitation } = row
+    const { date, condition, high, low, precipitation, amount } = row
     if (!isText(date, 10) || calendarInstant(date) === null || date <= previous) return
     if (condition !== null && (!isText(condition, 24) || !conditions.has(condition))) return
     if (!bounded(high, -1000, 1000) || !bounded(low, -1000, 1000) || !bounded(precipitation, 0, 100)) return
-    days.push({ date, condition: condition ?? '', high, low, precipitation })
+    days.push({ date, condition: condition ?? '', high, low, precipitation, ...(isText(amount, 12) && { amount }) })
     previous = date
   }
   return days
@@ -426,6 +432,8 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
   if (group === 'weather' && kind === 'weather' && state !== null) {
     const forecast = dailyForecast(raw.forecast)
     if (forecast) entry.forecast = forecast
+    entry.night = raw.night === true
+    entry.more = raw.more
   }
   if (group === 'movies' && kind === 'sensor' && (state === 'ok' || state === 'partial')) {
     const rows = raw.movieRows

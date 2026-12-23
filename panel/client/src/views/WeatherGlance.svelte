@@ -12,7 +12,7 @@
   {#if plan.hero}
     <span class="lead" data-testid="entry-{reading.key}" data-tone={reading.tone}>
       <span class="big ell">{reading.value}</span>
-      <span class="ell">{reading.condition ?? reading.label}</span>
+      <span class="ell">{reading.condition ?? ''}</span>
       {#if reading.detail}
         <span class="muted ell">{reading.detail}</span>
       {/if}
@@ -20,28 +20,28 @@
   {:else}
     <span class="reading" data-testid="entry-{reading.key}" data-tone={reading.tone}>
       <span class="val ell">{reading.value}</span>
-      <span class={plan.roomy ? 'grow ell' : 'sr'}>{reading.condition ?? reading.label}</span>
+      <span class="grow ell">{reading.condition ?? reading.label}</span>
     </span>
   {/if}
 {/if}
 {#if plan.cells.length}
-  <span class="forecast" data-testid="forecast-days">
+  <span class="forecast" data-testid="forecast-days" data-min={plan.min} data-max={plan.max}>
     {#each plan.cells as cell (cell.id)}
       {#if cell.day}
         <span class="reading day" data-testid="forecast-day-{cell.day.date}">
           <span>{cell.day.short}</span>
           <span class="sky">
             {#if cell.day.icon}<Icon name={cell.day.icon} />{/if}
-            <span class={plan.roomy || !cell.day.icon ? 'muted ell' : 'sr'}>{cell.day.condition ?? ''}</span>
+            <span class={cell.day.icon ? 'sr' : 'ell'}>{cell.day.condition ?? ''}</span>
           </span>
-          <span class="rain muted">
+          <span class="rain">
             {#if cell.day.precipitation}
               <span class="sr">Precipitation </span>{cell.day.precipitation}
             {/if}
           </span>
           {#if cell.day.high || cell.day.low}
             <span class="muted"><span class="sr">Low </span>{cell.day.low ?? '–'}</span>
-            <span class="range" data-from={cell.percentages?.[0]} data-to={cell.percentages?.[1]}></span>
+            <span class="range" data-from={cell.day.range?.[0]} data-to={cell.day.range?.[1]} data-at={cell.day.at}></span>
             <span><span class="sr">High </span>{cell.day.high ?? '–'}</span>
           {/if}
         </span>

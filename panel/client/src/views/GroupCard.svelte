@@ -87,10 +87,9 @@
   const plan = $derived(planCard(entries.filter((entry) => !floors.includes(entry)), room, perLine))
   const mode = $derived(!$arrange.on ? undefined : place < 0 ? 'fixed' : $arrange.picked === group ? 'picked' : 'movable')
 
-  const weather = $derived(group === 'weather' && entries.some((entry) => entry.forecast?.length)
-    ? planGlance(entries, place, $now) : null)
+  const weather = $derived(group === 'weather' ? planGlance(entries, place, $now) : null)
   const badge = $derived(group === 'weather'
-    ? weatherIcon((weather?.primary ?? entries.find((entry) => entry.kind === 'weather'))?.state)
+    ? weatherIcon(weather?.primary?.state, weather?.primary?.night)
     : doors.some((door) => door.state === 'open') ? 'garage-open'
     : counts[0]?.flag && counts[0].status === 'unlocked' ? 'lock-open' : face)
   const agenda = $derived(group === 'calendar' ? homeAgenda(entries, $now) : null)
