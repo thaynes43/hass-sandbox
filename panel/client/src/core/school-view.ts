@@ -285,38 +285,65 @@ export function lunchMonth(
   }
 }
 
+type LunchRow = Omit<SchoolDay, 'status'> & { status: SchoolDay['status'] | 'unavailable' }
+
 export interface LunchGlance {
-  /** The date the publisher chose. The display's clock never moves it. */
+  /** The date of the menus shown, including when the next listing follows a break. */
   date: string
-  /** "Tuesday, December 15". */
+  /** "Tuesday, December 15" or "Next · Monday, January 5". */
   heading: string
   stale: boolean
-  /** Every selected school's menu for that date, as reported. */
-  rows: readonly SchoolDay[]
+  /** Every selected school, including those with no listing on that date. */
+  rows: readonly LunchRow[]
   /** Changes with the date or the schools listed, and with nothing else. */
   mark: string
 }
 
-/**
- * The whole menu for the date of the Home summary, for the Lunch card. The
- * date is read from the summary and from nowhere else. Null when any entry has
- * no summary date or no row for it, or when two entries name different dates:
- * the card then shows the summaries as before.
- */
+function lunchText(day: LunchDay | undefined): string {
+  if (day?.unreadable) return 'Menu could not be read'
+  return [
+    day?.notice,
+    ...(day?.options ?? []).map((option, index) => `${index + 1}. ${option}`),
+    day?.includes?.length && `Includes: ${day.includes.join(' & ')}`,
+  ].filter(Boolean).join('\n') || 'No menu listed'
+}
+
+/** Use the gateway's cutoff. Only a gap across all schools permits a later
+ * date. Notices and unreadable days count as listings and stay in place.
+ * Older gateways supply just the dated summary and seven-day rows. */
 export function lunchGlance(entries: readonly SchoolEntry[]): LunchGlance | null {
   let date = ''
   let stale = false
-  const rows: SchoolDay[] = []
-  for (const entry of entries) {
-    const match = SUMMARY_DATE.exec(entry.state ?? '')
-    const dated = match ? (entry.schoolDays ?? []).filter((row) => row.date === match[2]) : []
-    if (!match || !dated.length || (date && date !== match[2])) return null
-    date = match[2]
-    stale ||= !!match[1] || dated.some((row) => row.status === 'stale')
-    rows.push(...dated)
+  let next = false
+  const rows: LunchRow[] = []
+  for (const { state, schoolDays, lunchMenus } of entries) {
+    const match = SUMMARY_DATE.exec(state ?? '')
+    let chosen = match?.[2]
+    if (lunchMenus) {
+      const { target, schools } = lunchMenus
+      if (state !== null && state !== 'error' && chosen !== target) return null
+      // The wire reader verifies chronological order within each school.
+      chosen = schools.map(school => school.status === 'unavailable' ? undefined :
+        school.days.find(day => day.date >= target)?.date).sort()[0] ?? target
+      next ||= chosen > target
+      for (const { title, status, days } of schools) {
+        const text = status === 'unavailable' ? 'Menu unavailable' : lunchText(days.find(day => day.date === chosen))
+        rows.push({ date: chosen, title, status, text })
+      }
+    } else {
+      const dated = schoolDays?.filter(row => row.date === chosen)
+      if (!chosen || !dated?.length) return null
+      rows.push(...dated)
+    }
+    if (date && date !== chosen) return null
+    date = chosen
+    stale ||= state === 'error' || !!match?.[1]
   }
   const at = civilTime(date)
-  return at === null ? null : { date, heading: fullFormat.format(at), stale, rows, mark: JSON.stringify([date, ...rows.map((row) => row.title)]) }
+  if (at === null) return null
+  const heading = (next ? 'Next · ' : '') + fullFormat.format(at)
+  stale ||= rows.some(row => row.status === 'stale')
+  return { date, heading, stale, rows, mark: JSON.stringify([date, ...rows.map(row => row.title)]) }
 }
 
 export interface ScheduleRow extends GlanceDay {
