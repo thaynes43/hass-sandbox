@@ -1,4 +1,4 @@
-import { DAY_MS, HOME_ZONE, isoDate, monthDay, shortWeekday } from './civil.ts'
+import { DAY_MS, isoDate, monthDay, shortWeekday, wall } from './civil.ts'
 import { calendarColor } from './calendar-color.ts'
 import { calendarInstant, type AttributeValue, type Entry, type Tone } from './view-model.ts'
 
@@ -25,21 +25,8 @@ interface Stamp {
   dateOnly: boolean
 }
 
-// Match the server window even on a PC configured for another time zone.
+// The household's day, to match the server window even on a PC configured for another time zone.
 // The ISO offsets in a feed event disambiguate both occurrences of a repeated hour.
-const eastern = new Intl.DateTimeFormat('en-US', {
-  timeZone: HOME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
-})
-
-function wall(at: number): number {
-  const parts: Record<string, number> = {}
-  for (const part of eastern.formatToParts(at)) {
-    if (part.type !== 'literal') parts[part.type] = Number(part.value)
-  }
-  return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second)
-}
-
 export function localDay(at: number): number {
   return Math.floor(wall(at) / DAY_MS)
 }
@@ -133,10 +120,11 @@ export function readEvent(entry: Entry, now: number): AgendaEvent | null {
   return { ...named, start: start.at, end: end?.at ?? null, allDay: start.dateOnly, firstDay: start.day, lastDay, active, ended }
 }
 
-/** Events in reading order: those happening now, then by start. Ties keep the order they came in. */
+/** Events in reading order: those happening now, then by start. In a tie one its calendar reports as on goes first. */
 export function orderEvents(events: readonly AgendaEvent[]): AgendaEvent[] {
   const at = (event: AgendaEvent): number => event.start ?? Number.MAX_SAFE_INTEGER
-  return [...events].sort((a, b) => Number(b.active) - Number(a.active) || at(a) - at(b))
+  const on = (event: AgendaEvent): number => Number(event.entry.state === 'on')
+  return [...events].sort((a, b) => Number(b.active) - Number(a.active) || at(a) - at(b) || on(b) - on(a))
 }
 
 /** Parse each reading once. In the week, past events stay in the list of sources. */

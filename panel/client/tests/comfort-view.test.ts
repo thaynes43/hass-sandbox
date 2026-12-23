@@ -53,6 +53,17 @@ test('two zones keep their order and show current and target apart from mode, ac
   }
 })
 
+test('the order in which attributes arrive never changes which one is current and which is the target', () => {
+  // The gateway sends them by the alphabet, with the current temperature before the target.
+  const sent = { current_temperature: 68.4, hvac_action: 'heating', temperature: 70 }
+  const turned = Object.fromEntries(Object.entries(sent).reverse())
+  for (const zone of [zoneOf('heat', sent), zoneOf('heat', turned)]) {
+    assert.deepEqual(zone.temps, [['Current', '68.4°'], ['Target', '70°']])
+    assert.equal(zone.gap, '1.6° below target')
+    assert.deepEqual(zone.status, [['Mode', 'Heat'], ['Activity', 'Heating']])
+  }
+})
+
 test('a value that was not sent is said to be not reported, never idle, off or a number', () => {
   const bare = zoneOf('heat')
   assert.deepEqual(bare.temps, [['Current', null], ['Target', null]])
@@ -70,7 +81,7 @@ test('a value that was not sent is said to be not reported, never idle, off or a
   // A text that is not a number is never set large and stays a row in its own words.
   const odd = zoneOf('heat', { current_temperature: 'n/a', temperature: '' })
   assert.deepEqual(odd.temps, [['Current', null], ['Target', null]])
-  assert.deepEqual(odd.rows, [['Current temperature', 'n/a'], ['Temperature', '']])
+  assert.deepEqual(odd.rows, [['Temperature', ''], ['Current temperature', 'n/a']])
 })
 
 test('off and active zones differ by reported mode, and the activity is never inferred from it', () => {
@@ -98,7 +109,7 @@ test('a state that cannot be read sets no temperature large and keeps what was s
     assert.equal(zone.mode, word)
     assert.deepEqual(zone.temps, [['Current', null], ['Target', null]])
     assert.deepEqual(zone.status, [['Mode', word], ['Activity', 'Heating'], ['Current humidity', '40%']])
-    assert.deepEqual(zone.rows, [['Temperature', '70°'], ['Current temperature', '68°']].reverse())
+    assert.deepEqual(zone.rows, [['Temperature', '70°'], ['Current temperature', '68°']])
     assert.deepEqual(zoneOf(state).status, [['Mode', word], ['Activity', NOT_REPORTED]])
     assert.doesNotMatch(shown(zoneOf(state)), /\b(?:off|idle|ok|clear)\b/i)
   }

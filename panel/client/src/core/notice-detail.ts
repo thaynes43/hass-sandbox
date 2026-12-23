@@ -1,36 +1,9 @@
 import { arrowStep, type Notice } from './notice-view.ts'
 import { isModel } from './protocol.ts'
-import { describe, MAX_ROTATION, noticeMeta, rowArt, type Entry, type Reading } from './view-model.ts'
+import { describe, type Entry, type Reading } from './view-model.ts'
 
-/** The most texts one sensor lists, and the longest one text may be. Anything past either is left out. */
-export const MAX_NOTICES = MAX_ROTATION
-export const MAX_NOTICE_CHARS = 512
-
-/** An entry that may carry the list. The parser owns the field: this file only reads it. */
-export type NoticeEntry = Entry & { readonly notices?: readonly Notice[] }
-
-/**
- * The entry's list in publisher order, or null when it carries none. The caps
- * are held again here so the view keeps its shape whatever arrives: at most
- * MAX_NOTICES items, each at most MAX_NOTICE_CHARS characters, blank or
- * wrongly shaped ones left out, and only the first active one counted as active.
- */
-export function noticesOf(entry: Entry): readonly Notice[] | null {
-  const raw: unknown = entry.notices
-  if (!Array.isArray(raw)) return null
-  const list: Notice[] = []
-  let live = false
-  for (const item of raw.slice(0, MAX_NOTICES) as unknown[]) {
-    if (!isModel(item) || typeof item.text !== 'string') continue
-    const whole = item.text.trim()
-    if (whole === '') continue
-    const text = whole.length > MAX_NOTICE_CHARS ? Array.from(whole).slice(0, MAX_NOTICE_CHARS).join('').trimEnd() : whole
-    const active: boolean = !live && item.active === true
-    live ||= active
-    list.push({ text, active, ...noticeMeta(item), ...rowArt(item.art) })
-  }
-  return list
-}
+/** The entry's list in publisher order, or null when it carries none. */
+export const noticesOf = (entry: Entry): readonly Notice[] | null => entry.notices ?? null
 
 /** The reader's place while browsing: the text chosen and where it was. Null follows the display. */
 export interface Pin {

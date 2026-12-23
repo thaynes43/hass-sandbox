@@ -125,7 +125,7 @@
     ?? entries.find((entry) => entry.kind === 'media_player') : undefined)
   const frame = $derived(group === 'photos' ? entries.find((entry) => entry.photoRevision) : undefined)
   // Board: the cells on the display now. Without a valid frame the flaps are blank and a line says why.
-  const board = $derived(group === 'board' ? entries.find((entry) => entry.boardFrame || entry.hasBoardStatus) : undefined)
+  const board = $derived(group === 'board' ? entries.find((entry) => entry.boardFrame || entry.boardStatus) : undefined)
   const blank = $derived(group === 'board' ? boardNote(board) : '')
   // Movies: one shelf of titles at a time, turned by the shared clock. Without titles the usual rows show.
   // A touch holds the shelf shown for a while, on the same clock, and the shelf after it is next.

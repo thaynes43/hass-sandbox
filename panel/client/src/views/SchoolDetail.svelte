@@ -9,11 +9,9 @@
     boardNotices, dayOff, lunchDetail, lunchHeading, pickDay, RELATION_TAG, schoolBoard, STATUS_LABEL, type LunchAccess, type LunchIntent, type SchoolEntry,
   } from '../core/school-view.ts'
   import { attributeRows } from '../core/attribute-rows.ts'
-  import { readSchool } from '../core/school-wire.ts'
   import { describe } from '../core/view-model.ts'
 
-  let { entries: reported, now }: { entries: readonly SchoolEntry[]; now: number } = $props()
-  const entries = $derived(reported.map(readSchool))
+  let { entries, now }: { entries: readonly SchoolEntry[]; now: number } = $props()
 
   // Capture once. A session change leaves this sheet read-only until reopened.
   const epoch = import.meta.env.VITE_PANEL_CONTROLS === '1' ? cardEpoch() : undefined
