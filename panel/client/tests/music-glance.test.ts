@@ -44,7 +44,8 @@ test('a long title takes two lines before it is cut, in every layout that has th
 
 test('a cover comes from the gateway and stays until the next one is here', () => {
   assert.match(source, /<Icon name="speaker" \/>\s*\{#if entry\.art\}<Photo art keep revision=\{entry\.art\} \/>\{\/if\}/)
-  assert.match(view('Photo'), /if \(!keep\) show\(null\)/)
+  // On its way: the cover that is up stays. Refused: none, so the speaker shows.
+  assert.match(view('Photo'), /last = current \? \$held\.get\(revision\)\?\.src \?\? \(keep \? last : ''\) : ''/)
 })
 
 test('the front card has the launch and every control, on 48px keys, for a display with grants only', () => {

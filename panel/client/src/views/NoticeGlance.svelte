@@ -6,6 +6,7 @@
   import Icon from '../shell/Icon.svelte'
   import { homeActs } from '../shell/runtime.ts'
   import Carousel from './Carousel.svelte'
+  import { firstTouch } from './device-press.ts'
 
   // Home's Notifications: the picture, its words and the publisher's own buttons. A control display
   // turns, pauses and dismisses for every display, as the deployed card does. The gateway checks
@@ -40,24 +41,25 @@
     if (hold && (!card?.held || (acts && card.paused && card.activeAt === card.at))) hold = null
   })
 
-  /** Does it on every display too, from a control display. The code comes with the first tap that needs it. */
-  async function share<T>(act: (tile: ReturnType<typeof import('../core/notice-share.ts').share>) => T): Promise<Awaited<T> | undefined> {
-    if (import.meta.env.VITE_PANEL_CONTROLS === '1' && acts) {
-      const epoch = tileEpoch()
-      return await act((await import('../core/notice-share.ts')).share(epoch))
-    }
+  // What a control display does on every display too. The code comes with the first touch that needs it.
+  const sender = import.meta.env.VITE_PANEL_CONTROLS === '1' ? firstTouch(() => import('../core/notice-share.ts'), () => {}) : undefined
+  /** Undefined when nothing was sent: on a viewer, without the code, or once the session of the press has gone. */
+  function share<T>(act: (tile: ReturnType<typeof import('../core/notice-share.ts').share>) => T): Promise<Awaited<T> | undefined> | undefined {
+    if (!acts) return
+    const epoch = tileEpoch()
+    return sender?.press(({ share }) => act(share(epoch)), () => tileEpoch() === epoch)
   }
 
   function choose(to = slide): void {
     if (!card || !to?.notice) return
     hold = { key: card.entry.key, id: to.id, until: Date.now() + HOLD_MS }
     // The card keeps its own place, so a turn that is not shared needs no message.
-    share((tile) => tile.show(to.notice!)).catch(() => {})
+    void share((tile) => tile.show(to.notice!))
   }
 
   function play(): void {
     hold = null
-    share((tile) => tile.play()).catch(() => {})
+    void share((tile) => tile.play())
   }
 
   // Bound when the finger lands, so a notice that turns before it lifts is not the one dismissed.
@@ -73,7 +75,7 @@
       return
     }
     note = { key, text: 'Dismissing…', busy: true }
-    const text = await share((tile) => tile.clear(to.notice!)).catch(() => 'Not dismissed. Try again in a moment.')
+    const text = await share((tile) => tile.clear(to.notice!)) ?? 'Not dismissed. Try again in a moment.'
     note = text ? { key, text } : undefined
   }
 </script>
@@ -94,7 +96,7 @@
     {#if acts && slide?.notice}
       <div class="controls">
         <button type="button" class="clear" aria-label="Dismiss on every display" data-testid="notice-clear" disabled={note?.busy}
-          onpointerdown={() => aim = !card.held && Date.now() - turned < SETTLE_MS ? undefined : slide} onclick={dismiss}><Icon name="trash" /></button>
+          onpointerdown={() => { sender?.wake(); aim = !card.held && Date.now() - turned < SETTLE_MS ? undefined : slide }} onclick={dismiss}><Icon name="trash" /></button>
         {#if note?.key === slide.key}<span class="tag" role="status" data-testid="notice-note">{note.text}</span>{/if}
       </div>
     {/if}
