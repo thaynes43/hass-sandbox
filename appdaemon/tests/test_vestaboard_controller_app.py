@@ -26,6 +26,7 @@ from vestaboard_apps.vestaboard_controller.vestaboard_controller_app import (
     VestaboardControllerApp,
 )
 from vestaboard_apps._shared.frame_queue import BoardFrame, FrameQueue
+from providers.vestaboard.character_encoding import decode_grid, text_to_grid
 
 
 # ---------------------------------------------------------------------------
@@ -2388,6 +2389,73 @@ class TestTemplateResolution:
         app._write_to_board.assert_called_once()
         # Since promoted frame has a template, _last_template_refresh should be set
         assert app._last_template_refresh is not None
+
+
+    # ------------------------------------------------------------------
+    # On AppDaemon's main thread get_state returns a task, not a value
+    # ------------------------------------------------------------------
+
+    def _live_app(self, template, *, displayed, refreshed=None, value="57.80"):
+        app = self._make_app()
+        app._sleep_enabled = False
+        app._read_board_state = AsyncMock()
+        app.get_state = AsyncMock(return_value=value)
+        now = time.time()
+        frame = BoardFrame(
+            frame_id="live", characters=text_to_grid("OLD VALUE", border=63), source="user", source_label="User",
+            ttl_s=None, max_age_s=None, override_ttl=False, created_at=now, displayed_at=now if displayed else None,
+            template=template, refresh_interval_minutes=5,
+        )
+        app._queue._displayed = frame if displayed else None
+        if not displayed:
+            app._queue._pending.append(frame)
+        app._last_template_refresh = refreshed
+        return app, frame
+
+    def _written(self, app) -> list[str]:
+        (written,) = [call.args[0] for call in app._write_to_board.call_args_list]
+        return [line.strip("R").strip() for line in decode_grid(written).split("\n") if line.strip("R").strip()]
+
+    def test_a_refresh_waits_for_the_values(self):
+        app, frame = self._live_app("RACK {sensor.ups_load}% {weather.home.temperature|0°}", displayed=True)
+        _run(app._tick())
+        assert self._written(app) == ["RACK 57.80% 58°"]
+        assert [call.args for call in app.get_state.await_args_list] == [("sensor.ups_load",), ("weather.home", "temperature")]
+        assert frame.characters[0] == [63] * 22
+
+    def test_a_message_that_waited_shows_what_is_true_now(self):
+        app, _ = self._live_app("RACK {sensor.ups_load|0%}", displayed=False)
+        _run(app._tick())
+        assert self._written(app) == ["RACK 58%"]
+
+    def test_waking_up_shows_what_is_true_now(self):
+        app, _ = self._live_app("RACK {sensor.ups_load|0%}", displayed=True, refreshed=time.time())
+        app._was_sleeping = True
+        _run(app._tick())
+        assert self._written(app) == ["RACK 58%"]
+
+    def test_a_frame_replaced_meanwhile_stays_off_the_board(self):
+        app, frame = self._live_app("RACK {sensor.ups_load}", displayed=True)
+        newer = BoardFrame(
+            frame_id="newer", characters=_test_grid(), source="user", source_label="User", ttl_s=None, max_age_s=None,
+            override_ttl=False, created_at=time.time(), displayed_at=time.time(),
+        )
+
+        async def replaced(*_):
+            app._queue._displayed = newer
+            return "57.80"
+
+        app.get_state = replaced
+        _run(app._tick())
+        app._write_to_board.assert_not_called()
+        assert app._last_template_refresh is None
+
+    def test_a_value_that_cannot_be_read_leaves_the_frame_as_it_is(self):
+        app, frame = self._live_app("RACK {sensor.ups_load}", displayed=False)
+        app.get_state = AsyncMock(side_effect=TimeoutError)
+        _run(app._tick())
+        assert self._written(app) == ["OLD VALUE"]
+        assert any("WARNING" in str(call) and "failed" in str(call) for call in app.log.call_args_list)
 
 
 # ---------------------------------------------------------------------------

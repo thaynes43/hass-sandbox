@@ -149,17 +149,28 @@ class FrameLibrary:
         self._frames = []
         self._save_poisoned = True
 
+    def refresh(self) -> bool:
+        """Read the file again, for an app that only shows frames.
+
+        Unlike ``load()`` it never writes: no new file, and no backup put back over
+        the file while another app saves.  A file that is missing, unreadable or half
+        written leaves the last good list in place.  Returns True on success.
+        """
+        return self._try_load_from(self._path)
+
     def _try_load_from(self, path: str) -> bool:
         """Attempt to load frames from a file. Returns True on success."""
         try:
             with open(path, "r", encoding="utf-8") as fh:
                 data = json.load(fh)
+            if not isinstance(data, list):
+                raise TypeError(f"expected a list of frames, not {type(data).__name__}")
             self._frames = [LibraryFrame(**item) for item in data]
             self._log(
                 f"[FrameLibrary] loaded {len(self._frames)} frame(s) from {path!r}"
             )
             return True
-        except (json.JSONDecodeError, TypeError, KeyError, OSError) as exc:
+        except (ValueError, TypeError, KeyError, OSError) as exc:
             self._log(
                 f"[FrameLibrary] ERROR loading {path!r}: {exc}"
             )

@@ -351,20 +351,30 @@ When an automation registers, the controller creates a `RemoteAutomationProxy` o
 
 ## Template resolution
 
-Frames can contain `{entity_id}` placeholders (e.g. `"UPS LOAD: {sensor.apc_load}W"`) that are resolved to live Home Assistant entity state at display time. Template resolution is handled by the controller using the shared `template_resolver` utility.
+Frames can contain placeholders (e.g. `"UPS LOAD: {sensor.apc_load}W"`) that are resolved to live Home Assistant values at display time. The controller does this with the shared `template_resolver` (values and words) and `live_frame` (layout) utilities.
+
+| Placeholder | Shows |
+|---|---|
+| `{sensor.apc_load}` | The state exactly as Home Assistant reports it |
+| `{weather.home.temperature}` | One attribute instead of the state |
+| `{sensor.temp\|0°}`, `{sensor.temp\|1 ppm}` | A number with at most that many decimals, then the rest as its unit |
+| `{binary_sensor.door\|on=Open;off=Closed}` | A word for each state; a state without a word is shown as reported, with spaces for underscores |
+
+A controller older than 1.32.0 knows only the first form. It shows a frame with the other forms as it was sent and does not refresh it.
 
 ### How it works
 
-1. When `push_frame` or `push_automation_frame` receives a payload with a `template` field, the controller calls `resolve_template()` to substitute all `{entity_id}` placeholders with current HA entity state values.
-2. The resolved text is encoded to a 6x22 character grid via `text_to_grid()`, replacing the original `characters`.
+1. When `push_frame` or `push_automation_frame` receives a payload with a `template` field, the controller substitutes all placeholders with current HA values.
+2. The resolved text is encoded to a 6x22 character grid via `text_to_grid()`, replacing the original `characters`. A solid color border of the original frame is kept, and the text is laid out inside it.
 3. If the payload also includes `refresh_interval_minutes`, the controller re-resolves the template on each tick (default 15s) once the interval has elapsed. If the resolved grid changes, the board is updated; if unchanged, the write is skipped.
-4. Unavailable or unknown entities are substituted with `"N/A"`.
-5. Overflow protection: if resolved text exceeds the 132-character grid capacity (6x22), entity values are proportionally truncated.
+4. Unavailable or unknown values are substituted with `"N/A"`, without a unit.
+5. Overflow protection: if resolved text exceeds the 132-character grid capacity (6x22), values are proportionally truncated. A single word longer than its line is cut at the end of the line.
+6. A frame that waited in the queue, or that is on the board when the sleep window ends, gets its current values right before it is written.
 
 ### Template refresh on tick
 
 The tick loop checks the currently displayed frame for `template` + `refresh_interval_minutes`. When the interval elapses:
-- Re-resolves all `{entity_id}` placeholders
+- Re-resolves all placeholders. The tick runs on AppDaemon's main thread, where `get_state()` returns a task, so the values are awaited first (`_fill_live_values`)
 - Compares the new grid to what's currently displayed
 - Writes to the board only if the grid changed
 - Logs at INFO when refreshing, DEBUG when unchanged

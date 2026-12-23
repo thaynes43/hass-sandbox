@@ -673,6 +673,48 @@ class TestRotation:
 
         assert app._active_index == 0
 
+    def test_startup_leaves_the_rotation_to_a_callback_of_its_own(self):
+        app = _make_app()
+        app.run_in.reset_mock()
+        app._provision_relay = AsyncMock()
+        asyncio.run(app._async_startup())
+        assert [call.args for call in app.run_in.call_args_list] == [(app._start_rotation, 0)]
+        assert [call.args[0] for call in app.run_every.call_args_list] == [app._on_countdown_tick]
+
+    def test_a_new_interval_applies_at_once_and_ends_the_old_pace(self):
+        app = _make_app()
+        app.run_every.side_effect = ["old", "new"]
+        app._countdowns = [_make_countdown(id=str(n)) for n in range(3)]
+        app._start_rotation({})
+        old = app.run_every.call_args
+        assert old.args == (app._on_rotation_tick, "now+15", 15)
+        app.cancel_timer.assert_not_called()
+
+        app._handle_set_rotation_interval({"seconds": 40})
+        app.cancel_timer.assert_called_once_with("old")
+        new = app.run_every.call_args
+        assert new.args == (app._on_rotation_tick, "now+40", 40)
+        # One tick of the old pace was already on its way.
+        app._on_rotation_tick(old.kwargs)
+        assert app._active_index == 0
+        app._on_rotation_tick(new.kwargs)
+        assert app._active_index == 1
+
+        # The same interval again does not put off the next turn.
+        app._handle_set_rotation_interval({"seconds": 40})
+        assert app.run_every.call_count == 2
+
+    def test_a_timer_that_cannot_be_cancelled_still_ends(self):
+        app = _make_app()
+        app._start_rotation({})
+        old = app.run_every.call_args.kwargs
+        app.cancel_timer.side_effect = RuntimeError("gone")
+        app._handle_set_rotation_interval({"seconds": 5})
+        assert app.run_every.call_args.args[2] == 5
+        app._countdowns = [_make_countdown(id=str(n)) for n in range(2)]
+        app._on_rotation_tick(old)
+        assert app._active_index == 0
+
     def test_rotation_empty_countdowns(self):
         app = _make_app()
         app._countdowns = []
