@@ -189,7 +189,7 @@
               <span class="muted">{when(row.draft.target)}{row.draft.subtitle ? ' · ' + row.draft.subtitle : ''}</span>
             </span>
             <span>{row.generating ? 'Generating…' : row.expired ? 'Expired' : row.remaining}</span>
-            <span class={row.locked ? 'muted' : 'action'}>{row.locked ?? 'Edit'}</span>
+            <span class="{row.locked ? 'muted' : 'action'}">{row.locked ?? 'Edit'}</span>
           </button>
           <button type="button" class="chip" aria-label="Delete {named(row)}" data-testid="countdown-remove"
             disabled={busy || blocked || row.generating} onclick={() => { edit(row); confirming = true }}><Icon name="trash" /></button>

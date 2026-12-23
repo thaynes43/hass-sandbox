@@ -100,7 +100,7 @@ export const chunkGroups = [
   // The styles of all sheets, in one file: apart they are many small ones. A view that a
   // room uses, or that two sheets share, stays out: its styles belong with the sheet file,
   // which a room loads too.
-  { name: 'sheet-styles', priority: 3, test: /\/src\/views\/(Access|Board|Calendar|Camera|Climate|Countdown|Health|Lunch|Movie|MusicControls|Notice|NowPlaying|Photo|School|TimerDetail|Weather)\w*\.svelte\?.*type=style/ },
+  { name: 'sheet-styles', priority: 3, test: /\/src\/views\/(Access|Board|Calendar|Camera|Climate|Countdown|DeviceActions|Health|Lunch|Movie|MusicControls|Notice|NowPlaying|Photo|School|TimerDetail|Weather)\w*\.svelte\?.*type=style/ },
   // The sheet itself, and whatever else two or more views use.
   { name: 'sheet', priority: 2, minShareCount: 2 },
   { name: 'day', priority: 1, test: views('Calendar|School|Lunch') },

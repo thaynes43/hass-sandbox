@@ -82,3 +82,21 @@
 /* It ends at the room's border. A press on that goes through to Home's, which closes the detail too. */
 .room.sheet-covered { pointer-events: none; }
 .room.sheet-covered > :is(.scrim, [data-sheet]) { pointer-events: auto; }
+
+/* The levels of a device: Slider.svelte standing up, filled or as the cloth of a shade. Only rooms have these. */
+.room .slide.upright { flex: none; width: 128px; height: auto; min-height: 320px; border-radius: 30px; }
+.room .slide.upright > i { inset: auto 0 0; width: auto; height: calc(var(--at) * 100%); }
+/* The bright edge is where the finger goes. */
+.room .slide:not(.mark) > i::after {
+  content: ''; position: absolute; background: #ffffffd9; border-radius: 3px;
+  inset: 25% 7px 25% auto; width: 5px;
+}
+.room .slide.upright.fill > i::after { inset: 9px 34% auto; width: auto; height: 5px; }
+.room .slide.upright.shade > i { inset: 0 0 auto; height: calc((1 - var(--at)) * 100%); min-height: 12px; }
+.room .slide.upright.shade > i::after { inset: auto 34% 3px; width: auto; height: 5px; }
+.room .slide[style*='--steps']::before {
+  content: ''; position: absolute; z-index: 1; inset: 0; pointer-events: none;
+  background: repeating-linear-gradient(to top, transparent 0 calc(100% / var(--steps) - 2px), var(--canvas) 0 calc(100% / var(--steps)));
+}
+.room .slide.upright > input { writing-mode: vertical-lr; direction: rtl; }
+@media (max-height: 780px) { .room .slide.upright { width: 112px; min-height: 250px; } }
