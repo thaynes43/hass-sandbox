@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import glob
+import hashlib
 import json
 import os
 import shutil
@@ -31,6 +32,24 @@ from providers.ai_providers.registry import (
     provider_config_from_appdaemon_args,
 )
 from providers.secrets import resolve_arg_secret
+
+
+def _dismiss_key(notice: Notification) -> str:
+    """Identify this occurrence, including changes to text under a reused ID."""
+    facts = json.dumps([notice.id, notice.created_at, notice.text]).encode()
+    return hashlib.sha256(facts).hexdigest()
+
+
+def _matches_dismissal(payload: Any, notice: Notification) -> bool:
+    # The relay field is JSON text. HA can render the event template as a dict.
+    if isinstance(payload, str):
+        if len(payload) > 128:
+            return False
+        try:
+            payload = json.loads(payload)
+        except ValueError:
+            return False
+    return isinstance(payload, dict) and payload == {"key": _dismiss_key(notice)}
 
 
 def _as_bool(value: Any, default: bool = False) -> bool:
@@ -1154,14 +1173,27 @@ class DashboardNotify(hass.Hass):
                 self._current_index = (self._current_index - 1) % count
         elif command == "toggle_pause":
             self._set_paused(not self._paused, reason="toggle_pause")
-        elif command == "dismiss":
+        elif command in ("dismiss", "dismiss_if_current"):
             if count > 0 and 0 <= self._current_index < count:
-                nid = notifications[self._current_index].id
-                self._cancel_expiry(nid)
+                notice = notifications[self._current_index]
+                if command == "dismiss_if_current":
+                    now = time.time()
+                    resume = self._pause_auto_resume_deadline
+                    if (
+                        not self._paused
+                        or (self._pause_auto_resume_s > 0 and (resume is None or resume <= now))
+                        or not notice.expires_at > now
+                        or not _matches_dismissal(data.get("payload"), notice)
+                    ):
+                        self.log("Ignored stale or invalid dismiss_if_current from relay")
+                        return
+                # Remove the checked ID before calling back into AppDaemon.
+                nid = notice.id
                 self._manager.remove(nid)
+                self._cancel_expiry(nid)
                 if self._current_index >= self._manager.count():
                     self._current_index = 0
-                self.log("Dismissed notification: %s", nid)
+                self.log("Dismissed notification via relay %s: %s", command, nid)
                 self._maybe_request_placeholder(time.time())
         else:
             self.log("Unknown command: %s", command, level="WARNING")
@@ -1234,6 +1266,7 @@ class DashboardNotify(hass.Hass):
         for n in notifications:
             notif_list.append({
                 "id": n.id,
+                "dismiss_key": _dismiss_key(n),
                 "text": n.text,
                 "image_url": self._versioned_media_url(n.local_url, n.image_path),
                 "class": n.notification_class,
