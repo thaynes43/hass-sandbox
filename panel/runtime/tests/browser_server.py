@@ -13,7 +13,7 @@ import socket
 import subprocess
 import tempfile
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -687,6 +687,15 @@ async def main() -> None:
                             records[key]["a"] = update
                             change = {"a": update}
                             reply["scheduleDates"] = list(update["days"])
+                        elif cmd == "week" and args[0] == "repair_due":
+                            assert week
+                            key = "sensor.health_check_status"
+                            printer = records[key]["a"]["checkers"]["printer"]
+                            due = datetime.now(ZONE) + timedelta(seconds=130)
+                            printer["repair_state"].update({
+                                "status": "pending", "auto_repair_deadline": due.strftime("%Y-%m-%dT%H:%M:%S"),
+                            })
+                            change = {"a": {"checkers": records[key]["a"]["checkers"]}}
                         elif cmd == "week" and args[0] in ("catalog_empty", "catalog_removed"):
                             key = "sensor.media_dashboard_status"
                             if args[0] == "catalog_empty":
@@ -819,6 +828,7 @@ async def main() -> None:
                                 "silence": ("input_boolean.kitchen_timer_3_ringing", "off"),
                                 "clear": ("sensor.test_notices", "unavailable"),
                                 "lost": ("input_datetime.test_beat", "unavailable"),
+                                "beat": ("input_datetime.test_beat", f"{datetime.now(ZONE):%Y-%m-%d %H:%M:%S}"),
                             }[args[0]]
                         else:
                             key = weather

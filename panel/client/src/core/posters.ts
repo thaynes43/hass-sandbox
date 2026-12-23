@@ -102,9 +102,13 @@ export function posterStore(load: LoadPoster, drop: (src: string) => void, keep 
   }
 }
 
-/** A store for one kind of picture, from one route of the gateway. Any larger than `bytes` counts as none. */
+/**
+ * A store for one kind of picture, from one route of the gateway. Any larger than `bytes` counts as none.
+ * Every picture name the house reports becomes an address only here, and only as one plain name below its route.
+ */
 export const pictures = (bytes: number, base = './assets/art/', keep?: number, alone?: boolean) => posterStore(async (revision, signal) => {
-  const src = await fetchPicture(base + revision, bytes, signal)
+  const path = base + revision
+  const src = /^\.\/assets\/[a-z]+\/[\w-]+$/.test(path) ? await fetchPicture(path, bytes, signal) : ''
   if (!src) return { src }
   const image = new Image()
   image.src = src

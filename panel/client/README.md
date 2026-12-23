@@ -156,8 +156,8 @@ additional events. All test events are made up.
   garage camera starts automatically when live video is enabled, even
   with the nine-camera wall disabled. **Pause video** leaves the door
   controls alone. The viewer labels stills separately from live video.
-  If the connection drops, reopen Garage after recovery to start a fresh
-  viewing session.
+  If the connection drops, the sheet closes. Reopened before the connection is
+  back, it stays, and the keys and a fresh viewing session come with the new one.
 - On a control display, confirm a door or lock action to start feedback
   on that button. Its pulse starts before the first sensor update. The
   reported position or lock state only changes with Home Assistant.
@@ -170,6 +170,11 @@ additional events. All test events are made up.
   **Close**, **Lock** and **Unlock** take no tap until that door or lock has had
   none for 1.5 seconds. A late tap can therefore not start it again. **Stop**
   never waits.
+  A lock that is jammed or unknown, or whose last request failed, offers both
+  **Lock** and **Unlock**, as often as it takes. There **Confirm** takes the place of
+  the key that was pressed and **Cancel** that of the other one, so a place only ever
+  confirms its own key. **Confirm** takes a tap a second after the last finger has left
+  the row, and looks quiet until then. A lock that Home Assistant cannot reach offers neither and says so.
   Reduced motion keeps the progress indication without the pulse.
 - Climate groups readings by thermostat. It shows the current temperature,
   mode, activity, humidity and the reported target or heat and cool range.
@@ -192,8 +197,9 @@ additional events. All test events are made up.
   size scrolls. The heading says which day the menu is for: today,
   tomorrow, or the next listed one. On a day off it says **No school today**
   and shows the first menu after the break. Tap Lunch
-  for the Monday-to-Friday comparison, then a school for its published
-  months and a date for the full menu. Warnings identify stale menus and
+  for the Monday-to-Friday comparison, and turn it to any week with a menu.
+  Every published school has a tab with its months, also one that is not
+  selected. Tap a date for the full menu. Warnings identify stale menus and
   missing schools. If the full menus are unavailable, the detail can still
   show the seven-day rows. On a control display a school's page can also load
   the menu before or after the published one, and **Settings** chooses the
@@ -207,21 +213,29 @@ additional events. All test events are made up.
   clock marks an early release or a delay. On a day off the first row gives
   the calendar's reason, such as a holiday. **Schedule is not updating** or
   **School lunch is not updating** means the source failed; a day off never
-  uses those words. Tap it for the six-day rotation by period. Choose a
-  date to see that day's note, classes and reported times. **Rotation**
-  returns to the grid. A partial report carries a warning.
+  uses those words. Tap it for the six-day rotation: its rows are the periods
+  of the day from 1. On a display with controls each class has its teacher and
+  room, and the line above names the school. Lunch and
+  Advisory, which the card leaves out, are muted. The legend gives the full
+  course names, and the line above says when the schedule was last updated and
+  whether both of its sources answered. Choose a date to see that day's note,
+  classes and reported times. **Rotation** returns to the grid. A partial
+  report carries a warning.
 - Health on Home lists every dependency and check, faults first with how
   long they have failed, and rings the card in the color of the worst one.
+  A dependency that is well shows its own sign, such as a cloud.
   The 1280 x 720 display keeps every fault and counts the healthy checks it
   leaves out. In a half-width place the card says only **All OK**, how many
   are failing, or **Unknown** when a check or the heartbeat is missing. The sheet shows the heartbeat age and groups checks that need attention.
   Tap a checker or dependency to see its reported status, last check time,
-  passing count and individual results. The publisher may provide only
+  passing count and individual results, with the names and readings of the
+  house. The publisher may provide only
   counts for large groups. **Back to checks** returns to the list. A stale
   heartbeat or lost connection clears the results, including passing counts.
-  Alert history shows up to 20 recent transitions across the published
-  checks. The list identifies muted alerts and a check can report when
-  its mute ends. A control display has the buttons of the Home Assistant
+  **Alert history** has the newest 20 changes and notes across the published
+  checks, each with a sign, and says how many there are. A display without
+  controls sees **Note hidden** in place of what somebody wrote. The list
+  identifies muted alerts and a check can report when its mute ends. A control display has the buttons of the Home Assistant
   sheet: **Force Re-check** for every check, **Mute 1d**, **Mute 7d**,
   **Mute** and **Unmute** in a check, and **Clear Alert History**, which
   takes a second tap. Each is sent once. What the sheet shows afterwards is
@@ -236,7 +250,15 @@ additional events. All test events are made up.
   shortening its delay can start the repair at the next check. That takes a
   second tap, after a line that says so and names the device. A pending repair
   shows its countdown and a one-tap **Cancel** on every page of the sheet. A
-  Cancel that arrives after the start says that it is too late.
+  Cancel that arrives after the start says that it is too late. A Cancel only
+  puts the repair off: the next failed check starts a new countdown, and the
+  sheet says so. The delay can
+  be stepped or chosen from a list, and the **Auto-repair** switch takes the
+  one on the screen with it. A repair in progress and one that failed say so
+  in the controller's words, with the time of the next try and a line for each
+  fan, and a failed one has a sign of its own in the list. After a new
+  connection the sheet asks the gateway again what it may do. The buttons come
+  back by themselves, and no tap from before is sent.
 
 A sheet with a layout of its own loads that layout when it opens. Until
 then it shows only its header, or for Board, Movies, Cameras and Photos a
@@ -790,44 +812,21 @@ the build fits.
 The controls build receives permissions only in an admitted, current snapshot. Entry actions
 require confirmation and a new snapshot invalidates existing gestures.
 
-The bundled Roboto retains the original character map, variable weight,
-kerning, standard ligatures and tabular figures. It was repacked with
-FontTools 4.69.1 from the original font at revision 7502090 using
-`--unicodes='*' --layout-features=kern,tnum,liga --no-hinting --flavor=woff2`.
-The face retains weights 400 through 800 for all
-characters. The weather value also uses 350 for digits, the minus sign,
-decimal punctuation and degree symbol. To rebuild from the previous subset,
-use the following FontTools step on the file from revision 2104af1.
-Its license is included in the image.
+The bundled Roboto is made by `scripts/make-font.py` from the Latin variable font
+of `@fontsource-variable/roboto` 5.3.1. The script holds the checksum of that file
+and the commands to run it. It makes the same bytes each time.
 
-```python
-from fontTools.ttLib import TTFont
-from fontTools.varLib.instancer import instantiateVariableFont
+- It keeps kerning, the standard ligatures and the weights 400 through 800. The
+  weather value also uses 350, for digits, the minus sign, decimal punctuation and
+  the degree symbol. The units and signs beside it keep a width of their own there.
+- It leaves out what a browser does not read: hinting, the table of widths `HVAR`
+  (`gvar` gives the same widths), the style list `STAT` and most names.
+- It leaves out 31 signs, such as `€`, `§` and `¿`. Neither the panel nor the Board
+  has them, and no text of the house did when this was made. When one does arrive,
+  the display's own font draws it. On the wall that is a Roboto too.
+- It draws on a grid of 1,024 steps in place of 2,048. No outline moves by more than
+  a thousandth of the text size, which is 0.06 px in the clock. All digits have one
+  width at every weight, as before.
 
-font = TTFont("original.woff2")
-instantiateVariableFont(font, {"wght": (350, 800)}, inplace=True)
-weather = {font.getBestCmap()[ord(c)] for c in "0123456789.-°,"}
-for glyph, deltas in font["gvar"].variations.items():
-    if glyph not in weather:
-        font["gvar"].variations[glyph] = [d for d in deltas if d.axes["wght"][1] >= 0]
-font["fvar"].instances = []
-font["name"].removeUnusedNames(font)
-font.save("Roboto.woff2")
-```
-
-A later step left out what a browser does not need: the table of widths `HVAR`,
-because `gvar` gives the same widths, the style list `STAT`, and every name but
-the family and the style. The units and signs beside the weather value take
-their own width at 350 along, so all text looks and measures the same.
-
-```python
-from fontTools.ttLib.tables.TupleVariation import TupleVariation
-
-light = {"wght": (-1.0, -1.0, 0.0)}
-for sign, width in {"F": 10, "C": -1, "K": 4, " ": -4, "\u2212": -1}.items():
-    deltas = font["gvar"].variations.setdefault(font.getBestCmap()[ord(sign)], [])
-    points = len(deltas[0].coordinates) - 4 if deltas else 0
-    deltas.append(TupleVariation(light, [None] * points + [(0, 0), (width, 0), (0, 0), (0, 0)]))
-del font["HVAR"], font["STAT"]
-font["name"].names = [name for name in font["name"].names if name.nameID in (1, 2)]
-```
+`tests/font.test.ts` checks that the font has every sign the panel itself writes.
+The license of the font is included in the image.

@@ -1,8 +1,10 @@
 """Compile explicit entry grants for the existing door and garage views.
 
 Only a fresh endpoint permits its opposite. The optional Stop needs motion.
-No toggles, service data, PINs, retries, sensor actions, or access to
-general-purpose window coverings.
+A lock that jammed, does not say where it stands, or did not do what it was last
+asked permits both Lock and Unlock. One that HA cannot reach permits neither: HA
+drops a call to it without a word. No toggles, service data, PINs, retries, sensor
+actions, or access to general-purpose window coverings.
 """
 
 from __future__ import annotations
@@ -24,21 +26,36 @@ _ALLOWED = {
     ("rooms/driveway-garage", "covers", "cover"),
 }
 
+# A lock that may stand either way can be sent either way.
+_UNSURE = ("jammed", "open", "unknown")
+
 
 def _action(
     item: ConnectedFeature, suffix: str, service: str, initial: tuple[str, ...], result: tuple[str, ...],
+    motion: str | None = None,
 ) -> ActionSpec:
     call = ServiceCall(item.kind, service, item.entity)
+    lock = item.kind == "lock"
 
     def admit(_: Mapping[str, Any], value: Any) -> bool:
-        return isinstance(value, dict) and value.get("state") in initial and (
-            item.kind == "lock" or value.get("attributes", {}).get("device_class") == "garage"
-        )
+        if not isinstance(value, dict):
+            return False
+        if lock:
+            # An unknown state is no reading, so the item has none and says so. Where the last
+            # request failed, the lock may be asked for the state it reports as well.
+            state = "unknown" if value.get("unknown") is True else value.get("state")
+            return state in initial or (state in result and value.get("pending") == "error")
+        return value.get("state") in initial and value.get("attributes", {}).get("device_class") == "garage"
 
     def confirm(_: Mapping[str, Any], value: Any) -> bool:
         # Motion is not proof of arrival. Never retry when HA only reports
         # an intermediate state before the confirmation window closes.
         return isinstance(value, dict) and value.get("state") in result
+
+    def arrived(_args: Mapping[str, Any], state: str | None, attributes: Mapping[str, object]) -> bool:
+        # HA calls a door that rests half way open as well.
+        half = service == "open_cover" and attributes.get("current_position") not in (None, 100)
+        return state in result and not half
 
     return ActionSpec(
         action_id=f"{item.key}.{suffix}",
@@ -47,12 +64,20 @@ def _action(
         resolve=lambda _: call,
         confirm=confirm,
         allowed_calls=frozenset({call}),
-        eligible=lambda _, state: state in initial,
+        # ``admit`` also knows whether the last request failed, and decides.
+        eligible=lambda _, state: state in initial or (lock and state in result),
         require_context=True,
         confirm_state=True,
-        confirm_timeout=10.0 if item.kind == "lock" else 30.0,
+        confirm_timeout=10.0 if lock else 30.0,
         admit=admit,
         reserve_target=True,
+        allow_unknown=lock,
+        same_state=lock,
+        # A door reports its own way there. A lock reports only where it stands, and that can take
+        # longer than HA keeps the context of the call.
+        arrived=arrived if lock or motion else None,
+        motion=motion,
+        confirm_attributes=frozenset({"current_position"}) & item.attributes if motion else frozenset(),
     )
 
 
@@ -84,15 +109,15 @@ def compile_entry_commands(binding: object, entry_grants: object, *, garage_stop
         choices: tuple[ActionSpec, ...]
         if item.kind == "lock":
             choices = (
-                _action(item, "lock", "lock", ("unlocked",), ("locked",)),
-                _action(item, "unlock", "unlock", ("locked",), ("unlocked",)),
+                _action(item, "lock", "lock", ("unlocked", *_UNSURE), ("locked",)),
+                _action(item, "unlock", "unlock", ("locked", *_UNSURE), ("unlocked",)),
             )
         else:
             if "device_class" not in item.attributes:
                 raise PolicyError("entry_class")
             choices = (
-                _action(item, "open_door", "open_cover", ("closed",), ("open",)),
-                _action(item, "close_door", "close_cover", ("open",), ("closed",)),
+                _action(item, "open_door", "open_cover", ("closed",), ("open",), "opening"),
+                _action(item, "close_door", "close_cover", ("open",), ("closed",), "closing"),
             )
             if garage_stop is True:
                 choices += (_action(item, "stop_door", "stop_cover", ("opening", "closing"), ("open", "closed")),)

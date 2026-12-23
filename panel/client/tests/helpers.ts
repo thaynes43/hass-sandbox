@@ -1,6 +1,9 @@
 import type { Connect, Socket, SocketHandlers } from '../src/core/session.ts'
 import type { Readable } from '../src/core/store.ts'
 
+/** A value as it arrives: a field that was not set is not there. */
+export const sent = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
+
 /** One fake socket. Frames the client sends are recorded already parsed. */
 export class MockSocket implements Socket {
   sent: Record<string, unknown>[] = []

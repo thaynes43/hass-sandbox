@@ -40,7 +40,7 @@ because the gateway checks message size only after receiving a frame.
 | `policy.py` | Feature, view, profile and action declarations. Undeclared references are rejected. |
 | `checker_rows.py` | Projects Home Health statuses and read-only results from the existing checker subscription (OP1329, OP1393). |
 | `board_status.py` | Restricts the Board preview to published display status, sleep times, queue and upcoming schedule. |
-| `lunch_week.py` | Projects selected schools' seven-day menu rows and the full set of published months within the date limit. |
+| `lunch_week.py` | Projects the selected schools' seven-day menu rows and every listed school's published months within the date limit. |
 | `schedule_glance.py`, `schedule_week.py`, `schedule_cycle.py` | Build the Schedule card, dated classes and six-day rotation. |
 | `fixture.py` | Synthetic fixture policy shared with OP1025 and OP1027. |
 | `connected.py` | Connected read-only policy (OP1119): `load_policy(data)` validates the private binding supplied at runtime from outside the repo; `project_view(policy, view_id, states, attributes)` is the same projection the gateway sends, for an independent HA inventory audit. |
@@ -102,15 +102,28 @@ limit in characters and in UTF-8 bytes, up to 4096.
 The Home Health publisher can add `healthReport` to a `checker` or
 `dependency` entry. It carries the local wall time `checked`, counts
 `passing` and `total`, a `clipped` flag and up to 20 published `results`.
-Each result has a fixed or numbered `name`, a `state`, a recognized
-`value` and the local time `changed`. Unknown readings and times are
-null. The publisher can omit individual passing results for large groups.
+Each result has the `name`, the `state`, the `value` as the checker words it
+and the local time `changed`. A missing reading or time is null. The publisher
+can omit individual passing results for large groups.
 A failing report also carries `since`, the epoch second its oldest failing
 result began, so the panel can count the time on any clock.
-The gateway never forwards arbitrary device names, links, error messages,
-or repair details. The report can include the mute state and its end time.
-A shared limit of 20 transitions covers recent checks, alert muting and
-automatic repairs.
+A dependency carries its `icon`, path data that is fixed here (`_SIGNS`).
+
+Names, readings, notes and what a checker says about its repair go through
+`health_words.py`. It leaves out what is not for a wall: addresses, links, full
+host names, paths, IDs, tokens and the inside of an exception, with "…" in
+their place. The bare name of a machine stays, and an entity ID reads as words. A name has at most 48 characters, a reading
+160, repair words 240 and a note 280. Only a display that may open Health gets
+them, and they are never logged. The report can include the mute state and its
+end time. `history` has the newest 20 lines of all checks: transitions, mutes,
+automatic repairs and notes (`time`, `name`, `note`). A note is what a person or
+an agent wrote, and no filter knows every secret in a sentence. So only the two
+displays with controls get its text and its author. Every other display gets
+the line with **Note** and **Note hidden**. The displays with controls get that
+too for a note that seems to tell a secret: one that has a word such as
+password, PIN, code, token or key and, anywhere, three digits in a row or a word
+of letters and digits. So a harmless note is hidden now and then. `alerts`
+counts the lines the controller holds for the check.
 
 ### Health actions
 
@@ -126,18 +139,28 @@ which a sheet opens takes no turn, so one display can open Health while
 another one's tap still waits for the house.
 
 `PANEL_HEALTH_REPAIR=1` adds the repairs of the deployed card. `healthReport`
-of a checker the controller can repair carries `repair`: `status`, `due`
-(epoch seconds, for a pending repair), `last`, `auto`, `delay`, `min`, `max`
-and `step`. The controller's own free text stays behind. The reply to `read`
-names what each repair would do, for the second tap. A repair request names
-the last attempt on the screen. It is refused while one is pending or
-running, once a newer attempt is published, and for five minutes after an
-unanswered one, so no copy of a tap can cut the power twice. Cancel needs a
-pending repair, and the reply is `started`, not `confirmed`, when the repair
-began first. An auto-repair delay has to fit the published limits. A change
-that can start a repair at the next check (auto-repair turned on, or its delay
-shortened, while the check is not `ok`) is refused unless the request says that
-the display `asked` first.
+of a checker the controller can repair carries `repair`: `status`, `due` (epoch
+seconds, for a pending repair), `last`, `auto`, `delay`, `min`, `max` and
+`step`, and where there is something to tell `says` (how a repair goes, why it
+failed, when it tries again) and `devices`, the same for each fan. The
+reply to `read` names what each repair would do, for the second tap. A repair
+request names the last attempt on the screen. It is refused while one is
+pending or running and once a newer attempt is published. After an unanswered
+one it is refused until AppDaemon's heartbeat is 15 seconds newer than the tap,
+at most about 75 seconds: then AppDaemon was there and did not get
+the command. No copy of a tap can cut the power twice, because every checker also
+ignores a start while its repair runs. When the
+controller refuses, as Z-Wave does between two restarts, the reply is
+`confirmed`, `says` has the reason, and the next tap counts. That also holds
+for a second refusal with the same reason, until the time it names. With
+auto-repair off, `says` leaves out when the checker would try again. A gateway that
+restarts in the middle forgets the tap. The published repair and the checker,
+which ignores a start while one runs, still keep it to one repair. Cancel needs
+a pending repair, and the reply is `started`, not `confirmed`, when the repair
+began first. An auto-repair delay has to fit the published limits, or be the
+one that is set. A change that can start a repair at the next check
+(auto-repair turned on, or its delay shortened, while the check is not `ok`) is
+refused unless the request says that the display `asked` first.
 
 ### Behaviour
 
@@ -203,6 +226,21 @@ the display `asked` first.
   alone cannot confirm. A matching event shows the state reported by HA and
   cannot establish physical movement. An HA failure or a lost connection during
   dispatch is `error`, or `rejected` for a thermostat. Commands are dropped on disconnect and never replayed.
+- **What takes longer than 5 s.** HA drops a call's context after 5 s
+  (`CONTEXT_RECENT_TIME_SECONDS`), so what a target reports later has a context of its
+  own, and the rule above would never confirm it. `tests/fakes.py` does the same. Two
+  opt-in rules (`ActionSpec.arrived`) cover it:
+  - *A garage door's Open and Close (`motion`)* need the door's own report of that
+    movement with the call's context. From then on its next other state answers,
+    whatever the context: arrived is `confirmed`, and stopped half way, turned round or
+    lost is `error`. What anybody does with the door after that changes nothing. A door
+    that never starts, or starts for somebody else, is an `error` at the limit of 30 s.
+    While a Stop waits for its own answer the motion waits too, and a confirmed Stop
+    makes it `interrupted`.
+  - *A lock, and a shade that does not report its movement,* have no such report. After
+    the 5 s a change that shows the target where it was sent ends the command as
+    `confirmed`. Nobody can tell then who moved it, and no display claims that: it shows
+    where the lock or shade stands. Within the 5 s only the call's own context counts.
 - **Bounded level steps (opt-in, OP1228).** Three declarations, all off by
   default, let a policy offer a fixed volume step. An arg kind `percent`
   accepts only an `int` in 0..100, never a bool. A `ServiceCall` may carry
@@ -323,8 +361,8 @@ carry a fixed reason only; the binding and state values never reach a log.
 
 Each model value is `{label, group, kind, state, attributes}`. Every declared item
 stays in the model: a missing, `unavailable` or `unknown` entity has `state:null`
-and `attributes:{}`. An explicit unknown report in climate, garage or locks
-adds `unknown:true` to distinguish it from missing or unavailable. A thermostat
+and `attributes:{}`. An explicit unknown report in climate, garage or locks, or
+from a lock in a room, adds `unknown:true` to distinguish it from missing or unavailable. A thermostat
 binding may include `target_temp_low` and `target_temp_high` for dual setpoints.
 Older bindings continue to show their existing readings until updated.
 Attributes are only the item's bound keys with bounded scalar
@@ -361,6 +399,15 @@ failure is sent.
   reset, or after 30 minutes. A return from an outage or a restart is not a change.
 - A restarted gateway does not know a panel's command. It then sends only what
   the lock reports.
+
+With an entry grant, a lock takes the command away from the state it reports. It
+takes both Lock and Unlock while it is `jammed`, `open` or unknown, and while its
+`pending` is `error`. Asked then for the state it already reports, it has nothing
+new to report. The failure ends on every display, and the command itself stays
+unconfirmed: a yes from Home Assistant does not prove where a bolt is. A command
+is refused when the lock reports another state before it goes out. An unavailable
+lock takes none: Home Assistant drops such a call without an error. A request
+helper that is stuck at `locking` or `unlocking` blocks nothing here.
 
 The gateway writes no helper, makes no new call and never retries. A helper that
 is not bound is never read. A bound helper belongs to its lock: it is no item of
@@ -615,10 +662,30 @@ supplies an entity ID, upstream URL or service name.
   A source that cannot be worded gets no card, and Home shows its summary.
 - `schoolDays` contains date, title, text and status for up to 28
   selected menu rows or seven schedule dates. Optional `menuLines` preserve
-  numbered choices. Optional `classLines` preserve the day's note and up to
-  32 visible classes, including repeated periods and reported time ranges.
+  numbered choices. A schedule date can carry its `note` and up to 32
+  `classes`, repeated periods included. A date without school says why, in the
+  words of Home. When the last weekday of the seven has none, the first day
+  back follows as an eighth row.
+- A class has `name` and `icon`, and where published `period`, `time`, `who`
+  (teacher and room), `quiet` and `course` (the full name, in the rotation
+  only). `period` is its row in the day, from 1: the codes of the school's
+  system stay in the gateway. The publisher marks Lunch and Advisory `hidden`
+  so that the card can leave them out. The sheet shows them as `quiet`.
+  `private` and `hide_on_calendars` withhold a class everywhere, also under
+  the same name on another day: `withhold` marks those copies before Home, its
+  icons and the sheet read the publication.
+- `schoolUpdated` is one line for both sheets: when the publisher last wrote,
+  and for the schedule whose rotation it is and whether the calendar and
+  PowerSchool answered. An error text never leaves the gateway.
+- `who` and the school's name in `schoolUpdated` go only to the two displays
+  with controls: together with the hours they say where a child is, and the
+  original asks for a sign-in before it tells that. `hide_people` takes them
+  out for every other display.
 - `lunchMenus` adds the target date and up to 256 school dates across the
-  selected schools, keeping the dates closest to the target. An aggregate
+  published schools, keeping the dates closest to the target. A school nobody
+  selected is marked `other`: it has a tab and a month in the sheet, and no
+  part in the week, the warnings or Home. Past the limit its dates go first.
+  A hidden or private school is not sent. An aggregate
   error marks every reported menu stale. With an otherwise healthy report,
   a school reporting a failed fetch marks only its own menus stale. Older
   publishers without school-level status use the aggregate status.
@@ -626,7 +693,7 @@ supplies an entity ID, upstream URL or service name.
   available. Home can label the next listed date without changing the
   week or the target used for browsing.
 - `scheduleCycle` contains six rotation days with up to 32 visible classes
-  each. A hidden date suppresses this overview. A rejected schedule field
+  each, and `periods`, the number of rows. A hidden date suppresses this overview. A rejected schedule field
   suppresses the reading until replaced or removed, so a fallback cannot
   reintroduce a hidden class. Selection and season inputs stay off the wire.
 

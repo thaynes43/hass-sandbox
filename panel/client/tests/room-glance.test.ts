@@ -73,23 +73,12 @@ test('one heading stands before the first reading shown of each group', () => {
     ['Plain name Unavailable', 'Plain name Unknown', 'Hall Shade Open'])
 })
 
-test('only a complete safe label and integer rank on a room can select a reading', () => {
+// The gateway sends a label and a rank together, whole and to rooms alone: its test_home_wire.py holds that contract.
+test('a reading without a label and a rank leaves the room its own summary', () => {
   const row = fact(12, 'East-wing', 'Lamp On', 'warm', 'light')
   assert.deepEqual(texts('front-yard', { row }), ['East-wing Lamp On'])
-  const invalid = [
-    ...[undefined, null, true, '2', 0, -1, 1.5, 13, NaN].map(glanceOrder => ({ glanceOrder })),
-    ...[undefined, null, 1, '', ' ', 'A'.repeat(27), 'A\nB', '<A>', 'a_b', 'a.b', 'A/B', 'A&', 'A\u202e'].map(glanceLabel => ({ glanceLabel })),
-  ]
-  for (const patch of invalid) {
-    const view = readView('rooms/front-yard', { row: { ...row, ...patch } })
-    assert.equal(view.entries[0].glanceLabel, undefined)
-    assert.equal(view.entries[0].glanceOrder, undefined)
-    assert.equal(roomGlance(view.entries)[0].text, '1 of 1 light on')
-  }
-  const home = readView('home', { row: { ...row, group: 'climate' } })
-  assert.equal(home.entries[0].glanceLabel, undefined)
-  assert.equal(home.entries[0].glanceOrder, undefined)
-  assert.equal(readView('diagnostics', { row }).entries[0]?.glanceOrder, undefined)
+  const view = readView('rooms/front-yard', { row: { ...row, glanceLabel: undefined, glanceOrder: undefined } })
+  assert.equal(roomGlance(view.entries)[0].text, '1 of 1 light on')
 })
 
 test('the stale warning stays with retained readings and the summary never claims freshness', () => {

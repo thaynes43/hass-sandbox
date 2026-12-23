@@ -415,7 +415,7 @@ test('the Timers card keeps its slot, names itself for what it shows and opens t
   assert.match(card, /const timers = \$derived\(group === 'timers' \? timerCard\(entries, \$view\.byGroup\.countdown \?\? \[\], \$now\) : null\)/)
   assert.match(card, /const face = \$derived\(timers\?\.stand \|\| onlyCountdown \? 'countdown' : group\)/)
   assert.match(card, /face === 'countdown' \? 'Countdown'/)
-  assert.match(card, /find\(\(slot\) => slot\.id === face\)\?\.label \?\? face/)
+  assert.match(card, /LABELS\.get\(face\) \?\? face/)
   // Only an old forecast takes the heading's place.
   assert.match(card, /<span class="title grow ell" class:old>\{old \?\? title\}<\/span>/)
   assert.match(card, /const old = \$derived\([^\n]*weather/)

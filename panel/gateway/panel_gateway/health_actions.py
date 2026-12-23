@@ -22,7 +22,8 @@ repaired. It is a switch of its own because a repair cuts the power of real equi
 
 ``{"op": "repair", "checker": LABEL, "last": STAMP or null}`` names the last attempt the
 screen shows. A tap is good for that state only: once the controller has published a newer
-attempt, a copy of the request is refused, and so is a second one before it has.
+attempt, a copy of the request is refused. So is a second one before it has, unless the
+controller's heartbeat proves that the first one was lost.
 ``{"op": "cancel", "checker": LABEL}`` needs a pending repair. When the repair started first, the
 reply is ``{"confirmed": false, "started": true}``.
 ``{"op": "auto", "checker": LABEL, "on": bool, "delay": int, "asked": bool}`` needs a delay inside
@@ -40,6 +41,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from types import ModuleType
@@ -87,8 +89,10 @@ REPAIRS = {
     "spa": "power-cycle the hot tub controller",
     "protect": "reload UniFi Protect",
 }
-# A repair that was sent holds its checker for this long, or until the controller reports the attempt.
-SPENT_SECONDS = 300.0
+# A start that was sent holds its checker until the controller reports the attempt, or until the
+# controller's heartbeat is this much newer. Then it was there after the start and did not get it.
+# A second start would be harmless too: every checker ignores it while its repair runs.
+HEARD_SECONDS = 15.0
 _FIELDS = {
     "read": {"op"}, "recheck": {"op"}, "clear": {"op"},
     "mute": {"op", "checker", "days"}, "unmute": {"op", "checker"},
@@ -119,14 +123,18 @@ def _wall(now: float) -> str:
     return datetime.fromtimestamp(now, _HOME_ZONE).replace(tzinfo=None).isoformat(timespec="seconds")
 
 
+def _beat(ctx: CardContext) -> float:
+    """When the controller last said that it is there."""
+    beat = ctx.states.get(HEARTBEAT)
+    stamp = _stamp(beat.replace(" ", "T")) if type(beat) is str else None
+    return -math.inf if stamp is None else wall_seconds(stamp)
+
+
 def _report(ctx: CardContext) -> Report:
     """The known checkers as published now, or ``unavailable`` when nobody would act on a command."""
     if not ctx.valid():
         raise ValueError("unavailable")
-    states = ctx.states
-    beat = states.get(HEARTBEAT)
-    stamp = _stamp(beat.replace(" ", "T")) if type(beat) is str else None
-    if stamp is None or not abs(ctx.now - wall_seconds(stamp)) <= HEARTBEAT_LATE or states.get(PUBLISHER) not in PUBLISHED:
+    if not abs(ctx.now - _beat(ctx)) <= HEARTBEAT_LATE or ctx.states.get(PUBLISHER) not in PUBLISHED:
         raise ValueError("unavailable")
     raw = ctx.attributes.get(PUBLISHER, {}).get(ATTRIBUTE)
     rows = raw if isinstance(raw, Mapping) else {}
@@ -266,7 +274,8 @@ async def _repair(ctx: CardContext, body: dict[str, Any], spent: dict[str, tuple
     if op == "auto":
         on, delay = body["on"], body["delay"]
         low, high, step = now.bounds
-        if not low <= delay <= high or (delay - low) % step:
+        # Home Assistant can hold a delay between two steps. The switch must not need another one.
+        if delay != now.delay and (not low <= delay <= high or (delay - low) % step):
             raise ValueError("rejected")
         if (now.auto, now.delay) == (on, delay):
             raise ValueError("conflict")
@@ -282,20 +291,36 @@ async def _repair(ctx: CardContext, body: dict[str, Any], spent: dict[str, tuple
         )
         return {"confirmed": True}
 
-    # Two displays, a second tap and a copy of the request all name the same last attempt.
-    held = spent.get(checker_id)
-    if (now.status in ("pending", "in_progress") or now.last != last
-            or held is not None and held[0] == last and 0 <= ctx.now - held[1] < SPENT_SECONDS):
+    if now.status in ("pending", "in_progress") or now.last != last:
         raise ValueError("conflict")
+    # Two displays, a second tap and a copy of the request all name the same last attempt. The list
+    # shows nothing new for them, so this is no conflict.
+    held = spent.get(checker_id)
+    if held is not None and held[0] == last and held[1] <= ctx.now and _beat(ctx) <= held[1] + HEARD_SECONDS:
+        raise ValueError("busy")
     spent[checker_id] = last, ctx.now
+    started = False
+
+    def answered(report: Report) -> bool:
+        nonlocal started
+        then = published(report)
+        if then is None:
+            return False
+        started = then.status == "in_progress" or then.last != last
+        # The controller can also refuse, as Z-Wave does between two restarts. It publishes why, and no attempt.
+        # A second refusal with the same words changes nothing, but the limit it names still holds.
+        return started or then.status == "failed" and (
+            (then.status, then.says) != (now.status, now.says) or then.refused is not None and then.refused > ctx.now
+        )
+
     try:
-        await _send(ctx, "start_repair", {"checker_id": checker_id}, lambda report: (
-            (then := published(report)) is not None and (then.status == "in_progress" or then.last != last)
-        ))
+        await _send(ctx, "start_repair", {"checker_id": checker_id}, answered)
     except ValueError as error:
         if str(error) == "rejected":  # Certainly not sent.
             spent.pop(checker_id, None)
         raise
+    if not started:
+        spent.pop(checker_id, None)
     return {"confirmed": True}
 
 

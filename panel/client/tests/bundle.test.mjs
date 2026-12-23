@@ -77,9 +77,9 @@ function splitFixture(t) {
   return { directory, input, manifest, write, gzip, saveManifest }
 }
 
-test('Theme, Diagnostics, the chime and the Stop button may not need a sheet file', (t) => {
+test('Theme, Diagnostics, Arrange, the chime and the Stop button may not need a sheet file', (t) => {
   const { directory, manifest, saveManifest } = splitFixture(t)
-  const views = ['src/views/Theme.svelte', 'src/views/Diagnostics.svelte']
+  const views = ['src/views/Theme.svelte', 'src/views/Diagnostics.svelte', 'src/shell/arrange.ts']
   const ring = ['src/views/TimerAlarm.svelte', 'src/core/timer-chime.ts']
   const check = (controls) => {
     saveManifest()

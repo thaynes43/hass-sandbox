@@ -1,10 +1,11 @@
 <script lang="ts">
   // A set is a vocabulary of its own. A name outside it gets the set's neutral shape, never one of the shapes below it.
-  let { name, set }: { name: string; set?: 'subject' } = $props()
+  // A drawing that comes with the data, as the gateway's own do, takes the place of the name.
+  let { name, set, path }: { name?: string; set?: 'subject'; path?: string } = $props()
 </script>
 
 <!-- One path a shape, except the sun behind a cloud: forecast.css gives it its own color. -->
-<svg viewBox="0 0 24 24" aria-hidden="true"><path data-icon={name} data-set={set} /><path class="sun" d={name === 'weather-partlycloudy' ? 'M5 10a4 4 0 0 1 7-4M8 1v2M2 3l1.5 1.5M1 8h1' : null} /></svg>
+<svg viewBox="0 0 24 24" aria-hidden="true"><path data-icon={name} data-set={set} d={path} /><path class="sun" d={name === 'weather-partlycloudy' ? 'M5 10a4 4 0 0 1 7-4M8 1v2M2 3l1.5 1.5M1 8h1' : null} /></svg>
 
 <style>
   /* Static geometry on a 24-unit grid. Unknown names use the panel outline. */

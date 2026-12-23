@@ -22,7 +22,9 @@ function row(title: string, patch: Partial<MovieRow> = {}): MovieRow {
 
 /** An entry as the wire parser makes it, so a refresh here is what a refresh is on the display. */
 function sensor(movieRows: readonly unknown[], state = 'ok', movieCategories = ['in_theaters', 'plex_movies', 'plex_shows', 'coming_soon']): MovieEntry {
-  const entry = parseEntry('a', { label: 'Test a', group: 'movies', kind: 'sensor', state, attributes: {}, movieRows, movieCategories }, new Set(['movies']))
+  // The gateway sends the lists only while their publisher says that they stand.
+  const lists = ['ok', 'partial'].includes(state) && { movieRows, movieCategories }
+  const entry = parseEntry('a', { label: 'Test a', group: 'movies', kind: 'sensor', state, attributes: {}, ...lists })
   assert.ok(entry)
   return entry
 }

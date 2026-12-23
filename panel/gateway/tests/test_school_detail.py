@@ -28,10 +28,24 @@ def test_detail_visibility_and_independent_inputs(monkeypatch: pytest.MonkeyPatc
     assert model["lunch"]["schoolDays"] == [
         {"title": "Sample West", "date": "2025-06-30", "text": "Pasta", "status": "normal"},
     ]
-    assert model["rotation"]["schoolDays"][0]["text"] == "Gym"
+    # That day is a Saturday. The next one with a class follows it.
+    saturday, sunday, monday = model["rotation"]["schoolDays"]
+    assert (saturday["title"], sunday["title"], monday["text"]) == ("No school", "No school", "Gym")
     summer = project_view(policy, "home", {**states, SEASON: "off"}, attributes)
-    for hidden in ("Unselected", "Hidden Period", "Private diagnostic", PICKER, SEASON):
+    for hidden in ("Private diagnostic", PICKER, SEASON):
         assert hidden not in str(model) and hidden not in str(summer)
+    for shown in (model, summer):
+        # The sheets have what the dashboard's own popups have: a school nobody selected, under its
+        # own tab, and a period that the card leaves out, muted.
+        (other,) = [school for school in shown["lunch"]["lunchMenus"]["schools"] if school["title"] == "Unselected School"]
+        assert other == {"title": "Unselected School", "status": "normal", "days": [], "other": True}
+        assert [(row["name"], row.get("quiet")) for row in shown["rotation"]["schoolDays"][2]["classes"]] == [
+            ("Gym", None), ("Hidden Period", True),
+        ]
+        # Home, the week and every summary leave both out.
+        for key, private in (("lunch", "Unselected"), ("rotation", "Hidden Period")):
+            assert private not in str(shown[key]["state"])
+            assert not any(private in row["text"] + row["title"] for row in shown[key]["schoolDays"])
     for changed in ({SEASON: "unknown"}, {SEASON: "unavailable"}, {MENU: "unknown", SCHEDULE: "unavailable"}):
         assert "schoolDays" not in str(project_view(policy, "home", {**states, **changed}, attributes))
     # Out of season the same visible listings stay, marked, without a summary.
@@ -62,4 +76,4 @@ def test_hidden_values_are_absent_even_from_the_compact_summary(monkeypatch: pyt
     ]
     model = project_view(policy, "home", states, attrs)
     assert "Hidden" not in str(model) and "sensor.school_02" not in str(model)
-    assert model["rotation"]["schoolDays"][0]["text"] == "Music"
+    assert [row["text"] for row in model["rotation"]["schoolDays"] if row["text"] != "No classes."] == ["Music"]
