@@ -386,6 +386,15 @@ export function checkIndependent(directory, { controls = false } = {}) {
   return sources
 }
 
+/** A proof build (`svelte-runtime.ts`) works like any other, but it stops the page to report a finding. */
+function checkReleasable(directory) {
+  for (const file of readdirSync(join(directory, 'assets'))) {
+    if (file.endsWith('.js') && readFileSync(join(directory, 'assets', file), 'utf8').includes('__PANEL_SVELTE_PROOF__')) {
+      throw new BundleBudgetError('This is a proof build. Build again without VITE_PANEL_SVELTE_PROOF.')
+    }
+  }
+}
+
 function validateLimit(limit) {
   if (!Number.isSafeInteger(limit) || limit <= 0) throw new BundleBudgetError('Expected a positive packaged byte limit')
 }
@@ -443,6 +452,7 @@ async function main() {
         const mark = process.env.GITHUB_ACTIONS ? '::warning title=Over a size limit::' : 'WARNING: '
         for (const line of excused) console.warn(`${mark}${line} until ${exception.until} (${exception.issue}, ${exception.work})`)
       },
+      () => checkReleasable(output),
       () => console.log(`Independent of the sheets — ${checkIndependent(output, { controls }).join(', ')}`),
     ]) {
       try {
