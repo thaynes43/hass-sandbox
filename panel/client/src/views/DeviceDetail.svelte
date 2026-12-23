@@ -5,7 +5,9 @@
   import { deviceDetails, FAVORITES, kelvin } from '../core/device-details.ts'
   import { now } from '../shell/runtime.ts'
   import { devicePress } from './device-press.ts'
+  import { measured } from '../core/room-history.ts'
   import EntryControls from './EntryControls.svelte'
+  import History from './History.svelte'
   import Slider from './Slider.svelte'
 
   let { entry, controls, adjustments }: { entry: Entry; controls?: DeviceControls; adjustments?: Snippet } = $props()
@@ -207,6 +209,8 @@
     {:else if kind === 'climate' && number('current_humidity', 0, 100) !== null}
       <p class="told">Humidity {percent(number('current_humidity', 0, 100))}</p>
     {/if}
+
+    {#if measured(entry)}<History {entry} hours={24} />{/if}
 
     {#if kind !== 'lock' && !entrance && (pending || note)}<p class="told" class:fault={!pending && note !== 'Scene activated'} role="status">{pending ? 'Updating…' : note}</p>{/if}
   </section>
