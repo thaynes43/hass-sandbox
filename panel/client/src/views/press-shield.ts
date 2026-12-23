@@ -3,7 +3,11 @@ import { OPENING_MS } from '../core/opening.ts'
 let shield: HTMLElement | undefined
 let holders = 0
 
-const swallow = (event: Event) => { event.preventDefault(); event.stopImmediatePropagation() }
+const swallow = (event: Event) => {
+  // A touch that already scrolls cannot be cancelled, and trying it is an error in the console.
+  if (event.cancelable) event.preventDefault()
+  event.stopImmediatePropagation()
+}
 
 /**
  * Covers the page, so a press reaches no control under it and takes no focus. All callers
