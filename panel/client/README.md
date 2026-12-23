@@ -203,8 +203,14 @@ Upcoming automations appear in time order. Hold Board or choose More info
 for the underlying readings. The preview shows what the controller selected.
 The physical display can differ while it sleeps or after a failed write.
 
-Photos follows the published Immich frame. Tap it to see the active filter,
-fetcher status, previous and next fetch times and count when reported.
+Photos follows the published Immich frame. With photo settings enabled, tapping
+the card opens the frame and Immich Fetcher together on a control display.
+The current filter stays at the top of the list with its saved position.
+Tap a filter to edit its source, people, dates, or place. Use Preferences for
+batch size, timing, favorite people, and location aliases. Playback changes
+and explicit fetches apply immediately. Filter and preference edits wait for
+Save changes. The editor loads on demand and stores no settings on the device.
+Other browsers can view the frame without access to the private settings.
 During a brief retry, the previous image can stay visible within the same
 album. A new album clears that image while its own frame loads.
 Timers and Countdown share a single card. Active timers take precedence.
@@ -490,13 +496,28 @@ npm run build:controls
 npm run check:controls
 ```
 
-The bundle check follows the built HTML and Vite dependency graph. The
-provisional limits are 60,000 gzip bytes of initial JS, 15,000 gzip bytes
-of initial CSS and 150,000 gzip bytes across the build. A file leaves the
-initial count only if the graph proves it is reachable exclusively through
-a dynamic import. Each dynamic import's on-demand dependency tree also
-has the JS, CSS and total limits. The [runtime checks](../runtime/README.md)
-verify the resources Chromium actually requests on a cold Home load.
+The bundle check sets the same gzip limits for cold Home and each navigation
+after Home. Each can load up to 60,000 bytes of JS, 15,000 bytes of CSS and
+150,000 bytes in total. The check follows the built HTML, scripts, preloads,
+stylesheets and Vite manifest. It reserves unproven files on Home. If the
+manifest lacks a reachable JS entry, Home carries the whole build.
+
+Each loader counts its targets together with their eager dependencies, once
+per file. For example, a sheet that imports Home does not trigger all the
+other sheets. Only Home's eager dependencies count as already loaded. Each
+navigation pays for shared lazy files even if another navigation could have
+cached them. Imports in the same loader branch count together. This static
+check cannot infer every runtime interaction between separate callbacks.
+The [runtime checks](../runtime/README.md) verify Chromium's cold Home requests.
+
+The checker also reports the whole packaged output, including every file
+once. The viewer package ceiling is 150,000 gzip bytes. The controls build
+has a separate 170,000 byte package ceiling to include the Photos editor.
+Its JS and styles load only when Photos is opened on a control display.
+The default package ceiling for other callers stays at 150,000 gzip bytes. The CLI accepts
+`--packaged-limit=BYTES` and the Node API accepts
+`checkBundle(directory, { packagedLimit: bytes })`. This setting applies
+only to the package. The Home and navigation limits stay fixed.
 
 Tests use a mock transport and Node's fake timers. No test opens a socket,
 starts a browser or reads the clock.

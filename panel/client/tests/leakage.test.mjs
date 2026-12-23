@@ -25,7 +25,7 @@ function fixture(t) {
     write,
     remove: (name) => rmSync(join(cwd, name), { recursive: true, force: true }),
     link: (name, target) => symlinkSync(target, join(cwd, name)),
-    run: () => spawnSync(process.execPath, [cli], { cwd, encoding: 'utf8' }),
+    run: (...args) => spawnSync(process.execPath, [cli, ...args], { cwd, encoding: 'utf8' }),
   }
 }
 
@@ -38,6 +38,20 @@ test('checks tracked source and built files, while ignoring untracked source', (
   assert.equal(status, 0)
   assert.match(stdout, /source files 2, bundle files 2/)
   assert.equal(stderr, '')
+})
+
+test('the CLI reports each load and the packaged total even when the package exceeds its limit', (t) => {
+  const input = fixture(t)
+  input.write('dist/assets/main.js', 'export const open = () => import("./sheet.js")')
+  input.write('dist/assets/sheet.js', 'export {}')
+  const { status, stdout, stderr } = input.run('--packaged-limit=1')
+  assert.equal(status, 1)
+  assert.match(stdout, /Home gzip bytes — JS \d+, CSS 0, total \d+/)
+  assert.match(stdout, /On-demand gzip bytes — assets\/sheet.js, JS \d+, CSS 0, total \d+/)
+  assert.match(stdout, /Packaged gzip bytes — JS \d+, CSS 0, total \d+ \(limit 1\)/)
+  assert.match(stderr, /Packaged bundle total is/)
+  assert.equal(input.run('--packaged-limit=150000').status, 0)
+  assert.equal(input.run('--packaged-limit=NaN').status, 1)
 })
 
 for (const [label, file, content, category] of [
