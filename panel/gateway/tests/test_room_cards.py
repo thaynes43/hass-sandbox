@@ -9,7 +9,8 @@ import pytest
 
 from panel_gateway.connected import _ROOM_CARDS, VIEW_IDS, load_policy, project_view
 from panel_gateway.room_exterior import ROOMS as EXTERIOR_ROOMS
-from panel_gateway.room_facts import glance_fact
+from panel_gateway.room_facts import glance_fact, glance_words
+from panel_gateway.room_icons import room_icon
 from panel_gateway.room_main import ROOMS as MAIN_ROOMS
 from panel_gateway.room_upstairs import ROOMS as UPSTAIRS_ROOMS
 from tests.fakes import settle
@@ -86,6 +87,11 @@ def test_exact_cards_keep_keys_order_scope_and_empty_sections(view_id: str) -> N
         }
         if (fact := glance_fact(view_id, domain, entity)) is not None:
             expected["glanceLabel"], expected["glanceOrder"] = fact
+            words = glance_words(view_id, entity)
+            assert words is not None
+            expected["glanceText"] = words.phrase
+        if (icon := room_icon(view_id, entity)) is not None:
+            expected["icon"] = icon
         if entity == "fan.primary_bedroom_fan_fan":
             expected["iconSwitch"] = True
         assert row == expected
