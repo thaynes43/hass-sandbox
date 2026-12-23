@@ -129,6 +129,29 @@ async function board(wall) {
   })
 }
 
+/** An answer the sheet cannot draw, such as an automation without its fields, costs that sheet its content and nothing else. */
+async function faultyBoard(wall) {
+  const { id, page } = wall
+  const rev = 'a'.repeat(24)
+  await checkCard(wall, 'board', 'board', () => ({
+    board: { rev, source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false }, grants: ['schedule'],
+    autos: [{ auto: 'rotation', name: 'Synthetic rotation', rev, on: false, settings: { rotation_floor_minutes: 5 } }],
+  }), async () => {
+    const cards = page.locator('.home-layer [data-testid^="group-"]')
+    const before = await cards.count()
+    assert.ok(before > 5, 'Home is behind the sheet')
+    await button(id('board-tabs'), 'Automations').tap()
+    await button(id('board-automations'), 'Synthetic rotation settings').tap()
+    const fault = id('detail').getByRole('alert')
+    await fault.getByText('Everything else keeps working.').waitFor()
+    assert.equal(await cards.count(), before, 'every card of Home stays')
+    assert.equal(await page.locator('.home-layer [role="alert"]').count(), 0)
+    await fault.getByRole('button', { name: 'Try again' }).tap()
+    await button(id('board-tabs'), 'Automations').waitFor()
+    assert.equal(await fault.count(), 0)
+  })
+}
+
 async function countdown(wall) {
   const { id } = wall
   const revision = 'a'.repeat(24)
@@ -992,6 +1015,7 @@ async function health(wall) {
 
 async function homeCards(wall, spectator, send) {
   await board(wall)
+  await faultyBoard(wall)
   await countdown(wall)
   await timer(wall, spectator, send)
   await alarm(wall, spectator, send)
