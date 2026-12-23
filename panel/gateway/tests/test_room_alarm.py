@@ -15,7 +15,14 @@ from panel_gateway.lan_controls import compile_lan_controls
 from panel_gateway.policy import LAST_CHANGED_MARKER
 from panel_gateway.server import create_app
 from tests.harness import ORIGIN, async_test, of_type
-from tests.test_lan_controls import FIRST, READER, SECOND, LanHarness, approval, identities
+from tests.test_lan_controls import (
+    FIRST,
+    READER,
+    SECOND,
+    LanHarness,
+    approval,
+    identities,
+)
 from tests.test_room_device_policy import OTHER, ROOM, binding
 
 TIMERS = {n: f"timer.kitchen_timer_{n}" for n in (1, 2, 3)}
@@ -42,8 +49,8 @@ class Alarms(LanHarness):
         self.app = create_app(self.gateway)
         if enabled:
             mount_card_actions(self.app, self.gateway, {"timer": timer_actions})
-        for n in TIMERS:
-            self.ha.states.update({TIMERS[n]: "idle", RINGS[n]: "on" if n == 2 else "off", NAMES[n]: "Private label"})
+        for n, timer in TIMERS.items():
+            self.ha.states.update({timer: "idle", RINGS[n]: "on" if n == 2 else "off", NAMES[n]: "Private label"})
         self.ha.last_changed[RINGS[2]] = START
 
 

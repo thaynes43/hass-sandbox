@@ -185,7 +185,7 @@ def _transition(raw: object) -> _Transition | None:
     if before not in states or after not in states:
         return None
     elapsed = raw.get("previous_state_duration_s")
-    seconds = int(elapsed) if type(elapsed) in (int, float) and 1 <= elapsed <= 31_536_000 else None
+    seconds = int(elapsed) if (type(elapsed) is int or type(elapsed) is float) and 1 <= elapsed <= 31_536_000 else None
     return _Transition(stamp, name, before, after, seconds)
 
 

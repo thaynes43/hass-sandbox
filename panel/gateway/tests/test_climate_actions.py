@@ -222,6 +222,7 @@ def test_recheck_mode_capabilities_targets_floor_grant_and_epoch_at_dispatch() -
         ctx.states[entity] = "heat_cool"
         ctx.attributes[entity]["hvac_modes"] = ["heat_cool", "heat", "off", "fan_only"]
     request = mode_request(ctx, "heat")
+    overrides: dict[str, Any]
     for overrides in (
         {"action": "auto"}, {"action": "heat_cool"}, {"action": "fan_only"}, {"action": "cool"},
         {"action": "lowUp"}, {"action": []}, {"temperature": 70}, {"op": "range"}, {"key": FIRST},

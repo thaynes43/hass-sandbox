@@ -18,7 +18,14 @@ from panel_gateway.lan_controls import LanControls, compile_lan_controls
 from panel_gateway.room_power import item_key
 from tests.fakes import PanelClient, settle
 from tests.harness import ORIGIN, async_test, of_type
-from tests.test_lan_controls import FIRST, READER, SECOND, LanHarness, approval, identities
+from tests.test_lan_controls import (
+    FIRST,
+    READER,
+    SECOND,
+    LanHarness,
+    approval,
+    identities,
+)
 from tests.test_room_device_policy import FAN, LAMP, ROOM, binding, grant
 
 PATH = "/assets/card-actions"
