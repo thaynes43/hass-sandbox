@@ -23,6 +23,7 @@ from panel_gateway.config import DisplayIdentity, GatewayConfig, token_digest
 from panel_gateway.connected import (
     ConnectedFeature,
     checker_prefix,
+    kitchen_alarm_pairs,
     overlay_checker_rows,
 )
 from panel_gateway.policy import (
@@ -138,6 +139,8 @@ class Gateway:
                 "paused", "interval_seconds", "pause_auto_resume_s",
             }
         self._home_players: frozenset[str] = frozenset()
+        self._alarm_pairs = kitchen_alarm_pairs(policy) if config.card_actions else ()
+        self._alarm_entities = frozenset(entity for _, timer, indicator in self._alarm_pairs for entity in (timer, indicator))
         changed = config.policy.last_changed_entities
         if config.card_actions:
             from panel_gateway.music_actions import TARGETS
@@ -226,8 +229,7 @@ class Gateway:
 
     def scope(self) -> frozenset[str]:
         """Entities the authorised, active views of connected displays need right now."""
-        policy = self.config.policy
-        scope = frozenset(e for s in self._sessions if s.view_id is not None for e in policy.view_entities(s.view_id))
+        scope = frozenset(e for s in self._sessions if s.view_id is not None for e in s._view_scope())
         if self._home_players and self.config.lan_controls is not None and any(
             s.view_id == "home" and not s._closed and s.identity.profile_id == s.profile.profile_id == "lan-room-controls"
             for s in self._sessions
@@ -512,10 +514,38 @@ class Session:
         else:
             raise p.ProtocolError("unexpected_hello")
 
+    def _room_alarms(self) -> bool:
+        """A shared upstream subscription never confers access on another display."""
+        return (
+            bool(self.gw._alarm_pairs) and not self._closed and self.gw.config.lan_controls is not None
+            and self.identity.profile_id == self.profile.profile_id == "lan-room-controls"
+            and self.view_id is not None and self.view_id.startswith("rooms/")
+            and self._view_allowed(self.view_id) and self._view_allowed("home")
+        )
+
+    def _view_scope(self) -> frozenset[str]:
+        assert self.view_id is not None
+        scope = self.gw.config.policy.view_entities(self.view_id)
+        return scope | self.gw._alarm_entities if self._room_alarms() else scope
+
     def _scope_ready(self) -> bool:
         """HA has sent the first event for every entity the current view reads, on this connection."""
+        return self.gw.upstream.scope_ready(self._view_scope())
+
+    def _project(self) -> dict[str, Any]:
         assert self.view_id is not None
-        return self.gw.upstream.scope_ready(self.gw.config.policy.view_entities(self.view_id))
+        model = self.gw.project(self.view_id)
+        if self.ready and self._room_alarms():
+            states = self.gw.upstream.states
+            ringing = [
+                slot for slot, timer, indicator in self.gw._alarm_pairs
+                if states.get(timer) == "idle" and states.get(indicator) == "on"
+            ]
+            if ringing:
+                # Reserved camelCase key outside the binding ID alphabet.
+                # No timer names, command tickets or Home grants enter a room.
+                model["ringingSlots"] = ringing
+        return model
 
     def _view_allowed(self, view_id: str) -> bool:
         return p.valid_view_id(view_id) and view_id in self.gw.config.policy.views and view_id in self.profile.views
@@ -542,7 +572,7 @@ class Session:
         self.generation = upstream.generation
         self.ready = self._scope_ready()
         self.seq = 0
-        self.model = self.gw.project(self.view_id)
+        self.model = self._project()
         await self._send(
             p.snapshot(
                 self.request_id,
@@ -622,7 +652,7 @@ class Session:
                 return  # never diff onto a snapshot taken before the scope was initialised
             if self.generation != self.gw.upstream.generation or not self._scope_ready():
                 return  # nor from a cache this snapshot's scope and generation do not cover
-            new = self.gw.project(self.view_id)
+            new = self._project()
             changes = {k: v for k, v in new.items() if self.model.get(k) != v or k not in self.model}
             removed = sorted(k for k in self.model if k not in new)
             if not changes and not removed:
