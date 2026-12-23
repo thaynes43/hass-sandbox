@@ -90,6 +90,8 @@ additional events. All test events are made up.
   marks the reading now. Open the card for the wind, the next 24 hours and every
   forecast day. A source that reports no chance of rain shows the amount instead.
   Without a daily feed the current reading stands alone in the same large layout.
+  Weather that has not been updated for three hours says since when, and loses
+  the ring, because its reading is no longer the one now.
 - Calendar matches each forecast to its date in the week view. A day without a
   forecast keeps its usual date heading. Multiple sources retain their labels.
 - Movies shows up to 20 distinct releases per category from theaters, the movie and show libraries
@@ -309,8 +311,13 @@ Open, Privacy, Close. The gateway links a scene to its shade with `shade`,
 `shadeOrder` and `shadeAction`. A single shade has open, stop and close. A
 speaker has play or pause and a volume button, which turns the tile into a volume
 slider until it is tapped again or left alone for 8 s. A display sees only the
-buttons it was granted. A tap activates any other granted scene. On the Front Yard map a tap
-toggles a granted light. The header shows up to twelve facts with fixed labels and order when
+buttons it was granted. A tap activates any other granted scene.
+The Front Yard map fills its sheet. A tap toggles a granted light and a hold
+opens its details. An unlit light is a pale symbol on a dark disc, a lit one a
+colored disc with a ring for its level, and a missing one a dashed ring with a
+slash. List shows the named tiles beside the map. While the picture loads the
+markers keep their places. After 2.5 seconds without one the list replaces them.
+The header shows up to twelve facts with fixed labels and order when
 the gateway matches the room's bindings. Values come from the same entries
 as the banks. Missing readings keep their place as unknown or unavailable.
 Rooms without matching facts keep their summary of available readings.
@@ -561,9 +568,11 @@ cannot load it, so `runtime.ts` watches for a failed script of any view and
 hands it to the same watcher. The watcher reads `version.json` at once, and
 every 5 seconds while the server does not answer. When it answers, the page
 reloads by the rules above, with one difference: it waits for 2 seconds without
-a touch instead of 60 when no sheet, picker or arrangement is open. The next tap
-then opens the card. The same limit of four spaced reloads applies, and a page
-that ran for half an hour starts again at one. A file that is cut off halfway
+a touch or a key instead of 60 when no sheet, picker or arrangement is open. The
+next tap then opens the card. If the file fails again after each reload, the
+reloads come after about 2, 120, 240 and 480 seconds. The page then stays for
+half an hour and starts the same series again, for as long as the file is
+missing and someone opens a card that needs it. A file that is cut off halfway
 is not seen, because the browser reports it as delivered.
 
 ## Checks

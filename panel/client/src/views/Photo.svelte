@@ -4,7 +4,8 @@
   import { route, session, themeOpen } from '../shell/runtime.ts'
 
   // An illustration (`art`) or the yard background. The photo frame has its own carousel.
-  let { revision, art, yard, queue }: { revision: string; art?: boolean; yard?: boolean; queue?: PosterQueue } = $props()
+  // `keep` leaves the previous picture up until the next one is here.
+  let { revision, art, yard, keep, queue }: { revision: string; art?: boolean; yard?: boolean; keep?: boolean; queue?: PosterQueue } = $props()
   const live = session.state
   const active = $derived(yard ? $route.slug === 'front-yard' : $route.kind === 'home')
   const current = $derived(!$live.denied && !$live.stale && $live.available &&
@@ -46,7 +47,7 @@
     if (owned && path === shownSource) return
     // An illustration belongs to one caption. Never show the previous
     // artwork under the next caption while its request is in flight.
-    show(null)
+    if (!keep) show(null)
     if ($themeOpen) return
     const controller = new globalThis.AbortController()
     const signal = controller.signal

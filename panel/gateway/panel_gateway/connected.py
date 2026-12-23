@@ -69,7 +69,13 @@ from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from panel_gateway.art_reference import IDLE_KEY, IDLE_URL_KEY
+from panel_gateway.art_reference import (
+    ART_KEY,
+    COVER_KEYS,
+    IDLE_KEY,
+    IDLE_URL_KEY,
+    shown_cover,
+)
 from panel_gateway.board_frame import valid_frame
 from panel_gateway.board_status import BOARD_FIELDS, board_status
 from panel_gateway.checker_rows import ATTRIBUTE as _CHECKER_KEY
@@ -241,6 +247,7 @@ _MOVIE_PUBLISHER = "sensor.media_dashboard_status"
 # PhotoFrameViewerApp publishes this sensor with state "playing" or "paused" and the
 # album title it shows as displaying_filter_name (OP1256). Only that key is retained.
 _PHOTO_PUBLISHER = "sensor.wall_display_photo_frame_status"
+_MUTED_KEY = "is_volume_muted"  # server-only: Home's speaker card says when the sound is off
 _PHOTO_FILTER_KEY = "displaying_filter_name"
 _PHOTO_STATES = frozenset({"playing", "paused"})
 _PHOTO_FILTER_UNITS = 80  # UTF-16 code units; longer names are dropped, never truncated.
@@ -324,6 +331,7 @@ class ConnectedFeature(FeatureSpec):
     room_card: tuple[str, str, int] | None = None
     icon_switch: bool = False
     shade_preset: tuple[str, int, str] | None = None
+    speaker_card: bool = False
 
     def value(self, states: Mapping[str, str], attributes: Attributes | None = None) -> dict[str, Any] | None:
         if self.group == "lunch" and self.kind in ("input_text", "binary_sensor"):
@@ -482,6 +490,12 @@ class ConnectedFeature(FeatureSpec):
                 # OP1327: a row with an approved poster gains an opaque ``art``; the path stays here.
                 result["movieRows"] = art_rows(movies)
                 result["movieCategories"] = list(movies.reported)
+        if self.speaker_card and state is not None:
+            reported = (attributes or {}).get(self.entity, {})
+            if reported.get(_MUTED_KEY) is True:
+                result["muted"] = True
+            if state in ("playing", "paused", "buffering") and (cover := shown_cover(self.entity, reported)):
+                result[ART_KEY] = photo_revision(cover)  # opaque, like every other picture
         if season == "off":
             result["schoolOut"] = True
         if days:
@@ -686,6 +700,14 @@ def kitchen_alarm_pairs(policy: Policy) -> tuple[tuple[int, str, str], ...]:
     )
 
 
+def lock_helpers(policy: Policy) -> dict[str, str]:
+    """The request helper of each entry lock that Home binds one for. They are no items of any view."""
+    return {
+        feature.entity: feature.pending_helper for feature in policy.features.values()
+        if isinstance(feature, ConnectedFeature) and feature.pending_helper is not None
+    }
+
+
 def home_lock_counts(policy: Policy) -> tuple[int, int, int]:
     """How many entry locks Home binds, how many of them have their request helper, and how many exist."""
     home = policy.views.get("home")
@@ -747,6 +769,7 @@ def load_policy(data: object) -> Policy:
         raise PolicyError("policy_views")
     features: dict[str, ConnectedFeature] = {}
     views: dict[str, ViewSpec] = {}
+    withheld: dict[str, str] = {}  # Bound helpers that belong to a lock, by item id.
     for view_id in VIEW_IDS:
         items = views_data[view_id]
         if not isinstance(items, list) or not items or len(items) > MAX_ITEMS_PER_VIEW:
@@ -760,10 +783,16 @@ def load_policy(data: object) -> Policy:
             and len(lock_entities) == len(_ENTRY_LOCK_EXPECTATIONS)
             and set(lock_entities) == _ENTRY_LOCK_EXPECTATIONS.keys()
         )
-        lock_helpers = {f.entity for f in declared if f.group == "locks" and f.kind == "input_select"}
         selectors = [f.entity for f in declared if f.kind == "input_text" and f.group == "lunch"]
         seasons = [f.entity for f in declared if f.kind == "binary_sensor" and f.group == "lunch"]
         bound = Counter(f.entity for f in declared)
+        # A helper belongs to its lock. It is read beside the view, so HA can neither keep the
+        # view from opening by refusing it nor show it as a card of its own.
+        helpers = {
+            f.entity for f in declared
+            if view_id == "home" and f.group == "locks" and f.kind == "input_select" and bound[f.entity] == 1
+            and any(_ENTRY_LOCK_PENDING.get(lock) == f.entity for lock in lock_entities)
+        }
         # The current spa sensor takes precedence only if this room binds it.
         # A duplicate current binding fails the same uniqueness check as any room fact.
         use_current_spa = view_id == "rooms/back-yard" and _BACK_YARD_SPA_ENTITY in bound
@@ -794,19 +823,18 @@ def load_policy(data: object) -> Policy:
                         {"paused", IDLE_URL_KEY} if feature.group == "notifications" else set()
                     ),
                 )
+            if view_id == "home" and feature.group == "music" and feature.kind == "media_player":
+                feature = replace(feature, speaker_card=True, attributes=feature.attributes | {_MUTED_KEY, *COVER_KEYS})
             if view_id == "home" and feature.group == "garage" and feature.kind == "cover":
                 feature = replace(feature, last_changed=True)  # OP1043 H4p: Home garage covers only
-            if view_id == "home" and feature.group == "locks":
+            if view_id == "home" and feature.group == "locks" and (helper := _ENTRY_LOCK_PENDING.get(entity)) is not None:
                 # A missing lock takes only the "normally unlocked" mark from the others, so that the
                 # card cannot say all is well for three doors. Each keeps its own request and error.
-                if (helper := _ENTRY_LOCK_PENDING.get(entity)) is not None:
-                    feature = replace(
-                        feature, last_changed=True,
-                        expect_unlocked=entry_locks_match and _ENTRY_LOCK_EXPECTATIONS[entity] == "unlocked",
-                        pending_helper=helper if helper in lock_helpers and bound[helper] == 1 else None,
-                    )
-                elif entity in _ENTRY_LOCK_PENDING.values():
-                    feature = replace(feature, last_changed=True)  # Dates the request, never sent.
+                feature = replace(
+                    feature, last_changed=True,
+                    expect_unlocked=entry_locks_match and _ENTRY_LOCK_EXPECTATIONS[entity] == "unlocked",
+                    pending_helper=helper if helper in helpers else None,
+                )
             if view_id == "home" and feature.group == "movies" and feature.entity == _MOVIE_PUBLISHER:
                 feature = replace(feature, attributes=feature.attributes | {"categories"})
             if view_id == "home" and feature.group == "photos" and feature.entity == _PHOTO_PUBLISHER:
@@ -819,8 +847,11 @@ def load_policy(data: object) -> Policy:
                 feature = replace(feature, attributes=feature.attributes | {_BOARD_FRAME_KEY, *BOARD_FIELDS})
             if view_id == "home" and feature.group == _CHECKER_GROUP and feature.entity == _CHECKER_PUBLISHER:
                 feature = replace(feature, attributes=feature.attributes | {_CHECKER_KEY})  # OP1329
-            if feature.key in features:
+            if feature.key in features or feature.key in withheld:
                 raise PolicyError("duplicate_id")
+            if entity in helpers:
+                withheld[feature.key] = entity
+                continue
             features[feature.key] = feature
             keys.append(feature.key)
         shades = {features[key].entity: key for key in keys if bound[features[key].entity] == 1}
@@ -835,7 +866,7 @@ def load_policy(data: object) -> Policy:
     }
     if any(f.entity in private_inputs and f.group != "lunch" for f in features.values()):
         raise PolicyError("private_input")
-    entity_ids = {f.entity for f in features.values()}
+    entity_ids = {f.entity for f in features.values()} | set(withheld.values())
     if any(f.label in entity_ids for f in features.values()):
         raise PolicyError("item_label")
     profiles = {PROFILE_ID: Profile(PROFILE_ID, frozenset(views))}

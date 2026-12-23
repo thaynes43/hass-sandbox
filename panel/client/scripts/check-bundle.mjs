@@ -293,6 +293,35 @@ function measureBundle(directory) {
   return { js: initial.js, css: initial.css, total: packaged.total, initial, packaged, assets, initialFiles, lazyFiles, onDemand }
 }
 
+/**
+ * Source modules that must load when a sheet's file does not, with the build
+ * they are in. Each may load Home and these shared files, and nothing else. A
+ * module without a manifest row of its own was merged into another file.
+ */
+const independent = {
+  both: ['src/views/Theme.svelte', 'src/views/Diagnostics.svelte'],
+  controls: ['src/views/TimerAlarm.svelte', 'src/core/timer-chime.ts'],
+}
+const sharedFiles = ['index', 'rolldown-runtime', 'common', 'chime']
+
+export function checkIndependent(directory, { controls = false } = {}) {
+  const manifest = JSON.parse(readFileSync(join(directory, manifestFile), 'utf8'))
+  const sources = controls ? [...independent.both, ...independent.controls] : independent.both
+  for (const source of sources) {
+    if (!manifest[source]) throw new BundleBudgetError(`${source} has no file of its own`)
+    const needed = new Set([source])
+    for (const key of needed) {
+      const row = manifest[key]
+      if (!row) throw new Error('Missing bundle manifest entry')
+      if (key !== source && !sharedFiles.includes(row.name)) {
+        throw new BundleBudgetError(`${source} needs the file "${row.name}", so it fails when that file does`)
+      }
+      for (const next of row.imports ?? []) needed.add(next)
+    }
+  }
+  return sources
+}
+
 function validateLimit(limit) {
   if (!Number.isSafeInteger(limit) || limit <= 0) throw new BundleBudgetError('Expected a positive packaged byte limit')
 }
@@ -306,10 +335,11 @@ export function checkBundle(directory, { packagedLimit = defaultPackagedLimit } 
 
 async function main() {
   const { checkLeakage } = await import('./check-leakage.mjs')
-  let output, packagedLimit
+  let output, packagedLimit, controls
   try {
     const { values } = parseArgs({ options: { controls: { type: 'boolean' }, 'packaged-limit': { type: 'string' } } })
-    output = values.controls ? 'dist-controls' : 'dist'
+    controls = values.controls ?? false
+    output = controls ? 'dist-controls' : 'dist'
     packagedLimit = Number(values['packaged-limit'] ?? defaultPackagedLimit)
     validateLimit(packagedLimit)
   } catch {
@@ -340,6 +370,7 @@ async function main() {
     }
     console.log(`Packaged gzip bytes — JS ${packaged.js}, CSS ${packaged.css}, total ${packaged.total} (limit ${packagedLimit})`)
     enforce(proof, packagedLimit)
+    console.log(`Independent of the sheets — ${checkIndependent(output, { controls }).join(', ')}`)
     return 0
   } catch (error) {
     console.error(error instanceof BundleBudgetError ? error.message : 'Bundle size check failed')

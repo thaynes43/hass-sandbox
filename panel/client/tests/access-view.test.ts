@@ -565,3 +565,11 @@ test('only the three known requests on a readable Home lock are believed', () =>
   const [cover] = entriesOf({ door: { ...raw('cover', 'closed', { device_class: 'garage' }, 'garage'), pending: 'error' } }, 'garage')
   assert.equal(cover.pending, undefined)
 })
+
+test('a room page reads the same request beside its own lock', () => {
+  const [row] = readView('rooms/entrance', { z01: { ...raw('lock', 'locked', {}, 'doors', 'Sample door'), pending: 'unlocking', expectUnlocked: true } }).entries
+  assert.equal(row.pending, 'unlocking')
+  assert.equal(describe(row, NOW).value, 'Unlocking')
+  assert.equal(row.state, 'locked')
+  assert.equal(row.expectUnlocked, undefined, 'only Home knows what the whole house expects')
+})

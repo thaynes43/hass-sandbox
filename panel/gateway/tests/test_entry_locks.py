@@ -15,6 +15,7 @@ from panel_gateway import connected
 from panel_gateway.connected import load_policy, project_view
 from panel_gateway.entry_locks import FAILURE_LIMIT, REQUEST_LIMIT
 from panel_gateway.gateway import Gateway
+from panel_gateway.policy import PolicyError
 from panel_gateway.server import create_app
 from tests.harness import Harness, async_test
 from tests.test_connected import _item, binding
@@ -247,7 +248,7 @@ async def test_displays_learn_of_the_failure_without_a_new_event(house: dict[str
         for client in clients.values():
             client.drain()
         sent: dict[str, list[object]] = {view: [] for view in views}
-        for _ in range(int(REQUEST_LIMIT) + 61):
+        for _ in range(int(REQUEST_LIMIT) + 1):
             for view, client in clients.items():
                 for message in await home.h.tick(client, 0.5, step=0.5):
                     if message["type"] == "diff" and views[view] in message["changes"]:
@@ -386,6 +387,75 @@ async def test_a_missing_or_renamed_lock_leaves_the_other_three_their_requests(
             assert all("expectUnlocked" not in row for row in model.values())
 
 
-def test_the_upstream_dates_only_the_entry_locks_and_their_helpers(house: dict[str, Any]) -> None:
+def test_the_upstream_dates_only_the_entry_locks_and_no_view_depends_on_a_helper(house: dict[str, Any]) -> None:
     house["views"]["home"] += [_item("other_gate", _OTHER_LOCK, "locks")]
-    assert load_policy(house).last_changed_entities == {*_LOCKS, *_HELPERS}
+    policy = load_policy(house)
+    assert policy.last_changed_entities == {*_LOCKS}
+    assert not policy.entity_ids & {*_HELPERS}
+    assert connected.lock_helpers(policy) == dict(zip(_LOCKS, _HELPERS, strict=True))
+    assert connected.home_lock_counts(policy) == (4, 4, 4)
+    # A helper without its lock stays the plain item it was bound as.
+    house["views"]["home"] = [item for item in house["views"]["home"] if item["entity"] != _LOCKS[0]]
+    assert load_policy(house).entity_ids & {*_HELPERS} == {_HELPERS[0]}
+    house["views"]["home"][-1]["id"] = "asked_1"  # an id that a paired helper already has
+    with pytest.raises(PolicyError, match="duplicate_id"):
+        load_policy(house)
+
+
+@pytest.mark.parametrize("how", ["refused", "missing", "silent"])
+@async_test
+async def test_no_view_waits_for_the_request_helpers(
+    house: dict[str, Any], how: str, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home = House(house, ask_a="unlocking")
+    ha, answer = home.h.ha, home.h.ha.handle
+    asked: list[list[str]] = []
+
+    def handle(conn: Any, message: dict[str, Any]) -> None:
+        ids = message.get("entity_ids") or []
+        if message.get("type") != "subscribe_entities" or not {*ids} & {*_HELPERS}:
+            return answer(conn, message)
+        asked.append(ids)
+        if how == "refused":
+            conn.push({"id": message["id"], "type": "result", "success": False, "error": {"code": "unauthorized"}})
+        elif how == "missing":
+            answer(conn, message)
+
+    monkeypatch.setattr(ha, "handle", handle)
+    if how == "missing":
+        for helper in _HELPERS:
+            del ha.states[helper]
+    rows = {"home": "locks_gate_0", "rooms/driveway-garage": "driveway_gate", "rooms/entrance": "entrance_gate"}
+    with caplog.at_level(logging.WARNING):
+        async with home.h as h:
+            client = await h.client(view="home")
+            for number, (view, key) in enumerate(rows.items()):
+                if number:
+                    await client.send({"type": "view", "viewId": view, "requestId": f"view-{number}"})
+                await h.clock.advance(0)
+                snapshot = [m for m in client.drain() if m["type"] == "snapshot"][-1]
+                assert snapshot["available"] is True, view
+                assert snapshot["model"][key]["state"] == ("unlocked" if view == "rooms/entrance" else "locked")
+                assert "pending" not in snapshot["model"][key]
+            await home.wait(180)
+            assert h.gateway.upstream.available and h.gateway.upstream.reconnects == 0
+            assert len(ha.connections) == 1 and asked == [sorted(_HELPERS)], "asked once, and never again"
+            assert not any(set(ids or ()) & {*_HELPERS} for ids in ha.subscriptions if ids not in asked)
+            assert home.row("d", "rooms/entrance") == ("unlocked", None)
+    noted = [record.getMessage() for record in caplog.records if "lock" in record.getMessage()]
+    assert noted == ["Home locks: 4 with a pending helper, 4 of them no longer reported"]
+
+
+@async_test
+async def test_the_helpers_are_read_only_while_a_lock_is_on_a_screen(house: dict[str, Any]) -> None:
+    async with at_home(house) as home:
+        upstream, client = home.h.gateway.upstream, home.h.clients[0]
+        assert sorted(_HELPERS) in home.h.ha.active_scopes()
+        await home.say(ask_b="unlocking")
+        for number, (view, read) in enumerate((("rooms/entrance", True), ("rooms/primary", False), ("rooms/driveway-garage", True))):
+            await client.send({"type": "view", "viewId": view, "requestId": f"view-{number}"})
+            await home.wait(1)
+            assert client.close_code is None
+            assert (sorted(_HELPERS) in home.h.ha.active_scopes()) is read, view
+            assert bool(upstream.optional) is read
+        assert home.row("b", "rooms/driveway-garage") == ("locked", "unlocking"), "it is still the same request"

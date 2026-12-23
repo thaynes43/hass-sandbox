@@ -120,58 +120,37 @@ const source = readFileSync(join(client, VIEW), 'utf8')
 const core = readFileSync(join(client, CORE), 'utf8')
 const ast = parse(source, { filename: VIEW, modern: true })
 
-test('the board only delegates actions to the gated music component and has no picture, timer or network', () => {
+test('the board shows one player and leaves every action to the gated controls', () => {
   const elements = new Set<string>()
-  const attributes = new Set<string>()
   const tags = new Set<string>()
   const components: string[] = []
   walk(ast.fragment, (node) => {
     if (node.type === 'Component') components.push(String(node.name))
     else if (node.type === 'RegularElement') elements.add(String(node.name))
-    else if (node.type === 'Attribute') attributes.add(String(node.name))
-    else if (node.type) tags.add(node.type)
+    else if (node.type && node.type !== 'Attribute') tags.add(node.type)
   })
   assert.deepEqual([...elements].sort(), ['article', 'div', 'h2', 'p', 'span'])
-  assert.deepEqual([...attributes].sort(), ['board', 'class', 'data-state', 'data-testid', 'data-tone', 'entry'])
-  assert.deepEqual(components, ['MusicControls'])
+  assert.deepEqual(components, ['Icon', 'Photo', 'MusicControls'])
   assert.match(source, /\{#if import\.meta\.env\.VITE_PANEL_CONTROLS === '1'\}\s*<MusicControls \{entry\} \{board\} \/>\s*\{:else\}\s*\{@render board\(entry\)\}/)
   for (const type of ['OnDirective', 'BindDirective', 'UseDirective', 'HtmlTag', 'SvelteElement', 'StyleDirective', 'EachBlock']) {
     assert.ok(!tags.has(type), type)
   }
-  assert.match(source, /<article class="card board" data-testid="detail-\{entry\.key\}" data-tone=\{playing\.tone\}>\s*<h2 class="ell">\{shown\.label\}<\/h2>/)
-  assert.equal(source.match(/data-testid="now-playing"/g)?.length, 1)
   assert.match(source, /<div class="now" data-testid="now-playing" data-state=\{playing\.status\}>/)
-  assert.match(source, /let \{ entry \}: \{ entry: Entry \} = \$props\(\)/)
-  const script = source.slice(0, source.indexOf('</script>'))
-  assert.deepEqual([...script.matchAll(/from '([^']+)'/g)].map((match) => match[1]),
-    ['../core/now-playing.ts', '../core/view-model.ts', 'svelte', './MusicControls.svelte'])
   assert.deepEqual([...core.matchAll(/from '([^']+)'/g)].map((match) => match[1]), ['./view-model.ts'])
   for (const text of [source, core]) {
-    assert.doesNotMatch(text, /shell\/|runtime|fetch|WebSocket|setTimeout|setInterval|requestAnimationFrame|addEventListener|Date\.now|new Date/)
+    assert.doesNotMatch(text, /shell\/runtime|fetch|WebSocket|setTimeout|setInterval|requestAnimationFrame|addEventListener|Date\.now|new Date/)
     assert.doesNotMatch(text, /callService|\.command\(|\$effect|\$state|onMount|onclick|href=|https?:|url\(|entity_picture|<img|<button|<input/)
   }
 })
 
-test('the title and artist are only rendered when there is one, and long text is cut inside the board', () => {
-  assert.match(source, /\{#if playing\.title\}\s*<p class="track clamp2">\{playing\.title\}<\/p>\s*\{\/if\}/)
-  assert.match(source, /\{#if playing\.artist\}\s*<p class="artist ell">\{playing\.artist\}<\/p>\s*\{\/if\}/)
-  assert.match(source, /\{#if playing\.volume\}\s*<p class="volume"><span class="muted">Volume<\/span> \{playing\.volume\}<\/p>\s*\{\/if\}/)
-  assert.match(source, /<p class="state ell">\{playing\.state\}<\/p>/)
-  const style = postcss.parse(ast.css?.content.styles ?? '')
-  const rules = new Map<string, Record<string, string>>()
-  style.walkRules((rule) => {
-    const found: Record<string, string> = rules.get(rule.selector.replace(/\s+/g, ' ')) ?? {}
-    rule.walkDecls((declaration) => void (found[declaration.prop] = declaration.value))
-    rules.set(rule.selector.replace(/\s+/g, ' '), found)
-  })
-  assert.equal(rules.get('.board')?.overflow, 'hidden')
-  assert.equal(rules.get('.now')?.overflow, 'hidden')
-  assert.equal(rules.get('.now')?.['overflow-wrap'], 'anywhere')
-  assert.equal(rules.get('.now')?.['min-height'], '0')
-  // The five states have their own look as well as their own word.
-  for (const state of ['playing', 'idle', 'unavailable', 'unknown']) assert.match(source, new RegExp(`\\[data-state='${state}'\\] > \\.state`))
-  const sheet = readFileSync(join(client, 'src/styles/app.css'), 'utf8')
-  for (const shared of ['card', 'ell', 'clamp2', 'muted']) assert.match(sheet, new RegExp(`^\\.${shared}\\b`, 'm'), shared)
+test('the sheet has the whole title and artist, however long, and a cover only from the gateway', () => {
+  assert.match(source, /\{#if playing\.title\}\s*<p class="track">\{playing\.title\}<\/p>\s*\{\/if\}/)
+  assert.match(source, /\{#if playing\.artist\}\s*<p class="artist">\{playing\.artist\}<\/p>\s*\{\/if\}/)
+  assert.match(source, /\{#if shown\.art\}<Photo art keep revision=\{shown\.art\} \/>\{\/if\}/)
+  const style = ast.css?.content.styles ?? ''
+  assert.doesNotMatch(style, /line-clamp|text-overflow|nowrap/)
+  assert.match(style, /\.words \{[^}]*max-height: 100%; overflow-y: auto;/)
+  for (const state of ['playing', 'idle', 'unavailable', 'unknown']) assert.match(style, new RegExp(`\\[data-state='${state}'\\] \\.state`))
 })
 
 test('the scoped style uses only role tokens every palette defines', () => {
@@ -205,16 +184,28 @@ test('once mounted from the detail, the view holds the Home and idle guardrails'
   assert.equal(coverage.homeTemplatesInspected, inspectPanel(new Map(files).set(DETAIL, without)).coverage.homeTemplatesInspected + 2)
 })
 
-test('the lazy music detail compiles without warnings and has no external navigation or service escape', () => {
-  const controls = readFileSync(join(client, 'src/views/MusicControls.svelte'), 'utf8')
-  for (const [filename, component] of [['NowPlaying', source], ['MusicControls', controls]]) {
-    assert.deepEqual(compile(component, { filename: filename + '.svelte', generate: 'client' }).warnings, [])
+test('the music views compile without warnings and reach nothing but the card route', () => {
+  const view = (name: string) => readFileSync(join(client, `src/views/${name}.svelte`), 'utf8')
+  for (const name of ['NowPlaying', 'MusicControls', 'MusicDeck', 'MusicTile', 'MusicLaunch', 'MusicAssistant', 'VolumeSlider']) {
+    const text = view(name)
+    assert.deepEqual(compile(text, { filename: name + '.svelte', generate: 'client' }).warnings, [], name)
+    assert.doesNotMatch(text, /media_player\.|fetch\(|callService|WebSocket|href=|https?:|window\.open/, name)
   }
-  assert.match(controls, /musicSheet\(key, cardEpoch\(\)/)
-  assert.match(controls, /data-testid="volume-slider"/)
-  assert.match(controls, /onpointercancel=\{drag\.cancel\} onlostpointercapture=\{drag\.cancel\} onblur=\{drag\.cancel\}/)
-  assert.ok(controls.includes('<span class="volume-fill" style:width="{shown}%"></span>'))
-  assert.doesNotMatch(controls, /attr\(data-width/)
-  assert.match(controls, /window\.clearInterval\(timer\)/)
-  assert.doesNotMatch(controls, /media_player\.|fetch\(|callService|WebSocket|href=|https?:|window\.open/)
+  assert.match(view('MusicControls'), /window\.clearInterval\(timer\)/)
+  // Each surface may act only while it is in front, and only in the session it was admitted to.
+  assert.match(view('MusicControls'), /home && detail\.get\(\) === layer && !assistant\.get\(\) \? cardEpoch\(\) : undefined/)
+  assert.match(view('MusicTile'), /assistant\.get\(\) \? undefined : tileEpoch\(\)/)
+  assert.match(view('VolumeSlider'), /onpointercancel=\{drag\.cancel\} onlostpointercapture=\{drag\.cancel\} onblur=\{drag\.cancel\}/)
+  assert.ok(view('VolumeSlider').includes('<span class="volume-fill" style:width="{shown}%"></span>'))
+})
+
+test('an open Music Assistant asks after half an hour, then returns Home, and Back always works', () => {
+  const layer = readFileSync(join(client, 'src/views/MusicAssistant.svelte'), 'utf8')
+  assert.match(layer, /timer = setTimeout\(close, 60_000\)\s*\}, 1_800_000\)/)
+  assert.match(layer, /data-testid="music-return" bind:this=\{back\} onclick=\{close\}/)
+  assert.match(layer, /if \(document\.hidden\) close\(\)/)
+  // A new client waits for it, and a refused display loses it.
+  const runtime = readFileSync(join(client, 'src/shell/runtime.ts'), 'utf8')
+  assert.match(runtime, /isBusy: \(\) => !!assistant\.get\(\) \|\|/)
+  assert.match(runtime, /if \(state\.denied\) assistant\.set\(null\)/)
 })
