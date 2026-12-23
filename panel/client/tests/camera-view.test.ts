@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test, { type TestContext } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
-import { cameraDemand, cameraEntries } from '../src/core/camera-demand.ts'
+import { cameraDemand, cameraEntries, garageCamera } from '../src/core/camera-demand.ts'
 import { cameraFeedKeys, watchCameras } from '../src/core/camera-view.ts'
 import type { ReadOnlySessionState } from '../src/core/session.ts'
 import { describe, readView } from '../src/core/view-model.ts'
@@ -33,6 +33,31 @@ test('only bound Home cameras in the open epoch can request pictures, with stabl
     { epoch: 8 }, { epoch: null }, { viewId: 'rooms/den' }]) {
     assert.equal(cameraDemand(rows, { ...live, ...change }, 7, true), '')
   }
+})
+
+test('garage requires one marked Home camera and scopes every request to that opaque key', async t => {
+  const named = { ...front, label: 'Garage' }
+  const marked = { ...front, garageCamera: true }
+  const home = readView('home', { front: named, garage: marked }).entries
+  const camera = garageCamera(home)
+  assert.ok(camera)
+  assert.equal(camera.key, 'garage')
+  for (const other of [{ ...named }, { ...marked, garageCamera: 1 },
+    { ...marked, kind: 'binary_sensor' }, { ...marked, group: 'garage' }]) {
+    assert.equal(garageCamera(readView('home', { other }).entries), undefined)
+  }
+  assert.equal(garageCamera(readView('home', { one: marked, two: marked }).entries), undefined)
+  assert.equal(garageCamera(readView('rooms/driveway-garage', { garage: marked }).entries), undefined)
+  assert.equal(cameraDemand([{ ...camera, state: null }], live, 7, true), '')
+  const { calls, open, tick, revoked } = rig(t)
+  const feed = open(cameraDemand([camera], live, 7, true).split(','))
+  await tick()
+  feed.stop()
+  await tick()
+  assert.deepEqual(calls.map(call => call.options.body ?? call.url), [
+    JSON.stringify({ epoch: 7, keys: ['garage'] }), path + '/garage', JSON.stringify({ epoch: 7, keys: [] }),
+  ])
+  assert.equal(revoked.length, 1)
 })
 
 test('selection holds its grid demand until back, loss of its own key or suspension', () => {

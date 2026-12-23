@@ -128,6 +128,19 @@ def test_only_home_camera_group_camera_kind_is_bound() -> None:
         cameras["cam_x"] = "camera.x"  # type: ignore[index]
 
 
+def test_garage_reuses_only_the_exact_home_wall_camera() -> None:
+    garage = "camera.garage_g5_dome_medium_resolution_channel"
+    policy = load_policy(binding([
+        _item("cam_g", garage, "cameras", "Renamed"),
+        _item("cam_other", "camera.garage", "cameras", "Garage"),
+    ]))
+    assert home_cameras(policy)["cam_g"] == garage
+    for key in ("cam_g", "cam_other", "cam_front", "room_cam"):
+        value = policy.features[key].value({garage: "idle"})
+        assert ("garageCamera" in value) == (key == "cam_g")
+        assert garage not in str(value)
+
+
 def test_more_than_nine_cameras_or_shared_entity_fails_closed() -> None:
     nine = [_item(f"cam_{n}", f"camera.synthetic_{n}", "cameras", f"Cam {n}") for n in range(7)]
     assert len(home_cameras(load_policy(binding(nine)))) == 9
