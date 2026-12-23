@@ -24,9 +24,10 @@ WEATHER = "0123456789.-°,"
 # What stands beside it keeps the width it has at 400, corrected by this much.
 BESIDE = {"F": 10, "C": -1, "K": 4, " ": -4, "\u2212": -1}
 
-# Signs that the panel, the Board and the texts of the house do not use. The display's own font draws them.
+# Signs that neither the panel nor the Board has. The display's own font draws them, which on the
+# wall is a Roboto as well. Letters with accents, fractions, °, ™, ® and © stay.
 # A letter with two accents, as in Vietnamese, has no form of its own here and comes from there too.
-UNUSED = "ªº¤¦¨¬¯¶¸⁄‚„\u02bc\u02c6\u02da\u02dc\u0303\u0309\u0323"
+UNUSED = "¡¿«»‚„¢£¤¥€§¶¦±¬⁄ªº¹¨¯´¸\u02bc\u02c6\u02da\u02dc\u0303\u0309\u0323"
 
 
 def make(source: bytes) -> bytes:

@@ -64,6 +64,6 @@ test('the font has every sign the panel writes itself', () => {
 
 test('the font has every letter, digit and mark of a Western European text and of the Board', () => {
   const wanted = [...Array.from({ length: 95 }, (_, index) => index + 32), ...Array.from({ length: 64 }, (_, index) => index + 192)].map((code) => String.fromCodePoint(code))
-  wanted.push(...'Œœ–—‘’“”•…′″°²³½¼¾±·×÷¡¿«»£€¥¢§©®™')
+  wanted.push(...'Œœ–—‘’“”•…′″°²³½¼¾·×÷©®™')
   assert.deepEqual(wanted.filter((sign) => !font.has(sign.codePointAt(0)!)), [])
 })

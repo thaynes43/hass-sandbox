@@ -799,9 +799,9 @@ and the commands to run it. It makes the same bytes each time.
   the degree symbol. The units and signs beside it keep a width of their own there.
 - It leaves out what a browser does not read: hinting, the table of widths `HVAR`
   (`gvar` gives the same widths), the style list `STAT` and most names.
-- It leaves out 19 signs, such as `¤` and `¶`. Neither the panel nor the Board
+- It leaves out 31 signs, such as `€`, `§` and `¿`. Neither the panel nor the Board
   has them, and no text of the house did when this was made. When one does arrive,
-  the display's own font draws it.
+  the display's own font draws it. On the wall that is a Roboto too.
 - It draws on a grid of 1,024 steps in place of 2,048. No outline moves by more than
   a thousandth of the text size, which is 0.06 px in the clock. All digits have one
   width at every weight, as before.
