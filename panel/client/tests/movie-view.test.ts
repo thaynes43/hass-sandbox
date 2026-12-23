@@ -165,8 +165,10 @@ test('the sheet uses only approved poster revisions, and its only requests are t
     'let extra = $state.raw<MovieExtra | null>(null)', 'let loading = $state.raw(false)', "let missing = $state.raw('')",
     'let pending = $state.raw<Write | null>(null)', "let note = $state.raw('')", 'let asking = $state.raw(false)',
     "let showHidden = $state.raw('')", 'let expanded = $state.raw<string[]>([])',
-    // Three effects: ask for the posters in view, read the lists when the titles change, and the open title when its key is known.
-    '$effect(ask)',
+    // Four effects: see which posters are in view, ask for them, read the lists when the titles change,
+    // and the open title when its key is known.
+    'let inView = $state.raw<readonly string[]>([])', '$effect(() => posters.want(me, [chosen?.row?.art ?? [], inView].flat()))',
+    /\$effect\(\(\) => \{\s*void shelves\s*const here[^]*?watch\.observe\(tile\)\s*return \(\) => watch\.disconnect\(\)\s*\}\)/,
     /\$effect\(\(\) => \{\s*void mark\s*untrack\(\(\) => void read\(\)\)\s*\}\)/,
     /\$effect\(\(\) => \{\s*const key = wanted\s*if \(key\) untrack\(\(\) => void look\(key\)\)\s*\}\)/,
     // The pause before a busy read is asked for its second and last time.

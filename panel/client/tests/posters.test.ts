@@ -49,7 +49,7 @@ test('four load at a time, the most urgent first, and whoever asks last comes be
   assert.deepEqual(asked.slice(5), ['p4'])
 })
 
-test('a busy gateway is left alone, longer each time, and then asked again', async () => {
+test('a busy gateway is left alone for ten seconds and then asked again', async () => {
   const { store, asked, waiting, has } = shelf()
   store.want({}, ['p0', 'p1'])
   const refuse = async () => {
@@ -60,15 +60,10 @@ test('a busy gateway is left alone, longer each time, and then asked again', asy
   await refuse()
   // Known to be missing, so a turn does not wait for it.
   assert.equal(has('p0'), '')
-  mock.timers.tick(999)
+  mock.timers.tick(9_999)
   assert.equal(asked.length, 2)
   mock.timers.tick(1)
   assert.deepEqual(asked.slice(2), ['p0', 'p1'])
-  await refuse()
-  mock.timers.tick(3999)
-  const second = asked.length
-  mock.timers.tick(30_000)
-  assert.ok(second >= 4 && asked.length === 6, String(asked))
   waiting.get('p0')?.resolve({ src: 'blob:p0' })
   await settle()
   assert.equal(has('p0'), 'blob:p0')

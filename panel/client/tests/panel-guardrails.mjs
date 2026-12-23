@@ -22,6 +22,9 @@ const NOW_PLAYING = 'src/views/NowPlaying.svelte'
 const MUSIC_CONTROLS = 'src/views/MusicControls.svelte'
 const SCHOOL = 'src/views/SchoolDetail.svelte'
 const MOVIE = 'src/views/MovieDetail.svelte'
+const MOVIE_GLANCE = 'src/views/MovieGlance.svelte'
+const MOVIE_DISMISS = 'src/views/MovieDismiss.svelte'
+const POSTER = 'src/views/Poster.svelte'
 const ACCESS = 'src/views/AccessDetail.svelte'
 const BOARD = 'src/views/BoardDetail.svelte'
 const DRAW = 'src/views/BoardDraw.svelte'
@@ -94,7 +97,7 @@ function previewStyle(file, owner, directive) {
 }
 
 const homeTemplates = new Set([
-  ...editorFields.keys(), COUNTDOWN_SETTINGS, DRAW,
+  ...editorFields.keys(), COUNTDOWN_SETTINGS, DRAW, MOVIE_GLANCE, MOVIE_DISMISS, POSTER,
   ...photoEditors, HOME, PHOTO, CAMERA_VIDEO, GROUP, ALARM, SLOT, ICON, DETAIL,
   ...Array.from(lazyDetails.values(), ({ file }) => file), 'src/views/CalendarEvent.svelte', 'src/views/StatePane.svelte',
 ])
@@ -258,6 +261,12 @@ function nestedView(file, node, parents, component) {
     if (source.some(step => ts.isExpressionStatement(step) && compact(step.getText()).startsWith(
       "$effect(()=>{if(import.meta.env.VITE_PANEL_CONTROLS==='1'&&alarm&&!TimerAlarm){voidimport('./TimerAlarm.svelte').then(module=>TimerAlarm=module.default,",
     ))) return ALARM
+  }
+  // Dismissing loads on a touch of the cross, which only a display with grants has.
+  if (file === MOVIE_GLANCE && branches.slice(-2).join() ===
+      "import.meta.env.VITE_PANEL_CONTROLS==='1'&&room>2&&'grants'in$live&&$live.grants?.length,Dismiss&&asked===name(movie)") {
+    if (method('ask').some(step => compact(step.getText()).startsWith(
+      "voidimport('./MovieDismiss.svelte').then(module=>Dismiss=module.default,"))) return MOVIE_DISMISS
   }
   if (file === ACCESS && branches.slice(-2).join() === 'camera&&epoch,CameraDetail') {
     const source = component.scripts[0].statements
@@ -448,13 +457,17 @@ function inspectHome(files, components, scripts, report) {
         const slide = file === CAROUSEL && name === 'img' && ++photos === 1 && component.source.includes(
           '{@const url = slide.src && held[slide.src]}') && compact(component.source.slice(node.start, node.end)) ===
           "<imgsrc={url}alt=''decoding='sync'draggable='false'onerror={()=>fail(slide.src!)}onload={(event)=>voiddecoded(event,slide.key)}/>"
+        // One poster, from an object URL that the poster store holds, by its approved revision.
+        const poster = file === POSTER && name === 'img' && ++photos === 1 &&
+          compact(variable(component.scripts[0], 'src')?.getText() ?? '') === '$derived(revision&&$held.get(revision)?.src)' &&
+          compact(component.source.slice(node.start, node.end)) === "<imgclass='art'{src}alt=''decoding='sync'draggable='false'/>"
         // Allow only the source-less video controlled by the camera driver.
         const video = file === CAMERA_VIDEO && name === 'video' && ++videos === 1 &&
           component.source.slice(node.start, node.end) ===
             "<video bind:this={video} muted playsinline class:playing={phase === 'playing'}></video>"
         const assistant = file === MUSIC_CONTROLS && name === 'iframe' && ++musicFrames === 1 &&
           musicFrame(component, node, parents)
-        if (!frame && !slide && !video && !assistant && !allowed.has(name) && !editorField(file, node, name)) complain(file, `unsupported <${name}>`)
+        if (!frame && !slide && !poster && !video && !assistant && !allowed.has(name) && !editorField(file, node, name)) complain(file, `unsupported <${name}>`)
         if ((name === 'svg' || name === 'path') && file !== ICON) complain(file, `unsupported <${name}> outside the icon component`)
         if (file === ENTRY && name === 'script') {
           const src = attr(node, 'src')
@@ -488,7 +501,7 @@ function inspectHome(files, components, scripts, report) {
         const imported = imports.get(node.name)
         const lazyDetail = file === DETAIL ? lazyDetails.get(node.name) : undefined
         if ((file === APP && node.name === 'Theme') || (file === BOARD && node.name === 'Studio') || (file === COUNTDOWN_SETTINGS && node.name === 'CountdownEditor') ||
-            (file === GROUP && node.name === 'TimerAlarm') || (file === ACCESS && node.name === 'CameraDetail')) {
+            (file === GROUP && node.name === 'TimerAlarm') || (file === MOVIE_GLANCE && node.name === 'Dismiss') || (file === ACCESS && node.name === 'CameraDetail')) {
           const target = nestedView(file, node, parents, component)
           if (imported) complain(file, `${node.name} must load on demand`)
           else if (target) visit(target)

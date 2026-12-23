@@ -56,22 +56,22 @@
 
   // Only posters in view are asked for, the chosen title's first. Those Home holds are here already.
   const me = {}
-  const shown: Record<string, string> = {}
-  const ask = () => posters.want(me, [chosen?.row?.art ?? [], Object.values(shown)].flat())
-  const near = (place: string, art?: string) => (tile: globalThis.Element) => {
-    if (!art) return
+  let inView = $state.raw<readonly string[]>([])
+  $effect(() => posters.want(me, [chosen?.row?.art ?? [], inView].flat()))
+  $effect(() => {
+    void shelves
+    const here: { tile: globalThis.Element; art: string }[] = []
     const watch = new globalThis.IntersectionObserver(seen => {
-      if (seen[seen.length - 1].isIntersecting) shown[place] = art
-      else delete shown[place]
-      ask()
+      for (const { target: tile, isIntersecting } of seen) {
+        const at = here.findIndex(each => each.tile === tile)
+        if (at >= 0) here.splice(at, 1)
+        if (isIntersecting) here.push({ tile, art: tile.getAttribute('data-art') ?? '' })
+      }
+      inView = here.map(({ art }) => art)
     })
-    watch.observe(tile)
-    return () => {
-      watch.disconnect()
-      delete shown[place]
-    }
-  }
-  $effect(ask)
+    for (const tile of sheet.querySelectorAll('[data-art]')) watch.observe(tile)
+    return () => watch.disconnect()
+  })
   onMount(() => () => posters.want(me, []))
 
   function focusBack() {
@@ -279,7 +279,7 @@
             <div class="films" bind:this={lists[shelf.id]} data-testid="movie-shelf-{shelf.id}">
               {#each shelf.rows ?? [] as row, index (index)}
                 {@const item = interactive ? titleOf(held, row) : undefined}
-                <div class="tile" class:selected={isPicked(row, chosen)} {@attach near(shelf.id + index, row.art)}>
+                <div class="tile" class:selected={isPicked(row, chosen)} data-art={row.art}>
                   <button type="button" class="film" aria-pressed={isPicked(row, chosen)} onclick={() => open(row)}>
                     {#if illustrated}<Poster revision={row.art} />{/if}
                     <span class="caption">

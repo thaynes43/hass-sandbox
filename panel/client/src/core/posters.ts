@@ -26,7 +26,6 @@ export function posterStore(load: LoadPoster, drop: (src: string) => void) {
   const loading = new Map<string, AbortController>()
   const again = new Set<string>()
   let pause: ReturnType<typeof setTimeout> | undefined
-  let refusals = 0
 
   // Whoever asked last is what the reader is looking at.
   const wanted = () => [...wants.values()].reverse().flat()
@@ -69,17 +68,16 @@ export function posterStore(load: LoadPoster, drop: (src: string) => void) {
     loading.delete(revision)
     put(revision, print ?? { src: '' })
     if (print) {
-      refusals = 0
       if (!print.src) setTimeout(() => forget([revision]), 300_000)
     } else {
-      // Busy, or away. Everything waits, longer each time, so a restart is not met with a flood.
+      // Busy, or away. Everything waits, so a restart is not met with a flood.
       again.add(revision)
       pause ??= setTimeout(() => {
         pause = undefined
         const missed = [...again]
         again.clear()
         forget(missed)
-      }, Math.min(30_000, 1000 * 2 ** refusals++))
+      }, 10_000)
     }
     start()
   }

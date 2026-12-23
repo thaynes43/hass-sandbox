@@ -97,7 +97,7 @@
       </div>
     {/if}
     {#key shelf.id}
-      <div class="titles" style:--show={show} bind:this={row}
+      <div class="titles" class:three={show === 3} class:one={show === 1} bind:this={row}
         onscroll={() => { if (row) at = Math.round(row.scrollLeft / row.scrollWidth * rows.length) }}
         onscrollend={() => aim = at}>
         {#each rows as movie (movie.year + '/' + movie.title)}
@@ -158,6 +158,7 @@
   .page:disabled { visibility: hidden; }
 
   .titles {
+    --show: 4;
     --gap: 10px;
     --caption: clamp(16px, 3.3vh, 36px);
     /* As large as the row allows either way, and always a whole 2:3 poster. */
@@ -171,6 +172,8 @@
     scrollbar-width: none;
     touch-action: pan-x;
   }
+  .titles.three { --show: 3; }
+  .titles.one { --show: 1; }
   .tile {
     position: relative;
     display: grid;
