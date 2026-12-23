@@ -481,7 +481,8 @@ async function speaker(wall) {
   const writes = []
   const intercept = async route => {
     const { name, body } = route.request().postDataJSON()
-    assert.equal(name, 'music')
+    // The timer rows ask the same address on their own.
+    if (name !== 'music') return route.fallback()
     if (body.op === 'read') return route.fulfill({ json: { launcher: musicRoot, players: [player] } })
     writes.push(body)
     await route.fulfill({ json: { sent: true } })
