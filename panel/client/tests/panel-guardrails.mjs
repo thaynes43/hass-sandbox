@@ -279,7 +279,7 @@ function nestedView(file, node, parents, component) {
   // Dismissing loads on a touch of the cross, which only a display with grants has.
   if (file === MOVIE_GLANCE && branches.at(-1) === "import.meta.env.VITE_PANEL_CONTROLS==='1'&&may&&Dismiss&&asking") {
     const value = name => compact(variable(component.scripts[0], name)?.getText() ?? '')
-    if (value('may') === "$derived(room>2&&'grants'in$live&&Array.isArray($live.grants)&&$live.grants.length>0)" &&
+    if (value('may') === '$derived(room>2&&$homeActs)' &&
         value('asking') === '$derived(rows.find(row=>name(row)===asked))' && method('ask').some(step => compact(step.getText()).startsWith(
       "voidimport('./MovieDismiss.svelte').then(module=>Dismiss=module.default,"))) return MOVIE_DISMISS
   }
@@ -607,6 +607,9 @@ function inspectHome(files, components, scripts, report) {
   }
 
   visit(ENTRY)
+  // Home's buttons go by the grants of this display's own session, set in one place.
+  const acting = compact(scripts.get(RUNTIME)?.getFullText() ?? '').match(/homeActs\.(?:set|update)\(.*?\)(?=\}|homeHeld)/g)
+  if (acting?.join() !== 'homeActs.set(!!grants(state)?.length)') complain(RUNTIME, 'Home buttons must follow the grants of the session')
   const mains = scripts.get(MAIN)
   const boot = mains?.statements.find((statement) => ts.isExpressionStatement(statement) &&
     ts.isCallExpression(statement.expression) && statement.expression.expression.getText() === 'mount')
@@ -815,6 +818,7 @@ function inspectTimers(scripts, components, report) {
         } else if (!(knownTimeout && file === CAMERA_DRIVER && cameraTimer(node, owner))) {
           let ms = numeric(delay)
           if (knownTimeout && file === RUNTIME && delayText === 'MIN_REPORT_INTERVAL_MS') ms = reportInterval
+          if (knownTimeout && file === SESSION && delayText === 'GRACE_MS') ms = numeric(variable(scripts.get(SESSION), 'GRACE_MS'))
           if (knownTimeout && file === SESSION && delayText.startsWith('this.timings.')) {
             ms = numeric(property(defaults, delayText.slice('this.timings.'.length)))
           }
