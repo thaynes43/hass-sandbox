@@ -5,9 +5,7 @@
   import { deviceDetails, FAVORITES, kelvin } from '../core/device-details.ts'
   import { now } from '../shell/runtime.ts'
   import { devicePress } from './device-press.ts'
-  import { measured } from '../core/room-history.ts'
   import EntryControls from './EntryControls.svelte'
-  import History from './History.svelte'
   import Slider from './Slider.svelte'
 
   let { entry, controls, adjustments }: { entry: Entry; controls?: DeviceControls; adjustments?: Snippet } = $props()
@@ -123,7 +121,7 @@
           <strong class="track clamp2">{reading.title === label ? stateLabel : reading.title}</strong>
           <span>{reading.title === label ? '' : [entry.attributes.media_artist, stateLabel].filter(Boolean).join(' · ')}</span>
         {:else}
-          <strong>{stateLabel}</strong><span>{available ? reading.detail : ''}</span>
+          <strong class:track={kind === 'scene'}>{stateLabel}</strong><span>{available ? reading.detail : ''}</span>
         {/if}
       </p>
       {#if level}
@@ -181,7 +179,7 @@
       <div class="tune hue"><p>Color</p>
         <Slider level={more.hue} {of} shown={more.hue.value < 0 ? null : more.hue.value} look="mark" min={0} max={71} testid="device-hue"
           text={more.hue.value < 0 ? 'White' : `Hue ${more.hue.value * 5} degrees`} name={`${label} color`} /></div>
-      <div class="row swatches" role="group" aria-label="Favorite colors">
+      <div class="row swatches" role="group" aria-label="Favorite colors" style:--tint={`hsl(${more.hue.value * 5} 100% 60%)`}>
         {#each FAVORITES as shade (shade.name)}{@render key(more.favorite(shade), `${shade.name} for ${label}`, '', undefined, undefined, 'swatch', `hsl(${shade.hue * 5} 100% ${100 - shade.saturation / 2}%)`)}{/each}
         {#if more.vivid}
           <Slider level={more.vivid} {of} shown={more.vivid.value} look="mark" min={1} max={5} text={`${more.vivid.value * 20}%`} name={`${label} color strength`} />
@@ -209,8 +207,6 @@
     {:else if kind === 'climate' && number('current_humidity', 0, 100) !== null}
       <p class="told">Humidity {percent(number('current_humidity', 0, 100))}</p>
     {/if}
-
-    {#if measured(entry)}<History {entry} hours={24} />{/if}
 
     {#if kind !== 'lock' && !entrance && (pending || note)}<p class="told" class:fault={!pending && note !== 'Scene activated'} role="status">{pending ? 'Updating…' : note}</p>{/if}
   </section>
@@ -245,9 +241,9 @@
   .tune > p > span { color: var(--muted); }
   .warmth { --track: linear-gradient(to right, #ff9a3d, #ffd9a8 35%, #fff6ea 62%, #cfe0ff); }
   .hue { --track: linear-gradient(to right, red, #ff0 17%, lime 33%, cyan 50%, blue 67%, #f0f 83%, red); }
-  .swatches { --track: linear-gradient(to right, #fff, hsl(20 90% 60%)); }
-  .window { --track: linear-gradient(light-dark(#b9dcf7, #41678a), light-dark(#e6f3fb, #6f94ad)); --fill: repeating-linear-gradient(light-dark(#f4f1ea, #56627a) 0 17px, light-dark(#d8d3c7, #465169) 17px 20px); }
-  .window.entrance { --fill: repeating-linear-gradient(light-dark(#f4f6fa, #56627a) 0 36px, light-dark(#c9cfdb, #3d485e) 36px 40px); }
+  .swatches { --track: linear-gradient(to right, #fff, var(--tint)); }
+  .window { --slat: 20px; --track: linear-gradient(light-dark(#b9dcf7, #41678a), light-dark(#e6f3fb, #6f94ad)); --fill: repeating-linear-gradient(light-dark(#f4f1ea, #56627a) 0 calc(var(--slat) - 3px), light-dark(#d8d3c7, #465169) 0 var(--slat)); }
+  .window.entrance { --slat: 40px; }
   .thermostat { display: grid; flex: none; place-content: center; justify-items: center; gap: 4px; width: 210px; height: 210px; border: 3px solid var(--line); border-radius: 50%; }
   .thermostat strong { font: 500 54px/1.1 var(--font); }
   .thermostat strong.missing { font-size: 22px; }
