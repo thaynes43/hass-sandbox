@@ -80,8 +80,15 @@
   let track: globalThis.HTMLElement | undefined = $state.raw()
 
   const { held, want, clear } = untrack(() => store ?? shared)
-  // A slide someone asked for shows its words after a second, with or without its picture.
+  // A slide shows its words after a second when someone asked for it, and after three when the
+  // publisher turned to it, with or without its picture. News does not wait for an illustration.
   let late: string | undefined = $state.raw()
+  const due = $derived(goal?.key !== shown?.key ? goal?.key : undefined)
+  $effect(() => {
+    const key = due
+    const timer = setTimeout(() => (late = key), 3000)
+    return () => clearTimeout(timer)
+  })
 
   // The slide on screen, the one to show and its neighbours, in the newest wording.
   const mounted = $derived.by(() => {
