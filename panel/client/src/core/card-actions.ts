@@ -2,9 +2,9 @@
 // old sheet the epoch of a replacement session, even on the same display.
 import { session, route, detail, themeOpen, arrange } from '../shell/runtime.ts'
 
-export function cardEpoch(): number | undefined {
+function homeEpoch(tile: boolean): number | undefined {
   if (import.meta.env.VITE_PANEL_CONTROLS !== '1' || route.get().kind !== 'home'
-    || !detail.get() || themeOpen.get() || arrange.get().on || document.hidden) return
+    || (!!detail.get() === tile) || themeOpen.get() || arrange.get().on || document.hidden) return
   let epoch: number | undefined
   const unsubscribe = session.state.subscribe(state => {
     if ('grants' in state && Array.isArray(state.grants) && state.grants.length
@@ -15,13 +15,26 @@ export function cardEpoch(): number | undefined {
   return epoch
 }
 
+export const cardEpoch = () => homeEpoch(false)
+export const timerTileEpoch = () => homeEpoch(true)
+
 const errors: Record<number, string> = {
   400: 'rejected', 403: 'unavailable', 404: 'unavailable', 409: 'conflict', 413: 'rejected',
   422: 'rejected', 429: 'busy', 503: 'unavailable', 504: 'unconfirmed',
 }
 
 export async function cardRequest<T>(name: string, epoch: number, body: Record<string, unknown>): Promise<T> {
-  if (cardEpoch() !== epoch) throw new Error('unavailable')
+  return post<T>(name, epoch, body, cardEpoch)
+}
+
+/** The one Home tile allowed to use card-actions outside an open sheet. */
+export async function timerTileRequest(epoch: number, body: Record<string, unknown>): Promise<unknown> {
+  if (body.op !== 'read' && body.op !== 'stop') throw new Error('rejected')
+  return post('timer', epoch, body, timerTileEpoch)
+}
+
+async function post<T>(name: string, epoch: number, body: Record<string, unknown>, current: () => number | undefined): Promise<T> {
+  if (current() !== epoch) throw new Error('unavailable')
   const sheet = detail.get()
   const response = await fetch('./assets/card-actions', {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Panel-Epoch': String(epoch) },
@@ -30,6 +43,6 @@ export async function cardRequest<T>(name: string, epoch: number, body: Record<s
   }).catch(() => { throw new Error('unconfirmed') })
   if (!response.ok) throw new Error(errors[response.status] || 'unconfirmed')
   const result: T = await response.json()
-  if (detail.get() !== sheet || cardEpoch() !== epoch) throw new Error('unconfirmed')
+  if (detail.get() !== sheet || current() !== epoch) throw new Error('unconfirmed')
   return result
 }

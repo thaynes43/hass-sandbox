@@ -13,12 +13,12 @@
 
   const board = $derived(timerBoard(entries, now))
 
+  const chime = import.meta.env.VITE_PANEL_CONTROLS === '1' && cardEpoch() !== undefined ? pageChime({ view, session, storage }) : null
   // The epoch is taken once, as the sheet opens. A later connection needs a new sheet.
   const controls = import.meta.env.VITE_PANEL_CONTROLS === '1' ? createTimerControls({
-    epoch: cardEpoch(), current: cardEpoch, request: (epoch, body) => cardRequest<unknown>('timer', epoch, body),
+    epoch: cardEpoch(), current: cardEpoch, onStop: chime?.quiet, request: (epoch, body) => cardRequest<unknown>('timer', epoch, body),
   }) : null
   const panel = controls?.view
-  const chime = import.meta.env.VITE_PANEL_CONTROLS === '1' && cardEpoch() !== undefined ? pageChime({ view, session, storage }) : null
   const sound = chime?.status
   $effect(() => controls?.observe(board.slots))
   if (controls) onDestroy(controls.destroy)

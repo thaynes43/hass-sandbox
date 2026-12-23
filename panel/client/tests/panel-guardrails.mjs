@@ -10,6 +10,7 @@ const HOME = 'src/views/Home.svelte'
 const REGISTRY = 'src/shell/registry.ts'
 const SLOT = 'src/shell/ModuleSlot.svelte'
 const GROUP = 'src/views/GroupCard.svelte'
+const ALARM = 'src/views/TimerAlarm.svelte'
 const ICON = 'src/shell/Icon.svelte'
 const PHOTO = 'src/views/Photo.svelte'
 const DETAIL = 'src/views/Detail.svelte'
@@ -83,7 +84,7 @@ function previewStyle(file, owner, directive) {
 
 const homeTemplates = new Set([
   ...editorFields.keys(), COUNTDOWN_SETTINGS, DRAW,
-  ...photoEditors, HOME, PHOTO, CAMERA_VIDEO, GROUP, SLOT, ICON, DETAIL,
+  ...photoEditors, HOME, PHOTO, CAMERA_VIDEO, GROUP, ALARM, SLOT, ICON, DETAIL,
   ...Array.from(lazyDetails.values(), ({ file }) => file), 'src/views/CalendarEvent.svelte', 'src/views/StatePane.svelte',
 ])
 const CSS = 'src/styles/app.css'
@@ -235,6 +236,12 @@ function nestedView(file, node, parents, component) {
     .map(branch => text(branch.test))
   const method = name => component.scripts[0].statements.find(statement =>
     ts.isFunctionDeclaration(statement) && statement.name?.text === name)?.body?.statements ?? []
+  if (file === GROUP && branches.at(-1) === 'alarm&&timers&&TimerAlarm') {
+    const source = component.scripts[0].statements
+    if (source.some(step => ts.isExpressionStatement(step) && compact(step.getText()).startsWith(
+      "$effect(()=>{if(import.meta.env.VITE_PANEL_CONTROLS==='1'&&alarm&&!TimerAlarm){voidimport('./TimerAlarm.svelte').then(module=>TimerAlarm=module.default,",
+    ))) return ALARM
+  }
   if (file === ACCESS) {
     const block = parents.findLast(parent => parent.type === 'AwaitBlock')
     if (branches.at(-1) === 'camera&&epoch' && block?.then?.nodes.includes(node) &&
@@ -439,7 +446,7 @@ function inspectHome(files, components, scripts, report) {
         const imported = imports.get(node.name)
         const lazyDetail = file === DETAIL ? lazyDetails.get(node.name) : undefined
         if ((file === BOARD && node.name === 'Studio') || (file === COUNTDOWN_SETTINGS && node.name === 'CountdownEditor') ||
-            (file === ACCESS && node.name === 'CameraDetail')) {
+            (file === GROUP && node.name === 'TimerAlarm') || (file === ACCESS && node.name === 'CameraDetail')) {
           const target = nestedView(file, node, parents, component)
           if (imported) complain(file, `${node.name} must load on demand`)
           else if (target) visit(target)

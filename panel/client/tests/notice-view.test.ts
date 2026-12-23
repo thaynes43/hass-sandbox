@@ -441,7 +441,7 @@ test('the Home card wraps the notice in the agreed hooks, as text only', () => {
 })
 
 test('browsing on Home is kept in the card only: no timer, storage, request or command, and a tap still opens the detail', () => {
-  assert.doesNotMatch(card, /Date\.now|setTimeout|setInterval|requestAnimationFrame|\bfetch\b|callService|import\(|localStorage|sessionStorage|\bsend\(|WebSocket/)
+  assert.doesNotMatch(card, /Date\.now|setTimeout|setInterval|requestAnimationFrame|\bfetch\b|callService|import\((?!'\.\/TimerAlarm\.svelte'\))|localStorage|sessionStorage|\bsend\(|WebSocket/)
   assert.equal(cardMarkup.match(/<button\b/g)?.length, 1)
   assert.equal(card.match(/\bonclick=/g)?.length, 1)
   assert.ok(card.includes('else if (entries.length > 0) detail.set({ title: label, group })'))

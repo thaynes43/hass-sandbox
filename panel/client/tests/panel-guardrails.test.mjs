@@ -25,6 +25,8 @@ test('connected client source holds the Home and idle guardrails', (t) => {
 })
 
 const regressions = [
+  ['a changed alarm import', 'src/views/GroupCard.svelte', "void import('./TimerAlarm.svelte')", "void import('./Other.svelte')", /R11.*untraced component TimerAlarm/],
+  ['an embedded alarm frame', 'src/views/TimerAlarm.svelte', '</button>', '<iframe></iframe></button>', /R11.*TimerAlarm.*<iframe>/],
   ...['CalendarAgenda', 'NoticeDetail', 'TimerDetail', 'CountdownDetail'].map(name => [
     `a changed ${name} import`, 'src/views/Detail.svelte', `void import('./${name}.svelte')`,
     "void import('./Other.svelte')", new RegExp(`R11.*untraced component ${name}`),
