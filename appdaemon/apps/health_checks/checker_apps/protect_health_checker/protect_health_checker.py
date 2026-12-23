@@ -1150,6 +1150,10 @@ class ProtectHealthChecker(AutoRepairConfigMixin, hass.Hass):
             # Stand down once nothing is critical — warnings (e.g. an entry
             # sensor offline for days) must not pin a stale PENDING/SUCCESS/
             # FAILED state that would block auto-heal for the NEXT incident.
+            # The outage start goes in every state: with auto-repair off the
+            # status is `idle`, and a start left standing would make the next
+            # single critical cycle reload at once, with no countdown.
+            self._unhealthy_since = None
             if self._repair_status == REPAIR_PENDING:
                 self.log(
                     "No critical checks — cancelling pending auto-repair",
@@ -1164,7 +1168,6 @@ class ProtectHealthChecker(AutoRepairConfigMixin, hass.Hass):
                 self._repair_status = REPAIR_IDLE
                 self._repair_detail = ""
                 self._auto_repair_deadline = None
-                self._unhealthy_since = None
             return
 
         # Still critical after a "successful" reload: the success was

@@ -547,6 +547,36 @@ class TestRepairStateMachine:
         assert delta_min > 14  # slid to at least delay_min out
         app.create_task.assert_not_called()
 
+    @pytest.mark.parametrize("enabled", [True, False])
+    def test_a_partial_recovery_ends_the_wait_for_a_first_repair(self, enabled):
+        """Only a sustained critical may power-cycle. Critical, then hours in
+        which something answered, then one critical cycle: that one waits a
+        full delay of its own."""
+        app = _make_app()
+        _init_only(app)
+        app._cached_auto_repair_enabled = enabled
+        app._cached_auto_repair_delay_min = 15
+        app.create_task = closing_create_task()
+        down = [{"name": "Gateway Ping", "status": "critical", "detail": ""}]
+        partial = [{"name": "Gateway Ping", "status": "warning", "detail": ""}]
+
+        app._evaluate_auto_repair(down)
+        assert app._repair_status == (REPAIR_PENDING if enabled else REPAIR_IDLE)
+        # That first critical cycle was hours ago.
+        app._unhealthy_since -= datetime.timedelta(hours=5)
+        if enabled:
+            app._auto_repair_deadline -= datetime.timedelta(hours=5)
+        app._evaluate_auto_repair(partial)
+        assert app._repair_status == REPAIR_IDLE
+        assert app._auto_repair_deadline is None
+
+        app._cached_auto_repair_enabled = True
+        app._evaluate_auto_repair(down)
+
+        app.create_task.assert_not_called()
+        assert app._repair_status == REPAIR_PENDING
+        assert app._auto_repair_deadline > datetime.datetime.now() + datetime.timedelta(minutes=14)
+
     def test_success_relapse_starts_fresh_episode(self):
         """SUCCESS followed by critical (before an all-ok cycle) must start
         a fresh episode, not trap in SUCCESS forever."""

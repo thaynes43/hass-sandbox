@@ -181,6 +181,8 @@ A repair-capable checker reports a `repair_state` object on every status report.
 
 The bounds are **per checker**, not global: `shade_gateway` is `15/360/15` (default 120) while the other six are `1/60/1`. The detail card renders them straight onto its delay input's `min`/`max`/`step`, which is what makes the spinner step and stop in the right places. It does **not** use them to reject what it sends: the only bound the card enforces is a floor of 1 (a zero or negative delay would collapse the dwell gate), and everything else goes to the backend, which clamps it with `_clamp_delay(loud=True)` — a WARNING plus an immediate republish of the corrected value. A card-side rejection would instead be a silent no-op, which is exactly what it was: with the bounds not yet published the fallback `1/60/1` applied to every checker, so typing a legal `180` on the shade-gateway row dropped the command with no relay call and no log. A checker that does not publish the field (or a sensor payload cached from before it existed) still makes the card fall back to `1/60/1` for rendering.
 
+**When the delay starts.** Every repairable checker counts it from the start of the outage, also while auto-repair is off. Turning auto-repair on during a long outage therefore starts the repair at the next check, with no countdown. A recovery ends the outage whatever the repair status is, so the next one always gets its full countdown and its Cancel button. `tests/test_auto_repair_outage_clock.py` runs all seven checkers through this.
+
 ### Environment pointers
 
 Health service URLs are supplied through environment variables. App configuration
