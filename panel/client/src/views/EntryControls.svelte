@@ -1,7 +1,9 @@
 <script lang="ts">
   import { controls } from '../shell/controls.ts'
   import { entryButtons } from '../core/device-controls.ts'
+  import { session } from '../shell/runtime.ts'
   import Icon from '../shell/Icon.svelte'
+  import { stands, type Question } from './entry-question.ts'
   import type { Entry } from '../core/view-model.ts'
 
   let { entry }: { entry: Entry } = $props()
@@ -21,10 +23,13 @@
   })
   // Capture one gesture for one observed state. A stale handle is invalid even
   // when a later session reports the same target and action again.
-  let request = $state.raw<{ item: Entry; op: string; invoke: () => void; until: number } | null>(null)
+  const live = session.state
+  let request = $state.raw<Question | null>(null)
+  const asked = $derived(request && stands(request, entry, intent, $live.epoch) ? request : null)
+  // `asked` stays the same object through a moving door's reports, so they don't restart the time limit.
   $effect(() => {
     if (!request) return
-    if (request.item !== entry || request.op !== intent) {
+    if (!asked) {
       request = null
       return
     }
@@ -35,19 +40,21 @@
   function arm(event: globalThis.MouseEvent, op: string) {
     const action = row?.next?.action
     if (!event.isTrusted || op !== intent || !action?.enabled) return
-    request = { item: entry, op, invoke: action.invoke, until: performance.now() + 10000 }
+    request = { item: entry, op, epoch: $live.epoch, invoke: action.invoke, until: performance.now() + 10000 }
   }
 
   function confirm(event: globalThis.MouseEvent) {
     if (!event.isTrusted) return
-    const armed = request
+    const armed = asked
+    // Stop goes out on the newest reading; the handle from the first tap ended with the report after it.
+    const invoke = armed?.op === 'stop_door' ? row?.next?.action?.invoke : armed?.invoke
     request = null
-    if (armed?.item === entry && armed.op === intent && performance.now() < armed.until) armed.invoke()
+    if (armed && performance.now() < armed.until) invoke?.()
   }
 </script>
 
 {#if row}
-  {#if request?.item === entry && row.next && request.op === intent}
+  {#if asked && row.next}
     <p role="status">{row.next.verb} {entry.label}?</p>
     <div class="entry-buttons">
       <!-- A second tap at the original position can only cancel, including Stop in the middle. -->

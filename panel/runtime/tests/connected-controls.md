@@ -10,7 +10,7 @@ cd ../..
 NODE_PATH="$PWD/panel/tools/node_modules" \
 TEST_PYTHON="$PWD/panel/gateway/.venv/bin/python" \
 PANEL_TEST_DIST_DIR="$PWD/panel/client/dist-controls" \
-timeout 75 nice -n 19 node panel/runtime/tests/connected-controls.cjs
+timeout 140 nice -n 19 node panel/runtime/tests/connected-controls.cjs
 ```
 
 `TEST_PYTHON` can name another Python interpreter with the same dependencies.
@@ -29,6 +29,9 @@ only after a correlated HA state event; a second room with no grants; rejected
 commands against the first room from that room; and Home lock/garage confirmation.
 An entry's first press and cancellation both send no command. Its explicit
 confirmation sends one exact fixed-target command. No live camera stream is opened.
+`garage-stop.cjs` then moves the synthetic door, which reports a new position every
+0.5 s, and checks its Stop from the Home sheet and from the room at both sizes. Run
+it alone with `connected-controls.cjs door`.
 Fan keyboard preview and release run at 1280×720 and 1920×1080. Media play, volume
 and pause each require their own correlated HA event. The browser measures
 the Home volume bar and the slider at low levels, through preview and cancel.

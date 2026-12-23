@@ -20,6 +20,7 @@ SHADE = "cover.kitchen_shade"
 THERMOSTAT = "climate.fixture_thermostat"
 LOCK = "lock.fixture_entry"
 GARAGE = "cover.fixture_garage"
+GARAGE_ROOM = "rooms/driveway-garage"
 FAN_ROOM = "rooms/shed"
 FAN = "fan.fixture_room_fan"
 MEDIA = "media_player.kitchen"
@@ -66,6 +67,9 @@ class ControlsFixture:
             home.append({"id": item_key("home", entity), "entity": entity,
                          "label": label, "group": group, "attributes": list(attrs)})
             records[entity] = {"s": state, "a": attrs}
+        # The same door again in its room, as in the house.
+        views[GARAGE_ROOM].append({"id": item_key(GARAGE_ROOM, GARAGE), "entity": GARAGE, "label": "Garage door",
+                                   "group": "covers", "attributes": ["current_position", "device_class"]})
 
     @property
     def config(self) -> dict:
@@ -80,8 +84,8 @@ class ControlsFixture:
                     {"view": ROOM, "key": item_key(ROOM, MEDIA), "entity": MEDIA,
                      "actions": ["play", "pause", "volume"]},
                 ],
-                "entry_grants": [{"view": "home", "key": item_key("home", entity), "entity": entity}
-                                 for entity in (LOCK, GARAGE)]}
+                "entry_grants": [{"view": view, "key": item_key(view, entity), "entity": entity}
+                                 for view, entity in (("home", LOCK), ("home", GARAGE), (GARAGE_ROOM, GARAGE))]}
 
     @property
     def description(self) -> dict:
@@ -93,6 +97,8 @@ class ControlsFixture:
                 "thermostat": {"key": item_key(ROOM, THERMOSTAT), "entity": THERMOSTAT},
                 "fan": {"view": FAN_ROOM, "key": item_key(FAN_ROOM, FAN), "entity": FAN},
                 "media": {"key": item_key(ROOM, MEDIA), "entity": MEDIA},
+                "garage": {"entity": GARAGE, "key": item_key("home", GARAGE),
+                           "room": GARAGE_ROOM, "roomKey": item_key(GARAGE_ROOM, GARAGE)},
                 "entries": [{"key": item_key("home", entity), "entity": entity, "group": group,
                              "action": action, "domain": domain, "service": service, "state": state}
                             for entity, group, action, domain, service, state in (
@@ -125,7 +131,7 @@ class ControlsFixture:
             SHADE: ("cover", {"open_cover", "close_cover", "stop_cover"}),
             THERMOSTAT: ("climate", {"set_temperature"}),
             LOCK: ("lock", {"lock", "unlock"}),
-            GARAGE: ("cover", {"open_cover", "close_cover"}),
+            GARAGE: ("cover", {"open_cover", "close_cover", "stop_cover"}),
             FAN: ("fan", {"turn_off", "set_percentage"}),
             MEDIA: ("media_player", {"media_play", "media_pause", "volume_set"}),
         }
@@ -159,7 +165,18 @@ class ControlsFixture:
         self.observed.set()
 
     async def command(self, args: list[str], active: dict) -> dict:
-        assert args and args[0] in ("stats", "wait", "confirm")
+        assert args and args[0] in ("stats", "wait", "confirm", "door")
+        if args[0] == "door":
+            # The garage door reports on its own: `door opening 35`. HA sends only what changed.
+            record, seen = self.records[GARAGE], {"s": args[1], "a": {"current_position": int(args[2])}}
+            change: dict = {"c": "synthetic-door"}
+            if record["s"] != seen["s"]:
+                change["s"] = record["s"] = seen["s"]
+            if record["a"]["current_position"] != seen["a"]["current_position"]:
+                change["a"] = seen["a"]
+                record["a"].update(seen["a"])
+            if len(change) > 1:
+                await self.deliver(active, GARAGE, change)
         if args[0] == "wait":
             expected = int(args[1])
             async with asyncio.timeout(5):
@@ -181,11 +198,15 @@ class ControlsFixture:
             if entity in (SHADE, GARAGE) and call["service"] != "stop_cover":
                 record["a"]["current_position"] = 100 if record["s"] == "open" else 0
             change = {"s": record["s"], "a": dict(record["a"]), "c": pending["context"]}
-            delivered = 0
-            for (ws, mid), ids in list(active.items()):
-                if entity in ids:
-                    await ws.send(json.dumps({"type": "event", "id": mid,
-                                              "event": {"c": {entity: {"+": change}}}}))
-                    delivered += 1
-            assert delivered > 0
+            assert await self.deliver(active, entity, change) > 0
         return self.stats()
+
+    @staticmethod
+    async def deliver(active: dict, entity: str, change: dict) -> int:
+        delivered = 0
+        for (ws, mid), ids in list(active.items()):
+            if entity in ids:
+                await ws.send(json.dumps({"type": "event", "id": mid,
+                                          "event": {"c": {entity: {"+": change}}}}))
+                delivered += 1
+        return delivered
