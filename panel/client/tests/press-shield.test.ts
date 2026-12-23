@@ -20,7 +20,8 @@ class Node extends EventTarget {
     contains: (name: string) => this.classes.has(name),
   }
   setAttribute() {}
-  closest() { return this }
+  closest(selector: string): Node | null { return this.within ? this.within[selector] ?? null : this }
+  within?: Record<string, Node>
   removeAttribute(name: string) { if (name === 'style') this.style = {} }
   animate(frames: Record<string, string[]>, timing: KeyframeAnimationOptions) {
     let done = () => {}
@@ -190,6 +191,25 @@ test('a sheet that is taken away while it leaves closes nothing else', async () 
   sheet.destroy()
   await turn()
   assert.deepEqual([closed, shields(), motions.some(motion => motion.playing)], [0, 0, false])
+})
+
+test('a sheet is a layer of its own only while a finger on it may move it', () => {
+  const touch = (node: Node, type: string) => {
+    const at = [{ identifier: 1, clientX: 300, clientY: 0 }]
+    node.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { touches: type === 'touchend' ? [] : at, changedTouches: at }))
+  }
+  const { node } = open()
+  const close = new Node()
+  node.within = { '[data-sheet]': node, '[data-sheet-close]': close, 'button': close }
+  mock.timers.tick(350)
+  touch(node, 'touchstart')
+  assert.equal(node.style.willChange, 'transform', 'before Close is let go')
+  touch(node, 'touchend')
+  assert.equal(node.style.willChange, '', 'a press that slid off Close leaves nothing')
+  // The room hears a press in a detail on top of it.
+  node.within = { '[data-sheet]': new Node(), '[data-sheet-close]': close }
+  touch(node, 'touchstart')
+  assert.ok(!node.style.willChange, 'a room never holds the detail in it')
 })
 
 test('a page in the background never keeps a shield', () => {

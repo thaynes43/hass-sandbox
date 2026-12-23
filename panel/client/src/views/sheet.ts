@@ -184,7 +184,8 @@ export function sheet(node: HTMLElement, initial: Options) {
     if (options.enabled === false || closing || event.defaultPrevented || !(event.target instanceof Element)) return
     const space = sheetSpace(event.target, node)
     // It may move in a moment. Drawn as a layer of its own by then, it needs no painting on the way.
-    if (space || event.target.closest('[data-sheet-close]')) node.style.willChange = 'transform'
+    // Only while it is touched: a room with this hint would place the details in it by itself.
+    if (space || event.target.closest('[data-sheet-close]') && event.target.closest('[data-sheet]') === node) node.style.willChange = 'transform'
     if (!space) return
     const first = event.touches[0]
     touch = first.identifier
@@ -201,7 +202,7 @@ export function sheet(node: HTMLElement, initial: Options) {
     place(offset)
   }
   function touchend(event: TouchEvent) {
-    if (touch === undefined) return
+    if (touch === undefined) { node.style.willChange = ''; return }
     const last = Array.from(event.changedTouches).find(item => item.identifier === touch)
     if (last) release(event, point(last.clientX, last.clientY, event))
     else settle()
