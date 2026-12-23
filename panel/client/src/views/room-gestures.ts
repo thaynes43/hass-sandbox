@@ -34,11 +34,11 @@ export function tileHold(root: () => EventTarget = () => window) {
       done()
     }
     const done = () => {
-      target.removeEventListener('click', click, true)
-      target.removeEventListener('pointerdown', done, true)
+      target.removeEventListener('click', click, { capture: true })
+      target.removeEventListener('pointerdown', done, { capture: true })
     }
-    target.addEventListener('click', click, true)
-    target.addEventListener('pointerdown', done, true)
+    target.addEventListener('click', click, { capture: true })
+    target.addEventListener('pointerdown', done, { capture: true })
   }
   /** `drop` abandons whatever this press would have done on release. */
   function down(event: PointerEvent, open: Open, drop?: Open) {
