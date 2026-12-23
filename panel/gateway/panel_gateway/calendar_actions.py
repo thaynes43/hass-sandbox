@@ -147,17 +147,17 @@ class _Event:
         return uid, occurrence
 
 
-def _event(raw: dict[str, Any], window: Window) -> _Event:
+def _event(raw: dict[str, Any], window: Window) -> _Event | None:
     start, day = _point(raw["start"])
     end, end_day = _point(raw["end"])
     instant = start.astimezone(UTC)
     finish = end.astimezone(UTC)
-    if (
-        day != end_day or instant > finish or (day and instant == finish)
-        or start >= _midnight(window[1])
-        or (end <= _midnight(window[0]) and start < _midnight(window[0]))
-    ):
+    if day != end_day or instant > finish or (day and instant == finish):
         raise ValueError("unavailable")
+    # Some holiday providers include midnight on the following month. Drop
+    # valid out-of-range entries without hiding the entire calendar.
+    if start >= _midnight(window[1]) or (end <= _midnight(window[0]) and start < _midnight(window[0])):
+        return None
     fields = {key: calendar_title(raw.get(name)) or "" for key, name in _TEXT.items()}
     # Never edit a lossy projection, e.g. a hidden URL in the notes or an
     # ambiguous minute during the autumn clock change.
@@ -189,7 +189,7 @@ async def _fetch(ctx: CardContext, fetcher: CalendarFetcher, target: str, window
         rows = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_dupes, parse_constant=_reject_constant)
         if not isinstance(rows, list) or len(rows) > 500 or not all(isinstance(row, dict) for row in rows):
             raise ValueError("unavailable")
-        return [_event(row, window) for row in rows]
+        return [event for row in rows if (event := _event(row, window)) is not None]
     except (CalendarFetchError, ProtocolError, KeyError, TypeError, ValueError, OverflowError, RecursionError):
         raise ValueError("unavailable") from None
 

@@ -417,3 +417,14 @@ def test_context_limits_websocket_to_the_current_declared_target_and_fields() ->
     with pytest.raises(ValueError, match="^unavailable$"):
         asyncio.run(change(TARGET, "delete", "id", None, None))
     assert not ctx.card.dispatched and not ctx.calls
+
+
+def test_exclusive_range_filters_the_extra_midnight_returned_by_holidays() -> None:
+    following = dict(ROW, start="2026-04-01", end="2026-04-02", uid=None)
+    earlier = dict(ROW, start="2026-02-28", end="2026-03-01", uid=None)
+    visible = dict(ROW, uid=None)
+    result = Context(earlier, visible, following, flags=0).run(op="read", **MONTH)
+    source = result["calendars"][0]
+    assert source["available"] and not source["create"]
+    assert len(source["events"]) == 1 and source["events"][0]["start"] == ROW["start"]
+    assert source["events"][0]["revision"] is None
