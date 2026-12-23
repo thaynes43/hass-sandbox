@@ -92,6 +92,7 @@ COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/protocol.py \
      panel/gateway/panel_gateway/room_exterior.py \
      panel/gateway/panel_gateway/room_facts.py \
+     panel/gateway/panel_gateway/room_glance.py \
      panel/gateway/panel_gateway/room_details.py \
      panel/gateway/panel_gateway/room_history.py \
      panel/gateway/panel_gateway/room_names.py \

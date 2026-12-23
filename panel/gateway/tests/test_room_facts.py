@@ -22,11 +22,11 @@ from panel_gateway.room_facts import (
     MAX_ORDER,
     ORDER_KEY,
     ROOM_VIEWS,
-    TEXT_KEY,
     glance_fact,
     glance_words,
     references,
 )
+from panel_gateway.room_glance import GLANCE_KEY
 from panel_gateway.room_icons import ICON_KEY, room_icon
 from panel_gateway.room_main import ROOMS as MAIN_ROOMS
 from panel_gateway.room_upstairs import ROOMS as UPSTAIRS_ROOMS
@@ -167,7 +167,8 @@ def test_a_finished_machine_says_ready_on_its_tile_and_in_the_summary() -> None:
     for state, shown in (("end", "Ready"), ("rinse", "rinse"), ("unavailable", None)):
         row = project_view(policy, "rooms/bed-bath-beyond", {washer: state}, {})["washer"]
         assert row["state"] == shown
-        assert row[TEXT_KEY] == ("Laundry: Washer Ready" if state == "end" else "Laundry: Washer {}")
+        said = {"end": "Washer Ready", "rinse": "Washer Rinse", "unavailable": "Washer Unavailable"}[state]
+        assert row[GLANCE_KEY] == {"group": "Laundry", "text": said, "tone": "na" if shown is None else "idle"}
 
 
 def test_front_yard_and_home_have_no_rows() -> None:
@@ -288,10 +289,16 @@ def test_bound_rows_gain_exact_fact_and_direct_card_fields_in_any_binding_order_
                 expected["label"], expected["roomSection"], expected["roomOrder"] = card
             words = glance_words(view_id, entity)
             assert words is not None
-            assert row[TEXT_KEY] == words.text(expected["state"])
+            group, phrase = words.text(expected["state"]).split(": ")
+            said = row[GLANCE_KEY]
+            assert set(said) == {"group", "text", "tone"} and said["group"] == group
+            if expected["state"] is None:
+                assert said["text"] == f"{row[LABEL_KEY]} Unavailable" and said["tone"] == "na"
+            elif domain in ("sensor", "light", "media_player"):
+                assert said["text"] == phrase.replace("{}", "On")
             if (icon := room_icon(view_id, entity)) is not None:
                 expected[ICON_KEY] = icon
-            assert {key: value for key, value in row.items() if key not in (LABEL_KEY, ORDER_KEY, TEXT_KEY)} == expected
+            assert {key: value for key, value in row.items() if key not in (LABEL_KEY, ORDER_KEY, GLANCE_KEY)} == expected
         served = json.dumps(model)
         assert not any(entity in served or entity.split(".")[1] in served for entity in entities)
         assert "://" not in served
@@ -309,7 +316,9 @@ def test_existing_fields_of_a_matched_row_are_unchanged() -> None:
         "label": "Synthetic lux", "group": "sensors", "kind": "sensor", "state": "12",
         "attributes": {"unit_of_measurement": "lx", "device_class": "illuminance"},
     }
-    assert after["row_a"] == before["row_a"] | {"label": "Kitchen light level", LABEL_KEY: "Kitchen light level", ORDER_KEY: 1, TEXT_KEY: "Kitchen: {}"}
+    assert after["row_a"] == before["row_a"] | {"label": "Kitchen light level", LABEL_KEY: "Kitchen light level", ORDER_KEY: 1} | {
+        GLANCE_KEY: {"group": "Kitchen", "text": "12 lx", "tone": "idle"},
+    }
     assert list(after["row_a"])[:5] == list(before["row_a"])
 
 
