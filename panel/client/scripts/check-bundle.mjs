@@ -359,10 +359,10 @@ export function measureBundle(directory) {
  * Without either it was merged into another file.
  */
 const independent = {
-  both: ['src/views/Theme.svelte', 'src/views/Diagnostics.svelte'],
+  both: ['src/views/Theme.svelte', 'src/views/Diagnostics.svelte', 'src/shell/arrange.ts'],
   controls: ['src/views/TimerAlarm.svelte', 'src/core/timer-chime.ts'],
 }
-const groupOf = { 'src/views/TimerAlarm.svelte': 'timers', 'src/core/timer-chime.ts': 'timers' }
+const groupOf = { 'src/shell/arrange.ts': 'common', 'src/views/TimerAlarm.svelte': 'timers', 'src/core/timer-chime.ts': 'timers' }
 const sharedFiles = ['index', 'rolldown-runtime', 'common', 'timers']
 
 export function checkIndependent(directory, { controls = false } = {}) {

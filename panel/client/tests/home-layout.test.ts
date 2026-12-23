@@ -6,11 +6,9 @@ import {
   layoutKey,
   leadingPlaces,
   loadOrder,
-  resetOrder,
-  saveOrder,
-  swapSlots,
   type StorageLike,
 } from '../src/core/layout.ts'
+import { resetOrder, saveOrder, swapSlots } from '../src/core/layout-change.ts'
 
 const V2 = ['notifications', 'weather', 'countdown', 'calendar', 'music', 'movies', 'photos', 'garage', 'locks', 'climate', 'cameras', 'health', 'board']
 const V3 = ['weather', 'calendar', 'notifications', 'cameras', 'garage', 'locks', 'music', 'movies', 'climate', 'photos', 'health', 'board']

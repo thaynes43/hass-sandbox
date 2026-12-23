@@ -423,30 +423,21 @@ const HEARTBEAT_STALE_MS = 180_000
 const HEARTBEAT_SKEW_MS = 5000
 const HEARTBEAT_DATE_TIME = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/
 
+/** How old AppDaemon's last report is. Its state is HA's wall time, read in the display's own time zone. */
 function heartbeatAge(state: string, now: number): number | 'stale' | null {
-  if (state.length !== 19 || !HEARTBEAT_DATE_TIME.test(state)) return null
-  // Like the legacy card, read HA's wall time in the display's local time zone.
-  const at = new Date(state.replace(' ', 'T'))
-  const age = now - at.getTime()
-  if (!Number.isFinite(age) || age < -HEARTBEAT_SKEW_MS) return null
-  // Date may roll impossible dates or local times forward. Accept only the reported fields.
-  const reported = state.split(/[- :]/).map(Number)
-  const local = [at.getFullYear(), at.getMonth() + 1, at.getDate(), at.getHours(), at.getMinutes(), at.getSeconds()]
-  if (!local.every((part, index) => part === reported[index])) return null
-
-  // Date chooses the earlier instant when a wall time repeats. Check whether
-  // the following offset also maps to this time, including half-hour changes.
-  const nextDay = new Date(at.getTime() + 86_400_000)
-  const shift = nextDay.getTimezoneOffset() - at.getTimezoneOffset()
-  if (shift > 0) {
-    const later = new Date(at.getTime() + shift * 60_000)
-    const laterAge = now - later.getTime()
-    if (later.getTimezoneOffset() === nextDay.getTimezoneOffset() && laterAge >= -HEARTBEAT_SKEW_MS) {
-      // Both times are plausible. Only call it stale when both are overdue.
-      return laterAge > HEARTBEAT_STALE_MS ? 'stale' : null
-    }
+  if (!HEARTBEAT_DATE_TIME.test(state)) return null
+  const iso = state.replace(' ', 'T')
+  const at = Date.parse(iso)
+  const plausible = (time: number) => now - time >= -HEARTBEAT_SKEW_MS
+  // Date rolls an impossible date or time forward. Accept only one that reads back as reported.
+  const reads = (time: number) => new Date(time - new Date(time).getTimezoneOffset() * 60_000).toISOString().slice(0, 19) === iso
+  if (!plausible(at) || !reads(at)) return null
+  // Date chooses the earlier instant when a wall time repeats. When the later one is plausible too, the age
+  // is not known: only call it stale when both are overdue. One zone turns back by half an hour.
+  for (const shift of [1_800_000, 3_600_000]) {
+    if (reads(at + shift) && plausible(at + shift)) return now - at - shift > HEARTBEAT_STALE_MS ? 'stale' : null
   }
-  return age
+  return now - at
 }
 
 /** AppDaemon's overall status, one of its checks or something they depend on. */

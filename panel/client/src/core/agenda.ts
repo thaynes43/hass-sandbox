@@ -34,15 +34,11 @@ export function localDay(at: number): number {
 /** Resolve a floating HA state in New York. Reject nonexistent spring-forward times. */
 function floating(value: string): number | null {
   const target = Date.parse(value.length === 10 ? value : value.replace(' ', 'T') + 'Z')
-  if (!Number.isFinite(target)) return null
-  const whole = Math.floor(target / 1000) * 1000
-  let guess = whole
-  for (let pass = 0; pass < 3; pass++) {
-    const diff = whole - wall(guess)
-    if (diff === 0) return guess + (target - whole)
-    guess += diff
-  }
-  return null
+  const off = (at: number) => Math.floor(target / 1000) * 1000 - wall(at)
+  // The zone's offset at the time itself, then once more in case the clock changed in between.
+  const near = target + off(target)
+  const at = near + off(near)
+  return off(at) ? null : at
 }
 
 /** The day as `YYYY-MM-DD`. */
