@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  customRange, daysOf, draft, formFor, monthOf, moveRange, rangeLabel, when, writeBody,
+  cellFit, cellTime, customRange, daysOf, draft, formFor, monthOf, moveRange, rangeLabel, when, writeBody,
   type CalendarEvent, type Page,
 } from '../src/core/calendar-range.ts'
 import { calendarSession } from '../src/core/calendar-session.ts'
+import { calendarColor } from '../src/core/calendar-color.ts'
 
 const trip: CalendarEvent = {
   title: 'Trip', start: '2026-03-07', end: '2026-03-09', location: 'Park', notes: '',
@@ -14,6 +15,20 @@ const timed = { ...trip, title: 'Train', start: '2026-03-08T01:30:00-05:00', end
 const midnight = { ...timed, title: 'Late', end: '2026-03-09T00:00:00-04:00' }
 const source = { source: 'one', label: 'First', available: true, create: true, revision: 'month', events: [timed, trip, midnight] }
 const page: Page = { ...monthOf('2026-03-31'), today: '2026-03-31', calendars: [source] }
+
+test('month previews fit complete rows and keep household times and source colors', () => {
+  assert.deepEqual(cellFit(350, 6), { compact: true, limit: 1 })
+  assert.deepEqual(cellFit(380, 6), { compact: true, limit: 2 })
+  assert.deepEqual(cellFit(380, 5), { compact: true, limit: 2 })
+  assert.deepEqual(cellFit(656, 6), { compact: false, limit: 3 })
+  assert.deepEqual(cellFit(680, 5), { compact: false, limit: 4 })
+  assert.equal(cellTime(trip, '2026-03-07'), '')
+  assert.equal(cellTime(timed, '2026-03-08'), '1:30am')
+  assert.equal(cellTime(timed, '2026-03-09'), 'Cont.')
+  assert.equal(cellTime({ ...timed, start: '2026-03-08T12:00:00-04:00' }, '2026-03-08'), '12pm')
+  assert.deepEqual(['Family', 'Holidays', 'Hot tub'].map(calendarColor), [2, 5, 6])
+  assert.deepEqual(['Our FAMILY', '@account', 'Holiday dates', 'Hot Tub service'].map(calendarColor), [2, 2, 5, 6])
+})
 
 test('month and arbitrary windows cross year, leap and DST boundaries by local date', () => {
   assert.deepEqual(monthOf('2026-12-31', 1), { start: '2027-01-01', end: '2027-02-01' })

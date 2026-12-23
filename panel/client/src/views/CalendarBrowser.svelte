@@ -1,8 +1,10 @@
 <script lang="ts">
-  import { untrack } from 'svelte'
+  import { tick, untrack } from 'svelte'
+  import Icon from '../shell/Icon.svelte'
+  import { calendarColor } from '../core/calendar-color.ts'
   import { civilToday } from '../core/civil.ts'
   import {
-    customRange, dateLabel, daysOf, monthOf, moveRange, rangeLabel, shift, when,
+    cellFit, cellTime, customRange, dateLabel, daysOf, monthOf, moveRange, rangeLabel, shift, when,
     type CalendarEvent, type CalendarSource, type Page, type Range,
   } from '../core/calendar-range.ts'
   import type { CalendarSession } from '../core/calendar-session.ts'
@@ -13,7 +15,7 @@
   } = $props()
 
   let page = $state.raw(untrack(() => initial))
-  let picked = $state(untrack(() => initial.today))
+  let picked = $state('')
   let monthly = $state(true)
   let hidden = $state.raw<string[]>([])
   let pending = $state(false)
@@ -31,13 +33,28 @@
   const shown = $derived(page.calendars.filter(source => source.available && !hidden.includes(source.source)))
   const blank = $derived(new Date(page.start).getUTCDay())
 
+  let height = $state(0)
+  const fit = $derived(cellFit(height, Math.ceil((blank + days.length) / 7)))
+
+  function select(date: string): void {
+    const id = date ? 'calendar-return' : 'date-' + picked
+    picked = date
+    void tick().then(() => document.getElementById(id)?.focus({ preventScroll: true }))
+  }
+
+  function back(event: globalThis.KeyboardEvent): void {
+    if (event.key !== 'Escape' || event.repeat) return
+    event.preventDefault()
+    select('')
+  }
+
   function choose(): void {
     first = page.start
     last = shift(page.end, -1)
     choosing = true
   }
 
-  async function load(bounds: Range, month: boolean, focus = bounds.start, message = ''): Promise<void> {
+  async function load(bounds: Range, month: boolean, focus = '', message = ''): Promise<void> {
     if (pending || !session.live()) return
     pending = true
     notice = ''
@@ -87,23 +104,71 @@
   {:else if notice}
     <p role="status">{notice}</p>
   {/if}
-  {#if opened}
+  {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && opened}
     <CalendarEditor {page} calendar={opened.calendar} event={opened.event} date={picked} {pending} {live}
       {save} back={() => opened = undefined} />
+  {:else if pending}
+    <p role="status">Loading calendar…</p>
+  {:else if day && !failed}
+    <div class="tools">
+      <button type="button" class="chip" id="calendar-return" onclick={() => select('')} onkeydown={back}>
+        <Icon name="back" />Back to {monthly ? 'month' : 'dates'}
+      </button>
+      <h2>{dateLabel(picked)}</h2>
+      {#if import.meta.env.VITE_PANEL_CONTROLS === '1'}
+        {#each shown.filter(source => source.create) as calendar (calendar.source)}
+          <button type="button" class="chip primary" disabled={!live} onclick={() => opened = { calendar }} onkeydown={back}>
+            + Add to {calendar.label}
+          </button>
+        {/each}
+      {/if}
+    </div>
+    <section class="listed" aria-label="Selected date" data-testid="calendar-list">
+      {#each day.events as choice (choice.event)}
+        {@const { calendar, event } = choice}
+        {@const editable = import.meta.env.VITE_PANEL_CONTROLS === '1' && (event.edit || event.remove)}
+        <article class="card" data-calendar-color={calendarColor(calendar.label)}>
+          <p class="source">{calendar.label}{event.recurring ? ' · Repeats' : ''}</p>
+          {#if editable}
+            <button type="button" class="agenda-title" onclick={() => opened = choice} onkeydown={back}>
+              <span>{event.title || 'Untitled event'}</span><Icon name="next" />
+            </button>
+          {:else}
+            <h2>{event.title || 'Untitled event'}</h2>
+          {/if}
+          <p>{when(event)}</p>
+          {#if event.location}<p class="muted">Location · {event.location}</p>{/if}
+          {#if event.notes}<p class="muted">Notes · {event.notes}</p>{/if}
+        </article>
+      {:else}
+        <p class="muted">{shown.length ? 'Nothing listed on the visible calendars.' : 'All available calendars are hidden.'}</p>
+      {/each}
+    </section>
   {:else}
     <div class="tools">
-      <button class="chip" type="button" onclick={exit} disabled={pending}>Week</button>
-      <button class="chip" type="button" disabled={pending || !live}
-        onclick={() => load(moveRange(page, -1, monthly), monthly)}>Previous</button>
+      <button class="chip icon" type="button" aria-label="Previous" disabled={!live}
+        onclick={() => load(moveRange(page, -1, monthly), monthly)}><Icon name="back" /></button>
       <h2>{rangeLabel(page, monthly)}</h2>
-      <button class="chip" type="button" disabled={pending || !live}
-        onclick={() => load(moveRange(page, 1, monthly), monthly)}>Next</button>
-      <button class="chip" type="button" disabled={pending || !live}
-        onclick={() => load(monthOf(today), true, today)}>Today</button>
-      <button class="chip" type="button" disabled={pending || !live} aria-expanded={choosing}
+      <button class="chip icon" type="button" aria-label="Next" disabled={!live}
+        onclick={() => load(moveRange(page, 1, monthly), monthly)}><Icon name="next" /></button>
+      <button class="chip tint" type="button" disabled={!live} onclick={() => load(monthOf(today), true)}>Today</button>
+      {#if !failed}
+        <div class="tools filters" role="group" aria-label="Calendars to show">
+          {#each page.calendars as calendar (calendar.source)}
+            {@const off = hidden.includes(calendar.source)}
+            <button type="button" class="chip source" data-calendar-color={calendarColor(calendar.label)}
+              disabled={!calendar.available} aria-pressed={!off && calendar.available} onclick={() => hidden = off
+                ? hidden.filter(name => name !== calendar.source) : [...hidden, calendar.source]}>
+              {calendar.label}{!calendar.available ? ' unavailable' : ''}
+            </button>
+          {/each}
+        </div>
+      {/if}
+      <button class="chip" type="button" data-testid="calendar-week" onclick={exit}>Week</button>
+      <button class="chip" type="button" disabled={!live} aria-expanded={choosing}
         onclick={() => choosing ? choosing = false : choose()}>Date range</button>
-      <button class="chip" type="button" disabled={pending || !live}
-        onclick={() => load(page, monthly, picked)}>Refresh</button>
+      <button class="chip" type="button" disabled={!live}
+        onclick={() => load(page, monthly)}>Refresh</button>
     </div>
     {#if choosing}
       <div class="tools">
@@ -112,88 +177,89 @@
         <button class="chip primary" type="button" disabled={!range || !live}
           onclick={() => range && load(range, false)}>Show dates</button>
         <button class="chip" type="button" disabled={!first || !live}
-          onclick={() => load(monthOf(first), true, first)}>Show month</button>
+          onclick={() => load(monthOf(first), true)}>Show month</button>
         {#if !range}<span role="status">Choose 1 to 42 days.</span>{/if}
       </div>
     {/if}
-    {#if pending}
-      <p role="status">Loading calendar…</p>
-    {:else if !failed}
-      <div class="tools" role="group" aria-label="Calendars to show">
-        {#each page.calendars as calendar (calendar.source)}
-          {@const off = hidden.includes(calendar.source)}
-          <button type="button" class="chip" class:tint={!off && calendar.available} disabled={!calendar.available}
-            aria-pressed={!off && calendar.available} onclick={() => hidden = off
-              ? hidden.filter(name => name !== calendar.source) : [...hidden, calendar.source]}>
-            {calendar.label}{!calendar.available ? ' unavailable' : off ? ' hidden' : ''}
-          </button>
+    {#if !failed}
+      <div class="weekdays" aria-hidden="true">
+        {#each ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as name (name)}
+          <span>{name}</span>
         {/each}
       </div>
-      <div class="split">
-        <div class="grid" role="group" aria-label="Days">
-          {#each ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as name (name)}
-            <span class="muted">{name}</span>
-          {/each}
-          {#each Array.from({ length: blank }, (_, index) => index) as index (index)}<span></span>{/each}
-          {#each days as item (item.date)}
-            <button type="button" class:tint={picked === item.date} aria-pressed={picked === item.date}
-              aria-current={today === item.date ? 'date' : undefined} data-testid="calendar-day-{item.date}"
-              aria-label="{dateLabel(item.date)}, {item.events.length} listed" onclick={() => picked = item.date}>
-              {monthly ? Number(item.date.slice(-2)) : item.date.slice(5).replace('-', '/')}
-              {#if item.events.length}<span class="count">{item.events.length}</span>{/if}
-            </button>
-          {/each}
-        </div>
-        <section class="card listed" aria-label="Selected date">
-          <h2>{dateLabel(picked)}</h2>
-          <div class="tools">
-            {#each shown.filter(source => source.create) as calendar (calendar.source)}
-              <button type="button" class="chip tint" disabled={!live} onclick={() => opened = { calendar }}>
-                + Add to {calendar.label}
-              </button>
+      <div class="dates" class:compact={fit.compact} role="group" aria-label="Days" bind:clientHeight={height}>
+        {#each Array.from({ length: blank }, (_, index) => index) as index (index)}<span></span>{/each}
+        {#each days as item (item.date)}
+          {@const extra = item.events.length - fit.limit}
+          <button type="button" id="date-{item.date}" data-testid="calendar-day-{item.date}"
+            aria-current={today === item.date ? 'date' : undefined} data-count={item.events.length}
+            aria-label="{dateLabel(item.date)}, {item.events.length} listed" onclick={() => select(item.date)}>
+            <span class="day">
+              <span class="number">{monthly ? Number(item.date.slice(-2)) : item.date.slice(5).replace('-', '/')}</span>
+              {#if extra > 0}<span class="more">+{extra} more</span>{/if}
+            </span>
+            {#each item.events.slice(0, fit.limit) as choice (choice.event)}
+              {@const time = cellTime(choice.event, item.date)}
+              <span class="entry" data-calendar-color={calendarColor(choice.calendar.label)}>
+                {#if time}<span class="time">{time}</span>{/if}
+                <span class="name">{choice.event.title || 'Untitled event'}</span>
+              </span>
             {/each}
-          </div>
-          {#each day?.events ?? [] as choice (choice.event)}
-            <button type="button" class="agenda-event" onclick={() => opened = choice}>
-              <span class="agenda-title">{choice.event.title || 'Untitled event'}</span>
-              <span class="agenda-when">{when(choice.event)}</span>
-              <span class="muted">{choice.calendar.label}{choice.event.recurring ? ' · Repeats' : ''}</span>
-            </button>
-          {:else}
-            <p class="muted">{shown.length ? 'Nothing listed on the visible calendars.' : 'All available calendars are hidden.'}</p>
-          {/each}
-        </section>
+          </button>
+        {/each}
       </div>
     {/if}
   {/if}
 </section>
 
 <style>
-  .browser { overflow-y: auto; touch-action: pan-y; font: var(--detail); }
-  .tools { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; }
-  .chip, input { padding: 0 14px; min-height: 48px; font: var(--detail); }
-  input { border: 1px solid var(--line); border-radius: var(--control); color: inherit; background: var(--surface); }
-  h2 { font: var(--label); }
-  .split { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: var(--gap); flex: 1; min-height: 350px; }
-  .grid {
-    display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); align-content: start;
-    gap: 5px; text-align: center; overflow-y: auto;
+  /* Leave the shell, its dismiss area and the room dock reachable. */
+  :global(.frame main .home > .detail:has(> .browser)) { inset: 1.2vh 2.5vw; gap: var(--gap); }
+  .browser {
+    --tap: 48px;
+    gap: clamp(4px, .65vh, 8px);
+    overflow-y: auto;
+    touch-action: pan-y;
+    font: 450 clamp(15px, 1vw, 19px)/1.3 var(--font);
   }
-  .grid button {
-    display: flex; align-items: center; justify-content: center; gap: 4px;
-    min-width: 0; min-height: clamp(48px, 6vh, 70px); border-radius: var(--control);
+  .tools { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .chip:not(.icon), input { padding: 0 12px; font: inherit; }
+  input { min-height: var(--tap); border: 1px solid var(--line); border-radius: var(--control); color: inherit; background: var(--surface); }
+  h2 { font: 600 clamp(22px, 1.55vw, 30px)/1.15 var(--font); letter-spacing: -.02em; }
+  .tools h2 { margin-inline: 6px; }
+  .filters { margin-inline: auto; }
+  .source { display: flex; align-items: center; gap: 8px; font-weight: 550; }
+  .source::before { content: ''; width: .75em; height: .75em; border-radius: 50%; background: var(--calendar-color); }
+  .source[aria-pressed='true'] { background: color-mix(in srgb, var(--calendar-color) 17%, var(--surface)); }
+  .source[aria-pressed='false']::before { background: none; box-shadow: inset 0 0 0 2px var(--muted); }
+  .source[aria-pressed='false']:enabled { text-decoration: line-through; color: var(--muted); }
+
+  .weekdays, .dates { display: grid; gap: 4px; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  .weekdays { text-align: center; color: var(--muted); font-weight: 550; }
+  .dates { flex: 1; min-height: 0; grid-auto-rows: minmax(56px, 1fr); }
+  .dates button {
+    display: flex; flex-direction: column; min-width: 0; padding: 4px;
+    background: var(--surface); border-radius: 9px; font: 500 clamp(15px, .91vw, 18px)/22px var(--font);
   }
-  .grid button:not(.tint) { background: var(--surface); }
-  .grid button[aria-current] { box-shadow: inset 0 0 0 2px var(--primary); }
-  .count {
-    display: grid; place-items: center; min-width: 20px; height: 20px; font-size: 14px;
-    border-radius: var(--pill); background: var(--primary); color: var(--on-primary);
+  .dates button:nth-child(7n+1), .dates button:nth-child(7n) { background: color-mix(in srgb, var(--surface) 80%, var(--high)); }
+  .dates button[aria-current] { background: color-mix(in srgb, var(--primary) 12%, var(--surface)); box-shadow: inset 0 0 0 2px var(--primary); }
+  .day { display: flex; align-items: center; justify-content: space-between; font-weight: 600; }
+  .number { padding-inline: .38em; }
+  [aria-current] .number { border-radius: var(--pill); background: var(--primary); color: var(--on-primary); }
+  .more { font-size: .9em; color: var(--primary); margin-right: 4px; }
+  .entry {
+    display: flex; align-items: center; gap: .35em; margin-top: 3px; padding-inline: .32em;
+    background: color-mix(in srgb, var(--calendar-color) 21%, var(--surface));
+    border-left: 4px solid var(--calendar-color); border-radius: 5px;
   }
-  .listed { overflow-y: auto; overflow-wrap: anywhere; }
-  .listed .tools { margin: 10px 0; }
-  .agenda-event { width: 100%; touch-action: pan-y; }
-  @media (max-width: 1000px) {
-    .split { display: flex; flex-direction: column; min-height: auto; }
-    .grid, .listed { flex: none; }
+  .time { font-size: .9em; font-weight: 650; color: color-mix(in srgb, var(--calendar-color) 55%, var(--ink)); }
+  .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .compact button { padding: 2px 3px; font-size: 14px; line-height: 18px; }
+  .compact .entry { line-height: 16px; margin-top: 2px; }
+  .listed { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); align-items: start; gap: var(--gap); }
+  .listed .card { display: grid; gap: 8px; border-top: 5px solid var(--calendar-color); overflow-wrap: anywhere; }
+  .agenda-title { display: flex; align-items: center; justify-content: space-between; color: var(--primary); }
+  @media (hover: hover) and (pointer: fine) {
+    .dates button:hover { box-shadow: inset 0 0 0 2px var(--primary); }
   }
 </style>
