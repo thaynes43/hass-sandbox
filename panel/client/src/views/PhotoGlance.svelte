@@ -115,11 +115,11 @@
   /* Whole pixels, or a hairline of the next photo shows at the edge. The picture is 3:4, as most
      photos are, where the place is tall enough for the name and the buttons under it. */
   .reel :global(.deck) { width: round(down, 100%, 1px); height: round(down, 100%, 1px); }
-  .reel :global(.deck-view) { border-radius: var(--inner, 10px); }
+  .reel :global(.deck-view) { border-radius: var(--inner); }
   .reel :global(.deck-bar) { min-height: 48px; }
   .reel :global(.deck-bar svg) { flex: none; width: clamp(20px, 1.35vw, 26px); height: clamp(20px, 1.35vw, 26px); }
   .card.reel :global(.deck) {
-    height: round(down, 100% + var(--pad, 16px) * .7, 1px);
+    height: round(down, 100% + var(--pad) * .7, 1px);
     grid-template-rows: minmax(0, round(133.34cqw, 1px)) minmax(48px, 1fr);
   }
   .card.reel :global(.deck-step) { flex: none; width: clamp(44px, 2.6vw, 50px); }

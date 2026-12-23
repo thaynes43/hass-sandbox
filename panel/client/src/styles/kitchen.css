@@ -28,17 +28,17 @@
 }
 
 /* The compact speaker leaves more height for the forecast and illustrated notice.
- * In column two the school menus keep a third of the stack, below the countdown. */
+ * In column two the countdown has about the shape of its picture, above the school menus. */
 .home .place[data-place='0'] { grid-area: 1 / 1 / span 18 / span 2; }
-.home .place[data-place='1'] { grid-area: 19 / 1 / span 8 / span 2; }
-.home .place[data-place='2'] { grid-area: 27 / 1 / span 22 / span 2; }
+.home .place[data-place='1'] { grid-area: 19 / 1 / span 10 / span 2; }
+.home .place[data-place='2'] { grid-area: 29 / 1 / span 20 / span 2; }
 
 .home .place[data-place='3'] { grid-area: 1 / 3 / span 4 / span 2; }
 .home .place[data-place='4'] { grid-area: 5 / 3 / span 4 / span 1; }
 .home .place[data-place='5'] { grid-area: 5 / 4 / span 4 / span 1; }
-.home .place[data-place='6'] { grid-area: 9 / 3 / span 6 / span 2; }
-.home .place[data-keep='timers'] { grid-area: 15 / 3 / span 11 / span 2; }
-.home .place[data-keep='lunch'] { grid-area: 26 / 3 / span 16 / span 2; }
+.home .place[data-place='6'] { grid-area: 9 / 3 / span 4 / span 2; }
+.home .place[data-keep='timers'] { grid-area: 13 / 3 / span 15 / span 2; }
+.home .place[data-keep='lunch'] { grid-area: 28 / 3 / span 14 / span 2; }
 .home .place[data-keep='schedule'] { grid-area: 42 / 3 / span 7 / span 2; }
 
 .home .place[data-place='7'] { grid-area: 1 / 5 / span 13 / span 2; }
@@ -47,29 +47,6 @@
 
 .home .place[data-place='10'] { grid-area: 1 / 7 / span 35 / span 2; }
 .home .place[data-place='11'] { grid-area: 36 / 7 / span 13 / span 2; }
-
-/* Short places: a tighter box, so a heading and its rows still fit after a swap. */
-.home .place[data-fit='snug'] > .group,
-.home .place[data-fit='compact'] > .group,
-.home .place[data-fit='half'] > .group {
-  --pad: clamp(6px, 1vh, 11px);
-  --badge: clamp(22px, 2.8vh, 30px);
-}
-
-.home .place[data-fit='snug'] > .group > .head,
-.home .place[data-fit='compact'] > .group > .head,
-.home .place[data-fit='half'] > .group > .head {
-  margin-bottom: 2px;
-}
-
-/* Half a column is narrow: less side padding and a closer heading. */
-.home .place[data-fit='half'] > .group {
-  padding-inline: clamp(9px, 0.7vw, 14px);
-}
-
-.home .place[data-fit='half'] > .group > .head {
-  gap: 7px;
-}
 
 /* Roboto Latin variable, @fontsource-variable/roboto 5.3.1. See Roboto-LICENSE.txt. */
 @font-face {
@@ -155,55 +132,46 @@
 .home .group.hero .lead { flex: none; }
 .home .group.hero .lead .big { color: var(--ink); }
 .home .group[data-slot='home.notifications'] .note { margin-block: auto; font-weight: 400; }
-.counts { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; font-size: 0.94em; }
-.counts span { padding: 0.22em 0.6em; border-radius: var(--pill); }
-.home .place[data-fit='half'] .counts span { padding: 0.16em 0.28em; }
-.home .place[data-fit='half'] .counts { gap: 2px; font-size: max(12px, 0.84em); }
-.home .place[data-fit='compact'] .group:has(.counts, .doors) {
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5em;
-}
-.home .place[data-fit='compact'] .counts { justify-content: flex-end; }
-.home .place[data-fit='compact'] .group:has(.doors) {
-  padding: 3px .6vw;
-  gap: .4em;
-  border-radius: var(--pill);
-  align-items: safe center;
-}
-.home .place[data-fit='compact'] .group:has(.doors) .head { margin: 0; gap: .38em; }
-@media (max-width: 1430px) {
-  .home .place[data-fit='compact'] .group:has(.doors) .title { max-width: 4em; }
-}
-.doors {
+/* Garage, Locks, Cameras and Climate state facts: a quiet name with its reading under it, and a cell
+ * for each door or floor. In a short place the icon tile stands beside both lines, at one inset. */
+.fact[data-active='Heating'] { color: var(--warm); }
+.fact[data-active='Cooling'] { color: var(--primary); }
+.fact, .cells > span > :last-child { font-size: 1.08em; font-weight: 500; line-height: 1.2; }
+.cells > span > :first-child { color: var(--muted); font-size: 0.89em; font-weight: 500; line-height: 1.2; }
+.cells > :is(.tint, .warn, .fail) > span { color: inherit; }
+.cells { display: grid; gap: 6px; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); min-width: 0; }
+.cells > span {
   display: flex;
-  gap: 4px;
+  flex-direction: column;
+  justify-content: center;
+  padding: 0.4em 0.5em;
   min-width: 0;
-  font-size: max(12px, 0.84em);
-  line-height: 1.12;
-  text-align: center;
-  overflow-wrap: anywhere;
+  border-radius: var(--inner);
 }
-.doors > span {
+.cells > span:not(.tint, .warn, .fail) { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.cells > span > span, .fact, .home .brief:not(:has(> .cells)) .title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.home .place > .brief {
+  --badge: clamp(26px, 3.4vh, 36px);
   display: grid;
-  place-items: center;
-  padding: .6em .47em;
-  border-radius: var(--pill);
+  grid-template: 9fr 11fr / auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0 10px;
+  padding-block: 6px;
 }
-.doors > span:not(.warn, .fail) { background: var(--high); }
-.doors .quiet { color: var(--muted); }
-.home .group:has(.doors.many):not([data-arr]) .title { display: none; }
-.doors.many > span { padding: 0 .25em; border-radius: var(--control); }
-.home .place[data-fit='half'] .doors { flex-direction: column; }
-.home .place[data-fit='compact'] .group[data-arr] .doors { display: none; }
-.home .place[data-fit='half'] .group .badge { width: 1.5em; height: 1.5em; }
-.home .place[data-fit='half'] .group[data-slot='home.cameras']:not([aria-disabled]) .head::after {
-  content: '›';
-  line-height: 1;
-  font-size: 1.4em;
-  color: var(--primary);
+.home .place > .brief > .head { display: contents; }
+.home .brief .title { align-self: end; overflow-wrap: normal; }
+.brief > .fact { align-self: start; }
+.brief .badge, .home .brief:not(:has(> .fact)) .title { grid-row: 1 / 3; align-self: center; }
+.home .place > .brief:has(> .cells) {
+  grid-template-columns: auto minmax(min-content, 1fr) minmax(0, 66%);
+  padding-right: 6px;
 }
+.brief > .cells { grid-area: 1 / 3 / 3; height: 100%; }
+.brief > .cells > span { padding-block: 0; }
+/* Half a column has room for the cells alone. */
+.home .place[data-fit='half'] > .brief:has(> .cells) { grid-template: 100% / 1fr; padding-left: 6px; }
+[data-fit='half'] > .brief:has(> .cells) > :not(.cells) { position: absolute; clip-path: inset(50%); }
+[data-fit='half'] > .brief > .cells { grid-area: 1 / 1; }
 
 /* The shade catches taps to the screen edges, including the frame padding.
  * Keep the header and room switcher usable above it. A nested sheet leaves
@@ -226,7 +194,6 @@ main {
   height: auto;
   z-index: 2;
   background: color-mix(in srgb, var(--canvas) 60%, var(--surface));
-  border-radius: calc(var(--card) + 8px);
   padding: var(--gap) 1.2vw;
   border: 1px solid var(--line);
 }
@@ -245,7 +212,6 @@ main {
 .room .roomhead h1, .detail h1 { font-size: clamp(24px, 1.5vw, 28px); line-height: 1.2; letter-spacing: -0.015em; }
 .home > .detail, .room > .detail { min-height: 0; }
 @media (max-height: 850px) {
-  .home .place[data-keep] > .group { --pad: 6px; --badge: 20px; }
   .home .group[data-slot='home.timers']:not([data-arr]) .head { display: none; }
 }
 
@@ -260,45 +226,18 @@ main {
 .home .group .sub, .home .group .reading .muted {
   font-size: max(12px, 0.88em);
 }
-.home .place:is([data-fit='half'], [data-fit='compact']) > .group {
+.home .place:is([data-fit='half'], [data-fit='compact']) > .group:not(.brief) {
   padding-block: clamp(4px, 0.68vh, 8px);
   gap: 1px;
 }
-.home .place[data-fit='compact'] > .group[data-slot='home.climate'] {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  grid-template-rows: auto 1fr;
-  column-gap: 7px;
-}
-.home .place[data-fit='compact'] .group[data-slot='home.climate'] .head {
-  min-height: 1.25em;
-  grid-column: 1 / -1;
-  font-size: 0.88em;
-  margin: 0;
-}
-.home .place[data-fit='compact'] .group[data-slot='home.climate'] .reading {
-  display: flex;
-  flex-direction: column;
-  align-items: start;
-  gap: 0;
-  font-size: max(12px, 0.92em);
-  border: none;
-}
-.home .place[data-fit='compact'] .group[data-slot='home.climate'] .reading > * {
-  flex: none;
-  max-width: 100%;
-}
-.home .place[data-fit='compact'] .group[data-slot='home.climate'] .badge { display: none; }
 .home .place[data-fit='half'] .group[data-arr='picked'] .badge { display: none; }
 .home .place[data-fit='half'] .group[data-arr='picked'] .head { flex-wrap: wrap; gap: 2px; }
 .home .place[data-fit='half'] .group[data-arr='picked'] .title { flex: 1 0 100%; }
 .home .place[data-fit='half'] .group[data-arr='picked'] .tag { padding: 0 6px; font-size: 12px; }
 .home .place[data-fit='half'] .group[data-arr='picked'] > :not(.head) { display: none; }
 .home .place[data-fit='half'] .group .reading { gap: 3px; font-size: max(12px, 0.89em); }
-.home .place:is([data-fit='half'], [data-fit='compact']) .group:not([data-slot='home.climate']) > .reading ~ .reading { display: none; }
+.home .place:is([data-fit='half'], [data-fit='compact']) .group > .reading ~ .reading { display: none; }
 .home .place[data-fit='half'] .group .reading.tall .sub .muted,
-.home .place[data-fit='half'] .group[data-slot='home.climate'] .reading + .reading,
-.home .place[data-fit='half'] .group[data-slot='home.climate'] .reading .grow,
 .home .place[data-fit='half'] .group .head > .muted { display: none; }
 .home .place[data-fit='half'] .group .reading.tall { flex-direction: row; align-items: baseline; justify-content: space-between; }
 .home .place[data-fit='half'] .group .reading.tall > .ell { font-size: 1em; line-height: 1.14; }
@@ -306,7 +245,7 @@ main {
 .home .place[data-fit='half'] .group .reading .val { max-width: 100%; }
 
 /* Only illustrate the current page. With no picture, the text fills the card. */
-.art { width: 100%; object-fit: cover; border-radius: 10px; min-height: 0; }
+.art { width: 100%; object-fit: cover; border-radius: var(--inner); min-height: 0; }
 .group > .art { flex: 1 0 7vh; }
 .home .group:has(.art):not([data-arr]) > .head { display: none; }
 .home .group:has(.event .art) { padding: 0; }
@@ -335,7 +274,7 @@ main {
 @media (max-height: 980px) {
   .home .place[data-place='3'] { grid-row: 1 / span 5; }
   .home .place:is([data-place='4'], [data-place='5']) { grid-row: 6 / span 5; }
-  .home .place[data-place='6'] { grid-row: 11 / span 7; }
-  .home .place[data-keep='timers'] { grid-row: 18 / span 10; }
+  .home .place[data-place='6'] { grid-row: 11 / span 5; }
+  .home .place[data-keep='timers'] { grid-row: 16 / span 12; }
   .home .place[data-keep='lunch'] { grid-row: 28 / span 14; }
 }
