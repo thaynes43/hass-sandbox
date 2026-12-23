@@ -6,6 +6,7 @@ import ts from 'typescript'
 const ENTRY = 'index.html'
 const MAIN = 'src/main.ts'
 const APP = 'src/App.svelte'
+const DOCK = 'src/views/Dock.svelte'
 const HOME = 'src/views/Home.svelte'
 const REGISTRY = 'src/shell/registry.ts'
 const SLOT = 'src/shell/ModuleSlot.svelte'
@@ -97,7 +98,7 @@ function previewStyle(file, owner, directive) {
 }
 
 const homeTemplates = new Set([
-  ...editorFields.keys(), COUNTDOWN_SETTINGS, DRAW, MOVIE_GLANCE, MOVIE_DISMISS, POSTER,
+  ...editorFields.keys(), COUNTDOWN_SETTINGS, DRAW, DOCK, MOVIE_GLANCE, MOVIE_DISMISS, POSTER,
   ...photoEditors, HOME, PHOTO, CAMERA_VIDEO, GROUP, ALARM, SLOT, ICON, DETAIL,
   ...Array.from(lazyDetails.values(), ({ file }) => file), 'src/views/CalendarEvent.svelte', 'src/views/StatePane.svelte',
 ])
@@ -481,7 +482,7 @@ function inspectHome(files, components, scripts, report) {
           const href = attr(node, 'href')
           const expression = href[0]?.expression
           const internal = href.length === 1 && (href[0].data?.startsWith('#') ||
-            (file === APP && expression?.type === 'CallExpression' && expression.callee.name === 'hrefFor'))
+            ((file === APP || file === DOCK) && expression?.type === 'CallExpression' && expression.callee.name === 'hrefFor'))
           if (!internal) complain(file, 'link leaves the internal panel routes')
         }
       }

@@ -114,6 +114,7 @@ const regressions = [
   ['an external entry resource', 'index.html', '</head>', '<link rel="stylesheet" href="//example.test/style.css"></head>', /R11.*index\.html.*<link>/],
   ['an external script import', 'src/views/Home.svelte', '</script>', 'import "https://example.test/camera.js"</script>', /R11.*Home\.svelte.*external.*import/],
   ['an auto-sized Home track', 'src/styles/kitchen.css', 'repeat(48, minmax(0, 1fr))', 'repeat(48, auto)', /R11.*kitchen\.css.*\.home.*grid-template-rows/],
+  ['a dock link that leaves the panel', 'src/views/Dock.svelte', 'href={hrefFor(`rooms/${slug}`)}', "href={'https://rooms.example/' + slug}", /R11.*Dock.*link leaves the internal panel routes/],
   ['unregistered retained Home', 'src/App.svelte', 'load={ROUTE_MODULES.home}', 'load={other}', /R11.*App.svelte.*untraced ModuleSlot/],
   ['backdrop filtering in scoped CSS', 'src/views/Room.svelte', '</style>', 'section { -webkit-backdrop-filter: saturate(2); }</style>', /R12.*Room\.svelte.*backdrop-filter/],
   ['blur even in a custom property', 'src/styles/app.css', '', ':root { --effect: blur(8px) }', /R12.*app\.css.*blur/],

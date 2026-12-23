@@ -90,7 +90,7 @@
   path[data-icon="front-yard"] { d: path("M12 2v2M5 8l7-4 7 4ZM7 8l2 7h6l2-7M12 15v7M9 22h6"); }
   path[data-icon="back-yard"] { d: path("M2 20h20M7 20q0-5-5-9 7 1 9 9M10 15Q9 9 6 5q6 2 7 9M12 20Q13 9 21 5q-4 5-4 10M16 20q1-6 6-7-3 3-3 7"); }
   path[data-icon="driveway-garage"] { d: path("M7 3 2 21M17 3l5 18M12 3v2m0 4v3m0 4v5"); }
-  path[data-icon="entrance"] { d: path("M12 2v15M6 4q0 5 6 5t6-5M4 10q0 4 8 4t8-4M6 22l6-5 6 5M12 17v5"); }
+  path[data-icon="entrance"] { d: path("M12 2a2 2 0 1 0 0 4 2 2 0 1 0 0-4ZM12 6v15M7 21h10M4 9a4 4 0 0 0 8 1 4 4 0 0 0 8-1"); }
   path[data-icon="kitchen-dining"] { d: path("M2 10h20M4 10v11h16V10M12 10v11M8 14h1m6 0h1M6 10V6a3 3 0 0 1 6 0v1"); }
   path[data-icon="living-room"] { d: path("M4 10V8q0-3 3-3h10q3 0 3 3v2M12 5v9M2 16v-4a2 2 0 0 1 4 0v2h12v-2a2 2 0 0 1 4 0v4q0 2-2 2H4q-2 0-2-2ZM5 18v2m14-2v2"); }
   path[data-icon="study-foyer"] { d: path("M12 3a6.5 6.5 0 1 0 0 13 6.5 6.5 0 1 0 0-13ZM9 15l6-11M6.5 6.5l11 6M5 2.5a9.9 9.9 0 0 0 14 14M12 19.5V22m-4 0h8"); }

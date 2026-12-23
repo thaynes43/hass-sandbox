@@ -1,11 +1,12 @@
 <script lang="ts">
   import { tick } from 'svelte'
   import { EVERYDAY_LAYOUT } from './core/layout.ts'
-  import { ROOMS, hrefFor } from './core/router.ts'
+  import { hrefFor } from './core/router.ts'
   import { bannerText, paneKind, paneText, showsReadings, staleNotice } from './core/status.ts'
   import { clockFace } from './core/view-model.ts'
   import Icon from './shell/Icon.svelte'
   import ModuleSlot from './shell/ModuleSlot.svelte'
+  import Dock from './views/Dock.svelte'
   import { ROUTE_MODULES } from './shell/registry.ts'
   import {
     arrange,
@@ -239,16 +240,5 @@
     {/if}
   </main>
 
-  <nav inert={popup} class="rail" aria-label="Rooms" data-testid="rail">
-    {#each ROOMS as [slug, label] (slug)}
-      <a
-        href={hrefFor(`rooms/${slug}`)}
-        data-testid="nav-{slug}"
-        aria-current={$route.slug === slug ? 'page' : undefined}
-      >
-        <span><Icon name={slug} /></span>
-        <span class="room-label">{slug === 'bed-bath-beyond' ? 'Bed & Bath' : slug === 'driveway-garage' ? 'Drive & Garage' : label}</span>
-      </a>
-    {/each}
-  </nav>
+  <Dock inert={popup} />
 </div>
