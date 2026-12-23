@@ -66,6 +66,7 @@ from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from panel_gateway.art_reference import ART_KEY, COVER_KEYS, shown_cover
 from panel_gateway.board_frame import valid_frame
 from panel_gateway.board_status import BOARD_FIELDS, board_status
 from panel_gateway.checker_rows import ATTRIBUTE as _CHECKER_KEY
@@ -316,7 +317,7 @@ class ConnectedFeature(FeatureSpec):
     icon: str | None = None
     room_card: tuple[str, str, int] | None = None
     icon_switch: bool = False
-    muted_source: bool = False
+    speaker_card: bool = False
 
     def value(self, states: Mapping[str, str], attributes: Attributes | None = None) -> dict[str, Any] | None:
         if self.group == "lunch" and self.kind in ("input_text", "binary_sensor"):
@@ -469,8 +470,12 @@ class ConnectedFeature(FeatureSpec):
                 # OP1327: a row with an approved poster gains an opaque ``art``; the path stays here.
                 result["movieRows"] = art_rows(movies)
                 result["movieCategories"] = list(movies.reported)
-        if self.muted_source and state is not None and (attributes or {}).get(self.entity, {}).get(_MUTED_KEY) is True:
-            result["muted"] = True
+        if self.speaker_card and state is not None:
+            reported = (attributes or {}).get(self.entity, {})
+            if reported.get(_MUTED_KEY) is True:
+                result["muted"] = True
+            if state in ("playing", "paused", "buffering") and (cover := shown_cover(self.entity, reported)):
+                result[ART_KEY] = photo_revision(cover)  # opaque, like every other picture
         if days:
             result["schoolDays"] = days
         if menus:
@@ -793,7 +798,7 @@ def load_policy(data: object) -> Policy:
                     ),
                 )
             if view_id == "home" and feature.group == "music" and feature.kind == "media_player":
-                feature = replace(feature, muted_source=True, attributes=feature.attributes | {_MUTED_KEY})
+                feature = replace(feature, speaker_card=True, attributes=feature.attributes | {_MUTED_KEY, *COVER_KEYS})
             if view_id == "home" and feature.group == "garage" and feature.kind == "cover":
                 feature = replace(feature, last_changed=True)  # OP1043 H4p: Home garage covers only
             if view_id == "home" and feature.group == "locks":

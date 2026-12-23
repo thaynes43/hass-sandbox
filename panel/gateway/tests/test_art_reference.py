@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from panel_gateway.art_reference import (
+    Cover,
     art_reference,
     art_revision,
     countdown_art,
@@ -17,7 +18,9 @@ from panel_gateway.art_reference import (
     current_art,
     notice_art,
     player_art,
+    player_cover,
     poster_art,
+    shown_cover,
 )
 from panel_gateway.connected import load_policy, project_view
 from panel_gateway.countdown_rows import compact_countdowns, countdown_rows
@@ -393,3 +396,99 @@ def test_notice_rows_keep_art_with_the_row_that_owns_it() -> None:
     rows = notification_rows(_notifications())
     assert [row.get("art") for row in rows] == [photo_revision(NOTICE_A), photo_revision(NOTICE_B), None, None]
     assert all("art" not in row for row in rows[2:])
+
+
+SPEAKER = "media_player.synthetic_speaker"
+OTHER = "media_player.synthetic_bedroom"
+TOKEN = "synthetic0token0" * 4
+
+
+def _picture(player: str = SPEAKER, digest: str = "0123456789abcdef") -> str:
+    return f"/api/media_player_proxy/{player}?token={TOKEN}&cache={digest}"
+
+
+def _speaker_policy(view: str = "home") -> Policy:
+    data = binding()
+    data["views"][view] = [_item("speaker", SPEAKER, "music" if view == "home" else "media", ["media_title"])]
+    return load_policy(data)
+
+
+def _speaker_cache(policy: Policy, **attributes: object) -> dict[str, dict[str, object]]:
+    kept = {k: upstream_value(k, v) for k, v in attributes.items() if k in policy.entity_attributes[SPEAKER]}
+    return {SPEAKER: {k: v for k, v in kept.items() if v is not None}}
+
+
+def test_the_cache_keeps_no_token_and_no_path_of_a_cover() -> None:
+    assert player_cover(_picture()) == Cover(SPEAKER, "0123456789abcdef")
+    for refused in (
+        None, 7, "", _picture() + "&x=1", _picture() + "\n", " " + _picture(), _picture(digest="ZZZZZZZZ"), _picture(digest="0123"),
+        "https://example.test" + _picture(), "https://example.test/cover.jpg", "//example.test/cover.jpg",
+        _picture().replace("media_player.", "camera."), _picture().replace("media_player_proxy", "camera_proxy"),
+        _picture("media_player.a/../../states"), _picture("media_player.a%2e"), _picture("media_player.A"),
+        f"/api/media_player_proxy/{SPEAKER}?cache=0123456789abcdef", f"/api/media_player_proxy/{SPEAKER}?token={TOKEN}",
+        _picture() + "0" * 400, POSTER_A,
+    ):
+        assert player_cover(refused) is None
+    policy = _speaker_policy()
+    cache = _speaker_cache(policy, entity_picture=_picture(), entity_picture_local=_picture())
+    assert cache[SPEAKER] and "token" not in repr(cache) and TOKEN not in repr(cache) and "/api/" not in repr(cache)
+
+
+def test_a_cover_is_read_only_from_the_player_the_card_is_bound_to() -> None:
+    policy = _speaker_policy()
+    own = f"/api/media_player_proxy/{SPEAKER}?cache=0123456789abcdef"
+    states = {SPEAKER: "playing", OTHER: "playing"}
+    cache = _speaker_cache(policy, entity_picture=_picture())
+    assert current_art(policy, states, cache) == {photo_revision(own): own}
+    # Another player's picture in this player's attribute is refused, not renamed and not followed,
+    # also when only one of the two attributes names it.
+    for wrong in (
+        {"entity_picture": _picture(OTHER)}, {"entity_picture_local": _picture(OTHER)},
+        {"entity_picture_local": _picture(OTHER), "entity_picture": _picture()},
+        {"entity_picture_local": _picture(), "entity_picture": _picture(OTHER)},
+        {"entity_picture": _picture(SPEAKER + "_2")}, {"entity_picture": _picture(SPEAKER[:-1])},
+    ):
+        cache = _speaker_cache(policy, **wrong)
+        assert cache[SPEAKER], "the attribute was read"
+        assert current_art(policy, states, cache) == {}
+        assert "art" not in policy.project("home", states, cache)["speaker"]
+    # A player no card on Home is bound to has no cover, whatever the cache holds.
+    stray = {OTHER: {"entity_picture": Cover(OTHER, "0123456789abcdef")}}
+    assert current_art(policy, states, stray) == {}
+    # A path or a bare string that somehow reached the cache is not a cover.
+    for raw in (_picture(), own, (SPEAKER, "0123456789abcdef"), {"player": SPEAKER, "digest": "0123456789abcdef"}):
+        assert shown_cover(SPEAKER, {"entity_picture": raw}) is None
+    assert shown_cover("camera.synthetic", {"entity_picture": Cover("camera.synthetic", "0123456789abcdef")}) is None
+
+
+def test_the_picture_home_assistant_serves_itself_is_used_when_the_other_is_elsewhere() -> None:
+    policy = _speaker_policy()
+    states = {SPEAKER: "paused"}
+    cache = _speaker_cache(
+        policy, entity_picture="https://example.test/cover.jpg", entity_picture_local=_picture(digest="fedcba9876543210")
+    )
+    assert list(current_art(policy, states, cache).values()) == [f"/api/media_player_proxy/{SPEAKER}?cache=fedcba9876543210"]
+    assert current_art(policy, states, _speaker_cache(policy, entity_picture="https://example.test/cover.jpg")) == {}
+
+
+def test_only_the_home_speaker_shows_a_cover_and_only_while_it_has_a_track() -> None:
+    policy = _speaker_policy()
+    raw = {SPEAKER: {"media_title": "Made Up Song", "entity_picture": _picture()}}
+    for state in ("playing", "paused", "buffering", "idle", "off", "standby", "unknown", "unavailable"):
+        item = project_view(policy, "home", {SPEAKER: state}, raw)["speaker"]
+        shown = state in ("playing", "paused", "buffering")
+        assert (ART.fullmatch(item.get("art", "")) is not None) is shown, state
+        assert len(current_art(policy, {SPEAKER: state}, _speaker_cache(policy, **raw[SPEAKER]))) == shown
+        text = json.dumps(item)
+        assert not re.search(r"token|entity_picture|proxy|media_player\.|0123456789abcdef", text)
+        assert item["attributes"].keys() <= {"media_title"}
+    # A new token alone is not a new cover, and a new hash is.
+    again = {SPEAKER: {**raw[SPEAKER], "entity_picture": _picture().replace(TOKEN, "another0token")}}
+    later = {SPEAKER: {**raw[SPEAKER], "entity_picture": _picture(digest="fedcba9876543210")}}
+    first, same, new = (project_view(policy, "home", {SPEAKER: "playing"}, each)["speaker"]["art"] for each in (raw, again, later))
+    assert first == same != new
+    room = _speaker_policy("rooms/shed")
+    assert room.entity_attributes[SPEAKER] == {"media_title"}
+    assert "art" not in project_view(room, "rooms/shed", {SPEAKER: "playing"}, raw)["speaker"]
+    held = {SPEAKER: {"entity_picture": Cover(SPEAKER, "0123456789abcdef")}}
+    assert current_art(room, {SPEAKER: "playing"}, held) == {}
