@@ -147,7 +147,12 @@ async function alarm(wall, spectator, send) {
     const request = route.request()
     const payload = request.postDataJSON()
     calls.push({ method: request.method(), epoch: request.headers()['x-panel-epoch'], payload })
-    await route.fulfill(payload.body.op === 'read' ? { json: { slots } } : { status: 409, body: '' })
+    if (payload.body.op === 'read') return route.fulfill({ json: { slots } })
+    if (calls.filter(call => call.payload.body.op !== 'read').length === 1) {
+      return route.fulfill({ status: 409, body: '' })
+    }
+    const idle = { slot: 3, state: 'idle', episode: null, actions: [] }
+    await route.fulfill({ json: { confirmed: true, slots: [...slots.slice(0, 2), idle] } })
   }
   const viewerRequests = []
   const deny = route => {
@@ -174,7 +179,13 @@ async function alarm(wall, spectator, send) {
     await stop.tap()
     await stop.filter({ hasText: 'Timer changed' }).waitFor()
     assert.equal(await id('detail').count(), 0, 'a single Stop tap stays on Home')
-    const bodies = [read, read, read, { op: 'stop', slot: 3, episode }, read]
+    const write = { op: 'stop', slot: 3, episode }
+    assert.deepEqual(calls.map(call => call.payload.body), [read, read, read, write, read])
+    // A fresh tap on a valid ring sends one more stop. The report remains
+    // visible and disabled until the authoritative indicator turns off.
+    await stop.tap()
+    await page.locator('[data-testid="timer3-tile-stop"]:disabled[aria-busy="false"]').waitFor()
+    const bodies = [read, read, read, write, read, write]
     assert.deepEqual(calls, bodies.map(body => ({ method: 'POST', epoch, payload: { name: 'timer', body } })))
     assert.deepEqual(viewerRequests, [], 'ringing gives a viewer no controls or permission reads')
     await send('week silence')

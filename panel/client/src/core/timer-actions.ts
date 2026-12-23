@@ -265,6 +265,9 @@ export function createTimerControls({ epoch, current, request, onStop, now = Dat
         confirmed = true
         if (fresh()) take(next, at)
       } catch (error) {
+        // A denied or uncertain Stop cannot be offered again until a fresh
+        // read identifies the ring. Never retry the write.
+        if (op === 'stop') grants = null
         const code = error instanceof Error ? error.message : ''
         notes[slot] = Object.hasOwn(NOTES, code) ? NOTES[code] : UNCONFIRMED
       } finally {
