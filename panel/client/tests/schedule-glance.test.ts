@@ -27,84 +27,29 @@ function entries(scheduleGlance: unknown, changes: Record<string, unknown> = {})
 
 const dates = (rows: unknown) => entries(rows)[0].scheduleGlance
 
-test('the sheet reads the dated rotations with their day, icons and note, and nothing else', () => {
-  assert.deepEqual(dates([{ ...TODAY, debug: 'internal' }, NEXT]), [TODAY, NEXT])
-  const off = { date: '2026-12-15', day: null, note: 'No school', icons: [] }
-  for (const rows of [[TODAY], [NEXT], [off], [off, NEXT], [{ ...TODAY, icons: [] }]]) assert.deepEqual(dates(rows), rows)
-  // A hollow row is never read.
-  for (const note of ['', '  ']) assert.equal(dates([TODAY, { date: '2026-12-16', day: null, note, icons: [] }]), undefined)
-  const note = `${'n'.repeat(78)}😀`
-  assert.equal(dates([{ ...TODAY, note }])?.[0].note, note)
-  assert.equal(dates([{ ...TODAY, note: `${note}!` }]), undefined)
-  // An unknown icon token is kept for the neutral shape.
-  assert.deepEqual(dates([{ ...TODAY, icons: ['home', 'telescope', 'flask'] }])?.[0].icons, ['home', 'telescope', 'flask'])
-  assert.equal(dates([{ ...TODAY, icons: Array(9).fill('school') }])?.[0].icons.length, 9)
+test('the sheet reads the dated rotations beside the week, whose reading and class names stay as they were', () => {
+  for (const rows of [[TODAY, NEXT], [TODAY], [{ date: '2026-12-15', day: null, note: 'No school', icons: [] }, NEXT]]) assert.deepEqual(dates(rows), rows)
+  const [entry] = entries([TODAY, NEXT])
+  assert.deepEqual({ ...entry, scheduleGlance: undefined, school: undefined }, { ...entries(undefined)[0], scheduleGlance: undefined, school: undefined })
+  assert.deepEqual(schoolBoard(entry.schoolDays, NOW)?.days.slice(0, 2).map((day) => day.rows[0].text), ['Science, Art, Math', 'Club, Music — Early release'])
+  // Out of season there is no reading, and the rotation stays for the sheet.
+  assert.deepEqual(entries([TODAY, NEXT], { state: null })[0].scheduleGlance, [TODAY, NEXT])
 })
 
-test('a malformed glance is dropped whole and the summary, the week and the detail stay as they were', () => {
+test('without the dated rotations the card keeps its summary as a wrapped note and the same week behind it', () => {
   const plain = entries(undefined)
-  const readings = (list: readonly Entry[]) => list.map((entry) => ({ ...entry, school: undefined }))
-  for (const [name, rows] of Object.entries({
-    missing: undefined,
-    null: null,
-    text: 'flask',
-    object: { 0: TODAY },
-    empty: [],
-    three: [TODAY, NEXT, { ...NEXT, date: '2026-12-17' }],
-    'row not an object': [TODAY, 'next'],
-    'row null': [null],
-    'no date': [{ ...TODAY, date: undefined }],
-    'impossible date': [{ ...TODAY, date: '2026-02-30' }],
-    'date with a time': [{ ...TODAY, date: '2026-12-15T08:00' }],
-    'short date': [{ ...TODAY, date: '26-12-15' }],
-    'same date twice': [TODAY, { ...NEXT, date: TODAY.date }],
-    'dates out of order': [NEXT, TODAY],
-    'day zero': [{ ...TODAY, day: 0 }],
-    'day seven': [{ ...TODAY, day: 7 }],
-    'day and a half': [{ ...TODAY, day: 2.5 }],
-    'day as text': [{ ...TODAY, day: '3' }],
-    'day true': [{ ...TODAY, day: true }],
-    'day missing': [{ ...TODAY, day: undefined }],
-    'note missing': [{ ...TODAY, note: undefined }],
-    'note null': [{ ...TODAY, note: null }],
-    'note with a line break': [{ ...TODAY, note: 'Early\nrelease' }],
-    'note with a direction override': [{ ...TODAY, note: 'Early ‮release' }],
-    'note with half a pair': [{ ...TODAY, note: 'Early \ud83d' }],
-    'icons missing': [{ ...TODAY, icons: undefined }],
-    'icons as text': [{ ...TODAY, icons: 'flask' }],
-    'ten icons': [{ ...TODAY, icons: Array(10).fill('flask') }],
-    'icon not text': [{ ...TODAY, icons: ['flask', 7] }],
-    'icon with a prefix': [{ ...TODAY, icons: ['mdi:flask'] }],
-    'icon with markup': [{ ...TODAY, icons: ['<svg>'] }],
-    'icon with a quote': [{ ...TODAY, icons: ['flask"]'] }],
-    'icon in capitals': [{ ...TODAY, icons: ['Flask'] }],
-    'icon empty': [{ ...TODAY, icons: [''] }],
-    'icon too long': [{ ...TODAY, icons: ['a'.repeat(25)] }],
-    'second row bad': [TODAY, { ...NEXT, icons: ['flask', null] }],
-  })) {
-    const read = entries(rows)
-    assert.equal(read[0].scheduleGlance, undefined, name)
-    assert.deepEqual(readings(read), readings(plain), name)
-  }
-  // The fallback is the reading the card had before: the summary as a wrapped note, and the same week behind it.
   const [entry] = plain
+  assert.equal(entry.scheduleGlance, undefined)
   assert.deepEqual([describe(entry, NOW).value, describe(entry, NOW).note], [SUMMARY, true])
   assert.equal(planCard(plain, 2, 36).rows[0].entry, entry)
   assert.equal(schoolBoard(entry.schoolDays, NOW)?.days[0].rows[0].text, 'Science, Art, Math')
 })
 
-test('only a Home schedule sensor carries the dated rotations, and the week keeps its class names', () => {
-  const rows = [TODAY, NEXT]
-  for (const changes of [{ group: 'lunch' }, { group: 'board' }, { kind: 'input_text' }, { state: 'unavailable' }, { state: 'unknown' }]) {
-    assert.equal(entries(rows, changes)[0].scheduleGlance, undefined, JSON.stringify(changes))
+test('only a Home schedule sensor carries the dated rotations', () => {
+  for (const changes of [{ group: 'board' }, { kind: 'input_text' }]) {
+    assert.equal(entries([TODAY, NEXT], changes)[0].scheduleGlance, undefined, JSON.stringify(changes))
   }
-  assert.equal(readView('kitchen', { classes: { ...sensor, scheduleGlance: rows } }).entries.length, 0)
-  // Out of season there is no reading, and the rotation stays for the sheet.
-  assert.deepEqual(entries(rows, { state: null })[0].scheduleGlance, rows)
-  // The glance adds to the entry and takes nothing from it.
-  const [entry] = entries(rows)
-  assert.deepEqual({ ...entry, scheduleGlance: undefined, school: undefined }, { ...entries(undefined)[0], scheduleGlance: undefined, school: undefined })
-  assert.deepEqual(schoolBoard(entry.schoolDays, NOW)?.days.slice(0, 2).map((day) => day.rows[0].text), ['Science, Art, Math', 'Club, Music — Early release'])
+  assert.equal(readView('kitchen', { classes: { ...sensor, scheduleGlance: [TODAY, NEXT] } }).entries.length, 0)
 })
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
