@@ -340,10 +340,12 @@ the room opened. Nothing updates them there, because the gateway releases what
 no display shows. The way back shows them at once: no notice, no other layout,
 every control in its place. Until Home answers they are as old as the visit, so
 the controls do nothing, the lock and garage cards are dimmed, no timer rings,
-and the health card keeps the ages it was left with. A running timer counts on
-from the end time it was sent. An answer that takes more than a second
-(`GRACE_MS`) is announced with the usual notice, and after more than ten minutes
-away (`HELD_MS`) the notice is there at once. Reconnecting, a silent Home
+the health card leaves out how long ago AppDaemon reported, and its failing times
+stay as they were left. A running timer counts on from the end time it was sent.
+Music keys are off at once but turn grey only after a second, so a quick answer
+does not make them flicker. An answer that takes more than a second (`GRACE_MS`)
+is announced with the usual notice, and after more than ten minutes away
+(`HELD_MS`) the notice is there at once. Reconnecting, a silent Home
 Assistant and a sign-out are told at once, and each of them drops the Home
 readings held behind a room.
 
