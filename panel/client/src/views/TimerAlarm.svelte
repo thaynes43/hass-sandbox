@@ -5,7 +5,7 @@
   import { pageChime } from '../core/timer-chime.ts'
   import type { TimerBoard, TimerSlot, TimerSlotView } from '../core/timer-view.ts'
   import Icon from '../shell/Icon.svelte'
-  import { detail, foreground, now, session, storage, view } from '../shell/runtime.ts'
+  import { detail, foreground, homeActs, homeHeld, now, session, storage, view } from '../shell/runtime.ts'
   import { devicePress } from './device-press.ts'
 
   // The whole Timers card while a timer runs, waits or rings: one row for each, with its buttons
@@ -19,7 +19,8 @@
   const epoch = $derived($live && $foreground ? timerEpoch() : undefined)
   const controls = $derived(createTimerControls({ epoch, current: timerEpoch, onStop: chime.quiet, request: timerRequest }))
   const panel = $derived(controls.view)
-  const acts = $derived($panel.mode !== 'view')
+  // Behind a room, and until Home answers after it, the buttons keep their places and take no press.
+  const acts = $derived($panel.mode !== 'view' || ($homeHeld && $homeActs))
   const muted = $derived(acts && ($sound === 'off' || $sound === 'blocked'))
   const lone = $derived(board.rows.length === 1)
   const firstRing = $derived(board.rows.find(({ status }) => status === 'ringing')?.slot)

@@ -52,7 +52,7 @@ function harness(page) {
   const idle = async () => assert.deepEqual(await drain(), [], 'no unsolicited or repeated command')
   const phase = status => page.locator(`[data-testid="${kind}-status"][data-status="${status}"]`).waitFor()
   const value = () => page.getByTestId('detail-' + kind).locator('.big').innerText()
-  const icon = () => page.getByTestId('detail-' + kind).locator('svg path').getAttribute('data-icon')
+  const icon = () => page.getByTestId('detail-' + kind).locator('svg path[data-icon]').getAttribute('data-icon')
   const allow = ids => page.evaluate(ids => window.driver.allow(ids), ids)
   const advance = async ms => {
     // Keep session liveness separate from the confirmation window under test.
@@ -127,7 +127,8 @@ async function compact(page) {
         if (box.left < -1 || box.top < -1 || box.right > innerWidth + 1 || box.bottom > innerHeight + 1) problems.push('outside viewport: ' + element.tagName)
         if (element.scrollWidth > element.clientWidth + 1 || element.scrollHeight > element.clientHeight + 1) problems.push('clipped content: ' + element.tagName)
         if (element.tagName === 'BUTTON' && (box.width < 48 || box.height < 48)) problems.push('small target: ' + element.dataset.testid)
-        for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+        // The sheet is fixed to the screen, so nothing outside it can clip it.
+        for (let child = element, parent; (parent = child.parentElement) && getComputedStyle(child).position !== 'fixed'; child = parent) {
           const style = getComputedStyle(parent)
           const clip = parent.getBoundingClientRect()
           if (['hidden', 'clip', 'auto', 'scroll'].includes(style.overflowX) && (box.left < clip.left - 1 || box.right > clip.right + 1)) problems.push('horizontal clipping')

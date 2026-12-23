@@ -5,7 +5,7 @@
   import NoticeActions from './NoticeActions.svelte'
   import { cardEpoch } from '../core/card-actions.ts'
   import { holdPin, noticeScale, noticeSheet, pinAt, priorityText, stepPin, type NoticeSheet, type Pin } from '../core/notice-detail.ts'
-  import { keyStep, lifetimeText, noticeSlides, type KeyPress } from '../core/notice-view.ts'
+  import { keyStep, lifetimeText, noticePictures, noticeSlides, type KeyPress } from '../core/notice-view.ts'
   import { attributeRows } from '../core/attribute-rows.ts'
   import type { Entry } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
@@ -121,7 +121,7 @@
           </div>
         {/snippet}
         <!-- A turn here is the reader's own. Only the actions reach the other displays. -->
-        <Carousel {slides} at={sheet.index} label="{entry.label} notices" icon="notifications" {foot}
+        <Carousel {slides} at={sheet.index} label="{entry.label} notices" icon="notifications" store={noticePictures} {foot}
           turn={(_, to) => { if (to) place(entry.key, pinAt(sheet.notices, slides.indexOf(to))) }}>
           {#snippet children({ text, notice })}
             {@const priority = priorityText(notice?.priority)}

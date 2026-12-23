@@ -716,11 +716,12 @@ async def test_scope_is_shared_and_released_with_last_display() -> None:
 @async_test
 async def test_upstream_reconnect_subscribes_only_current_scope() -> None:
     async with Harness() as h:
-        c = await h.client(view="home")
+        home = await h.client(view="home")
+        c = await h.client(view="rooms", request_id="r-rooms")
         c.drain()
         h.ha.go_down()
         await h.clock.advance(0)
-        await c.send({"type": "view", "viewId": "rooms", "requestId": "r1"})  # scope shrinks while down
+        await home.disconnect()  # scope shrinks while down
         await h.tick(c, 3)
         h.ha.up = True
         await h.tick(c, 3)

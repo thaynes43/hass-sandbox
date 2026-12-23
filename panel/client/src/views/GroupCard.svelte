@@ -6,7 +6,7 @@
   import { homeAgenda, previewCue } from '../core/agenda.ts'
   import { planCard } from '../core/card.ts'
   import { climateGlance } from '../core/climate-glance.ts'
-  import { movieGlance, type ShelfHold } from '../core/movie-view.ts'
+  import { GLANCE_MS, movieGlance, type ShelfHold } from '../core/movie-view.ts'
   import { noticeCard } from '../core/notice-view.ts'
   import { EVERYDAY_LAYOUT } from '../core/layout.ts'
   import { accessState, boardNote, describe, healthReadings, isCheck } from '../core/view-model.ts'
@@ -27,7 +27,7 @@
   import NoticeGlance from './NoticeGlance.svelte'
   import MusicGlance from './MusicGlance.svelte'
   import Icon from '../shell/Icon.svelte'
-  import { arrange, detail, themeOpen, now, movieDeadline, pickGroup, session, slotOrder, homeView as view } from '../shell/runtime.ts'
+  import { arrange, detail, homeHeld, themeOpen, now, movieDeadline, pickGroup, route, session, slotOrder, homeView as view } from '../shell/runtime.ts'
 
   let { slotId }: { slotId: string } = $props()
 
@@ -43,7 +43,14 @@
   const source = $derived($view.byGroup[group] ?? [])
   const onlyCountdown = $derived(group === 'timers' && !source.length && !!$view.byGroup.countdown?.length)
   const live = session.state
-  const health = $derived(group === 'health' ? healthReadings(source, $now, !!bannerText($live)) : null)
+  // Behind a room the checks are as old as the visit, so they are judged by the time they were last sent.
+  // An answer to Home that is late makes them old news after all.
+  let sent = now.get()
+  const healthTime = $derived.by(() => {
+    if (!$homeHeld) sent = $now
+    return sent
+  })
+  const health = $derived(group === 'health' ? healthReadings(source, healthTime, $route.kind === 'home' && !!bannerText($live)) : null)
   const checks = $derived(health && health.length > 2 && health.every((row) => row.healthHeartbeat || isCheck(row)))
   const entries = $derived(onlyCountdown ? $view.byGroup.countdown : health ?? source)
   // The Timers board, read once for the heading, the tap and the rows. Null for every other group.
@@ -89,7 +96,7 @@
 
   const weather = $derived(group === 'weather' ? planGlance(entries, place, $now) : null)
   // A small weather card has no other line for its age. The large one says it beside the temperature.
-  const old = $derived(place && !mode ? weather?.primary?.old : undefined)
+  const old = $derived(mode || weather?.hero ? undefined : weather?.primary?.old)
   const badge = $derived(group === 'weather'
     ? weatherIcon(weather?.primary?.state, weather?.primary?.night)
     : doors.some((door) => door.state === 'open') ? 'garage-open'
@@ -109,10 +116,13 @@
   // Movies: one shelf of titles at a time, chosen by the shared clock. Without titles the usual rows show.
   // A touch holds the shelf shown for a while, on the same clock. The row itself scrolls natively.
   let held: ShelfHold | null = $state.raw(null)
-  // When a sheet covers the shelf, a ticking timer must not advance it.
-  let movieTime = $state.raw(now.get())
-  $effect.pre(() => {
-    if (group === 'movies' && !$detail && !$themeOpen) movieTime = $now
+  // Under a sheet, a room or the picker the shelf stays, and for one whole turn after they close.
+  let turned = now.get()
+  let resume = 0
+  const movieTime = $derived.by(() => {
+    if ($detail || $themeOpen || $route.kind !== 'home') resume = 0
+    else if ($now >= (resume ||= $now + GLANCE_MS)) turned = $now
+    return turned
   })
   const movies = $derived(group === 'movies' ? movieGlance(entries, movieTime, held) : null)
   // The countdowns take the whole card. In Arrange it stays a single move target.
@@ -162,7 +172,7 @@
 <button
   type="button"
   class="card group {group === 'locks' ? surface(counts[0]?.flag, counts[0]?.status) : ''}"
-  class:hero={place === 0 && group === 'weather'}
+  class:hero={weather?.hero}
   class:schedule-ready={!!schedule}
   class:brief={facts && room < 3}
   data-slot={slotId}
@@ -196,7 +206,7 @@
       </span>
     {:else if checks}
       {@const beat = plan.rows[0]?.entry}
-      <span class="beat">AppDaemon · {beat?.healthHeartbeat ? describe(beat, $now).value : 'Unknown'}</span>
+      <span class="beat">AppDaemon · {beat?.healthHeartbeat ? describe(beat, healthTime).value : 'Unknown'}</span>
     {:else if lunch}
       {#if lunch.flag}<span class="tag" data-testid="lunch-stale">{lunch.flag}</span>{/if}
       <span class="meal-date" data-testid="lunch-date">{fresh ? lunch.when : ''}{lunch.title}</span>
