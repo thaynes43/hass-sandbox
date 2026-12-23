@@ -16,6 +16,7 @@ import pytest
 
 from panel_gateway import movie_actions as movies
 from panel_gateway.movie_rows import movie_rows
+from panel_gateway.photo_reference import photo_revision
 
 NOW = datetime(2031, 1, 10, 12, 0, tzinfo=ZoneInfo("America/New_York")).timestamp()
 TODAY = "2031-01-10"
@@ -181,11 +182,33 @@ def test_read_names_every_home_row_without_any_id(ctx: Context) -> None:
     assert [[t[n] for n in names] for t in seen["titles"]] == [[r[n] for n in names] for r in home]
     assert [t["title"] for t in seen["titles"] if t["liked"]] == ["Tide"]
     assert [(t["title"], t["category"]) for t in seen["hidden"]] == [("Lantern", "coming_soon")]
+    assert not any({"art", "note"} & t.keys() for t in seen["titles"])
     assert seen["actions"] == ["detail", "like", "dismiss", "restore", "refresh"]
     assert seen["updated"] == int(NOW) - 60
     text = json.dumps(seen)
     assert "tmdb" not in text and "plex-3" not in text and "sensor." not in text
     assert len({t["key"] for t in seen["titles"]}) == 3 and ctx.sent == []
+
+
+def test_a_hidden_title_comes_with_its_poster_and_its_line(ctx: Context) -> None:
+    poster = "/local/media-dashboard/posters/tmdb-{}.jpg?t=42"
+    ctx.app.categories["coming_soon"] = [
+        film(4, "Lantern", poster=poster.format(4), subtitle="2031 · Added Jan 2"),
+        film(5, "Bell", poster="https://elsewhere.test/5.jpg"), film(6, "Shown", poster=poster.format(6)),
+    ]
+    ctx.app.hidden = ["tmdb-4", "tmdb-5"]
+    ctx.app.publish()
+    fields = {movies.STATUS: ctx.app.attributes[movies.STATUS]}
+    # The display is told exactly the revisions that can be read, and no path.
+    assert movies.hidden_art(fields) == {photo_revision(poster.format(4)): poster.format(4)}
+    seen = ask(ctx, op="read")
+    assert [(t["title"], t["art"], t["note"]) for t in seen["hidden"]] == [
+        ("Lantern", photo_revision(poster.format(4)), "2031 · Jan 2"), ("Bell", None, "2031"),
+    ]
+    assert "/local" not in json.dumps(seen) and "elsewhere" not in json.dumps(seen)
+    ctx.app.hidden = []
+    ctx.app.publish()
+    assert movies.hidden_art({movies.STATUS: ctx.app.attributes[movies.STATUS]}) == {} == movies.hidden_art({})
 
 
 def test_a_row_home_drops_or_an_odd_id_gets_no_key(ctx: Context) -> None:

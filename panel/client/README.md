@@ -103,7 +103,8 @@ additional events. All test events are made up.
   Select a category or page with the arrows or a horizontal swipe. Tap a
   poster for its details or Media & Movies for the catalog. On an authorized display,
   Like marks a favorite, Dismiss asks for confirmation and Hidden titles
-  offers Restore. The catalog uses compact horizontal shelves. Posters use the same artwork as Home and load only in view.
+  shows the dismissed posters with Restore. A rating carries its source's logo, and the
+  gateway picks the fresh or the rotten one. The catalog uses compact horizontal shelves. Posters use the same artwork as Home and load only in view.
   Titles, year and runtime remain readable when artwork is missing. A feed
   without artwork keeps the four text columns. Partial feeds show only reported listings.
   Tap a film to open its details above the shelves: ratings, certification, runtime,
@@ -323,7 +324,9 @@ for the underlying readings. The preview shows what the controller selected.
 The physical display can differ while it sleeps or after a failed write.
 Authorized displays show tabs for Message, Artwork, AI, Library and Automations
 when the controller grants those actions. Open a copy from Library to edit a
-draft. Sending the draft or saving a new item is a separate step. The small
+draft, or Edit to change the item itself. Library can be sorted and filtered by creator
+and rating, and moves an item between Messages and Artwork. Sending the draft or
+saving it is a separate step. The small
 board preview leads back to Now. Artwork supports single taps and strokes.
 
 Photos follows the published Immich frame. Every photo is shown whole. The

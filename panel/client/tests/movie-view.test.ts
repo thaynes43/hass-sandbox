@@ -160,6 +160,8 @@ test('the sheet uses only approved poster revisions, and its only requests are t
     /<button type="button" class="hidden" data-testid="movie-hidden" aria-expanded=\{showHidden === shelf.id\}\s+onclick=\{\(\) => showHidden = showHidden === shelf.id \? '' : shelf.id\}>/,
     'bind:this={lists[shelf.id]} onscroll={event => along(shelf.id, event.currentTarget)}',
     'bind:this={sheet}',
+    // The only picture beside the posters: the logo of a rating, which the gateway serves from its own build.
+    '<img src={rating.logo} alt={rating.label} />',
     // What is kept: the open title, the gateway's last answers, and what is folded, scrolled, asked or under way.
     'let pick = $state.raw<MoviePick | null>(untrack(() => initial ?? null))', 'let held = $state.raw<MovieLists | null>(null)',
     'let extra = $state.raw<MovieExtra | null>(null)', 'let loading = $state.raw(false)', "let missing = $state.raw('')",
@@ -168,7 +170,7 @@ test('the sheet uses only approved poster revisions, and its only requests are t
     // Four effects: see which posters are in view, ask for them, read the lists when the titles change,
     // and the open title when its key is known.
     'let inView = $state.raw<readonly string[]>([])', '$effect(() => posters.want(me, [chosen?.row?.art ?? [], inView].flat()))',
-    /\$effect\(\(\) => \{\s*void shelves\s*const here[^]*?watch\.observe\(tile\)\s*return \(\) => watch\.disconnect\(\)\s*\}\)/,
+    /\$effect\(\(\) => \{\s*void \[shelves, held, showHidden\]\s*const here[^]*?watch\.observe\(tile\)\s*return \(\) => watch\.disconnect\(\)\s*\}\)/,
     /\$effect\(\(\) => \{\s*void mark\s*untrack\(\(\) => void read\(\)\)\s*\}\)/,
     /\$effect\(\(\) => \{\s*const key = wanted\s*if \(key\) untrack\(\(\) => void look\(key\)\)\s*\}\)/,
     // The pause before a busy read is asked for its second and last time.

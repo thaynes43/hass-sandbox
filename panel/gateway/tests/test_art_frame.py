@@ -459,6 +459,23 @@ def test_wrong_or_unpublished_revision_is_refused_without_fetch(published: _Publ
     art.close()
 
 
+def test_the_poster_of_a_hidden_film_is_read_while_it_is_listed_and_costs_no_card_its_picture(published: _Published) -> None:
+    hidden = {_rev(_path("poster_b")): _path("poster_b"), "bad": _path("poster_c")}
+    art, gw, reader, _ = _art(hidden=lambda: hidden)
+    assert _reason(art, _rev(_path("poster_b"))) == "ok" and reader.calls == [_path("poster_b")]
+    assert set(art.current().values()) == {A, _path("poster_b")}
+    hidden.clear()
+    gw.upstream.state_revision += 1
+    assert _reason(art, _rev(_path("poster_b"))) == "not_found" and reader.calls == [_path("poster_b")]
+    # The cards of Home come first when there is no room for every picture.
+    published.paths = [_path(f"poster_{n}") for n in range(255)]
+    hidden.update({_rev(path): path for path in (_path("hidden_1"), _path("hidden_2"))})
+    gw.upstream.state_revision += 1
+    assert list(art.current().values()) == [*published.paths, _path("hidden_1")]
+    gw.home_active = False
+    assert _reason(art, _rev(_path("hidden_1"))) == "unavailable"
+
+
 def test_posters_cannot_push_out_or_hold_up_any_other_picture(published: _Published) -> None:
     posters = [_poster(i) for i in range(200)]
     published.paths = [A, COUNTDOWN, *posters]

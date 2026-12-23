@@ -21,6 +21,9 @@ composed instead (``render_wide``), at most 64000 bytes: the whole picture in th
 an 880x320 canvas that carries its own edges outward, so a card of any width can be covered
 without cutting the picture.
 
+A hidden film's poster can be read too, while the publisher lists it. It is on no card, so its
+revision, which nobody can guess, is told only by the Movies sheet's own answers.
+
 A path is treated as immutable: once rendered, a revision is not fetched again while it
 stays cached, and every display and tab shares it. Posters are many and paged through, so
 they have their own cache, loads and fetch budget (``_Lane``) and cannot push out or hold
@@ -46,6 +49,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import replace
 from functools import partial
+from itertools import islice
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
 
@@ -311,10 +315,12 @@ class ArtFrame:
         *,
         clock: Clock | None = None,
         render: Callable[[bytes, StillLimits], bytes] = render_art,
+        hidden: Callable[[], Mapping[str, str]] = dict,
     ) -> None:
         self._gw = gateway
         self._reader = reader
         self._render = render
+        self._hidden = hidden
         self._clock = clock or MonotonicClock()
         # At most 96 x 48 kB and 48 x 64 kB: under 8 MB in all. A picture is read once and
         # kept, so a burst covers a gateway start: every poster of a full sheet, and for the
@@ -375,10 +381,12 @@ class ArtFrame:
             published = current_art(policy, states, attributes)
             if not isinstance(published, dict) or len(published) > _MAX_CURRENT:
                 return {}
+            # Hidden films are on no card. Only a display that may bring one back is told its revision.
+            room = _MAX_CURRENT - len(published)
             # A bad entry is never served, and never costs the other cards their pictures.
             return {
                 revision: path
-                for revision, path in published.items()
+                for revision, path in (*published.items(), *islice(self._hidden().items(), room))
                 if isinstance(revision, str) and REVISION.fullmatch(revision) and _approved(path) is not None
             }
         except Exception:  # noqa: BLE001 - a missing or failing reference policy publishes nothing

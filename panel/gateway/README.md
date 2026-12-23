@@ -381,7 +381,7 @@ For Home Movies, only the media dashboard status publisher supplies listings.
 An `ok` or `partial` report can add `movieRows` with category, title, optional
 year and runtime in minutes. Four known categories provide up to twenty visible
 titles each. Filtering precedes caching. Hidden records, poster paths and raw metadata
-stay out of the model. Errors remove all listings.
+stay out of the model. A control display's Movies sheet asks for the hidden titles itself. Errors remove all listings.
 A row can also carry `details`, bounded text for the title a viewer opens: subtitle,
 certification, genres, director, tagline, release date, TMDb, IMDb and Rotten Tomatoes
 ratings, box office, and `showing` when a configured theater lists the film. Only

@@ -32,8 +32,10 @@ from panel_gateway.config import (
     token_digest,
 )
 from panel_gateway.gateway import SESSION_COOKIE, Gateway
+from panel_gateway.movie_actions import hidden_art
 from panel_gateway.photo_frame import FrameError, FrameReader, PhotoFrame
 from panel_gateway.policy import Policy, PolicyError
+from panel_gateway.rating_logos import rating_logo
 from panel_gateway.transport import Transport, WebSocketsTransport
 from panel_gateway.yard_frame import YardFrame, YardReader
 from starlette.requests import ClientDisconnect
@@ -457,7 +459,9 @@ def create_app() -> FastAPI:
     music_origin = _music_origin(config)
     frame = PhotoFrame(gateway, FrameReader(config.ha_url))
     # Published art has its own cache, budgets and worker; it does not need the photo publisher.
-    art = ArtFrame(gateway, ArtReader(config.ha_url, token=config.ha_token))
+    art = ArtFrame(
+        gateway, ArtReader(config.ha_url, token=config.ha_token), hidden=lambda: hidden_art(gateway.upstream.card_attributes),
+    )
     # The Front Yard artwork: two pinned HA uploads, its own byte limit, cache and worker.
     yard = YardFrame(gateway, YardReader(config.ha_url))
 
@@ -541,6 +545,16 @@ def create_app() -> FastAPI:
             f"/assets/{prefix}/{{revision}}", still_route(source), include_in_schema=False,
             methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         )
+
+    @app.get("/assets/rating/{source}/{score}", include_in_schema=False)
+    async def rating(source: str, score: str, request: Request) -> Response:
+        """A fixed picture of this build. It says nothing about the house, so it spends no picture budget."""
+        logo = rating_logo(source, score) if recognized(request) else None
+        if logo is None:
+            raise HTTPException(status_code=404 if recognized(request) else 403, headers=_NO_STORE)
+        return Response(logo, media_type="image/png", headers={
+            "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff",
+        })
 
     if config.card_actions:
         from panel_gateway import (
