@@ -337,7 +337,8 @@ Rooms and details slide up from the bottom and leave a shaded margin at
 the top and sides. Drag down from the handle or empty, non-scrolling space,
 tap the margin or × Close, or press Escape to dismiss one layer. Closing a nested
 detail preserves room scroll and focus. The shade behind a sheet follows it. The header and room dock stay inactive
-behind a sheet. Reduced motion skips the slide. CCTV keeps its full-screen wall.
+behind a sheet. For its first 350 ms a sheet or room takes no press, so the
+second tap of a double tap neither closes it nor moves a control in it. Reduced motion skips the slide. CCTV keeps its full-screen wall.
 The gateway serves one view at a time.
 
 **Back to Home.** Home stays drawn behind a room with the readings it had when
