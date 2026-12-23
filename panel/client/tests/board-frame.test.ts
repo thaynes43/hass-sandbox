@@ -98,12 +98,13 @@ test('the alphabet is the card\'s codes as written and its eight colours as a to
   // Each of the card's characters and colours is accepted in a cell, and no other ASCII or wider character is.
   const allowed = new Set(LETTERS + CHIPS)
   assert.equal(allowed.size, 64)
+  allowed.add('°') // It has a flap but no key on the card: only the board itself reports it.
   for (let code = 0; code < 256; code += 1) {
     const char = String.fromCharCode(code)
     assert.equal(board({ boardFrame: cells(char) }).boardFrame !== undefined, allowed.has(char), `code ${code}`)
     assert.equal(board({ boardFrame: BLANK.slice(1) + char }).boardFrame !== undefined, allowed.has(char), `last cell, code ${code}`)
   }
-  for (const char of ['°', '❤', '█', 'é', 'Ａ', ' ', '﻿', ' ']) {
+  for (const char of ['❤', '█', 'é', 'Ａ', ' ', '﻿', ' ']) {
     assert.equal(board({ boardFrame: cells(char) }).boardFrame, undefined, char)
   }
 })
@@ -258,6 +259,8 @@ test('the grid has 132 cells in order: one character each, and a colour in place
   // A blank cell holds its space, and every colour is drawn at least once.
   assert.equal(shown.filter((cell) => cell.text === ' ').length, [...FRAME].filter((char) => char === ' ').length)
   assert.deepEqual([...new Set(shown.flatMap((cell) => cell.color ?? []))].sort(), [...CHIPS])
+  // The board itself can also show a degree sign, which is a letter and no colour.
+  assert.deepEqual((await drawn('72°'.padEnd(132))).cells.slice(0, 4).map(({ color, text }) => color ?? text), ['7', '2', '°', ' '])
   // An all-blank display is 132 cells of one space.
   const blank = await drawn(BLANK)
   assert.match(blank.html, /aria-label="Blank board"/)
@@ -270,10 +273,7 @@ test('the view is text in spans only: nothing to press, load or inject', () => {
   assert.deepEqual([...new Set([...markup.matchAll(/<([A-Za-z][\w-]*)/g)].map((tag) => tag[1]))], ['span'])
   assert.doesNotMatch(view, /\bon[a-z]+=|href|src=|tabindex|style=|url\(|\{@html|innerHTML|\bfetch\b|import\(|https?:|console/)
   assert.ok(markup.includes('{#each frame as cell, at (at)}'))
-  assert.ok(markup.includes("<span data-color={cell > 'Z' ? cell : undefined}>{cell > 'Z' ? '' : cell}</span>"))
-  // Every allowed character sorts at or before Z, and every colour letter after it.
-  for (const char of LETTERS) assert.ok(char <= 'Z', char)
-  for (const chip of CHIPS) assert.ok(chip > 'Z', chip)
+  assert.ok(markup.includes('<span data-color={color ? cell : undefined}>{color ? \'\' : cell}</span>'))
 })
 
 test('Home and the detail it opens draw the same view with the same words', () => {

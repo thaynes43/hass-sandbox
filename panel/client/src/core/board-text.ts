@@ -14,7 +14,8 @@ export const CHARACTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$()-+&=;:\'"%,
 /** Typed minutes as the gateway takes them, or 0 when it would refuse them. */
 export const minutesOf = (text: string) => /^\d{1,4}$/.test(text.trim()) && +text <= 1440 ? +text : 0
 
-const TILES = ' ' + CHARACTERS
+// The degree sign has a tile but no key, as on the original card.
+const TILES = ' °' + CHARACTERS
 // What a phone keyboard types for characters the board does have.
 const SAME: Record<string, string> = { '‘': "'", '’': "'", '“': '"', '”': '"', '–': '-', '—': '-', '…': '...', '\t': ' ', '\u00a0': ' ' }
 

@@ -502,7 +502,7 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
   if (group === 'board' && kind === 'sensor' && state === 'ok') {
     // Exactly 132 cells from the Board's own alphabet. The detail validates status separately.
     const frame = raw.boardFrame
-    if (typeof frame === 'string' && /^[ A-Z0-9!@#$()+&=;:'"%,./?a-h-]{132}$/.test(frame)) entry.boardFrame = frame
+    if (typeof frame === 'string' && /^[ A-Z0-9!@#$()+&=;:'"%,./?a-h°-]{132}$/.test(frame)) entry.boardFrame = frame
     if (isModel(raw.boardStatus)) {
       entry.hasBoardStatus = true
       const sleep = boardSleep(raw.boardStatus)
