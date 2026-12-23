@@ -1,8 +1,9 @@
 <script lang="ts">
   import Icon from '../shell/Icon.svelte'
+  import { forecastSections } from '../core/forecast-words.ts'
   import { type Entry } from '../core/view-model.ts'
   import { weatherMore } from '../core/weather-more.ts'
-  import { forecastSections, weatherIcon, weatherReading } from '../core/weather-view.ts'
+  import { weatherIcon, weatherReading } from '../core/weather-view.ts'
 
   // Rendered inside the detail sheet, under its Back heading, in place of the sheets.
   let { entries, now }: { entries: readonly Entry[]; now: number } = $props()
@@ -14,13 +15,13 @@
   {#each entries as entry (entry.key)}
     {@const reading = weatherReading(entry, now)}
     {@const icon = entry.kind === 'weather' && weatherIcon(entry.state, entry.night)}
-    {@const { hours, wind, source } = weatherMore(entry, now)}
+    {@const { hours, air, source } = weatherMore(entry, now)}
     <p class="card now" data-testid="detail-{entry.key}" data-tone={reading.tone}>
       {#if icon}<Icon name={icon} />{/if}
       <span class="temp">{reading.value}</span>
       <span class="said">
         <span>{reading.condition ?? (entry.kind === 'weather' ? '' : entry.label)}</span>
-        <span class="muted">{reading.detail}{reading.detail && wind && ' · '}{wind}</span>
+        <span class="muted">{reading.detail}{reading.detail && air && ' · '}{air}</span>
         {#if entry.old}<span class="old">{entry.old}</span>{/if}
       </span>
       {#if source}<span class="muted by">{source}</span>{/if}
@@ -79,11 +80,12 @@
   [data-tone='na'] .temp { font-size: 1.4em; }
   .hot { font-weight: 500; }
   .by { align-self: end; margin-left: auto; font-size: 0.75em; }
-  .hours { display: flex; margin: 0; overflow-x: auto; touch-action: pan-x pan-y; }
-  .hours p { display: grid; flex: 0 0 8.33%; gap: 0.2em; align-content: start; justify-items: center; min-height: 5.6em; }
+  /* Twelve hours and half of the next one, so it is plain that there are more. */
+  .hours { display: flex; margin: 0; padding-inline: 0; overflow-x: auto; touch-action: pan-x pan-y; }
+  .hours p { display: grid; flex: 0 0 8%; gap: 0.2em; align-content: start; justify-items: center; }
   .hours .rain { color: var(--primary); }
   .hours :global(svg) { width: 1.8em; height: 1.8em; }
-  .day { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-height: 2.15em; }
+  .day { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-height: max(2.15em, 7.6vh - 20px); }
   .day + .day { border-top: 1px solid var(--line); }
   .weather .forecast { column-gap: 1em; font-size: 1em; }
 </style>

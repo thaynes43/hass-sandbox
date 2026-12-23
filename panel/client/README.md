@@ -87,8 +87,9 @@ additional events. All test events are made up.
 - Weather uses the current reading and up to seven daily forecasts. The card
   adapts to its position. Each day's bar shows its low to its high on one scale.
   A color always means the same temperature (the scale is in °F), and a ring
-  marks the reading now. Open the card for the wind, the next 24 hours and every
-  forecast day. A source that reports no chance of rain shows the amount instead.
+  marks the reading now. Open the card for the wind, the air pressure, the next
+  24 hours and every forecast day. A source that reports no chance of rain shows
+  the amount instead.
   Without a daily feed the current reading stands alone in the same large layout.
   Weather that has not been updated for three hours says since when, and loses
   the ring, because its reading is no longer the one now.
