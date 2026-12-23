@@ -172,6 +172,8 @@ async function alarm(wall, spectator, send) {
     await back(spectator)
     const stop = page.locator('[data-testid="timer3-tile-stop"]:enabled')
     await stop.waitFor()
+    assert.equal(await id('alarm-sound').innerText(), 'Turn on sound')
+    assert.equal(await spectator.id('alarm-sound').count(), 0)
     await id('timer-details').tap()
     await page.locator('[data-testid="timer3-stop"]:enabled').waitFor()
     await back(wall)

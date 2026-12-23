@@ -26,8 +26,8 @@
 <div class="card group alarm" data-slot="home.timers" data-testid="group-timers" data-count={count}>
   <div class="bar">
     <button type="button" class="details" data-testid="timer-details" onclick={open}>Timers · Details ›</button>
-    {#if $sound === 'blocked'}
-      <button type="button" class="unlock" onclick={chime.tap}>Tap for sound</button>
+    {#if $sound === 'blocked' || $sound === 'off'}
+      <button type="button" class="unlock" data-testid="alarm-sound" onclick={chime.tap}>{$sound === 'off' ? 'Turn on sound' : 'Tap for sound'}</button>
     {/if}
   </div>
   <div class="list" data-testid="timer-glance" data-rows={board.rows.length}>
