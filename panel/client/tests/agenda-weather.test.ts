@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { weekAgenda } from '../src/core/agenda-week.ts'
 import { weekWeather } from '../src/core/agenda-weather.ts'
-import type { Entry } from '../src/core/view-model.ts'
+import { readView, type Entry } from '../src/core/view-model.ts'
 import type { ForecastDay } from '../src/core/weather-view.ts'
 
 // Every value here is made up for the test: no real place, calendar, reading or forecast.
@@ -33,6 +33,9 @@ const event: Entry = {
   state: 'off',
   attributes: { message: 'Test practice', start_time: '2031-03-12T18:00:00-04:00', end_time: '2031-03-12T19:00:00-04:00' },
 }
+
+/** The entry as the page's reader admits it. The calendar never sees another one. */
+const admitted = (raw: Entry): Entry => readView('home', { [raw.key]: raw }).entries[0]
 
 /** What the view shows in each day heading: the lines found under that day's own date. */
 function headings(weather: readonly Entry[], now: number, calendar: readonly Entry[] = []): [string, string[]][] {
@@ -70,8 +73,8 @@ test('no forecast means no line on any day', () => {
     [],
     [source('w')],
     [source('w', [])],
-    [source('w', 'sunny')],
-    [source('w', [null, 'sunny', { condition: 'sunny' }, day('2031-02-30'), day('03/11/2031')])],
+    [admitted(source('w', 'sunny'))],
+    [admitted(source('w', [null, 'sunny', { condition: 'sunny' }, day('2031-02-30'), day('03/11/2031')]))],
     // A reading that is not a weather entry is not a forecast source.
     [source('s', [day('2031-03-10')], { kind: 'sensor' })],
     // Only days already over.
@@ -175,20 +178,19 @@ test('sources that share a label are numbered in the order they came', () => {
   assert.equal(new Set(triple).size, 3)
 })
 
-test('a date repeated by one source keeps the first row, and a strange value stays out', () => {
-  const weather = [
-    source('w', [
-      day('2031-03-10', { condition: 'sunny' }),
-      day('2031-03-10', { condition: 'snowy' }),
-      { date: '2031-03-11', condition: '<b>', high: '70', low: Number.NaN, precipitation: 140 },
-      day('2031-03-12', { condition: 'freezing_drizzle', high: -0.4, low: -12.6 }),
-    ]),
-  ]
-  assert.deepEqual(shown(weather, NOON), {
+test('a source with a repeated date or a strange value adds no line at all', () => {
+  const good = [day('2031-03-10', { condition: 'sunny' }), day('2031-03-11', { high: -0.4, low: -12.6 })]
+  assert.deepEqual(shown([admitted(source('w', good))], NOON), {
     '2031-03-10': ['Sunny, high 64°, low 47°, 40% chance of precipitation'],
-    '2031-03-11': ['No forecast values reported'],
-    '2031-03-12': ['Freezing drizzle, high 0°, low -13°, 40% chance of precipitation'],
+    '2031-03-11': ['Rainy, high 0°, low -13°, 40% chance of precipitation'],
   })
+  for (const bad of [
+    day('2031-03-11', { condition: 'snowy' }),
+    day('2031-03-12', { condition: '<b>' }),
+    { ...day('2031-03-12'), high: '70' },
+    day('2031-03-12', { low: Number.NaN }),
+    day('2031-03-12', { precipitation: 140 }),
+  ]) assert.deepEqual(shown([admitted(source('w', [...good, bad]))], NOON), {}, JSON.stringify(bad))
 })
 
 test('the calendar week is the same with or without weather, and nothing handed in is changed', () => {

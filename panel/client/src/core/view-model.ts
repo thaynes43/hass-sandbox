@@ -259,9 +259,24 @@ function isSchoolCard(card: unknown): card is SchoolCard {
       Array.isArray(row.icons) && row.icons.every((icon) => isText(icon, 24)))
 }
 
-const conditions = new Set([
-  'clear-night', 'cloudy', 'exceptional', 'fog', 'hail', 'lightning', 'lightning-rainy',
-  'partlycloudy', 'pouring', 'rainy', 'snowy', 'snowy-rainy', 'sunny', 'windy', 'windy-variant',
+/** Home Assistant's weather conditions and their names. The gateway sends no other one in a forecast. */
+export const CONDITIONS: ReadonlyMap<string, string> = new Map([
+  ['clear-night', 'Clear night'],
+  ['cloudy', 'Cloudy'],
+  ['exceptional', 'Exceptional'],
+  ['fog', 'Fog'],
+  ['hail', 'Hail'],
+  ['lightning', 'Lightning'],
+  ['lightning-rainy', 'Lightning and rain'],
+  ['partlycloudy', 'Partly cloudy'],
+  ['partlycloudy-night', 'Partly cloudy'],
+  ['pouring', 'Pouring'],
+  ['rainy', 'Rainy'],
+  ['snowy', 'Snowy'],
+  ['snowy-rainy', 'Snow and rain'],
+  ['sunny', 'Sunny'],
+  ['windy', 'Windy'],
+  ['windy-variant', 'Windy and cloudy'],
 ])
 
 /** Weather measurements share the scale supplied by their own source. Never convert or infer it. */
@@ -284,7 +299,7 @@ function dailyForecast(raw: unknown): ForecastDay[] | undefined {
     if (!isModel(row)) return
     const { date, condition, high, low, precipitation, amount } = row
     if (!isText(date, 10) || calendarInstant(date) === null || date <= previous) return
-    if (condition !== null && (!isText(condition, 24) || !conditions.has(condition))) return
+    if (condition !== null && (!isText(condition, 24) || !CONDITIONS.has(condition))) return
     if (!bounded(high, -1000, 1000) || !bounded(low, -1000, 1000) || !bounded(precipitation, 0, 100)) return
     days.push({ date, condition: condition ?? '', high, low, precipitation, ...(isText(amount, 12) && { amount }) })
     previous = date
