@@ -55,16 +55,32 @@ test('AI and schedule controls follow what the gateway offers', () => {
   assert.match(draw('schedule', {}, { autos: [] }), /No automations reported/)
 })
 
-test('every action stays outside the part that scrolls', () => {
+test('timing, warnings and actions stay outside the fitted preview', () => {
   for (const tab of ['message', 'art', 'library', 'ai']) {
     const html = draw(tab, { sleeping: true })
     const compose = html.slice(html.indexOf('data-testid="board-compose"'))
-    const body = /<div class="stack body[^>]*>([\s\S]*?)<p class="warn/.exec(compose)?.[1] ?? ''
-    // The warning and the send button follow the scrolling part, with the settings inside it.
-    assert.match(body, /Minutes on the board/, tab)
-    assert.doesNotMatch(body, /Send to board/, tab)
+    const timingAt = compose.indexOf('data-testid="board-timing"')
+    assert.ok(timingAt > compose.indexOf('data-testid="board-preview"'), tab)
+    const preview = compose.slice(0, timingAt)
+    assert.doesNotMatch(preview, /Minutes on the board|Then stay until replaced|Send to board/, tab)
+    assert.match(compose.slice(timingAt), /Minutes on the board/, tab)
+    assert.ok(timingAt < compose.indexOf('Then stay until replaced'), tab)
     assert.ok(compose.indexOf('is asleep') < compose.indexOf('Send to board'), tab)
   }
+})
+
+test('feedback takes space only when there is something to report', () => {
+  for (const tab of ['message', 'art', 'library', 'ai', 'schedule']) {
+    assert.doesNotMatch(draw(tab), /data-testid="board-note"/, tab)
+    assert.match(draw(tab, {}, {}, true), /data-testid="board-note"[\s\S]*Offline\. Changes are paused\./, tab)
+  }
+})
+
+test('the empty library preview explains how to choose and send an item', () => {
+  const html = draw('library')
+  assert.match(html, /Choose a saved message or artwork/)
+  assert.match(html, /Select an item in the library to preview it here/)
+  assert.match(button(html, 'Send to board') ?? '', / disabled/)
 })
 
 test('artwork offers every character and colour, and an empty drawing has nothing to undo or clear', () => {

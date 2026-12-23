@@ -16,7 +16,10 @@
   // svelte-ignore state_referenced_locally
   let read = $state.raw(first)
   let busy = $state.raw('')
+  let busyTab = $state.raw('')
   let note = $state.raw<{ text: string; bad: boolean; tab: string } | undefined>()
+  const visibleNote = $derived(note?.tab === tab ? note : undefined)
+  const titles: Record<string, string> = { message: 'Message', art: 'Artwork', ai: 'AI', library: 'Library', schedule: 'Automations' }
   let open = true
   $effect(() => () => { open = false })
   const locked = $derived(offline || !!busy)
@@ -46,9 +49,8 @@
   }
   const lengths = [5, 10, 30, 60, 240]
 
-  // A note belongs to one tab, so the note about a copy is still there after the copy opens.
+  // Keep feedback with its originating tab, including when a request finishes elsewhere.
   $effect(() => {
-    if (note && note.tab !== tab) note = undefined
     if (tab !== 'library') picked = undefined
   })
   // Read again for each tab and whenever the live reading names another source, so the warnings
@@ -61,6 +63,7 @@
   async function run(what: string, body: Model, seen: (read: BoardRead) => boolean | Promise<boolean>, done: string, waits = QUICK) {
     if (locked) return false
     const origin = tab
+    busyTab = origin
     busy = what
     note = undefined
     const outcome = await settle(ask, body, seen, waits, () => open)
@@ -137,27 +140,45 @@
   </div>
 {/snippet}
 
+{#snippet feedback()}
+  {#if busy || visibleNote || offline}
+    <div class="choices told" role="status" data-testid="board-note">
+      {#if busy}<p>{busyTab !== tab ? (titles[busyTab] ?? 'Board') + ': ' : ''}{busy}</p>
+      {:else if visibleNote}<p class:warn={visibleNote.bad} class:tint={!visibleNote.bad}>{visibleNote.text}</p>
+        {#if visibleNote.bad}<button type="button" class="chip" disabled={locked} onclick={refresh}>Check again</button>{/if}
+      {:else if offline}<p class="warn">Offline. Changes are paused.</p>{/if}
+    </div>
+  {/if}
+{/snippet}
+
 {#snippet composer()}
   {@const live = tab === 'library' && picked?.live}
   <section class="card stack compose" data-testid="board-compose">
-    <div class="stack body">
+    <div class="stack body" data-testid="board-preview">
       {#if tab === 'art'}
         <BoardDraw frame={art} {color} change={(next, first) => { if (first) keep('art'); art = next }} />
       {:else if draft}
         <BoardFrame frame={draft} />
+      {:else if tab === 'library' && !picked}
+        <div class="empty-preview">
+          <h2>Choose a saved message or artwork</h2>
+          <p class="muted">Select an item in the library to preview it here, choose its time, and send it to the board.</p>
+        </div>
       {:else}
         <p class="muted">{tab === 'ai' && read.art ? 'That picture could not be drawn. Try other words.' : 'Nothing to preview'}</p>
       {/if}
-      {#if live}<p class="muted">Live values are filled in when it is sent.</p>{/if}
-      <div class="choices" role="group" aria-label="Time on the board">
+    </div>
+    {#if live}<p class="muted">Live values are filled in when it is sent.</p>{/if}
+    <div class="stack timing" data-testid="board-timing">
+      <div class="choices durations" role="group" aria-label="Time on the board">
         {#each lengths as value (value)}
           <button type="button" class="chip" aria-pressed={minutes === value} onclick={() => time = value + ''}>{value < 60 ? value + ' min' : value / 60 + ' h'}</button>
         {/each}
-        <input class="time" type="text" inputmode="numeric" maxlength="4" aria-label="Minutes on the board" bind:value={time} /> min
-        {#if !live}
-          <button type="button" class="chip" role="switch" aria-checked={stay} onclick={() => stay = !stay}>Then stay until replaced</button>
-        {/if}
+        <label class="custom-time"><input class="time" type="text" inputmode="numeric" maxlength="4" aria-label="Minutes on the board" bind:value={time} /> min</label>
       </div>
+      {#if !live}
+        <button type="button" class="chip stay" role="switch" aria-checked={stay} onclick={() => stay = !stay}>Then stay until replaced</button>
+      {/if}
     </div>
     {#if !minutes}<p class="fail" role="status">Use 1 to 1440 minutes</p>{/if}
     {#if read.board.sleeping}<p class="warn">The board is asleep. It will not change until it wakes.</p>{/if}
@@ -169,6 +190,7 @@
         <BoardTap text="Save to library" act={save} disabled={locked || !ready || !name.trim()} />
       </div>
     {/if}
+    {@render feedback()}
     <div class="choices">
       <BoardTap text="Send to board" main act={send} disabled={locked || !ready} />
       {#if tab !== 'library' && read.can('library')}
@@ -186,6 +208,7 @@
 <div class="studio" hidden={!tab} data-testid="board-studio">
   {#if tab === 'schedule'}
     <BoardSchedule {read} {now} {locked} {run} />
+    {@render feedback()}
   {:else}
     {@render composer()}
     <section class="card stack side">
@@ -225,31 +248,29 @@
       {/if}
     </section>
   {/if}
-  <div class="choices told" role="status" data-testid="board-note">
-    {#if busy}<p>{busy}</p>
-    {:else if note}<p class:warn={note.bad} class:tint={!note.bad}>{note.text}</p>
-      {#if note.bad}<button type="button" class="chip" disabled={locked} onclick={refresh}>Check again</button>{/if}
-    {:else if offline}<p class="warn">Offline. Changes are paused.</p>{/if}
-  </div>
 </div>
 
 <style>
   /* Text, chips and notices are styled once for the whole popup, in BoardDetail. */
-  .studio { flex: 1; display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1.45fr) minmax(340px, 1fr); gap: 8px var(--gap); min-height: 0; }
+  .studio { flex: 1; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1.45fr) minmax(340px, 1fr); gap: 8px var(--gap); min-height: 0; }
   .studio[hidden] { display: none; }
   .studio > :global(.card) { overflow-y: auto; touch-action: pan-y; }
   .studio > :global(.card > *) { flex: none; }
   .studio :global(input), textarea { width: 100%; min-height: 48px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--control); background: var(--canvas); color: var(--ink); font: 400 17px/24px var(--font); }
-  .compose > .body { flex: 1 1 0; min-height: 0; overflow-y: auto; gap: 10px; }
-  /* The whole board, its settings and the actions fit a 677px sheet together. */
-  .body > :global(.vb), .body > :global(.draw) { align-self: center; width: clamp(260px, (100vh - 460px) * 2.1, 100%); }
-  .choices > .time { width: 76px; }
+  .compose > .body { flex: 1 1 0; min-height: 120px; display: grid; place-items: center; container-type: size; }
+  /* Fit the portrait tiles to the available preview height; controls keep their full touch size. */
+  .body > :global(.vb), .body > :global(.draw) { width: min(100%, calc((100cqh - 5px) * 2.126667 + 21px)); }
+  .timing { gap: 8px; }
+  .custom-time { display: flex; align-items: center; gap: 8px; }
+  .custom-time > .time { width: 76px; }
+  .stay { align-self: flex-start; }
+  .empty-preview { max-width: 380px; display: grid; gap: 10px; text-align: center; }
   .choices > .grow { flex-basis: 200px; }
   .keys { display: grid; grid-template-columns: repeat(auto-fill, minmax(48px, 1fr)); gap: 4px; }
   .swatch { display: grid; grid-template: 1fr / 1fr; place-content: stretch; width: 48px; min-height: 48px; padding: 5px; border-radius: var(--control); }
   .swatch > span { width: 100%; height: 100%; border-radius: 6px; }
   .swatch[aria-pressed='true'] { outline: 3px solid var(--primary); outline-offset: -3px; }
   textarea { resize: none; }
-  .told { grid-column: 1 / -1; min-height: 48px; }
-  @media (max-width: 860px) { .studio { grid-template: auto / 1fr; overflow-y: auto; } .studio > :global(.card), .compose > .body { flex: none; overflow: visible; } }
+  .told { grid-column: 1 / -1; }
+  @media (max-width: 860px) { .studio { grid-template: auto / 1fr; overflow-y: auto; } .studio > :global(.card), .compose > .body { flex: none; overflow: visible; } .compose > .body { container-type: normal; } .body > :global(.vb), .body > :global(.draw) { width: 100%; } }
 </style>
