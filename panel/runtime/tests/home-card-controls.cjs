@@ -580,6 +580,11 @@ async function lunch(wall, send) {
     await settings.tap()
     await answer({ choices: titles.map((title, index) => ({ title, selected: index < 2 })) })
     await sheet.getByLabel('North').tap()
+    // A tick that is not saved is not lost to a swipe beside the form.
+    assert.equal(await sheet.locator('[data-unsaved]').count(), 1)
+    await flick(wall)
+    await page.waitForTimeout(500)
+    assert.ok(await sheet.getByLabel('North').isChecked(), 'a school that is not saved yet is kept')
     await part('save').tap()
     await line.filter({ hasText: 'Saving schools…' }).waitFor()
     assert.ok(await part('save').isDisabled())
@@ -974,8 +979,71 @@ async function musicViewer(display) {
   await back(display)
 }
 
+/** A repair takes two taps, sends one command, and says how it went in the controller's own words. */
+async function repairs({ id, page }, calls, answer, send) {
+  await send('week beat')
+  await id('health-results').getByRole('button', { name: 'Back to checks' }).tap()
+  // This display may act, so it also reads what somebody wrote. A viewer does not: see checkWeek.
+  await id('health-detail').getByRole('button', { name: 'Alert history' }).tap()
+  await id('health-history').getByText('Restarted the made-up broker, see …', { exact: true }).waitFor()
+  await id('health-detail').getByRole('button', { name: 'Back to checks' }).tap()
+  await id('health-detail').getByRole('button', { name: 'Printer', exact: true }).tap()
+  const row = id('health-repair-row')
+  await row.filter({ hasText: 'Repair failed · Did not recover after 300s (attempt 2; retry at 2:55 PM)' }).waitFor()
+  assert.doesNotMatch(await id('health-results').innerText(), /NeverShow/)
+  const seen = calls().length
+  const sent = () => calls().slice(seen)
+  const key = id('health-repair')
+  await key.tap()
+  await key.filter({ hasText: 'Tap again to power-cycle the printer' }).waitFor()
+  await page.waitForTimeout(600)
+  assert.deepEqual(sent(), [])
+  await key.tap()
+  await key.filter({ hasText: 'Starting…' }).waitFor()
+  // Nothing on the sheet takes a tap until the answer is there.
+  await key.tap({ force: true })
+  await id('health-auto').tap({ force: true })
+  const repair = { op: 'repair', checker: 'Printer', last: '2001-12-21T14:20:00' }
+  assert.deepEqual(sent(), [repair])
+  answer({ confirmed: true })
+  await key.filter({ hasText: /^Repair$/ }).waitFor()
+  // Any delay in one choice. The switch takes the one on the screen with it.
+  await id('health-delay').selectOption('30')
+  await id('health-delay-save').waitFor()
+  await flickKeeps({ id, page }, id('health-delay'), '30', 'a delay that is not saved is kept')
+  await id('health-auto').tap()
+  await page.waitForFunction(() => document.querySelector('[data-testid="health-auto"]')?.matches(':disabled'))
+  answer(504)
+  await id('health-note').filter({ hasText: 'Not confirmed. See the list.' }).waitFor()
+  assert.deepEqual(sent(), [repair, { op: 'auto', checker: 'Printer', on: false, delay: 30, asked: false }])
+  // A countdown runs by the second, and one tap stops it.
+  await send('week repair_due')
+  const left = async last => {
+    const text = await page.waitForFunction(last => {
+      const found = /Printer · Auto-repair in (\d+)m (\d+)s/.exec(document.querySelector('[data-testid="health-pending"]')?.textContent ?? '')
+      const seconds = found && found[1] * 60 + Number(found[2])
+      return seconds && seconds !== last && seconds
+    }, last)
+    return text.jsonValue()
+  }
+  const first = await left(null)
+  const second = await left(first)
+  assert.ok(first <= 130 && first - second === 1 && second - await left(second) === 1, 'no step is longer than a second')
+  assert.equal(await key.count(), 0, 'nothing to start while one is on its way')
+  await id('health-cancel').tap()
+  await page.waitForFunction(() => document.querySelector('[data-testid="health-cancel"]')?.matches(':disabled'))
+  answer({ confirmed: true })
+  await id('health-note').filter({ hasText: 'Cancelled. The next failed check starts a new countdown.' }).waitFor()
+  assert.deepEqual(sent().slice(2), [{ op: 'cancel', checker: 'Printer' }])
+  // With the delay as it was, nothing would be lost, and a swipe beside the text closes this page too.
+  await id('health-delay').selectOption('5')
+  await flickCloses({ id, page })
+  await id('group-health').tap()
+  await id('health-detail').waitFor()
+}
+
 /** A note after a press moves nothing on the sheet, however long it is, and stays on its page. */
-async function health(wall) {
+async function health(wall, send) {
   const { id, page } = wall
   const sheet = id('health-detail')
   const note = id('health-note')
@@ -989,7 +1057,8 @@ async function health(wall) {
   })
   const recheck = { op: 'recheck' }
   let answer
-  await checkCard(wall, 'health', 'health', body => body.op === 'read' ? { actions: ['recheck'] }
+  await checkCard(wall, 'health', 'health', body => body.op === 'read'
+    ? { actions: ['recheck'], repairs: { Printer: 'power-cycle the printer' } }
     : new Promise(resolve => { answer = resolve }), async calls => {
     const key = id('health-recheck')
     await key.waitFor()
@@ -1000,7 +1069,7 @@ async function health(wall) {
     await page.waitForFunction(() => !document.querySelector('[data-testid="health-recheck"]')?.matches(':active'))
     assert.deepEqual(await places(), before)
     answer(503)
-    await note.filter({ hasText: 'Not available now. Close Health and open it again.' }).waitFor()
+    await note.filter({ hasText: 'Not available now. Try again in a moment.' }).waitFor()
     assert.deepEqual(await places(), before)
     const [words, room] = await note.evaluate(el => {
       const range = document.createRange()
@@ -1012,7 +1081,17 @@ async function health(wall) {
     await id('health-results').waitFor()
     assert.equal(await note.count(), 0)
     assert.deepEqual(calls(), [read, recheck])
+    await repairs(wall, calls, value => answer(value), send)
   })
+}
+
+/** The school's name, the teachers and the rooms are only for a display that may act. checkWeek looks at a viewer. */
+async function schedule({ id }) {
+  await id('group-schedule').tap()
+  await id('school-detail').getByText('Alder, Mx · 7', { exact: true }).first().waitFor()
+  await id('school-updated-rotation').filter({ hasText: /^Sample West · 6-day rotation · Updated / }).waitFor()
+  await id('back').tap()
+  await id('school-detail').waitFor({ state: 'detached' })
 }
 
 async function homeCards(wall, spectator, send) {
@@ -1026,9 +1105,10 @@ async function homeCards(wall, spectator, send) {
   await movies(wall)
   await calendar(wall)
   await lunch(wall, send)
+  await schedule(wall)
   await music(wall)
   await musicViewer(spectator)
-  await health(wall)
+  await health(wall, send)
 }
 
 module.exports = { flickCloses, flickKeeps, homeCards, musicRoot, speaker }

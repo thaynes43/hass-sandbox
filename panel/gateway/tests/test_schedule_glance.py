@@ -30,7 +30,7 @@ ROW_KEYS = {"date", "day", "note", "icons"}
 
 
 def _cls(name: str, icon: str | None = None, **extra: object) -> dict[str, object]:
-    row: dict[str, object] = {"course": f"{name} 6", "short": name, "room": "Private room 101", **extra}
+    row: dict[str, object] = {"course": f"{name} 6", "short": name, "room": "R1", **extra}
     if icon is not None:
         row["icon"] = icon
     return row
@@ -39,10 +39,10 @@ def _cls(name: str, icon: str | None = None, **extra: object) -> dict[str, objec
 def _published() -> dict[str, Any]:
     """The shape SchoolScheduleApp._build_attributes publishes, with invented values."""
     return {
-        "school": "Private school label",
+        "school": "Sample West",
         "cycle_length": 6,
         "dates": {"2025-03-10": 2, "2025-03-11": 3},
-        "closures": {"2025-03-14": "Private closure"},
+        "closures": {"2025-03-14": "Made-up closure"},
         "notes": {"2025-03-10": "Early release"},
         "days": {
             "2025-03-10": {
@@ -212,8 +212,8 @@ def test_next_may_be_beyond_the_week_and_carries_its_note() -> None:
         {"date": "2025-03-10", "day": None, "note": "No school", "icons": []},
         {"date": "2025-03-31", "day": 3, "note": "Classes resume", "icons": ["earth", "run"]},
     ]
-    # The weekly detail stays within seven dates; the glance does not change it.
-    assert all(row["date"] <= "2025-03-16" for row in schedule_week(attrs, now=NOW, source_state="ok", season=True))
+    # The sheet has the seven dates and that first day back.
+    assert [row["date"] for row in schedule_week(attrs, now=NOW, source_state="ok", season=True)][-2:] == ["2025-03-16", "2025-03-31"]
 
 
 def test_a_hollow_row_is_dropped_never_shown_as_no_school() -> None:
@@ -449,6 +449,33 @@ def test_private_class_absent_from_all_surfaces(glance_policy: Policy, flag: obj
     assert actual == baseline
 
 
+@pytest.mark.parametrize("flags", [{"private": True}, {"hide_on_calendars": True}, {"private": "yes"}])
+@pytest.mark.parametrize("marked", ["days", "today", "cycle"])
+def test_a_class_that_is_private_once_shows_on_no_other_day(glance_policy: Policy, marked: str, flags: dict[str, object]) -> None:
+    """Its unmarked copies are on the next school day, on later dates, in the rotation and on a date that borrows it."""
+    copy = _cls("Counsel", "mdi:run", period="6B4", teacher="Doe, Jane")
+    math = _cls("Algebra", "mdi:calculator-variant", period="6B1")
+    attrs = _published()
+    attrs["cycle"] = {str(day): [math, copy] for day in range(1, 7)}
+    attrs["today"]["classes"] = [math]
+    attrs["next"]["classes"] = [copy, math]
+    attrs["dates"]["2025-03-12"] = 4
+    attrs["days"]["2025-03-14"] = {"date": "2025-03-14", "day": 5, "classes": [copy]}
+    lists: dict[str, list[dict[str, object]]] = {
+        "days": attrs["days"]["2025-03-10"]["classes"], "today": attrs["today"]["classes"], "cycle": attrs["cycle"]["6"],
+    }
+    lists[marked].append(copy | flags)
+    before = repr(attrs)
+    model = project_view(glance_policy, "home", STATES, {SCHEDULE: attrs})["rotation"]
+    assert not {"Counsel", "Doe", "'run'"} & {word for word in ("Counsel", "Doe", "'run'") if word in repr(model)}
+    # What stands beside it stays, and a date with nothing else does not borrow the rotation.
+    assert [block["name"] for block in model["scheduleCycle"]["days"][0]] == ["Algebra"]
+    borrowed, alone = [day for day in model["schoolDays"] if day["date"] in ("2025-03-12", "2025-03-14")]
+    assert [block["name"] for block in borrowed["classes"]] == ["Algebra"]
+    assert alone["title"] == "Day 5" and "classes" not in alone and "Algebra" not in alone["text"]
+    assert repr(attrs) == before
+
+
 @pytest.mark.parametrize("source", ["today", "days"])
 def test_private_date_does_not_fall_through_to_another_source(glance_policy: Policy, source: str) -> None:
     attrs = _published()
@@ -482,8 +509,14 @@ def test_home_schedule_sensor_carries_the_glance_beside_existing_fields(glance_p
     assert rotation["state"] == summary("schedule", _published(), now=NOW, source_state="ok")
     assert rotation["schoolDays"] == schedule_week(_published(), now=NOW, source_state="ok", season=True)
     assert rotation["attributes"] == {}
-    assert set(rotation) == {"label", "group", "kind", "state", "attributes", "schoolDays", "scheduleGlance", "schoolCard"}
-    for private in ("Private", "closure", "powerschool", "calendar-clock", "mdi:"):
+    assert set(rotation) == {
+        "label", "group", "kind", "state", "attributes", "schoolDays", "scheduleGlance", "schoolCard", "schoolUpdated",
+    }
+    # Of a source that failed only the mark leaves, never its error.
+    assert rotation["schoolUpdated"] == "Sample West · 6-day rotation · Updated Mar 10, 5:00 AM · PowerSchool ✗"
+    # The sheet names the school in that line, and nothing else does.
+    assert repr(model).count("Sample West") == 1
+    for private in ("Private", "powerschool", "calendar-clock", "mdi:"):
         assert private not in repr(model)
     partial = project_view(glance_policy, "home", {**STATES, SCHEDULE: "partial"}, {SCHEDULE: _published()})
     assert partial["rotation"]["state"].startswith("Partial · ")
@@ -599,35 +632,46 @@ async def test_live_updates_replace_and_remove_the_glance(glance_policy: Policy)
             assert "scheduleGlance" not in message["changes"].get("rotation", {})
 
 
-def test_cycle_is_ordered_bounded_and_excludes_private_metadata(glance_policy: Policy) -> None:
+def test_cycle_numbers_its_periods_and_excludes_private_classes(glance_policy: Policy) -> None:
     attrs = _published()
     attrs["cycle"] = {
         "1": [
-            _cls("Gym", "mdi:run", period="6B1", teacher="Private", student_id="Private"),
+            _cls("Gym", "mdi:run", period="6B1", teacher="Doe, Jane", student_id="Private"),
             _cls("Science", "mdi:flask", period="6B3"),
             _cls("Gym", "mdi:run", period="6B4"),
-            _cls("Lunch", "mdi:food", period="6B5", hidden="true"),
+            _cls("Lunch", "mdi:food", period="6B5", hidden="true", teacher="Lunch, X", room=None),
             _cls("Private", "mdi:run", period="6B6", private=True),
             _cls("Private", "mdi:run", period="6B7", hide_on_calendars="1"),
             _cls("Private", "mdi:run", period="bad code"),
         ],
-        "6": [_cls("Lab", "mdi:unknown", period="A"), _cls("LUNCH", "mdi:food", period="B")],
+        "6": [_cls("Lab", "mdi:unknown", period="A", short="Lab 6"), _cls("PRIVATE", "mdi:food", period="B"),
+              _cls("Advisory", "mdi:account-group", period="6PA", hidden=True), _cls("Advisory", period="ADV", hidden="true")],
         "7": [_cls("Private", "mdi:run", period="6B1")],
     }
     states = {**STATES, SCHEDULE: "partial"}
     entry = project_view(glance_policy, "home", states, {SCHEDULE: attrs})["rotation"]
+    gym = {"name": "Gym", "icon": "run", "who": "R1", "course": "Gym 6"}
+    advisory = {"name": "Advisory", "quiet": True, "who": "R1", "course": "Advisory 6"}
     assert entry["scheduleCycle"] == {
         "status": "partial",
+        # ADV, 6B1, 6B3, 6B4, 6B5, 6PA and A: the order of the school day. A private class leaves no gap.
+        "periods": 7,
         "days": [
             [
-                {"name": "Gym", "period": "6B1", "icon": "run"},
-                {"name": "Science", "period": "6B3", "icon": "flask"},
-                {"name": "Gym", "period": "6B4", "icon": "run"},
+                {**gym, "period": "2", "who": "Doe, Jane · R1"},
+                {"name": "Science", "period": "3", "icon": "flask", "who": "R1", "course": "Science 6"},
+                {**gym, "period": "4"},
+                {"name": "Lunch", "period": "5", "icon": "food", "quiet": True, "course": "Lunch 6"},
             ],
             [], [], [], [],
-            [{"name": "Lab", "period": "A", "icon": "school"}],
+            [
+                {"name": "Lab 6", "period": "7", "icon": "school", "who": "R1"},
+                {**advisory, "period": "6", "icon": "account-group"}, {**advisory, "period": "1", "icon": "school"},
+            ],
         ],
     }
+    # The Home card stays with the classes the publisher does not mark.
+    assert not {"Lunch", "Advisory"} & set(str(entry["state"]).replace(",", "").split())
     assert "Private" not in repr(entry)
     for changes in ({SEASON: "unknown"}, {SCHEDULE: "unavailable"}, {SCHEDULE: "error"}):
         model = project_view(glance_policy, "home", {**states, **changes}, {SCHEDULE: attrs})
@@ -636,12 +680,14 @@ def test_cycle_is_ordered_bounded_and_excludes_private_metadata(glance_policy: P
 
 def test_cycle_cannot_restore_a_hidden_date_or_class(glance_policy: Policy) -> None:
     attrs = _published()
+    attrs["days"]["2025-03-10"]["classes"][2]["private"] = "true"
     attrs["cycle"] = {"2": [_cls("Lunch", "mdi:food", period="5"), _cls("Science", "mdi:flask", period="6")]}
 
     def rotation() -> dict[str, Any]:
         return dict(project_view(glance_policy, "home", STATES, {SCHEDULE: attrs})["rotation"])
 
-    assert rotation()["scheduleCycle"]["days"][1] == [{"name": "Science", "period": "6", "icon": "flask"}]
+    assert [row["name"] for row in rotation()["scheduleCycle"]["days"][1]] == ["Science"]
+    assert "Lunch" not in repr(rotation())
     attrs["today"]["hidden"] = "true"
     assert "scheduleCycle" not in rotation()
     del attrs["today"]["hidden"]
@@ -652,6 +698,7 @@ def test_cycle_cannot_restore_a_hidden_date_or_class(glance_policy: Policy) -> N
 
 def _with_unmarked_copy() -> dict[str, Any]:
     attrs = _published()
+    attrs["days"]["2025-03-10"]["classes"][2]["private"] = "true"
     attrs["cycle"]["2"] = [
         _cls("Lunch", "mdi:food", period="6B5"),
         _cls("Math", "mdi:calculator-variant", period="6B6"),

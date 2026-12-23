@@ -69,6 +69,7 @@ const editorFields = new Map([
   ['src/views/CalendarBrowser.svelte', ['label', 'input:date']],
   ['src/views/CalendarEditor.svelte', ['label', 'input:text', 'input:date', 'input:time']],
   ['src/views/LunchDetail.svelte', ['fieldset', 'legend', 'label', 'input:checkbox']],
+  ['src/views/HealthDetail.svelte', ['select', 'option']],
   [STUDIO, ['input:text', 'textarea']],
   ['src/views/BoardLibrary.svelte', ['input:text']],
   ['src/views/BoardSchedule.svelte', ['label', 'input:time', 'input:number']],
@@ -273,6 +274,12 @@ function nestedView(file, node, parents, component) {
     if (source.some(step => ts.isExpressionStatement(step) && compact(step.getText()).startsWith(
       "$effect(()=>{if(!$themeOpen||Theme)returnletactive=truethemeFailed=falsevoidimport('./views/Theme.svelte').then(module=>{if(active)Theme=module.default}",
     ))) return 'src/views/Theme.svelte'
+  }
+  if (file === APP && branches.at(-1) === '$arrange.on&&ArrangeBar') {
+    const source = component.scripts[0].statements
+    if (source.some(step => ts.isExpressionStatement(step) && compact(step.getText()).startsWith(
+      "$effect(()=>{if($arrange.on&&!ArrangeBar)voidimport('./views/ArrangeBar.svelte').then(module=>ArrangeBar=module.default,",
+    ))) return 'src/views/ArrangeBar.svelte'
   }
   if (file === GROUP && branches.at(-1) === 'ticking&&timers&&TimerAlarm') {
     const source = component.scripts[0].statements
@@ -571,7 +578,7 @@ function inspectHome(files, components, scripts, report) {
         const lazyDetail = file === DETAIL ? lazyDetails.get(node.name) : undefined
         if ((file === APP && node.name === 'Theme') || (file === BOARD && node.name === 'Studio') || (file === COUNTDOWN_SETTINGS && node.name === 'CountdownEditor') ||
             (file === GROUP && node.name === 'TimerAlarm') ||
-            (file === APP && node.name === 'View') ||
+            (file === APP && (node.name === 'View' || node.name === 'ArrangeBar')) ||
             (file === MOVIE_GLANCE && node.name === 'Dismiss') || (file === ACCESS && node.name === 'CameraDetail')) {
           const target = nestedView(file, node, parents, component)
           if (imported) complain(file, `${node.name} must load on demand`)

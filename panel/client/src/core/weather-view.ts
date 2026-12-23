@@ -1,5 +1,5 @@
 import { civilTime, civilToday, shortWeekday } from './civil.ts'
-import { CONDITIONS, describe, numeric, temperatureUnit, type Entry, type ForecastDay, type Tone } from './view-model.ts'
+import { CONDITIONS, describe, numeric, temperatureUnit, words, type Entry, type ForecastDay, type Tone } from './view-model.ts'
 
 export type { ForecastDay }
 
@@ -45,15 +45,9 @@ export function weatherIcon(code: unknown, night?: boolean): string | undefined 
 
 /** The name of a condition slug, or null when there is no condition to name. */
 export function conditionName(slug: unknown): string | null {
-  if (typeof slug !== 'string') return null
-  const key = slug.trim().toLowerCase()
-  if (key === '' || key === 'unknown' || key === 'unavailable' || key === 'none') return null
-  const known = CONDITIONS.get(key)
-  if (known) return known
+  const key = typeof slug === 'string' ? slug.trim().toLowerCase() : ''
   // A slug this list does not know is shown in its own words, never as another condition.
-  if (!/^[a-z][a-z0-9 _-]{0,39}$/.test(key)) return null
-  const spaced = key.replace(/[ _-]+/g, ' ').trim()
-  return spaced.charAt(0).toUpperCase() + spaced.slice(1)
+  return CONDITIONS.get(key) ?? (/^(?!(unknown|unavailable|none)$)[a-z][a-z0-9 _-]{0,39}$/.test(key) ? words(key.replace(/[ _-]+/g, ' ')) : null)
 }
 
 /** Today's civil date in New York as YYYY-MM-DD, or null when the clock is not a usable time. */
@@ -65,7 +59,7 @@ function wholeDegrees(parsed: number | null, unit: string | null = null): string
 }
 
 /**
- * The entry's forecast days from today on. `readView` admits only a whole list of
+ * The entry's forecast days from today on. The gateway sends only a whole list of
  * at most seven real days in order, so nothing is checked or sorted again here. A
  * missing condition, temperature or chance of rain stays missing.
  */

@@ -94,7 +94,7 @@ test('the year and the runtime are shown only when known', () => {
 
 test('every source sensor keeps its own reading beside the shelves', () => {
   const entries = [
-    sensor('a', [row('in_theaters', 'Sample')], { attributes: { sample_count: 3, friendly_note: 'Sample note' } }),
+    sensor('a', [row('in_theaters', 'Sample')], { attributes: { percentage: 3, message: 'Sample note' } }),
     sensor('b', undefined, { state: null }),
     sensor('c', undefined, { state: '0', attributes: {} }),
   ]

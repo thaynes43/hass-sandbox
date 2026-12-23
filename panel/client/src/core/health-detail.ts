@@ -211,6 +211,10 @@ export interface Repair {
   min: number
   max: number
   step: number
+  /** The controller's own words: how it goes, why it failed and when it tries again. */
+  says: string
+  /** What it repairs one by one, as with the fans. Only where something happened. */
+  devices: Pick<Repair, 'status' | 'says'>[] & { name: string }[]
 }
 
 const REPAIR_WORDS = { idle: '', pending: 'Auto-repair is pending', in_progress: 'Repair in progress', success: 'Repair succeeded', failed: 'Repair failed' }
@@ -219,22 +223,23 @@ const REPAIR_WORDS = { idle: '', pending: 'Auto-repair is pending', in_progress:
 export function repairOf(entry: Entry): Repair | null {
   const raw = publishedReport(entry)?.repair
   if (!isModel(raw)) return null
-  const { status, due, last, auto, delay, min, max, step } = raw
+  const { status, due, last, auto, delay, min, max, step, says = '', devices = [] } = raw
   const minutes = [delay, min, max, step].every((value) => Number.isInteger(value) && (value as number) > 0)
   if (typeof status !== 'string' || !Object.hasOwn(REPAIR_WORDS, status) || typeof auto !== 'boolean' || !minutes) return null
   if ((due !== null && !Number.isInteger(due)) || (last !== null && wallTime(last) === null)) return null
-  return { status, due, last, tried: wallTime(last), auto, delay, min, max, step } as Repair
+  return { status, due, last, tried: wallTime(last), auto, delay, min, max, step, says, devices } as Repair
 }
 
 /** "Auto-repair in 4m 10s", or how the last repair went. Empty when there is nothing to tell. */
-export function repairText({ status, due }: Repair, now: number): string {
-  if (status !== 'pending' || due === null) return REPAIR_WORDS[status]
+export function repairText({ status, due, says }: Repair, now: number): string {
+  if (status !== 'pending' || due === null) return REPAIR_WORDS[status] + (says && ` · ${says}`)
   const left = Math.ceil(due - now / 1000)
   if (left <= 0) return 'Starting repair…'
   return `Auto-repair in ${left < 60 ? '' : `${Math.floor(left / 60)}m `}${left % 60}s`
 }
 
-const validName = (name: unknown): name is string => typeof name === 'string' && /^[A-Za-z][A-Za-z0-9 -]{0,39}$/.test(name)
+/** The gateway has taken out what is not for a wall. What is left is text, and has an end. */
+const isWords = (raw: unknown, limit: number): raw is string => typeof raw === 'string' && raw !== '' && raw.length <= limit
 
 function transitionState(raw: unknown, name: string): string | null {
   if (typeof raw !== 'string') return null
@@ -253,6 +258,9 @@ function duration(seconds: unknown): string {
   return Math.floor(seconds / 86400) + 'd'
 }
 
+/** How many changes and notes the controller holds. The history shows the newest of them. */
+export const alertCount = (entries: readonly Entry[]) => entries.reduce((sum, entry) => sum + (Number(publishedReport(entry)?.alerts) || 0), 0)
+
 /** Merge the current rows only. A lost heartbeat clears history along with the results. */
 export function alertHistory(entries: readonly Entry[]) {
   const alerts = []
@@ -260,18 +268,25 @@ export function alertHistory(entries: readonly Entry[]) {
     const history = publishedReport(entry)?.history
     if (!Array.isArray(history) || history.length > 20) continue
     for (const event of history) {
-      if (!isModel(event) || !validName(event.name)) continue
+      if (!isModel(event) || !isWords(event.name, 48)) continue
       const time = wallTime(event.time)
+      if (time && isWords(event.note, 280)) {
+        alerts.push({ time, label: entry.label, name: event.name, sign: 'note', words: event.note })
+        continue
+      }
       const before = transitionState(event.before, event.name)
       const after = transitionState(event.after, event.name)
       if (!time || !before || !after || before === after) continue
-      alerts.push({ time, label: entry.label, name: event.name, before, after, elapsed: duration(event.seconds) })
+      const elapsed = duration(event.seconds)
+      alerts.push({
+        time, label: entry.label, name: event.name, sign: event.after as string, words: `${before}${elapsed && ` for ${elapsed}`} → ${after}`,
+      })
     }
   }
   return alerts.sort((a, b) => b.time.localeCompare(a.time)).slice(0, 20)
 }
 
-/** Only read the sanitized result vocabulary. Keep the checker usable if its optional report is absent. */
+/** Keep the checker usable if its optional report is absent. */
 export function checkerReport(entry: Entry): Report | null {
   const raw = publishedReport(entry)
   if (!raw) return null
@@ -281,11 +296,9 @@ export function checkerReport(entry: Entry): Report | null {
   for (const row of results) {
     if (!isModel(row)) return null
     const { name, state, value, changed } = row
-    if (!validName(name)) return null
+    if (!isWords(name, 48)) return null
     if (state !== 'ok' && state !== 'critical' && state !== 'warning' && state !== 'degraded' && state !== null) return null
-    const reading = typeof value === 'string' && /^[A-Za-z0-9 %./-]{1,48}$/.test(value) && !/[a-z][./]|[./][a-z]/i.test(value)
-      ? value : null
-    rows.push({ name, state, value: reading, changed: wallTime(changed) })
+    rows.push({ name, state, value: isWords(value, 160) ? value : null, changed: wallTime(changed) })
   }
   const hits = rows.filter(row => row.state === 'ok').length
   const counted = typeof total === 'number' && typeof passing === 'number' && Number.isInteger(total) &&

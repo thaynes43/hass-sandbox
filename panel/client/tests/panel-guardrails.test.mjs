@@ -26,6 +26,7 @@ test('connected client source holds the Home and idle guardrails', (t) => {
 
 const regressions = [
   ['a changed theme import', 'src/App.svelte', "void import('./views/Theme.svelte')", "void import('./Other.svelte')", /R11.*untraced component Theme/],
+  ['a changed Arrange import', 'src/App.svelte', "void import('./views/ArrangeBar.svelte')", "void import('./Other.svelte')", /R11.*untraced component ArrangeBar/],
   ['a changed alarm import', 'src/views/GroupCard.svelte', "void import('./TimerAlarm.svelte')", "void import('./Other.svelte')", /R11.*untraced component TimerAlarm/],
   ['a changed dismiss import', 'src/views/MovieGlance.svelte', "void import('./MovieDismiss.svelte')", "void import('./Other.svelte')", /R11.*untraced component Dismiss/],
   ['a dismiss cross on a display that only looks', 'src/views/MovieGlance.svelte', 'room > 2 && $homeActs', 'room > 2', /R11.*untraced component Dismiss/],
@@ -49,6 +50,7 @@ const regressions = [
   ['a file input in the calendar editor', 'src/views/CalendarEditor.svelte', 'type="date"', 'type="file"', /R11.*CalendarEditor.*<input>/],
   ['a dynamic calendar input type', 'src/views/CalendarBrowser.svelte', 'type="date"', 'type={kind}', /R11.*CalendarBrowser.*<input>/],
   ['a text field in the Lunch selector', 'src/views/LunchDetail.svelte', '</script>', '</script><input type="text" />', /R11.*LunchDetail.*<input>/],
+  ['a number field beside the Health delay', 'src/views/HealthDetail.svelte', '</script>', '</script><input type="number" />', /R11.*HealthDetail.*<input>/],
   ['a viewer Board studio import', 'src/views/BoardDetail.svelte', "import.meta.env.VITE_PANEL_CONTROLS === '1' && next", 'next', /R11.*untraced component Studio/],
   ['a viewer countdown editor import', 'src/views/CountdownSettings.svelte', "import.meta.env.VITE_PANEL_CONTROLS !== '1' || !active", '!active', /R11.*untraced component CountdownEditor/],
   ['a changed Board studio import', 'src/views/BoardDetail.svelte', "void import('./BoardStudio.svelte')", "void import('./Other.svelte')", /R11.*untraced component Studio/],

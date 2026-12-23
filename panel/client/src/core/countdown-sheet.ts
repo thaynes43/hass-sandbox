@@ -1,8 +1,7 @@
 import { localDay } from './agenda.ts'
 import { civilTime, DAY_MS } from './civil.ts'
 import { sceneKey, type Scene } from './countdown-view.ts'
-import { isModel } from './protocol.ts'
-import { describe, MAX_ROTATION, readCountdown, type Countdown, type Entry, type Reading } from './view-model.ts'
+import { describe, type Countdown, type Entry, type Reading } from './view-model.ts'
 
 /**
  * The Family countdown page (OP1166): every countdown the publisher reports,
@@ -13,7 +12,6 @@ import { describe, MAX_ROTATION, readCountdown, type Countdown, type Entry, type
  */
 export type { Countdown }
 export type CountdownEntry = Entry & { countdowns?: readonly Countdown[] }
-export const MAX_COUNTDOWNS = MAX_ROTATION
 
 // The target's fields are formatted as UTC so the display's zone never shifts them.
 const day = { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' } as const
@@ -66,12 +64,10 @@ export function countdownSheets(entries: readonly Entry[], now: number): Countdo
   return entries.map((entry) => {
     const reading = describe(entry, now)
     // An unavailable entry has no current countdowns, whatever it still carries.
-    const reported: unknown[] = reading.tone !== 'na' && Array.isArray(entry.countdowns) ? entry.countdowns : []
+    const reported = reading.tone !== 'na' && entry.countdowns || []
     const rows: CountdownRow[] = []
     let active: CountdownRow | null = null
-    for (const [index, raw] of reported.slice(0, MAX_COUNTDOWNS).entries()) {
-      const item = isModel(raw) && readCountdown(raw)
-      if (!item) continue
+    for (const [index, item] of reported.entries()) {
       const when = targetText(item.target, now)
       if (when === null) continue
       // Only one countdown is on the Home card. Ignore later claims.

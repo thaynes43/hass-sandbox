@@ -1,19 +1,22 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createHealthActions, type HealthActionsView, type HealthIntent } from '../src/core/health-actions.ts'
+import { writable } from '../src/core/store.ts'
 
 /** A sheet on a made-up gateway. `replies` answers the taps in order; an error word refuses one. */
 function sheet(replies: (string | Record<string, unknown>)[] = [], viewer = false, repairs?: Record<string, string>) {
   const clock = { at: 10_000 }
-  const opened = viewer ? undefined : 7
   const sent: unknown[] = []
-  const live: { epoch: number | undefined } = { epoch: opened }
+  const on: number[] = []
+  const link = writable(viewer ? undefined : 7)
+  const live = { get epoch() { return link.get() }, set epoch(next) { link.set(next) } }
   const actions = createHealthActions({
-    epoch: opened, current: () => live.epoch, now: () => clock.at,
+    link, current: () => live.epoch, now: () => clock.at,
     request: async (epoch, body) => {
-      assert.equal(epoch, 7)
+      assert.equal(epoch, live.epoch)
       if (body.op === 'read') return { actions: ['recheck'], repairs }
       sent.push(body)
+      on.push(epoch)
       const reply = replies.shift() ?? { confirmed: true }
       if (typeof reply === 'string') throw new Error(reply)
       return reply
@@ -21,7 +24,7 @@ function sheet(replies: (string | Record<string, unknown>)[] = [], viewer = fals
   })
   let view!: HealthActionsView
   actions.view.subscribe((next) => { view = next })
-  return { actions, sent, live, clock, view: () => view, press: (intent: HealthIntent) => actions.press(intent) }
+  return { actions, sent, on, live, clock, view: () => view, press: (intent: HealthIntent) => actions.press(intent) }
 }
 const settled = () => new Promise((resolve) => setImmediate(resolve))
 
@@ -40,7 +43,7 @@ test('a first read that is refused as busy is asked once more, any other is not'
   ] as const) {
     let reads = 0
     const actions = createHealthActions({
-      epoch: 7, current: () => 7,
+      link: writable(null), current: () => 7,
       request: async () => {
         const refused = answers[reads++]
         if (refused) throw new Error(refused)
@@ -88,7 +91,7 @@ test('a note goes after eight seconds or with its page', async (t) => {
   await settled()
   await press({ op: 'recheck' })
   t.mock.timers.tick(7999)
-  assert.equal(view().note, 'Another display is busy with this. Try again.')
+  assert.equal(view().note, 'An earlier request is still open. Try again in a minute.')
   t.mock.timers.tick(1)
   assert.equal(view().note, '')
   // The page of the note is left. The next note still has its own eight seconds.
@@ -161,13 +164,16 @@ test('a repair takes a second tap on the same check and sends the state the ques
 })
 
 test('cancel and the auto-repair settings take one tap, and no display repairs unless the gateway says so', async () => {
-  const { sent, view, press } = sheet()
+  const { sent, view, press, actions } = sheet()
   await settled()
   assert.deepEqual(view().repairs, {})
   await press({ op: 'cancel', checker: 'Made-up printer' })
+  // It puts the repair off only, so the next countdown is no surprise.
+  assert.equal(view().note, 'Cancelled. The next failed check starts a new countdown.')
   const off = { op: 'auto', checker: 'Made-up printer', on: false, delay: 5, asked: false } as const
   await press(off)
-  assert.deepEqual(sent, [{ op: 'cancel', checker: 'Made-up printer' }, off])
+  assert.deepEqual([view().note, sent], ['', [{ op: 'cancel', checker: 'Made-up printer' }, off]])
+  actions.destroy()
 })
 
 test('auto-repair that can start a repair at once takes a second tap on the same setting, with time to read', async (t) => {
@@ -205,15 +211,61 @@ test('a cancel that came too late is never shown as done', async () => {
   actions.destroy()
 })
 
-test('a new connection takes the buttons away and nothing is sent again', async () => {
+test('after a new connection the keys work again once the gateway has said so, and no older tap counts', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const cures = { 'Made-up printer': 'power-cycle the made-up printer' }
+  const { sent, on, view, press, live, clock, actions } = sheet([], false, cures)
+  await settled()
+  const repair = { op: 'repair', checker: 'Made-up printer', last: null } as const
+  await press(repair)
+  assert.deepEqual(view().armed, repair)
+  live.epoch = 8
+  // Whatever may be done here is asked for anew, and so is the question.
+  assert.deepEqual([view().ready, view().repairs, view().armed], [false, {}, null])
+  clock.at += 600
+  await press(repair)
+  assert.deepEqual([view().armed, sent], [null, []])
+  await settled()
+  assert.deepEqual([view().ready, view().repairs], [true, cures])
+  await press({ op: 'cancel', checker: 'Made-up printer' })
+  assert.deepEqual([sent, on], [[{ op: 'cancel', checker: 'Made-up printer' }], [8]])
+  await press(repair)
+  assert.deepEqual([view().armed, sent.length], [repair, 1])
+  // The timer of the first question is gone with it.
+  t.mock.timers.tick(3999)
+  assert.deepEqual(view().armed, repair)
+  actions.destroy()
+})
+
+test('while the link is out every tap says so, and none is sent later', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   const { sent, view, press, live, actions } = sheet()
   await settled()
-  live.epoch = 8
-  await press({ op: 'recheck' })
-  assert.deepEqual([view().ready, sent], [false, []])
-  assert.match(view().note, /open it again/)
+  live.epoch = undefined
+  for (let tap = 0; tap < 3; tap += 1) {
+    await press({ op: 'recheck' })
+    assert.equal(view().note, 'Not available now. Try again in a moment.')
+    t.mock.timers.tick(8000)
+    assert.equal(view().note, '')
+  }
+  // The same connection is back, so nothing has to be asked for again.
   live.epoch = 7
-  await press({ op: 'recheck' })
+  assert.equal(view().ready, true)
+  await settled()
   assert.deepEqual(sent, [])
+  await press({ op: 'recheck' })
+  assert.deepEqual(sent, [{ op: 'recheck' }])
+  // A sheet that was closed follows no connection.
   actions.destroy()
+  live.epoch = 9
+  assert.equal(view().ready, true)
+})
+
+test('a sheet that opens while the link is out gets its keys when it is back', async () => {
+  const { view, live } = sheet([], true)
+  await settled()
+  assert.equal(view().ready, false)
+  live.epoch = 7
+  await settled()
+  assert.equal(view().ready, true)
 })
