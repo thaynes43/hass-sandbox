@@ -390,7 +390,7 @@ async function movies(wall) {
 }
 
 async function calendar(wall) {
-  const { id } = wall
+  const { id, page } = wall
   const bounds = { start: '2028-02-01', end: '2028-03-01' }
   const revision = 'a'.repeat(32)
   const selected = 'b'.repeat(32)
@@ -426,7 +426,24 @@ async function calendar(wall) {
     await button(browser, '+ Add event').tap()
     assert.equal(await editor.getByLabel('Start date', { exact: true }).inputValue(), '2028-02-29', 'an event starts on the open day')
     assert.ok(await id('calendar-submit').isDisabled(), 'an untitled event is incomplete')
-    await editor.getByLabel('Title', { exact: true }).fill('Family picnic')
+    const title = editor.getByLabel('Title', { exact: true })
+    await title.fill('Family picnic')
+    // A short swipe on free space closes any other sheet, but typed words are not lost to one.
+    const cdp = await page.context().newCDPSession(page)
+    const flick = async (x, y) => {
+      const start = Date.now() - 48
+      const touch = (type, dy, ms) => cdp.send('Input.dispatchTouchEvent', {
+        type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: y + dy }], timestamp: (start + ms) / 1000,
+      })
+      await touch('touchStart', 0, 0)
+      await touch('touchMove', 20, 16)
+      await touch('touchMove', 40, 32)
+      await touch('touchEnd', 0, 48)
+    }
+    const sheet = await id('detail').boundingBox()
+    await flick(sheet.x + 32, sheet.y + 9)
+    await page.waitForTimeout(500)
+    assert.equal(await title.inputValue(), 'Family picnic', 'a swipe beside the fields keeps the event')
     await id('calendar-submit').tap()
     await browser.getByText('Event saved.', { exact: true }).waitFor()
     await id('calendar-list').getByText('Family picnic', { exact: true }).tap()
@@ -444,6 +461,19 @@ async function calendar(wall) {
     await id('calendar-day-2028-02-29').waitFor()
     assert.deepEqual(calls().slice(4), [{ ...read, start: '2028-02-27', end: '2028-04-02' }])
     assert.equal(await browser.getByText(/Calendar changed or event already exists/).count(), 0)
+    // The handle still closes, with a field open too. Without one, free space does as well.
+    await button(browser, '+ Add event').tap()
+    await title.waitFor()
+    for (const handle of [true, false]) {
+      const from = await (handle ? id('detail').locator(':scope > [data-sheet-handle]') : id('detail')).boundingBox()
+      await flick(from.x + (handle ? from.width / 2 : 32), from.y + (handle ? from.height / 2 : 9))
+      await id('detail').waitFor({ state: 'detached' })
+      await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+      await id('group-calendar').tap()
+      await browser.waitFor()
+      await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+    }
+    await cdp.detach()
   })
 }
 

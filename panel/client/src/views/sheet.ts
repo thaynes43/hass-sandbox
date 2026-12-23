@@ -1,16 +1,17 @@
-import type { Readable } from '../core/store.ts'
 import { sheetGesture, type SheetPoint } from '../core/sheet-gesture.ts'
 import { cover, coverOpening } from './press-shield.ts'
 
-interface Lifetime { epoch: number | null; available: boolean; stale: boolean; denied: boolean; requestedViewId: string; grants?: unknown }
-interface Options { close(): void; enabled?: boolean; state?: Readable<Lifetime> }
+interface Options { close(): void; enabled?: boolean }
 const interactive = 'a,button,input,select,textarea,label,canvas,video,audio,iframe,img,svg,[contenteditable],[role="button"],[role="slider"],[role="switch"],[role="textbox"],[role="application"],[tabindex],[data-sheet-no-drag]'
+
+/** A field whose words would be lost with the sheet. */
+const typing = 'textarea,select,input:not([type=range],[type=checkbox])'
 
 /** Deliberately local: scrolling, sliders, shelves and drawing retain their own gestures. */
 export function sheetSpace(target: Element, root: HTMLElement): boolean {
   if (target.closest('[data-sheet]') !== root) return false
   if (target.closest('[data-sheet-handle]')) return true
-  if (target.closest(interactive)) return false
+  if (target.closest(interactive) || root.querySelector(typing)) return false
   for (let at: Element | null = target; at && at !== root; at = at.parentElement) {
     const style = getComputedStyle(at)
     if (/(auto|scroll)/.test(style.overflowX + style.overflowY) &&
@@ -22,78 +23,51 @@ export function sheetSpace(target: Element, root: HTMLElement): boolean {
 /** What dims the page behind this sheet: Home's own, or the room's when a detail covers a room. */
 const backdrop = (node: HTMLElement) => (node.parentElement?.closest('[data-sheet]') ?? document).querySelector<HTMLElement>('.scrim')
 
-let cancelExit: (() => void) | undefined
+/** A sheet leaves over its whole height in this time. A faster finger only shortens it. */
+const EXIT_MS = 280
+/**
+ * By then it is closed, whatever became of the motion. Half a second more than that takes, so a
+ * slow display that starts late still shows its last frames.
+ */
+const LEFT_MS = 780
 
-/** Capture just this sheet. The browser retains pixels (including scroll and
- * media), while the component unmounts before the first frame of the slide. */
-function slideOut(node: HTMLElement, { close, state }: Options) {
-  const hash = window.location.hash
-  const room = node.classList.contains('room')
-  // Keep a second press from reaching the exposed controls or stealing focus.
-  const uncover = cover()
-  node.style.viewTransitionName = 'sheet'
-  // It leaves the page with the sheet, so its last picture fades beside it.
-  const scrim = backdrop(node)
-  if (scrim) scrim.style.viewTransitionName = 'scrim'
-  function unmount() {
-    // A skipped transition still invokes its callback. Never dismiss a replacement.
-    if (!node.isConnected || window.location.hash !== hash) return
-    // goHome() queues a hashchange. Hide the real room now so even the
-    // intervening frame can only show the browser's old image.
-    node.style.display = 'none'
-    if (scrim) scrim.style.display = 'none'
-    close()
+/**
+ * Lets the sheet go on from where it is, at the speed it has, until it is off the screen. The
+ * compositor moves it, so whatever the page is busy with cannot hold it up. Nothing is taken
+ * away before the last frame.
+ */
+function slideOut(node: HTMLElement, scrim: HTMLElement | null, offset: number, speed: number, height: number) {
+  const least = height / EXIT_MS
+  const pace = Math.min(1, Math.max(.5, speed / least))
+  const fast = Math.max(speed, least)
+  // The first frame is one frame further already: it follows the last one of the finger.
+  const from = Math.min(height, offset + 16 * pace * fast)
+  // It begins at the finger's speed, or half the least one, and is never slower after that.
+  const timing: KeyframeAnimationOptions = {
+    duration: Math.max(90, (height - from) / fast), fill: 'forwards', easing: `cubic-bezier(.4,${.4 * pace},.7,${.5 + .2 * pace})`,
   }
-  let transition: ViewTransition
-  try {
-    transition = document.startViewTransition(unmount)
-  } catch {
-    uncover()
-    unmount()
-    return
-  }
-  function cancel() { transition.skipTransition() }
-  cancelExit = cancel
-  function navigated() {
-    if (!room || window.location.hash !== '#/') cancel()
-  }
-  function hidden() { if (document.hidden) cancel() }
-  window.addEventListener('hashchange', navigated)
-  document.addEventListener('visibilitychange', hidden)
-  let opening: Lifetime | undefined
-  const unsubscribe = state?.subscribe(next => {
-    if (!opening) { opening = next; return }
-    // The room's own return to Home replaces its epoch and grants.
-    const goingHome = room && next.requestedViewId === 'home' && window.location.hash === '#/'
-    if (next.denied || next.stale !== opening.stale || next.available !== opening.available ||
-      (!goingHome && (next.requestedViewId !== opening.requestedViewId ||
-        next.epoch !== opening.epoch || next.grants !== opening.grants))) cancel()
-  })
-  function remove() {
-    if (cancelExit === cancel) cancelExit = undefined
-    unsubscribe?.()
-    window.removeEventListener('hashchange', navigated)
-    document.removeEventListener('visibilitychange', hidden)
-    uncover()
-  }
-  // Skipping rejects ready, but finished still waits for the update callback.
-  void transition.ready.catch(() => {})
-  void transition.finished.then(remove, remove)
+  // What is behind comes back with it. Both stay as they end until they are removed.
+  return [
+    node.animate({ transform: [`translateY(${from}px)`, `translateY(${height}px)`] }, timing),
+    scrim?.animate({ opacity: [1 - from / height, 0] }, timing),
+  ]
 }
 
 export function sheet(node: HTMLElement, initial: Options) {
-  cancelExit?.()
   // The second tap of a double tap must not land on a control that has just come under the finger.
   const opened = coverOpening()
   let options = initial
   let closing = false
+  let gone = false
   let spent = false
+  let leave: (() => void) | undefined
   let origin: SheetPoint | undefined
   let pointer: number | undefined
   let touch: number | undefined
   const gesture = sheetGesture()
   const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  const point = (x: number, y: number): SheetPoint => ({ x, y, time: performance.now() })
+  // The time of the event itself. A busy page may get to it much later.
+  const point = (x: number, y: number, { timeStamp }: Event): SheetPoint => ({ x, y, time: timeStamp })
   node.setAttribute('data-sheet', '')
 
   function swallowRelease() {
@@ -115,8 +89,11 @@ export function sheet(node: HTMLElement, initial: Options) {
   const scrim = reduced() ? null : backdrop(node)
   // A replacement can inherit the background of a sheet that was still leaving.
   scrim?.removeAttribute('style')
+  // The way out: a sheet of any height is gone after the height of the screen.
   let height = 1
-  function place(offset: number) {
+  let offset = 0
+  function place(to: number) {
+    offset = to
     node.style.transform = `translateY(${offset}px)`
     if (!scrim) return
     // What is behind the sheet comes back as it goes down.
@@ -128,15 +105,15 @@ export function sheet(node: HTMLElement, initial: Options) {
   function interrupt() {
     if (!node.classList.contains('sheet-enter') && !node.classList.contains('sheet-settle')) return 0
     const transform = getComputedStyle(node).transform
-    const offset = transform === 'none' ? 0 : new DOMMatrixReadOnly(transform).m42
+    const shown = transform === 'none' ? 0 : new DOMMatrixReadOnly(transform).m42
     node.classList.remove('sheet-enter', 'sheet-settle')
-    if (offset) place(offset)
-    return offset
+    if (shown) place(shown)
+    return shown
   }
   function began(next: SheetPoint) {
     origin = next
     spent = false
-    height = node.clientHeight || 1
+    height = window.innerHeight
     gesture.begin(next, interrupt())
   }
   function offsetAt(next: SheetPoint) {
@@ -148,7 +125,8 @@ export function sheet(node: HTMLElement, initial: Options) {
     pointer = undefined
     touch = undefined
     if (closing) return
-    node.style.transform = ''
+    offset = 0
+    node.style.transform = node.style.willChange = ''
     scrim?.removeAttribute('style')
   }
   function settle() {
@@ -156,37 +134,54 @@ export function sheet(node: HTMLElement, initial: Options) {
     if (node.style.transform && !reduced()) node.classList.add('sheet-settle')
     reset()
   }
-  function dismiss(event: Event) {
+  function dismiss(event: Event, speed = 0) {
     if (options.enabled === false) return
     event.preventDefault()
     event.stopPropagation()
     if (closing) return
     closing = true
     reset()
-    cancelExit?.()
+    if (reduced() || document.hidden) { options.close(); return }
+    height = window.innerHeight
     interrupt()
-    node.inert = true
-    // Never reset the transform before capture, even for a room whose route
-    // change is asynchronous. Reduced motion and older WebViews close directly.
-    if (!reduced() && !document.hidden && typeof document.startViewTransition === 'function') slideOut(node, options)
-    else options.close()
+    const motion = slideOut(node, scrim, offset, speed, height)
+    // Keep a second press from reaching the exposed controls or stealing focus.
+    const uncover = cover()
+    leave = () => {
+      motion.forEach(part => part?.cancel())
+      uncover()
+    }
+    // It always closes, and once: at the end of the motion, when something cuts that short, when
+    // nobody can see it, or a moment after it was due if the browser never says that it ended.
+    const end = () => {
+      if (gone) return
+      gone = true
+      // A room is still there until its address has changed. It stays out of sight.
+      motion.forEach(part => part?.finish())
+      uncover()
+      options.close()
+    }
+    setTimeout(end, LEFT_MS)
+    document.addEventListener('visibilitychange', () => { if (document.hidden) end() }, { signal })
+    void motion[0]!.finished.then(end, end)
+    void motion[0]!.ready.then(() => { node.inert = true }, () => {})
   }
   function release(event: Event, last: SheetPoint) {
     if (spent) swallowRelease()
-    const offset = gesture.end(last, node.clientHeight)
-    if (offset === undefined) { settle(); return }
-    place(offset)
-    dismiss(event)
+    const thrown = gesture.end(last, height)
+    if (!thrown) { settle(); return }
+    offset = thrown.offset
+    dismiss(event, thrown.speed)
   }
   function start(event: PointerEvent) {
     if (event.pointerType === 'touch' || !event.isPrimary || event.button !== 0 || options.enabled === false || closing ||
       event.defaultPrevented || !(event.target instanceof Element) || !sheetSpace(event.target, node)) return
     pointer = event.pointerId
-    began(point(event.clientX, event.clientY))
+    began(point(event.clientX, event.clientY, event))
   }
   function move(event: PointerEvent) {
     if (pointer !== event.pointerId) return
-    const offset = offsetAt(point(event.clientX, event.clientY))
+    const offset = offsetAt(point(event.clientX, event.clientY, event))
     if (offset === undefined) return
     event.preventDefault()
     place(offset)
@@ -196,32 +191,37 @@ export function sheet(node: HTMLElement, initial: Options) {
   }
   function end(event: PointerEvent) {
     if (pointer !== event.pointerId) return
-    release(event, point(event.clientX, event.clientY))
+    release(event, point(event.clientX, event.clientY, event))
   }
   function pointercancel(event: PointerEvent) {
     if (pointer === event.pointerId) settle()
   }
   function touchstart(event: TouchEvent) {
     if (event.touches.length !== 1) { settle(); return }
-    if (options.enabled === false || closing || event.defaultPrevented || !(event.target instanceof Element) || !sheetSpace(event.target, node)) return
+    if (options.enabled === false || closing || event.defaultPrevented || !(event.target instanceof Element)) return
+    const space = sheetSpace(event.target, node)
+    // It may move in a moment. Drawn as a layer of its own by then, it needs no painting on the way.
+    // Only while it is touched: a room with this hint would place the details in it by itself.
+    if (space || event.target.closest('[data-sheet-close]') && event.target.closest('[data-sheet]') === node) node.style.willChange = 'transform'
+    if (!space) return
     const first = event.touches[0]
     touch = first.identifier
-    began(point(first.clientX, first.clientY))
+    began(point(first.clientX, first.clientY, event))
   }
   function touchmove(event: TouchEvent) {
     if (touch === undefined) return
     if (event.touches.length !== 1) { settle(); return }
     const first = event.touches[0]
     if (first.identifier !== touch) { settle(); return }
-    const offset = offsetAt(point(first.clientX, first.clientY))
+    const offset = offsetAt(point(first.clientX, first.clientY, event))
     if (offset === undefined) return
     if (event.cancelable) event.preventDefault()
     place(offset)
   }
   function touchend(event: TouchEvent) {
-    if (touch === undefined) return
+    if (touch === undefined) { node.style.willChange = ''; return }
     const last = Array.from(event.changedTouches).find(item => item.identifier === touch)
-    if (last) release(event, point(last.clientX, last.clientY))
+    if (last) release(event, point(last.clientX, last.clientY, event))
     else settle()
   }
   function click(event: MouseEvent) {
@@ -244,7 +244,7 @@ export function sheet(node: HTMLElement, initial: Options) {
   const listeners = new globalThis.AbortController()
   const { signal } = listeners
   node.addEventListener('keydown', keydown, { signal })
-  node.addEventListener('sheet-dismiss', dismiss, { signal })
+  node.addEventListener('sheet-dismiss', event => dismiss(event), { signal })
   node.addEventListener('click', click, { signal })
   node.addEventListener('pointerdown', start, { signal })
   node.addEventListener('pointermove', move, { signal })
@@ -264,6 +264,9 @@ export function sheet(node: HTMLElement, initial: Options) {
     },
     destroy() {
       opened()
+      // What was taken away has nothing left to close.
+      gone = true
+      leave?.()
       node.classList.remove('sheet-enter', 'sheet-settle')
       reset()
       listeners.abort()
