@@ -30,8 +30,17 @@ commands against the first room from that room; and Home lock/garage confirmatio
 An entry's first press and cancellation both send no command. Its explicit
 confirmation sends one exact fixed-target command. No live camera stream is opened.
 Fan keyboard preview and release run at 1280×720 and 1920×1080. Media play, volume
-and pause each require their own correlated HA event. Test-origin HTTP resources
-and browser blob URLs carrying that same origin are the only allowed requests.
+and pause each require their own correlated HA event. The browser measures
+the Home volume bar and the slider at low levels, through preview and cancel.
+
+The browser blocks external HTTP requests. For the mocked Music Assistant
+card, Playwright pins the test wall's frame policy to a synthetic HTTPS origin
+and fulfills one frame request locally after a tap. The check verifies the
+sandbox, absence of a referrer, return to the player, and frame removal.
+The request audit expects exactly this one exception on the wall and none
+on the spectator. All other HTTP and blob URLs must carry the test origin.
+The test leaves live Home card actions disabled. Separate runtime tests
+cover the gateway policy.
 All command gestures, including deliberate denied probes, wait at least 550 ms
 after that display's last observed outbound command. The real gateway limits
 remain active. The fan reports six speed steps: Home selects 16%, End selects 100%.
