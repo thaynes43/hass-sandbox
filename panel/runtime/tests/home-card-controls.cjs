@@ -600,7 +600,21 @@ async function music(wall) {
     revision: '2'.repeat(32), percent: 40, actions: ['volume', 'off'],
   }
   let updated = false
-  await checkCard(wall, 'music', 'music', body => {
+  let answer
+  let held = new Promise(resolve => { answer = resolve })
+  const detail = id('detail')
+  // Where the keys, the slider, the launch and the list stand, once the sheet itself has come to rest.
+  const places = async () => {
+    await detail.evaluate(async sheet => { await Promise.allSettled(sheet.getAnimations().map(each => each.finished)) })
+    return detail.evaluate(sheet => Object.fromEntries(
+      ['music-previous', 'music-toggle', 'music-next', 'music-mute', 'volume-slider', 'music-launch', 'Speakers'].map(name => {
+        const { x, y, width, height } = sheet.querySelector(`[data-testid="${name}"], [aria-label="${name}"]`).getBoundingClientRect()
+        return [name, [x, y, width, height].map(Math.round)]
+      })))
+  }
+  const launch = detail.getByTestId('music-launch')
+  await checkCard(wall, 'music', 'music', async body => {
+    await held
     if (body.op === 'volume') {
       updated = true
       return { sent: true }
@@ -609,7 +623,14 @@ async function music(wall) {
   }, async calls => {
     const writes = () => calls().filter(body => body.op !== 'read')
     const slider = id('detail').getByTestId('volume-slider')
-    await id('detail').locator('[data-testid="volume-slider"][aria-valuenow="1"]').waitFor()
+    await launch.waitFor()
+    assert.equal(await launch.locator('xpath=ancestor::*[@inert]').count(), 1, 'the launch waits for its address')
+    const before = await places()
+    answer()
+    await detail.locator('[data-testid="volume-slider"][aria-valuenow="1"]').waitFor()
+    await id('music-player').nth(1).waitFor()
+    assert.equal(await launch.locator('xpath=ancestor::*[@inert]').count(), 0)
+    assert.deepEqual(await places(), before, 'the answer moves nothing')
     await volumeFill(slider, 1)
     await slider.focus()
     await page.keyboard.down('Home')
@@ -628,6 +649,8 @@ async function music(wall) {
     await slider.focus()
     await page.keyboard.down('ArrowRight')
     await volumeFill(slider, 41)
+    assert.notEqual(await id('music-note').innerText(), '')
+    assert.deepEqual(await places(), before, 'nor does the note beside the launch')
     assert.equal(await slider.getAttribute('aria-valuetext'), '41%')
     assert.deepEqual(writes(), [], 'choosing, cancelling and previewing must all stay local')
     await page.keyboard.up('ArrowRight')
@@ -636,6 +659,22 @@ async function music(wall) {
     assert.equal(await slider.getAttribute('aria-valuetext'), '41%')
     assert.deepEqual(writes(), [{ op: 'volume', player: other.id, revision: other.revision, percent: 41 }])
     assert.deepEqual(calls().at(-1), read)
+  })
+  // The next sheet starts with the list it had, grey.
+  held = new Promise(resolve => { answer = resolve })
+  await checkCard(wall, 'music', 'music', async () => {
+    await held
+    return { launcher: musicRoot, players: [first, other] }
+  }, async calls => {
+    const rows = id('music-player')
+    await rows.nth(1).waitFor()
+    assert.deepEqual(await rows.evaluateAll(all => all.map(row => [!!row.closest('[inert]'), row.getAttribute('aria-pressed')])), [[true, 'true'], [true, 'false']])
+    const before = await places()
+    answer()
+    await detail.locator('[aria-label="Speakers"]:not([inert])').waitFor()
+    assert.ok(await rows.nth(1).isEnabled())
+    assert.deepEqual(await places(), before, 'the answer moves nothing the second time')
+    assert.deepEqual(calls().filter(body => body.op !== 'read'), [])
   })
 }
 
@@ -646,6 +685,7 @@ async function musicViewer(display) {
   // The sheet's own line. The plain row, there until the sheet has loaded, says it in other words.
   await sheet.locator('p.volume').filter({ hasText: 'Volume 25%' }).waitFor()
   assert.equal(await sheet.locator('button, [role=slider]').count(), 0)
+  assert.equal(await display.id('detail').getByLabel('Speakers', { exact: true }).count(), 0, 'and no place is kept for a list')
   await back(display)
 }
 
