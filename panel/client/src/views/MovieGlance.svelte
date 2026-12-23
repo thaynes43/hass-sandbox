@@ -28,7 +28,7 @@
     {#if room > 2}
       <div class="browsing">
         <button type="button" class="browse" aria-label="All movies and shows" onclick={() => show()}>
-          <span class="ell">{movies.label}{movies.pages > 1 ? ` · ${movies.page + 1}/${movies.pages}` : ''}</span><span>All ›</span>
+          <span class="ell">{movies.label}{movies.pages > 1 ? ` · ${movies.page + 1}/${movies.pages}` : ''}</span><span>All</span>
         </button>
         {#if movies.pages > 1}
           <button type="button" class="page" aria-label="Previous titles" disabled={!movies.page} onclick={event => turn(-1, event)}>‹</button>
@@ -68,10 +68,11 @@
     grid-template-rows: clamp(34px, 3.9vh, 44px) minmax(0, 1fr) clamp(42px, 4.4vh, 48px);
     grid-template-columns: minmax(0, 1fr);
   }
-  .browsing { display: flex; min-width: 0; min-height: 0; }
+  .browsing { display: flex; gap: 4px; min-width: 0; min-height: 0; }
   .browse { display: flex; flex: 1; gap: 4px; justify-content: space-between; align-items: center; min-width: 0; min-height: 0; font-weight: 600; }
+  .cinema .browse .ell { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .browse :last-child { flex: none; color: var(--primary); }
-  .page { flex: none; width: 44px; min-height: 0; font-size: 1.5em; }
+  .page { display: grid; place-items: center; flex: none; width: 44px; min-width: 44px; min-height: 0; padding: 0; text-align: center; font-size: 1.5em; }
   .page:disabled { opacity: .3; }
   .titles, .tabs { display: grid; grid-auto-flow: column; grid-template-rows: minmax(0, 1fr); grid-auto-columns: minmax(0, 1fr); gap: 5px; }
   .tabs { gap: 0; background: var(--high); border-radius: 10px; }
