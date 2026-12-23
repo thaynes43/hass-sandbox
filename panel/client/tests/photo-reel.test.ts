@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { afterEach, mock, test } from 'node:test'
-import { photoFrame, photoPlace, photoReel, photoStep, playPhoto } from '../src/core/photo-reel.ts'
+import { MAX_PIXELS, photoFrame, photoPlace, photoQueue, photoReel, photoSize, photoStep, playPhoto, type Playback } from '../src/core/photo-reel.ts'
 import { parseEntry, type Entry } from '../src/core/view-model.ts'
 
 // Made-up names. A real one is the gateway's opaque 24 hex characters.
@@ -107,4 +108,30 @@ test('without a photo, the frame is found among the readings of its group', () =
   assert.equal(photoFrame([picker, fetcher, playing]), playing)
   assert.equal(photoFrame([fetcher, paused, picker]), paused)
   assert.equal(photoFrame([picker, fetcher, frame({ state: 'unavailable', photoRevision: undefined })]), undefined)
+})
+
+test('a picture is asked for in device pixels, and never beyond what the gateway draws', () => {
+  assert.equal(photoSize(427, 570, 1), '427x570')
+  assert.equal(photoSize(284, 348, 1.5), '426x522')
+  assert.equal(photoSize(0, 0, 1), '')
+  assert.equal(photoSize(400, 6, 1), '')
+  const gateway = readFileSync(new URL('../../gateway/panel_gateway/photo_frame.py', import.meta.url), 'utf8')
+  assert.equal(Number(/^_MAX_PIXELS: Final = ([\d_]+)$/m.exec(gateway)?.[1].replaceAll('_', '')), MAX_PIXELS)
+  // Displays measured in review: 3840 x 2160, 1920 x 1080 at 2x and a large settings sheet.
+  for (const [width, height, scale] of [[897, 1197, 1], [427, 570, 2], [1253, 1616, 1], [505, 535, 2], [390, 527, 2]]) {
+    const [w, h] = photoSize(width, height, scale).split('x').map(Number)
+    assert.ok(w * h <= MAX_PIXELS && w * h > MAX_PIXELS * .99, `${w} x ${h}`)
+    assert.ok(Math.abs(w / h - width / height) < 0.002, 'the picture keeps its shape')
+  }
+})
+
+test('quick presses end where the last one points and drop no turn', () => {
+  const show = (n: number): Playback => ({ op: 'show', photo: name(n) })
+  const pause = (paused: boolean): Playback => ({ op: 'pause', paused })
+  const press = (...presses: Playback[]) => presses.reduce<Playback[]>(photoQueue, [])
+  assert.deepEqual(press(pause(false), pause(true)), [pause(true)], 'Play, then Pause while Next is on its way')
+  assert.deepEqual(press(show(5), pause(false)), [show(5), pause(false)], 'the turn goes first')
+  assert.deepEqual(press(show(5), pause(false), pause(true)), [show(5), pause(true)])
+  assert.deepEqual(press(show(5), show(6)), [show(6)], 'only the last photo counts')
+  assert.deepEqual(press(pause(false), show(6)), [show(6)], 'a turn pauses by itself')
 })

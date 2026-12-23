@@ -4,6 +4,24 @@ import type { Entry } from './view-model.ts'
 /** What the photo frame does for a hand on the picture. A photo is named, so a repeat never skips one. */
 export type Playback = { op: 'show'; photo: string } | { op: 'pause'; paused: boolean } | { op: 'next' | 'previous' }
 
+/** The most pixels the gateway draws for one photo: `_MAX_PIXELS` there. */
+export const MAX_PIXELS = 800_000
+
+/** The picture in device pixels, or the largest of its shape. The display enlarges only that one. */
+export function photoSize(width: number, height: number, scale: number): string {
+  const fit = Math.min(scale, Math.sqrt(MAX_PIXELS / (width * height)))
+  const [w, h] = [width, height].map((side) => fit < scale ? Math.floor(side * fit) : Math.round(side * fit))
+  return w > 9 && h > 9 ? `${w}x${h}` : ''
+}
+
+/**
+ * What still has to be asked after `next`. A turn pauses the frame, so it replaces all that waits.
+ * Play or pause replaces only another one: a turn that waits still goes first.
+ */
+export function photoQueue(waiting: Playback[], next: Playback): Playback[] {
+  return [...(next.op === 'pause' ? waiting.filter(({ op }) => op !== 'pause') : []), next]
+}
+
 /**
  * The slides of one frame at the picture's size in device pixels. `at` is the photo `held` by the
  * reader while the frame has yet to report it, else the one on display. A long album is a window

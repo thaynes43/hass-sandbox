@@ -1,6 +1,6 @@
 <script lang="ts">
   import { cardEpoch, timerTileEpoch } from '../core/card-actions.ts'
-  import { photoPlace, photoReel, photoStep, playPhoto, type Playback } from '../core/photo-reel.ts'
+  import { photoPlace, photoQueue, photoReel, photoSize, photoStep, playPhoto, type Playback } from '../core/photo-reel.ts'
   import type { Entry } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
   import { detail, session } from '../shell/runtime.ts'
@@ -21,9 +21,7 @@
     const view = box?.querySelector('.deck-view')
     if (!view) return
     const observer = new globalThis.ResizeObserver(() => {
-      const scale = globalThis.devicePixelRatio
-      const [width, height] = [view.clientWidth, view.clientHeight].map((side) => Math.round(side * scale))
-      size = width > 9 && height > 9 ? `${width}x${height}` : ''
+      size = photoSize(view.clientWidth, view.clientHeight, globalThis.devicePixelRatio)
     })
     observer.observe(view)
     return () => observer.disconnect()
@@ -50,23 +48,20 @@
   const alone = $derived(shown.photoRail?.of === 1)
   const paused = $derived(wish ?? entry.state === 'paused')
 
-  let queued: Playback | undefined
+  let queued: Playback[] = []
   let busy = false
   async function send(next: Playback): Promise<void> {
-    queued = next
+    queued = photoQueue(queued, next)
     failed = false
     if (busy) return
     busy = true
-    // Only the latest wish matters. A quick second swipe replaces one still waiting.
-    while (queued) {
-      const body: Playback = queued
-      queued = undefined
+    for (let body; (body = queued.shift());) {
       const done = await playPhoto(body, () => cardEpoch() ?? timerTileEpoch())
-      if (queued) continue
+      if (queued.length) continue
       failed = !done
       // The answer can come just before the published state.
       if (done) await new Promise((resolve) => setTimeout(resolve, 1000))
-      if (!queued) held = wish = undefined
+      if (!queued.length) held = wish = undefined
     }
     busy = false
   }
@@ -86,8 +81,7 @@
 
   function pause(): void {
     wish = !paused
-    // Turning to a photo already pauses the frame.
-    if (!held || !wish) void send({ op: 'pause', paused: wish })
+    void send({ op: 'pause', paused: wish })
   }
 </script>
 
