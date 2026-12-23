@@ -6,6 +6,7 @@
   import type { Entry } from '../core/view-model.ts'
   import { loadRoomPreference, roomSections, resetRoomPreference, saveRoomPreference,
     type RoomPreference, type RoomSection } from '../core/room-order.ts'
+  import { followed } from '../core/room-history.ts'
   import { planRoom, type Bank } from '../core/room-plan.ts'
   import { roomLayout, shadePresets } from '../core/room-sections.ts'
   import Icon from '../shell/Icon.svelte'
@@ -16,6 +17,7 @@
   import RoomEdit from './RoomEdit.svelte'
   import YardMap from './YardMap.svelte'
   import DeviceDetail from './DeviceDetail.svelte'
+  import History from './History.svelte'
   import Detail from './Detail.svelte'
   import StatePane from './StatePane.svelte'
 
@@ -138,7 +140,7 @@
     {#if $detail}
       <button type="button" class="scrim room-scrim" tabindex="-1" aria-label="Dismiss details" onclick={closeDetail}></button>
       <Detail {controls}>
-        {#snippet device(entry: Entry)}<DeviceDetail {entry} {controls} />{/snippet}
+        {#snippet device(entry: Entry)}<DeviceDetail {entry} {controls} />{#if followed(entry)}<History {entry} hours={24} />{/if}{/snippet}
       </Detail>
     {/if}
     <div class="line roomhead" inert={!!$detail}>
