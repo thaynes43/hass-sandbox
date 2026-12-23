@@ -43,7 +43,8 @@
   const source = $derived($view.byGroup[group] ?? [])
   const onlyCountdown = $derived(group === 'timers' && !source.length && !!$view.byGroup.countdown?.length)
   const live = session.state
-  // Behind a room the checks are as old as the visit, so they are judged by the time they were last sent.
+  // Behind a room, and until Home answers after it, the checks are as old as the visit. Their ages are those
+  // of the moment they were last sent: neither newer nor already failing.
   // An answer to Home that is late makes them old news after all.
   let sent = now.get()
   const healthTime = $derived.by(() => {
@@ -232,7 +233,7 @@
     <!-- In Arrange the whole card remains a single move target. -->
     <span class="reading muted">{music.label}</span>
   {:else if checks}
-    <HealthGlance {entries} now={$now} />
+    <HealthGlance {entries} now={healthTime} />
   {:else if group === 'board'}
     <BoardFrame frame={board?.boardFrame} note={blank} />
   {:else if weather}

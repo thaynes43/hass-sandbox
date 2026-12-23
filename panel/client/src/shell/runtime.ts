@@ -71,8 +71,8 @@ export const view = writable<ViewData>(EMPTY_VIEW)
 export const homeView = writable<ViewData>(EMPTY_VIEW)
 /**
  * True while Home's last readings stand in for the ones a healthy link is about to send: behind a room,
- * and until the answer after it. They keep their place on screen, but nothing on them acts and no lock
- * or door reads as current.
+ * and until the answer after it. They are as old as the visit: the gateway sends a hidden view nothing.
+ * They keep their place on screen, but nothing on them acts or rings, and no lock or door reads as current.
  */
 export const homeHeld = writable(false)
 /** Whether Home's own last answer granted this display its controls. They stay in place while Home is held. */

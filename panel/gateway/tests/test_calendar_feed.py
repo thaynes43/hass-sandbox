@@ -480,13 +480,13 @@ async def test_stop_cancels_a_read_and_ignores_its_late_result() -> None:
 
 
 @async_test
-async def test_late_result_after_the_last_display_leaves_is_discarded() -> None:
+async def test_late_result_after_leaving_home_is_discarded() -> None:
     fetcher = FakeFetcher(body(SAMPLE))
     fetcher.gate = asyncio.Event()
     async with CalHarness(fetcher) as h:
         c = await h.client()
         await h.tick(c, 1)
-        await c.disconnect()
+        await c.send({"type": "view", "viewId": "rooms/shed", "requestId": "r-room"})
         await h.tick(c, 1)
         fetcher.gate.set()
         await h.tick(c, 1)
@@ -504,14 +504,14 @@ async def test_reentry_clears_the_previous_reading_and_refresh_interval(leave_sc
         assert feed is not None and CAL in feed._readings
         fetcher.gate = asyncio.Event()
         if leave_scope:
-            await c.disconnect()
+            await c.send({"type": "view", "viewId": "rooms/shed", "requestId": "r-room"})
         else:
             h.ha.set_state(CAL, "unavailable")
         await h.tick(c, 1)
         assert CAL not in feed._readings and CAL not in feed._attempts
 
         if leave_scope:
-            c = await h.client(request_id="r-return")
+            await c.send({"type": "view", "viewId": "home", "requestId": "r-return"})
         else:
             h.ha.set_state(CAL, "off")
         await h.tick(c, 1)
@@ -533,7 +533,7 @@ async def test_inflight_result_from_before_reentry_cannot_restore_events_or_back
         await h.tick(c, 1)
         assert [call[0] for call in fetcher.calls] == [CAL]
         if leave_scope:
-            await c.disconnect()
+            await c.send({"type": "view", "viewId": "rooms/shed", "requestId": "r-room"})
         else:
             h.ha.set_state(CAL, "unknown")
         await h.tick(c, 1)
@@ -541,7 +541,7 @@ async def test_inflight_result_from_before_reentry_cannot_restore_events_or_back
         fetcher.reply = body([ev("2026-12-15", "2026-12-16", "New event")])
         fetcher.gate = asyncio.Event()
         if leave_scope:
-            c = await h.client(request_id="r-return")
+            await c.send({"type": "view", "viewId": "home", "requestId": "r-return"})
         else:
             h.ha.set_state(CAL, "off")
         await h.tick(c, 1)
@@ -569,7 +569,7 @@ async def test_queued_source_is_rechecked_before_starting_its_request(leave_scop
         await h.tick(c, 1)
         assert [call[0] for call in fetcher.calls] == [CAL]
         if leave_scope:
-            await c.disconnect()
+            await c.send({"type": "view", "viewId": "rooms/shed", "requestId": "r-room"})
         else:
             h.ha.set_state(CAL_B, "unavailable")
         await h.tick(c, 1)

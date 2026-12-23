@@ -335,14 +335,17 @@ detail preserves room scroll and focus. The shade behind a sheet follows it. The
 behind a sheet. Reduced motion skips the slide. CCTV keeps its full-screen wall.
 The gateway serves one view at a time.
 
-**Back to Home.** Home stays drawn behind a room with its last readings, and
-the way back shows them at once: no notice, no other layout, every control in
-its place. The gateway keeps Home's readings live meanwhile, so its whole
-answer follows within a frame or two. Until then the controls do nothing and
-the lock and garage cards are dimmed, because their old state may be wrong.
-An answer that takes more than a second (`GRACE_MS`) is announced with the
-usual notice. Reconnecting, a silent Home Assistant and a sign-out are told at
-once, and each of them drops the Home readings held behind a room.
+**Back to Home.** Home stays drawn behind a room with the readings it had when
+the room opened. Nothing updates them there, because the gateway releases what
+no display shows. The way back shows them at once: no notice, no other layout,
+every control in its place. Until Home answers they are as old as the visit, so
+the controls do nothing, the lock and garage cards are dimmed, no timer rings,
+and the health card keeps the ages it was left with. A running timer counts on
+from the end time it was sent. An answer that takes more than a second
+(`GRACE_MS`) is announced with the usual notice, and after more than ten minutes
+away (`HELD_MS`) the notice is there at once. Reconnecting, a silent Home
+Assistant and a sign-out are told at once, and each of them drops the Home
+readings held behind a room.
 
 **Link states.** A view with no data shows one pane: "Connecting" until the
 first failure, "The panel cannot reach the house" after it, and "This display
