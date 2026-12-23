@@ -77,10 +77,11 @@
 {/if}
 
 <style>
-  .history { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; color: var(--muted); font: var(--detail); }
+  /* It keeps all its rows: the page around it scrolls. */
+  .history { display: flex; flex-wrap: wrap; min-height: auto; align-items: center; gap: 12px 24px; color: var(--muted); font: var(--detail); }
   h2 { font: var(--label); }
   h2, [role='status'], .log span { color: var(--ink); }
-  [role='status'] { flex: 1; min-height: 48px; align-content: center; }
+  [role='status'] { flex: 1; min-height: var(--tap); align-content: center; }
   .field { position: relative; width: 100%; padding-bottom: 34px; touch-action: pan-y; }
   .field > * { pointer-events: none; }
   svg { display: block; width: 100%; height: clamp(130px, 26vh, 300px); overflow: visible; }
@@ -104,11 +105,15 @@
   .finger { position: absolute; inset: 0 auto 28px; width: 2px; background: var(--ink); }
   .log { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 0 36px; width: 100%; }
   .log p { display: flex; align-items: center; gap: 12px; min-height: 44px; border-bottom: 1px solid var(--line); }
+  .log :global(.vb) { width: 210px; margin-block: 10px; }
+  /* Beside the words there is room for it in a sheet of its own width only. */
+  .history:not(.few) button { order: 1; }
   .few .bar { display: block; }
   .few .log { min-height: 135px; align-content: start; }
   .log p::before { width: 14px; height: 14px; border-radius: 50%; content: ''; }
+  .log .none::before { display: none; }
   /* The lower row of a tile, which takes the touch. */
-  .plain { align-self: end; gap: 0; height: calc(var(--snap-step) - 4px); margin-bottom: 4px; overflow: hidden; border-radius: 0 0 17px 17px; pointer-events: none; }
+  .plain { min-height: 0; align-self: end; gap: 0; height: calc(var(--snap-step) - 4px); margin-bottom: 4px; overflow: hidden; border-radius: 0 0 17px 17px; pointer-events: none; }
   .plain h2 { display: none; }
   .plain p { min-height: 0; padding: 0 16px; }
   .plain :is(.field, svg) { height: 100%; padding: 0; }

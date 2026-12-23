@@ -96,7 +96,7 @@ def said(row: Mapping[str, Any], state: str) -> tuple[str, str]:
         except ValueError:
             pass
     text, tone = _reading({**row, "state": state, "pending": None})
-    if kind == "sensor" and tone == "idle" and not _NUMBER.fullmatch(state.strip()) and state not in _QUIET:
+    if kind == "sensor" and tone == "idle" and not _NUMBER.fullmatch(state.strip()) and state.casefold() not in _QUIET:
         tone = "on"
     return text, "idle" if tone == "on" and _DONE.fullmatch(state) else tone
 
@@ -166,7 +166,8 @@ def _parts(day: Day, span: float) -> list[tuple[float, float, str | None]]:
 
 
 def _when(day: Day, begin: float, end: float, now: float) -> str:
-    return f"{clock(day.start + begin, now)} · {lasted(end - begin) if day.start + end < now - 1 else 'now'}"
+    # A display reads again as soon as something changes, so the state before this one may have ended a moment ago.
+    return f"{clock(day.start + begin, now)} · {lasted(end - begin) if day.start + end < now - .01 else 'now'}"
 
 
 def _note(text: str, changed: int | None, now: float) -> str:
@@ -176,7 +177,7 @@ def _note(text: str, changed: int | None, now: float) -> str:
 def messages(day: Day, now: float, *, changed: int | None) -> dict[str, Any]:
     """The day of the Vestaboard: its rows carry the 132 cells of each frame. A bar of frames says nothing."""
     rows = [
-        ("", word or "Not reported", _when(day, begin, end, now))
+        ("none", word or "Not reported", _when(day, begin, end, now))
         for begin, end, word in reversed(_parts(day, now - day.start)) if begin > 0
     ]
     known = any(word for _, word in day.runs)

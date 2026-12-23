@@ -85,6 +85,7 @@ def test_numbers_carry_their_unit() -> None:
     (row("sensor"), "running", ("Running", "on")),
     (row("sensor"), "power_off", ("Power off", "idle")),
     (row("sensor"), "Ready", ("Ready", "idle")),
+    (row("sensor"), "Off", ("Off", "idle")),
     (row("sensor"), "12", ("12", "idle")),
     (row("sensor", device_class="timestamp"), "2031-01-06T15:05:00+00:00", ("Mon 10:05 AM", "idle")),
     (row("climate"), "heating", ("Heating", "on")),
@@ -142,10 +143,16 @@ def test_a_tile_gets_the_line_alone_or_the_reason_there_is_none() -> None:
     assert drawn(Day(START, 1200, [None] * 72), row("sensor"), "W")["note"] == "No readings"
 
 
+def test_only_the_last_state_goes_on_even_right_after_a_change() -> None:
+    for at in (NOW, NOW + .123456):
+        found = drawn(Day(START, runs=[(0, "on"), (50_400, "off"), (at - START - .3, "on")]), row("light"), now=at)
+        assert [when.partition(" · ")[2] for _, _, when in found["rows"]] == ["now", "9 h 59 min"], at
+
+
 def test_the_board_answers_with_its_frames() -> None:
     frame = "HI".ljust(132)
     found = messages(Day(START, runs=[(0, " " * 132), (3600, frame), (7200, None)]), NOW + 100, changed=int(NOW) - 60)
-    assert found["rows"] == [("", "Not reported", "Sun 2:00 PM · now"), ("", frame, "Sun 1:00 PM · 1 h")]
+    assert found["rows"] == [("none", "Not reported", "Sun 2:00 PM · now"), ("none", frame, "Sun 1:00 PM · 1 h")]
     assert found["note"] == "2 messages · Changed 2 minutes ago" and list(found) == ["note", "rows"]
     for word, note in ((frame, "No new messages"), (None, "No messages recorded")):
         assert messages(Day(START, runs=[(0, word)]), NOW, changed=None) == {"note": note, "rows": []}

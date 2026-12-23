@@ -260,6 +260,9 @@
       grid-template-columns: minmax(0, 920px);
     }
 
+    /* The day of the Board stands beside its facts. */
+    .sheets > :has(> .vb) + * { grid-row: span 2; }
+
     .empty {
       grid-column: 1 / -1;
     }
