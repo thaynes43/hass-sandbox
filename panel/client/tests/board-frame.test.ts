@@ -8,13 +8,14 @@ import { render } from 'svelte/server'
 import { EVERYDAY_LAYOUT } from '../src/core/layout.ts'
 import { boardDetail, boardFact, boardTime } from '../src/core/board-detail.ts'
 import { attributeRows } from '../src/core/attribute-rows.ts'
-import { HOME_GROUP_IDS, ROOM_GROUPS, boardNote, describe, parseEntry, readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
+import { boardNote, describe, parseEntry, readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
+import { sent } from './helpers.ts'
 
 // The Board's display as a grid of cells (OP1043 H12). Every frame, key and label below is made up for the test.
+// Which frames, states and publishers may carry a grid or a schedule is the gateway's: its test_board_frame.py and
+// test_home_wire.py hold that contract, with the card's own alphabet. This file reads what may arrive.
 
 const NOW = new Date(2031, 0, 6, 12, 0, 0).getTime()
-const HOME = new Set(HOME_GROUP_IDS)
-const ROOM = new Set(ROOM_GROUPS.map(([id]) => id))
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 // The alphabet is the configuration card's own: its character codes as written, and its eight colours as a to h.
@@ -39,11 +40,11 @@ function cells(text = ''): string {
 const FRAME = cells(`${'a'.repeat(COLUMNS)}b MADE-UP BOARD 2031! b${LETTERS}${CHIPS}`)
 
 function raw(patch: Record<string, unknown> = {}): Record<string, unknown> {
-  return { label: 'Made-up board', group: 'board', kind: 'sensor', state: 'ok', attributes: {}, boardFrame: FRAME, ...patch }
+  return sent({ label: 'Made-up board', group: 'board', kind: 'sensor', state: 'ok', attributes: {}, boardFrame: FRAME, ...patch })
 }
 
 function board(patch: Record<string, unknown> = {}): Entry {
-  const parsed = parseEntry('board_001', raw(patch), HOME)
+  const parsed = parseEntry('board_001', raw(patch))
   assert.ok(parsed)
   return parsed
 }
@@ -51,15 +52,13 @@ function board(patch: Record<string, unknown> = {}): Entry {
 const PLAIN: Entry = { key: 'board_001', label: 'Made-up board', group: 'board', kind: 'sensor', state: 'ok', attributes: {} }
 
 test('an idle Board can report a schedule independently of its frame', () => {
-  const idle = { boardFrame: undefined, boardStatus: { sleeping: true, scheduled: [] } }
-  assert.deepEqual(board(idle), { ...PLAIN, hasBoardStatus: true, boardSleep: 'Sleeping' })
-  assert.deepEqual(board({ ...idle, boardFrame: 'broken' }), { ...PLAIN, hasBoardStatus: true, boardSleep: 'Sleeping' })
-  for (const patch of [{ state: null }, { kind: 'image' }, { group: 'health' }, { boardStatus: [] }, { boardStatus: null }]) {
-    assert.equal(board({ ...idle, ...patch }).hasBoardStatus, undefined)
-  }
+  const idle = board({ boardFrame: undefined, boardStatus: { sleeping: true, scheduled: [] } })
+  assert.deepEqual([idle.boardFrame, boardNote(idle)], [undefined, 'Sleeping'])
+  // The sheet shows the grid's screen for either of the two.
+  assert.ok(read('../src/views/Detail.svelte').includes('entries.find(entry => entry.boardFrame || entry.boardStatus) ?? entries[0]'))
 })
 
-test('Board detail reads only normalized times, zones and fixed labels for this sensor', () => {
+test('Board detail words the zones, orders what is scheduled and has times in milliseconds', () => {
   const summary = {
     source: 'Calendar clock', sleeping: true, wake: '7:30 AM', expires: 1735800900,
     sequence: [{ source: 'Weather', zone: 'fallback', at: 1735800120, name: 'private' }],
@@ -70,17 +69,16 @@ test('Board detail reads only normalized times, zones and fixed labels for this 
     sequence: [{ source: 'Weather', zone: 'Fallback', at: 1735800120000 }],
     scheduled: [{ source: 'Manual', at: 1735800060000, zone: '' }, { source: 'AI art', at: 1735800900000, zone: '' }],
   })
-  assert.equal(boardDetail(raw({ boardStatus: summary, state: null })).source, undefined)
-  assert.equal(boardDetail(raw({ boardStatus: summary, kind: 'image' })).sequence, undefined)
-  assert.equal(boardDetail(raw({ boardStatus: summary, group: 'health' })).scheduled, undefined)
-  const invalid = {
-    source: '{sensor.private}', sleeping: 'yes', wake: '24:00', expires: 1735800900000,
-    sequence: [{ source: 'Manual', zone: 'private' }], scheduled: Array(33).fill(summary.scheduled[0]),
+  // A frame waiting for its turn has no time. A board that reports nothing has no lists, which is not the same as empty ones.
+  assert.deepEqual(boardDetail(raw({ boardStatus: { sequence: [{ source: 'Manual', zone: 'pending' }], scheduled: [] } })),
+    { source: undefined, expires: 0, sleep: '', sequence: [{ source: 'Manual', zone: 'Pending', at: 0 }], scheduled: [] })
+  for (const nothing of [undefined, null, raw()]) {
+    assert.deepEqual(boardDetail(nothing), { source: undefined, expires: 0, sleep: '', sequence: undefined, scheduled: undefined })
   }
-  assert.deepEqual(boardDetail(raw({ boardStatus: invalid })), boardDetail(null))
   assert.match(boardTime(60001, 0, false), /1:01 left/)
   assert.match(boardTime(3600000, 0, false), /1:00:00 left/)
   assert.match(boardTime(60000, 61000, false), /Expired/)
+  assert.deepEqual([0, 1e300, -1e300].map((at) => boardTime(at, 0, false)), ['', '', ''], 'no time, or none a calendar reaches')
   assert.equal(boardTime(60000, 61000, false, true), 'Estimate passed')
   assert.match(boardTime(60000, 0, false, true), /^Est\. .*1:00 left/)
   assert.doesNotMatch(boardTime(60000, 61000, true, true), /Expired|passed|left/)
@@ -95,97 +93,27 @@ test('the alphabet is the card\'s codes as written and its eight colours as a to
   assert.equal(new Set(LETTERS).size, LETTERS.length)
   // No character of the card is one of the colour letters, so a cell reads one way only.
   for (const chip of CHIPS) assert.equal(LETTERS.includes(chip), false, chip)
-  // Each of the card's characters and colours is accepted in a cell, and no other ASCII or wider character is.
-  const allowed = new Set(LETTERS + CHIPS)
-  assert.equal(allowed.size, 64)
-  allowed.add('°') // It has a flap but no key on the card: only the board itself reports it.
-  for (let code = 0; code < 256; code += 1) {
-    const char = String.fromCharCode(code)
-    assert.equal(board({ boardFrame: cells(char) }).boardFrame !== undefined, allowed.has(char), `code ${code}`)
-    assert.equal(board({ boardFrame: BLANK.slice(1) + char }).boardFrame !== undefined, allowed.has(char), `last cell, code ${code}`)
-  }
-  for (const char of ['❤', '█', 'é', 'Ａ', ' ', '﻿', ' ']) {
-    assert.equal(board({ boardFrame: cells(char) }).boardFrame, undefined, char)
-  }
+  assert.equal(new Set(LETTERS + CHIPS).size, 64)
 })
 
-test('a frame of exactly 132 allowed cells is kept as sent on an ok board sensor', () => {
+test('a frame of 132 cells is kept as sent, and changes nothing of the reading', () => {
   assert.equal(FRAME.length, 132)
-  assert.deepEqual(board(), { ...PLAIN, boardFrame: FRAME })
+  assert.equal(board().boardFrame, FRAME)
   // A display that is all blank is a frame like any other.
   assert.equal(board({ boardFrame: BLANK }).boardFrame, BLANK)
-  assert.equal(board({ boardFrame: 'h'.repeat(132) }).boardFrame, 'h'.repeat(132))
   // The frame adds no reading and no attribute row.
   assert.deepEqual(describe(board(), NOW), describe(PLAIN, NOW))
   assert.deepEqual(attributeRows(board(), NOW), [])
 })
 
-test('any other frame is left out and the reading stays as it was', () => {
-  const grid = Array.from({ length: ROWS }, () => Array<number>(COLUMNS).fill(0))
-  const refused: Record<string, unknown> = {
-    missing: undefined,
-    null: null,
-    'a number': 132,
-    true: true,
-    empty: '',
-    'one cell short': BLANK.slice(1),
-    'one cell over': `${BLANK} `,
-    'two frames': BLANK + BLANK,
-    'a trailing line break': `${BLANK}\n`,
-    'a line break for a cell': cells('MADE\nUP'),
-    'rows on lines': Array(ROWS).fill(' '.repeat(COLUMNS)).join('\n'),
-    'a tab': cells('\t'),
-    'a nul': cells('\u0000'),
-    'lower case': cells('made up'),
-    'a colour past h': cells('i'),
-    markup: cells('<b>MADE UP</b>'),
-    'an entity': cells('&amp;'),
-    'a surrogate pair': cells('😀').slice(0, 132),
-    'the code grid': grid,
-    'the code grid as text': JSON.stringify(grid),
-    'a list of cells': [...BLANK],
-    'a list holding the frame': [FRAME],
-    'an object': { frame: FRAME },
-    'a text object': new String(FRAME),
-  }
-  for (const [name, boardFrame] of Object.entries(refused)) {
-    const entry = board({ boardFrame })
-    assert.deepEqual(entry, PLAIN, name)
-    assert.deepEqual(describe(entry, NOW), { title: 'Made-up board', value: 'Ok', detail: '', tone: 'on' }, name)
-  }
-})
-
-test('only a Home board sensor whose state is exactly ok carries a frame', () => {
-  for (const state of [null, 'unavailable', 'unknown', 'OK', 'Ok', 'ok ', ' ok', 'okay', 'error', 'on', '']) {
-    const other = board({ state })
-    assert.equal('boardFrame' in other, false, String(state))
-    assert.equal(other.state, state)
-  }
-  for (const kind of ['input_text', 'binary_sensor', 'media_player', 'camera', 'Sensor']) {
-    assert.equal('boardFrame' in board({ kind }), false, kind)
-  }
-  for (const group of HOME_GROUP_IDS.filter((id) => id !== 'board')) {
-    assert.equal('boardFrame' in board({ group }), false, group)
-  }
-  // A room has no board group, so the entry itself is not accepted there.
-  assert.equal(parseEntry('board_001', raw(), ROOM), null)
-  // Only the top-level field is read. Nothing inside the attributes is a frame, and none of it is kept.
-  const nested = board({ boardFrame: undefined, attributes: { boardFrame: FRAME, current_frame: '[[0]]', queue: 'made-up', library: 'made-up' } })
-  assert.deepEqual(nested, PLAIN)
-  for (const field of ['board_frame', 'frame', 'boardframe', 'BoardFrame', 'current_frame', 'characters']) {
-    assert.equal('boardFrame' in board({ boardFrame: undefined, [field]: FRAME }), false, field)
-  }
-  // Nothing else the gateway might send beside the frame is copied onto the entry.
-  assert.deepEqual(board({ current_frame: '[[0]]', queue: ['made-up'], library: { made: 'up' } }), { ...PLAIN, boardFrame: FRAME })
-})
-
-test('a frame that is no longer valid is cleared from the view, and the other readings are kept', () => {
+test('a frame that is no longer sent is cleared from the view, and the other readings are kept', () => {
   const cache: EntryCache = new WeakMap()
   const other = raw({ label: 'Made-up note', kind: 'input_text', state: 'Made-up words', boardFrame: undefined })
   const before = readView('home', { board_001: raw(), other_002: other }, cache)
   assert.equal(before.byGroup.board[0].boardFrame, FRAME)
   assert.equal(before.byGroup.board.length, 2)
-  for (const next of [raw({ boardFrame: undefined }), raw({ boardFrame: '' }), raw({ state: 'error' }), raw({ state: null }), raw({ boardFrame: FRAME.slice(1) })]) {
+  for (const state of ['ok', 'error', null]) {
+    const next = raw({ state, boardFrame: undefined })
     const after = readView('home', { board_001: next, other_002: other }, cache)
     assert.equal(after.byGroup.board.some((entry) => 'boardFrame' in entry), false)
     assert.equal(after.byGroup.board[1], before.byGroup.board[1])
@@ -213,18 +141,18 @@ async function drawn(frame?: string, note?: string): Promise<{ html: string; cel
 
 test('a board with nothing to show says why, and never shows a raw reading', async () => {
   // As on the wall when AppDaemon stops: the status is gone and the picture's own state is a moment.
-  const image = parseEntry('board_002', raw({ kind: 'image', state: '2031-01-06T09:15:42.123456+00:00', boardFrame: undefined }), HOME)
+  const image = parseEntry('board_002', raw({ kind: 'image', state: '2031-01-06T09:15:42.123456+00:00', boardFrame: undefined }))
   assert.ok(image)
   assert.doesNotMatch(describe(image, NOW).value, /\d{4}-\d\d|T\d\d:|\+00/)
   assert.match(describe(image, NOW).value, /\d{1,2}:\d\d/)
   assert.equal(boardNote(undefined), 'Vestaboard is not reporting')
   assert.equal(boardNote(board({ state: null, boardFrame: undefined })), 'Vestaboard is not reporting')
   assert.equal(boardNote(board({ boardFrame: undefined, boardStatus: {} })), 'No frame available')
-  // A sleeping board is blank on purpose. A wake time that is not one is left out.
+  // A sleeping board is blank on purpose. A wake time is said when one is sent.
   const asleep = (wake: unknown, boardFrame?: string) => boardNote(board({ boardFrame, boardStatus: { sleeping: true, wake } }))
   assert.equal(asleep('7:30 AM', BLANK), 'Sleeping until 7:30 AM')
   assert.equal(asleep('7:30 AM'), 'Sleeping until 7:30 AM')
-  assert.equal(asleep('<b>soon</b>', BLANK), 'Sleeping')
+  assert.equal(asleep(undefined, BLANK), 'Sleeping')
   // A message still up, or a blank frame someone sent, needs no explanation.
   assert.equal(asleep('7:30 AM', FRAME), '')
   assert.equal(boardNote(board({ boardFrame: BLANK, boardStatus: { sleeping: false } })), '')
@@ -234,14 +162,14 @@ test('a board with nothing to show says why, and never shows a raw reading', asy
 })
 
 test('More info names the board\'s connection in words, and never the publisher\'s own state', () => {
-  const board = parseEntry('board_001', raw(), HOME)
+  const board = parseEntry('board_001', raw())
   assert.ok(board)
   const shown = describe(boardFact(board), NOW)
   assert.deepEqual([shown.title, shown.value], ['Board connection', 'Working'])
   assert.equal(boardFact(board).boardFrame, board.boardFrame)
   const lost = describe(boardFact({ ...board, state: null }), NOW)
   assert.deepEqual([lost.title, lost.value, lost.tone], ['Board connection', 'Unavailable', 'na'])
-  const image = parseEntry('board_002', raw({ kind: 'image', boardFrame: undefined }), HOME)
+  const image = parseEntry('board_002', raw({ kind: 'image', boardFrame: undefined }))
   assert.ok(image)
   assert.deepEqual(boardFact(image), { ...image, label: 'Last changed' })
 })

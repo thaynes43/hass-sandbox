@@ -28,7 +28,7 @@ test('the build draws every icon as a path with its own geometry, not through a 
   assert.equal(rules.length - weather.length, 93)
   assert.equal(weather.length, 13)
   // The source keeps its declared form; the build output carries no geometry in CSS.
-  assert.match(source, /<svg viewBox="0 0 24 24" aria-hidden="true"><path data-icon=\{name\} data-set=\{set\} \/><path class="sun" d=\{name === 'weather-partlycloudy' \? '[^']+' : null\} \/><\/svg>/)
+  assert.match(source, /<svg viewBox="0 0 24 24" aria-hidden="true"><path data-icon=\{name\} data-set=\{set\} d=\{path\} \/><path class="sun" d=\{name === 'weather-partlycloudy' \? '[^']+' : null\} \/><\/svg>/)
   // The second path is fixed markup, so it needs no shape rule and no lookup.
   assert.equal(component.match(/class="sun"/g)?.length, 1)
   assert.doesNotMatch(component, /<style|d: path\(/)
@@ -36,7 +36,7 @@ test('the build draws every icon as a path with its own geometry, not through a 
   assert.deepEqual(built.warnings.map((warning) => warning.code), [])
   assert.equal(built.css, null)
   // One svg, its path and the sun's, the same hooks, and the geometry as the path's own attribute.
-  assert.match(component, /<svg viewBox="0 0 24 24" aria-hidden="true"><path data-icon=\{name\} data-set=\{set\} d=\{[^<>]+\} \/><path class="sun" d=\{[^<>]+\} \/><\/svg>\s*$/)
+  assert.match(component, /<svg viewBox="0 0 24 24" aria-hidden="true"><path data-icon=\{name\} data-set=\{set\} d=\{path \?\? [^<>]+\} \/><path class="sun" d=\{[^<>]+\} \/><\/svg>\s*$/)
   assert.match(built.js.code, /set_attribute\(\w+, 'd',/)
   // A page without the sprite draws nothing rather than failing the view.
   assert.match(component, /\)\?\.getAttribute\('d'\)/)

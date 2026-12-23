@@ -14,7 +14,7 @@
   import { climateGlance } from '../core/climate-glance.ts'
   import { GLANCE_MS, movieGlance, turnShelf, type ShelfHold, type ShelfTurn } from '../core/movie-view.ts'
   import { noticeCard } from '../core/notice-view.ts'
-  import { EVERYDAY_LAYOUT } from '../core/layout.ts'
+  import { EVERYDAY_LAYOUT, LABELS } from '../core/layout.ts'
   import { accessState, boardNote, describe, healthFact, healthReadings, isCheck } from '../core/view-model.ts'
   import { bannerText } from '../core/status.ts'
   import { civilToday } from '../core/civil.ts'
@@ -73,7 +73,7 @@
   // The slot, the place and the arrangement stay those of the group itself.
   const face = $derived(timers?.stand || onlyCountdown ? 'countdown' : group)
   const label = $derived(
-    face === 'garage' ? 'Garage Doors' : face === 'countdown' ? 'Countdown' : [...EVERYDAY_LAYOUT.slots, ...EVERYDAY_LAYOUT.fixed].find((slot) => slot.id === face)?.label ?? face,
+    face === 'garage' ? 'Garage Doors' : face === 'countdown' ? 'Countdown' : LABELS.get(face) ?? face,
   )
   const half = $derived(EVERYDAY_LAYOUT.places[place]?.fit === 'half')
   const room = $derived(place >= 0 ? (PLACE_ROWS[place] ?? 3) : (FIXED_LINES[group] ?? 3))
@@ -125,7 +125,7 @@
     ?? entries.find((entry) => entry.kind === 'media_player') : undefined)
   const frame = $derived(group === 'photos' ? entries.find((entry) => entry.photoRevision) : undefined)
   // Board: the cells on the display now. Without a valid frame the flaps are blank and a line says why.
-  const board = $derived(group === 'board' ? entries.find((entry) => entry.boardFrame || entry.hasBoardStatus) : undefined)
+  const board = $derived(group === 'board' ? entries.find((entry) => entry.boardFrame || entry.boardStatus) : undefined)
   const blank = $derived(group === 'board' ? boardNote(board) : '')
   // Movies: one shelf of titles at a time, turned by the shared clock. Without titles the usual rows show.
   // A touch holds the shelf shown for a while, on the same clock, and the shelf after it is next.

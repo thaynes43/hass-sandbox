@@ -91,7 +91,7 @@ export const chunkGroups = [
   // the Arrange button and the reset in Diagnostics. Those must keep working when a sheet cannot
   // load. This stands before every other group with a component: Svelte's index names the form
   // fields too, so the first component would take them along.
-  { name: 'common', priority: 3, test: new RegExp(`${fields.source}|/src/(core/(theme-choices|layout-change)\\.ts|shell/arrange\\.ts|views/Facts\\.svelte)$`) },
+  { name: 'common', priority: 3, test: new RegExp(`${fields.source}|/src/(core/(theme-choices|layout-change)\\.ts|shell/arrange\\.ts|views/(Facts|ArrangeBar)\\.svelte)$`) },
   // What Home loads by itself once a timer runs, with the sound of a ring. It counts as Home.
   // The Timers sheet draws some of the same parts, so it takes this file along.
   { name: 'timers', priority: 3, test: /\/src\/(core\/timer-(facts|chime)\.ts|views\/(device-press\.ts|TimerAlarm.*\.svelte))$/ },

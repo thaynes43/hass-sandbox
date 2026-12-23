@@ -9,7 +9,7 @@ import { parseEntry, type Entry } from '../src/core/view-model.ts'
 const NOW = Date.parse('2026-12-14T15:00:00Z')
 
 function entry(attributes: Record<string, unknown>, state: string | null = 'off'): Entry {
-  const parsed = parseEntry('made_up', { label: 'Test calendar', group: 'calendar', kind: 'calendar', state, attributes }, new Set(['calendar']))
+  const parsed = parseEntry('made_up', { label: 'Test calendar', group: 'calendar', kind: 'calendar', state, attributes })
   assert.ok(parsed)
   return parsed
 }

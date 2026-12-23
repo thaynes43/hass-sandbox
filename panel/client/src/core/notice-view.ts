@@ -84,8 +84,10 @@ export function noticeCard(entries: readonly Entry[], now: number, hold?: Notice
  * it. The clock here can trail by most of a minute, so seconds are not claimed.
  */
 export function lifetimeText(notice: Notice, now: number): string {
-  if (notice.createdAt === undefined || notice.expiresAt === undefined) return ''
-  const left = notice.expiresAt * 1000 - now
+  // Both are sent or neither. Without two times in order nothing is claimed.
+  const { createdAt = NaN, expiresAt = NaN } = notice
+  if (!(createdAt <= expiresAt)) return ''
+  const left = expiresAt * 1000 - now
   const minutes = Math.floor(left / 60_000)
   const hours = Math.floor(minutes / 60)
   const rest = minutes % 60
@@ -94,7 +96,7 @@ export function lifetimeText(notice: Notice, now: number): string {
     : minutes < 1 ? 'Under 1m remaining'
     : hours < 1 ? `${minutes}m remaining`
     : `${hours}h${rest ? ` ${rest}m` : ''} remaining`
-  return `Created ${formatClock(notice.createdAt * 1000, now)} · ${remaining}`
+  return `Created ${formatClock(createdAt * 1000, now)} · ${remaining}`
 }
 
 /** The step a key asks for: the plain left and right arrows only. */

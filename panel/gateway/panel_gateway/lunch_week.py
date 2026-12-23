@@ -16,6 +16,7 @@ from panel_gateway.summaries import (
     _menu,
     _object,
     _plain,
+    _schedule_visible,
     _visible,
 )
 
@@ -232,11 +233,13 @@ def lunch_menus(
     source_state: str | None,
     season: bool,
 ) -> dict[str, object] | None:
-    """The selected schools' menus for every date the sensor already holds.
+    """The schools' menus for every date the sensor already holds.
 
     Each selected school is listed even with no menus, so a blank is never
-    mistaken for a missing school. Only names, dates, text and a status leave
-    the gateway: no menu IDs, fetch times or unselected schools.
+    mistaken for a missing school. A school nobody selected is marked ``other``:
+    the sheet can open it like the dashboard's own popup, while the week and Home
+    are about the selected ones. Only names, dates, text and a status leave the
+    gateway: no menu IDs or fetch times.
     """
     if season is not True or source_state not in ("ok", "error"):
         return None
@@ -249,16 +252,18 @@ def lunch_menus(
 
     published = [
         (raw["name"], raw) for raw in raw_schools
-        if isinstance(raw, Mapping) and isinstance(raw.get("name"), str) and raw["name"] in selected
+        if isinstance(raw, Mapping) and isinstance(raw.get("name"), str)
     ]
     counts = Counter(name for name, _ in published)
     # Only a visible publication can supply a display name. The selection
     # helper can also contain obsolete names or arbitrary text.
     by_name = dict(published)
     schools: list[dict[str, object]] = []
-    dated: list[tuple[int, int, date, dict[str, object]]] = []
+    dated: list[tuple[bool, int, int, date, dict[str, object]]] = []
     for name, school in by_name.items():
-        if not _fits(name, 80) or not all(_visible(raw) for title, raw in published if title == name):
+        other = name not in selected
+        shown = _schedule_visible if other else _visible
+        if not _fits(name, 80) or not all(shown(raw) for title, raw in published if title == name):
             continue
         status = "unavailable"
         if counts[name] == 1:
@@ -270,23 +275,25 @@ def lunch_menus(
                 # A publisher without per-school freshness leaves only its aggregate state.
                 fresh = source_state == "ok" and school.get("fetch_status", "ok") == "ok"
                 status = "normal" if fresh else "stale"
-                dated += [(abs((stamp - target).days), len(schools), stamp, menu) for stamp, menu in days.items()]
-        schools.append({"title": name, "status": status, "days": []})
+                dated += [(other, abs((stamp - target).days), len(schools), stamp, menu) for stamp, menu in days.items()]
+        if other and status == "unavailable":
+            continue
+        schools.append({"title": name, "status": status, "days": [], **({"other": True} if other else {})})
     # Keep missing schools distinct for the tabs. Hidden schools are in
     # by_name, so they never produce a placeholder or disclose their presence.
     number = 0
     for _missing in selected.difference(by_name):
         number += 1
-        while f"Selected school {number}" in selected:
+        while f"Selected school {number}" in selected or f"Selected school {number}" in by_name:
             number += 1
         schools.append({"title": f"Selected school {number}", "status": "unavailable", "days": []})
-    if not schools:
+    if all("other" in school for school in schools):
         return None
 
-    # Past the cap the dates furthest from the target go first.
-    dated.sort(key=lambda row: row[:3])
+    # Past the cap the schools nobody selected go first, then the dates furthest from the target.
+    dated.sort(key=lambda row: row[:4])
     rows: list[list[dict[str, object]]] = [[] for _ in schools]
-    for _, index, stamp, menu in sorted(dated[:_MAX_MENU_DAYS], key=lambda row: row[2]):
+    for _, _, index, stamp, menu in sorted(dated[:_MAX_MENU_DAYS], key=lambda row: row[3]):
         rows[index].append({"date": stamp.isoformat(), **menu})
     for school_row, days_row in zip(schools, rows, strict=True):
         school_row["days"] = days_row

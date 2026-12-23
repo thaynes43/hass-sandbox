@@ -65,7 +65,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
@@ -124,12 +124,13 @@ from panel_gateway.room_shades import SHADE_PRESETS
 from panel_gateway.room_upstairs import ROOMS as _UPSTAIRS_ROOMS
 from panel_gateway.schedule_cycle import Rotation, schedule_cycle
 from panel_gateway.schedule_glance import GlanceRow, schedule_glance
-from panel_gateway.schedule_week import schedule_week
+from panel_gateway.schedule_week import schedule_week, withhold
 from panel_gateway.school_card import OUT as _SCHOOL_OUT
-from panel_gateway.school_card import add_school_cards
+from panel_gateway.school_card import add_school_cards, updated_line
 from panel_gateway.summaries import (
     _UNSAFE_TEXT,
     KEYS,
+    SCHOOL_FACTS,
     notification_idle_art,
     notification_paused,
     notification_rows,
@@ -365,7 +366,7 @@ class ConnectedFeature(FeatureSpec):
                 scene["shade"], scene["shadeOrder"], scene["shadeAction"] = self.shade_preset
             return scene
         label = self.label
-        days: list[dict[str, str]] = []
+        days: Sequence[Mapping[str, object]] = []
         menus: dict[str, object] | None = None
         glance: list[GlanceRow] | None = None
         cycle: Rotation | None = None
@@ -431,7 +432,8 @@ class ConnectedFeature(FeatureSpec):
                         days = lunch_week(reported, selection=selected, now=now, source_state=state, season=True)
                         menus = lunch_menus(reported, selection=selected, now=now, source_state=state, season=True)
                     elif self.group == "schedule":
-                        days = schedule_week(reported, now=now, source_state=state, season=True)
+                        reported = withhold(reported)
+                        days = schedule_week(reported, now=now, source_state=state, season=True, out=season == "off")
                         glance = schedule_glance(reported, now=now, source_state=state)
                         cycle = schedule_cycle(reported, source_state=state)
                     elif self.group == "countdown" and state != "idle":
@@ -514,6 +516,8 @@ class ConnectedFeature(FeatureSpec):
             result["schoolDays"] = days
         if menus:
             result["lunchMenus"] = menus
+        if (days or menus or cycle) and (updated := updated_line((attributes or {}).get(self.entity, {}))):
+            result["schoolUpdated"] = updated
         if glance:
             result["scheduleGlance"] = glance
         if cycle:
@@ -830,7 +834,8 @@ def load_policy(data: object) -> Policy:
                 feature = replace(
                     feature, summary_source=True, selection=selection, season=season,
                     attributes=feature.attributes | KEYS[feature.group] | (
-                        {"days", "cycle"} if feature.group == "schedule" else
+                        {"days", "cycle", "last_updated", "school", "cycle_length", *SCHOOL_FACTS} if feature.group == "schedule" else
+                        {"last_updated"} if feature.group == "lunch" else
                         {"countdowns"} if feature.group == "countdown" else
                         {"paused", IDLE_URL_KEY} if feature.group == "notifications" else set()
                     ),

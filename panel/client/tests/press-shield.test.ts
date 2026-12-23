@@ -266,9 +266,11 @@ test('while there is something to type, a swipe starts at the handle alone', () 
   const space = (target: Node) => sheetSpace(target as unknown as Element, root as unknown as HTMLElement)
   Object.assign(free, { parentElement: root })
   assert.deepEqual([space(free), space(handle)], [true, true])
-  root.fields = ['input[type=number]']
-  assert.deepEqual([space(free), space(handle)], [true, true], 'a number on show is not in the way')
-  for (const field of ['textarea', 'select', 'input:not([type=range],[type=checkbox],[type=number])', '[data-unsaved]']) {
+  for (const field of ['input[type=number]', 'select']) {
+    root.fields = [field]
+    assert.deepEqual([space(free), space(handle)], [true, true], 'a setting on show is not in the way')
+  }
+  for (const field of ['textarea', 'input:not([type=range],[type=checkbox],[type=number])', '[data-unsaved]']) {
     root.fields = [field]
     assert.deepEqual([space(free), space(handle)], [false, true], field)
   }
