@@ -12,7 +12,7 @@ import { describe, formatClock, type Entry, type Notice as ReportedNotice } from
 export type Notice = Readonly<ReportedNotice>
 
 /** The pictures of notices, for Home and the sheet. The gateway sends none larger than this. */
-export const noticePictures = pictures(48_000, '', 8)
+export const noticePictures = pictures(48_000, '', 8, true)
 
 /** A reader's choice on the Home card: the sensor, the notice, and when the card follows the display again. */
 export interface NoticeHold {
