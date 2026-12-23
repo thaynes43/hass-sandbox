@@ -268,9 +268,15 @@ that recreates an earlier default stays as chosen.
 **Rooms** show their groups as banks in four columns that scroll when a room is
 dense. A tap on a line opens that entry's detail, a tap on a bank heading the
 group's. Device tiles show reported levels as a percentage and a background
-fill. Tap a power icon to switch it, or its caption to open details.
-Slide across a dimmable light or fan and release to set the level. A tap
-activates a granted scene. Hold for details. On the Front Yard map a tap
+fill. As on the original dashboard, tap a light, fan or switch by its name to
+switch it, and tap its icon to open details. The original wires one tile the
+other way round, and the gateway marks it with `iconSwitch`. Slide across a
+dimmable light or fan and release to set the level. Hold for details. The tile
+shows the press at once and what was asked for until the device answers. A
+second tap within 0.7 s does nothing, so a double tap cannot undo itself. With
+nothing to switch, such as on a viewer display or an unavailable device, the
+whole tile opens details. Garage doors and locks open details first and ask for
+confirmation there. A tap activates a granted scene. On the Front Yard map a tap
 toggles a granted light. The header shows up to twelve facts with fixed labels and order when
 the gateway matches the room's bindings. Values come from the same entries
 as the banks. Missing readings keep their place as unknown or unavailable.
@@ -302,7 +308,8 @@ shows the pane and none of the earlier readings.
 | `panel-home`, `panel-room` (with `data-room`), `panel-diagnostics` | The view on screen. |
 | `nav-home`, `nav-<slug>`, `nav-diagnostics`, `rail` | Navigation. The current one has `aria-current="page"`. |
 | `group-<group>` | A Home card or a room bank, with `data-count`. On Home its wrapper has `data-place` (`0` to `11`, or `fixed`). |
-| `entry-<key>` | One line, with `data-tone` (`on`, `idle`, `na`). |
+| `entry-<key>` | One line, with `data-tone` (`on`, `idle`, `na`). On a device that can be switched this is the part that opens details, normally the icon. |
+| `entry-<key>-power` | The part of a device tile that switches it, normally the name. |
 | `detail`, `detail-<key>`, `back`, `group-<group>-detail` | The detail sheet, its entries, Back, and a room bank's heading. |
 | `arrange`, `arrange-bar`, `arrange-undo`, `arrange-reset` | Arrange mode. Cards carry `data-arr` (`movable`, `picked`, `fixed`). |
 | `panel-state` (with `data-state`), `stale-banner` | `connecting`, `offline` or `unauthorized`, and the header notice. |
