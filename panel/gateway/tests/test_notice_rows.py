@@ -286,3 +286,47 @@ def test_metadata_never_reveals_a_hidden_notice_or_reaches_another_entry() -> No
     model = project_view(_pause_policy(), "home", states, {_PAUSE_SOURCE: raw, _PAUSE_SWITCH: raw})
     assert [row["text"] for row in model["source"]["notices"]] == ["Reminder"]
     assert "createdAt" not in repr(model["status"])
+
+
+GARAGE = "A car pulled into the garage."
+
+
+@pytest.mark.parametrize(("source", "text"), [
+    ("garage", GARAGE),
+    ("garage", "Garage: two people unloaded a car."),
+    ("doorbell", "Someone rang the doorbell."),
+    ("driveway", "A van stopped in the driveway."),
+    ("porch", "A package is on the porch."),
+])
+def test_a_caption_may_use_the_ordinary_word_its_source_is_named_with(source: str, text: str) -> None:
+    item = {"id": f"detection_{source}", "source_id": source, "text": text}
+    attrs = {"notifications": [item], "active_index": 0}
+    assert notification_rows(attrs) == [{"text": text, "active": True}]
+    assert summary("notifications", attrs) == text
+
+
+@pytest.mark.parametrize("identifier", [
+    "detection_garage", "side-garage", "garage.door", "garage2", "Garage", "GARAGE", "gärage", "garage door",
+    "qwrtpsdf", "xkcdqz", "abcdefghijklm", "go", "57a96470-a794-4a94-99b8-394fbdcb8141", "camera.garage",
+])
+def test_every_other_shape_of_source_name_still_withholds_its_notice(identifier: str) -> None:
+    item = {"id": "unrelated-1", "source_id": identifier, "text": f"Seen by {identifier} today"}
+    assert notification_rows({"notifications": [item], "active_index": 0}) == []
+
+
+@pytest.mark.parametrize("extra", [
+    {"id": "garage"},  # only a source may be an ordinary word, never the notice's own ID
+    {"id": "garage", "source_id": "garage"},
+    {"private": True}, {"private": "true"}, {"hidden": True}, {"hide_on_calendars": "1"},
+    {"text": GARAGE + " See sensor.garage_door"},
+    {"text": GARAGE + " See camera.garage"},
+    {"text": GARAGE + " Reference 57a96470-a794-4a94-99b8-394fbdcb8141"},
+    {"text": GARAGE + " Reference 0123456789abcdef01234567"},
+    {"text": GARAGE + " Visit 192.0.2.1"},
+    {"text": GARAGE + " Visit https://example.test"},
+    {"text": GARAGE + " Visit /local/garage.png"},
+    {"text": GARAGE + " From detection_garage", "id": "detection_garage"},
+])
+def test_an_ordinary_source_word_never_excuses_anything_else(extra: dict[str, object]) -> None:
+    item = {"id": "detection_garage", "source_id": "garage", "text": GARAGE, **extra}
+    assert notification_rows({"notifications": [item], "active_index": 0}) == []

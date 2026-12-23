@@ -41,6 +41,13 @@ _NOTICE_ID = re.compile(
 )
 
 
+# DashboardNotify names a source after its detection or reminder. When that name is one short,
+# ordinary word, such as "garage", a caption may use it: it tells a reader nothing internal. A
+# name with a digit, capital, underscore, dot or hyphen, or one without a vowel or with five
+# consonants in a row, is an identifier and still withholds the notice. So does any ``id``.
+_PLAIN_SOURCE = re.compile(r"(?=[a-z]*[aeiouy])(?![a-z]*[^aeiouy]{5})[a-z]{3,12}", re.ASCII)
+
+
 class _InvalidField(ValueError):
     """An attribute used by the summary is missing, malformed or unsafe."""
 
@@ -103,9 +110,11 @@ def _notification_text(value: object) -> str:
         raise _InvalidField
     for key in ("id", "source_id"):
         identifier = item.get(key)
-        if isinstance(identifier, str) and 0 < len(identifier) <= len(text) and re.search(
-            rf"(?<![\w-]){re.escape(identifier)}(?![\w-])", text, re.IGNORECASE
-        ):
+        if not isinstance(identifier, str) or not 0 < len(identifier) <= len(text):
+            continue
+        if key == "source_id" and _PLAIN_SOURCE.fullmatch(identifier):
+            continue
+        if re.search(rf"(?<![\w-]){re.escape(identifier)}(?![\w-])", text, re.IGNORECASE):
             raise _InvalidField
     return text
 
