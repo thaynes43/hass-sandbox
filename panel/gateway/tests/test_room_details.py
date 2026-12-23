@@ -204,6 +204,12 @@ def test_a_command_needs_reported_support_a_real_change_and_the_reported_range()
     for device in ("garage", "door", "gate"):
         entry = reading(SHADE, "open", COVER | {"device_class": device})
         assert not position.admits({"percent": 75}, entry) and not tilt.admits({"percent": 100}, entry)
+        assert not position.admits({"percent": 40}, reading(SHADE, "closing", COVER | {"device_class": device}))
+    # A shade on its way only passes the place it reports: a display may let go right there.
+    for way in ("opening", "closing"):
+        passing = reading(SHADE, way, COVER)
+        assert all(position.admits({"percent": percent}, passing) for percent in (39, 40, 41, 75))
+        assert not tilt.admits({"percent": 0}, passing)
     fixed = reading(SHADE, "open", COVER | {"supported_features": 11})
     assert not position.admits({"percent": 75}, fixed)
 
@@ -265,6 +271,24 @@ async def test_each_command_sends_one_exact_call_and_waits_for_its_own_reading(
         await h.clock.advance(0)
         assert statuses(wall) == []
         h.ha.push_raw_event({"c": {entity: {"+": {**proof, "c": "ctx-detail"}}}})
+        await h.clock.advance(0)
+        assert statuses(wall) == ["confirmed"]
+
+
+@async_test
+async def test_a_moving_shade_can_be_kept_where_it_is() -> None:
+    async with harness() as h:
+        wall = await h.display(view=ROOM)
+        epoch = of_type(wall.drain(), "snapshot")[-1]["epoch"]
+        await wall.send(intent(epoch, SHADE, "position", {"percent": 40}, request="rest"))
+        assert statuses(wall) == ["rejected"]
+        h.ha.push_raw_event({"c": {SHADE: {"+": {"s": "closing", "a": {"current_position": 41}, "c": "ctx-other"}}}})
+        await h.clock.advance(0)
+        h.ha.ack_context = "ctx-keep"
+        await wall.send(intent(epoch, SHADE, "position", {"percent": 40}, request="keep"))
+        assert statuses(wall) == ["accepted"]
+        assert [(call["service"], call["service_data"]) for call in h.ha.service_calls] == [("set_cover_position", {"position": 40})]
+        h.ha.push_raw_event({"c": {SHADE: {"+": {"s": "open", "a": {"current_position": 40}, "c": "ctx-keep"}}}})
         await h.clock.advance(0)
         assert statuses(wall) == ["confirmed"]
 

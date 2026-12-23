@@ -6,6 +6,7 @@
   import { now } from '../shell/runtime.ts'
   import { devicePress } from './device-press.ts'
   import EntryControls from './EntryControls.svelte'
+  import { notSent, type Lost } from './room-gestures.ts'
   import Slider from './Slider.svelte'
 
   // The viewer build has no controls: it keeps the readings and leaves the rest out.
@@ -32,7 +33,7 @@
   const player = $derived(controls?.playback(entry))
   const more: Partial<ReturnType<typeof deviceDetails>> = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' ? deviceDetails(controls, entry) : deviceReadings(entry))
   const buttons = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && !adjustments ? controls?.adjustments(entry) ?? [] : [])
-  const of = $derived(entry.key + entry.state)
+  const of = $derived(entry.key)
 
   function words(value: unknown): string {
     const text = typeof value === 'string' ? value.replaceAll('_', ' ') : ''
@@ -55,6 +56,20 @@
     }
     return kind === 'fan' ? number('percentage', 0, 100) : null
   })
+  // Every slide passes its value through here. One that sent nothing says why, as long as a
+  // refused command does, and the next slide clears it.
+  let lost = $state.raw('')
+  function held(value: number | null, why?: Lost) {
+    if (import.meta.env.VITE_PANEL_CONTROLS === '1') lost = why && entry ? notSent(why, entry, controls) : ''
+    return value
+  }
+  if (import.meta.env.VITE_PANEL_CONTROLS === '1') {
+    $effect(() => {
+      if (!lost) return
+      const timer = setTimeout(() => lost = '', 5000)
+      return () => clearTimeout(timer)
+    })
+  }
   let draft = $state.raw<number | null>(null)
   const shown = $derived(isOn ? amount : available && entry.state === 'off' ? 0 : null)
   const levelText = $derived(draft !== null ? percent(draft) : isOn && amount !== null ? percent(amount) : stateLabel)
@@ -70,7 +85,7 @@
   const range = $derived(target === null && low !== null && high !== null && low <= high && /^(auto|heat_cool)$/.test(entry.state ?? ''))
 
   const actions = $derived([power, level, volume, player, more.warmth, more.hue, more.position, more.tilt, more.next, more.previous, more.mute, ...buttons])
-  const note = $derived(actions.find(action => action?.note)?.note)
+  const note = $derived(lost || actions.find(action => action?.note)?.note)
   const pending = $derived(actions.some(action => action?.pending))
 
   const { press, move, cancel, keyPress, invoke } = devicePress()
@@ -81,7 +96,7 @@
     return { ...level, enabled: enabled && !!next && next !== value && (delta > 0 || value > 1), invoke: () => { if (next) level.invoke(next) } }
   }
   const go = (percent: number): Act | undefined => more.position &&
-    { ...more.position, enabled: more.position.enabled && percent !== more.position.value, invoke: () => more.position?.invoke(percent) }
+    { ...more.position, enabled: more.position.enabled && (more.position.passing || percent !== more.position.value), invoke: () => more.position?.invoke(percent) }
 </script>
 
 {#snippet key(action: Act | undefined, name: string, text = '', icon?: keyof typeof glyphs, testid?: string, look = '', tint?: string)}
@@ -98,11 +113,11 @@
 <article class="device-focus" data-testid="device-detail" data-kind={kind} data-available={available}>
   {#if kind === 'light' || kind === 'fan'}
     <div class="meter" style:--fill={kind === 'light' ? more.tint ?? 'light-dark(#f0a63a, #e9b25c)' : null}>
-      <Slider {level} {of} {shown} ondraft={value => draft = value} upright testid="device-level" text={levelText} name={`${label} ${kind === 'light' ? 'brightness' : 'fan speed'}`} />
+      <Slider {level} {of} {shown} ondraft={(value, why) => draft = held(value, why)} upright testid="device-level" text={levelText} name={`${label} ${kind === 'light' ? 'brightness' : 'fan speed'}`} />
     </div>
   {:else if kind === 'cover'}
     <div class="meter window" class:entrance>
-      <Slider level={more.position} {of} shown={amount} ondraft={value => place = value} upright look="shade" min={0} testid="device-position" text={percent(place ?? amount)} name={`${label} position`} />
+      <Slider level={more.position} {of} shown={amount} ondraft={(value, why) => place = held(value, why)} upright look="shade" min={0} testid="device-position" text={percent(place ?? amount)} name={`${label} position`} />
     </div>
   {:else if kind === 'climate'}
     <div class="thermostat"><span>Now</span><strong class:missing={number('current_temperature') === null}>{degrees(number('current_temperature'))}</strong>
@@ -170,23 +185,23 @@
     {/if}
     {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && more.tilt}
       <div class="tune"><p>Tilt <span>{tilted ?? more.tilt.value}%</span></p>
-        <Slider level={more.tilt} {of} shown={more.tilt.value} ondraft={value => tilted = value} min={0} testid="device-tilt" text={percent(tilted ?? more.tilt.value)} name={`${label} tilt`} /></div>
+        <Slider level={more.tilt} {of} shown={more.tilt.value} ondraft={(value, why) => tilted = held(value, why)} min={0} testid="device-tilt" text={percent(tilted ?? more.tilt.value)} name={`${label} tilt`} /></div>
     {/if}
 
     {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && more.warmth}
       {@const value = warm ?? more.warmth.value}
       <div class="tune warmth"><p>Color temperature <span>{value < 0 ? '' : `${kelvin(value)} K`}</span></p>
-        <Slider level={more.warmth} {of} shown={more.warmth.value < 0 ? null : more.warmth.value} ondraft={value => warm = value} look="mark" min={more.warmth.min} max={more.warmth.max}
+        <Slider level={more.warmth} {of} shown={more.warmth.value < 0 ? null : more.warmth.value} ondraft={(value, why) => warm = held(value, why)} look="mark" min={more.warmth.min} max={more.warmth.max}
           testid="device-warmth" text={value < 0 ? 'Not reported' : `${kelvin(value)} K`} name={`${label} color temperature`} /></div>
     {/if}
     {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && more.hue}
       <div class="tune hue"><p>Color</p>
-        <Slider level={more.hue} {of} shown={more.hue.value < 0 ? null : more.hue.value} look="mark" min={0} max={71} testid="device-hue"
+        <Slider level={more.hue} {of} shown={more.hue.value < 0 ? null : more.hue.value} ondraft={held} look="mark" min={0} max={71} testid="device-hue"
           text={more.hue.value < 0 ? 'White' : `Hue ${more.hue.value * 5} degrees`} name={`${label} color`} /></div>
       <div class="row swatches" role="group" aria-label="Favorite colors" style:--tint={`hsl(${more.hue.value * 5} 100% 60%)`}>
         {#each FAVORITES as shade (shade.name)}{@render key(more.favorite?.(shade), `${shade.name} for ${label}`, '', undefined, undefined, 'swatch', `hsl(${shade.hue * 5} 100% ${100 - shade.saturation / 2}%)`)}{/each}
         {#if more.vivid}
-          <Slider level={more.vivid} {of} shown={more.vivid.value} look="mark" min={1} max={5} text={`${more.vivid.value * 20}%`} name={`${label} color strength`} />
+          <Slider level={more.vivid} {of} shown={more.vivid.value} ondraft={held} look="mark" min={1} max={5} text={`${more.vivid.value * 20}%`} name={`${label} color strength`} />
         {/if}
       </div>
     {/if}
@@ -204,7 +219,7 @@
           <div class="row">
             {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && more.mute}{@render key(more.mute, `${more.muted ? 'Unmute' : 'Mute'} ${label}`, '', more.muted ? 'silent' : 'sound', 'media-mute', more.muted ? 'here' : '')}{/if}
             {#each buttons.filter(button => button.id === 'volume-down') as button (button.id)}{@render key(button, `Volume ${button.label} ${label}`, '', 'minus', button.id)}{/each}
-            <Slider level={volume} {of} shown={volume?.value ?? sounding} ondraft={value => loud = value} min={0} testid="device-volume" text={`${sounding}%`} name={`${label} volume`} />
+            <Slider level={volume} {of} shown={volume?.value ?? sounding} ondraft={(value, why) => loud = held(value, why)} min={0} testid="device-volume" text={`${sounding}%`} name={`${label} volume`} />
             {#each buttons.filter(button => button.id === 'volume-up') as button (button.id)}{@render key(button, `Volume ${button.label} ${label}`, '', 'plus', button.id)}{/each}
           </div></div>
       {/if}

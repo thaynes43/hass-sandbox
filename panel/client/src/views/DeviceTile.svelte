@@ -20,7 +20,7 @@
   import { detail, now } from '../shell/runtime.ts'
   import { isShade, tileLevel } from './device-level.ts'
   import { deviceIcon } from './device-icons.ts'
-  import { levelSlide, tileHold, tilePress, type Dial } from './room-gestures.ts'
+  import { levelSlide, notSent, tileHold, tilePress, type Dial } from './room-gestures.ts'
 
   // `iconSwitch` is the original's one tile that is wired the other way round: its icon
   // switches and its name opens details. `span` is how many rows the tile takes.
@@ -65,7 +65,8 @@
   const adjusting = $derived(dial?.level(entry))
   // A lock also moves without a command from this display.
   const pending = $derived(!!action?.pending || !!adjusting?.pending || ['locking', 'unlocking'].includes(entry.pending ?? ''))
-  const note = $derived(power?.note || adjusting?.note ||
+  let lost = $state.raw('') // why the last slide sent nothing
+  const note = $derived(lost || power?.note || adjusting?.note ||
     [...scenes, ...side].find(({ run }) => run.note && run.note !== 'Scene activated')?.run.note)
   let draft = $state.raw<number | null>(null)
   // What this tile asked for. It shows at once, worded as a request, until the
@@ -96,12 +97,18 @@
   let pressed = $state.raw<string>()
   const { press, move, cancel, keyPress, invoke, rest } = tilePress()
   const hold = tileHold()
-  const slide = import.meta.env.VITE_PANEL_CONTROLS === '1' ? levelSlide(percent => draft = percent, percent => goal = { on: loud ? on : percent > 0, level: percent || loud ? percent : undefined }) : undefined!
+  const slide = import.meta.env.VITE_PANEL_CONTROLS === '1' ? levelSlide((percent, why) => { draft = percent; lost = why ? notSent(why, entry, controls) : '' }, percent => goal = { on: loud ? on : percent > 0, level: percent || loud ? percent : undefined }) : undefined!
   $effect(() => { if (import.meta.env.VITE_PANEL_CONTROLS === '1') slide.check(entry, dial) })
   // Left alone, Chromium takes the end of a quick slide for a fling and the next tap, on any button,
   // for the finger that stops it: no click follows. It must not be passive, so it is not in the markup.
   $effect(() => { if (import.meta.env.VITE_PANEL_CONTROLS === '1') tile.addEventListener('touchmove', event => { if (draft !== null) event.preventDefault() }, { passive: false }) })
   $effect(() => () => { hold.stop(); if (import.meta.env.VITE_PANEL_CONTROLS === '1') slide.cancel() })
+  $effect(() => {
+    // It stays as long as the word on a refused command does.
+    if (import.meta.env.VITE_PANEL_CONTROLS !== '1' || !lost) return
+    const timer = setTimeout(() => lost = '', 5000)
+    return () => clearTimeout(timer)
+  })
   $effect(() => {
     // An untouched volume slider closes itself.
     if (import.meta.env.VITE_PANEL_CONTROLS !== '1' || !loud || draft !== null || pending) return
@@ -124,13 +131,15 @@
   function up(event: globalThis.PointerEvent) {
     pressed = undefined
     hold.stop()
-    if (import.meta.env.VITE_PANEL_CONTROLS === '1' && slide.up(event)) rest(event)
+    if (import.meta.env.VITE_PANEL_CONTROLS !== '1') return
+    slide.check(entry, dial)
+    if (slide.up(event)) rest(event)
   }
   function drop(event: globalThis.Event) {
     pressed = undefined
     cancel(event)
     hold.stop()
-    if (import.meta.env.VITE_PANEL_CONTROLS === '1') slide.cancel()
+    if (import.meta.env.VITE_PANEL_CONTROLS === '1') slide.cancel('broken')
   }
 </script>
 

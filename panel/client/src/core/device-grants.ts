@@ -24,12 +24,17 @@ const messages: Record<FeedbackReason, string> = {
 export type Handle = { enabled: boolean; pending: boolean; note: string; submit(args: Model): void }
 
 export type Send = (id: string, args: Model) => string | null
+/** Nothing else is under way for this device, or only the motion that this Stop ends. */
+const free = ({ busy }: Target, operation: string) => !busy.length || (busy.length === 1 && stops(operation, busy[0]))
+// A shade on its way reports while a finger is on Stop. These commands name where it is to go or that it is to
+// stay, whatever it reads, so a newer reading does not take the press back. A garage door's have other names.
+const SHADE = /^(shade_(open|stop|close)|position|tilt)$/
 type Target = { entry: Entry; epoch: number; operations: string[]; busy: string[] }
 
 /**
  * One binding per visible surface. Process every authoritative update, including
  * transitions within a single render. A held handle survives unrelated updates
- * only. The gateway owns authorization and confirmation.
+ * only, but for a shade's own commands. The gateway owns authorization and confirmation.
  */
 export function bindGrants(viewId: string, send: Send) {
   const home = viewId === 'home'
@@ -71,19 +76,22 @@ export function bindGrants(viewId: string, send: Send) {
       if (!target || target.entry !== entry || !target.operations.includes(operation)) return
       const id = entry.key + '.' + operation
       const pending = state.pendingActions.includes(id)
-      const canInterrupt = target.busy.length === 1 && stops(operation, target.busy[0])
-      const enabled = (!target.busy.length || canInterrupt) && valid
-      const note = target.busy.length && !canInterrupt ? '' : state.feedback?.actionId === id ? messages[state.feedback.reason] :
+      const open = free(target, operation)
+      const enabled = open && valid
+      const note = !open ? '' : state.feedback?.actionId === id ? messages[state.feedback.reason] :
         state.activated === id ? 'Scene activated' : ''
       return {
         enabled, pending, note,
         submit(args: Model) {
-          if (enabled && targets.get(entry.key) === target) send(id, args)
+          const now = targets.get(entry.key)
+          if (enabled && now && (now === target || (SHADE.test(operation) && now.epoch === target.epoch &&
+            now.operations.includes(operation) && free(now, operation)))) send(id, args)
         },
       }
     }
 
     return {
+      live,
       has: (entry: Entry) => current.get(entry.key)?.entry === entry,
       handle,
       playback(entry: Entry): Playback | undefined {
