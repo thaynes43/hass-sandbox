@@ -377,18 +377,32 @@ async function calendar(wall) {
   const bounds = { start: '2028-02-01', end: '2028-03-01' }
   const revision = 'a'.repeat(32)
   const selected = 'b'.repeat(32)
-  const event = { title: 'Family picnic', location: '', notes: '', start: '2028-02-29', end: bounds.end }
+  const moved = 'd'.repeat(32)
+  const event = { title: 'Family picnic', location: 'Park', notes: '', start: '2028-02-29', end: bounds.end }
+  // The first add is not seen in time, the second meets a calendar that moved on, the third is saved.
+  const adds = [504, 409, { confirmed: true }]
   let saved = false
+  let current = revision
+  let refused = false
   await checkCard(wall, 'calendar', 'calendar', body => {
     if (body.op === 'create') {
-      saved = true
-      return { confirmed: true }
+      const reply = adds.shift()
+      if (reply === 409) current = moved
+      saved = typeof reply === 'object'
+      return reply
     }
-    if (body.op === 'delete') return 409
+    if (body.op === 'delete') {
+      refused = true
+      return 409
+    }
+    if (refused) {
+      refused = false
+      return 503
+    }
     return {
       ...bounds, today: '2028-02-01',
       calendars: [{
-        source: 'family', label: 'Family', available: true, create: true, revision: saved ? 'c'.repeat(32) : revision,
+        source: 'family', label: 'Family', available: true, create: true, revision: saved ? 'c'.repeat(32) : current,
         events: saved ? [{ ...event, revision: selected, recurring: false, edit: true, remove: true }] : [],
       }],
     }
@@ -409,24 +423,41 @@ async function calendar(wall) {
     await button(browser, '+ Add event').tap()
     assert.equal(await editor.getByLabel('Start date', { exact: true }).inputValue(), '2028-02-29', 'an event starts on the open day')
     assert.ok(await id('calendar-submit').isDisabled(), 'an untitled event is incomplete')
-    await editor.getByLabel('Title', { exact: true }).fill('Family picnic')
+    await editor.getByLabel('Title', { exact: true }).fill(event.title)
+    await editor.getByLabel('Location', { exact: true }).fill(event.location)
+    const add = { ...bounds, op: 'create', source: 'family', revision, event }
+    for (const [notice, sent] of [
+      [/^Sent, but not in the calendar yet/, [add]],
+      ['Not saved. Calendar changed or event already exists.', [add, add, { ...read, ...bounds }]],
+    ]) {
+      await id('calendar-submit').tap()
+      await browser.getByText(notice, { exact: true }).waitFor()
+      assert.equal(await editor.getByLabel('Title', { exact: true }).inputValue(), event.title, 'what was typed stays')
+      assert.equal(await editor.getByLabel('Location', { exact: true }).inputValue(), event.location, 'what was typed stays')
+      assert.deepEqual(calls(), [read, ...sent])
+    }
     await id('calendar-submit').tap()
     await browser.getByText('Event saved.', { exact: true }).waitFor()
     await id('calendar-list').getByText('Family picnic', { exact: true }).tap()
     await button(editor, 'Delete…').tap()
     await editor.getByRole('alert').waitFor()
     await button(editor, 'Cancel').tap()
-    assert.deepEqual(calls(), [read, { ...bounds, op: 'create', source: 'family', revision, event }, { ...read, ...bounds }])
+    assert.deepEqual(calls().slice(4), [{ ...add, revision: moved }, { ...read, ...bounds }])
     await button(editor, 'Delete…').tap()
     await button(editor, 'Confirm delete').tap()
-    await browser.getByText(/Calendar changed or event already exists/).waitFor()
-    assert.deepEqual(calls().slice(3), [{ ...bounds, op: 'delete', source: 'family', revision: selected, confirm: true }])
-    assert.equal(await id('calendar-submit').count(), 0)
-    // The refusal hides the open day, so the arrows must load dates again instead of moving that day.
+    await browser.getByText('Not saved. Calendar changed or event already exists.', { exact: true }).waitFor()
+    assert.deepEqual(calls().slice(6), [{ ...bounds, op: 'delete', source: 'family', revision: selected, confirm: true }])
+    assert.equal(await id('calendar-submit').count(), 1, 'a refusal keeps the event open')
+    // Leaving it reads the dates again. When that fails too, the open day is hidden,
+    // so the arrows must load dates instead of moving that day.
+    await button(editor, 'Cancel').tap()
+    await button(editor, 'Back to dates').tap()
+    await browser.getByText(/Could not load these dates/).waitFor()
+    assert.deepEqual(calls().slice(7), [{ ...read, ...bounds }])
     await button(browser, 'Next').tap()
     await id('calendar-day-2028-02-29').waitFor()
-    assert.deepEqual(calls().slice(4), [{ ...read, start: '2028-02-27', end: '2028-04-02' }])
-    assert.equal(await browser.getByText(/Calendar changed or event already exists/).count(), 0)
+    assert.deepEqual(calls().slice(8), [{ ...read, start: '2028-02-27', end: '2028-04-02' }])
+    assert.equal(await browser.getByText(/Not saved/).count(), 0)
   })
 }
 

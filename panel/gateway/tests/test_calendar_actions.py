@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import selectors
 from datetime import date, datetime
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
 import pytest
 
@@ -51,9 +52,30 @@ def rest_event(row: dict[str, Any]) -> dict[str, Any]:
 
 
 class FixedClockCard(CardContext):
+    # Minutes added by a test. A frozen card keeps them in this one list.
+    later: ClassVar = [0.0]
+
     @property
     def now(self) -> float:
-        return datetime.fromisoformat("2026-04-01T01:00:00Z").timestamp()
+        return datetime.fromisoformat("2026-04-01T01:00:00Z").timestamp() + self.later[0] * 60
+
+
+class Skipping(asyncio.SelectorEventLoop):
+    """Real asyncio timers without the waiting: idle time passes at once."""
+
+    def __init__(self) -> None:
+        loop = self
+        self.ahead = 0.0
+
+        class Selector(selectors.DefaultSelector):
+            def select(self, timeout: float | None = None) -> Any:
+                loop.ahead += timeout or 0
+                return super().select(None if timeout is None else 0)
+
+        super().__init__(Selector())
+
+    def time(self) -> float:
+        return super().time() + self.ahead
 
 
 class Context:
@@ -79,6 +101,13 @@ class Context:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.fail: str | None = None
         self.expire = False
+        self.sent: dict[str, calendar_actions._Sent] = {}
+        # Seconds from the write until the calendar shows it, and whether HA answers in time.
+        self.delay = 0.0
+        self.acks = True
+        self.shows_at: float | None = None
+        self.took = 0.0
+        self.card.later[0] = 0.0
 
         self.raw: bytes | None = None
         self.reply: dict[str, Any] | None = None
@@ -95,6 +124,8 @@ class Context:
             self.active = False
         if self.raw is not None:
             return self.raw
+        if self.shows_at is not None and self.after is not None and asyncio.get_running_loop().time() >= self.shows_at:
+            self.events = self.after
         return json.dumps([rest_event(row) for row in self.events]).encode()
 
     async def _request(self, conn: object, message: dict[str, Any], timeout: float) -> dict[str, Any]:
@@ -105,13 +136,28 @@ class Context:
             raise UpstreamError("private details")
         if self.reply is not None:
             return self.reply
-        if self.after is not None:
-            self.events = self.after
+        self.shows_at = asyncio.get_running_loop().time() + self.delay
+        if not self.acks:
+            await asyncio.sleep(timeout)
+            raise UpstreamError("timeout")
         result = {"context": {"id": "ack-only"}} if kind == "call_service" else None
         return {"type": "result", "success": True, "result": result}
 
     def run(self, **body: Any) -> dict[str, Any]:
-        return asyncio.run(_handle(self.card, body, SOURCES, self))
+        async def timed() -> dict[str, Any]:
+            loop = asyncio.get_running_loop()
+            began = loop.time()
+            try:
+                return await _handle(self.card, body, SOURCES, self, self.sent)
+            finally:
+                self.took = loop.time() - began
+
+        with asyncio.Runner(loop_factory=Skipping) as runner:
+            return runner.run(timed())
+
+    @property
+    def writes(self) -> list[str]:
+        return [kind for kind, _ in self.calls if kind != "GET"]
 
     def request(self, op: str, index: int = 0) -> dict[str, Any]:
         view = self.run(op="read")["calendars"][0]
@@ -239,7 +285,7 @@ def test_ack_alone_does_not_confirm_or_retry(op: str) -> None:
     ctx = Context(ROW)
     with pytest.raises(ValueError, match="^unconfirmed$"):
         ctx.run(**ctx.request(op))
-    assert len(ctx.calls) == 3
+    assert len(ctx.writes) == 1
     assert ctx.calls[0][0] == ctx.calls[-1][0] == "GET"
 
 
@@ -267,7 +313,7 @@ def test_edit_moves_event_and_checks_same_uid_at_destination() -> None:
     ctx.after = [{**event, "uid": "other"}]
     with pytest.raises(ValueError, match="^unconfirmed$"):
         ctx.run(**request)
-    ctx.events = [ROW]
+    ctx = Context(ROW)
     ctx.after = [event]
     assert ctx.run(**request) == {"confirmed": True}
     assert ctx.calls[-2] == ("calendar/event/update", {
@@ -297,7 +343,7 @@ def test_service_failure_is_sanitized_without_fallback() -> None:
     ctx.fail = "calendar/event/update"
     with pytest.raises(ValueError, match="^unconfirmed$"):
         ctx.run(**ctx.request("edit"))
-    assert [service for service, _ in ctx.calls] == ["GET", "calendar/event/update"]
+    assert ctx.writes == ["calendar/event/update"]
 
 
 def test_unavailable_or_revoked_calendar_never_dispatched() -> None:
@@ -351,7 +397,7 @@ def test_delete_cannot_confirm_loss_of_the_whole_series() -> None:
     ctx.after = []
     with pytest.raises(ValueError, match="^unconfirmed$"):
         ctx.run(**ctx.request("delete"))
-    assert [kind for kind, _ in ctx.calls] == ["GET", "calendar/event/delete", "GET"]
+    assert ctx.writes == ["calendar/event/delete"]
 
 
 def test_edit_all_day_occurrence_does_not_replace_the_series() -> None:
@@ -388,7 +434,7 @@ def test_malformed_calendar_ack_never_confirms() -> None:
     ctx.reply = {"type": "result", "success": True, "result": {"private": True}}
     with pytest.raises(ValueError, match="^unconfirmed$"):
         ctx.run(**ctx.request("delete"))
-    assert [kind for kind, _ in ctx.calls] == ["GET", "calendar/event/delete"]
+    assert ctx.writes == ["calendar/event/delete"]
 
 
 def test_context_limits_websocket_to_the_current_declared_target_and_fields() -> None:
@@ -494,4 +540,143 @@ def test_display_substitution_cannot_confirm_a_different_event() -> None:
     request["event"] = {**DRAFT, "title": "Class › Practice › Time"}
     with pytest.raises(ValueError, match="^unconfirmed$"):
         ctx.run(**request)
-    assert len(ctx.calls) == 3
+    assert ctx.writes == ["call_service"]
+
+
+FIRST = {**ROW, "rrule": "FREQ=DAILY", "recurrence_id": "20260308"}
+SECOND = {**FIRST, "recurrence_id": "20260309", "start": "2026-03-09", "end": "2026-03-10"}
+CHANGES = {
+    "create": ("create", [ROW], [ROW, {**SAVED, "uid": "new"}]),
+    "edit": ("edit", [ROW], [SAVED]),
+    "delete": ("delete", [ROW], []),
+    "edit one date": ("edit", [FIRST, SECOND], [{**FIRST, **SAVED}, SECOND]),
+    "delete one date": ("delete", [FIRST, SECOND], [SECOND]),
+}
+
+
+def changing(name: str, delay: float) -> tuple[Context, dict[str, Any]]:
+    op, before, after = CHANGES[name]
+    ctx = Context(*before)
+    ctx.after, ctx.delay = after, delay
+    return ctx, ctx.request(op)
+
+
+@pytest.mark.parametrize("acks", [True, False])
+@pytest.mark.parametrize("delay", [0, 4, float("inf")])
+@pytest.mark.parametrize("name", CHANGES)
+def test_a_change_is_sent_once_and_awaited(name: str, delay: float, acks: bool) -> None:
+    ctx, request = changing(name, delay)
+    ctx.acks = acks
+    if delay > 4:
+        with pytest.raises(ValueError, match="^unconfirmed$"):
+            ctx.run(**request)
+        # Well inside the 12 seconds of a card request.
+        assert 8 <= ctx.took <= 10.1
+    else:
+        assert ctx.run(**request) == {"confirmed": True}
+        assert not ctx.sent
+        # The first read that can see it ends the wait. Without an answer that is the first one.
+        assert ctx.took == pytest.approx(max(delay, 0 if acks else 3), abs=0.2)
+        assert ctx.calls[-1][0] == "GET"
+    assert len(ctx.writes) == 1
+
+
+@pytest.mark.parametrize("name", CHANGES)
+def test_asking_again_for_an_unseen_change_only_reads(name: str) -> None:
+    ctx, request = changing(name, float("inf"))
+    for _ in range(2):
+        with pytest.raises(ValueError, match="^unconfirmed$"):
+            ctx.run(**request)
+    # Another display, or the same one after a refresh, sends a new event with another revision.
+    if name == "create":
+        request = {**request, "revision": "0" * 32}
+        with pytest.raises(ValueError, match="^unconfirmed$"):
+            ctx.run(**request)
+    assert len(ctx.writes) == 1
+    ctx.shows_at = 0
+    assert ctx.run(**request) == {"confirmed": True}
+    assert len(ctx.writes) == 1 and not ctx.sent
+
+
+def test_another_event_is_not_held_back_by_an_unseen_one() -> None:
+    ctx, request = changing("create", float("inf"))
+    for title in ("Lunch", "Dinner"):
+        with pytest.raises(ValueError, match="^unconfirmed$"):
+            ctx.run(**{**request, "event": {**DRAFT, "title": title}})
+    assert len(ctx.writes) == 2
+
+
+def test_an_unseen_event_can_be_sent_again_once_ha_has_polled_google() -> None:
+    ctx, request = changing("create", float("inf"))
+    for minutes, writes in ((0, 1), (15, 1), (17, 2)):
+        ctx.card.later[0] = minutes
+        with pytest.raises(ValueError, match="^unconfirmed$"):
+            ctx.run(**request)
+        assert len(ctx.writes) == writes
+
+
+@pytest.mark.parametrize("name", CHANGES)
+def test_a_change_ha_refused_is_not_awaited_and_may_be_sent_again(name: str) -> None:
+    ctx, request = changing(name, 0)
+    ctx.reply = {"id": 1, "type": "result", "success": False, "error": {"code": "failed", "message": "private"}}
+    with pytest.raises(ValueError, match="^unavailable$"):
+        ctx.run(**request)
+    assert ctx.calls[-1][0] != "GET" and not ctx.sent and ctx.took < 0.2
+    ctx.reply = None
+    assert ctx.run(**request) == {"confirmed": True}
+
+
+@pytest.mark.parametrize("name", CHANGES)
+def test_an_unexpected_error_can_follow_a_finished_write(name: str) -> None:
+    ctx, request = changing(name, float("inf"))
+    ctx.reply = {"id": 1, "type": "result", "success": False, "error": {"code": "unknown_error", "message": "private"}}
+    for _ in range(2):
+        with pytest.raises(ValueError, match="^unconfirmed$"):
+            ctx.run(**request)
+    assert len(ctx.writes) == 1
+
+
+def test_an_event_that_arrived_late_can_be_deleted_and_added_again() -> None:
+    ctx, request = changing("create", float("inf"))
+    with pytest.raises(ValueError, match="^unconfirmed$"):
+        ctx.run(**request)
+    late = {**SAVED, "uid": "new"}
+    ctx.events, ctx.after, ctx.delay = [ROW, late], [ROW], 0
+    assert ctx.run(**ctx.request("delete", 1)) == {"confirmed": True}
+    request = ctx.request("create")
+    ctx.shows_at, ctx.after = None, [ROW, {**late, "uid": "newer"}]
+    assert ctx.run(**request) == {"confirmed": True}
+    assert ctx.writes == ["call_service"]
+
+
+def test_a_failed_read_does_not_end_the_wait_but_a_closed_sheet_does() -> None:
+    ctx, request = changing("create", 4)
+    fetch, reads = ctx.fetch, 0
+
+    async def unreliable(entity_id: str, start: str, end: str) -> bytes:
+        nonlocal reads
+        reads += 1
+        if reads == 3:
+            raise CalendarFetchError("transport")
+        return await fetch(entity_id, start, end)
+
+    ctx.fetch = unreliable  # type: ignore[method-assign]
+    assert ctx.run(**request) == {"confirmed": True}
+
+    ctx, request = changing("create", 4)
+    fetch = ctx.fetch
+
+    async def closing(entity_id: str, start: str, end: str) -> bytes:
+        ctx.expire = bool(ctx.writes)
+        return await fetch(entity_id, start, end)
+
+    ctx.fetch = closing  # type: ignore[method-assign]
+    with pytest.raises(ValueError, match="^unconfirmed$"):
+        ctx.run(**request)
+    assert [kind for kind, _ in ctx.calls] == ["GET", "call_service", "GET"]
+    # The change went out all the same, so the next display to ask still only reads.
+    ctx.active, ctx.fetch = True, fetch  # type: ignore[method-assign]
+    ctx.expire = False
+    ctx.shows_at = 0
+    assert ctx.run(**request) == {"confirmed": True}
+    assert len(ctx.writes) == 1

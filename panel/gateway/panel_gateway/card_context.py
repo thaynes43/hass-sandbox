@@ -23,6 +23,18 @@ _SELECTORS = frozenset({
 })
 
 
+class Refused(ValueError):
+    """HA answered that it could not carry out the call. No answer at all is a plain ``unconfirmed``."""
+
+
+def _failure(reply: dict[str, Any]) -> ValueError:
+    """An unexpected error can follow a completed write, so it does not count as an answer."""
+    error = reply.get("error")
+    code = error.get("code") if isinstance(error, dict) else None
+    known = reply.get("success") is False and isinstance(code, str) and code != "unknown_error"
+    return (Refused if known else ValueError)("unconfirmed")
+
+
 @dataclass(frozen=True)
 class CardContext:
     _upstream: Upstream
@@ -122,7 +134,7 @@ class CardContext:
                 "not_supported", "unauthorized", "not_allowed", "unknown_command", "not_found",
             ):
                 raise ValueError("unavailable")
-            raise ValueError("unconfirmed")
+            raise _failure(reply)
         if "result" not in reply or reply["result"] is not None or "error" in reply:
             raise ValueError("unconfirmed")
 
@@ -163,8 +175,10 @@ class CardContext:
             raise ValueError("unconfirmed") from None
         if not self.valid():
             raise ValueError("unconfirmed")
-        if not isinstance(reply, dict) or reply.get("type") != "result" or reply.get("success") is not True:
+        if not isinstance(reply, dict) or reply.get("type") != "result":
             raise ValueError("unconfirmed")
+        if reply.get("success") is not True:
+            raise _failure(reply)
         result = reply.get("result")
         if not isinstance(result, dict) or (response and "response" not in result):
             raise ValueError("unconfirmed")

@@ -76,7 +76,9 @@ left out, not guessed.
 - **Access** depends on the current Home session. Viewers can browse dates
   and see event titles, times and recurrence. Only authorized controllers
   can receive locations, notes and editing options. Each calendar and
-  event determines which actions are available. See the
+  event determines which actions are available. When a change is refused or
+  not seen in the calendar yet, the form stays open with everything typed and a
+  line says which of the two it is. Leaving it reads the dates again. See the
   [gateway rules](../gateway/README.md#calendar-browsing-and-editing).
 
 The panel counts only reported events. An unavailable calendar may have
