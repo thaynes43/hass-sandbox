@@ -20,6 +20,7 @@ from panel_gateway.board_frame import (
     COLOR_TO_CHAR,
     MAX_SOURCE_LEN,
     board_frame,
+    valid_frame,
 )
 from panel_gateway.connected import load_policy, project_view
 from panel_gateway.policy import PolicyError
@@ -85,18 +86,19 @@ def _model(state: str | None = "ok", raw: dict[str, object] | None = None) -> di
 
 def test_every_mapped_code_maps_literally_in_row_major_order() -> None:
     codes = sorted({**CODE_TO_CHAR, **COLOR_TO_CHAR})
-    assert len(codes) == 64
+    assert len(codes) == 65
     flat = (codes * 3)[:CELLS]
     grid = [flat[r * 22:(r + 1) * 22] for r in range(6)]
     expected = "".join({**CODE_TO_CHAR, **COLOR_TO_CHAR}[c] for c in flat)
     assert board_frame(_json(grid)) == expected
-    assert expected.startswith(" ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890!@#$()-+&=;:'\"%,./?abcdefgh")
+    assert expected.startswith(" ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890!@#$()-+&=;:'\"%,./?°abcdefgh")
+    assert valid_frame(expected) and board_frame(_json(grid), strict=True) == expected
 
 
 def test_card_tables_are_mirrored_exactly() -> None:
     assert CODE_TO_CHAR[0] == " " and CODE_TO_CHAR[36] == "0" and CODE_TO_CHAR[27] == "1"
     assert COLOR_TO_CHAR == {63: "a", 64: "b", 65: "c", 66: "d", 67: "e", 68: "f", 69: "g", 70: "h"}
-    assert set(CODE_TO_CHAR) == {*range(43), 44, *range(46, 51), 52, 53, 54, 55, 56, 59, 60}
+    assert set(CODE_TO_CHAR) == {*range(43), 44, *range(46, 51), 52, 53, 54, 55, 56, 59, 60, 62}
 
 
 @pytest.mark.parametrize("raw", [
@@ -125,8 +127,15 @@ def _with(value: object, row: int = 2, col: int = 7) -> list[list[object]]:
     return grid
 
 
-@pytest.mark.parametrize("code", [-1, 43, 45, 51, 57, 58, 61, 62, 71, 99])
-def test_reserved_and_unknown_codes_reject_the_whole_frame(code: int) -> None:
+@pytest.mark.parametrize("code", [43, 45, 51, 57, 58, 61, 71, 99])
+def test_a_code_without_a_tile_is_one_empty_flap(code: int) -> None:
+    frame = board_frame(_json(_with(code)))
+    assert frame is not None and frame == board_frame(_json(_with(0)))
+    assert board_frame(_json(_with(code)), strict=True) is None
+
+
+@pytest.mark.parametrize("code", [-1, 100, 1000])
+def test_a_number_that_is_no_code_rejects_the_whole_frame(code: int) -> None:
     assert board_frame(_json(_with(code))) is None
 
 
@@ -154,7 +163,8 @@ def test_non_string_sources_fail_closed(value: object) -> None:
 
 def test_upstream_retains_only_the_derived_cells() -> None:
     assert upstream_value(KEY, _json(_HI)) == HI_CELLS
-    assert upstream_value(KEY, _json(_with(43))) is None
+    assert upstream_value(KEY, _json(_with(43))) == board_frame(_json(_with(0)))
+    assert upstream_value(KEY, _json(_with(-1))) is None
     assert upstream_value(KEY, _HI) is None
 
 
@@ -195,7 +205,7 @@ def test_frame_needs_an_ok_publisher(state: str | None) -> None:
     dict(_PRIVATE),
     _published(""),
     _published("null"),
-    _published(_json(_with(43))),
+    _published(_json(_with(-1))),
     _published(_json(_HI[:5])),
     _published(_HI),
     {},
@@ -291,7 +301,7 @@ async def test_updates_malformed_frames_and_losses_reach_the_panel() -> None:
             # Unrelated attribute churn keeps the frame.
             ({"c": {BOARD: {"+": {"a": {"queue": [], "creators": []}}}}}, "ok", None),
             # A malformed frame removes the stale value instead of keeping it.
-            ({"c": {BOARD: {"+": {"a": {KEY: _json(_with(62))}}}}}, "ok", None),
+            ({"c": {BOARD: {"+": {"a": {KEY: _json(_with(-1))}}}}}, "ok", None),
             ({"c": {BOARD: {"+": {"a": {KEY: _json(_HI)}}}}}, "ok", HI_CELLS),
             # A removed key removes the value.
             ({"c": {BOARD: {"-": {"a": [KEY]}}}}, "ok", None),

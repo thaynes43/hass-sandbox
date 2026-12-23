@@ -19,7 +19,8 @@ before and after every await:
   has not expired, and HA reports a usable state for its entity.
 
 Demand is dropped on view change (new epoch), disconnect, upstream availability loss,
-generation change or 150 seconds without an admitted media request. A fetch is
+generation change or 150 seconds in which the display neither made an admitted media
+request nor took a part of a running stream (:meth:`CameraGrant.keep`). A fetch is
 refused once its display stops qualifying, even if another display receives the
 same frame. Callers pass only a session object the gateway built, an epoch and
 opaque keys. Entity IDs, URLs and upstream detail stay in this module or the
@@ -67,7 +68,7 @@ from panel_gateway.gateway import Gateway, Session
 
 log = logging.getLogger("panel_gateway.camera_views")
 
-_DEMAND_IDLE_SECONDS: Final = 150.0  # allows for the browser's two-minute idle close
+_DEMAND_IDLE_SECONDS: Final = 150.0  # a display whose release was lost, or that stopped reading
 
 Reason = Literal[
     "not_authorized", "invalid_request", "unknown_camera", "not_in_scope",
@@ -110,6 +111,7 @@ class CameraGrant:
     key: str
     entity_id: str
     _check: Callable[[], bool]
+    _renew: Callable[[], None]
 
     def valid(self) -> bool:
         """Whether the display still qualifies right now. Check before every use."""
@@ -117,6 +119,15 @@ class CameraGrant:
             return self._check()
         except Exception:  # noqa: BLE001 - a fault while checking is a refusal
             return False
+
+    def keep(self) -> None:
+        """The display just took a part of its stream, so it still shows it. Call after each delivery.
+
+        Cameras stay on screen for as long as someone leaves them open. Touch says nothing
+        about that, but a display that still reads its stream does. This never revives a grant.
+        """
+        if self.valid():
+            self._renew()
 
 
 class CameraViews:
@@ -278,7 +289,11 @@ class CameraViews:
                 return False
             return True
 
-        return CameraGrant(name, self._cameras[name], check)
+        def renew() -> None:
+            current = self._demands[session]
+            self._demands[session] = replace(current, expires_at=self._clock() + _DEMAND_IDLE_SECONDS)
+
+        return CameraGrant(name, self._cameras[name], check, renew)
 
     # --- internals ------------------------------------------------------------------
 

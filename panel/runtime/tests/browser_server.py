@@ -530,9 +530,11 @@ async def main() -> None:
                             camera_ready.set()
                         reply.update(cameraAttempts=camera_attempts, cameraGets=camera_gets)
                     if cmd == "video":
-                        assert video_fixture and args[0] in ("stats", "supported", "unsupported", "sample", "end")
+                        assert video_fixture and args[0] in ("stats", "supported", "sound", "unsupported", "sample", "end")
                         if args[0] == "supported":
                             video_codec = b"avc1.64001F\n"
+                        elif args[0] == "sound":
+                            video_codec = b"avc1.64001F,mp4a.40.2\n"
                         elif args[0] == "unsupported":
                             video_codec = b"avc1.ffffff\n"
                         elif args[0] == "sample":
