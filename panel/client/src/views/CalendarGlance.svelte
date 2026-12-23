@@ -58,11 +58,11 @@
   .cal-day { display: grid; flex: none; grid-template-columns: 2.7em minmax(0, 1fr); column-gap: 12px; }
   .cal-day + .cal-day { padding-top: 8px; border-top: 1px solid var(--line); }
   .cal-date { grid-row: 1 / span 64; color: var(--muted); font-size: max(12px, 0.8em); line-height: 1.2; text-align: center; }
-  .cal-date > span { display: block; margin-top: 2px; border-radius: 9px; color: var(--ink); font-size: 1.8em; font-weight: 600; }
+  .cal-date > span { display: block; margin-top: 2px; border-radius: var(--inner); color: var(--ink); font-size: 1.8em; font-weight: 600; }
   .today > span { background: var(--primary); color: var(--on-primary); }
   .cal-row {
     display: grid; grid-column: 2; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 12px;
-    padding: 0.35em 0.6em; border-left: 4px solid var(--calendar-color); border-radius: 3px 8px 8px 3px;
+    padding: 0.35em 0.6em; border-left: 4px solid var(--calendar-color); border-radius: 3px var(--inner) var(--inner) 3px;
     background: color-mix(in srgb, var(--calendar-color) 11%, transparent);
     font-size: max(13px, 0.94em); font-weight: 500; line-height: 1.2; overflow-wrap: anywhere;
   }
