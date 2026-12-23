@@ -362,8 +362,8 @@ const independent = {
   both: ['src/views/Theme.svelte', 'src/views/Diagnostics.svelte'],
   controls: ['src/views/TimerAlarm.svelte', 'src/core/timer-chime.ts'],
 }
-const groupOf = { 'src/views/TimerAlarm.svelte': 'timers', 'src/core/timer-chime.ts': 'chime' }
-const sharedFiles = ['index', 'rolldown-runtime', 'common', 'chime', 'parts', 'timers']
+const groupOf = { 'src/views/TimerAlarm.svelte': 'timers', 'src/core/timer-chime.ts': 'timers' }
+const sharedFiles = ['index', 'rolldown-runtime', 'common', 'timers']
 
 export function checkIndependent(directory, { controls = false } = {}) {
   const manifest = JSON.parse(readFileSync(join(directory, manifestFile), 'utf8'))
