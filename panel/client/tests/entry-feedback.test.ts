@@ -33,8 +33,8 @@ function panel(t: TestContext, item: typeof garage | typeof lock, operations: st
   const grants = [key, other].flatMap(target => operations.map(op => target + '.' + op))
   net.last.push({ ...snapshot('r1', 'home', 1), model: { [key]: item, [other]: item }, grants })
   let seq = 0
-  function change(state: string) {
-    net.last.push({ type: 'diff', epoch: 1, seq: ++seq, changes: { [key]: { ...item, state } }, removed: [] })
+  function change(state: string | null) {
+    net.last.push({ type: 'diff', epoch: 1, seq: ++seq, changes: { [key]: { ...item, state, attributes: state ? item.attributes : {} } }, removed: [] })
   }
   function tile(target = key) {
     const entry = entries.find(row => row.key === target)
@@ -101,6 +101,19 @@ test('externally observed movement pulses only its direction, without granting S
   assert.equal(tile().row?.buttons.find(b => b.current)?.op, 'open_door')
   assert.equal(tile().row?.next?.op, 'close_door')
   assert.deepEqual(commands(), [])
+})
+
+test('loss of a garage reading preserves the row and the result without authorizing a button', t => {
+  const { tile, change, commands, net } = panel(t, garage, ['open_door', 'close_door', 'stop_door'])
+  tile().row?.next?.action?.invoke()
+  change(null)
+  assert.deepEqual(tile().row?.buttons.map(b => b.action?.enabled), [false, false, false])
+  assert.equal(tile().row?.busy, undefined)
+  assert.equal(tile().feedback?.pending, true)
+  net.last.push({ type: 'result', requestId: 'r2', status: 'error' })
+  assert.equal(tile().feedback?.note, 'Not confirmed')
+  assert.equal(tile().row?.next, undefined)
+  assert.equal(commands().length, 1)
 })
 
 test('a jam or unknown reading stops a pending lock pulse without guessing a result', t => {

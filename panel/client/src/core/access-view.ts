@@ -133,7 +133,7 @@ export function accessView(entries: readonly Entry[], now: number): AccessView {
   return { tiles, counts }
 }
 
-/** The sheet keeps controls ahead of sensors, in binding order, through every state change.
+/** The sheet keeps controls ahead of sensors, in their original order, through every state change.
  * The four-lock summary is computed from readings, not the wall's input helpers. */
 export function accessSheet(entries: readonly Entry[], now: number): AccessView {
   const rows = normallyUnlocked(entries)

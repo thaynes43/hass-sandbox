@@ -39,7 +39,11 @@ const doorButtons = [
 // An observed direction can outlive the command or come from another panel.
 // A local Stop takes precedence while both it and the original move are pending.
 export function entryButtons(controls: DeviceControls | undefined, entry: Entry) {
-  if (!controls?.has(entry) || (entry.kind !== 'lock' && entry.attributes.device_class !== 'garage')) return
+  // The gateway omits attributes when a cover is offline. Keep the granted
+  // Home row for failure feedback. ready() still requires a live garage class.
+  const garage = entry.kind === 'cover' && (entry.attributes.device_class === 'garage' ||
+    (entry.group === 'garage' && !entry.state))
+  if (!controls?.has(entry) || (entry.kind !== 'lock' && !garage)) return
   const layout = entry.kind === 'lock' ? lockButtons : doorButtons
   const buttons = layout.map(([op, verb, icon, endpoint, motion]) => ({
     op, verb, icon, current: entry.state === endpoint, moving: entry.state === motion, action: controls.action(entry, op),

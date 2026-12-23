@@ -120,10 +120,14 @@ function tick(): void {
 const grants = (state: ReadOnlySessionState | SessionState) => 'grants' in state && state.grants
 
 session.state.subscribe((state) => {
-  // A month can hold private event details. Discard it even when the model
-  // is unchanged on disconnect and a restarted gateway reuses the epoch.
+  // Calendar details and the garage camera belong to the opening session.
+  // Drop the whole garage sheet before fresh door controls could appear
+  // alongside an expired feed, even if a restarted gateway reuses the epoch.
   if (latestSession && (state.epoch !== latestSession.epoch || state.available !== latestSession.available ||
-    grants(state) !== grants(latestSession)) && detail.get()?.group === 'calendar') detail.set(null)
+    grants(state) !== grants(latestSession))) {
+    const group = detail.get()?.group
+    if (group === 'calendar' || group === 'garage') detail.set(null)
+  }
   latestSession = state
   if (state.model === seenModel && state.viewId === seenViewId) {
     updateHomeView()

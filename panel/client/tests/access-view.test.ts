@@ -438,7 +438,7 @@ test('the complete entry group compares each lock to its own expected state and 
   assert.equal(accessView(entriesOf({ door4: model.door4 }, 'locks'), NOW).counts[0].text, '1 unlocked')
 })
 
-test('garage buttons keep their physical order as the second door starts and stops', () => {
+test('garage buttons keep their display order as the second door starts and stops', () => {
   const at = new Date(NOW - 61 * 60_000).toISOString().replace('.000Z', 'Z')
   const cover = (name: string, state: string) =>
     raw('cover', state, { device_class: 'garage', last_changed: at }, 'garage', name)
