@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import {
-  artCleared, explain, failure, hasArt, isSet, readBoard, readPage, serial, settingsChanges, settingsProblem, settle, SETTINGS, showsAuto, showsSent,
-  type BoardRead, type Setting,
+  artCleared, explain, failure, hasArt, isSet, readBoard, serial, settingsChanges, settingsProblem, settle, showsAuto, showsSent,
+  type BoardField, type BoardRead, type Setting,
 } from '../src/core/board-actions.ts'
 import { BLANK, cellAt, isFrame, layoutText, paint } from '../src/core/board-text.ts'
 
@@ -23,11 +22,7 @@ function raw(board: Record<string, unknown> = {}, patch: Record<string, unknown>
     ...patch,
   }
 }
-function read(board: Record<string, unknown> = {}, patch: Record<string, unknown> = {}): BoardRead {
-  const value = readBoard(raw(board, patch))
-  assert.ok(value)
-  return value
-}
+const read = (board: Record<string, unknown> = {}, patch: Record<string, unknown> = {}): BoardRead => readBoard(raw(board, patch))
 
 test('text is centered, wrapped at words and always a whole frame', () => {
   assert.equal(HELLO.length, 132)
@@ -71,18 +66,12 @@ test('painting changes one cell on the board only', () => {
   assert.equal(cellAt(0, 0, { left: 0, top: 0, width: 0, height: 0 }), -1)
 })
 
-test('a reading missing anything the controls rest on gives none', () => {
+// What a reading holds is the gateway's to check: gateway/tests/test_board_actions.py.
+test('a reading is kept as sent and answers only for the grants it names', () => {
   const good = read()
-  assert.equal(good.can('send'), true)
-  assert.equal(good.can('art'), false)
-  assert.equal(good.autos[0].next, 1800000000000)
-  for (const bad of [null, [], {}, raw({ rev: 'x' }), raw({ sleeping: 'no' }), raw({ manual: undefined }), raw({}, { autos: {} }), raw({}, { autos: [{}] }), raw({}, { grants: null })]) {
-    assert.equal(readBoard(bad), undefined)
-  }
-  assert.equal(read({ frame: 'broken' }).board.frame, undefined)
-  assert.equal(read({}, { library: null }).library, undefined)
-  assert.equal(readPage({ category: 'art', page: 0, pages: 1, items: [{ item: 'raw-id', name: 'x', rating: 0 }] }), undefined)
-  assert.equal(readPage({ category: 'art', page: 0, pages: 1, items: [{ item: token('d'), name: 'x', rating: 0, frame: null, live: false }] })?.items[0].frame, undefined)
+  const { can, ...rest } = good
+  assert.deepEqual(rest, raw())
+  assert.deepEqual(['send', 'library', 'art', 'message', 'schedule'].map(can), [true, true, false, false, false])
 })
 
 test('only a reading that shows the change is success', () => {
@@ -139,9 +128,7 @@ test('discard requires an explicitly empty preview and a working art feed', () =
   const grants = ['send', 'art']
   assert.equal(artCleared(read({}, { grants, art: null })), true)
   assert.equal(artCleared(read({}, { grants: ['send'], art: null })), false)
-  for (const art of [undefined, {}, { token: token('d'), subject: 'kite', frame: HELLO }]) {
-    assert.equal(artCleared(read({}, { grants, art })), false)
-  }
+  assert.equal(artCleared(read({}, { grants, art: { token: token('d'), subject: 'kite', frame: HELLO } })), false)
 })
 
 test('a failed repeat send stays unconfirmed while the old manual message is visible', async () => {
@@ -218,15 +205,22 @@ test('settings keep to the gateway bounds and send only what changed', () => {
   const [auto] = read().autos
   assert.deepEqual(settingsChanges(auto, { ...auto.settings, ttl_minutes: 5, private: 1 }), { ttl_minutes: 5 })
   assert.deepEqual(settingsChanges(auto, { ...auto.settings, time_list: ['15:00', '07:30'] }), {})
-  assert.equal(settingsProblem(auto.settings), '')
-  const wrong: Record<string, Setting>[] = [{ ttl_minutes: NaN }, { ttl_minutes: 0 }, { ttl_minutes: 1.5 }, { min_stars: 6 }, { time_list: [] }, { time_list: [''] }, { time_list: ['07:30', '07:30'] }, { frequency_min_minutes: 9, frequency_max_minutes: 8 }]
-  for (const bad of wrong) {
-    assert.notEqual(settingsProblem(bad), '', JSON.stringify(bad))
-  }
-  // The gateway's own table: every setting it accepts has a label here with the same bounds.
-  const gateway = readFileSync(new URL('../../gateway/panel_gateway/board_actions.py', import.meta.url), 'utf8')
-  for (const [key, { min, max }] of Object.entries(SETTINGS)) {
-    const bounds = min === undefined ? key === 'time_list' ? '' : 'None' : max === 1440 ? '_MINUTES' : `(${min}, ${max})`
-    assert.ok(gateway.includes(bounds ? `"${key}": ${bounds}` : `"${key}"`), key)
-  }
+  const fields: BoardField[] = [
+    { key: 'time_list', label: 'Show at' },
+    { key: 'low', label: 'Shortest', min: 1, max: 1440, unit: 'min', longest: 'high' },
+    { key: 'high', label: 'Longest', min: 1, max: 1440, unit: 'min' },
+    { key: 'min_stars', label: 'Lowest rating', min: 0, max: 5, unit: 'stars' },
+    { key: 'should_expire', label: 'Leave' },
+  ]
+  const good: Record<string, Setting> = { time_list: ['07:30', '15:00'], low: 1, high: 1440, min_stars: 0, should_expire: true }
+  assert.equal(settingsProblem(fields, good), '')
+  assert.equal(settingsProblem(fields, { ...good, low: 1440 }), '')
+  const wrong: [Record<string, Setting>, string][] = [
+    [{ low: NaN }, 'Shortest must be 1 to 1440'], [{ low: 0 }, 'Shortest must be 1 to 1440'], [{ high: 1.5 }, 'Longest must be 1 to 1440'],
+    [{ min_stars: 6 }, 'Lowest rating must be 0 to 5'], [{ low: 9, high: 8 }, 'Shortest is over the longest'],
+    [{ time_list: [] }, 'Keep at least one time'], [{ time_list: [''] }, 'Each time must be set and different'],
+    [{ time_list: ['07:30', '07:30'] }, 'Each time must be set and different'],
+    [{ time_list: Array.from({ length: 13 }, (_, hour) => String(hour).padStart(2, '0') + ':00') }, 'Keep to 12 times'],
+  ]
+  for (const [patch, problem] of wrong) assert.equal(settingsProblem(fields, { ...good, ...patch }), problem)
 })

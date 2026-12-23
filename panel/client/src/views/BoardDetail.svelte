@@ -34,7 +34,7 @@
   function load() {
     failed = false
     void ask?.({ op: 'read' }).then(raw => {
-      if (open) failed = !(first = readBoard(raw))
+      if (open) first = readBoard(raw)
     }, () => failed = open)
   }
   $effect(() => {

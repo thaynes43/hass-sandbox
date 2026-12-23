@@ -19,12 +19,11 @@ after(() => vite?.close())
 
 const NOW = Date.parse('2031-01-06T17:00:00Z')
 const token = (char: string) => char.repeat(24)
-const auto = (patch: Record<string, unknown>) => ({ auto: 'weather', name: 'Weather', rev: token('c'), on: true, next: NOW / 1000 + 3600, settings: { ttl_minutes: 60 }, ...patch })
+const auto = (patch: Record<string, unknown>) => ({ auto: 'weather', name: 'Weather', rev: token('c'), on: true, next: NOW / 1000 + 3600, settings: { ttl_minutes: 60 }, fields: [{ key: 'ttl_minutes', label: 'Time on the board', min: 1, max: 1440, unit: 'min' }], ...patch })
 function rows(autos: unknown[], locked = false) {
   const read = readBoard({
     board: { rev: token('a'), source: 'clock', frame: null, sleeping: false, manual: false }, library: null, art: null, grants: ['schedule'], autos,
   })
-  assert.ok(read)
   // Drawing the rows never sends anything.
   const { body } = render(Schedule, { props: { read, now: NOW, locked, run: () => assert.fail('sent') } })
   return [...body.matchAll(/<article[\s\S]*?<\/article>/g)].map(([row]) => row)
