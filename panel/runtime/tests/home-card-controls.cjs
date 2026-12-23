@@ -422,6 +422,11 @@ async function calendar(wall) {
     await browser.getByText(/Calendar changed or event already exists/).waitFor()
     assert.deepEqual(calls().slice(3), [{ ...bounds, op: 'delete', source: 'family', revision: selected, confirm: true }])
     assert.equal(await id('calendar-submit').count(), 0)
+    // The refusal hides the open day, so the arrows must load dates again instead of moving that day.
+    await button(browser, 'Next').tap()
+    await id('calendar-day-2028-02-29').waitFor()
+    assert.deepEqual(calls().slice(4), [{ ...read, start: '2028-02-27', end: '2028-04-02' }])
+    assert.equal(await browser.getByText(/Calendar changed or event already exists/).count(), 0)
   })
 }
 
@@ -469,7 +474,8 @@ async function musicLauncher({ id, page }, scope, name) {
   assert.equal(page.frames().length, 1)
 }
 
-// Every control on the front card, with a speaker that answers when the test lets it.
+// Every control on the front card, with a speaker that answers when the test lets it. This takes a
+// page of its own: a sheet or a timer loads the same code, and a page loads a module only once.
 async function speaker(wall) {
   const { id, page, observed } = wall
   const card = id('group-music')
@@ -502,14 +508,23 @@ async function speaker(wall) {
     // The first touch asks for the code that sends. Hold it back: the knob follows the finger all
     // the same, and of two slides made meanwhile the last one is sent, exactly once.
     let release
-    const held = new Promise(resolve => { release = resolve })
-    const hold = async route => { await held; await route.fallback() }
-    await page.route('**/assets/*.js', hold)
+    const released = new Promise(resolve => { release = resolve })
+    const held = []
+    const hold = async route => {
+      if (route.request().resourceType() !== 'script') return route.fallback()
+      held.push(route.request().url())
+      await released
+      await route.fallback()
+    }
+    await page.route('**/*', hold)
     const box = await slider.boundingBox()
     const reach = async (from, to) => {
       const y = box.y + box.height / 2
       await page.mouse.move(box.x + box.width * from, y)
       await page.mouse.down()
+      // Whatever file it is in, the page asks for it now, and so it does not have it yet.
+      for (let wait = 0; !held.length && wait < 20; wait++) await new Promise(resolve => setTimeout(resolve, 100))
+      assert.ok(held.length, 'the first touch asks for the code that sends')
       await page.mouse.move(box.x + box.width * to, y, { steps: 3 })
       const level = Number(await slider.getAttribute('aria-valuenow'))
       assert.ok(Math.abs(level - 100 * to) <= 3, `the knob is under the finger: ${level} at ${100 * to}`)
@@ -525,7 +540,7 @@ async function speaker(wall) {
       release()
     }
     await card.locator('[data-testid="volume-slider"][aria-busy="true"]').waitFor()
-    await page.unroute('**/assets/*.js', hold)
+    await page.unroute('**/*', hold)
     for (let wait = 0; !writes.length && wait < 20; wait++) await new Promise(resolve => setTimeout(resolve, 100))
     assert.deepEqual(writes, [{ op: 'volume', player: player.id, revision: '1'.repeat(32), percent }])
     assert.equal(await slider.getAttribute('aria-valuenow'), String(percent))
@@ -633,8 +648,7 @@ async function homeCards(wall, spectator, send) {
   await lateNotice(wall, send)
   await movies(wall)
   await calendar(wall)
-  await speaker(wall)
   await music(wall)
 }
 
-module.exports = { homeCards, musicRoot }
+module.exports = { homeCards, musicRoot, speaker }

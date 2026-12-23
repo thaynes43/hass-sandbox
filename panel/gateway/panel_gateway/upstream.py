@@ -168,6 +168,7 @@ class UpstreamError(Exception):
 _Observation = tuple[int, str | None, Mapping[str, str], Mapping[str, object], bool]
 _EMPTY: Mapping[str, object] = {}
 _Forecast = tuple[str, str]  # weather entity, and sun, daily or hourly
+_KEPT_FORECAST = 900.0  # as old as a calendar reading may get
 Reading = tuple[str, int | None]  # a state, and when HA last changed it
 
 
@@ -295,6 +296,7 @@ class Upstream:
         # one for the sun. Each stands alone: HA may refuse, delay or never answer it, and
         # neither the entity subscription nor a snapshot ever waits for it.
         self._fc_kinds = ("sun", "daily", "hourly") if weather_extras else ("daily",)
+        self._fc_kept: dict[_Forecast, tuple[float, Any]] = {}  # the last rows, from when nobody read them any more
         self._fc_subs: dict[_Forecast, int] = {}  # subscriptions on the current connection, including pending removals
         self._fc_ids: dict[int, _Forecast] = {}  # subscription id -> forecast for messages we still accept
         self._fc_unsupported: set[_Forecast] = set()  # HA refused it during its current period of eligibility
@@ -364,7 +366,7 @@ class Upstream:
         self._forecast_demand = forecasts
         changed = False
         for eid in dropped:
-            changed |= self._drop_forecast(eid)
+            changed |= self._drop_forecast(eid, keep=True)
         if changed:
             self._notify()
         self._scope_version += 1
@@ -786,8 +788,8 @@ class Upstream:
                 else:
                     continue
                 after = self._forecast_wanted()
-                for eid in before - after:
-                    self._drop_forecast(eid)
+                for eid in (before | self._forecast_demand & self.subscribed) - after:
+                    self._drop_forecast(eid, keep=eid not in self.subscribed)
                 if after != before and self._scope_kick is not None:
                     self._scope_kick.set()
                 self._notify()
@@ -918,7 +920,16 @@ class Upstream:
     def _forecast_wanted(self) -> frozenset[str]:
         return frozenset(eid for eid in self._forecast_demand if self._forecast_eligible(eid))
 
-    def _drop_forecast(self, eid: str) -> bool:
+    def forecast(self, eid: str, kind: str) -> Any:
+        """HA's rows, or the last ones of before until HA answers the subscription that replaces theirs."""
+        rows = self._fc_rows[kind].get(eid)
+        kept = self._fc_kept.get((eid, kind))
+        if rows is None and kept and self._forecast_eligible(eid) and self._clock.now() - kept[0] <= _KEPT_FORECAST:
+            return kept[1]
+        return rows
+
+    def _drop_forecast(self, eid: str, *, keep: bool = False) -> bool:
+        """End its forecasts. ``keep`` their rows for a reader that comes back, unless its state is unusable."""
         # Retain the old ID for unsubscribe. Messages for it are invalid immediately,
         # including when demand or a usable state returns before the worker runs.
         had = False
@@ -927,7 +938,12 @@ class Upstream:
             if sub_id is not None:
                 self._fc_ids.pop(sub_id, None)
             self._fc_unsupported.discard((eid, kind))
-            had |= self._fc_rows[kind].pop(eid, None) is not None
+            rows = self._fc_rows[kind].pop(eid, None)
+            had |= rows is not None
+            if not keep:
+                self._fc_kept.pop((eid, kind), None)
+            elif rows is not None:
+                self._fc_kept[eid, kind] = self._clock.now(), rows
         return had
 
     def _reset_forecasts(self) -> bool:
@@ -935,6 +951,7 @@ class Upstream:
         had = any(self._fc_rows.values())
         for rows in self._fc_rows.values():
             rows.clear()
+        self._fc_kept.clear()
         self._fc_subs.clear()
         self._fc_ids.clear()
         self._fc_unsupported.clear()
@@ -1039,16 +1056,18 @@ class Upstream:
                 del self._fc_ids[sub_id]
                 self._fc_subs.pop(held, None)
                 self._fc_unsupported.add(held)
-                if store.pop(eid, None) is not None:
+                kept = self._fc_kept.pop(held, None) is not None
+                if store.pop(eid, None) is not None or kept:
                     self._notify()
             return
         if kind != "event":
             return
         event = msg.get("event")
+        kept = self._fc_kept.pop(held, None) is not None  # HA has answered, whatever it said
         rows = (sun_row(store.get(eid), event) if forecast == "sun"
                 else sanitize_daily(event) if forecast == "daily" else sanitize_hourly(event))
         if rows is None or not self._forecast_eligible(eid):
-            if store.pop(eid, None) is not None:
+            if store.pop(eid, None) is not None or kept:
                 self._notify()
         elif store.get(eid) != rows:
             store[eid] = rows

@@ -45,10 +45,10 @@
     void tick().then(() => document.getElementById(id)?.focus({ preventScroll: true }))
   }
 
-  /** The next or previous day, or the month or range when no day is open. */
+  /** The next or previous day, or the month or range when no day is drawn. A failure hides the open day. */
   function step(direction: number): void {
     if (opened || !direction) return
-    if (!day) void load(moveRange(page, direction as -1 | 1, monthly), monthly)
+    if (!day || failed) void load(moveRange(page, direction as -1 | 1, monthly), monthly)
     else if (days.some(item => item.date === shift(picked, direction))) select(shift(picked, direction))
   }
 

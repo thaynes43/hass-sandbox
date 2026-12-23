@@ -33,9 +33,8 @@ test('Home, the chime and the sheets group apart, leaving rooms, the ring, Theme
   for (const file of ['core/theme-choices.ts', 'views/Facts.svelte']) assert.equal(groupOf(file), 'common', file)
   for (const file of ['core/timer-facts.ts', 'views/device-press.ts']) assert.equal(groupOf(file), 'parts', file)
   // Home draws the speaker's controls by itself. What they do waits for a touch, and brings no sheet.
-  for (const file of ['core/music-rest.ts', 'views/MusicTile.svelte', 'views/MusicDeck.svelte', 'views/VolumeSlider.svelte', 'views/MusicLaunch.svelte']) {
-    assert.equal(groupOf(file), 'music', file)
-  }
+  // Every display with grants draws them, so they are packed with Home and not in a file of their own.
+  assert.match(readFileSync(join(import.meta.dirname, '..', 'src', 'views', 'MusicGlance.svelte'), 'utf8'), /^ {2}import MusicTile from '\.\/MusicTile\.svelte'$/m)
   for (const name of ['card-actions', 'timer-send', 'timer-actions', 'notice-share', 'notice-tile', 'music-home', 'music-sheet', 'music-volume']) {
     assert.equal(groupOf(`core/${name}.ts`), 'acts', name)
   }

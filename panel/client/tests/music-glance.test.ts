@@ -53,8 +53,8 @@ test('the front card has the launch and every control, on 48px keys, for a displ
   assert.match(deck, /<VolumeSlider/)
   assert.equal(rule(deck, '.deck')['--key'], '48px')
   assert.equal(rule(view('MusicLaunch'), '.launch')['min-height'], '48px')
-  assert.match(source, /\{#if acts && MusicTile\}\{#key entry\.key\}<MusicTile/)
-  // The rows are there before the controls load, so nothing moves when they do.
+  assert.match(source, /\{#if import\.meta\.env\.VITE_PANEL_CONTROLS === '1' && acts\}\{#key entry\.key\}<MusicTile/)
+  // The rows are there for a display with grants.
   assert.match(rule(source, '.acts')['grid-template'], /^minmax\(0, 1fr\) 48px 54px \//)
 })
 

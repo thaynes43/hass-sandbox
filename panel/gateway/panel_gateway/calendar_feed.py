@@ -454,8 +454,14 @@ class CalendarFeed:
         eligible = {entity for entity in self._wanted if self._usable(entity)}
         for entity in self._epochs.keys() - eligible:
             del self._epochs[entity]
-            self._readings.pop(entity, None)
             self._attempts.pop(entity, None)
+        for entity, reading in list(self._readings.items()):
+            # One that nobody reads now is kept for the way back to Home, which always reads again.
+            # ``overlay`` checks its day and age.
+            if reading.generation != self._upstream.generation or not self._upstream.available or (
+                self._upstream.scope_ready(frozenset({entity})) and not self._usable(entity)
+            ):
+                del self._readings[entity]
         for entity in eligible - self._epochs.keys():
             self._epochs[entity] = object()
         self._wake.set()

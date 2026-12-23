@@ -93,12 +93,10 @@ export const chunkGroups = [
   // when a sheet cannot load. This stands before every other group with a component: Svelte's
   // index names the form fields too, so the first component would take them along.
   { name: 'common', priority: 3, test: new RegExp(`${fields.source}|/src/(core/theme-choices\\.ts|views/Facts\\.svelte)$`) },
-  // What Home loads by itself after it has painted: the running timers and the speaker card.
-  // All of it counts as Home. The sheets draw some of the same parts, which are apart so that
-  // a sheet loads neither card.
+  // What Home loads by itself once a timer runs. It counts as Home. The Timers sheet draws
+  // some of the same parts, which are apart so that it does not load the card.
   { name: 'parts', priority: 3, test: /\/src\/(core\/timer-facts\.ts|views\/device-press\.ts)$/ },
   { name: 'timers', priority: 3, test: views('TimerAlarm') },
-  { name: 'music', priority: 3, test: /\/src\/(core\/music-rest\.ts|views\/(Music(Tile|Deck|Launch)|VolumeSlider)\.svelte)/ },
   // What a press on Home does: it sends and follows the finger. It waits for the first touch.
   { name: 'acts', priority: 3, test: /\/src\/core\/(card-actions|timer-(send|actions)|notice-(share|tile)|music-(home|sheet|volume))\.ts$/ },
   // The styles of all sheets, in one file: apart they are many small ones. A view that a

@@ -7,7 +7,7 @@ const { EventEmitter, once } = require('node:events')
 const { createInterface } = require('node:readline')
 const { setTimeout: delay } = require('node:timers/promises')
 const { chromium } = require('playwright')
-const { homeCards, musicRoot } = require('./home-card-controls.cjs')
+const { homeCards, musicRoot, speaker } = require('./home-card-controls.cjs')
 
 async function bounded(promise, label, timeout = 10_000) {
   let timer
@@ -164,7 +164,6 @@ async function roomTileAlignment(display, room, keys, extra = {}) {
       return {
         split: !!tile.querySelector('.power'),
         controls: [...tile.querySelectorAll('.control')].map(control => control.dataset.testid),
-        iconWidth: glyph.width,
         iconX: glyph.x + glyph.width / 2 - frame.x,
         iconY: glyph.y + glyph.height / 2 - (frame.y + frame.height / 2),
         captionX: text.x - frame.x,
@@ -188,16 +187,9 @@ async function roomTileAlignment(display, room, keys, extra = {}) {
   const reference = tiles[0]
   for (const [index, tile] of tiles.entries()) {
     const label = 'room tile ' + keys[index]
-    // Only a narrow tile with three buttons of its own gives its icon's room to the name.
-    if (tile.width <= 320 && extra[keys[index]]?.length === 3) {
-      assert.equal(tile.iconWidth, 0, label + ' has no icon beside three buttons when narrow')
-      assert.ok(Math.abs(tile.captionX - 14) <= tolerance, label + ' starts its name at the edge inset')
-    } else {
-      assert.ok(tile.iconWidth > 0, label + ' shows its icon')
-      assert.ok(Math.abs(tile.iconX - reference.iconX) <= tolerance, label + ' shares the icon center inset')
-      assert.ok(Math.abs(tile.iconY) <= tolerance, label + ' vertically centers its icon')
-      assert.ok(Math.abs(tile.captionX - reference.captionX) <= tolerance, label + ' shares the caption inset')
-    }
+    assert.ok(Math.abs(tile.iconX - reference.iconX) <= tolerance, label + ' shares the icon center inset')
+    assert.ok(Math.abs(tile.iconY) <= tolerance, label + ' vertically centers its icon')
+    assert.ok(Math.abs(tile.captionX - reference.captionX) <= tolerance, label + ' shares the caption inset')
     assert.ok(Math.abs(tile.captionY) <= tolerance, label + ' vertically centers the label and status')
     const controls = (extra[keys[index]] ?? []).map(id => 'entry-' + keys[index] + '-' + id)
     assert.deepEqual(tile.controls, controls, label + ' offers exactly the controls the display may use, in order')
@@ -425,6 +417,14 @@ async function photoPlayback(wall, spectator, send) {
 
 async function check(browser, fixture, send) {
   const { origin, controls: { room, otherRoom, entity, key, otherKey, ungrantedKey, wallAgent, spectatorAgent, shade, thermostat, fan, media, entries } } = fixture
+  // The speaker card is untouched only on a page that has done nothing else yet.
+  const untouched = await display(browser, origin, wallAgent, true)
+  try {
+    await speaker(untouched)
+    untouched.observed.audit()
+  } finally {
+    await untouched.context.close()
+  }
   const wall = await display(browser, origin, wallAgent, true)
   const onTile = { [shade.key]: ['shade_open', 'shade_stop', 'shade_close'] }
   let spectator

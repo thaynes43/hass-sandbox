@@ -284,14 +284,6 @@ function nestedView(file, node, parents, component) {
         value('asking') === '$derived(rows.find(row=>name(row)===asked))' && method('ask').some(step => compact(step.getText()).startsWith(
       "voidimport('./MovieDismiss.svelte').then(module=>Dismiss=module.default,"))) return MOVIE_DISMISS
   }
-  // The same rule as the ring: only the controls build loads it, for a display with grants.
-  if (file === MUSIC_GLANCE && branches.at(-1) === 'acts&&MusicTile') {
-    const source = component.scripts[0].statements.filter(ts.isExpressionStatement).map(step => compact(step.getText()))
-    if (source.some(step => step.startsWith(
-      "$effect(()=>{if(import.meta.env.VITE_PANEL_CONTROLS==='1'&&acts&&!MusicTile&&entry){voidimport('./MusicTile.svelte').then(module=>MusicTile=module.default,",
-    )) && source.some(step => step.startsWith("$effect.pre(()=>{if(import.meta.env.VITE_PANEL_CONTROLS==='1'&&") &&
-      step.includes("acts='grants'in$live&&Array.isArray($live.grants)&&$live.grants.length>0"))) return MUSIC_TILE
-  }
   // Music Assistant covers the page. Only its launch button hands over the view and the address.
   if (file === APP && branches.at(-1) === '$assistant' && text(node) === '<View{url}/>' &&
       parents.some(parent => parent.type === 'Fragment' &&
@@ -389,6 +381,18 @@ function musicFrame(component, node, parents) {
       '<iframe title="Music Assistant" sandbox="allow-scripts allow-same-origin allow-forms" referrerpolicy="no-referrer" src={url}></iframe>'
 }
 
+// The speaker's controls on Home. Only the controls build has them, and only a display with grants draws them.
+function speakerControls(node, parents, component) {
+  const gate = parents.findLast(parent => parent.type === 'IfBlock')
+  const steps = component.scripts[0].statements.filter(ts.isExpressionStatement).map(step => compact(step.getText()))
+  return !!gate && parents.includes(gate.consequent) &&
+    compact(component.source.slice(gate.test.start, gate.test.end)) === "import.meta.env.VITE_PANEL_CONTROLS==='1'&&acts" &&
+    component.source.match(/\bacts = /g)?.length === 2 &&
+    compact(variable(component.scripts[0], 'acts')?.getText() ?? '') === '$state.raw(false)' &&
+    steps.some(step => step.startsWith("$effect.pre(()=>{if(import.meta.env.VITE_PANEL_CONTROLS==='1'&&") &&
+      step.includes("acts='grants'in$live&&Array.isArray($live.grants)&&$live.grants.length>0"))
+}
+
 // The address in that frame starts as the launcher the gateway sent on a live read.
 // It opens on a tap of the one launch button, and nothing else can fill the layer.
 function inspectMusicLaunch(components, scripts, complain) {
@@ -436,6 +440,7 @@ function inspectHome(files, components, scripts, report) {
   let homeSlots = 0
   let videoSlots = 0
   let musicSlots = 0
+  let musicTiles = 0
   let musicFrames = 0
 
   const registry = scripts.get(REGISTRY)
@@ -562,7 +567,7 @@ function inspectHome(files, components, scripts, report) {
         const imported = imports.get(node.name)
         const lazyDetail = file === DETAIL ? lazyDetails.get(node.name) : undefined
         if ((file === APP && node.name === 'Theme') || (file === BOARD && node.name === 'Studio') || (file === COUNTDOWN_SETTINGS && node.name === 'CountdownEditor') ||
-            (file === GROUP && node.name === 'TimerAlarm') || (file === MUSIC_GLANCE && node.name === 'MusicTile') ||
+            (file === GROUP && node.name === 'TimerAlarm') ||
             (file === APP && node.name === 'View') ||
             (file === MOVIE_GLANCE && node.name === 'Dismiss') || (file === ACCESS && node.name === 'CameraDetail')) {
           const target = nestedView(file, node, parents, component)
@@ -578,6 +583,10 @@ function inspectHome(files, components, scripts, report) {
         } else if (imported?.endsWith('.svelte')) {
           visit(imported)
           if (imported === SLOT) inspectSlot(file, node, parents, component)
+          if (imported === MUSIC_TILE || (file === MUSIC_GLANCE && node.name === 'MusicTile')) {
+            if (file === MUSIC_GLANCE && imported === MUSIC_TILE && musicTiles === 0 && speakerControls(node, parents, component)) musicTiles += 1
+            else complain(file, 'MusicTile must mount once, in the controls build and for a display with grants')
+          }
           if (imported === MUSIC_CONTROLS) {
             const gate = parents.findLast(parent => parent.type === 'IfBlock')
             if (file === NOW_PLAYING && gate?.consequent.nodes.includes(node) &&
@@ -629,7 +638,7 @@ function inspectHome(files, components, scripts, report) {
   for (const template of homeTemplates) {
     if (!visited.has(template)) complain(template, 'missing reachable template coverage')
   }
-  if (musicSlots !== 1 || musicFrames !== 1) complain(MUSIC_ASSISTANT, 'missing or duplicate music launcher coverage')
+  if (musicSlots !== 1 || musicTiles !== 1 || musicFrames !== 1) complain(MUSIC_ASSISTANT, 'missing or duplicate music launcher coverage')
   inspectMusicLaunch(components, scripts, complain)
   if (videoSlots !== 1) complain(CAMERA, 'missing camera wall video coverage')
   inspectCameraVideoSource(scripts.get(CAMERA_DRIVER), components.get(CAMERA_VIDEO), complain)

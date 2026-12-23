@@ -50,11 +50,11 @@
     return sender?.press(({ share }) => act(share(epoch)), () => tileEpoch() === epoch)
   }
 
-  function choose(to = slide): void {
+  function choose(to = slide, alone?: boolean): void {
     if (!card || !to?.notice) return
     hold = { key: card.entry.key, id: to.id, until: Date.now() + HOLD_MS }
     // The card keeps its own place, so a turn that is not shared needs no message.
-    void share((tile) => tile.show(to.notice!))
+    if (!alone) void share((tile) => tile.show(to.notice!))
   }
 
   function play(): void {
@@ -70,7 +70,8 @@
     const to = event.detail ? aim : slide
     const { key } = to ?? slide!
     if (!to) {
-      choose()
+      // Held on this display alone, so nothing stays paused elsewhere once it is dismissed.
+      choose(slide, true)
       note = { key, text: 'This one just came up. Tap again to dismiss it.' }
       return
     }
