@@ -286,3 +286,64 @@ def test_ambiguous_failure_has_no_details_or_replay() -> None:
     with pytest.raises(ValueError, match="^unconfirmed$"):
         ctx.request(**body)
     assert len(ctx.calls) == 2
+
+
+@pytest.mark.parametrize("prompt", [
+    "Sky " * 258 + "\n" + "Wind " * 352 + "🌞",  # 1032-unit first line, 2795 units total.
+    " " + "Sky " * 1023 + "🌞\n",  # 4096 UTF-16 units including outer whitespace.
+])
+def test_long_published_prompt_survives_edit_and_generation(prompt: str) -> None:
+    ctx = Context()
+    ctx.items[0]["image_prompt"] = prompt
+    body = ctx.edit()
+    assert body["draft"]["prompt"] == prompt
+    assert ctx.request(**body) == {"requested": True}
+    assert ctx.calls[-1][1]["image_prompt"] == prompt
+    assert ctx.request(**(ctx.edit("generate") | {"prompt": prompt})) == {"requested": True}
+    assert ctx.calls[-1] == ("generate_image", {"id": UID, "prompt": prompt})
+
+
+@pytest.mark.parametrize("unsafe", [
+    "https://example.invalid", "/path", "&#60;", "sensor.sample", "token=sample",
+    "x" * 40, "\x00", "\r", "\ud800", "192.0.2.1",
+])
+def test_long_lines_preserve_the_whole_plain_text_policy(unsafe: str) -> None:
+    ctx = Context()
+    prompt = "Sky " * 255 + "  " + unsafe + " clouds"
+    body = ctx.edit()
+    body["draft"]["prompt"] = prompt
+    with pytest.raises(ValueError, match="^rejected$"):
+        ctx.request(**body)
+    ctx.items[0]["image_prompt"] = prompt
+    with pytest.raises(ValueError, match="^unavailable$"):
+        ctx.read()
+    assert not ctx.calls
+
+
+@pytest.mark.parametrize("op", ["edit", "generate", "delete"])
+def test_oversized_publisher_prompt_protects_only_that_row(op: str) -> None:
+    ctx = Context()
+    ctx.items.append(entry(OTHER))
+    ctx.items[0]["image_prompt"] = "🌞" * 2048 + "!"
+    model = ctx.read()
+    locked, other = model["rows"]
+    assert locked["promptTooLong"] and locked["draft"]["prompt"] == ""
+    assert "🌞" not in json.dumps(model, ensure_ascii=False)
+    with pytest.raises(ValueError, match="^rejected$"):
+        ctx.request(**ctx.edit(op))
+    assert not ctx.calls
+    assert ctx.request(
+        op="edit", revision=model["revision"], key=other["key"],
+        draft=dict(other["draft"], title="Editable"),
+    ) == {"requested": True}
+    assert ctx.calls[-1][1]["id"] == OTHER
+
+
+@pytest.mark.parametrize("op", ["edit", "generate"])
+def test_editor_rejects_over_limit_utf16_even_in_generation(op: str) -> None:
+    ctx = Context()
+    body = ctx.edit(op)
+    (body if op == "generate" else body["draft"])["prompt"] = "🌞" * 2048 + "!"
+    with pytest.raises(ValueError, match="^rejected$"):
+        ctx.request(**body)
+    assert not ctx.calls

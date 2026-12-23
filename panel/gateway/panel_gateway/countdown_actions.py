@@ -12,11 +12,12 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from html import unescape
 from typing import Any, Protocol
 
 from panel_gateway.art_reference import art_revision, countdown_art
 from panel_gateway.photo_reference import REVISION, photo_revision
-from panel_gateway.summaries import _INTERNAL_NAME, _NOTICE_ID, _plain
+from panel_gateway.summaries import _INTERNAL_NAME, _NOTICE_ID, _UNSAFE_TEXT
 
 _SENSOR = "sensor.countdown_status"
 _RELAY = ("script", "countdown_relay")
@@ -27,6 +28,7 @@ SERVICES: frozenset[tuple[str, str]] = frozenset({_RELAY})
 TARGETS: frozenset[str] = frozenset()
 
 _MAX_ROWS = 100
+_PROMPT_LIMIT = 4096  # UTF-16 units, matching the editor textarea.
 _ID = re.compile(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}")
 _MINUTE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}")
 _COLOR = re.compile(r"#[a-fA-F0-9]{6}")
@@ -75,25 +77,28 @@ def _integer(value: object, low: int, high: int, *, published: bool = False) -> 
     return value
 
 
+def _too_long(value: str, limit: int) -> bool:
+    return len(value) > limit or len(value.encode("utf-16-le")) > 2 * limit
+
+
 def _text(value: object, limit: int, *, required: bool = False, multiline: bool = False) -> str:
     if not isinstance(value, str) or len(value) > limit:
         raise ValueError("rejected")
-    # The prompt is a textarea. Preserve embedded line breaks, with the same
-    # plain-text policy as Home on each line.
-    try:
-        for line in value.split("\n") if multiline else [value]:
-            _plain(line, optional=True)
-    except ValueError:
-        raise ValueError("rejected") from None
+    # Use Home's plain-text checks without its shorter summary line limit.
+    # Scan whole lines so links or encoded markup cannot straddle a chunk.
+    plain = value.replace("\n", " ") if multiline else value
     if (
         (required and not value.strip())
-        or len(value.encode("utf-16-le")) > 2 * limit
+        or not plain.isprintable()
+        or _too_long(value, limit)
+        or _UNSAFE_TEXT.search(plain)
+        or unescape(plain) != plain
         or _INTERNAL_NAME.search(value)
         or _NOTICE_ID.search(value)
         or _SENSITIVE.search(value)
     ):
         raise ValueError("rejected")
-    return value.strip()
+    return value if multiline else value.strip()
 
 
 def _minute(value: object) -> str:
@@ -136,7 +141,7 @@ def _draft(value: object, *, published: bool) -> dict[str, Any]:
         "title": _text(value.get("title"), 80, required=True),
         "subtitle": _text(value.get("subtitle", ""), 120),
         "target": _minute(target),
-        "prompt": _text(value.get("image_prompt" if published else "prompt"), 1024, multiline=True),
+        "prompt": _text(value.get("image_prompt" if published else "prompt"), _PROMPT_LIMIT, multiline=True),
         "style": _style(value.get("text_style" if published else "style"), published=published),
     }
 
@@ -189,11 +194,17 @@ def _snapshot(ctx: CardContext) -> _Snapshot:
         if not isinstance(text, str) or not re.fullmatch(r"(?:NOW|[0-9]{1,7}D [0-9]{1,2}H [0-9]{1,2}M)?", text):
             raise ValueError("unavailable")
         remaining.append(text)
-        draft = _draft(item, published=True)
+        # The publisher does not cap its textarea. Keep an oversized row
+        # visible, but withhold its text and omit the key from all write targets.
+        prompt = item["image_prompt"]
+        oversized = isinstance(prompt, str) and _too_long(prompt, _PROMPT_LIMIT)
+        draft = _draft({**item, "image_prompt": ""} if oversized else item, published=True)
         art = art_revision(countdown_art(item)) if item.get("image_url") == f"/local/countdown/images/{uid}.png" else None
         key = photo_revision("countdown-row:" + uid)
-        ids[key] = uid
+        if not oversized:
+            ids[key] = uid
         rows.append({
+            **({"promptTooLong": True} if oversized else {}),
             "key": key, "draft": draft, "generating": generating, "art": art,
             "expired": item.get("countdown_text") == "",
         })
@@ -235,7 +246,7 @@ def _command(snapshot: _Snapshot, body: dict[str, Any]) -> tuple[str, dict[str, 
                 raise ValueError("rejected")
             return "delete_countdown", payload
         if op == "generate":
-            payload["prompt"] = _text(body["prompt"], 1024, required=True, multiline=True)
+            payload["prompt"] = _text(body["prompt"], _PROMPT_LIMIT, required=True, multiline=True)
             return "generate_image", payload
 
     draft = _draft(body["draft"], published=False)
@@ -243,7 +254,7 @@ def _command(snapshot: _Snapshot, body: dict[str, Any]) -> tuple[str, dict[str, 
         if not model["canAdd"] or type(body["generate"]) is not bool:
             raise ValueError("rejected")
         if body["generate"]:
-            if not draft["prompt"]:
+            if not draft["prompt"].strip():
                 raise ValueError("rejected")
             payload["auto_generate"] = True
     elif draft == row["draft"]:
