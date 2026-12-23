@@ -85,7 +85,7 @@ additional events. All test events are made up.
 - Calendar matches each forecast to its date in the week view. A day without a
   forecast keeps its usual date heading. Multiple sources retain their labels.
 - Movies shows up to 20 distinct releases per category from theaters, the movie and show libraries
-  and upcoming releases. Home pairs up to three titles with their posters.
+  and upcoming releases. Home pairs up to four titles with their posters.
   Select a category or page with the arrows or a horizontal swipe. Tap a
   poster for its details or All for the catalog. On an authorized display,
   Like marks a favorite, Dismiss asks for confirmation and Hidden titles
@@ -269,7 +269,7 @@ as the banks. Missing readings keep their place as unknown or unavailable.
 Rooms without matching facts keep their summary of available readings.
 Rooms and details slide up from the bottom and leave a shaded margin at
 the top and sides. Drag down from the handle or empty, non-scrolling space,
-tap the margin or X, or press Escape to dismiss one layer. Closing a nested
+tap the margin or × Close, or press Escape to dismiss one layer. Closing a nested
 detail preserves room scroll and focus. The header and room dock stay inactive
 behind a sheet. Reduced motion skips the slide. CCTV keeps its full-screen wall.
 The gateway serves one view at a time.

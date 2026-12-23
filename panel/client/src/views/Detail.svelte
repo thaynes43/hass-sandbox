@@ -124,7 +124,7 @@
   const title = $derived(homeGroup === 'calendar' ? 'Family Calendar' : $detail?.title)
 </script>
 
-<div class="detail" class:cctv bind:this={sheetNode} role="dialog" aria-modal={cctv ? 'true' : undefined} aria-label={title} data-testid="detail" data-entry={$detail?.key ? entries[0]?.kind : undefined}>
+<div class="detail" class:cinema={homeGroup === 'movies'} class:cctv bind:this={sheetNode} role="dialog" aria-modal={cctv ? 'true' : undefined} aria-label={title} data-testid="detail" data-entry={$detail?.key ? entries[0]?.kind : undefined}>
   {#if cctv}
     <button type="button" class="exit-cctv" id="detail-back" aria-label="Back to Home" data-testid="back" onclick={() => detail.set(null)}>
       <Icon name="home" />
@@ -132,15 +132,14 @@
   {:else}
     <button type="button" class="sheet-handle" data-sheet-handle data-sheet-close aria-label="Dismiss details"><span></span></button>
     <div class="line">
-      <button type="button" class="chip" id="detail-back" data-testid="back" data-sheet-close>
-        <Icon name="back" />{$view.viewId === 'home' ? 'Back to Home' : 'Back to room'}
+      <button type="button" class="chip close" id="detail-back" data-testid="back" data-sheet-close>
+        <Icon name="close" />Close
       </button>
-      {#if instrument}<h1 class="grow ell">{$route.label}</h1>{:else}<h1 class="grow ell">{title}</h1>{/if}
+      {#if instrument}<h1 class="grow ell">{$route.label}</h1>{:else}<h1 class="grow ell">{homeGroup === 'movies' ? 'Media & Movies' : title}</h1>{/if}
       {#if alternate && $view.byGroup[alternate.group]?.length}
         <button type="button" class="chip" data-testid="switch-time" onclick={() => detail.set(alternate)}>{alternate.title}</button>
       {/if}
       {#if !$detail?.key && !['movies', 'photos', 'notifications', 'countdown', 'health', 'board', 'calendar', 'garage', 'locks'].includes(homeGroup ?? '')}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
-      <button type="button" class="chip icon close" aria-label="Close" data-sheet-close>×</button>
     </div>
   {/if}
   {#if PhotoSettings && homeGroup === 'photos' && epoch && epoch === $live.epoch && $live.available && !$live.stale && !$live.denied && $live.phase === 'live'}

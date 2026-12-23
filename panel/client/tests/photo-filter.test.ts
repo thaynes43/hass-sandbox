@@ -212,10 +212,10 @@ test('the card and the detail sheet show the reading with no new control', () =>
   assert.match(exit, /class="exit-cctv" id="detail-back" aria-label="Back to Home"/)
   assert.match(exit, /onclick=\{\(\) => detail\.set\(null\)\}/)
   const buttons = sheet.replace(cameraExit, '').replace(/\{#if alternate && [^}]+\}[^]*?\{\/if\}/, '').match(/<button\b[^]*?<\/button>/g) ?? []
-  assert.equal(buttons.length, 3)
+  assert.equal(buttons.length, 2)
   assert.match(buttons[0], /data-sheet-handle/)
   assert.match(buttons[1], /id="detail-back"/)
-  assert.match(buttons[2], /aria-label="Close"/)
+  assert.match(buttons[1], /<Icon name="close" \/>Close/)
   for (const button of buttons) assert.match(button, /data-sheet-close/)
   for (const source of [factCard, facts]) assert.doesNotMatch(source, /<button\b/)
   // Only Photo needs the filter itself, to retire an image when the album changes.
