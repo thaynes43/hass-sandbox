@@ -2,7 +2,7 @@
   import { onMount, tick, type Snippet } from 'svelte'
   import { sheet } from './sheet.ts'
   import type { DeviceControls } from '../core/device-controls.ts'
-  import Photo from './Photo.svelte'
+  import PhotoGlance from './PhotoGlance.svelte'
   import BoardFrame from './BoardFrame.svelte'
   import FactCard from './FactCard.svelte'
   import { useTimerBoard } from '../core/timer-view.ts'
@@ -192,7 +192,7 @@
           <article class="card"><BoardFrame frame={entry.boardFrame} /></article>
         {/if}
         {#if entry.photoRevision}
-          <article class="card portrait"><span class="photo-frame"><Photo revision={entry.photoRevision} album={entry.photoFilter} /></span></article>
+          <article class="card portrait"><PhotoGlance {entry} /></article>
         {/if}
       {:else}
         <p class="card muted">This is no longer reported.</p>

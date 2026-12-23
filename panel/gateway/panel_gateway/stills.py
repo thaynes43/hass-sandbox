@@ -43,7 +43,7 @@ _TRANSPOSE: dict[int, Image.Transpose] = {
 }
 _SWAPS_AXES = frozenset({5, 6, 7, 8})
 _FORMATS = ("JPEG", "PNG")
-_FILL_RATIO = 11 / 12
+_HAIRLINE = 0.01
 _FALLBACK_RATIO = 0.5  # measured q85 -> q70 size ratio on textured content is ~0.47
 _MAX_PROFILE = 65_536
 _HIGH_BIT_MODES = frozenset({"I", "I;16", "I;16L", "I;16B", "I;16N", "F"})
@@ -237,10 +237,10 @@ def render_still(source: bytes, limits: StillLimits = DEFAULT_LIMITS) -> bytes:
 
 
 def compose_frame(source: bytes, width: int, height: int, limits: StillLimits = DEFAULT_LIMITS) -> bytes:
-    """One photo as a JPEG of exactly ``width`` by ``height``, never stretched and never on bare bars.
+    """One photo as a JPEG of exactly ``width`` by ``height``, always whole and never on bare bars.
 
-    A photo close to the frame's shape fills it and loses at most a twelfth of one side. Any other
-    is shown whole over a blurred, darkened copy of itself, so the display never runs a filter.
+    A photo of another shape lies over a blurred, darkened copy of itself, so the display never
+    runs a filter. Only a rounding gap of a few pixels is closed, by less than a hundredth.
     """
     if not isinstance(source, bytes):
         raise TypeError("source must be bytes")
@@ -250,18 +250,16 @@ def compose_frame(source: bytes, width: int, height: int, limits: StillLimits = 
         raise ValueError(MALFORMED)
 
     def size(w: int, h: int) -> tuple[int, int]:
-        inside, cover = sorted((width / w, height / h))
-        if inside / cover >= _FILL_RATIO:
-            return max(width, round(w * cover)), max(height, round(h * cover))
-        return max(1, min(width, round(w * inside))), max(1, min(height, round(h * inside)))
+        scale = min(width / w, height / h)
+        inside = max(1, round(w * scale)), max(1, round(h * scale))
+        gap = max(1 - inside[0] / width, 1 - inside[1] / height)
+        return (width, height) if gap < _HAIRLINE else inside
 
     photo = _decode(source, limits, size)
-    left, top = (width - photo.width) // 2, (height - photo.height) // 2
-    if photo.width >= width and photo.height >= height:
-        out = photo.crop((-left, -top, width - left, height - top))
-    else:
+    out = photo
+    if photo.size != (width, height):
         out = _backdrop(photo, width, height)
-        out.paste(photo, (left, top))
+        out.paste(photo, ((width - photo.width) // 2, (height - photo.height) // 2))
     for quality in (limits.quality, limits.fallback_quality, limits.floor_quality, 60, 50, 35, 20):
         data = _encode(out, quality)
         if len(data) <= limits.max_output_bytes:

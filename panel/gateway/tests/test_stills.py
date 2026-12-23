@@ -694,16 +694,28 @@ def test_other_shapes_lie_whole_over_a_dark_copy_of_themselves(width: int, heigh
         assert 20 < max(_at(im, x, y)) < 150  # never bare, always behind
 
 
-def test_photo_close_to_the_frame_fills_it_with_a_small_crop() -> None:
-    im = _composed(_bands(1200, 1600))
-    assert all(_strong(im, x, y) for x, y in ((2, 2), (429, 2), (2, 551), (429, 551), (216, 277)))
+def test_photo_of_the_frames_shape_fills_it_and_rounding_leaves_no_hairline() -> None:
+    for width, height in ((426, 568), (426, 566), (425, 568)):
+        im = _composed(_bands(1200, 1600), width, height)
+        assert all(_strong(im, x, y) for x in (1, width // 2, width - 2) for y in (1, height - 2))
+
+
+def test_photo_is_never_cropped_even_when_it_nearly_fits() -> None:
+    source = Image.new("RGB", (1200, 1600), (20, 60, 200))
+    source.paste((230, 230, 40), (0, 0, 40, 1600))
+    source.paste((230, 230, 40), (1160, 0, 1200, 1600))
+    out = io.BytesIO()
+    source.save(out, "JPEG", quality=95)
+    im = _composed(out.getvalue(), 432, 554)  # 3:4 in a frame 4 percent wider
+    edges = [x for x in range(432) if min(_at(im, x, 277)[:2]) > 170]
+    assert min(edges) in range(6, 12) and max(edges) in range(420, 427)  # both marked edges are there
 
 
 @pytest.mark.parametrize("orientation", [6, 8])
 def test_stored_sideways_photo_is_composed_upright(orientation: int) -> None:
     im = _composed(_bands(1600, 1200, orientation))
     assert [_hue(im, 216, y) for y in (60, 277, 500)] == ([0, 1, 2] if orientation == 6 else [2, 1, 0])
-    assert _strong(im, 2, 2) and _strong(im, 429, 551)
+    assert _strong(im, 12, 2) and _strong(im, 419, 551)
 
 
 def test_embedded_color_profile_is_converted_and_a_broken_one_ignored() -> None:

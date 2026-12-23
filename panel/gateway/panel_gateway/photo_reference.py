@@ -74,9 +74,12 @@ def photo_album(attributes: Mapping[str, Mapping[str, object]]) -> tuple[tuple[s
 
 def photo_rail(attributes: Mapping[str, Mapping[str, object]]) -> dict[str, object] | None:
     """The opaque names of the photos around the current one, for a swipe, and its place in the album."""
-    if (album := photo_album(attributes)) is None or (count := len(album[0])) < 2:
+    if (album := photo_album(attributes)) is None:
         return None
     paths, place = album
+    count = len(paths)
+    if count < 2 and PHOTO_OPTIONS_KEY not in attributes.get(PHOTO_PICKER, {}):
+        return None  # there may be others, but nothing here names them
     around = range(count) if count <= 2 * PHOTO_REACH else range(place - PHOTO_REACH, place + PHOTO_REACH + 1)
     return {"photos": [photo_revision(paths[index % count]) for index in around], "place": place + 1, "of": count}
 

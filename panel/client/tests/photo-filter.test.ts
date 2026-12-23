@@ -219,13 +219,10 @@ test('the card and the detail sheet show the reading with no new control', () =>
   assert.match(buttons[1], /<Icon name="close" \/>Close/)
   for (const button of buttons) assert.match(button, /data-sheet-close/)
   for (const source of [factCard, facts]) assert.doesNotMatch(source, /<button\b/)
-  // Only Photo needs the filter itself, to retire an image when the album changes.
-  for (const [source, row] of [[card, 'frame'], [sheet, 'entry']]) {
-    const photo = `<Photo revision={${row}.photoRevision} album={${row}.photoFilter} />`
-    assert.ok(source.includes(photo))
-    assert.doesNotMatch(source.replace(photo, ''), /photoFilter/)
-  }
-  for (const source of [factCard, facts]) assert.doesNotMatch(source, /photoFilter/)
+  // Only the photo card names the filter, beside its picture.
+  assert.ok(card.includes('<PhotoGlance entry={frame} count={entries.length} open={() => tap({ target: null })} />'))
+  assert.ok(sheet.includes('<PhotoGlance {entry} />'))
+  for (const source of [card, sheet, factCard, facts]) assert.doesNotMatch(source, /photoFilter/)
   for (const source of [card, sheet, factCard, facts]) assert.doesNotMatch(source, /<(?:select|input|textarea|a)\b|\{@html/)
 })
 

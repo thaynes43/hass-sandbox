@@ -491,7 +491,9 @@ def test_rail_names_the_near_photos_in_order_and_wraps() -> None:
     }
     small, few = _album(3, 2)
     assert photo_rail(small.attributes) == {"photos": [photo_revision(path) for path in few], "place": 3, "of": 3}
-    assert photo_rail(_album(1, 0)[0].attributes) is None
+    alone, (only,) = _album(1, 0)
+    assert photo_rail(alone.attributes) == {"photos": [photo_revision(only)], "place": 1, "of": 1}
+    assert photo_rail(_album(1, 0, picker=False)[0].attributes) is None
 
 
 def test_rail_without_the_picker_follows_the_fetched_count() -> None:
