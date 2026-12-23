@@ -6,16 +6,19 @@
 </script>
 
 <script lang="ts" generics="Row extends KeyRow">
+  import type { Snippet } from 'svelte'
   import { devicePress } from './device-press.ts'
 
   // The rows of keys that a device offers. Words, order, drawings and what can be pressed come finished from
   // the gateway. This draws them and says what was pressed. Whoever mounts it knows how that is sent.
-  let { rows, of, asked, press: send }: {
+  let { rows, of, asked, drawing, press: send }: {
     rows: readonly Row[]
     /** The device's own name, for the spoken name of a row. */
     of: string
     /** By `op`, or by the key where a row has none: what was asked and is not reported yet. */
     asked?: Partial<Record<string, string>>
+    /** Draws the path of a key that has one. */
+    drawing?: Snippet<[path: string]>
     press(row: Row, value: string, more: Key[2]): void
   } = $props()
   const { press, move, cancel, keyPress, invoke } = devicePress()
@@ -34,7 +37,7 @@
           aria-pressed={on} aria-busy={wanted === value} disabled={more?.off}
           onpointerdown={event => press(event, act)} onpointermove={move} onpointercancel={cancel} onblur={cancel}
           onkeydown={event => keyPress(event, act)} onclick={event => invoke(event, act)}>
-          {#if more?.draw}<svg viewBox="0 0 24 24" aria-hidden="true"><path d={more.draw} /></svg>{/if}{label}
+          {#if more?.draw}{@render drawing?.(more.draw)}{/if}{label}
         </button>
       {/each}
     </div>
@@ -51,5 +54,4 @@
   button[aria-busy='true'] { background: color-mix(in oklab, var(--selected) 55%, var(--high)); color: var(--ink); }
   button:disabled { opacity: .5; }
   button:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
-  svg { flex: none; width: 24px; height: 24px; }
 </style>
