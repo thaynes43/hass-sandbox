@@ -251,7 +251,7 @@ async def main() -> None:
             response.headers["Content-Length"] = str(len(source))
             return response
         if week and (request.path in images or request.path in {
-            "/local/photo-frame/live/5/photo_0001.jpg", "/local/photo-frame/live/5/photo_0002.jpg"
+            f"/local/photo-frame/live/{album}/photo_000{number}.jpg" for album in (5, 6) for number in (1, 2)
         }):
             # Exercise the real reader and thumbnailer, with distinct shapes to prove rotation.
             assert "Authorization" not in request.headers
@@ -681,7 +681,7 @@ async def main() -> None:
                         elif cmd == "week" and args[0] == "new_album":
                             assert week
                             key = PHOTO_FRAME
-                            attrs = {"displaying_filter_name": "Sea & Sky", "image_url": "/local/photo-frame/live/5/photo_0001.jpg"}
+                            attrs = {"displaying_filter_name": "Sea & Sky", "image_url": "/local/photo-frame/live/6/photo_0001.jpg"}
                             records[key]["a"].update(attrs)
                             change = {"a": attrs}
                         elif cmd == "week" and args[0] in ("portrait", "landscape", "no_photo"):
