@@ -213,8 +213,9 @@
 </article>
 
 <style>
-  .device-focus { display: flex; align-items: center; gap: 36px; padding: 4px 12px 12px; color: var(--ink); }
-  section { display: flex; flex: 1; flex-direction: column; gap: 16px; min-width: 0; }
+  .device-focus { display: flex; gap: 36px; padding: 4px 12px 12px; color: var(--ink); }
+  .meter { display: flex; }
+  section { display: flex; flex: 1; flex-direction: column; justify-content: center; gap: 16px; min-width: 0; }
   .reading, .row, .transport { display: flex; align-items: center; gap: 10px; }
   .reading > p { flex: 1; min-width: 0; }
   .reading strong { display: block; font: 500 clamp(36px, 3vw, 52px)/1.1 var(--font); letter-spacing: -.02em; overflow-wrap: anywhere; }
@@ -244,7 +245,7 @@
   .swatches { --track: linear-gradient(to right, #fff, var(--tint)); }
   .window { --slat: 20px; --track: linear-gradient(light-dark(#b9dcf7, #41678a), light-dark(#e6f3fb, #6f94ad)); --fill: repeating-linear-gradient(light-dark(#f4f1ea, #56627a) 0 calc(var(--slat) - 3px), light-dark(#d8d3c7, #465169) 0 var(--slat)); }
   .window.entrance { --slat: 40px; }
-  .thermostat { display: grid; flex: none; place-content: center; justify-items: center; gap: 4px; width: 210px; height: 210px; border: 3px solid var(--line); border-radius: 50%; }
+  .thermostat { display: grid; flex: none; align-self: center; place-content: center; justify-items: center; gap: 4px; width: 210px; height: 210px; border: 3px solid var(--line); border-radius: 50%; }
   .thermostat strong { font: 500 54px/1.1 var(--font); }
   .thermostat strong.missing { font-size: 22px; }
   .told { color: var(--muted); font: 400 17px/22px var(--font); }

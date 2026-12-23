@@ -21,17 +21,17 @@
     /** The value under the finger, then null once it is sent or dropped. */
     ondraft?: (value: number | null) => void
   }
-  // No default values and no bindable: either one would bring Svelte's proxy code into Home.
-  const props: Props = $props()
-  const { level, of, shown, name, text, upright, testid } = $derived(props)
-  const look = $derived(props.look ?? 'fill')
-  const min = $derived(props.min ?? 1)
-  const max = $derived(props.max ?? 100)
+  // Named one by one, with no default values and no bindable: each of those would bring Svelte's
+  // proxy code into Home.
+  const { level, of, shown, name, text, upright, testid, ondraft, look: style, min: least, max: most }: Props = $props()
+  const look = $derived(style ?? 'fill')
+  const min = $derived(least ?? 1)
+  const max = $derived(most ?? 100)
 
   let draft = $state.raw<number | null>(null)
   function preview(value: number | null) {
     draft = value
-    props.ondraft?.(value)
+    ondraft?.(value)
   }
   let edit = $state.raw<{ of: string; source: number; pointer: number | null; invoke(value: number): void } | null>(null)
   const steps = $derived(level?.steps)
@@ -67,6 +67,7 @@
   type On<E> = E & { currentTarget: globalThis.HTMLInputElement }
   function down(event: On<globalThis.PointerEvent>) {
     if (!event.isTrusted || event.button !== 0 || !event.isPrimary) return
+    if (edit) return drop() // a press without a release before it: never send what was half done
     start(event.currentTarget, event.pointerId)
     if (edit) event.currentTarget.setPointerCapture(event.pointerId)
   }
@@ -99,7 +100,7 @@
 
 <style>
   .slide { position: relative; flex: 1 0 auto; height: 64px; overflow: hidden; border-radius: 18px; background: var(--track, var(--high)); }
-  .upright { flex: none; width: 128px; height: 320px; border-radius: 30px; }
+  .upright { flex: none; width: 128px; height: auto; min-height: 320px; border-radius: 30px; }
   i { position: absolute; inset: 0 auto 0 0; width: calc(var(--at) * 100%); background: var(--fill, var(--primary)); }
   .upright > i { inset: auto 0 0; width: auto; height: calc(var(--at) * 100%); }
   /* The bright edge is where the finger goes. */
@@ -120,5 +121,5 @@
   input { position: absolute; z-index: 2; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; touch-action: none; }
   .upright > input { writing-mode: vertical-lr; direction: rtl; }
   .slide:has(:focus-visible) { outline: 3px solid var(--primary); outline-offset: 3px; }
-  @media (max-height: 780px) { .slide { height: 56px; } .upright { width: 112px; height: 250px; } }
+  @media (max-height: 780px) { .slide { height: 56px; } .upright { width: 112px; height: auto; min-height: 250px; } }
 </style>
