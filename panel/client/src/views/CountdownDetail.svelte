@@ -27,7 +27,7 @@
     countdownFace, countdownPin, countdownSheets, countdownStep, countdownTurns, sceneOf,
   } from '../core/countdown-sheet.ts'
   import { countdownScenes } from '../core/countdown-view.ts'
-  import { keyStep, type KeyPress } from '../core/notice-view.ts'
+  import { keyStep, type KeyPress } from '../core/notice-detail.ts'
   import { type Entry } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
 

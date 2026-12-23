@@ -19,7 +19,7 @@
 
   let shown = ''
   const url = $derived.by(() => {
-    shown = (current ? $held.get(revision)?.src ?? (keep && shown) : '') || ''
+    shown = (current && ($held.get(revision)?.src ?? (keep && shown))) || ''
     return shown
   })
 

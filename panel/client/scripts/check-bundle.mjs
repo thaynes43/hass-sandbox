@@ -10,23 +10,24 @@ const defaultPackagedLimit = 150_000
 const manifestFile = '.vite/manifest.json'
 
 /**
- * The files Home asks for only after a tap, an address or a ring, by source or
+ * The files Home asks for only after a tap or at an address, by source or
  * by group. Every other file that Home imports later is counted as Home, with
  * all it needs, because a display loads it untouched: a grant, a reading or a
- * running timer is no tap. Name a file here only when one of those three starts it.
+ * running timer is no tap. The ring's sound counts too, since a running timer loads
+ * it where the sound is on. Name a file here only when one of those two starts it.
  */
 const startedBy = {
   ...Object.fromEntries([
-    'sheet', 'day', 'status', 'media', 'editors', 'src/views/BoardDetail.svelte', 'src/views/BoardStudio.svelte',
+    'sheet', 'day', 'status', 'media', 'board', 'src/views/BoardDetail.svelte', 'src/views/BoardStudio.svelte',
     'src/views/CameraDetail.svelte', 'src/views/CountdownEditor.svelte', 'src/views/PhotoSettings.svelte',
     'src/core/photo-play.ts', 'src/core/notice-share.ts', 'src/views/MovieDismiss.svelte',
-    'src/views/MusicAssistant.svelte', 'music-acts', 'src/core/music-home.ts', 'src/core/music-volume.ts',
+    'src/views/MusicAssistant.svelte', 'acts', 'src/core/music-home.ts', 'src/core/music-volume.ts',
+    'src/core/timer-send.ts',
   ].map((source) => [source, 'a tap on a card'])),
   'src/views/Theme.svelte': 'a tap on the theme button',
   'src/views/Room.svelte': 'the address of a room',
   'src/views/ConnectedRoom.svelte': 'the address of a room',
   'src/views/Diagnostics.svelte': 'its address',
-  'src/core/timer-chime.ts': 'a timer that rings',
 }
 
 class BundleBudgetError extends Error {}
@@ -335,24 +336,27 @@ export function measureBundle(directory) {
 /**
  * Source modules that must load when a sheet's file does not, with the build
  * they are in. Each may load Home and these shared files, and nothing else. A
- * module without a manifest row of its own was merged into another file.
+ * module has a manifest row of its own, or its group in `vite.config.ts` has.
+ * Without either it was merged into another file.
  */
 const independent = {
   both: ['src/views/Theme.svelte', 'src/views/Diagnostics.svelte'],
   controls: ['src/views/TimerAlarm.svelte', 'src/core/timer-chime.ts'],
 }
-const sharedFiles = ['index', 'rolldown-runtime', 'common', 'chime']
+const groupOf = { 'src/views/TimerAlarm.svelte': 'timers', 'src/core/timer-chime.ts': 'chime' }
+const sharedFiles = ['index', 'rolldown-runtime', 'common', 'chime', 'parts', 'timers']
 
 export function checkIndependent(directory, { controls = false } = {}) {
   const manifest = JSON.parse(readFileSync(join(directory, manifestFile), 'utf8'))
   const sources = controls ? [...independent.both, ...independent.controls] : independent.both
   for (const source of sources) {
-    if (!manifest[source]) throw new BundleBudgetError(`${source} has no file of its own`)
-    const needed = new Set([source])
+    const own = manifest[source] ? source : Object.keys(manifest).find((key) => groupOf[source] && manifest[key].name === groupOf[source])
+    if (!own) throw new BundleBudgetError(`${source} has no file of its own`)
+    const needed = new Set([own])
     for (const key of needed) {
       const row = manifest[key]
       if (!row) throw new Error('Missing bundle manifest entry')
-      if (key !== source && !sharedFiles.includes(row.name)) {
+      if (key !== own && !sharedFiles.includes(row.name)) {
         throw new BundleBudgetError(`${source} needs the file "${row.name}", so it fails when that file does`)
       }
       for (const next of row.imports ?? []) needed.add(next)

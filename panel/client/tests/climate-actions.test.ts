@@ -3,7 +3,8 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { afterEach, beforeEach, mock, test } from 'node:test'
 import { compile } from 'svelte/compiler'
 import type { Model } from '../src/core/protocol.ts'
-import { DEFAULT_TIMINGS, PanelSession } from '../src/core/session.ts'
+import { PanelSession } from '../src/core/commands.ts'
+import { DEFAULT_TIMINGS } from '../src/core/session.ts'
 import { MockNet, read } from './helpers.ts'
 import {
   BUTTONS, CLIMATE_VIEW_ID, MAX_TARGET, MIN_GAP, MIN_TARGET, STEP, ZONES, createClimateActions, formatDegrees, setpointOf, type Zone,

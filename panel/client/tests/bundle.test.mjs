@@ -101,6 +101,14 @@ test('Theme, Diagnostics, the chime and the Stop button may not need a sheet fil
     assert.throws(() => check(true), new RegExp(source.replace('.', '\\.') + ' needs the file "sheet"'))
     manifest[source].imports = imports
   }
+  // The timers' file may stand under the name of its group. It may need a sheet no more than before.
+  const { [ring[0]]: alarm } = manifest
+  delete manifest[ring[0]]
+  manifest.timers = { ...alarm, name: 'timers' }
+  assert.deepEqual(check(true), [...views, ...ring])
+  manifest.timers.imports = ['common', 'sheet']
+  assert.throws(() => check(true), /TimerAlarm\.svelte needs the file "sheet"/)
+  manifest.timers.imports = ['common']
   // A sheet reached through a shared file stops them all the same.
   manifest.common.imports.push('sheet')
   assert.throws(() => check(false), /needs the file "sheet"/)

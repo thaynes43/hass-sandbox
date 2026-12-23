@@ -1,6 +1,5 @@
 import type { Slide } from './carousel.ts'
 import { pictures } from './posters.ts'
-import { isModel } from './protocol.ts'
 import { describe, formatClock, type Entry, type Notice as ReportedNotice } from './view-model.ts'
 
 /**
@@ -98,22 +97,8 @@ export function lifetimeText(notice: Notice, now: number): string {
   return `Created ${formatClock(notice.createdAt * 1000, now)} · ${remaining}`
 }
 
-export interface KeyPress {
-  key: string
-  defaultPrevented?: boolean
-  altKey?: boolean
-  ctrlKey?: boolean
-  metaKey?: boolean
-  shiftKey?: boolean
-  target?: unknown
-}
-
-/** The step a key asks for: the plain left and right arrows only, and never while a field is being edited. */
-export function keyStep(event: KeyPress): -1 | 0 | 1 {
+/** The step a key asks for: the plain left and right arrows only. */
+export function arrowStep(event: Partial<globalThis.KeyboardEvent>): -1 | 0 | 1 {
   if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return 0
-  if (isModel(event.target)) {
-    const { tagName, isContentEditable } = event.target
-    if ((typeof tagName === 'string' && /^(?:input|textarea|select)$/i.test(tagName)) || isContentEditable === true) return 0
-  }
   return event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
 }

@@ -521,8 +521,9 @@ time and frames from an earlier socket are ignored. While stale the last model
 stays on screen with controls disabled.
 
 **Builds and permissions.** The default shell uses `ReadOnlyPanelSession`.
-The controls build uses `ConnectedPanelSession` and checks the current view's
-grants before submitting a device command. Diagnostics offers no commands.
+The controls build uses `HomePanelSession`, which keeps the current view's
+grants. `CommandDesk` in `core/commands.ts` checks them before it submits a device
+command. It loads with the first controls that need it. Diagnostics offers no commands.
 
 **Telemetry.** The collector keeps ten integer aggregates on the device for
 Diagnostics (`tapCount`, `tapP95Ms`, `tapMaxMs`, `longTaskCount`,
@@ -625,9 +626,10 @@ Board, calendars and other cards. Each detail loads on demand. `chunkGroups`
 in `vite.config.ts` puts related sheets in one file, because a file per sheet
 compresses worse and takes more requests. The first tap on a sheet loads the
 shared sheet file, that sheet's group and the one file that holds the styles of
-all sheets. Rooms, Diagnostics, Theme, the running timers and the ring keep files
-of their own. The editors use the current wall session and fall back to readings
-on other browsers.
+all sheets. What a press on a card does is in the file `acts`, which the first
+touch loads. Rooms, Diagnostics, Theme, the running timers, the ring and the
+countdown editor keep files of their own. The editors use the current wall session
+and fall back to readings on other browsers.
 The default package ceiling for other callers stays at 150,000 gzip bytes. The CLI accepts
 `--packaged-limit=BYTES` and the Node API accepts
 `checkBundle(directory, { packagedLimit: bytes })`. This setting applies

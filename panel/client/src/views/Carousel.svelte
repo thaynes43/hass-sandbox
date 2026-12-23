@@ -26,7 +26,7 @@
    */
   import { untrack, type Snippet } from 'svelte'
   import { beside, flung, sideOf, type Slide } from '../core/carousel.ts'
-  import { keyStep } from '../core/notice-view.ts'
+  import { arrowStep } from '../core/notice-view.ts'
   import Icon from '../shell/Icon.svelte'
   import { foreground, session, themeOpen } from '../shell/runtime.ts'
 
@@ -206,7 +206,7 @@
     onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}
     onclick={(event) => { if (!event.detail || !moved) tap?.() }}
     onkeydown={(event) => {
-      const step = turns && keyStep(event)
+      const step = turns && arrowStep(event)
       if (!step) return
       event.preventDefault()
       ask(step)
@@ -239,9 +239,9 @@
   .deck-view { position: relative; min-width: 0; min-height: 0; overflow: hidden; touch-action: pan-y; }
   /* The picture answers a touch by following it. */
   .deck-view:active:enabled { transform: none; }
-  .deck-track, .deck-slide { position: absolute; inset: 0; }
-  .deck-track { will-change: transform; }
-  .deck-slide { display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
+  /* A pixel wider on each side than the window, so no edge of a neighbor shows when a width is not whole. */
+  .deck-track { position: absolute; inset: 0 -1px; will-change: transform; }
+  .deck-slide { position: absolute; inset: 0; padding: 0 1px; display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
   .deck-slide > :global(*) { grid-area: 2 / 1; }
   .deck-none, .deck-slide > img { grid-area: 1 / 1; width: 100%; height: 100%; min-height: 0; object-fit: cover; }
   .deck-slide > img { position: relative; }

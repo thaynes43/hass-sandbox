@@ -1,6 +1,6 @@
 <script lang="ts">
   import AccessDetail from '../../src/views/AccessDetail.svelte'
-  import type { PanelSession } from '../../src/core/session.ts'
+  import type { PanelSession } from '../../src/core/commands.ts'
   import type { Readable } from '../../src/core/store.ts'
   import type { Entry } from '../../src/core/view-model.ts'
   import { DEFAULT_LABELS, isEnabled, readAccess, type AccessKind } from './access-control.ts'
