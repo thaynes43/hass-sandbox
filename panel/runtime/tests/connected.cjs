@@ -775,8 +775,15 @@ async function checkMargins({ page, cdp, id, home, slugs, requests }) {
     await touch('touchStart')
     await touch('touchMove', distance / 2)
     await touch('touchMove', distance)
+    // What is behind the sheet comes back as it goes down.
+    const shade = await layer.evaluate(node => {
+      const scrim = document.querySelector('.scrim:not(.under-sheet)')
+      return scrim && [Number(getComputedStyle(scrim).opacity), node.clientHeight, matchMedia('(prefers-reduced-motion: reduce)').matches]
+    })
+    if (shade) assert.ok(Math.abs(shade[0] - (shade[2] ? 1 : 1 - distance / shade[1])) < 0.05, 'the dark background must follow the sheet: ' + shade)
     if (trace) await traceExit(layer, 'touchend', box.y + distance, () => touch('touchEnd'))
     else await touch('touchEnd')
+    if (shade && !trace && distance < 50) await page.waitForFunction(() => getComputedStyle(document.querySelector('.scrim')).opacity === '1')
   }
   const tapOutside = async (layer, side) => {
     const box = await settled(layer)
@@ -2094,7 +2101,16 @@ async function checkWeek(display) {
     assert.ok(photoRequests().some((url) => url.endsWith(`/assets/frame/${revision}-${fit.view.join('x')}`)))
     return fit.source
   }
-  await send('week portrait')
+  // The browser hears of a new photo a moment after the fixture publishes it.
+  const publishPhoto = async (command) => {
+    const before = photoReading?.photoRevision
+    await send(command)
+    for (const end = Date.now() + 5000; !photoReading?.photoRevision || photoReading.photoRevision === before;) {
+      assert.ok(Date.now() < end, `${command} did not reach the browser`)
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+  }
+  await publishPhoto('week portrait')
   const portraitOnCard = await currentFrame('group-photos')
   assert.deepEqual(await photos.boundingBox(), photoCardBefore, 'loading a photo preserves the Home card geometry')
   for (const name of ['Previous', 'Next', 'Pause', 'Play']) {
@@ -2130,7 +2146,7 @@ async function checkWeek(display) {
   assert.equal(photoReading.photoRevision, undefined)
   assert.ok(!requests.some((url) => url.includes('/local/')))
   // A late name for the photo on display needs no new request.
-  await send('week portrait')
+  await publishPhoto('week portrait')
   const samePhoto = await currentFrame('group-photos')
   await send('week photo_rename')
   await photos.getByText(renamedFilter, { exact: true }).waitFor()
@@ -2149,7 +2165,7 @@ async function checkWeek(display) {
   }
   assert.notEqual(await currentFrame('group-photos'), samePhoto)
   assert.equal(photoRequests().length, 7)
-  await send('week new_album')
+  await publishPhoto('week new_album')
   await currentFrame('group-photos')
   await photos.getByText(initialFilter, { exact: true }).waitFor()
   await send('week no_photo')
@@ -2683,12 +2699,12 @@ async function checkWeek(display) {
   const current = lunchReport.schoolDays.filter(row => row.date === date)
   assert.equal(current.length, 2)
   assert.ok(current.every(row => row.status === 'stale'))
-  assert.equal(await menu.getAttribute('data-date'), date)
   // The card's heading names the day the menu is for.
   assert.match(await lunch.getByTestId('lunch-date').innerText(), new RegExp('^(?:Today|Tomorrow|Next) · ' + new Intl.DateTimeFormat('en-US', {
     timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric',
   }).format(new Date(date + 'T12:00:00Z')) + '$'))
   assert.deepEqual(await menu.locator('.lunch-school').allTextContents(), current.map(row => row.title))
+  assert.deepEqual(lunchReport.schoolCard.rows.map(row => row.title), current.map(row => row.title))
   const sections = menu.getByTestId('lunch-school-section')
   const ports = menu.getByTestId('lunch-menu-scroll')
   assert.equal(await sections.count(), 2)
@@ -2834,7 +2850,10 @@ async function checkWeek(display) {
   const schedule = id('group-schedule')
   const scheduleGlance = schedule.getByTestId('schedule-glance')
   const rows = scheduleGlance.getByTestId('schedule-row')
-  const scheduleRow = date => rows.and(scheduleGlance.locator(`[data-date="${date}"]`))
+  // The card has one row for today and one for the next school day, in that order.
+  const scheduleRow = date => rows.nth(scheduleDates.indexOf(date))
+  const monthDay = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' })
+  const dateNames = () => rotationReport?.schoolCard?.rows.map(row => row.title)
   // Republish just before checking Home. The rest of the week test may have crossed New York midnight.
   let { scheduleDates } = await send('week schedule_current')
   const nyDate = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', dateStyle: 'short' })
@@ -2855,7 +2874,9 @@ async function checkWeek(display) {
     { date: next, day: 2, note: '', icons: ['palette'] },
   ]
   assert.deepEqual(rotationReport?.scheduleGlance, expectedSchedule)
-  assert.deepEqual(await rows.evaluateAll(elements => elements.map(el => el.dataset.date)), [today, next])
+  assert.equal(await rows.count(), 2)
+  assert.equal(rotationReport.schoolCard.today, today)
+  assert.deepEqual(dateNames(), [today, next].map(date => monthDay.format(new Date(date))))
   const weekday = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short' })
   assert.match(await scheduleRow(today).innerText(), /\bToday\b/i)
   assert.match(await scheduleRow(next).innerText(), new RegExp(`\\b${weekday.format(new Date(next))}`, 'i'))
@@ -2917,11 +2938,14 @@ async function checkWeek(display) {
   await send('week summer')
   await page.waitForFunction(() => !/Partial/.test(document.querySelector('[data-testid="school-detail"]')?.innerText ?? 'Partial'))
   assert.equal(rotationReport?.state, null)
-  assert.equal(rotationReport?.schoolOut, true)
   assert.deepEqual(rotationReport?.scheduleGlance, expectedSchedule)
+  assert.deepEqual(dateNames(), [today, next].map(date => monthDay.format(new Date(date))))
   await id('back').tap()
   await home()
-  assert.deepEqual(await rows.evaluateAll(elements => elements.map(el => el.dataset.date)), [today, next])
+  assert.equal(await rows.count(), 2)
+  // The season input says so on its own, although the calendar still lists classes today.
+  assert.match(await scheduleRow(today).innerText(), /Today[^]*No school/i)
+  assert.equal(await scheduleRow(today).locator('[data-icon]').count(), 0)
   assert.doesNotMatch(await schedule.innerText(), /Unavailable|not updating/)
   await setPanelTime(page, null)
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { changed, cleanDraft, countdownChannel, newDraft, observed, validDraft } from '../src/core/countdown-editor.ts'
+import { changed, cleanDraft, countdownChannel, newDraft, observed, previewText, validDraft } from '../src/core/countdown-editor.ts'
 
 function countdown(prompt: string) {
   return {
@@ -32,6 +32,16 @@ test('read and edit preserve all 4096 prompt units, including line breaks and ou
   const result = await channel.submit(before, change, async () => {})
   assert.deepEqual(sent, { ...change, draft: next.draft, revision: base.revision })
   assert.equal(result.result, 'saved')
+})
+
+test('the preview counts to the date in the form, by the clock at home', () => {
+  const now = Date.parse('2028-03-01T17:00:30Z') // noon in New York, before the clocks change
+  assert.equal(previewText('2028-03-02T13:05', now), '1D 1H 4M')
+  // After the change the same hour comes one hour sooner.
+  assert.equal(previewText('2028-03-15T12:00', now), '13D 22H 59M')
+  assert.equal(previewText('2028-03-01T12:00', now), 'NOW')
+  assert.equal(previewText('2028-02-20T12:00', now), 'EXPIRED')
+  assert.equal(previewText('', now), '15D 5H 23M')
 })
 
 test('the editor rejects oversized text, control characters and links on long lines', () => {

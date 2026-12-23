@@ -267,6 +267,8 @@ async def main() -> None:
             response.headers["Content-Type"] = "image/jpeg" if ".jpg" in request.path else "image/png"
             response.headers["Content-Length"] = str(len(response.body))
             return response
+        if request.path.startswith("/local/photo-frame/live/"):
+            return connection.respond(404, "")  # a neighbor photo this house does not have
         assert week and request.headers.get("Authorization") == f"Bearer {upstream}"
         response = connection.respond(200, json.dumps(calendar_events(request.path)))
         del response.headers["Content-Type"]

@@ -1,6 +1,6 @@
 import type { Entry } from './view-model.ts'
 import type { Model } from './protocol.ts'
-import { doorMotion, supportsAction, type FeedbackReason, type SessionState } from './session.ts'
+import { stops, supportsAction, type FeedbackReason, type SessionState } from './session.ts'
 import { ROOMS } from './router.ts'
 
 export type Playback = {
@@ -19,6 +19,8 @@ const messages: Record<FeedbackReason, string> = {
   interrupted: 'Interrupted by Stop', rejected: 'Change refused', timeout: 'No confirmation', error: 'Not confirmed',
   disconnected: 'Connection lost', unavailable: 'No confirmation',
 }
+
+export type Handle = { enabled: boolean; pending: boolean; note: string; submit(args: Model): void }
 
 export type Send = (id: string, args: Model) => string | null
 type Target = { entry: Entry; epoch: number; operations: string[]; busy: string[] }
@@ -51,7 +53,7 @@ export function bindGrants(viewId: string, send: Send) {
         if (!/^item_[0-9a-f]{24}$/.test(key) || !Object.hasOwn(state.model, key)) continue
         const operations = allowed.get(key)?.filter(op => supportsAction(viewId, kind, group, op))
         if (!operations?.length) continue
-        // A Stop may be in flight alongside one garage motion. Any change
+        // A Stop may be in flight alongside one garage or shade motion. Any change
         // to that set must invalidate held handles, even while still busy.
         const busy = state.pendingActions.filter(id => id.startsWith(key + '.'))
         const prior = targets.get(key)
@@ -63,12 +65,12 @@ export function bindGrants(viewId: string, send: Send) {
     }
     targets = current
 
-    function handle(entry: Entry, operation: string, valid: boolean) {
+    function handle(entry: Entry, operation: string, valid: boolean): Handle | undefined {
       const target = current.get(entry.key)
       if (!target || target.entry !== entry || !target.operations.includes(operation)) return
       const id = entry.key + '.' + operation
       const pending = state.pendingActions.includes(id)
-      const canInterrupt = operation === 'stop_door' && target.busy.length === 1 && doorMotion(target.busy[0])
+      const canInterrupt = target.busy.length === 1 && stops(operation, target.busy[0])
       const enabled = (!target.busy.length || canInterrupt) && valid
       const note = target.busy.length && !canInterrupt ? '' : state.feedback?.actionId === id ? messages[state.feedback.reason] :
         state.activated === id ? 'Scene activated' : ''

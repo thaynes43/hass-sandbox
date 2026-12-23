@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { bindRoom } from '../src/core/device-controls.ts'
+import { deviceDetails, FAVORITES, kelvin } from '../src/core/device-details.ts'
+import type { Model } from '../src/core/protocol.ts'
+import type { SessionState } from '../src/core/session.ts'
+import { readView } from '../src/core/view-model.ts'
+
+const key = 'item_' + 'a'.repeat(24)
+const room = 'rooms/kitchen-dining'
+const GROUP = { light: 'lights', cover: 'covers', media_player: 'media' } as const
+
+function open(kind: keyof typeof GROUP, state: string | null, details: unknown, ops: string[], viewId = room) {
+  const model: Model = { [key]: { label: 'Fixture', group: viewId === 'home' ? 'music' : GROUP[kind], kind, state, attributes: {}, details } }
+  const entry = readView(viewId, model).entries[0]
+  const calls: [string, Model][] = []
+  const binding = bindRoom(viewId, (id, args) => { calls.push([id.slice(key.length + 1), args]); return 'sent' }, true)
+  const session = {
+    phase: 'live', requestedViewId: viewId, viewId, epoch: 3, seq: 0, model, display: model, available: true, stale: false, denied: false,
+    controlsEnabled: true, pendingActions: [], feedback: null,
+  } as unknown as SessionState
+  const more = deviceDetails(binding.update(session, [entry], ops.map(op => `${key}.${op}`)), entry)
+  return { more, calls }
+}
+
+const controls = ({ more }: ReturnType<typeof open>) =>
+  [more.warmth, more.hue, more.vivid, more.position, more.tilt, more.next, more.previous, more.mute, more.favorite(FAVORITES[0])].filter(Boolean).length
+const LIGHT = { warmth: { min: 2202, max: 6535, value: 2700 }, color: { hue: 219, saturation: 50 } }
+
+test('a control needs both what the device reports and its own grant', () => {
+  assert.equal(controls(open('light', 'on', LIGHT, [])), 0)
+  assert.equal(controls(open('light', 'on', LIGHT, ['set', 'level'])), 0)
+  assert.equal(controls(open('light', 'on', undefined, ['warmth', 'color'])), 0)
+  assert.equal(controls(open('cover', 'open', { position: 40, tilt: 10 }, ['shade_open', 'position'])), 1)
+  assert.equal(controls(open('media_player', 'playing', { next: true, muted: false }, ['next', 'previous', 'mute'])), 2)
+  // A grant for another kind of device never adds a control, and Home has none.
+  assert.equal(controls(open('cover', 'open', LIGHT, ['warmth', 'color'])), 0)
+  assert.equal(controls(open('light', 'on', { position: 40 }, ['position'])), 0)
+  assert.equal(controls(open('media_player', 'playing', { next: true, muted: false }, ['next', 'mute'], 'home')), 0)
+})
+
+test('warmth stays inside the range the light reports and sends the step, never a temperature', () => {
+  const { more, calls } = open('light', 'on', LIGHT, ['warmth'])
+  assert.deepEqual([more.warmth?.min, more.warmth?.max, more.warmth?.value], [5, 90, 14])
+  assert.deepEqual([kelvin(5), kelvin(90), kelvin(14)], [2250, 6500, 2700])
+  more.warmth?.invoke(14)
+  more.warmth?.invoke(30)
+  assert.deepEqual(calls, [['warmth', { step: 30 }]])
+  assert.equal(open('light', 'off', { warmth: { min: 2202, max: 6535 } }, ['warmth']).more.warmth?.value, -1)
+  for (const warmth of [{}, { min: 6500, max: 2200 }, { min: '2200', max: 6500 }, { min: 2200 }, { min: 0, max: 9000 }, null, 3]) {
+    assert.equal(open('light', 'on', { warmth }, ['warmth']).more.warmth, undefined)
+  }
+})
+
+test('a color keeps its strength, a white light starts vivid, and favorites are fixed', () => {
+  const { more, calls } = open('light', 'on', LIGHT, ['color'])
+  assert.deepEqual([more.hue?.value, more.vivid?.value], [44, 3])
+  more.hue?.invoke(10)
+  more.vivid?.invoke(1)
+  more.favorite(FAVORITES[3])?.invoke()
+  assert.deepEqual(calls, [['color', { hue: 10, saturation: 60 }], ['color', { hue: 44, saturation: 20 }], ['color', { hue: 2, saturation: 60 }]])
+  const white = open('light', 'on', { color: {} }, ['color'])
+  assert.equal(white.more.vivid, undefined)
+  white.more.hue?.invoke(5)
+  assert.deepEqual(white.calls, [['color', { hue: 5, saturation: 100 }]])
+  for (const { hue, saturation } of FAVORITES) assert.ok(hue >= 0 && hue < 72 && saturation % 20 === 0)
+})
+
+test('shades and speakers send whole bounded values, and nothing while unavailable', () => {
+  const shade = open('cover', 'open', { position: 40, tilt: 100 }, ['position', 'tilt'])
+  shade.more.position?.invoke(75)
+  shade.more.tilt?.invoke(0)
+  assert.deepEqual(shade.calls, [['position', { percent: 75 }], ['tilt', { percent: 0 }]])
+  for (const position of [-1, 101, 4.5, '40', null, true]) assert.equal(open('cover', 'open', { position }, ['position']).more.position, undefined)
+  const speaker = open('media_player', 'playing', { next: true, previous: true, muted: true }, ['next', 'previous', 'mute'])
+  for (const press of [speaker.more.next, speaker.more.previous, speaker.more.mute]) press?.invoke()
+  assert.deepEqual(speaker.calls, [['next', {}], ['previous', {}], ['mute', { on: false }]])
+  // An idle speaker has no track to skip, but can still be muted.
+  const idle = open('media_player', 'idle', { next: true, muted: false }, ['next', 'mute'])
+  assert.deepEqual([idle.more.next?.enabled, idle.more.mute?.enabled], [false, true])
+  for (const state of [null, 'unavailable']) {
+    const gone = open('cover', state, { position: 40 }, ['position'])
+    gone.more.position?.invoke(75)
+    assert.deepEqual([gone.more.position?.enabled, gone.calls], [false, []])
+  }
+})

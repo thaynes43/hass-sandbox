@@ -1,4 +1,4 @@
-import { civilTime } from './civil.ts'
+import { civilTime, HOME_ZONE } from './civil.ts'
 import { isModel } from './protocol.ts'
 
 export interface CountdownStyle {
@@ -56,6 +56,24 @@ export function newDraft(): Draft {
     title: '', subtitle: '', target: '', prompt: '',
     style: { size: 50, titleSize: 24, color: '#ffd24a', position: 70, titlePosition: 8, shadow: true },
   }
+}
+
+const homeClock = new Intl.DateTimeFormat('en-US', {
+  timeZone: HOME_ZONE, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric',
+})
+/** How far the home clock is ahead of UTC at a moment. */
+function homeOffset(at: number): number {
+  const part = Object.fromEntries(homeClock.formatToParts(at).map(({ type, value }) => [type, +value]))
+  return Date.UTC(part.year, part.month - 1, part.day, part.hour, part.minute) - Math.floor(at / 60_000) * 60_000
+}
+
+/** The time left until a target that is not saved yet, in the publisher's words. */
+export function previewText(target: string, now: number): string {
+  const wall = Date.parse(`${target}Z`)
+  if (Number.isNaN(wall)) return '15D 5H 23M'
+  const left = Math.floor((wall - homeOffset(wall - homeOffset(wall)) - now) / 60_000)
+  if (left < 0) return left > -1440 ? 'NOW' : 'EXPIRED'
+  return `${Math.floor(left / 1440)}D ${Math.floor(left / 60) % 24}H ${left % 60}M`
 }
 
 export function cleanDraft(draft: Draft): Draft {

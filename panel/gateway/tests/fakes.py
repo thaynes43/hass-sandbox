@@ -120,6 +120,8 @@ class MockHA:
         self._ctx = itertools.count(1)
         self.attributes: dict[str, dict[str, Any]] = {}  # initial-event attributes per entity
         self.last_changed: dict[str, Any] = {}  # initial-event top-level ``lc`` per entity
+        self.statistics: dict[str, Any] | None = None  # None: this HA refuses the read
+        self.statistics_reads: list[dict[str, Any]] = []
         self.contexts: dict[str, str] = {e: self.new_context() for e in self.states}
 
     def new_context(self) -> str:
@@ -183,6 +185,9 @@ class MockHA:
                 self._held.append((conn, msg))
             else:
                 self._ack(conn, msg)
+        elif kind == "recorder/statistics_during_period" and self.statistics is not None:
+            self.statistics_reads.append(msg)
+            conn.push({"id": mid, "type": "result", "success": True, "result": self.statistics})
         else:
             conn.push({"id": mid, "type": "result", "success": False})
 

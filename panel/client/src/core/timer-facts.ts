@@ -11,6 +11,9 @@ export interface TimerFacts {
   share: number
 }
 
+/** A timer nobody named is "Timer 3", as in what people say to it. */
+export const timerName = (name: string) => name.replace(/^Kitchen timer (?=\d)/, 'Timer ')
+
 function lengthText(total: number): string {
   if (!(total > 0)) return ''
   if (total < 60) return `${total} sec`

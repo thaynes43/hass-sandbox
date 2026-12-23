@@ -26,6 +26,9 @@
 .home > .detail {
   grid-row: 1 / -1;
 }
+/* A sheet is usually there at once. Say that it is opening only when it is not. */
+.wait { transition: opacity 0s 0.4s; }
+@starting-style { .wait { opacity: 0; } }
 
 /* The compact speaker leaves more height for the forecast and illustrated notice.
  * In column two the countdown has about the shape of its picture, above the school menus. */
@@ -104,7 +107,7 @@
  * for each door or floor. In a short place the icon tile stands beside both lines, at one inset. */
 .fact[data-active='Heating'] { color: var(--warm); }
 .fact[data-active='Cooling'] { color: var(--cool); }
-.fact, .cells > span > :last-child { font-size: 1.08em; font-weight: 500; line-height: 1.2; }
+span.fact, .cells > span > :last-child { font-size: 1.08em; font-weight: 500; line-height: 1.2; }
 .cells > span > :first-child { color: var(--muted); font-size: 0.89em; font-weight: 500; line-height: 1.2; }
 .cells > :is(.tint, .warn, .fail) > span { color: inherit; }
 .cells { display: grid; gap: 6px; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); min-width: 0; }
@@ -117,7 +120,7 @@
   border-radius: var(--inner);
 }
 .cells > span:not(.tint, .warn, .fail) { background: color-mix(in srgb, var(--ink) 6%, transparent); }
-.cells > span > span, .fact, .home .brief:not(:has(> .cells)) .title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cells > span > span, span.fact, .home .brief:not(:has(> .cells)) .title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .home .place > .brief {
   --badge: clamp(26px, 3.4vh, 36px);
   display: grid;
@@ -152,8 +155,11 @@ main {
 .scrim {
   position: fixed;
   inset: 0;
-  z-index: 1;
+  z-index: 3;
   background: #0009;
+  /* Fades with its sheet. A button has no transition with reduced motion. */
+  --press: .19s;
+  transition-property: opacity;
 }
 .scrim:active:enabled { transform: none; }
 .room, .home > .detail, .room > .detail {

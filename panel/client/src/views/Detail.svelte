@@ -66,7 +66,10 @@
       void import('./SchoolDetail.svelte').then(module => SchoolDetail = module.default, () => {})
     }
     if (homeGroup === 'photos' && import.meta.env.VITE_PANEL_CONTROLS === '1') {
-      void import('./PhotoSettings.svelte').then(module => PhotoSettings = module.default, () => {})
+      photoAsking = 'grants' in $live && Array.isArray($live.grants) && $live.grants.length > 0
+      // An answer that hangs must not keep the photo away.
+      setTimeout(() => { photoAsking = false }, 3000)
+      void import('./PhotoSettings.svelte').then(module => PhotoSettings = module.default, () => photoAsking = false)
     }
     if (homeGroup === 'movies') {
       void import('./MovieDetail.svelte').then(module => MovieDetail = module.default, () => movieFailed = true)
@@ -94,7 +97,7 @@
   })
   const instrument = $derived(device && $detail?.key && entries.length === 1 &&
     (entries[0].roomOrder || controls?.has(entries[0])) &&
-    ['light', 'fan', 'cover', 'switch', 'lock', 'climate', 'scene'].includes(entries[0].kind))
+    ['light', 'fan', 'cover', 'switch', 'lock', 'climate', 'scene', 'media_player', 'sensor', 'binary_sensor'].includes(entries[0].kind))
 
   // Both views stay reachable when the other one occupies the shared Home slot.
   const alternate = $derived($detail?.group === 'timers' ? { group: 'countdown', title: 'Countdown' }
@@ -122,6 +125,9 @@
   let CameraDetail = $state.raw<typeof import('./CameraDetail.svelte').default>()
   let SchoolDetail = $state.raw<typeof import('./SchoolDetail.svelte').default>()
   let photoEditorVisible = $state.raw(false)
+  // A display with controls waits for the editor's answer, so the sheet does not change its layout once it is open.
+  let photoAsking = $state.raw(false)
+  const photoLive = $derived(homeGroup === 'photos' && !!epoch && epoch === $live.epoch && $live.available && !$live.stale && !$live.denied && $live.phase === 'live')
   let PhotoSettings = $state.raw<typeof import('./PhotoSettings.svelte').default>()
   let boardFailed = $state.raw(false)
   let movieFailed = $state.raw(false)
@@ -130,7 +136,7 @@
     : homeGroup === 'calendar' ? 'Family Calendar' : $detail?.title)
 </script>
 
-<div class="detail" class:cctv bind:this={sheetNode} role="dialog" aria-modal={cctv ? 'true' : undefined} aria-label={title} data-testid="detail" data-entry={$detail?.key ? entries[0]?.kind : undefined}>
+<div class="detail" class:cctv class:compact={instrument} bind:this={sheetNode} role="dialog" aria-modal={cctv ? 'true' : undefined} aria-label={title} data-testid="detail" data-entry={$detail?.key ? entries[0]?.kind : undefined}>
   {#if cctv}
     <button type="button" class="exit-cctv" id="detail-back" aria-label="Back to Home" data-testid="back" onclick={() => detail.set(null)}>
       <Icon name="home" />
@@ -141,22 +147,23 @@
       <button type="button" class="chip close" id="detail-back" data-testid="back" data-sheet-close>
         <Icon name="close" />Close
       </button>
-      {#if instrument}<h1 class="grow ell">{$route.label}</h1>{:else}<h1 class="grow ell">{title}</h1>{/if}
+      <h1 class="grow ell">{title}</h1>
+      {#if instrument}<span class="muted ell">{$route.label}</span>{/if}
       {#if alternate && $view.byGroup[alternate.group]?.length}
         <button type="button" class="chip" data-testid="switch-time" onclick={() => detail.set(alternate)}>{alternate.title}</button>
       {/if}
-      {#if !$detail?.key && !['movies', 'photos', 'notifications', 'countdown', 'health', 'board', 'calendar', 'garage', 'locks', 'weather', 'music'].includes(homeGroup ?? '')}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
+      {#if !$detail?.key && !['movies', 'photos', 'notifications', 'countdown', 'timers', 'health', 'board', 'calendar', 'garage', 'locks', 'weather', 'music'].includes(homeGroup ?? '')}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
     </div>
   {/if}
-  {#if PhotoSettings && homeGroup === 'photos' && epoch && epoch === $live.epoch && $live.available && !$live.stale && !$live.denied && $live.phase === 'live'}
-    <PhotoSettings {entries} {epoch} visible={photoEditorVisible} show={value => photoEditorVisible = value} />
+  {#if PhotoSettings && photoLive && epoch}
+    <PhotoSettings {entries} {epoch} visible={photoEditorVisible} show={value => { photoEditorVisible = value; photoAsking = false }} />
   {/if}
-  {#if NowPlaying && entries.length === 1 && entries[0].kind === 'media_player' && ($detail?.key || $detail?.group === 'music')}
-    <NowPlaying entry={entries[0]} />
-  {:else if device && instrument}
+  {#if device && instrument}
     <div class="device-sheet" data-testid="detail-{entries[0].key}">
       {@render device(entries[0])}
     </div>
+  {:else if NowPlaying && entries.length === 1 && entries[0].kind === 'media_player' && ($detail?.key || $detail?.group === 'music')}
+    <NowPlaying entry={entries[0]} />
   {:else if homeGroup === 'calendar' && CalendarAgenda}
     <CalendarAgenda {entries} now={$now} weather={$view.byGroup.weather} />
   {:else if BoardDetail && board && !$detail?.boardInfo}
@@ -190,6 +197,8 @@
     <HealthDetail {entries} now={$now} />
   {:else if (homeGroup === 'lunch' || homeGroup === 'schedule') && SchoolDetail}
     <SchoolDetail {entries} now={$now} />
+  {:else if photoAsking && photoLive}
+    <p class="muted wait" role="status">Opening photos…</p>
   {:else if !photoEditorVisible}
     <div class="sheets" class:single={entries.length < 2}>
       {#each entries as entry (entry.key)}
@@ -278,20 +287,22 @@
       display: none;
     }
 
-    .room > .detail:has(> .device-sheet) {
-      width: min(910px, 100% - 12vw);
-      height: min(550px, 100% - 96px);
+    /* One device: a centred card as tall as its controls, over the room it belongs to. */
+    .frame main .room > .detail.compact:not(.cctv) {
+      inset: 0;
+      width: min(720px, 100% - 2 * var(--inset));
+      height: fit-content;
+      max-height: calc(100% - 2 * var(--sheet-edge));
       margin: auto;
+      border-radius: calc(var(--card) + 4px);
     }
 
-    .device-sheet { display: flex; flex: 1; min-height: 0; overflow: auto; }
-
-    .room .detail:has(> .device-sheet) h1 { font-size: clamp(20px, 1.5vw, 26px); }
+    .compact > .line > .muted { max-width: 34%; }
 
     .frame main .room > .detail > .sheets.single,
     .frame main .home > .detail > .access-sheets { flex: 1; }
 
-    .frame main .room > .detail > .device-sheet { overflow-y: auto; min-height: 0; }
+    .device-sheet { overflow-y: auto; min-height: 0; }
 
     .sheet-handle {
       display: flex;
@@ -327,6 +338,8 @@
     :root:has(> body > .sheet-exit)::view-transition { pointer-events: none; }
 
     ::view-transition-old(sheet) { animation: sheet-down .16s cubic-bezier(.3,.2,.65,1) both; }
+
+    ::view-transition-old(scrim) { animation-duration: .16s; }
 
     @keyframes sheet-up { from { transform: translateY(100%); } to { transform: translateY(0); } }
 

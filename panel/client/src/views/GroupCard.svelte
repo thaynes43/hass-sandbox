@@ -9,13 +9,14 @@
   import { movieGlance, type ShelfHold } from '../core/movie-view.ts'
   import { noticeCard } from '../core/notice-view.ts'
   import { EVERYDAY_LAYOUT } from '../core/layout.ts'
-  import { accessState, boardNote, describe, healthReadings } from '../core/view-model.ts'
+  import { accessState, boardNote, describe, healthReadings, isCheck } from '../core/view-model.ts'
   import { bannerText } from '../core/status.ts'
-  import { lunchGlance, scheduleGlance } from '../core/school-glance.ts'
+  import { civilToday } from '../core/civil.ts'
   import CalendarGlance from './CalendarGlance.svelte'
   import ClimateGlance from './ClimateGlance.svelte'
   import CountdownGlance from './CountdownGlance.svelte'
   import PhotoGlance from './PhotoGlance.svelte'
+  import { photoFrame } from '../core/photo-reel.ts'
   import BoardFrame from './BoardFrame.svelte'
   import ScheduleGlance from './ScheduleGlance.svelte'
   import LunchGlance from './LunchGlance.svelte'
@@ -43,8 +44,7 @@
   const onlyCountdown = $derived(group === 'timers' && !source.length && !!$view.byGroup.countdown?.length)
   const live = session.state
   const health = $derived(group === 'health' ? healthReadings(source, $now, !!bannerText($live)) : null)
-  const checks = $derived(health && health.length > 2 && health.every((row) =>
-    row.healthHeartbeat || row.kind === 'appdaemon' || row.kind === 'dependency' || row.kind === 'checker'))
+  const checks = $derived(health && health.length > 2 && health.every((row) => row.healthHeartbeat || isCheck(row)))
   const entries = $derived(onlyCountdown ? $view.byGroup.countdown : health ?? source)
   // The Timers board, read once for the heading, the tap and the rows. Null for every other group.
   const timers = $derived(group === 'timers' ? timerCard(entries, $view.byGroup.countdown ?? [], $now) : null)
@@ -95,10 +95,11 @@
     : doors.some((door) => door.state === 'open') ? 'garage-open'
     : group === 'locks' && counts[0]?.flag ? LOCK_ICONS[counts[0].status] ?? face : face)
   const agenda = $derived(group === 'calendar' ? homeAgenda(entries, $now) : null)
-  // Lunch: both schools keep their own space on the published date.
-  const lunch = $derived(group === 'lunch' ? lunchGlance(entries, $now, scheduleGlance($view.byGroup.schedule ?? [], $now)?.off) : null)
-  // Schedule: today and the next rotation as two fixed rows. Without them the summary text shows as before.
-  const schedule = $derived(group === 'schedule' ? scheduleGlance(entries, $now) : null)
+  // Lunch and Schedule: the gateway's ready card. Its day words hold only while its today is still today.
+  const school = $derived(entries.length === 1 ? entries[0].schoolCard : undefined)
+  const fresh = $derived(!!school && school.today === civilToday($now))
+  const lunch = $derived(group === 'lunch' && (school?.when || school?.rows.length) ? school : null)
+  const schedule = $derived(group === 'schedule' && school?.rows.length ? school : null)
   const music = $derived(group === 'music' ? entries.find((entry) => entry.kind === 'media_player' && entry.state === 'playing')
     ?? entries.find((entry) => entry.kind === 'media_player') : undefined)
   const frame = $derived(group === 'photos' ? entries.find((entry) => entry.photoRevision) : undefined)
@@ -197,8 +198,8 @@
       {@const beat = plan.rows[0]?.entry}
       <span class="beat">AppDaemon · {beat?.healthHeartbeat ? describe(beat, $now).value : 'Unknown'}</span>
     {:else if lunch}
-      {#if lunch.stale}<span class="tag" data-testid="lunch-stale">Stale</span>{/if}
-      <span class="meal-date" data-testid="lunch-date">{lunch.heading}</span>
+      {#if lunch.flag}<span class="tag" data-testid="lunch-stale">{lunch.flag}</span>{/if}
+      <span class="meal-date" data-testid="lunch-date">{fresh ? lunch.when : ''}{lunch.title}</span>
     {:else if weather?.hidden}
       <span class="muted">{weather.hidden} more</span>
     {/if}
@@ -231,13 +232,24 @@
   {:else if lunch}
     <LunchGlance card={lunch} />
   {:else if schedule}
-    <ScheduleGlance rows={schedule.rows} partial={schedule.partial} off={schedule.off} />
+    <ScheduleGlance card={schedule} {fresh} />
   {:else if group === 'notifications'}
     {@const card = noticeCard(entries, $now)}
     <span class="note" data-testid="notice-glance">{card?.slides[card.at].text}</span>
   {:else if movies}
     <!-- In Arrange the whole card remains a single move target. -->
     <span class="reading muted">{movies.shelf.label}</span>
+  {:else if group === 'photos' && entries.length}
+    <!-- Arranging keeps the photo. With no photo, the frame alone says why: its picker and fetcher do not. -->
+    <span class="still" inert>{#if frame}<PhotoGlance entry={frame} still />{:else}<Icon name="photos" />{/if}</span>
+    {#if !frame}
+      {@const row = photoFrame(entries)}
+      {@const said = row && describe(row, $now)}
+      <span class="reading">
+        <span class="grow ell">{said?.title ?? 'Photo frame'}</span>
+        <span class="val ell">{said?.value ?? 'Unavailable'}</span>
+      </span>
+    {/if}
   {:else if room > 3 || !(fact || doors.length)}
   {#each plan.rows as row (row.entry.key)}
     {@const reading = describe(row.entry, $now)}
@@ -275,6 +287,8 @@
 {/if}
 
 <style>
+  .still { display: flex; flex: 1; min-height: 0; color: var(--muted); }
+  .still > :global(svg) { width: 56px; height: 56px; margin: auto; opacity: .4; }
   /* Keep the schedule name and the two dates together for assistive technology. */
   .schedule-ready:not([data-arr]) > .head { position: absolute; clip-path: inset(50%); }
 </style>

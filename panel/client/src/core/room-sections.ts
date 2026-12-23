@@ -1,8 +1,27 @@
 import { ROOM_GROUPS, type Entry, type ViewData } from './view-model.ts'
 import type { RoomSection } from './room-order.ts'
 
+const PRESETS = ['tilt_open', 'open', 'privacy', 'close'] as const
+/** A scene that belongs to a shade, shown as a button on the shade's own tile. */
+export interface Preset { entry: Entry; button: typeof PRESETS[number] }
+
+/**
+ * The buttons of each shade, by its key and in the original's order. The
+ * gateway names the shade.
+ */
+export function shadePresets(view: ViewData): Map<string, Preset[]> {
+  const order = (entry: Entry) => Number(entry.raw?.shadeOrder)
+  const found = new Map<string, Preset[]>()
+  for (const entry of view.entries.filter(e => e.kind === 'scene' && order(e)).sort((a, b) => order(a) - order(b))) {
+    const shade = view.entries.find(e => e.key === entry.raw?.shade && e.kind === 'cover' && e.roomOrder)
+    const button = PRESETS.find(name => name === entry.raw?.shadeAction)
+    if (shade && button) found.set(shade.key, [...found.get(shade.key) ?? [], { entry, button }])
+  }
+  return found
+}
+
 /** A room with no matched cards keeps its ordinary groups, including the yard map. */
-export function roomLayout(view: ViewData, grants?: readonly string[]): RoomSection<Entry>[] {
+export function roomLayout(view: ViewData, grants?: readonly string[], presets?: ReadonlyMap<string, readonly Preset[]>): RoomSection<Entry>[] {
   const cards = view.entries.filter(e => e.roomOrder).sort((a, b) => a.roomOrder! - b.roomOrder!)
   if (!cards.length) {
     return ROOM_GROUPS.flatMap(([id, label]) => {
@@ -22,9 +41,11 @@ export function roomLayout(view: ViewData, grants?: readonly string[]): RoomSect
   const result: RoomSection<Entry>[] = Array.from(groups, ([label, entries], i) => ({
     id: label ? 'area' + i : 'overview', label: label || 'Overview', entries,
   }))
-  // Bring granted shade shortcuts out of Arrange. Saved visibility still wins.
+  // A scene that sits on its shade's tile is not an item of its own. Bring any
+  // other granted one out of Arrange. Saved visibility still wins.
+  const placed = new Set([...presets?.values() ?? []].flat().map(p => p.entry.key))
   for (const [id, label] of [['readings', 'Other readings'], ['scenes', 'Scenes']]) {
-    const entries = view.entries.filter(e => !e.roomOrder && (e.group === 'scenes') === (id === 'scenes'))
+    const entries = view.entries.filter(e => !e.roomOrder && !placed.has(e.key) && (e.group === 'scenes') === (id === 'scenes'))
     if (entries.length) result.push({
       id, label, entries,
       hiddenByDefault: entries.filter(e =>
