@@ -20,12 +20,13 @@ function view(sheet: ReturnType<typeof musicSheet>) {
 
 function setup(key = first.home, viewer = false) {
   const calls: Record<string, unknown>[] = []
-  const input = { launcher: undefined as unknown, epoch: 7, time: 1000, players: [first, second], readError: false, writeError: '', result: { sent: true } }
+  const input = { launcher: undefined as unknown, epoch: 7, time: 1000, players: [first, second], readError: false, busy: false, writeError: '', result: { sent: true } }
   const sheet = musicSheet(key, viewer ? undefined : 7, epoch => input.epoch === epoch, async (name, epoch, body) => {
     assert.equal(name, 'music')
     assert.equal(epoch, 7)
     calls.push(body)
     if (body.op === 'read') {
+      if (input.busy) throw new Error('busy')
       if (input.readError) throw new Error('unavailable')
       return { players: structuredClone(input.players), launcher: input.launcher }
     }
@@ -284,4 +285,20 @@ test('confirmation, session loss and failed reads prevent opening or retaining a
     assert.ok(!view(sheet).launched)
     assert.deepEqual(writes(), [])
   }
+})
+
+
+test('a busy read keeps the open player while permission loss closes it', async () => {
+  const { input, sheet, writes } = setup()
+  input.launcher = 'https://music.test/'
+  await sheet.read()
+  sheet.launch(view(sheet).launcher!)
+  input.busy = true
+  await sheet.read()
+  assert.equal(view(sheet).launched, true)
+  input.busy = false
+  input.readError = true
+  await sheet.read()
+  assert.equal(view(sheet).launched, false)
+  assert.deepEqual(writes(), [])
 })

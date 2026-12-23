@@ -119,8 +119,12 @@ export function musicSheet(
       const launcher = launcherFor(raw, origin, before.launcher)
       const launched = !!launcher && launcher === before.launcher && before.launched
       model.set({ players, current, pending, confirming, note, launcher, launched })
-    } catch {
-      if (live()) close('Controls unavailable')
+    } catch (error) {
+      if (!live()) return
+      // A concurrent wall can briefly own the music endpoint. A busy
+      // background read must not unload an already open player.
+      if (model.get().launched && error instanceof Error && error.message === 'busy') return
+      close('Controls unavailable')
     } finally {
       inFlight = false
     }

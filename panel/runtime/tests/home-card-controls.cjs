@@ -163,7 +163,19 @@ async function alarm(wall, spectator, send) {
   await page.route(endpoint, intercept)
   await spectator.page.route(endpoint, deny)
   try {
+    // A ring arriving while the tab is hidden needs a fresh read on
+    // return, even when the WebSocket and its epoch have stayed alive.
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
     await send('week ring')
+    await id('group-timers').locator('[data-status="ringing"]').waitFor()
+    assert.equal(calls.length, 0)
+    await page.evaluate(() => {
+      delete document.hidden
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
     await spectator.id('group-timers').locator('[data-status="ringing"]').waitFor()
     assert.equal(await spectator.id('timer3-tile-stop').count(), 0)
     await spectator.id('group-timers').tap()

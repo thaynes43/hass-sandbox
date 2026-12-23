@@ -20,7 +20,7 @@
   import MusicGlance from './MusicGlance.svelte'
   import MusicPlayback from './MusicPlayback.svelte'
   import Icon from '../shell/Icon.svelte'
-  import { arrange, detail, themeOpen, now, movieDeadline, pickGroup, route, session, slotOrder, homeView as view } from '../shell/runtime.ts'
+  import { arrange, detail, foreground, themeOpen, now, movieDeadline, pickGroup, route, session, slotOrder, homeView as view } from '../shell/runtime.ts'
 
   let { slotId }: { slotId: string } = $props()
 
@@ -44,7 +44,7 @@
   // Keep the ordinary detail button until the ringing controls load. A
   // covered or retained Home never mounts a second set of timer controls.
   const alarm = $derived(timers?.board.rows[0]?.status === 'ringing' && $route.kind === 'home' &&
-    'grants' in $live && !$detail && !$themeOpen && !$arrange.on)
+    'grants' in $live && $foreground && !$detail && !$themeOpen && !$arrange.on)
   let TimerAlarm = $state.raw<typeof import('./TimerAlarm.svelte').default>()
   $effect(() => {
     if (import.meta.env.VITE_PANEL_CONTROLS === '1' && alarm && !TimerAlarm) {
