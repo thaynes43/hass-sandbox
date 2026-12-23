@@ -323,13 +323,23 @@ def test_an_unanswered_repair_holds_every_copy_of_the_tap(monkeypatch: pytest.Mo
     house, module = plant(), ha.for_home(repair=True)
     with pytest.raises(ValueError, match="^unconfirmed$"):
         ask(module, house, **REPAIR)
-    house.now += ha.SPENT_SECONDS - 1
-    house.states[ha.HEARTBEAT] = datetime.fromtimestamp(house.now, NOW.tzinfo).strftime("%Y-%m-%d %H:%M:%S")
-    refused(module, house, "conflict", **REPAIR)
-    house.now += 1
+    # The controller may still be about to act: its heartbeat is from before the tap, or from just after it.
+    house.now += 140
+    refused(module, house, "busy", **REPAIR)
+    house.states[ha.HEARTBEAT] = wall(ha.HEARD_SECONDS)
+    refused(module, house, "busy", **REPAIR)
+    assert len(house.calls) == 1
+    # It was there after the tap, and started nothing. So the command was lost, and the next tap counts, once.
+    house.states[ha.HEARTBEAT] = wall(ha.HEARD_SECONDS + 1)
     with pytest.raises(ValueError, match="^unconfirmed$"):
         ask(module, house, **REPAIR)
+    refused(module, house, "busy", **REPAIR)
     assert len(house.calls) == 2
+    # A clock that was set back holds nobody.
+    house.now -= 160
+    house.states[ha.HEARTBEAT] = wall(-30)
+    with pytest.raises(ValueError, match="^unconfirmed$"):
+        ask(module, house, **REPAIR)
 
 
 @pytest.mark.parametrize(("fault", "again"), [("rejected", True), ("unavailable", False), ("busy", False)])
@@ -343,7 +353,7 @@ def test_only_a_call_that_certainly_never_left_can_be_tried_again(fault: str, ag
     if again:
         assert ask(module, house, **REPAIR) == {"confirmed": True}
     else:
-        refused(module, house, "conflict", **REPAIR)
+        refused(module, house, "busy", **REPAIR)
 
 
 def test_a_repair_needs_the_controllers_offer() -> None:
@@ -608,6 +618,21 @@ def test_no_sentence_a_repairable_checker_writes_loses_a_word() -> None:
     assert {text for text in told if printer_repair(status="failed", detail=text).get("says", "…").count("…") != text.count("...")} == set()
 
 
+@pytest.mark.parametrize("name", [
+    "repairable_network_protocol_checker", "repairable_device_checker", "fan_health_checker", "shade_gateway_checker", "spa_health_checker",
+    "protect_health_checker",
+])
+def test_every_checker_ignores_a_start_while_its_repair_runs(name: str) -> None:
+    """HEARD_SECONDS is only this short because of it."""
+    if not SOURCES.is_dir():
+        pytest.skip("the AppDaemon apps are not part of this checkout")
+    tree = ast.parse(next(SOURCES.glob(f"*/{name}.py")).read_text(encoding="utf-8"))
+    starts = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name in ("_start_repair", "_start_manual_repair")]
+    (guard,) = [next(part for part in start.body if isinstance(part, ast.If)) for start in starts]
+    assert ast.unparse(guard.test) in ("self._repair_status == REPAIR_IN_PROGRESS", "self._is_any_repair_active()")
+    assert isinstance(guard.body[-1], ast.Return)
+
+
 # --- The whole way, from two walls to a stand-in for AppDaemon ---
 
 
@@ -695,9 +720,34 @@ async def test_a_lost_answer_is_not_asked_for_again(monkeypatch: pytest.MonkeyPa
         assert (await waiting).status_code == 504
         r.ha.hold_acks = False
         # A person taps again, on either wall. Whether or not the first one arrived, nothing more is sent.
+        # The list shows a repair that runs. It shows nothing of one that was lost, so that is no conflict.
         for epoch, address in ((first, FIRST), (second, SECOND)):
-            assert (await r.request(epoch, address=address, raw=tap())).status_code == 409
+            assert (await r.request(epoch, address=address, raw=tap())).status_code == (409 if heard else 429)
         assert (printer.commands, printer.cycles) == (1, int(heard))
+
+
+@pytest.mark.parametrize("lost", [True, False])
+@async_test
+async def test_a_start_with_no_answer_can_be_repeated_after_the_next_heartbeat(monkeypatch: pytest.MonkeyPatch, lost: bool) -> None:
+    """Also when the first one did arrive and only its report is late, the printer loses its power once."""
+    monkeypatch.setattr(ha, "CHECKS", 1)
+    monkeypatch.setattr(ha, "CHECK_SECONDS", 0)
+    house = plant()
+    async with walls(monkeypatch, house) as r:
+        printer = Printer(house, r)
+        printer.deaf, printer.late = lost, not lost
+        _, first = await r.display_epoch()
+        _, second = await r.display_epoch(SECOND)
+        assert (await r.request(first, raw=tap())).status_code == 504
+        for epoch, address in ((first, FIRST), (second, SECOND)):
+            assert (await r.request(epoch, address=address, raw=tap())).status_code == 429
+        assert printer.commands == 1
+        printer.deaf = printer.late = False
+        r.ha.push_raw_event({"c": {ha.HEARTBEAT: {"+": {"s": wall(40).replace("T", " ")}}}})
+        await settle()
+        answers = [(await r.request(epoch, address=address, raw=tap())).status_code for epoch, address in ((second, SECOND), (first, FIRST))]
+        assert answers == [200, 409]
+        assert (printer.commands, printer.cycles) == (2, 1)
 
 
 @pytest.mark.parametrize("told", [True, False])
@@ -763,5 +813,5 @@ def test_a_repair_the_controller_refuses_is_answered_and_can_be_asked_for_again(
         house.relay()
         with pytest.raises(ValueError, match="^unconfirmed$"):
             ask(module, house, **REPAIR)
-        refused(module, house, "conflict", **REPAIR)
+        refused(module, house, "busy", **REPAIR)
     assert len(house.calls) == 7

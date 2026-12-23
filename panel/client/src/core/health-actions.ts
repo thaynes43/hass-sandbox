@@ -41,7 +41,7 @@ const NOTES: Readonly<Record<string, string>> = {
   rejected: 'Not accepted',
   unavailable: 'Not available now. Try again in a moment.',
   conflict: 'Already changed. See the list.',
-  busy: 'Another display is busy with this. Try again.',
+  busy: 'An earlier request is still open. Try again in a minute.',
 }
 const UNCONFIRMED = 'Not confirmed. See the list.'
 const TOO_LATE = 'Too late, the repair has started.'

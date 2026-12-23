@@ -145,8 +145,11 @@ seconds, for a pending repair), `last`, `auto`, `delay`, `min`, `max` and
 failed, when it tries again) and `devices`, the same for each fan. The
 reply to `read` names what each repair would do, for the second tap. A repair
 request names the last attempt on the screen. It is refused while one is
-pending or running, once a newer attempt is published, and for five minutes
-after an unanswered one, so no copy of a tap can cut the power twice. When the
+pending or running and once a newer attempt is published. After an unanswered
+one it is refused until AppDaemon's heartbeat is 15 seconds newer than the tap,
+at most about 75 seconds: then AppDaemon was there and did not get
+the command. No copy of a tap can cut the power twice, because every checker also
+ignores a start while its repair runs. When the
 controller refuses, as Z-Wave does between two restarts, the reply is
 `confirmed`, `says` has the reason, and the next tap counts. That also holds
 for a second refusal with the same reason, until the time it names. With

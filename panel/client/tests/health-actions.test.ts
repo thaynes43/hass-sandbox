@@ -91,7 +91,7 @@ test('a note goes after eight seconds or with its page', async (t) => {
   await settled()
   await press({ op: 'recheck' })
   t.mock.timers.tick(7999)
-  assert.equal(view().note, 'Another display is busy with this. Try again.')
+  assert.equal(view().note, 'An earlier request is still open. Try again in a minute.')
   t.mock.timers.tick(1)
   assert.equal(view().note, '')
   // The page of the note is left. The next note still has its own eight seconds.
