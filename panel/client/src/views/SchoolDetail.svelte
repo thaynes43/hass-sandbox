@@ -74,9 +74,9 @@
           </div>
         {/if}
         {#if shown}
+          {@const off = dayOff(entry, shown.date)}
           <section class="selected-date" data-testid="school-rows-{entry.key}" data-date={shown.date}
             data-when={shown.relation} aria-label={shown.heading}>
-            {@const off = dayOff(entry, shown.date)}
             <p class="schedule-heading">{shown.heading}</p>
             {#if off}<p class="day-label">{off}</p>{/if}
             {#each off ? [] : shown.rows as row, index (index)}

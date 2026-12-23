@@ -46,7 +46,10 @@
   // Behind a room the checks are as old as the visit, so they are judged by the time they were last sent.
   // An answer to Home that is late makes them old news after all.
   let sent = now.get()
-  const healthTime = $derived(sent = $homeHeld ? sent : $now)
+  const healthTime = $derived.by(() => {
+    if (!$homeHeld) sent = $now
+    return sent
+  })
   const health = $derived(group === 'health' ? healthReadings(source, healthTime, $route.kind === 'home' && !!bannerText($live)) : null)
   const checks = $derived(health && health.length > 2 && health.every((row) => row.healthHeartbeat || isCheck(row)))
   const entries = $derived(onlyCountdown ? $view.byGroup.countdown : health ?? source)
@@ -93,7 +96,7 @@
 
   const weather = $derived(group === 'weather' ? planGlance(entries, place, $now) : null)
   // A small weather card has no other line for its age. The large one says it beside the temperature.
-  const old = $derived(place && !mode ? weather?.primary?.old : undefined)
+  const old = $derived(mode || weather?.hero ? undefined : weather?.primary?.old)
   const badge = $derived(group === 'weather'
     ? weatherIcon(weather?.primary?.state, weather?.primary?.night)
     : doors.some((door) => door.state === 'open') ? 'garage-open'
@@ -169,7 +172,7 @@
 <button
   type="button"
   class="card group {group === 'locks' ? surface(counts[0]?.flag, counts[0]?.status) : ''}"
-  class:hero={place === 0 && group === 'weather'}
+  class:hero={weather?.hero}
   class:schedule-ready={!!schedule}
   class:brief={facts && room < 3}
   data-slot={slotId}

@@ -255,7 +255,7 @@ function enforce({ initial, packaged, onDemand }, packagedLimit) {
   check(packaged, 'Packaged bundle', { total: packagedLimit })
 }
 
-function measureBundle(directory) {
+export function measureBundle(directory) {
   const html = readFileSync(join(directory, 'index.html'), 'utf8')
   if (!html.length) throw new Error('Bundle index is empty')
   const assets = new Map()

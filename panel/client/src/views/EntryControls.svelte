@@ -8,6 +8,17 @@
   const row = $derived(entryButtons($controls, entry))
   const intent = $derived(row?.next?.op)
   const feedback = $derived(row?.feedback)
+  // Every display that shows a lock's request says so once the lock has been silent for this long.
+  const asking = $derived(!!entry.pending && entry.pending !== 'error')
+  let late = $state(false)
+  $effect(() => {
+    if (!asking) return
+    const timeout = setTimeout(() => late = true, 10000)
+    return () => {
+      clearTimeout(timeout)
+      late = false
+    }
+  })
   // Capture one gesture for one observed state. A stale handle is invalid even
   // when a later session reports the same target and action again.
   let request = $state.raw<{ item: Entry; op: string; invoke: () => void; until: number } | null>(null)
@@ -46,7 +57,7 @@
       <button type="button" class="chip primary" data-testid="entry-confirm" onclick={confirm}>Confirm {row.next.verb.toLowerCase()}</button>
     </div>
   {:else}
-    <p role="status">{#if feedback}{feedback.verb} · {feedback.note || 'Waiting for response…'}{/if}</p>
+    <p role="status">{#if feedback}{feedback.verb} · {feedback.note || (late ? 'Not confirmed yet' : 'Waiting for response…')}{/if}</p>
     <div class="entry-buttons">
       {#each row.buttons as button (button.op)}
         <button type="button" class="chip" data-op={button.op}
@@ -61,15 +72,15 @@
 {/if}
 
 <style>
-  p { min-height: 20px; font: 500 15px/20px var(--font); }
+  p { margin-top: var(--entry-push, 0); min-height: 1.34em; font: 500 var(--entry-text, 15px)/1.34 var(--font); }
   .entry-buttons { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
   .right { order: 1; }
   .middle { grid-column: span 2; }
   button.chip {
-    min-height: 48px; padding: 0 4px; gap: 4px; font: 500 15px/20px var(--font); white-space: normal;
+    min-height: var(--entry-tap, 48px); padding: 0 4px; gap: 0.3em; font: 500 var(--entry-text, 15px)/1.34 var(--font); white-space: normal;
     background: var(--high); color: var(--ink);
   }
-  button :global(svg) { width: 20px; height: 20px; }
+  button :global(svg) { width: 1.34em; height: 1.34em; }
   button[data-op='stop_door'] :global(svg) { fill: currentColor; }
   button:disabled { color: var(--muted); }
   button.primary { background: var(--primary); color: var(--on-primary); }

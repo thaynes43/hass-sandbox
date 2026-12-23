@@ -1075,7 +1075,7 @@ async function checkRoomArrange({ page, id, home, slugs }) {
 
 async function checkLan(display) {
   const { origin, groups, slugs, ctx, page, id, home, audit, send, sockets, snapshots, faults } = display
-  await measureHome(display)
+  const checkLimits = await measureHome(display)
   assert.deepEqual(await ctx.cookies(), [])
 
   const detail = id('detail')
@@ -1228,6 +1228,7 @@ async function checkLan(display) {
   assert.equal(await id('panel-home').count(), 0)
   assert.deepEqual(await ctx.cookies(), [])
   assert.deepEqual(faults, [])
+  checkLimits()
 }
 
 // Hold the page's Date.now at `at` (null restores it) and make the panel clock read it once.
@@ -1699,7 +1700,7 @@ async function checkArtwork(display) {
   await reading.locator('img').waitFor()
   await reading.locator('img').evaluate(img => img.decode())
   assert.ok(await id('theme-open').evaluate(node => !!node.closest('[inert]')))
-  assert.equal(count(), homeReads + 1)
+  assert.equal(count(), homeReads, 'the sheet shows the picture Home already has')
   await wording('Recycling day')
   await message.getByRole('button', { name: 'Next', exact: true }).tap()
   await wording('Pool reopening')
@@ -1707,7 +1708,7 @@ async function checkArtwork(display) {
   await message.getByRole('button', { name: 'Previous', exact: true }).tap()
   await wording('Recycling day')
   await reading.locator('img').waitFor()
-  assert.equal(count(), homeReads + 1, 'a turn asks for no picture that is already here')
+  assert.equal(count(), homeReads, 'a turn asks for no picture that is already here')
   await id('notice-live').tap()
   // An art failure cannot suppress the notice or reuse the prior image.
   const fail = route => route.fulfill({ status: 404 })
