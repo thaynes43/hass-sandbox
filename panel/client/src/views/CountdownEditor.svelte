@@ -188,7 +188,7 @@
             <span class="action">{row.locked ?? 'Edit'}</span>
           </button>
           <button type="button" class="chip" aria-label="Delete {row.draft.title}" data-testid="countdown-remove"
-            disabled={busy || blocked || row.locked || row.generating} onclick={() => { edit(row); confirming = true }}><Icon name="trash" /></button>
+            disabled={busy || blocked || !!row.locked || row.generating} onclick={() => { edit(row); confirming = true }}><Icon name="trash" /></button>
         </div>
       {:else}
         <p class="card muted">No countdowns configured.</p>
