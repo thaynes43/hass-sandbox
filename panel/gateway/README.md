@@ -485,8 +485,12 @@ supplies an entity ID, upstream URL or service name.
   own attributes. Those attributes never enter the shared projection.
 - The sun and the hours are extras with a subscription each. HA may refuse,
   omit or never answer either one: Home still goes live at once, and the
-  gateway neither reconnects nor asks again. An extra never joins the entity
+  gateway neither reconnects, asks again nor logs it. An extra never joins the entity
   subscription of a view, which names exactly that view's entities.
+- `old`, such as `Updated 6 AM`, says that the source has not answered for three
+  hours. met.no is read about every 57 minutes, so one missing answer stays
+  silent. Its hours start with the one after the last answer, which dates it. A
+  source without hours is dated by HA's last update of the entity.
 - A notification sensor can carry up to 32 visible `notices` with text
   and an active flag. The active item keeps a place even past the cutoff.
   Text is bounded to 512 UTF-16 units. Links and image metadata are excluded.

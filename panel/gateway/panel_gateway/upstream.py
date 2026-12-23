@@ -267,6 +267,7 @@ class Upstream:
         self._forecast_demand: frozenset[str] = frozenset()
         self.forecasts: dict[str, list[Row]] = {}
         self.hourly: dict[str, list[Row]] = {}
+        self.updated: dict[str, float] = {}  # when HA last updated a forecast entity, in epoch seconds
         self.sun: dict[str, Row] = {}  # the sun beside each weather entity
         self._fc_rows: dict[str, dict[str, Any]] = {"sun": self.sun, "daily": self.forecasts, "hourly": self.hourly}
         # Each wanted entity has a daily subscription and, when asked for, one for the hours and
@@ -749,6 +750,7 @@ class Upstream:
         self.states.clear()
         self.attributes.clear()
         self.card_attributes.clear()
+        self.updated.clear()
         self._contexts.clear()
         self.state_revision += 1
 
@@ -946,6 +948,8 @@ class Upstream:
     def _merge_attributes(self, eid: str, delta: object, updated: object = None) -> None:
         """Replace stale values with bounded data, a schedule rejection marker, or absence."""
         self._merge_card_fields(eid, delta)
+        if eid in self._forecast_entities and isinstance(updated, (int, float)):
+            self.updated[eid] = updated
         allowed = self._attribute_keys.get(eid)
         if not allowed or not isinstance(delta, dict):
             return

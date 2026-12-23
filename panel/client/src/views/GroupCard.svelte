@@ -91,6 +91,8 @@
   const mode = $derived(!$arrange.on ? undefined : place < 0 ? 'fixed' : $arrange.picked === group ? 'picked' : 'movable')
 
   const weather = $derived(group === 'weather' ? planGlance(entries, place, $now) : null)
+  // A small weather card has no other line for its age. The large one says it beside the temperature.
+  const old = $derived(place && !mode ? weather?.primary?.old : undefined)
   const badge = $derived(group === 'weather'
     ? weatherIcon(weather?.primary?.state, weather?.primary?.night)
     : doors.some((door) => door.state === 'open') ? 'garage-open'
@@ -259,7 +261,7 @@
   {#if !music || $arrange.on}
   <span class="head">
     {#if badge}<span class="badge tint" class:warn={lost || badge === 'garage-open'}><Icon name={badge} /></span>{/if}
-    <span class="title grow ell">{title}</span>
+    <span class="title grow ell" class:old>{old ?? title}</span>
     {#if mode === 'fixed'}
       <span class="tag quiet">Stays here</span>
     {:else if mode === 'picked'}
