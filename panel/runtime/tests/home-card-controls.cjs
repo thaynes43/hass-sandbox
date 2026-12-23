@@ -976,6 +976,7 @@ async function repairs({ id, page }, calls, answer, send) {
   // Any delay in one choice. The switch takes the one on the screen with it.
   await id('health-delay').selectOption('30')
   await id('health-delay-save').waitFor()
+  await flickKeeps({ id, page }, id('health-delay'), '30', 'a delay that is not saved is kept')
   await id('health-auto').tap()
   await page.waitForFunction(() => document.querySelector('[data-testid="health-auto"]')?.matches(':disabled'))
   answer(504)
@@ -1000,6 +1001,11 @@ async function repairs({ id, page }, calls, answer, send) {
   answer({ confirmed: true })
   await id('health-note').filter({ hasText: 'Cancelled. The next failed check starts a new countdown.' }).waitFor()
   assert.deepEqual(sent().slice(2), [{ op: 'cancel', checker: 'Printer' }])
+  // With the delay as it was, nothing would be lost, and a swipe beside the text closes this page too.
+  await id('health-delay').selectOption('5')
+  await flickCloses({ id, page })
+  await id('group-health').tap()
+  await id('health-detail').waitFor()
 }
 
 /** A note after a press moves nothing on the sheet, however long it is, and stays on its page. */

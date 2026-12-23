@@ -218,12 +218,11 @@ additional events. All test events are made up.
   are failing, or **Unknown** when a check or the heartbeat is missing. The sheet shows the heartbeat age and groups checks that need attention.
   Tap a checker or dependency to see its reported status, last check time,
   passing count and individual results, with the names and readings of the
-  house. **Alert history** has the newest 20 changes and notes, each with a
-  sign, and says how many there are. The publisher may provide only
+  house. The publisher may provide only
   counts for large groups. **Back to checks** returns to the list. A stale
   heartbeat or lost connection clears the results, including passing counts.
-  Alert history shows up to 20 recent transitions across the published
-  checks. The list identifies muted alerts and a check can report when
+  **Alert history** has the newest 20 changes and notes across the published
+  checks, each with a sign, and says how many there are. The list identifies muted alerts and a check can report when
   its mute ends. A control display has the buttons of the Home Assistant
   sheet: **Force Re-check** for every check, **Mute 1d**, **Mute 7d**,
   **Mute** and **Unmute** in a check, and **Clear Alert History**, which

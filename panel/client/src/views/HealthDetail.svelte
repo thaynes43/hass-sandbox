@@ -178,7 +178,7 @@
           {/if}
         </div>
         {#if alerts.length}
-          <div class="card" role="table" aria-label="Latest 20 reported changes">
+          <div class="card past" role="table" aria-label="Latest 20 reported changes">
             <div role="row" class="muted">
               <span role="columnheader">When</span>
               <span role="columnheader">Checker</span>
@@ -255,7 +255,7 @@
               {@const turning = warned && !repair.auto && warned.delay === delay}
               <button type="button" class="chip" class:tint={repair.auto} class:fail={turning} data-testid="health-auto" aria-pressed={repair.auto} disabled={busy}
                 onclick={() => auto(!repair.auto, delay)}>{turning ? 'Tap again to turn on' : `Auto-repair ${repair.auto ? 'on' : 'off'}`}</button>
-              <div class="buttons" role="group" aria-label="Auto-repair delay">
+              <div class="buttons" role="group" aria-label="Auto-repair delay" data-unsaved={delay === repair.delay ? undefined : ''}>
                 <button type="button" class="chip icon" aria-label="Shorter delay" disabled={busy || !near[0]} onclick={() => put(near[0])}>−</button>
                 <select class="chip minutes" data-testid="health-delay" aria-label="Minutes" value={delay} disabled={busy}
                   onchange={(event) => put(Number(event.currentTarget.value))}>
@@ -781,6 +781,11 @@
     gap: var(--gap);
     padding: 0.55em 0;
     overflow-wrap: anywhere;
+  }
+
+  /* A note is a sentence or two. A change is three words. */
+  .past [role='row'] {
+    grid-template-columns: 3fr 3fr 4fr 8fr;
   }
 
   [role='row'] + div {
