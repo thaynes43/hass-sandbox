@@ -563,6 +563,7 @@ async function checkFailedLoad({ origin, page, id, home }) {
   const lost = route => route.abort('internetdisconnected')
   await page.route('**/version.json', lost)
   await fail(lost)
+  await delay(350) // What has just opened takes no press for this long, and without the sheet nothing on the page shows it.
   await page.getByRole('button', { name: 'Back to Home', exact: true }).tap()
   await failed.waitFor({ state: 'detached' })
   // Without a server the page must stay: a reload would leave the display on an error page.
@@ -1130,6 +1131,14 @@ async function checkLan(display) {
 
   const detail = id('detail')
   const back = id('back')
+  // A sheet takes no press for its first 350 ms and while it leaves. tap() would try again only after long pauses,
+  // and there are some 90 sheets here.
+  const leave = async () => {
+    const pressable = () => page.locator('.sheet-exit').waitFor({ state: 'detached' })
+    await pressable()
+    await back.tap()
+    await pressable()
+  }
   const detailRows = detail.locator('[data-testid^="detail-row_"]')
   assert.equal(groups.length, 16)
   for (const [i, group] of groups.entries()) {
@@ -1168,7 +1177,7 @@ async function checkLan(display) {
       await id('open-row_0_' + i).waitFor()
       assert.equal(await id('climate-reading').count(), 0)
     }
-    await back.tap()
+    await leave()
     await card.waitFor()
   }
 
@@ -1188,7 +1197,7 @@ async function checkLan(display) {
       await room.getByTestId(`group-${group}-detail`).tap()
       for (const [j, value] of entries) await detailReading(j, value)
       assert.equal(await detailRows.count(), entries.length)
-      await back.tap()
+      await leave()
 
       for (const [j, value] of entries) {
         const entry = room.getByTestId(`entry-row_${n}_${j}`)
@@ -1196,11 +1205,11 @@ async function checkLan(display) {
         await entry.tap()
         await detailReading(j, value)
         assert.equal(await detailRows.count(), 1)
-        await back.tap()
+        await leave()
         await entry.waitFor()
       }
     }
-    await back.tap()
+    await leave()
     await home()
   }
 
