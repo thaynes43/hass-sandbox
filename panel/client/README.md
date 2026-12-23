@@ -324,7 +324,7 @@ new album starts. Under an open sheet the Home card rests and loads nothing.
 Timers and Countdown share a single card. Active timers take precedence.
 Both details remain accessible from the same sheet. While a timer rings,
 a wall can stop that alarm directly on Home. The kitchen display, which the
-gateway names (`PANEL_CHIME_ADDRESSES`), chimes from the start, also after its
+gateway names (`PANEL_CHIME_TRACKER`), chimes from the start, also after its
 storage was cleared. On another control display someone turns the sound on in
 the Timers sheet. A room can chime without closing the room or adding a second
 connection. Return Home to stop a ring.

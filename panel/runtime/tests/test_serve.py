@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from panel_gateway.config import ConfigError, token_digest
 from starlette.websockets import WebSocketDisconnect
 from websockets.asyncio.server import ServerConnection, serve
 
-from panel.runtime.serve import create_app
+from panel.runtime.serve import _configured_gateway, create_app
 
 ORIGIN = "https://panel.test"
 SOCKET = "wss://panel.test/ws"
@@ -539,6 +540,18 @@ def test_chime_addresses_are_exact(controls_startup: Path, monkeypatch: pytest.M
     monkeypatch.setenv("PANEL_CHIME_ADDRESSES", addresses)
     with pytest.raises(ConfigError, match="PANEL_CHIME_ADDRESSES"):
         create_app()
+
+
+def test_the_chime_tracker_is_one_device_tracker(controls_startup: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PANEL_CARD_ACTIONS", "1")
+    for entity in ("sensor.made_up", "device_tracker.", "device_tracker.a,device_tracker.b", "device_tracker.A", " device_tracker.a"):
+        monkeypatch.setenv("PANEL_CHIME_TRACKER", entity)
+        with pytest.raises(ConfigError, match="PANEL_CHIME_TRACKER"):
+            create_app()
+    for entity, kept in (("device_tracker.made_up_1", "device_tracker.made_up_1"), ("", None)):
+        monkeypatch.setenv("PANEL_CHIME_TRACKER", entity)
+        gateway, _ = _configured_gateway(Path(os.environ["PANEL_DIST_DIR"]))
+        assert gateway.config.chime_tracker == kept
 
 
 def test_music_frame_only_for_registered_walls(controls_startup: Path, monkeypatch: pytest.MonkeyPatch) -> None:

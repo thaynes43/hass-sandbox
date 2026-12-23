@@ -344,6 +344,14 @@ def _chime_displays(identities: Mapping[str, DisplayIdentity]) -> frozenset[str]
     return found
 
 
+def _chime_tracker() -> str | None:
+    """The device tracker of the kitchen display. Its address decides, so a new lease moves the chime with it."""
+    raw = os.environ.get("PANEL_CHIME_TRACKER", "")
+    if raw and re.fullmatch(r"device_tracker\.[a-z0-9_]{1,200}", raw) is None:
+        raise ConfigError("PANEL_CHIME_TRACKER must be one device_tracker entity")
+    return raw or None
+
+
 def _configured_gateway(dist: Path) -> tuple[Gateway, bool]:
     from panel_gateway.connected import load_policy
 
@@ -414,6 +422,7 @@ def _configured_gateway(dist: Path) -> tuple[Gateway, bool]:
         photo_settings=_opt_in("PANEL_PHOTO_SETTINGS"),
         card_actions=_opt_in("PANEL_CARD_ACTIONS"),
         chime_displays=_chime_displays(controls.lan_displays if controls else {}),
+        chime_tracker=_chime_tracker(),
         allowed_origins=frozenset({origin}),
         ha_url=ha_url,
         ha_token=env_token("PANEL_HA_TOKEN"),
