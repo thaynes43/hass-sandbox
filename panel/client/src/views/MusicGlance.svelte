@@ -3,6 +3,7 @@
   import { nowPlaying } from '../core/now-playing.ts'
   import type { Entry } from '../core/view-model.ts'
   import { detail, session } from '../shell/runtime.ts'
+  import MusicTile from './MusicTile.svelte'
   import Photo from './Photo.svelte'
 
   // The speaker, as every display sees it. A control display adds the row of keys and the
@@ -21,13 +22,6 @@
   const said = $derived((playing.title ? [playing.status !== 'playing' && playing.state, entry.muted && 'Muted', playing.artist]
     : [playing.status === 'idle' ? 'Nothing playing' : playing.state, entry.muted && 'Muted']).filter(Boolean).join(' · '))
   let told = $state.raw('')
-  let MusicTile = $state.raw<typeof import('./MusicTile.svelte').default>()
-  // A failed load is tried again with the next change of the speaker.
-  $effect(() => {
-    if (import.meta.env.VITE_PANEL_CONTROLS === '1' && acts && !MusicTile && entry) {
-      void import('./MusicTile.svelte').then(module => MusicTile = module.default, () => {})
-    }
-  })
 </script>
 
 <div class="card group speaker" data-testid="group-music" data-slot="home.music" data-count={count}>
@@ -46,7 +40,7 @@
         </span>
       </span>
     </button>
-    {#if acts && MusicTile}{#key entry.key}<MusicTile {entry} report={text => told = text} />{/key}{/if}
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && acts}{#key entry.key}<MusicTile {entry} report={text => told = text} />{/key}{/if}
   </div>
 </div>
 
