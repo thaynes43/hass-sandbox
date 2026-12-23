@@ -47,6 +47,9 @@ async function withDisplay(browser, admission, check, week = false, cameras = nu
     ctx = await browser.newContext({
       ignoreHTTPSErrors: true,
       hasTouch,
+      // The margin suite covers full motion separately. Avoid paying a full
+      // animation for every click in the route and reconnect matrices.
+      reducedMotion: 'reduce',
       viewport: { width: 1920, height: 1080 },
       timezoneId: 'America/New_York',
     })
@@ -136,6 +139,8 @@ async function checkToken({ origin, activation, slugs, ctx, page, id, home, audi
     const n = slugs.indexOf(slug) + 1
     await id('entry-row_' + n + '_0').waitFor()
     if (n === 1) await id('entry-row_1_1').getByText('Unavailable').waitFor()
+    await id('back').tap()
+    await id('panel-room').waitFor({state: 'detached'})
   }
   await id('nav-home').tap()
   await home()
@@ -314,12 +319,13 @@ async function checkAppearance({ page, id, home, sockets, snapshots }) {
   assert.equal(await canvas(), graphite)
   await id('group-weather').tap()
   await id('detail').waitFor()
+  assert.ok(await open.evaluate(node => node.closest('[inert]') !== null))
+  await id('back').tap()
   await open.tap()
   await id('theme-noctis').tap()
   await page.keyboard.press('Escape')
-  await id('detail').waitFor()
+  await id('theme').waitFor({ state: 'hidden' })
   assert.equal(await page.evaluate(() => document.activeElement.id), 'theme-open')
-  await id('back').tap()
   await home()
   assert.equal(await canvas(), navy)
 }
@@ -339,12 +345,11 @@ async function checkDismissal({ page, id, home, slugs, snapshots, sockets, reque
   for (const group of ['weather', 'garage', 'locks', 'climate', 'photos']) {
     await id('group-' + group).tap()
     await detail.waitFor()
-    await top.tap()
+    assert.ok(await top.evaluate(node => !!node.closest('[inert]')))
+    await detail.getByRole('button', { name: 'Close', exact: true }).tap()
     await detail.waitFor(hidden)
     await home()
   }
-  await id('group-photos').tap()
-  await detail.waitFor()
   await id('theme-open').tap()
   await id('theme').waitFor()
   await top.tap()
@@ -389,24 +394,30 @@ async function checkDismissal({ page, id, home, slugs, snapshots, sockets, reque
           if (index % 2) {
             await id('group-lights-detail').tap()
             await detail.waitFor()
+            await detail.getByRole('button', { name: 'Close', exact: true }).tap()
+            await detail.waitFor(hidden)
           }
-          await activate()
+          assert.ok(await current.evaluate(node => !!node.closest('[inert]')))
+          const closeRoom = page.getByRole('button', { name: 'Close room', exact: true })
+          if (input === 'mouse') await closeRoom.click()
+          else await closeRoom.tap()
           await home()
           await id('panel-room').waitFor({ state: 'detached' })
           await page.waitForFunction(() => !document.querySelector('.rail [aria-current]'))
-          assert.equal(await detail.count(), 0, 'dock retap must discard nested room state')
+          assert.equal(await detail.count(), 0, 'room close must discard nested room state')
+          if (input === 'mouse') await current.hover()
           await page.waitForFunction(({ testId, expected }) => {
             const style = getComputedStyle(document.querySelector(`[data-testid="${testId}"]`))
             return ['backgroundColor', 'backgroundImage', 'color', 'borderColor', 'boxShadow', 'transform']
               .every((name, i) => style[name] === expected[i])
           }, { testId: 'nav-' + slug, expected: resting })
           assert.deepEqual(await paint(current), resting,
-            `${input} retap must restore the resting dock paint: ${slug} at ${viewport.width}`)
+            `${input} close must restore the resting dock paint: ${slug} at ${viewport.width}`)
           await page.mouse.move(1, 1)
           assert.deepEqual(await paint(current), idle, 'leaving the dock must remove pointer hover paint')
           await page.waitForFunction(() => !document.querySelector('.home-layer .wide[inert]'))
           assert.equal(await page.locator('[data-state="faulted"]').count(), 0,
-            `${input} dock retap must leave Home free of fault tiles`)
+            `${input} room close must leave Home free of fault tiles`)
           assert.deepEqual(snapshots.slice(before), ['rooms/' + slug, 'home'])
         }
       }
@@ -418,18 +429,18 @@ async function checkDismissal({ page, id, home, slugs, snapshots, sockets, reque
   await room(slugs[0]).tap()
   await id('entry-row_1_0').tap()
   await detail.waitFor()
+  await escape()
+  await detail.waitFor(hidden)
+  await escape()
+  await id('panel-room').waitFor(hidden)
   await room(slugs[1]).tap()
   await id('entry-row_2_0').tap()
   await detail.waitFor()
-  await id('theme-open').tap()
-  await id('theme').waitFor()
   await page.keyboard.down('Escape')
-  await id('theme').waitFor(hidden)
-  await page.keyboard.down('Escape') // holding the key must not dismiss the layer underneath
-  await page.keyboard.up('Escape')
-  assert.equal(await detail.isVisible(), true)
-  await escape()
   await detail.waitFor(hidden)
+  await page.keyboard.down('Escape') // holding the key must not dismiss the room underneath
+  await page.keyboard.up('Escape')
+  assert.equal(await id('panel-room').isVisible(), true)
   await id('entry-row_2_0').waitFor()
   await escape()
   await home()
@@ -500,7 +511,7 @@ async function checkDesktopDock({ origin, page, id, home, slugs, faults }) {
       await id('entry-row_' + (index + 1) + '_0').waitFor()
       assert.equal(await link.getAttribute('aria-current'), 'page')
       if (index % 2) await page.getByRole('button', { name: 'Close room', exact: true }).click()
-      else await link.click()
+      else await id('back').click()
       await home()
       await id('panel-room').waitFor({ state: 'detached' })
       await page.waitForFunction(() => !document.querySelector('.rail [aria-current], .home-layer .wide[inert]'))
@@ -547,7 +558,8 @@ async function checkSharedAddress({ ctx, origin, page, send }) {
   }
 }
 
-async function checkMargins({ page, id, home, slugs, requests }) {
+async function checkMargins({ page, cdp, id, home, slugs, requests }) {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   const sheet = id('detail')
   const room = id('panel-room')
   const backdrop = page.locator('.home-layer')
@@ -595,7 +607,7 @@ async function checkMargins({ page, id, home, slugs, requests }) {
       return [style.filter, style.backdropFilter || 'none', style.animationName]
     }))
     assert.ok(effects.every(effect => effect.every(value => value === 'none')), 'room context needs no expensive effects')
-    const dim = await page.locator('main > .scrim').evaluate(node => {
+    const dim = await page.locator('.room-scrim, main > .scrim:not(.under-sheet)').evaluate(node => {
       const style = getComputedStyle(node)
       const channels = style.backgroundColor.match(/[\d.]+/g)?.map(Number) ?? []
       return Number(style.opacity) > 0 && (channels.length === 3 || (channels[3] ?? 0) > 0) &&
@@ -608,8 +620,34 @@ async function checkMargins({ page, id, home, slugs, requests }) {
     })
     assert.deepEqual(duplicates, [], 'retained Home must not duplicate interactive test IDs')
   }
-  const tapOutside = async (layer, side) => {
+  const settled = async layer => {
+    await page.locator('.sheet-exit').waitFor({state: 'detached'})
+    await layer.evaluate(async node => {
+      // A nested sheet may temporarily have a transformed containing block.
+      const room = node.parentElement.closest('[data-sheet]')
+      await Promise.allSettled([...node.getAnimations(), ...(room?.getAnimations() ?? [])].map(a => a.finished))
+    })
     const box = await layer.boundingBox()
+    const viewport = page.viewportSize()
+    assert.ok(box.y >= 16 && box.y < viewport.height * .1 && box.width > viewport.width * .84 &&
+      Math.abs(box.y + box.height - viewport.height) < 1, 'sheet should meet the bottom of the viewport '+JSON.stringify({box,viewport}))
+    return box
+  }
+  const swipe = async (layer, handle, distance) => {
+    const box = await settled(layer)
+    const from = handle ? await layer.locator(':scope > [data-sheet-handle]').boundingBox() : box
+    const x = handle ? from.x + from.width / 2 : from.x + 32
+    const y = from.y + (handle ? from.height / 2 : 9)
+    const touch = (type, dy = 0) => cdp.send('Input.dispatchTouchEvent', {
+      type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: y + dy }],
+    })
+    await touch('touchStart')
+    await touch('touchMove', distance / 2)
+    await touch('touchMove', distance)
+    await touch('touchEnd')
+  }
+  const tapOutside = async (layer, side) => {
+    const box = await settled(layer)
     const viewport = page.viewportSize()
     assert.ok(box && box.x >= 24 && box.x + box.width <= viewport.width - 24,
       'popup must leave touchable margins at ' + viewport.width)
@@ -636,6 +674,26 @@ async function checkMargins({ page, id, home, slugs, requests }) {
     }
     for (const viewport of [{ width: 1920, height: 1080 }, { width: 1280, height: 720 }]) {
       await page.setViewportSize(viewport)
+      // A small pull settles back. A real swipe dismisses from the grabber
+      // and from unused padding, with no synthetic tap reaching Home.
+      for (const handle of [true, false]) {
+        await weather.tap()
+        await sheet.waitFor()
+        await swipe(sheet, handle, 28)
+        assert.ok(await sheet.isVisible())
+        await swipe(sheet, handle, 186)
+        await sheet.waitFor({ state: 'detached' })
+        await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+        await bareHome()
+      }
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      await weather.tap()
+      await sheet.waitFor()
+      assert.equal(await sheet.evaluate(el => el.getAnimations().length), 0)
+      await swipe(sheet, true, 186)
+      await sheet.waitFor({ state: 'detached' })
+      await bareHome()
+      await page.emulateMedia({ reducedMotion: 'no-preference' })
       const selected = viewport.height === 1080 ? slugs : [slugs[0], 'kitchen-dining']
       for (const [i, slug] of selected.entries()) {
         const trigger = id('nav-' + slug)
@@ -665,9 +723,7 @@ async function checkMargins({ page, id, home, slugs, requests }) {
           assert.ok(await room.isVisible(), 'Escape must dismiss just the detail')
           await light.tap()
           await sheet.waitFor()
-          const box = await sheet.boundingBox()
-          assert.ok(box.width <= viewport.width * 0.7 && box.height < viewport.height * 0.6,
-            'a single reading should fit in a compact sheet')
+          await settled(sheet)
           await sheet.getByRole('button', { name: 'Close', exact: true }).tap()
           await sheet.waitFor({ state: 'hidden' })
           await focused(light)
@@ -692,6 +748,7 @@ async function checkMargins({ page, id, home, slugs, requests }) {
       }
     }
   } finally {
+    await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.evaluate(() => { delete window.retainedHomeCards })
     await page.setViewportSize(originalViewport)
   }
@@ -803,7 +860,7 @@ async function checkRoomArrange({ page, id, home, slugs }) {
     assert.equal(await id('room-edit-visibility-' + keys[0]).getAttribute('aria-pressed'), 'false')
     await saved([keys[1]])
     await groupShows([keys[1]])
-    await id('nav-home').tap()
+    await id('back').tap()
     await home()
     await id('nav-' + slug).tap()
     await room.getByTestId('entry-' + keys[1]).waitFor()
@@ -834,7 +891,7 @@ async function checkRoomArrange({ page, id, home, slugs }) {
     await id('room-edit-reset').tap()
     await saved(keys)
     await groupShows(keys)
-    await id('nav-home').tap()
+    await id('back').tap()
     await home()
     assert.equal(new URL(page.url()).hash, '#/')
     assert.equal(await room.count(), 0)
@@ -959,7 +1016,7 @@ async function checkLan(display) {
   assert.equal(await backdrop.count(), 0, 'room recovery cannot resurrect pre-outage Home data')
   await detail.getByTestId('detail-row_1_0').waitFor()
   await back.tap()
-  await id('nav-home').tap()
+  await back.tap()
   await home()
   await weather.getByText('62°C', { exact: true }).waitFor()
   await id('nav-' + slugs[0]).tap()
@@ -968,12 +1025,10 @@ async function checkLan(display) {
   await backdrop.filter({ hasText: '62°C' }).first().waitFor()
 
 
-  // Revocation must release retained readings and media even beneath Theme.
-  await id('theme-open').tap()
-  await id('theme-close').waitFor()
+  // Revocation must release retained readings and media beneath a room.
+  assert.ok(await id('theme-open').evaluate(node => !!node.closest('[inert]')))
   await send('unlist')
   await stale.getByText('This display is not signed in').waitFor()
-  await id('theme-close').tap()
   await id('panel-room').locator('[data-testid="panel-state"][data-state="unauthorized"]').waitFor()
   assert.equal(await page.locator('[data-testid^="entry-"]').count(), 0)
   assert.equal(await page.locator('.home-layer .group, .home-layer img, .home-layer video').count(), 0, 'denial must release retained Home readings and media')
@@ -1152,6 +1207,7 @@ async function checkBoard({ origin, page, cdp, home, id, send, faults, requests 
   await back.tap()
   await showsFrame(card, updated)
   await fitsHome()
+  await page.locator('.sheet-exit').waitFor({ state: 'detached' })
   const bounds = await card.boundingBox()
   const point = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] })
@@ -1283,6 +1339,9 @@ async function checkRoomLines({ page, id }) {
   const port = id('room-scroll')
   const last = id('entry-window_15')
   await last.waitFor()
+  await port.evaluate(async el => {
+    await Promise.allSettled(el.closest('[data-sheet]').getAnimations().map(a => a.finished))
+  })
   await page.evaluate(() => document.fonts.ready)
   await checkNativeStops(port, true)
   for (const [width, height] of [[1280, 720], [1440, 900], [1728, 1072], [1920, 1080]]) {
@@ -1308,7 +1367,7 @@ async function checkRoomLines({ page, id }) {
       }
     })
     assert.equal(metrics.partial, 0, 'partial room text at ' + width)
-    assert.ok(metrics.scrolls && metrics.overflow <= 1 && metrics.tap >= 64)
+    assert.ok(metrics.scrolls && metrics.overflow <= 1 && metrics.tap >= 64, 'room at ' + width + ' ' + JSON.stringify(metrics))
     await checkRestingLines(port, width, 'room')
     await checkRestingLines(port, width, 'room', true)
     const end = await last.boundingBox()
@@ -1380,7 +1439,7 @@ async function checkArtwork(display) {
   // number of reads bounded even for a full publisher category.
   await send('week catalog_art_20')
   const baseline = count()
-  await id('group-movies').tap()
+  await id('group-movies').getByRole('button', { name: 'All movies and shows' }).tap()
   const sheet = id('movie-detail')
   const cinema = id('movie-shelf-in_theaters')
   await cinema.getByText('Art feature number 20', { exact: true }).waitFor()
@@ -1410,13 +1469,18 @@ async function checkArtwork(display) {
   await stable()
   const beforeLast = requests.length
   await lastFilm.scrollIntoViewIfNeeded()
+  // The visible queue admits only eight cold images before pacing reads.
   await decoded(lastFilm)
+  await page.waitForFunction(() => {
+    const rail = document.querySelector('[data-testid="movie-shelf-in_theaters"]')
+    return [...rail.querySelectorAll('img.art')].filter(image => image.naturalWidth > 0).length === 7
+  }, null, { timeout: 20_000 })
   await firstFilm.locator('img').waitFor({ state: 'detached' })
   assert.ok(await cinema.evaluate(el => el.scrollLeft > 0 && el.scrollHeight <= el.clientHeight + 1))
   // Rapid paging can hit the unchanged art burst limit. Only the final
-  // five slots may request artwork, with at most one retry per revision.
+  // seven slots may request artwork, with at most one retry per revision.
   const lastPage = requests.slice(beforeLast).filter(url => url.startsWith(origin + '/assets/art/'))
-  assert.equal(new Set(lastPage).size, 5)
+  assert.equal(new Set(lastPage).size, 7)
   assert.ok(lastPage.every(url => lastPage.filter(item => item === url).length <= 2))
   await lastFilm.getByText('2020').waitFor()
   await page.setViewportSize({ width: 1280, height: 720 })
@@ -1430,8 +1494,7 @@ async function checkArtwork(display) {
   await id('group-notifications').tap()
   const message = id('notice-detail')
   await decoded(message)
-  await id('theme-open').tap()
-  await id('theme-close').tap()
+  assert.ok(await id('theme-open').evaluate(node => !!node.closest('[inert]')))
   await decoded(message)
   assert.equal(count(), homeReads + 1)
   assert.equal(await id('notice-text').innerText(), 'Recycling day')
@@ -1454,6 +1517,7 @@ async function checkArtwork(display) {
   const feature = id('countdown-active')
   await decoded(feature)
   assert.match(await feature.innerText(), /Day trip/)
+  await id('back').tap()
   await id('theme-open').tap()
   await id('theme-close').waitFor()
   const covered = count()
@@ -1462,6 +1526,7 @@ async function checkArtwork(display) {
   await stable()
   assert.equal(count(), covered)
   await id('theme-close').tap()
+  await id('group-timers').tap()
   await decoded(feature)
   await send('week birthday')
   await feature.getByText('Birthday').waitFor()
@@ -1506,18 +1571,22 @@ async function checkYard({ page, id, home, origin, send, requests, faults }) {
   }
   await lamp.tap()
   await id('detail').getByText('Path 5', {exact:true}).first().waitFor()
+  await page.locator('.sheet-exit').waitFor({ state: 'detached' })
   await page.touchscreen.tap(52, 520)
   await id('detail').waitFor({state:'hidden'})
   assert.deepEqual(reads(), [origin + '/assets/yard/dusk'])
+  await id('back').tap()
   await id('theme-open').tap()
   await page.emulateMedia({colorScheme:'light'})
   await id('mode-auto').tap()
   await id('theme-close').tap()
+  await id('nav-front-yard').tap()
   await page.waitForFunction(() => {
     const img = document.querySelector('img.yard-bg')
     return img?.naturalWidth / img?.naturalHeight > 1.7
   })
   assert.equal(reads().at(-1), origin + '/assets/yard/day')
+  await id('back').tap()
   await id('nav-diagnostics').tap()
   await id('panel-diagnostics').waitFor()
   await page.waitForFunction(async () => {
@@ -1539,6 +1608,7 @@ async function checkYard({ page, id, home, origin, send, requests, faults }) {
   await row.tap()
   await id('detail').waitFor()
   await id('back').tap()
+  await page.locator('.sheet-exit').waitFor({ state: 'detached' })
   await page.touchscreen.tap(52, 520)
   await home()
   assert.equal((await send('audit')).commands, 0)
@@ -1583,7 +1653,7 @@ async function checkCuratedSummary({ page, id, home }) {
   await id('room-edit-save').tap()
   await id('entry-meter').waitFor()
   assert.equal(await meter.count(), 0)
-  await id('nav-home').tap()
+  await id('back').tap()
   await home()
   await id('nav-kitchen-dining').tap()
   await id('entry-meter').waitFor()
@@ -1593,7 +1663,7 @@ async function checkCuratedSummary({ page, id, home }) {
   await id('room-edit-save').tap()
   await meter.waitFor()
   assert.deepEqual(await order(), initial)
-  await id('nav-home').tap()
+  await id('back').tap()
   await home()
 }
 
@@ -1928,6 +1998,7 @@ async function checkWeek(display) {
     assert.equal(await id('notice-detail').count(), 0)
   }
   const swipeNotice = async (from, to) => {
+    await page.locator('.sheet-exit').waitFor({ state: 'detached' })
     const rect = await notices.boundingBox()
     assert.ok(rect, 'Home notifications card must be visible')
     const point = fraction => ({ x: rect.x + rect.width * fraction, y: rect.y + rect.height / 2 })
@@ -2106,7 +2177,14 @@ async function checkWeek(display) {
   }
   assert.equal((await send('audit')).commands, 0)
   await setPanelTime(page, null)
-  await id('movie-glance').tap()
+  const library = id('group-movies').getByRole('button', { name: 'All movies and shows' })
+  const category = id('movie-glance').getByRole('button', { name: 'Movies on Plex', exact: true })
+  await category.tap()
+  assert.equal(await category.getAttribute('aria-pressed'), 'true')
+  await id('movie-glance').getByText('Blue Friday', { exact: true }).tap()
+  await id('movie-title').getByRole('heading', { name: 'Blue Friday' }).waitFor()
+  await id('back').tap()
+  await library.tap()
   await id('movie-detail').waitFor()
   assert.equal(await id('movie-row').count(), 4)
   for (const title of ['Paper Birds', 'Blue Friday', 'A small world', 'The Jetty']) await text(title)
@@ -2146,7 +2224,7 @@ async function checkWeek(display) {
   await home()
   const movies = id('group-movies')
   const preview = id('movie-glance')
-  const first = startSlot * 15_000 + 2_000
+  const first = (startSlot + 4) * 15_000 + 2_000
   await setPanelTime(page, first)
   const pageOf = async (number, label = 'In theaters') => {
     await glanceShows(page, label, 'Test feature number ' + number, [])
@@ -2156,6 +2234,7 @@ async function checkWeek(display) {
     assert.equal(await id('movie-detail').count(), 0)
   }
   const swipe = async (from, to) => {
+    await page.locator('.sheet-exit').waitFor({ state: 'detached' })
     const rect = await preview.boundingBox()
     const point = fraction => ({ x: rect.x + rect.width * fraction, y: rect.y + rect.height / 2 })
     const move = (type, x) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x ? [point(x)] : [] })
@@ -2171,6 +2250,10 @@ async function checkWeek(display) {
   await pageOf(4)
   await swipe(0.2, 0.8)
   await pageOf(1)
+  await movies.getByRole('button', { name: 'Next titles' }).tap()
+  await pageOf(4)
+  await movies.getByRole('button', { name: 'Previous titles' }).tap()
+  await pageOf(1)
   await movies.press('ArrowRight')
   await pageOf(4)
   await movies.press('ArrowLeft')
@@ -2181,7 +2264,7 @@ async function checkWeek(display) {
   await pageOf(1, 'Coming soon')
   await setPanelTime(page, first + 75_000)
   await pageOf(1, 'Movies on Plex')
-  await preview.tap()
+  await library.tap()
   await id('movie-detail').waitFor()
   assert.equal(await id('movie-row').count(), 80)
   await setPanelTime(page, null)
@@ -2229,10 +2312,14 @@ async function checkWeek(display) {
   // its single-target sibling keeps its own reading, and a lost range shows no stale targets.
   const climate = id('group-climate')
   const range = id('entry-dual')
-  const compact = '68° → 64°–74°'
-  await range.getByText(compact, { exact: true }).waitFor()
+  const reading = async (key, current, target) => {
+    await id('climate-current-' + key).getByText(current, { exact: true }).waitFor()
+    await id('climate-target-' + key).filter({hasText: target}).waitFor()
+  }
+  const compact = () => reading('dual', '68', '64–74°')
+  await compact()
   assert.equal(await climate.locator('[data-testid^="entry-"]').first().getAttribute('data-testid'), 'entry-dual')
-  await id('entry-zone_1').getByText('66° → 70°', { exact: true }).waitFor()
+  await reading('zone_1', '66', '70°')
   await id('arrange').tap()
   await climate.tap()
   await id('group-garage').tap()
@@ -2240,16 +2327,16 @@ async function checkWeek(display) {
   assert.equal(await climate.locator('[data-testid^="entry-"]').count(), 2)
   assert.match(await climate.locator('.head').innerText(), /2 more/)
   for (const row of [range, id('entry-zone_1')]) {
-    assert.ok(await row.locator('.val').evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+    assert.ok(await row.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
   }
   await send('week no_current')
-  await range.getByText('64°–74°', { exact: true }).waitFor()
+  await reading('dual', '—', '64–74°')
   await send('week restore_targets')
-  await range.getByText(compact, { exact: true }).waitFor()
+  await compact()
   await send('week no_high')
-  await range.getByText('68°', { exact: true }).waitFor()
+  await reading('dual', '68', '—')
   await send('week restore_targets')
-  await range.getByText(compact, { exact: true }).waitFor()
+  await compact()
   await id('arrange').tap()
   await climate.tap()
   await id('group-weather').tap()
@@ -2257,11 +2344,12 @@ async function checkWeek(display) {
   await id('arrange-reset').tap()
   await id('arrange').tap()
   await send('week range_lost')
-  await range.getByText('Unavailable', { exact: true }).waitFor()
+  await id('climate-mode-dual').filter({hasText: 'Unavailable'}).waitFor()
+  await reading('dual', '—', '—')
   for (const stale of ['64°', '74°', '68°']) assert.equal(await range.getByText(stale).count(), 0)
-  await id('entry-zone_1').getByText('66° → 70°', { exact: true }).waitFor()
+  await reading('zone_1', '66', '70°')
   await send('week range_back')
-  await range.getByText(compact, { exact: true }).waitFor()
+  await compact()
   assert.equal((await send('audit')).commands, 0)
 
   await climate.tap()
@@ -2337,6 +2425,7 @@ async function checkWeek(display) {
   assert.equal(await timers.locator('[data-status]').count(), 3)
   assert.equal(await timers.locator('[data-status]').first().getAttribute('data-status'), 'ringing')
   assert.equal(await id('timer-countdown-next').count(), 0)
+  await page.locator('.sheet-exit').waitFor({ state: 'detached' })
   assert.equal(await page.getByText('Countdown', {exact:true}).count(), 0)
   await timers.tap()
   await id('timer-detail').waitFor()
