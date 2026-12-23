@@ -323,8 +323,10 @@ The previous photo stays until the next one is loaded and decoded, also when a
 new album starts. Under an open sheet the Home card rests and loads nothing.
 Timers and Countdown share a single card. Active timers take precedence.
 Both details remain accessible from the same sheet. While a timer rings,
-a wall can stop that alarm directly on Home. After sound has been enabled
-on the display, a room can chime without closing the room or adding a second
+a wall can stop that alarm directly on Home. The kitchen display, which the
+gateway names (`PANEL_CHIME_ADDRESSES`), chimes from the start, also after its
+storage was cleared. On another control display someone turns the sound on in
+the Timers sheet. A room can chime without closing the room or adding a second
 connection. Return Home to stop a ring.
 Each school's lunch menu scrolls independently when it needs more room.
 Tap the Lunch heading for details. After a swipe, Lunch and room lists settle on the

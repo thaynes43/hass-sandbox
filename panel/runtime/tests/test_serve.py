@@ -511,6 +511,36 @@ def test_card_adapters_start_only_on_opt_in(controls_startup: Path, monkeypatch:
     assert reply.status_code == 403 and not reply.content
 
 
+@pytest.mark.parametrize(("addresses", "level", "line"), [
+    ("10.254.123.10", logging.INFO, "Timer chime: on from the start on 1 of 1 displays"),
+    ("10.254.123.11", logging.WARNING, "Timer chime: on from the start on 0 of 1 displays"),
+    ("10.254.123.10,10.254.123.99", logging.WARNING, "Timer chime: on from the start on 1 of 2 displays"),
+    ("", None, None),
+])
+def test_startup_counts_the_displays_that_chime(
+    controls_startup: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+    addresses: str, level: int | None, line: str | None,
+) -> None:
+    (controls_startup.parent / "displays.json").write_text(json.dumps({
+        "10.254.123.10": "test-display", "10.254.123.11": "test-viewer",
+    }))
+    monkeypatch.setenv("PANEL_CARD_ACTIONS", "1")
+    monkeypatch.setenv("PANEL_CHIME_ADDRESSES", addresses)
+    with caplog.at_level(logging.INFO):
+        create_app()
+    noted = [(r.levelno, r.getMessage()) for r in caplog.records if "chime" in r.getMessage()]
+    assert noted == ([(level, line)] if line else [])
+    assert "10.254" not in caplog.text and "test-display" not in caplog.text
+
+
+@pytest.mark.parametrize("addresses", ["kitchen", "10.254.123.10,", "10.254.123.10, 10.254.123.11",
+                                       "10.254.123.010", "10.254.123.10,10.254.123.10", "10.254.123.0/24"])
+def test_chime_addresses_are_exact(controls_startup: Path, monkeypatch: pytest.MonkeyPatch, addresses: str) -> None:
+    monkeypatch.setenv("PANEL_CHIME_ADDRESSES", addresses)
+    with pytest.raises(ConfigError, match="PANEL_CHIME_ADDRESSES"):
+        create_app()
+
+
 def test_music_frame_only_for_registered_walls(controls_startup: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     headers = {"X-Forwarded-For": "10.254.123.10"}
     spectator = {"X-Forwarded-For": "10.254.123.11"}

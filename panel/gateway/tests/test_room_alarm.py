@@ -162,3 +162,26 @@ async def test_a_home_without_all_three_timers_names_no_timer_card() -> None:
     home.remove(next(item for item in home if item["entity"] == RINGS[3]))
     async with Alarms(data=data) as h:
         assert "cards" not in of_type((await h.display(FIRST, "home")).drain(), "snapshot")[-1]
+
+
+@async_test
+async def test_only_the_named_wall_is_told_to_chime_and_in_every_view() -> None:
+    async with Alarms() as h:
+        h.gateway.config = replace(h.gateway.config, chime_displays=frozenset({"fixture-0", "fixture-2"}))
+
+        async def cards(address: str, view: str) -> list[str] | None:
+            client = await h.display(address, view)
+            (snap,) = of_type(client.drain(), "snapshot")
+            await client.disconnect()
+            await h.clock.advance(0)
+            return snap.get("cards")
+
+        assert await cards(FIRST, "home") == ["timer", "chime"]
+        assert await cards(FIRST, ROOM) == ["chime"]
+        assert await cards(SECOND, "home") == ["timer"]
+        assert await cards(SECOND, ROOM) is None
+        # A viewer hears nothing, even by mistake in the setting.
+        assert await cards(READER, "home") is None
+        # Nor does anyone where the timer card may not act.
+        h.gateway.card_names = ()
+        assert await cards(FIRST, "home") is None

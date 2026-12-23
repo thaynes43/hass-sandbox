@@ -658,12 +658,19 @@ class Session:
         """Name the card actions this Home may use, so its buttons need no question first.
 
         Presentation metadata, as with grants: the card route checks every request again.
+        ``chime`` is no action. It tells the kitchen's own display, in every view, to sound
+        its timers from the start.
         """
         controls = (
             self.gw.config.lan_controls is not None
             and self.identity.profile_id == self.profile.profile_id == "lan-room-controls"
         )
-        return self.gw.card_names if self.ready and controls and self.view_id == "home" else ()
+        if not (self.ready and controls):
+            return ()
+        names = self.gw.card_names if self.view_id == "home" else ()
+        if "timer" in self.gw.card_names and self.identity.display_id in self.gw.config.chime_displays:
+            names = (*names, "chime")
+        return names
 
     def _snapshot_grants(self) -> list[str] | None:
         """Advertise only explicitly compiled actions in this admitted view.
