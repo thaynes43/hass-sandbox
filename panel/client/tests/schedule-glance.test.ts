@@ -74,7 +74,7 @@ test('the card gives two rotation rows the full card, with a mark for an early r
   for (const source of [rowsView, icon]) {
     assert.doesNotMatch(source, /\bon[a-z]+=|href|src=|tabindex|role=|style=|url\(|\{@html|innerHTML|\bfetch\b|import\(|https?:/)
   }
-  assert.match(icon, /<svg viewBox="0 0 24 24" aria-hidden="true"><path data-icon=\{name\} data-set=\{set\} \/><path class="sun" d=\{name === 'weather-partlycloudy' \? '[^']+' : null\} \/><\/svg>/)
+  assert.match(icon, /<svg viewBox="0 0 24 24" aria-hidden="true"><path data-icon=\{name\} data-set=\{set\} d=\{path\} \/><path class="sun" d=\{name === 'weather-partlycloudy' \? '[^']+' : null\} \/><\/svg>/)
   // The mark is one more equal column beside the classes.
   assert.match(rowsView, /grid-auto-rows: minmax\(0, 1fr\)/)
   assert.match(rowsView, /grid-auto-columns: minmax\(0, 1fr\)/)

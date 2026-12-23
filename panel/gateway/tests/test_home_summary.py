@@ -202,7 +202,7 @@ async def test_school_state_only_deltas_show_degradation_then_recover(school_pol
             },
             "rotation": {
                 **model["rotation"], "state": f"Partial · {rotation}", "attributes": {},
-                "schoolDays": [{**model["rotation"]["schoolDays"][0], "status": "partial"}],
+                "schoolDays": [{**row, "status": "partial"} for row in model["rotation"]["schoolDays"]],
             },
         }
 

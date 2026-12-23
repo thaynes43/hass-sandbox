@@ -197,8 +197,9 @@ additional events. All test events are made up.
   size scrolls. The heading says which day the menu is for: today,
   tomorrow, or the next listed one. On a day off it says **No school today**
   and shows the first menu after the break. Tap Lunch
-  for the Monday-to-Friday comparison, then a school for its published
-  months and a date for the full menu. Warnings identify stale menus and
+  for the Monday-to-Friday comparison, and turn it to any week with a menu.
+  Every published school has a tab with its months, also one that is not
+  selected. Tap a date for the full menu. Warnings identify stale menus and
   missing schools. If the full menus are unavailable, the detail can still
   show the seven-day rows. On a control display a school's page can also load
   the menu before or after the published one, and **Settings** chooses the
@@ -212,21 +213,28 @@ additional events. All test events are made up.
   clock marks an early release or a delay. On a day off the first row gives
   the calendar's reason, such as a holiday. **Schedule is not updating** or
   **School lunch is not updating** means the source failed; a day off never
-  uses those words. Tap it for the six-day rotation by period. Choose a
-  date to see that day's note, classes and reported times. **Rotation**
-  returns to the grid. A partial report carries a warning.
+  uses those words. Tap it for the six-day rotation: its rows are the periods
+  of the day from 1, and each class has its teacher and room. Lunch and
+  Advisory, which the card leaves out, are muted. The legend gives the full
+  course names, and the line above says when the schedule was last updated and
+  whether both of its sources answered. Choose a date to see that day's note,
+  classes and reported times. **Rotation** returns to the grid. A partial
+  report carries a warning.
 - Health on Home lists every dependency and check, faults first with how
   long they have failed, and rings the card in the color of the worst one.
+  A dependency that is well shows its own sign, such as a cloud.
   The 1280 x 720 display keeps every fault and counts the healthy checks it
   leaves out. In a half-width place the card says only **All OK**, how many
   are failing, or **Unknown** when a check or the heartbeat is missing. The sheet shows the heartbeat age and groups checks that need attention.
   Tap a checker or dependency to see its reported status, last check time,
-  passing count and individual results. The publisher may provide only
+  passing count and individual results, with the names and readings of the
+  house. The publisher may provide only
   counts for large groups. **Back to checks** returns to the list. A stale
   heartbeat or lost connection clears the results, including passing counts.
-  Alert history shows up to 20 recent transitions across the published
-  checks. The list identifies muted alerts and a check can report when
-  its mute ends. A control display has the buttons of the Home Assistant
+  **Alert history** has the newest 20 changes and notes across the published
+  checks, each with a sign, and says how many there are. A display without
+  controls sees **Note hidden** in place of what somebody wrote. The list
+  identifies muted alerts and a check can report when its mute ends. A control display has the buttons of the Home Assistant
   sheet: **Force Re-check** for every check, **Mute 1d**, **Mute 7d**,
   **Mute** and **Unmute** in a check, and **Clear Alert History**, which
   takes a second tap. Each is sent once. What the sheet shows afterwards is
@@ -241,7 +249,15 @@ additional events. All test events are made up.
   shortening its delay can start the repair at the next check. That takes a
   second tap, after a line that says so and names the device. A pending repair
   shows its countdown and a one-tap **Cancel** on every page of the sheet. A
-  Cancel that arrives after the start says that it is too late.
+  Cancel that arrives after the start says that it is too late. A Cancel only
+  puts the repair off: the next failed check starts a new countdown, and the
+  sheet says so. The delay can
+  be stepped or chosen from a list, and the **Auto-repair** switch takes the
+  one on the screen with it. A repair in progress and one that failed say so
+  in the controller's words, with the time of the next try and a line for each
+  fan, and a failed one has a sign of its own in the list. After a new
+  connection the sheet asks the gateway again what it may do. The buttons come
+  back by themselves, and no tap from before is sent.
 
 A sheet with a layout of its own loads that layout when it opens. Until
 then it shows only its header, or for Board, Movies, Cameras and Photos a
