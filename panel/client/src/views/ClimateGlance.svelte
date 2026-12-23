@@ -34,4 +34,6 @@
     .current { font-size: 1.2em; }
     .set { letter-spacing: -0.03em; }
   }
+  /* Half a column has room for one temperature. */
+  @container (width < 5.2em) { .set { display: none; } }
 </style>
