@@ -7,7 +7,7 @@ const { EventEmitter, once } = require('node:events')
 const { createInterface } = require('node:readline')
 const { setTimeout: delay } = require('node:timers/promises')
 const { chromium } = require('playwright')
-const { homeCards, musicRoot } = require('./home-card-controls.cjs')
+const { homeCards, musicRoot, speaker } = require('./home-card-controls.cjs')
 
 async function bounded(promise, label, timeout = 10_000) {
   let timer
@@ -417,6 +417,14 @@ async function photoPlayback(wall, spectator, send) {
 
 async function check(browser, fixture, send) {
   const { origin, controls: { room, otherRoom, entity, key, otherKey, ungrantedKey, wallAgent, spectatorAgent, shade, thermostat, fan, media, entries } } = fixture
+  // The speaker card is untouched only on a page that has done nothing else yet.
+  const untouched = await display(browser, origin, wallAgent, true)
+  try {
+    await speaker(untouched)
+    untouched.observed.audit()
+  } finally {
+    await untouched.context.close()
+  }
   const wall = await display(browser, origin, wallAgent, true)
   const onTile = { [shade.key]: ['shade_open', 'shade_stop', 'shade_close'] }
   let spectator
