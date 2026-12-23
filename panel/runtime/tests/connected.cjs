@@ -536,6 +536,40 @@ async function checkDesktopDock({ origin, page, id, home, slugs, faults }) {
 
 // Multiple browsers on one LAN computer share a display identity. The HTML
 // can return 200 even when the gateway refuses the third WebSocket.
+// Chromium keeps a script that failed to load failed for the life of the page. Lose the
+// network for one tap, then expect the display to recover by itself and the next tap to work.
+async function checkFailedLoad({ origin, page, id, home, requests }) {
+  await page.goto(origin + '/')
+  await home()
+  let loads = 0
+  page.on('load', () => loads += 1)
+  const lost = route => route.abort('internetdisconnected')
+  await page.route('**/assets/*.js', lost)
+  await page.route('**/version.json', lost)
+  const failed = page.getByText('Could not open this card. Return Home and try again.', { exact: true })
+  await id('group-weather').tap()
+  await failed.waitFor()
+  await page.getByRole('button', { name: 'Back to Home', exact: true }).tap()
+  await failed.waitFor({ state: 'detached' })
+  // Without a server the page must stay: a reload would leave the display on an error page.
+  const before = requests.filter(url => url === origin + '/version.json').length
+  while (requests.filter(url => url === origin + '/version.json').length < before + 2) await delay(250)
+  assert.equal(loads, 0)
+  assert.ok(await id('group-weather').isVisible())
+
+  await page.unroute('**/assets/*.js', lost)
+  const loaded = page.waitForEvent('load', { timeout: 12_000 })
+  await page.unroute('**/version.json', lost)
+  await loaded
+  await home()
+  assert.equal(new URL(page.url()).searchParams.get('panelReload'), '1')
+  await id('group-weather').tap()
+  await id('detail').getByRole('heading', { level: 1, name: 'Weather', exact: true }).waitFor()
+  await delay(3000)
+  assert.equal(loads, 1, 'one failure reloads once')
+  assert.ok(await id('detail').isVisible())
+}
+
 async function checkSharedAddress({ ctx, origin, page, send }) {
   const tabs = []
   try {
@@ -2899,6 +2933,7 @@ if (require.main === module) (async () => {
     )
     await withDisplay(browser, 'lan', checkLan)
     await withDisplay(browser, 'lan', checkDesktopDock, false, null, false)
+    await withDisplay(browser, 'lan', checkFailedLoad)
     await withDisplay(browser, 'lan', checkArtwork, 'art')
     await withDisplay(browser, 'lan', checkWeek, true)
     await checkConnectedCameras(browser, withDisplay)

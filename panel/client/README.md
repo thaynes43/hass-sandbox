@@ -506,6 +506,17 @@ its life, so there is no loop. Nothing is stored for this, so it behaves the
 same with browser storage disabled. An address with a target and no count
 counts as one reload, and a count that cannot be read counts as used up.
 
+**A script that did not load.** Chromium keeps a failed script failed for as long
+as the page lives, also when only a file that it imports failed. A later tap
+cannot load it, so `runtime.ts` watches for a failed script of any view and
+hands it to the same watcher. The watcher reads `version.json` at once, and
+every 5 seconds while the server does not answer. When it answers, the page
+reloads by the rules above, with one difference: it waits for 2 seconds without
+a touch instead of 60 when no sheet, picker or arrangement is open. The next tap
+then opens the card. The same limit of four spaced reloads applies, and a page
+that ran for half an hour starts again at one. A file that is cut off halfway
+is not seen, because the browser reports it as delivered.
+
 ## Checks
 
 Run serially from `panel/client`, as CI does:
