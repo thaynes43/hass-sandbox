@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
   import FactCard from './FactCard.svelte'
-  import { cardEpoch, cardRequest } from '../core/card-actions.ts'
+  import { timerEpoch, timerRequest } from '../core/card-actions.ts'
   import { createTimerControls } from '../core/timer-actions.ts'
   import { pageChime } from '../core/timer-chime.ts'
+  import { timerFacts } from '../core/timer-facts.ts'
   import { timerBoard } from '../core/timer-view.ts'
   import { type Entry } from '../core/view-model.ts'
   import { session, storage, view } from '../shell/runtime.ts'
@@ -13,10 +14,10 @@
 
   const board = $derived(timerBoard(entries, now))
 
-  const chime = import.meta.env.VITE_PANEL_CONTROLS === '1' && cardEpoch() !== undefined ? pageChime({ view, session, storage }) : null
+  const chime = import.meta.env.VITE_PANEL_CONTROLS === '1' && timerEpoch() !== undefined ? pageChime({ view, session, storage }) : null
   // The epoch is taken once, as the sheet opens. A later connection needs a new sheet.
   const controls = import.meta.env.VITE_PANEL_CONTROLS === '1' ? createTimerControls({
-    epoch: cardEpoch(), current: cardEpoch, onStop: chime?.quiet, request: (epoch, body) => cardRequest<unknown>('timer', epoch, body),
+    epoch: timerEpoch(), current: timerEpoch, onStop: chime?.quiet, request: timerRequest,
   }) : null
   const panel = controls?.view
   const sound = chime?.status
@@ -28,27 +29,31 @@
   {#if board.slots.length > 0}
     <div class="slots" class:tall={!!$panel && $panel.mode !== 'view'}>
       {#each board.slots as slot (slot.slot)}
+        {@const { total, note, share } = timerFacts(slot, now)}
         <section class="card slot" data-timer={slot.slot} data-status={slot.status}>
           <article class="main" data-testid="detail-{slot.timer.key}" data-tone={slot.tone}>
             <h2 class="ell">{slot.name}</h2>
             <p class="time">{slot.value}</p>
-            <p class="hint ell">{slot.note}</p>
+            <p class="hint ell">{total}{total && note && ' · '}{note}</p>
+            {#if slot.status === 'active' || slot.status === 'paused'}
+              <p class="spent"><span style:transform="scaleX({share})"></span></p>
+            {/if}
           </article>
           <article class="ring" data-testid="detail-{slot.ring.key}">
             <h2 class="grow ell">Timer {slot.slot}</h2>
             <p class="ell" role="status" data-testid="timer{slot.slot}-note">{$panel?.slots[slot.slot].note || (slot.status === 'ringing' ? 'Alarm on' : slot.ringText)}</p>
           </article>
           {#if controls && $panel && $panel.mode !== 'view'}
-            {@const { ops, armed, sending } = $panel.slots[slot.slot]}
+            {@const { act, armed, sending, adding } = $panel.slots[slot.slot]}
             <div class="actions">
               {#if slot.status === 'ringing'}
                 <button type="button" class="chip primary" data-testid="timer{slot.slot}-stop" aria-busy={sending === 'stop'}
-                  disabled={!ops.includes('stop')} onclick={() => void controls.press(slot.slot, 'stop')}>{sending ? 'Stopping…' : 'Stop'}</button>
+                  disabled={!act.stop} onclick={act.stop}>{sending ? 'Stopping…' : 'Stop'}</button>
               {:else if slot.status === 'active' || slot.status === 'paused'}
-                <button type="button" class="chip tint" data-testid="timer{slot.slot}-add" aria-busy={sending === 'add'}
-                  disabled={!ops.includes('add')} onclick={() => void controls.press(slot.slot, 'add')}>{sending === 'add' ? 'Adding…' : '+1 min'}</button>
+                <button type="button" class="chip tint" data-testid="timer{slot.slot}-add" class:busy={adding} aria-busy={adding > 0}
+                  disabled={!act.add} onclick={act.add}>+{adding || 1} min</button>
                 <button type="button" class="chip cancel" class:fail={armed} data-testid="timer{slot.slot}-cancel" aria-busy={sending === 'cancel'}
-                  disabled={!ops.includes('cancel')} onclick={() => void controls.press(slot.slot, 'cancel')}>{sending === 'cancel' ? 'Canceling…' : armed ? 'Tap again' : 'Cancel'}</button>
+                  disabled={!act.cancel} onclick={act.cancel}>{sending === 'cancel' ? 'Canceling…' : armed ? 'Tap again to cancel' : 'Cancel'}</button>
               {/if}
             </div>
           {/if}
@@ -162,6 +167,20 @@
   .hint {
     height: 28px;
     color: var(--muted);
+  }
+
+  .spent {
+    height: 8px;
+    overflow: hidden;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--ink) 12%, transparent);
+  }
+
+  .spent > span {
+    display: block;
+    height: 100%;
+    background: #f59e0b;
+    transform-origin: 0 0;
   }
 
   .ring {
