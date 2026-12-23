@@ -137,10 +137,12 @@ def read_slot(ctx: CardContext, slot: int) -> Reading | None:
         return None
     if ring == "off":
         return Reading("idle", _episode(slot, "idle"))
-    # When the ring began tells it from the slot's next one. If the gateway does not track
-    # that, the timer's name and length are the next best: Stop then still only ever acts
-    # on this slot while it is ringing and not running.
-    since = last_changed_seconds(attributes.get(indicator, {}).get(LAST_CHANGED_MARKER))
+    # Even two identically named rings of the same length need distinct tickets.
+    # Keep HA's full precision after validating its timestamp. The ordinary display
+    # still shows a ring without a timestamp, but no Stop is offered for it.
+    since = attributes.get(indicator, {}).get(LAST_CHANGED_MARKER)
+    if last_changed_seconds(since) is None:
+        return None
     name = states.get(f"input_text.kitchen_timer_{slot}_name")
     return Reading("ringing", _episode(slot, "ringing", since, name, _length(attrs.get("duration"))))
 
