@@ -167,6 +167,7 @@ async def test_the_first_display_can_leave_and_the_wall_reopens_after_the_last(e
 
 @async_test
 async def test_a_display_that_cannot_follow_is_dropped_alone(encoder: Encoder, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert 0 < camera_wall._BEHIND <= 30  # a queue of zero would never end
     monkeypatch.setattr(camera_wall, "_BEHIND", 2)
     feeds = Feeds()
     wall = camera_wall.CameraWall(feeds.source)

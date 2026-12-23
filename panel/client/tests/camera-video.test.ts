@@ -227,7 +227,8 @@ test('time lost to pauses is skipped once it lay unused for half a minute, a ful
       r.advance(at)
     }
   }
-  run(90, i => 6 - i % 6) // each segment is used up before the next one lands
+  // Each segment is used up before the next one lands, and the check falls on a fresh one.
+  run(90, i => 6 - (i + 1) % 6)
   assert.equal(r.video.currentTime, 110)
   run(29, i => 11 - i % 6) // five seconds behind for no reason
   assert.equal(r.video.currentTime, 139)

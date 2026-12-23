@@ -273,6 +273,27 @@ test('a display that lost its demand while its session lived on asks again, once
   assert.deepEqual(posts().slice(2), [[]])
 })
 
+test('a repeated demand still waiting its turn when the cameras close is never sent', async t => {
+  const { state, open, calls, tick } = rig(t)
+  const posts = () => calls.filter(c => c.url === path).map(c => JSON.parse(String(c.options.body)).keys)
+  state.respond = ({ url }) => url === path ? accepted() : new Response(null, { status: 403 })
+  const feed = open(['queued'])
+  await tick()
+  const held = Promise.withResolvers<Response>()
+  state.respond = ({ url, options }) => {
+    if (url !== path) return new Response(null, { status: 403 })
+    return JSON.parse(String(options.body)).keys.length ? held.promise : accepted()
+  }
+  await tick(5000)
+  await tick(5000)
+  const before = posts().length
+  assert.equal(before, 3, 'the first, its repeat, and one still under way')
+  feed.stop()
+  held.resolve(accepted())
+  await tick(60_000)
+  assert.deepEqual(posts().slice(before), [[]])
+})
+
 test('a lost demand reply is withdrawn once without retrying the subscription', async t => {
   const { state, open, calls, tick } = rig(t)
   state.respond = () => {
