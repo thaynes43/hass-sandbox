@@ -1,6 +1,5 @@
 import { ROOM_GROUPS, type Entry, type ViewData } from './view-model.ts'
 import type { RoomSection } from './room-order.ts'
-import { isModel, type Model } from './protocol.ts'
 
 const PRESETS = ['tilt_open', 'open', 'privacy', 'close'] as const
 /** A scene that belongs to a shade, shown as a button on the shade's own tile. */
@@ -8,14 +7,13 @@ export interface Preset { entry: Entry; button: typeof PRESETS[number] }
 
 /**
  * The buttons of each shade, by its key and in the original's order. The
- * gateway names the shade. The fields are read here from the message itself,
- * because only a room has them and Home loads the parser.
+ * gateway names the shade.
  */
-export function shadePresets(view: ViewData, model?: Model | null): Map<string, Preset[]> {
+export function shadePresets(view: ViewData): Map<string, Preset[]> {
   const found = new Map<string, (Preset & { order: number })[]>()
   for (const entry of view.entries) {
-    const raw = model?.[entry.key]
-    if (entry.kind !== 'scene' || !isModel(raw) || typeof raw.shadeOrder !== 'number') continue
+    const { raw } = entry
+    if (entry.kind !== 'scene' || typeof raw?.shadeOrder !== 'number') continue
     const shade = view.entries.find(e => e.key === raw.shade && e.kind === 'cover' && e.roomOrder)
     const button = PRESETS.find(name => name === raw.shadeAction)
     if (shade && button) found.set(shade.key, [...found.get(shade.key) ?? [], { entry, button, order: raw.shadeOrder }])

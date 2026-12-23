@@ -7,20 +7,14 @@
   import type { DeviceControls } from '../core/device-controls.ts'
 
   import type { RoomSection } from '../core/room-order.ts'
-  import { isModel, type Model } from '../core/protocol.ts'
   import type { Bank } from '../core/room-plan.ts'
   import type { Preset } from '../core/room-sections.ts'
 
-  let { section, plan, controls, model, presets }: {
-    section: RoomSection<Entry>; controls?: DeviceControls; model?: Model | null
+  let { section, plan, controls, presets }: {
+    section: RoomSection<Entry>; controls?: DeviceControls
     /** How the room lays this section out. A room without curated cards has no plan. */
     plan?: Bank<RoomSection<Entry>>; presets?: ReadonlyMap<string, readonly Preset[]>
   } = $props()
-  /** Read from the message itself: only a room has these fields, so Home's parser leaves them alone. */
-  const wire = (entry: Entry) => {
-    const raw = model?.[entry.key]
-    return isModel(raw) ? raw : {}
-  }
   const { id: group, label, entries } = $derived(section)
   const open = () => detail.set({ title: label, keys: entries.map(entry => entry.key) })
   const hold = tileHold()
@@ -36,7 +30,7 @@
       </button>
     {/if}
     {#each entries as entry, index (entry.key)}
-      <DeviceTile {entry} {controls} iconSwitch={wire(entry).iconSwitch === true} presets={presets?.get(entry.key)} span={plan.spans[index]} />
+      <DeviceTile {entry} {controls} iconSwitch={entry.raw?.iconSwitch === true} presets={presets?.get(entry.key)} span={plan.spans[index]} />
     {/each}
   {:else}
     <button type="button" class="unit bankhead" data-testid="group-{group}-detail" onclick={open}>

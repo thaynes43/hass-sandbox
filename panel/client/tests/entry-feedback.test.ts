@@ -3,6 +3,7 @@ import { afterEach, beforeEach, mock, test, type TestContext } from 'node:test'
 import { bindRoom, entryButtons, type DeviceControls } from '../src/core/device-controls.ts'
 import { ConnectedPanelSession, DEFAULT_TIMINGS } from '../src/core/session.ts'
 import { readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
+import type { Model } from '../src/core/protocol.ts'
 import { deviceIcon } from '../src/views/device-icons.ts'
 import { MockNet, read, snapshot } from './helpers.ts'
 
@@ -225,6 +226,20 @@ test('the reported garage class distinguishes a room cover from a shade regardle
     assert.equal(icon(value).name, 'shades')
     assert.notEqual(icon(value).path, icon('garage').path)
   }
+})
+
+test('a device keeps the icon the gateway sends, and its name never chooses one', () => {
+  const icon = (row: Model) => deviceIcon(readView('rooms/primary', { [key]: {
+    label: 'Nightstands', group: 'lights', kind: 'light', state: 'off', attributes: {}, ...row,
+  } }).entries[0]).name
+  assert.equal(icon({ icon: 'lamp' }), 'lamp')
+  assert.equal(icon({ icon: 'hanger', label: 'Night floor lamp spotlight' }), 'hanger')
+  // No icon, or one this client cannot draw, gives the plain icon of the kind.
+  for (const label of ['Nightstands', 'Night light', 'Dining main chandelier', 'Wall sconce']) assert.equal(icon({ label }), 'bulb')
+  for (const unknown of ['mdi:lamp', 'toString', '__proto__', '', 7, null, ['lamp']]) assert.equal(icon({ icon: unknown }), 'bulb')
+  const kinds = [['cover', 'covers', 'closed', 'shades'], ['cover', 'covers', 'open', 'shades'], ['media_player', 'media', 'idle', 'media'],
+    ['switch', 'switches', 'on', 'switch'], ['fan', 'fans', 'on', 'fan'], ['sensor', 'sensors', '5', 'sensor']] as const
+  for (const [kind, group, state, expected] of kinds) assert.equal(icon({ kind, group, state }), expected)
 })
 
 for (const [initial, direction, moving] of [

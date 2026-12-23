@@ -89,7 +89,10 @@ from panel_gateway.policy import (
 from panel_gateway.room_exterior import ROOMS as _EXTERIOR_ROOMS
 from panel_gateway.room_facts import LABEL_KEY as _GLANCE_LABEL_KEY
 from panel_gateway.room_facts import ORDER_KEY as _GLANCE_ORDER_KEY
-from panel_gateway.room_facts import GlanceFact, glance_fact
+from panel_gateway.room_facts import TEXT_KEY as _GLANCE_TEXT_KEY
+from panel_gateway.room_facts import GlanceFact, GlanceWords, glance_fact, glance_words
+from panel_gateway.room_icons import ICON_KEY as _ICON_KEY
+from panel_gateway.room_icons import room_icon
 from panel_gateway.room_main import ROOMS as _MAIN_ROOMS
 from panel_gateway.room_shades import SHADE_PRESETS
 from panel_gateway.room_upstairs import ROOMS as _UPSTAIRS_ROOMS
@@ -290,6 +293,8 @@ class ConnectedFeature(FeatureSpec):
     yard_position: int | None = None
     expect_unlocked: bool = False
     glance: GlanceFact | None = None
+    glance_words: GlanceWords | None = None
+    icon: str | None = None
     room_card: tuple[str, str, int] | None = None
     icon_switch: bool = False
     shade_preset: tuple[str, int, str] | None = None
@@ -313,6 +318,8 @@ class ConnectedFeature(FeatureSpec):
                 scene["unknown"] = True
             if self.room_card is not None:
                 _, scene["roomSection"], scene["roomOrder"] = self.room_card
+            if self.shade_preset is not None:
+                scene["shade"], scene["shadeOrder"], scene["shadeAction"] = self.shade_preset
             return scene
         label = self.label
         days: list[dict[str, str]] = []
@@ -417,12 +424,17 @@ class ConnectedFeature(FeatureSpec):
             result["expectUnlocked"] = True
         if self.glance is not None:
             result[_GLANCE_LABEL_KEY], result[_GLANCE_ORDER_KEY] = self.glance
+        if self.glance_words is not None:
+            result[_GLANCE_TEXT_KEY] = self.glance_words.text(state)
+            if state is not None and self.kind == "sensor":
+                # A machine's own word for "finished" is not a reading. The tile says what the summary says.
+                result["state"] = self.glance_words.states.get(state, state)
+        if self.icon is not None:
+            result[_ICON_KEY] = self.icon
         if self.room_card is not None:
             _, result["roomSection"], result["roomOrder"] = self.room_card
             if self.icon_switch:
                 result["iconSwitch"] = True
-        if self.shade_preset is not None:
-            result["shade"], result["shadeOrder"], result["shadeAction"] = self.shade_preset
         if states.get(self.entity) == "unknown" and (
             self.glance is not None or self.group in {"climate", "garage", "locks"} or self.kind == "media_player"
         ):
@@ -681,10 +693,12 @@ def load_policy(data: object) -> Policy:
                 feature = replace(
                     feature, label=room_card[0], room_card=room_card, icon_switch=(view_id, entity) in _ICON_SWITCHES,
                 )
+            if bound[entity] == 1 and (icon := room_icon(view_id, entity)) is not None:
+                feature = replace(feature, icon=icon)
             if view_id != "home" and bound[entity] == 1 and not (use_current_spa and entity == _BACK_YARD_SPA_REFERENCE):
                 reference = _BACK_YARD_SPA_REFERENCE if use_current_spa and entity == _BACK_YARD_SPA_ENTITY else entity
                 if (fact := glance_fact(view_id, feature.kind, reference)) is not None:
-                    feature = replace(feature, glance=fact)
+                    feature = replace(feature, glance=fact, glance_words=glance_words(view_id, reference))
             if feature.group == "timers" and feature.entity in timer_names:
                 feature = replace(feature, timer_name=timer_names[feature.entity])
             if view_id == "home" and feature.kind == "sensor" and feature.group in KEYS:

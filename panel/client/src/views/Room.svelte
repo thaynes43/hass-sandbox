@@ -42,7 +42,7 @@
   const live: Readable<ReadOnlySessionState & Pick<SessionState, 'grants'>> = session.state
   // Arrange suspends gestures, but should show the same default layout.
   const grants = $derived($live.grants)
-  const presets = $derived(shadePresets($view, $live.model))
+  const presets = $derived(shadePresets($view))
   const sections = $derived(roomLayout($view, grants, presets))
   const curated = $derived($view.entries.some(e => e.roomOrder))
   let changed = $state.raw<RoomPreference | null>(null)
@@ -114,7 +114,7 @@
 
 {#snippet bank(section: RoomSection<Entry>, plan?: Bank<RoomSection<Entry>>)}
   <svelte:boundary onerror={noteFault}>
-    <RoomBank {section} {plan} {presets} {controls} model={$live.model} />
+    <RoomBank {section} {plan} {presets} {controls} />
     {#snippet failed(error, reset)}
       <button type="button" class="chip" onclick={retryOf(error, reset)}>Retry {section.label}</button>
     {/snippet}
@@ -141,7 +141,7 @@
       <!-- The readings share the title's line, so the devices get the height. -->
       <div class="glance room-facts grow muted" data-testid="room-status" role="list" aria-label="Room readings">
         {#each glance as item (item.id)}
-          <span role="listitem" data-glance={item.id} data-tone={item.tone}>{item.text}</span>
+          <span role="listitem" class:first={item.head} data-glance={item.id} data-tone={item.tone}>{#if item.head}<b>{item.head}</b>{/if}{item.text.slice(item.head?.length)}</span>
         {/each}
       </div>
       <span class="count" data-testid="room-count">
