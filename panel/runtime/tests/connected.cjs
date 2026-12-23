@@ -534,42 +534,67 @@ async function checkDesktopDock({ origin, page, id, home, slugs, faults }) {
   assert.deepEqual(faults, [])
 }
 
-// Multiple browsers on one LAN computer share a display identity. The HTML
-// can return 200 even when the gateway refuses the third WebSocket.
 // Chromium keeps a script that failed to load failed for the life of the page. Lose the
 // network for one tap, then expect the display to recover by itself and the next tap to work.
-async function checkFailedLoad({ origin, page, id, home, requests }) {
-  await page.goto(origin + '/')
-  await home()
+async function checkFailedLoad({ origin, page, id, home }) {
   let loads = 0
   page.on('load', () => loads += 1)
-  const lost = route => route.abort('internetdisconnected')
-  await page.route('**/assets/*.js', lost)
-  await page.route('**/version.json', lost)
   const failed = page.getByText('Could not open this card. Return Home and try again.', { exact: true })
-  await id('group-weather').tap()
-  await failed.waitFor()
+  const version = origin + '/version.json'
+  async function fail(answer) {
+    await page.goto(origin + '/')
+    await home()
+    loads = 0
+    await page.route('**/assets/*.js', answer)
+    await id('group-weather').tap()
+    await failed.waitFor()
+  }
+  async function recover(loaded) {
+    await loaded
+    await home()
+    assert.equal(new URL(page.url()).searchParams.get('panelReload'), '1')
+    await id('group-weather').tap()
+    await id('detail').getByRole('heading', { level: 1, name: 'Weather', exact: true }).waitFor()
+    await delay(3000)
+    assert.equal(loads, 1, 'one failure reloads once')
+    assert.ok(await id('detail').isVisible())
+  }
+
+  const lost = route => route.abort('internetdisconnected')
+  await page.route('**/version.json', lost)
+  await fail(lost)
   await page.getByRole('button', { name: 'Back to Home', exact: true }).tap()
   await failed.waitFor({ state: 'detached' })
   // Without a server the page must stay: a reload would leave the display on an error page.
-  const before = requests.filter(url => url === origin + '/version.json').length
-  while (requests.filter(url => url === origin + '/version.json').length < before + 2) await delay(250)
+  for (let read = 0; read < 2; read += 1) await page.waitForRequest(version, { timeout: 12_000 })
   assert.equal(loads, 0)
   assert.ok(await id('group-weather').isVisible())
-
+  // Typing is activity like a touch. The reload is due 2 seconds after the last of it.
   await page.unroute('**/assets/*.js', lost)
-  const loaded = page.waitForEvent('load', { timeout: 12_000 })
+  const answered = page.waitForResponse(version, { timeout: 12_000 }).then(() => Date.now())
+  let known = Infinity
+  void answered.then(at => { known = at }, () => {})
   await page.unroute('**/version.json', lost)
-  await loaded
-  await home()
-  assert.equal(new URL(page.url()).searchParams.get('panelReload'), '1')
-  await id('group-weather').tap()
-  await id('detail').getByRole('heading', { level: 1, name: 'Weather', exact: true }).waitFor()
-  await delay(3000)
-  assert.equal(loads, 1, 'one failure reloads once')
-  assert.ok(await id('detail').isVisible())
+  for (const limit = Date.now() + 16_000; Date.now() < Math.min(known + 4000, limit);) {
+    await page.keyboard.press('Shift')
+    await delay(500)
+    await page.evaluate(() => document.body.dispatchEvent(new InputEvent('input', { bubbles: true })))
+    await delay(500)
+  }
+  await answered
+  assert.equal(loads, 0, 'no reload under someone who types')
+  await recover(page.waitForEvent('load', { timeout: 12_000 }))
+
+  // A restart of the same build: the proxy answers for one file with a page of its own.
+  const restarting = route => route.fulfill({ status: 503, contentType: 'text/html', body: '<!doctype html><p>Service unavailable</p>'.padEnd(2048) })
+  await fail(restarting)
+  const again = page.waitForEvent('load', { timeout: 12_000 })
+  await page.unroute('**/assets/*.js', restarting)
+  await recover(again)
 }
 
+// Multiple browsers on one LAN computer share a display identity. The HTML
+// can return 200 even when the gateway refuses the third WebSocket.
 async function checkSharedAddress({ ctx, origin, page, send }) {
   const tabs = []
   try {
@@ -1595,10 +1620,12 @@ async function checkArtwork(display) {
     return [...rail.querySelectorAll('img.art')].filter(image => image.naturalWidth > 0).length === 14
   }, null, { timeout: 20_000 })
   await loadedShelf()
-  // The other two visible shelves each have one poster on this screen.
-  // Let both finish before measuring additional reads for paging.
-  await decoded(sheet.getByTestId('movie-shelf-plex_movies').locator('.film').first())
-  await decoded(sheet.getByTestId('movie-shelf-plex_shows').locator('.film').first())
+  // The other three shelves each have one poster on this screen. The queue admits one
+  // read per second in no fixed order, so any of the three can be the last. Let all of
+  // them finish before measuring additional reads for paging.
+  for (const shelf of ['plex_movies', 'plex_shows', 'coming_soon']) {
+    await decoded(sheet.getByTestId('movie-shelf-' + shelf).locator('.film').first())
+  }
   const reads = count()
   await setPanelTime(page, start + 20_000)
   await stable()

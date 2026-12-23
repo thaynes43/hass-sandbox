@@ -52,6 +52,16 @@ export function parseVersion(body: unknown): string | null {
   return typeof version === 'string' && VERSION_PATTERN.test(version) ? version : null
 }
 
+/**
+ * Whether a resource timing entry is a script that did not load. An error
+ * status is enough, with or without a page of its own. Status 0 means no
+ * answer, but some browsers also use it for a delivered file, which has a body.
+ */
+export function scriptMissing(entry: { name: string; responseStatus?: number; decodedBodySize: number }): boolean {
+  const { name, responseStatus: status = 200, decodedBodySize } = entry
+  return name.endsWith('.js') && (status >= 400 || (status === 0 && !decodedBodySize))
+}
+
 export const RELOAD_PARAM = 'panelVersion'
 export const RELOAD_ATTEMPT_PARAM = 'panelReload'
 
@@ -152,7 +162,7 @@ export class VersionWatcher {
     this.timer = null
   }
 
-  /** Call on user input. It only records a timestamp, so it is cheap on every tap. */
+  /** Call on user input. It only records a timestamp, so it is cheap on every tap and key. */
   noteActivity(): void {
     this.#lastActivityAt = this.options.now()
   }

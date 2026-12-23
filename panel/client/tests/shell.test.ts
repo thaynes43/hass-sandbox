@@ -21,6 +21,7 @@ import {
   reloadAttemptsFrom,
   reloadTargetFrom,
   reloadUrl,
+  scriptMissing,
 } from '../src/core/version.ts'
 import { flush, read } from './helpers.ts'
 
@@ -716,6 +717,20 @@ test('a touch or a command that lands while the version is being read again hold
   await idle(3_600_000)
   assert.deepEqual(targets, ['2'])
   assert.equal(calls, 4)
+})
+
+test('a failed script is told apart from a delivered one, with or without an error page', () => {
+  const entry = (name: string, responseStatus: number | undefined, decodedBodySize: number) =>
+    scriptMissing({ name: 'https://panel.invalid/assets/' + name, responseStatus, decodedBodySize })
+  // The gateway answers 403 and 404 with JSON, and an ingress answers 502 and 503 with a page.
+  for (const status of [403, 404, 502, 503]) for (const size of [0, 22, 2048]) assert.ok(entry('c-1.js', status, size))
+  assert.ok(entry('c-1.js', 0, 0), 'no answer at all')
+  assert.ok(!entry('c-1.js', 0, 900), 'a delivered file without a readable status')
+  assert.ok(!entry('c-1.js', 200, 900))
+  assert.ok(!entry('c-1.js', 304, 0))
+  assert.ok(!entry('c-1.js', undefined, 0), 'a browser that reports no status')
+  assert.ok(!entry('c-1.css', 503, 0), 'the loader asks for a stylesheet again by itself')
+  assert.ok(!entry('frame/1', 503, 0))
 })
 
 test('a script that failed to load brings a new page as soon as the server answers again', async () => {
