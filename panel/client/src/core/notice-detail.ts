@@ -1,4 +1,4 @@
-import type { Notice } from './notice-view.ts'
+import { arrowStep, type Notice } from './notice-view.ts'
 import { isModel } from './protocol.ts'
 import { describe, MAX_ROTATION, noticeMeta, rowArt, type Entry, type Reading } from './view-model.ts'
 
@@ -156,4 +156,23 @@ export function priorityText(priority: number | undefined): string {
 /** Keep the text shown while the display moves on. This is the reader's place only: the publisher is not paused. */
 export function holdPin(sheet: NoticeSheet): Pin | null {
   return stepPin(sheet, 0)
+}
+
+export interface KeyPress {
+  key: string
+  defaultPrevented?: boolean
+  altKey?: boolean
+  ctrlKey?: boolean
+  metaKey?: boolean
+  shiftKey?: boolean
+  target?: unknown
+}
+
+/** The step a key asks for anywhere on a sheet. Never while a field is being edited. */
+export function keyStep(event: KeyPress): -1 | 0 | 1 {
+  if (isModel(event.target)) {
+    const { tagName, isContentEditable } = event.target
+    if ((typeof tagName === 'string' && /^(?:input|textarea|select)$/i.test(tagName)) || isContentEditable === true) return 0
+  }
+  return arrowStep(event as Partial<globalThis.KeyboardEvent>)
 }
