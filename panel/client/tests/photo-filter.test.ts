@@ -212,7 +212,7 @@ test('the card and the detail sheet show the reading with no new control', () =>
   const exit = sheet.match(cameraExit)?.[1] ?? ''
   assert.match(exit, /class="exit-cctv" id="detail-back" aria-label="Back to Home"/)
   assert.match(exit, /onclick=\{\(\) => detail\.set\(null\)\}/)
-  const buttons = sheet.replace(cameraExit, '').replace(/\{#if alternate && [^}]+\}[^]*?\{\/if\}/, '').match(/<button\b[^]*?<\/button>/g) ?? []
+  const buttons = sheet.replace(cameraExit, '').replace(/\{#if (?:alternate && [^}]+|followable\.length)\}[^]*?\{\/if\}/g, '').match(/<button\b[^]*?<\/button>/g) ?? []
   assert.equal(buttons.length, 2)
   assert.match(buttons[0], /data-sheet-handle/)
   assert.match(buttons[1], /id="detail-back"/)

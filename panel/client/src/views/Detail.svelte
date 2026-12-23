@@ -5,11 +5,13 @@
   import PhotoGlance from './PhotoGlance.svelte'
   import BoardFrame from './BoardFrame.svelte'
   import FactCard from './FactCard.svelte'
+  import History from './History.svelte'
   import { useTimerBoard } from '../core/timer-view.ts'
   import Icon from '../shell/Icon.svelte'
   import { cameraDemand, cameraEntries } from '../core/camera-demand.ts'
   import { detail, route, session, now, themeOpen, view } from '../shell/runtime.ts'
   import { boardFact } from '../core/board-detail.ts'
+  import { followed } from '../core/room-history.ts'
   import { bannerText } from '../core/status.ts'
   import { boardNote, healthReadings, type Entry } from '../core/view-model.ts'
 
@@ -137,6 +139,9 @@
   let boardFailed = $state.raw(false)
   let movieFailed = $state.raw(false)
   let MovieDetail = $state.raw<typeof import('./MovieDetail.svelte').default>()
+  // What the room sheets have below a device: here it takes the place of a card that fills its sheet.
+  const followable = $derived($view.viewId === 'home' && /^(music|garage|locks)$/.test(entries[0]?.group ?? '') ? entries.filter(followed) : [])
+  let past = $state.raw(false)
   const title = $derived(homeGroup === 'movies' ? 'Media & Movies'
     : homeGroup === 'calendar' ? 'Family Calendar' : $detail?.title)
 </script>
@@ -157,6 +162,9 @@
       {#if alternate && $view.byGroup[alternate.group]?.length}
         <button type="button" class="chip" data-testid="switch-time" onclick={() => detail.set(alternate)}>{alternate.title}</button>
       {/if}
+      {#if followable.length}
+        <button type="button" class="chip" data-testid="switch-history" onclick={() => { past = !past }}>{past ? 'Back to now' : 'Last 24 hours'}</button>
+      {/if}
       {#if !$detail?.key && !homeGroup}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
     </div>
   {/if}
@@ -166,6 +174,10 @@
   {#if device && instrument}
     <div class="device-sheet" data-testid="detail-{entries[0].key}">
       {@render device(entries[0])}
+    </div>
+  {:else if past && followable.length}
+    <div class="sheets past" data-testid="detail-history">
+      {#each followable as entry (entry.key)}<History {entry} hours={24} title={entry.label} />{/each}
     </div>
   {:else if NowPlaying && entries.length === 1 && entries[0].kind === 'media_player' && ($detail?.key || $detail?.group === 'music')}
     <NowPlaying entry={entries[0]} />
@@ -311,6 +323,8 @@
     .detail .clamp2 { overflow: visible; overflow-wrap: anywhere; -webkit-line-clamp: unset; line-clamp: unset; }
 
     .device-sheet { overflow-y: auto; min-height: 0; }
+    .device-sheet > .history { margin: 12px; }
+    .sheets.past { grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); }
 
     .sheet-handle {
       display: flex;

@@ -542,8 +542,8 @@ seconds.
   thermostat has its targets as `aims`, and its words are what it did.
 
 The key must belong to an item of the view that display shows, in its current
-session and epoch, with current readings: any device of a room, or Home's weather,
-speaker, thermostats, doors and locks. Scenes have no history in Home Assistant.
+session and epoch, with current readings: any device of a room, or of Home's weather,
+speaker, climate, garage and lock cards. Scenes have no history in Home Assistant.
 
 State history is read with `GET /api/history/period` on a connection of its own
 (`state_history.py`), with a limit of 1 MiB and 10 seconds. A message above the

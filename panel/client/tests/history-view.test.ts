@@ -43,7 +43,7 @@ test('a number has its line, its extremes, the clock and the time of its last ch
   const { body, text } = shown(device('sensor', '67', { unit_of_measurement: '°F' }), history({ step: 1200, values, changed: NOW / 1000 - 720 }))
   assert.equal(text, 'Last 24 hours Low 60°F · High 67.1°F Changed 12 minutes ago 6 PM 12 AM 6 AM')
   assert.match(body, /aria-label="Made-up device, last 24 hours: low 60°F, high 67\.1°F"/)
-  assert.equal(body.match(/<ol/), null)
+  assert.equal(body.match(/role="list"/), null)
 })
 
 test('a device has a bar with its words and a list of its changes, the newest first', () => {
@@ -66,7 +66,7 @@ test('a device that did not change says for how long, and one out of reach says 
 test('a long day shows the latest changes and offers the rest', () => {
   const runs = Array.from({ length: 60 }, (_, index) => [index * 1000, index % 2 ? 'on' : 'off'] as const)
   const { body, text } = shown(device('binary_sensor', 'on', { device_class: 'motion' }), history({ runs }))
-  assert.equal(body.match(/<li/g)?.length, 12)
+  assert.equal(body.match(/role="listitem"/g)?.length, 12)
   assert.match(text, /Show all 59 changes$/)
 })
 

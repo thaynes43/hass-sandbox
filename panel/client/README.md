@@ -245,6 +245,26 @@ readings take its place (Cameras says it is unavailable). They also come
 if a header stays alone for a second, and at once where the layout does
 not apply, such as timers without the board or a list in a room.
 
+### History
+
+`History.svelte` shows what one device did in the last 24 hours, from the
+gateway's `/assets/room-history` route. A number has a line with its lowest and
+highest reading. Any other device has a bar in the words of its tile and a list
+of its changes, the newest first. A thermostat has both, with its targets dashed.
+Each says when the device last changed. A touch reads one moment.
+
+- In a room it stands below the controls of every device sheet, and
+  `DeviceFacts.svelte` lists the reported attributes after it. The Shed's power
+  tiles draw the last three hours (`GraphTile.svelte`).
+- On Home it is at the end of the weather sheet and of an opened climate reading.
+  The music, garage and lock sheets have a **Last 24 hours** button.
+
+It loads with the sheets, asks once when it is shown and then every five minutes.
+A change the panel hears of is added at once.
+
+The words in a room's header stay when the tile of the same device is hidden.
+**Summary** in the room's Arrange leaves one out.
+
 ### Compact readings
 
 Home uses `cardOrder` in `src/core/card.ts` to prioritize readings in

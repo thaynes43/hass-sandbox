@@ -7,8 +7,8 @@
 
   // What one device did lately: a line for a number, a bar and a list of changes for a state, and when it last
   // changed. It reads when it is shown and then every five minutes. `plain` draws the line only, for a tile
-  // that says the rest.
-  let { entry, hours, plain }: { entry: Entry; hours: Hours; plain?: boolean } = $props()
+  // that says the rest. `title` heads one of several.
+  let { entry, hours, plain, title }: { entry: Entry; hours: Hours; plain?: boolean; title?: string } = $props()
 
   const live = session.state
   const epoch = $derived($live.phase === 'live' && $live.available && !$live.stale && !$live.denied && $live.requestedViewId === $live.viewId ? $live.epoch : null)
@@ -91,7 +91,8 @@
 
 {#snippet line()}
   {#if drawn}
-    <svg viewBox="0 0 300 100" preserveAspectRatio="none" role="img" style:width="{plain || !parts.length ? 100 : DAY / span * 100}%"
+    <!-- A day old answer ends before the bar below it does. -->
+    <svg viewBox="0 0 {parts.length ? 300 * span / DAY : 300} 100" preserveAspectRatio="none" role="img"
       aria-label={`${entry.label}, last ${hours} hours: low ${amount(drawn.low, entry)}, high ${amount(drawn.high, entry)}`}>
       <path class="area" d={drawn.area} /><path class="line" d={drawn.line} />{#if drawn.target}<path class="line aim" d={drawn.target} />{/if}
     </svg>
@@ -99,16 +100,16 @@
 {/snippet}
 
 {#if plain}
-  <figure class="plain" data-testid="history-{key}">
-    {#if drawn}<div class="plot">{@render line()}</div>{:else if history !== undefined}<figcaption>No readings for the last {hours} hours</figcaption>{/if}
-  </figure>
+  <div class="plain" data-testid="history-{key}">
+    {#if drawn}<div class="plot">{@render line()}</div>{:else if history !== undefined}<p>No readings for the last {hours} hours</p>{/if}
+  </div>
 {:else}
   <section class="history" aria-label="History" data-testid="history-{key}">
-    <header>
-      <h2>Last 24 hours</h2>
+    <div class="top">
+      <h2>{title ?? 'Last 24 hours'}</h2>
       <p class:found role="status">{found || (history === null ? 'The history did not load. The panel tries again in a minute.' : drawn ? `Low ${amount(drawn.low, entry)} · High ${amount(drawn.high, entry)}` : history?.values.length ? 'No readings' : summary(parts, words))}</p>
       {#if history?.changed}<p data-testid="history-changed">Changed {ago(history.changed * 1000, $now)}</p>{/if}
-    </header>
+    </div>
     {#if history !== null}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="field" data-sheet-no-drag aria-busy={!history} onpointerdown={touch} onpointerup={lift} onpointercancel={lift} onpointerleave={event => { if (event.pointerType === 'mouse') leave() }}
@@ -125,23 +126,23 @@
           </div>
         {/if}
         <div class="marks" aria-hidden="true">{#each marks as { place, text } (place)}<span style:left="{place}%">{text}</span>{/each}</div>
-        {#if touched !== null}<i style:left="{touched / span * 100}%"></i>{/if}
+        {#if touched !== null}<span class="finger" style:left="{touched / span * 100}%"></span>{/if}
       </div>
     {/if}
     {#if log.length}
-      <ol aria-label="Changes">
+      <div class="log" role="list" aria-label="Changes">
         {#each whole ? log : log.slice(0, FIRST) as part (part.from)}
-          <li><b class="{words.get(part.word)?.look}"></b><span class="ell">{words.get(part.word)?.value}</span><span>{clock(part.from)}</span><span>{part.until < span ? lasted(part.until - part.from) : 'now'}</span></li>
+          <p role="listitem"><span class="dot {words.get(part.word)?.look}"></span><span class="ell">{words.get(part.word)?.value}</span><span>{clock(part.from)}</span><span>{part.until < span ? lasted(part.until - part.from) : 'now'}</span></p>
         {/each}
-      </ol>
+      </div>
       {#if !whole && log.length > FIRST}<button type="button" class="chip" onclick={() => { whole = true }}>Show all {log.length} changes</button>{/if}
     {/if}
   </section>
 {/if}
 
 <style>
-  figure { display: flex; flex-direction: column; min-width: 0; min-height: 0; margin: 0; }
-  figcaption { margin: auto 0; color: var(--muted); font: 400 17px/24px var(--font); }
+  .plain { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .plain > p { margin: auto 0; padding: 0 16px 14px; color: var(--muted); font: 400 17px/24px var(--font); }
   .plot { position: relative; height: clamp(130px, 26vh, 300px); }
   .plain > .plot { flex: 1; height: auto; min-height: 0; }
   svg { position: absolute; inset: 0 auto 0 0; width: 100%; height: 100%; }
@@ -149,10 +150,10 @@
   .line { fill: none; stroke: var(--primary); stroke-width: 2.5px; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
   .area { fill: color-mix(in srgb, var(--primary) 16%, transparent); }
   .aim { stroke: var(--muted); stroke-width: 2px; stroke-dasharray: 2 7; }
-  .history { display: flex; flex-direction: column; gap: 12px; margin: 12px; padding: 18px 22px; border-radius: var(--radius); background: var(--surface); color: var(--muted); font: 400 18px/24px var(--font); }
-  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 24px; }
+  .history { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 18px 22px; border-radius: var(--radius); background: var(--surface); color: var(--muted); font: 400 18px/24px var(--font); }
+  .top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 24px; }
   h2 { color: var(--ink); font: 500 20px/26px var(--font); }
-  header > [role='status'] { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
+  .top > [role='status'] { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
   .found { color: var(--ink); font-weight: 500; }
   .field { position: relative; display: grid; gap: 10px; touch-action: pan-y; }
   .bar { position: relative; height: 64px; overflow: hidden; border-radius: var(--inner); background: var(--high); }
@@ -176,11 +177,11 @@
   .marks { position: relative; height: 24px; font-size: 16px; }
   .marks span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
   .marks span::before { position: absolute; bottom: 100%; left: 50%; width: 1px; height: 10px; background: var(--line); content: ''; }
-  i { position: absolute; inset: 0 auto 24px 0; width: 2px; margin-left: -1px; background: var(--ink); pointer-events: none; }
-  ol { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 0 36px; margin: 0; padding: 0; list-style: none; }
-  li { display: flex; align-items: center; gap: 12px; min-height: 44px; border-bottom: 1px solid color-mix(in srgb, var(--line) 50%, transparent); font-variant-numeric: tabular-nums; }
-  li > .ell { flex: 1; color: var(--ink); }
-  li > :last-child { min-width: 92px; text-align: right; }
-  b { flex: none; width: 14px; height: 14px; border-radius: 50%; background: var(--look); }
+  .finger { position: absolute; inset: 0 auto 24px 0; width: 2px; margin-left: -1px; background: var(--ink); pointer-events: none; }
+  .log { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 0 36px; }
+  .log > p { display: flex; align-items: center; gap: 12px; min-height: 44px; border-bottom: 1px solid color-mix(in srgb, var(--line) 50%, transparent); font-variant-numeric: tabular-nums; }
+  .log .ell { flex: 1; color: var(--ink); }
+  .log > p > :last-child { min-width: 92px; text-align: right; }
+  .dot { flex: none; width: 14px; height: 14px; border-radius: 50%; background: var(--look); }
   .chip { align-self: center; }
 </style>

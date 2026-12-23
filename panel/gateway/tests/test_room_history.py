@@ -76,6 +76,7 @@ class Rooms(LanHarness):
                 "id": item_key(view, entity), "entity": entity, "label": "Fixture power",
                 "group": "sensors" if view != "home" else "climate", "attributes": ["unit_of_measurement"],
             })
+        data["views"]["home"].append({"id": item_key("home", WASHER), "entity": WASHER, "label": "Fixture", "group": "health", "attributes": []})
         super().__init__(compile_lan_controls(data, identities(), approval()))
         self.ha.states.update({POWER: "41.5", AWAY: "3", WASHER: "running", HEAT: "heat", SCENE: "2030-01-01T00:00:00+00:00"})
         self.ha.attributes[POWER] = {"unit_of_measurement": "W"}
@@ -187,6 +188,15 @@ async def test_a_device_answers_with_the_words_of_its_tile_and_when_each_began(a
         ]}
         assert h.reader.asked == [(WASHER, NOW - DAY, False)] and WASHER not in reply.text
         assert not h.ha.statistics_reads and not h.ha.service_calls
+
+
+@async_test
+async def test_home_answers_for_its_cards_of_devices_and_for_no_other() -> None:
+    async with Rooms() as h:
+        epoch = await h.open(view="home")
+        assert len((await h.ask(epoch, item_key("home", POWER), "24")).json()["values"]) == 72
+        assert (await h.ask(epoch, item_key("home", WASHER), "24")).status_code == 403
+        assert not h.reader.asked
 
 
 @async_test

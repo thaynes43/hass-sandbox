@@ -305,7 +305,7 @@ test('comfort readings stay independent of optional device controls, timers and 
     'StyleDirective', 'SpreadAttribute',
   ])
   for (const [file, text, fragment, expectedComponents] of [
-    [VIEW, source, ast.fragment, ['ClimateModes', 'ClimateRange', 'DeviceActions', 'FactCard', 'Facts', 'Icon']],
+    [VIEW, source, ast.fragment, ['ClimateModes', 'ClimateRange', 'DeviceActions', 'FactCard', 'Facts', 'History', 'Icon']],
     ['FactCard.svelte', factCard, parse(factCard, { filename: 'FactCard.svelte', modern: true }).fragment, ['Facts']],
     ['Facts.svelte', facts, parse(facts, { filename: 'Facts.svelte', modern: true }).fragment, []],
   ] as const) {

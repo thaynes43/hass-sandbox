@@ -29,7 +29,6 @@
   .na .value { color: var(--muted); font-size: 20px; }
   .graph > svg { width: 26px; height: 26px; color: var(--muted); }
   .filled { fill: currentColor; stroke: none; }
-  .graph > :global(figure) { grid-column: 1 / -1; margin: 0 -16px; }
-  .graph :global(figcaption) { padding: 0 16px 14px; }
+  .graph > :global(.plain) { grid-column: 1 / -1; margin: 0 -16px; }
   .graph:focus-visible { outline: 3px solid var(--primary); outline-offset: -3px; }
 </style>

@@ -60,7 +60,8 @@ KEEP = 120.0
 POINTS, STEP = RANGES["24"][0], RANGES["24"][1] * ROW
 # HA keeps no history for the first two. A picture, a camera and a calendar have no state to follow.
 _NO_HISTORY = frozenset({"scene", "zone", "button", "calendar", "camera", "image"})
-_HOME = frozenset({"weather", "climate", "media_player", "cover", "lock"})
+# Home's cards of devices. The others are texts, plans and pictures.
+_HOME = frozenset({"weather", "climate", "music", "garage", "locks"})
 # The temperature to draw, and the targets beside it.
 _LINES = {"climate": ("current_temperature", ("temperature", "target_temp_low", "target_temp_high")), "weather": ("temperature", ())}
 _ACTIVITY = frozenset({"off", "idle", "heating", "preheating", "cooling", "drying", "fan", "defrosting"})
@@ -93,8 +94,8 @@ def mount_room_history(app: FastAPI, gateway: Gateway, reader: StateReader, *, n
     for view_id, view in policy.views.items():
         for key in view.features:
             feature = policy.features[key]
-            if isinstance(feature, ConnectedFeature) and (
-                feature.kind in _HOME if view_id == "home" else feature.kind not in _NO_HISTORY
+            if isinstance(feature, ConnectedFeature) and feature.kind not in _NO_HISTORY and (
+                view_id != "home" or feature.group in _HOME
             ):
                 items[key] = (view_id, feature)
     upstream = gateway.upstream
