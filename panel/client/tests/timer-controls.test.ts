@@ -248,6 +248,10 @@ test('the Home stop handle captures one exact ring and quiets it once on dispatc
   assert.deepEqual(r.quieted, [3])
   await r.sent[1].reply(answer({ 3: ['ringing', 'c'] }, { confirmed: true }))
   assert.match(r.slot(3).note, /Not confirmed/)
+  assert.equal(r.slot(3).stop, undefined)
+  stop()
+  await r.sent[2].reply(answer({ 3: ['ringing', 'c'] }))
+  assert.ok(r.slot(3).stop)
   assert.equal(r.writes().length, 1)
 })
 
