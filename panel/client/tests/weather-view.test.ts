@@ -103,17 +103,17 @@ test('temperatures carry a degree sign and never a guessed scale', () => {
   const days = forecastDays(entry('w', { forecast: [day('2031-03-10')] }), NOON)
   assert.doesNotMatch(`${days[0].high}${days[0].low}${days[0].summary}`, /[CF]\b|Fahrenheit|Celsius/)
   const [none] = forecastSections([entry('w', { forecast: [day('2031-03-10')] })], NOON)
-  assert.equal(none.unit, null)
+  assert.equal(none.days[0].high, '64°')
   const [named] = forecastSections(
     [entry('w', { attributes: { temperature: 16, temperature_unit: '°C' }, forecast: [day('2031-03-10')] })],
     NOON,
   )
-  assert.equal(named.unit, '°C')
+  assert.equal(named.days[0].high, '64°C')
   const [strange] = forecastSections(
     [entry('w', { attributes: { temperature: 16, temperature_unit: 'warm' }, forecast: [day('2031-03-10')] })],
     NOON,
   )
-  assert.equal(strange.unit, null)
+  assert.equal(strange.days[0].high, '64°')
 })
 
 test('the Home weather projection keeps only its own reported scale, including without a forecast', () => {

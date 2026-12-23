@@ -204,7 +204,6 @@ export function weatherReading(entry: Entry, now: number): WeatherReading {
 export interface ForecastSection {
   key: string
   label: string
-  unit: string | null
   days: DayRow[]
 }
 
@@ -214,7 +213,7 @@ export function forecastSections(entries: readonly Entry[], now: number): Foreca
   for (const entry of entries) {
     if (entry.kind !== 'weather') continue
     const days = forecastDays(entry, now)
-    if (days.length > 0) sections.push({ key: entry.key, label: entry.label, unit: temperatureUnit(entry.attributes), days })
+    if (days.length > 0) sections.push({ key: entry.key, label: entry.label, days })
   }
   return sections
 }
