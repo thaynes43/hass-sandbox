@@ -206,6 +206,34 @@ async function roomTileLevel(display, key, percent) {
     'tile background shows the confirmed ' + percent + '% level')
 }
 
+async function readOnlyPhotos(display, status) {
+  const pattern = '**/assets/photo-settings'
+  // The fixture has no editor opt-in (real 404). Simulate the spectator denial
+  // of an enabled gateway on the second browser only.
+  if (status === 403) {
+    await display.page.route(pattern, route => route.fulfill({ status, body: '' }), { times: 1 })
+  }
+  const [response] = await Promise.all([
+    display.page.waitForResponse(pattern),
+    display.id('group-photos').tap(),
+  ])
+  assert.equal(response.request().method(), 'GET')
+  assert.equal(response.status(), status)
+  const detail = display.id('detail')
+  const frame = detail.getByTestId('detail-frame')
+  await frame.getByText('Playing', { exact: true }).waitFor()
+  await frame.getByText('Sea & Sky', { exact: true }).waitFor()
+  await detail.getByAltText('Current Immich selection').waitFor()
+  const fetcher = detail.getByTestId('detail-fetcher')
+  for (const text of ['Idle', 'Last fetch', 'Next fetch', 'Photos fetched', '12']) {
+    await fetcher.getByText(text, { exact: true }).waitFor()
+  }
+  assert.equal(await display.id('photo-settings').count(), 0)
+  assert.doesNotMatch(await detail.innerText(), /Manage Immich|NeverShow/)
+  await detail.getByTestId('back').tap()
+  await detail.waitFor({ state: 'detached' })
+}
+
 async function photoEditor(wall) {
   const pattern = '**/assets/photo-settings'
   const synthetic = {
@@ -280,6 +308,8 @@ async function check(browser, fixture, send) {
       await display.page.waitForFunction(() => [...document.querySelectorAll('[data-testid="cameras"] img')].some(image => image.complete && image.naturalWidth > 0))
       await display.id('detail').getByTestId('back').tap()
     }
+    await readOnlyPhotos(spectator, 403)
+    await readOnlyPhotos(wall, 404)
     await photoEditor(wall)
     await wall.visit(room) // Spectator still in Home: exercise the real shared scope union.
     await wall.id('entry-' + key + '-power').waitFor()
