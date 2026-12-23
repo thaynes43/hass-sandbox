@@ -7,7 +7,7 @@ const { EventEmitter, once } = require('node:events')
 const { createInterface } = require('node:readline')
 const { setTimeout: delay } = require('node:timers/promises')
 const { chromium } = require('playwright')
-const { homeCards, musicRoot, speaker } = require('./home-card-controls.cjs')
+const { flickCloses, flickKeeps, homeCards, musicRoot, speaker } = require('./home-card-controls.cjs')
 
 async function bounded(promise, label, timeout = 10_000) {
   let timer
@@ -359,7 +359,24 @@ async function photoEditor(wall) {
     } finally {
       wall.page.off('request', count)
     }
-    await closeDetail(wall)
+    // Free space closes Photos by a swipe, unless that would lose a change. Its first page has
+    // number boxes and no other field, so the form itself says what is not saved.
+    const every = editor.getByLabel('Change photo every', { exact: true })
+    await every.fill('45')
+    await editor.getByText('Resume after pause', { exact: true }).tap()
+    await flickKeeps(wall, every, '45', 'a number that is not set yet is kept')
+    await every.fill('30')
+    const rename = async to => {
+      await editor.getByTestId('photo-edit-0').tap()
+      await name.fill(to)
+      await editor.getByRole('button', { name: /^Filters/ }).tap()
+      await every.waitFor()
+    }
+    await rename('Synthetic change')
+    await flickKeeps(wall, every, '30', 'a changed filter is kept, with no field of it on the page')
+    await editor.getByTestId('photo-edit-0').filter({ hasText: 'Synthetic change' }).waitFor()
+    await rename('Synthetic filter')
+    await flickCloses(wall)
   } finally {
     await wall.page.unroute(pattern, intercept)
   }
