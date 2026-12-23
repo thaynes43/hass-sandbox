@@ -318,6 +318,7 @@
       min-height: 28px;
       padding: 0;
       border: 0;
+      border-radius: var(--pill);
       background: transparent;
       touch-action: none;
       cursor: grab;

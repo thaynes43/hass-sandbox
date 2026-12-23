@@ -41,3 +41,24 @@ for (const driver of ['device-driver', 'access-sheet-driver', 'instrument-driver
     assert.deepEqual(sheets(source), [])
   })
 }
+
+test('whatever is pressed lights up, in place of the square the browser would draw', () => {
+  const css = read('src/styles/app.css')
+  assert.match(css, /\nbody \{[^}]*-webkit-tap-highlight-color: transparent;/)
+  assert.match(css, /button:active:enabled, a\.chip:active \{[^}]*box-shadow: inset 0 0 0 50vmax color-mix\(in srgb, currentColor 18%, transparent\);/)
+  // The shade is no control to look at. A room's tile and a line of Health light up as a whole.
+  const dark = readdirSync(join(CLIENT, 'src'), { recursive: true, encoding: 'utf8' }).filter(file => /\.(css|svelte)$/.test(file))
+    .flatMap(file => [...read('src/' + file).replace(/\/\*[^]*?\*\//g, '').matchAll(/([^{}]*:active[^{}]*)\{[^}]*box-shadow: none/g)].map(([, rule]) => `${basename(file)} ${rule.trim()}`))
+  assert.deepEqual(dark.sort(), ['DeviceTile.svelte button:active:enabled', 'HealthDetail.svelte .drill:active:enabled', 'kitchen.css .scrim:active:enabled'])
+  assert.match(read('src/views/DeviceTile.svelte'), /\[data-pressed='whole'\]::after \{\s*content: '';[^}]*opacity: \.12/)
+})
+
+test("a room's rules touch nothing outside it once the room has been opened", () => {
+  // A file that a room brings stays in the page. A bare class or state in it would restyle Home and its sheets.
+  const loose = ['room', 'yard'].flatMap(file => [...read(`src/styles/${file}.css`).replace(/\/\*[^]*?\*\//g, '').matchAll(/([^{};]+)\{/g)]
+    .flatMap(([, list]) => list.trim().startsWith('@') ? [] : list.split(/,(?![^(]*\))/).map(part => part.trim()))
+    .filter(part => !/\.room|\.yard|data-yard|data-kind|\.shortcut/.test(part)))
+  assert.deepEqual([...new Set(loose)].sort(), ['.bank', ".glance > [data-tone='na']", ".glance > [data-tone='on']", '.unit + .unit'])
+  const views = readdirSync(join(CLIENT, 'src/views')).filter(file => /class="([^"]* )?(bank|glance)[ "]/.test(read('src/views/' + file)))
+  assert.ok(views.every(file => file.startsWith('Room')), views.join())
+})

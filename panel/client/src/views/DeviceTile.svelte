@@ -236,7 +236,7 @@
   button { position: relative; display: flex; align-items: center; min-width: 0; min-height: 48px; color: inherit; text-align: left;
     border-radius: inherit; touch-action: pan-y; user-select: none; -webkit-touch-callout: none; }
   /* The whole tile shows a press, at once. Its text and neighbors stay still. */
-  button:active:enabled { transform: none; }
+  button:active:enabled { transform: none; box-shadow: none; }
   .body { flex: 1; padding: 0 8px 0 0; }
   .whole { flex: 1; display: grid; grid-template-columns: var(--icon-track) minmax(0, 1fr) auto; padding: 0 8px 0 0; }
   /* Three buttons leave less room for the words. */

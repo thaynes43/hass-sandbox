@@ -89,6 +89,6 @@
   .slider:active .volume-fill::after { box-shadow: 0 0 0 6px color-mix(in srgb, var(--primary) 30%, transparent); }
   [aria-busy='true'] .volume-fill::after { background: var(--surface); border: 3px solid var(--primary); }
   .muted .volume-fill { background: var(--muted); }
-  [aria-disabled='true'] { opacity: .4; transition: opacity 0s 1s; cursor: default; }
+  [aria-disabled='true'] { opacity: .4; cursor: default; }
   .slider:focus-visible { outline: 3px solid var(--primary); outline-offset: -4px; border-radius: var(--control); }
 </style>

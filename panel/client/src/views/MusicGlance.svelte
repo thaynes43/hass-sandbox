@@ -60,7 +60,7 @@
     height: calc(100% + 9px);
     grid-template: minmax(0, 1fr) 48px 54px / var(--cover) minmax(0, 1fr);
   }
-  .acts :global(.deck) { --key: 54px; }
+  .acts :global(.deck) { --key: min(54px, 17cqw); }
   .now {
     grid-area: 1 / 1 / 2 / 3;
     display: grid;
@@ -134,4 +134,6 @@
     .acts :global(.deck) { grid-area: 1 / 2; grid-template-columns: 48px; }
     .acts :global(.launch) { grid-area: 1 / 3; }
   }
+  /* Two buttons would leave no room for a name. The sheet has the keys. */
+  @container speaker (width < 140px) { .acts :global(.deck) { display: none; } }
 </style>
