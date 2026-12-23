@@ -15,8 +15,11 @@ test('the build targets chrome134 and leaves out the modulepreload polyfill it d
 test('only the initial graph is grouped, leaving sheets, rooms, chime and Diagnostics independent', () => {
   assert.deepEqual(chunkGroups, [{ name: 'panel-initial', tags: ['$initial'] }])
   const glance = readFileSync(new URL('../src/views/TimerGlance.svelte', import.meta.url), 'utf8')
-  assert.match(glance, /if \(ringing\) void import\('..\/core\/timer-chime.ts'\)/)
-  assert.doesNotMatch(glance, /from '..\/core\/timer-chime.ts'|import\('..\/shell\/runtime.ts'\)/)
+  assert.ok(glance.replace(/\s+/g, '').includes(
+    "if(import.meta.env.VITE_PANEL_CONTROLS==='1'&&ringing){voidimport('../core/timer-chime.ts')",
+  ))
+  assert.ok(!glance.includes("from '../core/timer-chime.ts'"))
+  assert.ok(!glance.includes("import('../shell/runtime.ts')"))
 })
 
 test('only replacement state can use the smaller Svelte setter', () => {

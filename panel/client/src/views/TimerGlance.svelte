@@ -17,7 +17,9 @@
   // The first ring loads the chime. It sounds only on a screen where someone turned it on.
   const ringing = $derived(board.rows.some(({ status }) => status === 'ringing'))
   $effect(() => {
-    if (ringing) void import('../core/timer-chime.ts').then(chime => chime.pageChime({ session, storage, view }), () => {})
+    if (import.meta.env.VITE_PANEL_CONTROLS === '1' && ringing) {
+      void import('../core/timer-chime.ts').then(chime => chime.pageChime({ session, storage, view }), () => {})
+    }
   })
 </script>
 
