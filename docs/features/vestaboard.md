@@ -55,7 +55,7 @@ When a frame is displaced from the board (by a force-push or a new frame after T
 
 ## Live values
 
-A message can hold a reading of the house, such as a temperature or whether a door is closed. The controller fills it in when the message reaches the board and again every few minutes, for as long as the message is up. A reading that is missing shows as `N/A`. The README of the controller app lists the forms a placeholder can take.
+A message can hold a reading of the house, such as a temperature or whether a door is closed. The controller fills it in when the message reaches the board and again every few minutes, for as long as the message is up. A reading that is missing shows as `N/A`. On the wall panel, choose **Live value** while writing a message and pick a reading from the list; the preview shows the line as it will hang. The README of the controller app lists the forms a placeholder can take.
 
 ## Board automations
 

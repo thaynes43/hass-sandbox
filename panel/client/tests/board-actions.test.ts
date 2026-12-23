@@ -31,7 +31,7 @@ test('text is centered, wrapped at words and always a whole frame', () => {
   assert.deepEqual(rows(long.frame).map(row => row.trim()).filter(Boolean), ['ONE TWO THREE FOUR', 'FIVE SIX SEVEN'])
   assert.deepEqual(rows(layoutText('x'.repeat(25)).frame).map(row => row.trim()).filter(Boolean), ['X'.repeat(22), 'XXX'])
   assert.deepEqual(rows(layoutText('a\n\nb').frame).map(row => row.trim()), ['', 'A', '', 'B', '', ''])
-  for (const text of ['', '   ', '\n\n']) assert.deepEqual(layoutText(text), { frame: BLANK, over: 0, missing: [] })
+  for (const text of ['', '   ', '\n\n']) assert.deepEqual(layoutText(text), { frame: BLANK, over: 0, missing: [], live: '' })
 })
 
 test('a border takes the edge and leaves twenty by four', () => {
@@ -85,7 +85,13 @@ test('only a reading that shows the change is success', () => {
   assert.equal(showsSent(read({ frame: HELLO }), HELLO)(held), true)
   assert.equal(showsSent(held)(read({ manual: true, frame: null })), false)
   assert.equal(showsSent(held)(held), false)
-  assert.equal(showsSent(held)(read({ manual: true })), true)
+  // The same words sent again are another message to the gateway. New values in the one before are not,
+  // and neither is a board that went to sleep, which also changes the revision.
+  const again = { rev: token('b'), manual: true, frame: HELLO }
+  assert.equal(showsSent(held, HELLO)(read(again)), true)
+  assert.equal(showsSent(held)(read({ ...again, frame: BLANK })), true)
+  assert.equal(showsSent(held)(read({ manual: true })), false)
+  assert.equal(showsSent(held)(read({ ...again, sleeping: true })), false)
   assert.equal(showsAuto(before, 'clock')(before), false)
   assert.equal(showsAuto(before, 'clock')(read({ frame: HELLO })), true)
   assert.equal(showsAuto(before, 'weather')(read({ frame: HELLO })), false)
@@ -107,6 +113,14 @@ test('a library write is done when the gateway finds exactly that item, or no lo
   assert.equal(await inLibrary(answers(false), item, 'art')(), false)
   assert.equal(await inLibrary(answers(false), item, 'art', null, false)(), true)
   assert.equal(await inLibrary(answers(true), item, 'art', null, false)(), false)
+  // What the write said of live values is looked for too, and the item is known by its new token afterwards.
+  const live = { live: { text: 'SHED [Shed]', every: 5, of: null } }
+  const found: unknown[] = []
+  const named = (saved: boolean) => async (body: unknown) => { asked.push(body); return { saved, item: saved ? token('f') : null } }
+  assert.equal(await inLibrary(named(true), item, 'message', HELLO, true, live, token => found.push(token))(), true)
+  assert.deepEqual(asked.at(-1), { op: 'saved', name: 'Kite', creator: 'Ada', rating: 4, category: 'message', frame: HELLO, ...live })
+  assert.equal(await inLibrary(named(false), item, 'message', HELLO, true, live, token => found.push(token))(), false)
+  assert.deepEqual(found, [token('f')])
   // An answer that did not come shows nothing, for a deletion too.
   const lost = async () => { throw new Error('unavailable') }
   for (const there of [true, false]) assert.equal(await inLibrary(lost, item, 'art', null, there)(), false)
