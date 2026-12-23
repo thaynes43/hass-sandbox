@@ -251,7 +251,7 @@ test('Home and the detail it opens draw the same view, and fall back to the read
   assert.ok(card.includes('const board = $derived(entries.find((entry) => entry.boardFrame)?.boardFrame)'))
   assert.match(card, /\{:else if board\}\s*<BoardFrame frame=\{board\} \/>\s*\{:else if weather\}/)
   assert.equal(card.match(/<button\b/g)?.length, 1)
-  assert.match(card, /<span class="title grow ell">\{label\}<\/span>/)
+  assert.match(card, /<span class="title grow ell">\{title\}<\/span>/)
   // The same tap opens the group's detail. There the entry keeps its usual reading, and the grid has the card after it.
   assert.ok(card.includes('detail.set({ title: label, group })'))
   assert.match(sheet, /\{#each entries as entry \(entry\.key\)\}\s*<FactCard \{entry\} now=\{\$now\} \/>\s*\{#if entry\.boardFrame\}\s*<article class="card"><BoardFrame frame=\{entry\.boardFrame\} \/><\/article>\s*\{\/if\}\s*\{#if entry\.photoRevision\}/)

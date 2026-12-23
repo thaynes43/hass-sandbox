@@ -28,7 +28,7 @@
     var(--canvas);
 }
 
-[data-palette='glass'] .home .place > .group[data-slot]:not([data-arr='fixed'], :has(.vb)),
+[data-palette='glass'] .home .place > .group[data-slot]:not([data-arr='fixed'], :has(.vb), .tint, .warn, .fail),
 [data-palette='glass'].swatch .mini:not(.raised),
 [data-palette='glass'] .rail a:not([aria-current], :active),
 [data-palette='glass'] :is(.room, .detail, .bank, .card:not(.group)):not(.fail, .warn, .pick, .tint) {
@@ -44,7 +44,6 @@
 [data-palette='glass'] .rail a:not([aria-current], :active) {
   border: 1px solid light-dark(#ffffffa6, #ffffff29);
   border-top-color: light-dark(#fff, #ffffff52);
-  border-radius: var(--card);
 }
 
 [data-palette='glass'] :is(.room, .detail) { --wash: light-dark(#f4f9fffa, #131a23fa); }
@@ -75,20 +74,6 @@
   box-shadow: inset 0 0 0 1px var(--primary);
 }
 
-[data-palette='glass'] .home .place:is([data-fit='compact'], [data-fit='half']) {
-  --card: 32px;
-}
-
 [data-palette='glass'] .clock {
   font-weight: 400;
-}
-
-[data-palette='glass'] .home .place:not([data-fit='half']) :is(
-  [data-slot='home.lunch'], [data-slot='home.photos'], [data-slot='home.movies']
-) .title {
-  font-size: max(14px, 0.8em);
-  font-weight: 600;
-  text-transform: uppercase;
-  color: var(--muted);
-  letter-spacing: 0.13em;
 }

@@ -26,6 +26,12 @@
   --tap: 64px;
   --press: 90ms;
   --gap: 14px;
+  /* The one corner of every Home card, room tile and sheet. The cap keeps the
+   * shortest card a rectangle: a larger corner would turn it into a pill. */
+  --radius: min(var(--card) + 4px, 24px);
+  --warm: light-dark(#a1401f, #ffb08f);
+  /* Pictures, rows and tiles inside a card. */
+  --inner: 10px;
 }
 
 [data-mode='auto'] {
@@ -461,11 +467,12 @@ main.theming > :not(.theme) {
 .group {
   --row: max(1.4em, 2.25vh);
   --text: clamp(13px, min(1.02vw, 1.7vh), 18px);
-  --badge: clamp(22px, 2.65vh, 29px);
-  --pad: clamp(11px, 1.65vh, 19px);
-  padding: var(--pad) clamp(13px, 1.1vw, 21px);
+  /* One inset on all four sides and one icon tile, so headings line up across the columns. */
+  --badge: clamp(22px, 2.6vh, 28px);
+  --pad: clamp(8px, 1.5vh, 16px);
+  padding: var(--pad);
   font: 400 var(--text)/1.24 var(--font);
-  border-radius: calc(var(--card) + 4px);
+  border-radius: var(--radius);
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -632,7 +639,7 @@ main.theming > :not(.theme) {
   gap: 16px;
   padding: 24px;
   background: var(--high);
-  border-radius: calc(var(--card) + 4px);
+  border-radius: var(--radius);
 }
 
 .room > .detail {
@@ -829,10 +836,15 @@ main.theming > :not(.theme) {
   color: var(--on-primary);
 }
 
+/* A door or a lock on its way. Opacity alone, so nothing is laid out or painted again. */
+.busy { animation: pulse 1s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.78; } }
+
 @media (prefers-reduced-motion: reduce) {
   button {
     transition: none;
   }
+  .busy { animation: none; }
 }
 
 /* A calendar keeps its accent across Home and the month view. */
@@ -911,14 +923,6 @@ main.theming > :not(.theme) {
 }
 .group .event .muted { font-size: 0.76em; font-weight: 400; }
 
-.free .place:first-child .group[data-slot='home.climate'] .reading:not(.more) {
-  min-height: 1.6em;
-  height: calc(var(--row) * 1.65);
-}
-.group[data-slot='home.climate'] .val { font-size: 1em; }
-.group[data-slot='home.climate'] .reading + .reading:not(.more) {
-  border-top: 1px solid var(--line);
-}
 .group .reading.more { margin-top: auto; }
 .group .reading.tall .sub { font-size: 0.85em; }
 .free .place:nth-child(3) .group[data-slot='home.health'] .reading:not(.more) { height: 1.8em; }
@@ -928,7 +932,6 @@ main.theming > :not(.theme) {
 }
 
 @media (max-height: 790px) {
-  .free .place:first-child .group[data-slot='home.climate'] .reading:not(.more),
   .free .place:nth-child(3) .group[data-slot='home.health'] .reading:not(.more) { height: var(--row); min-height: 0; }
 }
 
@@ -941,7 +944,7 @@ main.theming > :not(.theme) {
 .group[data-slot='home.lunch'] .badge { color: light-dark(#8d4f0b, #ffca83); }
 .group[data-slot='home.health'] .badge,
 .group[data-slot='home.photos'] .badge,
-.group[data-slot='home.climate'] .badge { color: light-dark(#006959, #80dfc9); }
+.brief .badge { color: light-dark(#006959, #80dfc9); }
 .group[data-slot='home.movies'] .badge,
 .group[data-slot='home.board'] .badge { color: light-dark(#a52953, #ffabc1); }
 

@@ -25,12 +25,15 @@
 
 [data-palette='christmas'] .clock,
 [data-palette='christmas'] .rail a:not([aria-current]) span:first-child,
-[data-palette='christmas'] .home .group .badge {
+[data-palette='christmas'] .home .group:not(.tint, .warn, .fail) .badge {
   color: var(--primary);
 }
 
 [data-palette='christmas'] .home .group {
   box-shadow: inset 0 0 0 1px light-dark(#905c223d, #ffdc934d);
+}
+
+[data-palette='christmas'] .home .group:not(.tint, .warn, .fail) {
   background-image: linear-gradient(135deg, var(--high), transparent 75%);
 }
 

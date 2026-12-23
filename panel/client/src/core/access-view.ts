@@ -55,6 +55,8 @@ export interface AccessCount {
   flag: AccessFlag
   count: number
   text: string
+  /** The one lock, contact or fault that is not as expected. */
+  entry?: Entry
 }
 
 /**
@@ -73,7 +75,7 @@ export function accessCounts(entries: readonly Entry[]): AccessCount[] {
     const flag = flagOf(first)
     const text = !count ? 'All OK' : flag === 'fail' ? 'Jammed' :
       count === 1 && first.entry.label.length <= 12 ? 'Check ' + first.entry.label : count + ' to check'
-    return [{ status: first.status ?? 'locked', flag, count, text }]
+    return [{ status: first.status ?? 'locked', flag, count, text, ...(count === 1 && { entry: first.entry }) }]
   }
   return ACCESS_ORDER.flatMap(([status, flag]) => {
     const count = states.filter((row) => row.status === status).length
