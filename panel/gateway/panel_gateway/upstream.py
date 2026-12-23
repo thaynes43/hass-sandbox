@@ -293,6 +293,7 @@ class Upstream:
         # A subscription being made before the current one is dropped: (id, scope, first event).
         self._next_sub: tuple[int, frozenset[str], asyncio.Future[None]] | None = None
         self._pending: dict[int, asyncio.Future[dict[str, Any]]] = {}
+        self._peeks: dict[int, asyncio.Future[dict[str, Any]]] = {}
         self._task: asyncio.Task[None] | None = None
         # Subscription scope: what active views need now, and what HA was last asked for.
         self.desired: frozenset[str] = frozenset()
@@ -483,6 +484,36 @@ class Upstream:
         if reply.get("type") != "result" or reply.get("success") is not True or not isinstance(found, dict):
             raise UpstreamError("history_failed")
         return found.get(entity_id, [])
+
+    async def peek(self, entities: frozenset[str], generation: int) -> dict[str, tuple[str, dict[str, object]]]:
+        """What HA reports at this moment for bound entities that no open view may need. Reads only.
+
+        One subscription that ends with its first event, so a room nobody has open costs HA one answer.
+        """
+        conn = self._conn
+        if conn is None or generation != self.generation or not entities or not entities <= self.entity_ids:
+            raise UpstreamError("unavailable")
+        mid = self._id()
+        seen: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
+        self._peeks[mid] = seen
+        try:
+            await conn.send(json.dumps({"id": mid, "type": "subscribe_entities", "entity_ids": sorted(entities)}))
+            event = await wait_for(self._clock, seen, self._limits.service_timeout)
+        except TimeoutError:
+            raise UpstreamError("timeout") from None
+        except OSError:
+            raise UpstreamError("disconnected") from None
+        finally:
+            del self._peeks[mid]
+            with contextlib.suppress(OSError):
+                await conn.send(json.dumps({"id": self._id(), "type": "unsubscribe_events", "subscription": mid}))
+        rows = event.get("a")
+        if not isinstance(rows, dict):
+            raise UpstreamError("refused")
+        return {
+            eid: (row["s"], attributes if isinstance(attributes := row.get("a"), dict) else {})
+            for eid, row in rows.items() if eid in entities and isinstance(row, dict) and isinstance(row.get("s"), str)
+        }
 
     def scope_ready(self, entities: frozenset[str]) -> bool:
         """True when HA is available and has sent the first event for every entity in ``entities``.
@@ -813,6 +844,12 @@ class Upstream:
                 continue
             if self._optional_sub is not None and mid == self._optional_sub[0]:
                 self._optional_message(msg)
+                continue
+            if isinstance(mid, int) and mid in self._peeks:
+                seen = self._peeks[mid]
+                if not seen.done() and (kind == "event" or msg.get("success") is not True):
+                    event = msg.get("event")
+                    seen.set_result(event if isinstance(event, dict) else {})
                 continue
             if kind == "event" and isinstance(msg.get("event"), dict) and mid is not None:
                 before = self._forecast_wanted()

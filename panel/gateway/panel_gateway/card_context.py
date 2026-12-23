@@ -87,6 +87,15 @@ class CardContext:
                 result[entity] = attrs
         return result
 
+    async def peek(self, entities: frozenset[str]) -> Mapping[str, tuple[str, Mapping[str, object]]]:
+        """The state and attributes now of entities that some view of this gateway is bound to. Server code names them."""
+        if not self.valid() or self._restricted:
+            raise ValueError("unavailable")
+        try:
+            return await self._upstream.peek(entities, self._generation)
+        except UpstreamError:
+            raise ValueError("unavailable") from None
+
     async def change_calendar_event(
         self, target: str, action: str, uid: str, recurrence_id: str | None, event: dict[str, str] | None,
     ) -> None:
