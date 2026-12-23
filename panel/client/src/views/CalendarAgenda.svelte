@@ -1,6 +1,10 @@
 <script lang="ts">
-  import { tick } from 'svelte'
+  import { onDestroy, tick } from 'svelte'
+  import CalendarBrowser from './CalendarBrowser.svelte'
   import CalendarEvent from './CalendarEvent.svelte'
+  import { cardEpoch, cardRequest } from '../core/card-actions.ts'
+  import { calendarSession } from '../core/calendar-session.ts'
+  import type { Page } from '../core/calendar-range.ts'
   import { isEmptySource, weekAgenda, type AgendaItem } from '../core/agenda.ts'
   import { weekWeather } from '../core/agenda-weather.ts'
   import { attributeRows, describe, type Entry } from '../core/view-model.ts'
@@ -8,6 +12,25 @@
   // The Home calendar detail: seven local days from the readings already on Home.
   // The weather readings are optional: a day gets a forecast line only when one of them reported that date.
   let { entries, now, weather }: { entries: readonly Entry[]; now: number; weather?: readonly Entry[] } = $props()
+
+  // Detail loads this sheet on demand. Capture its epoch before the first tap.
+  const session = calendarSession(cardEpoch, cardRequest)
+  onDestroy(session.close)
+  let month = $state.raw<Page>()
+  let loading = $state(false)
+  let failed = $state(false)
+
+  async function browse(): Promise<void> {
+    if (loading || !session.live()) return
+    loading = true
+    try {
+      month = await session.request<Page>({ op: 'read' })
+    } catch {
+      failed = true
+    } finally {
+      loading = false
+    }
+  }
 
   const plan = $derived(weekAgenda(entries, now))
   const forecast = $derived(weekWeather(weather ?? [], now))
@@ -64,7 +87,9 @@
   </button>
 {/snippet}
 
-{#if opened}
+{#if month}
+  <CalendarBrowser initial={month} {session} {now} exit={() => month = undefined} />
+{:else if opened}
   <CalendarEvent entry={entries.find((entry) => entry.key === opened?.key)} {now} {back} />
 {:else}
 <div class="agenda" data-testid="agenda" data-events={plan.events}>
@@ -76,6 +101,13 @@
     {/if}
   </p>
   <div class="agenda-nav" role="group" aria-label="Choose a day">
+    {#if failed}
+      <span role="status" class="muted">Month unavailable. Showing this week.</span>
+    {:else if session.live()}
+      <button type="button" class="chip primary" data-testid="agenda-month" disabled={loading} onclick={browse}>
+        {loading ? 'Loading…' : 'Month & events'}
+      </button>
+    {/if}
     <button type="button" class="chip" data-testid="agenda-prev" disabled={at < 1} onclick={() => pick(plan.days[at - 1].iso)}>Previous</button>
     <button type="button" class="chip" class:tint={at < 0} aria-pressed={at < 0} data-testid="agenda-week" onclick={() => pick(null)}>Week</button>
     {#each plan.days as day, index (day.iso)}
