@@ -20,6 +20,8 @@ dashboard-notify-card.js     # Custom Lovelace carousel card
 
 State is published to `sensor.dashboard_notify_status`. The card reads from this sensor and sends commands via `script.dashboard_notify_relay`. The backend now also publishes `pause_auto_resume_s` and the active resume deadline so clients can reflect the current pause behavior.
 
+Each entry in `notifications` includes a `dismiss_key`. To dismiss the notice a person saw, send `dismiss_if_current` to the existing relay with `{"key":"<dismiss_key>"}` as an object or JSON text of at most 128 characters. The publisher checks that the same notice is still selected, unexpired and paused, and that the pause deadline has not passed. A failed check leaves the queue unchanged. If the key is missing, keep dismissal disabled. The original `dismiss` command continues to act on the current index for older clients.
+
 ## Dependencies
 
 | Provider | Usage |
