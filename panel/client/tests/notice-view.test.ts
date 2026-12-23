@@ -264,7 +264,7 @@ test('the component keeps the agreed hooks and adds no timer, request, storage, 
   }
   // Both shapes of sheet keep the detail wrapper, and the generic one keeps the original reading.
   assert.equal(source.split('data-testid="detail-{entry.key}"').length - 1, 2)
-  assert.ok(source.includes("<p class={reading.note ? 'full' : 'big'}>{reading.value}</p>"))
+  assert.ok(source.includes(`<p class="{reading.note ? 'full' : 'big'}">{reading.value}</p>`))
   assert.doesNotMatch(source, /setTimeout|setInterval|requestAnimationFrame|fetch\(|WebSocket|localStorage|sessionStorage|onMount/)
   assert.doesNotMatch(source, /https?:|\/\/[a-z]|<a\b|<img|\{@html|href=|\bsend\(|session\b|runtime\.ts/i)
   assert.equal(source.match(/\$effect\(/g)?.length, 1, 'one reactive cleanup for removed selections')
