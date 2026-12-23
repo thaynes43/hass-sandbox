@@ -32,6 +32,9 @@ async function checkCard(wall, name, group, reply, exercise) {
     await back(wall)
     assert.deepEqual(bodies()[0], read, name + ' starts with a read')
     assert.deepEqual(calls, bodies().map(body => ({ method: 'POST', epoch, payload: { name, body } })))
+  } catch (error) {
+    console.error('Home card check failed:', name, calls.map(call => call.payload.body.op).slice(-12))
+    throw error
   } finally {
     await page.unroute(endpoint, intercept)
   }
@@ -119,10 +122,11 @@ async function timer(wall, spectator, send) {
     await id('timer1-cancel').tap()
     await id('timer1-note').filter({ hasText: 'Tap again to cancel' }).waitFor()
     assert.deepEqual(calls(), [read])
-    const refresh = wall.page.waitForResponse(response =>
-      response.url().endsWith('/assets/card-actions') && response.request().postDataJSON().body.op === 'read')
-    await id('timer1-cancel').tap()
-    await refresh
+    await Promise.all([
+      wall.page.waitForResponse(response =>
+        response.url().endsWith('/assets/card-actions') && response.request().postDataJSON().body.op === 'read'),
+      id('timer1-cancel').tap(),
+    ])
     await id('timer1-note').filter({ hasText: 'Timer changed. Check it and try again.' }).waitFor()
     await wall.page.locator('[data-testid="timer1-cancel"]:enabled').waitFor()
     assert.deepEqual(calls(), [read, { op: 'cancel', slot: 1, episode }, read])
@@ -148,6 +152,89 @@ async function notices(wall) {
     await id('notice-dismiss-confirm').tap()
     await id('notice-action-note').filter({ hasText: 'The display changed first, so nothing was sent.' }).waitFor()
     assert.deepEqual(calls(), [read, read, hold, release, read, hold, { op: 'dismiss', notice: notice.token }, release])
+  })
+}
+
+async function movies(wall) {
+  const { id } = wall
+  const key = 'e'.repeat(24)
+  const title = { key, category: 'in_theaters', title: 'Paper Birds', year: '2026', liked: false }
+  const date = await wall.page.evaluate(() => new Date(Date.now() + 86_400_000).toISOString().slice(0, 10))
+  let hidden = false
+  await checkCard(wall, 'movie', 'movies', body => {
+    if (body.op === 'detail') return {
+      key, facts: { summary: 'A test screening.' },
+      showtimes: { note: '', days: [{ date, theaters: [{ name: 'Local cinema', times: ['6:15 PM'] }] }] },
+    }
+    if (body.op === 'like') title.liked = body.on
+    if (body.op === 'dismiss') hidden = true
+    if (body.op === 'restore') hidden = false
+    if (body.op === 'refresh') return 429
+    return {
+      titles: hidden ? [] : [title], hidden: hidden ? [title] : [], updated: null,
+      actions: ['detail', 'like', 'dismiss', 'restore', 'refresh'],
+    }
+  }, async calls => {
+    await id('movie-refresh').waitFor()
+    await id('movie-shelf-in_theaters').getByText(title.title, { exact: true }).tap()
+    await id('movie-showtimes').getByText('6:15 PM').waitFor()
+    assert.equal(await id('movie-summary').innerText(), 'A test screening.')
+    await id('movie-like').tap()
+    await button(id('movie-title'), 'Liked').waitFor()
+    await id('movie-dismiss').tap()
+    await id('movie-keep').tap()
+    assert.deepEqual(calls(), [read, { op: 'detail', key }, { op: 'like', key, on: true }])
+    await id('movie-dismiss').tap()
+    await id('movie-dismiss-yes').tap()
+    await id('movie-hidden').tap()
+    await button(id('movie-detail'), 'Restore Paper Birds').tap()
+    await id('movie-tools').getByText('Restored.', { exact: true }).waitFor()
+    await id('movie-refresh').tap()
+    await id('movie-tools').getByText('The lists were refreshed within the last minute.').waitFor()
+    assert.deepEqual(calls().slice(3), [{ op: 'dismiss', key }, { op: 'restore', key }, { op: 'refresh' }, read])
+  })
+}
+
+async function calendar(wall) {
+  const { id } = wall
+  const bounds = { start: '2028-02-01', end: '2028-03-01' }
+  const revision = 'a'.repeat(32)
+  const selected = 'b'.repeat(32)
+  const event = { title: 'Family picnic', location: '', notes: '', start: '2028-02-29', end: bounds.end }
+  let saved = false
+  await checkCard(wall, 'calendar', 'calendar', body => {
+    if (body.op === 'create') {
+      saved = true
+      return { confirmed: true }
+    }
+    if (body.op === 'delete') return 409
+    return {
+      ...bounds, today: '2028-02-01',
+      calendars: [{
+        source: 'family', label: 'Family', available: true, create: true, revision: saved ? 'c'.repeat(32) : revision,
+        events: saved ? [{ ...event, revision: selected, recurring: false, edit: true, remove: true }] : [],
+      }],
+    }
+  }, async calls => {
+    const browser = id('calendar-browser')
+    const editor = id('calendar-editor')
+    await id('agenda-month').tap()
+    await id('calendar-day-2028-02-29').tap()
+    await button(browser, '+ Add to Family').tap()
+    assert.ok(await id('calendar-submit').isDisabled(), 'an untitled event is incomplete')
+    await editor.getByLabel('Title', { exact: true }).fill('Family picnic')
+    await id('calendar-submit').tap()
+    await browser.getByText('Event saved.', { exact: true }).waitFor()
+    await browser.getByText('Family picnic', { exact: true }).tap()
+    await button(editor, 'Delete…').tap()
+    await editor.getByRole('alert').waitFor()
+    await button(editor, 'Cancel').tap()
+    assert.deepEqual(calls(), [read, { ...bounds, op: 'create', source: 'family', revision, event }, { ...read, ...bounds }])
+    await button(editor, 'Delete…').tap()
+    await button(editor, 'Confirm delete').tap()
+    await browser.getByText(/Calendar changed or event already exists/).waitFor()
+    assert.deepEqual(calls().slice(3), [{ ...bounds, op: 'delete', source: 'family', revision: selected, confirm: true }])
+    assert.equal(await id('calendar-submit').count(), 0)
   })
 }
 
@@ -195,6 +282,8 @@ async function homeCards(wall, spectator, send) {
   await countdown(wall)
   await timer(wall, spectator, send)
   await notices(wall)
+  await movies(wall)
+  await calendar(wall)
   await music(wall)
 }
 
