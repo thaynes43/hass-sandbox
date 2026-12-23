@@ -114,7 +114,7 @@ test('the preview reads the entries it is handed and changes none of them', () =
 })
 
 const source = readFileSync(new URL('../src/views/GroupCard.svelte', import.meta.url), 'utf8')
-const markup = source.replace(/<script[\s\S]*?<\/script>/, '')
+const markup = source.replace(/<script[\s\S]*?<\/script>/g, '')
 
 const carousel = readFileSync(new URL('../src/views/MovieGlance.svelte', import.meta.url), 'utf8')
 
@@ -221,7 +221,7 @@ test('only reported, populated shelves in the first listing drive rotation', () 
 })
 
 test('the row scrolls natively under the finger, and a touch holds the shelf before it can turn', () => {
-  const script = /<script[\s\S]*?<\/script>/.exec(source)?.[0] ?? ''
+  const script = source.slice(0, source.lastIndexOf('</script>'))
   // Native scrolling: no touch handler to swallow a swipe, and the page behind never moves with it.
   assert.doesNotMatch(carousel, /ontouch|touchstart|touchmove|touchend/)
   for (const rule of ['scroll-snap-type: x mandatory', 'scroll-snap-align: start', 'overscroll-behavior-x: contain', 'touch-action: pan-x']) assert.ok(carousel.includes(rule), rule)
