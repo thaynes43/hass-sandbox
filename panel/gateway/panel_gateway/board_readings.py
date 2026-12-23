@@ -32,6 +32,7 @@ from panel_gateway.room_glance import _BINARY, _CONTACTS, _rounded
 MISSING = "N/A"
 OTHER = "Other reading"
 MAX_READINGS = 20
+MAX_TEXT = 2000
 _MAX_VALUE = 132
 
 # These cards show lists and pictures. Their state says at most that there are some.
@@ -184,6 +185,26 @@ def filled(raw: object, form: str) -> str:
     return (text.rstrip("0").rstrip(".") if places else text) + number[2]
 
 
+def source_of(place: str) -> Source:
+    match = _PLACEHOLDER.fullmatch(place)
+    if match is None:
+        raise ValueError("rejected")
+    return match[1], match[2]
+
+
+def has_values(template: object) -> bool:
+    return isinstance(template, str) and _PLACEHOLDER.search(template) is not None
+
+
+def value_of(place: str, states: Mapping[str, State]) -> str:
+    """What a placeholder of a saved message shows now."""
+    match = _PLACEHOLDER.fullmatch(place)
+    if match is None:
+        raise ValueError("rejected")
+    state, attributes = states.get(match[1], (None, {}))
+    return filled(state if match[2] is None else attributes.get(match[2]), match[3] or "")
+
+
 def told(reading: Reading, states: Mapping[str, State]) -> tuple[str, str] | None:
     """The placeholder of a reading and its value now, or None for one that cannot be put into words."""
     state, attributes = states.get(reading.entity, (None, {}))
@@ -211,11 +232,13 @@ def template(text: str, places: Mapping[str, str], tiles: str) -> str:
 def as_text(saved: str, known: Mapping[Source, str]) -> tuple[str, dict[str, str]]:
     """A saved template with names in place of its placeholders, and the placeholder each name stands for."""
     places: dict[str, str] = {}
+    others = set(known.values())
 
     def name(match: re.Match[str]) -> str:
         base = known.get((match[1], match[2]), OTHER)
         number, called = 1, base
-        while places.setdefault(called, match[0]) != match[0]:
+        # A number makes a second name, but never the name of another reading.
+        while (called != base and called in others) or places.setdefault(called, match[0]) != match[0]:
             number += 1
             called = f"{base} {number}"
         return f"[{called}]"

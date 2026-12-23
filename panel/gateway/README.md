@@ -39,6 +39,7 @@ because the gateway checks message size only after receiving a frame.
 | --- | --- |
 | `policy.py` | Feature, view, profile and action declarations. Undeclared references are rejected. |
 | `checker_rows.py` | Projects Home Health statuses and read-only results from the existing checker subscription (OP1329, OP1393). |
+| `board_readings.py` | The readings a message on the Board can hold, by name: the list, the wording and the placeholders the controller fills in. |
 | `board_shown.py` | Reads the flaps of the Vestaboard itself (`sensor.vestaboard_message`) beside Home, in place of the frame its controller chose. |
 | `board_status.py` | Restricts the Board preview to published display status, sleep times, queue and upcoming schedule. |
 | `lunch_week.py` | Projects the selected schools' seven-day menu rows and every listed school's published months within the date limit. |
@@ -462,6 +463,29 @@ integration reads back from the board every 15 seconds: 6 lines of 22 characters
 that become `boardFrame` when they are exactly one board. This one fixed entity needs
 no binding. It belongs to a Home that binds the publisher, and Home never waits for it:
 while it is missing or unreadable, `boardFrame` is the controller's frame.
+
+**Live values on the Board** (`board_readings.py`). A message from a control display can
+name readings: `SHED [Shed temperature]`. The list is made from the bindings, so it is what
+Home's cards and the rooms show, and nothing else has to be kept up to date. Each name stands
+for one reading. Where two devices have the same label, the part of the room, the room or a
+number is put to it. Lists and pictures (Lunch, Schedule, Calendar, Photos, Movies, Cameras,
+the Board itself), scenes, dropdowns and moments in time have no reading.
+
+| Request to the `board` card | Answer |
+| --- | --- |
+| `readings {group}` | The groups, and the names of one with their values now |
+| `value {item}` | A saved message with names in place of its placeholders, their values, and its minutes |
+| `send`, `save`, `edit`, `saved` with `live: {text, every, of}` | As without it. `every` is 1 to 60 minutes, or null for a value that is filled in once, when it is sent |
+
+Only the gateway turns a name into the placeholder of an entity. Around the names a text can
+hold tiles and line ends only, so a typed `{` is refused, and no answer has an entity in it.
+The placeholder has the panel's wording (`{sensor.made_up|0°F}`), which needs AppDaemon 1.32.0.
+`tests/test_board_readings.py` runs every wording through the controller's own code.
+
+A saved message can hold a placeholder that no card or room shows. It is `[Other reading]` to a
+display, without a value, and `of` (the saved item) keeps it in a changed copy. It is sent like
+any other. The values are read with `Upstream.peek`: one `subscribe_entities` for bound
+entities only, which ends with its first event.
 
 The upstream ingests compact `subscribe_entities` events: `a` replaces an entity's
 state and attributes, `c` applies `+` (state, context, attribute delta) and `-`

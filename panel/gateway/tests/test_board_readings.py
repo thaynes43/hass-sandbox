@@ -10,9 +10,10 @@ from typing import Any
 import pytest
 
 from panel_gateway import board_readings as live
-from panel_gateway.board_actions import _CODE
+from panel_gateway.board_actions import _TILES as TILES
 from panel_gateway.card_context import CardContext
 from panel_gateway.connected import load_policy
+from panel_gateway.history_view import said
 from panel_gateway.policy import Policy
 from panel_gateway.room_glance import _reading
 from panel_gateway.upstream import UpstreamError
@@ -29,7 +30,6 @@ assert _SPEC and _SPEC.loader
 RESOLVER: Any = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(RESOLVER)
 
-TILES = "".join(_CODE) + "°"
 States = dict[str, tuple[str, Mapping[str, object]]]
 
 
@@ -171,6 +171,14 @@ def test_the_preview_shows_what_the_controller_will_write(name: str, state: str,
     assert on_the_board(found[0], {reading.entity: (state, attributes)}) == value
 
 
+@pytest.mark.parametrize("sky", [
+    "clear-night", "cloudy", "exceptional", "fog", "hail", "lightning", "lightning-rainy", "partlycloudy", "pouring", "rainy", "snowy",
+    "snowy-rainy", "sunny", "windy", "windy-variant",
+])
+def test_the_weather_has_the_words_of_its_history(sky: str) -> None:
+    assert live.told(LIST["Weather"], {"weather.made_up": (sky, {})})[1].upper() == said({"kind": "weather"}, sky)[0].upper()  # type: ignore[index]
+
+
 def test_a_device_that_reports_nothing_is_not_available() -> None:
     assert placed("lock.x", None, {}) == ("{lock.x}", "N/A")
 
@@ -214,6 +222,13 @@ def test_a_saved_placeholder_that_no_display_shows_keeps_its_place() -> None:
     assert text == "Load [Other reading]% (now) [Other reading] [Other reading 2] [Gate] [Gate 2]"
     assert live.template(text.upper().replace("OTHER READING", "Other reading").replace("GATE", "Gate"), places, TILES) == (
         "LOAD {sensor.elsewhere}% (NOW) {sensor.elsewhere} {sensor.other.level|0%} {cover.made_up_gate} {cover.made_up_gate|open=UP}")
+
+
+def test_a_second_name_is_never_the_name_of_another_reading() -> None:
+    known: dict[live.Source, str] = {("cover.a", None): "Gate", ("cover.b", None): "Gate 2"}
+    text, places = live.as_text("{cover.a} {cover.a|open=UP} {cover.b}", known)
+    assert text == "[Gate] [Gate 3] [Gate 2]"
+    assert places == {"Gate": "{cover.a}", "Gate 3": "{cover.a|open=UP}", "Gate 2": "{cover.b}"}
 
 
 # --- reading a room that nobody has open -----------------------------------------------

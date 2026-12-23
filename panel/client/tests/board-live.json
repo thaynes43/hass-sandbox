@@ -1,0 +1,122 @@
+[
+ {
+  "about": "one line",
+  "text": "Shed [Shed temperature]",
+  "border": "",
+  "values": {
+   "Shed temperature": "69°F"
+  },
+  "live": "SHED [Shed temperature]",
+  "rows": [
+   "                      ",
+   "                      ",
+   "      SHED 69°F       ",
+   "                      ",
+   "                      ",
+   "                      "
+  ]
+ },
+ {
+  "about": "a border and words that wrap inside it",
+  "text": "Good morning, the gate is [Gate] and the shed has [Shed temperature]",
+  "border": "b",
+  "values": {
+   "Gate": "open",
+   "Shed temperature": "69.4°F"
+  },
+  "live": "GOOD MORNING, THE GATE IS [Gate] AND THE SHED HAS [Shed temperature]",
+  "rows": [
+   "bbbbbbbbbbbbbbbbbbbbbb",
+   "b GOOD MORNING, THE  b",
+   "bGATE IS OPEN AND THEb",
+   "b  SHED HAS 69.4°F   b",
+   "b                    b",
+   "bbbbbbbbbbbbbbbbbbbbbb"
+  ]
+ },
+ {
+  "about": "a value nobody can read here",
+  "text": "Load [Other reading]%",
+  "border": "",
+  "values": {
+   "Other reading": null
+  },
+  "live": "LOAD [Other reading]%",
+  "rows": [
+   "                      ",
+   "                      ",
+   "      LOAD ???%       ",
+   "                      ",
+   "                      ",
+   "                      "
+  ]
+ },
+ {
+  "about": "a value with signs that have no tile",
+  "text": "[Song]\n\n[Song]",
+  "border": "",
+  "values": {
+   "Song": "Made_Up Café | 2*2 = 4 more"
+  },
+  "live": "[Song]\n\n[Song]",
+  "rows": [
+   "MADE UP CAF    2 2 = 4",
+   "         MORE         ",
+   "                      ",
+   "MADE UP CAF    2 2 = 4",
+   "         MORE         ",
+   "                      "
+  ]
+ },
+ {
+  "about": "a word longer than a line",
+  "text": "[Song] ends",
+  "border": "e",
+  "values": {
+   "Song": "Antidisestablishmentarianism"
+  },
+  "live": "[Song] ENDS",
+  "rows": [
+   "eeeeeeeeeeeeeeeeeeeeee",
+   "e                    e",
+   "eANTIDISESTABLISHMENTe",
+   "e        ENDS        e",
+   "e                    e",
+   "eeeeeeeeeeeeeeeeeeeeee"
+  ]
+ },
+ {
+  "about": "an empty value at the end",
+  "text": "Now\n[Song]",
+  "border": "",
+  "values": {
+   "Song": ""
+  },
+  "live": "NOW\n[Song]",
+  "rows": [
+   "                      ",
+   "                      ",
+   "         NOW          ",
+   "                      ",
+   "                      ",
+   "                      "
+  ]
+ },
+ {
+  "about": "typed signs, spaces and blank lines",
+  "text": "\n It’s   [Gate] – “Made\tUp”\n\n",
+  "border": "",
+  "values": {
+   "Gate": "closed"
+  },
+  "live": "\n IT'S   [Gate] - \"MADE UP\"",
+  "rows": [
+   "                      ",
+   "                      ",
+   " IT'S CLOSED - \"MADE  ",
+   "         UP\"          ",
+   "                      ",
+   "                      "
+  ]
+ }
+]

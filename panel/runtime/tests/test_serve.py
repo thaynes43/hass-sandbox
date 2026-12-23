@@ -517,6 +517,17 @@ def test_card_adapters_start_only_on_opt_in(controls_startup: Path, monkeypatch:
     assert reply.status_code == 403 and not reply.content
 
 
+def test_the_board_offers_the_readings_of_the_served_policy(controls_startup: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from panel_gateway import board_actions
+
+    given = []
+    made = board_actions.for_home
+    monkeypatch.setattr(board_actions, "for_home", lambda policy: given.append(policy) or made(policy))
+    monkeypatch.setenv("PANEL_CARD_ACTIONS", "1")
+    create_app()
+    assert len(given) == 1 and given[0].views["home"].features
+
+
 def test_music_frame_only_for_registered_walls(controls_startup: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     headers = {"X-Forwarded-For": "10.254.123.10"}
     spectator = {"X-Forwarded-For": "10.254.123.11"}

@@ -6,6 +6,7 @@ import ast
 import asyncio
 import copy
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -67,6 +68,9 @@ class Context:
 
     def valid(self) -> bool:
         return self.live
+
+    async def peek(self, entities: frozenset[str]) -> Mapping[str, Any]:
+        raise AssertionError("nothing here has live values")
 
     async def call(self, domain: str, service: str, target: str | None, data: dict[str, Any], *, response: bool = False) -> dict[str, Any]:
         self.calls.append((domain, service, target, data, response))
@@ -402,13 +406,14 @@ def test_new_cells_never_go_to_an_item_that_is_made_from_live_values() -> None:
 def test_a_write_is_there_when_the_library_has_exactly_that_item() -> None:
     ctx = Context()
     first = {"op": "saved", "name": "First", "creator": "Someone", "category": "message", "rating": 3, "frame": None}
-    assert ask(ctx, **first) == {"saved": True} == ask(ctx, **first | {"frame": HELLO})
+    here = {"saved": True, "item": item(ctx)["item"]}
+    assert ask(ctx, **first) == here == ask(ctx, **first | {"frame": HELLO})
     for other in ({"name": "Fir"}, {"creator": "Ada"}, {"category": "art"}, {"rating": 4}, {"frame": OTHER}):
-        assert ask(ctx, **first | other) == {"saved": False}, other
+        assert ask(ctx, **first | other) == {"saved": False, "item": None}, other
     ctx.library[0]["name"] = None
-    assert ask(ctx, **first | {"name": "Untitled"}) == {"saved": True}
+    assert ask(ctx, **first | {"name": "Untitled"})["saved"] is True
     ctx.library = []
-    assert ask(ctx, **first) == {"saved": False}
+    assert ask(ctx, **first)["saved"] is False
 
 
 def test_the_library_is_ordered_and_narrowed_as_on_the_card() -> None:
