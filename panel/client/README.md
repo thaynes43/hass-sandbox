@@ -623,9 +623,10 @@ allows 246,000 bytes for the whole package, including the editors for Photos,
 Board, calendars and other cards. Each detail loads on demand. `chunkGroups`
 in `vite.config.ts` puts related sheets in one file, because a file per sheet
 compresses worse and takes more requests. The first tap on a sheet loads the
-shared sheet file and that sheet's group. Rooms, Diagnostics, Theme, the ring,
-cameras, Photos, the Board and the editors keep files of their own. The editors
-use the current wall session and fall back to readings on other browsers.
+shared sheet file, that sheet's group and the one file that holds the styles of
+all sheets. Rooms, Diagnostics, Theme, the running timers and the ring keep files
+of their own. The editors use the current wall session and fall back to readings
+on other browsers.
 The default package ceiling for other callers stays at 150,000 gzip bytes. The CLI accepts
 `--packaged-limit=BYTES` and the Node API accepts
 `checkBundle(directory, { packagedLimit: bytes })`. This setting applies

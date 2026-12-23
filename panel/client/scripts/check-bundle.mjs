@@ -17,9 +17,10 @@ const manifestFile = '.vite/manifest.json'
  */
 const startedBy = {
   ...Object.fromEntries([
-    'sheet', 'day', 'status', 'media', 'src/views/BoardDetail.svelte', 'src/views/BoardStudio.svelte',
+    'sheet', 'day', 'status', 'media', 'editors', 'src/views/BoardDetail.svelte', 'src/views/BoardStudio.svelte',
     'src/views/CameraDetail.svelte', 'src/views/CountdownEditor.svelte', 'src/views/PhotoSettings.svelte',
-    'src/core/photo-play.ts',
+    'src/core/photo-play.ts', 'src/core/notice-share.ts', 'src/views/MovieDismiss.svelte',
+    'src/views/MusicAssistant.svelte',
   ].map((source) => [source, 'a tap on a card'])),
   'src/views/Theme.svelte': 'a tap on the theme button',
   'src/views/Room.svelte': 'the address of a room',
