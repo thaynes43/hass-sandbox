@@ -9,16 +9,23 @@ export type Setting = number | boolean | string[]
 /** A setting as the gateway labels and bounds it. `longest` names the setting this one may not pass. */
 export interface BoardField { key: string; label: string; min?: number; max?: number; unit?: string; longest?: string }
 /** `next` is in seconds. */
-export interface BoardAuto { auto: string; name: string; rev: string; on: boolean; next: number | null; settings: Record<string, Setting>; fields: BoardField[] }
+export interface BoardAuto { auto: string; name: string; about: string; frame: string | null; rev: string; on: boolean; next: number | null; settings: Record<string, Setting>; fields: BoardField[] }
 export interface BoardRead {
   board: { rev: string; source: string; frame: string | null; sleeping: boolean; manual: boolean }
   library: { message: number; art: number } | null
+  creators: string[]
   art: { token: string; subject: string; frame: string | null } | null
   autos: BoardAuto[]
   can: (grant: string) => boolean
 }
-export interface BoardItem { item: string; name: string; rating: number; frame: string | null; live: boolean }
-export interface BoardPage { category: string; page: number; pages: number; items: BoardItem[] }
+export type BoardKind = 'message' | 'art'
+/** `note` is its creator, age and rating in words. */
+export interface BoardItem { item: string; name: string; by: string; rating: number; note: string; frame: string | null; live: boolean }
+/** `filters` are the choices for the next page, by the name each has in the request. */
+export interface BoardPage {
+  page: number; pages: number; items: BoardItem[]
+  filters: { key: string; label: string; value: string; options: [value: string, text: string][] }[]
+}
 
 export const isTime = (value: unknown): value is string => typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)
 
@@ -87,6 +94,10 @@ export const isSet = (auto: string, settings: Record<string, Setting>, on?: bool
   const now = autos.find(row => row.auto === auto)
   return !!now && (on === undefined || now.on === on) && Object.entries(settings).every(([key, value]) => key in now.settings && same(value, now.settings[key]))
 }
+
+/** Whether the library has exactly this item. A write there is done when it has, or no longer has. */
+export const inLibrary = (ask: Ask, { name, by, rating }: Pick<BoardItem, 'name' | 'by' | 'rating'>, category: BoardKind, frame: string | null = null, there = true) =>
+  () => ask({ op: 'saved', name, creator: by, rating, category, frame }).then(answer => (answer as { saved: boolean }).saved === there, () => false)
 
 /** Seconds before each reading that follows a write. */
 export const QUICK = [1, 1, 2, 3, 4]

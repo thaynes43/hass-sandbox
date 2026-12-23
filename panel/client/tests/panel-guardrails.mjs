@@ -71,7 +71,7 @@ const editorFields = new Map([
   ['src/views/CalendarEditor.svelte', ['label', 'input:text', 'input:date', 'input:time']],
   ['src/views/LunchDetail.svelte', ['fieldset', 'legend', 'label', 'input:checkbox']],
   [STUDIO, ['input:text', 'textarea']],
-  ['src/views/BoardLibrary.svelte', ['input:text']],
+  ['src/views/BoardLibrary.svelte', ['select', 'option']],
   ['src/views/BoardSchedule.svelte', ['label', 'input:time', 'input:number']],
   [COUNTDOWN_EDITOR, ['label', 'input:range', 'input:text', 'input:datetime-local', 'input:color', 'textarea']],
 ])

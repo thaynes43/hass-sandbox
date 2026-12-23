@@ -27,6 +27,7 @@ import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Protocol
 
 from panel_gateway.board_frame import (
@@ -37,7 +38,10 @@ from panel_gateway.board_frame import (
     board_frame,
     valid_frame,
 )
+from panel_gateway.calendar_feed import HOME_ZONE
+from panel_gateway.history_view import ago
 from panel_gateway.policy import last_changed_seconds
+from panel_gateway.state_history import DAY
 
 
 class CardContext(Protocol):
@@ -65,21 +69,28 @@ TARGETS: frozenset[str] = frozenset()
 # The configuration app mirrors the controller, so its one sensor, already mapped for the
 # Board's display, is enough. The controller's frame IDs are not mirrored.
 FIELDS: dict[str, frozenset[str]] = {
-    CONFIGURATION: frozenset({"library", "current_frame", "current_source", "sleeping", "automations", "ai_art_preview"}),
+    CONFIGURATION: frozenset({"library", "creators", "current_frame", "current_source", "sleeping", "automations", "ai_art_preview"}),
 }
 # The largest raw value this module will read, in characters of JSON.
-FIELD_LIMITS: dict[str, int] = {"library": 524_288, "automations": 131_072, "ai_art_preview": 4096}
+FIELD_LIMITS: dict[str, int] = {"library": 524_288, "creators": 4096, "automations": 131_072, "ai_art_preview": 4096}
 
 PAGE = 8
 MAX_LIBRARY = 2000
 MAX_MINUTES = 1440
-MAX_NAME = 40
+MAX_NAME = 100
+MAX_ABOUT = 200
 MAX_SUBJECT = 120
 MAX_TIMES = 12
 BLANK = " " * CELLS
+# The card's own word for a creator who gave no name.
+GUEST = "Guest"
+_UNNAMED = frozenset({"", "Anonymous", GUEST})
+
+# The library's orders, as the card names them.
+_SORTS = {"new": "Newest", "old": "Oldest", "best": "Highest rated", "by": "By creator"}
 
 _COMMANDS = frozenset({
-    "push_frame", "push_library_frame", "save_frame", "update_frame", "delete_frame", "generate_art",
+    "push_frame", "push_library_frame", "save_frame", "update_frame", "move_frame", "delete_frame", "generate_art",
     "clear_art_preview", "generate_ai_message", "preview_automation", "toggle_automation", "set_automation_config",
 })
 _CODE = {char: code for code, char in {**CODE_TO_CHAR, **COLOR_TO_CHAR}.items()}
@@ -198,10 +209,15 @@ class _Item:
     id: str
     name: str
     category: str
+    by: str
     rating: int
     frame: str | None
     live: bool
     created: float
+
+    @property
+    def title(self) -> str:
+        return self.name[:MAX_NAME] or "Untitled"
 
 
 @dataclass(frozen=True)
@@ -211,6 +227,8 @@ class _Auto:
     on: bool
     settings: dict[str, Any]
     next: int | None
+    about: str
+    frame: str | None
 
 
 @dataclass(frozen=True)
@@ -250,6 +268,18 @@ def _published(ctx: CardContext) -> tuple[Mapping[str, Any], _Board]:
     )
 
 
+def _creator(value: object) -> str:
+    name = value.strip() if isinstance(value, str) else ""
+    return GUEST if name in _UNNAMED else name[:MAX_NAME]
+
+
+def _creators(published: Mapping[str, Any]) -> list[str]:
+    """Who can have made an item: the people the app was set up with, in its order."""
+    names = _parsed("creators", published.get("creators"))
+    found = [_creator(name) for name in names] if isinstance(names, list) else []
+    return list(dict.fromkeys([*found, GUEST]))
+
+
 def _library(published: Mapping[str, Any]) -> list[_Item]:
     rows = _parsed("library", published.get("library"))
     if not isinstance(rows, list) or len(rows) > MAX_LIBRARY:
@@ -261,7 +291,7 @@ def _library(published: Mapping[str, Any]) -> list[_Item]:
         name, rating, created = row.get("name"), row.get("rating"), row.get("created_at")
         items.append(_Item(
             token=_token("item", row), id=key, name=name.strip() if isinstance(name, str) else "",
-            category="art" if row.get("category") == "art" else "message",
+            category="art" if row.get("category") == "art" else "message", by=_creator(row.get("creator")),
             rating=_whole(rating, 0, 5) or 0, frame=_cells(row.get("characters")),
             live=isinstance(row.get("template"), str) and "{" in row["template"],
             created=float(created) if isinstance(created, (int, float)) and not isinstance(created, bool) else 0.0,
@@ -315,7 +345,11 @@ def _autos(published: Mapping[str, Any]) -> dict[str, _Auto]:
         for key in (*kind.settings, *(("time_list",) if kind.times else ())):
             if (value := _setting(kind, key, config.get(key))) is not None:
                 settings[key] = value
-        autos[name] = _Auto(kind, _token("auto", kind.id, on, settings), on, settings, last_changed_seconds(row.get("next_fire_time")))
+        about, frame = row.get("description"), _cells(row.get("preview_frame"))
+        autos[name] = _Auto(
+            kind, _token("auto", kind.id, on, settings), on, settings, last_changed_seconds(row.get("next_fire_time")),
+            about=_text(about, MAX_ABOUT) or "", frame=None if frame == BLANK else frame,
+        )
     return autos
 
 
@@ -368,10 +402,11 @@ def _read(ctx: CardContext) -> dict[str, Any]:
             "manual": board.manual,
         },
         "library": counts,
+        "creators": _creators(published),
         "art": art,
         "autos": [
             {
-                "auto": name, "name": auto.kind.name, "rev": auto.rev, "on": auto.on, "next": auto.next,
+                "auto": name, "name": auto.kind.name, "about": auto.about, "frame": auto.frame, "rev": auto.rev, "on": auto.on, "next": auto.next,
                 "settings": auto.settings, "fields": _fields(auto),
             }
             for name, auto in autos.items()
@@ -380,18 +415,48 @@ def _read(ctx: CardContext) -> dict[str, Any]:
     }
 
 
+def _note(item: _Item, now: float) -> str:
+    """Who made it and when, and how it is rated."""
+    if now - item.created < 30 * DAY:
+        made = ago(item.created, now)
+    else:
+        made = f"{(at := datetime.fromtimestamp(item.created, HOME_ZONE)):%b} {at.day}, {at.year}" if item.created else ""
+    rated = f"{item.rating} ★" if item.rating else "Not rated"
+    return " · ".join(filter(None, (item.by, made, rated, "live values" if item.live else "")))
+
+
 def _page(ctx: CardContext, body: Mapping[str, Any]) -> dict[str, Any]:
-    category, page = body["category"], _whole(body["page"], 0, MAX_LIBRARY)
-    if category not in ("message", "art") or page is None:
+    category, page, sort, stars = body["category"], _whole(body["page"], 0, MAX_LIBRARY), body["sort"], body["stars"]
+    if category not in ("message", "art") or page is None or not isinstance(sort, str) or sort not in _SORTS:
+        raise ValueError("rejected")
+    if not isinstance(stars, str) or stars not in tuple("012345") or not isinstance(by := body["creator"], str):
         raise ValueError("rejected")
     published, _ = _published(ctx)
-    items = [item for item in _library(published) if item.category == category]
+    found = _library(published)
+    # Everyone the app knows, then anyone else who made something. A name that is gone hides nothing.
+    people = list(dict.fromkeys([*_creators(published), *(item.by for item in found)]))
+    by = by if by in people else ""
+    items = [item for item in found if item.category == category and item.rating >= int(stars) and by in ("", item.by)]
+    # They come newest first, and each other order keeps that among equals.
+    if sort == "old":
+        items.reverse()
+    elif sort != "new":
+        items.sort(key=lambda item: (-item.rating, "") if sort == "best" else (0, item.by.casefold()))
     pages = max(1, -(-len(items) // PAGE))
     page = min(page, pages - 1)
     return {
         "category": category, "page": page, "pages": pages,
+        "filters": [
+            {"key": "sort", "label": "Order", "value": sort, "options": list(_SORTS.items())},
+            {"key": "creator", "label": "Creator", "value": by, "options": [("", "All creators"), *((name, name) for name in people)]},
+            {"key": "stars", "label": "Rating", "value": stars, "options": [
+                ("0", "Any rating"), *((str(least), f"{least} ★" + (" and up" if least < 5 else "")) for least in range(1, 6))]},
+        ],
         "items": [
-            {"item": item.token, "name": item.name[:MAX_NAME] or "Untitled", "rating": item.rating, "frame": item.frame, "live": item.live}
+            {
+                "item": item.token, "name": item.title, "by": item.by, "rating": item.rating,
+                "note": _note(item, ctx.now), "frame": item.frame, "live": item.live,
+            }
             for item in items[page * PAGE:(page + 1) * PAGE]
         ],
     }
@@ -436,6 +501,21 @@ def _name(value: object, items: list[_Item], own: str = "") -> str:
     return name
 
 
+def _maker(value: object, published: Mapping[str, Any]) -> str:
+    if not isinstance(value, str) or value not in _creators(published):
+        raise ValueError("rejected")
+    return value
+
+
+def _saved(ctx: CardContext, body: Mapping[str, Any]) -> bool:
+    """Whether the library now has this item. A name is there once, so this shows a write took effect."""
+    published, _ = _published(ctx)
+    return any(
+        (item.title, item.by, item.category, item.rating) == (body["name"], body["creator"], body["category"], body["rating"])
+        and body["frame"] in (None, item.frame) for item in _library(published)
+    )
+
+
 def _auto(published: Mapping[str, Any], body: Mapping[str, Any]) -> _Auto:
     name = body["auto"]
     if not isinstance(name, str) or name not in _KINDS:
@@ -466,11 +546,13 @@ def _changes(auto: _Auto, raw: object) -> dict[str, Any]:
 # Every request's exact keys, beside ``op``.
 _KEYS: dict[str, frozenset[str]] = {
     "read": frozenset(),
-    "library": frozenset({"category", "page"}),
+    "library": frozenset({"category", "page", "sort", "creator", "stars"}),
+    "saved": frozenset({"name", "creator", "category", "rating", "frame"}),
     "send": frozenset({"rev", "frame", "minutes", "stay"}),
     "send_saved": frozenset({"rev", "item", "minutes"}),
-    "save": frozenset({"frame", "name", "category", "rating"}),
-    "edit": frozenset({"item", "name", "rating"}),
+    "save": frozenset({"frame", "name", "creator", "category", "rating"}),
+    "edit": frozenset({"item", "frame", "name", "creator", "rating"}),
+    "move": frozenset({"item"}),
     "delete": frozenset({"item"}),
     "art": frozenset({"art", "subject"}),
     "art_clear": frozenset({"art"}),
@@ -503,19 +585,30 @@ def _write(ctx: CardContext, op: str, body: Mapping[str, Any]) -> tuple[str, dic
         if category not in ("message", "art") or rating is None:
             raise ValueError("rejected")
         items = _library(published)
-        name = _name(body["name"], items)
+        name, by = _name(body["name"], items), _maker(body["creator"], published)
         # The app would rename the item that already holds these cells.
         if any(item.frame == frame for item in items):
             raise ValueError("conflict")
         return "save_frame", {
-            "frame": _grid(frame), "name": name, "creator": "Anonymous", "rating": rating, "category": category,
+            "frame": _grid(frame), "name": name, "creator": by, "rating": rating, "category": category,
         }
     if op == "edit":
         items = _library(published)
         item, rating = _find(items, body["item"]), _whole(body["rating"], 0, 5)
         if rating is None:
             raise ValueError("rejected")
-        return "update_frame", {"frame_id": item.id, "name": _name(body["name"], items, item.id), "rating": rating}
+        changes: dict[str, Any] = {"frame_id": item.id, "name": _name(body["name"], items, item.id), "rating": rating}
+        if body["creator"] != item.by:
+            changes["creator"] = _maker(body["creator"], published)
+        if body["frame"] is not None:
+            # Its live values are written into the text it was made from, which would win over these cells.
+            if item.live:
+                raise ValueError("rejected")
+            changes["frame"] = _grid(_frame(body["frame"]))
+        return "update_frame", changes
+    if op == "move":
+        item = _find(_library(published), body["item"])
+        return "move_frame", {"frame_id": item.id, "category": "message" if item.category == "art" else "art"}
     if op == "delete":
         return "delete_frame", {"frame_id": _find(_library(published), body["item"]).id}
     if op in ("art", "art_clear"):
@@ -558,6 +651,8 @@ async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
         return _read(ctx)
     if op == "library":
         return _page(ctx, body)
+    if op == "saved":
+        return {"saved": _saved(ctx, body)}
     command, payload = _write(ctx, op, body)
     if command not in _COMMANDS:
         raise ValueError("rejected")

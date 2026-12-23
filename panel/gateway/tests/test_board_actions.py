@@ -19,6 +19,7 @@ NOW = 1_800_000_000.0
 APPS = Path(__file__).resolve().parents[3] / "appdaemon/apps/vestaboard_apps"
 HELLO = ("MADE UP" + "a" * 3).ljust(132)
 OTHER = "ANOTHER".ljust(132)
+ALL = {"sort": "new", "creator": "", "stars": "0"}
 
 
 def grid(frame: str) -> list[list[int]]:
@@ -45,6 +46,7 @@ class Context:
         self.states = {board.CONFIGURATION: "ok"}
         self.library: list[Any] = [saved("id-one", "First"), saved("id-two", "Picture", OTHER, category="art", created_at=NOW)]
         self.published: dict[str, Any] = {
+            "creators": ["Ada", "Someone", "Anonymous"],
             "current_frame": json.dumps(grid(OTHER)), "current_source": "calendar_clock", "sleeping": False, "ai_art_preview": None,
             "automations": [
                 automation("calendar_clock", ttl_minutes=None, update_interval_minutes=1),
@@ -102,7 +104,7 @@ def auto(ctx: Context, name: str) -> dict[str, Any]:
 
 
 def item(ctx: Context, category: str = "message") -> dict[str, Any]:
-    return dict(ask(ctx, op="library", category=category, page=0)["items"][0])
+    return dict(ask(ctx, op="library", category=category, page=0, **ALL)["items"][0])
 
 
 def test_read_reports_screen_values_and_no_source_identifiers() -> None:
@@ -116,8 +118,8 @@ def test_read_reports_screen_values_and_no_source_identifiers() -> None:
     weather = auto(ctx, "weather")
     assert weather["settings"] == {"ttl_minutes": 10, "should_expire": True, "time_list": ["07:30", "15:00"]}
     assert weather["next"] == int(NOW + 600)
-    text = json.dumps([result, ask(ctx, op="library", category="message", page=0)])
-    for private in ("sensor.", "calendar_clock", "id-one", "Someone", "keep out", "Raw", "someone_elses"):
+    text = json.dumps([result, ask(ctx, op="library", category="message", page=0, **ALL)])
+    for private in ("sensor.", "calendar_clock", "id-one", "keep out", "Raw name", "someone_elses"):
         assert private not in text
     assert ctx.calls == []
 
@@ -149,17 +151,18 @@ def test_every_part_of_a_reading_has_the_type_the_screen_relies_on() -> None:
     for change in ({}, broken, {"current_frame": None, "current_source": None}, {"automations": [None, {"id": 3}, automation("weather_schedule", ttl_minutes="5")]}):
         ctx.published.update(change)
         result = ask(ctx, op="read")
-        assert result.keys() == {"board", "library", "art", "autos", "grants"}
+        assert result.keys() == {"board", "library", "creators", "art", "autos", "grants"}
         shown = result["board"]
         assert board._TOKEN.fullmatch(shown["rev"]) and type(shown["source"]) is str
         assert type(shown["sleeping"]) is bool and type(shown["manual"]) is bool
         assert shown["frame"] is None or valid_frame(shown["frame"])
         assert result["library"] == {"message": 2, "art": 1}
-        assert all(type(grant) is str for grant in result["grants"])
+        assert all(type(text) is str for text in result["grants"] + result["creators"])
         assert ("art" in result["grants"]) is (ctx.published["ai_art_preview"] is None and any(row["auto"] == "ai-art" for row in result["autos"]))
         for row in result["autos"]:
             assert board._TOKEN.fullmatch(row["rev"]) and type(row["on"]) is bool and type(row["name"]) is str
             assert row["next"] is None or type(row["next"]) is int
+            assert type(row["about"]) is str and (row["frame"] is None or valid_frame(row["frame"]))
             for field in row["fields"]:
                 setting = row["settings"][field["key"]]
                 if "min" in field:
@@ -168,7 +171,7 @@ def test_every_part_of_a_reading_has_the_type_the_screen_relies_on() -> None:
                     assert setting and all(board._TIME.fullmatch(time) and len(time) == 5 for time in setting)
                 else:
                     assert type(setting) is bool
-    page = ask(ctx, op="library", category="message", page=0)
+    page = ask(ctx, op="library", category="message", page=0, **ALL)
     assert (page["category"], page["page"], page["pages"]) == ("message", 0, 1)
     odd = next(row for row in page["items"] if row["name"] == "Untitled")
     assert (odd["rating"], odd["frame"], odd["live"]) == (0, None, False)
@@ -246,9 +249,9 @@ def test_a_broken_library_leaves_the_editor_working(library: str) -> None:
     ctx = Broken()
     result = ask(ctx, op="read")
     assert result["library"] is None and "library" not in result["grants"]
-    refused(ctx, "unavailable", op="library", category="message", page=0)
+    refused(ctx, "unavailable", op="library", category="message", page=0, **ALL)
     # Without the library a repeated name cannot be ruled out.
-    refused(ctx, "unavailable", op="save", frame=HELLO, name="New", category="message", rating=0)
+    refused(ctx, "unavailable", op="save", frame=HELLO, name="New", creator="Ada", category="message", rating=0)
     sent(ctx, op="send", rev=rev(ctx), frame=HELLO, minutes=5, stay=False)
 
 
@@ -330,39 +333,122 @@ def test_an_item_the_screen_cannot_preview_is_never_sent() -> None:
 def test_library_pages_are_bounded_and_malformed_rows_are_left_out() -> None:
     ctx = Context()
     ctx.library = [saved(f"id-{at}", f"Item {at}", created_at=NOW + at) for at in range(19)] + [None, {}, {"frame_id": 3}]
-    first = ask(ctx, op="library", category="message", page=0)
+    first = ask(ctx, op="library", category="message", page=0, **ALL)
     assert (first["pages"], len(first["items"]), first["items"][0]["name"]) == (3, 8, "Item 18")
-    last = ask(ctx, op="library", category="message", page=99)
+    last = ask(ctx, op="library", category="message", page=99, **ALL)
     assert (last["page"], len(last["items"])) == (2, 3)
-    assert ask(ctx, op="library", category="art", page=0)["items"] == []
+    assert ask(ctx, op="library", category="art", page=0, **ALL)["items"] == []
     for category, page in (("other", 0), ("message", -1), ("message", True), (["art"], 0)):
-        refused(ctx, "rejected", op="library", category=category, page=page)
+        refused(ctx, "rejected", op="library", category=category, page=page, **ALL)
 
 
 def test_save_edit_and_delete() -> None:
     ctx = Context()
     fresh = "NEW".ljust(132)
-    command, payload = sent(ctx, op="save", frame=fresh, name="Café 🎉", category="art", rating=4)
+    new = {"op": "save", "frame": fresh, "name": "New", "creator": "Ada", "category": "message", "rating": 0}
+    command, payload = sent(ctx, **new | {"name": "Café 🎉", "category": "art", "rating": 4})
     assert (command, payload) == ("save_frame", {
-        "frame": grid(fresh), "name": "Café 🎉", "creator": "Anonymous", "rating": 4, "category": "art"})
+        "frame": grid(fresh), "name": "Café 🎉", "creator": "Ada", "rating": 4, "category": "art"})
     # The app would rename the item that already holds these cells, or drop a repeated name.
-    refused(ctx, "conflict", op="save", frame=HELLO, name="New", category="message", rating=0)
-    refused(ctx, "conflict", op="save", frame=fresh, name="fIRST", category="message", rating=0)
-    for name in ("", " First", "a\nb", "x" * 41, None, 4, "\u200b"):
-        refused(ctx, "rejected", op="save", frame=fresh, name=name, category="message", rating=0)
+    refused(ctx, "conflict", **new | {"frame": HELLO})
+    refused(ctx, "conflict", **new | {"name": "fIRST"})
+    for name in ("", " First", "a\nb", "x" * 101, None, 4, "\u200b"):
+        refused(ctx, "rejected", **new | {"name": name})
+    for creator in ("", "Anonymous", "Nobody", None, ["Ada"]):
+        refused(ctx, "rejected", **new | {"creator": creator})
     chosen = item(ctx)["item"]
-    assert sent(ctx, op="edit", item=chosen, name="First", rating=5) == (
-        "update_frame", {"frame_id": "id-one", "name": "First", "rating": 5})
-    refused(ctx, "conflict", op="edit", item=chosen, name="picture", rating=5)
-    refused(ctx, "rejected", op="edit", item=chosen, name="First", rating=6)
+    change = {"op": "edit", "item": chosen, "frame": None, "name": "First", "creator": "Someone", "rating": 5}
+    assert sent(ctx, **change) == ("update_frame", {"frame_id": "id-one", "name": "First", "rating": 5})
+    # The cells and the creator go along only when they are changed.
+    assert sent(ctx, **change | {"frame": fresh, "creator": "Guest"}) == (
+        "update_frame", {"frame_id": "id-one", "name": "First", "rating": 5, "creator": "Guest", "frame": grid(fresh)})
+    refused(ctx, "conflict", **change | {"name": "picture"})
+    for wrong in ({"rating": 6}, {"creator": "Nobody"}, {"frame": " " * 132}, {"frame": "short"}):
+        refused(ctx, "rejected", **change | wrong)
+    assert sent(ctx, op="move", item=chosen) == ("move_frame", {"frame_id": "id-one", "category": "art"})
+    assert sent(ctx, op="move", item=item(ctx, "art")["item"]) == ("move_frame", {"frame_id": "id-two", "category": "message"})
     assert sent(ctx, op="delete", item=chosen) == ("delete_frame", {"frame_id": "id-one"})
     ctx.library[0]["rating"] = 1
     refused(ctx, "conflict", op="delete", item=chosen)
 
 
+def test_new_cells_never_go_to_an_item_that_is_made_from_live_values() -> None:
+    ctx = Context()
+    ctx.library = [saved("id-live", "Live", template="LOAD {sensor.made_up}")]
+    change = {"op": "edit", "item": item(ctx)["item"], "name": "Load", "creator": "Someone", "rating": 3}
+    refused(ctx, "rejected", **change, frame=OTHER)
+    assert sent(ctx, **change, frame=None) == ("update_frame", {"frame_id": "id-live", "name": "Load", "rating": 3})
+
+
+def test_a_write_is_there_when_the_library_has_exactly_that_item() -> None:
+    ctx = Context()
+    first = {"op": "saved", "name": "First", "creator": "Someone", "category": "message", "rating": 3, "frame": None}
+    assert ask(ctx, **first) == {"saved": True} == ask(ctx, **first | {"frame": HELLO})
+    for other in ({"name": "Fir"}, {"creator": "Ada"}, {"category": "art"}, {"rating": 4}, {"frame": OTHER}):
+        assert ask(ctx, **first | other) == {"saved": False}, other
+    ctx.library[0]["name"] = None
+    assert ask(ctx, **first | {"name": "Untitled"}) == {"saved": True}
+    ctx.library = []
+    assert ask(ctx, **first) == {"saved": False}
+
+
+def test_the_library_is_ordered_and_narrowed_as_on_the_card() -> None:
+    ctx = Context()
+    ctx.library = [
+        saved("a", "Oldest", created_at=NOW - 200 * 86400, creator="Someone", rating=1),
+        saved("b", "Middle", created_at=NOW - 3 * 86400, creator="ada", rating=5),
+        saved("c", "Newest", created_at=NOW - 7200, creator="Anonymous", rating=0),
+        saved("d", "Second", created_at=NOW - 86400, creator="Ada", rating=5, template="LOAD {sensor.made_up}"),
+        saved("e", "Undated", created_at=None, creator=None, rating=5, category="art"),
+    ]
+
+    def names(**wanted: str) -> list[str]:
+        return [row["name"] for row in ask(ctx, op="library", category="message", page=0, **ALL | wanted)["items"]]
+
+    assert names() == ["Newest", "Second", "Middle", "Oldest"]
+    assert names(sort="old") == ["Oldest", "Middle", "Second", "Newest"]
+    assert names(sort="best") == ["Second", "Middle", "Oldest", "Newest"]
+    assert names(sort="by") == ["Second", "Middle", "Newest", "Oldest"]
+    assert names(stars="5") == ["Second", "Middle"] and names(stars="1", creator="Someone") == ["Oldest"]
+    # Someone without a name is a guest, however that was saved. A name that is gone hides nothing.
+    assert names(creator="Guest") == ["Newest"] and names(creator="Gone") == names()
+    page = ask(ctx, op="library", category="message", page=0, sort="best", creator="Gone", stars="2")
+    assert [(row["key"], row["label"], row["value"]) for row in page["filters"]] == [
+        ("sort", "Order", "best"), ("creator", "Creator", ""), ("stars", "Rating", "2")]
+    assert page["filters"][0]["options"] == [("new", "Newest"), ("old", "Oldest"), ("best", "Highest rated"), ("by", "By creator")]
+    assert page["filters"][1]["options"] == [
+        ("", "All creators"), ("Ada", "Ada"), ("Someone", "Someone"), ("Guest", "Guest"), ("ada", "ada")]
+    assert page["filters"][2]["options"] == [
+        ("0", "Any rating"), ("1", "1 ★ and up"), ("2", "2 ★ and up"), ("3", "3 ★ and up"), ("4", "4 ★ and up"), ("5", "5 ★")]
+    assert [row["note"] for row in ask(ctx, op="library", category="message", page=0, **ALL)["items"]] == [
+        "Guest · 2 hours ago · Not rated", "Ada · 1 day ago · 5 ★ · live values", "ada · 3 days ago · 5 ★", "Someone · Jun 29, 2026 · 1 ★"]
+    assert ask(ctx, op="library", category="art", page=0, **ALL)["items"][0]["note"] == "Guest · 5 ★"
+    for wrong in ({"sort": "name"}, {"sort": ["new"]}, {"stars": "6"}, {"stars": 0}, {"stars": "01"}, {"creator": None}):
+        refused(ctx, "rejected", op="library", category="message", page=0, **ALL | wrong)
+
+
+@pytest.mark.parametrize("names", [None, "", "{", 7, {"Ada": 1}])
+def test_without_a_list_of_people_an_item_is_from_a_guest(names: Any) -> None:
+    ctx = Context()
+    ctx.published["creators"] = names
+    assert ask(ctx, op="read")["creators"] == ["Guest"]
+
+
+def test_each_automation_shows_its_own_example_and_says_what_it_does() -> None:
+    ctx = Context()
+    assert (auto(ctx, "clock")["about"], auto(ctx, "clock")["frame"]) == ("Raw text", HELLO)
+    for preview, about in ((None, None), ("{", "a\nb"), (json.dumps(grid(" " * 132)), 7), ("[]", "x" * 201)):
+        ctx.published["automations"] = [automation("calendar_clock") | {"preview_frame": preview, "description": about}]
+        assert (auto(ctx, "clock")["about"], auto(ctx, "clock")["frame"]) == ("", None)
+    # An example that moves with the time does not make the settings out of date.
+    first = auto(ctx, "clock")["rev"]
+    ctx.published["automations"][0]["preview_frame"] = json.dumps(grid(OTHER))
+    assert auto(ctx, "clock")["rev"] == first
+
+
 def test_the_payload_survives_ha_reading_it_as_a_python_literal() -> None:
     ctx = Context()
-    ask(ctx, op="save", frame="NEW".ljust(132), name='Say "hi" \\ 🎉', category="art", rating=0)
+    ask(ctx, op="save", frame="NEW".ljust(132), name='Say "hi" \\ 🎉', creator="Ada", category="art", rating=0)
     raw = ctx.calls[0][3]["payload"]
     assert ast.literal_eval(raw)["name"] == json.loads(raw)["name"] == 'Say "hi" \\ 🎉'
 

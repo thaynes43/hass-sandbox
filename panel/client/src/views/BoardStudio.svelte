@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import {
-    artCleared, explain, hasArt, QUICK, reading, settle, showsAuto, showsSent, SLOW, type Ask, type BoardItem, type BoardRead,
+    artCleared, explain, hasArt, inLibrary, QUICK, reading, settle, showsAuto, showsSent, SLOW,
+    type Ask, type BoardItem, type BoardKind, type BoardRead,
   } from '../core/board-actions.ts'
   import type { Model } from '../core/protocol.ts'
   import { BLANK, CHARACTERS, frameText, isFrame, layoutText, MAX_TEXT, minutesOf, SWATCHES } from '../core/board-text.ts'
@@ -33,9 +35,13 @@
   let time = $state.raw('30')
   let stay = $state.raw(false)
   let name = $state.raw('')
+  let by = $state.raw('Guest')
   let rating = $state.raw(3)
   let naming = $state.raw('')
-  let undo = $state.raw<{ tab: string; art: string; text: string; border: string } | undefined>()
+  // The saved item a tab changes instead of making a new one.
+  let editing = $state.raw<{ tab: string; item: BoardItem; category: BoardKind; cells: boolean } | undefined>()
+  const mine = $derived(editing?.tab === tab ? editing : undefined)
+  let undo = $state.raw<{ tab: string; art: string; text: string; border: string; editing: typeof editing } | undefined>()
 
   const minutes = $derived(minutesOf(time))
   const layout = $derived(layoutText(text, border))
@@ -48,10 +54,14 @@
     if (open && next && !busy) read = next
   }
   const lengths = [5, 10, 30, 60, 240]
+  function pick(item: BoardItem | undefined) {
+    picked = item
+    if (untrack(() => naming) === 'library') naming = ''
+  }
 
   // Keep feedback with its originating tab, including when a request finishes elsewhere.
   $effect(() => {
-    if (tab !== 'library') picked = undefined
+    if (tab !== 'library') pick(undefined)
   })
   // Read again for each tab and whenever the live reading names another source, so the warnings
   // and the revision a send is checked against are for the board as it is now.
@@ -85,21 +95,25 @@
     }
   }
   async function save() {
-    const kind = tab === 'message' ? 'message' : 'art'
-    const count = read.library?.[kind] ?? 0
-    if (await run('Saving…', { op: 'save', frame: draft, name: name.trim(), category: kind, rating },
-      ({ library }) => (library?.[kind] ?? 0) > count, 'Saved to the library.')) {
+    const old = mine
+    const category = old?.category ?? (tab === 'message' ? 'message' : 'art')
+    const wanted = { name: name.trim(), by, rating }
+    const frame = old && !old.cells ? null : draft ?? null
+    if (await run('Saving…', { ...old ? { op: 'edit', item: old.item.item } : { op: 'save', category }, frame, name: wanted.name, creator: wanted.by, rating },
+      inLibrary(ask, wanted, category, frame), old ? 'Library item changed.' : 'Saved to the library.')) {
       naming = name = ''
+      editing = picked = undefined
     }
   }
   /** Remember a draft before it is replaced. Undo swaps, so pressing it twice loses nothing. */
   function keep(of: string) {
-    undo = { tab: of, art, text, border }
+    undo = { tab: of, art, text, border, editing }
   }
   function restore() {
     const was = undo
     if (!was) return
     keep(tab)
+    editing = was.editing
     if (tab === 'art') art = was.art
     else ({ text, border } = was)
   }
@@ -108,12 +122,20 @@
     if (tab === 'art') art = BLANK
     else text = ''
   }
-  /** Open a copy for editing: words in Message, anything with colours inside it in Artwork. */
-  function reuse({ frame }: { frame: string | null }, category: 'message' | 'art') {
-    if (!frame) return
-    const words = category === 'message' ? frameText(frame) : undefined
-    const next = words ? 'message' : 'art'
-    keep(next)
+  /**
+   * Open a copy for editing: words in Message, anything with colours inside it in Artwork. With `change`
+   * it is no copy: saving changes the item. Of one with live values only the name, creator and rating can.
+   */
+  function reuse({ frame }: { frame: string | null }, category: BoardKind, item?: BoardItem, change?: boolean) {
+    const cells = !!frame && !(change && item?.live)
+    const words = cells && category === 'message' ? frameText(frame) : undefined
+    const next = !cells ? tab : words ? 'message' : 'art'
+    if (cells) keep(next)
+    if (item) ({ name, by, rating } = item)
+    if (!change) name = ''
+    editing = item && change ? { tab: next, item, category, cells } : undefined
+    naming = change ? next : ''
+    if (!cells) return
     if (words) ({ text, border } = words)
     else art = frame
     note = { text: 'Copied. Undo restores the earlier draft.', bad: false, tab: next }
@@ -128,14 +150,6 @@
     <button type="button" class="chip" aria-pressed={!value.trim()} onclick={() => pick(blank)}>{blank ? 'Erase' : 'None'}</button>
     {#each SWATCHES as [code, title] (code)}
       <button type="button" class="swatch vb" aria-label={title} aria-pressed={value === code} onclick={() => pick(code)}><span data-color={code}></span></button>
-    {/each}
-  </div>
-{/snippet}
-
-{#snippet stars(value: number, set: (value: number) => void)}
-  <div class="choices" role="group" aria-label="Rating">
-    {#each [0, 1, 2, 3, 4, 5] as star (star)}
-      <button type="button" class="chip" aria-pressed={value === star} onclick={() => set(star)}>{star} ★</button>
     {/each}
   </div>
 {/snippet}
@@ -185,9 +199,18 @@
     {#if read.board.manual}<p class="warn">A message sent by hand is showing. Yours keeps its start time, so it can end early.</p>{/if}
     {#if naming === tab}
       <div class="choices">
-        <input class="grow" type="text" maxlength="40" placeholder="Name" aria-label="Name in the library" bind:value={name} />
-        {@render stars(rating, value => rating = value)}
-        <BoardTap text="Save to library" act={save} disabled={locked || !ready || !name.trim()} />
+        {#if mine}
+          <p class="grow">Changes “{mine.item.name}” in the library</p>
+          {#if mine.cells}<button type="button" class="chip" onclick={() => { editing = undefined; name = '' }}>Save as new</button>{/if}
+        {/if}
+        <input class="grow" type="text" maxlength="100" placeholder="Name" aria-label="Name in the library" bind:value={name} />
+        <div class="choices" role="group" aria-label="Creator">
+          {#each read.creators as who (who)}<button type="button" class="chip" aria-pressed={by === who} onclick={() => by = who}>{who}</button>{/each}
+        </div>
+        <div class="choices" role="group" aria-label="Rating">
+          {#each [0, 1, 2, 3, 4, 5] as star (star)}<button type="button" class="chip" aria-pressed={rating === star} onclick={() => rating = star}>{star} ★</button>{/each}
+        </div>
+        <BoardTap text={mine ? 'Change library item' : 'Save to library'} act={save} disabled={locked || !name.trim() || mine?.cells !== false && !ready} />
       </div>
     {/if}
     {@render feedback()}
@@ -244,7 +267,7 @@
           <p class="muted">There is no preview. It goes straight to the board.</p>
         {/if}
       {:else if tab === 'library'}
-        <BoardLibrary {ask} {read} {locked} {picked} {run} {reuse} {stars} pick={item => picked = item} />
+        <BoardLibrary {ask} {read} {locked} {picked} {run} {pick} reuse={(item, category, change) => reuse(item, category, item, change)} />
       {/if}
     </section>
   {/if}
