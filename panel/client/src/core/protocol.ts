@@ -14,6 +14,8 @@ export interface HelloMessage {
   version: 1
   viewId: string
   requestId: string
+  /** The running build, for the gateway's log. */
+  build?: string
 }
 export interface ViewMessage {
   type: 'view'

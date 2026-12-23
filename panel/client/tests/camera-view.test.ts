@@ -226,48 +226,71 @@ test('live playback cancels pending stills, ignores late replies and resumes onc
   assert.equal(calls.at(-1)?.options.body, JSON.stringify({ epoch: 7, keys: [] }))
 })
 
-test('only activity during playback renews one granted key every 25s and never displays the reply', async t => {
+test('playback asks for nothing: the stream itself keeps the demand', async t => {
   const { state, open, calls, tick } = rig(t)
-  const keys = nine.map(k => 'renew_' + k)
-  state.respond = ({ url }) => url === path ? new Response(null, {
-    status: 204, headers: { 'x-panel-camera-video': '1', 'x-panel-camera-wall': '1' },
-  }) : image()
-  const feed = open(keys)
+  state.respond = ({ url }) => url === path ? accepted(true) : image()
+  const feed = open(['quiet'])
   await tick()
-  assert.equal(calls.length, 10)
   feed.setPlaying(true)
-  await tick(24_999)
-  feed.activity()
-  assert.equal(calls.length, 10)
-  await tick(1)
-  const cancel = t.mock.fn()
-  state.respond = () => new Response(new ReadableStream({ cancel }))
-  feed.activity()
-  feed.activity()
+  for (let i = 0; i < 40; i++) await tick(90_000)
+  assert.equal(calls.length, 2)
+  feed.setPlaying(false)
   await tick()
-  assert.equal(calls.length, 11)
-  assert.equal(calls[10].url, path + '/' + keys[0])
-  assert.deepEqual(calls[10].options.headers, { Accept: 'image/jpeg', 'X-Panel-Epoch': '7' })
-  assert.equal(cancel.mock.callCount(), 1)
-  assert.ok([...state.frames?.values() ?? []].every(url => url === ''))
-  await tick(80_000)
-  assert.equal(calls.length, 11, 'idle playback does not renew')
-  state.selected = 'ungranted'
-  feed.activity()
-  assert.equal(calls.length, 11)
-  state.selected = keys[3]
+  assert.equal(calls.at(-1)?.url, path + '/quiet')
+})
+
+test('a display that lost its demand while its session lived on asks again, once a round and never after it closed', async t => {
+  const { state, open, calls, tick } = rig(t)
+  const posts = () => calls.filter(c => c.url === path).map(c => JSON.parse(String(c.options.body)).keys)
+  let lost = false
+  state.respond = ({ url }) => {
+    if (url === path) {
+      lost = false
+      return accepted()
+    }
+    return lost ? new Response(null, { status: 403 }) : image()
+  }
+  const feed = open(['awake', 'asleep'])
+  await tick()
+  lost = true
+  await tick(5000)
+  assert.deepEqual(posts(), [['awake', 'asleep'], ['awake', 'asleep']])
+  assert.equal(state.frames?.get('awake'), '')
+  await tick(5000)
+  assert.ok(state.frames?.get('awake') && state.frames.get('asleep'))
+  assert.equal(posts().length, 2)
+  // Another refusal than 403 is no lost demand.
+  state.respond = ({ url }) => url === path ? accepted() : new Response(null, { status: 503 })
+  await tick(5000)
+  assert.equal(posts().length, 2)
   const held = Promise.withResolvers<Response>()
   state.respond = ({ url }) => url === path ? accepted() : held.promise
-  feed.activity()
-  assert.equal(calls[11].url, path + '/' + keys[3])
-  feed.setPlaying(false)
-  assert.ok(calls[11].options.signal?.aborted)
-  held.resolve(image())
+  await tick(5000)
   feed.stop()
-  await tick(25_000)
-  feed.activity()
-  assert.equal(calls.length, 13)
-  assert.equal(calls[12].options.body, JSON.stringify({ epoch: 7, keys: [] }))
+  held.resolve(new Response(null, { status: 403 }))
+  await tick(60_000)
+  assert.deepEqual(posts().slice(2), [[]])
+})
+
+test('a repeated demand still waiting its turn when the cameras close is never sent', async t => {
+  const { state, open, calls, tick } = rig(t)
+  const posts = () => calls.filter(c => c.url === path).map(c => JSON.parse(String(c.options.body)).keys)
+  state.respond = ({ url }) => url === path ? accepted() : new Response(null, { status: 403 })
+  const feed = open(['queued'])
+  await tick()
+  const held = Promise.withResolvers<Response>()
+  state.respond = ({ url, options }) => {
+    if (url !== path) return new Response(null, { status: 403 })
+    return JSON.parse(String(options.body)).keys.length ? held.promise : accepted()
+  }
+  await tick(5000)
+  await tick(5000)
+  const before = posts().length
+  assert.equal(before, 3, 'the first, its repeat, and one still under way')
+  feed.stop()
+  held.resolve(accepted())
+  await tick(60_000)
+  assert.deepEqual(posts().slice(before), [[]])
 })
 
 test('a lost demand reply is withdrawn once without retrying the subscription', async t => {
@@ -354,30 +377,32 @@ test('bad headers, excess bytes, truncated and disguised bodies become unavailab
   assert.deepEqual([...state.frames ?? []], keys.map(k => [k, '']))
 })
 
-test('Home detail owns the two-minute idle exit, visibility and cleanup', () => {
+test('Cameras stay on screen: no view closes, pauses or watches for touches, only hiding stops them', () => {
   const view = readFileSync(new URL('../src/views/CameraDetail.svelte', import.meta.url), 'utf8')
   const detail = readFileSync(new URL('../src/views/Detail.svelte', import.meta.url), 'utf8')
   assert.match(detail, /if \(homeGroup === 'cameras'\) \{\s*void import\('\.\/CameraDetail.svelte'\)/)
   assert.match(detail, /homeGroup === 'cameras' \? cameraEntries\(entries\) : \[\]/)
   assert.match(detail, /const cctv = \$derived\(homeGroup === 'cameras' && cameras\.length > 0\)/)
-  assert.match(detail, /\{:else if cctv\}\s*\{#if CameraDetail\}\s*<CameraDetail entries=\{cameras\} \{epoch\}/)
-  assert.match(view, /setTimeout\(\(\) => detail.set\(null\), 120_000\)/)
+  assert.match(detail, /\{:else if cctv\}\s*\{#if CameraDetail\}\s*<CameraDetail entries=\{cameras\}/)
+  assert.doesNotMatch(view, /setTimeout|setInterval|detail\.set|pointerdown|addEventListener/)
   assert.match(view, /onvisibilitychange=.*!document.hidden/)
-  assert.match(view, /if \(event && \(!event\.isTrusted \|\| document.hidden\)\) return/)
-  assert.match(view, /if \(event && videoEnabled && phase === 'playing'\) feed.activity\(\)/)
-  assert.match(detail, /demand=\{cameraDemand\(cameras, \$live, epoch, !\$themeOpen\)\}/)
+  // The wall follows the session, so a restarted gateway brings it back. A camera on screen stays the same one.
+  assert.match(detail, /<CameraDetail entries=\{cameras\} epoch=\{\$live\.epoch\} demand=\{cameraDemand\(cameras, \$live, \$live\.epoch, !\$themeOpen\)\}/)
+  assert.match(view, /epoch: current,[^\n]+\$props\(\)[\s\S]+const epoch = \$derived\(current\)/, 'a new reading must not restart the picture')
+  assert.equal(view.match(/selection = /g)?.length, 3, 'only its declaration, a tap and Escape change what is enlarged')
   assert.match(view, /visible \? demand : ''/)
   assert.match(view, /feed\.stop\(\)/)
   assert.match(view, /!inline && wallEnabled && feedKeys\.split\(','\)\.length === 9/)
   assert.match(view, /\{#if videoEnabled && frames && epoch && \(selected \|\| wallKeys\)\}\s*<CameraVideo/)
 })
 
-test('inline selection is locked to one marked camera and the whole garage sheet renews its idle clock', () => {
+test('the garage picture is locked to one marked camera and grows without touching its feed', () => {
   const view = readFileSync(new URL('../src/views/CameraDetail.svelte', import.meta.url), 'utf8')
   assert.match(view, /entries\.length === 1 && entries\[0\]\.garageCamera && entries\[0\]\.key === demand/)
   assert.match(view, /selected = \$derived\(inline \? keys : selection\?\.key/)
-  assert.match(view, /if \(!inline && event\.key === 'Escape' && selected\)/)
-  assert.match(view, /inline \? wall\.closest\('\.access-sheets'\) : wall/)
-  assert.match(view, /inline \? setTimeout\(\(\) => paused = true, 120_000\)/)
-  assert.match(view, /if \(inline && event\?\.type === 'click'\) paused = false/)
+  assert.match(view, /large = \$derived\(inline \? full : !!selected\)/)
+  assert.match(view, /if \(event\.key === 'Escape' && large\)/)
+  assert.match(view, /if \(inline\) full = !full/)
+  // What decides about the feed and the player knows nothing of the size.
+  for (const line of view.split('\n').filter(line => /keys = |feedKeys|videoEnabled|<CameraVideo/.test(line))) assert.doesNotMatch(line, /full|large/)
 })

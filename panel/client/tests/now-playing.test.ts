@@ -200,13 +200,14 @@ test('the music views compile without warnings and reach nothing but the card ro
   assert.ok(view('VolumeSlider').includes('<span class="volume-fill" style:width="{shown}%"></span>'))
 })
 
-test('an open Music Assistant asks after half an hour, then returns Home, and Back always works', () => {
+test('Music Assistant stays open until someone leaves it, and Back always works', () => {
   const layer = readFileSync(join(client, 'src/views/MusicAssistant.svelte'), 'utf8')
-  assert.match(layer, /timer = setTimeout\(close, 60_000\)\s*\}, 1_800_000\)/)
+  assert.doesNotMatch(layer, /setTimeout|setInterval|visibilitychange|document\.hidden/)
+  assert.deepEqual([...layer.matchAll(/\bclose\b/g)].length, 3, 'only its own definition, Back and Escape close it')
   assert.match(layer, /data-testid="music-return" bind:this=\{back\} onclick=\{close\}/)
-  assert.match(layer, /if \(document\.hidden\) close\(\)/)
-  // A new client waits for it, and a refused display loses it.
+  // A new client waits two hours for it at most, and a refused display loses it.
   const runtime = readFileSync(join(client, 'src/shell/runtime.ts'), 'utf8')
-  assert.match(runtime, /isBusy: \(\) => !!assistant\.get\(\) \|\|/)
+  assert.match(runtime, /const assistantHolds = heldFor\(assistant, 2 \* 3_600_000\)/)
+  assert.match(runtime, /isBusy: \(\) => assistantHolds\(\) \|\|/)
   assert.match(runtime, /if \(state\.denied\) assistant\.set\(null\)/)
 })
