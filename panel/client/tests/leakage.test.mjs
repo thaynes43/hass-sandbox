@@ -26,8 +26,8 @@ function fixture(t) {
     // The rows a real build has for the views that must open without a sheet's file.
     views: (sheet = {}) => {
       mkdirSync(join(cwd, 'dist', '.vite'))
-      write('dist/.vite/manifest.json', JSON.stringify({ ...sheet, ...Object.fromEntries(['Theme', 'Diagnostics'].map((name) =>
-        [`src/views/${name}.svelte`, { file: 'assets/main.js', name }])) }))
+      write('dist/.vite/manifest.json', JSON.stringify({ ...sheet, ...Object.fromEntries(['views/Theme.svelte', 'views/Diagnostics.svelte', 'shell/arrange.ts'].map((name) =>
+        [`src/${name}`, { file: 'assets/main.js', name }])) }))
     },
     remove: (name) => rmSync(join(cwd, name), { recursive: true, force: true }),
     link: (name, target) => symlinkSync(target, join(cwd, name)),

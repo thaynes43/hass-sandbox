@@ -42,15 +42,10 @@ test('only granted scenes gain default visibility, preserving saved order and hi
   assert.deepEqual(resolveRoomPreference(room, roomLayout(view), null).hidden, ['b', 'c', 'd'])
 })
 
-test('incomplete, foreign or unsafe card metadata cannot convert generic groups into a curated room', () => {
-  const view = readView(room, {
-    a: { ...light, roomOrder: -1, roomSection: 'Hidden' },
-    b: { ...light, roomOrder: 1, roomSection: '<bad>' },
-    c: { ...light, roomOrder: 1.5, roomSection: 'Hidden' },
-    d: { ...light, roomOrder: 1 },
-  })
+// The gateway sends a place on a card whole and to rooms alone: its test_home_wire.py holds that contract.
+test('a room without card metadata lists its groups', () => {
+  const view = readView(room, { a: light, b: light, c: light, d: { ...light, roomOrder: undefined, roomSection: undefined } })
   assert.deepEqual(roomLayout(view).map(s => [s.id, s.entries.length]), [['lights', 4]])
-  assert.equal(readView('home', { a: { ...light, group: 'weather', roomSection: '', roomOrder: 1 } }).entries[0].roomOrder, undefined)
 })
 
 test('outdoor map positions, independent of opaque key order, lead the default list', () => {

@@ -7,7 +7,8 @@ const files = new Map<string, Promise<void> | undefined>()
  * the Panel does not have, and it takes 500 bytes more on Home.
  *
  * A script is only asked for ahead of its import. A view waits for its styles, so it never
- * shows without them. Styles that did not load are asked for again with the next attempt.
+ * shows without them. Styles that did not load are asked for again with the next attempt. They
+ * then stand last in the head, and not in their first place as with Vite's helper.
  */
 export function loadView<View>(view: () => Promise<View>, needs: readonly string[] = [], from?: string): Promise<View> {
   // The page's own styles are here. A second copy would come after those of the views and win.

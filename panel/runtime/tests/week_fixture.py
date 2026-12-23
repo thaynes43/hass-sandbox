@@ -54,7 +54,11 @@ def lunch_schools(today: date, *, long: bool = False):
         return days
 
     west = menus("Soup", "Fruit bowl" if long else None)
-    schools = [{"name": "West", "days": west}, {"name": "NeverShow", "days": west}]
+    schools = [
+        {"name": "West", "days": west}, {"name": "NeverShow", "days": west, "hidden": True},
+        # Nobody selected this one: it has a tab in the sheet and no part on Home.
+        {"name": "Unselected", "days": menus("Dumplings")},
+    ]
     if long:
         schools.append({"name": "East", "days": menus("Salad", "Yogurt cup")})
     return schools
@@ -67,7 +71,7 @@ def schedule_attributes(today: date):
     } for i, stamp in enumerate(dates)}
     days[dates[0]]["classes"] = [
         {"short": "Science", "icon": "mdi:flask", "period": "6B1", "start": "08:15", "end": "09:05"},
-        {"short": "NeverShowHiddenClass", "icon": "mdi:food", "hidden": "true"},
+        {"short": "Lunch", "icon": "mdi:food", "hidden": "true", "teacher": "Lunch, SB"},
     ]
     days[dates[0]]["note"] = "Early release"
     for n, token in enumerate(("earth", "run", "music", "laptop", "cog", "trumpet", "library", "violin")):
@@ -81,17 +85,20 @@ def schedule_attributes(today: date):
     ]
     return {
         "today": {"date": dates[0], "day": 1}, "next": {"date": dates[1], "day": 2},
-        "days": days,
+        "days": days, "school": "Sample West", "cycle_length": 6, "last_updated": f"{dates[0]}T05:00:03",
+        "sources": {"day_cycle": {"status": "ok"}, "powerschool": {"status": "error", "error": "NeverShow"}},
         "cycle": {
             "1": [
-                {"short": "Science", "period": "6B1", "icon": "mdi:flask", "teacher": "NeverShowTeacher"},
-                {"short": "NeverShowCycleMath", "icon": "mdi:calculator-variant", "period": "6B2", "hidden": True},
+                {"short": "Science", "period": "6B1", "icon": "mdi:flask", "teacher": "Alder, Mx", "room": "7",
+                 "course": "Science of made-up things"},
+                {"short": "Advisory", "icon": "mdi:account-group", "period": "ADV", "hidden": True},
+                {"short": "NeverShowCycleMath", "icon": "mdi:calculator-variant", "period": "6B2", "private": True},
                 {"short": "History", "period": "6B3", "icon": "mdi:earth"},
             ],
             "2": [
                 {"short": "Art", "period": "6B1", "icon": "mdi:palette"},
                 {"short": "Music", "period": "6B2", "icon": "mdi:music"},
-                {"short": "NeverShowHiddenClass", "period": "6B3", "icon": "mdi:food"},
+                {"short": "Lunch", "period": "6B3", "icon": "mdi:food", "hidden": True},
             ],
             "6": [{"short": "Science", "period": "6B1", "icon": "mdi:flask"}],
         },
@@ -194,17 +201,37 @@ def install_week(views, records):
                 "checks_summary": {"total": 3, "ok": 3, "non_ok": 0},
                 "checks": [
                     {"name": "Web UI", "status": "ok", "detail": "200 OK"},
-                    {"name": "Integration Status", "status": "ok", "detail": "NeverShow"},
+                    {"name": "Integration Status", "status": "ok", "detail": "https://NeverShow.example/config token=NeverShow"},
                     {"name": "Coordinator Ping", "status": "ok", "detail": "12ms",
                      "last_changed": "2001-12-20T11:10:09"},
                 ],
             },
             "mqtt_broker": {
                 "status": "degraded", "last_check": "2001-12-21T14:33:00",
-                "checks": [{"name": "Broker Connectivity", "status": "critical", "detail": "timeout"}],
+                "checks": [
+                    {"name": "Broker Connectivity", "status": "critical", "detail": "timeout"},
+                    {"name": "Made-up side door", "status": "warning", "detail": "timeout (partial failure)"},
+                    {"name": "Retained topics", "status": "warning", "detail": "At 192.0.2.7 " + "a reading that goes on, " * 12},
+                ],
+                "alert_history": [
+                    {"timestamp": "2001-12-21T14:30:00", "check": "Broker Connectivity", "from_status": "ok",
+                     "to_status": "critical", "previous_state_duration_s": 3600},
+                    {"timestamp": "2001-12-21T14:31:00", "is_note_event": True, "check": "agent",
+                     "detail": "Restarted the made-up broker, see https://NeverShow.example/42"},
+                    *({"timestamp": f"2001-12-20T{hour:02}:00:00", "check": "Broker Connectivity", "from_status": "critical",
+                       "to_status": "ok"} for hour in range(23)),
+                ],
             },
             "ups": {"status": "ok", "checks": [], "checks_summary": {"total": 24, "ok": 24, "non_ok": 0}},
-            "printer": {"status": "warning"},
+            "printer": {
+                "status": "warning", "supports_repair": True,
+                "repair_state": {
+                    "status": "failed", "detail": "Did not recover after 300s (attempt 2; retry at 14:55)",
+                    "last_repair_attempt": "2001-12-21T14:20:00", "auto_repair_enabled": True, "auto_repair_delay_min": 5,
+                    "auto_repair_delay_bounds": {"min": 1, "max": 60, "step": 1}, "auto_repair_deadline": None,
+                    "device_repairs": {"NeverShow": {"status": "failed", "detail": "NeverShow"}},
+                },
+            },
             "voice": {"status": "not_reported"},
         },
     })

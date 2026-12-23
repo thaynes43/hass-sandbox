@@ -36,6 +36,9 @@ export interface LayoutDefinition {
   keep: PlaceDefinition
 }
 
+/** A group is called as its ID, unless its slot says otherwise. */
+const named = (...names: (string | SlotDefinition)[]) => names.map((name) => typeof name === 'string' ? { id: name.toLowerCase(), label: name } : name)
+
 /**
  * UniFi Connect Home. The first column holds weather, music and notifications.
  * The second holds the compact garage row, locks and cameras side by side, climate,
@@ -45,41 +48,19 @@ export interface LayoutDefinition {
 export const EVERYDAY_LAYOUT: LayoutDefinition = {
   id: 'everyday',
   version: 6,
-  slots: [
-    { id: 'weather', label: 'Weather' },
-    { id: 'music', label: 'Music' },
-    { id: 'notifications', label: 'Notifications' },
-    { id: 'garage', label: 'Garage' },
-    { id: 'locks', label: 'Locks' },
-    { id: 'cameras', label: 'Cameras' },
-    { id: 'climate', label: 'Climate' },
-    { id: 'board', label: 'Vestaboard' },
-    { id: 'calendar', label: 'Calendar' },
-    { id: 'movies', label: 'Movies' },
-    { id: 'photos', label: 'Photos' },
-    { id: 'health', label: 'Health' },
-  ],
-  fixed: [
-    { id: 'timers', label: 'Timers' },
-    { id: 'lunch', label: 'Lunch' },
-    { id: 'schedule', label: 'Schedule' },
-  ],
-  places: [
-    { column: 1, fit: 'lead' },
-    { column: 1, fit: 'regular' },
-    { column: 1, fit: 'regular' },
-    { column: 2, fit: 'compact' },
-    { column: 2, fit: 'half' },
-    { column: 2, fit: 'half' },
-    { column: 2, fit: 'compact' },
-    { column: 3, fit: 'regular' },
-    { column: 3, fit: 'regular' },
-    { column: 3, fit: 'regular' },
-    { column: 4, fit: 'portrait' },
-    { column: 4, fit: 'regular' },
-  ],
+  slots: named('Weather', 'Music', 'Notifications', 'Garage', 'Locks', 'Cameras', 'Climate', { id: 'board', label: 'Vestaboard' }, 'Calendar', 'Movies', 'Photos', 'Health'),
+  fixed: named('Timers', 'Lunch', 'Schedule'),
+  places: ([
+    [1, 'lead'], [1, 'regular'], [1, 'regular'],
+    [2, 'compact'], [2, 'half'], [2, 'half'], [2, 'compact'],
+    [3, 'regular'], [3, 'regular'], [3, 'regular'],
+    [4, 'portrait'], [4, 'regular'],
+  ] as const).map(([column, fit]) => ({ column, fit })),
   keep: { column: 2, fit: 'snug' },
 }
+
+/** The name of each group with a place on Home, by its ID. */
+export const LABELS: ReadonlyMap<string, string> = new Map([...EVERYDAY_LAYOUT.slots, ...EVERYDAY_LAYOUT.fixed].map(({ id, label }) => [id, label]))
 
 /** Movable places that come before the fixed groups in reading order: the first two columns. */
 export function leadingPlaces(layout: LayoutDefinition): number {
@@ -93,7 +74,7 @@ export interface StorageLike {
   removeItem(key: string): void
 }
 
-const STORAGE_FORMAT = 1
+export const STORAGE_FORMAT = 1
 
 export function layoutKey(displayId: string, layoutId: string): string {
   return `panel.layout.${displayId}.${layoutId}`
@@ -115,7 +96,7 @@ export function resolveOrder(defaultIds: readonly string[], saved: unknown): str
   return order
 }
 
-function defaultIds(layout: LayoutDefinition): string[] {
+export function defaultIds(layout: LayoutDefinition): string[] {
   return layout.slots.map((slot) => slot.id)
 }
 
@@ -143,52 +124,4 @@ export function loadOrder(storage: StorageLike | null, displayId: string, layout
     saved = null
   }
   return resolveOrder(defaultIds(layout), saved)
-}
-
-/** Saves this display's order. The theme is kept apart, under its own key (theme.ts). */
-export function saveOrder(
-  storage: StorageLike | null,
-  displayId: string,
-  layout: LayoutDefinition,
-  order: readonly string[],
-): boolean {
-  try {
-    if (!storage) return false
-    const clean = resolveOrder(defaultIds(layout), order)
-    storage.setItem(layoutKey(displayId, layout.id), JSON.stringify({ v: STORAGE_FORMAT, layout: layout.version, order: clean }))
-    return true
-  } catch {
-    return false
-  }
-}
-
-/** Deletes this display's override and returns the current default. */
-export function resetOrder(storage: StorageLike | null, displayId: string, layout: LayoutDefinition): string[] {
-  try {
-    storage?.removeItem(layoutKey(displayId, layout.id))
-  } catch {
-    // Nothing stored is the wanted end state either way.
-  }
-  return defaultIds(layout)
-}
-
-export function moveSlot(order: readonly string[], slotId: string, delta: number): string[] {
-  const from = order.indexOf(slotId)
-  const next = [...order]
-  if (from < 0) return next
-  const to = Math.min(next.length - 1, Math.max(0, from + delta))
-  next.splice(from, 1)
-  next.splice(to, 0, slotId)
-  return next
-}
-
-/** Exchanges two groups' places. Unknown or equal IDs change nothing. */
-export function swapSlots(order: readonly string[], first: string, second: string): string[] {
-  const next = [...order]
-  const a = next.indexOf(first)
-  const b = next.indexOf(second)
-  if (a < 0 || b < 0 || a === b) return next
-  next[a] = second
-  next[b] = first
-  return next
 }

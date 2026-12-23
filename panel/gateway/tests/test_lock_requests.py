@@ -251,6 +251,119 @@ async def test_a_refused_press_or_a_viewer_shows_nothing() -> None:
         assert not shown.h.ha.service_calls
 
 
+@pytest.mark.parametrize("state", ["jammed", "unknown"])
+@pytest.mark.parametrize(("op", "arrives"), [("lock", "locked"), ("unlock", "unlocked")])
+@async_test
+async def test_a_lock_that_may_stand_either_way_goes_either_way(state: str, op: str, arrives: str) -> None:
+    async with panels() as shown:
+        shown.h.ha.set_state(LOCK, state)
+        await shown.wait(1)
+        await shown.shown[0].press(op)
+        await shown.wait(1)
+        assert [(call["service"], call["target"]) for call in shown.h.ha.service_calls] == [(op, {"entity_id": LOCK})]
+        assert shown.shown[0].results == ["accepted"], "sent is not done"
+        # Its own reading stays: a jam is more than a request.
+        assert shown.everywhere("jammed" if state == "jammed" else None, None)
+        shown.h.ha.set_state(LOCK, arrives, "ctx-the-command")
+        await shown.wait(1)
+        assert shown.everywhere(arrives, None)
+        assert shown.shown[3].results == []
+
+
+@async_test
+async def test_a_lock_that_stays_jammed_takes_another_try_from_any_control_display() -> None:
+    async with panels() as shown:
+        shown.h.ha.set_state(LOCK, "jammed")
+        await shown.wait(1)
+        await shown.shown[0].press("lock")
+        await shown.wait(1)
+        await shown.shown[1].press("unlock", "soon")
+        await shown.wait(0)
+        assert shown.shown[1].results == ["rejected"], "one command at a time"
+        await shown.wait(11)
+        assert shown.shown[0].results == ["accepted", "error"], "never claimed"
+        await shown.shown[1].press("unlock", "again")
+        await shown.shown[3].press("lock", "viewer")
+        await shown.wait(1)
+        assert [call["service"] for call in shown.h.ha.service_calls] == ["lock", "unlock"]
+        assert shown.shown[3].results == ["rejected"]
+        assert shown.everywhere("jammed", None)
+
+
+@pytest.mark.parametrize("op", ["lock", "unlock"])
+@async_test
+async def test_a_lock_that_cannot_be_reached_is_sent_nothing(op: str) -> None:
+    async with panels() as shown:
+        shown.h.ha.set_state(LOCK, "unavailable")
+        await shown.wait(1)
+        await shown.shown[0].press(op)
+        await shown.wait(1)
+        assert shown.shown[0].results == ["rejected"]
+        assert not shown.h.ha.service_calls
+
+
+@async_test
+async def test_after_a_failure_a_lock_can_be_asked_for_the_state_it_reports() -> None:
+    async with panels() as shown:
+        await shown.shown[0].press("unlock")
+        await shown.wait(HOUSE_WAIT)
+        assert shown.everywhere("locked", "error")
+        # Back to locked, which HA reports already. The failure ends everywhere, and nobody claims more.
+        await shown.shown[1].press("lock", "back")
+        await shown.wait(1)
+        assert [call["service"] for call in shown.h.ha.service_calls] == ["unlock", "lock"]
+        assert shown.shown[1].results == ["accepted"]
+        assert shown.everywhere("locked", None)
+        await shown.wait(11)
+        assert shown.shown[1].results == ["accepted", "error"]
+        assert shown.everywhere("locked", None)
+        # With no failure left, the same press is refused again.
+        await shown.shown[1].press("lock", "twice")
+        await shown.wait(1)
+        assert shown.shown[1].results == ["accepted", "error", "rejected"]
+        assert len(shown.h.ha.service_calls) == 2
+        # Somebody opens the door by hand soon after. That is no failed request.
+        shown.h.ha.set_state(LOCK, "unlocked")
+        await shown.wait(1)
+        assert shown.everywhere("unlocked", None)
+        await shown.wait(HOUSE_WAIT)
+        assert shown.everywhere("unlocked", None)
+
+
+@async_test
+async def test_a_failed_way_back_is_no_success() -> None:
+    async with panels() as shown:
+        await shown.shown[0].press("unlock")
+        await shown.wait(HOUSE_WAIT)
+        shown.h.ha.hold_acks = True
+        await shown.shown[0].press("lock", "back")
+        await shown.wait(1)
+        (conn, message), = shown.h.ha._held
+        conn.push({"id": message["id"], "type": "result", "success": False, "error": {"code": "home_assistant_error"}})
+        await shown.wait(1)
+        assert shown.shown[0].results == ["accepted", "error", "error"]
+        assert shown.everywhere("locked", "error")
+
+
+@async_test
+async def test_a_stuck_request_helper_never_blocks_another_try() -> None:
+    async with panels("unlocked") as shown:
+        # The house automation ended early. Its helper reads "locking" from now on, whatever happens.
+        await shown.helper("locking", 1_800_000_000)
+        assert shown.everywhere("unlocked", "locking")
+        for attempt, wait in enumerate((12, HOUSE_WAIT, FAILURE_LIMIT + 1)):
+            before = len(shown.h.ha.service_calls)
+            await shown.shown[0].press("lock", f"try-{attempt}")
+            await shown.wait(wait)
+            assert len(shown.h.ha.service_calls) == before + 1
+            assert shown.shown[0].results[-2:] == ["accepted", "error"]
+        await shown.shown[0].press("lock", "last")
+        await shown.wait(1)
+        shown.h.ha.set_state(LOCK, "locked", "ctx-the-command")
+        await shown.wait(1)
+        assert shown.everywhere("locked", None)
+
+
 async def _queued(shown: Panels) -> None:
     """The first display asks for another lock, HA does not answer, and its next command waits."""
     shown.h.ha.hold_acks = True
@@ -321,6 +434,25 @@ async def test_a_command_refused_before_it_is_sent_leaves_no_request(why: str) -
         if why != "unsent":
             shown.h.ha.set_state(LOCK, "locked")
         await _never_shown(shown)
+
+
+@pytest.mark.parametrize(("given", "now"), [("jammed", "unlocked"), ("jammed", "unknown"), ("unknown", "locked")])
+@async_test
+async def test_a_command_is_only_for_the_state_it_was_given_on(given: str, now: str) -> None:
+    async with panels() as shown:
+        shown.h.ha.set_state(LOCK, given)
+        await shown.wait(1)
+        shown.h.ha.hold_acks = True
+        await shown.shown[0].press("unlock", "busy", _BACK)
+        await shown.wait(0)
+        await shown.shown[0].press("lock" if now == "unlocked" else "unlock", "waits")
+        await shown.wait(0)
+        shown.h.ha.set_state(LOCK, now)
+        await shown.wait(0)
+        shown.h.ha.release_acks()
+        await shown.wait(1)
+        assert shown.shown[0].results == ["accepted", "rejected"]
+        assert [call["target"] for call in shown.h.ha.service_calls] == [{"entity_id": _BACK}]
 
 
 @async_test

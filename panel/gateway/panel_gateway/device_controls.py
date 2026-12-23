@@ -140,6 +140,11 @@ def _shade_action(key: str, entity: str, name: str) -> ActionSpec:
         # A shade that was already open still needs the position proof above.
         return _state(initial) in {"closed", "closing"}
 
+    def arrived(_args: Mapping[str, Any], state: str | None, attributes: Mapping[str, object]) -> bool:
+        if name == "shade_close":
+            return state == "closed"
+        return state in (None, "open") and _number(attributes.get("current_position")) == 100
+
     return ActionSpec(
         action_id=key + "." + name, feature=key, args=MappingProxyType({}),
         resolve=lambda _args: call, confirm=confirm,
@@ -148,6 +153,7 @@ def _shade_action(key: str, entity: str, name: str) -> ActionSpec:
         confirm_attributes=frozenset({"current_position"}) if name == "shade_open" else frozenset(),
         confirm_state=name == "shade_open",
         confirm_observation=confirm_observation if name == "shade_open" else None,
+        arrived=arrived if name != "shade_stop" else None,
         confirm_timeout=25.0 if name in {"shade_open", "shade_close"} else None,
         settled=(lambda value: _state(value) in confirmed) if name == "shade_stop" else None,
     )

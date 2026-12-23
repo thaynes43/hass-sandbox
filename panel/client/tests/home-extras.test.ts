@@ -1,45 +1,118 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { parseEntry } from '../src/core/view-model.ts'
+import { describe, isCountingDown, readView, type ViewData } from '../src/core/view-model.ts'
+import { populatedShelves } from '../src/core/movie-view.ts'
+import { ringing } from '../src/core/timer-chime.ts'
+
+// The gateway sends each field only on the reading it belongs to, whole, bounded and safe to show. Its
+// test_home_wire.py and test_school_wire.py hold that contract, with every rule this client once checked
+// again. What is left here is the guard: one bad row costs itself at most, and never the rest of Home.
 
 const day = { date: '2026-12-14', condition: 'sunny', low: null, high: 32, precipitation: 0 }
 const note = { text: 'Plain text', active: true }
-const read = (group: string, kind: string, extra: Record<string, unknown>) =>
-  parseEntry('test', { label: 'Test', group, kind, state: 'ok', attributes: {}, ...extra }, new Set([group]))
+const row = { label: 'Test', group: 'health', kind: 'sensor', state: 'ok', attributes: {} }
 
-test('only matching readings acquire approved detail fields', () => {
-  const extras = { forecast: [{ ...day, location: 'x' }], notices: [{ ...note, icon: 'x' }], timerSlot: 1 }
-  assert.deepEqual(read('weather', 'weather', extras)?.forecast, [day])
-  assert.deepEqual(read('notifications', 'sensor', extras)?.notices, [note])
-  assert.equal(read('timers', 'input_boolean', extras)?.timerSlot, 1)
-  assert.deepEqual(read('weather', 'sensor', extras), read('weather', 'sensor', {}))
-  assert.equal(read('timers', 'timer', { timerSlot: 4 })?.timerSlot, undefined)
-  assert.equal(read('weather', 'weather', { ...extras, state: null })?.forecast, undefined)
-  assert.equal(read('notifications', 'sensor', { ...extras, state: null })?.notices, undefined)
+test('a reading keeps the fields it was sent, under the same names, and one without them has none', () => {
+  const sent = {
+    a_weather: { ...row, group: 'weather', kind: 'weather', forecast: [day], night: true },
+    b_notices: { ...row, group: 'notifications', notices: [note], notificationPaused: true },
+    c_ring: { ...row, group: 'timers', kind: 'input_boolean', timerSlot: 1 },
+    d_plain: row,
+  }
+  const { entries, skipped } = readView('home', sent)
+  assert.equal(skipped, 0)
+  assert.deepEqual(entries, Object.entries(sent).map(([key, raw]) => ({ key, raw, ...raw })))
 })
 
-test('bad optional lists fall back to the original reading', () => {
-  for (const forecast of [[day, day], [{ ...day, date: '2026-02-29' }], [{ ...day, high: false }],
-    [{ ...day, condition: 'fake' }], [{ ...day, precipitation: 101 }], Array(8).fill(day)]) {
-    assert.deepEqual(read('weather', 'weather', { forecast }), read('weather', 'weather', {}))
+test('a reading Home Assistant calls unknown says so and has no value', () => {
+  const [entry] = readView('home', { a: { ...row, state: null, unknown: true } }).entries
+  assert.deepEqual([entry.state, describe(entry, 0).value, describe(entry, 0).tone], ['unknown', 'Unknown', 'na'])
+})
+
+test('a row without a plain key, or that is no row at all, is left out', () => {
+  for (const key of ['', 'A', '1a', 'a-b', 'a.b', '../a', 'a/b', 'a?b', 'a%2f', 'a'.repeat(41), '__proto__x', 'ä']) {
+    assert.deepEqual([readView('home', { [key]: row }).entries, readView('home', { [key]: row }).skipped], [[], 1], key)
   }
-  for (const notices of [[note, note], [{ ...note, text: ' '.repeat(10) }], [{ ...note, text: 'a'.repeat(513) }],
-    [{ ...note, active: 1 }], Array(33).fill({ ...note, active: false })]) {
-    assert.deepEqual(read('notifications', 'sensor', { notices }), read('notifications', 'sensor', {}))
+  for (const raw of [null, 5, 'x', [row], { ...row, attributes: null }, { ...row, attributes: [1] }]) {
+    assert.equal(readView('home', { a: raw }).skipped, 1, JSON.stringify(raw))
   }
 })
 
-test('the pause flag is read only as a true boolean beside a valid notification list', () => {
-  const paused = read('notifications', 'sensor', { notices: [note], notificationPaused: true })
-  assert.equal(paused?.notificationPaused, true)
-  assert.deepEqual(paused?.notices, [note])
-  for (const flag of [false, 'true', 1, null, {}, [true]]) {
-    assert.deepEqual(read('notifications', 'sensor', { notices: [note], notificationPaused: flag }), read('notifications', 'sensor', { notices: [note] }))
+test('a row that names no group, or a group nobody has, is left out', () => {
+  // The last three are names every plain object answers to.
+  for (const group of ['', 'Weather', 'weather ', 'kitchen', 5, null, undefined, ['weather'], 'toString', 'constructor', '__proto__']) {
+    const view = readView('home', { a: row, bad: { ...row, group } })
+    assert.deepEqual([view.entries.map(({ key }) => key), view.skipped], [['a'], 1], String(group))
   }
-  // Without a valid list the flag is dropped, and no other reading takes it.
-  for (const extra of [{}, { notices: [] }, { notices: [note, note] }, { notices: [note], state: null }]) {
-    assert.equal(read('notifications', 'sensor', { ...extra, notificationPaused: true })?.notificationPaused, undefined)
+})
+
+test('a row whose name, kind or state is no text is left out', () => {
+  for (const field of ['label', 'kind', 'state']) {
+    for (const value of [undefined, 5, true, {}, ['x']]) {
+      assert.equal(readView('home', { bad: { ...row, [field]: value } }).skipped, 1, `${field} ${JSON.stringify(value)}`)
+    }
   }
-  assert.equal(read('notifications', 'binary_sensor', { notices: [note], notificationPaused: true })?.notificationPaused, undefined)
-  assert.equal(read('weather', 'sensor', { notices: [note], notificationPaused: true })?.notificationPaused, undefined)
+  assert.equal(readView('home', { a: { ...row, state: null } }).skipped, 0, 'null is a reading that is not there')
+})
+
+test('a part of another shape is left out, and its reading stays', () => {
+  const countdown = { title: 'Trip', text: '', target: '2031-02-01T00:00:00Z', active: true }
+  const school = { when: 'Today', title: 'Made up', text: 'Soup', day: null, icons: ['music'] }
+  const card = { today: '2031-01-06', when: '', title: '', flag: '', note: '', rows: [school] }
+  const parts: Record<string, [good: unknown, ...bad: unknown[]]> = {
+    forecast: [[day], day, [day, null], [{ ...day, date: 5 }], [[day]], { length: 1 }],
+    notices: [[note], note, [note, 'x'], [{ ...note, text: null }], [{}]],
+    countdowns: [[countdown], countdown, [{ ...countdown, title: 5 }], [{ ...countdown, text: undefined }], [{ ...countdown, target: null }], [null]],
+    schoolCard: [card, [card], { ...card, rows: school }, { ...card, rows: [null] }, { ...card, rows: [{ ...school, icons: 'music' }] }, { ...card, rows: [{ ...school, icons: [5] }] }],
+    boardFrame: [' '.repeat(132), 5, [' '], {}],
+    boardStatus: [{ source: 'Weather' }, null, [], 'x'],
+  }
+  for (const [part, [good, ...bad]] of Object.entries(parts)) {
+    assert.deepEqual(readView('home', { a: { ...row, [part]: good } }).entries[0][part as 'forecast'], good, part)
+    for (const value of [...bad, undefined]) {
+      const raw = { ...row, [part]: value }
+      const { entries, skipped } = readView('home', { a: raw })
+      assert.deepEqual([entries.length, skipped], [1, 0], `${part} ${JSON.stringify(value)}`)
+      assert.ok(!(part in entries[0]) && entries[0].state === 'ok', `${part} ${JSON.stringify(value)}`)
+      assert.equal((raw as Record<string, unknown>)[part], value, 'the model itself is never changed')
+    }
+  }
+})
+
+const KINDS: Record<string, string> = {
+  weather: 'weather', music: 'media_player', locks: 'lock', cameras: 'camera', timers: 'timer', calendar: 'calendar', climate: 'climate', garage: 'cover',
+}
+const GROUPS = [...Object.keys(KINDS), 'notifications', 'countdown', 'lunch', 'schedule', 'board', 'movies', 'photos', 'health']
+const FIELDS = [
+  'label', 'group', 'kind', 'state', 'attributes', 'unknown', 'forecast', 'more', 'old', 'notices', 'idleArt', 'countdowns', 'movieRows', 'movieCategories',
+  'boardFrame', 'boardStatus', 'photoFilter', 'photoRevision', 'photoRail', 'lastFetch', 'schoolCard', 'timerSlot', 'pending', 'cameraName', 'healthReport',
+]
+const BROKEN = [undefined, null, 5, Number.NaN, true, 'x', '', {}, [], [null], [{}], { length: 3 }]
+
+/** All that reads Home outside a card, where nothing else would catch a fault. */
+function readsOutside(view: ViewData): void {
+  view.entries.some(isCountingDown)
+  populatedShelves(view.byGroup.movies ?? [])
+  ringing(view, { epoch: 1, viewId: 'home', requestedViewId: 'home', phase: 'live', available: true, stale: false, denied: false, grants: ['x'] })
+}
+
+test('one broken field costs its own row at most, wherever it stands', () => {
+  let left = 0
+  for (const group of GROUPS) {
+    for (const field of FIELDS) {
+      for (const value of BROKEN) {
+        const bad = { ...row, group, kind: KINDS[group] ?? 'sensor', [field]: value }
+        const view = readView('home', { a_good: row, bad, z_good: { ...row, group: 'weather' } })
+        const name = `${group} ${field} ${JSON.stringify(value)}`
+        assert.deepEqual(view.entries.filter(({ key }) => key !== 'bad').map(({ key }) => key), ['a_good', 'z_good'], name)
+        assert.equal(view.entries.length + view.skipped, 3, name)
+        assert.doesNotThrow(() => readsOutside(view), name)
+        // What stays can be put into words at any time, on Home and in a room.
+        assert.doesNotThrow(() => view.entries.map((entry) => describe(entry, Date.UTC(2031, 0, 6))), name)
+        left += view.skipped
+      }
+    }
+  }
+  assert.ok(left > 100, 'some of these really are left out')
+  for (const slots of [undefined, null, 5, 'x', {}]) assert.equal(readView('rooms/entrance', { a: row, ringingSlots: slots }).ringingSlots, undefined)
 })

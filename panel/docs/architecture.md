@@ -115,6 +115,7 @@ allow local browsing by school and date while preserving source status and
 the publisher's choice of Home summary date.
 The detail (OP1398) also receives `lunchMenus` with each school's status,
 the target day and up to 256 published school dates closest to that day.
+A published school that is not selected has its own tab there and no part on Home.
 It draws the Monday-to-Friday comparison and each school's available months
 from that value. Browsing sends no command.
 

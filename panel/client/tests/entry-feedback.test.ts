@@ -208,12 +208,14 @@ test('a changed or invalid reading invalidates the original confirmation handle'
   const first = tile()
   const held = first.controls.action(first.entry, 'unlock')
   assert.ok(held?.enabled)
-  for (const state of ['jammed', 'unknown', 'unavailable', 'locked ']) {
+  for (const [state, offered] of [['jammed', true], ['unknown', true], ['unavailable', false], ['locked ', false]] as const) {
     change(state)
     const row = tile()
-    assert.equal(row.controls.action(row.entry, 'unlock')?.enabled, false)
-    assert.equal(row.controls.action(row.entry, 'lock')?.enabled, false)
+    assert.equal(row.controls.action(row.entry, 'unlock')?.enabled, offered)
+    assert.equal(row.controls.action(row.entry, 'lock')?.enabled, offered)
     assert.equal(row.feedback, undefined)
+    held.invoke()
+    assert.deepEqual(commands(), [], 'the old reading sends nothing')
   }
   change('locked')
   held.invoke()
@@ -439,4 +441,57 @@ test('Open, Close, Lock and Unlock stay strict: any newer reading takes the ques
       assert.deepEqual(door.commands(), [])
     }
   }
+})
+
+test('a lock that jammed, says nothing or failed offers both keys; one that cannot be reached offers none', t => {
+  const { net, tile, commands } = panel(t, lock, ['unlock', 'lock'])
+  let seq = 0
+  const read = (reading: Model) => {
+    net.last.push({ type: 'diff', epoch: 1, seq: ++seq, changes: { [key]: { ...lock, ...reading } }, removed: [] })
+    const { row, entry } = tile()
+    return [row?.buttons.filter(button => button.action?.enabled).map(button => button.op).join(' '), row?.busy?.op, entry.state]
+  }
+  for (const [reading, keys, state] of [
+    [{ state: 'locked' }, 'unlock', 'locked'],
+    [{ state: 'unlocked' }, 'lock', 'unlocked'],
+    [{ state: 'jammed' }, 'unlock lock', 'jammed'],
+    [{ state: 'open' }, 'unlock lock', 'open'],
+    [{ state: null, unknown: true }, 'unlock lock', 'unknown'],
+    [{ state: 'locked', pending: 'error' }, 'unlock lock', 'locked'],
+    [{ state: 'unlocked', pending: 'error' }, 'unlock lock', 'unlocked'],
+    [{ state: null }, '', null],
+    [{ state: 'locking' }, '', 'locking'],
+    [{ state: 'Jammed' }, '', 'Jammed'],
+  ] as const) {
+    assert.deepEqual(read(reading), [keys, state === 'locking' ? 'lock' : undefined, state], JSON.stringify(reading))
+  }
+  // A request helper stuck at "locking" shows as under way. The same key still takes another try.
+  assert.deepEqual(read({ state: 'unlocked', pending: 'locking' }), ['lock', 'lock', 'unlocked'])
+  tile().row?.buttons.find(button => button.op === 'lock')?.action?.invoke()
+  assert.deepEqual(commands().map(command => command.actionId), [key + '.lock'])
+})
+
+test('with both keys on offer a question is for the pressed one, and any newer reading takes it back', t => {
+  for (const op of ['lock', 'unlock'] as const) {
+    const { tile, change, commands, session } = panel(t, { ...lock, state: 'jammed' }, ['unlock', 'lock'])
+    const { entry, row } = tile()
+    const action = row?.buttons.find(button => button.op === op)?.action
+    assert.ok(action?.enabled)
+    const { epoch } = read(session.state)
+    const asked: Question = { item: entry, op, epoch, until: 0, invoke: action.invoke }
+    const open = () => {
+      const now = tile()
+      return stands(asked, now.entry, now.row?.buttons.find(button => button.op === op && button.action?.enabled)?.op, epoch)
+    }
+    assert.equal(open(), true)
+    change('unknown')
+    assert.equal(open(), false, 'still on offer, but not on this reading')
+    asked.invoke()
+    assert.deepEqual(commands(), [])
+  }
+})
+
+test('a lock in a room says unknown apart from unavailable', () => {
+  const state = (reading: Model) => readView('rooms/entrance', { [key]: { ...lock, group: 'doors', ...reading } }).entries[0].state
+  assert.deepEqual([state({ state: null, unknown: true }), state({ state: null })], ['unknown', null])
 })

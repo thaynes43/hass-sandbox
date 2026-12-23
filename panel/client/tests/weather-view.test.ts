@@ -104,12 +104,12 @@ test('temperatures carry a degree sign and never a guessed scale', () => {
   const [none] = forecastSections([entry('w', { forecast: [day('2031-03-10')] })], NOON)
   assert.equal(none.days[0].high, '64°')
   const [named] = forecastSections(
-    [entry('w', { attributes: { temperature: 16, temperature_unit: '°C' }, forecast: [day('2031-03-10')] })],
+    [entry('w', { attributes: { temperature: 16, unit_of_measurement: '°C' }, forecast: [day('2031-03-10')] })],
     NOON,
   )
   assert.equal(named.days[0].high, '64°C')
   const [strange] = forecastSections(
-    [entry('w', { attributes: { temperature: 16, temperature_unit: 'warm' }, forecast: [day('2031-03-10')] })],
+    [entry('w', { attributes: { temperature: 16, unit_of_measurement: 'warm' }, forecast: [day('2031-03-10')] })],
     NOON,
   )
   assert.equal(strange.days[0].high, '64°')
@@ -117,13 +117,12 @@ test('temperatures carry a degree sign and never a guessed scale', () => {
 
 test('the Home weather projection keeps only its own reported scale, including without a forecast', () => {
   for (const [units, expected] of [
-    [{ temperature_unit: ' °F ', unit_of_measurement: '°C' }, '16°F'],
-    [{ temperature_unit: '°C' }, '16°C'],
+    [{ unit_of_measurement: '°F' }, '16°F'],
     [{ unit_of_measurement: '°C' }, '16°C'],
-    [{ temperature_unit: 'K' }, '16 K'],
-    [{ temperature_unit: false, unit_of_measurement: 'mph' }, '16°'],
-    [{ temperature_unit: 'C' }, '16°'],
-    [{ temperature_unit: ['°F'] }, '16°'],
+    [{ unit_of_measurement: 'K' }, '16 K'],
+    [{ unit_of_measurement: 'mph' }, '16°'],
+    [{ unit_of_measurement: 'C' }, '16°'],
+    [{ unit_of_measurement: false }, '16°'],
     [{}, '16°'],
   ] as const) {
     const raw = { ...entry('w'), attributes: { temperature: '16', ...units } }
@@ -132,15 +131,17 @@ test('the Home weather projection keeps only its own reported scale, including w
     assert.equal(weatherReading(weather, NOON).value, expected)
     assert.deepEqual(attributeRows(weather, NOON), [['Temperature', expected]])
   }
-  const sensor = entry('s', { kind: 'sensor', attributes: { temperature_unit: '°F', unit_of_measurement: 'mph' } })
-  assert.deepEqual(readView('home', { s: sensor }).entries[0].attributes, { unit_of_measurement: 'mph' })
+  // A sensor beside it keeps the unit of its own measurement.
+  const [wind] = readView('home', { s: entry('s', { kind: 'sensor', state: '8', attributes: { unit_of_measurement: 'mph' } }) }).entries
+  assert.equal(describe(wind, NOON).value, '8 mph')
+  assert.deepEqual(attributeRows(wind, NOON), [['Unit', 'mph']])
 })
 
 test('the daily rows use each source scale while calendar summaries stay unchanged', () => {
   for (const [attributes, suffix] of [
-    [{ temperature_unit: '°F' }, '°F'],
+    [{ unit_of_measurement: '°F' }, '°F'],
     [{ unit_of_measurement: '°C' }, '°C'],
-    [{ temperature_unit: 'K' }, ' K'],
+    [{ unit_of_measurement: 'K' }, ' K'],
     [{ unit_of_measurement: 'm/s' }, '°'],
     [{}, '°'],
   ] as const) {
@@ -154,18 +155,13 @@ test('the daily rows use each source scale while calendar summaries stay unchang
   }
 })
 
-test('past days are left out, and a list with any bad row, repeat or extra day is refused whole', () => {
+// A list with a bad row, a repeat or an eighth day, a humidity that is no share of 100 and a forecast beside a
+// missing reading never leave the gateway: its test_home_wire.py holds that contract.
+test('past days are left out, and none is when no clock can be read', () => {
   const read = (forecast: unknown) => readView('home', { w: entry('w', { forecast }) }).entries[0]
   const dates = (forecast: unknown, now = NOON) => forecastDays(read(forecast), now).map(({ date }) => date)
   assert.deepEqual(dates([day('2031-03-08'), day('2031-03-09'), ...WEEK.slice(0, 5).map((date) => day(date))]), WEEK.slice(0, 5))
   assert.deepEqual(dates([day('2031-03-01')]), [])
-  const good = [day(WEEK[0]), day(WEEK[1])]
-  assert.deepEqual(dates(good), WEEK.slice(0, 2))
-  for (const bad of [
-    day(WEEK[1], { condition: 'snowy' }), day(WEEK[0]), day('2031-02-30'), day('03/11/2031'), null, 'sunny', { condition: 'sunny' },
-    day(WEEK[2], { high: '70' as unknown as number }), day(WEEK[2], { low: Number.NaN }), day(WEEK[2], { precipitation: 140 }),
-  ]) assert.equal(read([...good, bad]).forecast, undefined, JSON.stringify(bad))
-  for (const list of ['sunny', [], {}, [...WEEK, '2031-03-17'].map((date) => day(date))]) assert.equal(read(list).forecast, undefined)
   assert.deepEqual(forecastDays(entry('w'), NOON), [])
   // With no usable clock no day is called today and none is dropped as past.
   const unclocked = forecastDays(read([day('2031-03-09'), day('2031-03-10')]), Number.NaN)
@@ -270,7 +266,6 @@ test('old weather keeps the time the gateway gave it and has no reading now on i
   assert.equal(forecastDays(read(), NOON)[0].at, 40)
   assert.equal(read('Updated 6 AM').old, 'Updated 6 AM')
   assert.deepEqual(forecastDays(read('Updated 6 AM'), NOON).map((day) => [day.at, day.range]), [[null, [30, 50]]])
-  for (const bad of [6, null, 'x'.repeat(25)]) assert.equal(read(bad).old, undefined)
 })
 
 test('after dark a clear or partly cloudy sky has the moon, now and in today, and no other day', () => {
@@ -289,25 +284,24 @@ test('after dark a clear or partly cloudy sky has the moon, now and in today, an
 
 test('an amount in words stands in for a chance the source never sends', () => {
   const rows = [day(WEEK[0], { precipitation: null, amount: '0.6 in' }), day(WEEK[1], { precipitation: 30, amount: '0.6 in' }),
-    day(WEEK[2], { precipitation: null, amount: 0.6 as unknown as string }), day(WEEK[3], { precipitation: null, amount: 'x'.repeat(13) })]
+    day(WEEK[2], { precipitation: null })]
   const [w] = readView('home', { w: entry('w', { forecast: rows }) }).entries
   const days = sheetDays(w)
-  assert.deepEqual(days.map(({ precipitation }) => precipitation), ['0.6 in', '30%', null, null])
+  assert.deepEqual(days.map(({ precipitation }) => precipitation), ['0.6 in', '30%', null])
   assert.match(days[0].said, /, 0\.6 in precipitation$/)
   assert.match(days[1].said, /, 30% chance of precipitation$/)
 })
 
-test('the sheet adds only well-formed hours that are not over', () => {
+test('the sheet adds only hours that are not over', () => {
   const hour = (n: number, more: object = {}) => ({ at: NOON + n * 3_600_000, hour: '1 PM', condition: 'rainy', temperature: 40.4, ...more })
   const read = (more: unknown) => weatherMore(readView('home', { w: { ...entry('w'), more } }).entries[0], NOON)
   const { hours, air, source: credit } = read({
     air: 'Wind 8 mph NW · Pressure 30.43 inHg', source: 'Forecast: MET Norway',
-    hours: [hour(-1), hour(-0.5, { hour: 'Thu 12 AM' }), hour(0.5, { precipitation: '0.05 in' }), hour(2, { temperature: '40' }), hour(3, { hour: 7 }), null, 'x', hour(4, { precipitation: 5 }), hour(5, { at: 'soon' })],
+    hours: [hour(-1), hour(-0.5, { hour: 'Thu 12 AM' }), hour(0.5, { precipitation: '0.05 in' })],
   })
   assert.deepEqual([air, credit], ['Wind 8 mph NW · Pressure 30.43 inHg', 'Forecast: MET Norway'])
   assert.deepEqual(hours.map((row) => [(row.at - NOON) / 3_600_000, row.precipitation]), [[-0.5, undefined], [0.5, '0.05 in']])
-  assert.equal(read({ hours: Array.from({ length: 40 }, (_, n) => hour(n)) }).hours.length, 24)
-  for (const more of [undefined, null, 5, 'text', [], { hours: {}, air: 5, source: 'x'.repeat(41) }]) {
+  for (const more of [undefined, {}]) {
     assert.deepEqual(read(more), { hours: [], air: '', source: '' })
   }
 })
@@ -329,23 +323,17 @@ test('a group with no forecast still lists what it has', () => {
 })
 
 test('missing or malformed weather cannot supply a day, a scale or an invented current number', () => {
-  const attributes = { temperature: '0x10', temperature_unit: 'unknown', humidity: 'NaN' }
-  for (const condition of ['weather', 'partlycloudy ', 'rainy-alert', 'constructor', false, 5]) {
-    const raw = entry('w', { attributes, forecast: [{ ...day(WEEK[0]), condition }] })
-    const [w] = readView('home', { w: raw }).entries
-    assert.equal(w.forecast, undefined)
-    assert.deepEqual(attributeRows(w, NOON), [])
-    assert.deepEqual(planGlance([w], 0, NOON).cells, [])
-    assert.deepEqual(forecastSections([w], NOON), [])
-    const reading = weatherReading(w, NOON)
-    assert.deepEqual([reading.value, reading.condition, reading.detail], ['Partly cloudy', null, ''])
-  }
-  for (const humidity of [-1, 101, '0x10', false, '']) {
-    const [w] = readView('home', { w: entry('w', { attributes: { temperature: 0, humidity } }) }).entries
-    assert.deepEqual(attributeRows(w, NOON), [['Temperature', '0°']])
-    assert.equal(weatherReading(w, NOON).detail, '')
-  }
-  const absent = entry('w', { state: null, attributes: {}, forecast: [day(WEEK[0])] })
+  const attributes = { temperature: '0x10', unit_of_measurement: 'unknown' }
+  const [w] = readView('home', { w: entry('w', { attributes, forecast: undefined }) }).entries
+  assert.deepEqual(attributeRows(w, NOON), [])
+  assert.deepEqual(planGlance([w], 0, NOON).cells, [])
+  assert.deepEqual(forecastSections([w], NOON), [])
+  const reading = weatherReading(w, NOON)
+  assert.deepEqual([reading.value, reading.condition, reading.detail], ['Partly cloudy', null, ''])
+  const [dry] = readView('home', { w: entry('w', { attributes: { temperature: 0 } }) }).entries
+  assert.deepEqual(attributeRows(dry, NOON), [['Temperature', '0°']])
+  assert.equal(weatherReading(dry, NOON).detail, '')
+  const absent = entry('w', { state: null, attributes: {} })
   const [missing] = readView('home', { w: absent }).entries
   assert.equal(weatherReading(missing, NOON).tone, 'na')
   assert.equal(weatherIcon(missing.state), undefined)
@@ -362,7 +350,7 @@ test('a held weather snapshot retains its units and outage notice until the repl
   const entries = () => readView('home', state().model).entries
   session.start()
   net.last.open()
-  const w = entry('w', { attributes: { temperature: 60, temperature_unit: '°F' }, forecast: [day(WEEK[0])] })
+  const w = entry('w', { attributes: { temperature: 60, unit_of_measurement: '°F' }, forecast: [day(WEEK[0])] })
   net.last.push({ ...snapshot('r1', 'home', 1), model: { w } })
   assert.equal(staleNotice(state(), 'home'), null)
   net.last.push({ type: 'heartbeat', id: 'h', available: false })

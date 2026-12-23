@@ -8,7 +8,8 @@ from typing import Any
 
 import pytest
 
-from panel_gateway.school_card import add_school_cards
+from panel_gateway.school_card import add_school_cards, updated_line
+from panel_gateway.upstream import upstream_value
 
 TARGET = "2031-12-23"
 BACK = "2032-01-05"
@@ -171,6 +172,32 @@ def test_only_the_calendars_joining_hyphens_change() -> None:
 def test_a_day_without_listed_classes_says_so() -> None:
     _, schedule = _cards(_noon(TARGET), glance=[{"date": TARGET, "day": 1, "note": "", "icons": []}, CLASSES])
     assert _texts(schedule) == [("Today", "Dec 23", "No classes listed"), ("Monday", "Jan 5", "")]
+
+
+def test_a_school_nobody_selected_is_not_on_home() -> None:
+    now = _noon(TARGET)
+    west = {"title": "West", "status": "stale", "days": [{"date": TARGET, "options": ["Chili"]}], "other": True}
+    # Neither its menu, its date nor its trouble changes the card.
+    assert _cards(now, schools=[NORTH, west, SOUTH]) == _cards(now)
+
+
+@pytest.mark.parametrize(("attributes", "line"), [
+    ({"last_updated": "2031-12-23T12:05:59+00:00"}, "Updated Dec 23, 7:05 AM"),
+    ({"last_updated": "2031-07-01T12:05:59+00:00"}, "Updated Jul 1, 8:05 AM"),
+    ({"last_updated": "2031-12-23T00:30:00"}, "Updated Dec 23, 12:30 AM"),
+    ({"sources": {"day_cycle": {"status": "ok"}, "powerschool": {"status": "error", "error": "Private"}}}, "Calendar ✓ · PowerSchool ✗"),
+    ({"last_updated": "2031-12-23T17:05:00+00:00", "sources": {"powerschool": {"status": "ok"}, "other": {"status": "ok"}}},
+     "Updated Dec 23, 12:05 PM · PowerSchool ✓"),
+    ({"school": "Sample West", "cycle_length": 6, "last_updated": "2031-12-23T00:30:00"},
+     "Sample West · 6-day rotation · Updated Dec 23, 12:30 AM"),
+    ({"school": "https://synthetic.invalid", "cycle_length": 6}, "6-day rotation"), ({"school": "Sample West"}, ""),
+    ({}, ""), ({"last_updated": "private", "sources": "private"}, ""), ({"last_updated": 7, "sources": {"day_cycle": "ok"}}, ""),
+    ({"last_updated": "0001-01-01T00:00:00+00:00"}, ""),
+])
+def test_the_sheets_say_when_the_publisher_last_wrote(attributes: dict[str, Any], line: str) -> None:
+    # As the gateway holds them: each value has passed the filter of the connection to the house.
+    held = {key: value for key, raw in attributes.items() if (value := upstream_value(key, raw)) is not None}
+    assert updated_line(held) == line
 
 
 def test_other_rows_of_the_view_are_untouched() -> None:

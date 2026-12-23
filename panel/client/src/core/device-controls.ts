@@ -106,11 +106,15 @@ function fanLevels(step: unknown): number[] | undefined {
   return Array.from({ length: count }, (_, index) => Math.floor(100 * (index + 1) / count))
 }
 
-function ready({ state, attributes }: Entry, op: Operation): boolean {
+/** A lock that may stand either way, or did not do what it was last asked, can be sent either way. */
+const unsure = ({ state, pending }: Entry) => pending === 'error' || /^(jammed|open|unknown)$/.test(state ?? '')
+
+function ready(entry: Entry, op: Operation): boolean {
+  const { state, attributes } = entry
   const type = attributes.device_class
   switch (op) {
-    case 'lock': return state === 'unlocked'
-    case 'unlock': return state === 'locked'
+    case 'lock': return state === 'unlocked' || unsure(entry)
+    case 'unlock': return state === 'locked' || unsure(entry)
     case 'open_door': return type === 'garage' && state === 'closed'
     case 'close_door': return type === 'garage' && state === 'open'
     case 'stop_door': return type === 'garage' && (state === 'opening' || state === 'closing')

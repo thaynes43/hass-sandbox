@@ -62,6 +62,14 @@ def test_expectation_does_not_change_the_lock_reading(entry_binding: dict[str, A
     assert not policy.actions and not policy.allowed_calls
 
 
+def test_a_lock_in_a_room_says_unknown_apart_from_unavailable(entry_binding: dict[str, Any]) -> None:
+    entry_binding["views"]["rooms/entrance"] += _locks(_LOCKS[:2], "doors")
+    model = project_view(load_policy(entry_binding), "rooms/entrance", {_LOCKS[0]: "unknown", _LOCKS[1]: "unavailable"}, {})
+    assert [(model[key]["state"], model[key].get("unknown", False)) for key in ("doors_gate_0", "doors_gate_1")] == [
+        (None, True), (None, False),
+    ]
+
+
 def test_status_helper_and_contact_do_not_count_as_locks(entry_binding: dict[str, Any]) -> None:
     entry_binding["views"]["home"] += [
         *_locks(_LOCKS),
