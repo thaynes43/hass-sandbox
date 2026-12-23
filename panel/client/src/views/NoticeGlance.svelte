@@ -18,22 +18,24 @@
 
   // Turning by hand, or pausing, holds the choice as long as the publisher's own pause does.
   const HOLD_MS = 600_000
-  // A tap this soon after the card turned by itself may have been meant for the notice before it.
+  // A tap this soon after another notice came on screen may have been meant for the one before it.
   const SETTLE_MS = 700
   const live = session.state
   let hold: NoticeHold | null = $state.raw(null)
-  let last: string | undefined = $state.raw()
+  // The slide on screen. The publisher's own can be a picture behind, so words and buttons go by this one.
+  let slide: NoticeSlide | undefined = $state.raw()
   let turned = 0
+  const last = $derived(slide?.key)
   const card = $derived(noticeCard(entries, now, hold, last))
-  const slide = $derived(card?.slides[card.at])
   const acts = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && 'grants' in $live && Array.isArray($live.grants) && $live.grants.length > 0)
   const stopped = $derived(!!card && (card.held || (acts && card.paused)))
 
+  function seen(next: NoticeSlide): void {
+    if (next.key !== last) turned = Date.now()
+    slide = next
+  }
+
   $effect(() => {
-    if (slide && slide.key !== last) {
-      if (last) turned = Date.now()
-      last = slide.key
-    }
     // Once every display is paused here, this one follows them again.
     if (hold && (!card?.held || (acts && card.paused && card.activeAt === card.at))) hold = null
   })
@@ -77,16 +79,16 @@
   <span class="life">{slide?.notice && lifetimeText(slide.notice, now)}{@render dots()}</span>
 {/snippet}
 
-{#if card && slide}
+{#if card}
   <div class="card group notices" data-testid={hook} data-slot="home.notifications" data-count={entries.length}>
     <Carousel slides={card.slides} at={card.at} label="Notifications" icon="notifications" tap={open}
-      turn={(_, to) => choose(to)} paused={stopped} foot={slide.notice && foot}
+      turn={(_, to) => choose(to)} {seen} paused={stopped} foot={slide?.notice && foot}
       pause={card.slides.length > 1 ? () => stopped ? play() : choose() : undefined}>
       {#snippet children({ text })}
         <span class="words" class:many={card.slides.length > 1} data-testid="notice-glance"><span class="text">{text}</span></span>
       {/snippet}
     </Carousel>
-    {#if acts && slide.notice}
+    {#if acts && slide?.notice}
       <div class="controls">
         <button type="button" class="clear" aria-label="Dismiss on every display" data-testid="notice-clear" disabled={note?.busy}
           onpointerdown={() => aim = !card.held && Date.now() - turned < SETTLE_MS ? null : slide} onclick={dismiss}><Icon name="trash" /></button>

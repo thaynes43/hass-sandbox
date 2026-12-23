@@ -465,9 +465,17 @@ test('Home shows notices only through the carousel, never through the generic ro
   assert.match(glance, /if \(import\.meta\.env\.VITE_PANEL_CONTROLS === '1' && acts\) return await act\(await import\('\.\.\/core\/notice-share\.ts'\)\)/)
   assert.doesNotMatch(/\$effect\(\(\) => \{[^]*?\n {2}\}\)/.exec(glance)?.[0] ?? 'share', /share|import/)
   assert.doesNotMatch(glance, /card-actions|tileRequest/)
-  assert.match(glance, /\{#if acts && slide\.notice\}[\s\S]*data-testid="notice-clear"/)
+  assert.match(glance, /\{#if acts && slide\?\.notice\}[\s\S]*data-testid="notice-clear"/)
   // The notice is bound when the finger lands, and one that has only just come up asks for a second tap.
   assert.match(glance, /onpointerdown=\{\(\) => aim = !card\.held && Date\.now\(\) - turned < SETTLE_MS \? null : slide\} onclick=\{dismiss\}/)
+  // Words and buttons go by the slide the carousel reports on screen, not by the publisher's, whose picture can be late.
+  assert.match(glance, /let slide: NoticeSlide \| undefined = \$state\.raw\(\)/)
+  assert.match(glance, /if \(next\.key !== last\) turned = Date\.now\(\)\n\s+slide = next\n/)
+  assert.match(glance, /<Carousel [^]*?\{seen\}/)
+  assert.doesNotMatch(glance, /slides\[card\.at\]/)
+  const deck = readFileSync(new URL('../src/views/Carousel.svelte', import.meta.url), 'utf8')
+  assert.equal(deck.split('seen?.(').length - 1, 2)
+  assert.match(deck, /\} else if \(ready\(goal\)\) \{\n\s+const next = coming = goal\n\s+seen\?\.\(next\)/, 'only once its picture is ready')
   // A key press names the notice on screen, never one a finger left behind.
   assert.match(glance, /const to = event\.detail \? aim : slide\n/)
   assert.doesNotMatch(glance, /setTimeout|setInterval|\bfetch\b|localStorage|sessionStorage|href|url\(|\{@html/)
