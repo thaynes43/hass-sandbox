@@ -10,7 +10,7 @@ import { describe, readView, type AttributeValue, type Entry, type EntryCache } 
 // Read-only garage and locks detail (OP1167). Every key, label, kind and state below is made up.
 const NOW = new Date(2031, 4, 6, 9, 30).getTime()
 
-type Raw = { label: string; group: string; kind: string; state: string | null; attributes: Record<string, AttributeValue> }
+type Raw = { label: string; group: string; kind: string; state: string | null; attributes: Record<string, AttributeValue>; pending?: unknown }
 
 function raw(kind: string, state: string | null, attributes: Record<string, AttributeValue> = {}, group = 'locks', label = 'Sample'): Raw {
   return { label, group, kind, state, attributes }
