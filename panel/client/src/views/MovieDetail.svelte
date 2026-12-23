@@ -4,13 +4,12 @@
   import { ago, daysLeft, failure, listMark, movieRequests, showDay, titleOf, withExtra, type MovieExtra, type MovieLists, type Write } from '../core/movie-actions.ts'
   import { chosenTitle, isPicked, pickOf, titleFacts, type MoviePick } from '../core/movie-title.ts'
   import { movieMeta, movieShelves, type MovieEntry, type MovieRow } from '../core/movie-view.ts'
-  import { posterQueue } from '../core/movie-posters.ts'
+  import { moviePosters as queue } from '../core/movie-posters.ts'
   import FactCard from './FactCard.svelte'
   import Poster from './Poster.svelte'
   import Icon from '../shell/Icon.svelte'
 
   let { entries, now, initial }: { entries: readonly MovieEntry[]; now: number; initial?: MoviePick } = $props()
-  const queue = posterQueue()
   const lists: Record<string, globalThis.HTMLDivElement> = {}
   const shelves = $derived(movieShelves(entries))
   const illustrated = $derived(shelves.some(shelf => shelf.rows?.some(row => row.art)))

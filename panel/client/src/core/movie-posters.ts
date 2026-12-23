@@ -5,6 +5,10 @@
  */
 export type PosterQueue = (path: string, signal: globalThis.AbortSignal, load: () => Promise<boolean | void>) => void
 
+// A sheet can close while its gateway work continues. Keep admission history
+// across openings: another component instance must not mint a fresh burst.
+export const moviePosters: PosterQueue = posterQueue()
+
 export function posterQueue(now = () => performance.now()): PosterQueue {
   const waiting: { path: string; run: () => void }[] = []
   // A short history of successful revisions lets Back use the gateway cache

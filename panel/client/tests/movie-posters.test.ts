@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test } from 'node:test'
-import { posterQueue } from '../src/core/movie-posters.ts'
+import { moviePosters, posterQueue } from '../src/core/movie-posters.ts'
 
 beforeEach(() => mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 }))
 afterEach(() => mock.timers.reset())
@@ -60,4 +60,24 @@ test('Back can revisit successful revisions while cold requests and failed revis
   assert.deepEqual(starts.slice(8), ['1'])
   mock.timers.tick(1000)
   assert.deepEqual(starts.slice(8), ['1', '0'])
+})
+
+test('reopening the sheet retains spent credits even after its first requests were canceled', async () => {
+  const starts: string[] = []
+  const first = new globalThis.AbortController()
+  for (let at = 0; at < 8; at++) {
+    moviePosters(`old-${at}`, first.signal, async () => { starts.push(`old-${at}`); return false })
+  }
+  first.abort()
+  await settle()
+  assert.equal(starts.length, 8)
+  const reopened = (await import('../src/core/movie-posters.ts')).moviePosters
+  const next = new globalThis.AbortController()
+  try {
+    reopened('new', next.signal, async () => { starts.push('new'); return false })
+    await settle()
+    assert.equal(starts.length, 8, 'a new sheet does not grant another cold burst')
+  } finally {
+    next.abort()
+  }
 })

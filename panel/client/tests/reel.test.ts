@@ -137,6 +137,8 @@ test('the Home card uses the shared clock and native sibling buttons outside Arr
   assert.ok(carousel.includes("detail.set({ title: 'Movies', group: 'movies', movie })"))
   assert.ok(carousel.includes('onclick={() => select(shelf.label)}'))
   assert.ok(carousel.includes('aria-pressed={shelf.label === movies.label}'))
+  assert.ok(carousel.includes('aria-label="Previous titles" disabled={!movies.page} onclick={event => turn(-1, event)}'))
+  assert.ok(carousel.includes('aria-label="Next titles" disabled={movies.page === movies.pages - 1} onclick={event => turn(1, event)}'))
   assert.ok(markup.includes('select={label => held = { label, page: 0, until: movieDeadline() }}'))
   assert.ok(source.includes('if (button) return button.click()'))
   assert.doesNotMatch(carousel, /setTimeout|setInterval|fetch\(|callService|cardRequest|href|style=|url\(|\{@html/)
