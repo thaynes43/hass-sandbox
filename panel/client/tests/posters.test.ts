@@ -89,6 +89,11 @@ test('a picture that is late is asked for soon, and one that stays away only eve
   assert.equal(asked.length, 5)
   mock.timers.tick(1)
   assert.equal(asked.length, 6)
+  // A gateway that is busy then holds everything up for ten seconds, not for five minutes.
+  waiting.get('p0')?.reject(new Error())
+  await settle()
+  mock.timers.tick(10_000)
+  assert.equal(asked.length, 7)
 })
 
 test('a store takes the route and the size of its kind, and posters take what the art route sends', () => {
