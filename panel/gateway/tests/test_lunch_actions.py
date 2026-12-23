@@ -216,7 +216,7 @@ def test_delayed_helper_confirmation_does_not_send_a_second_write(monkeypatch: p
         assert delay > 0 and len(ctx.calls) == 1
         ctx.states[SELECTION] = '["South"]'
 
-    monkeypatch.setattr(lunch.asyncio, "sleep", publish)
+    monkeypatch.setattr(asyncio, "sleep", publish)
     result = ctx.run("save", revision=ctx.revision(), indices=[1])
     assert result == ctx.run("settings")
     assert len(ctx.calls) == 1
