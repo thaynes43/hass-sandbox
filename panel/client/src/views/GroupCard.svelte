@@ -15,6 +15,7 @@
   import CalendarGlance from './CalendarGlance.svelte'
   import ClimateGlance from './ClimateGlance.svelte'
   import Photo from './Photo.svelte'
+  import PhotoGlance from './PhotoGlance.svelte'
   import BoardFrame from './BoardFrame.svelte'
   import ScheduleGlance from './ScheduleGlance.svelte'
   import LunchGlance from './LunchGlance.svelte'
@@ -221,6 +222,8 @@
   <MovieGlance data-testid="movie-glance" {movies} {room} count={entries.length}
     {press} {release} {turn} cancel={() => from = undefined}
     select={label => held = { label, page: 0, until: movieDeadline() }} />
+{:else if frame && !$arrange.on}
+  <PhotoGlance entry={frame} count={entries.length} open={() => tap({ target: null })} />
 {:else}
 <button
   type="button"
@@ -299,13 +302,6 @@
           {/each}
         </span>
       {/each}
-    </span>
-  {:else if frame?.photoRevision && $detail?.group !== group}
-    {@const reading = describe(frame, $now)}
-    <span class="photo-frame"><Photo revision={frame.photoRevision} album={frame.photoFilter} /></span>
-    <span class="reading" data-testid="entry-{frame.key}">
-      <span class="grow ell">{reading.title}</span>
-      <span class="val">{reading.value}</span>
     </span>
   {:else if group === 'board'}
     <BoardFrame frame={board?.boardFrame} note={blank} />

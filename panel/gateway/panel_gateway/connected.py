@@ -13,7 +13,8 @@ a scheduleGlance of one or two rows (OP1043 H11, see schedule_glance). Notificat
 sources may carry notices (with the publisher's boolean notificationPaused when it
 reports one), and matched kitchen timers and alarms carry timerSlot. The Home photos
 binding of the wall photo frame publisher may carry photoFilter, its displayed filter name,
-and photoRevision, an opaque name for its current frame (OP1310; see photo_reference).
+and photoRevision, an opaque name for its current frame (OP1310; see photo_reference),
+with photoRail, the same kind of names for the few photos on either side of it.
 A movieRows, countdowns or notices row may carry art, the same kind of opaque name for
 that row's published image, only when its path is exactly an approved publisher shape;
 a row without one keeps its earlier shape and the path never leaves the server (OP1327;
@@ -72,7 +73,14 @@ from panel_gateway.checker_rows import checker_rows, row_prefix
 from panel_gateway.countdown_rows import countdown_rows
 from panel_gateway.lunch_week import lunch_menus, lunch_week
 from panel_gateway.movie_rows import MovieListing, art_rows
-from panel_gateway.photo_reference import PHOTO_URL_KEY, photo_reference, photo_revision
+from panel_gateway.photo_reference import (
+    PHOTO_OPTIONS_KEY,
+    PHOTO_PICKER,
+    PHOTO_URL_KEY,
+    photo_rail,
+    photo_reference,
+    photo_revision,
+)
 from panel_gateway.policy import (
     LAST_CHANGED_MARKER,
     Attributes,
@@ -461,6 +469,8 @@ class ConnectedFeature(FeatureSpec):
             path = photo_reference((attributes or {}).get(self.entity, {}).get(PHOTO_URL_KEY))
             if path is not None:
                 result["photoRevision"] = photo_revision(path)
+                if rail := photo_rail(attributes or {}):
+                    result["photoRail"] = rail
         if self.entity == _FETCH_PUBLISHER and self.group == "photos" and state in _FETCH_STATES:
             reported = (attributes or {}).get(self.entity, {})
             last = fetch_time(reported.get("last_fetch"))
@@ -740,6 +750,8 @@ def load_policy(data: object) -> Policy:
                 feature = replace(feature, attributes=feature.attributes | {"categories"})
             if view_id == "home" and feature.group == "photos" and feature.entity == _PHOTO_PUBLISHER:
                 feature = replace(feature, attributes=feature.attributes | {_PHOTO_FILTER_KEY, PHOTO_URL_KEY})
+            if view_id == "home" and feature.group == "photos" and feature.entity == PHOTO_PICKER:
+                feature = replace(feature, attributes=feature.attributes | {PHOTO_OPTIONS_KEY})
             if view_id == "home" and feature.group == "photos" and feature.entity == _FETCH_PUBLISHER:
                 feature = replace(feature, attributes=feature.attributes | set(_FETCH_KEYS))
             if view_id == "home" and feature.group == "board" and feature.entity == _BOARD_PUBLISHER:

@@ -22,7 +22,12 @@ from panel_gateway.config import Limits
 from panel_gateway.countdown_rows import compact_countdown, compact_countdowns
 from panel_gateway.forecast import Row, sanitize_daily, sanitize_hourly
 from panel_gateway.movie_rows import listing
-from panel_gateway.photo_reference import PHOTO_URL_KEY, photo_reference
+from panel_gateway.photo_reference import (
+    PHOTO_OPTIONS_KEY,
+    PHOTO_URL_KEY,
+    photo_names,
+    photo_reference,
+)
 from panel_gateway.policy import (
     LAST_CHANGED_MARKER,
     AttributeValue,
@@ -78,6 +83,9 @@ def upstream_value(key: str, raw: object, updated: object = None) -> object:
     if key == PHOTO_URL_KEY:
         # The photo frame's path is kept only in its exact format; it never reaches a browser.
         return photo_reference(raw)
+    if key == PHOTO_OPTIONS_KEY:
+        # The names beside it on the photo frame's picker, kept whole or not at all.
+        return photo_names(raw)
     if key == _CHECKER_KEY:
         # Keep only fixed checker rows and sanitized, bounded results.
         # Discard IDs, arbitrary names, links and free text (OP1329, OP1393).
@@ -363,7 +371,7 @@ class Upstream:
 
         if not self._photo_settings or generation != self.generation or not self.scope_ready(PUBLISHERS):
             raise UpstreamError("unavailable")
-        if command in {"toggle_pause", "set_interval", "set_pause_auto_resume", "next", "previous"}:
+        if command in {"toggle_pause", "set_interval", "set_pause_auto_resume", "next", "previous", "select"}:
             script = "wall_display_photo_frame_relay"
         elif command in {"update_config", "sync_filter", "refresh_now"}:
             script = "immich_fetcher_relay"

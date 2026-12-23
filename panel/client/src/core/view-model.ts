@@ -117,6 +117,8 @@ export interface Entry {
   /** The name of the filter a playing or paused photo frame has on display. Not the one chosen for later. */
   photoFilter?: string
   photoRevision?: string
+  /** The photos around the current one, in order, and its place in the album. Only beside a revision. */
+  photoRail?: { readonly photos: readonly string[]; readonly place: number; readonly of: number }
   yard?: number
   schoolDays?: readonly SchoolDay[]
   lunchMenus?: LunchMenus
@@ -484,7 +486,14 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
   if (group === 'photos' && kind === 'sensor' && (state === 'playing' || state === 'paused')) {
     // A bad or missing name leaves the reading as it was. The name is kept as sent.
     const revision = raw.photoRevision
-    if (isRevision(revision)) entry.photoRevision = revision
+    if (isRevision(revision)) {
+      entry.photoRevision = revision
+      const rail = raw.photoRail
+      if (isModel(rail) && Array.isArray(rail.photos) && rail.photos.length < 8 && rail.photos.every(isRevision) &&
+        rail.photos.includes(revision) && Number.isInteger(rail.place) && Number.isInteger(rail.of)) {
+        entry.photoRail = { photos: rail.photos, place: rail.place as number, of: rail.of as number }
+      }
+    }
     const name = raw.photoFilter
     if (isText(name, 80) && /[\p{L}\p{N}\p{P}\p{S}]/u.test(name) && !NOT_A_NAME.test(name)) entry.photoFilter = name
   }

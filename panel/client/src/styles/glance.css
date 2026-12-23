@@ -67,11 +67,6 @@
 .home .place > .group[data-slot='home.notifications'] > .note:not(.art + .note) {
   line-height: 1.45;
 }
-.home .place > .group .photo-frame + .reading {
-  margin-top: 0.55em;
-  font-size: 0.87em;
-  gap: 12px;
-}
 .home .group [data-tone='na'] .val {
   font-weight: 400;
   font-style: normal;
