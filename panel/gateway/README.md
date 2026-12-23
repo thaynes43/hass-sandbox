@@ -521,21 +521,36 @@ returning data and sends responses with `Cache-Control: no-store`.
   remembered. Only `unknown_error`, or an error without a code, counts as no answer,
   because it can follow a finished write.
 
-## Room sensor history
+## Device history
 
-`GET /assets/room-history/{key}/{hours}` returns recent readings of one room
-sensor as `{start, step, values}`: 36 points for 3 hours or 72 for 24. Each
-point is a mean, or null when Home Assistant recorded nothing. Both control
-displays and viewers may read it. It has no body, no entity ID and no range
-other than those two.
+`GET /assets/room-history/{key}/{hours}` returns what one device did lately, for
+the sheet that shows it. Both control displays and viewers may read it. It has
+no body, no entity ID and no range other than 3 and 24 hours. Every answer has
+`start` and `changed`, when Home Assistant last changed the state, both in epoch
+seconds.
 
-The key must belong to a sensor of the room that display shows, in its current
-session and epoch, with current readings. The gateway reads Home Assistant's
-own five minute statistics (`recorder/statistics_during_period`), which any
-signed-in user may read, so it needs no new grant or token scope. An answer
-is at most 289 short rows. It is kept for two minutes and shared, and new reads
-are rate limited. Only a sensor with a `state_class` has statistics. The
-others answer with nulls and the page says there are no readings.
+- A sensor with a unit answers `{step, values}`: 36 points for 3 hours or 72 for
+  24. Each point is a mean, or null when nothing was recorded. The gateway reads
+  Home Assistant's own five minute statistics, at most 289 short rows. A sensor
+  without a `state_class` has none, so its states are averaged instead.
+- Any other device answers for 24 hours with `runs`, a list of
+  `[seconds since start, word]`. The words pass the same projection as the
+  tile's own, and null is a time without a usable state. Above 400 runs the older
+  ones are drawn coarser: each word keeps its share of the time, and the newest
+  40 changes stay as they were.
+- A thermostat and the weather also have the temperature as `{step, values}`. A
+  thermostat has its targets as `aims`, and its words are what it did.
+
+The key must belong to an item of the view that display shows, in its current
+session and epoch, with current readings: any device of a room, or Home's weather,
+speaker, thermostats, doors and locks. Scenes have no history in Home Assistant.
+
+State history is read with `GET /api/history/period` on a connection of its own
+(`state_history.py`), with a limit of 1 MiB and 10 seconds. A message above the
+shared socket's limit would end every display's connection. Any signed-in user
+may read both sources, so they need no new grant or token scope. An answer is kept
+for two minutes, or until the device changes, and shared. New reads are rate
+limited.
 
 ## Home detail projections
 

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -10,11 +13,26 @@ from httpx2 import ASGITransport, AsyncClient, Response
 from panel_gateway.lan_controls import compile_lan_controls
 from panel_gateway.room_history import KEEP, PATH, mount_room_history, summarize
 from panel_gateway.room_power import item_key
+from panel_gateway.state_history import (
+    DAY,
+    LATEST,
+    MOST,
+    HttpStateReader,
+    averaged,
+    changes,
+    held,
+    timeline,
+)
+from panel_gateway.upstream import UpstreamError
+from tests.fakes import SYNTHETIC_HA_TOKEN
 from tests.harness import ORIGIN, async_test, of_type
 from tests.test_lan_controls import FIRST, READER, LanHarness, approval, identities
-from tests.test_room_device_policy import LAMP, OTHER, ROOM, binding
+from tests.test_room_device_policy import OTHER, ROOM, binding
 
 POWER = "sensor.fixture_heater_power"
+WASHER = "sensor.fixture_washer"
+HEAT = "climate.fixture_heat"
+SCENE = "scene.fixture_evening"
 AWAY = "sensor.fixture_other_room"
 KEY, AWAY_KEY = item_key(ROOM, POWER), item_key(OTHER, AWAY)
 NOW = 1_900_000_000 // 300 * 300 + 17
@@ -25,18 +43,46 @@ def row(place: int, mean: Any, start: int = START) -> dict[str, Any]:
     return {"start": (start + place * 300) * 1000, "end": 0, "mean": mean}
 
 
+def state(at: float, value: str, **attributes: Any) -> dict[str, Any]:
+    """HA's row: ``at`` seconds after the day began."""
+    stamp = datetime.fromtimestamp(NOW - DAY + at, UTC).isoformat()
+    return {"state": value, "last_changed": stamp} | ({"last_updated": stamp, "attributes": attributes} if attributes else {})
+
+
+class Reader:
+    """HA's state history: rows per entity, and what was asked."""
+
+    def __init__(self) -> None:
+        self.rows: dict[str, list[dict[str, Any]] | None] = {}
+        self.asked: list[tuple[str, int, bool]] = []
+
+    async def read(self, entity: str, start: int, attributes: bool) -> bytes:
+        self.asked.append((entity, start, attributes))
+        rows = self.rows.get(entity, [])
+        if rows is None:
+            raise UpstreamError("history_failed")
+        return json.dumps([rows] if rows else []).encode()
+
+
 class Rooms(LanHarness):
     def __init__(self) -> None:
         data = binding()
+        for entity, group in ((WASHER, "sensors"), (HEAT, "climate"), (SCENE, "scenes")):
+            data["views"][ROOM].append({
+                "id": item_key(ROOM, entity), "entity": entity, "label": "Fixture", "group": group, "attributes": [],
+            })
         for view, entity in ((ROOM, POWER), (OTHER, AWAY), ("home", POWER)):
             data["views"][view].append({
                 "id": item_key(view, entity), "entity": entity, "label": "Fixture power",
                 "group": "sensors" if view != "home" else "climate", "attributes": ["unit_of_measurement"],
             })
         super().__init__(compile_lan_controls(data, identities(), approval()))
-        self.ha.states.update({POWER: "41.5", AWAY: "3"})
+        self.ha.states.update({POWER: "41.5", AWAY: "3", WASHER: "running", HEAT: "heat", SCENE: "2030-01-01T00:00:00+00:00"})
+        self.ha.attributes[POWER] = {"unit_of_measurement": "W"}
+        self.ha.last_changed |= {POWER: NOW - 60.5, WASHER: NOW - 600, HEAT: NOW - 5000}
+        self.reader = Reader()
         self.ha.statistics = {POWER: [row(0, 40), row(35, 42.128)]}
-        mount_room_history(self.app, self.gateway, now=lambda: NOW)
+        mount_room_history(self.app, self.gateway, self.reader, now=lambda: NOW)
 
     async def open(self, address: str = FIRST, view: str = ROOM) -> int:
         client = await self.display(address, view=view)
@@ -77,7 +123,7 @@ async def test_any_admitted_display_reads_a_sensor_of_the_room_it_shows(address:
         assert reply.status_code == 200
         body = reply.json()
         assert (body["start"], body["step"], len(body["values"])) == (START, 300, 36)
-        assert (body["values"][0], body["values"][1], body["values"][-1]) == (40, None, 42.13)
+        assert (body["values"][0], body["values"][1], body["values"][-1], body["changed"]) == (40, None, 42.13, NOW - 61)
         assert POWER not in reply.text
         (read,) = h.ha.statistics_reads
         assert {k: v for k, v in read.items() if k not in ("id", "start_time")} == {
@@ -107,9 +153,10 @@ async def test_answers_are_kept_for_two_minutes_and_reads_are_limited() -> None:
 async def test_everything_but_the_open_rooms_own_sensor_is_refused_without_a_read() -> None:
     async with Rooms() as h:
         epoch = await h.open()
-        for key in (AWAY_KEY, item_key("home", POWER), item_key(ROOM, LAMP), POWER, "x"):
+        for key in (AWAY_KEY, item_key("home", POWER), item_key(ROOM, SCENE), POWER, "x"):
             assert (await h.ask(epoch, key)).status_code == 403
         assert (await h.ask(epoch, hours="48")).status_code == 404
+        assert (await h.ask(epoch, item_key(ROOM, WASHER))).status_code == 404  # three hours are for numbers
         assert (await h.ask(epoch + 1)).status_code == 403
         assert (await h.ask(None, x_panel_epoch=None)).status_code == 403
         assert (await h.ask(epoch, address="192.168.1.250")).status_code == 403
@@ -123,3 +170,136 @@ async def test_everything_but_the_open_rooms_own_sensor_is_refused_without_a_rea
         h.ha.set_state(POWER, "unavailable")
         await h.clock.advance(0)
         assert not h.ha.statistics_reads
+        assert not h.reader.asked
+
+
+@pytest.mark.parametrize("address", [FIRST, READER])
+@async_test
+async def test_a_device_answers_with_the_words_of_its_tile_and_when_each_began(address: str) -> None:
+    async with Rooms() as h:
+        h.reader.rows[WASHER] = [state(-900, "power_off"), state(100, "running"), state(100, "unavailable"), state(400.25, "end")]
+        epoch = await h.open(address)
+        reply = await h.ask(epoch, item_key(ROOM, WASHER), "24", address=address)
+        body = reply.json()
+        # The recorder had not written the newest change yet. HA's own live state adds it.
+        assert body == {"start": NOW - DAY, "changed": NOW - 600, "runs": [
+            [0, "power_off"], [100, None], [400.2, "end"], [DAY - 600, "running"],
+        ]}
+        assert h.reader.asked == [(WASHER, NOW - DAY, False)] and WASHER not in reply.text
+        assert not h.ha.statistics_reads and not h.ha.service_calls
+
+
+@async_test
+async def test_a_kept_timeline_ends_when_the_device_changes() -> None:
+    async with Rooms() as h:
+        h.reader.rows[WASHER] = [state(0, "running")]
+        epoch, key = await h.open(), item_key(ROOM, WASHER)
+        for _ in range(3):
+            assert (await h.ask(epoch, key, "24")).status_code == 200
+        assert len(h.reader.asked) == 1
+        h.ha.connections[-1].push({"id": h.gateway.upstream._sub_id, "type": "event", "event": {"c": {WASHER: {"+": {"s": "end", "lc": NOW - 1}}}}})
+        await h.clock.advance(0)
+        body = (await h.ask(epoch, key, "24")).json()
+        assert (body["changed"], body["runs"][-1]) == (NOW - 1, [DAY - 1, "end"]) and len(h.reader.asked) == 2
+        h.reader.rows[WASHER] = None
+        await h.clock.advance(KEEP + 1)
+        assert (await h.ask(await h.open(), key, "24")).status_code == 503
+
+
+@async_test
+async def test_a_sensor_without_statistics_is_averaged_from_its_states() -> None:
+    async with Rooms() as h:
+        h.ha.statistics = {}
+        h.reader.rows[POWER] = [state(DAY - 4 * 3600, "10"), state(DAY - 3 * 3600 + 133, "20"), state(DAY - 3 * 3600 + 733, "unknown")]
+        body = (await h.ask(await h.open())).json()
+        assert body["start"] == START and body["step"] == 300
+        assert body["values"][:4] == [15, 20, 20, None] and h.reader.asked == [(POWER, START, False)]
+
+
+@async_test
+async def test_a_thermostat_draws_its_temperature_its_targets_and_what_it_did() -> None:
+    async with Rooms() as h:
+        h.reader.rows[HEAT] = [
+            state(-60, "heat", current_temperature=68, temperature=70, hvac_action="heating", secret="x"),
+            state(600, "heat", current_temperature=70, temperature=70, hvac_action="idle"),
+            state(1500, "heat", current_temperature=70, temperature=64, hvac_action="<b>"),
+            state(2400, "unavailable", restored=True),
+        ]
+        h.ha.states[HEAT] = "unavailable"
+        body = (await h.ask(await h.open(), item_key(ROOM, HEAT), "24")).json()
+        assert (body["step"], len(body["values"]), body["values"][:3]) == (1200, 72, [69, 70, None])
+        assert [aim[:3] for aim in body["aims"]] == [[70, 64, None]]
+        assert body["runs"] == [[0, "heating"], [600, "idle"], [1500, "heat"], [2400, None]]
+        assert h.reader.asked == [(HEAT, NOW - DAY, True)]
+
+
+def test_only_well_formed_rows_count_and_they_come_back_in_order() -> None:
+    rows = [state(50, "b"), state(-20, "a"), {"state": 3, "last_changed": "2030"}, {"state": "c", "last_changed": "soon"}, 7, {}]
+    assert changes(json.dumps([rows]).encode(), NOW - DAY) == [(0, "a", {}), (50, "b", {})]
+    assert changes(b"[]", 0) == []
+    for bad in (b"{", b"{}", b"[1]", b"[[],[]]"):
+        with pytest.raises(UpstreamError):
+            changes(bad, 0)
+
+
+def test_a_timeline_starts_at_once_and_joins_equal_words() -> None:
+    assert timeline([]) == [(0, None)]
+    assert timeline([(30, "on"), (30, "off"), (40, "off"), (50, "on")]) == [(0, None), (30, "off"), (50, "on")]
+
+
+def test_a_busy_day_is_drawn_coarser_but_keeps_its_shares_and_its_newest_changes() -> None:
+    def share(runs: list[tuple[float, str | None]], word: str) -> float:
+        return sum(end - at for (at, said), (end, _) in zip(runs, [*runs[1:], (80_000.0, None)], strict=True) if said == word)
+
+    # On for 5 of every 20 seconds, all day: it must not look calm.
+    busy: list[tuple[float, str | None]] = [
+        run for place in range(4000) for run in ((place * 20.0, "on"), (place * 20.0 + 5, "off"))
+    ]
+    runs = timeline(busy)
+    assert 200 < len(runs) <= MOST and runs[-LATEST:] == busy[-LATEST:]
+    assert abs(share(runs, "on") - 20_000) < 60 and abs(share(runs, "off") - 60_000) < 60
+    endless = timeline([(place * 2.0, str(place)) for place in range(40_000)])
+    assert len(endless) == MOST and endless[0] == (0, None) and endless[-1] == (79_998, "39999")
+
+
+def test_a_mean_counts_how_long_each_reading_stood_and_a_target_is_the_one_that_stands() -> None:
+    readings = [(0.0, 10.0), (30.0, 40.0), (150.0, None), (190.0, 5.0)]
+    assert averaged(readings, 4, 60, 200) == [25, 40, 40, 5]
+    assert averaged([], 2, 60, 120) == [None, None]
+    assert held(readings, 5, 60, 200) == [40, 40, None, 5, None]
+
+
+async def _asked(entity: str, attributes: bool, reply: bytes) -> tuple[bytes, str]:
+    seen: list[bytes] = []
+
+    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        seen.append(await reader.readuntil(b"\r\n\r\n"))
+        writer.write(reply)
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(serve, "127.0.0.1", 0)
+    try:
+        url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/api/websocket"
+        return await HttpStateReader(url, lambda: SYNTHETIC_HA_TOKEN).read(entity, 1_900_000_000, attributes), seen[0].decode()
+    finally:
+        server.close()
+        await server.wait_closed()
+
+
+@async_test
+async def test_the_history_is_one_bounded_read_that_names_the_entity_and_the_day() -> None:
+    good = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n[]"
+    body, request = await _asked(WASHER, False, good)
+    assert body == b"[]" and request.startswith(
+        f"GET /api/history/period/2030-03-17T17:46:40Z?filter_entity_id={WASHER}&minimal_response=1&no_attributes=1 HTTP/1.1\r\n"
+    )
+    assert f"?filter_entity_id={HEAT}&significant_changes_only=0 HTTP" in (await _asked(HEAT, True, good))[1]
+    large = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 1048577\r\n\r\n"
+    for bad, reason in ((b"HTTP/1.1 401 Unauthorized\r\n\r\n", "status"), (large, "size")):
+        with pytest.raises(UpstreamError) as failed:
+            await _asked(WASHER, False, bad)
+        assert failed.value.__cause__ and failed.value.__cause__.args == (reason,)
+    with pytest.raises(UpstreamError) as failed:
+        await HttpStateReader("ws://127.0.0.1:9/api/websocket", lambda: "x").read("sensor.a&end_time=1", 0, False)
+    assert failed.value.__cause__ is None  # nothing was sent

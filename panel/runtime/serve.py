@@ -573,8 +573,9 @@ def create_app() -> FastAPI:
         mount_photo_settings(app, gateway)
     if config.lan_displays:
         from panel_gateway.room_history import mount_room_history
+        from panel_gateway.state_history import HttpStateReader
 
-        mount_room_history(app, gateway)
+        mount_room_history(app, gateway, HttpStateReader(config.ha_url, config.ha_token))
 
     @app.head("/session")
     async def session_status(request: Request) -> Response:

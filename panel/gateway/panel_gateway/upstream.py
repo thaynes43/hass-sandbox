@@ -237,6 +237,8 @@ class Upstream:
         # Per entity, only allowlisted, bounded fields. Nested values stay server-side.
         self._attribute_keys: Mapping[str, frozenset[str]] = attribute_keys or {}
         self.attributes: dict[str, dict[str, object]] = {}
+        # When HA last changed each state, in epoch seconds. Only a detail's history says it, never a view.
+        self.changed: dict[str, int] = {}
         # Private action inputs never replace Home's compact display projections.
         self._card_fields: dict[str, frozenset[str]] = {}
         self.card_attributes: dict[str, dict[str, object]] = {}
@@ -808,6 +810,7 @@ class Upstream:
     def _clear_state(self) -> None:
         self.states.clear()
         self.attributes.clear()
+        self.changed.clear()
         self.card_attributes.clear()
         self.updated.clear()
         self._contexts.clear()
@@ -1105,6 +1108,8 @@ class Upstream:
         unrecognized state clears it; so does a malformed ``lc``, or a replaced state that carries
         no ``lc``. Nested HA attributes, ``lu`` and receipt time are never read.
         """
+        if (at := last_changed_seconds(data.get("lc"))) is not None:
+            self.changed[eid] = at
         if eid not in self._last_changed:
             return
         seconds: int | None = None
