@@ -432,6 +432,8 @@ def test_the_cache_keeps_no_token_and_no_path_of_a_cover() -> None:
     policy = _speaker_policy()
     cache = _speaker_cache(policy, entity_picture=_picture(), entity_picture_local=_picture())
     assert cache[SPEAKER] and "token" not in repr(cache) and TOKEN not in repr(cache) and "/api/" not in repr(cache)
+    with pytest.raises(TypeError):
+        json.dumps(cache)
 
 
 def test_a_cover_is_read_only_from_the_player_the_card_is_bound_to() -> None:

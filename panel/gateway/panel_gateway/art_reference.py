@@ -32,7 +32,8 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator, Mapping
-from typing import Final, NamedTuple
+from dataclasses import dataclass
+from typing import Final
 
 from panel_gateway.photo_reference import REVISION, photo_revision
 from panel_gateway.policy import Policy
@@ -89,8 +90,12 @@ def player_art(value: object) -> str | None:
     return _match(_PLAYER, value)
 
 
-class Cover(NamedTuple):
-    """What is kept of a player's ``entity_picture``: who it says it belongs to, and its hash."""
+@dataclass(frozen=True, slots=True)
+class Cover:
+    """What is kept of a player's ``entity_picture``: who it says it belongs to, and its hash.
+
+    Not a tuple: code that writes out every cached attribute as JSON then fails, and tells nobody the entity.
+    """
 
     player: str
     digest: str
