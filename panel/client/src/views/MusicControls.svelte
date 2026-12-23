@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack, type Snippet } from 'svelte'
   import { cardEpoch, cardRequest } from '../core/card-actions.ts'
-  import { doing, labels, mayAct, musicSheet, playerEntry, type Operation, type Player } from '../core/music-sheet.ts'
+  import { doing, labels, lastPlayers, mayAct, musicSheet, playerEntry, type Operation, type Player } from '../core/music-sheet.ts'
   import { restingPlayer } from '../core/music-rest.ts'
   import { nowPlaying } from '../core/now-playing.ts'
   import type { Entry } from '../core/view-model.ts'
@@ -43,6 +43,10 @@
   // Home reports its own speaker sooner, with its cover. Every other one comes from the read.
   const shown = $derived(!player || player.home === entry.key ? entry : playerEntry(player))
   const ready = $derived(player && 'grants' in $live ? player : restingPlayer(entry, false))
+  // The list and the launch have their places from the start, so that the answer moves no key. Until it is
+  // there they are grey and inert: the list as the last answer had it, and empty the first time.
+  // A sheet that has ended waits for nothing any more.
+  const asking = $derived(!$sheet.players.length && !sheet.ended())
   let preview = $state.raw('')
   const note = $derived(preview || ($sheet.pending ? doing[$sheet.pending] : $sheet.note))
   const act = (target: Player, op: Operation, percent?: number, since?: number) => void sheet.act(target, op, percent, since)
@@ -67,7 +71,9 @@
         {#each ready.actions.filter(op => op === 'on' || op === 'off') as op (op)}
           <button type="button" class="chip" data-testid="media-{op}" disabled={$sheet.sending} onclick={() => act(ready, op)}>{labels[op]}</button>
         {/each}
-        {#if $sheet.launcher}<MusicLaunch address={() => $sheet.launcher} />{/if}
+        {#if asking || $sheet.launcher}
+          <div inert={asking}><MusicLaunch address={() => $sheet.launcher} /></div>
+        {/if}
       </div>
     {/if}
   </section>
@@ -76,18 +82,16 @@
 {#if home && acts}
   <div class="music-sheet">
     {@render board(shown, controls)}
-    {#if $sheet.players.length > 1}
-      <section class="speakers" aria-label="Speakers">
-        {#each $sheet.players as option (option.id)}
-          <button type="button" class="card speaker" data-testid="music-player" data-state={option.state}
-            aria-pressed={option.id === player?.id} disabled={$sheet.sending} onclick={() => sheet.select(option.id)}>
-            <span class="name">{option.label}</span>
-            <span class="muted">{line(option)}</span>
-            {#if option.percent !== null}<span class="level">{option.percent}%</span>{/if}
-          </button>
-        {/each}
-      </section>
-    {/if}
+    <section class="speakers" aria-label="Speakers" inert={asking}>
+      {#each asking ? lastPlayers : $sheet.players as option (option.id)}
+        <button type="button" class="card speaker" data-testid="music-player" data-state={option.state}
+          aria-pressed={player ? option.id === player.id : option.home === entry.key} disabled={$sheet.sending} onclick={() => sheet.select(option.id)}>
+          <span class="name">{option.label}</span>
+          <span class="muted">{line(option)}</span>
+          {#if option.percent !== null}<span class="level">{option.percent}%</span>{/if}
+        </button>
+      {/each}
+    </section>
   </div>
 {:else}
   {#snippet roomActions()}<DeviceActions {entry} />{/snippet}
@@ -97,12 +101,14 @@
 <style>
   .music-sheet { display: flex; flex: 1; gap: 14px; min-height: 0; }
   .controls { display: grid; flex: none; gap: 8px; }
-  .controls :global(.deck) { --key: 64px; --knob: 30px; gap: 10px; }
+  /* One column: the keys' two, for the Home card, would let the note beside the launch push it about. */
+  .controls :global(.deck) { --key: 64px; --knob: 30px; grid-column: 1; gap: 10px; }
   .foot { display: flex; align-items: center; gap: 12px; min-height: 56px; }
   .foot p { flex: 1; min-width: 0; font: var(--detail); }
   .foot .chip { min-height: 56px; padding-inline: 22px; }
   .foot :global(.launch) { min-height: 56px; padding-inline: 26px; font-size: 18px; }
   .foot .fail { flex: 1; }
+  [inert] { opacity: .4; }
 
   .speakers {
     display: grid;

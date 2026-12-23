@@ -48,6 +48,9 @@ export function mayAct(state: ReadOnlySessionState | SessionState, before = fals
   return 'grants' in state && !!state.grants?.length
 }
 
+/** The speakers of the last answer, for the first picture of the next sheet. None of them can be acted on. */
+export let lastPlayers: Player[] = []
+
 const empty: Sheet = { players: [], sending: false, confirming: false, note: '' }
 const key = /^item_[a-f0-9]{24}$/
 /** How long a player has to show a change before the panel says it saw none. */
@@ -166,6 +169,7 @@ export function musicSheet(
     const found = before.current ? players.find(p => p.id === before.current?.id) : opening
     // Never fall through to a different room if a binding disappears.
     if (!opening || !found) return close()
+    lastPlayers = players
     const same = before.current?.revision === found.revision && before.current.actions.join() === found.actions.join()
     const confirming = same && confirmUntil > now()
     if (!confirming) confirmUntil = 0
