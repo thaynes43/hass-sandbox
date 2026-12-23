@@ -89,6 +89,10 @@ export const chunkGroups = [
   { name: 'panel-initial', priority: 4, tags: ['$initial' as const], test: (id: string) => !fields.test(id), includeDependenciesRecursively: false },
   // The sound of a ring, and nothing else that opens.
   { name: 'chime', priority: 3, test: /\/src\/core\/timer-chime\.ts$/ },
+  // Small parts that Theme and Diagnostics share with the sheets. Those must keep working
+  // when a sheet cannot load. This stands before every other group with a component: Svelte's
+  // index names the form fields too, so the first component would take them along.
+  { name: 'common', priority: 3, test: new RegExp(`${fields.source}|/src/(core/theme-choices\\.ts|views/Facts\\.svelte)$`) },
   // What Home loads by itself after it has painted: the running timers and the speaker card.
   // All of it counts as Home. The sheets draw some of the same parts, which are apart so that
   // a sheet loads neither card.
@@ -97,9 +101,6 @@ export const chunkGroups = [
   { name: 'music', priority: 3, test: /\/src\/(core\/music-rest\.ts|views\/(Music(Tile|Deck|Launch)|VolumeSlider)\.svelte)/ },
   // What a press on Home does: it sends and follows the finger. It waits for the first touch.
   { name: 'acts', priority: 3, test: /\/src\/core\/(card-actions|timer-(send|actions)|notice-(share|tile)|music-(home|sheet|volume))\.ts$/ },
-  // Small parts that Theme and Diagnostics share with the sheets. Those must keep working
-  // when a sheet cannot load.
-  { name: 'common', priority: 3, test: new RegExp(`${fields.source}|/src/(core/theme-choices\\.ts|views/Facts\\.svelte)$`) },
   // The styles of all sheets, in one file: apart they are many small ones. A view that a
   // room uses, or that two sheets share, stays out: its styles belong with the sheet file,
   // which a room loads too.
