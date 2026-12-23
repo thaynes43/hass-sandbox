@@ -299,8 +299,8 @@ test('every palette defines its own colors once, and sets a meaning only where i
     for (const role of PALETTE_ROLES) {
       assert.match(own[role] ?? '', /^light-dark\(#[0-9a-f]{6}, #[0-9a-f]{6}\)$/, `${id} ${role}`)
     }
-    for (const name of Object.keys(own)) assert.ok([...ROLES, ...ISLAND_NAMES, 'fault-fill', 'heads', 'card', 'control'].includes(name), `${id} sets --${name}, which no role names`)
-    if ('fault-fill' in own) assert.match(own['fault-fill'] ?? '', /^\d+%$/, id)
+    for (const name of Object.keys(own)) assert.ok([...ROLES, ...ISLAND_NAMES, 'faults', 'heads', 'card', 'control'].includes(name), `${id} sets --${name}, which no role names`)
+    if ('faults' in own) assert.equal(own.faults, 'solid', id)
     if ('heads' in own) assert.equal(own.heads, 'band', id)
     assert.match(own.card ?? '', /^\d+px$/, id)
     assert.match(own.control ?? '', /^\d+px$/, id)
@@ -329,11 +329,18 @@ test('text meets 4.5:1 on every fill it is drawn on, muted text included, in lig
         const ratio = contrast(c(text), c(fill))
         assert.ok(ratio >= 4.5, `${id} ${scheme}: ${text} on ${fill} is ${ratio.toFixed(2)}:1`)
       }
-      // A device or door in fault mixes its fill into the card (DeviceTile 48%, AccessDetail 50%, unless the
-      // palette sets --fault-fill), and its words stay readable.
-      for (const share of [48, 50]) {
-        const fill = Number.parseInt(own['fault-fill'] ?? `${share}`) / 100
-        assert.ok(contrast(c('on-error'), mix(c('error'), fill, c('surface'))) >= 4.5, `${id} ${scheme}: on-error on a faulted tile`)
+      if (own.faults === 'solid') {
+        // A faulted device or door is filled whole and all its words are on-error; a note on an ordinary
+        // tile is the error color in light and on-error in dark (DeviceTile).
+        assert.ok(contrast(c('on-error'), c('error')) >= 4.5, `${id} ${scheme}: on-error on a faulted tile`)
+        const note = scheme === 'light' ? c('error') : c('on-error')
+        assert.ok(contrast(note, c('surface')) >= 4.5, `${id} ${scheme}: a device's note on its tile`)
+      } else {
+        // A device or door in fault mixes its fill into the card (DeviceTile 48%, AccessDetail 50%), and its
+        // words stay readable.
+        for (const share of [0.48, 0.5]) {
+          assert.ok(contrast(c('on-error'), mix(c('error'), share, c('surface'))) >= 4.5, `${id} ${scheme}: on-error on a faulted tile`)
+        }
       }
       // The selected outline and the warning fill stand out from the card they sit on or beside.
       assert.ok(contrast(c('primary'), c('surface')) >= 3, `${id} ${scheme}: selected outline`)
@@ -563,6 +570,42 @@ test('a dress that puts a surface in its own color-scheme keeps its words and ic
   }
   // Christmas's fir dock is one.
   assert.ok(surfaces >= 1)
+})
+
+test('solid faults are one rule in each faulted tile, and every word on such a tile is on-error', () => {
+  for (const [file, tile] of [['DeviceTile.svelte', '.fault'], ['AccessDetail.svelte', '.access-card.fail']]) {
+    const source = readFileSync(join(src, 'views', file), 'utf8')
+    const block = source.match(/@container style\(--faults: solid\) \{\n([\s\S]*?)\n {2}\}/)?.[1] ?? ''
+    assert.ok(block.includes(`${tile} { background: var(--error); `), `${file}: a solid fault fills the tile`)
+    assert.match(block, /color: var\(--on-error\)/, file)
+    assert.doesNotMatch(block, /var\(--(ink|muted)\)/, file)
+  }
+  assert.equal(palettes.get('christmas')?.own.faults, 'solid')
+})
+
+test('a light level a dress paints is one flat color in each mode, and the words on it keep 4.5:1', () => {
+  let levels = 0
+  for (const id of DRESSED) {
+    const palette = palettes.get(id as (typeof PALETTES)[number]['id'])
+    assert.ok(palette)
+    dressOf(id).walkRules((rule) => {
+      if (!/\.level > span$/.test(rule.selector)) return
+      levels += 1
+      const set: Record<string, string> = {}
+      rule.walkDecls((declaration) => void (set[declaration.prop] = declaration.value))
+      assert.equal(set.opacity, '1', `${id}: ${rule.selector}`)
+      const [, light, dark] = /^light-dark\((#[0-9a-f]{6}), (#[0-9a-f]{6})\)$/.exec(set.background ?? '') ?? []
+      assert.ok(light && dark, `${id}: ${rule.selector} is one flat color in each mode`)
+      for (const [scheme, fill] of [['light', light], ['dark', dark]] as const) {
+        // A light's value is in its lit color, any other device's in primary (DeviceTile).
+        for (const role of ['ink', /\.warm \.level/.test(rule.selector) ? 'lit' : 'primary']) {
+          const ratio = contrast(palette.color(role, scheme), fill)
+          assert.ok(ratio >= 4.5, `${id} ${scheme}: ${role} on ${rule.selector} is ${ratio.toFixed(2)}:1`)
+        }
+      }
+    })
+  }
+  assert.ok(levels >= 2)
 })
 
 test('a palette with banded heads has its dress draw both, a room head and a sheet head', () => {

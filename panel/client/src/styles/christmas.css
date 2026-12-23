@@ -88,6 +88,12 @@
   color: #3a2400;
 }
 
+/* A light that is on fills its share of the tile with warm amber in the dark, and keeps the pale gold of
+ * day in light. One flat color in each mode, so the words on it keep their contrast. */
+[data-palette='christmas'] .device-tile.warm .level > span { background: light-dark(#fcedca, #7a4f16); opacity: 1; }
+/* A shade's or fan's share is cranberry blush by day and fir by night, never the khaki of gold on charcoal. */
+[data-palette='christmas'] .device-tile:not(.warm) .level > span { background: light-dark(#ead0d0, #2f5243); opacity: 1; }
+
 /* A healthy check in the Health sheet is fir on a light fir disc, as on Home. */
 [data-palette='christmas'] .check[data-rank='ok'] .tick { background: light-dark(#cde5d4, #26402f); }
 

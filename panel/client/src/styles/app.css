@@ -201,10 +201,10 @@
   --caution: light-dark(#c26a00, #fbc837);
   --critical: light-dark(#cf513c, #f26847);
   --unknown: light-dark(#7d827f, #868f88);
-  /* A fault fills in strong vermilion with white words, in both modes and on every faulted tile. */
+  /* A fault is strong vermilion with white words in both modes, and fills every faulted tile whole. */
   --error: #b3321c;
   --on-error: #fff3ec;
-  --fault-fill: 100%;
+  --faults: solid;
   --heads: band;
   --lit: light-dark(#8a5d00, #ffd08a);
   --glow: light-dark(#f2c14e, #ffb547);
@@ -231,9 +231,13 @@
 [data-palette='glass'] .rail { gap: 0.45vw; }
 [data-palette='glass'] .clock { font-weight: 400; }
 /* A palette that sets --heads: band has its dress draw room and sheet heads as bands edge to edge with the
- * tiles. Words at their end keep clear of the edge; this takes room, so it is here and not in a dress. */
+ * tiles. The band sits as close to what follows as the tiles of a room sit to each other, and words at its
+ * end keep clear of its edge. This takes room, so it is here and not in a dress. */
 @container style(--heads: band) {
+  :is(.room .roomhead, .detail > .line) { margin-bottom: -4px; }
   :is(.room .roomhead, .detail > .line) > :last-child:not(.chip) { padding-right: 16px; }
+  /* A device's own sheet keeps its controls under the band's ends. */
+  .detail.compact .device-focus { padding-inline: 0; }
 }
 
 [data-palette='glass'] .home .place > .group[data-slot]:not([data-arr='fixed'], :has(.vb)),

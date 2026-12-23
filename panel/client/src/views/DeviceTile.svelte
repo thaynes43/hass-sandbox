@@ -245,7 +245,7 @@
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--device-accent) 17%, transparent);
   }
   .active[data-state='unlocked'] { --device-accent: var(--on-attention); }
-  .fault { --device-accent: var(--on-error); background: color-mix(in srgb, var(--error) var(--fault-fill, 48%), var(--surface)); }
+  .fault { --device-accent: var(--on-error); background: color-mix(in srgb, var(--error) 48%, var(--surface)); }
   button { position: relative; display: flex; align-items: center; min-width: 0; min-height: 48px; color: inherit; text-align: left;
     border-radius: inherit; touch-action: pan-y; user-select: none; -webkit-touch-callout: none; }
   /* The whole tile shows a press, at once. Its text and neighbors stay still. */
@@ -272,6 +272,13 @@
   .aside b { display: block; color: var(--ink); font-size: 1.2em; font-weight: 500; }
   .fault :is(.symbol, .value) { color: var(--on-error); }
   .action-note { color: var(--on-error); font: 400 var(--value)/1.15 var(--font); overflow-wrap: anywhere; }
+  /* A palette with solid faults fills a faulted tile with its error color, and every word on it is on-error.
+   * Its on-error is light, so a note on an ordinary tile takes the error color in light mode. */
+  @container style(--faults: solid) {
+    .fault { background: var(--error); box-shadow: none; }
+    .fault :is(.name, .aside, .aside b, .action-note) { color: var(--on-error); }
+    .action-note { color: light-dark(var(--error), var(--on-error)); }
+  }
   /* Nothing to read or press here. Off keeps its white name and solid tile. */
   .unavailable { background: transparent; box-shadow: none; outline: 1px dashed color-mix(in srgb, var(--muted) 45%, transparent); outline-offset: -1px; }
   .unavailable .symbol { background: transparent; color: var(--muted); opacity: .7; }
