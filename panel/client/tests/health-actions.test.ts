@@ -34,7 +34,7 @@ test('a display that cannot act gets no buttons and sends nothing', async () => 
 })
 
 test('a tap is sent once, and only its own confirmation counts', async () => {
-  const { sent, view, press } = sheet([{ confirmed: true, asked: '2031-12-15T09:30:20' }, { confirmed: false }, 'conflict'])
+  const { sent, view, press, actions } = sheet([{ confirmed: true, asked: '2031-12-15T09:30:20' }, { confirmed: false }, 'conflict'])
   await settled()
   assert.equal(view().ready, true)
   const first = press({ op: 'recheck' })
@@ -49,6 +49,32 @@ test('a tap is sent once, and only its own confirmation counts', async () => {
   assert.equal(view().note, 'Already changed. See the list.')
   assert.equal(sent.length, 3)
   assert.equal(view().asked, '2031-12-15T09:30:20')
+  actions.destroy()
+})
+
+test('a note goes after eight seconds or with its page', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { view, press, actions } = sheet(['busy', 'busy', 'rejected'])
+  await settled()
+  await press({ op: 'recheck' })
+  t.mock.timers.tick(7999)
+  assert.equal(view().note, 'Another display is busy with this. Try again.')
+  t.mock.timers.tick(1)
+  assert.equal(view().note, '')
+  // The page of the note is left. The next note still has its own eight seconds.
+  await press({ op: 'recheck' })
+  t.mock.timers.tick(5000)
+  actions.leave()
+  assert.equal(view().note, '')
+  await press({ op: 'recheck' })
+  t.mock.timers.tick(7999)
+  assert.equal(view().note, 'Not accepted')
+  t.mock.timers.tick(1)
+  assert.equal(view().note, '')
+  // A question on another page is no longer open either.
+  await press({ op: 'clear' })
+  actions.leave()
+  assert.equal(view().armed, null)
 })
 
 test('clearing takes a second tap inside its window', async (t) => {
@@ -142,10 +168,11 @@ test('auto-repair that can start a repair at once takes a second tap on the same
 })
 
 test('a cancel that came too late is never shown as done', async () => {
-  const { sent, view, press } = sheet([{ confirmed: false, started: true }])
+  const { sent, view, press, actions } = sheet([{ confirmed: false, started: true }])
   await settled()
   await press({ op: 'cancel', checker: 'Made-up printer' })
   assert.deepEqual([view().note, view().sending, sent.length], ['Too late, the repair has started.', null, 1])
+  actions.destroy()
 })
 
 test('a new connection takes the buttons away and nothing is sent again', async () => {

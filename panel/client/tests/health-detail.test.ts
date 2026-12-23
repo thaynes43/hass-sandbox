@@ -396,9 +396,24 @@ test('a failing check names its first failing result and counts the others', () 
 test('a round of checks is counted from the times the controller reports', () => {
   const at = (time: string | null) => resultEntry({ ...report, checked: time })
   const rows = [at('2031-12-31T23:57:32'), at('2031-12-31T23:58:00'), at('2031-12-31T23:58:09'), at(null), resultEntry(undefined)]
-  assert.deepEqual(roundProgress(rows, '2031-12-31T23:58:00'), [2, 3])
-  assert.deepEqual(roundProgress(rows, '2031-12-31T23:59:00'), [0, 3])
-  assert.deepEqual(roundProgress([], '2031-12-31T23:59:00'), [0, 0])
+  const now = new Date(2031, 11, 31, 23, 58, 9).getTime()
+  assert.deepEqual(roundProgress(rows, '2031-12-31T23:58:00', now), [2, 3])
+  assert.deepEqual(roundProgress(rows, '2031-12-31T23:59:00', now), [0, 3])
+  // The end is told for a while after the last check. A round that never ends stays as it is.
+  assert.deepEqual(roundProgress(rows, '2031-12-31T23:57:32', now + 19_999), [3, 3])
+  assert.equal(roundProgress(rows, '2031-12-31T23:57:32', now + 20_000), null)
+  assert.deepEqual(roundProgress(rows, '2031-12-31T23:58:00', now + 600_000), [2, 3])
+  // Without the link no check reports a time. None is not "all 0".
+  for (const none of [[], [at(null), resultEntry(undefined)]]) assert.equal(roundProgress(none, '2031-12-31T23:59:00', now), null)
+})
+
+test('a note lies over the words of the heartbeat, and a key on a card has a color of its own', () => {
+  const source = readFileSync(new URL('../src/views/HealthDetail.svelte', import.meta.url), 'utf8')
+  const rule = (selector: string) => source.split(`\n  ${selector} {\n`)[1]?.split('}')[0] ?? ''
+  assert.match(rule('.note'), /position: absolute;\s+inset: 0;/)
+  assert.match(rule('.beat'), /position: relative;/)
+  assert.equal(source.match(/\{@render note\(\)\}\s+<\/(?:article|div)>/g)?.length, 2, 'with and without a heartbeat')
+  assert.match(rule('.chip:not(.tint, .fail)'), /background: var\(--high\);/)
 })
 
 test('a pending repair counts down and its outcome stays in words', () => {

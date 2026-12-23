@@ -204,7 +204,9 @@ additional events. All test events are made up.
   **Mute** and **Unmute** in a check, and **Clear Alert History**, which
   takes a second tap. Each is sent once. What the sheet shows afterwards is
   the controller's own report, so a change that never happened never looks
-  done. A viewer sees the same readings without buttons.
+  done. If a tap did not do what it says, a line in the place of the
+  heartbeat gives the reason for eight seconds. A viewer sees the same
+  readings without buttons.
   Where the gateway allows repairs, a check that its controller can repair
   also has **Repair**, which takes a second tap that names what it restarts,
   the **Auto-repair** switch and its delay. The controller counts from the

@@ -23,6 +23,7 @@ export interface HealthActionsView {
   repairs: Readonly<Record<string, string>>
   /** The tap that the same one again sends. It lapses after four seconds, or after twelve where there is more to read. */
   armed: HealthIntent | null
+  /** What came of the last tap, if not what was asked. It goes after eight seconds. */
   note: string
   /** When the round of checks asked for here began, in the home's wall time. */
   asked: string
@@ -31,6 +32,8 @@ export interface HealthActionsView {
 export interface HealthActions {
   readonly view: Readable<HealthActionsView>
   press(intent: HealthIntent): Promise<void>
+  /** Another page of the sheet opens. A question and a note belong to the page they were on. */
+  leave(): void
   destroy(): void
 }
 
@@ -65,7 +68,12 @@ export function createHealthActions({ epoch, current, request, now = Date.now }:
   const set = (next: Partial<HealthActionsView>) => {
     if (!done) store.set(state = { ...state, ...next })
   }
+  // A question and a note are never there together, so one timer ends either.
   const disarm = () => clearTimeout(timer)
+  const tell = (note: string) => {
+    set({ sending: null, note })
+    timer = setTimeout(() => set({ note: '' }), 8000)
+  }
 
   // The gateway says whether this display may act. Without an answer the sheet only shows readings.
   if (epoch !== undefined) {
@@ -84,7 +92,10 @@ export function createHealthActions({ epoch, current, request, now = Date.now }:
       const again = asks && held !== null && same(held, intent)
       if (again && now() - armedAt < READ_MS) return
       disarm()
-      if (current() !== epoch) return set({ ready: false, armed: null, note: NOTES.unavailable })
+      if (current() !== epoch) {
+        set({ ready: false, armed: null })
+        return tell(NOTES.unavailable)
+      }
       if (asks) {
         if (!again) {
           armedAt = now()
@@ -98,12 +109,16 @@ export function createHealthActions({ epoch, current, request, now = Date.now }:
       set({ sending: intent, armed: null, note: '' })
       try {
         const reply = await request(epoch, intent) as { confirmed?: unknown; asked?: unknown; started?: unknown } | null
-        if (reply?.started === true) return set({ sending: null, note: TOO_LATE })
+        if (reply?.started === true) return tell(TOO_LATE)
         if (reply?.confirmed !== true) throw new Error()
         set({ sending: null, asked: intent.op === 'recheck' && typeof reply.asked === 'string' ? reply.asked : state.asked })
       } catch (error) {
-        set({ sending: null, note: NOTES[error instanceof Error ? error.message : ''] ?? UNCONFIRMED })
+        tell(NOTES[error instanceof Error ? error.message : ''] ?? UNCONFIRMED)
       }
+    },
+    leave() {
+      disarm()
+      set({ armed: null, note: '' })
     },
     destroy() {
       disarm()

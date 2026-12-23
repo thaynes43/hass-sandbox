@@ -51,7 +51,7 @@
   }) : null
   const panel = actions?.view
   const busy = $derived(!!$panel?.sending)
-  const round = $derived($panel?.asked ? roundProgress(entries, $panel.asked) : null)
+  const round = $derived($panel?.asked ? roundProgress(entries, $panel.asked, now) : null)
   /** What Repair would do here. Empty where it is not offered. */
   const cure = $derived(current && repair ? $panel?.repairs[current.label] ?? '' : '')
   if (actions) onDestroy(actions.destroy)
@@ -65,12 +65,14 @@
   }
 
   async function show(label: string) {
+    actions?.leave()
     selected = label
     await tick()
     back?.focus()
   }
 
   async function close() {
+    actions?.leave()
     const label = selected
     selected = null
     await tick()
@@ -80,6 +82,10 @@
     target.focus()
   }
 </script>
+
+{#snippet note()}
+  {#if $panel?.note}<p class="note" role="status" data-testid="health-note">{$panel.note}</p>{/if}
+{/snippet}
 
 <div class="board" data-testid="health-detail" data-state={board.worst ?? 'empty'}>
   {#if board.total === 0 && !selected}
@@ -91,17 +97,25 @@
         <article class="beat" data-testid="detail-{beat.entry.key}" data-tone={beat.reading.tone}>
           <div>
             <h2>{beat.entry.label}</h2>
-            {#if beat.reading.detail}<p class="stamp">{beat.reading.detail}</p>{/if}
-            {#if round}<p class="stamp" role="status" data-testid="health-round">{round[0] < round[1] ? `${round[0]} of ${round[1]} checked again` : `All ${round[1]} checked again`}</p>{/if}
+            <!-- One line for both, so that the card keeps its height. -->
+            {#if round}
+              <p class="stamp" role="status" data-testid="health-round">{round[0] < round[1] ? `${round[0]} of` : 'All'} {round[1]} checked again</p>
+            {:else if beat.reading.detail}
+              <p class="stamp">{beat.reading.detail}</p>
+            {/if}
             <Facts rows={beat.rows} />
           </div>
           <div class="timing">
             <span class="word">{beat.word}</span>
             <span class="age">{beat.reading.value}</span>
           </div>
+          {@render note()}
         </article>
       {:else}
-        <p class="grow">No heartbeat reported</p>
+        <div class="beat">
+          <p>No heartbeat reported</p>
+          {@render note()}
+        </div>
       {/if}
       {#if board.tally.length > 0}
         <div class="tally">
@@ -110,14 +124,13 @@
           {/each}
         </div>
       {/if}
-      {#if $panel?.note}<p role="status" data-testid="health-note">{$panel.note}</p>{/if}
       <div class="buttons">
         {#if $panel?.ready}
           <button type="button" class="chip tint" data-testid="health-recheck" disabled={busy} aria-busy={$panel.sending?.op === 'recheck'}
             onclick={() => void actions?.press({ op: 'recheck' })}>{$panel.sending?.op === 'recheck' ? 'Checking…' : 'Force Re-check'}</button>
         {/if}
         {#if !selected && (alerts.length || historyOpen)}
-          <button type="button" class="chip tint" aria-expanded={historyOpen} onclick={() => historyOpen = !historyOpen}>
+          <button type="button" class="chip tint" aria-expanded={historyOpen} onclick={() => { actions?.leave(); historyOpen = !historyOpen }}>
             {historyOpen ? 'Back to checks' : 'Alert history'}
           </button>
         {/if}
@@ -347,6 +360,16 @@
     background: linear-gradient(105deg, color-mix(in srgb, var(--good) 12%, var(--surface)), var(--surface));
   }
 
+  /* A key that lies on a card has to look like one. */
+  .chip:not(.tint, .fail) {
+    background: var(--high);
+  }
+
+  /* As wide as the longest of their words, so that "Checking…" moves nothing beside it. */
+  .pulse .chip {
+    min-width: 9.3em;
+  }
+
   .buttons {
     display: flex;
     flex: none;
@@ -410,11 +433,25 @@
   }
 
   .beat {
+    position: relative;
     display: flex;
     flex: 1;
     align-items: center;
     justify-content: space-between;
     gap: 1em;
+  }
+
+  /* A note stands over the heartbeat's words and takes no room, so nothing moves under a finger. */
+  .note {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    align-items: center;
+    font-weight: 500;
+  }
+
+  .beat:has(> .note) > :not(.note) {
+    visibility: hidden;
   }
 
   .beat h2 {
@@ -690,7 +727,6 @@
   .toggle {
     align-self: flex-start;
     margin-top: 6px;
-    background: var(--high);
     color: var(--ink);
   }
 </style>

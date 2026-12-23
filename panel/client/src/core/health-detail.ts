@@ -174,11 +174,13 @@ function publishedReport(entry: Entry) {
     ? raw : null
 }
 
-/** The checks made since a round was asked for, of all that report a time. The stamps are the controller's own. */
-export function roundProgress(entries: readonly Entry[], asked: string): [done: number, all: number] {
+/** The checks made since a round was asked for, of all that report a time. The stamps are the controller's own.
+ *  Null while none reports one, as when the link is out, and 20 seconds after the last one. */
+export function roundProgress(entries: readonly Entry[], asked: string, now: number): [done: number, all: number] | null {
   const from = wallTime(asked) ?? asked
-  const times = entries.map((entry) => wallTime(publishedReport(entry)?.checked)).filter((time) => time !== null)
-  return [times.filter((time) => time >= from).length, times.length]
+  const times = entries.map((entry) => wallTime(publishedReport(entry)?.checked)).filter((time) => time !== null).sort()
+  const done = times.filter((time) => time >= from).length
+  return done < times.length || now - (calendarInstant(times.at(-1)) ?? 0) < 20_000 ? [done, times.length] : null
 }
 
 /** What is wrong, from the failing results by name: "Ping: Timeout after 5s", with the number left out. */
