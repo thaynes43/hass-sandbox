@@ -13,6 +13,26 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+# The sensors on the floor of a thermostat, in the order of the original's popup. Never infer a floor from a label.
+FLOORS = {
+    "climate.first_floor_ecobee": (
+        "sensor.first_floor_ecobee_temperature",
+        "sensor.first_floor_ecobee_humidity",
+        "binary_sensor.first_floor_ecobee_occupancy",
+        "binary_sensor.ecobee_mudroom_sensor_occupancy",
+        "binary_sensor.ecobee_dining_room_sensor_occupancy",
+        "binary_sensor.ecobee_study_sensor_occupancy",
+    ),
+    "climate.second_floor_ecobee": (
+        "sensor.second_floor_ecobee_temperature",
+        "sensor.second_floor_ecobee_humidity",
+        "binary_sensor.second_floor_ecobee_occupancy",
+        "binary_sensor.ecobee_pink_room_sensor_occupancy",
+        "binary_sensor.ecobee_white_room_sensor_occupancy",
+        "binary_sensor.ecobee_blue_room_sensor_occupancy",
+    ),
+}
+
 # HA ClimateEntityFeature bits.
 _SINGLE, _RANGE, _FAN, _PRESET = 1, 2, 8, 16
 MODES = ("off", "heat", "cool", "auto", "heat_cool")

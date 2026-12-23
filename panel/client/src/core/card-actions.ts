@@ -1,5 +1,5 @@
 import { detail } from '../shell/runtime.ts'
-import { cardEpoch, openEpoch, tileEpoch, timerEpoch } from './card-epoch.ts'
+import { cardEpoch, homeEpoch, openEpoch, tileEpoch, timerEpoch } from './card-epoch.ts'
 
 export { cardEpoch, tileEpoch, timerEpoch }
 
@@ -44,6 +44,10 @@ export async function timerRequest(epoch: number, body: Record<string, unknown>)
   return post('timer', epoch, body, timerEpoch)
 }
 
+/** A thermostat acts from Home and from its room. What was set just before its sheet closed is sent all the same. */
+export const climateRequest = (epoch: number, body: Record<string, unknown>, place: string) =>
+  post('climate', epoch, body, () => homeEpoch(false, place))
+
 async function post<T>(
   name: string, epoch: number, body: Record<string, unknown>, current: () => number | undefined, path = './assets/card-actions',
 ): Promise<T> {
@@ -56,6 +60,6 @@ async function post<T>(
   }).catch(() => { throw new Error('unconfirmed') })
   if (!response.ok) throw new Error(errors[response.status] || 'unconfirmed')
   const result: T = await response.json()
-  if ((current !== timerEpoch && detail.get() !== sheet) || current() !== epoch) throw new Error('unconfirmed')
+  if ((current !== timerEpoch && name !== 'climate' && detail.get() !== sheet) || current() !== epoch) throw new Error('unconfirmed')
   return result
 }

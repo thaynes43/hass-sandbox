@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from typing import Any, Protocol
 
 from panel_gateway.card_context import Refused
-from panel_gateway.climate_facts import climate_choices, climate_target, number
+from panel_gateway.climate_facts import FLOORS, climate_choices, climate_target, number
 from panel_gateway.connected import VIEW_IDS
 from panel_gateway.room_power import item_key
 
@@ -35,32 +35,13 @@ class CardContext(Protocol):
     ) -> dict[str, Any]: ...
 
 
-# In popup order. Never infer a floor from a label or position in a subscription.
-_FLOORS = {
-    "climate.first_floor_ecobee": (
-        "sensor.first_floor_ecobee_temperature",
-        "sensor.first_floor_ecobee_humidity",
-        "binary_sensor.first_floor_ecobee_occupancy",
-        "binary_sensor.ecobee_mudroom_sensor_occupancy",
-        "binary_sensor.ecobee_dining_room_sensor_occupancy",
-        "binary_sensor.ecobee_study_sensor_occupancy",
-    ),
-    "climate.second_floor_ecobee": (
-        "sensor.second_floor_ecobee_temperature",
-        "sensor.second_floor_ecobee_humidity",
-        "binary_sensor.second_floor_ecobee_occupancy",
-        "binary_sensor.ecobee_pink_room_sensor_occupancy",
-        "binary_sensor.ecobee_white_room_sensor_occupancy",
-        "binary_sensor.ecobee_blue_room_sensor_occupancy",
-    ),
-}
-_BY_KEY = {(view, item_key(view, entity)): entity for view in VIEW_IDS for entity in _FLOORS}
+_BY_KEY = {(view, item_key(view, entity)): entity for view in VIEW_IDS for entity in FLOORS}
 # By operation: the service, and what its value is called there.
 _CHOICES = {
     "mode": ("set_hvac_mode", "hvac_mode"), "preset": ("set_preset_mode", "preset_mode"), "fan": ("set_fan_mode", "fan_mode"),
 }
 SERVICES = frozenset({("climate", "set_temperature"), *(("climate", service) for service, _ in _CHOICES.values())})
-TARGETS = frozenset(_FLOORS)
+TARGETS = frozenset(FLOORS)
 
 _ONE = frozenset({"heat", "cool"})
 _TWO = frozenset({"auto", "heat_cool"})
@@ -129,14 +110,6 @@ async def handle(ctx: CardContext, body: dict[str, Any], view: str = "home") -> 
         raise ValueError("rejected")
     if not ctx.valid():
         raise ValueError("unavailable")
-    if body == {"op": "read"}:
-        return {"zones": [
-            {
-                "key": item_key(view, entity),
-                "members": [item_key(view, sensor) for sensor in sensors if sensor in ctx.entities],
-            }
-            for entity, sensors in _FLOORS.items() if entity in ctx.entities
-        ]}
     op, key = body["op"], body.get("key")
     entity = _BY_KEY.get((view, key)) if type(key) is str else None
     if entity is None or entity not in ctx.entities:

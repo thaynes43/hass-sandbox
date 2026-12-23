@@ -501,8 +501,9 @@ async def test_room_temperature_grants_never_supply_home_climate_controls(author
         _, epoch = await r.display_epoch()
         await r.display_epoch(SECOND, ROOM)
         assert {_LOWER, _UPPER} <= r.gateway.upstream.subscribed
-        zones = (await r.request(epoch, raw=climate_request("read"))).json()["zones"]
-        assert [row["key"] for row in zones] == [item_key("home", entity) for entity in authorized]
+        for entity in authorized:
+            assert (await r.request(epoch, raw=ends("home", entity, low=66))).json() == {"status": "sent"}
+        r.ha.service_calls.clear()
         for entity in climate_actions.TARGETS - authorized:
             for raw in (climate_request("mode", key=item_key("home", entity), value="heat"), ends("home", entity, low=66)):
                 assert (await r.request(epoch, raw=raw)).status_code == 422
@@ -515,11 +516,7 @@ async def test_home_temperature_grants_allow_both_floors_and_preserve_bound_read
         _, epoch = await r.display_epoch()
         _, other = await r.display_epoch(SECOND)
         _, viewer = await r.display_epoch(READER)
-        raw = climate_request("read")
-        assert (await r.request(viewer, raw=raw, address=READER)).status_code == 403
-        zones = (await r.request(epoch, raw=raw)).json()["zones"]
-        assert [row["key"] for row in zones] == [item_key("home", e) for e in (_LOWER, _UPPER)]
-        assert [row["members"] for row in zones] == [[item_key("home", e)] for e in (_LOWER_SENSOR, _UPPER_SENSOR)]
+        assert (await r.request(viewer, raw=ends("home", _LOWER, low=66), address=READER)).status_code == 403
         for entity, address, opened in ((_LOWER, FIRST, epoch), (_UPPER, SECOND, other)):
             key = item_key("home", entity)
             for command in (
@@ -532,6 +529,19 @@ async def test_home_temperature_grants_allow_both_floors_and_preserve_bound_read
         assert [call["service"] for call in r.ha.service_calls] == [
             "set_hvac_mode", "set_temperature", "set_preset_mode", "set_fan_mode",
         ] * 2
+
+
+@async_test
+async def test_every_home_display_reads_which_sensors_stand_below_which_thermostat() -> None:
+    async with climate_cards(climate_actions.TARGETS) as r:
+        r.ha.states[_UPPER] = "unavailable"
+        for address, view in ((FIRST, "home"), (READER, "home"), (SECOND, ROOM)):
+            (snap,) = of_type((await r.display(address, view)).drain(), "snapshot")
+            below = {key: row["members"] for key, row in snap["model"].items() if "members" in row}
+            # Without a reading as well, so that no sensor moves when one is lost. This room has no sensors.
+            assert below == ({
+                item_key("home", _LOWER): [item_key("home", _LOWER_SENSOR)], item_key("home", _UPPER): [item_key("home", _UPPER_SENSOR)],
+            } if view == "home" else {})
 
 
 @async_test
@@ -584,9 +594,7 @@ async def test_a_slow_change_on_one_wall_never_ends_climate_on_the_other() -> No
         r.ha.hold_acks = True
         slow = await first(68)
         assert len(r.ha.service_calls) == 1
-        # The other wall opens Climate, and changes the other thermostat, while the first waits for its answer.
-        reply = await r.request(other, raw=climate_request("read"), address=SECOND)
-        assert (reply.status_code, len(reply.json()["zones"])) == (200, 2)
+        # The other wall changes the other thermostat, while the first waits for its answer.
         second = asyncio.create_task(r.request(other, raw=ends("home", _UPPER, high=72), address=SECOND))
         await settle()
         assert len(r.ha.service_calls) == 1, "one change at a time"
@@ -693,7 +701,7 @@ async def test_climate_reads_take_no_turn_and_changes_wait_for_theirs_beside_lun
         await settle()
         # One change is out, the other wall's waits for it, and neither holds back a look at either card.
         assert [call["domain"] for call in r.ha.service_calls] == ["script", "climate"]
-        for raw in (climate_request("read"), lunch_request("read"), lunch_request("settings")):
+        for raw in (lunch_request("read"), lunch_request("settings")):
             assert (await r.request(other, raw=raw, address=SECOND)).status_code == 200
         r.ha.hold_acks = False
         r.ha.release_acks()

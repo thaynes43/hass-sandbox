@@ -72,29 +72,24 @@ class _Handler:
         return cls(module.handle, fields, services, targets, shared)
 
 
-def _climate(gateway: Gateway, handler: _Handler, view_id: str) -> tuple[_Handler, frozenset[str]]:
+def _climate(gateway: Gateway, handler: _Handler, view_id: str) -> _Handler:
     # A room grant can name the same thermostat as a read-only Home tile, and the other way round.
     # Each view acts only by the exact temperature grant of its own item.
     policy = gateway.config.policy
     profile = policy.profiles.get(CONTROL_PROFILE_ID)
     view = policy.views.get(view_id)
     targets: set[str] = set()
-    sensors: set[str] = set()
     if profile is not None and view is not None and view_id in profile.views:
         for key in view.features:
             feature = policy.features[key]
-            if not isinstance(feature, ConnectedFeature) or feature.group != "climate":
-                continue
-            entity = feature.entity
-            if key != item_key(view_id, entity):
-                continue
-            if feature.kind in ("sensor", "binary_sensor"):
-                sensors.add(entity)
-            elif feature.kind == "climate" and entity in handler.targets and key + ".temperature" in profile.actions:
-                targets.add(entity)
+            if (
+                isinstance(feature, ConnectedFeature) and feature.group == feature.kind == "climate"
+                and feature.entity in handler.targets and key == item_key(view_id, feature.entity)
+                and key + ".temperature" in profile.actions
+            ):
+                targets.add(feature.entity)
     fields = {e: keys for e, keys in handler.fields.items() if e in targets}
-    handle = partial(handler.handle, view=view_id)
-    return _Handler(handle, fields, handler.services, frozenset(targets)), frozenset(targets | sensors)
+    return _Handler(partial(handler.handle, view=view_id), fields, handler.services, frozenset(targets))
 
 
 async def _body(request: Request) -> tuple[str, dict[str, Any]]:
@@ -136,11 +131,11 @@ def mount_card_actions(
         raise ValueError("unknown card")
     modules = {name: _Handler.compile(module) for name, module in handlers.items()}
     # By view: Home's sheet has both thermostats, and a room has the one that hangs there.
-    climates: dict[str, tuple[_Handler, frozenset[str]]] = {}
+    climates: dict[str, _Handler] = {}
     if "climate" in modules:
         climates = {view_id: _climate(gateway, modules["climate"], view_id) for view_id in gateway.config.policy.views}
-        modules["climate"] = climates["home"][0]
-        climates = {view_id: found for view_id, found in climates.items() if view_id == "home" or found[0].targets}
+        modules["climate"] = climates["home"]
+        climates = {view_id: found for view_id, found in climates.items() if view_id == "home" or found.targets}
     # Another wall browsing a room may have subscribed its speaker. Shared
     # subscriptions confer no rights on a Home music session.
     if "music" in modules:
@@ -213,7 +208,7 @@ def mount_card_actions(
             return _deny(422)
         if place != "home" and name != "climate":
             return _deny(422)
-        handler = viewer if calendar_view else climates[place][0] if name == "climate" and climates else modules.get(name)
+        handler = viewer if calendar_view else climates[place] if name == "climate" and climates else modules.get(name)
         if handler is None:
             return _deny(422)
         # Browsing on another device must never displace a wall's pending edit.
@@ -231,11 +226,9 @@ def mount_card_actions(
             slot = f"calendar {id(request)}"
         if single and slot in busy:
             return _deny(429)
-        sources = handler.targets if name == "music" else home | handler.targets | frozenset(handler.fields)
+        sources = handler.targets if name in {"music", "climate"} else home | handler.targets | frozenset(handler.fields)
         if calendar_view:
             sources = view_sources
-        elif name == "climate":
-            sources = climates[place][1]
         ctx = CardContext(
             upstream, generation, valid, sources, handler.fields, handler.services, handler.targets,
             _restricted=calendar_view or name in {"music", "climate"},

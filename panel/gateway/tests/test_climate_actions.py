@@ -1,7 +1,6 @@
 """Offline contract vectors for the thermostats of Home and of a room. No HA or device IO."""
 
 import asyncio
-import json
 from typing import Any
 
 import pytest
@@ -70,25 +69,9 @@ def both(low: float, high: float) -> dict[str, float]:
     return {"target_temp_low": low, "target_temp_high": high}
 
 
-def test_scoped_membership_no_labels_or_identifiers() -> None:
-    ctx = Context()
+def test_only_the_two_thermostats_and_four_services() -> None:
     assert climate.TARGETS == {"climate.first_floor_ecobee", "climate.second_floor_ecobee"}
     assert climate.SERVICES == {("climate", name) for name in ("set_temperature", "set_hvac_mode", "set_preset_mode", "set_fan_mode")}
-    first = "binary_sensor.ecobee_study_sensor_occupancy"
-    second = "sensor.second_floor_ecobee_temperature"
-    ctx.entities |= {first, second, "sensor.unrelated", "climate.unrelated"}
-    ctx.attributes[FIRST]["friendly_name"] = "private"
-    zones = ctx.send(op="read")["zones"]
-    assert zones == [
-        {"key": item_key("home", FIRST), "members": [item_key("home", first)]},
-        {"key": item_key("home", SECOND), "members": [item_key("home", second)]},
-    ]
-    assert not any(entity in json.dumps(zones) for entity in ctx.entities)
-    ctx.entities -= {FIRST}
-    assert [zone["key"] for zone in ctx.send(op="read")["zones"]] == [item_key("home", SECOND)]
-    ctx.entities = frozenset()
-    assert ctx.send(op="read") == {"zones": []}
-    assert not ctx.calls
 
 
 @pytest.mark.parametrize("value", [45, 58.5, 67.5, 80.5, 95])
@@ -196,7 +179,7 @@ def test_closed_payloads_and_no_retries() -> None:
     choice: dict[str, Any] = {"op": "fan", "key": KEY, "value": "on"}
     odd: list[Any] = [None, 1, [], {}, "x"]
     malformed: list[dict[str, Any]] = [
-        {}, {"op": "read", "key": KEY}, {"op": ["read"]}, {"op": "target"}, {"op": "range", "key": KEY, "value": "lowUp"},
+        {}, {"op": "read"}, {"op": ["read"]}, {"op": "target"}, {"op": "range", "key": KEY, "value": "lowUp"},
         *({k: v for k, v in body.items() if k != field} for body in (target, choice) for field in body),
         *({**body, field: value} for body in (target, choice) for field in ("op", "key") for value in odd),
         {**target, "mode": None}, {**target, "mode": ["heat_cool"]},
@@ -225,7 +208,6 @@ def test_nothing_goes_out_without_the_grant_or_the_link() -> None:
     ctx.entities = climate.TARGETS
     ctx.connected = False
     ctx.refuses("unavailable", **body)
-    ctx.refuses("unavailable", op="read")
 
 
 @pytest.mark.parametrize("answer", ["sent", "unconfirmed"])
