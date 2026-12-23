@@ -168,7 +168,7 @@
       {#if $versionState.updateAvailable}
         <span class="chip">Update ready</span>
       {/if}
-      {#if $route.kind === 'home' && !$themeOpen}
+      {#if $route.kind !== 'diagnostics' && !$themeOpen}
         <button
           type="button"
           class="chip"

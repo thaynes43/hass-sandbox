@@ -5,7 +5,7 @@ its forecasts and ``sun.sun``, so a display only prints it:
 
 - today's low and high cover what was measured earlier today, not only the hours left
 - an amount of rain in words, for a source that reports no chance of it
-- the next hours, the wind and the forecast's credit, for the weather sheet
+- the next hours, the wind, the air pressure and the forecast's credit, for the weather sheet
 - whether it is night, so a clear or partly cloudy sky gets a moon
 - when the source last answered, once that is too long ago to pass for current
 """
@@ -21,11 +21,14 @@ from panel_gateway.forecast import Row, number
 SUN = "sun.sun"
 _SUN_FIELDS = ("next_rising", "next_setting")
 # Read for the words below. They never enter the shared policy projection.
-FIELDS = frozenset({"temperature", "wind_speed", "wind_bearing", "wind_speed_unit", "precipitation_unit", "attribution"})
+FIELDS = frozenset({
+    "temperature", "wind_speed", "wind_bearing", "wind_speed_unit", "pressure", "pressure_unit", "precipitation_unit", "attribution",
+})
 
 _ZONE = ZoneInfo("America/New_York")
 _WIND_UNITS = frozenset({"mph", "km/h", "m/s", "kn", "ft/s"})
-_COMPASS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+_COMPASS = ("N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW")
+_PRESSURE = {"inHg": 2, "hPa": 0, "mbar": 0, "mmHg": 0}  # decimals
 _NIGHT = {"sunny": "clear-night", "partlycloudy": "partlycloudy-night"}
 # met.no is read about once an hour: every 57 minutes at the house, 55 to 64 by design. One
 # refresh without an answer is common and harmless. After three hours at least two are missing.
@@ -50,8 +53,15 @@ def wind_words(attributes: Mapping[str, object]) -> str | None:
     if not round(speed):
         return "Calm"
     bearing = number(attributes.get("wind_bearing"), 0, 360)
-    origin = "" if bearing is None else f" {_COMPASS[round(bearing / 45) % 8]}"
+    origin = "" if bearing is None else f" {_COMPASS[round(bearing / 22.5) % 16]}"
     return f"Wind {round(speed)} {unit}{origin}"
+
+
+def air_words(attributes: Mapping[str, object]) -> str | None:
+    """``Wind 6 mph SSE · Pressure 30.43 inHg``, or as much of it as is reported."""
+    pressure, unit = number(attributes.get("pressure"), 0, 2000), attributes.get("pressure_unit")
+    weight = f"Pressure {pressure:.{_PRESSURE[unit]}f} {unit}" if pressure and isinstance(unit, str) and unit in _PRESSURE else None
+    return " · ".join(filter(None, (wind_words(attributes), weight))) or None
 
 
 def sun_row(seen: Row | None, event: object) -> Row | None:
@@ -109,7 +119,7 @@ def old_words(hourly: list[Row] | None, updated: float | None, now: datetime) ->
 
 
 def hour_rows(rows: list[Row], unit: object, sun: Mapping[str, object]) -> list[Row]:
-    """The hours ahead, each named in house time and with the night sky after dark."""
+    """The hours ahead, each named in house time, midnight with its new day, and with the night sky after dark."""
     rising, setting = (_instant(sun.get(key)) for key in _SUN_FIELDS)
     hours: list[Row] = []
     for row in rows:
@@ -123,9 +133,10 @@ def hour_rows(rows: list[Row], unit: object, sun: Mapping[str, object]) -> list[
         chance = row["precipitation"]
         words = (f"{round(chance)}%" if chance else None) if isinstance(chance, (int, float)) else amount_words(
             row.get("amount"), unit, condition, hourly=True)
+        local = datetime.fromtimestamp(at / 1000, _ZONE)
         hours.append({
             "at": at,
-            "hour": datetime.fromtimestamp(at / 1000, _ZONE).strftime("%-I %p"),
+            "hour": local.strftime("%-I %p" if local.hour else "%a %-I %p"),
             "condition": condition,
             "temperature": row["temperature"],
             **({"precipitation": words} if words else {}),
@@ -148,6 +159,10 @@ class HomeWeather:
         elif date != today:
             return None
         return low, high
+
+    def observe(self, entity: str, current: object, now: datetime) -> None:
+        """Take a reading while no display has Home open, so today's range has no gap."""
+        self._measured(entity, current, now.astimezone(_ZONE).date().isoformat())
 
     def overlay(
         self,
@@ -182,9 +197,9 @@ class HomeWeather:
         more: Row = {}
         if hourly:
             more["hours"] = hour_rows(hourly, unit, sun)
-        wind = wind_words(attributes)
-        if wind:
-            more["wind"] = wind
+        air = air_words(attributes)
+        if air:
+            more["air"] = air
         credit = attributes.get("attribution")
         if isinstance(credit, str) and "met.no" in credit:
             more["source"] = "Forecast: MET Norway"  # its licence asks for a credit

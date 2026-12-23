@@ -242,7 +242,7 @@ test('More info names the board\'s connection in words, and never the publisher\
   assert.deepEqual([lost.title, lost.value, lost.tone], ['Board connection', 'Unavailable', 'na'])
   const image = parseEntry('board_002', raw({ kind: 'image', boardFrame: undefined }), HOME)
   assert.ok(image)
-  assert.equal(boardFact(image), image)
+  assert.deepEqual(boardFact(image), { ...image, label: 'Last changed' })
 })
 
 test('the grid has 132 cells in order: one character each, and a colour in place of its letter', async () => {

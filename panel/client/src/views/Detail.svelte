@@ -152,7 +152,7 @@
       {#if alternate && $view.byGroup[alternate.group]?.length}
         <button type="button" class="chip" data-testid="switch-time" onclick={() => detail.set(alternate)}>{alternate.title}</button>
       {/if}
-      {#if !$detail?.key && !['movies', 'photos', 'notifications', 'countdown', 'timers', 'health', 'board', 'calendar', 'garage', 'locks', 'weather', 'music'].includes(homeGroup ?? '')}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
+      {#if !$detail?.key && !homeGroup}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
     </div>
   {/if}
   {#if PhotoSettings && photoLive && epoch}
@@ -262,9 +262,8 @@
       display: none;
     }
 
-    /* Center single readings and short access lists. Keep longer lists scrollable. */
-    .room > .detail:has(> .sheets.single),
-    .home > .detail:has(> .access-sheets) {
+    /* Center single readings. Keep longer lists scrollable. */
+    .room > .detail:has(> .sheets.single) {
       height: fit-content;
       max-height: calc(100% - 96px);
       margin: auto;
@@ -275,9 +274,7 @@
     .room .sheets.single,
     .home > .detail > .access-sheets { flex: 0 1 auto; }
 
-    .home > .detail:has(> .access-sheets.single) { max-width: 760px; }
-
-    .home > .detail:has(> .access-sheets[data-group='garage']) { max-width: 75vw; }
+    .access-symbol svg { width: 2.8em; height: 2.8em; }
 
     .room .detail:has(> .sheets.single) h1 { font-size: clamp(20px, 1.5vw, 24px); }
 
