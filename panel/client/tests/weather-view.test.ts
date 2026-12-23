@@ -7,6 +7,7 @@ import { keyStep } from '../src/core/notice-view.ts'
 import { ReadOnlyPanelSession } from '../src/core/session.ts'
 import { staleNotice } from '../src/core/status.ts'
 import { attributeRows } from '../src/core/attribute-rows.ts'
+import { forecastSections } from '../src/core/forecast-words.ts'
 import { weatherMore } from '../src/core/weather-more.ts'
 import { describe, readView, type Entry } from '../src/core/view-model.ts'
 import {
@@ -14,7 +15,6 @@ import {
   civilToday,
   conditionName,
   forecastDays,
-  forecastSections,
   planGlance,
   weatherIcon,
   weatherReading,
@@ -65,8 +65,11 @@ test('the civil day is read in New York, not in the device zone', () => {
   assert.equal(civilToday(Number.POSITIVE_INFINITY), null)
 })
 
+/** The days with the longer words only the sheets show. */
+const sheetDays = (weather: Entry) => forecastSections([weather], NOON)[0].days
+
 test('a week of days keeps its dates, names, values and order', () => {
-  const days = forecastDays(entry('w', { forecast: WEEK.map((date) => day(date)) }), NOON)
+  const days = sheetDays(entry('w', { forecast: WEEK.map((date) => day(date)) }))
   assert.deepEqual(days.map(({ date }) => date), WEEK)
   assert.deepEqual(days.map(({ short }) => short), ['Today', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'])
   assert.deepEqual(days.slice(0, 3).map(({ name }) => name), ['Today', 'Tomorrow', 'Wednesday'])
@@ -75,11 +78,11 @@ test('a week of days keeps its dates, names, values and order', () => {
     { condition: days[0].condition, high: days[0].high, low: days[0].low, precipitation: days[0].precipitation },
     { condition: 'Rainy', high: '64°', low: '47°', precipitation: '40%' },
   )
-  assert.equal(days[0].summary, 'Today, Mar 10: Rainy, high 64°, low 47°, 40% chance of precipitation')
+  assert.equal(days[0].said, 'Rainy, high 64°, low 47°, 40% chance of precipitation')
 })
 
 test('missing values stay missing and are never filled in', () => {
-  const [bare, dry, odd] = forecastDays(
+  const [bare, dry, odd] = sheetDays(
     entry('w', {
       forecast: [
         day('2031-03-10', { condition: '', high: null, low: null, precipitation: null }),
@@ -87,21 +90,20 @@ test('missing values stay missing and are never filled in', () => {
         { date: '2031-03-12', condition: 5, high: '70', low: Number.NaN, precipitation: 140 },
       ],
     }),
-    NOON,
   )
   assert.deepEqual(
     [bare.condition, bare.high, bare.low, bare.precipitation, bare.range],
     [null, null, null, null, undefined],
   )
-  assert.equal(bare.summary, 'Today, Mar 10: no forecast values reported')
+  assert.equal(bare.said, 'no forecast values reported')
   assert.deepEqual([dry.high, dry.low, dry.precipitation], ['0°', '-13°', null])
-  assert.match(dry.summary, /, 0% chance of precipitation$/)
+  assert.equal(dry.said, 'Sunny, high 0°, low -13°, 0% chance of precipitation')
   assert.deepEqual([odd.condition, odd.high, odd.low, odd.precipitation], [null, null, null, null])
 })
 
 test('temperatures carry a degree sign and never a guessed scale', () => {
-  const days = forecastDays(entry('w', { forecast: [day('2031-03-10')] }), NOON)
-  assert.doesNotMatch(`${days[0].high}${days[0].low}${days[0].summary}`, /[CF]\b|Fahrenheit|Celsius/)
+  const days = sheetDays(entry('w', { forecast: [day('2031-03-10')] }))
+  assert.doesNotMatch(`${days[0].high}${days[0].low}${days[0].said}`, /[CF]\b|Fahrenheit|Celsius/)
   const [none] = forecastSections([entry('w', { forecast: [day('2031-03-10')] })], NOON)
   assert.equal(none.days[0].high, '64°')
   const [named] = forecastSections(
@@ -147,9 +149,10 @@ test('the daily rows use each source scale while calendar summaries stay unchang
   ] as const) {
     const entries = readView('home', { w: entry('w', { attributes, forecast: [day(WEEK[0])] }) }).entries
     const [section] = forecastSections(entries, NOON)
-    const [today] = section.days
+    const [{ name, monthDay, said, ...today }] = section.days
+    assert.deepEqual([name, monthDay], ['Today', 'Mar 10'])
     assert.deepEqual([today.high, today.low], [`64${suffix}`, `47${suffix}`])
-    assert.equal(today.summary, 'Today, Mar 10: Rainy, high 64°, low 47°, 40% chance of precipitation')
+    assert.equal(said, 'Rainy, high 64°, low 47°, 40% chance of precipitation')
     assert.deepEqual(planGlance(entries, 0, NOON).cells[0].day, today)
   }
 })
@@ -220,7 +223,7 @@ test('the smallest Home place fits current conditions and one day', () => {
   }
 })
 
-test('roomier places list more days, and the lead place five days', () => {
+test('roomier places list more days, and a large place shows the conditions large', () => {
   const sensor = entry('s', { kind: 'sensor', state: '12', attributes: {} })
   const entries = [sensor, entry('w', { forecast: WEEK.map((date) => day(date)) })]
   const four = planGlance(entries, 1, NOON)
@@ -231,6 +234,13 @@ test('roomier places list more days, and the lead place five days', () => {
   const hero = planGlance(entries, 0, NOON)
   assert.equal(hero.hero, true)
   assert.deepEqual(hero.cells.map(({ id }) => id), ['day:2031-03-10', 'day:2031-03-11', 'day:2031-03-12', 'day:2031-03-13', 'day:2031-03-14'])
+
+  // Arranged into another large place, the card keeps its large layout and adds a day.
+  for (const place of [8, 10]) {
+    const large = planGlance(entries, place, NOON)
+    assert.equal(large.hero, true, `place ${place}`)
+    assert.deepEqual(large.cells.map(({ id }) => id), WEEK.slice(0, 6).map((date) => `day:${date}`))
+  }
 
   // A short forecast leaves its spare rows to the group's other readings.
   const short = planGlance([sensor, entry('w', { forecast: [day('2031-03-10')] })], 1, NOON)
@@ -295,24 +305,24 @@ test('an amount in words stands in for a chance the source never sends', () => {
   const rows = [day(WEEK[0], { precipitation: null, amount: '0.6 in' }), day(WEEK[1], { precipitation: 30, amount: '0.6 in' }),
     day(WEEK[2], { precipitation: null, amount: 0.6 as unknown as string }), day(WEEK[3], { precipitation: null, amount: 'x'.repeat(13) })]
   const [w] = readView('home', { w: entry('w', { forecast: rows }) }).entries
-  const days = forecastDays(w, NOON)
+  const days = sheetDays(w)
   assert.deepEqual(days.map(({ precipitation }) => precipitation), ['0.6 in', '30%', null, null])
-  assert.match(days[0].summary, /, 0\.6 in precipitation$/)
-  assert.match(days[1].summary, /, 30% chance of precipitation$/)
+  assert.match(days[0].said, /, 0\.6 in precipitation$/)
+  assert.match(days[1].said, /, 30% chance of precipitation$/)
 })
 
 test('the sheet adds only well-formed hours that are not over', () => {
   const hour = (n: number, more: object = {}) => ({ at: NOON + n * 3_600_000, hour: '1 PM', condition: 'rainy', temperature: 40.4, ...more })
   const read = (more: unknown) => weatherMore(readView('home', { w: { ...entry('w'), more } }).entries[0], NOON)
-  const { hours, wind, source: credit } = read({
-    wind: 'Wind 8 mph NW', source: 'Forecast: MET Norway',
-    hours: [hour(-1), hour(-0.5), hour(0.5, { precipitation: '0.05 in' }), hour(2, { temperature: '40' }), hour(3, { hour: 7 }), null, 'x', hour(4, { precipitation: 5 }), hour(5, { at: 'soon' })],
+  const { hours, air, source: credit } = read({
+    air: 'Wind 8 mph NW · Pressure 30.43 inHg', source: 'Forecast: MET Norway',
+    hours: [hour(-1), hour(-0.5, { hour: 'Thu 12 AM' }), hour(0.5, { precipitation: '0.05 in' }), hour(2, { temperature: '40' }), hour(3, { hour: 7 }), null, 'x', hour(4, { precipitation: 5 }), hour(5, { at: 'soon' })],
   })
-  assert.deepEqual([wind, credit], ['Wind 8 mph NW', 'Forecast: MET Norway'])
+  assert.deepEqual([air, credit], ['Wind 8 mph NW · Pressure 30.43 inHg', 'Forecast: MET Norway'])
   assert.deepEqual(hours.map((row) => [(row.at - NOON) / 3_600_000, row.precipitation]), [[-0.5, undefined], [0.5, '0.05 in']])
   assert.equal(read({ hours: Array.from({ length: 40 }, (_, n) => hour(n)) }).hours.length, 24)
-  for (const more of [undefined, null, 5, 'text', [], { hours: {}, wind: 5, source: 'x'.repeat(41) }]) {
-    assert.deepEqual(read(more), { hours: [], wind: '', source: '' })
+  for (const more of [undefined, null, 5, 'text', [], { hours: {}, air: 5, source: 'x'.repeat(41) }]) {
+    assert.deepEqual(read(more), { hours: [], air: '', source: '' })
   }
 })
 
@@ -389,6 +399,13 @@ test('a held weather snapshot retains its units and outage notice until the repl
 const root = new URL('../', import.meta.url)
 const source = (file: string): string => readFileSync(new URL(file, root), 'utf8')
 
+test('the long words load with the sheets, never with Home', () => {
+  const read = (file: string) => readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8')
+  for (const file of ['core/weather-view.ts', 'views/WeatherGlance.svelte', 'views/GroupCard.svelte']) {
+    assert.doesNotMatch(read(file), /forecast-words|weather-more/, file)
+  }
+})
+
 test('the approved conditions have distinct local outlines in current and daily weather', () => {
   const { sprite } = iconBuild(source('src/shell/Icon.svelte'))
   const paths = new Map([...sprite.matchAll(/<path id="icon-([a-z-]+)" d="([^"]+)"\/>/g)].map((m) => [m[1], m[2]]))
@@ -450,7 +467,10 @@ test('the glance keeps icons and words inside the card button and the detail kee
   assert.match(glance, /data-testid="entry-\{cell\.entry\.key\}"/)
   assert.doesNotMatch(glance, /onclick|href|tabindex|role=/)
   assert.match(glance, /now, plan/)
-  assert.ok(source('src/views/GroupCard.svelte').includes('planGlance(entries, place, $now)'))
+  const card = source('src/views/GroupCard.svelte')
+  assert.ok(card.includes('planGlance(entries, place, $now)'))
+  // The large style and the large layout never disagree about a place.
+  assert.ok(card.includes('class:hero={weather?.hero}'))
 
   const detail = source('src/views/WeatherDetail.svelte')
   assert.match(detail, /data-testid="weather-detail"/)

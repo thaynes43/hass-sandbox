@@ -480,8 +480,8 @@ supplies an entity ID, upstream URL or service name.
 - The same weather item may carry `night` and `more`. `night` is set while
   `sun.sun` is below the horizon. The gateway reads that entity only while a
   display has Home open; it needs no binding, and without it nothing is said
-  about night. `more` holds up to 24 hours ahead, the wind and the forecast's
-  credit, all in words, from a second forecast subscription and the entity's
+  about night. `more` holds up to 24 hours ahead, the wind, the air pressure and
+  the forecast's credit, all in words, from a second forecast subscription and the entity's
   own attributes. Those attributes never enter the shared projection.
 - The sun and the hours are extras with a subscription each. HA may refuse,
   omit or never answer either one: Home still goes live at once, and the

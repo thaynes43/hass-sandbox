@@ -92,7 +92,7 @@
 
   const weather = $derived(group === 'weather' ? planGlance(entries, place, $now) : null)
   // A small weather card has no other line for its age. The large one says it beside the temperature.
-  const old = $derived(place && !mode ? weather?.primary?.old : undefined)
+  const old = $derived(mode || weather?.hero ? undefined : weather?.primary?.old)
   const badge = $derived(group === 'weather'
     ? weatherIcon(weather?.primary?.state, weather?.primary?.night)
     : doors.some((door) => door.state === 'open') ? 'garage-open'
@@ -232,7 +232,7 @@
 <button
   type="button"
   class="card group {group === 'locks' ? surface(counts[0]?.flag, counts[0]?.status) : ''}"
-  class:hero={place === 0 && group === 'weather'}
+  class:hero={weather?.hero}
   class:schedule-ready={!!schedule}
   class:shared={playbackNote !== undefined}
   class:brief={facts && room < 3}

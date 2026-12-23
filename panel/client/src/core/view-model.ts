@@ -112,7 +112,7 @@ export interface Entry {
   night?: boolean
   /** When the source last answered, such as Updated 6 AM, once that is too long ago to be current. */
   old?: string
-  /** The hours ahead, the wind and the credit, checked by the weather sheet that shows them. */
+  /** The hours ahead, the wind and pressure, and the credit, checked by the weather sheet that shows them. */
   more?: unknown
   notices?: readonly Notice[]
   /** True while the publisher reports its Home rotation as paused. Read only beside a valid list. */
