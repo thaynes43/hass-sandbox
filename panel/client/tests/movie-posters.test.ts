@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict'
+import { afterEach, beforeEach, mock, test } from 'node:test'
+import { posterQueue } from '../src/core/movie-posters.ts'
+
+beforeEach(() => mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 }))
+afterEach(() => mock.timers.reset())
+const settle = () => new Promise(resolve => setImmediate(resolve))
+
+function shelf() {
+  const queue = posterQueue(Date.now)
+  const starts: string[] = []
+  const releases: ((loaded: boolean) => void)[] = []
+  function request(path: string) {
+    const owner = new globalThis.AbortController()
+    queue(path, owner.signal, () => new Promise<boolean>(resolve => {
+      starts.push(path)
+      releases.push(resolve)
+    }))
+    return owner
+  }
+  const owners = Array.from({ length: 14 }, (_, index) => request(String(index)))
+  return { request, starts, releases, owners }
+}
+
+test('two full visible rails never start more than eight concurrent posters even after refill', async () => {
+  const { starts, releases } = shelf()
+  assert.deepEqual(starts, ['0', '1', '2', '3', '4', '5', '6', '7'])
+  mock.timers.tick(10_000)
+  assert.equal(starts.length, 8)
+  releases[0](true)
+  await settle()
+  assert.deepEqual(starts.slice(8), ['8'])
+  releases[1](false)
+  await settle()
+  assert.deepEqual(starts.slice(8), ['8', '9'])
+})
+
+test('only still-visible posters consume the next gateway credits, and leaving cancels the wait', async () => {
+  const { starts, releases, owners } = shelf()
+  for (const done of releases) done(true)
+  await settle()
+  owners[8].abort()
+  mock.timers.tick(999)
+  assert.equal(starts.length, 8)
+  mock.timers.tick(1)
+  assert.deepEqual(starts.slice(8), ['9'])
+  for (const owner of owners) owner.abort()
+  mock.timers.tick(15_000)
+  assert.equal(starts.length, 9)
+})
+
+test('Back can revisit successful revisions while cold requests and failed revisions wait', async () => {
+  const { starts, releases, owners, request } = shelf()
+  owners.slice(8).forEach(owner => owner.abort())
+  releases[0](false)
+  releases[1](true)
+  await settle()
+  request('0')
+  request('1')
+  assert.deepEqual(starts.slice(8), ['1'])
+  mock.timers.tick(1000)
+  assert.deepEqual(starts.slice(8), ['1', '0'])
+})

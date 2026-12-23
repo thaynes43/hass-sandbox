@@ -172,6 +172,7 @@ export interface DetailTarget {
   title: string
   group?: string
   boardInfo?: boolean
+  movie?: import('../core/movie-title.ts').MoviePick
   key?: string
   keys?: readonly string[]
 }

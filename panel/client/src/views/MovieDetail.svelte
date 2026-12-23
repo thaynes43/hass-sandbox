@@ -4,17 +4,19 @@
   import { ago, daysLeft, failure, listMark, movieRequests, showDay, titleOf, withExtra, type MovieExtra, type MovieLists, type Write } from '../core/movie-actions.ts'
   import { chosenTitle, isPicked, pickOf, titleFacts, type MoviePick } from '../core/movie-title.ts'
   import { movieMeta, movieShelves, type MovieEntry, type MovieRow } from '../core/movie-view.ts'
+  import { posterQueue } from '../core/movie-posters.ts'
   import FactCard from './FactCard.svelte'
   import Poster from './Poster.svelte'
   import Icon from '../shell/Icon.svelte'
 
-  let { entries, now }: { entries: readonly MovieEntry[]; now: number } = $props()
+  let { entries, now, initial }: { entries: readonly MovieEntry[]; now: number; initial?: MoviePick } = $props()
+  const queue = posterQueue()
   const lists: Record<string, globalThis.HTMLDivElement> = {}
   const shelves = $derived(movieShelves(entries))
   const illustrated = $derived(shelves.some(shelf => shelf.rows?.some(row => row.art)))
   // Only which title is open is kept. Its facts are read from the live rows, so a
   // refresh updates them, and a title that leaves the list is no longer shown.
-  let pick = $state.raw<MoviePick | null>(null)
+  let pick = $state.raw<MoviePick | null>(untrack(() => initial ?? null))
   const chosen = $derived(pick && chosenTitle(entries, pick))
   let sheet: globalThis.HTMLDivElement
 
@@ -47,6 +49,14 @@
       untrack(() => void read())
     })
     onMount(() => () => requests?.close())
+  }
+
+  onMount(() => {
+    if (pick && document.activeElement?.id === 'detail-back') focusBack()
+  })
+
+  function focusBack() {
+    sheet.querySelector<globalThis.HTMLButtonElement>('.back')?.focus({ preventScroll: true })
   }
 
   async function read() {
@@ -91,7 +101,7 @@
   }
 
   async function write(op: Write, key?: string, on?: boolean) {
-    if (!requests || pending) return
+    if (!requests || pending || !can(op)) return
     const was = pick
     pending = op
     asking = false
@@ -118,7 +128,7 @@
     note = ''
     await tick()
     sheet.scrollTop = 0
-    sheet.querySelector<globalThis.HTMLButtonElement>('.back')?.focus({ preventScroll: true })
+    focusBack()
   }
 
   async function close() {
@@ -154,7 +164,9 @@
         {#each held.hidden as title, index (index)}
           <div class="gone">
             <span>{title.title}{#if title.year}<span class="muted"> · {title.year}</span>{/if}</span>
-            <button type="button" class="chip" aria-label="Restore {title.title}" disabled={!!pending} onclick={() => write('restore', title.key)}><Icon name="undo" />Restore</button>
+            {#if can('restore')}
+              <button type="button" class="chip" aria-label="Restore {title.title}" disabled={!!pending} onclick={() => write('restore', title.key)}><Icon name="undo" />Restore</button>
+            {/if}
           </div>
         {/each}
       </section>
@@ -165,7 +177,7 @@
       <button type="button" class="chip back" data-testid="movie-back" onclick={close}><Icon name="back" />Back to titles</button>
       {#if chosen.row && facts}
         <div class="about" class:pictured={!!chosen.row.art}>
-          {#if chosen.row.art}<Poster revision={chosen.row.art} />{/if}
+          {#if chosen.row.art}<Poster {queue} revision={chosen.row.art} title={chosen.row.title} />{/if}
           <div class="words">
             <h2>{chosen.row.title}</h2>
             <p class="muted">{chosen.shelf}</p>
@@ -184,16 +196,20 @@
             {#if interactive && wanted && loading && !more}<p class="muted" role="status">Loading details…</p>
             {:else if interactive && missing && !more}<p class="muted" role="status">{missing}</p>{/if}
             {#if facts.showing && !more && !(wanted && loading)}<p>A local theater lists showtimes. The times are not available on this display.</p>{/if}
-            {#if interactive && mine}
+            {#if interactive && mine && (can('like') || can('dismiss'))}
               <div class="tools">
-                {#if asking}
+                {#if asking && can('dismiss')}
                   <span>Dismiss this title?</span>
                   <!-- Keep comes first: a double tap on Dismiss must not land on the second one. -->
                   <button type="button" class="chip" data-testid="movie-keep" onclick={() => asking = false}>Keep</button>
                   <button type="button" class="chip fail" data-testid="movie-dismiss-yes" disabled={!!pending} onclick={() => write('dismiss', mine.key)}>Dismiss</button>
                 {:else}
-                  <button type="button" class="chip" data-testid="movie-like" aria-pressed={mine.liked} disabled={!!pending} onclick={() => write('like', mine.key, !mine.liked)}>{#if mine.liked}<Icon name="check" />Liked{:else}Like{/if}</button>
-                  <button type="button" class="chip" data-testid="movie-dismiss" disabled={!!pending} onclick={ask}>Dismiss</button>
+                  {#if can('like')}
+                    <button type="button" class="chip" data-testid="movie-like" aria-pressed={mine.liked} disabled={!!pending} onclick={() => write('like', mine.key, !mine.liked)}>{#if mine.liked}<Icon name="check" />Liked{:else}Like{/if}</button>
+                  {/if}
+                  {#if can('dismiss')}
+                    <button type="button" class="chip" data-testid="movie-dismiss" disabled={!!pending} onclick={ask}>Dismiss</button>
+                  {/if}
                 {/if}
               </div>
             {/if}
@@ -228,7 +244,7 @@
       <section class="card" aria-label={shelf.label}>
         <div class="shelfhead">
           <h2>{shelf.label}{#if shelf.rows?.length} <span class="muted">{shelf.rows.length}</span>{/if}</h2>
-          {#if illustrated && (shelf.rows?.length ?? 0) > 5}
+          {#if illustrated && (shelf.rows?.length ?? 0) > 7}
             {#each [-1, 1] as direction (direction)}
               <button type="button" aria-label={(direction < 0 ? 'Previous ' : 'Next ') + shelf.label}
                 onclick={() => lists[shelf.id].scrollBy({ left: direction * lists[shelf.id].clientWidth })}>
@@ -240,8 +256,11 @@
         <div class="films" bind:this={lists[shelf.id]} data-testid="movie-shelf-{shelf.id}">
           {#each shelf.rows ?? [] as row, index (index)}
             <button type="button" class="film" aria-pressed={isPicked(row, chosen)} onclick={() => open(row)}>
-              {#if row.art}<Poster revision={row.art} />{/if}
+              {#if illustrated}<Poster {queue} revision={row.art} title={row.title} />{/if}
               <span data-testid="movie-row">{row.title}</span>
+              {#if interactive && titleOf(held, row)?.liked}
+                <span class="liked" role="img" aria-label="Liked">♥</span>
+              {/if}
               <span class="muted">{movieMeta(row)}</span>
             </button>
           {:else}
@@ -272,8 +291,9 @@
   section { display: flex; flex-direction: column; gap: 12px; }
   .films, .illustrated, .open { overflow: auto; }
   .film {
-    font: var(--label);
-    padding-bottom: 12px;
+    position: relative;
+    font: 500 clamp(15px, 1.7vh, 19px)/1.18 var(--font);
+    padding: 6px;
     overflow-wrap: anywhere;
   }
   button.film { display: block; width: 100%; }
@@ -284,7 +304,11 @@
   }
   .film[aria-pressed='true'] > .muted { color: inherit; }
   .film > span { display: block; }
-  .film > .muted { font: var(--detail); }
+  .film > .muted { font-size: .89em; font-weight: 400; margin-top: 3px; }
+  .film > .liked { position: absolute; top: 6px; right: 6px; color: var(--on-selected); background: var(--selected); padding: 4px 7px; border-radius: var(--pill); }
+  .movies:not(.illustrated) .film { padding-right: 32px; }
+  .movies:not(.illustrated) .catalog section { min-height: 0; }
+  .movies:not(.illustrated).open .films { max-height: 52vh; }
   .stack > :global(*) { flex: none; }
 
   .shelfhead { display: flex; gap: var(--gap); align-items: center; }
@@ -304,7 +328,7 @@
   .dayhead { justify-content: flex-start; }
   .back { align-self: flex-start; background: var(--high); }
   .about { display: grid; gap: 20px; }
-  .pictured { grid-template-columns: minmax(110px, 20%) minmax(0, 1fr); }
+  .pictured { grid-template-columns: clamp(105px, 16vh, 185px) minmax(0, 1fr); --poster-height: clamp(157px, 24vh, 278px); }
   .words { display: flex; flex-direction: column; gap: 10px; overflow-wrap: anywhere; }
   .words h2 { flex: none; }
   .ratings { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -313,17 +337,30 @@
   .illustrated, .open { display: block; }
   .illustrated .catalog { display: grid; grid-template: none / minmax(0, 1fr); }
   .illustrated .stack, .open .stack { margin-top: var(--gap); }
+  .illustrated .catalog section { padding: 7px 12px 10px; gap: 4px; }
+  .illustrated .shelfhead button { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
   .illustrated .films {
+    scrollbar-width: thin;
     display: grid;
     grid-auto-flow: column;
     gap: var(--gap);
-    grid-auto-columns: calc((100% - 4 * var(--gap)) / 5);
+    grid-auto-columns: calc((100% - 6 * var(--gap)) / 7);
     scroll-snap-type: x mandatory;
     overscroll-behavior-x: contain;
   }
-  .illustrated .film { scroll-snap-align: start; align-self: start; }
+  .illustrated .film { scroll-snap-align: start; text-align: center; border-radius: 10px; }
+  .illustrated button.film { display: flex; flex-direction: column; align-items: stretch; }
+  .illustrated [data-testid="movie-row"] {
+    display: -webkit-box;
+    -webkit-line-clamp: 2; line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .illustrated p.film { grid-column: 1 / span 7; min-height: 0; text-align: left; }
   @media (max-height: 800px) {
-    .illustrated .catalog section { padding: 8px 14px; gap: 6px; }
-    .illustrated .film { font-size: 17px; line-height: 1.1; }
+    .illustrated .catalog section { padding: 4px 8px 8px; gap: 0; }
+    .illustrated .film { padding: 4px; }
+    .movies .chosen { padding: 14px; }
+    .words { gap: 6px; }
   }
 </style>
