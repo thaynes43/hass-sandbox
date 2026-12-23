@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { gzipSync } from 'node:zlib'
-import { checkBundle, checkIndependent } from '../scripts/check-bundle.mjs'
+import { acceptedSizes, checkBundle, checkIndependent } from '../scripts/check-bundle.mjs'
 
 function fixture(t) {
   const directory = mkdtempSync(join(tmpdir(), 'panel-bundle-'))
@@ -373,6 +373,28 @@ test('the packaged override cannot bypass the Home or navigation transfer limits
   assert.throws(check, /On-demand bundle total is .*limit 150000/)
   write('assets/other.bin', randomBytes(155_000))
   assert.throws(check, /Bundle total is .*limit 150000/)
+})
+
+test('a dated exception accepts named sizes until its last day, and nothing beyond them', (t) => {
+  const exception = {
+    issue: 'https://github.com/owner/repo/issues/1', from: '2030-01-01', until: '2030-01-15', accepted: { homeJs: 70_000, package: 200_000 },
+  }
+  const directory = fixture(t)
+  writeFileSync(join(directory, 'assets', 'large.js'), randomBytes(65_000))
+  const accepted = acceptedSizes(exception, '2030-01-15')
+  assert.throws(() => checkBundle(directory), /Bundle js is .*limit 60000/)
+  const { excused } = checkBundle(directory, { accepted })
+  assert.equal(excused.length, 1)
+  assert.match(excused[0], /Bundle js is \d+ bytes gzip \(limit 60000\), accepted up to 70000/)
+  assert.throws(() => checkBundle(directory, { accepted: acceptedSizes(exception, '2030-01-16') }), /Bundle js is/, 'it ends by itself')
+  assert.throws(() => checkBundle(directory, { accepted: { homeJs: 65_000 } }), /Bundle js is/, 'an accepted size may not grow')
+  // Styles, one load of Home and every other load keep their limits.
+  writeFileSync(join(directory, 'assets', 'large.css'), randomBytes(17_000))
+  assert.throws(() => checkBundle(directory, { accepted }), /Bundle css is/)
+  for (const wrong of [undefined, {}, { ...exception, issue: 'later' }, { ...exception, until: undefined }, { ...exception, until: '2029-01-01' },
+    { ...exception, accepted: { css: 1 } }, { ...exception, accepted: { homeJs: '70000' } }]) {
+    assert.throws(() => acceptedSizes(wrong, '2030-01-02'), /Invalid size exception/)
+  }
 })
 
 test('rejects invalid packaged limits', (t) => {
