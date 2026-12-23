@@ -17,6 +17,8 @@ from typing import TYPE_CHECKING, Any
 
 from panel_gateway.photo_config import photo_config, validate_config
 from panel_gateway.photo_reference import (
+    PHOTO_OPTIONS_KEY,
+    PHOTO_PICKER,
     PHOTO_REACH,
     nearby_photo,
     photo_album,
@@ -167,6 +169,13 @@ class PhotoSettings:
             if target is None:
                 raise ValueError("conflict")  # moved out of reach, or from an album that has gone
             payload = {"image": target.rsplit("/", 1)[1]}
+            if album and target != before and PHOTO_OPTIONS_KEY not in upstream.attributes.get(PHOTO_PICKER, {}):
+                # Counted names can hold a photo that failed to download. The frame's own step skips it.
+                paths, place = album
+                if target == paths[(place + 1) % len(paths)]:
+                    op = "next"
+                elif target == paths[place - 1]:
+                    op = "previous"
 
         def shown() -> bool:
             if (upstream.states.get(VIEWER) == "paused") != hold:
@@ -179,7 +188,7 @@ class PhotoSettings:
 
         commands: list[tuple[str, dict[str, Any]]] = [("toggle_pause", {})] if paused != hold else []
         if op in {"next", "previous"} or (op == "show" and target != before):
-            commands.append(("select" if op == "show" else op, payload))
+            commands.append(("select", payload) if op == "show" else (op, {}))
         if not commands:
             return {}
         self._admit()

@@ -287,6 +287,7 @@ async function photoEditor(wall) {
     const request = route.request()
     requests.push({ method: request.method(), epoch: request.headers()['x-panel-epoch'] })
     if (request.method() === 'GET') {
+      if (posts.length) await new Promise(resolve => setTimeout(resolve, 300))
       await route.fulfill(requests.length === 1
         ? { status: 503, headers: { 'Cache-Control': 'no-store' }, body: '' }
         : { status: 200, contentType: 'application/json', headers: { 'Cache-Control': 'no-store' }, body: JSON.stringify(synthetic) })
@@ -328,6 +329,18 @@ async function photoEditor(wall) {
     await editor.waitFor({ state: 'detached' })
     await wall.id('detail').waitFor({ state: 'detached' })
     await wall.page.locator('.sheet-exit').waitFor({ state: 'detached' })
+    // The sheet waits for a slow answer. The read-only layout never shows, nor loads a photo to throw away.
+    const photos = []
+    const count = request => { if (request.url().includes('/assets/frame/')) photos.push(request.url()) }
+    wall.page.on('request', count)
+    try {
+      await wall.id('group-photos').getByTitle('Photo settings').tap()
+      await editor.locator('.deck-slide[aria-hidden="false"] img').waitFor()
+      assert.equal(photos.length, 1, 'opening the editor loads its photo once')
+    } finally {
+      wall.page.off('request', count)
+    }
+    await closeDetail(wall)
   } finally {
     await wall.page.unroute(pattern, intercept)
   }

@@ -26,6 +26,9 @@
 .home > .detail {
   grid-row: 1 / -1;
 }
+/* A sheet is usually there at once. Say that it is opening only when it is not. */
+.wait { transition: opacity 0s 0.4s; }
+@starting-style { .wait { opacity: 0; } }
 
 /* The compact speaker leaves more height for the forecast and illustrated notice.
  * In column two the countdown has about the shape of its picture, above the school menus. */

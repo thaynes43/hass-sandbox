@@ -119,6 +119,7 @@
   .reel :global(.deck-bar) { min-height: 48px; }
   .reel :global(.deck-bar svg) { flex: none; width: clamp(20px, 1.35vw, 26px); height: clamp(20px, 1.35vw, 26px); }
   .card.reel :global(.deck) {
+    flex: none;
     height: round(down, 100% + var(--pad) * .7, 1px);
     grid-template-rows: minmax(0, round(133.34cqw, 1px)) minmax(48px, 1fr);
   }
@@ -144,7 +145,8 @@
     .reel :global(.deck-view) { visibility: hidden; }
   }
   /* The settings sheet: a wide Pause between two arrows. */
-  .reel:not(.card) :global(.deck-bar) { flex-wrap: wrap; gap: 10px; padding: 19px 0 6px; }
+  .reel:not(.card) { margin-bottom: -4px; }
+  .reel:not(.card) :global(.deck-bar) { flex-wrap: wrap; gap: 10px; padding-top: 19px; }
   .reel:not(.card) :global(.deck-step) { width: 19%; border-radius: var(--control); }
   .reel:not(.card) :global(.deck-step:nth-last-child(2)) { flex: 1; background: var(--primary); color: var(--on-primary); }
   .reel:not(.card) :global(.deck-step:nth-last-child(2) svg) { display: none; }

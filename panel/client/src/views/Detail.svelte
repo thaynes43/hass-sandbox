@@ -65,7 +65,8 @@
       void import('./SchoolDetail.svelte').then(module => SchoolDetail = module.default, () => {})
     }
     if (homeGroup === 'photos' && import.meta.env.VITE_PANEL_CONTROLS === '1') {
-      void import('./PhotoSettings.svelte').then(module => PhotoSettings = module.default, () => {})
+      photoAsking = 'grants' in $live && Array.isArray($live.grants) && $live.grants.length > 0
+      void import('./PhotoSettings.svelte').then(module => PhotoSettings = module.default, () => photoAsking = false)
     }
     if (homeGroup === 'movies') {
       void import('./MovieDetail.svelte').then(module => MovieDetail = module.default, () => movieFailed = true)
@@ -119,6 +120,9 @@
   let CameraDetail = $state.raw<typeof import('./CameraDetail.svelte').default>()
   let SchoolDetail = $state.raw<typeof import('./SchoolDetail.svelte').default>()
   let photoEditorVisible = $state.raw(false)
+  // A display with controls waits for the editor's answer, so the sheet does not change its layout once it is open.
+  let photoAsking = $state.raw(false)
+  const photoLive = $derived(homeGroup === 'photos' && !!epoch && epoch === $live.epoch && $live.available && !$live.stale && !$live.denied && $live.phase === 'live')
   let PhotoSettings = $state.raw<typeof import('./PhotoSettings.svelte').default>()
   let movieFailed = $state.raw(false)
   let MovieDetail = $state.raw<typeof import('./MovieDetail.svelte').default>()
@@ -144,8 +148,8 @@
       {#if !$detail?.key && !['movies', 'photos', 'notifications', 'countdown', 'health', 'board', 'calendar', 'garage', 'locks'].includes(homeGroup ?? '')}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
     </div>
   {/if}
-  {#if PhotoSettings && homeGroup === 'photos' && epoch && epoch === $live.epoch && $live.available && !$live.stale && !$live.denied && $live.phase === 'live'}
-    <PhotoSettings {entries} {epoch} visible={photoEditorVisible} show={value => photoEditorVisible = value} />
+  {#if PhotoSettings && photoLive && epoch}
+    <PhotoSettings {entries} {epoch} visible={photoEditorVisible} show={value => { photoEditorVisible = value; photoAsking = false }} />
   {/if}
   {#if NowPlaying && entries.length === 1 && entries[0].kind === 'media_player' && ($detail?.key || $detail?.group === 'music')}
     <NowPlaying entry={entries[0]} />
@@ -184,6 +188,8 @@
     <HealthDetail {entries} now={$now} />
   {:else if (homeGroup === 'lunch' || homeGroup === 'schedule') && SchoolDetail}
     <SchoolDetail {entries} now={$now} />
+  {:else if photoAsking && photoLive}
+    <p class="muted wait" role="status">Opening photos…</p>
   {:else if !photoEditorVisible}
     <div class="sheets" class:single={entries.length < 2}>
       {#each entries as entry (entry.key)}

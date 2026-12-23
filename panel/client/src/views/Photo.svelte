@@ -4,7 +4,7 @@
   import { route, session, themeOpen } from '../shell/runtime.ts'
 
   // An illustration (`art`) or the yard background. The photo frame has its own carousel.
-  let { revision, yard, queue }: { revision: string; art?: boolean; yard?: boolean; queue?: PosterQueue } = $props()
+  let { revision, art, yard, queue }: { revision: string; art?: boolean; yard?: boolean; queue?: PosterQueue } = $props()
   const live = session.state
   const active = $derived(yard ? $route.slug === 'front-yard' : $route.kind === 'home')
   const current = $derived(!$live.denied && !$live.stale && $live.available &&
@@ -69,7 +69,7 @@
         if (!response.ok || response.headers.get('content-type') !== 'image/jpeg') return show('')
         const image = await response.blob()
         if (signal.aborted) return
-        show(image.size && image.size <= (yard ? 275_000 : 48_000) ? URL.createObjectURL(image) : '')
+        show(image.size && image.size <= (yard ? 275_000 : art ? 64_000 : 48_000) ? URL.createObjectURL(image) : '')
         shownSource = path
       } catch {
         if (signal.aborted) return
