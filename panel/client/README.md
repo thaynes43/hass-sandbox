@@ -349,7 +349,7 @@ timer. Health gives priority to its heartbeat when it has exactly one
 priorities keep their original order. The count includes every entry in detail.
 
 `describe` turns an entry into words. For an ordinary row these are the gateway's
-(`said`, see the gateway's README). A door, a lock, a cover, a timer, the weather and
+(`said`, see the gateway's README). A door, a lock, a cover, a timer and
 a moment in time get theirs here, from the entry's own `state` and `attributes`
 only, plus the local clock for times. A row that came without words shows its plain
 state. `state: null`, `unavailable` and

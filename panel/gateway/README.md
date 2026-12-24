@@ -411,8 +411,8 @@ nothing about the row changes any more. `note` marks the short texts of lunch, s
 countdown and notifications, which wrap over lines; it is false for one that is missing.
 A row has no `said` where the display knows more than its state: a door, a lock or a cover,
 which may be moving or shown as last known, and a timer, the heartbeat or a moment in time,
-whose words run with the clock. Nor has the weather, a health check, which is one plain
-word, or a reading that is missing. `panel/client/tests/row-words.json` holds the cases
+whose words run with the clock. Nor has a health check, which is one plain word, or a
+reading that is missing. `panel/client/tests/row-words.json` holds the cases
 that both sides are tested with.
 Attributes are only the item's bound keys with bounded scalar
 values (strings up to 255, finite numbers, booleans).
@@ -827,6 +827,14 @@ supplies an entity ID, upstream URL or service name.
   about night. `more` holds up to 24 hours ahead, the wind, the air pressure and
   the forecast's credit, all in words, from a second forecast subscription and the entity's
   own attributes. Those attributes never enter the shared projection.
+- `sky` is the same weather in finished words, and what a display draws. `weather_sky.py`
+  makes it last. `value`, `condition` and `detail` are the reading and `icon` its drawing.
+  Each of `days` has its date and weekday, the condition with its drawing, high, low, rain
+  and one line for the calendar, which names the source when there are several. A value
+  that was not reported is left out. The display only adds which day is today: that day
+  then takes what stands in its `dark`, so that a clear sky has a moon, and `at`, the
+  temperature now. `panel/client/tests/weather-row.json` is the row both sides are tested
+  with. `forecast` and `night` stay for a display that was loaded before `sky` came.
 - The sun and the hours are extras with a subscription each. HA may refuse,
   omit or never answer either one: Home still goes live at once, and the
   gateway neither reconnects, asks again nor logs it. An extra never joins the entity
