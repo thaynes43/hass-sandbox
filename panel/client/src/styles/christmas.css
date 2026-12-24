@@ -22,13 +22,13 @@
   --t85: #e08e45;
   --t100: #b8344f;
   --rim: light-dark(#a8803f66, #e7c47a4d);
-  --shade: light-dark(#3b2a1424, #00000099);
+  --shade: light-dark(#0b2a1e24, #00000099);
   --scrim: #021512a8;
 }
 
 [data-palette='christmas'] body,
 .swatch[data-palette='christmas'] {
-  background-image: radial-gradient(ellipse 75% 30% at 50% 0, light-dark(#fff6df, #3d2d0c70), transparent);
+  background-image: radial-gradient(ellipse 75% 30% at 50% 0, light-dark(#fff6df, #ffcf6614), transparent);
 }
 
 /* A warning badge keeps its amber ink (glance.css), which loads before this file. */
@@ -38,9 +38,17 @@
   color: var(--primary);
 }
 
+/* The other cards carry a faint diagonal shine of pine, as before the lights came. It is one size on every card,
+ * so a short card shows as much of it as a tall one. The message board keeps its black. */
+[data-palette='christmas'] .home .group:not(.tint, .warn, .fail, :has(.vb)) {
+  background-image: linear-gradient(135deg, var(--high), transparent 75%);
+  background-size: 60vh 60vh;
+  background-repeat: no-repeat;
+}
+
 /* Snow rests on the cranberry cards' top edge, frosted where it ends, over a faint fall of snow. It stays
- * within the card's own top padding, clear of every word and key. */
-[data-palette='christmas'] .home .place > .group:is([data-slot='home.weather'], [data-slot='home.movies'], [data-slot='home.health']) {
+ * within the card's own top padding, clear of every word and key. It goes with the accent places (glance.css). */
+[data-palette='christmas'] .home .place:is([data-place='0'], [data-keep='lunch'], [data-place='11']) > .group {
   --snow: #fffaf2;
   --frost: #dde4ec;
   background-image:
@@ -59,8 +67,9 @@
   background-repeat: repeat-x, repeat-x, repeat-x, no-repeat, repeat-x, repeat-x, repeat-x, repeat, repeat, repeat;
 }
 
-/* The timers card keeps the snow of the other plain cards. */
-[data-palette='christmas'] .home .group[data-slot='home.timers'] { background: var(--surface); }
+/* The timers card is a plain card with the same shine, and its rows are a breath of pine, like the garage's cells. */
+[data-palette='christmas'] .home .group[data-slot='home.timers'] { background-color: var(--surface); }
+[data-palette='christmas'] .kt .kt-row:not([data-status='ringing']) { background: color-mix(in srgb, var(--high) 60%, transparent); }
 
 /* A fault on the red is a snow-white plate, and its card is ringed in snow. */
 [data-palette='christmas'] .home .group .checkers [data-state='critical'] {
@@ -75,12 +84,27 @@
   box-shadow: inset 0 0 0 3px var(--surface), inset 0 0 0 6px var(--critical);
 }
 
-/* The dock is fir with brass edges, and its icons are gold. */
+/* The dock is fir with brass edges, and its icons are gold: a lighter pine than the fir cards by night, and a deep
+ * fir below the sage by day. Its words are in the dark scheme, so the mode is read from the page, not light-dark(). */
 [data-palette='christmas'] .rail a:not([aria-current]) {
   color-scheme: dark;
-  background: #1d4a38;
-  border-color: light-dark(#b08a46, #c9a45c99);
+  background: #2b6650;
+  border-color: #c9a45c99;
   color: var(--ink);
+}
+[data-palette='christmas'][data-mode='light'] .rail a:not([aria-current]) {
+  color-scheme: dark;
+  background: #1d4a38;
+  border-color: #b08a46;
+  color: var(--ink);
+}
+@media (prefers-color-scheme: light) {
+  [data-palette='christmas'][data-mode='auto'] .rail a:not([aria-current]) {
+    color-scheme: dark;
+    background: #1d4a38;
+    border-color: #b08a46;
+    color: var(--ink);
+  }
 }
 
 /* A lit light's bulb glows in a gold disc. */
@@ -89,9 +113,9 @@
   color: #3a2400;
 }
 
-/* A light that is on fills its share of the tile with warm amber in the dark, and keeps the pale gold of
- * day in light. One flat color in each mode, so the words on it keep their contrast. */
-[data-palette='christmas'] .device-tile.warm .level > span { background: light-dark(#fcedca, #7a4f16); opacity: 1; }
+/* A light that is on fills its share of the tile with a deep, clear amber in the dark, and keeps the pale gold
+ * of day in light. One flat color in each mode, so the words on it keep their contrast. */
+[data-palette='christmas'] .device-tile.warm .level > span { background: light-dark(#fcedca, #855000); opacity: 1; }
 /* A shade's or fan's share is cranberry blush by day and fir by night, never the khaki of gold on charcoal. */
 [data-palette='christmas'] .device-tile:not(.warm) .level > span { background: light-dark(#ead0d0, #2f5243); opacity: 1; }
 
