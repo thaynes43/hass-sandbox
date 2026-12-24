@@ -235,6 +235,7 @@ test('what goes to the gateway stays the same number for number, also after Diag
   for (const [seen, wire] of [
     [{}, '{"longTaskCount":0,"reconnectCount":0}'],
     [{ tap: [48.5, 12.4, 300.5] }, '{"tapMs":301,"longTaskCount":0,"reconnectCount":0}'],
+    [{ tap: Array.from({ length: 40 }, (_, i) => 40 - i) }, '{"tapMs":38,"longTaskCount":0,"reconnectCount":0}'],
     [{ tap: [70_000], task: [60_000.4, 59.5] }, '{"tapMs":60000,"longTaskMs":60000,"longTaskCount":2,"reconnectCount":0}'],
     [{ reconnect: [599_999.6, 0], heap: [31_000_000.5] }, '{"longTaskCount":0,"heapBytes":31000001,"reconnectCount":2,"reconnectMs":600000}'],
     [{ task: [0], heap: [9e9] }, '{"longTaskMs":0,"longTaskCount":1,"heapBytes":4000000000,"reconnectCount":0}'],
