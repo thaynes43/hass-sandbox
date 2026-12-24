@@ -80,8 +80,12 @@ const forms = {
         location_aliases: {}, favorite_people: [], people_cutoff: 5, show_favorite_people_only: false,
       },
     }),
-    fits: body => body.revision === hex(house.changes.photos, 64),
-    save: body => { if (body.op === 'fetch') house.fetches += 1; else house.filter = body.config.filters[0].name },
+    fits: body => 'seconds' in body || body.revision === hex(house.changes.photos, 64),
+    save: body => {
+      if (body.op === 'fetch') house.fetches += 1
+      else if ('seconds' in body) house[body.op === 'interval' ? 'every' : 'after'] = body.seconds
+      else house.filter = body.config.filters[0].name
+    },
     other: () => { house.filter = 'Mountains' },
     async open({ id }) { if (await id('photo-edit-0').count()) await id('photo-edit-0').tap() },
     form: ({ id }) => id('photo-settings'),
@@ -484,6 +488,24 @@ async function run() {
     await photos.id('detail').getByRole('button', { name: 'Reload', exact: true }).tap()
     await until('the number of the house', async () => await every.inputValue() === '45')
     assert.equal(await photos.id('detail').getByText(words.photos).count(), 0)
+    // Set sends one of the two numbers. The other one stays as it was typed.
+    const frame = async () => [await every.inputValue(), await after.inputValue(), await keys.photos.count(), await keys.photos.last().isDisabled()]
+    await every.fill('50')
+    await after.fill('900')
+    await keys.photos.first().tap()
+    await until('one key less', async () => await keys.photos.count() === 1)
+    assert.deepEqual([await frame(), house.every, house.after], [['50', '900', 1, false], 50, 300], 'the second number waits for its own key')
+    // What somebody else has set by then is said, and not replaced.
+    house.after = 120
+    await every.fill('70')
+    await keys.photos.first().tap()
+    await says(photos, words.photos)
+    assert.deepEqual([await frame(), house.every, house.after], [['70', '900', 1, true], 70, 120], 'the other change is said')
+    sent.photos.push('interval', 'interval')
+    quiet(photos, 'each Set sends its own number')
+    await photos.id('detail').getByRole('button', { name: 'Reload', exact: true }).tap()
+    await until('both numbers of the house', async () => await after.inputValue() === '120')
+    assert.deepEqual(await every.inputValue(), '70')
 
     // A display that comes back as a viewer loses the form and the draft, and asks for nothing.
     await anew()
