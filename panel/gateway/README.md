@@ -249,7 +249,8 @@ refused unless the request says that the display `asked` first.
     client sends it only if the snapshot says `heard: true`: a gateway from before the
     field, after a rollback, would refuse every command with it.
   - *A Stop that waits here.* If Home Assistant has not answered the command before it, a
-    Stop that came in time still goes out after 3 s, but not after 7 s.
+    Stop that came in time still goes out after 3 s, but not after 7 s and only while
+    the door reports motion.
   - *A slow display.* It loses no press as long as it reads and answers a heartbeat within
     2 s. After that a press is refused until it has read the next one, and the display
     says "Nothing was sent", as for every refused door or lock command. The log has

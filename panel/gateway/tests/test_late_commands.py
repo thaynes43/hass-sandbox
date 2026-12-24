@@ -373,6 +373,27 @@ async def test_a_command_that_waits_here_goes_out_in_time_and_only_a_stop_goes_o
             assert services(h)[1:] == ([COMMANDS[second][3]] if goes else [])
 
 
+@pytest.mark.parametrize("report", ["open", "closed", "unavailable", "unknown"])
+@async_test
+async def test_a_late_stop_that_waits_here_does_not_go_out_once_the_door_reports_no_motion(report: str) -> None:
+    """3.5 s after Confirm: a door that still reports motion gets it, whichever way it moves now."""
+    for state, goes in ((report, False), ("opening", True), ("closing", True)):
+        h = rig("stop")
+        h.ha.states[LOCK] = "locked"
+        async with h:
+            w = await wall(h)
+            await w.until(11)
+            h.ha.hold_acks = True
+            w.press("unlock")
+            w.press("stop")
+            await w.until(13)
+            h.ha.set_state(DOOR, state)
+            await w.until(14.5)
+            h.ha.release_acks()
+            await h.clock.advance(0.5)
+            assert services(h) == ["unlock"] + ["stop_cover"] * goes, state
+
+
 @async_test
 async def test_a_new_view_counts_as_read_and_the_timed_heartbeats_change_nothing() -> None:
     for timed in (False, True):
