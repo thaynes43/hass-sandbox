@@ -52,7 +52,7 @@
   const minutes = $derived(minutesOf(time))
   const layout = $derived(layoutText(text, border, values))
   // Sent with the cells of every tab: only a message can have live values.
-  const live = $derived(tab === 'message' && layout.live ? { text, every } : null)
+  const live = $derived(tab === 'message' && layout.live ? { live: { text, every } } : undefined)
   const draft = $derived(tab === 'message' ? layout.frame : tab === 'art' ? art : tab === 'ai' ? read.art?.frame : picked?.frame)
   const empty = $derived(tab === 'message' ? !text.trim() : !draft || draft === BLANK && !(tab === 'library' && picked?.live))
   const ready = $derived(!empty && !!minutes && !(tab === 'message' && layout.over))
@@ -100,7 +100,7 @@
       void run('Sending…', { op: 'send_saved', rev, item: picked.item, minutes }, showsSent(read), landed)
     } else if (isFrame(draft)) {
       // The board fills in live values itself, so what it shows can differ from the preview.
-      void run('Sending…', { op: 'send', rev, frame: draft, minutes, stay, live }, showsSent(read, live ? undefined : draft), landed)
+      void run('Sending…', { op: 'send', rev, frame: draft, minutes, stay, ...live }, showsSent(read, live ? undefined : draft), landed)
     }
   }
   async function save() {
@@ -108,8 +108,8 @@
     const category = old?.category ?? (tab === 'message' ? 'message' : 'art')
     const wanted = { name: name.trim(), by, rating }
     const frame = old && !old.cells ? null : draft ?? null
-    if (await run('Saving…', { ...old ? { op: 'edit', item: old.item.item } : { op: 'save', category }, frame, name: wanted.name, creator: wanted.by, rating, live },
-      inLibrary(ask, wanted, category, frame, true, { live }), old ? 'Library item changed.' : 'Saved to the library.')) {
+    if (await run('Saving…', { ...old ? { op: 'edit', item: old.item.item } : { op: 'save', category }, frame, name: wanted.name, creator: wanted.by, rating, ...live },
+      inLibrary(ask, wanted, category, frame, true, live), old ? 'Library item changed.' : 'Saved to the library.')) {
       naming = name = ''
       editing = picked = undefined
     }
@@ -227,7 +227,7 @@
       {#each lengths as value (value)}
         <button type="button" class="chip" aria-pressed={minutes === value} onclick={() => time = value + ''}>{value < 60 ? value + ' min' : value / 60 + ' h'}</button>
       {/each}
-      <label class="choices"><input class="time" type="text" inputmode="numeric" maxlength="4" aria-label="Minutes on the board" bind:value={time} /> min</label>
+      <p class="choices"><input class="time" type="text" inputmode="numeric" maxlength="4" aria-label="Minutes on the board" bind:value={time} /> min</p>
       {#if !saved}
         <button type="button" class="chip" role="switch" aria-checked={stay} onclick={() => stay = !stay}>Then stay until replaced</button>
       {/if}
@@ -285,7 +285,7 @@
         {#if layout.over}<p class="fail" role="status">Lines that do not fit: {layout.over}</p>{/if}
         {#if layout.missing.length}<p class="warn" role="status">Not on the board, left blank: {layout.missing.join(' ')}</p>{/if}
         {#if live}
-          <label class="choices">New values every <input class="time" type="text" inputmode="numeric" maxlength="2" aria-label="Minutes between new values" value={every} onchange={pace} /> min <span class="muted">Empty: only when it is sent</span></label>
+          <p class="choices">New values every <input class="time" type="text" inputmode="numeric" maxlength="2" aria-label="Minutes between new values" value={every} onchange={pace} /> min <span class="muted">Empty: only when it is sent</span></p>
         {/if}
         {#if rows}
           <div class="keys rows" data-testid="board-readings">

@@ -87,14 +87,18 @@ async function board(wall) {
   const { id } = wall
   const rev = 'a'.repeat(24)
   const frame = ' '.repeat(53) + 'TEST' + ' '.repeat(75)
-  let sent = false
+  let sent = 0
   await checkCard(wall, 'board', 'board', body => {
     if (body.op === 'send') {
-      sent = true
+      sent++
       return { requested: true }
     }
+    if (body.op === 'readings') {
+      return body.key === '[Synthetic load]' ? { before: body.before + body.key, after: body.after, values: [['Synthetic load', '42%']] }
+        : { rows: body.key ? [['', '‹ All', 'Synthetic room'], ['[Synthetic load]', 'Synthetic load', '42%']] : [['Synthetic room', 'Synthetic room', '1']] }
+    }
     return {
-      board: { rev: sent ? 'b'.repeat(24) : rev, source: sent ? 'user' : 'clock',
+      board: { rev: 'abc'[sent].repeat(24), source: sent ? 'user' : 'clock',
         frame: sent ? frame : ' '.repeat(132), sleeping: false, manual: sent },
       grants: ['send', 'schedule'], creators: [],
       autos: [{ auto: 'rotation', name: 'Synthetic rotation', about: 'Shows events in turn.', frame: null, rev, on: false, settings: { rotation_floor_minutes: 5 },
@@ -118,6 +122,17 @@ async function board(wall) {
     await id('board-note').getByText('The controller is now showing it.').waitFor()
     assert.deepEqual(calls().filter(body => body.op !== 'read'), [{ op: 'send', rev, frame, minutes: 5, stay: false }])
     assert.deepEqual(calls().at(-1), read, 'the controller must report the new frame')
+    // A live value goes in where the cursor is, and the message says what it is made of.
+    await id('board-text').fill('Load')
+    await button(id('board-studio'), 'Live value').tap()
+    await id('board-readings').getByRole('button', { name: 'Synthetic room' }).tap()
+    await id('board-readings').getByRole('button', { name: 'Synthetic load' }).tap()
+    await wall.page.waitForFunction(() => document.querySelector('[data-testid=board-text]').value === 'Load[Synthetic load]')
+    const going = wall.page.waitForRequest(request => request.postDataJSON()?.body?.op === 'send')
+    await submit.tap()
+    const alive = (await going).postDataJSON().body
+    assert.deepEqual(alive.live, { text: 'Load[Synthetic load]', every: 5 })
+    assert.equal(alive.frame.trim(), 'LOAD42%', 'the cells show the value of now')
     // The settings of an automation can be numbers alone. A changed one is not lost to a swipe either.
     await button(id('board-tabs'), 'Automations').tap()
     const automations = id('board-automations')
