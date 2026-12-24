@@ -124,6 +124,8 @@
   .board :global(.chip) { min-width: 48px; min-height: 48px; padding: 0 14px; font: 500 16px/20px var(--font); }
   .board :global(.chip:where(:not(.primary, .fail))) { background: var(--high); }
   .board :global([aria-pressed='true']), .board :global([aria-checked='true']), .board :global([aria-expanded='true']) { background: var(--selected); color: var(--on-selected); }
+  /* A chosen one is ringed as well; an open fold or settings row is not a choice and keeps the tint alone. */
+  .board :global([aria-pressed='true']), .board :global([aria-checked='true']) { box-shadow: inset 0 0 0 2px var(--primary); }
   .board :global(:disabled) { opacity: 0.55; }
   .board :global(:is(.warn, .tint, .fail):not(.chip)) { padding: 6px 12px; border-radius: var(--control); }
   .cut { margin-left: 14px; }

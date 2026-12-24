@@ -172,8 +172,8 @@
   button:disabled, button[aria-disabled='true'] { color: var(--muted); }
   button.primary:not([aria-disabled='true']) { background: var(--primary); color: var(--on-primary); }
   /* An open door's or unlocked lock's key keeps its shape on the amber card that tells it (AccessDetail). */
-  button.current { background: light-dark(color-mix(in srgb, var(--attention) 88%, var(--on-attention)), var(--attention)); color: var(--ink); }
-  button.current[data-op='close_door'] { background: color-mix(in srgb, var(--moving) 55%, var(--surface)); }
-  button.current[data-op='lock'] { background: color-mix(in srgb, var(--ok) 24%, var(--surface)); }
+  button.current { background: light-dark(color-mix(in srgb, var(--attention) 88%, var(--on-attention)), var(--attention)); color: var(--ink); box-shadow: inset 0 0 0 2px var(--primary); }
+  /* A closed door is as safe as a locked lock, and is marked the same way in the theme's own color. */
+  button.current:is([data-op='close_door'], [data-op='lock']) { background: color-mix(in srgb, var(--ok) 24%, var(--surface)); }
   button[aria-busy='true'] { background: var(--moving); color: var(--ink); }
 </style>
