@@ -153,6 +153,13 @@ def test_a_night_event_stays_whole_at_the_edge_of_the_week() -> None:
     assert shift["hours"][0][0] == "08:00" and sides(shift["days"][2]["rows"][0])[0] == 0 and shift["days"][2]["rows"][0][4] == round(0.5 / 16, 3)
 
 
+def test_an_event_just_before_midnight_still_gets_its_half_hour() -> None:
+    page = week(event("Fireworks", at(9, "23:50"), at(9, "23:59")))
+    (row,) = page["days"][1]["rows"]
+    assert page["hours"][-1][2] == "11 PM"
+    assert sides(row) == [round(15.5 / 16 * 100, 2), 0, 0, 0] and row[4] == round(0.5 / 16, 3)
+
+
 def test_the_line_of_now_is_there_only_within_the_hours_of_this_week() -> None:
     assert week()["now"] == "30.8%"
     assert week(now=NOON.replace(hour=8))["now"] == "0%" and "now" not in week(now=NOON.replace(hour=7, minute=59))
