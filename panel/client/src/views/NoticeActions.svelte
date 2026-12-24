@@ -57,7 +57,7 @@
 {/snippet}
 
 {#if view.phase !== 'off'}
-  <div class="actions" aria-busy={working} data-testid="notice-actions" data-phase={view.phase}>
+  <div class="actions" aria-busy={working}>
     {#if view.target}
       <p class="ask" role="alert" data-testid="notice-confirm">Dismiss “<span>{view.target.text}</span>” on every display?</p>
       {@render button('notice-dismiss-confirm', working ? 'Dismissing…' : 'Dismiss', () => void control.confirm(), true)}

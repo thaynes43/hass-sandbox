@@ -125,7 +125,7 @@
               {#if movie.details?.liked}<span class="heart" role="img" aria-label="Liked"><Icon name="heart" /></span>{/if}
             </button>
             {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && may}
-              <button type="button" class="hide" aria-label="Dismiss {movie.title}" data-testid="movie-tile-dismiss" onclick={() => ask(movie)}><Icon name="close" /></button>
+              <button type="button" class="hide" aria-label="Dismiss {movie.title}" onclick={() => ask(movie)}><Icon name="close" /></button>
             {/if}
           </div>
         {/each}

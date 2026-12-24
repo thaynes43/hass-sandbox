@@ -53,7 +53,7 @@
   <section class="controls" aria-label="Music controls">
     {#if player && $sheet.confirming}
       <div class="foot">
-        <button type="button" class="chip fail" data-testid="music-confirm" onclick={() => act(player, 'off')}>Turn off {player.label}?</button>
+        <button type="button" class="chip fail" onclick={() => act(player, 'off')}>Turn off {player.label}?</button>
         <button type="button" class="chip" data-testid="music-cancel" onclick={() => sheet.select(player.id)}>Cancel</button>
       </div>
     {:else}

@@ -29,7 +29,7 @@
   $effect(() => controls?.destroy)
 </script>
 
-<div class="board" data-testid="timer-detail" data-slots={board.slots.length}>
+<div class="board" data-testid="timer-detail">
   {#if board.slots.length > 0}
     <div class="slots" class:tall={!!$keys}>
       {#each board.slots as slot (slot.slot)}

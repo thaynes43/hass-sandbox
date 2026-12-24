@@ -106,7 +106,7 @@
   </article>
 {/snippet}
 
-<div class="sheets access-sheets" class:single={entries.length < 2} class:watch={doors && !!camera} class:split data-testid="access-detail" data-group={group}>
+<div class="sheets access-sheets" class:single={entries.length < 2} class:watch={doors && !!camera} class:split data-testid="access-detail">
   {#if !doors && access.counts.length > 0}
     <p class="row empty" data-testid="access-summary">
       {#each access.counts as count (count.status)}

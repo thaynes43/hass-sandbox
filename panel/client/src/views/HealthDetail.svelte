@@ -118,7 +118,7 @@
             <h2>{beat.entry.label}</h2>
             <!-- One line for both, so that the card keeps its height. -->
             {#if round}
-              <p class="stamp" role="status" data-testid="health-round">{round[0] < round[1] ? `${round[0]} of` : 'All'} {round[1]} checked again</p>
+              <p class="stamp" role="status">{round[0] < round[1] ? `${round[0]} of` : 'All'} {round[1]} checked again</p>
             {:else if beat.reading.detail}
               <p class="stamp">{beat.reading.detail}</p>
             {/if}
@@ -178,7 +178,7 @@
           <h2 class="grow">Recent alert history</h2>
           {#if alertCount(entries) > alerts.length}<p class="stamp">Latest {alerts.length} of {alertCount(entries)}</p>{/if}
           {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && $panel?.ready && alerts.length}
-            <button type="button" class="chip" class:fail={$panel.armed?.op === 'clear'} data-testid="health-clear" disabled={busy} aria-busy={$panel.sending?.op === 'clear'}
+            <button type="button" class="chip" class:fail={$panel.armed?.op === 'clear'} disabled={busy} aria-busy={$panel.sending?.op === 'clear'}
               onclick={() => void actions?.press({ op: 'clear' })}>{$panel.sending?.op === 'clear' ? 'Clearing…' : $panel.armed?.op === 'clear' ? 'Tap again to clear' : 'Clear Alert History'}</button>
           {/if}
         </div>
@@ -222,7 +222,7 @@
             {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && $panel?.ready && current}
               {@const checker = current.label}
               {#if mute}
-                <button type="button" class="chip tint" data-testid="health-unmute" disabled={busy} aria-busy={busy}
+                <button type="button" class="chip tint" disabled={busy} aria-busy={busy}
                   onclick={() => void actions?.press({ op: 'unmute', checker })}>Unmute</button>
               {:else}
                 {#each [[1, 'Mute 1d'], [7, 'Mute 7d'], [0, 'Mute']] as const as [days, name] (days)}
@@ -243,7 +243,7 @@
             <div class="grow">
               {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && warned}
                 <!-- In place of the other lines: below them it ends under the fold at 720p. -->
-                <p class="warned" role="alert" data-testid="health-warned">This check is not OK now, so the next one can {cure} at once: no countdown, no Cancel.</p>
+                <p class="warned" role="alert">This check is not OK now, so the next one can {cure} at once: no countdown, no Cancel.</p>
               {:else}
                 <p class="told">
                   {#if repair.status !== 'idle'}{@render sign(repair.status)}{/if}

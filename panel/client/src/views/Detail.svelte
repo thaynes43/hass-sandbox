@@ -199,7 +199,7 @@
       <div>{@render device(entries[0])}</div>
     </div>
   {:else if past && followable.length}
-    <div class="sheets" data-testid="detail-history">
+    <div class="sheets">
       {#each followable as entry (entry.key)}<History {entry} title={entry.label} />{/each}
     </div>
   {:else if NowPlaying && entries.length === 1 && entries[0].kind === 'media_player' && ($detail?.key || $detail?.group === 'music')}
