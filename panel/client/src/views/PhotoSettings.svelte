@@ -323,7 +323,7 @@
           <p class="grow" role="status">{pending ? 'Working…' : failed ? notice : unfinished ? 'Finish adding or clear the fields' : dirty ? 'Unsaved changes' : notice}</p>
           {#if failed}<button type="button" disabled={paused} onclick={() => dirty ? prompt = 'reload' : void request()}>Reload</button>{/if}
           {#if dirty}
-            <button type="button" onclick={() => { draft = saved.config; failed = unfinished = false; open('filters') }}>Revert</button>
+            <button type="button" onclick={() => { draft = saved.config; unfinished = false; failed &&= notice === messages[409]; open('filters') }}>Revert</button>
             <button type="button" class="accent" disabled={paused || unfinished} onclick={save}>Save changes</button>
           {/if}
         </div>
