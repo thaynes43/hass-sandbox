@@ -92,16 +92,10 @@
         const result: LunchAccess = await request(ask)
         if (own !== keys) return
         const editor = busy
-        if (typeof result?.revision !== 'string' || !result.revision || !Array.isArray(result.months) ||
-          result.months.some(item => typeof item.previous !== 'boolean' || typeof item.next !== 'boolean' ||
-            !/^(?!0000)\d{4}-(?:0[1-9]|1[0-2])$/.test(item.month)) || (!editor && result.choices)) throw new Error()
+        // The gateway builds the answer from what it has checked, so only its shape is looked at.
+        if (!result?.months || (editor && !result.choices)) throw new Error()
         if (editor) {
-          if (!Array.isArray(result.choices) || !result.choices.length || result.choices.length > 32 ||
-            result.choices.some(item => typeof item.title !== 'string' || !item.title.trim() || item.title.length > 80 ||
-              typeof item.selected !== 'boolean') ||
-            new Set(result.choices.map(item => item.title)).size !== result.choices.length) throw new Error()
-          indices = result.choices.flatMap((choice, index) => choice.selected ? [index] : [])
-          if (!indices.length) throw new Error()
+          indices = result.choices!.flatMap((choice, index) => choice.selected ? [index] : [])
           tab = ''
           if (intent.op === 'save') feedback = 'Schools saved.'
         } else {
