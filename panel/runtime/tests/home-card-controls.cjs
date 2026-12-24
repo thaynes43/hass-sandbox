@@ -132,7 +132,12 @@ async function board(wall) {
   let away = false
   let typed
   let seen = true
+  let settings = { rotation_floor_minutes: 5 }
   await checkCard(wall, 'board', 'board', async body => {
+    if (body.op === 'settings') {
+      settings = body.set
+      return { requested: true }
+    }
     if (body.op === 'send') {
       if (away) return 503
       sent++
@@ -150,7 +155,7 @@ async function board(wall) {
       board: { rev: 'abc'[sent].repeat(24), source: sent ? 'user' : 'clock',
         frame: sent ? frame : ' '.repeat(132), sleeping: false, manual: sent },
       grants: ['send', 'schedule', 'library'], ai: desk, creators: ['Guest'], library: { message: 1, art: 0 },
-      autos: [{ auto: 'rotation', name: 'Synthetic rotation', about: 'Shows events in turn.', frame: null, rev, on: false, settings: { rotation_floor_minutes: 5 },
+      autos: [{ auto: 'rotation', name: 'Synthetic rotation', about: 'Shows events in turn.', frame: null, rev, on: false, settings,
         fields: [{ key: 'rotation_floor_minutes', label: 'Least time per event', min: 1, max: 60, unit: 'min' }] }],
     }
   }, async calls => {
@@ -265,6 +270,13 @@ async function board(wall) {
     await floor.fill('9')
     await flickKeeps(wall, floor, '9', 'a changed automation is kept')
     await button(automations, 'Discard changes').tap()
+    // Saved, they stay open: the keys of the next automation would come up in their place.
+    await button(automations, 'Synthetic rotation settings').tap()
+    await floor.fill('9')
+    await button(automations, 'Save settings').tap()
+    await id('board-note').getByText('Synthetic rotation settings saved.').waitFor()
+    assert.equal(await floor.inputValue(), '9')
+    assert.ok(await button(automations, 'Save settings').isDisabled())
   })
 }
 
@@ -303,6 +315,7 @@ async function makers(wall, pass) {
     const paint = () => send.evaluate(key => getComputedStyle(key).backgroundColor), closed = await paint()
     /** Where the keys below the preview stand. The second one says something else at times. */
     const places = () => compose.locator('.foot > button').evaluateAll(keys => keys.map(key => { const { x, width } = key.getBoundingClientRect(); return [Math.round(x), Math.round(width)] }))
+    const tiles = () => studio.locator('.tile').allInnerTexts()
     // The lists come by themselves then.
     assert.equal(await studio.locator('.tile').count(), 0)
     await pass(3200)
@@ -363,6 +376,7 @@ async function makers(wall, pass) {
     assert.ok(await send.isEnabled())
 
     // The idea is saved, also for somebody who does not wait for it.
+    const before = await tiles()
     await button(compose, 'Save idea').tap()
     await tab('Words').tap()
     await note.getByText('Pictures: Saving…').waitFor()
@@ -374,7 +388,7 @@ async function makers(wall, pass) {
     assert.deepEqual(told('keep'), [{ op: 'keep', kind: 'picture', idea: 'a duck', on: true, auto: false }])
     await tab('Pictures').tap()
     await button(compose, 'Idea saved').waitFor()
-    assert.equal(await studio.locator('.tile', { hasText: /a duck/i }).count(), 1, 'a ready idea that is saved too is there once')
+    assert.deepEqual(await tiles(), before, 'a ready idea that is saved too is there once')
 
     // Why there is none is told for ten seconds, and then the board is back. The idea stays where it was typed.
     const why = id('board-preview').getByText('Synthetic no.')
@@ -458,6 +472,12 @@ async function makers(wall, pass) {
     await note.getByText('AI is drawing', { exact: true }).waitFor()
     end({ frame: picture('e') })
     await shows('e')
+    // Any other idea gets a tile of its own, and moves none.
+    await button(compose, 'Save idea').and(page.locator(':enabled')).tap()
+    await note.getByText('Saving…', { exact: true }).waitFor()
+    saves()
+    await button(compose, 'Idea saved').waitFor()
+    assert.deepEqual(await tiles(), [...before, 'a hen'])
     await send.tap()
     await note.getByText('It is on the board now.').waitFor()
     await button(studio, 'Synthetic drawing').tap()

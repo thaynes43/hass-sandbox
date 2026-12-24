@@ -425,7 +425,8 @@ Also by itself lets the automation use it too: that is off at first, and the lin
 comes. A failure gives its reason and never a stand-in, for ten seconds. Then the preview shows the board again,
 unless somebody has begun something else. What changes by itself never brings another key under a finger: the row
 below the preview keeps its places and widths, Try again stays until somebody does something, and the key that says
-Stop, Try again or Another one is closed for the first second after it has changed. When today's requests of one kind are used up, its keys are closed and
+Stop, Try again or Another one is closed for the first second after it has changed. For the same reason a new idea is
+the last tile until the popup is opened again, and the settings of an automation stay open after they were saved. When today's requests of one kind are used up, its keys are closed and
 "AI is done for today" stands where an idea would be typed. The next reading after midnight opens them, which comes
 with the next tab at the latest. Another one stays open, because it often has a finished one that costs nothing.
 An AppDaemon before 1.33.0 has no such desk. Then one sentence says so and the rest works.

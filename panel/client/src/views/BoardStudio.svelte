@@ -33,6 +33,7 @@
     source?: string; shown?: string; blank?: string
   } = $props()
   let read = $derived(first)
+  const start = untrack(() => first)
   let busy = $state.raw('')
   let busyTab = $state.raw('')
   // `of` is the draft that was sent: what is changed after that is not on the board.
@@ -467,10 +468,12 @@
   </section>
 {/snippet}
 
-{#snippet ideas(of: AiKind)}
+{#snippet ideas(of: AiKind, late?: boolean)}
   {@const own = list?.ideas[of] ?? []}
-  <!-- A ready idea that is saved too stays where it is, with its own picture. The key is the place: two that are alike stop nothing. -->
-  {#each [...Object.keys(read.ai[of]?.kept ?? {}).filter(text => !own.some(([name]) => name.toLowerCase() === text.toLowerCase())).map(text => [text, SPARK]), ...own] as [text, path], place (place)}
+  {@const early = Object.keys(start.ai[of]?.kept ?? {})}
+  <!-- What is saved while the popup is open comes last, so no tile moves. It is in front the next time.
+    A ready idea that is saved too stays where it is, with its own picture. The key is the place: two that are alike stop nothing. -->
+  {#each [...(late ? Object.keys(read.ai[of]?.kept ?? {}).filter(text => !early.includes(text)) : early).filter(text => !own.some(([name]) => name.toLowerCase() === text.toLowerCase())).map(text => [text, SPARK]), ...late ? [] : own] as [text, path], place (place)}
     <button type="button" class="tile" aria-pressed={ai?.idea === text} disabled={locked || !!out} onclick={() => make(text)}><Icon {path} />{text}</button>
   {/each}
 {/snippet}
@@ -513,7 +516,7 @@
         {#if read.ai.off}<p class="muted">{read.ai.off}</p>
         {:else}
           <h2>{out ?? 'AI writes a new one each time'}</h2>
-          <div class="tiles">{@render ideas('message')}</div>
+          <div class="tiles">{@render ideas('message')}{@render ideas('message', true)}</div>
         {/if}
       {:else if tab === 'art'}
         {@render swatches(color, code => color = code, ' ')}
@@ -539,6 +542,7 @@
           {#each list?.pictures as [name, frame, image] (name)}
             <button type="button" class="tile" aria-pressed={!ai && chosen === frame} onclick={() => { aside(); note = undefined; chosen = frame }}><img src={image} alt="" />{name}</button>
           {/each}
+          {#if !read.ai.off}{@render ideas('picture', true)}{/if}
         </div>
       {:else if tab === 'library'}
         <BoardLibrary {ask} {read} {locked} {picked} {run} {pick} reuse={(item, category, change) => reuse(item, category, item, change)} />
