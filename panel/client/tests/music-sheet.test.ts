@@ -206,7 +206,7 @@ test('a source or shuffle goes out with its own arguments, and is done when its 
     change({ percent: 60 })
     await pass(1000)
     assert.equal(view(sheet).pending, 'key')
-    for (const keys of [undefined, [{ ...group(true), all: group(true).all.slice(1) }], [{ ...group(true), op: 'key_other' }]]) {
+    for (const keys of [undefined, [{ ...group(true), all: group(true).all.slice(1) }], [{ ...group(true), op: 'key_other' }], [{ ...source(choice.value), op: 'key_other' }]]) {
       change({ keys })
       await pass(1000)
       assert.equal(view(sheet).pending, 'key')
@@ -216,6 +216,20 @@ test('a source or shuffle goes out with its own arguments, and is done when its 
     assert.deepEqual([view(sheet).pending, view(sheet).choice, view(sheet).note], [undefined, undefined, ''])
     assert.equal(writes().length, 1)
   }
+})
+
+test('a speaker that leaves the group and the list with it is out', async () => {
+  const { sheet, change, pass, input } = setup()
+  const others = { op: 'key_group', name: 'Group', now: null, all: [['a1', 'Study', { on: false, with: { at: 1, on: true } }], ['others', 'Others', { on: true, with: { at: 10, on: false } }]] } as unknown as KeyRow
+  input.players[0] = { ...first, keys: [others] }
+  await sheet.read()
+  await sheet.act(view(sheet).current!, 'key', undefined, undefined, { op: 'key_group', value: 'others', args: { at: 10, on: false } })
+  change({ percent: 60 })
+  await pass(1000)
+  assert.equal(view(sheet).pending, 'key')
+  change({ keys: [{ ...others, all: others.all.slice(0, 1) }] })
+  await pass(1000)
+  assert.deepEqual([view(sheet).pending, view(sheet).note], [undefined, ''])
 })
 
 test('the source it already has sends nothing, and one that never comes says so', async () => {

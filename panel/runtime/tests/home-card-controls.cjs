@@ -912,6 +912,7 @@ async function musicChoices(wall, first, other) {
       const { x, y, width, height } = el.getBoundingClientRect()
       return [x, y, width, height].map(Math.round)
     }))
+    await detail.evaluate(async sheet => { await Promise.allSettled(sheet.getAnimations().map(each => each.finished)) })
     const before = await places()
     await group.first().tap()
     await detail.locator(`[data-testid="key_group-${item('d')}"][aria-pressed="true"][aria-busy="false"]`).waitFor()

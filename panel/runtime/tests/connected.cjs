@@ -1929,7 +1929,7 @@ async function checkLatePosters({ page, id, home, origin }) {
 async function checkCover({ page, id, home, origin, requests }) {
   const reads = () => requests.filter(url => url.startsWith(origin + '/assets/art/')).length
   const before = reads()
-  await id('nav-cloffice').tap()
+  await id('nav-living-room').tap()
   const tile = page.locator('.device-tile').filter({ has: id('entry-jukebox') })
   const cover = tile.locator('img.art')
   await cover.waitFor()

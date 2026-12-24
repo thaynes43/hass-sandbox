@@ -227,10 +227,10 @@ async def main() -> None:
         records["sensor.test_countdown"]["a"]["active_countdown"].update(image_url=trip, image_version=1)
         images[notice] = images[trip + "?v=1"] = ("PNG", (480, 300))
         # A speaker in a room, with the cover as HA names it. Only the gateway may see the token.
-        cover = "/api/media_player_proxy/media_player.fixture_jukebox"
-        views["rooms/cloffice"].append({"entity": "media_player.fixture_jukebox", "id": "jukebox", "label": "Jukebox",
-                                      "group": "media", "attributes": ["media_title", "media_artist"]})
-        records["media_player.fixture_jukebox"] = {"s": "playing", "a": {
+        cover = "/api/media_player_proxy/media_player.living_room"
+        views["rooms/living-room"] = [{"entity": "media_player.living_room", "id": "jukebox", "label": "Jukebox",
+                                       "group": "media", "attributes": ["media_title", "media_artist"]}]
+        records["media_player.living_room"] = {"s": "playing", "a": {
             "media_title": "Paper Sails", "media_artist": "Test Artist",
             "entity_picture": cover + "?token=NeverShowCoverToken&cache=0123456789abcdef"}}
         images[cover + "?cache=0123456789abcdef"] = ("PNG", (300, 300))
