@@ -6,29 +6,40 @@ export function calendarSession(epoch: () => number | undefined,
   send: <T>(name: string, epoch: number, body: Record<string, unknown>) => Promise<T>) {
   let answered: number | undefined
   let closed = false
-  let pending = false
+  let breaks = 0
+  let pending: { read: boolean; ended: Promise<void> } | undefined
 
   const live = () => !closed && epoch() !== undefined
 
   async function request<T>(body: Record<string, unknown>): Promise<T> {
     const at = epoch()
+    const before = breaks
     if (closed || at === undefined || (body.op !== 'read' && answered !== at)) throw new Error('unavailable')
     if (pending) throw new Error('busy')
-    pending = true
+    let end = () => {}
+    const mine = pending = { read: body.op === 'read', ended: new Promise<void>(resolve => end = resolve) }
     try {
       const result = await send<T>('calendar', at, body)
-      if (closed || epoch() !== at) throw new Error('unavailable')
+      // A restarted gateway can count from the same number again.
+      if (closed || breaks !== before || epoch() !== at) throw new Error('unavailable')
       answered = at
       return result
     } finally {
-      pending = false
+      if (pending === mine) pending = undefined
+      end()
     }
   }
 
   return {
     live, request,
-    /** The connection broke. A restarted gateway can count from the same number again. */
-    lost: () => { answered = undefined },
+    /** Ends with the request on its way. That can be a change from before a break. */
+    settled: async () => pending?.ended,
+    /** The connection broke. Nobody waits for a read any more, whose answer can take 16 seconds. A change may still arrive. */
+    lost(): void {
+      answered = undefined
+      breaks++
+      if (pending?.read) pending = undefined
+    },
     close: () => { closed = true },
   }
 }

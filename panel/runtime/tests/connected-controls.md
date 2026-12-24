@@ -29,13 +29,19 @@ only after a correlated HA state event; a second room with no grants; rejected
 commands against the first room from that room; and Home lock/garage confirmation.
 An entry's first press and cancellation both send no command. Its explicit
 confirmation sends one exact fixed-target command. No live camera stream is opened.
-Side by side with that, `garage-stop.cjs` moves the synthetic door on a server of its
-own. The door reports a new position every 0.5 s. The check covers its Stop from the
-Home sheet and from the room at both sizes, and somebody who taps on while the door or
-a lock changes: no late tap may start it again. Before that, `lock-retry.cjs` takes
-the synthetic lock through a jam, an unknown reading, an outage and refused
-requests: both keys, another try each time, and no accidental Confirm. Run both with
-`connected-controls.cjs door`, or `door all` for every pattern at every pace.
+Side by side with that, `garage-stop.cjs` moves the synthetic door in two parts, each
+on a server of its own: the Home sheet, and the room with the lock. The door reports a
+new position every 0.5 s. The check covers its Stop, a door that is sent back on its
+way, both keys of one that stands half open, and somebody who taps on while the door
+or a lock changes: no late tap may start it again. Before the lock's keys,
+`lock-retry.cjs` takes the synthetic lock through a jam, an unknown reading, an outage
+and refused requests: both keys, another try each time, and no accidental Confirm. Run
+these parts with `connected-controls.cjs door`, or `door all` for every pattern at
+every pace.
+They move the page's clock on instead of waiting. `page-clock.cjs` puts that clock in
+and keeps it from going back, which Playwright's own does when it is busy: a tap that
+was due then comes too early for the page, and a key that works looks broken. When one
+of these parts fails, it prints the keys, the page's time and the last touches.
 Fan keyboard preview and release run at 1280×720 and 1920×1080. Media play, volume
 and pause each require their own correlated HA event. The browser measures
 the Home volume bar and the slider at low levels, through preview and cancel.

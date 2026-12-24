@@ -133,6 +133,41 @@ test('a read that fails can be asked again, and each connection answers a read b
   await refused('read')
 })
 
+test('a read left over from before a break holds up nobody, and a change does until it has ended', async () => {
+  let epoch: number | undefined = 5
+  const answers: (() => void)[] = []
+  const sheet = calendarSession(() => epoch, <T>() => new Promise<T>(resolve => answers.push(() => resolve(page as T))))
+  const back = (at: number) => {
+    epoch = undefined
+    sheet.lost()
+    epoch = at
+  }
+  const old = assert.rejects(sheet.request({ op: 'read' }), /unavailable/)
+  // A restarted gateway counts from the same number again. The late answer still opens nothing.
+  back(5)
+  await sheet.settled()
+  const read = sheet.request({ op: 'read' })
+  answers[0]()
+  await old
+  await assert.rejects(sheet.request({ op: 'edit' }), /unavailable/)
+  await assert.rejects(sheet.request({ op: 'read' }), /busy/, 'its end must not let a second one in')
+  answers[1]()
+  await read
+
+  const change = assert.rejects(sheet.request({ op: 'edit' }), /unavailable/)
+  back(6)
+  await assert.rejects(sheet.request({ op: 'read' }), /busy/)
+  let settled = false
+  const wait = sheet.settled().then(() => { settled = true })
+  await new Promise(resolve => setTimeout(resolve))
+  assert.equal(settled, false)
+  answers[2]()
+  await Promise.all([change, wait])
+  const next = sheet.request({ op: 'read' })
+  answers[3]()
+  await next
+})
+
 test('rapid taps have one dispatch and an old reply cannot enable a new epoch', async () => {
   let epoch = 8
   let calls = 0

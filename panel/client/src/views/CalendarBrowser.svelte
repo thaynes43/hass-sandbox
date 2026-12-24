@@ -46,7 +46,6 @@
   const quietly = (): Wanted => ({ ask: same(), focus: picked, message: '', quiet: true })
   $effect(() => {
     if (!live) {
-      session.lost()
       untrack(() => {
         wanted ??= quietly()
         if (!opened) pending = false
@@ -59,8 +58,6 @@
 
   // Dates older than a minute are read again, unless someone is changing an event. Only a change is drawn.
   let read = 0
-  /** The read on its way. The next request waits for it. */
-  let behind: Promise<void> | undefined
   $effect(() => {
     if (now - read < 60_000 || !live || wanted || pending || opened) return
     read = now
@@ -69,11 +66,7 @@
     }, () => {})
   })
   /** The gateway answers in words instead when it does not show these dates. In a week it leaves no room for a hidden calendar. */
-  function ask(next: Ask): Promise<Page & { text?: string }> {
-    const answer = session.request<Page & { text?: string }>({ op: 'read', ...next, ...(next.view === 'week' && { hidden }) })
-    behind = answer.then(() => {}, () => {})
-    return answer
-  }
+  const ask = (next: Ask) => session.request<Page & { text?: string }>({ op: 'read', ...next, ...(next.view === 'week' && { hidden }) })
   const days = $derived(daysOf(page, hidden))
   const day = $derived(days.find(item => item.date === picked))
   const shown = $derived(page.calendars.filter(source => source.available && !hidden.includes(source.source)))
@@ -161,7 +154,7 @@
   }
 
   async function fetchDates(next: Wanted): Promise<void> {
-    await behind
+    await session.settled()
     try {
       const dates = await ask(opened ? same() : next.ask)
       if (wanted !== next) return
@@ -206,7 +199,7 @@
     if (pending || !opened || !session.live()) return
     pending = true
     notice = ''
-    await behind
+    await session.settled()
     const asked = JSON.stringify(body)
     const reply = await session.request<{ confirmed: boolean; text: string; open?: boolean }>({ ...body, ...(asked === unsure && { again: true }) })
       .catch(() => ({ confirmed: false, open: true, text: 'Not confirmed. Check the calendar, then try again.' }))

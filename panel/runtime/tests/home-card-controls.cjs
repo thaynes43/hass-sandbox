@@ -98,8 +98,8 @@ async function board(wall) {
     return {
       board: { rev: sent ? 'b'.repeat(24) : rev, source: sent ? 'user' : 'clock',
         frame: sent ? frame : ' '.repeat(132), sleeping: false, manual: sent },
-      grants: ['send', 'schedule'],
-      autos: [{ auto: 'rotation', name: 'Synthetic rotation', rev, on: false, settings: { rotation_floor_minutes: 5 },
+      grants: ['send', 'schedule'], creators: [],
+      autos: [{ auto: 'rotation', name: 'Synthetic rotation', about: 'Shows events in turn.', frame: null, rev, on: false, settings: { rotation_floor_minutes: 5 },
         fields: [{ key: 'rotation_floor_minutes', label: 'Least time per event', min: 1, max: 60, unit: 'min' }] }],
     }
   }, async calls => {
@@ -462,7 +462,7 @@ async function movies(wall) {
     if (body.op === 'restore') hidden = false
     if (body.op === 'refresh') return 429
     return {
-      titles: hidden ? [] : [title], hidden: hidden ? [title] : [], updated: null,
+      titles: hidden ? [] : [title], hidden: hidden ? [{ ...title, art: null, note: '2026' }] : [], updated: null,
       actions: ['detail', 'like', 'dismiss', 'restore', 'refresh'],
     }
   }, async calls => {
@@ -856,13 +856,23 @@ async function calendarWeek({ id, page }) {
 }
 
 /** A lost connection, as at a rollout. The sheet and a form stay, and nothing goes out by itself. */
-async function calendarBreak({ context, id, observed, page }, send) {
+async function calendarBreak({ context, id, observed, page }, spectator, send) {
   const days = { view: 'month', at: '2028-02-01' }
   const month = calendarPage({
     start: '2028-01-30', end: '2028-03-05', scopes: [], repeats: [['', 'Never']], weekdays: [], ends: [],
     calendars: [{ source: 'family', label: 'Family', available: true, create: true, revision: null, events: [] }],
   })
   const calls = []
+  let cuts = 0
+  let other = 0
+  /** The gateway lets go of every display. The other one is back before the next time, so both lose as many links. */
+  const cut = async () => {
+    await spectator.observed.wait('received', ({ type, available, epoch }) => type === 'snapshot' && available && epoch > other, 'the other display is back')
+    other = spectator.observed.current().epoch
+    cuts++
+    await context.setOffline(true)
+    await send('disconnect')
+  }
   let answer = () => ({ status: 503, body: '' })
   const intercept = async route => {
     const { name, body } = route.request().postDataJSON()
@@ -880,8 +890,7 @@ async function calendarBreak({ context, id, observed, page }, send) {
     let release
     const asked = new Promise(resolve => { answer = () => { resolve(); return new Promise(done => { release = done }) } })
     calls.length = 0
-    await context.setOffline(true)
-    await send('disconnect')
+    await cut()
     await waiting.waitFor()
     assert.ok(await save.isDisabled())
     await title.fill(typed)
@@ -916,6 +925,42 @@ async function calendarBreak({ context, id, observed, page }, send) {
     assert.equal(await title.inputValue(), 'Family picnic')
     assert.deepEqual(calls.slice(1).map(([epoch, body]) => [epoch, body.op, body.form.title]), [[calls[0][0], 'create', 'Family picnic']])
 
+    // The link goes while a change is on its way. The read of the new one waits for that and does not count as
+    // failed, or it would be asked again only after a longer and longer wait.
+    let release
+    answer = () => new Promise(done => { release = done })
+    calls.length = 0
+    await save.tap()
+    await page.waitForFunction(() => document.querySelector('[data-testid="calendar-submit"]')?.disabled)
+    await cut()
+    const { epoch } = observed.current()
+    await context.setOffline(false)
+    await observed.wait('received', message => message.type === 'snapshot' && message.available && message.epoch > epoch, 'the new connection')
+    await page.waitForTimeout(3000)
+    assert.deepEqual(calls.map(([, body]) => body.op), ['create'])
+    answer = () => ({ json: { ...month, into: [['family', 'Family']] } })
+    release({ status: 504, body: '' })
+    await page.waitForFunction(() => !document.querySelector('[data-testid="calendar-submit"]').disabled, undefined, { timeout: 1500 })
+    await editor.getByText('Not confirmed. Check the calendar, then try again.', { exact: true }).waitFor()
+    assert.deepEqual(calls.map(([, body]) => body.op), ['create', 'read'])
+
+    // The link goes twice in a row, and the read of the first return never gets its answer. The second return does not
+    // wait for that one, which would keep the button off for up to 16 seconds.
+    let stuck
+    const hung = new Promise(resolve => { answer = () => { resolve(); return new Promise(done => { stuck = done }) } })
+    await cut()
+    await waiting.waitFor()
+    await context.setOffline(false)
+    await hung
+    calls.length = 0
+    await cut()
+    answer = () => ({ json: { ...month, into: [['family', 'Family']] } })
+    await context.setOffline(false)
+    await page.waitForFunction(() => !document.querySelector('[data-testid="calendar-submit"]').disabled, undefined, { timeout: 8000 })
+    assert.deepEqual(calls.map(([, body]) => body.op), ['read'])
+    stuck({ status: 504, body: '' })
+    assert.equal(await title.inputValue(), 'Family picnic')
+
     // The display may no longer write. What was typed must not stay on it.
     await interrupt('Family dinner', month)
     await id('calendar-day-2028-02-01').waitFor()
@@ -923,6 +968,7 @@ async function calendarBreak({ context, id, observed, page }, send) {
     assert.equal(await button(id('calendar-browser'), '+ Add event').count(), 0)
     assert.equal(await id('calendar-browser').getByText(/Not saved/).count(), 0, 'its refusal goes with the form')
     await back({ id, page })
+    return cuts
   } catch (error) {
     console.error('Calendar break failed:', calls.map(([epoch, body]) => [epoch, body.op]).slice(-12))
     throw error
@@ -1008,11 +1054,13 @@ async function speaker(wall) {
     await card.locator('[data-testid="volume-slider"][aria-valuenow="25"][aria-disabled="false"]').waitFor()
     assert.equal(reads, 0, 'an untouched speaker card sends no request')
     // The first touch asks for the code that sends. Hold it back: the knob follows the finger all
-    // the same, and of two slides made meanwhile the last one is sent, exactly once.
+    // the same, and of two slides made meanwhile the last one is sent, exactly once. That code shares its
+    // file with views, whose styles do not load here: what acts must not wait for them, nor fail with them.
     let release
     const released = new Promise(resolve => { release = resolve })
     const held = []
     const hold = async route => {
+      if (route.request().resourceType() === 'stylesheet') return route.abort()
       if (route.request().resourceType() !== 'script') return route.fallback()
       held.push(route.request().url())
       await released
@@ -1323,12 +1371,13 @@ async function homeCards(wall, spectator, send) {
   await lateNotice(wall, send)
   await movies(wall)
   await calendar(wall)
-  await calendarBreak(wall, send)
+  const cuts = await calendarBreak(wall, spectator, send)
   await lunch(wall, send)
   await schedule(wall)
   await music(wall)
   await musicViewer(spectator)
   await health(wall, send)
+  return cuts
 }
 
 module.exports = { chime, flickCloses, flickKeeps, homeCards, musicRoot, speaker }
