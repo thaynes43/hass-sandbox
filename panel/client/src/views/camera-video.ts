@@ -1,7 +1,8 @@
 export type CameraPhase = 'idle' | 'starting' | 'playing' | 'stalled' | 'failed'
 const validKey = (key: unknown) => typeof key === 'string' && /^[\w-]{1,64}$/.test(key)
 const visible = () => !document.hidden && document.visibilityState === 'visible'
-const playbackTimeout = 18_000
+// A picture that stands still for this long is said to have stalled, and the stills take over.
+const playbackTimeout = 8000
 // Cameras stay on screen for hours. A stream that ends is opened again after these waits,
 // so a camera or a decoder that keeps failing costs one attempt a minute at most.
 const RETRY_MS = [2000, 5000, 15_000, 30_000, 60_000]

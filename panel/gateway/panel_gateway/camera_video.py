@@ -504,6 +504,8 @@ class CameraVideoReader:
         if discontinuity_sequence:
             async with asyncio.timeout(self._start_timeout):
                 playlist = await self._playlist_with_current_init(base, playlist)
+        if playlist.parts and playlist.segments:
+            playlist = await self._filming(base, playlist)
         init = await self._get(f"{base}/init.mp4", _INIT_TYPE, _MAX_INIT_BYTES, self._timeout)
         yield f"{_init_codecs(init)}\n".encode("ascii")
         # Start with the newest segment that has something to show: it opens on a keyframe.
@@ -556,6 +558,16 @@ class CameraVideoReader:
             return None
         there = playlist.newest >= sequence or len(playlist.parts.get(sequence, ())) > part
         return playlist if there else None
+
+    async def _filming(self, base: str, playlist: _Playlist) -> _Playlist:
+        """The playlist once it lists a new part. A camera that has gone leaves its last pictures there, and they are not live."""
+        following = playlist.newest + 1
+        async with asyncio.timeout(self._start_timeout):
+            while (later := await self._awaited(base, following, len(playlist.parts.get(following, ())))) is None:
+                await self._sleep(_MIN_POLL_SECONDS)
+        if later.discontinuity_sequence != playlist.discontinuity_sequence:
+            raise _Failure
+        return later
 
     async def _playlist_with_current_init(self, base: str, playlist: _Playlist) -> _Playlist:
         # The playlist can drop its restart marker while the oldest entry in the larger

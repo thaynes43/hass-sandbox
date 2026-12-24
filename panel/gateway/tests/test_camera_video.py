@@ -283,19 +283,19 @@ async def test_without_parts_the_first_two_segments_are_awaited() -> None:
 @async_test
 async def test_a_camera_is_read_by_parts_from_the_segment_that_is_being_filmed() -> None:
     async with _ha() as fake:
-        fake.film(11)  # segments 7 to 9 are complete, and 10 has two parts
+        fake.film(10)  # segments 7 to 9 are complete, and 10 has one part
         reader, pauses = _reader(fake)
         assert (await _take(reader, 9))[2:] == [
             _piece(10, 0), _piece(10, 1), _piece(10, 2), _piece(11, 0), _piece(11, 1), _piece(11, 2), _piece(12, 0),
         ]
-        # The two parts of 10 hold 1.8 s. A display starts 1.5 s before their end.
+        # The next part is awaited, and then the two of 10 hold 1.8 s. A display starts 1.5 s before their end.
         stream = reader.stream(CAMERA)
-        fake.film(11)
+        fake.film(10)
         assert [await anext(stream), await anext(stream)] == [CODEC_LINE, fake.init] and round(stream.skip, 3) == 0.3
         await stream.aclose()
-        fake.awaited = fake.awaited[1:6]
+        fake.awaited = fake.awaited[1:7]
         # Each part is asked for once, by its number, and Home Assistant answers when it is there.
-        assert fake.awaited == [f"_HLS_msn={n}&_HLS_part={k}" for n, k in ((10, 2), (11, 0), (11, 1), (11, 2), (12, 0))]
+        assert fake.awaited == [f"_HLS_msn={n}&_HLS_part={k}" for n, k in ((10, 1), (10, 2), (11, 0), (11, 1), (11, 2), (12, 0))]
         assert not pauses
         for path, headers in fake.requests:
             assert camera_video._HLS_PATH.fullmatch(path) and SYNTHETIC_HA_TOKEN not in json.dumps([path, headers])
@@ -306,7 +306,27 @@ async def test_a_segment_that_has_just_ended_is_the_first_one_until_the_next_has
     async with _ha() as fake:
         fake.film(9)
         reader, _ = _reader(fake)
-        assert (await _take(reader, 5))[2:] == [_media(9), _piece(10, 0), _piece(10, 1)]
+        fake.playlist = lambda n: _filmed([9, 9, 10, 11, 12][min(n, 4)])  # the answer for 10.0 names no part of it
+        fake.late = {"_HLS_msn=10&_HLS_part=0"}
+        assert (await _take(reader, 5))[2:] == [_piece(10, 0), _piece(10, 1), _piece(10, 2)]
+
+
+@async_test
+async def test_the_last_pictures_of_a_camera_that_has_gone_are_not_shown_as_live() -> None:
+    async with _ha() as fake:
+        fake.playlist = lambda n: _filmed(10)
+        reader, pauses = _reader(fake, start_timeout=0.1)
+        assert await _fails(reader) == []
+        assert pauses and not fake.paths(".m4s") and not fake.paths(".mp4")
+        # It films again: the display begins with the new part.
+        fake.playlist, before = (lambda n: _filmed(10 if n < before + 3 else n - before + 8)), fake.playlists
+        reader, _ = _reader(fake)
+        assert (await _take(reader, 5))[2:] == [_piece(10, 0), _piece(10, 1), _piece(10, 2)]
+        # It came back with another start of the picture: the display asks again and gets the init that belongs to it.
+        restarted = "#EXT-X-DISCONTINUITY-SEQUENCE:0", "#EXT-X-DISCONTINUITY-SEQUENCE:1"
+        fake.playlist, before = (lambda n: _filmed(10) if n == before else _filmed(11).replace(*restarted)), fake.playlists
+        reader, _ = _reader(fake)
+        assert await _fails(reader) == []
 
 
 @async_test
@@ -322,17 +342,17 @@ async def test_a_late_part_is_looked_for_again_and_nothing_is_lost_or_sent_twice
 @async_test
 async def test_an_answer_without_news_does_not_make_the_reader_spin() -> None:
     async with _ha() as fake:
-        fake.playlist = lambda n: _filmed(11)
+        fake.playlist = lambda n: _filmed(10 if n == 0 else 11)
         reader, pauses = _reader(fake, stall_timeout=0.05)
         assert await _fails(reader) == [CODEC_LINE, fake.init, _piece(10, 0), _piece(10, 1)]
-        assert 2 <= len(pauses) < 40 and len(fake.awaited) == len(pauses) + 1
+        assert 2 <= len(pauses) < 40 and len(fake.awaited) == len(pauses) + 2
 
 
 @async_test
 async def test_an_empty_last_part_is_skipped_and_an_invalid_one_ends_the_stream() -> None:
     for body, after in ((b"", [_piece(11, 0)]), (b"synthetic", [])):
         async with _ha() as fake:
-            fake.film(11)
+            fake.film(10)
             fake.override["segment/10.2.m4s"] = lambda body=body: _http(body, "video/iso.segment")  # type: ignore[misc]
             fake.override["segment/11.1.m4s"] = lambda: _http(b"", "text/plain", status=404)
             reader, _ = _reader(fake)
