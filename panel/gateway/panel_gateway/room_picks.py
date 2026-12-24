@@ -93,6 +93,7 @@ def _choices(reported: Reported, listed: str, ready: bool = True) -> list[Key]:
 
 
 def choice_row(reported: Reported, op: str, name: str, keys: list[Key], now: object) -> list[Row]:
+    keys = [key for key in keys if key[1].strip()]  # a key without a name says nothing
     found = row(keys, op=op, name=name, now=now if isinstance(now, str) else None)
     return [{**line, "fold": True} for line in found] if len(keys) > _LONG else found
 

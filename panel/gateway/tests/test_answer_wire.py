@@ -42,7 +42,8 @@ def check_keys(rows: Any) -> None:
         for value, label, *more in row["all"]:
             # A source keeps the name that the speaker gives it, also an odd one.
             _text(value, 512, empty=True)
-            _text(label, 512, empty=True)
+            _text(label, 512)
+            assert label.strip()
             assert len(more) <= 1
             for name, held in (more[0] if more else {}).items():
                 if name == "with":

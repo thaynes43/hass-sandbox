@@ -67,6 +67,7 @@ COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/timer_actions.py \
      panel/gateway/panel_gateway/health_actions.py \
      panel/gateway/panel_gateway/health_words.py \
+     panel/gateway/panel_gateway/board_readings.py \
      panel/gateway/panel_gateway/history_view.py \
      panel/gateway/panel_gateway/board_shown.py \
      panel/gateway/panel_gateway/board_status.py \
