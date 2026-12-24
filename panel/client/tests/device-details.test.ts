@@ -82,6 +82,14 @@ test('a light that does not answer keeps its color and warmth controls in place,
   assert.deepEqual([plain.more.warmth, plain.more.color], [undefined, undefined])
 })
 
+test('a light that is only switched offers no brightness, also while it does not answer', () => {
+  const lamp = open('light', 'off', { plain: true }, ['set', 'level'])
+  assert.deepEqual([lamp.controls.level(lamp.entry), !!lamp.controls.power(lamp.entry), lamp.more.plain], [undefined, true, true])
+  assert.equal(open('light', 'unavailable', {}, ['set', 'level']).more.plain, true)
+  const dims = open('light', 'off', {}, ['set', 'level'])
+  assert.deepEqual([dims.controls.level(dims.entry)?.value, dims.more.plain], [0, undefined])
+})
+
 test('shades and speakers send whole bounded values, and nothing while unavailable', () => {
   const shade = open('cover', 'open', { position: 40, tilt: 100 }, ['position', 'tilt'])
   shade.more.position?.invoke(75)

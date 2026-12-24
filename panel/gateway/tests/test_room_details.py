@@ -185,6 +185,10 @@ def test_details_say_only_what_the_device_reports() -> None:
         "warmth": {"min": 2000, "max": 6535}, "color": {"hue": 220, "saturation": 50},
     }
     assert "details" not in reading(LAMP, "on", {"supported_color_modes": ["brightness"], "brightness": 128})
+    # A light that is only switched says so. One that dims, or says nothing of it, does not.
+    assert reading(LAMP, "off", {"supported_color_modes": ["onoff"], "color_mode": None})["details"] == {"plain": True}
+    assert "plain" not in reading(LAMP, "on", LIGHT)["details"]
+    assert "details" not in reading(LAMP, "on", {})
     assert "details" not in reading(LAMP, "unavailable", LIGHT)
     for broken in ("color_temp", [1], ["x" * 40], None):
         assert "details" not in reading(LAMP, "on", LIGHT | {"supported_color_modes": broken})

@@ -1,6 +1,7 @@
 // Exercise the built Home sheets against synthetic replies. The same-origin
 // session, snapshot, projected readings and touch gestures are real.
 const assert = require('node:assert/strict')
+const { legible } = require('./legible.cjs')
 
 const endpoint = '**/assets/card-actions'
 const musicRoot = 'https://music.test/'
@@ -968,9 +969,12 @@ async function choicesAt(wall, id, page, first, other) {
   let on = false
   let revision = 1
   let shuffle = false
+  let house = false
   const speaker = () => ({ ...first, revision: String(revision).repeat(32), keys: [
     { op: 'key_source', name: 'Source', now: 'TV', all: ['TV', 'Line-in', 'Queue'].map((name, at) => [name, name, { with: { at, mark: 7 } }]) },
     { all: [['key_shuffle', 'Shuffle', { with: { on: !shuffle }, on: shuffle }], ['key_repeat', 'Repeat', { with: { at: 1 }, on: false }]] },
+    house ? { op: 'key_group', name: 'Group', now: null, fold: true, all: [...'abcdefghi'].map((_, at) => [
+      item(String(at)), 'Living room ' + at, { with: { at, on: true }, on: false, says: 'Stops its own music' }]) } :
     { op: 'key_group', name: 'Group', now: null, all: [
       [item('d'), 'Living room', { with: { at: 1, on: !on }, on, ...(!on && { says: 'Stops its own music' }) }],
       [item('e'), 'Study', { with: { at: 2, on: true }, on: false, says: 'Leaves its group' }],
@@ -995,19 +999,14 @@ async function choicesAt(wall, id, page, first, other) {
     }))
     assert.equal(keys.length, 10)
     assert.deepEqual(keys.filter(([, wide, high]) => !wide || !high), [], 'full touch targets')
-    // Each word stands on one line, and the second line below the name.
-    const torn = await detail.locator('.rows button').evaluateAll(all => all.flatMap(key => {
-      const lines = [...key.childNodes].flatMap(part => part.nodeType === 3 ? [part] : [...part.childNodes]).filter(text => text.data?.trim())
-      const boxes = text => [...text.data.matchAll(/\S+/g)].map(word => {
-        const range = document.createRange()
-        range.setStart(text, word.index)
-        range.setEnd(text, word.index + word[0].length)
-        return [...range.getClientRects()].filter(box => box.width)
-      })
-      const [name, says] = lines.map(boxes)
-      return [...name, ...says ?? []].every(word => word.length === 1) && (!says || says[0][0].top >= name.at(-1)[0].bottom - 2) ? [] : [key.innerText]
+    assert.deepEqual(await legible(detail), [])
+    // What a press will do stands below the name.
+    const beside = await detail.locator('.rows button:has(> span)').evaluateAll(all => all.flatMap(key => {
+      const name = document.createRange()
+      name.selectNode(key.firstChild)
+      return key.lastElementChild.getBoundingClientRect().top >= name.getBoundingClientRect().bottom - 2 ? [] : [key.innerText]
     }))
-    assert.deepEqual(torn, [], 'whole words, one line below the other')
+    assert.deepEqual(beside, [])
     assert.deepEqual((await group.allInnerTexts()).map(text => text.split('\n').map(line => line.trim())),
       [['Living room', 'Stops its own music'], ['Study', 'Leaves its group'], ['Porch'], ['Den', 'Leads its group\'s music'], ['Others', 'Not on this list']])
     assert.deepEqual(await group.evaluateAll(all => all.map(key => [key.getAttribute('aria-pressed'), key.disabled])),
@@ -1029,6 +1028,17 @@ async function choicesAt(wall, id, page, first, other) {
     assert.deepEqual(calls().filter(body => body.op !== 'read').map(({ op, args }) => [op, args]),
       [['key_group', { at: 1, on: true }], ['key_shuffle', { on: true }], ['key_group', { at: 1, on: false }]], 'one tap, one command')
     assert.equal(page.frames().length, 1)
+    // With the whole house to choose from, the list opens under its name and scrolls there. The keys below it stay whole.
+    house = true
+    await id('key_shuffle').tap()
+    await detail.locator('.rows [aria-expanded]').tap()
+    await detail.locator('.rows [aria-expanded="true"] + div button').last().waitFor()
+    assert.deepEqual(await legible(detail), [])
+    const board = await detail.locator('.board').boundingBox()
+    for (const name of ['music-previous', 'music-toggle', 'music-next', 'music-mute', 'volume-slider', 'music-launch']) {
+      const key = await detail.getByTestId(name).boundingBox()
+      assert.ok(key.height >= 48 && key.y >= board.y && key.y + key.height <= board.y + board.height, `${name} ends in the board`)
+    }
   })
 }
 

@@ -184,7 +184,7 @@ async function check({ page, id, detail, keys, exchange, quiet, touch, places, t
   await id('key_effect-candle').tap()
   const effect = await exchange()
   assert.deepEqual([effect.calls, effect.results], [[['turn_on', { effect: 'candle' }]], ['accepted', 'confirmed']])
-  await changed('key_effect-breathe', says('lamp', { effect_list: effects.toReversed() }), ['key_effect', { at: 1, mark: mark('breathe') }])
+  await changed('key_effect-breathe', says('lamp', { effect_list: more.toReversed() }), ['key_effect', { at: 1, mark: mark('breathe') }])
   await back()
 }
 

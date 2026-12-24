@@ -14,12 +14,13 @@
   const focused = $derived(entries.find(e => e.key === $detail?.key))
 </script>
 
-<!-- The tiles take their width from the room, so it needs the app's own: `main` places it, and Room.svelte's
-     style makes an arranged bank a block. -->
+<!-- The tiles take their width from the room and the sheet its own from the frame, so both need the app's: `.frame main`
+     places them, and Room.svelte's style makes an arranged bank a block. -->
+<div class="frame">
 <main>
   <section class="room" data-room="kitchen-dining">
     {#if focused}
-      <div class="detail">
+      <div class="detail compact" data-entry={focused.kind}>
         <div class="line">
           <button type="button" class="chip" data-testid="back" onclick={() => detail.set(null)}><Icon name="back" />Back to room</button>
           <h1 class="grow ell">Kitchen &amp; Dining</h1>
@@ -33,6 +34,7 @@
     </div>
   </section>
 </main>
+</div>
 
 <style>
   main { height: 100vh; }

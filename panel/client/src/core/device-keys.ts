@@ -9,8 +9,10 @@ export interface KeyRow { op?: string; name?: string; now?: string | null; tile?
 
 const last = new Map<string, KeyRow[]>()
 /** The rows of keys as the gateway words them. A device that does not answer keeps its last ones, so no key moves. */
-export function keyRows({ key, raw }: Entry): KeyRow[] {
-  if (isModel(raw?.details) && Array.isArray(raw.details.keys)) last.set(key, raw.details.keys)
+export function keyRows({ key, raw, state }: Entry): KeyRow[] {
+  const keys = isModel(raw?.details) && raw.details.keys
+  if (Array.isArray(keys)) last.set(key, keys)
+  else if (state && state !== 'unavailable') last.delete(key)
   return last.get(key) ?? []
 }
 /** Its tile has a second row for these. */

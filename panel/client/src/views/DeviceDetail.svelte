@@ -6,6 +6,7 @@
   import { deviceKeys, type KeyRow } from '../core/device-keys.ts'
   import { now } from '../shell/runtime.ts'
   import { devicePress } from './device-press.ts'
+  import Icon from '../shell/Icon.svelte'
   import ColorWheel from './ColorWheel.svelte'
   import EntryControls from './EntryControls.svelte'
   import KeyRows from './KeyRows.svelte'
@@ -123,7 +124,9 @@
 {/snippet}
 
 <article class="device-focus" data-testid="device-detail" data-kind={kind} data-available={available}>
-  {#if kind === 'light' || kind === 'fan'}
+  {#if more.plain}
+    <!-- Its keys are all there is. -->
+  {:else if kind === 'light' || kind === 'fan'}
     <div class="meter" class:lamp={kind === 'light'} style:--fill={kind === 'light' ? more.tint ?? 'var(--glow)' : null}>
       <Slider {level} {of} {shown} ondraft={(value, why) => draft = held(value, why)} upright testid="device-level" text={levelText} name={`${label} ${kind === 'light' ? 'brightness' : 'fan speed'}`} />
     </div>
@@ -134,8 +137,9 @@
   {:else if kind === 'climate'}
     <div class="thermostat"><span>Now</span><strong class:missing={number('current_temperature') === null}>{degrees(number('current_temperature'))}</strong>
       <span>{words(entry.attributes.hvac_action) || stateLabel}</span></div>
-  {:else if entry.art}
-    <div class="sleeve"><Photo keep {of} revision={entry.art} /></div>
+  {:else if entry.art || rows.some(row => row.tile)}
+    <!-- A speaker keeps the place while nothing plays, so that no key moves when a cover comes or goes. -->
+    <div class="sleeve"><Icon name="speaker" />{#if entry.art}<Photo keep {of} revision={entry.art} />{/if}</div>
   {/if}
 
   {#snippet summary()}
@@ -143,7 +147,7 @@
       <p>
         {#if kind === 'light' || kind === 'fan'}
           <strong>{levelText}</strong>
-          <span>{draft !== null ? 'Release to set' : isOn ? kind === 'light' ? 'Brightness' : 'Fan speed' : available && amount ? `Last at ${percent(amount)}` : ''}</span>
+          <span>{draft !== null ? 'Release to set' : more.plain ? '' : isOn ? kind === 'light' ? 'Brightness' : 'Fan speed' : available && amount ? `Last at ${percent(amount)}` : ''}</span>
         {:else if kind === 'cover'}
           <strong>{place !== null ? `${place}%` : stateLabel}</strong>
           {#if !doorKeys}<span>{place !== null ? 'Release to move' : opening}</span>{/if}
@@ -243,7 +247,9 @@
 
 <style>
   .device-focus { display: flex; gap: 36px; padding: 4px 12px 12px; color: var(--ink); }
-  .meter { display: flex; }
+  /* An opened list makes the sheet longer. What stands beside the keys stays as it is, and in view. */
+  .meter { display: flex; max-height: 480px; }
+  .meter, .colors { position: sticky; top: 0; }
   section { display: flex; flex: 1; flex-direction: column; justify-content: center; gap: 16px; min-width: 0; }
   .reading, .row { display: flex; align-items: center; gap: 10px; }
   .reading > p { flex: 1; min-width: 0; }
@@ -268,7 +274,7 @@
   .tune > p { display: flex; justify-content: space-between; font: 500 17px/22px var(--font); }
   .tune > p > span { color: var(--muted); }
   .warmth { --track: linear-gradient(to right, #ff9a3d, #ffd9a8 35%, #fff6ea 62%, #cfe0ff); }
-  .colors { display: grid; flex: none; align-content: center; gap: 16px; width: clamp(254px, 17vw, 320px); }
+  .colors { display: grid; flex: none; align-self: flex-start; gap: 16px; width: clamp(254px, 25vw, 320px); }
   .swatches { justify-content: space-between; }
   /* A lamp's track is its real color and a window's its slats, so the grip on them stays white. */
   .lamp { --grip: #ffffffd9; }
@@ -282,8 +288,9 @@
   .window :global(.slide)::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--muted) 70%, var(--surface)); pointer-events: none; }
   /* By night the leaf's lower edge, where a part-open door or shade meets the dark sky, is drawn in the same edge color. */
   .window :global(.slide > i) { box-shadow: inset 0 -2px 0 light-dark(transparent, color-mix(in srgb, var(--muted) 70%, var(--surface))); }
-  .sleeve { flex: none; align-self: center; width: 240px; height: 240px; }
-  .sleeve :global(.art) { height: 100%; }
+  .sleeve { position: relative; display: grid; flex: none; align-self: center; place-items: center; width: 240px; height: 240px; border-radius: var(--inner); background: var(--high); color: var(--muted); }
+  .sleeve :global(svg) { width: 40%; height: 40%; }
+  .sleeve :global(.art) { position: absolute; inset: 0; height: 100%; }
   .thermostat { display: grid; flex: none; align-self: center; place-content: center; justify-items: center; gap: 4px; width: 210px; height: 210px; border: 3px solid var(--line); border-radius: 50%; }
   .thermostat strong { font: 500 54px/1.1 var(--font); }
   .thermostat strong.missing { font-size: 22px; }

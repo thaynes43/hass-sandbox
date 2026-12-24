@@ -78,6 +78,7 @@ export function entryButtons(controls: DeviceControls | undefined, entry: Entry)
 }
 
 function levelOf(entry: Entry): number | null {
+  if (isModel(entry.raw?.details) && entry.raw.details.plain) return null // a light that is only switched
   if (entry.state === 'off') return 0
   if (entry.state !== 'on') return null
   const lamp = entry.kind === 'light'

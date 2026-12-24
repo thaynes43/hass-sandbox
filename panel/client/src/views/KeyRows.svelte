@@ -68,7 +68,7 @@
   div > div, section > div { flex: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; min-width: 0; }
   /* A long list has long names, and stands last: opened, it pushes nothing away and the note stays above it. */
   section { order: 1; }
-  section > div { grid-template-columns: repeat(auto-fit, minmax(168px, 1fr)); }
+  section > div { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
   section > button { display: flex; align-items: center; gap: 16px; width: 100%; padding-inline: 18px; text-align: left; }
   section > button::after { content: ''; flex: none; width: 9px; height: 9px; margin: -5px 4px 0 auto; border: solid; border-width: 0 2.5px 2.5px 0; rotate: 45deg; }
   section > button > span { flex: 1; text-align: right; }

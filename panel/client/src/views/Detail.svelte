@@ -326,8 +326,8 @@
       border-radius: calc(var(--card) + 4px);
     }
 
-    /* A thermostat's slide and four keys in a row need more. */
-    .frame main .room > .detail.compact[data-entry='climate'] { width: min(940px, 100% - 2 * var(--inset)); }
+    /* A thermostat's slide and four keys in a row need more, and so do controls beside a color wheel or a cover. */
+    .frame main .room > .detail.compact:is([data-entry='climate'], :has(.colors, .sleeve)) { width: min(940px, 100% - 2 * var(--inset)); }
 
     .compact > .line > .muted { max-width: 34%; }
 

@@ -139,6 +139,8 @@ def light_details(reported: Reported) -> Details:
     if modes & _COLOR_MODES:
         shade = _hs(reported.get("hs_color")) if reported.get("color_mode") in _COLOR_MODES else None
         found["color"] = {} if shade is None else {"hue": shade[0], "saturation": shade[1]}
+    if modes == {"onoff"}:
+        found["plain"] = True  # on or off and nothing between, so no display offers a brightness
     return found
 
 

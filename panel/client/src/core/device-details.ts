@@ -28,8 +28,9 @@ const tintOf = (hue: number | null, saturation: number | null) =>
 
 /** The readings among them, for the viewer build. It has no controls and leaves the rest out. */
 export function deviceReadings({ raw }: Entry) {
-  const { color, muted } = isModel(raw?.details) ? raw.details : {} as Record<string, unknown>
+  const { color, muted, plain } = isModel(raw?.details) ? raw.details : {} as Record<string, unknown>
   return {
+    plain,
     tint: isModel(color) ? tintOf(whole(color.hue, 0, 360), whole(color.saturation, 0, 100)) : null,
     muted: typeof muted === 'boolean' ? muted : undefined,
   }
@@ -78,6 +79,8 @@ export function deviceDetails(controls: DeviceControls | undefined, entry: Entry
   const paint = handle('color', color)
 
   return {
+    /** A light that is on or off, and has no brightness to show. */
+    plain: paints.plain,
     warmth,
     color: level(paint, hue === null ? -1 : Math.round(hue / 5) % 72 * WHEEL + (saturation ?? 100), shadeOf),
     favorite: ({ hue, saturation }: Shade) => press(paint, { hue, saturation }),

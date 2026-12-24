@@ -113,7 +113,7 @@
   /* One column: the keys' two, for the Home card, would let the note beside the launch push it about. */
   .controls :global(.deck) { --key: 64px; --knob: 30px; grid-column: 1; gap: 10px; }
   .rows { display: grid; gap: 8px; }
-  .rows :global(section > div) { max-height: 200px; overflow-y: auto; }
+  .rows :global(section > div) { max-height: min(200px, 22vh); overflow-y: auto; }
   .foot { display: flex; align-items: center; gap: 12px; min-height: 56px; }
   .foot p { flex: 1; min-width: 0; font: var(--detail); }
   .foot .chip { min-height: 56px; padding-inline: 22px; }

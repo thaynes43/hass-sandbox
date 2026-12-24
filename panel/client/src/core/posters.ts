@@ -61,6 +61,8 @@ export function posterStore(load: LoadPoster, drop: (src: string) => void, keep 
     // Cleared while it was on its way.
     if (loading.get(revision) !== controller) return print?.src && drop(print.src)
     loading.delete(revision)
+    // Its view was closed meanwhile, so the gateway had to refuse it. That says nothing about the pictures of the next view.
+    if (!print && !wanted().includes(revision)) return start()
     put(revision, print ?? { src: '' })
     const retry = () => {
       if (!print) paused = false
