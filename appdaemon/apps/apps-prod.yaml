@@ -595,10 +595,10 @@ art_generated_by_ai:
   # What both AI apps spent today together, and the most they may. The same in both apps.
   ai_spending_path: /media/vestaboard/ai-spending.json
   daily_dollars: 1.5
-  # Paid requests a day, each with up to three pictures, estimated at 2 cents. The automation has its
-  # own share, so it cannot use up what the family may ask for.
+  # Paid requests a day, each with up to three pictures, for about 1 cent. The automation has its
+  # own number, enough for one an hour while the board is awake. The money above is shared.
   daily_limit: 30
-  daily_limit_by_itself: 8
+  daily_limit_by_itself: 20
 
 message_generated_by_ai:
   module: vestaboard_apps.automations.ai_message_generator.ai_message_generator_app
@@ -615,9 +615,9 @@ message_generated_by_ai:
   # What both AI apps spent today together, and the most they may. The same in both apps.
   ai_spending_path: /media/vestaboard/ai-spending.json
   daily_dollars: 1.5
-  # Paid requests a day, each with up to four messages, estimated at half a cent.
+  # Paid requests a day, each with up to four messages, for a third of a cent.
   daily_limit: 60
-  daily_limit_by_itself: 10
+  daily_limit_by_itself: 20
 
 calendar_summary_family:
   module: vestaboard_apps.automations.calendar_summary.calendar_summary_app

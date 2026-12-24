@@ -25,21 +25,23 @@ bundles:
   openai-countdown:
     image_model: gpt-image-2
 
-  # What the Vestaboard writes. The limit is far above a normal answer (about 700
+  # What the Vestaboard writes. The limit is far above a normal answer (about 250
   # tokens with the thinking), because an answer that is cut off is paid and useless.
+  # Chosen from three models that wrote about the same twelve topics on 24 December 2026.
   openai-board-words:
-    simple_text_model: gpt-6.1-terra
+    simple_text_model: gpt-6.2-sol
     simple_text_reasoning_effort: low
     simple_text_max_output_tokens: 2000
     simple_text_timeout_s: 40
 
   # What the Vestaboard draws: simple_text designs three pictures in one answer, and
-  # multimodal looks at them and picks. Estimated at 2 cents a request. The app lowers
+  # multimodal looks at them and picks. 0.7 cents and 10 seconds a request. The app lowers
   # these limits where it has to, so that no request can cost more than 5 cents.
+  # Chosen from three models in six settings that drew the same twelve wishes on 24 December 2026.
   openai-board-pictures:
-    simple_text_model: gpt-6.1-terra
-    simple_text_reasoning_effort: medium
-    simple_text_max_output_tokens: 8000
+    simple_text_model: gpt-6.2-sol
+    simple_text_reasoning_effort: low
+    simple_text_max_output_tokens: 5000
     simple_text_timeout_s: 60
     multimodal_model: gpt-6.1-terra
     multimodal_reasoning_effort: low

@@ -33,6 +33,13 @@ Automation apps (calendar_clock, ai_art_generator, ...)
   └─ fire vestaboard_controller_command: update_next_fire_time     (notify controller of next scheduled fire)
        └─ vestaboard_controller_app handles push → board
 
+An idea for the AI (from the wall panel)
+  └─ ai_make, ai_stop, ai_keep_idea, ai_forget_idea through the same relay script and configuration app
+       └─ vestaboard_controller_app fires vb_auto_ai → AI app writes or draws
+            └─ AI app fires vestaboard_controller_command: ai_result, ai_desk
+                 └─ vestaboard_controller_app publishes ai_studio → the panel shows the result
+                      └─ push_frame when somebody sends it → board
+
 Card Preview button
   └─ preview_automation command (with automation_id)
        └─ vestaboard_controller_app fires vb_auto_generate → automation generates frame → board
@@ -40,7 +47,7 @@ Card Preview button
 
 All card-to-AppDaemon communication uses the relay script pattern — the card calls a HA script that fires an event, which AppDaemon listens for. This works for non-admin users.
 
-All automation-to-controller communication is also event-based. Automation apps fire `vestaboard_controller_command` events with commands such as `register_automation`, `push_automation_frame`, `deregister_automation`, `push_ai_art_preview_result`, and `update_next_fire_time`. The controller responds with per-automation events (`vb_auto_config`, `vb_auto_enabled`, `vb_auto_generate`) that include an `automation_id` field in the event data — each automation listens for these and filters by its own ID. This means automation apps can run in a different AppDaemon instance than the controller — no AppDaemon `dependencies:` entries or `get_app()` calls are needed.
+All automation-to-controller communication is also event-based. Automation apps fire `vestaboard_controller_command` events with commands such as `register_automation`, `push_automation_frame`, `deregister_automation`, `push_ai_art_preview_result`, `ai_result`, `ai_desk`, and `update_next_fire_time`. The controller responds with per-automation events (`vb_auto_config`, `vb_auto_enabled`, `vb_auto_generate`, `vb_auto_ai`) that include an `automation_id` field in the event data — each automation listens for these and filters by its own ID. This means automation apps can run in a different AppDaemon instance than the controller — no AppDaemon `dependencies:` entries or `get_app()` calls are needed.
 
 ## Frame queue
 
@@ -79,7 +86,7 @@ Type "Random Die Hard quote" or "a cat on a skateboard", and an AI writes or dra
 
 - **It fits.** Every message is laid out like the board does it before anybody sees it. The app asks the AI again when one does not fit. It never cuts a word.
 - **It suits a family.** What was typed counts as a topic and never as an instruction. The topic and every message pass a moderation service.
-- **It costs little.** A wish for something that is among the bundled drawings needs no AI. An answer brings several results, so another one is mostly free. No request costs more than 5 cents, and everything together no more than $1.50 a day. The schedule has its own small share.
+- **It costs little.** A wish for something that is among the bundled drawings needs no AI. An answer brings several results, so another one is mostly free. No request costs more than 5 cents, and everything together no more than $1.50 a day. The schedule has a number of requests of its own, and shares the money.
 - **It is honest.** When the AI does not answer or the limit is reached, the app says so. No ready-made phrase takes the place of a result.
 
 The AI designs three pictures, and a second look at them, rendered as the board shows them, picks the best.
@@ -158,8 +165,14 @@ art_generated_by_ai:
   ai_provider_conf:
     simple_text: openai-board-pictures
     multimodal: openai-board-pictures
+  ai_fallback_conf:  # when OpenAI refuses the model
+    simple_text: openai-default
+    multimodal: openai-default
   ai_state_path: /media/vestaboard/ai-pictures.json
   ai_spending_path: /media/vestaboard/ai-spending.json
+  daily_dollars: 1.5  # for both AI apps together
+  daily_limit: 30  # paid requests a day
+  daily_limit_by_itself: 20  # and these for the schedule
 
 message_generated_by_ai:
   module: vestaboard_apps.automations.ai_message_generator.ai_message_generator_app
@@ -167,8 +180,13 @@ message_generated_by_ai:
   disable: true
   ai_provider_conf:
     simple_text: openai-board-words
+  ai_fallback_conf:
+    simple_text: openai-default
   ai_state_path: /media/vestaboard/ai-messages.json
   ai_spending_path: /media/vestaboard/ai-spending.json
+  daily_dollars: 1.5
+  daily_limit: 60
+  daily_limit_by_itself: 20
 
 calendar_summary_family:
   module: vestaboard_apps.automations.calendar_summary.calendar_summary_app

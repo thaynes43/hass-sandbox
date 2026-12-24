@@ -100,18 +100,18 @@ class Candidate:
 
 #: The two that are installed. They go first.
 INSTALLED = [
-    Candidate("message", "gpt-6.1-terra", "low", 2000),
-    Candidate("picture", "gpt-6.1-terra", "medium", 8000),
+    Candidate("message", "gpt-6.2-sol", "low", 2000),
+    Candidate("picture", "gpt-6.2-sol", "low", 5000),
 ]
 #: The slow ones first, so that the last one to end is not one that started late.
 CANDIDATES = [
     Candidate("picture", "gpt-6.1-terra", "high", 8000),
     Candidate("picture", "gpt-6.2-sol", "medium", 5000),
+    Candidate("picture", "gpt-6.1-terra", "medium", 8000),
     INSTALLED[1],
-    Candidate("picture", "gpt-6.2-sol", "low", 5000),
     Candidate("picture", "gpt-6.1-terra", "low", 8000),
+    Candidate("message", "gpt-6.1-terra", "low", 2000),
     INSTALLED[0],
-    Candidate("message", "gpt-6.2-sol", "low", 2000),
     Candidate("message", "gpt-6-luna", "low", 2000),
     Candidate("picture", IMAGE_MODEL),
 ]

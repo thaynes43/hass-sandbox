@@ -32,7 +32,7 @@ Nothing stands in for a result that did not come. The request ends with one of t
 | `off` | No AI is set up, its key is missing, its provider has no moderation (only OpenAI has), the model is too dear, or what is spent cannot be saved |
 | `busy` | Two other requests are under way |
 
-A request takes 70 seconds at most. AppDaemon goes on working meanwhile, because the calls run in a worker thread.
+A request usually takes 10 seconds and 0.7 cents (measured with 12 wishes on 24 December 2026), and 70 seconds at most. AppDaemon goes on working meanwhile, because the calls run in a worker thread.
 
 ### When OpenAI refuses the model
 
@@ -48,7 +48,7 @@ If OpenAI answers 400, 403 or 404 (it does not know the model, or does not take 
 
 ### Cost
 
-`daily_limit` and `daily_limit_by_itself` count paid requests of one day, for people and for the schedule. They are separate, so the schedule cannot use up what a child may ask for. While the board sleeps, the schedule makes nothing. A request that OpenAI refuses (an HTTP error) is not counted. A timeout is, because nobody knows whether it was billed.
+`daily_limit` and `daily_limit_by_itself` count paid requests of one day, for people and for the schedule. They are separate in number: what the schedule makes takes nothing from the requests that people have. The money of the day is shared. On a normal day both schedules together spend at most about 20 cents of it. Only on a day when most requests end in a timeout, which counts at its longest, could they spend most of it. While the board sleeps, the schedule makes nothing. A request that OpenAI refuses (an HTTP error) is not counted. A timeout is, because nobody knows whether it was billed.
 
 Money has two limits of its own (`vestaboard_apps/_shared/ai_spending.py`). Both are worked out from the tokens that OpenAI reports and the prices in `providers/ai_providers/prices.py`:
 
@@ -109,7 +109,7 @@ None. The controller provisions all shared entities.
 | `ai_spending_path` | No | — | JSON file for the dollars spent today. Name the same file in both AI apps. Without it each app counts alone and forgets at a restart. A damaged file ends the day for the AI |
 | `daily_dollars` | No | `1.50` | The most that both AI apps together may spend in a day |
 | `daily_limit` | No | `30` | Paid requests a day for people |
-| `daily_limit_by_itself` | No | `8` | Paid requests a day for the schedule |
+| `daily_limit_by_itself` | No | `20` | Paid requests a day for the schedule. Enough for one an hour while the board is awake, so the schedule only skips a turn when somebody sets it to come more often |
 
 ### UI-editable config (stored in controller's `automation_config_path`)
 
@@ -179,7 +179,20 @@ art_generated_by_ai:
 
 ## Choosing the model
 
-`appdaemon/tests/integration-tests/vestaboard_ai_comparison.py` asks several models for the same twelve messages and pictures, and writes one page with the results side by side, how many of them were usable, the cost and the time. It is paid, so it is off unless `RUN_VESTABOARD_AI_COMPARISON=1`, and it stops at a dollar limit. The bundles were chosen from published prices. The comparison has not been run yet.
+`appdaemon/tests/integration-tests/vestaboard_ai_comparison.py` asks several models for the same twelve messages and pictures, and writes one page with the results side by side, how many of them were usable, the cost and the time. It is paid, so it is off unless `RUN_VESTABOARD_AI_COMPARISON=1`, and it stops at a dollar limit.
+
+It ran once, on 24 December 2026, with three models in six settings for twelve wishes. Each drew something usable for every wish. "Known at once" is what the second look said.
+
+| Model | Cost of one | Usual time | Known at once |
+|---|---|---|---|
+| gpt-6.1-terra high | 1.58 cents | 42 s | 12 of 12 |
+| gpt-6.2-sol medium | 1.29 cents | 16 s | 11 of 11 |
+| gpt-6.1-terra medium | 0.94 cents | 24 s | 10 of 12 |
+| **gpt-6.2-sol low** (chosen) | 0.74 cents | 10 s | 12 of 12 |
+| gpt-6.1-terra low | 0.56 cents | 13 s | 10 of 12 |
+| gpt-image-2.6-flare, its image reduced to flaps | 2.10 cents | 4 s | not asked; pizza, horse and soccer player were hard to recognize |
+
+Tall animals are the weak spot of all of them: a horse looks like a dachshund, and an elephant has no clear trunk.
 
 ## Upstream/downstream dependencies
 

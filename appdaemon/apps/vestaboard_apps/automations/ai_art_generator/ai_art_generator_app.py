@@ -48,7 +48,7 @@ class AiArtGeneratorApp(hass.Hass, AiMaker):
 
     kind = "picture"
     DAILY_LIMIT = 30
-    DAILY_LIMIT_BY_ITSELF = 8
+    DAILY_LIMIT_BY_ITSELF = 20
     schema = ai_pictures.SCHEMA
     any_topic = "your choice: one cheerful thing that fits the season"
 

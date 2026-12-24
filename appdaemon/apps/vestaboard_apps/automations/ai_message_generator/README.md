@@ -31,7 +31,7 @@ Nothing stands in for a result that did not come. The request ends with one of t
 | `off` | No AI is set up, its key is missing, its provider has no moderation (only OpenAI has), the model is too dear, or what is spent cannot be saved |
 | `busy` | Two other requests are under way |
 
-A request takes 70 seconds at most. AppDaemon goes on working meanwhile, because the calls run in a worker thread.
+A request usually takes 3 seconds and 0.3 cents (measured with 12 topics on 24 December 2026), and 70 seconds at most. AppDaemon goes on working meanwhile, because the calls run in a worker thread.
 
 ### When OpenAI refuses the model
 
@@ -47,14 +47,14 @@ If OpenAI answers 400, 403 or 404 (it does not know the model, or does not take 
 
 ### Cost
 
-`daily_limit` and `daily_limit_by_itself` count paid requests of one day, for people and for the schedule. They are separate, so the schedule cannot use up what a child may ask for. While the board sleeps, the schedule makes nothing. A request that OpenAI refuses (an HTTP error) is not counted. A timeout is, because nobody knows whether it was billed.
+`daily_limit` and `daily_limit_by_itself` count paid requests of one day, for people and for the schedule. They are separate in number: what the schedule makes takes nothing from the requests that people have. The money of the day is shared. On a normal day both schedules together spend at most about 20 cents of it. Only on a day when most requests end in a timeout, which counts at its longest, could they spend most of it. While the board sleeps, the schedule makes nothing. A request that OpenAI refuses (an HTTP error) is not counted. A timeout is, because nobody knows whether it was billed.
 
 Money has two limits of its own (`vestaboard_apps/_shared/ai_spending.py`). Both are worked out from the tokens that OpenAI reports and the prices in `providers/ai_providers/prices.py`:
 
 - **5 cents for one request**, whatever happens. The app limits the length of each answer so that the worst case still fits, and leaves out a second round that would not.
 - **`daily_dollars` for one day**, for both AI apps together. A request reserves its 5 cents in the file before it starts and gives back the rest. A restart or two requests at once cannot pass the limit.
 
-When the money for the day is spent, bundled drawings and what is left of earlier answers still work. These limits and the provider settings count as they are in the YAML: what the card saves with `set_automation_config` cannot change them. The log says what each request cost and how much of the day is spent. A new model needs its price in `prices.py`. Until then it counts as the dearest one.
+When the money for the day is spent, what is left of earlier answers still works. These limits and the provider settings count as they are in the YAML: what the card saves with `set_automation_config` cannot change them. The log says what each request cost and how much of the day is spent. A new model needs its price in `prices.py`. Until then it counts as the dearest one.
 
 ## Architecture
 
@@ -100,7 +100,7 @@ None. The controller provisions all shared entities.
 | `ai_spending_path` | No | — | JSON file for the dollars spent today. Name the same file in both AI apps. Without it each app counts alone and forgets at a restart. A damaged file ends the day for the AI |
 | `daily_dollars` | No | `1.50` | The most that both AI apps together may spend in a day |
 | `daily_limit` | No | `60` | Paid requests a day for people |
-| `daily_limit_by_itself` | No | `10` | Paid requests a day for the schedule |
+| `daily_limit_by_itself` | No | `20` | Paid requests a day for the schedule. Enough for one an hour while the board is awake, so the schedule only skips a turn when somebody sets it to come more often |
 
 ### UI-editable config (stored in controller's `automation_config_path`)
 
@@ -171,7 +171,9 @@ message_generated_by_ai:
 
 ## Choosing the model
 
-`appdaemon/tests/integration-tests/vestaboard_ai_comparison.py` asks several models for the same twelve messages and pictures, and writes one page with the results side by side, how many of them were usable, the cost and the time. It is paid, so it is off unless `RUN_VESTABOARD_AI_COMPARISON=1`, and it stops at a dollar limit. The bundles were chosen from published prices. The comparison has not been run yet.
+`appdaemon/tests/integration-tests/vestaboard_ai_comparison.py` asks several models for the same twelve messages and pictures, and writes one page with the results side by side, how many of them were usable, the cost and the time. It is paid, so it is off unless `RUN_VESTABOARD_AI_COMPARISON=1`, and it stops at a dollar limit.
+
+It ran once, on 24 December 2026, with three models for twelve topics. All their messages fit. For a swear word, gpt-6.2-sol and gpt-6.1-terra refused, as they should, and gpt-6-luna wrote something harmless. **gpt-6.2-sol low** (0.31 cents, 3 s) was chosen because it wrote the best ones. gpt-6.1-terra low (0.18 cents, 4 s) quoted one film slightly wrong, and gpt-6-luna low (0.03 cents, 4 s) was plainer.
 
 ## Upstream/downstream dependencies
 

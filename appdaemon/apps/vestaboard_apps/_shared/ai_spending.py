@@ -26,7 +26,8 @@ class Bill:
     def room(self, model: str, question_tokens: int, aside: float = 0.0) -> int:
         """How many tokens an answer may have, so that its worst case still fits. *aside* is kept for later."""
         into, out = price(model)
-        return max(0, math.floor((self.most - self.spent - aside - question_tokens * into) / out))
+        # Rounded first: what was set aside for 1,000 tokens must not come back as 999.9999.
+        return max(0, math.floor(round((self.most - self.spent - aside - question_tokens * into) / out, 3)))
 
     def add(self, answer: Optional[dict[str, Any]], model: str, question_tokens: int, output_tokens: int) -> None:
         """Count a call. One that reports no tokens, or never answered, counts as its worst case."""

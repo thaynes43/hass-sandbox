@@ -28,7 +28,7 @@ class AiMessageGeneratorApp(hass.Hass, AiMaker):
 
     kind = "message"
     DAILY_LIMIT = 60
-    DAILY_LIMIT_BY_ITSELF = 10
+    DAILY_LIMIT_BY_ITSELF = 20
     schema = ai_words.SCHEMA
     any_topic = "your choice: a true and surprising fact, a joke, a real quote or something that fits the season"
 
