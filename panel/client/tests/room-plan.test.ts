@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { HEAD, MIN_STEP, planRoom, spans, type RoomPlan } from '../src/core/room-plan.ts'
+import { fitRoom, HEAD, MIN_STEP, planRoom, spans, type RoomPlan } from '../src/core/room-plan.ts'
 
 interface Section { id: string; label: string; entries: { key: string; label: string }[] }
 /** Each area is its heading and a tile per character: `x`, or `S` for one that takes two rows, a shade with buttons or a graph. */
@@ -43,6 +43,23 @@ test('every room shows all its tiles at once on both displays, with rows of at l
       assert.ok(result.step === Math.floor(window * .27) || height({ ...result, step: result.step + 1 }) > window, name + ' leaves room unused')
     }
   }
+})
+
+test('a speaker keeps its second row until the room would scroll for it alone', () => {
+  const speaker = (entry: { key: string }) => entry.key.startsWith('P')
+  const both = (entry: { key: string }) => tall(entry) || speaker(entry)
+  const fit = (sections: Section[], height: number) => fitRoom('primary', sections, height, both, speaker)
+  const full = room(['', 'PxSxxx'], ['Primary Bedroom', 'xxxxxxxx'], ['Primary Bathroom', 'PxxxxSx'], ['Primary Hallway', 'xx'], ['Primary Closet', 'x'])
+  const spansOf = (result: RoomPlan<Section>) => result.bands.flat(2).flatMap(bank => bank.section.entries.map((entry, n) => [entry.key[0], bank.spans[n]] as const))
+  const roomy = fit(full, 870)
+  assert.deepEqual(roomy, planRoom('primary', full, 870, both), 'with room for it nothing changes')
+  assert.ok(spansOf(roomy).filter(([kind]) => kind === 'P').every(([, span]) => span === 2))
+  const close = fit(full, 540)
+  assert.equal(planRoom('primary', full, 540, both).height, 0, 'with both rows it would scroll')
+  assert.ok(close.height > 0 && close.height <= 540, 'so it does not')
+  assert.deepEqual(close, planRoom('primary', full, 540, tall), 'and the shade keeps its own')
+  // A room that scrolls anyway hides nothing of a speaker.
+  assert.deepEqual(fit(full, 200), planRoom('primary', full, 200, both))
 })
 
 test('areas stand where the original has them', () => {

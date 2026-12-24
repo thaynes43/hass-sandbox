@@ -7,8 +7,9 @@
   import type { Entry } from '../core/view-model.ts'
   import { loadRoomPreference, roomSections, resetRoomPreference, saveRoomPreference,
     type RoomPreference, type RoomSection } from '../core/room-order.ts'
-  import { planRoom, type Bank } from '../core/room-plan.ts'
+  import { fitRoom, type Bank } from '../core/room-plan.ts'
   import { roomFacts, roomLayout, shadePresets } from '../core/room-sections.ts'
+  import { tall } from '../core/device-keys.ts'
   import Icon from '../shell/Icon.svelte'
   import { detail, now, route, session, theme, view, editingRoom, storage, DISPLAY_ID, noteFault, goHome } from '../shell/runtime.ts'
   import '../styles/room.css'
@@ -55,9 +56,12 @@
   const visible = $derived(roomSections(sections, preference))
   const rows = $derived(visible.flatMap(section => section.entries))
   let windowHeight = $state.raw(0)
-  // A graph needs two rows, and so does a grouped shade with buttons this display may press.
-  const plan = $derived(planRoom($route.slug ?? '', visible, windowHeight,
-    entry => entry.power || !!presets.get(entry.key)?.some(p => grants?.includes(p.entry.key + '.activate'))))
+  // A graph needs a second row, and so does a device with presets or a row of keys that this display may press.
+  // A speaker gives its row up before the room has to scroll: play and volume stay on it, the rest is in the sheet.
+  const plan = $derived(fitRoom($route.slug ?? '', visible, windowHeight,
+    entry => entry.power || !!presets.get(entry.key)?.some(p => grants?.includes(p.entry.key + '.activate')) ||
+      (tall(entry) && !!grants?.some(id => id.startsWith(entry.key + '.key_'))),
+    entry => entry.kind === 'media_player'))
   let more = $state.raw(false)
   let list = $state.raw<globalThis.HTMLElement>()
   const mark = () => { more = !!list && list.scrollHeight - list.scrollTop - list.clientHeight > 4 }

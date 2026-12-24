@@ -220,6 +220,13 @@ SHADES: list[tuple[str, dict[str, int], tuple[str, int, int], dict[str, Any], di
     ("shade_close", {}, ("open", 100, 0), {"a": {"current_position": 40}}, {"s": "closed", "a": {"current_position": 0}}),
     ("position", {"percent": 75}, ("open", 40, 0), {"a": {"current_position": 60}}, {"a": {"current_position": 74}}),
     ("tilt", {"percent": 100}, ("closed", 0, 0), {"a": {"current_tilt_position": 50}}, {"a": {"current_tilt_position": 100}}),
+    ("key_tilt_open", {}, ("closed", 0, 0), {"a": {"current_tilt_position": 50}}, {"a": {"current_tilt_position": 98}}),
+    ("key_tilt_close", {}, ("closed", 0, 98), {"a": {"current_tilt_position": 50}}, {"a": {"current_tilt_position": 0}}),
+    # Up, it comes down first, and its slats turn last.
+    ("key_tilt_open", {}, ("open", 100, 0), {"s": "closed", "a": {"current_position": 0}}, {"a": {"current_tilt_position": 98}}),
+    ("key_tilt_close", {}, ("open", 100, 0), {"a": {"current_position": 40}}, {"s": "closed", "a": {"current_position": 0}}),
+    # On its way up it still reports the tilt that it had while it was down.
+    ("key_tilt_open", {}, ("opening", 30, 98), {"a": {"current_position": 60}}, {"s": "closed", "a": {"current_position": 0}}),
 ]
 
 

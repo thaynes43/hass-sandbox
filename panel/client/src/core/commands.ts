@@ -13,27 +13,27 @@ interface PendingCommand {
 }
 
 /** An explicit grant must also match the projected device and its view. */
+// `key_…` are the keys that the gateway describes in `details.keys`: never on Home, and never on a lock or a door.
 export function supportsAction(view: string, kind: unknown, group: unknown, action: string): boolean {
   const home = view === 'home'
   const garage = view === 'rooms/driveway-garage'
   switch (kind) {
-    case 'light': case 'fan': return !home && group === kind + 's' && /^(set|level|warmth|color)$/.test(action)
+    case 'light': case 'fan': return !home && group === kind + 's' && /^(set|level|warmth|color|key_.*)$/.test(action)
     case 'switch': return !home && group === 'switches' && action === 'set'
     case 'scene': return !home && group === 'scenes' && action === 'activate'
     case 'climate': return group === 'climate' && action === 'temperature'
-    case 'media_player': return group === (home ? 'music' : 'media') &&
-      (home ? /^(play|pause|volume)$/ : /^(play|pause|volume|next|previous|mute)$/).test(action)
+    case 'media_player': return group === (home ? 'music' : 'media') && (home ? /^(play|pause|volume)$/ : /^(play|pause|volume|key_.*)$/).test(action)
     case 'lock': return (home || garage || view === 'rooms/entrance') &&
       group === (home ? 'locks' : 'doors') && (action === 'lock' || action === 'unlock')
     case 'cover': return group === (home ? 'garage' : 'covers') && (
       ((home || garage) && /^(open|close|stop)_door$/.test(action)) ||
-      (!home && /^(shade_(open|close|stop)|position|tilt)$/.test(action)))
+      (!home && /^(shade_(open|close|stop)|position|tilt|key_.*)$/.test(action)))
     default: return false
   }
 }
 
 const MOTIONS: Record<string, RegExp | undefined> = {
-  stop_door: /\.(open|close)_door$/, shade_stop: /\.(shade_(open|close)|position|tilt)$/,
+  stop_door: /\.(open|close)_door$/, shade_stop: /\.(shade_(open|close)|position|(key_)?tilt.*)$/,
 }
 
 /** Whether this operation is the Stop for that action: a garage's or a shade's own. */
@@ -45,7 +45,7 @@ const SWITCHED = /^{"on":(true|false)}$/
 const PERCENT = /^{"percent":(\d\d?|100)}$/
 /** The exact arguments each granted command takes, as they go on the wire. Any other takes none. */
 const ARGUMENTS: Record<string, RegExp | undefined> = {
-  set: SWITCHED, mute: SWITCHED, level: /^{"percent":([1-9]\d?|100)}$/, volume: PERCENT, position: PERCENT, tilt: PERCENT,
+  set: SWITCHED, level: /^{"percent":([1-9]\d?|100)}$/, volume: PERCENT, position: PERCENT, tilt: PERCENT,
   temperature: /^{"step":([1-3]?\d|40)}$/, warmth: /^{"step":(\d\d?|100)}$/,
   color: /^{"hue":([1-6]?\d|7[01]),"saturation":([2-9]\d|100)}$/,
 }
@@ -70,7 +70,8 @@ export class CommandDesk {
   sendGranted(actionId: string, args: Model): string | null {
     if (!this.#host.grants()?.includes(actionId)) return null
     const op = actionId.split('.')[1]
-    if (!(ARGUMENTS[op] ?? /^{}$/).test(JSON.stringify(args))) return null
+    // The arguments of a described key came from the gateway, which takes them for that key alone.
+    if (!/^key_/.test(op) && !(ARGUMENTS[op] ?? /^{}$/).test(JSON.stringify(args))) return null
     return this.submit(actionId, args, {}, op)
   }
 

@@ -48,7 +48,15 @@ from panel_gateway.camera_http import (
 )
 from panel_gateway.connected import ConnectedFeature
 from panel_gateway.gateway import Gateway, TokenBucket
-from panel_gateway.history_view import Day, messages, picture, said
+from panel_gateway.history_view import (
+    ACROSS,
+    ALONE,
+    BESIDE,
+    Day,
+    messages,
+    picture,
+    said,
+)
 from panel_gateway.state_history import (
     DAY,
     StateReader,
@@ -267,6 +275,7 @@ def mount_room_history(app: FastAPI, gateway: Gateway, reader: StateReader, *, n
             return JSONResponse(picture(
                 day, lambda state: said(row or {"kind": feature.kind, "attributes": {}}, state), unit(feature), now(),
                 changed=changed, from_zero=bool(_POWER.fullmatch(unit(feature))), plain=hours == "3",
+                letters=ALONE if view_id != "home" else BESIDE if feature.group in _BUTTON else ACROSS,
             ), headers=_HEADERS)
 
         if not valid():
