@@ -20,10 +20,12 @@ export interface BoardRead {
 }
 export type BoardKind = 'message' | 'art'
 /** `note` is its creator, age and rating in words. */
-export interface BoardItem { item: string; name: string; by: string; rating: number; note: string; frame: string | null; live: BoardLive | null }
-type Values = [name: string, value: string | null][]
-/** What a saved message with live values is made of. `note` says what the board does with them. Its frame shows them as they are now. */
-export interface BoardLive { text: string; border: string; every: number | null; values: Values; note: string }
+export interface BoardItem { item: string; name: string; by: string; rating: number; note: string; frame: string | null; words: BoardWords | null; live: BoardLive | null }
+/** What a saved item says and the color around it. An item without it opens in the drawing editor. */
+export interface BoardWords { text: string; border: string }
+type Values = [name: string, value: string][]
+/** The live values of a saved message. `note` says what the board does with them. The item's frame shows them as they are now. */
+export interface BoardLive { every: number | null; values: Values; note: string }
 /** A step of the picker: the keys to choose from, or the text on both sides of the cursor with the reading in it. */
 export type BoardPick = { rows: [key: string, name: string, value: string][] } | { rows?: undefined; before: string; after: string; values: Values }
 /** `filters` are the choices for the next page, by the name each has in the request. */
@@ -104,9 +106,6 @@ export const isSet = (auto: string, settings: Record<string, Setting>, on?: bool
 export const inLibrary = (ask: Ask, { name, by, rating }: Pick<BoardItem, 'name' | 'by' | 'rating'>, category: BoardKind, frame: string | null = null, there = true, more?: Model) =>
   () => ask({ op: 'saved', name, creator: by, rating, category, frame, ...more }).then(answer => (answer as { saved: boolean }).saved === there, () => false)
 
-/** A message without live values does not mention them, unless it changes a saved one that has some: then they go. */
-export const liveOf = (live: Model | undefined, had: unknown): Model | undefined => live ?? (had ? { live: null } : undefined)
-
 /** Seconds before each reading that follows a write. */
 export const QUICK = [1, 1, 2, 3, 4]
 export const SLOW = [2, ...Array<number>(28).fill(3)]
@@ -161,3 +160,6 @@ const PLAIN = new Map([
   ['unavailable', 'The board controller is unavailable.'],
 ])
 export const explain = (code = '', op?: unknown) => PLAIN.get(code + ' ' + op) ?? PLAIN.get(code) ?? 'No change seen yet. Check the board before trying again.'
+
+/** Why something could not be read. Nothing was changed, so there is nothing to check on the board. */
+export const unread = (error: unknown) => explain(failure(error) === 'unconfirmed' ? 'unavailable' : failure(error))

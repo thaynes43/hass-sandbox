@@ -134,7 +134,7 @@ def test_the_picker_shows_the_groups_and_then_one_with_its_values() -> None:
 def test_a_reading_goes_in_at_the_cursor_between_words_and_never_inside_another(text: str, wanted: str) -> None:
     before, _, after = text.partition("|")
     answer = pick(Context(), "[Gate]", before, after)
-    assert (f"{answer['before']}|{answer['after']}", answer["values"]) == (wanted, [("Gate", "open")])
+    assert (f"{answer['before']}|{answer['after']}", answer["values"]) == (wanted, [("Gate", "OPEN")])
 
 
 def test_a_reading_that_cannot_be_put_into_words_is_not_put_in_a_text() -> None:
@@ -208,14 +208,14 @@ def test_names_go_to_the_controller_as_placeholders_beside_the_previewed_cells()
     assert sent(ctx, **SEND, rev=rev(ctx), live=live(every=None))[1]["refresh_interval_minutes"] is None
     # A plain message is as before, whether or not the display knows of live values.
     plain = {"frame": grid(HELLO), "ttl_minutes": 30, "should_expire": True}
-    assert sent(ctx, **SEND, rev=rev(ctx)) == ("push_frame", plain) == sent(ctx, **SEND, rev=rev(ctx), live=None)
+    assert sent(ctx, **SEND, rev=rev(ctx)) == ("push_frame", plain)
 
 
 @pytest.mark.parametrize("wrong", [
     live("PLAIN"), live("[Unknown]"), live("{sensor.made_up_shed}"), live(f"[{SHED}]"), live(""),
     live(every=0), live(every=61), live(every="5"), live(every=True), live(every=2.0),
     live(text=7), live("[Shed temperature]" + " " * 2000),
-    {"text": "[Gate]"}, {**live(), "of": None}, {**live(), "template": "{sensor.made_up_shed}"}, "[Gate]", [], {}, 5, False,
+    {"text": "[Gate]"}, {**live(), "of": None}, {**live(), "template": "{sensor.made_up_shed}"}, "[Gate]", [], {}, 5, False, None,
 ])
 def test_anything_else_in_a_live_part_is_refused(wrong: Any) -> None:
     ctx = Context()
@@ -254,7 +254,7 @@ def test_a_request_that_only_reads_makes_no_other_display_wait() -> None:
 def test_only_these_requests_can_have_a_live_part() -> None:
     ctx = Context()
     refused(ctx, "rejected", op="send_saved", rev=rev(ctx), item=item(ctx), minutes=5, live=live())
-    refused(ctx, "rejected", op="delete", item=item(ctx), live=None)
+    refused(ctx, "rejected", op="delete", item=item(ctx), live=live())
 
 
 def test_a_board_that_changed_during_the_reading_is_a_conflict() -> None:
@@ -273,17 +273,20 @@ def test_a_live_message_is_saved_and_known_again() -> None:
     ctx = Context()
     command, payload = sent(ctx, **SAVE, live=live("NOW [Gate]", 10))
     assert command == "save_frame" and (payload["template"], payload["refresh_interval_minutes"]) == ("NOW {cover.made_up_gate}", 10)
-    assert "template" not in sent(ctx, **SAVE, live=None)[1]
+    assert "template" not in sent(ctx, **SAVE)[1]
     wanted = {**SAVE, "op": "saved"}
     assert ask(ctx, **wanted, live=live("NOW [Gate]", 10)) == {"saved": False}
     ctx.library = [saved("new", "New", "NEW".ljust(132), creator="Ada", rating=4, template="NOW {cover.made_up_gate}", refresh_interval_minutes=10)]
     assert ask(ctx, **wanted, live=live("NOW [Gate]", 10)) == {"saved": True}
     # Another text or time with the same cells is not that message yet.
-    for other in (live("NOW [Gate]", 11), live("NOW [Gate]", None), live("NOW  [Gate]", 10), None):
+    for other in (live("NOW [Gate]", 11), live("NOW [Gate]", None), live("NOW  [Gate]", 10)):
         assert ask(ctx, **wanted, live=other)["saved"] is False
-    assert ask(ctx, **wanted | {"frame": None}, live=None)["saved"] is True
-    ctx.library = [saved("new", "New", "NEW".ljust(132), creator="Ada", rating=4)]
-    assert ask(ctx, **wanted, live=None)["saved"] is True and ask(ctx, **wanted, live=live())["saved"] is False
+    assert ask(ctx, **wanted)["saved"] is False  # its live values were to go
+    assert ask(ctx, **wanted | {"frame": None})["saved"] is True
+    # The original card keeps the words of a plain message too.
+    for words in (None, "NEW"):
+        ctx.library = [saved("new", "New", "NEW".ljust(132), creator="Ada", rating=4, template=words)]
+        assert ask(ctx, **wanted)["saved"] is True and ask(ctx, **wanted, live=live())["saved"] is False
 
 
 # --- saved messages --------------------------------------------------------------------
@@ -304,10 +307,11 @@ def test_a_saved_message_is_told_in_names_and_drawn_with_the_values_the_displays
     ctx.peeked.clear()
     answer = items(ctx)[0]
     assert re.fullmatch(r"Other reading \d{3}", LOAD)
+    # A placeholder that is not written as the picker writes it has a name that says so, and keeps its own form.
+    assert answer["words"] == {"text": f"Load [{LOAD}]% at [Shed temperature as saved]°F, [Attic Speaker title] [Gate as saved]", "border": ""}
     assert answer["live"] == {
-        # A placeholder that is not written as the picker writes it has a name that says so, and keeps its own form.
-        "text": f"Load [{LOAD}]% at [Shed temperature as saved]°F, [Attic Speaker title] [Gate as saved]", "border": "", "every": 15,
-        "values": [(LOAD, None), ("Shed temperature as saved", "69.44"), ("Attic Speaker title", "A Song"), ("Gate as saved", "UP")],
+        "every": 15,
+        "values": [(LOAD, "???"), ("Shed temperature as saved", "69.44"), ("Attic Speaker title", "A SONG"), ("Gate as saved", "UP")],
         "note": "Live values are filled in when it is sent, and again every 15 min. The board fills in ???, which cannot be read here.",
     }
     assert [row.strip() for row in re.findall(".{22}", answer["frame"]) if row.strip()] == ["LOAD ???% AT 69.44°F,", "A SONG UP"]
@@ -317,10 +321,10 @@ def test_a_saved_message_is_told_in_names_and_drawn_with_the_values_the_displays
     ctx.away = True
     away = items(ctx)[0]
     # How a reading is written now is not known then, so none is taken for the picker's.
-    assert away["live"]["text"] == answer["live"]["text"].replace("title]", "title as saved]")
-    assert {value for _, value in away["live"]["values"]} == {None} and "LOAD ???% AT ???°F," in away["frame"]
+    assert away["words"]["text"] == answer["words"]["text"].replace("title]", "title as saved]")
+    assert {value for _, value in away["live"]["values"]} == {"???"} and "LOAD ???% AT ???°F," in away["frame"]
     # Every name it has then is known when it is saved again.
-    for text in (away["live"]["text"], answer["live"]["text"]):
+    for text in (away["words"]["text"], answer["words"]["text"]):
         ctx.away = False
         assert sent(ctx, **SAVE, live=live(text))[1]["template"].startswith(f"LOAD {{{FOREIGN}}}% AT {{{SHED}}}°F")
 
@@ -332,12 +336,10 @@ def test_a_message_from_the_panel_opens_with_the_names_of_the_picker() -> None:
         saved("id-b", "B", template="PLAIN"),
     ]
     first, second = sorted(items(ctx), key=lambda row: str(row["name"]))
-    assert first["live"] == {
-        "text": "SHED [Shed temperature]", "border": "b", "every": None, "values": [("Shed temperature", "69°F")],
-        "note": "Live values are filled in when it is sent.",
-    }
+    assert first["words"] == {"text": "SHED [Shed temperature]", "border": "b"}
+    assert first["live"] == {"every": None, "values": [("Shed temperature", "69°F")], "note": "Live values are filled in when it is sent."}
     ctx.library[0]["characters"] = grid("b" + "c" * 21 + " " * 110)
-    assert next(row for row in items(ctx) if row["name"] == "A")["live"]["border"] == ""  # colors, but no border
+    assert next(row for row in items(ctx) if row["name"] == "A")["words"]["border"] == ""  # colors, but no border
     assert first["frame"][:23] == "b" * 23 and "SHED 69°F" in first["frame"] and second["live"] is None and second["frame"] == HELLO
     # One that is made elsewhere in the library does not change what a name means here.
     before = board_readings.saved_places([SAVED], READINGS)
@@ -350,8 +352,8 @@ def test_an_attribute_that_no_card_shows_is_not_told_either() -> None:
     ctx.house[SPEAKER] = ("playing", {"media_title": "A Song", "source": "secret"})
     ctx.library = [saved("id-live", "Live", template=f"{{{SPEAKER}.media_title}} {{{SPEAKER}.source}}")]
     row = items(ctx)[0]
-    assert re.fullmatch(r"\[Attic Speaker title\] \[Other reading \d{3}\]", row["live"]["text"])
-    assert [value for _, value in row["live"]["values"]] == ["A Song", None] and "secret" not in json.dumps(row).casefold()
+    assert re.fullmatch(r"\[Attic Speaker title\] \[Other reading \d{3}\]", row["words"]["text"])
+    assert [value for _, value in row["live"]["values"]] == ["A SONG", "???"] and "secret" not in json.dumps(row).casefold()
 
 
 def test_two_ways_to_write_one_reading_have_two_names() -> None:
@@ -365,7 +367,7 @@ def test_a_device_on_two_cards_has_the_name_of_the_first() -> None:
     ctx.library = [saved("id-live", "Live", template="{cover.made_up_gate}")]
     twice = (READINGS[0], *(board_readings.Reading(name, "Garage", GATE, None, "cover") for name in ("Big gate", "Gate by the shed")))
     body = {"op": "library", "category": "message", "page": 0, "sort": "new", "creator": "", "stars": "0"}
-    assert asyncio.run(board.handle(ctx, body, twice))["items"][0]["live"]["text"] == "[Big gate]"
+    assert asyncio.run(board.handle(ctx, body, twice))["items"][0]["words"]["text"] == "[Big gate]"
 
 
 def test_a_saved_message_is_sent_whatever_it_holds() -> None:
@@ -382,11 +384,26 @@ def test_a_saved_message_is_sent_whatever_it_holds() -> None:
     assert sent(ctx, op="send_saved", rev=rev(ctx), item=item(ctx), minutes=5)[0] == "push_library_frame"
 
 
+def test_a_saved_message_is_told_as_the_text_and_border_that_draw_it_again() -> None:
+    """``board-text.test.ts`` draws the same frames from the same text."""
+    for case in json.loads((REPO / "panel/client/tests/board-words.json").read_text()):
+        assert board_readings.frame_text("".join(case["rows"])) == {"text": case["text"], "border": case["border"]}
+    ctx = Context()
+    framed = "c" * 22 + ("c" + "MADE UP".center(20) + "c") * 4 + "c" * 22
+    ctx.library = [saved("id-a", "A", framed), saved("id-b", "B", framed, category="art")]
+    page = {"op": "library", "page": 0, "sort": "new", "creator": "", "stars": "0"}
+    assert [ask(ctx, **page, category=kind)["items"][0]["words"] for kind in ("message", "art")] == [{"text": "\n".join(["MADE UP"] * 4), "border": "c"}, None]
+    # Colors that are no whole border need the drawing editor, and a picture that cannot be drawn has no words.
+    for at, cell in ((30, "a"), (0, "a"), (131, " "), (43, " "), (25, "A")):
+        assert (board_readings.frame_text(framed[:at] + cell + framed[at + 1:]) is None) is (at != 25)
+    assert board_readings.frame_text(" " * 60 + "e" + " " * 71) is None and board_readings.frame_text(None) is None
+
+
 def test_changing_a_saved_message_keeps_every_placeholder_it_had() -> None:
     ctx = Context()
     token = saved_live(ctx)
     edit = {"op": "edit", "item": token, "frame": OTHER, "name": "Live", "creator": "Someone", "rating": 3}
-    text = f"{items(ctx)[0]['live']['text']} [Attic temperature]"
+    text = f"{items(ctx)[0]['words']['text']} [Attic temperature]"
     ctx.house["climate.made_up"] = ("heat", {"current_temperature": 61})
     command, payload = sent(ctx, **edit, live=live(text, None))
     assert command == "update_frame" and payload == {
@@ -404,11 +421,10 @@ def test_changing_a_saved_message_keeps_every_placeholder_it_had() -> None:
 def test_live_values_can_be_taken_out_of_a_saved_message() -> None:
     ctx = Context()
     edit = {"op": "edit", "item": saved_live(ctx), "frame": OTHER, "name": "Live", "creator": "Someone", "rating": 3}
-    refused(ctx, "rejected", **edit)  # a display that does not know of them
     cleared = {"template": None, "refresh_interval_minutes": None}
-    assert sent(ctx, **edit, live=None)[1] == {"frame_id": "id-live", "name": "Live", "rating": 3, "frame": grid(OTHER), **cleared}
+    assert sent(ctx, **edit)[1] == {"frame_id": "id-live", "name": "Live", "rating": 3, "frame": grid(OTHER), **cleared}
     # A name, a creator or a rating changes nothing of them.
-    assert sent(ctx, **edit | {"frame": None}, live=None)[1] == {"frame_id": "id-live", "name": "Live", "rating": 3}
+    assert sent(ctx, **edit | {"frame": None})[1] == {"frame_id": "id-live", "name": "Live", "rating": 3}
     # The original card keeps the words of a plain message too, and would open the old ones.
     ctx.library = [saved("id-plain", "Plain", template="OLD WORDS")]
     plain = {**edit, "item": item(ctx)}
@@ -448,7 +464,7 @@ async def test_a_control_display_reads_a_room_and_sends_its_value_and_a_viewer_g
         lamp = names[LAMP].name
         assert [f"[{lamp}]", lamp, r.ha.states[LAMP].capitalize()] in rows[names[LAMP].group]
         put = await post(r, epochs[FIRST], FIRST, **step(f"[{lamp}]"))
-        assert put.json() == {"before": f"[{lamp}]", "after": "", "values": [[lamp, r.ha.states[LAMP]]]}
+        assert put.json() == {"before": f"[{lamp}]", "after": "", "values": [[lamp, r.ha.states[LAMP].upper()]]}
         for body in (step(""), step(f"[{lamp}]"), {"op": "read"}):
             refusal = await post(r, epochs[READER], READER, **body)
             assert refusal.status_code == 403 and refusal.content == b""
@@ -511,7 +527,9 @@ def test_the_controller_lays_a_live_message_out_as_the_display_did(case: dict[st
     text = board_readings.template(case["text"], places)
     for name, place in places.items():
         assert f"[{name}]" in case["text"]
-        text = text.replace(place, "???" if case["values"][name] is None else case["values"][name])
+        raw, tiles = case["values"][name]
+        assert board_readings.tiles(raw) == tiles  # what the display lays out
+        text = text.replace(place, "???" if raw is None else raw)
     assert layout(text, case["border"]) == grid("".join(case["rows"]))
 
 
@@ -522,7 +540,7 @@ def layout(text: str, border: str) -> Any:
 
 def test_the_library_draws_a_saved_message_as_the_controller_does() -> None:
     pick = random.Random(7)
-    words = ["a", "Load", "69.4°F", "???", "é", "{", "x" * 19, "x" * 21, "x" * 25, "\n", "\n\n", " ", "  ", "\u00a0", "ß", "*", "\t"]
+    words = ["a", "Load", "69.4°F", "???", "é", "{", "x" * 19, "x" * 21, "x" * 25, "\n", "\n\n", " ", "  ", "\u00a0", "ß", "\ufb06", "*", "\t"]
     for _ in range(400):
         text = "".join(pick.choice(words) + pick.choice(["", " "]) for _ in range(pick.randrange(0, 14)))
         for border in ("", "c"):

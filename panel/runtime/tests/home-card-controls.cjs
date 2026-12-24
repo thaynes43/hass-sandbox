@@ -88,7 +88,7 @@ async function board(wall) {
   const rev = 'a'.repeat(24)
   const frame = ' '.repeat(53) + 'TEST' + ' '.repeat(75)
   const kept = { item: 'e'.repeat(24), name: 'Synthetic load', by: 'Guest', rating: 3, note: 'Synthetic', frame,
-    live: { text: 'Load [Synthetic load]', border: '', every: 5, values: [['Synthetic load', '42%']], note: 'Synthetic live values.' } }
+    words: { text: 'Load [Synthetic load]', border: '' }, live: { every: 5, values: [['Synthetic load', '42%']], note: 'Synthetic live values.' } }
   let sent = 0
   await checkCard(wall, 'board', 'board', body => {
     if (body.op === 'send') {
@@ -138,8 +138,8 @@ async function board(wall) {
     const alive = (await going).postDataJSON().body
     assert.deepEqual(alive.live, { text: 'Load[Synthetic load]', every: 5 })
     assert.equal(alive.frame.trim(), 'LOAD42%', 'the cells show the value of now')
-    // A saved message keeps its live values through a change, and loses them only when the change takes them out.
-    for (const [words, live] of [['Now [Synthetic load]', { text: 'Now [Synthetic load]', every: 5 }], ['Plain', null]]) {
+    // A saved message keeps its live values through a change, and loses them only when the change takes them out: then it names none.
+    for (const [words, live] of [['Now [Synthetic load]', { text: 'Now [Synthetic load]', every: 5 }], ['Plain']]) {
       await button(id('board-tabs'), 'Library').tap()
       await id('board-library').getByRole('button', { name: 'Synthetic load' }).tap()
       await button(id('board-studio'), 'Edit').tap()

@@ -372,7 +372,7 @@ only when the message is sent. Only names from the list work: other brackets are
 blank, like any sign the board does not have. A saved message with live values shows
 them in the library and opens as its text. A value that the panel cannot read is `???`,
 and the board fills it in all the same. The gateway makes the lists, puts a name in the
-text and draws the saved messages; the client draws only the line being typed.
+text, draws the saved messages and tells what they say; the client draws only the line being typed.
 `tests/board-live.json` holds lines that it and the controller must draw alike, and the
 gateway's tests run the controller's own code on them.
 

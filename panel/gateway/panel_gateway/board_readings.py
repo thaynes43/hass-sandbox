@@ -93,6 +93,9 @@ _OPEN, _CLOSE = re.compile(r"\[[^\[\]\n]*\Z"), re.compile(r"[^\[\]\n]*\]")
 # What a keyboard types for signs the Board does have, as in board-text.ts.
 _SAME = {"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-", "\u2026": "...", "\t": " ", "\u00a0": " "}
 TILES = "".join(CODE_TO_CHAR.values())
+_NO_TILE = "\ue000"  # in a value for a display: a sign that the controller leaves empty, without ending the word there
+_BORDER = re.compile(r"([a-h])\1{21}(?:\1.{20}\1){4}\1{22}")
+_COLORS = re.compile("[a-h]")
 _PLACEHOLDER = re.compile(r"\{([a-z_]+\.[a-z0-9_]+)(?:\.([a-z0-9_]+))?(?:\|([^{}|]+))?\}")  # as in template_resolver.py
 
 Source = tuple[str, str | None]  # the entity, and the attribute when it is not the state
@@ -306,8 +309,27 @@ def as_text(saved: str, names: Mapping[str, str]) -> str:
     return text + saved[end:].translate(_BRACKETS)
 
 
+def tiles(value: str | None) -> str:
+    """A value as the controller puts it on the Board, for a display to lay out: its tiles, and spaces and line ends where a word ends."""
+    return "".join(
+        char if char == "\n" else " " if char.isspace() else upper if len(upper := char.upper()) == 1 and upper in TILES else _NO_TILE
+        for char in (UNREAD if value is None else value)
+    )
+
+
+def frame_text(frame: str | None) -> dict[str, str] | None:
+    """A saved frame as text to type over, with its border. None when it has other colors, which need the drawing editor."""
+    if frame is None:
+        return None
+    border = match[1] if (match := _BORDER.fullmatch(frame)) else ""
+    edge = len(border)
+    rows = [frame[at + edge:at + COLUMNS - edge].strip() for at in range(COLUMNS * edge, COLUMNS * (ROWS - edge), COLUMNS)]
+    text = "\n".join(rows).strip("\n")
+    return None if _COLORS.search(text) else {"text": text, "border": border}
+
+
 def drawn(text: str, border: str) -> str:
-    """The cells of a text with its values filled in, as the Board's controller lays them out (``text_to_grid``)."""
+    """The cells of a text with its values filled in (``tiles``), as the Board's controller lays them out (``text_to_grid``)."""
     edge = 1 if border else 0
     height, width = ROWS - 2 * edge, COLUMNS - 2 * edge
     rows: list[str] = []
@@ -319,7 +341,7 @@ def drawn(text: str, border: str) -> str:
                 row = ""
             row = f"{row} {word}" if row else word
         rows.append(row)
-    rows = ["".join(cell if (cell := char.upper()) in TILES else " " for char in row[:width]) for row in rows[:height]]
+    rows = [tiles(row[:width]).replace(_NO_TILE, " ") for row in rows[:height]]
     top = (height - len(rows)) // 2
     rows = [""] * top + rows + [""] * (height - top - len(rows))
     cells = "".join(border + (" " * ((width - len(row)) // 2) + row).ljust(width) + border for row in rows)

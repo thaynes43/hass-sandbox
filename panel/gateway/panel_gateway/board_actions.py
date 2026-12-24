@@ -55,6 +55,7 @@ from panel_gateway.board_readings import (
     State,
     as_text,
     drawn,
+    frame_text,
     has_values,
     named_in,
     offered,
@@ -64,6 +65,7 @@ from panel_gateway.board_readings import (
     saved_places,
     source_of,
     template,
+    tiles,
     told,
     value_of,
 )
@@ -277,7 +279,7 @@ class _Board:
     manual: bool
 
 
-_Live = tuple[str | None, int | None]  # a template, and the minutes between two fillings
+_Live = tuple[str, int | None]  # a template, and the minutes between two fillings
 
 
 def _published(ctx: CardContext) -> tuple[Mapping[str, Any], _Board]:
@@ -501,7 +503,8 @@ async def _page(ctx: CardContext, body: Mapping[str, Any], house: tuple[Reading,
         "items": [
             {
                 "item": item.token, "name": item.title, "by": item.by, "rating": item.rating,
-                "note": _note(item, ctx.now), "frame": item.frame, "live": None, **opened.get(item.token, {}),
+                "note": _note(item, ctx.now), "frame": item.frame, "words": frame_text(item.frame) if category == "message" else None, "live": None,
+                **opened.get(item.token, {}),
             }
             for item in items
         ],
@@ -559,7 +562,7 @@ def _saved(ctx: CardContext, body: Mapping[str, Any], live: _Live | None) -> boo
     published, _ = _published(ctx)
     return any(
         (item.title, item.by, item.category, item.rating) == (body["name"], body["creator"], body["category"], body["rating"])
-        and (body["frame"] is None or body["frame"] == item.frame and (live is None or (item.template, item.every) == live))
+        and (body["frame"] is None or body["frame"] == item.frame and (not item.live if live is None else (item.template, item.every) == live))
         for item in _library(published)
     )
 
@@ -585,7 +588,7 @@ async def _pick(ctx: CardContext, house: tuple[Reading, ...], body: Mapping[str,
     if not values:
         raise ValueError("unavailable")
     before, after = put(before, after, values[0][0])
-    return {"before": before, "after": after, "values": values[:1]}
+    return {"before": before, "after": after, "values": [(name, tiles(value)) for name, value in values[:1]]}
 
 
 async def _opened(ctx: CardContext, house: tuple[Reading, ...], items: list[_Item], library: list[_Item]) -> dict[str, dict[str, Any]]:
@@ -613,17 +616,18 @@ async def _opened(ctx: CardContext, house: tuple[Reading, ...], items: list[_Ite
     opened = {}
     for item in items:
         text = as_text(item.template or "", places)
-        found = [(name, values[name]) for name in named_in(text) if name in values]
+        found = [(name, tiles(values[name])) for name in named_in(text) if name in values]
         shown = text
         for name, value in found:
-            shown = shown.replace(f"[{name}]", UNREAD if value is None else value)
+            shown = shown.replace(f"[{name}]", value)
         border = item.frame[0] if item.frame and item.frame[0] in "abcdefgh" and item.frame[:COLUMNS] == item.frame[0] * COLUMNS else ""
         opened[item.token] = {
             "frame": drawn(shown, border),
+            "words": {"text": text, "border": border},
             "live": {
-                "text": text, "border": border, "every": item.every, "values": found,
+                "every": item.every, "values": found,
                 "note": "Live values are filled in when it is sent" + (f", and again every {item.every} min." if item.every else ".")
-                + (f" The board fills in {UNREAD}, which cannot be read here." if None in dict(found).values() else ""),
+                + (f" The board fills in {UNREAD}, which cannot be read here." if any(values[name] is None for name, _ in found) else ""),
             },
         }
     return opened
@@ -631,8 +635,6 @@ async def _opened(ctx: CardContext, house: tuple[Reading, ...], items: list[_Ite
 
 async def _live(ctx: CardContext, house: tuple[Reading, ...], live: object) -> _Live:
     """The template for a text with names in it, and how often it is filled in again (never: only when it is sent)."""
-    if live is None:
-        return None, None
     if not isinstance(live, dict) or live.keys() != {"text", "every"} or not isinstance(text := live["text"], str):
         raise ValueError("rejected")
     every, names = live["every"], named_in(text)
@@ -698,7 +700,7 @@ _KEYS: dict[str, frozenset[str]] = {
     "settings": frozenset({"auto", "rev", "set"}),
     "readings": frozenset({"key", "before", "after"}),
 }
-# These can say what live values the cells were made from. A display from before that leaves it out.
+# These can say what live values the cells were made from. Without it they have none.
 _WITH_LIVE = frozenset({"send", "save", "edit", "saved"})
 _SHARED = frozenset({"readings", "library"})  # these only read, so a second display does not wait
 
@@ -706,7 +708,7 @@ _SHARED = frozenset({"readings", "library"})  # these only read, so a second dis
 def _write(ctx: CardContext, op: str, body: Mapping[str, Any], live: _Live | None) -> tuple[str, dict[str, Any]]:
     """The one relay command this request stands for, checked against the current readings."""
     published, board = _published(ctx)
-    filled = {"template": live[0], "refresh_interval_minutes": live[1]} if live and live[0] else {}
+    filled = {"template": live[0], "refresh_interval_minutes": live[1]} if live else {}
     if op == "send":
         frame, minutes, stay = _frame(body["frame"]), _minutes(body["minutes"]), body["stay"]
         if type(stay) is not bool:
@@ -742,11 +744,9 @@ def _write(ctx: CardContext, op: str, body: Mapping[str, Any], live: _Live | Non
         if body["creator"] != item.by:
             changes["creator"] = _maker(body["creator"], published, items)
         if body["frame"] is not None:
-            # Its live values are written into the text it was made from, which would win over these cells.
-            if item.live and live is None:
-                raise ValueError("rejected")
             changes["frame"] = _grid(_frame(body["frame"]))
-            # The card keeps the text of a plain message as well, and would open that instead of these cells.
+            # The text it was made from would win over these cells: live values that were taken out would still be
+            # filled in, and the card would open the old words of a plain message.
             if filled or item.template is not None:
                 changes.update(filled or {"template": None, "refresh_interval_minutes": None})
         return "update_frame", changes

@@ -2,11 +2,11 @@
   /* global HTMLTextAreaElement, HTMLInputElement, Event */
   import { tick, untrack } from 'svelte'
   import {
-    artCleared, explain, failure, hasArt, inLibrary, liveOf, QUICK, reading, settle, showsAuto, showsSent, SLOW,
+    artCleared, explain, hasArt, inLibrary, QUICK, reading, settle, showsAuto, showsSent, SLOW, unread,
     type Ask, type BoardItem, type BoardKind, type BoardPick, type BoardRead,
   } from '../core/board-actions.ts'
   import type { Model } from '../core/protocol.ts'
-  import { BLANK, CHARACTERS, frameText, isFrame, layoutText, MAX_TEXT, minutesOf, SWATCHES } from '../core/board-text.ts'
+  import { BLANK, CHARACTERS, layoutText, MAX_TEXT, minutesOf, SWATCHES } from '../core/board-text.ts'
   import BoardDraw from './BoardDraw.svelte'
   import BoardFrame from './BoardFrame.svelte'
   import BoardLibrary from './BoardLibrary.svelte'
@@ -30,7 +30,7 @@
   let text = $state.raw('')
   let border = $state.raw('')
   // The live values that were put in the message, by name, and the minutes between new ones. Without minutes they come once.
-  let values = $state.raw<ReadonlyMap<string, string | null>>(new Map())
+  let values = $state.raw<ReadonlyMap<string, string>>(new Map())
   let every = $state.raw<number | null>(5)
   let rows = $state.raw<BoardPick['rows']>()
   let field = $state.raw<HTMLTextAreaElement>()
@@ -98,7 +98,7 @@
     const { rev } = read.board
     if (tab === 'library' && picked?.live) {
       void run('Sending…', { op: 'send_saved', rev, item: picked.item, minutes }, showsSent(read), landed)
-    } else if (isFrame(draft)) {
+    } else if (draft) {
       // The board fills in live values itself, so what it shows can differ from the preview.
       void run('Sending…', { op: 'send', rev, frame: draft, minutes, stay, ...live }, showsSent(read, live ? undefined : draft), landed)
     }
@@ -108,9 +108,8 @@
     const category = old?.category ?? (tab === 'message' ? 'message' : 'art')
     const wanted = { name: name.trim(), by, rating }
     const frame = old && !old.cells ? null : draft ?? null
-    const more = liveOf(live, frame && old?.item.live)
-    if (await run('Saving…', { ...old ? { op: 'edit', item: old.item.item } : { op: 'save', category }, frame, name: wanted.name, creator: wanted.by, rating, ...more },
-      inLibrary(ask, wanted, category, frame, true, more), old ? 'Library item changed.' : 'Saved to the library.')) {
+    if (await run('Saving…', { ...old ? { op: 'edit', item: old.item.item } : { op: 'save', category }, frame, name: wanted.name, creator: wanted.by, rating, ...live },
+      inLibrary(ask, wanted, category, frame, true, live), old ? 'Library item changed.' : 'Saved to the library.')) {
       naming = name = ''
       editing = picked = undefined
     }
@@ -155,7 +154,7 @@
         write(step.before, step.after)
       }
     } catch (error) {
-      note = { text: explain(failure(error)), bad: true, tab: 'message' }
+      note = { text: unread(error), bad: true, tab: 'message' }
     }
   }
   function pace({ currentTarget: box }: Event & { currentTarget: HTMLInputElement }) {
@@ -168,15 +167,14 @@
    */
   function reuse({ frame }: { frame: string | null }, category: BoardKind, item?: BoardItem, change?: boolean) {
     const cells = !!frame
-    const words = item?.live ?? (cells && category === 'message' ? frameText(frame) : undefined)
-    const next = !cells ? tab : words ? 'message' : 'art'
+    const next = !cells ? tab : item?.words ? 'message' : 'art'
     if (cells) keep(next)
     if (item) ({ name, by, rating } = item)
     if (!change) name = ''
     editing = item && change ? { tab: next, item, category, cells } : undefined
     naming = change ? next : ''
     if (!cells) return
-    if (words) ({ text, border } = words)
+    if (item?.words) ({ text, border } = item.words)
     else art = frame
     if (item?.live) {
       every = item.live.every

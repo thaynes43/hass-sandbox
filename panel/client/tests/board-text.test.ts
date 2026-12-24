@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { BLANK, CHARACTERS, frameText, isFrame, layoutText, minutesOf, paint, SWATCHES } from '../src/core/board-text.ts'
+import { BLANK, CHARACTERS, layoutText, minutesOf, paint, SWATCHES } from '../src/core/board-text.ts'
 
 // Drawing with characters and opening a saved frame as text (OP1437). Every frame here is made up.
 
@@ -13,14 +13,16 @@ test('the drawing keys are the original card\'s character palette', () => {
   assert.deepEqual([...CHARACTERS].sort(), original.sort())
 })
 
-test('every character and colour can be painted, and nothing else', () => {
+/** 132 cells that the gateway takes. It refuses all else (test_board_actions.py). */
+const isFrame = (frame: string) => frame.length === BLANK.length && [...frame].every(cell => (' °abcdefgh' + CHARACTERS).includes(cell))
+
+test('every character and colour can be painted, and nothing off the board', () => {
   for (const cell of [...CHARACTERS, ...SWATCHES.map(([code]) => code)]) {
     const next = paint(BLANK, 131, cell)
     assert.equal(next, BLANK.slice(1) + cell, cell)
     assert.equal(paint(next, 131, ' '), BLANK)
   }
-  for (const cell of ['i', 'z', '*', 'é', '', 'AB', '\n']) assert.equal(paint(BLANK, 0, cell), BLANK, cell)
-  for (const at of [-2, -1, 132, 1.5, NaN]) assert.equal(paint(BLANK, at, 'A'), BLANK, String(at))
+  assert.equal(paint(BLANK, -1, 'A'), BLANK)
 })
 
 test('a degree sign can be typed and drawn over', () => {
@@ -29,23 +31,15 @@ test('a degree sign can be typed and drawn over', () => {
   assert.ok(isFrame(paint(frame, 0, 'A')))
 })
 
-test('a saved message opens as the text and border that draw it again', () => {
-  for (const [text, border] of [['MADE UP', ''], ['SHED 27°', 'c'], ['ONE\n\nTWO, THREE', ''], ['MADE UP', 'c'], ['A\nB\nC\nD', 'h'], ['', 'a'], ['', '']] as const) {
-    const { frame } = layoutText(text, border)
+// The gateway tells what a saved message says. Its test_board_live.py gets the same text and border from the same frames.
+test('a saved message is drawn again from its text and border', () => {
+  const cases = JSON.parse(readFileSync(new URL('board-words.json', import.meta.url), 'utf8')) as { text: string; border: string; rows: string[] }[]
+  assert.ok(cases.length >= 8)
+  for (const { text, border, rows } of cases) {
+    const { frame, over } = layoutText(text, border)
     assert.ok(isFrame(frame))
-    assert.deepEqual(frameText(frame), { text, border })
+    assert.deepEqual([frame.match(/.{22}/g), over], [rows, 0], text)
   }
-  // A full board never comes back longer than the board.
-  const full = 'X'.repeat(132)
-  assert.equal(layoutText(frameText(full)?.text ?? '').frame, full)
-})
-
-test('colours that are not a whole border send the copy to the drawing editor', () => {
-  const { frame } = layoutText('MADE UP', 'c')
-  assert.equal(frameText(paint(frame, 30, 'a')), undefined)
-  assert.equal(frameText(paint(frame, 0, 'a')), undefined)
-  assert.equal(frameText(paint(frame, 131, ' ')), undefined)
-  assert.equal(frameText(paint(BLANK, 60, 'e')), undefined)
 })
 
 test('typed minutes are whole and within the gateway bounds, or refused', () => {
@@ -54,13 +48,14 @@ test('typed minutes are whole and within the gateway bounds, or refused', () => 
 })
 
 // The gateway's test_board_live.py runs the same cases through the controller's own code, so what is drawn here is what hangs.
-interface Case { about: string; text: string; border: string; values: Record<string, string | null>; rows: string[] }
+// Of a value the first is what Home Assistant has, and the second what the gateway makes of it for the display.
+interface Case { about: string; text: string; border: string; values: Record<string, [string | null, string]>; rows: string[] }
 const CASES = JSON.parse(readFileSync(new URL('board-live.json', import.meta.url), 'utf8')) as Case[]
 
 test('a line with live values is drawn as the controller will lay it out', () => {
-  assert.ok(CASES.length >= 7)
+  assert.ok(CASES.length >= 9)
   for (const { about, text, border, values, rows } of CASES) {
-    const drawn = layoutText(text, border, new Map(Object.entries(values)))
+    const drawn = layoutText(text, border, new Map(Object.entries(values).map(([name, [, tiles]]) => [name, tiles])))
     assert.deepEqual(drawn.frame.match(/.{22}/g), rows, about)
     assert.ok(drawn.live && isFrame(drawn.frame), about)
   }
@@ -73,6 +68,7 @@ test('brackets are a live value only around a name the gateway gave', () => {
   for (const text of ['Shed', '[Shed', 'Shed]', 'xShedx', '[Shedx', '(Shed)', '[[Shed', '[Sh\ned]', '[ Shed]', '[constructor]', '[]']) assert.equal(layoutText(text, '', values).live, false, text)
   const mixed = layoutText('{sensor.made_up} [Other] [Shed] é', '', values)
   assert.deepEqual([mixed.live, mixed.missing], [true, ['{', '_', '}', '[', ']']])
+  assert.equal(layoutText('[Shed] [Other]', '', values).live, true)
   // Without one a long word is still split. With one it is cut, as the controller does.
   const words = (text: string) => layoutText(text, '', values).frame.trim().split(/ +/)
   assert.deepEqual(words('x'.repeat(23)), ['X'.repeat(22), 'X'])

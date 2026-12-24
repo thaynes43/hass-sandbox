@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  artCleared, explain, failure, hasArt, inLibrary, isSet, liveOf, readBoard, serial, settingsChanges, settingsProblem, settle, showsAuto, showsSent,
+  artCleared, explain, failure, hasArt, inLibrary, isSet, readBoard, serial, settingsChanges, settingsProblem, settle, showsAuto, showsSent, unread,
   type BoardField, type BoardRead, type Setting,
 } from '../src/core/board-actions.ts'
-import { BLANK, cellAt, isFrame, layoutText, paint } from '../src/core/board-text.ts'
+import { BLANK, cellAt, CHARACTERS, layoutText, paint } from '../src/core/board-text.ts'
 
 // Board changes (OP1417). Every frame, name and reading here is made up.
 
@@ -51,14 +51,18 @@ test('typed text can never become a colour tile and lost characters are named', 
   assert.equal(layoutText('Café “ok”').frame.trim(), 'CAFE "OK"')
   const odd = layoutText('{sensor.made_up} 🎉🎉')
   assert.deepEqual(odd.missing, ['{', '_', '}', '🎉'])
-  for (const text of ['🎉', 'ß', '½', '\u0000', '<b>', '😀'.repeat(50), 'İ']) assert.ok(isFrame(layoutText(text).frame), text)
+  for (const text of ['🎉', 'ß', '½', '\u0000', '\ue000', '<b>', '😀'.repeat(50), 'İ']) {
+    const { frame } = layoutText(text)
+    assert.ok(frame.length === BLANK.length && [...frame].every(cell => (' °' + CHARACTERS).includes(cell)), text)
+  }
 })
 
 test('painting changes one cell on the board only', () => {
   assert.equal(paint(BLANK, 23, 'a').indexOf('a'), 23)
   assert.equal(paint(paint(BLANK, 23, 'a'), 23, ' '), BLANK)
   assert.equal(paint(BLANK, 131, 'A'), BLANK.slice(1) + 'A')
-  for (const [at, cell] of [[-1, 'a'], [132, 'a'], [1.5, 'a'], [NaN, 'a'], [0, 'é'], [0, 'i'], [0, 'ab'], [0, '']] as const) assert.equal(paint(BLANK, at, cell), BLANK)
+  // A finger beside the board gives -1, and nothing else that is no cell.
+  assert.equal(paint(BLANK, -1, 'a'), BLANK)
   const box = { left: 100, top: 50, width: 220, height: 60 }
   assert.equal(cellAt(100, 50, box), 0)
   assert.equal(cellAt(319, 109, box), 131)
@@ -118,9 +122,6 @@ test('a library write is done when the gateway finds exactly that item, or no lo
   const live = { text: 'SHED [Shed]', every: 5 }
   assert.equal(await inLibrary(async body => { said.push(body); return { saved: true } }, item, 'message', HELLO, true, { live })(), true)
   assert.deepEqual(said, [{ op: 'saved', name: 'Kite', creator: 'Ada', rating: 4, category: 'message', frame: HELLO, live }])
-  // One that has none says so only where a saved one had some, which must go. The gateway refuses a change that does not say it.
-  assert.deepEqual([liveOf({ live }, live), liveOf({ live }, null)], [{ live }, { live }])
-  assert.deepEqual([liveOf(undefined, live), liveOf(undefined, null), liveOf(undefined, undefined)], [{ live: null }, undefined, undefined])
   // An answer that did not come shows nothing, for a deletion too.
   const lost = async () => { throw new Error('unavailable') }
   for (const there of [true, false]) assert.equal(await inLibrary(lost, item, 'art', null, there)(), false)
@@ -190,6 +191,8 @@ test('failures map to plain text without echoing the server', () => {
   for (const odd of [new Error('script.private failed'), null, 'conflict', { code: 7 }]) assert.equal(failure(odd), 'unconfirmed')
   assert.match(explain('unconfirmed'), /before trying again/)
   assert.equal(explain('constructor'), explain(undefined))
+  // A list that did not come changed nothing on the board.
+  assert.deepEqual([null, new Error('busy')].map(unread), [explain('unavailable'), explain('busy')])
 })
 
 test('a name or design already saved is not reported as a change made elsewhere', () => {

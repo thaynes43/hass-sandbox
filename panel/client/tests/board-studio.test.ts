@@ -118,7 +118,7 @@ function tapped(tab: string, given: Record<string, unknown>, patch: Record<strin
   taps.boardTaps = given
   try { return draw(tab, {}, patch) } finally { taps.boardTaps = undefined }
 }
-const saved = { item: token('e'), name: 'Kite', by: 'Ada', rating: 4, note: 'Ada · 2 days ago · 4 ★', frame: FRAME, live: null }
+const saved = { item: token('e'), name: 'Kite', by: 'Ada', rating: 4, note: 'Ada · 2 days ago · 4 ★', frame: FRAME, words: { text: 'MADE UP', border: '' }, live: null }
 const words = (html: string) => html.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
 
 test('a new item is saved with its name, creator and rating', () => {
@@ -183,7 +183,7 @@ test('a live value is chosen from the rows the gateway sends', () => {
 })
 
 test('the preview is the line as it will hang, with the minutes between new values', () => {
-  const values = new Map<string, string | null>([['Shed', '69°F'], ['Load', null]])
+  const values = new Map([['Shed', '69°F'], ['Load', '???']])
   const html = tapped('message', { text: 'Shed [Shed]', values })
   assert.equal(shown(html).trim(), 'SHED 69°F')
   assert.match(html, /<input(?=[^>]*aria-label="Minutes between new values")(?=[^>]*value="5")/)
@@ -196,8 +196,8 @@ test('the preview is the line as it will hang, with the minutes between new valu
 })
 
 test('a saved message with live values shows them, and can be opened', () => {
-  const live = { text: 'SHED [Shed]', border: '', every: 5, values: [['Shed', '69°F']], note: 'Made up of live values.' }
-  const item = { ...saved, name: 'Load', live, frame: 'SHED 69°F'.padEnd(132) }
+  const live = { every: 5, values: [['Shed', '69°F']], note: 'Made up of live values.' }
+  const item = { ...saved, name: 'Load', words: { text: 'SHED [Shed]', border: '' }, live, frame: 'SHED 69°F'.padEnd(132) }
   const html = tapped('library', { list: { page: 0, pages: 1, items: [item], filters: [] }, picked: item })
   assert.equal(shown(html).trim(), 'SHED 69°F')
   assert.match(words(html), /Made up of live values\./)

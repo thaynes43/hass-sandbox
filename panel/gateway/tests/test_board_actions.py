@@ -377,7 +377,7 @@ def test_an_item_the_screen_cannot_preview_is_never_sent() -> None:
     ctx.library = [saved("id-blank", "Blank", " " * 132)]
     refused(ctx, "rejected", op="send_saved", rev=rev(ctx), item=item(ctx)["item"], minutes=5)
     ctx.library = [saved("id-live", "Live", " " * 132, template="LOAD {sensor.made_up}")]
-    assert item(ctx)["live"]["text"].startswith("LOAD [")
+    assert item(ctx)["words"]["text"].startswith("LOAD [")
     sent(ctx, op="send_saved", rev=rev(ctx), item=item(ctx)["item"], minutes=5)
 
 
@@ -427,11 +427,14 @@ def test_save_edit_and_delete() -> None:
     refused(ctx, "conflict", op="delete", item=chosen)
 
 
-def test_new_cells_never_go_to_an_item_that_is_made_from_live_values() -> None:
+def test_new_cells_of_an_item_with_live_values_never_leave_the_old_text_beside_them() -> None:
     ctx = Context()
     ctx.library = [saved("id-live", "Live", template="LOAD {sensor.made_up}")]
     change = {"op": "edit", "item": item(ctx)["item"], "name": "Load", "creator": "Someone", "rating": 3}
-    refused(ctx, "rejected", **change, frame=OTHER)
+    # The board would fill in the old text and show that. Without a live part it is a plain message from now on.
+    assert sent(ctx, **change, frame=OTHER) == ("update_frame", {
+        "frame_id": "id-live", "name": "Load", "rating": 3, "frame": grid(OTHER), "template": None, "refresh_interval_minutes": None,
+    })
     assert sent(ctx, **change, frame=None) == ("update_frame", {"frame_id": "id-live", "name": "Load", "rating": 3})
 
 
