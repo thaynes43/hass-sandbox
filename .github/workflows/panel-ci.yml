@@ -157,7 +157,8 @@ jobs:
     timeout-minutes: 12
     # Three independent parts on their own runners. "measured" holds the timed
     # checks, so nothing else competes with them, and after them what a missing
-    # file does. "sheets" opens and closes every sheet. "views" holds all the others.
+    # file does. "sheets" opens and closes every sheet, and then uses those of Home
+    # and of a speaker. "views" holds all the others.
     strategy:
       fail-fast: false
       matrix:
@@ -213,13 +214,13 @@ jobs:
           nice -n 19 npm --prefix panel/client ci --no-audit --no-fund
           nice -n 19 npm --prefix panel/client run build
           nice -n 19 npm --prefix panel/client run build:controls
-      - name: Exercise authorized and spectator sessions with a loopback HA peer
+      - name: Exercise authorized and spectator sessions in the rooms with a loopback HA peer
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'views' }}
         timeout-minutes: 3
         run: |
           export NODE_PATH="$PWD/panel/tools/node_modules"
           export TEST_PYTHON="$PWD/panel/gateway/.venv/bin/python"
-          timeout 140 nice -n 19 node panel/runtime/tests/connected-controls.cjs
+          timeout 140 nice -n 19 node panel/runtime/tests/connected-controls.cjs rooms
       - name: Reach the controls of every sheet that is opened first
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'views' }}
         timeout-minutes: 2
@@ -287,6 +288,20 @@ jobs:
           set -euo pipefail
           export NODE_PATH="$PWD/panel/tools/node_modules"
           timeout 270 nice -n 19 node panel/runtime/tests/connected.cjs sheets
+      - name: Use every card and sheet of Home with a loopback HA peer
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'sheets' }}
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$PWD/panel/tools/node_modules"
+          timeout 140 nice -n 19 node panel/runtime/tests/connected-controls.cjs home
+      - name: Move a track and let speakers play together from their room, with Home card actions on
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'sheets' }}
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$PWD/panel/tools/node_modules"
+          timeout 60 nice -n 19 node panel/runtime/tests/connected-controls.cjs cards
       - name: Measure the connected production build against a loopback HA protocol server
         # Home idle and R10 include two independent 60 s observation windows.
         # Each performance assertion retains its own limit.
