@@ -14,7 +14,7 @@
     marks?: [place: number, hour: string][]; points?: [end: number, text: string][]; rows?: [fill: string, word: string, when: string][]
   }
   const live = session.state
-  const epoch = $derived($live.phase === 'live' && $live.requestedViewId === $live.viewId && $live.epoch)
+  const epoch = $derived($live.phase === 'live' && $live.requestedViewId === $live.viewId ? $live.epoch : null)
   const path = $derived(`./assets/room-history/${entry.key}/${plain ? 3 : 24}`)
   // A change is read at once. A number changes all the time and waits for the next minute.
   const told = $derived(!entry.attributes.unit_of_measurement)

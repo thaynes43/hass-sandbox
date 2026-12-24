@@ -45,6 +45,8 @@ from panel_gateway.weather_home import FIELDS as WEATHER_FIELDS
 from panel_gateway.weather_home import HomeWeather, utc_now
 
 log = logging.getLogger("panel_gateway")
+# Nothing configures the loggers above in the pod. The web server's is the one that reaches its log.
+pod_log = logging.getLogger("uvicorn.error")
 
 SESSION_COOKIE = "panel_session"
 _MAX_TOKEN_LEN = 256
@@ -531,6 +533,9 @@ class Session:
             if not self._view_allowed(hello.view_id):
                 self.deny("view_not_allowed")
                 return await self.close(p.CLOSE_FORBIDDEN)
+            # Which build a wall runs, and no more: no address and no name of a display.
+            role = "control display" if self.identity.profile_id == self.profile.profile_id == "lan-room-controls" else "viewer"
+            pod_log.info("Panel connected: build %s, %s", hello.build or "not named", role)
             self._open(hello.view_id, hello.request_id)
             self._spawn(self._heartbeat())
             self._spawn(self._pump())

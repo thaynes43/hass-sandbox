@@ -7,7 +7,7 @@ Configuration bridge between the Lovelace card and the Vestaboard controller app
 1. On startup provisions `script.vestaboard_configuration_relay` and `input_select.vestaboard_creator` in HA.
 2. Loads the `FrameLibrary` from `frame_library_path`. Seeds a "Hello World" frame if the library is empty.
 3. Listens for `vestaboard_configuration_command` events from the relay script.
-4. Listens for state changes on `sensor.vestaboard_controller_status` and mirrors those attributes into `sensor.vestaboard_configuration_status` so the card only needs to watch a single sensor.
+4. Listens for state changes on `sensor.vestaboard_controller_status` and mirrors those attributes into `sensor.vestaboard_configuration_status` so the card only needs to watch a single sensor. `current_frame_id` names the message on the board: every message sent through the controller has a new one, and keeps it when its live values change. A board that shows none of them, after a clear or when another app wrote to it, always has the ID `external`, so two such messages in a row cannot be told apart by it.
 5. Routes commands: library mutations (save/update/delete/move frames) are handled locally; push and automation commands are forwarded to the controller via `fire_event(vestaboard_controller_command)`.
 
 ## Architecture
