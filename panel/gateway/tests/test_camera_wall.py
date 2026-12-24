@@ -25,7 +25,7 @@ class Feeds:
         self.log: list[str] = []
         self.consumed: asyncio.Queue[bytes] = asyncio.Queue()
 
-    async def source(self, entity: str) -> AsyncIterator[bytes]:
+    async def source(self, entity: str) -> AsyncGenerator[bytes]:
         self.opened.add(entity)
         self.log.append(entity)
         if self.opened == set(CAMERAS):

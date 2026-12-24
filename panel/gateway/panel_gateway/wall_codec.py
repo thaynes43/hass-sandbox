@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from io import BytesIO
 
 import av
-from av.video.reformatter import Interpolation, VideoReformatter
+from av.video.reformatter import ColorRange, Colorspace, Interpolation, VideoReformatter
 from PIL import Image, ImageDraw
 
 from panel_gateway.camera_video import MAX_SEGMENT_BYTES
@@ -28,6 +28,7 @@ _PLANES = (
     (TILE_WIDTH // 2, TILE_HEIGHT // 2, _LUMA * 5 // 4),
 )
 _TILE_BYTES = _LUMA * 3 // 2
+_BT601 = (5, 6)  # as H.264 numbers it, for 625 and for 525 lines
 # A camera without parts sends ten seconds at once. It then plays at fewer pictures, so that nine such
 # cameras hold less than 200 MiB.
 _MAX_SAMPLES = 64
@@ -53,9 +54,13 @@ def _tile(frame: av.VideoFrame, scaler: VideoReformatter) -> bytes:
         frame.crop_bottom = frame.height - height - frame.crop_top
         frame.apply_cropping(unaligned=True)
 
+    # A display reads a video of this size as BT.709 with black at 16 and white at 235. A camera can send 0 to
+    # 255 or say BT.601, and a still is RGB. A camera that names no matrix keeps its values.
+    other = frame.format.is_rgb or frame.colorspace in _BT601
     return _packed(scaler.reformat(
         frame, TILE_WIDTH, TILE_HEIGHT, "yuv420p",
         interpolation=Interpolation.AREA, threads=1,
+        dst_color_range=ColorRange.MPEG, dst_colorspace=Colorspace.ITU709 if other else None,
     ))
 
 
@@ -209,6 +214,8 @@ class WallEncoder:
             options={"preset": "ultrafast", "tune": "zerolatency", "crf": "24",
                      "maxrate": "8M", "bufsize": "8M"},
         )
+        self._stream.codec_context.color_range = ColorRange.MPEG
+        self._stream.codec_context.colorspace = Colorspace.ITU709
 
     def encode(self, tiles: Sequence[bytes | None]) -> bytes:
         """Encode one row-major frame. The first chunk includes the codec line."""

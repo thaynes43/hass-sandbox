@@ -7,6 +7,7 @@ from io import BytesIO
 
 import av
 import pytest
+from av.video.reformatter import ColorRange, Colorspace
 from PIL import Image
 
 from panel_gateway.camera_video import _check_media, _init_codecs
@@ -24,7 +25,10 @@ LUMA = TILE_WIDTH * TILE_HEIGHT
 SIZE = LUMA * 3 // 2
 
 
-def _clip(width: int, height: int, count: int, step: int = 1, *, gop: int = RATE, fragment: int = 0) -> tuple[bytes, bytes]:
+def _clip(
+    width: int, height: int, count: int, step: int = 1, *, gop: int = RATE, fragment: int = 0,
+    pixels: str = "yuv420p", matrix: int = 2, chroma: int = 128,
+) -> tuple[bytes, bytes]:
     """Twice the wall's pictures a second, a keyframe per second, grayscale with bright top and bottom bars. A fragment per keyframe or of so many frames."""
     sink = BytesIO()
     cut = {"frag_duration": str(fragment * 1_000_000 // RATE)} if fragment else {}
@@ -34,18 +38,19 @@ def _clip(width: int, height: int, count: int, step: int = 1, *, gop: int = RATE
     ) as out:
         stream = out.add_stream(
             "libx264", rate=RATE, width=width, height=height, thread_count=1,
-            gop_size=gop, pix_fmt="yuv420p",
+            gop_size=gop, pix_fmt=pixels,
             options={"preset": "ultrafast", "tune": "zerolatency",
                      "x264-params": "scenecut=0:repeat-headers=1"},
         )
+        stream.codec_context.colorspace = matrix
         for index in range(count):
-            frame = av.VideoFrame(width, height, "yuv420p")
+            frame = av.VideoFrame(width, height, pixels)
             y, u, v = frame.planes
             bar = bytes([235]) * (y.line_size * (height // 8))
             middle = bytes([32 + (index % 20) * 8]) * (y.buffer_size - len(bar) * 2)
             y.update(bar + middle + bar)
-            u.update(bytes([128]) * u.buffer_size)
-            v.update(bytes([128]) * v.buffer_size)
+            u.update(bytes([chroma]) * u.buffer_size)
+            v.update(bytes([chroma]) * v.buffer_size)
             frame.pts = index * step
             out.mux(stream.encode(frame))
         out.mux(stream.encode())
@@ -89,9 +94,27 @@ def test_a_still_fills_its_tile_like_the_live_picture(size: tuple[int, int]) -> 
     Image.new("RGB", size, (200, 30, 30)).save(out, "JPEG", quality=90)
     tile = still_tile(out.getvalue())
     assert len(tile) == SIZE
-    # Red in the video's own color range, right up to the edges.
-    for plane, want in ((tile[:LUMA], 85), (tile[LUMA : LUMA * 5 // 4], 103), (tile[LUMA * 5 // 4 :], 203)):
+    # Red as BT.709 has it, in the video's own color range, right up to the edges.
+    for plane, want in ((tile[:LUMA], 73), (tile[LUMA : LUMA * 5 // 4], 111), (tile[LUMA * 5 // 4 :], 203)):
         assert max(abs(value - want) for value in plane) <= 3
+
+
+@pytest.mark.parametrize(("pixels", "bar", "middle"), [("yuv420p", 235, 32), ("yuvj420p", 218, 43)])
+def test_a_camera_with_the_full_range_comes_out_in_the_range_of_the_wall(pixels: str, bar: int, middle: int) -> None:
+    # The same numbers mean another brightness in the full range: 0 to 255 there is 16 to 235 in the wall's video.
+    tile = decode(*_clip(TILE_WIDTH, TILE_HEIGHT, 1, pixels=pixels))[0]
+    for row, want in ((4, bar), (TILE_HEIGHT // 2, middle)):
+        assert abs(tile[row * TILE_WIDTH + 9] - want) <= 2
+    assert set(tile[LUMA:]) == {128}
+
+
+@pytest.mark.parametrize(("matrix", "want"), [(1, (112, 110, 110)), (2, (112, 110, 110)), (5, (118, 108, 108)), (6, (118, 108, 108))])
+def test_only_a_camera_that_says_bt601_is_converted_to_the_colors_of_the_wall(matrix: int, want: tuple[int, ...]) -> None:
+    # 1 is BT.709 and 2 says nothing. The eleventh picture has a middle of 112.
+    tile = decode(*_clip(TILE_WIDTH, TILE_HEIGHT, 11, matrix=matrix, chroma=110))[-1]
+    middle = TILE_HEIGHT // 4 * TILE_WIDTH // 2 + 9
+    got = tile[TILE_HEIGHT // 2 * TILE_WIDTH + 9], tile[LUMA + middle], tile[LUMA * 5 // 4 + middle]
+    assert got == pytest.approx(want, abs=2)
 
 
 def test_a_part_without_a_keyframe_needs_the_parts_before_it() -> None:
@@ -189,6 +212,7 @@ def test_wall_round_trip_preserves_order_timing_and_offline_mark() -> None:
         times: list[float] = []
         for index, frame in enumerate(video.decode(stream)):
             assert (frame.width, frame.height) == (TILE_WIDTH * 3, TILE_HEIGHT * 3)
+            assert (frame.color_range, frame.colorspace) == (ColorRange.MPEG, Colorspace.ITU709)
             assert frame.time is not None
             times.append(frame.time)
             if index % FPS:
