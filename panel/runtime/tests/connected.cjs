@@ -794,21 +794,26 @@ const checkFailedSheet = size => async display => {
 }
 
 // A missing file is told after ten seconds. This gives the page another such limit, and notes how many it has set and
-// how many of them still run. The clock is not moved on for it: a link that is silent for eight seconds is given up.
+// how many of them still run. `at` looks at the page that long after it has set the last one, so a slow tap takes none
+// of that time. The clock is not moved on for it: a link that is silent for eight seconds is given up.
 async function limitOf(page, ms) {
   await page.addInitScript(ms => {
     const set = window.setTimeout, clear = window.clearTimeout, running = new Set()
-    window.limits = { set: 0, running }
+    window.limits = { set: 0, at: 0, running }
     window.setTimeout = (run, wait, ...rest) => {
       if (wait !== 10_000) return set(run, wait, ...rest)
       const limit = set(() => { running.delete(limit); run(...rest) }, ms)
       window.limits.set += 1
+      window.limits.at = performance.now()
       running.add(limit)
       return limit
     }
     window.clearTimeout = limit => { running.delete(limit); clear(limit) }
   }, ms)
-  return () => page.evaluate(() => [window.limits.set, window.limits.running.size])
+  const limits = () => page.evaluate(() => [window.limits.set, window.limits.running.size])
+  limits.at = async ms => (await page.waitForFunction(ms => performance.now() - window.limits.at >= ms &&
+    { running: window.limits.running.size, lost: document.querySelectorAll('.lost').length }, ms, { timeout: ms + 6000 })).jsonValue()
+  return limits
 }
 
 /** Opens the forecast and holds its file back. Gives back what lets the file come, and every one asked for after it. */
@@ -828,12 +833,11 @@ async function holdForecast({ page, id }) {
 async function checkLateFile(display) {
   const { page, id, home } = display
   await movingClock(page)
-  await limitOf(page, 2000)
+  const limits = await limitOf(page, 2000)
   await withFrame(display)
   await page.route(VERSION, LOST)
   const release = await holdForecast(display)
-  await delay(1200)
-  assert.equal(await page.locator('.lost').count(), 0)
+  assert.deepEqual(await limits.at(1200), { running: 1, lost: 0 })
   await id('detail').locator('.lost').waitFor()
   let loads = 0
   page.on('load', () => { loads += 1 })
@@ -870,13 +874,48 @@ async function checkSlowFile(display) {
   const limits = await limitOf(page, 10_000)
   await withFrame(display)
   const release = await holdForecast(display)
-  await delay(9000)
-  assert.deepEqual([(await limits())[1], await page.locator('.lost').count()], [1, 0])
+  assert.deepEqual(await limits.at(9000), { running: 1, lost: 0 })
   await release()
   await forecast(display)
   assert.equal((await limits())[1], 0, 'the file that came ends its limit')
   await delay(2000)
   await forecast(display)
+}
+
+// The sheet that a new page opens by itself waits for the first answer. Whoever has opened or closed something by then
+// keeps that alone: such a sheet would lie over it and take the header with it.
+async function checkWaitingSheet({ origin, page, id, home, slugs }) {
+  let held = null
+  await page.routeWebSocket(/\/ws$/, socket => {
+    const server = socket.connectToServer()
+    server.onMessage(text => held ? void held.push(() => socket.send(text)) : socket.send(text))
+  })
+  const room = page.locator(`[data-testid="panel-room"][data-room="${slugs[0]}"]`)
+  const arranged = page.locator('[data-testid="arrange"][aria-pressed="true"]')
+  await page.goto(origin + '/')
+  await home()
+  for (const [name, act, open] of [
+    ['nothing', async () => {}, id('weather-detail')],
+    ['a room', () => id('nav-' + slugs[0]).tap(), room],
+    ['the picker', () => id('theme-open').tap(), id('theme')],
+    ['Arrange', () => id('arrange').tap(), arranged],
+    ['Home', () => id('nav-home').tap(), id('group-weather')],
+  ]) {
+    await page.evaluate(() => sessionStorage.setItem('panel.sheet', JSON.stringify({ title: 'Weather', group: 'weather' })))
+    await page.goto('about:blank')
+    held = []
+    await page.goto(origin + '/')
+    await id('nav-' + slugs[0]).waitFor()
+    await act()
+    assert.deepEqual([await id('group-weather').count(), await id('detail').count()], [0, 0], name + ' is before the first answer')
+    const late = held
+    held = null
+    for (const send of late) send()
+    await id(name === 'a room' ? 'entry-row_1_0' : 'group-weather').waitFor({ state: 'attached' })
+    await open.waitFor()
+    await delay(500)
+    assert.deepEqual([await open.isVisible(), await id('detail').count()], [true, name === 'nothing' ? 1 : 0], name)
+  }
 }
 
 // A sheet that has its file stays as it is, also when the limit is over. This takes every third card of Home, from
@@ -3754,6 +3793,7 @@ const FILES = {
   'sheets that stay, 2 of 3': checkKeptSheets(1),
   'sheets that stay, 3 of 3': checkKeptSheets(2),
   'a slow file': checkSlowFile,
+  'a sheet that waits': checkWaitingSheet,
   'a lost room': checkFailedRoom,
 }
 async function checkFiles(browser, names = Object.keys(FILES)) {

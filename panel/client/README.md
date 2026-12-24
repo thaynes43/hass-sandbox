@@ -288,7 +288,9 @@ not load (see Version reload).
 text. The client only shows it and finds the text for the place a finger touches.
 A number has a line with its lowest and highest reading. Any other device has a bar
 in the words of its tile and a list of its changes, the newest first. A thermostat
-has both, with its targets dashed. Each says when the device last changed.
+has both, with its targets dashed. Each says when the device last changed. When the
+answer is only a sentence, such as "Too many changes to show", the place of the bar
+stays empty: an empty bar would say that nothing happened.
 
 - The gateway puts `past` in the row of each device whose history this display may
   open, and `power` in a room's power readings. The client asks for nothing else.
@@ -746,7 +748,9 @@ longer than a second. A sheet from Home says it under its own header, or in the
 middle of the dimmed Home when the frame of all sheets is missing. The new page
 opens the same room or sheet, so it comes back by itself. For that the page keeps
 which card and which reading were open in `sessionStorage` (`panel.sheet`), and no
-value of them. "Try again" asks for the new page at once, whatever the count says.
+value of them. The sheet waits for the first answer of the house. Whoever has gone
+to a room, pressed Home or opened the picker or Arrange by then keeps that, and the
+sheet stays away. "Try again" asks for the new page at once, whatever the count says.
 "Back to Home", a pull down on the message and a tap beside it return Home.
 
 A page that a reload opened carries the target and the count in its address. When
