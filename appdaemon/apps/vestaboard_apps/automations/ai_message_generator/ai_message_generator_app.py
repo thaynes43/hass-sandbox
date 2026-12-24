@@ -1,8 +1,7 @@
-"""AI Message Generator automation app — uses LLM to generate witty board messages."""
+"""AI Message Generator automation app: writes a new message for an idea, a saved one or readings from the home."""
 
 from __future__ import annotations
 
-import random
 from typing import Any
 
 import sys
@@ -14,84 +13,28 @@ import yaml
 
 import hassapi as hass
 
-from providers.vestaboard.character_encoding import (
-    CHAR_TO_CODE,
-    COLOR_CODES,
-    COLS,
-    text_to_grid,
-)
+from providers.vestaboard.character_encoding import CHAR_TO_CODE, COLOR_CODES, COLS
 
-from vestaboard_apps._shared.base import VestaboardAutomation
-
-_AI_MESSAGE_PROMPT = """\
-You write short messages for a split-flap display board in a family home's mudroom.
-
-Your messages are warm, clever, and family-friendly. Vary the tone naturally: \
-motivational quotes, fun facts, dad jokes, seasonal greetings, witty observations, \
-or household reminders. Keep it fresh — avoid clichés.
-
-## Board constraints (MANDATORY)
-- The board is 22 characters wide and 6 rows tall.
-- A colored border uses rows 1 and 6, and the first/last column of rows 2-5.
-- That leaves a 20-character × 4-row text area for your message.
-- Valid characters: A-Z, 0-9, space, and: ! @ # $ ( ) - + & = ; : ' " % , . / ?
-- Use % for percentages (not "PCT"). Use & for "and" when space is tight.
-- EVERY line must be 20 characters or fewer. Count carefully — this is critical.
-
-## Message rules
-- Write 1-4 SHORT lines of text. Each line must be 20 characters or fewer.
-- Center your message visually — use fewer lines for punchy impact.
-- ALL CAPS only (the board is uppercase).
-- When given data (sensor values, etc.), incorporate it naturally into the message. \
-Report the actual values — don't editorialize excessively.
-
-## Border color
-Choose a border color that matches the mood/sentiment of your message:
-- "red" = alerts, warnings, urgent
-- "orange" = caution, warm
-- "yellow" = cheerful, sunny, attention
-- "green" = good news, all-clear, nature
-- "blue" = calm, informational, cool
-- "violet" = creative, playful, whimsical
-
-Return ONLY a JSON object: {"message": "YOUR MESSAGE HERE", "border_color": "COLOR"}
-The message is plain text (1-4 lines separated by newlines). \
-Do NOT include border characters — borders are added automatically.
-"""
+from vestaboard_apps._shared import ai_words
+from vestaboard_apps._shared.ai_maker import AiMaker
 
 
-_VALID_BORDER_COLORS = {"red", "orange", "yellow", "green", "blue", "violet"}
+class AiMessageGeneratorApp(hass.Hass, AiMaker):
+    """Writes board messages, on demand and at random times when it is enabled.
 
-
-def _build_bordered_grid(text: str, border_color: str | None = None) -> list[list[int]]:
-    if border_color and border_color in _VALID_BORDER_COLORS:
-        border_code = COLOR_CODES[border_color]
-    else:
-        border_code = random.choice([
-            COLOR_CODES["red"], COLOR_CODES["orange"], COLOR_CODES["yellow"],
-            COLOR_CODES["green"], COLOR_CODES["blue"], COLOR_CODES["violet"],
-        ])
-
-    grid = text_to_grid(text, justify="center", align="center")
-
-    grid[0] = [border_code] * COLS
-    grid[5] = [border_code] * COLS
-    for row_idx in range(1, 5):
-        grid[row_idx][0] = border_code
-        grid[row_idx][21] = border_code
-
-    return grid
-
-
-class AiMessageGeneratorApp(hass.Hass, VestaboardAutomation):
-    """On-demand automation that generates witty messages via LLM.
-
-    Supports random interval scheduling when enabled with frequency config.
+    ``AiMaker`` runs a request. This class says what a message is and picks the topic
+    when nobody typed one.
     """
+
+    kind = "message"
+    DAILY_LIMIT = 60
+    DAILY_LIMIT_BY_ITSELF = 20
+    schema = ai_words.SCHEMA
+    any_topic = "your choice: a true and surprising fact, a joke, a real quote or something that fits the season"
 
     automation_type = "ai_message_generator"
     display_name = "AI Message Generator"
-    display_description = "Uses AI to generate inspirational messages for your board."
+    display_description = "Writes a new message about a saved idea or a reading from the home."
     default_ttl_s = None
     default_max_age_s = None
     default_should_expire = True
@@ -103,22 +46,6 @@ class AiMessageGeneratorApp(hass.Hass, VestaboardAutomation):
         "frequency_min_minutes": 60,
         "frequency_max_minutes": 240,
     }
-
-    _FALLBACK_MESSAGES = [
-        "STAY CURIOUS\nSTAY CLEVER",
-        "TODAY IS A GOOD DAY",
-        "MAKE SOMETHING AMAZING",
-        "ONE MOMENT AT A TIME",
-        "YOU LOOK GREAT TODAY",
-        "HAVE A WONDERFUL DAY",
-        "EVERY DAY IS\nA FRESH START",
-        "SOMETHING GOOD\nIS COMING",
-        "BE KIND TO YOURSELF",
-        "ENJOY THE LITTLE THINGS",
-        "KEEP GOING\nYOU GOT THIS",
-        "TAKE A DEEP BREATH",
-        "GOOD THINGS TAKE TIME",
-    ]
 
     @classmethod
     def get_config_schema(cls) -> dict:
@@ -192,20 +119,27 @@ class AiMessageGeneratorApp(hass.Hass, VestaboardAutomation):
 
     def _on_random_fire(self, kwargs: dict) -> None:
         self._clear_random_interval_handle()  # handle already fired
-        self.create_task(self._generate_and_push())
+        self.make_by_itself()
         self._start_random_interval()
 
-    async def generate_frame(self, **kwargs) -> list[list[int]]:
-        cfg = self.args or {}
-        ai_provider_conf = cfg.get("ai_provider_conf")
-        if ai_provider_conf:
-            try:
-                bundle = self._pick_bundle()
-                return await self._generate_ai_frame(ai_provider_conf, bundle)
-            except Exception as exc:
-                self.log(f"AI generation failed, using fallback: {exc!r}", level="WARNING")
+    def instructions(self) -> str:
+        return ai_words.INSTRUCTIONS
 
-        return self._generate_fallback_frame()
+    def read_answer(self, answer: dict[str, Any], recent: list[str]) -> tuple[list[dict], list[str]]:
+        return ai_words.read_answer(answer, recent)
+
+    def words_of(self, result: dict) -> str:
+        return f"{result['text']}\n{result['from']}"
+
+    def topics(self) -> list[tuple[str, list[dict]]]:
+        return [(str(bundle["description"]), bundle.get("entities") or []) for bundle in self._load_bundles()]
+
+    async def generate_frame(self, by_itself: bool = False, **kwargs) -> list[list[int]]:
+        """A message about one of the topics. ``AiFailed`` when there is none, and the board stays as it is."""
+        topic, data = await self.pick_topic()
+        made = await self.make(topic, data=data, by_itself=by_itself)
+        self.log(f"AI message about {topic!r}: {made['text']!r} border={made['border']}", level="INFO")
+        return made["characters"]
 
     def _load_bundles(self) -> list[dict]:
         """Load prompt data bundles from the external YAML file.
@@ -256,98 +190,3 @@ class AiMessageGeneratorApp(hass.Hass, VestaboardAutomation):
             level="INFO",
         )
         return valid
-
-    def _pick_bundle(self) -> dict | None:
-        """Randomly select a prompt data bundle, or return None if none available."""
-        bundles = self._load_bundles()
-        if not bundles:
-            return None
-        return random.choice(bundles)
-
-    async def _build_bundle_prompt_section(self, bundle: dict) -> str:
-        """Resolve entity values in the bundle and return a formatted prompt section."""
-        from vestaboard_apps._shared.template_resolver import resolve_entities
-
-        description = bundle.get("description", "")
-        entities = bundle.get("entities", [])
-
-        # Pre-resolve all entity states (get_state may return a coroutine in async context)
-        state_cache: dict[str, str] = {}
-        for ent in entities:
-            eid = ent.get("entity_id", "")
-            if eid:
-                state = self.get_state(eid)
-                if hasattr(state, "__await__"):
-                    state = await state
-                state_cache[eid] = str(state) if state is not None else None
-
-        enriched = resolve_entities(entities, lambda eid: state_cache.get(eid))
-
-        data_lines = [
-            f"- {e.get('description', e.get('entity_id', ''))}: {e['current_value']}"
-            for e in enriched
-        ]
-
-        self.log(
-            f"Bundle selected: {description!r} | "
-            f"Resolved entities: {[{e.get('entity_id'): e['current_value']} for e in enriched]}",
-            level="INFO",
-        )
-
-        data_section = "\n".join(data_lines)
-        return (
-            f"For this message, write about: {description}. "
-            f"Here is the current data:\n{data_section}"
-        )
-
-    async def _generate_ai_frame(
-        self, ai_provider_conf: dict, bundle: dict | None = None
-    ) -> list[list[int]]:
-        from providers.ai_providers.registry import (
-            build_simple_text_provider,
-            simple_text_config_from_appdaemon_args,
-        )
-
-        provider_cfg = simple_text_config_from_appdaemon_args(
-            {"ai_provider_conf": ai_provider_conf}
-        )
-        provider = build_simple_text_provider(provider_cfg)
-
-        if bundle:
-            bundle_section = await self._build_bundle_prompt_section(bundle)
-            input_text = f"Write a board message.\n\n{bundle_section}"
-            self.log("Generating AI message with data bundle...", level="INFO")
-        else:
-            input_text = "Write a board message."
-            self.log("Generating AI message...", level="INFO")
-
-        result = provider.generate_from_text(
-            input_text=input_text,
-            instructions=_AI_MESSAGE_PROMPT,
-            expected_keys=["message"],
-        )
-
-        message_text = str(result.get("message", "")).strip()
-        if not message_text:
-            raise ValueError("AI returned empty message")
-
-        border_color = str(result.get("border_color", "")).strip().lower()
-        if border_color not in _VALID_BORDER_COLORS:
-            border_color = None
-
-        # Enforce 20-char line limit — truncate any lines that exceed it
-        lines = message_text.split("\n")
-        truncated = [line[:20] for line in lines[:4]]
-        message_text = "\n".join(truncated)
-
-        self.log(
-            f"AI message generated: {message_text!r} border={border_color!r}",
-            level="INFO",
-        )
-
-        return _build_bordered_grid(message_text, border_color=border_color)
-
-    def _generate_fallback_frame(self) -> list[list[int]]:
-        message = random.choice(self._FALLBACK_MESSAGES)
-        self.log(f"Using fallback message: {message!r}", level="INFO")
-        return _build_bordered_grid(message)

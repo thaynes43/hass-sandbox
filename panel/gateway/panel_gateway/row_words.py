@@ -10,6 +10,9 @@ A row goes without them where the display has more to say than its state:
 * a health check, which is one plain word: 26 of them would add a third to what they send,
 * any reading that is missing, except that of a text: ``note`` says that the row is one, and is false for a missing
   one, so that a card divides its lines as it does when the text is there.
+
+Its other readings are ``facts``, the list below it in a sheet: a name and the words, or a time that the display
+turns into a time of day, because only it knows which day it is by then.
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Mapping
+from datetime import date
 from typing import Any
 
 from panel_gateway.room_glance import (
@@ -30,7 +34,7 @@ from panel_gateway.room_glance import (
     _words,
 )
 
-SAID = "said"
+SAID, FACTS = "said", "facts"
 
 # Groups whose state is a short text written to be read, not a measurement, and the kinds that never hold one.
 _NOTES = frozenset({"lunch", "schedule", "countdown", "notifications"})
@@ -41,6 +45,41 @@ _SCALE = re.compile(r"°[CF]|K")
 # A switch in words: nothing to read beside it.
 _SWITCH = re.compile(r"(?:on|active|ok|ready|)", re.IGNORECASE)
 
+# In the order they are read in.
+_FACTS = {
+    "unit_of_measurement": "Unit",
+    "temperature": "Temperature",
+    "current_temperature": "Current temperature",
+    "target_temp_low": "Heat target",
+    "target_temp_high": "Cool target",
+    "current_humidity": "Current humidity",
+    "humidity": "Humidity",
+    "brightness": "Brightness",
+    "percentage": "Speed",
+    "percentage_step": "Speed step",
+    "current_position": "Position",
+    "media_title": "Title",
+    "media_artist": "Artist",
+    "volume_level": "Volume",
+    "message": "Message",
+    "start_time": "Starts",
+    "end_time": "Ends",
+    "remaining": "Remaining",
+    "finishes_at": "Finishes",
+    "last_changed": "Last changed",
+    "duration": "Duration",
+    "device_class": "Type",
+    "hvac_action": "Activity",
+    "recurring": "Recurring",
+}
+# What the full amount of each share is.
+_SHARES = {"brightness": 255, "volume_level": 1, "percentage": 100, "current_position": 100, "current_humidity": 100, "humidity": 100}
+_DEGREES = frozenset({"temperature", "current_temperature", "target_temp_low", "target_temp_high"})
+_TIMES = frozenset({"start_time", "end_time", "finishes_at", "last_changed"})
+_EVENT_TIME = re.compile(
+    r"(\d{4}-\d\d-\d\d)[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?", re.ASCII,
+)
+
 
 def _figure(value: object) -> float | None:
     if isinstance(value, str) and _NUMBER.fullmatch(value.strip()):
@@ -50,6 +89,11 @@ def _figure(value: object) -> float | None:
 
 def _with_unit(text: str, unit: object) -> str:
     return f"{text}{unit}" if isinstance(unit, str) and unit[:1] in ("°", "%") else f"{text} {unit}" if isinstance(unit, str) and unit else text
+
+
+def _scale(unit: object) -> str:
+    """The scale the weather came in. Never converted, and never guessed."""
+    return unit if isinstance(unit, str) and _SCALE.fullmatch(unit) else "°"
 
 
 def _share(value: object, whole: int) -> str:
@@ -95,8 +139,7 @@ def row_words(row: Mapping[str, Any]) -> dict[str, Any] | None:
     if kind == "weather":
         tone, humidity = "idle", _share(sent.get("humidity"), 100)
         if (degrees := _figure(sent.get("temperature"))) is not None:
-            scale = unit if isinstance(unit, str) and _SCALE.fullmatch(unit) else "°"  # Never converted, and never guessed.
-            value, detail = _with_unit(_plain(degrees), scale), value
+            value, detail = _with_unit(_plain(degrees), _scale(unit)), value
         detail = " · ".join(filter(None, (detail, humidity and f"{humidity} humidity")))
     elif kind in ("light", "fan"):
         if state == "on":
@@ -127,8 +170,64 @@ def row_words(row: Mapping[str, Any]) -> dict[str, Any] | None:
     return {"value": value, "detail": detail, "tone": tone}
 
 
+def _dated(value: str) -> bool:
+    """Whether an event's time is one. A date alone, or a day that does not exist, is said as it was sent."""
+    try:
+        return (match := _EVENT_TIME.fullmatch(value)) is not None and bool(date.fromisoformat(match[1]))
+    except ValueError:
+        return False
+
+
+def _fact(kind: str, name: str, value: object) -> list[str]:
+    """The words of one reading, and what else the display makes of them."""
+    if isinstance(value, bool):
+        return ["Yes" if value else "No"]
+    figure, text = _figure(value), value if isinstance(value, str) else ""
+    # A number as it was sent, for one that is no share of anything.
+    raw = text or ("" if figure is None else str(int(figure)) if float(figure).is_integer() else repr(figure))
+    if name in _TIMES:
+        return [raw, "time"] if text and (kind != "calendar" or not name.endswith("_time") or _dated(text)) else [raw]
+    if whole := _SHARES.get(name):
+        text = _share(value, whole)
+    elif name in _DEGREES:
+        text = "" if figure is None else f"{_plain(figure)}°"
+    elif name in ("device_class", "hvac_action"):
+        text = _words(raw)
+    elif not text and figure is not None:
+        text = _plain(figure)
+    return [text or raw]
+
+
+def row_facts(row: Mapping[str, Any]) -> list[list[str]]:
+    """What a sheet lists below one row: every reading that came with its state, and the runs of the photo fetcher."""
+    kind, sent = row["kind"], row["attributes"]
+    facts = []
+    for name, label in _FACTS.items():
+        if (value := sent.get(name)) is None:
+            continue
+        if kind == "weather" and name in ("unit_of_measurement", "temperature"):
+            if name == "temperature" and (degrees := _figure(value)) is not None:
+                facts.append([label, _with_unit(_plain(degrees), _scale(sent.get("unit_of_measurement")))])
+            continue
+        facts.append([label, *_fact(kind, name, value)])
+    if last := row.get("lastFetch"):
+        facts.append(["Last fetch", last, "time"])
+    if (count := row.get("lastFetchCount")) is not None:
+        facts.append(["Photos fetched", str(count)])
+    if upcoming := row.get("nextFetch"):
+        facts.append(["Next fetch", upcoming, "time"])
+    return facts
+
+
 def add_row_words(model: dict[str, Any]) -> None:
     """Put each row's words beside its reading. Last, when nothing about a row changes any more."""
     for row in model.values():
         if isinstance(row, dict) and "kind" in row and (said := row_words(row)):
             row[SAID] = said
+
+
+def add_row_facts(model: dict[str, Any]) -> None:
+    """Put the list for its sheet beside each row that has one. After the calendar, whose events have one too."""
+    for row in model.values():
+        if isinstance(row, dict) and "kind" in row and (facts := row_facts(row)):
+            row[FACTS] = facts

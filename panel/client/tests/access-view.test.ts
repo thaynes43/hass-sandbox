@@ -321,7 +321,7 @@ test('mixed updates follow each reported state, with reversals and nothing held 
 
 test('a sensor-only group has no counts and reads each entry under its own heading', () => {
   const model = {
-    s1: raw('sensor', '21.5', { unit_of_measurement: '°C', device_class: 'temperature' }, 'garage', 'One'),
+    s1: { ...raw('sensor', '21.5', { unit_of_measurement: '°C', device_class: 'temperature' }, 'garage', 'One'), facts: [['Unit', '°C'], ['Type', 'Temperature']] },
     s2: raw('sensor', '', {}, 'garage', 'Two'),
     s3: raw('sensor', '   ', { unit_of_measurement: 'made_up' }, 'garage', 'Three'),
     s4: raw('sensor', null, {}, 'garage', 'Four'),
@@ -451,7 +451,7 @@ test('the complete entry group compares each lock to its own expected state and 
 test('garage buttons keep their display order as the second door starts and stops', () => {
   const at = new Date(NOW - 61 * 60_000).toISOString().replace('.000Z', 'Z')
   const cover = (name: string, state: string) =>
-    raw('cover', state, { device_class: 'garage', last_changed: at }, 'garage', name)
+    ({ ...raw('cover', state, { device_class: 'garage', last_changed: at }, 'garage', name), facts: [['Last changed', at, 'time'], ['Type', 'Garage']] })
   for (const state of ['closed', 'opening', 'open', 'closing', 'unavailable']) {
     const entries = entriesOf({ first: cover('East Garage Door', 'closed'), second: cover('West Garage Door', state) }, 'garage')
     const { tiles } = accessSheet(entries, NOW)

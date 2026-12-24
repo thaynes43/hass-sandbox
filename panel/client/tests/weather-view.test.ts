@@ -52,7 +52,7 @@ test('a sensor beside the weather keeps the unit of its own measurement', () => 
   const [wind] = readView('home', { s: said(entry('s', { kind: 'sensor', state: '8', attributes: { unit_of_measurement: 'mph' } })) }).entries
   assert.equal(describe(wind, NOON).value, '8 mph')
   assert.deepEqual(attributeRows(wind, NOON), [['Unit', 'mph']])
-  const [weather] = readView('home', { w: entry('w', { attributes: { temperature: '16', unit_of_measurement: '°C' } }) }).entries
+  const [weather] = readView('home', { w: said({ ...entry('w'), attributes: { temperature: '16', unit_of_measurement: '°C' } }) }).entries
   assert.deepEqual(attributeRows(weather, NOON), [['Temperature', '16°C']])
 })
 
