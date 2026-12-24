@@ -166,9 +166,7 @@ def mount_card_actions(
     if "music" in modules:
         music = modules["music"]
         granted = music.targets & gateway._home_players
-        modules["music"] = _Handler(
-            music.handle, {e: keys for e, keys in music.fields.items() if e in granted}, music.services, granted,
-        )
+        modules["music"] = replace(music, fields={e: keys for e, keys in music.fields.items() if e in granted}, targets=granted)
         for view_id in rooms:
             if speaker := _speaker(gateway, modules["music"], view_id):
                 acting.setdefault(view_id, {})["music"] = speaker

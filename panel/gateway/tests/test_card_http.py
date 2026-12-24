@@ -758,7 +758,7 @@ async def test_climate_reads_take_no_turn_and_changes_wait_for_theirs_beside_lun
 _KITCHEN, _STUDY = "media_player.kitchen", "media_player.study"
 
 
-def music_cards(rooms: dict[str, dict[str, str]] | None = None) -> Cards:
+def music_cards(rooms: dict[str, dict[str, str]] | None = None, *, track: bool = False) -> Cards:
     """The speakers of each room with the one action that it is granted there. Without rooms, two with their volume in one."""
     data = binding()
     grants: list[Payload] = []
@@ -771,11 +771,11 @@ def music_cards(rooms: dict[str, dict[str, str]] | None = None) -> Cards:
             grants.append({**grant(entity, view), "actions": [action]})
     cards = Cards(result=compile_lan_controls(data, identities(), approval() | {"device_grants": grants}), music=music_actions)
     for entity in {entity for speakers in rooms.values() for entity in speakers}:
-        cards.ha.states[entity] = "idle"
+        cards.ha.states[entity] = "paused" if track else "idle"
         cards.ha.attributes[entity] = {
             "supported_features": 4 | 2048 | 524288, "volume_level": 0.3,
             "source": "TV", "source_list": ["TV", "Line-in"], "group_members": [],
-        }
+        } | ({"supported_features": 2, "media_position": 61, "media_duration": 245.2} if track else {})
     return cards
 
 
@@ -836,6 +836,28 @@ async def test_a_speaker_plays_together_from_its_own_room() -> None:
             ("volume_set", {"entity_id": _KITCHEN}, {"volume_level": 0.2}),
             ("join", {"entity_id": _KITCHEN}, {"group_members": [_STUDY]}),
         ]
+
+
+@async_test
+async def test_a_track_is_moved_from_home_and_from_the_room_and_a_read_waits_for_nobody() -> None:
+    async with music_cards(track=True) as r:
+        _, home = await r.display_epoch(SECOND)
+        _, room = await r.display_epoch(FIRST, ROOM)
+        for epoch, address in ((home, SECOND), (room, FIRST)):
+            reply = await r.request(epoch, raw=music_request("read"), address=address)
+            kitchen = next(row for row in reply.json()["players"] if row["home"] == item_key("home", _KITCHEN))
+            assert kitchen["track"] == {"at": 61, "of": 245, "set": True} and "media_position" not in reply.text
+            seek = music_request("seek", player=kitchen["id"], revision=kitchen["revision"], seconds=200)
+            r.ha.hold_acks = True
+            moving = asyncio.create_task(r.request(epoch, raw=seek, address=address))
+            await settle()
+            assert (await r.request(home, raw=music_request("read"), address=SECOND)).status_code == 200
+            assert (await r.request(room, raw=seek)).status_code == 429
+            r.ha.release_acks()
+            assert (await moving).json() == {"sent": True}
+        assert [(call["service"], call["target"], call["service_data"]) for call in r.ha.service_calls] == [
+            ("media_seek", {"entity_id": _KITCHEN}, {"seek_position": 200}),
+        ] * 2
 
 
 async def refused(r: Cards, raws: list[bytes], epoch: int, status: int, address: str = FIRST) -> None:

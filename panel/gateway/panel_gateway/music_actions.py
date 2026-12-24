@@ -10,6 +10,7 @@ from typing import Any, Protocol
 
 from panel_gateway.connected import calendar_title
 from panel_gateway.device_controls import _volume_level
+from panel_gateway.media_track import TRACK_KEYS, track_line
 from panel_gateway.room_exterior import ROOMS as EXTERIOR
 from panel_gateway.room_keys import Row, key, offered, row
 from panel_gateway.room_main import ROOMS as MAIN
@@ -28,6 +29,8 @@ class CardContext(Protocol):
     def attributes(self) -> Mapping[str, Mapping[str, Any]]: ...
     @property
     def entities(self) -> frozenset[str]: ...
+    @property
+    def now(self) -> float: ...
     def valid(self) -> bool: ...
     async def call(
         self, domain: str, service: str, target: str | None, data: dict[str, Any], *, response: bool = False
@@ -52,7 +55,7 @@ _PLAYERS = {
 _CHOSEN = frozenset({"source", "source_list", "shuffle", "repeat"})
 # Title, artist and level are already in the connected media projection.
 FIELDS: dict[str, frozenset[str]] = {
-    entity: _CHOSEN | {"supported_features", "is_volume_muted", "group_members"} for entity in TARGETS
+    entity: _CHOSEN | TRACK_KEYS | {"supported_features", "is_volume_muted", "group_members"} for entity in TARGETS
 }
 _GROUPING = 524288
 _NAMES = dict(_PLAYERS.values())
@@ -65,6 +68,7 @@ _CALLS = {
     "play": (16384, "media_play", {"paused", "idle"}),
     "pause": (1, "media_pause", {"playing"}),
     "next": (32, "media_next_track", {"playing", "paused"}),
+    "seek": (2, "media_seek", {"playing", "paused"}),
     "volume": (4, "volume_set", _ACTIVE),
     "mute": (8, "volume_mute", _ACTIVE),
     "unmute": (8, "volume_mute", _ACTIVE),
@@ -76,6 +80,9 @@ _KEYS = frozenset({"select_source", "shuffle_set", "repeat_set", "join", "unjoin
 SERVICES: frozenset[tuple[str, str]] = frozenset(
     ("media_player", service) for service in _KEYS | {service for _, service, _ in _CALLS.values()}
 )
+
+# Every open sheet of a speaker reads again and again. It sends nothing, and must not wait for another wall's tap.
+SHARED = frozenset({"read"})
 
 
 def _group(every: Mapping[str, Mapping[str, Any]], entity: str) -> list[str]:
@@ -150,6 +157,16 @@ def _group_row(ctx: CardContext, mine: str) -> list[Row]:
     return [{**line, "name": "Group with " + ", ".join(names)} if names and "fold" in line else line for line in found]
 
 
+def _track(attrs: Mapping[str, Any], state: str, features: int, now: float) -> dict[str, float | bool]:
+    """How far a track is by now, its length, and whether it can be moved. While it loads it stays, and nobody can."""
+    bit, _, states = _CALLS["seek"]
+    if (line := track_line(attrs, state)) is None:
+        return {}
+    at, since, whole = line
+    here = at if since is None else at + max(0.0, now - since)
+    return {"at": round(min(here, whole), 1), "of": whole, **({"set": True} if features & bit and state in states else {})}
+
+
 def _reading(ctx: CardContext, player: str) -> dict[str, Any]:
     entity, label = _PLAYERS[player]
     state = ctx.states.get(entity)
@@ -166,9 +183,10 @@ def _reading(ctx: CardContext, player: str) -> dict[str, Any]:
     muted = attrs.get("is_volume_muted")
     if state not in _ACTIVE or type(muted) is not bool:
         muted = None
+    where = _track(attrs, state, features, ctx.now)
     actions = [
         op for op, (bit, _, states) in _CALLS.items()
-        if state in states and features & bit
+        if op != "seek" and state in states and features & bit  # that one stands in the track
         and (op != "volume" or level is not None)
         and (op != "mute" or muted is False)
         and (op != "unmute" or muted is True)
@@ -190,7 +208,7 @@ def _reading(ctx: CardContext, player: str) -> dict[str, Any]:
         "id": player, "home": item_key("home", entity), "label": label,
         "state": state, "percent": None if level is None else int(level * 100 + 0.5),
         "muted": muted, "title": calendar_title(title), "artist": calendar_title(artist),
-        "actions": actions, "revision": revision, **({"keys": keys} if keys else {}),
+        "actions": actions, "revision": revision, **({"keys": keys} if keys else {}), **({"track": where} if where else {}),
     }
 
 
@@ -233,6 +251,11 @@ async def handle(ctx: CardContext, body: dict[str, Any], *, own: frozenset[str] 
         if type(percent) is not int or not 0 <= percent <= 100:
             raise ValueError("rejected")
         data["volume_level"] = _volume_level(percent)
+    elif op == "seek":
+        keys.add("seconds")
+        if type(seconds := body.get("seconds")) is not int or seconds < 0:
+            raise ValueError("rejected")
+        data["seek_position"] = seconds
     elif op in {"mute", "unmute"}:
         data["is_volume_muted"] = op == "mute"
     elif op.startswith("key_"):
@@ -254,7 +277,11 @@ async def handle(ctx: CardContext, body: dict[str, Any], *, own: frozenset[str] 
     if current["revision"] != revision:
         raise ValueError("conflict")
     if op in _CALLS:
-        if op not in current["actions"] or (op == "volume" and current["percent"] == body["percent"]):
+        track = current.get("track", {})
+        if (
+            "set" not in track or body["seconds"] > track["of"] if op == "seek"
+            else op not in current["actions"] or (op == "volume" and current["percent"] == body["percent"])
+        ):
             raise ValueError("rejected")
         service = _CALLS[op][1]
     else:

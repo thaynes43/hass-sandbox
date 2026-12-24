@@ -93,6 +93,7 @@ from panel_gateway.climate_facts import READS as _CLIMATE_READS
 from panel_gateway.climate_facts import climate_details
 from panel_gateway.countdown_rows import countdown_rows
 from panel_gateway.lunch_week import lunch_menus, lunch_week
+from panel_gateway.media_track import TRACK_KEYS, track_row
 from panel_gateway.movie_rows import MovieListing, art_rows
 from panel_gateway.photo_reference import (
     PHOTO_OPTIONS_KEY,
@@ -529,6 +530,8 @@ class ConnectedFeature(FeatureSpec):
             reported = (attributes or {}).get(self.entity, {})
             if state in ("playing", "paused", "buffering") and (cover := shown_cover(self.entity, reported)):
                 result[ART_KEY] = photo_revision(cover)  # opaque, like every other picture
+            if track := track_row(reported, state):
+                result["track"] = track
         if season == "off":
             result[_SCHOOL_OUT] = states.get(self.entity) not in (None, *_NO_STATE, "error", "failed", "stale")
         if days:
@@ -866,9 +869,9 @@ def load_policy(data: object) -> Policy:
                     ),
                 )
             if view_id == "home" and feature.group == "music" and feature.kind == "media_player":
-                feature = replace(feature, speaker_card=True, attributes=feature.attributes | {_MUTED_KEY, *COVER_KEYS})
+                feature = replace(feature, speaker_card=True, attributes=feature.attributes | {_MUTED_KEY, *COVER_KEYS, *TRACK_KEYS})
             if view_id != "home" and feature.kind == "media_player":
-                feature = replace(feature, cover=True, attributes=feature.attributes | {*COVER_KEYS})
+                feature = replace(feature, cover=True, attributes=feature.attributes | {*COVER_KEYS, *TRACK_KEYS})
             if view_id == "home" and feature.group == "garage" and feature.kind == "cover":
                 feature = replace(feature, last_changed=True)  # OP1043 H4p: Home garage covers only
             if view_id == "home" and feature.group == "locks" and (helper := _ENTRY_LOCK_PENDING.get(entity)) is not None:

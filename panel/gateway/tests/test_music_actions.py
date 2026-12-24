@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -27,6 +28,7 @@ class Context:
                   "media_title": "A song", "media_artist": "An artist"}
             for key in self.entities
         }
+        self.now = 1_800_000_000.0
         self.live = True
         self.failure = ""
         self.calls: list[tuple[str, str, str | None, dict[str, Any]]] = []
@@ -68,11 +70,12 @@ def test_mapped_only_opaque_projection_and_declarations() -> None:
     assert not ctx.calls
     assert len(TARGETS) == 10 and TARGETS.isdisjoint({NEAR, TV})
     assert FIELDS == {
-        entity: {"is_volume_muted", "supported_features", "source", "source_list", "shuffle", "repeat", "group_members"}
+        entity: {"is_volume_muted", "supported_features", "source", "source_list", "shuffle", "repeat", "group_members",
+                 "media_position", "media_position_updated_at", "media_duration"}
         for entity in TARGETS
     }
     assert SERVICES == {("media_player", service) for service in (
-        "media_previous_track", "media_next_track", "media_pause", "media_play", "volume_set",
+        "media_previous_track", "media_seek", "media_next_track", "media_pause", "media_play", "volume_set",
         "volume_mute", "turn_on", "turn_off", "select_source", "shuffle_set", "repeat_set",
         "join", "unjoin",
     )}
@@ -155,6 +158,87 @@ def test_while_it_loads_its_choices_keep_their_places_and_wait() -> None:
 def test_a_list_that_is_none_offers_no_source(names: object) -> None:
     ctx = choosing(source_list=names)
     assert [line.get("op") for line in ctx.send(op="read")["players"][0]["keys"]] == [None]
+
+
+def track(state: str = "playing", **changed: Any) -> Context:
+    ctx = Context()
+    ctx.states[FIRST] = state
+    ctx.attributes[FIRST].update({
+        "supported_features": ALL | 2, "media_position": 61.27, "media_duration": 245.6,
+        "media_position_updated_at": "2027-01-15T07:59:50.500000+00:00", **changed,
+    })
+    return ctx
+
+
+def where(ctx: Context) -> object:
+    found = ctx.send(op="read")["players"][0].get("track")
+    return found and (found["at"], found["of"], found.get("set", False))
+
+
+def test_where_a_track_is_goes_on_from_the_last_report_while_it_plays() -> None:
+    assert datetime.fromtimestamp(Context().now, UTC).isoformat() == "2027-01-15T08:00:00+00:00"
+    assert where(track()) == (70.8, 245, True)
+    # A page from before this refuses an operation that it does not know, so only the track names it.
+    assert "seek" not in track().send(op="read")["players"][0]["actions"]
+    assert where(track("paused")) == (61.3, 245, True) and where(track("buffering")) == (61.3, 245, False)
+    # A clock ahead of this one, and a report from long ago: never before the last report, never behind the end.
+    assert where(track(media_position_updated_at="2027-01-15T08:00:09+00:00")) == (61.3, 245, True)
+    assert where(track(media_position_updated_at="2027-01-15T06:00:00+00:00")) == (245, 245, True)
+
+
+def test_a_speaker_that_cannot_seek_says_where_it_is_and_takes_no_place() -> None:
+    ctx = track(supported_features=ALL)
+    assert where(ctx) == (70.8, 245, False)
+    with pytest.raises(ValueError, match="^rejected$"):
+        ctx.send(**ctx.request("seek", seconds=30))
+    assert not ctx.calls
+
+
+@pytest.mark.parametrize("changed", [
+    {"media_duration": None}, {"media_duration": 0}, {"media_duration": float("nan")},
+    {"media_duration": "245"}, {"media_duration": 400_000}, {"media_duration": True}, {"media_position": None}, {"media_position": -1},
+    {"media_position": float("nan")}, {"media_position": "61"}, {"media_position_updated_at": None},
+    {"media_position_updated_at": "soon"}, {"media_position_updated_at": 7}, {"media_position_updated_at": "0001-01-01T00:00:00"},
+])
+def test_a_stream_has_no_such_line(changed: dict[str, Any]) -> None:
+    ctx = track(**changed)
+    assert where(ctx) is None
+    with pytest.raises(ValueError, match="^rejected$"):
+        ctx.send(**ctx.request("seek", seconds=30))
+    assert not ctx.calls
+
+
+@pytest.mark.parametrize("state", ["idle", "on", "off", "standby", "unavailable", "unknown"])
+def test_a_speaker_without_a_track_has_no_such_line(state: str) -> None:
+    assert where(track(state)) is None
+
+
+def test_moving_within_a_track_is_one_call_with_whole_seconds() -> None:
+    for state in ("playing", "paused"):
+        ctx = track(state)
+        assert ctx.send(**ctx.request("seek", seconds=200)) == {"sent": True}
+        assert ctx.calls == [("media_player", "media_seek", FIRST, {"seek_position": 200})]
+    for seconds in (-1, 246, 12.5, True, "30", None):
+        ctx = track()
+        with pytest.raises(ValueError, match="^rejected$"):
+            ctx.send(**ctx.request("seek", seconds=seconds))
+        assert not ctx.calls
+    ctx = track("buffering")
+    with pytest.raises(ValueError, match="^rejected$"):
+        ctx.send(**ctx.request("seek", seconds=30))
+    assert not ctx.calls
+
+
+def test_time_alone_never_makes_a_press_stale_and_another_song_does() -> None:
+    ctx = track()
+    body = ctx.request("seek", seconds=200)
+    ctx.now += 5
+    ctx.attributes[FIRST]["media_position"] = 63
+    assert ctx.send(**body) == {"sent": True}
+    ctx.attributes[FIRST]["media_title"] = "Another song"
+    with pytest.raises(ValueError, match="^conflict$"):
+        ctx.send(**body)
+    assert len(ctx.calls) == 1
 
 
 HOUSE = ("media_player.kitchen", "media_player.study", "media_player.living_room")

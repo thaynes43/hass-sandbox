@@ -27,6 +27,7 @@ from panel_gateway.art_reference import (
 )
 from panel_gateway.connected import load_policy, project_view
 from panel_gateway.countdown_rows import compact_countdowns, countdown_rows
+from panel_gateway.media_track import TRACK_KEYS
 from panel_gateway.movie_rows import listing, movie_rows
 from panel_gateway.photo_reference import photo_revision
 from panel_gateway.policy import Policy
@@ -498,6 +499,8 @@ def test_a_player_shows_its_cover_only_in_its_own_view_and_only_while_it_has_a_t
     assert first == same != new
     # Whether its sound is off is said on Home only: a room has a key for that.
     assert ("is_volume_muted" in policy.entity_attributes[SPEAKER]) is (view == "home")
+    # How far its track is is read in either, also for a speaker that is only there.
+    assert policy.entity_attributes[SPEAKER] >= TRACK_KEYS
 
 
 def test_nothing_else_in_a_room_gets_a_cover() -> None:

@@ -33,6 +33,7 @@ from panel_gateway.connected import (
 )
 from panel_gateway.forecast import CONDITIONS
 from panel_gateway.gateway import Gateway
+from panel_gateway.media_track import TRACK_KEYS
 from panel_gateway.photo_reference import photo_revision
 from panel_gateway.room_facts import references
 from panel_gateway.room_history import mount_room_history
@@ -255,7 +256,7 @@ def _climate(row: dict[str, Any]) -> None:
 _ANYWHERE = {"label", "group", "kind", "state", "attributes", "unknown"}
 _HOME_FIELDS: dict[str, set[str]] = {
     "weather": {"forecast", "more", "night", "old"},
-    "music": {"art", "muted", "past"},
+    "music": {"art", "muted", "past", "track"},
     "garage": {"past"},
     "notifications": {"notices", "notificationPaused", "idleArt"},
     "locks": {"expectUnlocked", "pending", "past"},
@@ -273,7 +274,7 @@ _HOME_FIELDS: dict[str, set[str]] = {
 _PUBLISHERS = {"weather": "weather", "music": "media_player", "cameras": "camera", "locks": "lock", "climate": "climate"}  # All others are sensors.
 _ROOM_FIELDS = {
     "glance", "glanceLabel", "glanceOrder", "glanceText", "icon", "iconSwitch", "details", "roomSection", "roomOrder",
-    "yard", "shade", "shadeOrder", "shadeAction", "pending", "past", "power", "members", "art",
+    "yard", "shade", "shadeOrder", "shadeAction", "pending", "past", "power", "members", "art", "track",
 }
 _FLAGS = ("unknown", "night", "muted", "notificationPaused", "expectUnlocked", "garageCamera", "iconSwitch")
 
@@ -333,6 +334,12 @@ def check_row(view: str, key: str, row: Any) -> None:
     _art(row)
     # In a room only a player has a picture, and only of what it plays.
     assert home or "art" not in row or (kind == "media_player" and state in ("playing", "paused", "buffering"))
+    if "track" in row:  # Also how far that is: when it would have begun, or where it stands. A stream has none.
+        name = "from" if state == "playing" else "at"
+        assert kind == "media_player" and state in ("playing", "paused", "buffering") and set(row["track"]) == {name, "of"}
+        place, whole = row["track"][name], row["track"]["of"]
+        assert type(whole) is int and 1 <= whole <= 360_000 and type(place) in (int, float) and math.isfinite(place)
+        assert type(place) is int if state == "playing" else 0 <= place <= whole
     assert "pending" not in row or (
         kind == "lock" and row["pending"] in ("locking", "unlocking", "error") and state in ("locked", "unlocked"))
     assert "timerSlot" not in row or (row["timerSlot"] in (1, 2, 3) and kind in ("timer", "input_boolean"))
@@ -459,7 +466,7 @@ class _House:
 
     def attributes(self) -> dict[str, Any]:
         rng, found = self.rng, {}
-        for key in _ALL:
+        for key in (*_ALL, *sorted(TRACK_KEYS)):
             if rng.random() < 0.7:
                 good: list[Any] = [self.word()]
                 if key.endswith(("_time", "finishes_at")):
@@ -468,6 +475,8 @@ class _House:
                     good = ["door", "garage_door", "temperature", "timestamp", "lock", "plug"]
                 elif key == "unit_of_measurement":
                     good = ["°F", "%", "lx", "W"]
+                elif key == "media_position_updated_at":
+                    good = ["2026-12-15T17:05:00.5+00:00", "2026-12-15T12:05:00-05:00"]
                 elif key == "volume_level":
                     good = [0, 0.25, 1, 1.01]
                 elif key not in ("media_title", "media_artist", "message", "hvac_action", "remaining", "duration"):
@@ -622,6 +631,38 @@ async def test_every_row_of_a_hostile_house_leaves_whole_and_bounded() -> None:
     # The mark for a reading of power leaves for a wall display only (test_room_history.py).
     apart = {"schoolDays", "lunchMenus", "scheduleGlance", "scheduleCycle", "healthReport", "details", "power"}
     assert not {field for field in set().union(_ANYWHERE, _ROOM_FIELDS, {"°"}, *_HOME_FIELDS.values()) - apart if not seen[field]}
+
+
+@pytest.mark.parametrize("view", ["home", "rooms/study-foyer"])
+@async_test
+async def test_a_playing_track_changes_its_row_only_when_somebody_moves_it(view: str) -> None:
+    def song(at: float, since: str, state: str = "playing", **more: object) -> tuple[str, dict[str, object]]:
+        return state, {"media_title": "Song", "media_position": at, "media_position_updated_at": since, "media_duration": 245.6, **more}
+
+    def tracks(model: dict[str, Any]) -> list[object]:
+        return [row.get("track") for row in model.values() if row["attributes"].get("media_title") == "Song"]
+
+    start = 1797354000  # 2026-12-15T17:00:00Z
+    async with _WireHarness(_House(1)) as h:
+        def report(state: str, attributes: dict[str, object]) -> None:
+            h.ha.push_raw_event({"c": {_SPEAKER: {"+": {"s": state, "a": attributes}}}})
+
+        h.ha.states[_SPEAKER], h.ha.attributes[_SPEAKER] = song(61.2, "2026-12-15T17:01:01.2+00:00")
+        client = await h.client(view=view)
+        model = _apply({}, client.drain())
+        assert tracks(model) == [{"from": start, "of": 245}]
+        # The player reports once more, thirty seconds on. Nobody is woken for that.
+        report(*song(91.4, "2026-12-15T17:01:31.3+00:00"))
+        assert not [message for message in await h.tick(client, 1) if message["type"] == "diff"]
+        for state, attributes, row in (
+            (*song(200, "2026-12-15T17:01:40+00:00"), {"from": start + 100 - 200, "of": 245}),
+            (*song(200.04, "2026-12-15T17:01:40+00:00", "paused"), {"at": 200.0, "of": 245}),
+            (*song(900, "2026-12-15T17:01:40+00:00", "buffering"), {"at": 245, "of": 245}),
+            (*song(3, "2026-12-15T17:01:40+00:00", media_duration=None), None),
+        ):
+            report(state, attributes)
+            model = _apply(model, await h.tick(client, 1))
+            assert tracks(model) == [row]
 
 
 @pytest.mark.parametrize("view", ["home", "rooms/study-foyer"])
