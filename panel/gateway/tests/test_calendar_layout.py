@@ -1,14 +1,16 @@
 """Where the calendar sheet puts days and events. All events are made up."""
 from __future__ import annotations
 
+import json
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
 
-from panel_gateway.calendar_feed import HOME_ZONE
+from panel_gateway.calendar_feed import HOME_ZONE, parse_events, project_source
+from panel_gateway.calendar_feed import window as feed_window
 from panel_gateway.calendar_layout import MAX_DAYS, SOURCES, layout, stand_in, window
-from tests.test_calendar_actions import MONTH, ROW, Context
+from tests.test_calendar_actions import MONTH, ROW, Context, rest_event
 
 NOON = datetime(2026, 3, 11, 12, 0, tzinfo=HOME_ZONE)
 WEEK = date(2026, 3, 8), date(2026, 3, 15)
@@ -304,6 +306,22 @@ def test_no_date_at_all_stops_the_layout(text: str) -> None:
     for state in ("on", "off"):
         for start, end in ((text, ""), ("", text), (text, text), (at(11, "14:00"), text), (text, at(11, "14:00")), ("2026-03-11", text)):
             assert stood(school=[entry(state, message="Camp", start_time=start, end_time=end)])["calendars"][0]["available"]
+
+
+def test_home_and_the_calendar_itself_name_an_event_alike() -> None:
+    # The display knows by its name and times which event of the calendar's own answer is the one from Home.
+    raw = [
+        {"summary": "Picnic", "start": "2026-03-12", "end": "2026-03-14"}, {"summary": "Call", "start": "2026-03-12T18:00:00Z", "end": "2026-03-12T19:30:00+01:00"},
+        {"summary": "Park > Gate > Lawn", "start": at(13, "09:00"), "end": at(13, "09:00")}, {"summary": "<b>", "start": at(14, "23:30"), "end": at(15, "00:30")},
+        {"summary": "A name that goes on " * 9, "start": at(15, "10:00"), "end": at(15, "11:00")},
+    ]
+    context = Context(*({**row, "uid": f"opaque-{index}"} for index, row in enumerate(raw)))
+    answer = context.run(op="read", start="2026-03-11", end="2026-03-18")
+    _, start, end = feed_window(NOON)
+    events = parse_events(json.dumps([rest_event(row) for row in raw]).encode(), start, end)
+    page = stood(**{FAMILY: list(project_source("family", "Family", events, NOON, 64, {}).values())})
+    names = [sorted((event["start"], event["end"], event["title"][:100]) for event in calendars[0]["events"]) for calendars in (page["calendars"], answer["calendars"])]
+    assert names[0] == names[1] and len(names[0]) == len(raw)
 
 
 def test_the_days_and_their_events_hold_over_a_change_of_the_clock_and_of_the_year() -> None:

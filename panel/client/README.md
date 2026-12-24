@@ -87,9 +87,11 @@ left out, not guessed.
   month request fails, and with **Week** or **List** until the first answer. The keys that need the
   calendar keep their places and are off. The month is asked for again after 2, 4, 8 and
   16 seconds and every half minute. It comes back by itself unless someone has chosen one of the
-  two, a day or an event: then only the keys come on. The feed has no places and no notes, and
-  nothing in it can be changed. Without these days, as from an older gateway or when no calendar
-  has a reading, the sheet says that it could not load the dates.
+  two, a day or an event: then only the keys come on, and the days that stay are read as well. The
+  feed has no places, no notes and nothing to change, so an event has these from the calendar's own
+  answer (`known` in `calendar-range.ts`, by its calendar, name and times). Without these days, as
+  from an older gateway or when no calendar has a reading, the sheet says that it could not load the
+  dates. That sentence follows the days as they come and go.
 - **Texts** have no limit in the form. The gateway has one, and says so beside the
   button with the text still in place.
 - **Access** depends on the current Home session. Viewers can browse dates

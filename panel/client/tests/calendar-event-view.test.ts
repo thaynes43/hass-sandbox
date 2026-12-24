@@ -34,6 +34,7 @@ registerHooks({
       ['return frame(start || today, today)', 'return { ...frame(start || today, today), ...globalThis.answer }'],
       ['hour?: readonly string[] }>()', 'hour?: readonly string[] } | undefined>(globalThis.chosen)'],
       ["let standing = $state.raw<'' | 'week' | 'list'>('')", "let standing = $state.raw<'' | 'week' | 'list'>(globalThis.standing ?? '')"],
+      ["let lost = $state.raw<Waiting>('')", "let lost = $state.raw<Waiting>(globalThis.lost ?? '')"],
     ] : []) {
       assert.ok(source.includes(line), line)
       source = source.replace(line, filled)
@@ -60,7 +61,7 @@ const tag = (html: string, id: string) => new RegExp(`<(?:button|div)[^>]*data-t
 
 const answers = globalThis as {
   answer?: Partial<Page>; chosen?: { calendar?: CalendarSource; event?: CalendarEvent }
-  target?: { from: unknown }; standing?: string; kept?: { getItem: (key: string) => string | null }
+  target?: { from: unknown }; standing?: string; lost?: string; kept?: { getItem: (key: string) => string | null }
 }
 const first: CalendarEvent = {
   title: '<Practice>', start: '2026-12-14T17:30:00-05:00', end: '2026-12-14T18:00:00-05:00',
@@ -232,6 +233,22 @@ test('without the days from Home the month stays in its place', async () => {
   const html = await draw(entries(), 'week')
   assert.match(html, /December 2026[^]*Loading calendar…/)
   assert.equal(html.match(/data-testid="calendar-day-/g)?.length, 35)
+})
+
+test('the sentence follows what is there: the days from Home may go and come while the calendar cannot be read', async () => {
+  const says = async (lost: string, week?: Page, standing: '' | 'week' | 'list' = 'week') => {
+    answers.lost = lost
+    const html = await draw(entries(week), standing)
+    delete answers.lost
+    return [...html.replaceAll(/<!--[^>]*-->/g, '').matchAll(/role="status"[^>]*>([^<]*)/g)].map(([, text]) => text).filter(Boolean)
+  }
+  // The test page has no link, which the first line says in place of the reason.
+  const away = 'Calendar disconnected. It comes back by itself.'
+  assert.deepEqual(await says('', undefined), [away, 'Loading calendar…'])
+  for (const lost of ['lost', 'no']) for (const week of [WEEK, undefined]) assert.deepEqual(await says(lost, week), [away], 'nothing loads any more')
+  const view = readFileSync(new URL('../src/views/CalendarBrowser.svelte', import.meta.url), 'utf8')
+  assert.match(view, /const said = \$derived\(notice \|\| \(!lost \|\| !empty \? '' : week \? 'Month unavailable\. Showing this week\.' : 'Could not load these dates\.' \+ again\)\)/)
+  assert.doesNotMatch(view, /notice = [^\n]*(Month unavailable|week \?)/)
 })
 
 test('a day tapped on Home stands in alone, and one that has passed returns to the week', async () => {

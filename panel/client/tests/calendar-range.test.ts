@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { cellFit, cellRows, daysOf, formFor, frame, type CalendarEvent, type Page } from '../src/core/calendar-range.ts'
+import { cellFit, cellRows, daysOf, formFor, frame, known, type CalendarEvent, type Page } from '../src/core/calendar-range.ts'
 import { calendarSession } from '../src/core/calendar-session.ts'
 import { calendarColor } from '../src/core/calendar-color.ts'
 
@@ -74,6 +74,27 @@ test('a day has the rows of the gateway in their order, without those of a hidde
   ])
   assert.deepEqual(named(['one']).map(rows => rows.map(([label]) => label)), [['Second'], []])
   assert.equal(daysOf(page, [])[1].events[1].share, 0.1)
+})
+
+test('once the calendar has answered, the events from Home have their place, notes and keys, each at its own', () => {
+  const plain = (event: CalendarEvent) => ({ ...event, location: '', revision: null, edit: false, remove: false })
+  const home: Page = { ...page, calendars: [
+    { ...source, create: false, revision: null, events: [trip, timed, timed, midnight].map(plain) },
+    { ...source, source: 'three', label: 'Third', events: [plain(trip)] }, { ...source, source: 'two', label: 'Second', available: false, events: [] },
+  ] }
+  // Two with one name and time are two events. One that has moved meanwhile is not the same any more.
+  const twin = { ...timed, revision: 'third' }
+  const own: Page = { ...page, calendars: [{ ...source, events: [twin, { ...midnight, end: '2026-03-09T01:00:00-04:00' }, timed, trip] }, page.calendars[1]] }
+  const [first, third, second] = known(home, own).calendars
+  assert.deepEqual([first.events[0], first.events[1], first.events[2]], [trip, twin, timed])
+  assert.deepEqual(first.events[3], plain(midnight))
+  assert.deepEqual([first.create, first.revision], [true, 'month'])
+  assert.deepEqual([third.events, second.available, second.events], [[plain(trip)], false, []], 'and nothing that Home does not show')
+  const long = { ...timed, title: 'A name that goes on '.repeat(9) }
+  const cut = { ...home, calendars: [{ ...source, events: [plain({ ...long, title: long.title.slice(0, 119) + '…' })] }] }
+  assert.deepEqual(known(cut, { ...page, calendars: [{ ...source, events: [long] }] }).calendars[0].events, [long])
+  assert.deepEqual(known(home, { ...own, calendars: [] }), home, 'before the answer it is as Home sent it')
+  assert.deepEqual(known(home, own).days, home.days)
 })
 
 test('the form starts with an inclusive last day, the wall times and the repeat rule of the event', () => {

@@ -1237,6 +1237,29 @@ async function calendarBreak({ context, id, observed, page }, spectator, send) {
     await editor.getByText('View only', { exact: true }).waitFor()
     await button(editor, 'Back to dates').tap()
     assert.equal(await dates.first().getAttribute('id'), day)
+    // The calendar can be read again. The next tap on that event has its keys, in the week as in its day.
+    const [walk] = Object.values(observed.current().model).flatMap(({ week }) => week?.calendars ?? []).flatMap(({ events }) => events)
+      .filter(event => event.title === 'Night walk')
+    const real = { ...month.calendars[0], events: [{ ...walk, notes: 'Made-up notes', revision: 'r', edit: true, remove: true }] }
+    answer = () => ({ json: { ...month, into: [['family', 'Family']], calendars: [real] } })
+    calls.length = 0
+    await cut()
+    await lost.waitFor()
+    await context.setOffline(false)
+    await add.and(page.locator(':enabled')).waitFor()
+    assert.deepEqual(calls[0][1], { op: 'read', view: 'dates', at: day.slice(5), last: await dates.last().getAttribute('id').then(id => id.slice(5)) })
+    for (const open of [() => browser.locator('.entry').filter({ hasText: 'Night walk' }).tap(), async () => {
+      await dates.nth(2).tap()
+      await browser.getByText('Made-up notes', { exact: true }).waitFor()
+      await button(browser, 'Night walk').tap()
+    }]) {
+      await open()
+      for (const name of ['Edit', 'Delete…']) await button(editor, name).waitFor()
+      assert.equal(await editor.getByText('View only', { exact: true }).count(), 0)
+      await button(editor, 'Back to dates').tap()
+      assert.equal(await dates.count(), await browser.getByRole('button', { name: 'Back to week' }).count() ? 0 : 7)
+    }
+    await browser.getByRole('button', { name: 'Back to week' }).tap()
     answer = () => ({ json: month })
     await id('calendar-month').tap()
     const date = id('calendar-day-2028-02-01')

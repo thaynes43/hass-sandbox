@@ -4,7 +4,7 @@
   import { calendarColor } from '../core/calendar-color.ts'
   import { civilToday } from '../core/civil.ts'
   import {
-    cellFit, cellRows, daysOf, frame, shift, type Ask, type CalendarEvent, type CalendarSource, type Choice, type Page,
+    cellFit, cellRows, daysOf, frame, known, shift, type Ask, type CalendarEvent, type CalendarSource, type Choice, type Page,
   } from '../core/calendar-range.ts'
   import type { CalendarSession } from '../core/calendar-session.ts'
   import { link } from '../core/card-actions.ts'
@@ -31,12 +31,16 @@
   let standing = $state.raw<'' | 'week' | 'list'>('')
   /** A person chose them, or began to read them. They stay until a key asks for other dates. */
   let kept = false
-  const page = $derived<Page>(standing && week ? { ...week, view: standing, hours: standing === 'week' ? week.hours : undefined } : own)
+  const page = $derived<Page>(standing && week ? { ...known(week, own), view: standing, hours: standing === 'week' ? week.hours : undefined } : own)
   let picked = $state.raw(untrack(() => start))
   let hidden = $state.raw((storage()?.getItem(HIDDEN) ?? '').split(','))
   let pending = $state.raw(false)
   let failed = $state.raw(false)
   let notice = $state.raw('')
+  /** Why nothing of the calendar's own is here: the first read failed, or this display may not. */
+  let lost = $state.raw<Waiting>('')
+  const again = $derived(lost === 'no' ? '' : AGAIN)
+  const said = $derived(notice || (!lost || !empty ? '' : week ? 'Month unavailable. Showing this week.' : 'Could not load these dates.' + again))
   let choosing = $state.raw(false)
   let first = $state.raw('')
   let last = $state.raw('')
@@ -50,7 +54,9 @@
   let wanted = $state.raw<Wanted | undefined>(untrack(() => ({ ask: start ? { at: start } : {}, focus: start, message: '' })))
   /** What is on view. */
   const same = (): Ask => ({ view: page.view, at: page.at, last: page.last })
-  const quietly = (): Wanted => ({ ask: same(), focus: picked, message: '', quiet: true })
+  /** The same dates without the hours. Those from Home begin today, so for them it is not a week from Sunday. */
+  const span = (): Ask => standing && week ? { view: 'dates', at: week.start, last: shift(week.end, -1) } : same()
+  const quietly = (): Wanted => ({ ask: span(), focus: picked, message: '', quiet: true })
   $effect(() => {
     if (!live) {
       untrack(() => {
@@ -66,9 +72,9 @@
   // Dates older than a minute are read again, unless someone is changing an event. Only a change is drawn.
   let read = 0
   $effect(() => {
-    if (now - read < 60_000 || !live || wanted || pending || opened || standing) return
+    if (now - read < 60_000 || !live || wanted || pending || opened) return
     read = now
-    void ask(same()).then(next => {
+    void ask(span()).then(next => {
       if (!pending && !next.text && JSON.stringify(next) !== JSON.stringify(own)) own = next
     }, () => {})
   })
@@ -80,7 +86,7 @@
   /** What stands in place of the events. While a calendar cannot be read, its days must not look free. */
   const nothing = $derived.by(() => {
     const missing = page.calendars.filter(source => !source.available).map(source => source.label)
-    return !page.calendars.length ? 'Loading calendar…' : missing.length === page.calendars.length ? 'Calendar unavailable.' + AGAIN
+    return !page.calendars.length && !lost ? 'Loading calendar…' : missing.length === page.calendars.length ? 'Calendar unavailable.' + again
       : (shown.length ? 'Nothing listed on the visible calendars.' : 'All available calendars are hidden.') + (missing.length ? ` ${missing.join(', ')} unavailable.` : '')
   })
   const blank = $derived(new Date(page.start).getUTCDay())
@@ -101,14 +107,9 @@
     if (page.hours && !standing) wanted = { ...wanted ?? quietly() }
   }
 
-  /** Until the calendar answers, the sentence goes on saying why the days from Home are here. */
-  function hush(): void {
-    if (!empty) notice = ''
-  }
-
   function open(choice: NonNullable<typeof opened>): void {
     opened = choice
-    hush()
+    notice = ''
   }
 
   const adds = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && !!own.into?.length)
@@ -122,7 +123,7 @@
     const id = date ? 'calendar-return' : 'date-' + picked
     seen = date || picked
     picked = date
-    hush()
+    notice = ''
     void tick().then(() => document.getElementById(id)?.focus({ preventScroll: true }))
   }
 
@@ -191,9 +192,10 @@
     await session.idle()
     if (wanted !== next) return
     try {
-      const dates = await ask(opened ? same() : next.ask)
+      const dates = await ask(opened ? span() : next.ask)
       if (wanted !== next) return
       wanted = undefined
+      lost = ''
       if (notice.endsWith(AGAIN)) notice = ''
       if (dates.text) {
         notice = dates.text
@@ -206,12 +208,12 @@
       if (opened && dates.into && !stays) return
       if (!stays || !opened?.event) opened = dates.into && opened
       own = dates
-      read = now
-      if (standing) notice = ''
       if (stays) {
+        // The days from Home stay, and are read next: this answer may lack some of them.
         kept = true
         return
       }
+      read = now
       standing = ''
       // The dates are here, so a failure from before the break, or of a form that is gone, says nothing more.
       if (failed) notice = ''
@@ -226,15 +228,14 @@
 
   function unread(next: Wanted, waiting: Waiting): void {
     if (waiting !== 'lost' && waiting !== 'no') return
+    lost = waiting
     if (waiting === 'no') {
       own = unfilled()
       opened = undefined
       failed = false
     }
-    if (empty) {
-      standing ||= 'week'
-      notice = week ? 'Month unavailable. Showing this week.' : 'Could not load these dates.' + (waiting === 'no' ? '' : AGAIN)
-    } else if (next.quiet) notice ||= 'Calendar unavailable.' + AGAIN
+    if (empty) standing ||= 'week'
+    else if (next.quiet) notice ||= 'Calendar unavailable.' + AGAIN
     else {
       failed = true
       notice = next.message + ' Could not load these dates.' + AGAIN
@@ -306,11 +307,11 @@
   onclickcapture={event => { if (swiped && event.detail) event.stopPropagation() }}>
   {#if !live && !opened}
     <p role="status">Calendar disconnected. It comes back by itself.</p>
-  {:else if notice && !opened}
-    <p role="status" class:long={notice.length > 140}>{notice}</p>
+  {:else if said && !opened}
+    <p role="status" class:long={said.length > 140}>{said}</p>
   {/if}
   {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && opened}
-    <CalendarEditor page={own} calendar={opened.calendar} event={opened.event} date={opened.date ?? (picked || page.fresh)} hour={opened.hour} {pending} live={live && !wanted} {notice}
+    <CalendarEditor page={own} calendar={opened.calendar} event={opened.event} date={opened.date ?? (picked || page.fresh)} hour={opened.hour} {pending} live={live && !wanted} notice={said}
       {save} back={() => failed && session.live() ? load(same(), picked, notice) : opened = undefined} />
   {:else if day && !failed}
     <div class="tools">
@@ -338,7 +339,7 @@
         onclick={() => step(1)}><Icon name="next" /></button>
       <button class="chip tint" type="button" disabled={!ready} onclick={() => load({ view: page.view === 'dates' ? 'month' : page.view })}>Today</button>
       {#if !page.calendars.length}
-        <span class="filters" role="status">Loading calendar…</span>
+        <span class="filters" role="status">{said ? '' : 'Loading calendar…'}</span>
       {:else if !failed}
         <div class="tools filters" role="group" aria-label="Calendars to show">
           {#each page.calendars as calendar (calendar.source)}
