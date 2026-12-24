@@ -73,7 +73,10 @@ export function planRoom<S extends Pick<RoomSection, 'id' | 'label' | 'entries'>
 ): RoomPlan<S> {
   const bank = (section: S, cols: number): Bank<S> =>
     ({ section, cols, headed: section.id !== 'overview', ...spans(section.entries.map(tall), cols) })
-  const areas = sections.filter(s => s.id.startsWith('area'))
+  // What the room's own places leave out comes last. A room without any keeps the order of its headings.
+  const placed = sections.some(s => /^(area|over)/.test(s.id))
+  const last = (s: S) => placed && (s.id === 'readings' || s.id === 'scenes')
+  const areas = sections.filter(s => s.id !== 'overview' && !last(s))
   const right = areas.filter(s => RIGHT.has(s.label))
   const left = areas.filter(s => !RIGHT.has(s.label))
   const wide = (s: S) => [[bank(s, s.id === 'overview' ? TOP[slug] ?? 2 : WIDE[slug] ?? 4)]]
@@ -81,7 +84,7 @@ export function planRoom<S extends Pick<RoomSection, 'id' | 'label' | 'entries'>
   const bands = [
     ...sections.filter(s => s.id === 'overview').map(wide),
     ...(paired ? [[left, right].map(side => side.map(s => bank(s, 2)))] : areas.map(wide)),
-    ...sections.filter(s => s.id === 'readings' || s.id === 'scenes').map(wide),
+    ...sections.filter(last).map(wide),
   ]
   const need = (step: number, head: number) => bands.reduce((sum, band) => sum + Math.max(...band.map(side =>
     side.reduce((n, b) => n + b.rows * step + (b.headed ? head : 0), 0))), 0)

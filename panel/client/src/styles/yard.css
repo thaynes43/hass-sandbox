@@ -8,7 +8,7 @@
 }
 .yard.late,
 .room .yard:not(.list, .late) + .banks { display: none; }
-.room .yard + .banks { flex: 1; }
+.room[data-room='front-yard'] .banks { flex: 1; } /* also without the map, when no light of the yard is shown */
 .room .yard ~ .more { left: 85%; } /* under the list, not on the map */
 .yard {
   position: relative;

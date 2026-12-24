@@ -43,7 +43,7 @@ export function roomLayout(view: ViewData, grants?: readonly string[], presets?:
     groups.set(section, entries)
   }
   const result: RoomSection<Entry>[] = Array.from(groups, ([label, entries], i) => ({
-    id: label ? 'area' + i : 'overview', label: label || 'Overview', entries, summaryKeys: headed(entries),
+    id: !label ? 'overview' : entries[0].roomOrder ? 'area' + i : entries[0].group, label: label || 'Overview', entries, summaryKeys: headed(entries),
   }))
   // A scene that sits on its shade's tile is not an item of its own. Bring any
   // other granted one out of Arrange. Saved visibility still wins.
