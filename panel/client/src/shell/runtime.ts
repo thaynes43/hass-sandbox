@@ -1,12 +1,14 @@
 /// <reference types="vite/client" />
 import { GLANCE_MS, HOLD_MS, populatedShelves } from '../core/movie-view.ts'
 import { EVERYDAY_LAYOUT, loadOrder, type StorageLike } from '../core/layout.ts'
+import { ending } from '../core/opening.ts'
 import { hrefFor, resolveRoute, type Route } from '../core/router.ts'
 import { HomePanelSession, ReadOnlyPanelSession, type ReadOnlySessionState, type SessionState } from '../core/session.ts'
+import { bannerText } from '../core/status.ts'
 import { writable } from '../core/store.ts'
 import { TelemetryCollector, MIN_REPORT_INTERVAL_MS, type Metrics } from '../core/telemetry.ts'
 import { applyTheme, loadTheme, type ThemeChoice } from '../core/theme.ts'
-import { VersionWatcher, heldFor, parseVersion, reloadAttemptsFrom, reloadTargetFrom, reloadUrl, fileMissing } from '../core/version.ts'
+import { VersionWatcher, draftHold, fileMissing, heldFor, parseVersion, reloadAttemptsFrom, reloadTargetFrom, reloadUrl } from '../core/version.ts'
 import { EMPTY_VIEW, isCountingDown, readView, type EntryCache, type ViewData } from '../core/view-model.ts'
 import { createWsConnect } from '../core/ws-transport.ts'
 
@@ -78,6 +80,16 @@ export const homeView = writable<ViewData>(EMPTY_VIEW)
 export const homeHeld = writable(false)
 /** Whether Home's own last answer granted this display its controls. They stay in place while Home is held. */
 export const homeActs = writable(false)
+/** Why the readings on screen may be old, in the words of the header, or null while they are current. */
+export const notice = writable<string | null>(null)
+/**
+ * The same, once it has lasted for three seconds: every color of a state then steps back. A new session or a short
+ * break is over sooner, and must not make the display blink. A door or a lock does not wait for this: see `gone`.
+ */
+export const lapsed = writable(false)
+let lapse: ReturnType<typeof setTimeout> | undefined
+/** The view as the gateway sent it. Home warns in its header and keeps its cards as they are. */
+let sent = EMPTY_VIEW
 let retainedHome = EMPTY_VIEW
 let latestSession: ReadOnlySessionState | SessionState
 /**
@@ -98,8 +110,9 @@ function takeSheet(): DetailTarget | null {
 /** Whether a sheet or a room stands there with its content, and not only with the words that it could not load. */
 const showsSheet = () => !!document.querySelector('[data-sheet]:not(:has(.lost))')
 function keepSheet(): void {
-  const target = detail.get()
-  if (!target || showsSheet()) return
+  // The next version can come before the link is back. The sheet of the last page then still waits for that.
+  const open = detail.get(), target = open ?? sheet
+  if (!target || (open && showsSheet())) return
   const { title, group, key, keys } = target
   try {
     window.sessionStorage.setItem(SHEET_KEY, JSON.stringify({ title, group, key, keys }))
@@ -112,7 +125,7 @@ const grants = (state: ReadOnlySessionState | SessionState) => (state as Session
 function updateHomeView(): void {
   if (!latestSession) return
   const state = latestSession
-  const next = view.get()
+  const next = sent
   const lost = route.get().kind === 'diagnostics' || state.denied || state.stale || !state.available || state.epoch === null
   const held = !lost && !(state.phase === 'live' && state.requestedViewId === 'home' && next.viewId === 'home')
   if (!held) {
@@ -150,14 +163,17 @@ function tick(): void {
 }
 
 session.state.subscribe((state) => {
-  // Calendar details and private movie actions belong to the opening session.
-  if (latestSession && (state.epoch !== latestSession.epoch || state.available !== latestSession.available ||
-    grants(state) !== grants(latestSession))) {
-    const group = detail.get()?.group
-    if (group === 'calendar' || group === 'movies') detail.set(null)
-  }
   latestSession = state
-  if (state.model === seenModel && state.viewId === seenViewId) {
+  if (state.denied) sheet = null
+  const told = bannerText(state)
+  const turned = !told !== !notice.get()
+  notice.set(told)
+  if (turned) {
+    clearTimeout(lapse)
+    lapsed.set(false)
+    if (told) lapse = setTimeout(() => lapsed.set(true), 3000)
+  }
+  if (state.model === seenModel && state.viewId === seenViewId && !turned) {
     updateHomeView()
     return
   }
@@ -170,15 +186,16 @@ session.state.subscribe((state) => {
   if (heartbeat && heartbeat.state !== view.get().byGroup.health?.find((entry) => entry.healthHeartbeat)?.state) {
     now.set(Date.now())
   }
-  view.set(next)
+  sent = next
+  view.set(told ? readView(state.viewId, state.model, entryCache, true) : next)
   updateHomeView()
   // A refusal empties the model. A sheet left open then has nothing of the last identity to show.
   if (state.denied) editingRoom.set(false)
   if (state.denied && detail.get() !== null) detail.set(null)
   if (state.denied) assistant.set(null)
   if (sheet && state.phase === 'live') {
-    // Whoever has opened another one meanwhile keeps that.
-    if (!detail.get()) detail.set(sheet)
+    // Whoever has opened the picker or Arrange meanwhile keeps that. So does who has gone elsewhere (dismissLayers).
+    if (!detail.get() && !themeOpen.get() && !arrange.get().on) detail.set(sheet)
     sheet = null
   }
 })
@@ -204,7 +221,7 @@ export const version = new VersionWatcher({
   },
   // Touches inside Music Assistant never reach this page, so an open one is not idle. But a wall
   // left there must not miss every new version. The music plays on, as the server runs it.
-  isBusy: () => assistantHolds() || ('pendingActions' in latestSession && latestSession.pendingActions.length > 0),
+  isBusy: () => assistantHolds() || draft.holds() || ('pendingActions' in latestSession && latestSession.pendingActions.length > 0),
   // A reload would close these. A sheet that says it could not load has nothing to lose, and opens again after it.
   isOpen: () => themeOpen.get() || arrange.get().on || showsSheet(),
 })
@@ -227,6 +244,7 @@ export interface DetailTarget {
   keys?: readonly string[]
 }
 export const detail = writable<DetailTarget | null>(null)
+const draft = draftHold(detail, () => !!document.querySelector('[data-unsaved]'), 600_000)
 
 /**
  * Music Assistant over the whole page, with the view that frames it. It is kept apart
@@ -241,8 +259,7 @@ function updateClock(): void {
   const sheet = route.get().kind === 'home' && !themeOpen.get() && detail.get()?.group
   // Someone can only stop a pending repair in time if its countdown is true to the second.
   const counting = next.entries.some(isCountingDown) || sheet === 'board' ||
-    (sheet === 'health' && next.byGroup.health?.some(({ healthReport }) =>
-      (healthReport as { repair?: { due?: unknown } } | undefined)?.repair?.due)) || false
+    (sheet === 'health' && next.byGroup.health?.some(({ healthReport }) => healthReport?.repair?.due)) || false
   // The legacy health card checks for expiry every 15 seconds. Share the
   // movie boundary even on a quiet Home or while inspecting Health.
   const glance = route.get().kind === 'home' && !themeOpen.get() && (
@@ -282,13 +299,17 @@ function arranging(act: (how: typeof import('./arrange.ts')) => void): void {
 export function toggleArrange(): void {
   detail.set(null)
   // Done works at once, also while the file is on its way. A tap that still waits for it then moves nothing.
-  if (arrange.get().on) return arrange.set(STILL)
+  if (arrange.get().on) {
+    ending() // Theme comes back right under the finger
+    return arrange.set(STILL)
+  }
   arrange.set({ ...STILL, on: true })
   arranging(() => {})
 }
 
 /** Closes whatever lies over the view: the detail sheet, the picker and Arrange. A closed layer is left alone. */
 export function dismissLayers(): void {
+  sheet = null
   editingRoom.set(false)
   if (detail.get() !== null) detail.set(null)
   closeTheme()
@@ -351,7 +372,11 @@ export function startRuntime(): void {
 
   // Typing counts as much as a touch: a reload must not take a draft away.
   for (const type of ['pointerdown', 'keydown', 'input']) {
-    window.addEventListener(type, () => version.noteActivity(), { capture: true, passive: true })
+    window.addEventListener(type, ({ target }) => {
+      version.noteActivity()
+      // A slider for a light or the sound acts at once and leaves nothing to lose.
+      draft.touch(type === 'input' && (target as HTMLInputElement).type !== 'range')
+    }, { capture: true, passive: true })
   }
 
   // Let the browser finish the gesture, then settle each lunch menu

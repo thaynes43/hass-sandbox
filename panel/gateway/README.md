@@ -39,6 +39,7 @@ because the gateway checks message size only after receiving a frame.
 | --- | --- |
 | `policy.py` | Feature, view, profile and action declarations. Undeclared references are rejected. |
 | `checker_rows.py` | Projects Home Health statuses and read-only results from the existing checker subscription (OP1329, OP1393). |
+| `board_readings.py` | The readings a message on the Board can hold, by name: the list, the wording and the placeholders the controller fills in. |
 | `board_shown.py` | Reads the flaps of the Vestaboard itself (`sensor.vestaboard_message`) beside Home, in place of the frame its controller chose. |
 | `board_status.py` | Restricts the Board preview to published display status, sleep times, queue and upcoming schedule. |
 | `lunch_week.py` | Projects the selected schools' seven-day menu rows and every listed school's published months within the date limit. |
@@ -54,6 +55,7 @@ because the gateway checks message size only after receiving a frame.
 | `clock.py` | Injectable clock, so tests drive every timer deterministically. |
 | `calendar_feed.py` | Optional seven-day Home calendar feed (OP1156) over HA's read-only `GET /api/calendars/{entity_id}`. Inert unless a fetcher is passed. |
 | `health_actions.py` | Check again, mute, unmute and clear the alert history through the health controller's own relay script. |
+| `calendar_layout.py` | The days of a calendar view, the place of each event in it, and the names of its dates. |
 | `calendar_actions.py`, `card_http.py` | Serve on-demand calendar ranges and enforce separate access for viewers and controllers. |
 
 ## Wire contract v1 (JSON, camelCase, one WebSocket at `/ws`)
@@ -86,14 +88,14 @@ limit in characters and in UTF-8 bytes, up to 4096.
 | hello | `{type:"hello",version:1,viewId,requestId,build?}` (must be the first message, within 5 s). `build` is the version of the client, for the log only: `Panel connected: build 0.22.0+0a1b2c3d4e5f, control display` (or `viewer`), one line per connection, without an address or a name. A client that names none is `build not named` |
 | view | `{type:"view",viewId,requestId}` |
 | heartbeat | `{type:"heartbeat",id,available}` (echo of a gateway probe) |
-| command | `{type:"command",requestId,epoch,actionId,args}` |
+| command | `{type:"command",requestId,epoch,actionId,args,heard?}`. `heard` comes with door and lock commands only: how many ms ago the display read the last heartbeat or snapshot |
 | telemetry | `{type:"telemetry",metrics}` (fixed numeric allowlist below) |
 
 ### Gateway to client
 
 | Message | Shape |
 | --- | --- |
-| snapshot | `{type:"snapshot",requestId,viewId,epoch,seq:0,available,model,schemaVersion:1}` |
+| snapshot | `{type:"snapshot",requestId,viewId,epoch,seq:0,available,model,schemaVersion:1,grants?,heard?,cards?}`. `heard: true` comes with `grants` and says that a command may carry that field |
 | diff | `{type:"diff",epoch,seq,changes,removed}` (keys are top-level model keys) |
 | heartbeat | `{type:"heartbeat",id,available}` |
 | result | `{type:"result",requestId,status}` with status `accepted`, `confirmed`, `rejected` or `error` |
@@ -227,6 +229,33 @@ refused unless the request says that the display `asked` first.
   alone cannot confirm. A matching event shows the state reported by HA and
   cannot establish physical movement. An HA failure or a lost connection during
   dispatch is `error`, or `rejected` for a thermostat. Commands are dropped on disconnect and never replayed.
+- **A door or lock command that comes late (`timely`).** The way between display and
+  gateway can stand still for some seconds with a command on it. A display that hears
+  nothing for 8 s gives the link up, says "Connection lost" and takes the keys away. So
+  Open, Close, Stop, Lock and Unlock are `rejected` when they may be 7 s old or more
+  (`Limits.command_age`), at intake and again just before dispatch.
+  - *How old a command can be.* Frames arrive in the order they were sent. A command thus
+    proves that the display had read the last heartbeat it answered and the snapshot whose
+    epoch the command names. The age counts from when the gateway sent the newer of the
+    two. That needs no clock of the display, and it holds on a link of any speed.
+  - *What the display adds.* The heartbeats are 5 s apart, so this alone notices a stall of
+    2 to 7 s only when a heartbeat waits in it for more than 2 s. A door or lock command
+    therefore says in `heard` how many ms before it the display had read the last heartbeat
+    or snapshot. Added to when the gateway sent that frame, it gives the time of Confirm,
+    or a little earlier, and the command is `rejected` 3 s after it (`Limits.press_age`).
+  - *`heard` can only shorten the time.* The rule of 7 s holds with it and without it. A
+    figure that is no number, negative, above 60,000 or longer than that frame is old
+    refuses the command. A client from before the field sends none and keeps the 7 s. The
+    client sends it only if the snapshot says `heard: true`: a gateway from before the
+    field, after a rollback, would refuse every command with it.
+  - *Stop keeps the 7 s.* `heard` does not count for the Stop of a garage door, whether a
+    stall holds it up on its way or it waits here for Home Assistant's answer to the
+    command before it. A late Stop can only end a motion, never begin one, and it goes
+    out only while the door reports motion.
+  - *A slow display.* It loses no press as long as it reads and answers a heartbeat within
+    2 s. After that a press is refused until it has read the next one, and the display
+    says "Nothing was sent", as for every refused door or lock command. The log has
+    `deny reason=late_command`.
 - **What takes longer than 5 s.** HA drops a call's context after 5 s
   (`CONTEXT_RECENT_TIME_SECONDS`), so what a target reports later has a context of its
   own, and the rule above would never confirm it. `tests/fakes.py` does the same. Two
@@ -450,6 +479,12 @@ facts already in that status list are sent. The synopsis and the showtimes thems
 are published only on the publisher's detail sensor after a `get_detail` command, which
 can query TMDb. The gateway neither reads that sensor nor sends the command.
 
+A speaker or TV whose track has a known length carries `track`, on Home and in its
+room: `of`, the length in seconds, and `from`, the second at which it would have begun
+had it played through, or `at`, where a paused one stands. `from` stays the same while a
+track plays, so the row changes only when somebody moves it or another one begins. The
+Music card gives `at` as it is when it answers, and `set` where the speaker can be moved.
+
 On Home, visible movie, notice and countdown rows may include an opaque `art`
 revision, and an empty notifications list an `idleArt` one. It identifies an already published file on the same HA instance.
 The [runtime](../runtime/README.md) serves the reduced image only while the
@@ -476,6 +511,50 @@ integration reads back from the board every 15 seconds: 6 lines of 22 characters
 that become `boardFrame` when they are exactly one board. This one fixed entity needs
 no binding. It belongs to a Home that binds the publisher, and Home never waits for it:
 while it is missing or unreadable, `boardFrame` is the controller's frame.
+
+**Live values on the Board** (`board_readings.py`). A message from a control display can
+name readings: `SHED [Shed temperature]`. The list is made from the bindings, so it is what
+Home's cards and the rooms show, and nothing else has to be kept up to date. Each name stands
+for one reading. Where two devices have the same label, the part of the room, the room or a
+number is put to it. Lists and pictures (Lunch, Schedule, Calendar, Photos, Movies, Cameras,
+the Board itself), scenes, dropdowns and moments in time have no reading.
+
+A light's effect, a fan's speed, mode and direction, a shade's tilt and a player's source are
+listed only for a device that reports them. Most lights never say which effect they show, so
+an effect is listed only while there is one. A light's brightness and a player's volume are not
+in the list: Home Assistant reports them as 0 to 255 and 0 to 1, and a placeholder cannot turn
+those into the percent that a tile shows.
+
+| Request to the `board` card | Answer |
+| --- | --- |
+| `readings {key, before, after}` | One step of the picker. An empty key: the cards and rooms. The key of one: its readings with their values now. The key of a reading: the text on both sides of the cursor with its name in it, and its value in tiles |
+| `library` | `words` is what a message says and the color around it, with names in place of the placeholders. It is null for one that needs the drawing editor. A message with live values also has `live`: its values in tiles, its minutes and a line about them. Its `frame` shows it as it would hang now |
+| `send`, `save`, `edit`, `saved` with `live: {text, every}` | As without it. `every` is 1 to 60 minutes, or null for a value that is filled in once, when it is sent |
+
+A placeholder is saved with its unit or its words. A weather report that is away has no units, so the
+gateway keeps the ones it was told last, for as long as it runs. When it has not been told any, `send`, `save`
+and `edit` with that name are `unavailable` and write nothing. A placeholder that is in the library already stays as it is.
+
+A value in tiles is as the controller writes it: capitals, and U+E000 for a sign that stays empty
+without ending the word there. New cells without `live` are a plain message, so an `edit` with them
+takes the live values out of a saved one. An `edit` without cells keeps them.
+
+Only the gateway turns a name into the placeholder of an entity. All else in the text becomes
+what the Board can show, so a typed `{` is a blank and never reaches Home Assistant, and no
+answer has an entity in it. The placeholder has the panel's wording (`{sensor.made_up|0°F}`),
+which needs AppDaemon 1.32.0. The controller cuts the values when they and the text have more than
+132 characters. It counts every space and line end, and lays out one space between words. So the
+gateway writes no more than one, the display offers no message that is still longer, and the
+library shows a saved one with the values as they are cut. `tests/test_board_readings.py` runs every wording through the
+controller's own code, and `tests/test_board_live.py` every layout.
+
+A saved message can hold a placeholder that no card or room shows (`[Other reading 417]`), or one
+that is written in another way (`[Shed temperature as saved]`). Such a name stands for that
+placeholder for as long as a message in the library has it, so a changed copy keeps it. The
+first kind has no value here (`???`). Both are sent like any other.
+
+The values are read with `Upstream.peek`: one `subscribe_entities` for bound
+entities only, which ends with its first event.
 
 The upstream ingests compact `subscribe_entities` events: `a` replaces an entity's
 state and attributes, `c` applies `+` (state, context, attribute delta) and `-`
@@ -546,9 +625,11 @@ gateway = Gateway(config, transport=..., calendar_fetcher=fetcher)
 ## Calendar browsing and editing
 
 With LAN card actions enabled, opening Calendar requests the current New
-York month in whole weeks from Sunday. The gateway fetches each eligible source on demand. Explicit
-ranges cover 1–42 local days within 730 days of today, with an exclusive
-end. A source that fails or exceeds the response limits appears unavailable.
+York month in whole weeks from Sunday. The gateway fetches each eligible source on demand. A read
+names a `view` (`month`, `week`, `list`, or `dates` with its `last` day), a day `at` in it, and
+`go` for the one before or after. It covers 1–42 local days within 730 days of today; other
+dates are answered in words, without asking Home Assistant. A read with `start` and an
+exclusive `end` still works, for a display with an earlier client. A source that fails or exceeds the response limits appears unavailable.
 If no source can answer the initial request, the client shows the seven-day
 Home feed. Browsing leaves that shared feed unchanged.
 
@@ -562,13 +643,17 @@ returning data and sends responses with `Cache-Control: no-store`.
   title, start, end and recurrence flag. Locations and notes stay empty,
   revisions are null and all write permissions are false. This route has
   a separate request limit and cannot occupy the controller's edit slot.
-- **Words.** Every event carries what the display shows: `day`, `when`, the short
-  `times` for the cells of its first and last day, and `rank`, its order within a day.
+- **Words and places.** Every event carries what the display shows: `day`, `when` and
+  `rank`, its order within a day. The answer also has the `label` of its dates and its
+  `days`. Each day lists its events in order as the index of the source, the index of
+  the event and the short time for that day. In a week, an event with a time also has
+  its place over the `hours`, as an inset in percent beside those at the same time, and its
+  share of the height. A quarter of an hour is drawn as half an hour. `hidden` names
+  the calendars that take no room.
 - **Controlling** uses `/assets/card-actions` and requires the LAN control
-  profile. A read can include a location of up to 240 characters and notes of
-  up to 1,000, with their line breaks. A line that holds a link, HTML, an
+  profile. A read includes the location and the notes, with their line breaks. A line that holds a link, HTML, an
   entity ID or a hidden character is replaced by `[not shown]`. When a calendar's
-  answer would exceed 40,000 bytes, its longest notes are left out first. The
+  answer would exceed 100,000 bytes, its longest notes are left out first. The
   answer also holds the form's choices with their labels: the calendars that take
   a new event, the repeat units, weekdays and ends, and for a series what a
   change or a deletion covers. Create, edit and delete depend on the source's
@@ -578,7 +663,9 @@ returning data and sends responses with `Cache-Control: no-store`.
 - **The form** goes back as it was typed: `title`, `location`, `notes`, `allDay`,
   `start`, `end`, `from`, `to`, `repeat`, `every`, `days`, `ends` and `limit`. The
   gateway checks it and answers in words, `{"confirmed": false, "text": "..."}`
-  when it cannot be saved. Text that was not changed is written back exactly as it
+  when it cannot be saved. Notes take 8,192 characters, a title and a place 1,024. That
+  is a cap of the panel; Google's API reference names no maximum. A longer text that
+  exists stays whole while something else changes. Text that was not changed is written back exactly as it
   was stored, and a line that was not shown survives a change next to it. Notes
   that were only partly shown can be kept or removed, not changed.
 - **A repeating event** is created with a daily, weekly, monthly or yearly rule that
@@ -604,6 +691,25 @@ returning data and sends responses with `Cache-Control: no-store`.
   A changed series that keeps its rule goes on from the place the rule gave the chosen
   date, also when that date was moved on its own. A day that the rule does not have, and
   a date that was moved past a later one, need a new rule.
+  A date that somebody moved from before the chosen one to behind it stays where it is
+  when this and later are changed, and the answer names it. To delete this and later
+  goes by what is on view and takes it too.
+  A date that was moved from behind the chosen one to before it would lie behind the new
+  end of its series, which counts by the rule. A calendar may drop it there, so "This and
+  later" is refused and names it, unless the few later dates can go one by one.
+  Should a calendar drop a moved date all the same, the answer names that one too.
+- **Known limits of a series.**
+  - With seven or more later dates that were changed on their own, "This and later" is
+    refused with a pointer to the calendar app.
+  - A date that was moved from behind the chosen one to more than three months before it
+    is not found, so it gets neither the refusal nor a word.
+  - A date that was changed on its own more than two years ahead stays when "This and
+    later" is changed or deleted.
+  - A tap that never reached a gateway in its first 16 minutes cannot be told from one
+    that did. The same form is only sent again after those 16 minutes, and until then the
+    answer is "Trying again only checks."
+  - When only the interval changes, the series keeps its first date. The date in the form
+    may then no longer be one of its dates, as in Google's own calendar.
 - **Several calendars and copies.** `into` lists the calendars for a new event, or the
   one an edited event moves to. A new event with the `source`, `revision` and dates of
   another is a copy of it, with its stored text. The new event is always added before
@@ -620,6 +726,9 @@ returning data and sends responses with `Cache-Control: no-store`.
   event once it shows up, and all of them when it restarts. So the answer also holds
   `"open": true`, and a display that sends the same event again adds `"again": true`.
   For its first 16 minutes a gateway that knows nothing of that event only looks for it.
+  A deletion is remembered as long, only to recognize it: when the answer was lost with
+  the link, the next tap says "Deleted." and sends nothing. A gateway that has started
+  since cannot know that, and says that the event has changed or is gone.
   A deletion that was not seen can be sent again at once, which does no harm.
 - **An error from Home Assistant** is answered in words. The gateway remembers that the
   event never went out, so the next tap sends it, also next to one that is still awaited

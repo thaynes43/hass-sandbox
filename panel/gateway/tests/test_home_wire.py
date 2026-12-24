@@ -15,10 +15,16 @@ import random
 import re
 import unicodedata
 from collections import Counter
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, nullcontext
 from datetime import UTC, date, datetime
 from typing import Any
+from unittest.mock import patch
+
+import pytest
 
 from panel_gateway.board_shown import SHOWN
+from panel_gateway.checker_rows import _CHECKERS, _HIDDEN, PUBLISHER
 from panel_gateway.climate_facts import FLOORS
 from panel_gateway.connected import (
     _FRONT_YARD_POSITIONS,
@@ -31,6 +37,8 @@ from panel_gateway.connected import (
 )
 from panel_gateway.forecast import CONDITIONS
 from panel_gateway.gateway import Gateway
+from panel_gateway.media_track import TRACK_KEYS
+from panel_gateway.photo_reference import photo_revision
 from panel_gateway.room_facts import references
 from panel_gateway.room_history import mount_room_history
 from panel_gateway.room_shades import SHADE_PRESETS
@@ -84,7 +92,8 @@ def _second(value: object) -> None:
 
 
 def _art(row: dict[str, Any]) -> None:
-    assert "art" not in row or _REVISION.fullmatch(row["art"])
+    """24 hex characters that name a picture for this process. No address fits in, ours or foreign, and no token."""
+    assert "art" not in row or (type(row["art"]) is str and _REVISION.fullmatch(row["art"]))
 
 
 def _forecast(rows: Any) -> None:
@@ -135,6 +144,7 @@ def _countdowns(rows: Any) -> None:
         assert set(row) <= {"title", "text", "target", "active", "subtitle", "style", "art"} and type(row["active"]) is bool
         _plain(row["title"], 80)
         _plain(row["text"], 40)
+        assert row["text"] == row["text"].strip()
         if "subtitle" in row:
             _plain(row["subtitle"], 120)
         if row["target"]:
@@ -149,6 +159,14 @@ def _countdowns(rows: Any) -> None:
             assert re.fullmatch(r"#[0-9a-f]{6}", style["color"]) and type(style["shadow"]) is bool
 
 
+# The texts of a title with their limits, and the facts that the sheet words by their shape alone.
+_FACTS = {"certification": 16, "subtitle": 60, "genres": 80, "director": 80, "tagline": 160}
+_FACT_SHAPES = {
+    "released": r"[12]\d{3}-\d\d-\d\d", "revenue": r"[1-9]\d{0,10}", "showing": "yes", "liked": "yes",
+    **dict.fromkeys(("tmdb", "imdb"), r"(?!0\.0)\d\.\d|10\.0"), **dict.fromkeys(("critics", "audience"), r"[1-9]\d?|100"),
+}
+
+
 def _movies(row: dict[str, Any]) -> None:
     slugs = ("in_theaters", "plex_movies", "plex_shows", "coming_soon")
     assert set(row["movieCategories"]) <= set(slugs) and len(row["movieRows"]) <= 80
@@ -160,8 +178,10 @@ def _movies(row: dict[str, Any]) -> None:
         assert re.fullmatch(r"(?:[1-9][0-9]{0,3})?", movie["runtime"], re.ASCII) and int(movie["runtime"] or 0) <= 1440
         _art(movie)
         for name, fact in movie.get("details", {}).items():
-            assert re.fullmatch(r"[a-z]{4,13}", name)
-            _plain(fact, 160)
+            _plain(fact, _FACTS.get(name, 80))
+            assert name not in _FACTS or name not in _FACT_SHAPES
+            assert name in _FACTS or re.fullmatch(_FACT_SHAPES[name], fact, re.ASCII)
+            assert name != "released" or date.fromisoformat(fact)
 
 
 def _board(row: dict[str, Any]) -> None:
@@ -206,6 +226,7 @@ _CARD_TEXTS = ("today", "when", "title", "flag", "note")
 def _school(row: dict[str, Any]) -> None:
     if "schoolDays" in row:
         _week(row["schoolDays"], row["group"])
+        assert row["group"] == "schedule" or "lunchMenus" in row  # The sheet draws a lunch from its menus only.
     for key, check in (("lunchMenus", _menus), ("scheduleGlance", _glance), ("scheduleCycle", _cycle)):
         if key in row:
             check(row[key])
@@ -247,11 +268,76 @@ def _climate(row: dict[str, Any]) -> None:
     assert all(re.fullmatch(r"[a-z][a-z0-9_]{0,39}", key, re.ASCII) for key in members)
 
 
+_WALL = re.compile(r"20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d", re.ASCII)
+_REPAIRS = ("idle", "pending", "in_progress", "success", "failed")
+_FAULTS = ("warning", "degraded", "critical")
+_REPORT = ("checked", "passing", "total", "clipped", "results", "icon", "since", "muted", "until", "repair", "history", "alerts")
+
+
+def _wall(value: object) -> None:
+    """The home's own time, to the second and with no zone."""
+    assert value is None or (type(value) is str and _WALL.fullmatch(value) and datetime.fromisoformat(value))
+
+
+def _health(row: dict[str, Any]) -> None:
+    """What a check reports of itself. The Health sheet shows it with no look of its own."""
+    report = row["healthReport"]
+    assert row["kind"] in ("checker", "dependency") and _REPORT[:5] == tuple(report)[:5] and set(report) <= set(_REPORT)
+    _wall(report["checked"])
+    assert type(report["clipped"]) is bool and len(report["results"]) <= 20
+    for result in report["results"]:
+        assert set(result) == {"name", "state", "value", "changed"} and result["state"] in (None, "ok", *_FAULTS)
+        _plain(result["name"], 96)
+        if result["value"] is not None:
+            _plain(result["value"], 320)
+        _wall(result["changed"])
+    hits = sum(result["state"] == "ok" for result in report["results"])
+    assert (report["total"] is None) is (report["passing"] is None)
+    if report["total"] is not None:
+        _whole(report["total"], 0, 9999)
+        _whole(report["passing"], hits, report["total"] - len(report["results"]) + hits)
+    assert "icon" not in report or re.fullmatch(r"M[\d .MmAaHhVvLlZzCcSs-]+", report["icon"])
+    if "since" in report:
+        _whole(report["since"], 1, _LAST)
+        assert row["state"] in _FAULTS
+    assert ("until" in report) is ("muted" in report) and type(report.get("muted", False)) is bool
+    _wall(report.get("until"))
+    assert report.get("until") is None or report["muted"]
+    if (repair := report.get("repair")) is not None:
+        assert {"status", "due", "last", "auto", "delay", "min", "max", "step"} <= set(repair) and type(repair["auto"]) is bool
+        for name in ("delay", "min", "max", "step"):
+            _whole(repair[name], 1, 1440)
+        assert repair["min"] <= repair["max"] and (repair["due"] is None or repair["status"] == "pending")
+        _whole(repair["due"] or 1, 1, _LAST)
+        _wall(repair["last"])
+        for part in (repair, *repair.get("devices", ())):
+            assert part["status"] in _REPAIRS
+            if part.get("says") is not None:
+                _plain(part["says"], 480)
+        assert "devices" not in repair or repair["devices"]
+        for device in repair.get("devices", ()):
+            _plain(device["name"], 40)
+    if "history" in report:
+        assert 1 <= len(report["history"]) <= 20
+    for event in report.get("history", ()):
+        assert event["time"] is not None
+        _wall(event["time"])
+        _plain(event["name"], 96)
+        if "note" in event:
+            assert set(event) == {"time", "name", "note"}
+            _plain(event["note"], 560)
+            continue
+        assert set(event) == {"time", "name", "before", "after", "seconds"} and event["before"] != event["after"]
+        assert {event["before"], event["after"]} <= {"ok", "unknown", "muted", "unmuted", *_FAULTS, *_REPAIRS}
+        _whole(event["seconds"] or 1, 1, 31_536_000)
+    _whole(report.get("alerts", 1), 1, 50)
+
+
 # Where a field may stand. A field that is not listed is unknown here, so a new one needs its rule first.
 _ANYWHERE = {"label", "group", "kind", "state", "attributes", "unknown"}
 _HOME_FIELDS: dict[str, set[str]] = {
     "weather": {"forecast", "more", "night", "old"},
-    "music": {"art", "muted", "past"},
+    "music": {"art", "muted", "past", "track"},
     "garage": {"past"},
     "notifications": {"notices", "notificationPaused", "idleArt"},
     "locks": {"expectUnlocked", "pending", "past"},
@@ -269,7 +355,7 @@ _HOME_FIELDS: dict[str, set[str]] = {
 _PUBLISHERS = {"weather": "weather", "music": "media_player", "cameras": "camera", "locks": "lock", "climate": "climate"}  # All others are sensors.
 _ROOM_FIELDS = {
     "glance", "glanceLabel", "glanceOrder", "glanceText", "icon", "iconSwitch", "details", "roomSection", "roomOrder",
-    "yard", "shade", "shadeOrder", "shadeAction", "pending", "past", "power", "members",
+    "yard", "shade", "shadeOrder", "shadeAction", "pending", "past", "power", "members", "art", "track",
 }
 _FLAGS = ("unknown", "night", "muted", "notificationPaused", "expectUnlocked", "garageCamera", "iconSwitch")
 
@@ -327,13 +413,22 @@ def check_row(view: str, key: str, row: Any) -> None:
     if group in ("lunch", "schedule"):
         _school(row)
     _art(row)
+    # In a room only a player has a picture, and only of what it plays.
+    assert home or "art" not in row or (kind == "media_player" and state in ("playing", "paused", "buffering"))
+    if "track" in row:  # Also how far that is: when it would have begun, or where it stands. A stream has none.
+        name = "from" if state == "playing" else "at"
+        assert kind == "media_player" and state in ("playing", "paused", "buffering") and set(row["track"]) == {name, "of"}
+        place, whole = row["track"][name], row["track"]["of"]
+        assert type(whole) is int and 1 <= whole <= 360_000 and type(place) in (int, float) and math.isfinite(place)
+        assert type(place) is int if state == "playing" else 0 <= place <= whole
     assert "pending" not in row or (
         kind == "lock" and row["pending"] in ("locking", "unlocking", "error") and state in ("locked", "unlocked"))
     assert "timerSlot" not in row or (row["timerSlot"] in (1, 2, 3) and kind in ("timer", "input_boolean"))
     if kind == "climate":
         _climate(row)
     assert "members" not in row or kind == "climate"
-    assert "healthReport" not in row or (kind in ("checker", "dependency") and type(row["healthReport"]) is dict)
+    if "healthReport" in row:
+        _health(row)
     # Whose past the display may ask for. This house's displays only look: they get measured values alone, and no power.
     if "past" in row:
         assert row["past"] is True and not home
@@ -355,7 +450,10 @@ def check_model(view: str, model: dict[str, Any]) -> None:
             assert view != "home" and len(set(row)) == len(row) and set(row) <= {1, 2, 3}
         else:
             check_row(view, key, row)
+            assert not any(part in json.dumps(row) for part in _PICTURE_PARTS)
             assert all(model[member]["kind"] in ("sensor", "binary_sensor") for member in row.get("members", ()))
+    # The sheet lists the newest changes of all checks together.
+    assert sum(len(row.get("healthReport", {}).get("history", ())) for row in model.values() if type(row) is dict) <= 20
 
 
 # --- hostile states and publications ----------------------------------------------------
@@ -417,7 +515,18 @@ _PUBLISHED = {
     _BOARD: ["ok", "error"], _FRAME: ["playing", "paused", "idle"], _PICKER: ["photo_0001.jpg"], _FETCHER: ["idle", "fetching", "error"],
     "sensor.health_check_status": ["ok", "critical", "warning"],
 }
+_COVER, _OWN_COVER = "0123456789abcdef", "/api/media_player_proxy/media_player.synthetic?token=picture-token&cache=0123456789abcdef"
+# No player's picture is read from any of these. The first three name a place that is not this one's own cover.
+_FOREIGN: tuple[object, ...] = (
+    "https://pictures.example.test/cover.jpg?token=picture-token", "//pictures.example.test" + _OWN_COVER,
+    _OWN_COVER.replace("synthetic", "neighbour"), "https://pictures.example.test" + _OWN_COVER,
+    _OWN_COVER.replace("media_player.synthetic", "media_player.synthetic/../../states"), _OWN_COVER + "&next=//pictures.example.test",
+    _OWN_COVER.replace("picture-token", "picture-token" * 40), _OWN_COVER.replace(_COVER, "picture-token"), _OWN_COVER + "\n",
+    _OWN_COVER.replace("media_player_proxy", "camera_proxy"), "/local/pictures/cover.jpg", "data:image/png;base64,AAAA", _COVER, [_OWN_COVER], 7, "",
+)
+_PICTURE_PARTS = ("pictures.example", "picture-token", "_proxy", "neighbour", _COVER)
 _NUMBERS: tuple[object, ...] = (0, -1, 1, 21, 101, 1.5, -0.0, 1441, 100_001, 1e15, 1e16, 1e308, 2**40, 2**70, "21", "0x10", " 21 ", "nan", True, None)
+_WALLS = ("2026-12-15T11:59:00", "2026-12-14T09:00:00", "2026-12-15T12:04:00")
 _LONG = tuple("Long name " * (length // 10) for length in (30, 50, 90, 130, 170, 260, 600, 5000))
 
 
@@ -442,7 +551,7 @@ class _House:
 
     def attributes(self) -> dict[str, Any]:
         rng, found = self.rng, {}
-        for key in _ALL:
+        for key in (*_ALL, *sorted(TRACK_KEYS)):
             if rng.random() < 0.7:
                 good: list[Any] = [self.word()]
                 if key.endswith(("_time", "finishes_at")):
@@ -451,6 +560,8 @@ class _House:
                     good = ["door", "garage_door", "temperature", "timestamp", "lock", "plug"]
                 elif key == "unit_of_measurement":
                     good = ["°F", "%", "lx", "W"]
+                elif key == "media_position_updated_at":
+                    good = ["2026-12-15T17:05:00.5+00:00", "2026-12-15T12:05:00-05:00"]
                 elif key == "volume_level":
                     good = [0, 0.25, 1, 1.01]
                 elif key not in ("media_title", "media_artist", "message", "hvac_action", "remaining", "duration"):
@@ -477,7 +588,7 @@ class _House:
             name: self.pick([25, 30, 40], _NUMBERS) for name in ("font_size", "title_font_size", "position_y", "title_position_y")}}
         return self.pick([{
             "id": "11111111-2222-4333-8444-555555555555", "title": self.word(), "subtitle": self.pick([self.word(), "", None]),
-            "countdown_text": self.pick(["3D 4H 5M", "NOW", ""]), "target_datetime": self.pick(["2026-12-24T18:00", "2026-12-24T18:00:00", "2026-02-30T18:00"]),
+            "countdown_text": self.pick(["3D 4H 5M", "NOW", " NOW ", ""]), "target_datetime": self.pick(["2026-12-24T18:00", "2026-12-24T18:00:00", "2026-02-30T18:00"]),
             "text_style": self.pick([style, None]), "hidden": self.pick([False], (True, "yes")),
         }])
 
@@ -485,8 +596,9 @@ class _House:
         return self.pick([{
             "id": self.rng.randint(1, 9), "title": self.word(), "year": self.pick([2026, "1999", None], _NUMBERS), "runtime_min": self.pick([95, None], _NUMBERS),
             "poster_url": self.pick(["/local/media-dashboard/posters/tmdb-1001.jpg?t=1765700000", None]), "genres": self.word(), "director": self.word(),
-            "tagline": self.word(), "certification": self.pick(["PG", None]), "release_date": self.pick(["2026-12-18"]),
-            "tmdb_score": self.pick([7.1], _NUMBERS), "rt_critics": self.pick([90], _NUMBERS), "revenue": self.pick([10], _NUMBERS), "liked": self.pick([True, False]),
+            "tagline": self.word(), "subtitle": self.word(), "certification": self.pick(["PG", None]), "release_date": self.pick(["2026-12-18"], ("2026-02-30", "0999-01-01", 7)), "has_showtimes": self.pick([True, False]),
+            "tmdb_score": self.pick([7.1, 10, 0.04], _NUMBERS), "imdb_rating": self.pick([8.25, None], _NUMBERS), "rt_critics": self.pick([90, 100], (0, 101, *_NUMBERS)),
+            "rt_audience": self.pick([1, None], _NUMBERS), "revenue": self.pick([10, 99_999_999_999], (10**11, *_NUMBERS)), "liked": self.pick([True, False]),
         }])
 
     def published(self, entity: str) -> dict[str, Any]:
@@ -507,6 +619,8 @@ class _House:
                 "queue_sequence": self.rows(lambda: {"seq": 1, "zone": "pending", "source": "user", "est_display_in_s": self.pick([60], _NUMBERS)}, 1),
                 "automations": self.rows(lambda: {"id": self.pick(["weather_schedule", "secret"]), "enabled": self.pick([True, False]), "next_fire_time": self.pick([1_765_900_000, None], _NUMBERS)}),
             }
+        if entity == PUBLISHER:
+            return {"checkers": self.pick([{name: self.checker() for name, _, _ in _CHECKERS if rng.random() < 0.3}])}
         if entity.startswith("climate."):
             return {
                 "supported_features": self.pick([1, 3, 27, 411], _NUMBERS), "hvac_modes": self.pick([["heat", "off", "cool", "heat_cool"], ["auto", "off"], ["heat"]]),
@@ -524,8 +638,42 @@ class _House:
             return {"last_fetch": self.pick(["2026-12-15T04:00:00.5+00:00", None]), "next_fetch": self.pick(["2026-12-16T04:00:00-05:00", None]),
                     "last_fetch_count": self.pick([0, 12], _NUMBERS, 0.3)}
         if entity == _SPEAKER:
-            return {"is_volume_muted": self.pick([True, False]), "entity_picture": self.pick(["/api/media_player_proxy/media_player.synthetic?token=t&cache=0123456789abcdef", None])}
+            return {"is_volume_muted": self.pick([True, False]), "entity_picture": self.pick([_OWN_COVER, None], _FOREIGN, 0.3),
+                    **({"entity_picture_local": self.pick([_OWN_COVER, None], _FOREIGN, 0.3)} if rng.random() < 0.5 else {})}
         return {}
+
+    def check(self) -> Any:
+        return self.pick([{
+            "name": self.word(), "status": self.pick(["ok", "ok", "warning", "critical", "degraded"]), "last_changed": self.pick(_WALLS),
+            "detail": self.pick([self.word(), "ok", "queue_remaining=3", "humidity: 61.2 (below warning 62)", None]),
+        }])
+
+    def alert(self) -> Any:
+        rng = self.rng
+        kind, states = rng.choice([
+            ({"is_mute_event": True}, ("muted", "unmuted")), ({"is_repair_event": True}, _REPAIRS), ({}, ("ok", "critical", "unknown", "x")),
+            ({"is_note_event": True, "detail": self.word()}, ("agent", "note"))])
+        return self.pick([{
+            **kind, "timestamp": self.pick(_WALLS), "check": self.word(), "from_status": self.pick(states), "to_status": self.pick(states),
+            "previous_state_duration_s": self.pick([5, 90, 4000, None], _NUMBERS)}])
+
+    def checker(self) -> Any:
+        rng, rows = self.rng, self.rows(self.check, 25)
+        good = sum(type(row) is dict and row.get("status") == "ok" for row in rows) if type(rows) is list else 0
+        more, every = rng.choice([0, 3]), len(rows) if type(rows) is list else 0
+        return self.pick([{
+            "status": self.pick(["ok", "ok", "warning", "critical", "degraded"]), "last_check": self.pick(_WALLS), "checks": rows,
+            "checks_summary": self.pick([{"total": every + more, "ok": good + more, "non_ok": every - good}, {"total": 2, "ok": 2, "non_ok": 0}]),
+            "muted": self.pick([True, False, None]), "muted_until": self.pick([*_WALLS, None]), "alert_history": self.rows(self.alert, 60),
+            "supports_repair": self.pick([True, "true"]), "repair_state": self.pick([{
+                "status": self.pick(_REPAIRS), "auto_repair_enabled": self.pick([True, False, "true"]),
+                "auto_repair_delay_min": self.pick([5, 60.0], _NUMBERS), "auto_repair_deadline": self.pick(_WALLS),
+                "auto_repair_delay_bounds": self.pick([{"min": 1, "max": 60, "step": self.pick([1, 5], _NUMBERS)}, None]),
+                "last_repair_attempt": self.pick([*_WALLS, None]),
+                "detail": self.pick([self.word(), "Rate limited: 1 of 2, next allowed 2026-12-15T13:00:00", "Restarting; next retry at 12:30"]),
+                "device_repairs": self.pick([{"Study": {"status": self.pick(_REPAIRS), "detail": self.word()}, "Porch": {}}, None]),
+            }]),
+        }])
 
     def forecast(self, make: Any) -> list[Any]:
         rows = [make(n) for n in range(1, self.rng.choice([1, 4, 12]))]
@@ -572,10 +720,19 @@ def _apply(model: dict[str, Any], messages: list[dict[str, Any]]) -> dict[str, A
     return model
 
 
+@asynccontextmanager
+async def _notes(*, shown: bool) -> AsyncIterator[None]:
+    with patch("panel_gateway.gateway.hide_notes") if shown else nullcontext():
+        yield
+
+
 async def _sent(seed: int) -> list[tuple[str, dict[str, Any]]]:
-    """What Home and one of the rooms are sent, first at once and then as states change."""
+    """What Home and one of the rooms are sent, first at once and then as states change.
+
+    These displays only look, so they never read a note. Every second house shows them as a wall does.
+    """
     house, sent = _House(seed), []
-    async with _WireHarness(house) as h:
+    async with _WireHarness(house) as h, _notes(shown=seed % 2 == 1):
         for view in ("home", VIEW_IDS[1 + seed % (len(VIEW_IDS) - 1)]):
             client = await h.client(view=view)
             model = _apply({}, client.drain())
@@ -599,8 +756,63 @@ async def test_every_row_of_a_hostile_house_leaves_whole_and_bounded() -> None:
             for row in model.values():
                 seen.update(list(row) if type(row) is dict else ())
                 seen["°"] += "°" in row.get("boardFrame", "")
+                seen["a note"] += any(event.get("note", _HIDDEN) != _HIDDEN for event in row.get("healthReport", {}).get("history", ()))
+                seen.update("health " + name for name in row.get("healthReport", ()))
+                seen.update("fact " + name for movie in row.get("movieRows", ()) for name in movie.get("details", ()))
     # A contract that nothing reaches proves nothing, so every field must have left at least once.
-    # The school fields, the checkers' reports and a room's levels have publications and tests of their own.
+    # The school fields and a room's levels have publications and tests of their own.
     # The mark for a reading of power leaves for a wall display only (test_room_history.py).
-    apart = {"schoolDays", "lunchMenus", "scheduleGlance", "scheduleCycle", "healthReport", "details", "power"}
-    assert not {field for field in set().union(_ANYWHERE, _ROOM_FIELDS, {"°"}, *_HOME_FIELDS.values()) - apart if not seen[field]}
+    apart = {"schoolDays", "lunchMenus", "scheduleGlance", "scheduleCycle", "details", "power"}
+    assert not {field for field in set().union(_ANYWHERE, _ROOM_FIELDS, {"°", "a note", *("health " + name for name in _REPORT), *("fact " + name for name in (*_FACTS, *_FACT_SHAPES))}, *_HOME_FIELDS.values()) - apart if not seen[field]}
+
+
+@pytest.mark.parametrize("view", ["home", "rooms/study-foyer"])
+@async_test
+async def test_a_playing_track_changes_its_row_only_when_somebody_moves_it(view: str) -> None:
+    def song(at: float, since: str, state: str = "playing", **more: object) -> tuple[str, dict[str, object]]:
+        return state, {"media_title": "Song", "media_position": at, "media_position_updated_at": since, "media_duration": 245.6, **more}
+
+    def tracks(model: dict[str, Any]) -> list[object]:
+        return [row.get("track") for row in model.values() if row["attributes"].get("media_title") == "Song"]
+
+    start = 1797354000  # 2026-12-15T17:00:00Z
+    async with _WireHarness(_House(1)) as h:
+        def report(state: str, attributes: dict[str, object]) -> None:
+            h.ha.push_raw_event({"c": {_SPEAKER: {"+": {"s": state, "a": attributes}}}})
+
+        h.ha.states[_SPEAKER], h.ha.attributes[_SPEAKER] = song(61.2, "2026-12-15T17:01:01.2+00:00")
+        client = await h.client(view=view)
+        model = _apply({}, client.drain())
+        assert tracks(model) == [{"from": start, "of": 245}]
+        # The player reports once more, thirty seconds on. Nobody is woken for that.
+        report(*song(91.4, "2026-12-15T17:01:31.3+00:00"))
+        assert not [message for message in await h.tick(client, 1) if message["type"] == "diff"]
+        for state, attributes, row in (
+            (*song(200, "2026-12-15T17:01:40+00:00"), {"from": start + 100 - 200, "of": 245}),
+            (*song(200.04, "2026-12-15T17:01:40+00:00", "paused"), {"at": 200.0, "of": 245}),
+            (*song(900, "2026-12-15T17:01:40+00:00", "buffering"), {"at": 245, "of": 245}),
+            (*song(3, "2026-12-15T17:01:40+00:00", media_duration=None), None),
+        ):
+            report(state, attributes)
+            model = _apply(model, await h.tick(client, 1))
+            assert tracks(model) == [row]
+
+
+@pytest.mark.parametrize("view", ["home", "rooms/study-foyer"])
+@async_test
+async def test_a_players_picture_is_its_own_cover_or_none(view: str) -> None:
+    async def art(**pictures: object) -> object:
+        async with _WireHarness(_House(1)) as h:
+            h.ha.states[_SPEAKER], h.ha.attributes[_SPEAKER] = "playing", {"media_title": "Song", **pictures}
+            messages = (await h.client(view=view)).drain()
+        assert not any(part in json.dumps(messages) for part in _PICTURE_PARTS)
+        (row,) = [row for row in _apply({}, messages).values() if row["kind"] == "media_player" and row["attributes"].get("media_title") == "Song"]
+        return row.get("art")
+
+    own = photo_revision(f"/api/media_player_proxy/{_SPEAKER}?cache={_COVER}")
+    assert await art(entity_picture=_OWN_COVER) == own
+    # Home Assistant's own copy is the one shown. The other then stands on the player's service.
+    assert await art(entity_picture_local=_OWN_COVER, entity_picture=_FOREIGN[0]) == own
+    for picture in _FOREIGN:
+        assert await art(entity_picture=picture) is None, picture
+        assert await art(entity_picture_local=picture) is None, picture

@@ -58,6 +58,13 @@ class Limits:
     hello_timeout: float = 5.0
     heartbeat_interval: float = 5.0
     heartbeat_timeout: float = 15.0
+    # A door or lock command that may be older than this is refused. A display gives up its link after
+    # 8 s without a frame and says so, and from then on nothing may move. The rest over the interval
+    # is what a slow display may take to answer a heartbeat before an honest press is refused.
+    command_age: float = 7.0
+    # The same for a display that says how long ago it read our last heartbeat. Then its age is known
+    # but for the time those two frames took: a display that is busy for a second is far from it.
+    press_age: float = 3.0
     inbound_burst: int = 40
     inbound_per_second: float = 20.0
     command_burst: int = 5
@@ -87,6 +94,8 @@ class GatewayConfig:
     lan_controls: LanControls | None = None
     photo_settings: bool = False
     card_actions: bool = False
+    # Log how long each view change took, in the house and on the display, and how a page left.
+    time_views: bool = False
     # The displays that chime for a kitchen timer without anyone turning the sound on.
     chime_displays: frozenset[str] = frozenset()
     # And the device tracker that reports the address of one more, so a new lease moves the chime with it.

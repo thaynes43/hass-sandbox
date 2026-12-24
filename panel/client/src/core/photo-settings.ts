@@ -47,9 +47,9 @@ export type Command = { op: 'save'; config: Config; revision: string }
 const messages: Record<number, string> = {
   400: 'Check the filter names, sources, dates and numbers before saving.',
   409: 'Settings changed elsewhere. Reload before saving.',
-  422: 'The change was declined. Reload to check the settings.',
-  429: 'The frame is busy. Try again shortly.',
-  503: 'Photo settings are temporarily unavailable.',
+  422: 'Change refused. Reload to check the frame.',
+  429: 'Busy. Try again.',
+  503: 'Photo settings are unavailable.',
   504: 'Change unconfirmed. Reload to check the frame.',
 }
 

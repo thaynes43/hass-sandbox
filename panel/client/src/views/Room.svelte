@@ -11,7 +11,8 @@
   import { roomFacts, roomLayout, shadePresets } from '../core/room-sections.ts'
   import { tall } from '../core/device-keys.ts'
   import Icon from '../shell/Icon.svelte'
-  import { detail, now, route, session, theme, view, editingRoom, storage, DISPLAY_ID, noteFault, goHome } from '../shell/runtime.ts'
+  import { ending } from '../core/opening.ts'
+  import { detail, notice, now, route, session, theme, view, editingRoom, storage, DISPLAY_ID, noteFault, goHome } from '../shell/runtime.ts'
   import '../styles/room.css'
   import '../styles/yard.css'
   import RoomBank from './RoomBank.svelte'
@@ -86,6 +87,7 @@
     if ($editingRoom) returning = true
     else if (returning) {
       returning = false
+      ending() // a tile comes back under the finger
       arrangeButton?.focus({ preventScroll: true })
     }
   })
@@ -154,9 +156,10 @@
     <div class="line roomhead" inert={!!$detail}>
       <button type="button" class="chip close" aria-label="Close room" data-testid={$detail ? undefined : 'back'} data-sheet-close><Icon name="close" />Close</button>
       <h1 class="ell">{$route.label}</h1>
-      <!-- The readings share the title's line, so the devices get the height. -->
+      <!-- The readings share the title's line, so the devices get the height. What they may no longer be says so in their place. -->
+      {#if $notice}<span class="banner warn" role="status">{$notice}</span>{/if}
       <div class="glance room-facts grow muted" data-testid="room-status" role="list" aria-label="Room readings">
-        {#each places as place (place[0].id)}
+        {#each $notice ? [] : places as place (place[0].id)}
           <div role="presentation">
             {#each place as item (item.id)}
               <span role="listitem" data-glance={item.id} data-tone={item.tone}>{#if item.head}<b>{item.head}</b>{/if}{item.text.slice(item.head?.length)}</span>

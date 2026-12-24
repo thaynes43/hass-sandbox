@@ -1,5 +1,6 @@
 const { measureHome } = require('./load-budget.cjs')
-const { checkConnectedCameras } = require('./connected-cameras.cjs')
+const { cameraScenes } = require('./connected-cameras.cjs')
+const { calendarPage, hours } = require('./calendar-page.cjs')
 const { chromium } = require('playwright')
 const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
@@ -66,14 +67,18 @@ async function withDisplay(browser, admission, check, week = false, cameras = nu
     const faults = [],
       sockets = [],
       snapshots = [],
-      requests = []
+      requests = [],
+      bodies = new Map()
     page.on('pageerror', (e) => faults.push(e.message))
     page.on('request', (req) => requests.push(req.url()))
     page.on('websocket', (ws) => {
       sockets.push(ws.url())
       ws.on('framereceived', ({ payload }) => {
         const msg = JSON.parse(String(payload))
-        if (msg.type === 'snapshot' && msg.available) snapshots.push(msg.viewId)
+        if (msg.type === 'snapshot' && msg.available) {
+          snapshots.push(msg.viewId)
+          bodies.set(msg.viewId, String(payload))
+        }
         if (/NeverShow|do not forward|sensor\.zone_/.test(payload)) faults.push('raw upstream record leaked')
       })
       ws.on('framesent', ({ payload }) => {
@@ -94,7 +99,7 @@ async function withDisplay(browser, admission, check, week = false, cameras = nu
       assert.deepEqual(faults, [])
       assert.ok(requests.every((r) => r.startsWith(origin + '/')))
     }
-    await check({ ...fixture, cdp, requests, ctx, page, id, home, audit, send, sockets, snapshots, faults })
+    await check({ ...fixture, cdp, requests, ctx, page, id, home, audit, send, sockets, snapshots, bodies, faults })
   } finally {
     try {
       await ctx?.close()
@@ -194,6 +199,7 @@ async function checkToken({ origin, activation, slugs, ctx, page, id, home, audi
   assert.equal(sockets.length, 2)
   // Theme can now only open from outside a room. Keep denial visible
   // above the picker and verify data release before dismissing it.
+  await delay(350) // Theme comes back where Done was, and a second tap there counts for nothing for this long.
   await id('theme-open').tap()
   await id('theme-close').waitFor()
   await ctx.clearCookies()
@@ -794,21 +800,26 @@ const checkFailedSheet = size => async display => {
 }
 
 // A missing file is told after ten seconds. This gives the page another such limit, and notes how many it has set and
-// how many of them still run. The clock is not moved on for it: a link that is silent for eight seconds is given up.
+// how many of them still run. `at` looks at the page that long after it has set the last one, so a slow tap takes none
+// of that time. The clock is not moved on for it: a link that is silent for eight seconds is given up.
 async function limitOf(page, ms) {
   await page.addInitScript(ms => {
     const set = window.setTimeout, clear = window.clearTimeout, running = new Set()
-    window.limits = { set: 0, running }
+    window.limits = { set: 0, at: 0, running }
     window.setTimeout = (run, wait, ...rest) => {
       if (wait !== 10_000) return set(run, wait, ...rest)
       const limit = set(() => { running.delete(limit); run(...rest) }, ms)
       window.limits.set += 1
+      window.limits.at = performance.now()
       running.add(limit)
       return limit
     }
     window.clearTimeout = limit => { running.delete(limit); clear(limit) }
   }, ms)
-  return () => page.evaluate(() => [window.limits.set, window.limits.running.size])
+  const limits = () => page.evaluate(() => [window.limits.set, window.limits.running.size])
+  limits.at = async ms => (await page.waitForFunction(ms => performance.now() - window.limits.at >= ms &&
+    { running: window.limits.running.size, lost: document.querySelectorAll('.lost').length }, ms, { timeout: ms + 6000 })).jsonValue()
+  return limits
 }
 
 /** Opens the forecast and holds its file back. Gives back what lets the file come, and every one asked for after it. */
@@ -828,12 +839,11 @@ async function holdForecast({ page, id }) {
 async function checkLateFile(display) {
   const { page, id, home } = display
   await movingClock(page)
-  await limitOf(page, 2000)
+  const limits = await limitOf(page, 2000)
   await withFrame(display)
   await page.route(VERSION, LOST)
   const release = await holdForecast(display)
-  await delay(1200)
-  assert.equal(await page.locator('.lost').count(), 0)
+  assert.deepEqual(await limits.at(1200), { running: 1, lost: 0 })
   await id('detail').locator('.lost').waitFor()
   let loads = 0
   page.on('load', () => { loads += 1 })
@@ -870,13 +880,48 @@ async function checkSlowFile(display) {
   const limits = await limitOf(page, 10_000)
   await withFrame(display)
   const release = await holdForecast(display)
-  await delay(9000)
-  assert.deepEqual([(await limits())[1], await page.locator('.lost').count()], [1, 0])
+  assert.deepEqual(await limits.at(9000), { running: 1, lost: 0 })
   await release()
   await forecast(display)
   assert.equal((await limits())[1], 0, 'the file that came ends its limit')
   await delay(2000)
   await forecast(display)
+}
+
+// The sheet that a new page opens by itself waits for the first answer. Whoever has opened or closed something by then
+// keeps that alone: such a sheet would lie over it and take the header with it.
+async function checkWaitingSheet({ origin, page, id, home, slugs }) {
+  let held = null
+  await page.routeWebSocket(/\/ws$/, socket => {
+    const server = socket.connectToServer()
+    server.onMessage(text => held ? void held.push(() => socket.send(text)) : socket.send(text))
+  })
+  const room = page.locator(`[data-testid="panel-room"][data-room="${slugs[0]}"]`)
+  const arranged = page.locator('[data-testid="arrange"][aria-pressed="true"]')
+  await page.goto(origin + '/')
+  await home()
+  for (const [name, act, open] of [
+    ['nothing', async () => {}, id('weather-detail')],
+    ['a room', () => id('nav-' + slugs[0]).tap(), room],
+    ['the picker', () => id('theme-open').tap(), id('theme')],
+    ['Arrange', () => id('arrange').tap(), arranged],
+    ['Home', () => id('nav-home').tap(), id('group-weather')],
+  ]) {
+    await page.evaluate(() => sessionStorage.setItem('panel.sheet', JSON.stringify({ title: 'Weather', group: 'weather' })))
+    await page.goto('about:blank')
+    held = []
+    await page.goto(origin + '/')
+    await id('nav-' + slugs[0]).waitFor()
+    await act()
+    assert.deepEqual([await id('group-weather').count(), await id('detail').count()], [0, 0], name + ' is before the first answer')
+    const late = held
+    held = null
+    for (const send of late) send()
+    await id(name === 'a room' ? 'entry-row_1_0' : 'group-weather').waitFor({ state: 'attached' })
+    await open.waitFor()
+    await delay(500)
+    assert.deepEqual([await open.isVisible(), await id('detail').count()], [true, name === 'nothing' ? 1 : 0], name)
+  }
 }
 
 // A sheet that has its file stays as it is, also when the limit is over. This takes every third card of Home, from
@@ -1538,12 +1583,11 @@ async function checkRoomArrange({ page, id, home, slugs }) {
   }
 }
 
-async function checkLan(display) {
-  const { origin, groups, slugs, ctx, page, id, home, audit, send, sockets, snapshots, faults } = display
-  const checkLimits = await measureHome(display)
-  assert.deepEqual(await ctx.cookies(), [])
-  assert.equal((await send('audit')).reads, 0, 'Home by itself reads no history')
-
+/** Every sheet of Home and of the rooms, two more displays at the same address, and the ways to close a sheet. */
+async function checkSheets(display) {
+  const { origin, groups, slugs, page, id, home, audit, send, sockets } = display
+  assert.equal((await page.goto(origin + '/')).status(), 200)
+  await home()
   const detail = id('detail')
   const back = id('back')
   // A sheet takes no press for its first 350 ms and while it leaves, and there are some 90 sheets here. The page looks
@@ -1635,8 +1679,38 @@ async function checkLan(display) {
   await checkSharedAddress(display)
   await checkDismissal(display)
   await checkMargins(display)
+
+  // The page has kept its link all the way, and after some 90 sheets it still comes back from an outage.
+  assert.equal(sockets.length, 1)
+  const stale = id('stale-banner')
+  await stale.waitFor({ state: 'hidden' })
+  await send('outage')
+  await stale.waitFor()
+  await send('resume')
+  await stale.waitFor({ state: 'hidden' })
+  await id('group-weather').getByText('20°C', { exact: true }).waitFor()
+  assert.equal(sockets.length, 1)
+  await audit()
+}
+
+async function checkLan(display) {
+  const { origin, slugs, ctx, page, id, home, audit, send, sockets, snapshots, faults } = display
+  const checkLimits = await measureHome(display)
+  assert.deepEqual(await ctx.cookies(), [])
+  assert.equal((await send('audit')).reads, 0, 'Home by itself reads no history')
+
+  const detail = id('detail')
+  const back = id('back')
   const weather = id('group-weather')
   const stale = id('stale-banner')
+  // Every room has been open before R10 measures a tap on one, as on a display in use. The audit counts them too.
+  assert.equal(slugs.length, 12)
+  for (const [i, slug] of slugs.entries()) {
+    await id('nav-' + slug).tap()
+    await id(`entry-row_${i + 1}_0`).getByText(`${21 + i}°C`, { exact: true }).waitFor()
+    await back.tap()
+    await home()
+  }
   const oldReading = weather.getByText('20°C', { exact: true })
   await oldReading.waitFor()
   await stale.waitFor({ state: 'hidden' })
@@ -2256,6 +2330,7 @@ async function checkArtwork(display) {
   assert.equal(await timer.count(), 0)
   await checkLatePosters(display)
   await checkYard(display)
+  await checkCover(display)
   await checkCuratedSummary(display)
   assert.equal((await send('audit')).commands, 0)
   assert.deepEqual(faults, [])
@@ -2300,6 +2375,60 @@ async function checkLatePosters({ page, id, home, origin }) {
   await drawn([false, false, true, true])
   await page.unroute('**/assets/art/*', answer)
   await setPanelTime(page, null)
+}
+
+// A room's speaker shows the cover of what it plays, on its tile and in its sheet, from one request.
+async function checkCover({ page, id, home, origin, requests, bodies }) {
+  const reads = () => requests.filter(url => url.startsWith(origin + '/assets/art/'))
+  await id('nav-living-room').tap()
+  const tile = page.locator('.device-tile').filter({ has: id('entry-jukebox') })
+  const cover = tile.locator('img.art')
+  await cover.waitFor()
+  await cover.evaluate(img => img.decode())
+  const src = await cover.getAttribute('src')
+  assert.ok(src.startsWith('blob:' + origin + '/'))
+  const [picture, symbol] = await cover.evaluate(img => [img, img.closest('.symbol')].map(el => {
+    const { x, y, width, height } = el.getBoundingClientRect()
+    return [x, y, width, height].map(Math.round)
+  }))
+  assert.deepEqual(picture, symbol, 'the cover fills the round sign of the tile')
+  assert.match(await tile.innerText(), /Paper Sails · Test Artist/)
+  await id('entry-jukebox').tap()
+  const large = page.locator('.sleeve img.art')
+  await large.waitFor()
+  assert.equal(await large.getAttribute('src'), src)
+  const box = await large.boundingBox()
+  assert.ok(box.width === box.height && box.width >= 200, JSON.stringify(box))
+  // By its own name: a picture of Home that was still under way may be asked for again as the room opens.
+  const names = [...bodies.get('rooms/living-room').matchAll(/"art":"([^"]+)"/g)].map(([, name]) => name)
+  assert.equal(names.length, 1)
+  assert.equal(reads().filter(url => url.endsWith('/' + names[0])).length, 1, 'one picture, one request')
+  await id('back').tap()
+  await id('device-detail').waitFor({ state: 'hidden' })
+  const known = reads()
+  await page.locator('[data-testid="panel-room"]').getByRole('button', { name: 'Close room', exact: true }).tap()
+  await home()
+  assert.deepEqual(reads().slice(known.length).filter(url => known.includes(url)), [], "Home's pictures were kept")
+
+  // The first pictures of Home are still under way as the room opens, as many as are fetched at once. The gateway then
+  // refuses them. That holds up no cover, and Home, dimmed behind the room, asks for nothing.
+  const waiting = []
+  let opened = false
+  const slow = route => opened ? route.continue() : void waiting.push(route)
+  await page.route('**/assets/art/*', slow)
+  await page.goto(origin + '/')
+  await home()
+  while (waiting.length < 4) await page.waitForTimeout(50)
+  await id('nav-living-room').tap()
+  await tile.waitFor()
+  opened = true
+  const before = reads().length
+  await Promise.all(waiting.map(route => route.fulfill({ status: 503 })))
+  await cover.waitFor()
+  assert.deepEqual(reads().slice(before).map(url => url.split('/').at(-1)), names)
+  await page.unroute('**/assets/art/*', slow)
+  await page.locator('[data-testid="panel-room"]').getByRole('button', { name: 'Close room', exact: true }).tap()
+  await home()
 }
 
 // Reuse the artwork session so the initial Home request budget is exercised first.
@@ -2464,18 +2593,19 @@ async function checkViewerCalendar({ origin, page, id }, epoch) {
     })
   }
   const read = { url: endpoint, method: 'POST', epoch: String(epoch), payload: { name: 'calendar', body: { op: 'read' } } }
-  const bounds = ({ start, end }) => start && { start, end }
-  const month = route => route.fulfill({ json: {
-    start: '2028-02-01', end: '2028-03-01', today: '2028-02-01', ...bounds(route.request().postDataJSON().body),
+  const month = route => route.fulfill({ json: calendarPage({
+    ...(route.request().postDataJSON().body.view === 'week'
+      ? { view: 'week', start: '2028-02-27', end: '2028-03-05', label: 'Feb 27 – Mar 4, 2028', hours: hours(8, 21) }
+      : { start: '2028-02-01', end: '2028-03-01' }),
     calendars: [{
       source: 'family', label: 'Family', available: true, create: false, revision: null,
       events: [{
         title: 'Practice', start: '2028-02-29T17:30:00-05:00', end: '2028-02-29T18:30:00-05:00',
-        day: 'Tue, Feb 29, 2028', when: '5:30 PM – 6:30 PM', times: ['5:30pm', 'until 6:30pm'], rank: 1,
+        day: 'Tue, Feb 29, 2028', when: '5:30 PM – 6:30 PM', time: '5:30pm', place: ['73.08% 0% 19.23% 0%', 0.077], rank: 1,
         recurring: false, location: '', notes: '', edit: false, remove: false, revision: null,
       }],
     }],
-  } })
+  }) })
   page.on('request', record)
   await page.route(endpoint, month)
   try {
@@ -2500,24 +2630,27 @@ async function checkViewerCalendar({ origin, page, id }, epoch) {
     assert.equal(await writes.count(), 0)
     assert.equal(await id('calendar-editor').count(), 0)
     await browser.getByRole('button', { name: 'Back to month' }).tap()
+    assert.deepEqual(calls, [read], 'the details of a day use what is there')
+    // The week by the hour. A viewer has nothing to add, so an event and an empty hour both open the day.
     await id('calendar-week').tap()
-    await id('agenda').waitFor()
-    assert.equal(await page.locator('[data-testid^="agenda-day-"]').count(), 7)
-    assert.equal(await id('agenda-weather').count(), 7)
-    assert.match((await id('agenda-weather').allTextContents()).join(' '), /fog/i)
-    assert.equal(await id('agenda').getByText('Night walk', { exact: true }).count(), 1)
-    assert.equal(await id('agenda').getByText('Later in week', { exact: true }).count(), 2)
+    await browser.getByRole('heading', { name: 'Feb 27 – Mar 4, 2028' }).waitFor()
+    assert.equal(await browser.locator('[data-testid^="calendar-day-"]').count(), 7)
+    assert.equal(calls.pop().payload.body.view, 'week')
+    for (const target of ['5:30pm Practice', 'Tue, Feb 29, 2028, open']) {
+      await browser.getByRole('button', { name: target, exact: true }).tap()
+      await id('calendar-list').getByRole('heading', { name: 'Practice' }).waitFor()
+      assert.equal(await writes.count() + await id('calendar-editor').count(), 0)
+      await browser.getByRole('button', { name: 'Back to week' }).tap()
+    }
     await id('back').tap()
-    assert.deepEqual(calls, [read], 'day details and Week use local data')
+    assert.deepEqual(calls, [read])
     // A row on Home opens its own day, and asks for the month that has it.
     const row = id('group-calendar').locator('[data-day]').filter({ hasText: 'Late evening' })
     const day = await row.getAttribute('data-day')
     await row.tap()
     await id('calendar-list').waitFor()
     assert.equal(calls.length, 2)
-    const { start, end, ...rest } = calls.pop().payload.body
-    assert.deepEqual(rest, { op: 'read' })
-    assert.ok(start <= day.slice(0, 8) + '01' && day < end && (new Date(end) - new Date(start)) / 864e5 <= 42, 'the month of the tapped day')
+    assert.deepEqual(calls.pop().payload.body, { op: 'read', at: day }, 'the month of the tapped day')
     await id('back').tap()
   } finally {
     await page.unroute(endpoint, month)
@@ -2526,6 +2659,10 @@ async function checkViewerCalendar({ origin, page, id }, epoch) {
   await open()
   await id('agenda').getByText('Month unavailable. Showing this week.', { exact: true }).waitFor()
   assert.equal(await page.locator('[data-testid^="agenda-day-"]').count(), 7)
+  assert.equal(await id('agenda-weather').count(), 7)
+  assert.match((await id('agenda-weather').allTextContents()).join(' '), /fog/i)
+  assert.equal(await id('agenda').getByText('Night walk', { exact: true }).count(), 1)
+  assert.equal(await id('agenda').getByText('Later in week', { exact: true }).count(), 2)
   await id('back').tap()
   page.off('request', record)
   assert.deepEqual(calls, [read, read], 'each opening issues one viewer read and no card action')
@@ -3742,62 +3879,79 @@ async function checkWeek(display) {
 }
 
 
-// What a missing file does is mostly waiting, so these run side by side, each with a gateway and a display of its own.
-// The longest come first.
-const FILES = {
-  'a file that failed': checkFailedLoad,
-  'a file that never comes': checkSilentFile,
-  'a late file': checkLateFile,
-  'a lost sheet, 1920x1080': checkFailedSheet({ width: 1920, height: 1080 }),
-  'a lost sheet, 1280x720': checkFailedSheet({ width: 1280, height: 720 }),
-  'sheets that stay, 1 of 3': checkKeptSheets(0),
-  'sheets that stay, 2 of 3': checkKeptSheets(1),
-  'sheets that stay, 3 of 3': checkKeptSheets(2),
-  'a slow file': checkSlowFile,
-  'a lost room': checkFailedRoom,
+// The scenes of a part: what `withDisplay` takes after the browser. Each has a gateway and a display of its own and
+// shares nothing with another, so they can run side by side. The longest come first: then the workers end together.
+const VIEWS = {
+  'Home week, forecast, board, photos, notices, timers, schools and health': ['lan', checkWeek, true],
+  'covers and posters': ['lan', checkArtwork, 'art'],
+  'a desktop without touch': ['lan', checkDesktopDock, false, null, false],
+  'activation, 13 routes, updates, unavailable data, recovery, layout and sign-out': ['token', checkToken],
+  ...cameraScenes,
+  'Christmas': ['lan', checkDress],
 }
-async function checkFiles(browser, names = Object.keys(FILES)) {
-  const waiting = [...names], failed = []
-  await Promise.all(Array.from({ length: 4 }, async () => {
-    for (let name; (name = waiting.shift());) {
-      const start = now()
+// It compares times, so nothing may run beside it.
+const VIEWS_ALONE = { 'the file of a sheet': ['lan', checkSheetFile] }
+const FILES = {
+  'a file that failed': ['lan', checkFailedLoad],
+  'a file that never comes': ['lan', checkSilentFile],
+  'a late file': ['lan', checkLateFile],
+  'a lost sheet, 1920x1080': ['lan', checkFailedSheet({ width: 1920, height: 1080 })],
+  'a lost sheet, 1280x720': ['lan', checkFailedSheet({ width: 1280, height: 720 })],
+  'sheets that stay, 1 of 3': ['lan', checkKeptSheets(0)],
+  'sheets that stay, 2 of 3': ['lan', checkKeptSheets(1)],
+  'sheets that stay, 3 of 3': ['lan', checkKeptSheets(2)],
+  'a slow file': ['lan', checkSlowFile],
+  'a sheet that waits': ['lan', checkWaitingSheet],
+  'a lost room': ['lan', checkFailedRoom],
+}
+
+/** Each worker takes the next scene, and after them those of `alone` run one by one. A failed one stops no other, and in the end every one is named. */
+async function runScenes(browser, part, scenes, workers, alone = {}) {
+  const failed = []
+  const work = async (waiting) => {
+    for (let next; (next = waiting.shift());) {
+      const [name, scene] = next, start = now()
+      console.log(`${part}: ${name} …`) // A scene that hangs is named too.
       try {
-        await withDisplay(browser, 'lan', FILES[name])
-        console.log(`Files: ${name} passed in ${Math.round((now() - start) / 1000)} s`)
+        await withDisplay(browser, ...scene)
+        console.log(`${part}: ${name} passed in ${Math.round((now() - start) / 1000)} s`)
       } catch (error) {
-        console.error(`Files: ${name} failed.`, error)
+        console.error(`${part}: ${name} failed.`, error)
         failed.push(name)
       }
     }
-  }))
+  }
+  const waiting = Object.entries(scenes)
+  await Promise.all(Array.from({ length: workers }, () => work(waiting)))
+  await work(Object.entries(alone))
   assert.deepEqual(failed, [])
 }
 
-module.exports = { withDisplay, checkBoard, checkDoorTime, checkFiles, checkSheetFile }
+module.exports = { withDisplay, checkBoard, checkDoorTime }
 
-// CI runs `connected.cjs measured`, the timed LAN checks, and `connected.cjs views` on separate runners.
-// `connected.cjs files` follows the first, when nothing is measured any more. Without a name all of them run.
+// CI runs `connected.cjs measured`, the timed LAN checks, `connected.cjs sheets`, which opens and closes every sheet, and
+// `connected.cjs views`, everything else, on separate runners. `connected.cjs files` follows the first, when nothing is
+// measured any more. Without a name all of them run.
 const parts = {
-  views: async (browser) => {
-    await withDisplay(browser, 'token', checkToken)
-    console.log(
-      'Connected Panel passed activation, 13 routes, updates, unavailable data, recovery, layout and sign-out in Chromium',
-      browser.version(),
-    )
-    await withDisplay(browser, 'lan', checkDesktopDock, false, null, false)
-    await withDisplay(browser, 'lan', checkSheetFile)
-    await withDisplay(browser, 'lan', checkDress)
-    await withDisplay(browser, 'lan', checkArtwork, 'art')
-    await withDisplay(browser, 'lan', checkWeek, true)
-    await checkConnectedCameras(browser, withDisplay)
-    console.log('Home week, forecast, board preview, photo filter, notices, timers, schools and health passed')
-  },
+  views: browser => runScenes(browser, 'Views', VIEWS, 2, VIEWS_ALONE),
   measured: async (browser) => {
     await withDisplay(browser, 'lan', checkLan)
-    console.log('Connected Panel passed LAN admission, Home and room details, recovery and denial with simulated forwarding')
+    console.log('Connected Panel passed LAN admission, recovery and denial with simulated forwarding')
   },
-  files: browser => checkFiles(browser),
+  sheets: async (browser) => {
+    await withDisplay(browser, 'lan', checkSheets)
+    console.log('Connected Panel passed Home and room details, a shared address and every way to close a sheet')
+  },
+  // What a missing file does is mostly waiting.
+  files: browser => runScenes(browser, 'Files', FILES, 4),
 }
+
+// A scene that fails closes its page. A wait it had started but not come to fails then too, with nobody to take it, and
+// Node would end here: without the name of the scene and its fault, and in the middle of the one beside it.
+if (require.main === module) process.on('unhandledRejection', (error) => {
+  console.error('A wait that nobody took up failed.', error)
+  process.exitCode = 1
+})
 
 if (require.main === module) (async () => {
   const names = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(parts)

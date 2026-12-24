@@ -48,6 +48,7 @@ const ROOM_GESTURES = 'src/views/room-gestures.ts'
 const PRESS_SHIELD = 'src/views/press-shield.ts'
 const OPENING = 'src/core/opening.ts'
 const SHEET = 'src/views/sheet.ts'
+const FIRST_READ = 'src/core/first-read.ts'
 const timeGroup = "homeGroup==='timers'||homeGroup==='countdown'"
 const photoEditors = new Set(['src/views/PhotoSettings.svelte', 'src/views/PhotoPreferences.svelte', 'src/views/PhotoFilter.svelte'])
 const lazyDetails = new Map([
@@ -109,6 +110,13 @@ function previewStyle(file, owner, directive) {
     return directive === "style:left='{cursor%COLUMNS/COLUMNS*100}%'" ||
       directive === "style:top='{Math.floor(cursor/COLUMNS)/6*100}%'"
   }
+  // The hours of a week, the place of an event among them with its lines of text, and the line of the time now.
+  if (file === 'src/views/CalendarBrowser.svelte') {
+    return (classes(owner).includes('week') && directive === 'style:--hours={page.hours.length}') ||
+      (classes(owner).includes('entry') && directive === 'style:inset={choice.inset}') ||
+      (classes(owner).includes('two') && directive === 'style:-webkit-line-clamp={linesOf(choice)}') ||
+      (classes(owner).includes('now') && directive === 'style:top={page.now}')
+  }
   // The carousel moves whole slides and their track, by transform and translate alone.
   if (file === CAROUSEL && owner.name === 'span') {
     return (classes(owner).includes('deck-track') && directive === "style:transform='translateX({x*100}%)'") ||
@@ -124,10 +132,11 @@ function previewStyle(file, owner, directive) {
   if ((file === ALARM || file === TIMER_DETAIL) && owner.name === 'span') {
     return directive === `style:transform='scaleX({${file === ALARM ? 'facts.' : ''}share})'`
   }
-  // The place, sizes and colour kept with a countdown, as custom properties the stylesheet reads.
+  // The place, sizes and colour kept with a countdown, and the largest size for a title of its length, as custom
+  // properties the stylesheet reads.
   if (file === SCENES && owner.name === 'span' && classes(owner).includes('words')) {
     return ['style:--size={style?.size}', 'style:--title-size={style?.titleSize}', 'style:--y={style?.position}',
-      'style:--title-y={style?.titlePosition}', 'style:--time={style?.color}'].includes(directive)
+      'style:--title-y={style?.titlePosition}', 'style:--time={style?.color}', 'style:--most={most}'].includes(directive)
   }
   return false
 }
@@ -283,7 +292,7 @@ function loadsHomeDetail(tree, parents) {
     return guard && compact(guard.getText()) === 'if(!opening)return' && steps.some(step =>
       ts.isExpressionStatement(step) && compact(step.getText()).startsWith(
         "voidimport('./Detail.svelte').then(module=>{if(!active)return") &&
-      compact(step.getText()).includes('if(epoch!==$live.epoch)failed=trueelseDetail=module.default}'))
+      compact(step.getText()).includes('if(epoch!==$live.epoch)attempt+=1elseDetail=module.default}'))
   })
 }
 
@@ -303,6 +312,9 @@ const liveEpochs = new Map([
     'send(armed, entry, $live.epoch, choice?.action?.invoke)']],
   ['src/views/History.svelte', ['&& $live.requestedViewId === $live.viewId ? $live.epoch : null']],
   ['src/views/Diagnostics.svelte', ['${$live.epoch ?? ']],
+  // Keys of an open sheet (core/first-read.ts). They are replaced with the session, never moved to the next one.
+  ['src/views/SchoolDetail.svelte', ["return cardRequest<LunchAccess>('lunch', $keys.epoch, intent)"]],
+  ['src/views/MovieDetail.svelte', ['movieRequests(cardRequest, $keys.epoch, () =>']],
 ])
 function inspectEpochs(components, complain) {
   for (const [file, { source }] of components) {
@@ -957,6 +969,8 @@ function inspectTimers(scripts, components, report) {
           exception(file, 'room tile hold')
         } else if (knownTimeout && file === PRESS_SHIELD && openingShield(node, owner)) {
           exception(file, 'opening shield')
+        } else if (knownTimeout && file === FIRST_READ && name === 'later' && delayText === '1000+ms+Math.random()*1000') {
+          exception(file, 'first read again')
         } else if (knownTimeout && file === SHEET && sheetGone(node, owner)) {
           exception(file, 'sheet deadline')
         } else if (!(knownTimeout && file === CAMERA_DRIVER && cameraTimer(node, owner))) {

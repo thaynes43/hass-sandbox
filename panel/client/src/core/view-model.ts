@@ -1,3 +1,4 @@
+import type { KeyRow } from './device-keys.ts'
 import { LABELS } from './layout.ts'
 import { populatedShelves } from './movie-view.ts'
 import { isModel, type Model } from './protocol.ts'
@@ -139,7 +140,75 @@ export interface Countdown {
   art?: string
 }
 
+/** A track's length and the place in it, in seconds: where it stands, or the moment it would have begun. */
+export interface Track { of: number; at?: number; from?: number }
+
+export interface HealthResult {
+  name: string
+  state: 'ok' | 'critical' | 'warning' | 'degraded' | null
+  value: string | null
+  changed: string | null
+}
+
+export interface Repair {
+  status: 'idle' | 'pending' | 'in_progress' | 'success' | 'failed'
+  /** When a pending repair starts, in epoch seconds. */
+  due: number | null
+  /** The last attempt. */
+  last: string | null
+  auto: boolean
+  /** In minutes, like the three that bound it. */
+  delay: number
+  min: number
+  max: number
+  step: number
+  /** The controller's own words: how it goes, why it failed and when it tries again. */
+  says?: string | null
+  /** What it repairs one by one, as with the fans. Only where something happened. */
+  devices?: (Pick<Repair, 'status' | 'says'> & { name: string })[]
+}
+
+/** What the controller reports of one check. Its times are the home's wall time, to the second and with no zone. */
+export interface HealthReport {
+  checked: string | null
+  /** Both or neither. */
+  passing: number | null
+  total: number | null
+  clipped: boolean
+  results: HealthResult[]
+  /** The sign of a dependency. */
+  icon?: string
+  /** When the longest running fault began, in epoch seconds. */
+  since?: number
+  muted?: boolean
+  until?: string | null
+  /** Only where the controller can repair it now. */
+  repair?: Repair
+  /** The newest changes and notes, and how many there are in all. */
+  history?: { time: string; name: string; note?: string; before?: string; after?: string; seconds?: number | null }[]
+  alerts?: number
+}
+
+/**
+ * What a room device offers beyond its tile, whole and bounded as the gateway's `room_details` builds it.
+ * A thermostat's are others, also by this name: see `Details` in thermostat.ts.
+ */
+export interface DeviceDetails {
+  warmth?: { min: number; max: number; value?: number }
+  /** Empty while the light shows a white. */
+  color?: { hue?: number; saturation?: number }
+  /** A light that is on or off, and nothing between. */
+  plain?: true
+  position?: number
+  tilt?: number
+  muted?: boolean
+  /** Its volume goes one step at a time, and has no level. */
+  steps?: true
+  keys?: KeyRow[]
+}
+
 export interface Entry {
+  details?: DeviceDetails
   /** The row as the gateway sent it. A room's own files check any other field before they use it. */
   raw?: Model
   /** The gateway selects and names room readings. Neither field supplies a value. */
@@ -149,6 +218,8 @@ export interface Entry {
   roomOrder?: number
   roomSection?: string
   expectUnlocked?: true
+  /** The state of a door or a lock from before the link went. Nobody knows whether it still holds. */
+  gone?: true
   /** What this lock was asked to do and has not done yet, or that it failed. The gateway joins it. */
   pending?: 'locking' | 'unlocking' | 'error'
   /** The second way that a garage door may be sent from where it is, as the gateway says. */
@@ -189,6 +260,8 @@ export interface Entry {
   scheduleGlance?: readonly GlanceDay[]
   schoolCard?: SchoolCard
   scheduleCycle?: ScheduleCycle
+  /** How far a player's track is. Never on a stream. */
+  track?: Track
   /** When the publisher of a school sheet last wrote, in words. */
   schoolUpdated?: string
   /** The Board's display: 132 cells in row order. A cell is a character as written, or a to h for a colour. */
@@ -208,8 +281,7 @@ export interface Entry {
   attributes: Readonly<Record<string, AttributeValue>>
   /** The sole typed datetime in Home's Health group. Assigned on the view, outside the parse cache. */
   healthHeartbeat?: boolean
-  /** Validated by the on-demand Health view before any result is shown. */
-  healthReport?: unknown
+  healthReport?: HealthReport
 }
 
 /** The attributes a reading may carry. `attribute-rows.ts` names them for the details. */
@@ -250,7 +322,7 @@ const OTHERS = new Set(['countdown', 'lights', 'switches', 'sensors', 'covers', 
 /** What every row has, by example. */
 const ROW = { label: '', group: '', kind: '', attributes: {} }
 
-/** The parts of a row that Home draws without a look of its own, by example: a text, a list of rows with their texts. */
+/** The parts of a row that are drawn without a look of their own, by example: a text, a list of rows with their texts. */
 const PARTS: Model = {
   forecast: [{ date: '' }],
   notices: [{ text: '' }],
@@ -258,6 +330,8 @@ const PARTS: Model = {
   schoolCard: { rows: [{ when: '', title: '', text: '', icons: [''] }] },
   boardFrame: '',
   boardStatus: {},
+  details: {},
+  healthReport: { results: [{ name: '' }] },
 }
 
 const like = (value: unknown, part: unknown): boolean => Array.isArray(part)
@@ -324,7 +398,7 @@ export function calendarInstant(value: AttributeValue | undefined): number | nul
 /**
  * Reads a view's model into entries in key order. A sole Health datetime is the heartbeat.
  */
-export function readView(viewId: string | null, model: Model | null, cache: EntryCache = new WeakMap()): ViewData {
+export function readView(viewId: string | null, model: Model | null, cache: EntryCache = new WeakMap(), gone?: true): ViewData {
   if (viewId === null || model === null) return { ...EMPTY_VIEW, viewId }
   const entries: Entry[] = []
   const byGroup: Record<string, Entry[]> = {}
@@ -346,6 +420,7 @@ export function readView(viewId: string | null, model: Model | null, cache: Entr
       skipped += 1
       continue
     }
+    if (gone && accessState(entry)) entry = { ...entry, gone }
     entries.push(entry)
     ;(byGroup[entry.group] ??= []).push(entry)
   }
@@ -513,8 +588,7 @@ export function elapsed(ms: number): string {
 
 /** How long the oldest failing result has failed. The gateway sends its epoch second with a failing check only. */
 export function failingFor({ healthReport }: Entry, now: number): string {
-  const since = Number((healthReport as { since?: unknown } | undefined)?.since)
-  return since ? elapsed(now - since * 1000) : ''
+  return healthReport?.since ? elapsed(now - healthReport.since * 1000) : ''
 }
 
 function describeHeartbeat(label: string, state: string, now: number): Reading {
@@ -620,7 +694,7 @@ export function describe(entry: Entry, now: number): Reading {
     const { status } = access
     return {
       title: label,
-      value: kind === 'binary_sensor' ? words(status) : words(entry.pending ?? state),
+      value: (entry.gone ? 'Last known: ' : '') + words(kind === 'binary_sensor' ? status : entry.pending ?? state),
       detail: kind === 'cover' ? (percent(a.current_position) ?? '') : kind !== 'lock' ? ''
         : entry.pending ? `Still ${state}` : (message ?? ''),
       tone: status === 'locked' || status === 'closed' ? 'idle' : 'on',

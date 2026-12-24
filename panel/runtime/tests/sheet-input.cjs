@@ -6,11 +6,15 @@
 const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
 const { once } = require('node:events')
+const { setTimeout: delay } = require('node:timers/promises')
 const { createInterface } = require('node:readline')
 const { chromium } = require('playwright')
+const { calendarPage, hours } = require('./calendar-page.cjs')
+const { chosenAgain, installKeys } = require('./chosen-again.cjs')
 
 const hex = (letter, length = 24) => letter.repeat(length)
 const day = n => new Date(Date.now() + n * 864e5).toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
+const weekday = new Date(day(0)).getUTCDay()
 const frame = Array.from({ length: 132 }, (_, i) => i % 3 ? 'A' : ' ').join('')
 const style = { size: 50, titleSize: 24, color: '#ffd24a', position: 70, titlePosition: 8, shadow: true }
 const film = { key: hex('e'), category: 'in_theaters', title: 'Paper Birds', year: '2026', liked: true }
@@ -19,7 +23,7 @@ let model = {}
 // What the gateway's card actions would answer: enough for every field and button to be on show.
 const answers = {
   board: ({ op, category, page }) => op === 'library'
-    ? { category, page, pages: 3, items: [0, 1, 2].map(n => ({ item: hex('abc'[n]), name: `Saved item ${n}`, rating: n, frame, live: n === 2 })) }
+    ? { category, page, pages: 3, items: [0, 1, 2].map(n => ({ item: hex('abc'[n]), name: `Saved item ${n}`, rating: n, frame, words: { text: 'SAVED', border: '' }, live: null })) }
     : {
         board: { rev: hex('a'), source: 'clock', frame, sleeping: false, manual: false }, library: { message: 14, art: 9 },
         art: { token: hex('b'), subject: 'Winter trees', frame }, grants: ['send', 'message', 'art', 'library', 'schedule'],
@@ -36,8 +40,9 @@ const answers = {
   movie: ({ op }) => op === 'detail'
     ? { key: film.key, facts: { summary: 'A test screening.' }, showtimes: { note: '', days: [{ date: day(1), theaters: [{ name: 'Local cinema', times: ['6:15 PM'] }] }] } }
     : { titles: [film], hidden: [{ ...film, key: hex('f'), title: 'The Jetty', liked: false }], updated: null, actions: ['detail', 'like', 'dismiss', 'restore', 'refresh'] },
-  calendar: () => ({
-    start: `${day(0).slice(0, 8)}01`, end: day(31).slice(0, 8) + '01', today: day(0), into: [['family', 'Family'], ['tub', 'Hot tub']],
+  calendar: ({ view = 'month' } = {}) => calendarPage({
+    view, ...(view === 'week' ? { start: day(-weekday), end: day(7 - weekday), hours: hours(8, 21), label: 'This week' }
+      : { start: `${day(0).slice(0, 8)}01`, end: day(31).slice(0, 8) + '01' }), today: day(0), fresh: day(0), into: [['family', 'Family'], ['tub', 'Hot tub']],
     scopes: [['one', 'Only this one', 'Deletes this date only.', 'Delete this one', 'Changes this date only.'], ['future', 'This and later', 'Deletes the rest.', 'Delete this and later', 'Changes the rest.']],
     repeats: [['', 'Never'], ['WEEKLY', 'Weekly', 'weeks']], weekdays: ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'].map(name => [name, name]), ends: [['', 'Never'], ['until', 'On a date'], ['count', 'After']],
     calendars: [
@@ -132,6 +137,10 @@ function installProbe() {
   }
 }
 
+/** How long an answer takes while the chosen keys are tapped, and what asks for one without changing anything. */
+const ANSWER_MS = 150
+const READS = ['read', 'detail', 'library', 'month', 'settings']
+
 async function gesture(page, name, { x, y, kind }) {
   if (['click', 'pointerdown', 'pointerup'].includes(name)) return page.touchscreen.tap(x, y)
   if (name === 'contextmenu') return page.mouse.click(x, y, { button: 'right' })
@@ -150,11 +159,66 @@ async function gesture(page, name, { x, y, kind }) {
   if (name === 'change') await page.evaluate(() => document.activeElement?.blur())
 }
 
-async function run() {
+/**
+ * What a touch began on can leave the page before the finger does. The sheet still knows how the touch ended: the next
+ * tap works at once, and a pull neither stays halfway nor is forgotten. The touches are real ones.
+ */
+async function leftUnderTheFinger(page, id, button) {
+  const cdp = await page.context().newCDPSession(page)
+  const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x === undefined ? [] : [{ x, y }] })
+  const move = async (x, y, dx, dy) => { for (let part = 1; part <= 8; part += 1) await touch('touchMove', x + dx * part / 8, y + dy * part / 8) }
+  const card = id('calendar-list').locator('article'), back = page.locator('#calendar-return')
+  /** Opens today and puts the finger on the edge of its only card, which is free space of the sheet. */
+  async function press() {
+    await id(`calendar-day-${day(0)}`).tap()
+    await card.waitFor()
+    const box = await card.boundingBox(), at = [box.x + box.width - 8, box.y + 14]
+    await touch('touchStart', ...at)
+    return at
+  }
+  const shift = () => id('detail').evaluate(sheet => new DOMMatrixReadOnly(getComputedStyle(sheet).transform).m42)
+  try {
+    let at = await press()
+    // The last day of a month has no next one here.
+    await move(...at, await button('Next day').isEnabled() ? -260 : 260, 0)
+    // The finger rests before it lifts. Chromium takes a quick one for a fling, and the next tap for the end of that.
+    await page.waitForTimeout(150)
+    await touch('touchEnd')
+    await card.waitFor({ state: 'detached' })
+    await back.tap()
+    await back.waitFor({ state: 'detached' })
+
+    at = await press()
+    await move(...at, 0, 60)
+    assert.equal(await shift(), 60, 'the sheet follows the finger')
+    await card.evaluate(gone => gone.remove())
+    await move(at[0], at[1] + 60, 0, 40)
+    assert.equal(await shift(), 100, 'also without the card')
+    await touch('touchCancel')
+    assert.equal(await shift(), 0, 'a touch that is taken away puts the sheet back')
+    await back.tap()
+
+    at = await press()
+    await move(...at, 0, 60)
+    await card.evaluate(gone => gone.remove())
+    await move(at[0], at[1] + 60, 0, 200)
+    await touch('touchEnd')
+    await id('detail').waitFor({ state: 'detached' })
+  } finally {
+    await cdp.detach()
+  }
+}
+
+/**
+ * Opens every sheet and its parts. As it is, each kind of event is made on them. With `chosen`, on a gateway and in a
+ * browser of its own, what is chosen there already is tapped again, and the handlers do what they do.
+ */
+async function run(chosen) {
   const proc = spawn(process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python', ['panel/runtime/tests/browser_server.py'], {
     env: {
       PATH: process.env.PATH, HOME: process.env.HOME, PYTHONPATH: '.:panel/gateway', PANEL_ADMISSION: 'lan',
       PANEL_TEST_CONTROLS: '1', PANEL_TEST_WEEK: '1', PANEL_TEST_CAMERAS: '1', PANEL_CAMERA_STILLS: '1',
+      ...(chosen && { PANEL_ROOM_DETAILS: '1' }),
       ...(process.env.PANEL_TEST_DIST_DIR && { PANEL_TEST_DIST_DIR: process.env.PANEL_TEST_DIST_DIR }),
     },
     stdio: ['pipe', 'pipe', 'inherit'],
@@ -169,10 +233,11 @@ async function run() {
       viewport: { width: 1920, height: 1080 }, timezoneId: 'America/New_York',
     })
     await context.route(url => /^https?:$/.test(url.protocol) && url.origin !== origin, route => route.abort())
-    await context.addInitScript(installProbe)
+    await context.addInitScript(chosen ? installKeys : installProbe)
     const page = await context.newPage()
     page.setDefaultTimeout(6500)
     const faults = []
+    let sent = 0
     page.on('pageerror', error => faults.push(error.message))
     await page.routeWebSocket(/\/ws$/, socket => {
       const server = socket.connectToServer()
@@ -184,24 +249,36 @@ async function run() {
         socket.send(JSON.stringify(message))
       })
       socket.onMessage(text => {
-        if (JSON.parse(String(text)).type === 'command') faults.push('a gesture sent a command')
-        server.send(text)
+        const { type, requestId } = JSON.parse(String(text))
+        if (type !== 'command') return server.send(text)
+        if (!chosen) return faults.push('a gesture sent a command')
+        sent++
+        setTimeout(() => socket.send(JSON.stringify({ type: 'result', requestId, status: 'rejected' })), ANSWER_MS)
       })
     })
+    /** A second tap falls before the answer to the first. */
+    async function answered(route, reads, answer) {
+      if (chosen && !reads) sent++
+      if (chosen) await delay(ANSWER_MS)
+      return route.fulfill(answer)
+    }
     await page.route('**/assets/card-actions', route => {
       const { name, body } = route.request().postDataJSON()
-      return route.fulfill(answers[name] ? { json: answers[name](body) } : { status: 403, body: '' })
+      return answered(route, READS.includes(body.op), answers[name] ? { json: answers[name](body) } : { status: 403, body: '' })
     })
-    await page.route('**/assets/photo-settings', route => route.fulfill({ json: photos }))
+    await page.route('**/assets/photo-settings', route => answered(route, !route.request().postDataJSON()?.op, { json: photos }))
     await page.route('**/assets/calendar-view', route => route.fulfill({ json: answers.calendar() }))
 
     const id = name => page.getByTestId(name)
     const button = name => page.getByRole('button', { name, exact: true })
     const heard = new Map(), covered = [], failed = []
     let atRoot
+    const again = chosen && chosenAgain(page, () => sent)
+    const press = key => again ? again.open(key) : key.tap()
     /** Makes every kind of event that the controls of this scope wait for. */
-    async function exercise(scene, scope) {
+    async function exercise(scene, scope, walked) {
       await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+      if (again) return again.walk(scene, scope, walked)
       const names = await page.evaluate(scope => window.__probe.names(scope), scope)
       for (const name of names) {
         const place = await page.evaluate(([scope, name]) => window.__probe.take(scope, name), [scope, name])
@@ -218,6 +295,7 @@ async function run() {
       await page.goto('about:blank')
       await page.goto(`${origin}/`)
       await id('group-weather').waitFor()
+      if (chosen) return
       const names = await page.evaluate(() => window.__probe.root())
       assert.deepEqual(names, atRoot ??= names)
     }
@@ -247,29 +325,72 @@ async function run() {
       music: () => id('music-glance').locator('.track'),
     }
     await fresh()
-    await exercise('Home', '[data-testid="panel-home"]')
+    const cards = await page.locator('[data-testid="panel-home"] [data-slot^="home."]').evaluateAll(cards => cards.map(card => card.dataset.slot.slice(5)))
+    assert.ok(cards.length, 'the cards of Home are found')
+    assert.deepEqual(cards.filter(card => !sheets.some(([group]) => group === card)), [], 'the sheet of every card is opened here')
+    await exercise('Home', chosen ? 'body' : '[data-testid="panel-home"]') // with the keys around it
     for (const [group, ...parts] of sheets) {
-      await fresh()
-      await (opens[group]?.() ?? id(`group-${group}`)).tap()
-      await id('detail').waitFor()
+      const show = async () => {
+        await fresh()
+        await press(opens[group]?.() ?? id(`group-${group}`))
+        await id('detail').waitFor()
+      }
+      await show()
+      const opened = [], walked = new Set()
       for (const [name, open] of [['', () => {}], ...parts]) {
         const scene = `${group} ${name}`.trim()
         try {
           await open()
+          opened.push(open)
           await page.waitForTimeout(300)
-          await exercise(scene, '[data-testid="detail"]')
+          if (await exercise(scene, '[data-testid="detail"]', walked) && opened.length <= parts.length) {
+            // It stands at other dates now. The next part starts from where this one did.
+            await show()
+            for (const open of opened) await open()
+          }
         } catch (error) {
           failed.push(`${scene}: ${error.message.split('\n')[0]}`)
           break
         }
       }
     }
-    for (const room of ['kitchen-dining', 'front-yard']) {
+    for (const room of chosen ? [] : ['kitchen-dining', 'front-yard']) {
       await fresh()
       await id(`nav-${room}`).tap()
       await id('room-scroll').waitFor()
       await exercise(room, '[data-testid="panel-room"]')
     }
+    if (again) {
+      // The rooms with the keys around them, and the pages of their devices.
+      const { shade, media, detailed } = controls
+      for (const [room, ...devices] of [['kitchen-dining', shade.key, media.key], ['primary', detailed.shade, detailed.tv], ['front-yard']]) {
+        for (const device of ['', ...devices]) {
+          await fresh()
+          await press(id(`nav-${room}`))
+          await id('room-scroll').waitFor()
+          if (device) await press(id(`entry-${device}`))
+          await exercise(`${room} ${device && await id('device-detail').getAttribute('data-kind')}`.trim(), device ? '[data-testid="detail"]' : 'body')
+        }
+      }
+      // Where the first tap ends something, another key comes back under the finger.
+      await fresh()
+      await id('arrange').tap()
+      await again.leave(id('arrange'))
+      for (const end of ['room-edit-save', 'room-edit-cancel']) {
+        await fresh()
+        await press(id('nav-primary'))
+        await id('room-arrange').tap()
+        await again.leave(id(end))
+      }
+      await fresh()
+      await id('theme-open').tap()
+      await exercise('theme', '[data-testid="theme"]')
+      console.log(`${again.tapped()} taps on what was chosen already\n${again.found.join('\n')}`)
+      return assert.deepEqual([...failed, ...again.failed, ...faults], [])
+    }
+    await fresh()
+    await opens.calendar().tap()
+    await leftUnderTheFinger(page, id, button)
     for (const [name, scenes] of [...heard].sort()) console.log(name.padEnd(12), scenes.length, scenes.join(', '))
     console.log('at the root ', atRoot.join(', '))
     if (covered.length) console.log('no control within reach:', covered.join(', '))
@@ -287,4 +408,7 @@ async function run() {
   }
 }
 
-run().catch(error => { console.error(error); process.exitCode = 1 })
+// Each on its own, so they can run side by side. A name runs one alone.
+const passes = { events: false, chosen: true }
+void Promise.all(Object.entries(passes).filter(([name]) => (process.argv[2] ?? name) === name)
+  .map(([name, chosen]) => run(chosen).catch(error => { console.error(name, error); process.exitCode = 1 })))

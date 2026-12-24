@@ -1,6 +1,8 @@
 // Exercise the built Home sheets against synthetic replies. The same-origin
 // session, snapshot, projected readings and touch gestures are real.
 const assert = require('node:assert/strict')
+const { legible } = require('./legible.cjs')
+const { calendarPage, hours } = require('./calendar-page.cjs')
 
 const endpoint = '**/assets/card-actions'
 const musicRoot = 'https://music.test/'
@@ -88,16 +90,31 @@ async function board(wall) {
   const { id } = wall
   const rev = 'a'.repeat(24)
   const frame = ' '.repeat(53) + 'TEST' + ' '.repeat(75)
-  let sent = false
-  await checkCard(wall, 'board', 'board', body => {
+  const kept = { item: 'e'.repeat(24), name: 'Synthetic load', by: 'Guest', rating: 3, note: 'Synthetic', frame,
+    words: { text: 'Load [Synthetic load]', border: '' }, live: { every: 5, values: [['Synthetic load', '42%']], note: 'Synthetic live values.' } }
+  const drawn = { ...kept, item: 'd'.repeat(24), name: 'Synthetic sun', frame: 'a' + ' '.repeat(131), words: null, live: null }
+  let sent = 0
+  let away = false
+  let typed
+  let seen = true
+  await checkCard(wall, 'board', 'board', async body => {
     if (body.op === 'send') {
-      sent = true
+      if (away) return 503
+      sent++
       return { requested: true }
     }
+    if (body.op === 'edit' || body.op === 'save') return { requested: true }
+    if (body.op === 'saved') return { saved: seen }
+    if (body.op === 'library') return { page: 0, pages: 1, items: [body.category === 'art' ? drawn : kept], filters: [] }
+    if (body.op === 'readings') {
+      if (body.key === '[Synthetic load]') await typed
+      return body.key === '[Synthetic load]' ? { before: body.before + body.key, after: body.after, values: [['Synthetic load', '42%']] }
+        : { rows: body.key ? [['', '‹ All', 'Synthetic room'], ['[Synthetic load]', 'Synthetic load', '42%']] : [['Synthetic room', 'Synthetic room', '1']] }
+    }
     return {
-      board: { rev: sent ? 'b'.repeat(24) : rev, source: sent ? 'user' : 'clock',
+      board: { rev: 'abc'[sent].repeat(24), source: sent ? 'user' : 'clock',
         frame: sent ? frame : ' '.repeat(132), sleeping: false, manual: sent },
-      grants: ['send', 'schedule'], creators: [],
+      grants: ['send', 'schedule', 'library'], creators: ['Guest'], library: { message: 1, art: 0 },
       autos: [{ auto: 'rotation', name: 'Synthetic rotation', about: 'Shows events in turn.', frame: null, rev, on: false, settings: { rotation_floor_minutes: 5 },
         fields: [{ key: 'rotation_floor_minutes', label: 'Least time per event', min: 1, max: 60, unit: 'min' }] }],
     }
@@ -114,11 +131,96 @@ async function board(wall) {
     const submit = button(id('board-compose'), 'Send to board')
     assert.ok(await submit.isDisabled(), 'an empty frame cannot be sent')
     await id('board-text').fill('Test')
+    const [sheet, picture] = await Promise.all([id('board-compose'), id('board-preview').getByTestId('board-frame')].map(part => part.boundingBox()))
+    assert.ok(picture.width > sheet.width * .7, `the preview takes the room there is, not ${picture.width} of ${sheet.width}`)
     await button(id('board-compose'), '5 min').tap()
     await submit.tap()
     await id('board-note').getByText('The controller is now showing it.').waitFor()
     assert.deepEqual(calls().filter(body => body.op !== 'read'), [{ op: 'send', rev, frame, minutes: 5, stay: false }])
     assert.deepEqual(calls().at(-1), read, 'the controller must report the new frame')
+    // A live value goes in where the cursor is, and the message says what it is made of.
+    await id('board-text').fill('Loa')
+    await button(id('board-studio'), 'Live value').tap()
+    await id('board-readings').getByRole('button', { name: 'Synthetic room' }).tap()
+    // A letter typed before the answer is there stays, and the value goes behind it.
+    let goOn
+    typed = new Promise(resolve => { goOn = resolve })
+    const asked = wall.page.waitForRequest(request => request.postDataJSON()?.body?.key === '[Synthetic load]')
+    await id('board-readings').getByRole('button', { name: 'Synthetic load' }).tap()
+    await asked
+    await id('board-text').fill('Load')
+    goOn()
+    await wall.page.waitForFunction(() => document.querySelector('[data-testid=board-text]').value === 'Load[Synthetic load]')
+    // A value whose unit nobody knows now is not written. The sheet says what to do, and the message stays.
+    away = true
+    await submit.tap()
+    await id('board-note').getByText('The board or a live value is not reporting. Try again later, or take the value out.').waitFor()
+    away = false
+    assert.equal(await id('board-text').inputValue(), 'Load[Synthetic load]')
+    const going = wall.page.waitForRequest(request => request.postDataJSON()?.body?.op === 'send')
+    await submit.tap()
+    const alive = (await going).postDataJSON().body
+    assert.deepEqual(alive.live, { text: 'Load[Synthetic load]', every: 5 })
+    assert.equal(alive.frame.trim(), 'LOAD42%', 'the cells show the value of now')
+    // A saved message keeps its live values through a change, and loses them only when the change takes them out: then it names none.
+    for (const [words, live] of [['Now [Synthetic load]', { text: 'Now [Synthetic load]', every: 5 }], ['Plain'], ['Load 42%']]) {
+      await button(id('board-tabs'), 'Library').tap()
+      await id('board-library').getByRole('button', { name: 'Synthetic load' }).tap()
+      await button(id('board-studio'), 'Edit').tap()
+      await id('board-text').fill(words)
+      const change = wall.page.waitForRequest(request => request.postDataJSON()?.body?.op === 'edit')
+      await button(id('board-compose'), 'Change library item').tap()
+      const { item, live: said, name, frame: cells } = (await change).postDataJSON().body
+      assert.deepEqual({ item, live: said, name }, { item: kept.item, live, name: kept.name })
+      assert.equal(cells?.length, 132, 'without cells the change would keep the live values: ' + words)
+      await id('board-note').getByText('Library item changed.').waitFor()
+    }
+    // A save closes its own form when it ends, not one that was opened since, and each form has a name of its own.
+    const compose = id('board-compose')
+    const naming = compose.getByPlaceholder('Name')
+    seen = false
+    await button(compose, 'Save…').tap()
+    await naming.fill('Synthetic words')
+    // It is sent, and the library does not have it yet: meanwhile everything else can be used.
+    const slow = wall.page.waitForRequest(request => request.postDataJSON()?.body?.op === 'saved')
+    await button(compose, 'Save to library').tap()
+    await slow
+    await button(id('board-tabs'), 'Library').tap()
+    await id('board-library').getByRole('button', { name: 'Synthetic load' }).tap()
+    await button(id('board-studio'), 'Edit').tap()
+    assert.equal(await naming.inputValue(), kept.name)
+    await naming.fill('Synthetic change')
+    seen = true
+    await id('board-note').getByText('Saved to the library.').waitFor()
+    assert.equal(await naming.inputValue(), 'Synthetic change', 'the form that was opened during the save')
+    await button(id('board-tabs'), 'Artwork').tap()
+    await drawing.tap({ position: { x: 8, y: 8 } })
+    await button(compose, 'Save…').tap()
+    assert.equal(await naming.inputValue(), '', 'a drawing does not start with the name of a message')
+    await naming.fill('Synthetic art')
+    await button(id('board-tabs'), 'Message').tap()
+    assert.equal(await naming.inputValue(), 'Synthetic change', 'a name for a drawing never renames a message')
+    await button(id('board-tabs'), 'Artwork').tap()
+    await button(compose, 'Save to library').tap()
+    await id('board-note').getByText('Saved to the library.').waitFor()
+    assert.equal(await naming.count(), 0, 'the saved form is closed')
+    await button(id('board-tabs'), 'Message').tap()
+    await compose.getByText('Changes “Synthetic load” in the library').waitFor()
+    assert.equal(await naming.inputValue(), 'Synthetic change')
+    // Another item can be changed on its own tab meanwhile. Then each is saved as what it is.
+    await button(id('board-tabs'), 'Library').tap()
+    await id('board-studio').getByRole('group', { name: 'Library', exact: true }).getByRole('button', { name: 'Artwork' }).tap()
+    await id('board-library').getByRole('button', { name: drawn.name }).tap()
+    await button(id('board-studio'), 'Edit').tap()
+    await compose.getByText('Changes “Synthetic sun” in the library').waitFor()
+    for (const [tab, item, name] of [['Message', kept.item, 'Synthetic change'], ['Artwork', drawn.item, drawn.name]]) {
+      await button(id('board-tabs'), tab).tap()
+      const change = wall.page.waitForRequest(request => /^(edit|save)$/.test(request.postDataJSON()?.body?.op))
+      await button(compose, 'Change library item').tap()
+      const { op, item: which, name: called } = (await change).postDataJSON().body
+      assert.deepEqual({ op, which, called }, { op: 'edit', which: item, called: name })
+      await id('board-note').getByText('Library item changed.').waitFor()
+    }
     // The settings of an automation can be numbers alone. A changed one is not lost to a swipe either.
     await button(id('board-tabs'), 'Automations').tap()
     const automations = id('board-automations')
@@ -127,6 +229,39 @@ async function board(wall) {
     await floor.fill('9')
     await flickKeeps(wall, floor, '9', 'a changed automation is kept')
     await button(automations, 'Discard changes').tap()
+  })
+}
+
+/** A tap on the list that is shown already never empties it: it goes back to the first page, and the filter stays. */
+async function shelves(wall) {
+  const { id } = wall
+  await checkCard(wall, 'board', 'board', body => body.op === 'library'
+    ? { page: body.page, pages: 2, items: [{ item: 'e'.repeat(24), name: `Synthetic ${body.category} ${body.page + 1} ${body.creator || 'Everyone'}`, by: 'Guest', rating: 3, note: '', frame: null, live: null }],
+      filters: [{ key: 'creator', label: 'Creator', value: body.creator, options: [['', 'Everyone'], ['Guest', 'Guest']] }] }
+    : { board: { rev: 'a'.repeat(24), source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false },
+      grants: ['library'], creators: ['Guest'], library: { message: 2, art: 2 }, autos: [] }, async calls => {
+    await button(id('board-tabs'), 'Library').tap()
+    const studio = id('board-studio'), items = id('board-library').getByRole('button')
+    for (const [name, category] of [['Artwork', 'art'], ['Messages', 'message']]) {
+      const chosen = studio.getByRole('group', { name: 'Library', exact: true }).getByRole('button', { name })
+      await chosen.tap()
+      for (const creator of ['', 'Guest']) {
+        await studio.getByLabel('Creator', { exact: true }).selectOption(creator)
+        const first = items.filter({ hasText: `Synthetic ${category} 1 ${creator || 'Everyone'}` })
+        await first.waitFor()
+        await chosen.tap()
+        assert.equal(await first.count(), 1, `${name} stays, with the filter “${creator}”`)
+        await button(studio, 'Next').tap()
+        await items.filter({ hasText: `Synthetic ${category} 2` }).waitFor()
+        await chosen.tap()
+        await first.waitFor()
+        const { page, creator: by } = calls().at(-1)
+        assert.deepEqual({ page, by }, { page: 0, by: creator })
+        assert.equal(await studio.getByLabel('Creator', { exact: true }).inputValue(), creator)
+      }
+      await studio.getByLabel('Creator', { exact: true }).selectOption('')
+      await items.filter({ hasText: `Synthetic ${category} 1 Everyone` }).waitFor()
+    }
   })
 }
 
@@ -189,7 +324,8 @@ async function countdown(wall) {
     assert.ok(await save.isDisabled())
     assert.deepEqual(calls(), [read, read, { op: 'interval', revision, seconds: 31 }, read])
   })
-  await checkCard(wall, 'countdown', 'timers', () => 503, async () => {
+  // Refused for good. A read that only fails is asked again: see sheet-return.cjs.
+  await checkCard(wall, 'countdown', 'timers', () => 403, async () => {
     await id('countdown-detail').waitFor()
     await id('countdown-manage').waitFor({ state: 'detached' })
   })
@@ -631,8 +767,8 @@ async function lunch(wall, send) {
     await part('week').waitFor()
     assert.ok(await settings.isEnabled())
     await button(sheet, 'West').tap()
-    // Only a refused look takes the controls away.
-    sent.push(more(), read)
+    // Only a refused look takes the controls away. Without them the sheet asks for itself, and a second no ends it.
+    sent.push(more(), read, read)
     refused = true
     await newer.tap()
     await answer(504)
@@ -642,13 +778,16 @@ async function lunch(wall, send) {
   })
 }
 
+/** Close shares a row with the month, the week and the day. It must take a tap in every view. */
+const closeReachable = ({ id }) => id('detail').getByTestId('back').tap({ trial: true })
+
 async function calendar(wall) {
   const { id, page } = wall
   const bounds = { start: '2028-01-30', end: '2028-03-05' }
   const revision = 'b'.repeat(32)
   const event = {
     title: 'Family picnic', location: 'Park', notes: '', start: '2028-02-29', end: '2028-03-01', day: 'Tue, Feb 29, 2028', when: 'All day',
-    times: ['', ''], rank: 0, recurring: true, repeat: 'Every week', rule: 'WEEKLY 1   ', revision, edit: true, remove: true,
+    rank: 0, recurring: true, repeat: 'Every week', rule: 'WEEKLY 1   ', revision, edit: true, remove: true,
   }
   // The gateway answers in words, whether it was saved or not.
   const unseen = 'Not confirmed. It was sent and may still appear. Trying again only checks.'
@@ -658,8 +797,20 @@ async function calendar(wall) {
     { confirmed: false, open: true, text: unseen }, { confirmed: false, text: refusal }, { confirmed: true, text: 'Event saved.' },
     { confirmed: false, text: 'Not saved. The calendar changed.' }, { confirmed: true, text: 'Deleted.' },
   ]
+  // Two short classes one after the other, two at once, and more whole days than a day of the week has room for.
+  const class_ = (title, from, to, ...place) => ({
+    ...event, title, start: `2028-03-01T${from}:00-05:00`, end: `2028-03-01T${to}:00-05:00`, when: `${from} – ${to}`, time: from, recurring: false, place,
+  })
+  const timed = [
+    class_('Swim', '09:00', '09:15', '7.69% 0% 88.46% 0%', 0.038), class_('Judo', '09:30', '10:00', '11.54% 0% 84.62% 0%', 0.038),
+    class_('Piano', '14:00', '16:00', '46.15% 50% 38.46% 0%', 0.154), class_('Chess', '15:00', '16:00', '53.85% 0% 38.46% 50%', 0.077),
+    ...['Trip', 'Fair', 'Camp', 'Half term'].map(title => ({ ...event, title, start: '2028-03-02', end: '2028-03-03' })),
+  ]
+  // A hidden calendar has no places over the hours.
+  const placed = hidden => hidden.includes('family') ? timed.map(({ place, ...rest }) => rest) : timed
   let saved = false
   let lost = false
+  let held
   // Held back until the row beside the month was measured while it loads.
   let first
   const measured = new Promise(resolve => first = resolve)
@@ -674,8 +825,11 @@ async function calendar(wall) {
       lost = false
       return 503
     }
-    return {
-      ...bounds, today: '2028-02-01', into: [['family', 'Family'], ['tub', 'Hot tub']],
+    const week = body.view === 'week'
+    await held
+    return calendarPage({
+      ...(week ? { view: 'week', start: '2028-02-27', end: '2028-03-05', label: 'Feb 27 – Mar 4, 2028', hours: hours(8, 21) } : bounds),
+      into: [['family', 'Family'], ['tub', 'Hot tub']],
       scopes: [
         ['one', 'Only this date', 'Delete only this date?', 'Delete this date', 'Only this date changes.'],
         ['future', 'This and later', 'Delete this date and all later ones?', 'Delete this and later', 'Earlier dates stay.'],
@@ -683,10 +837,10 @@ async function calendar(wall) {
       repeats: [['', 'Never'], ['WEEKLY', 'Weekly', 'weeks']], weekdays: ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'].map(day => [day, day]),
       ends: [['', 'Never'], ['count', 'After a number']],
       calendars: [
-        { source: 'family', label: 'Family', available: true, create: true, revision, replaces, events: saved ? [event] : [] },
+        { source: 'family', label: 'Family', available: true, create: true, revision, replaces, events: week ? placed(body.hidden) : saved ? [event] : [] },
         { source: 'tub', label: 'Hot tub', available: true, create: true, revision, events: [] },
       ],
-    }
+    })
   }, async calls => {
     const browser = id('calendar-browser')
     const editor = id('calendar-editor')
@@ -701,15 +855,13 @@ async function calendar(wall) {
     await button(browser, 'Hot tub').waitFor()
     assert.deepEqual(await row(), loading, 'the answer moves no button')
     assert.deepEqual(calls(), [read], 'opening the Home calendar loads the month directly')
-    // Close shares a row with the month and the day. It must take a tap in every view.
-    const closeReachable = () => id('detail').getByTestId('back').tap({ trial: true })
-    await closeReachable()
+    await closeReachable({ id })
     await button(browser, '+ Add event').tap()
     assert.equal(await editor.getByLabel('Start date', { exact: true }).inputValue(), '2028-02-01', 'an event can start from the month')
-    await closeReachable()
+    await closeReachable({ id })
     await button(editor, 'Cancel').tap()
     await id('calendar-day-2028-02-29').tap()
-    await closeReachable()
+    await closeReachable({ id })
     await button(browser, '+ Add event').tap()
     assert.equal(await editor.getByLabel('Start date', { exact: true }).inputValue(), '2028-02-29', 'an event starts on the open day')
     assert.ok(await id('calendar-submit').isDisabled(), 'an untitled event is incomplete')
@@ -749,7 +901,8 @@ async function calendar(wall) {
     }
     await id('calendar-submit').tap()
     await browser.getByText('Event saved.', { exact: true }).waitFor()
-    assert.deepEqual(calls().slice(3), [add, { ...read, ...bounds }])
+    const february = { ...read, view: 'month', at: '2028-02-01' }
+    assert.deepEqual(calls().slice(3), [add, february])
     await id('calendar-list').getByText('Family picnic', { exact: true }).tap()
     await button(editor, 'Delete…').tap()
     await editor.getByRole('alert').getByText('Delete only this date? This cannot be undone.').waitFor()
@@ -777,11 +930,29 @@ async function calendar(wall) {
     await button(editor, 'Cancel').tap()
     await button(editor, 'Back to dates').tap()
     await browser.getByText(/Could not load these dates/).waitFor()
-    assert.deepEqual(calls().slice(6), [{ ...read, ...bounds }])
+    assert.deepEqual(calls().slice(6), [february])
     await button(browser, 'Next').tap()
     await id('calendar-day-2028-02-29').waitFor()
-    assert.deepEqual(calls().slice(7), [{ ...read, start: '2028-02-27', end: '2028-04-02' }])
+    assert.deepEqual(calls().slice(7), [{ ...february, go: 1 }])
     assert.equal(await browser.getByText(/Not saved/).count(), 0)
+    await calendarWeek(wall)
+    // Off, on, off and on again before the first answer. One more read then lays the hours out for what is chosen.
+    const before = calls().length
+    let answer
+    held = new Promise(resolve => answer = resolve)
+    const reads = family => request => request.postDataJSON()?.body?.hidden?.includes('family') === !family
+    const hidden = page.waitForRequest(reads(false))
+    await button(browser, 'Family').tap()
+    await hidden
+    const shown = page.waitForResponse(response => reads(true)(response.request()))
+    for (let tap = 0; tap < 3; tap++) await button(browser, 'Family').tap()
+    answer()
+    await shown
+    await browser.locator('.slots').getByText('Swim').waitFor()
+    assert.equal(calls().length, before + 2)
+    assert.equal(await browser.getByText(/Calendar unavailable/).count(), 0, 'only the last tap asks')
+    await button(browser, 'Month').tap()
+    await id('calendar-day-2028-02-01').waitFor()
     // The handle still closes, with a field open too. Without one, free space does as well.
     await button(browser, '+ Add event').tap()
     await title.waitFor()
@@ -792,6 +963,193 @@ async function calendar(wall) {
       await page.locator('.sheet-exit').waitFor({ state: 'detached' })
     }
   })
+}
+
+/** The week by the hour, with taps on the glass where a finger lands. */
+async function calendarWeek({ id, page }) {
+  const browser = id('calendar-browser')
+  const editor = id('calendar-editor')
+  const field = name => editor.getByLabel(name).inputValue()
+  await button(browser, 'Week').tap()
+  await browser.getByRole('heading', { name: 'Feb 27 – Mar 4, 2028' }).waitFor()
+  await closeReachable({ id })
+  const spots = await browser.locator('.week').evaluate(week => {
+    const box = element => element.getBoundingClientRect()
+    const event = title => box([...week.querySelectorAll('.entry')].find(entry => entry.innerText.includes(title)))
+    const middle = rect => [rect.x + rect.width / 2, rect.y + rect.height / 2]
+    const [swim, judo, piano, chess] = ['Swim', 'Judo', 'Piano', 'Chess'].map(event)
+    const day = box(week.querySelectorAll('.slots')[3])
+    const hour = at => day.y + day.height * (at - 8) / 13
+    const at = (rect, from, to) => Math.abs(rect.top - hour(from)) < 4 && Math.abs(rect.bottom - hour(to)) < 4
+    // A quarter past eleven, in an empty hour. The short class can also be hit a little above it.
+    return {
+      Swim: middle(swim), Judo: middle(judo), Chess: middle(chess), above: [swim.x + 20, swim.y - 8], eleven: [day.x + day.width / 2, day.y + day.height * 3.25 / 13],
+      // Each stands at its time and is as long as it lasts, a quarter of an hour as half an hour. Two at once share the day.
+      placed: at(swim, 9, 9.5) && at(judo, 9.5, 10) && at(piano, 14, 16) && at(chess, 15, 16) && swim.width > day.width * .9,
+      apart: piano.right <= chess.x && piano.width > day.width * .45 && chess.width > day.width * .45, target: box(week.querySelector('.day')).height,
+    }
+  })
+  assert.ok(spots.placed && spots.apart && spots.target >= 47.5, JSON.stringify(spots))
+  for (const [spot, title] of [['Swim', 'Swim'], ['above', 'Swim'], ['Judo', 'Judo'], ['Chess', 'Chess']]) {
+    await page.touchscreen.tap(...spots[spot])
+    await editor.getByRole('heading', { name: title, exact: true }).waitFor()
+    await button(editor, 'Back to dates').tap()
+  }
+  await page.touchscreen.tap(...spots.eleven)
+  await editor.getByRole('heading', { name: 'Add event', exact: true }).waitFor()
+  assert.deepEqual([await field('Start date'), await field(/^Start time/), await field(/^End time/)], ['2028-03-01', '11:00', '12:00'], 'a new event starts in the tapped hour')
+  await button(editor, 'Cancel').tap()
+  // What does not fit is counted, and the count opens the day.
+  await button(browser, '+2 more').tap()
+  await id('calendar-list').getByText('Half term', { exact: true }).waitFor()
+  assert.equal(await id('calendar-list').getByRole('article').count(), 4)
+  await button(browser, 'Back to week').tap()
+  await id('calendar-day-2028-02-29').tap()
+  await browser.getByRole('heading', { name: 'Tue, Feb 29, 2028' }).waitFor()
+  await button(browser, 'Back to week').tap()
+}
+
+/** A lost connection, as at a rollout. The sheet and a form stay, and nothing goes out by itself. */
+async function calendarBreak({ context, id, observed, page }, spectator, send) {
+  const days = { view: 'month', at: '2028-02-01' }
+  const month = calendarPage({
+    start: '2028-01-30', end: '2028-03-05', scopes: [], repeats: [['', 'Never']], weekdays: [], ends: [],
+    calendars: [{ source: 'family', label: 'Family', available: true, create: true, revision: null, events: [] }],
+  })
+  const calls = []
+  let cuts = 0
+  let other = 0
+  /** The gateway lets go of every display. The other one is back before the next time, so both lose as many links. */
+  const cut = async () => {
+    await spectator.observed.wait('received', ({ type, available, epoch }) => type === 'snapshot' && available && epoch > other, 'the other display is back')
+    other = spectator.observed.current().epoch
+    cuts++
+    await context.setOffline(true)
+    await send('disconnect')
+  }
+  let answer = () => ({ status: 503, body: '' })
+  const intercept = async route => {
+    const { name, body } = route.request().postDataJSON()
+    if (name !== 'calendar') return route.fulfill({ json: { players: [] } })
+    calls.push([Number(route.request().headers()['x-panel-epoch']), body])
+    await route.fulfill(await answer())
+  }
+  const editor = id('calendar-editor')
+  const title = editor.getByLabel('Title', { exact: true })
+  const save = id('calendar-submit')
+  const waiting = editor.getByText('Waiting for the calendar. Nothing is lost.', { exact: true })
+  /** The notice of a lost link: how often it is seen, and the words or keys of the sheet that it covers. */
+  const notice = () => id('detail').evaluate(sheet => {
+    const seen = [...sheet.querySelectorAll('.banner')].map(node => node.getBoundingClientRect()).filter(rect => rect.width)
+    return [seen.length, seen.flatMap(rect => [...sheet.querySelectorAll('button, h1, h2')].filter(node => {
+      const other = node.getBoundingClientRect()
+      return other.width && rect.left < other.right && other.left < rect.right && rect.top < other.bottom && other.top < rect.bottom
+    }).map(node => node.textContent.trim() || node.ariaLabel))]
+  })
+  /** Away and back. The form is there all the time, and its button only after the read of the new connection. */
+  const interrupt = async (typed, reply) => {
+    const { epoch } = observed.current()
+    let release
+    const asked = new Promise(resolve => { answer = () => { resolve(); return new Promise(done => { release = done }) } })
+    calls.length = 0
+    await cut()
+    await waiting.waitFor()
+    assert.deepEqual(await notice(), [1, []], 'the notice stands beside the title of the form')
+    assert.ok(await save.isDisabled())
+    await title.fill(typed)
+    await context.setOffline(false)
+    await asked
+    assert.ok(await save.isDisabled(), 'the new connection has not answered yet')
+    assert.equal(await title.inputValue(), typed)
+    release({ json: reply })
+    await waiting.waitFor({ state: 'detached' })
+    assert.ok(calls[0][0] > epoch)
+    assert.deepEqual(calls, [[calls[0][0], { ...read, ...days }]], 'nothing but the read goes out by itself')
+  }
+  await page.route(endpoint, intercept)
+  try {
+    // The first read fails. The week stands in until the month has come.
+    await id('calendar-open').tap()
+    await id('agenda').getByText('Month unavailable. Showing this week.', { exact: true }).waitFor()
+    answer = () => ({ json: { ...month, into: [['family', 'Family']] } })
+    await id('calendar-day-2028-02-01').waitFor()
+    assert.deepEqual(calls.map(([, body]) => body), [read, read, read])
+
+    // The keys of the month stand where the title of another sheet has its notice. The calendar says it below them.
+    const add = button(id('calendar-browser'), '+ Add event')
+    const lost = id('calendar-browser').getByText('Calendar disconnected. It comes back by itself.', { exact: true })
+    await cut()
+    await lost.waitFor()
+    assert.deepEqual(await notice(), [0, []])
+    const again = page.waitForResponse(endpoint, { timeout: 8000 })
+    await context.setOffline(false)
+    await again
+    await lost.waitFor({ state: 'detached' })
+
+    await add.tap()
+    // A choice made by a key alone is something to lose as well.
+    assert.equal(await editor.getAttribute('data-unsaved'), null)
+    await button(editor, 'All day on').tap()
+    assert.equal(await editor.getAttribute('data-unsaved'), '')
+    await title.fill('Fam')
+    await interrupt('Family picnic', { ...month, into: [['family', 'Family']] })
+    answer = () => ({ json: { confirmed: false, text: 'Not saved. Made-up reason.' } })
+    await save.tap()
+    await editor.getByText('Not saved. Made-up reason.', { exact: true }).waitFor()
+    assert.equal(await title.inputValue(), 'Family picnic')
+    assert.deepEqual(calls.slice(1).map(([epoch, body]) => [epoch, body.op, body.form.title]), [[calls[0][0], 'create', 'Family picnic']])
+
+    // The link goes while a change is on its way. The read of the new one waits for that and does not count as
+    // failed, or it would be asked again only after a longer and longer wait.
+    let release
+    answer = () => new Promise(done => { release = done })
+    calls.length = 0
+    await save.tap()
+    await page.waitForFunction(() => document.querySelector('[data-testid="calendar-submit"]')?.disabled)
+    await cut()
+    const { epoch } = observed.current()
+    await context.setOffline(false)
+    await observed.wait('received', message => message.type === 'snapshot' && message.available && message.epoch > epoch, 'the new connection')
+    await page.waitForTimeout(3000)
+    assert.deepEqual(calls.map(([, body]) => body.op), ['create'])
+    answer = () => ({ json: { ...month, into: [['family', 'Family']] } })
+    release({ status: 504, body: '' })
+    await page.waitForFunction(() => !document.querySelector('[data-testid="calendar-submit"]').disabled, undefined, { timeout: 1500 })
+    await editor.getByText('Not confirmed. Check the calendar, then try again.', { exact: true }).waitFor()
+    assert.deepEqual(calls.map(([, body]) => body.op), ['create', 'read'])
+
+    // The link goes twice in a row, and the read of the first return never gets its answer. The second return does not
+    // wait for that one, which would keep the button off for up to 16 seconds.
+    let stuck
+    const hung = new Promise(resolve => { answer = () => { resolve(); return new Promise(done => { stuck = done }) } })
+    await cut()
+    await waiting.waitFor()
+    await context.setOffline(false)
+    await hung
+    calls.length = 0
+    await cut()
+    answer = () => ({ json: { ...month, into: [['family', 'Family']] } })
+    await context.setOffline(false)
+    await page.waitForFunction(() => !document.querySelector('[data-testid="calendar-submit"]').disabled, undefined, { timeout: 8000 })
+    assert.deepEqual(calls.map(([, body]) => body.op), ['read'])
+    stuck({ status: 504, body: '' })
+    assert.equal(await title.inputValue(), 'Family picnic')
+
+    // The display may no longer write. What was typed must not stay on it.
+    await interrupt('Family dinner', month)
+    await id('calendar-day-2028-02-01').waitFor()
+    assert.equal(await editor.count(), 0)
+    assert.equal(await button(id('calendar-browser'), '+ Add event').count(), 0)
+    assert.equal(await id('calendar-browser').getByText(/Not saved/).count(), 0, 'its refusal goes with the form')
+    await back({ id, page })
+    return cuts
+  } catch (error) {
+    console.error('Calendar break failed:', calls.map(([epoch, body]) => [epoch, body.op]).slice(-12))
+    throw error
+  } finally {
+    await context.setOffline(false)
+    await page.unroute(endpoint, intercept)
+  }
 }
 
 async function volumeFill(scope, percent) {
@@ -953,6 +1311,112 @@ async function speaker(wall) {
   }
 }
 
+// What it plays from, shuffle, repeat and who plays along, in the words of the gateway. The second line of a
+// speaker says what a press does to its own music.
+async function musicChoices(wall, first, other) {
+  const { id, page } = wall
+  for (const size of [{ width: 1280, height: 720 }, { width: 1920, height: 1080 }]) {
+    await page.setViewportSize(size)
+    await choicesAt(wall, id, page, first, other)
+  }
+}
+
+async function choicesAt(wall, id, page, first, other) {
+  const item = letter => 'item_' + letter.repeat(24)
+  let on = false
+  let revision = 1
+  let shuffle = false
+  let house = false
+  let place = 200
+  const speaker = () => ({ ...first, revision: String(revision).repeat(32), ...(place !== undefined && { track: { at: place, of: 4000, set: true } }), state: 'paused', keys: [
+    { op: 'key_source', name: 'Source', now: 'TV', all: ['TV', 'Line-in', 'Queue'].map((name, at) => [name, name, { with: { at, mark: 7 } }]) },
+    { all: [['key_shuffle', 'Shuffle', { with: { on: !shuffle }, on: shuffle }], ['key_repeat', 'Repeat', { with: { at: 1 }, on: false }]] },
+    house ? { op: 'key_group', name: 'Group', now: null, fold: true, all: [...'abcdefghi'].map((_, at) => [
+      item(String(at)), 'Living room ' + at, { with: { at, on: true }, on: false, says: 'Stops its own music' }]) } :
+    { op: 'key_group', name: 'Group', now: null, all: [
+      [item('d'), 'Living room', { with: { at: 1, on: !on }, on, ...(!on && { says: 'Stops its own music' }) }],
+      [item('e'), 'Study', { with: { at: 2, on: true }, on: false, says: 'Leaves its group' }],
+      [item('f'), 'Porch', { with: { at: 3, on: false }, on: true }],
+      [item('b'), 'Den', { with: { at: 4, on: true }, on: false, off: true, says: 'Leads its group\'s music' }],
+      ['others', 'Others', { with: { at: 10, on: false }, on: true, off: true, says: 'Not on this list' }],
+    ] },
+  ] })
+  const detail = id('detail')
+  await checkCard(wall, 'music', 'music', body => {
+    if (body.op === 'read') return { launcher: musicRoot, players: [speaker(), other] }
+    revision++
+    if (body.op === 'key_group') on = body.args.on
+    if (body.op === 'key_shuffle') shuffle = body.args.on
+    if (body.op === 'seek') place = body.seconds
+    return { sent: true }
+  }, async calls => {
+    const group = detail.getByRole('group', { name: 'Group of Kitchen' }).getByRole('button')
+    await group.first().waitFor()
+    const keys = await detail.locator('.rows button').evaluateAll(all => all.map(key => {
+      const { width, height } = key.getBoundingClientRect()
+      return [key.textContent.trim(), width >= 48 && height >= 48 && key.scrollWidth <= key.clientWidth, key.scrollHeight <= key.clientHeight]
+    }))
+    assert.equal(keys.length, 10)
+    assert.deepEqual(keys.filter(([, wide, high]) => !wide || !high), [], 'full touch targets')
+    assert.deepEqual(await legible(detail), [])
+    // What a press will do stands below the name.
+    const beside = await detail.locator('.rows button:has(> span)').evaluateAll(all => all.flatMap(key => {
+      const name = document.createRange()
+      name.selectNode(key.firstChild)
+      return key.lastElementChild.getBoundingClientRect().top >= name.getBoundingClientRect().bottom - 2 ? [] : [key.innerText]
+    }))
+    assert.deepEqual(beside, [])
+    assert.deepEqual((await group.allInnerTexts()).map(text => text.split('\n').map(line => line.trim())),
+      [['Living room', 'Stops its own music'], ['Study', 'Leaves its group'], ['Porch'], ['Den', 'Leads its group\'s music'], ['Others', 'Not on this list']])
+    assert.deepEqual(await group.evaluateAll(all => all.map(key => [key.getAttribute('aria-pressed'), key.disabled])),
+      [['false', false], ['false', false], ['true', false], ['false', true], ['true', true]])
+    const places = () => detail.locator('button, .slide').evaluateAll(all => all.map(el => {
+      const { x, y, width, height } = el.getBoundingClientRect()
+      return [x, y, width, height].map(Math.round)
+    }))
+    await detail.evaluate(async sheet => { await Promise.allSettled(sheet.getAnimations().map(each => each.finished)) })
+    const before = await places()
+    await group.first().tap()
+    await detail.locator(`[data-testid="key_group-${item('d')}"][aria-pressed="true"][aria-busy="false"]`).waitFor()
+    assert.deepEqual(await places(), before, 'nothing moves, also when the second line of a key goes')
+    await id('key_shuffle').tap()
+    await detail.locator('[data-testid="key_shuffle"][aria-pressed="true"][aria-busy="false"]').waitFor()
+    await group.first().tap()
+    await detail.locator(`[data-testid="key_group-${item('d')}"][aria-pressed="false"][aria-busy="false"]`).waitFor()
+    // How far the track is stands above the keys, and a finger moves it. The rooms have the rest: speaker-room.cjs.
+    const track = id('music-track'), times = detail.locator('.track:has(.slide) > span')
+    assert.deepEqual(await times.allInnerTexts(), ['3:20', '1:06:40'])
+    const { x, y, width, height } = await track.boundingBox()
+    assert.ok(height >= 48 && width >= 200, `${width}×${height}`)
+    await page.touchscreen.tap(x + width / 2, y + height / 2)
+    await detail.locator('.track [data-testid="music-track"]:enabled').waitFor()
+    await page.waitForFunction(() => document.querySelector('[data-testid="music-note"]').textContent === '')
+    const { seconds } = calls().find(body => body.op === 'seek')
+    assert.ok(Math.abs(seconds - 2000) < 60, String(seconds))
+    assert.equal(await track.getAttribute('aria-valuetext'), `33:${String(seconds - 1980).padStart(2, '0')} of 1:06:40`)
+    assert.deepEqual(calls().filter(body => body.op !== 'read').map(({ op, args }) => [op, args]),
+      [['key_group', { at: 1, on: true }], ['key_shuffle', { on: true }], ['key_group', { at: 1, on: false }], ['seek', undefined]], 'one tap, one command')
+    // A station has no length. Only the line goes, and the cover takes its place: no key moves.
+    const buttons = () => detail.locator('button').evaluateAll(all => all.map(el => Math.round(el.getBoundingClientRect().y)))
+    const rest = await buttons()
+    place = undefined
+    await track.waitFor({ state: 'detached' })
+    assert.deepEqual(await buttons(), rest)
+    assert.equal(page.frames().length, 1)
+    // With the whole house to choose from, the list opens under its name and scrolls there. The keys below it stay whole.
+    house = true
+    await id('key_shuffle').tap()
+    await detail.locator('.rows [aria-expanded]').tap()
+    await detail.locator('.rows [aria-expanded="true"] + div button').last().waitFor()
+    assert.deepEqual(await legible(detail), [])
+    const board = await detail.locator('.board').boundingBox()
+    for (const name of ['music-previous', 'music-toggle', 'music-next', 'music-mute', 'volume-slider', 'music-launch']) {
+      const key = await detail.getByTestId(name).boundingBox()
+      assert.ok(key.height >= 48 && key.y >= board.y && key.y + key.height <= board.y + board.height, `${name} ends in the board`)
+    }
+  })
+}
+
 async function music(wall) {
   const { id, page } = wall
   const model = wall.observed.current().model
@@ -1042,6 +1506,7 @@ async function music(wall) {
     assert.deepEqual(await places(), before, 'the answer moves nothing the second time')
     assert.deepEqual(calls().filter(body => body.op !== 'read'), [])
   })
+  await musicChoices(wall, first, other)
   // An answer nobody can read ends the sheet. What waited for it goes, instead of staying grey for good.
   await checkCard(wall, 'music', 'music', () => ({ players: 'none' }), async calls => {
     await detail.locator('[aria-label="Speakers"]:not([inert])').waitFor()
@@ -1179,6 +1644,7 @@ async function schedule({ id }) {
 
 async function homeCards(wall, spectator, send) {
   await board(wall)
+  await shelves(wall)
   await faultyBoard(wall)
   await countdown(wall)
   await timer(wall, spectator, send)
@@ -1187,11 +1653,13 @@ async function homeCards(wall, spectator, send) {
   await lateNotice(wall, send)
   await movies(wall)
   await calendar(wall)
+  const cuts = await calendarBreak(wall, spectator, send)
   await lunch(wall, send)
   await schedule(wall)
   await music(wall)
   await musicViewer(spectator)
   await health(wall, send)
+  return cuts
 }
 
 module.exports = { chime, flickCloses, flickKeeps, homeCards, musicRoot, speaker }

@@ -73,6 +73,14 @@ class TokenBucket:
 _SHADE_MOTIONS = frozenset({"shade_open", "shade_close", "position", "tilt", "key_tilt_open", "key_tilt_close"})
 
 
+def _stops_door(action: ActionSpec, call: ServiceCall | None) -> bool:
+    """Whether this is the Stop of a garage door."""
+    return (
+        call is not None and call.domain == "cover" and call.service == "stop_cover"
+        and action.action_id == action.feature + ".stop_door"
+    )
+
+
 @dataclass
 class _Queued:
     request_id: str
@@ -91,14 +99,12 @@ class _Queued:
     answer: str | None = None  # the last result sent to the display
     asked: Ask | None = None  # what every display shows of a lock command, once it was sent
     silent: bool = False  # nobody answered it: neither HA with a failure nor the target
+    due: float | None = None  # when it is too old to go out
     number: int = field(default_factory=itertools.count().__next__)
 
     @property
     def door_stop(self) -> bool:
-        return (
-            self.call is not None and self.call.domain == "cover" and self.call.service == "stop_cover"
-            and self.action.action_id == self.action.feature + ".stop_door"
-        )
+        return _stops_door(self.action, self.call)
 
     @property
     def door_motion(self) -> bool:
@@ -202,7 +208,7 @@ class Gateway:
         self._home_players: frozenset[str] = frozenset()
         # The card actions installed for control displays, named to them with their Home snapshot.
         self.card_names: tuple[str, ...] = ()
-        # The same for the rooms whose own thermostat may act.
+        # The same for the rooms whose own thermostat or speaker may act.
         self.room_cards: dict[str, tuple[str, ...]] = {}
         self._alarm_pairs = kitchen_alarm_pairs(policy) if config.card_actions else ()
         self._alarm_entities = frozenset(entity for _, timer, indicator in self._alarm_pairs for entity in (timer, indicator))
@@ -314,8 +320,10 @@ class Gateway:
     def scope(self) -> frozenset[str]:
         """Entities the authorised, active views of connected displays need right now."""
         scope = frozenset(e for s in self._sessions if s.view_id is not None for e in s._view_scope())
+        # A speaker's sheet, on Home or in its room, tells and moves the others that it can play together with.
         if self._home_players and self.config.lan_controls is not None and any(
-            s.view_id == "home" and not s._closed and s.identity.profile_id == s.profile.profile_id == "lan-room-controls"
+            (s.view_id == "home" or "music" in self.room_cards.get(s.view_id or "", ()))
+            and not s._closed and s.identity.profile_id == s.profile.profile_id == "lan-room-controls"
             for s in self._sessions
         ):
             return scope | self._home_players
@@ -325,6 +333,11 @@ class Gateway:
     def home_active(self) -> bool:
         """Whether an admitted display currently has Home open."""
         return any(session.view_id == "home" for session in self._sessions)
+
+    @property
+    def open_views(self) -> frozenset[str]:
+        """Every view that an admitted display has open."""
+        return frozenset(session.view_id for session in self._sessions if session.view_id is not None)
 
     def view_active(self, view_id: str) -> bool:
         """Whether an admitted display has ``view_id`` open with a ready snapshot HA still backs."""
@@ -459,7 +472,13 @@ class Session:
         self._wake = asyncio.Event()
         self._availability_changed = False
         self._state_changed = asyncio.Event()
-        self._probes: OrderedDict[str, None] = OrderedDict()
+        self._probes: OrderedDict[str, float] = OrderedDict()  # unanswered, and when each was sent
+        # When the newest frame left that the display had read before its next command: a heartbeat it
+        # has answered, or the snapshot whose epoch the command names. No command is older than that.
+        self._read = gw.clock.now()
+        # Probes that time a view (config.time_views): when its snapshot left, and when the display had read it.
+        self._timed: dict[str, tuple[float, float | None]] = {}
+        self._since = gw.clock.now()
         self._probe_ids = itertools.count(1)
         self._last_refresh_minute = int(gw.clock.now() // 60)
         self._last_echo = gw.clock.now()
@@ -532,6 +551,8 @@ class Session:
     async def _receive_text(self) -> str | None:
         msg = await self.ws.receive()
         if msg["type"] == "websocket.disconnect":
+            # 1001 is a page that was left or loaded again. 1006 is one that died, or a link that broke.
+            self._note("Panel gone: code %s after %d s", msg.get("code"), self.gw.clock.now() - self._since)
             return None
         text = msg.get("text")
         if text is None:
@@ -595,8 +616,9 @@ class Session:
             self._open(msg.view_id, msg.request_id)
         elif isinstance(msg, p.HeartbeatEcho):
             if msg.probe_id in self._probes:
-                self._probes.pop(msg.probe_id)
+                self._read = max(self._read, self._probes.pop(msg.probe_id))
                 self._last_echo = self.gw.clock.now()
+                await self._time_echo(msg.probe_id)
         elif isinstance(msg, p.Command):
             await self._command(msg)
         elif isinstance(msg, p.Telemetry):
@@ -606,6 +628,7 @@ class Session:
                 return
             self._last_telemetry = now
             self.gw.record_telemetry(msg.metrics)
+            self._note("Panel measured: %s", ", ".join(f"{name} {value:.0f}" for name, value in sorted(msg.metrics.items())))
         else:
             raise p.ProtocolError("unexpected_hello")
 
@@ -676,9 +699,36 @@ class Session:
         self.view_id = view_id
         self.request_id = request_id
         self.epoch = None  # no command is valid while the scope moves
+        now = self.gw.clock.now
+        asked = now()
         async with self._send_lock:
+            turn = now()
             await self.gw.refresh_scope()
+            read = now()
             await self._snapshot()
+            sent = now()
+            self._note(
+                "View %s answered in %d ms: waited %d, house %d, sent %d%s", "home" if view_id == "home" else "room",
+                *(1000 * t for t in (sent - asked, turn - asked, read - turn, sent - read)), "" if self.ready else ", not ready",
+            )
+            if self.gw.config.time_views:
+                await self._probe((sent, None))
+
+    async def _time_echo(self, probe_id: str) -> None:
+        """The display echoes in order. The first echo follows the snapshot, the second one the work it caused."""
+        if (timed := self._timed.pop(probe_id, None)) is None:
+            return
+        sent, shown = timed
+        now = self.gw.clock.now()
+        if shown is None:
+            await self._probe((sent, now))
+        else:
+            self._note("View read by the display after %d ms, free again after %d ms", 1000 * (shown - sent), 1000 * (now - sent))
+
+    def _note(self, line: str, *values: object) -> None:
+        """One line with times only: no room, name or address."""
+        if self.gw.config.time_views:
+            pod_log.info(line + ", %s", *values, "control display" if self._may_act() else "viewer")
 
     async def _snapshot(self) -> None:
         """Send a snapshot of the current view under a new epoch. Caller holds the send lock.
@@ -689,6 +739,7 @@ class Session:
         assert self.view_id is not None and self.request_id is not None
         upstream = self.gw.upstream
         self.epoch = self.gw.next_epoch()
+        self._read = self.gw.clock.now()
         self.generation = upstream.generation
         self.ready = self._scope_ready()
         self.chimes = self._chimes()
@@ -820,11 +871,13 @@ class Session:
             if not await self._resync_if_new_generation():
                 await self._emit_diff()
 
-    async def _probe(self) -> None:
+    async def _probe(self, timed: tuple[float, float | None] | None = None) -> None:
         probe_id = f"hb-{next(self._probe_ids)}"
-        self._probes[probe_id] = None
+        self._probes[probe_id] = self.gw.clock.now()
         while len(self._probes) > 8:
             self._probes.popitem(last=False)
+        if timed is not None:
+            self._timed = {probe_id: timed}  # one view at a time: a newer one replaces it
         await self._send(p.heartbeat(probe_id, self.gw.upstream.available))
 
     async def _heartbeat(self) -> None:
@@ -858,6 +911,8 @@ class Session:
         # Check and reserve without yielding. The reservation covers time
         # waiting in the queue as well as dispatch and confirmation.
         item = _Queued(cmd.request_id, cmd.epoch, self.generation, action, cmd.args, call, self._state(action, call))
+        if action.timely and cmd.heard is not None and not item.door_stop:
+            item.due = self._read + cmd.heard / 1000 + self.limits.press_age
         target = item.reserved_target
         # Only a separately granted Stop can overlap a motion: a garage's, while the
         # door moves, or a shade's. So can the opposite of a garage door's motion. It
@@ -895,6 +950,10 @@ class Session:
             call = action.service_call(cmd.args)
         except PolicyError as exc:
             return str(exc), "rejected", None
+        # A Stop has the longer time, on its way and in the queue: late is better than never. It can only end a
+        # motion, never begin one, and it goes out only while the door reports one.
+        if self._late(action, None if _stops_door(action, call) else cmd.heard):
+            return "late_command", "rejected", None
         if not self.gw.upstream.available:
             return "upstream_unavailable", "error", None
         if self.generation != self.gw.upstream.generation:
@@ -912,6 +971,23 @@ class Session:
         if not self._admits(action, cmd.args):
             return "target_ineligible", "rejected", None  # the opted-in rule refuses HA's latest value
         return None, "accepted", call
+
+    def _late(self, action: ActionSpec, heard: float | None = None) -> bool:
+        """Whether a door or lock command may have been held up on its way from the display.
+
+        Frames arrive in the order they were sent, so this needs no clock of the display and holds
+        however slow the link is. It counts from when a frame was sent, not from when its answer came:
+        an answer can be held up together with the command.
+
+        ``heard`` is how many ms before the command the display had read that frame. It can only make
+        the time shorter: a figure that cannot be true, longer than the frame is old, refuses as well.
+        """
+        if not action.timely:
+            return False
+        age = self.gw.clock.now() - self._read
+        return age >= self.limits.command_age or (
+            heard is not None and not -0.1 <= age - heard / 1000 < self.limits.press_age
+        )
 
     def _state(self, action: ActionSpec, call: ServiceCall) -> str | None:
         return self.gw.upstream.target_state(call.entity_id, allow_unknown=action.allow_unknown)
@@ -990,6 +1066,10 @@ class Session:
             return await self._answer(item, "rejected")
         if item.action.action_id not in self.profile.actions:
             self.deny("action_not_allowed")
+            return await self._answer(item, "rejected")
+        # It waited for the command before it. The display may be gone since, or whoever pressed.
+        if self._late(item.action) or (item.due is not None and self.gw.clock.now() >= item.due):
+            self.deny("late_command_at_dispatch")
             return await self._answer(item, "rejected")
         if not self.gw.upstream.available:
             self.deny("upstream_unavailable")

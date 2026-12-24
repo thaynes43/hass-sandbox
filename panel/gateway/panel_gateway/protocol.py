@@ -22,7 +22,8 @@ CLOSE_TOO_BIG = 1009
 CLOSE_BUSY = 1013
 
 _ID = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
-_BUILD = re.compile(r"[A-Za-z0-9._+-]{1,64}")
+# As ``buildVersion`` in the client's vite.config.ts makes it, in every kind of build. It goes to the log, so no other word may.
+_BUILD = re.compile(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(\+[0-9a-f]{12})?")
 _VIEW = re.compile(r"^[a-z0-9][a-z0-9/_-]{0,63}$")
 
 TELEMETRY_FIELDS: dict[str, tuple[float, float]] = {
@@ -68,6 +69,7 @@ class Command:
     epoch: int
     action_id: str
     args: Any
+    heard: float | None = None  # ms since the display read our last heartbeat or snapshot. An older client has none.
 
 
 @dataclass(frozen=True)
@@ -140,10 +142,13 @@ def parse(text: str, max_bytes: int) -> ClientMessage:
         if not is_id(rid):
             raise ProtocolError("command_request_id")
         assert isinstance(rid, str)
+        heard = msg.pop("heard", None)
         _keys(msg, {"type", "requestId", "epoch", "actionId", "args"}, rid)
         if not _is_pos_int(msg["epoch"]) or not is_id(msg["actionId"]) or not isinstance(msg["args"], dict):
             raise ProtocolError("command_fields", request_id=rid)
-        return Command(rid, msg["epoch"], msg["actionId"], msg["args"])
+        if heard is not None and (type(heard) not in (int, float) or not 0 <= heard <= 60_000):
+            raise ProtocolError("command_fields", request_id=rid)
+        return Command(rid, msg["epoch"], msg["actionId"], msg["args"], heard)
     if kind == "telemetry":
         _keys(msg, {"type", "metrics"})
         return Telemetry(parse_metrics(msg["metrics"]))
@@ -196,6 +201,7 @@ def snapshot(
     }
     if grants is not None:
         message["grants"] = list(grants)
+        message["heard"] = True  # A door or lock command may carry it. After a rollback, an older gateway would refuse it.
     if cards:
         message["cards"] = list(cards)
     return message

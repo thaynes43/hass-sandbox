@@ -23,8 +23,8 @@ const errors: Record<number, string> = {
   422: 'rejected', 429: 'busy', 503: 'unavailable', 504: 'unconfirmed',
 }
 
-export async function cardRequest<T>(name: string, epoch: number, body: Record<string, unknown>): Promise<T> {
-  return post<T>(name, epoch, body, cardEpoch)
+export async function cardRequest<T>(name: string, epoch: number, body: Record<string, unknown>, place?: string): Promise<T> {
+  return post<T>(name, epoch, body, () => openEpoch(true, false, place))
 }
 
 /** The only card actions a Home tile may use outside an open sheet. */
@@ -61,7 +61,7 @@ async function post<T>(
     mode: 'same-origin', redirect: 'error', cache: 'no-store', body: JSON.stringify({ name, body }),
     signal: globalThis.AbortSignal.timeout(16_000),
   }).catch(() => { throw new Error('unconfirmed') })
-  if (!response.ok) throw new Error(errors[response.status] || 'unconfirmed')
+  if (!response.ok) throw new Error(errors[response.status] || 'unconfirmed', { cause: response.status })
   const result: T = await response.json()
   if ((current !== timerEpoch && name !== 'climate' && detail.get() !== sheet) || current() !== epoch) throw new Error('unconfirmed')
   return result

@@ -306,7 +306,7 @@ function lateBlock(id: string): postcss.Rule | undefined {
   return blocks[0]
 }
 
-// Colored cards: a palette that turns them on gives Weather, Movies and Health these roles of its own.
+// Colored cards: a palette that turns them on gives the three accent places these roles of its own.
 const ISLAND = ['surface', 'high', 'line', 'muted', 'primary', 'selected', 'critical', 'unknown']
 const ISLAND_NAMES = ['islands', 'island-scheme', ...ISLAND.map((role) => `island-${role}`)]
 
@@ -494,7 +494,6 @@ test('every mark of the chosen one is ringed in the primary as well as tinted, a
     ['views/LunchDetail.svelte', /\.lunch-date\[aria-pressed='true'\] \{([^}]*)\}/],
     ['views/MusicControls.svelte', /\.speaker\[aria-pressed='true'\] \{([^}]*)\}/],
     ['views/PhotoSettings.svelte', /\.photo-settings :global\(\[aria-pressed='true'\]\) \{([^}]*)\}/],
-    ['views/SchoolDetail.svelte', /\.school-pick\[aria-pressed='true'\] \{([^}]*)\}/],
     ['views/CalendarAgenda.svelte', /\.agenda-day\.today \{([^}]*)\}/],
     ['views/EntryControls.svelte', /button\.current \{([^}]*)\}/],
   ]
@@ -526,9 +525,8 @@ test('every mark of the chosen one is ringed in the primary as well as tinted, a
 })
 
 test("a slider's grip on the theme's own color, such as a speaker's volume, is seen in every palette", () => {
-  // Only a room draws it (room.css).
-  const rooms = readFileSync(join(src, 'styles', 'room.css'), 'utf8')
-  assert.match(rooms, /> i::after \{[^}]*background: var\(--grip, color-mix\(in srgb, var\(--on-primary\) 85%, transparent\)\);/)
+  const slider = readFileSync(join(src, 'views', 'Slider.svelte'), 'utf8')
+  assert.match(slider, /> i::after \{[^}]*background: var\(--grip, color-mix\(in srgb, var\(--on-primary\) 85%, transparent\)\);/)
   for (const [id, { color }] of palettes) {
     for (const scheme of SCHEMES) {
       const c = (role: string) => color(role, scheme)
@@ -538,21 +536,35 @@ test("a slider's grip on the theme's own color, such as a speaker's volume, is s
   }
 })
 
-test("a thermostat's slide shows its handle and the temperature now on the warm and the cool track in every palette", () => {
+test("a thermostat's track is warm while it heats, cool while it cools and quiet while it waits, and shows its handle and the temperature now", () => {
   // Its track is no fill in the theme's own color, so its handle is not the grip above: it is white in a dark ring of its own.
   const slider = readFileSync(join(src, 'views', 'Slider.svelte'), 'utf8')
   assert.match(slider, /\.mark > i \{[^}]*background: #fff; box-shadow: 0 0 0 3px #0006; \}/)
   const keys = readFileSync(join(src, 'views', 'ThermostatKeys.svelte'), 'utf8')
-  assert.match(keys, /--track: linear-gradient\([^;]*var\(--ink\)[^;]*, color-mix\(in oklab, var\(--tone\) 38%, var\(--high\)\);/)
+  assert.match(keys, /--track: linear-gradient\([^;]*var\(--ink\)[^;]*, var\(--toned, color-mix\(in oklab, var\(--tone\) 38%, var\(--high\)\)\);/)
+  // What it does, not the mode it is in: a heater that waits is quiet.
+  assert.match(keys, /class="target \{end !== 'high' && doing === 'heating' \? 'warm' : end !== 'low' && doing === 'cooling' \? 'cool' : 'idle'\}"/)
+  assert.match(keys, /\.idle \{ --tone: var\(--high\); \}/)
+  // Coral into Christmas's fir is khaki, so Christmas gives the warm track its own color in each mode.
+  const own = /\[data-palette='christmas'\] main:not\(\.lapsed\) \.target\.warm \{ --toned: light-dark\((#[0-9a-f]{6}), (#[0-9a-f]{6})\); \}/.exec(readFileSync(join(src, 'styles', 'christmas.css'), 'utf8'))
+  assert.ok(own, 'Christmas has a warm track of its own')
   assert.equal(mixOklab('#ffffff', 0.5, '#000000'), '#636363', 'as a browser mixes it')
   for (const [id, { color }] of palettes) {
     for (const scheme of SCHEMES) {
-      for (const tone of ['warm', 'cool']) {
-        const track = mixOklab(color(tone, scheme), 0.38, color('high', scheme))
+      const tracks = Object.fromEntries((['warm', 'cool', 'high'] as const).map((tone) => [tone,
+        id === 'christmas' && tone === 'warm' ? own[scheme === 'light' ? 1 : 2] : mixOklab(color(tone, scheme), 0.38, color('high', scheme))]))
+      for (const [tone, track] of Object.entries(tracks)) {
         for (const [part, ratio] of [
           ['handle in its ring', contrast('#ffffff', mix('#000000', 0.4, track))], ['temperature now', contrast(color('ink', scheme), track)],
         ] as const) assert.ok(ratio >= 3, `${id} ${scheme}: the ${part} on the ${tone} track is ${ratio.toFixed(2)}:1`)
       }
+      if (id !== 'christmas') continue
+      // Heating, cooling and waiting are three colors apart, and the warm one is no brown: a clear red-orange.
+      for (const [one, other] of [['warm', 'cool'], ['warm', 'high'], ['cool', 'high']]) {
+        assert.ok(difference(tracks[one], tracks[other]) >= 20, `${scheme}: the ${one} and ${other} tracks are ${difference(tracks[one], tracks[other]).toFixed(1)} apart`)
+      }
+      const [, a, b] = lab(tracks.warm)
+      assert.ok(a > 15 && Math.hypot(a, b) > 25 && a > b * 0.8, `${scheme}: the warm track is no khaki, tan or brown`)
     }
   }
 })
@@ -652,10 +664,44 @@ function islandColor(values: Record<string, string>, scheme: Scheme) {
   return (role: string) => resolve(values, ISLAND.includes(role) ? `island-${role}` : role, scheme)
 }
 
+const ACCENT = ".home .place:is([data-place='0'], [data-keep='lunch'], [data-place='11']) > .group:not(.warn)"
+
+test('the three accent places touch nowhere on the Home grid, beside, above or at a corner, at every height', () => {
+  const kitchen = readFileSync(join(src, 'styles', 'kitchen.css'), 'utf8')
+  const places = [...ACCENT.matchAll(/\[data-(place|keep)='([^']+)'\]/g)].map(([attr]) => attr)
+  assert.equal(places.length, 3)
+  // Each place's area, and the rows a shorter display gives it (kitchen.css, max-height: 980px).
+  const short = kitchen.slice(kitchen.indexOf('@media (max-height: 980px)'))
+  const area = (attr: string) => {
+    const at = new RegExp(`\\.home \\.place${attr.replace(/[[\]]/g, '\\$&')} \\{ grid-area: (\\d+) / (\\d+) / span (\\d+) / span (\\d+); \\}`).exec(kitchen)
+    assert.ok(at, `${attr} has no grid area`)
+    const [row, column, rows, columns] = at.slice(1).map(Number)
+    const moved = new RegExp(`${attr.replace(/[[\]]/g, '\\$&')}[^{]*\\{ grid-row: (\\d+) / span (\\d+); \\}`).exec(short.slice(0, short.indexOf('\n}')))
+    const tall = { row, rows, column, columns }
+    return [tall, moved ? { ...tall, row: Number(moved[1]), rows: Number(moved[2]) } : tall]
+  }
+  const touch = (a: { row: number; rows: number; column: number; columns: number }, b: typeof a) =>
+    a.row <= b.row + b.rows && b.row <= a.row + a.rows && a.column <= b.column + b.columns && b.column <= a.column + a.columns
+  for (const height of [0, 1]) {
+    const boxes = places.map((attr) => area(attr)[height])
+    for (const [index, box] of boxes.entries()) {
+      for (const [other, next] of boxes.slice(index + 1).entries()) {
+        assert.ok(!touch(box, next), `${places[index]} and ${places[index + 1 + other]} touch`)
+      }
+    }
+  }
+  // The dresses put their snow and velvet on the same places.
+  for (const id of ['christmas', 'princess']) {
+    assert.ok(readFileSync(join(src, 'styles', `${id}.css`), 'utf8').includes(`[data-palette='${id}'] ${ACCENT} {`), id)
+    assert.doesNotMatch(readFileSync(join(src, 'styles', `${id}.css`), 'utf8'), /home\.(weather|health)/, id)
+  }
+})
+
 test('colored cards are one rule for every palette, and a palette only fills in their colors', () => {
   assert.equal(islandRules.length, 1)
   const [rule] = islandRules
-  assert.equal(rule.selector, ".home .place > .group:is([data-slot='home.weather'], [data-slot='home.movies'], [data-slot='home.health'])")
+  // The accent belongs to the place, as the fit does, never to a card (Tom, 24 Dec): whichever card is arranged there.
+  assert.equal(rule.selector, ACCENT)
   const set: Record<string, string> = {}
   rule.walkDecls((declaration) => void (set[declaration.prop] = declaration.value))
   assert.deepEqual(set, {
@@ -748,6 +794,23 @@ test('solid faults are one rule in each faulted tile, and every word on such a t
     assert.doesNotMatch(block, /var\(--(ink|muted)\)/, file)
   }
   assert.equal(palettes.get('christmas')?.own.faults, 'solid')
+  // A failed card on Home writes every word in on-error, also on an accent place, whose rule it follows and matches.
+  const glance = readFileSync(join(src, 'styles', 'glance.css'), 'utf8')
+  const failed = glance.indexOf("@container style(--faults: solid) {\n  .home .place > .group.fail[data-slot] { --muted: var(--on-error); --primary: var(--on-error); color: var(--on-error); }\n}")
+  assert.ok(failed > glance.indexOf('@container style(--islands: on)'), 'after the accent places')
+  for (const [id, { color }] of palettes) {
+    if (palettes.get(id)?.own.faults !== 'solid') continue
+    for (const scheme of SCHEMES) assert.ok(contrast(color('on-error', scheme), color('error', scheme)) >= 4.5, `${id} ${scheme}`)
+  }
+})
+
+test('a warning in Christmas and Princess is a gold plate with dark words by night too, the Schedule\'s clock as well', () => {
+  for (const id of ['christmas', 'princess']) {
+    const rule = dressOf(id).nodes.find((node): node is postcss.Rule => node.type === 'rule' && node.selector.startsWith(`[data-palette='${id}'] :where(.warn, .rotation-note,`))
+    assert.ok(rule, id)
+    assert.ok(rule.nodes.some((node) => node.type === 'decl' && node.prop === 'color-scheme' && node.value === 'light'), id)
+    assert.ok(rule.selector.endsWith(':not(:where(.lapsed :not(.banner), .gone, .gone *))'), `${id}: an old reading warns of nothing`)
+  }
 })
 
 test('a light level a dress paints is one flat color in each mode, and the words on it keep 4.5:1', () => {
@@ -922,7 +985,7 @@ test('the picker is one in-flow surface with the agreed hooks, and it adds no ro
   assert.match(picker, /<section[^>]*id="theme"/)
   assert.match(app, /aria-expanded=\{\$themeOpen\}/)
   // Inside main, beside the view that stays mounted underneath.
-  assert.match(app, /<main class:theming=\{\$themeOpen\}>[\s\S]*<ModuleSlot[\s\S]*<Theme [\s\S]*<\/main>/)
+  assert.match(app, /<main class:theming=\{\$themeOpen\} class:lapsed=\{\$lapsed\}>[\s\S]*<ModuleSlot[\s\S]*<Theme [\s\S]*<\/main>/)
   // Arrange and Theme are never offered together.
   assert.match(app, /\{#if !\$arrange\.on\}\s*<button[^>]*data-testid="theme-open"/)
 

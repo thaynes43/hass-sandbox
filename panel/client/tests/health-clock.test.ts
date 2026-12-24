@@ -29,7 +29,7 @@ test('a repair counts down by the second in an open Health sheet, and Home keeps
     ...state.get(), phase: 'live', available: true, stale: false, viewId: 'home', epoch: 1, model: {
       hc1: {
         label: 'Made-up printer', group: 'health', kind: 'checker', state: 'critical', attributes: {},
-        healthReport: { repair: { status: due ? 'pending' : 'idle', due, auto: true, delay: 5 } },
+        healthReport: { results: [], repair: { status: due ? 'pending' : 'idle', due, auto: true, delay: 5 } },
       },
     },
   })

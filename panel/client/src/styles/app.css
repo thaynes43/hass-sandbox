@@ -183,19 +183,20 @@
   --control: 14px;
 }
 
-/* Christmas: snow, fir, cranberry and gold. Weather, Movies and Health are cranberry from the first frame;
+/* Christmas: fir, snow, cranberry and gold. The three accent places are cranberry from the first frame;
  * its lights, snow, fir dock and small colors (cues, sky, scale, calendars, rim) are its dress, christmas.css. */
 [data-palette='christmas'] {
-  --canvas: light-dark(#efe8dc, #100e0d);
-  --surface: light-dark(#fffcf6, #211e1c);
-  --high: light-dark(#e0d4c0, #3b3733);
+  /* Fir and pine are the ground: a deep fir page, fir cards and pine keys by night; sage, cream and mint by day. */
+  --canvas: light-dark(#e2eadb, #031812);
+  --surface: light-dark(#fffcf6, #0e382e);
+  --high: light-dark(#c5dac8, #275545);
   --ink: light-dark(#12382e, #fff9eb);
-  --muted: light-dark(#435949, #d6cfc4);
-  --line: light-dark(#d4c6ad, #4f4943);
+  --muted: light-dark(#435949, #c4d9ca);
+  --line: light-dark(#c0cdb6, #527264);
   --primary: light-dark(#952037, #ffdb8d);
   --on-primary: light-dark(#ffffff, #39230a);
-  --selected: light-dark(#d9e7dc, #7a1a33);
-  --on-selected: light-dark(#173f2e, #fff4df);
+  --selected: light-dark(#ffd8db, #7a1a33);
+  --on-selected: light-dark(#68162e, #fff4df);
   /* States: a pine tick, an amber warning, a vermilion fault that is never the cranberry of the cards. */
   --ok: light-dark(#14462f, #9fdcaa);
   --caution: light-dark(#c26a00, #fbc837);
@@ -227,7 +228,7 @@
   --control: 14px;
 }
 
-/* Princess: rose, blush, lavender and gold, with a bedtime plum. Weather, Movies and Health are raspberry from the
+/* Princess: rose, blush, lavender and gold, with a bedtime plum. The three accent places are raspberry from the
  * first frame; its castle, crown, amethyst dock and small colors (cues, sky, scale, calendars, rim) are its dress,
  * princess.css. */
 [data-palette='princess'] {
@@ -786,6 +787,27 @@ main.theming > :not(.theme) {
 /* A door or a lock on its way. Opacity alone, so nothing is laid out or painted again. */
 .busy { background: var(--moving); color: var(--ink); animation: pulse 1s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: 0.78; } }
+
+/* Readings from before the link went: nothing says "now" by its color. The notice beside the title keeps its own.
+ * It comes to the whole view once that lasts, and to a door or a lock at once (shell/runtime.ts). */
+.gone,
+.lapsed :is(.home, .room, .detail) > :not(.line, .banner, .detail) {
+  --ink: var(--muted);
+  --ok: var(--muted);
+  --caution: var(--muted);
+  --critical: var(--muted);
+  --lit: var(--muted);
+  --glow: var(--muted);
+  --warm: var(--muted);
+  --cool: var(--muted);
+  --primary: var(--muted);
+  --on-attention: var(--muted);
+  --on-error: var(--muted);
+  --attention: var(--high);
+  --error: var(--high);
+  --moving: var(--high);
+  --faults: none;
+}
 
 @media (prefers-reduced-motion: reduce) {
   button {

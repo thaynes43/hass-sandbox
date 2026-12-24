@@ -10,7 +10,7 @@
   import Icon from '../shell/Icon.svelte'
   import Lost from '../shell/Lost.svelte'
   import { cameraDemand, cameraEntries } from '../core/camera-demand.ts'
-  import { detail, noteFault, route, session, now, themeOpen, view } from '../shell/runtime.ts'
+  import { detail, noteFault, notice, route, session, now, themeOpen, view } from '../shell/runtime.ts'
   import { boardFact } from '../core/board-detail.ts'
   import { bannerText } from '../core/status.ts'
   import { boardNote, healthReadings, type Entry } from '../core/view-model.ts'
@@ -163,11 +163,15 @@
   const retryOf = (_error: unknown, reset: () => void) => reset
 </script>
 
+<!-- A sheet or a room covers the header, so its notice stands beside their title too, where it moves nothing. -->
+{#snippet old()}{#if $notice}<span class="banner warn" role="status">{$notice}</span>{/if}{/snippet}
+
 <div class="detail" class:cctv class:compact={instrument} bind:this={sheetNode} role="dialog" aria-modal={cctv ? 'true' : undefined} aria-label={title} data-testid="detail" data-entry={$detail?.key ? entries[0]?.kind : undefined}>
   {#if cctv}
     <button type="button" class="exit-cctv" id="detail-back" aria-label="Back to Home" data-testid="back" onclick={() => detail.set(null)}>
       <Icon name="home" />
     </button>
+    {@render old()}
   {:else}
     <button type="button" class="sheet-handle" data-sheet-handle data-sheet-close aria-label="Dismiss details"><span></span></button>
     <div class="line">
@@ -175,7 +179,8 @@
         <Icon name="close" />Close
       </button>
       <h1 class="grow ell">{title}</h1>
-      {#if instrument}<span class="muted ell">{$route.label}</span>{/if}
+      {@render old()}
+      {#if instrument && !$notice}<span class="muted ell">{$route.label}</span>{/if}
       {#if alternate && $view.byGroup[alternate.group]?.length}
         <button type="button" class="chip" data-testid="switch-time" onclick={() => detail.set(alternate)}>{alternate.title}</button>
       {/if}
@@ -295,6 +300,12 @@
       white-space: pre-line;
     }
 
+    /* No taller than Close beside it, also in two lines. */
+    :is(.detail, .detail > .line, .roomhead) > .banner { min-height: 0; padding: 4px 16px; font: 500 18px/20px var(--font); }
+    /* In the narrow sheet of a device it stands where the room's name was, and leaves the title its width. */
+    .compact > .line > .banner { max-width: 48%; }
+    .cctv > .banner { position: absolute; z-index: 4; top: 16px; left: 50%; translate: -50%; }
+
     .portrait { display: flex; height: min(62vh, 650px); }
 
     /* Not the reading on a Home card, which has the same name. */
@@ -335,8 +346,8 @@
       border-radius: calc(var(--card) + 4px);
     }
 
-    /* A thermostat's slide and four keys in a row need more. */
-    .frame main .room > .detail.compact[data-entry='climate'] { width: min(940px, 100% - 2 * var(--inset)); }
+    /* A thermostat's slide and four keys in a row need more, and so do controls beside a color wheel or a cover. */
+    .frame main .room > .detail.compact:is([data-entry='climate'], :has(.colors, .sleeve)) { width: min(940px, 100% - 2 * var(--inset)); }
 
     .compact > .line > .muted { max-width: 34%; }
 

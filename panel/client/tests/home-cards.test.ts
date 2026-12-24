@@ -73,7 +73,10 @@ test('heating, cooling and moving keep one color each in every palette', () => {
     const [[selector, value], ...others] = declarations(stylesheet, token, () => true)
     assert.equal(selector, ':root', token)
     assert.match(value, /^light-dark\(#[\da-f]{6}, #[\da-f]{6}\)$/, token)
-    assert.deepEqual(others, [], `no palette changes ${token}`)
+    // Readings from before the link went have no such color at all. That is no palette, and one rule does it.
+    const step = token === '--moving' ? 'var(--high)' : 'var(--muted)'
+    assert.deepEqual(others, ['.gone', '.lapsed :is(.home, .room, .detail) > :not(.line, .banner, .detail)'].map(old => [old, step]),
+      `no palette changes ${token}`)
   }
   assert.deepEqual(declarations(stylesheet, 'background', (selector) => selector === '.busy'), [['.busy', 'var(--moving)']])
   assert.match(view('EntryControls'), /button\[aria-busy='true'\] \{ background: var\(--moving\)/)

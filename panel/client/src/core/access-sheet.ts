@@ -88,7 +88,7 @@ export const surface = ({ status, flag }: { status: AccessStatus | null; flag: A
 /** A cover's own validated timestamp is the only source of elapsed time. */
 export function doorTime({ entry, rows }: AccessTile, now: number): string {
   const changed = entry.attributes.last_changed
-  if (typeof changed !== 'string') return ''
+  if (typeof changed !== 'string' || entry.gone) return ''
   const seconds = Math.floor((now - Date.parse(changed)) / 1000)
   if (!(seconds >= 0)) return ''
   if (entry.state === 'open') {

@@ -193,10 +193,11 @@ async def test_stop_is_accepted_after_the_door_reported_new_positions(moving: st
         snapshot = of_type(client.drain(), "snapshot")[-1]
         assert snapshot["model"][KEY]["attributes"]["current_position"] == 50
         # Home Assistant sends only what changed: the position, never the state again.
+        frames = []
         for position in range(49, 21, -1):
             h.ha.push_raw_event({"c": {DOOR: {"+": {"a": {"current_position": position}, "c": "ctx-report"}}}})
-            await h.clock.advance(0.5)
-        diffs = [frame["changes"][KEY] for frame in of_type(client.drain(), "diff") if KEY in frame["changes"]]
+            frames += await h.tick(client, 0.5, 0.5)
+        diffs = [frame["changes"][KEY] for frame in of_type(frames, "diff") if KEY in frame["changes"]]
         assert diffs[-1]["attributes"]["current_position"] == 22 and diffs[-1]["state"] == moving
         # The question was asked on the first reading. The command names the door, not a position.
         h.ha.ack_context = "ctx-stop"

@@ -51,6 +51,29 @@ export function heldFor(open: Readable<unknown>, ms: number): () => boolean {
   return () => Date.now() - since < ms
 }
 
+/**
+ * Holds a reload back for what was typed or picked in an open sheet, until the sheet closes, but only so long
+ * after the last touch: a forgotten form must not keep a wall on an old build. No form has to tell of its
+ * typing. `unsaved` asks those that mark their changes, because a button or a slider types nothing.
+ */
+export function draftHold(sheet: Readable<unknown>, unsaved: () => boolean, ms: number) {
+  let open = false
+  let typed = false
+  let touched = -Infinity
+  sheet.subscribe(value => {
+    open = !!value
+    typed &&= open
+  })
+  return {
+    /** Call on every touch, key and input. `typing`: it changed a field. */
+    touch(typing: boolean): void {
+      touched = Date.now()
+      typed ||= typing && open
+    },
+    holds: () => (typed || unsaved()) && Date.now() - touched < ms,
+  }
+}
+
 const VERSION_PATTERN = /^[\w.+-]{1,64}$/
 
 export function parseVersion(body: unknown): string | null {

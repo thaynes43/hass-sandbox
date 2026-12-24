@@ -1,6 +1,6 @@
 import { isModel, type Model, type ResultMessage, type SnapshotMessage } from './protocol.ts'
 import {
-  HomePanelSession, type CommandHost, type Feedback, type FeedbackReason, type ReadOnlySessionState, type SessionOptions, type SessionState,
+  ENTRY, HomePanelSession, type CommandHost, type Feedback, type FeedbackReason, type ReadOnlySessionState, type SessionOptions, type SessionState,
 } from './session.ts'
 
 interface PendingCommand {
@@ -48,7 +48,7 @@ const PERCENT = /^{"percent":(\d\d?|100)}$/
 const ARGUMENTS: Record<string, RegExp | undefined> = {
   set: SWITCHED, level: /^{"percent":([1-9]\d?|100)}$/, volume: PERCENT, position: PERCENT, tilt: PERCENT,
   temperature: /^{"step":([1-3]?\d|40)}$/, warmth: /^{"step":(\d\d?|100)}$/,
-  color: /^{"hue":([1-6]?\d|7[01]),"saturation":([2-9]\d|100)}$/,
+  color: /^{"hue":([1-6]?\d|7[01]),"saturation":([1-9]?\d|100)}$/,
 }
 
 /**
@@ -86,12 +86,14 @@ export class CommandDesk {
     const epoch = this.#host.epoch()
     if (epoch === null) return null
     const grants = this.#host.grants()
+    const [item] = actionId.split('.')
     for (const entry of this.#pending.values()) {
       if (entry.actionId === actionId) return null
-      if (grants && entry.actionId.split('.')[0] === actionId.split('.')[0] &&
+      if (grants && entry.actionId.split('.')[0] === item &&
           !stops(grantedOperation ?? '', entry.actionId)) return null
     }
-    if (this.#feedback?.actionId === actionId || this.#activated === actionId) this.clear()
+    // What became of the last command to a device is no word on the new one.
+    if ([this.#feedback?.actionId, this.#activated].some(id => id?.split('.')[0] === item)) this.clear()
     const requestId = this.#host.newRequestId()
     // One deadline from dispatch. Allow 5s for service acceptance, then
     // 30s/25s/10s/3s for observation and 2s for delivery. ACK never restarts it.
@@ -192,6 +194,19 @@ export class CommandDesk {
     this.clear()
     if (reason === 'activated') this.#activated = actionId
     else this.#feedback = { id: ++this.#feedbackId, actionId, reason }
+    // Without a link nobody can read it on the row of a door or a lock. Its time begins when that row is back.
+    if (ENTRY.test(actionId) && (reason === 'disconnected' || reason === 'unavailable')) this.#feedbackTimer = setTimeout(() => this.dismissFeedback(), 60_000)
+    else this.#fade()
+  }
+
+  /** The link is back, and the rows with it. */
+  back(): void {
+    if (!this.#feedback || !ENTRY.test(this.#feedback.actionId)) return
+    this.stop()
+    this.#fade()
+  }
+
+  #fade(): void {
     this.#feedbackTimer = setTimeout(() => this.dismissFeedback(), this.#host.timings.feedbackMs)
   }
 

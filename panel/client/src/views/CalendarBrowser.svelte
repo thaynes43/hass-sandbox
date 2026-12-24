@@ -1,30 +1,31 @@
 <script lang="ts">
-  import { onMount, tick, untrack } from 'svelte'
+  import { tick, untrack } from 'svelte'
   import Icon from '../shell/Icon.svelte'
   import { calendarColor } from '../core/calendar-color.ts'
   import { civilToday } from '../core/civil.ts'
   import {
-    cellFit, cellRows, cellTime, customRange, dateLabel, daysOf, inMonth, monthOf, moveRange, newDate, rangeLabel, shift,
-    type CalendarEvent, type CalendarSource, type Page, type Range,
+    cellFit, cellRows, daysOf, frame, shift, type Ask, type CalendarEvent, type CalendarSource, type Choice, type Page,
   } from '../core/calendar-range.ts'
   import type { CalendarSession } from '../core/calendar-session.ts'
+  import { link } from '../core/card-actions.ts'
+  import { firstRead, type Waiting } from '../core/first-read.ts'
   import { swipeStep } from '../core/swipe.ts'
   import { storage } from '../shell/runtime.ts'
   import CalendarEditor from './CalendarEditor.svelte'
 
-  let { session, now, start, exit }: {
-    session: CalendarSession; now: number; start: string; exit: (unread?: boolean) => void
+  let { session, now, start, forecast, exit }: {
+    session: CalendarSession; now: number; start: string; forecast: ReadonlyMap<string, readonly string[]>; exit: (failure?: Waiting) => void
   } = $props()
   const HIDDEN = 'panel.calendar-hidden.v1'
+  const VIEWS = [['month', 'Month'], ['week', 'Week'], ['list', 'List']] as const
 
   // The month, or the day tapped on Home, stands in its place from the start. Its first answer fills it.
   let page = $state.raw<Page>(untrack(() => {
     const today = civilToday(now) ?? '1970-01-01'
-    return { ...monthOf(start || today), today, calendars: [] }
+    return frame(start || today, today)
   }))
   const empty = $derived(!page.calendars.length)
   let picked = $state.raw(untrack(() => start))
-  let monthly = $state.raw(true)
   let hidden = $state.raw((storage()?.getItem(HIDDEN) ?? '').split(','))
   let pending = $state.raw(false)
   let failed = $state.raw(false)
@@ -32,24 +33,40 @@
   let choosing = $state.raw(false)
   let first = $state.raw('')
   let last = $state.raw('')
-  let opened = $state.raw<{ calendar?: CalendarSource; event?: CalendarEvent }>()
+  let opened = $state.raw<{ calendar?: CalendarSource; event?: CalendarEvent; date?: string; hour?: readonly string[] }>()
   const today = $derived(civilToday(now) ?? page.today)
-  const live = $derived(Number.isFinite(now) && session.live())
+  const live = $derived(!!$link && Number.isFinite(now) && session.live())
   const ready = $derived(live && !empty)
-  onMount(() => void load(start ? page : undefined, true, start))
+
+  /** The dates to read. They stay wanted until they have come, and a new connection wants what is on view. */
+  interface Wanted { ask: Ask; focus: string; message: string; quiet?: boolean }
+  let wanted = $state.raw<Wanted | undefined>(untrack(() => ({ ask: start ? { at: start } : {}, focus: start, message: '' })))
+  /** What is on view. */
+  const same = (): Ask => ({ view: page.view, at: page.at, last: page.last })
+  const quietly = (): Wanted => ({ ask: same(), focus: picked, message: '', quiet: true })
+  $effect(() => {
+    if (!live) {
+      untrack(() => {
+        wanted ??= quietly()
+        if (!opened) pending = false
+      })
+      return
+    }
+    const next = wanted
+    return next && untrack(() => firstRead(() => fetchDates(next), waiting => unread(next, waiting))).close
+  })
 
   // Dates older than a minute are read again, unless someone is changing an event. Only a change is drawn.
   let read = 0
-  let behind: Promise<void> | undefined
   $effect(() => {
-    if (now - read < 60_000 || !ready || pending || failed || opened) return
+    if (now - read < 60_000 || !live || wanted || pending || opened) return
     read = now
-    behind = ask(page).then(next => {
-      if (!pending && JSON.stringify(next) !== JSON.stringify(page)) page = next
+    void ask(same()).then(next => {
+      if (!pending && !next.text && JSON.stringify(next) !== JSON.stringify(page)) page = next
     }, () => {})
   })
-  const ask = (bounds?: Range) => session.request<Page>({ op: 'read', ...(bounds && { start: bounds.start, end: bounds.end }) })
-  const range = $derived(customRange(first, last))
+  /** The gateway answers in words instead when it does not show these dates. In a week it leaves no room for a hidden calendar. */
+  const ask = (next: Ask) => session.request<Page & { text?: string }>({ op: 'read', ...next, ...(next.view === 'week' && { hidden }) })
   const days = $derived(daysOf(page, hidden))
   const day = $derived(days.find(item => item.date === picked))
   const shown = $derived(page.calendars.filter(source => source.available && !hidden.includes(source.source)))
@@ -57,31 +74,53 @@
 
   let height = $state.raw(0)
   const fit = $derived(cellFit(height, Math.ceil((blank + days.length) / 7)))
+  // A line of text in the week. It is smaller where an hour has no room for two.
+  const line = $derived(page.hours && height / page.hours.length < 50 ? 16 : 22)
+  /** Whole lines only: what an event over the hours has room for, and one above them. */
+  const linesOf = ({ share = 0 }: Choice) => Math.max(1, Math.floor(share * height / line))
 
   function show(source: string, visible: boolean): void {
     hidden = visible ? hidden.filter(name => name !== source) : [...hidden, source]
     try {
       storage()?.setItem(HIDDEN, hidden.join())
     } catch { /* This display only forgets it. */ }
+    // Always a new one: what is on its way was laid out for the calendars before this tap.
+    if (page.hours) wanted = { ...wanted ?? quietly() }
   }
 
-  function open(choice: { calendar?: CalendarSource; event?: CalendarEvent }): void {
+  function open(choice: NonNullable<typeof opened>): void {
     opened = choice
     notice = ''
   }
 
+  const adds = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && !!page.into?.length)
+  /** A new event in the hour of the week that was tapped, or that day where this display adds none. */
+  function begin(date: string, part: number): void {
+    if (adds && ready && !wanted) open({ date, hour: page.hours!.at(part * page.hours!.length) })
+    else select(date)
+  }
+
   function select(date: string): void {
     const id = date ? 'calendar-return' : 'date-' + picked
+    seen = date || picked
     picked = date
     notice = ''
     void tick().then(() => document.getElementById(id)?.focus({ preventScroll: true }))
   }
 
-  /** The next or previous day, or the month or range when no day is drawn. A failure hides the open day. */
-  function step(direction: number): void {
-    if (opened || !direction) return
-    if (!day || failed) void load(moveRange(page, direction as -1 | 1, monthly), monthly)
-    else if (days.some(item => item.date === shift(picked, direction))) select(shift(picked, direction))
+  // The list opens at the day someone comes back from, or at today. A quiet read leaves it where it is.
+  let seen = ''
+  const listing = $derived(page.view === 'list' && !opened && !picked && !failed && page.at)
+  $effect(() => {
+    if (listing) untrack(() => document.getElementById('date-' + seen) ?? document.getElementById('date-' + today))?.scrollIntoView()
+  })
+
+  /** The next or previous day, or the next dates when no day is drawn. A failure hides the open day. */
+  function step(go: number): void {
+    if (opened || !go) return
+    if (!day || failed) return load({ ...same(), go })
+    const next = days[days.indexOf(day) + go]
+    if (next) select(next.date)
   }
 
   // A sideways swipe moves like the arrows. The browser takes over a vertical move to scroll.
@@ -106,26 +145,53 @@
     choosing = true
   }
 
-  async function load(bounds?: Range, month = true, focus = '', message = ''): Promise<void> {
+  function load(ask: Ask, focus = '', message = ''): void {
     if (pending) return
     pending = true
     notice = ''
     choosing = false
     opened = undefined
+    wanted = { ask, focus, message }
+  }
+
+  async function fetchDates(next: Wanted): Promise<void> {
+    await session.idle()
+    if (wanted !== next) return
     try {
-      await behind
-      page = await ask(bounds)
+      const dates = await ask(opened ? same() : next.ask)
+      if (wanted !== next) return
+      wanted = undefined
+      if (notice === AGAIN) notice = ''
+      if (dates.text) {
+        notice = dates.text
+        choosing = !!next.ask.last
+        return
+      }
+      // Someone who fills in a form keeps it, and the read only opens the way for it. A display that may
+      // no longer write gets no such choices, and what was typed must not stay on it.
+      if (opened && dates.into) return
+      opened = undefined
+      page = dates
       read = now
-      monthly = month
-      picked = focus
+      // The dates are here, so a failure from before the break, or of a form that is gone, says nothing more.
+      if (failed) notice = ''
       failed = false
-      notice = message
-    } catch {
-      if (empty) return exit(true)
-      failed = true
-      notice = message + ' Could not load these dates.'
+      if (next.quiet) return
+      picked = next.focus
+      notice = next.message
     } finally {
-      pending = false
+      if (!opened) pending = false
+    }
+  }
+
+  const AGAIN = 'Calendar unavailable. The panel tries again by itself.'
+  function unread(next: Wanted, waiting: Waiting): void {
+    if (waiting !== 'lost' && waiting !== 'no') return
+    if (empty || waiting === 'no') return exit(waiting)
+    if (next.quiet) notice ||= AGAIN
+    else {
+      failed = true
+      notice = next.message + ' Could not load these dates. The panel tries again by itself.'
     }
   }
 
@@ -135,7 +201,7 @@
     if (pending || !opened || !session.live()) return
     pending = true
     notice = ''
-    await behind
+    await session.idle()
     const asked = JSON.stringify(body)
     const reply = await session.request<{ confirmed: boolean; text: string; open?: boolean }>({ ...body, ...(asked === unsure && { again: true }) })
       .catch(() => ({ confirmed: false, open: true, text: 'Not confirmed. Check the calendar, then try again.' }))
@@ -145,7 +211,7 @@
     if (reply.confirmed) {
       // What was just saved must not stay out of sight.
       for (const source of body.into as string[] ?? []) show(source, true)
-      return load(page, monthly, picked, reply.text)
+      return load(same(), picked, reply.text)
     }
     // Otherwise the form stays open as it was typed, and leaving it reads the dates again.
     failed = true
@@ -154,50 +220,65 @@
 </script>
 
 {#snippet add()}
-  {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && (page.into?.length || empty)}
-    <button type="button" class="chip primary add" data-testid="calendar-add" disabled={!ready}
+  {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && (adds || empty)}
+    <button type="button" class="chip primary add" data-testid="calendar-add" disabled={!ready || !!wanted}
       onclick={() => open({})} onkeydown={picked ? back : undefined}>+ Add event</button>
   {/if}
+{/snippet}
+
+{#snippet card(choice: Choice)}
+  {@const { calendar, event } = choice}
+  <article class="card" data-calendar-color={calendarColor(calendar.label)}>
+    <p class="source">{calendar.label}{event.recurring ? ' · ' + (event.repeat || 'Repeats') : ''}</p>
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && (event.edit || event.remove)}
+      <button type="button" class="agenda-title" onclick={() => open(choice)} onkeydown={picked ? back : undefined}>
+        <span>{event.title || 'Untitled event'}</span><Icon name="next" />
+      </button>
+    {:else}
+      <h2 class="agenda-title">{event.title || 'Untitled event'}</h2>
+    {/if}
+    <p>{event.when}</p>
+    {#if event.location}<p class="muted">{event.location}</p>{/if}
+    {#if event.notes}<p class="muted">{event.notes}</p>{/if}
+  </article>
+{/snippet}
+
+{#snippet words({ event, time }: Choice)}
+  {#if time}<span class="time">{time}</span>{/if}
+  {event.title || 'Untitled event'}
+{/snippet}
+
+{#snippet slot(choice: Choice, date: string)}
+  <button type="button" class="entry" style:inset={choice.inset} data-calendar-color={calendarColor(choice.calendar.label)}
+    onclick={() => import.meta.env.VITE_PANEL_CONTROLS === '1' ? open(choice) : select(date)}>
+    <span class="two" style:-webkit-line-clamp={linesOf(choice)}>{@render words(choice)}</span>
+  </button>
 {/snippet}
 
 <section class="agenda browser" aria-label="Calendar dates" aria-busy={pending} inert={pending && !empty} data-testid="calendar-browser"
   onpointerdown={event => { from = event.isPrimary ? event : undefined; swiped = false }} onpointerup={release} onpointercancel={() => from = undefined}
   onclickcapture={event => { if (swiped && event.detail) event.stopPropagation() }}>
-  {#if !live}
-    <p role="status">Calendar disconnected. Reopen the calendar to refresh.</p>
+  {#if !live && !opened}
+    <p role="status">Calendar disconnected. It comes back by itself.</p>
   {:else if notice && !opened}
     <p role="status">{notice}</p>
   {/if}
   {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && opened}
-    <CalendarEditor {page} calendar={opened.calendar} event={opened.event} date={newDate(page, picked, today, monthly)} {pending} {live} {notice}
-      {save} back={() => failed && session.live() ? load(page, monthly, picked, notice) : opened = undefined} />
+    <CalendarEditor {page} calendar={opened.calendar} event={opened.event} date={opened.date ?? (picked || page.fresh)} hour={opened.hour} {pending} live={live && !wanted} {notice}
+      {save} back={() => failed && session.live() ? load(same(), picked, notice) : opened = undefined} />
   {:else if day && !failed}
     <div class="tools">
       <button type="button" class="chip" id="calendar-return" onclick={() => select('')} onkeydown={back}>
-        <Icon name="back" />Back to {monthly ? 'month' : 'dates'}
+        <Icon name="back" />Back to {page.view}
       </button>
-      <button type="button" class="chip icon" aria-label="Previous day" disabled={picked <= page.start} onclick={() => step(-1)}><Icon name="back" /></button>
-      <h2>{dateLabel(picked)}</h2>
-      <button type="button" class="chip icon" aria-label="Next day" disabled={shift(picked, 1) >= page.end} onclick={() => step(1)}><Icon name="next" /></button>
+      <button type="button" class="chip icon" aria-label="Previous day" disabled={day === days[0]} onclick={() => step(-1)}><Icon name="back" /></button>
+      <h2>{day.name}</h2>
+      <button type="button" class="chip icon" aria-label="Next day" disabled={day === days.at(-1)} onclick={() => step(1)}><Icon name="next" /></button>
       {@render add()}
     </div>
     <section class="listed" aria-label="Selected date" data-testid="calendar-list">
       {#each day.events as choice (choice.event)}
-        {@const { calendar, event } = choice}
-        {@const editable = import.meta.env.VITE_PANEL_CONTROLS === '1' && (event.edit || event.remove)}
-        <article class="card" data-calendar-color={calendarColor(calendar.label)}>
-          <p class="source">{calendar.label}{event.recurring ? ' · ' + (event.repeat || 'Repeats') : ''}</p>
-          {#if editable}
-            <button type="button" class="agenda-title" onclick={() => open(choice)} onkeydown={back}>
-              <span>{event.title || 'Untitled event'}</span><Icon name="next" />
-            </button>
-          {:else}
-            <h2 class="agenda-title">{event.title || 'Untitled event'}</h2>
-          {/if}
-          <p>{event.when}</p>
-          {#if event.location}<p class="muted">{event.location}</p>{/if}
-          {#if event.notes}<p class="muted">{event.notes}</p>{/if}
-        </article>
+        {@render card(choice)}
       {:else}
         <p class="muted">{empty ? 'Loading calendar…' : shown.length ? 'Nothing listed on the visible calendars.' : 'All available calendars are hidden.'}</p>
       {/each}
@@ -206,10 +287,10 @@
     <div class="tools">
       <button class="chip icon" type="button" aria-label="Previous" disabled={!ready}
         onclick={() => step(-1)}><Icon name="back" /></button>
-      <h2>{rangeLabel(page, monthly)}</h2>
+      <h2>{page.label}</h2>
       <button class="chip icon" type="button" aria-label="Next" disabled={!ready}
         onclick={() => step(1)}><Icon name="next" /></button>
-      <button class="chip tint" type="button" disabled={!ready} onclick={() => load(monthOf(today), true)}>Today</button>
+      <button class="chip tint" type="button" disabled={!ready} onclick={() => load({ view: page.view === 'dates' ? 'month' : page.view })}>Today</button>
       {#if empty}
         <span class="filters" role="status">Loading calendar…</span>
       {:else if !failed}
@@ -223,25 +304,76 @@
           {/each}
         </div>
       {/if}
-      <button class="chip" type="button" data-testid="calendar-week" onclick={() => exit()}>Week</button>
-      <button class="chip" type="button" disabled={!ready} aria-expanded={choosing}
-        onclick={() => choosing ? choosing = false : choose()}>Date range</button>
-      <button class="chip" type="button" disabled={!ready}
-        onclick={() => load(page, monthly)}>Refresh</button>
-      {#if !failed}{@render add()}{/if}
+      <div class="tools views" role="group" aria-label="View">
+        {#each VIEWS as [view, name] (view)}
+          <!-- Until the calendar answers, Week is the week of the Home feed. -->
+          <button class="chip" class:tint={page.view === view} type="button" aria-pressed={page.view === view} data-testid="calendar-{view}"
+            disabled={!ready && view !== 'week'} onclick={() => ready ? load({ view, at: page.near }) : exit()}>{name}</button>
+        {/each}
+      </div>
+      <button class="chip icon" type="button" aria-label="Date range" disabled={!ready} aria-expanded={choosing}
+        onclick={() => choosing ? choosing = false : choose()}><Icon name="calendar" /></button>
+      {#if failed}
+        <button class="chip" type="button" disabled={!ready} onclick={() => load(same())}>Refresh</button>
+      {:else}
+        {@render add()}
+      {/if}
     </div>
     {#if choosing}
       <div class="tools">
         <label>From <input type="date" bind:value={first} /></label>
         <label>Through <input type="date" bind:value={last} /></label>
-        <button class="chip primary" type="button" disabled={!range || !live}
-          onclick={() => range && load(range, false)}>Show dates</button>
+        <button class="chip primary" type="button" disabled={!first || !last || !live}
+          onclick={() => load({ view: 'dates', at: first, last })}>Show dates</button>
         <button class="chip" type="button" disabled={!first || !live}
-          onclick={() => load(monthOf(first), true)}>Show month</button>
-        {#if !range}<span role="status">Choose 1 to 42 days.</span>{/if}
+          onclick={() => load({ at: first })}>Show month</button>
       </div>
     {/if}
-    {#if !failed}
+    {#if failed}
+      <!-- The notice above says why. -->
+    {:else if page.hours}
+      <div class="week" class:compact={line < 22} role="group" aria-label="Days" style:--hours={page.hours.length}>
+        <div class="hours" aria-hidden="true"><div>{#each page.hours as [from, , name] (from)}<span>{name}</span>{/each}</div></div>
+        {#each days as item (item.date)}
+          {@const whole = item.events.filter(choice => !choice.inset)}
+          {@const more = whole.length > 3 ? whole.length - 2 : 0}
+          <div aria-current={today === item.date ? 'date' : undefined}>
+            <button type="button" class="day" id="date-{item.date}" data-testid="calendar-day-{item.date}"
+              aria-label="{item.name}, {item.events.length} listed" onclick={() => select(item.date)}>
+              {item.head[0]} <span class="number">{item.head[1]}</span>
+            </button>
+            <div>
+              {#each more ? whole.slice(0, 2) : whole as choice (choice.event)}{@render slot(choice, item.date)}{/each}
+              {#if more}<button type="button" class="entry" onclick={() => select(item.date)}>+{more} more</button>{/if}
+            </div>
+            <div class="slots" bind:clientHeight={height}>
+              <button type="button" aria-label="{item.name}, {adds ? 'add an event' : 'open'}" onclick={event => begin(item.date, event.offsetY / height)}></button>
+              {#each item.events.filter(choice => choice.inset) as choice (choice.event)}{@render slot(choice, item.date)}{/each}
+              {#if live && page.now && today === item.date}<span class="now" style:top={page.now}></span>{/if}
+            </div>
+          </div>
+        {/each}
+      </div>
+    {:else if page.view === 'list'}
+      {#key page.at}
+        <div class="list" data-testid="calendar-agenda">
+          {#each days.filter(item => item.events.length || item.date === today) as item (item.date)}
+            <section>
+              <button type="button" id="date-{item.date}" aria-current={today === item.date ? 'date' : undefined}
+                aria-label="{item.name}, {item.events.length} listed" onclick={() => select(item.date)}>
+                {item.head[0]} <span class="number">{item.head[1]}</span>
+              </button>
+              <div class="listed">
+                {#each forecast.get(item.date) as line (line)}<p class="muted">{line}</p>{/each}
+                {#each item.events as choice (choice.event)}{@render card(choice)}{:else}<p class="muted">Nothing listed</p>{/each}
+              </div>
+            </section>
+          {:else}
+            <p class="muted">Nothing listed on the visible calendars.</p>
+          {/each}
+        </div>
+      {/key}
+    {:else}
       <div class="weekdays" aria-hidden="true">
         {#each ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as name (name)}
           <span>{name}</span>
@@ -252,19 +384,15 @@
         {#each days as item (item.date)}
           {@const extra = item.events.length - fit.limit}
           <button type="button" id="date-{item.date}" data-testid="calendar-day-{item.date}"
-            class:outside={monthly && item.date.slice(0, 7) !== inMonth(page).slice(0, 7)}
+            class:outside={item.out}
             aria-current={today === item.date ? 'date' : undefined} data-count={item.events.length}
-            aria-label="{dateLabel(item.date)}, {item.events.length} listed" onclick={() => select(item.date)}>
+            aria-label="{item.name}, {item.events.length} listed" onclick={() => select(item.date)}>
             <span class="day">
-              <span class="number">{monthly ? Number(item.date.slice(-2)) : item.date.slice(5).replace('-', '/')}</span>
+              <span class="number">{item.head[1]}</span>
               {#if extra > 0}<span class="more">+{extra} more</span>{/if}
             </span>
             {#each cellRows(item.events, fit.limit) as [choice, lines] (choice.event)}
-              {@const time = cellTime(choice.event, item.date)}
-              <span class="entry" class:two={lines > 1} data-calendar-color={calendarColor(choice.calendar.label)}>
-                {#if time}<span class="time">{time}</span>{/if}
-                {choice.event.title || 'Untitled event'}
-              </span>
+              <span class="entry" class:two={lines > 1} data-calendar-color={calendarColor(choice.calendar.label)}>{@render words(choice)}</span>
             {/each}
           </button>
         {/each}
@@ -286,7 +414,8 @@
   /* Close shares the row of the month or day, which leaves each week another line. It lies above
    * that row, whose empty start would otherwise take its taps. */
   :global(.detail:has(> .browser > .tools) > .line) { position: relative; z-index: 1; width: max-content; height: 48px; margin-bottom: calc(-48px - var(--gap)); }
-  :global(.detail:has(> .browser > .tools) > .line > h1) { display: none; }
+  /* No notice of a lost link either, which would cover that row. The calendar tells it in a line of its own. */
+  :global(.detail:has(> .browser > .tools) > .line > :is(h1, .banner)) { display: none; }
   :global(.detail:has(> .browser > .tools) > .line > .close) { min-height: 48px; }
   .browser > .tools:first-of-type { order: -1; padding-left: 116px; }
   [aria-busy='true'] > .dates { opacity: .5; }
@@ -327,14 +456,51 @@
   }
   .time { margin-right: .3em; font-size: .9em; font-weight: 650; color: color-mix(in srgb, var(--calendar-color) 55%, var(--ink)); }
   .two { display: -webkit-box; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
-  .compact button { padding: 2px 3px; font-size: 14px; line-height: 18px; }
-  .compact .entry { line-height: 16px; margin-top: 2px; }
+  .dates.compact button { padding: 2px 3px; font-size: 14px; line-height: 18px; }
+  .dates.compact .entry { line-height: 16px; margin-top: 2px; }
+
+  /* Heading, whole days and hours share their rows over the seven days. The hours take what is left,
+   * and scroll below the headings where that is too little. */
+  .week {
+    display: grid; flex: 1; min-height: 0; overflow-y: auto; touch-action: pan-y; gap: 0 4px; font: 500 clamp(15px, .91vw, 18px)/22px var(--font);
+    grid-template: var(--tap) auto minmax(calc(var(--hours) * 36px), 1fr) / auto repeat(7, minmax(0, 1fr));
+  }
+  .week.compact { font-size: 14px; line-height: 16px; }
+  .week > * { display: grid; grid-row: 1 / -1; grid-template-rows: subgrid; border-radius: 9px; background: var(--surface); }
+  .week > [aria-current] { background: color-mix(in srgb, var(--primary) 12%, var(--surface)); box-shadow: inset 0 0 0 2px var(--primary); }
+  .week .day {
+    grid-area: 1 / 1 / -1; align-self: start; position: sticky; top: 0; z-index: 1; justify-content: center; gap: .2em;
+    padding: 2px; border-radius: 9px; background: inherit; background-clip: content-box; font-size: 1.1em;
+  }
+  .week > * > div { grid-area: 2 / 1; }
+  .week .entry:not([data-calendar-color]) { --calendar-color: var(--muted); }
+  .week .entry { position: relative; overflow: visible; width: calc(100% - 6px); min-height: 36px; margin: 0 3px 4px; padding-block: 0; line-height: inherit; text-align: left; }
+  .week .slots, .hours > div { grid-row: 3; }
+  .slots { position: relative; background: repeating-linear-gradient(var(--line) 0 1px, transparent 1px calc(100% / var(--hours))); }
+  .slots > * { position: absolute; }
+  .slots > button:first-child { z-index: -2; inset: 0; width: 100%; }
+  .week .two { overflow: hidden; overflow-wrap: anywhere; }
+  .week .slots > .entry { position: absolute; display: flex; align-items: start; width: auto; min-width: 0; min-height: 0; margin: 1px 2px 1px 1px; }
+  /* A short event is easy to hit: its free surroundings belong to it, but never the next event. */
+  .week > * > div { isolation: isolate; }
+  .week .entry::after { content: ''; position: absolute; z-index: -1; inset: min(0px, (100% - 48px) / 2) 0; }
+  .week > .hours { background: none; color: var(--muted); font-size: .85em; text-align: right; }
+  .hours > * { display: grid; grid-auto-rows: 1fr; }
+  .now { inset-inline: 0; z-index: 2; border-top: 3px solid var(--critical); pointer-events: none; }
+  .views { gap: 2px; }
+
+  .list { flex: 1; min-height: 0; overflow-y: auto; touch-action: pan-y; }
+  .list > section { display: grid; grid-template-columns: 8em minmax(0, 1fr); gap: var(--gap); padding-block: 8px; border-top: 1px solid var(--line); }
+  .list > section > button { display: block; align-self: start; min-height: var(--tap); padding: 4px 8px; font: 600 1.2em/1.3 var(--font); text-align: left; }
+  /* The day has the notes whole. */
+  .list p.muted { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
   .listed { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); align-items: start; gap: var(--gap); }
   .listed .card { display: grid; gap: 8px; border-top: 5px solid var(--calendar-color); overflow-wrap: anywhere; }
   .agenda-title { display: flex; align-items: center; justify-content: space-between; font-size: 1.2em; font-weight: 600; line-height: 28px; letter-spacing: normal; text-align: left; }
   /* The touch target reaches past the line, so titles stay level across cards. */
   button.agenda-title { margin-block: -10px; }
   .listed .muted { white-space: pre-line; }
+  .listed > .muted { grid-column: 1 / -1; padding-top: 6px; }
   @media (hover: hover) and (pointer: fine) {
     .dates button:hover:not(:active) { box-shadow: inset 0 0 0 2px var(--primary); }
   }

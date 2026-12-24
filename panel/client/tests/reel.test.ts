@@ -248,8 +248,8 @@ test('the next posters are here before a turn, and a turn waits for them', () =>
   // The wait is short, starts once for each shelf that is due, and ends with it.
   assert.match(carousel, /\$effect\(\(\) => \{\s*late = ''\s*if \(id === due\) return\s*const timer = setTimeout\(\(\) => late = due, 3000\)\s*return \(\) => clearTimeout\(timer\)\s*\}\)/)
   assert.ok(carousel.includes('[...artOf(rows, at, show * 2), ...movies.shelves.flatMap(first)]'))
-  // Nothing is asked for behind a locked screen or the theme picker, or without a live session, and a refused display keeps nothing.
-  assert.ok(carousel.includes("$foreground && !$themeOpen && $live.phase === 'live' && $live.available && !$live.stale"))
+  // Nothing is asked for behind a locked screen, the theme picker or a room, or without a live session, and a refused display keeps nothing.
+  assert.ok(carousel.includes("$foreground && !$themeOpen && $live.phase === 'live' && $live.viewId === 'home' && $live.requestedViewId === 'home' && $live.available && !$live.stale"))
   assert.ok(carousel.includes('if ($live.denied) posters.clear()'))
   const poster = readFileSync(new URL('../src/views/Poster.svelte', import.meta.url), 'utf8')
   assert.match(poster, /decoding="sync"/)

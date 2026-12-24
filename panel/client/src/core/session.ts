@@ -76,6 +76,8 @@ export const DEFAULT_TIMINGS: Timings = {
 export const DENIED_CLOSE_CODES: readonly number[] = [1008, 4401, 4403]
 
 export type Phase = 'connecting' | 'syncing' | 'live' | 'offline'
+/** The actions of a garage door or a lock. */
+export const ENTRY = /(lock|_door)$/
 export type FeedbackReason = 'rejected' | 'error' | 'interrupted' | 'timeout' | 'disconnected' | 'unavailable'
 
 export interface Feedback {
@@ -215,6 +217,9 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
   protected stale = false
   #denied = false
   #lastInboundAt = 0
+  /** When the last heartbeat or snapshot was read, on the clock that nobody sets. */
+  #heardAt = 0
+  #tells = false
   #downSince: number | null
   #failedAttempts = 0
 
@@ -245,7 +250,9 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
     this.#downSince = null
     this.#store = writable(initialState(this.connectionState()))
     this.state = this.#store
-    attachCommandSender?.((message) => this.#send(message))
+    // The gateway knows when it sent that frame, so it can tell whether a door or lock command was held up on its way.
+    attachCommandSender?.((message) => this.#send(this.#tells && ENTRY.test(message.actionId) ?
+      { ...message, heard: Math.round(performance.now() - this.#heardAt) } : message))
   }
 
   start(): void {
@@ -482,6 +489,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
   }
 
   #onHeartbeat(message: HeartbeatMessage): void {
+    this.#heardAt = performance.now()
     this.available = message.available
     if (!message.available) {
       // The epoch in hand is from before the outage. Only a newer snapshot
@@ -497,6 +505,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
   }
 
   #onSnapshot(message: SnapshotMessage): void {
+    this.#heardAt = performance.now()
     // Rejected, replayed and replacement snapshots all revoke prior authority.
     this.onAuthorityInvalidated?.()
     // One rule covers the first snapshot and every recovery snapshot: it must
@@ -520,6 +529,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
     this.recovering = !message.available
     this.#epochFloor = message.epoch
     this.epoch = message.epoch
+    this.#tells = !!message.heard
     this.#seq = 0
     this.#viewId = message.viewId
     this.#model = message.model
@@ -657,8 +667,8 @@ export class HomePanelSession extends GatewaySession<SessionState> {
   }
 
   override stop(): void {
-    this.#desk?.stop()
     super.stop()
+    this.#desk?.stop()
   }
 
   /**
@@ -683,7 +693,10 @@ export class HomePanelSession extends GatewaySession<SessionState> {
 
   protected override onSnapshotAccepted(message: SnapshotMessage): void {
     if (message.available && message.grants?.every((id) => isModel(message.model[id.split('.')[0]])) &&
-      (message.viewId === 'home' || ROOMS.some(([slug]) => message.viewId === 'rooms/' + slug))) this.#granted = message
+      (message.viewId === 'home' || ROOMS.some(([slug]) => message.viewId === 'rooms/' + slug))) {
+      this.#granted = message
+      this.#desk?.back()
+    }
   }
 
   protected override onResult(message: ResultMessage): boolean {

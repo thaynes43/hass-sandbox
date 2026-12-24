@@ -1,4 +1,4 @@
-import { DAY_MS, HOME_ZONE, civilTime, civilToday, isoDate, monthDay, shortWeekday, utcFormat } from './civil.ts'
+import { DAY_MS, civilTime, civilToday, isoDate, monthDay, shortWeekday, utcFormat } from './civil.ts'
 import type { Entry, LunchDay, LunchMenus, LunchSchool, SchoolDay } from './view-model.ts'
 
 export const WEEK_DAYS = 7
@@ -10,28 +10,20 @@ export function shiftDate(date: string, days: number): string | null {
   return at === null ? null : isoDate(at + days * DAY_MS)
 }
 
-/** The civil date a published lunch summary opens with, after an optional stale mark. */
-export const SUMMARY_DATE = /^(Stale · )?(\d{4}-\d{2}-\d{2}) · /
-
 /**
- * The weekly board of the Lunch and Schedule detail. The gateway sends the
- * rows; this module only groups them by date and names the dates. A date is a
- * civil day (`YYYY-MM-DD`) and is never passed through a local clock, so it
- * cannot move to a neighbouring day. Nothing is invented and no row is left
- * out: a row outside the week or without a valid date is still listed.
+ * The weekly board of the Schedule detail. The gateway sends the rows; this
+ * module only groups them by date and names the dates. A date is a civil day
+ * (`YYYY-MM-DD`) and is never passed through a local clock, so it cannot move
+ * to a neighbouring day. Nothing is invented and no row is left out: a row
+ * outside the week is still listed.
  */
-export type SchoolStatus = 'normal' | 'partial' | 'stale'
-
 export type { SchoolDay }
 export type SchoolEntry = Entry
-
-/** The schools publish in this zone, so "today" is its civil date wherever the display is. */
-export const SCHOOL_ZONE = HOME_ZONE
 
 /** The civil date in the school's zone at this instant, or null without a usable clock. */
 export { civilToday }
 
-export type DayRelation = 'earlier' | 'today' | 'tomorrow' | 'later' | 'undated'
+export type DayRelation = 'earlier' | 'today' | 'tomorrow' | 'later'
 
 /** The word that places a day next to today. Days later in the week need none. */
 export const RELATION_TAG: Readonly<Record<DayRelation, string>> = {
@@ -39,61 +31,45 @@ export const RELATION_TAG: Readonly<Record<DayRelation, string>> = {
   today: 'Today',
   tomorrow: 'Tomorrow',
   later: '',
-  undated: '',
 }
 
 export interface BoardDay {
-  /** The civil date, or an empty string for rows that carry no valid date. */
   date: string
   relation: DayRelation
-  /** "Mon". Empty for the undated day. */
+  /** "Mon". */
   weekday: string
-  /** "Dec 15". "No date" for the undated day. */
+  /** "Dec 15". */
   monthDay: string
   /** "Today · Monday, December 15". */
   heading: string
   rows: readonly SchoolDay[]
-  /** The most serious status among the rows, or `empty` when nothing is listed. */
-  status: SchoolStatus | 'empty'
 }
 
 export interface Board {
-  /** Earlier dates that still have rows, the seven dates from today, later dates with rows, then undated rows. */
+  /** Earlier dates that still have rows, the seven dates from today, then later dates with rows. */
   days: readonly BoardDay[]
   today: string | null
-  stale: number
-  partial: number
+  partial: boolean
 }
 
-function dayStatus(rows: readonly SchoolDay[]): BoardDay['status'] {
-  if (rows.length === 0) return 'empty'
-  if (rows.some((row) => row.status === 'stale')) return 'stale'
-  return rows.some((row) => row.status === 'partial') ? 'partial' : 'normal'
-}
-
-/** The week for one entry, or null when it has no rows. */
 /** Home's heading for the lunch menus. Its day words hold only while the card's day is today. */
 export function lunchHeading({ schoolCard: card }: Entry, now: number): string {
   return card ? (card.today === civilToday(now) ? card.when : '') + card.title : ''
 }
 
-export function schoolBoard(rows: readonly SchoolDay[] | undefined, now: number, includeEmptyDays = true): Board | null {
+/** The week for one entry, or null when it has no rows. */
+export function schoolBoard(rows: readonly SchoolDay[] | undefined, now: number): Board | null {
   if (!rows || rows.length === 0) return null
   const today = civilToday(now)
   const tomorrow = today === null ? null : shiftDate(today, 1)
   const byDate = new Map<string, SchoolDay[]>()
-  if (includeEmptyDays && today !== null) {
+  if (today !== null) {
     for (let offset = 0; offset < WEEK_DAYS; offset += 1) byDate.set(shiftDate(today, offset) ?? today, [])
   }
-  const undated: SchoolDay[] = []
-  for (const row of rows) {
-    if (civilTime(row.date) === null) undated.push(row)
-    else byDate.set(row.date, [...(byDate.get(row.date) ?? []), row])
-  }
-  // The fixed-width form sorts as text in date order.
-  const days: BoardDay[] = [...byDate.keys()].sort().map((date) => {
+  for (const row of rows) byDate.set(row.date, [...(byDate.get(row.date) ?? []), row])
+  // Sorted as text by the date in front, whose fixed-width form is in date order.
+  const days: BoardDay[] = [...byDate].sort().map(([date, rows]) => {
     const at = civilTime(date) ?? 0
-    const dated = byDate.get(date) ?? []
     let relation: DayRelation = 'later'
     if (today !== null && date < today) relation = 'earlier'
     else if (date === today) relation = 'today'
@@ -104,19 +80,10 @@ export function schoolBoard(rows: readonly SchoolDay[] | undefined, now: number,
       weekday: shortWeekday.format(at),
       monthDay: monthDay.format(at),
       heading: (RELATION_TAG[relation] && `${RELATION_TAG[relation]} · `) + fullFormat.format(at),
-      rows: dated,
-      status: dayStatus(dated),
+      rows,
     }
   })
-  if (undated.length > 0) {
-    days.push({ date: '', relation: 'undated', weekday: '', monthDay: 'No date', heading: 'No date', rows: undated, status: dayStatus(undated) })
-  }
-  return {
-    days,
-    today,
-    stale: rows.filter((row) => row.status === 'stale').length,
-    partial: rows.filter((row) => row.status === 'partial').length,
-  }
+  return { days, today, partial: rows.some((row) => row.status === 'partial') }
 }
 
 /**
@@ -125,45 +92,10 @@ export function schoolBoard(rows: readonly SchoolDay[] | undefined, now: number,
  * opens on the next school day, then today, then the first day there is.
  */
 export function pickDay(board: Board, picked: string | undefined): BoardDay {
-  const current = (day: BoardDay) => day.relation !== 'earlier' && day.relation !== 'undated'
   return board.days.find((day) => day.date === picked) ??
-    board.days.find((day) => current(day) && day.rows.length > 0) ??
+    board.days.find((day) => day.relation !== 'earlier' && day.rows.length > 0) ??
     board.days.find((day) => day.relation === 'today') ??
     board.days[0]
-}
-
-export const STATUS_LABEL: Readonly<Record<SchoolStatus, string>> = { normal: '', partial: 'Partial', stale: 'Stale' }
-
-export interface BoardNotice {
-  status: 'stale' | 'partial'
-  text: string
-}
-
-function listings(count: number): string {
-  return count === 1 ? '1 listing' : `${count} listings`
-}
-
-/** What is wrong with the week in words, most serious first. Empty when every row is normal. */
-export function boardNotices(board: Board): BoardNotice[] {
-  const notices: BoardNotice[] = []
-  if (board.stale > 0) notices.push({ status: 'stale', text: `Stale: ${listings(board.stale)} may be out of date.` })
-  if (board.partial > 0) notices.push({ status: 'partial', text: `Partial: ${listings(board.partial)} may be incomplete.` })
-  return notices
-}
-
-/** Lunch browsing is limited to the schools and dates the gateway reports. */
-export function lunchDetail(entry: SchoolEntry, now: number, pickedSchool?: string, pickedDate?: string) {
-  // A missing summary can still have published menus for later dates.
-  if (entry.state === 'unknown' || entry.state === 'unavailable') return null
-  const rows = entry.schoolDays ?? []
-  const schools = [...new Set(rows.map((row) => row.title))].sort()
-  const school = schools.find((name) => name === pickedSchool)
-  const board = schoolBoard(school === undefined ? rows : rows.filter((row) => row.title === school), now, false)
-  if (!board) return null
-  // The publisher chooses the target day, including its after-school cutoff.
-  const target = SUMMARY_DATE.exec(entry.state ?? '')?.[2]
-  const preferred = board.days.some((day) => day.date === pickedDate) ? pickedDate : target
-  return { schools, school, board, shown: pickDay(board, preferred) }
 }
 
 export interface LunchCell {
@@ -268,7 +200,7 @@ export function lunchMonth(
   menus: LunchMenus, school: LunchSchool, now: number, pickedMonth?: string, pickedDate?: string, publishedMonth?: string,
 ) {
   const reported = new Set(school.days.map((day) => day.date.slice(0, 7)))
-  if (publishedMonth && /^(?!0000)\d{4}-(?:0[1-9]|1[0-2])$/.test(publishedMonth)) reported.add(publishedMonth)
+  if (publishedMonth) reported.add(publishedMonth)
   const months = [...reported].sort()
   if (!months.length) return null
   const home = menus.target.slice(0, 7)

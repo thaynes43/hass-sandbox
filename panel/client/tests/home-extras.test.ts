@@ -66,6 +66,7 @@ test('a part of another shape is left out, and its reading stays', () => {
     schoolCard: [card, [card], { ...card, rows: school }, { ...card, rows: [null] }, { ...card, rows: [{ ...school, icons: 'music' }] }, { ...card, rows: [{ ...school, icons: [5] }] }],
     boardFrame: [' '.repeat(132), 5, [' '], {}],
     boardStatus: [{ source: 'Weather' }, null, [], 'x'],
+    details: [{ tilt: 40 }, null, [], 'x', 5],
   }
   for (const [part, [good, ...bad]] of Object.entries(parts)) {
     assert.deepEqual(readView('home', { a: { ...row, [part]: good } }).entries[0][part as 'forecast'], good, part)
@@ -85,7 +86,7 @@ const KINDS: Record<string, string> = {
 const GROUPS = [...Object.keys(KINDS), 'notifications', 'countdown', 'lunch', 'schedule', 'board', 'movies', 'photos', 'health']
 const FIELDS = [
   'label', 'group', 'kind', 'state', 'attributes', 'unknown', 'forecast', 'more', 'old', 'notices', 'idleArt', 'countdowns', 'movieRows', 'movieCategories',
-  'boardFrame', 'boardStatus', 'photoFilter', 'photoRevision', 'photoRail', 'lastFetch', 'schoolCard', 'timerSlot', 'pending', 'cameraName', 'healthReport',
+  'boardFrame', 'boardStatus', 'photoFilter', 'photoRevision', 'photoRail', 'lastFetch', 'schoolCard', 'timerSlot', 'pending', 'cameraName', 'healthReport', 'details',
 ]
 const BROKEN = [undefined, null, 5, Number.NaN, true, 'x', '', {}, [], [null], [{}], { length: 3 }]
 

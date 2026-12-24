@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test } from 'node:test'
+import type { KeyRow } from '../src/core/device-keys.ts'
 import { restingPlayer } from '../src/core/music-rest.ts'
 import { musicSheet, playerEntry, type Player, type Sheet } from '../src/core/music-sheet.ts'
 import { nowPlaying } from '../src/core/now-playing.ts'
@@ -72,13 +73,12 @@ test('without an admission nothing is read or sent', async () => {
   assert.equal(view(sheet).current, undefined)
 })
 
-test('a malformed reading or unrecognized opener ends the controls, never defaults to the first player', async () => {
-  for (const scenario of ['missing', 'duplicate', 'bad action', 'bad percent', 'bad revision']) {
+test('an answer that is none or an unrecognized opener ends the controls, never defaults to the first player', async () => {
+  for (const [scenario, players] of Object.entries({
+    missing: [first, second], 'no list': undefined, 'an empty row': [first, null], 'not a speaker': [first, { id: second.id }],
+  })) {
     const { sheet, input, calls } = setup(scenario === 'missing' ? 'unknown' : first.id)
-    if (scenario === 'duplicate') input.players.push(first)
-    if (scenario === 'bad action') input.players[0] = { ...first, actions: ['constructor' as 'on'] }
-    if (scenario === 'bad percent') input.players[0] = { ...first, percent: 101 }
-    if (scenario === 'bad revision') input.players[0] = { ...first, revision: 'old' }
+    input.players = players as Player[]
     await sheet.read()
     input.players = [first, second]
     await sheet.read()
@@ -184,6 +184,236 @@ test('a press shows at once, and only the speaker itself confirms it', async () 
   void input
 })
 
+const source = (now: string) => ({ op: 'key_source', name: 'Source', now, all: [['TV', 'TV', { with: { at: 0, mark: 7 } }], ['Line-in', 'Line-in', { with: { at: 1, mark: 9 } }]] }) as KeyRow
+const shuffle = (on: boolean) => ({ all: [['key_shuffle', 'Shuffle', { on, with: { on: !on } }]] }) as KeyRow
+const line = { op: 'key_source', value: 'Line-in', args: { at: 1, mark: 9 } }
+const mix = { op: 'key_shuffle', value: 'key_shuffle', args: { on: true } }
+const group = (on: boolean) => ({ op: 'key_group', name: 'Group', now: null, all: [['a1', 'Study', { on, with: { at: 1, on: !on } }], ['b2', 'Porch', { on: true, with: { at: 2, on: false } }]] }) as KeyRow
+const joins = { op: 'key_group', value: 'a1', args: { at: 1, on: true } }
+
+test('a source or shuffle goes out with its own arguments, and is done when its row shows it', async () => {
+  for (const [choice, done] of [
+    [line, [shuffle(false), source('Line-in'), group(false)]], [mix, [shuffle(true), source('TV'), group(false)]], [joins, [shuffle(false), source('TV'), group(true)]],
+  ] as const) {
+    const { sheet, change, pass, writes, input } = setup()
+    input.players[0] = { ...first, keys: [shuffle(false), source('TV'), group(false)] }
+    await sheet.read()
+    await sheet.act(view(sheet).current!, 'key', undefined, undefined, choice)
+    assert.deepEqual(writes(), [{ op: choice.op, player: first.id, revision: first.revision, args: choice.args }])
+    assert.deepEqual([view(sheet).pending, view(sheet).choice], ['key', choice])
+    // Another change, a speaker that has no rows any more and one whose key is gone prove nothing.
+    change({ percent: 60 })
+    await pass(1000)
+    assert.equal(view(sheet).pending, 'key')
+    for (const keys of [undefined, [{ ...group(true), all: group(true).all.slice(1) }], [{ ...group(true), op: 'key_other' }], [{ ...source(choice.value), op: 'key_other' }]]) {
+      change({ keys })
+      await pass(1000)
+      assert.equal(view(sheet).pending, 'key')
+    }
+    change({ keys: done as unknown as KeyRow[] })
+    await pass(1000)
+    assert.deepEqual([view(sheet).pending, view(sheet).choice, view(sheet).note], [undefined, undefined, ''])
+    assert.equal(writes().length, 1)
+  }
+})
+
+test('a speaker that leaves the group and the list with it is out', async () => {
+  const { sheet, change, pass, input } = setup()
+  const others = { op: 'key_group', name: 'Group', now: null, all: [['a1', 'Study', { on: false, with: { at: 1, on: true } }], ['others', 'Others', { on: true, with: { at: 10, on: false } }]] } as unknown as KeyRow
+  input.players[0] = { ...first, keys: [others] }
+  await sheet.read()
+  await sheet.act(view(sheet).current!, 'key', undefined, undefined, { op: 'key_group', value: 'others', args: { at: 10, on: false } })
+  change({ percent: 60 })
+  await pass(1000)
+  assert.equal(view(sheet).pending, 'key')
+  change({ keys: [{ ...others, all: others.all.slice(0, 1) }] })
+  await pass(1000)
+  assert.deepEqual([view(sheet).pending, view(sheet).note], [undefined, ''])
+})
+
+test('a key of a speaker does what it said when it was pressed, or nothing', async () => {
+  const row = (says?: string, on = false) => ({ ...group(on), all: [['a1', 'Study', { on, with: { at: 1, on: !on }, ...(says && { says }) }]] }) as KeyRow
+  const setting = async (keys: KeyRow[]) => {
+    const all = setup()
+    all.input.players[0] = { ...first, keys }
+    await all.sheet.read()
+    return { ...all, press: (says?: string) => all.sheet.act(view(all.sheet).current!, 'key', undefined, undefined, { ...joins, says }) }
+  }
+  // Refused, because Study began to play. A second try would stop its music, and the key did not say so.
+  const late = await setting([row()])
+  late.input.writeErrors = ['conflict']
+  late.change({ keys: [row('Stops its own music')] })
+  await late.press()
+  assert.deepEqual([late.writes().length, view(late.sheet).pending, view(late.sheet).note], [1, undefined, 'Player changed · try again'])
+  await late.press('Stops its own music')
+  assert.equal(late.writes().length, 2)
+  // Its line changed while a finger was on it: nothing goes out.
+  const held = await setting([row('Stops its own music')])
+  await held.press()
+  assert.deepEqual([held.writes(), view(held.sheet).note], [[], 'Player changed · try again'])
+  // Another track is no other promise: refused once, it goes out again.
+  const same = await setting([row('Stops its own music')])
+  same.input.writeErrors = ['conflict']
+  same.change({ title: 'Another track' })
+  await same.press('Stops its own music')
+  assert.deepEqual([same.writes().length, view(same.sheet).pending], [2, 'key'])
+  // The speaker does not offer it any more: another row, another name for the same call, or a source that moved in its list.
+  const [, label, more] = row().all[0]
+  for (const keys of [undefined, [source('TV')], [{ ...row(), op: 'key_other' }],
+    [{ ...row(), all: [['c3', label, more]] }]]) {
+    const gone = await setting(keys as KeyRow[])
+    await gone.press()
+    assert.deepEqual([gone.writes(), view(gone.sheet).note], [[], 'Player changed · try again'], JSON.stringify(keys))
+  }
+  const moved = await setting([source('TV')])
+  await moved.sheet.act(view(moved.sheet).current!, 'key', undefined, undefined, { ...line, args: { at: 2, mark: 9 } })
+  assert.deepEqual([moved.writes(), view(moved.sheet).note], [[], 'Player changed · try again'])
+})
+
+test('the source it already has sends nothing, and one that never comes says so', async () => {
+  const { sheet, pass, writes, input } = setup()
+  input.players[0] = { ...first, keys: [source('Line-in')] }
+  await sheet.read()
+  await sheet.act(view(sheet).current!, 'key', undefined, undefined, line)
+  assert.deepEqual([writes(), view(sheet).pending], [[], undefined])
+  await sheet.act(view(sheet).current!, 'key', undefined, undefined, { op: 'key_source', value: 'TV', args: { at: 0, mark: 7 } })
+  await pass(7000)
+  assert.deepEqual([view(sheet).pending, view(sheet).note, writes().length], [undefined, 'No confirmation', 1])
+  input.writeErrors = ['conflict', 'rejected']
+  await sheet.act(view(sheet).current!, 'key', undefined, undefined, { op: 'key_source', value: 'TV', args: { at: 0, mark: 7 } })
+  assert.deepEqual([view(sheet).note, writes().length], ['Player changed · try again', 3], 'the list changed under the finger')
+})
+
+test('a speaker that stays out of the group is named', async () => {
+  const { sheet, pass, writes, input } = setup()
+  input.players[0] = { ...first, keys: [group(false)] }
+  await sheet.read()
+  await sheet.act(view(sheet).current!, 'key', undefined, undefined, { ...joins, miss: 'Study did not join' })
+  await pass(5000)
+  assert.equal(view(sheet).pending, 'key')
+  await pass(2000)
+  assert.deepEqual([view(sheet).pending, view(sheet).note, writes().length], [undefined, 'Study did not join', 1])
+})
+
+const at = (seconds: number) => ({ track: { at: seconds, of: 245, set: true as const } })
+
+test('a track is moved once, in whole seconds, and is there when the speaker plays from there', async () => {
+  for (const wanted of [200, 5, 66, 56, 61]) {
+    const { sheet, pass, writes, input } = setup()
+    // Time alone is no new reading: the revision stays, and the bar gets the newer place all the same.
+    input.players[0] = { ...first, ...at(40) }
+    await sheet.read()
+    const { current } = view(sheet)
+    input.players[0] = { ...first, ...at(61) }
+    await sheet.read()
+    assert.equal(view(sheet).current, current)
+    assert.equal(view(sheet).current!.track!.at, 61)
+    void sheet.seek(current!, wanted)
+    assert.deepEqual([view(sheet).pending, view(sheet).wanted], ['seek', wanted])
+    await settled()
+    assert.deepEqual(writes(), [{ op: 'seek', player: first.id, seconds: wanted, revision: first.revision }])
+    // Still playing where it was: that is no confirmation, also not close by.
+    input.players[0] = { ...first, ...at(62) }
+    await pass(1000)
+    assert.equal(view(sheet).pending, wanted === 61 ? undefined : 'seek', String(wanted))
+    input.players[0] = { ...first, ...at(wanted + 2) }
+    await pass(1000)
+    assert.deepEqual([view(sheet).pending, view(sheet).note, writes().length], [undefined, '', 1])
+  }
+})
+
+test('a move that never comes says so, and one to the end is done with the next track, or with none', async () => {
+  const send = async (state = 'playing') => {
+    const all = setup()
+    all.input.players[0] = { ...first, state, ...at(61) }
+    await all.sheet.read()
+    all.sheet.seek(view(all.sheet).current!, 245)
+    await settled()
+    return all
+  }
+  const still = await send('paused')
+  await still.pass(7000)
+  assert.deepEqual([view(still.sheet).pending, view(still.sheet).note], [undefined, 'No confirmation'])
+  for (const patch of [{ title: 'Another track', ...at(1) }, { state: 'idle', track: undefined }]) {
+    const next = await send()
+    next.change(patch)
+    await next.pass(1000)
+    assert.deepEqual([view(next.sheet).pending, view(next.sheet).note], [undefined, ''])
+  }
+})
+
+test('a short move is told from a track that has only played on, also after some seconds', async () => {
+  const send = async (state: string) => {
+    const all = setup()
+    all.input.players[0] = { ...first, state, ...at(61) }
+    await all.sheet.read()
+    all.sheet.seek(view(all.sheet).current!, 70)
+    await settled()
+    return all
+  }
+  // Five seconds on it is at 66 by itself, which is nearer to 70 than to where it was.
+  const playing = await send('playing')
+  playing.input.players[0] = { ...first, ...at(66) }
+  await playing.pass(5000)
+  assert.equal(view(playing.sheet).pending, 'seek')
+  await playing.pass(2000)
+  assert.equal(view(playing.sheet).note, 'No confirmation')
+  // A paused one does not run on. Where it stands is where it was put.
+  const paused = await send('paused')
+  await paused.pass(4500)
+  assert.equal(view(paused.sheet).pending, 'seek')
+  paused.input.players[0] = { ...first, state: 'paused', ...at(70) }
+  await paused.pass(1000)
+  assert.deepEqual([view(paused.sheet).pending, view(paused.sheet).note], [undefined, ''])
+})
+
+test('a slide belongs to the song it began in, and one that was cut off says so', async () => {
+  for (const patch of [{ title: 'Another track' }, { artist: 'Another artist' }, { percent: 60 }]) {
+    const { sheet, change, writes, input } = setup()
+    input.players[0] = { ...first, ...at(61) }
+    await sheet.read()
+    const begun = view(sheet).current!
+    change(patch)
+    await sheet.read()
+    assert.notEqual(view(sheet).current, begun)
+    sheet.seek(begun, 200)
+    await settled()
+    // Another level is still the same song.
+    if ('percent' in patch) assert.equal(writes().length, 1)
+    else assert.deepEqual([writes(), view(sheet).pending, view(sheet).note], [[], undefined, 'Player changed · try again'])
+  }
+  // Refused, because another song had just begun.
+  const late = setup()
+  late.input.players[0] = { ...first, ...at(61) }
+  await late.sheet.read()
+  const begun = view(late.sheet).current!
+  late.input.writeErrors = ['conflict']
+  late.change({ title: 'Another track' })
+  late.sheet.seek(begun, 200)
+  await settled()
+  assert.deepEqual([late.writes().length, view(late.sheet).note], [1, 'Player changed · try again'])
+  late.sheet.seek(begun)
+  assert.deepEqual([late.writes().length, view(late.sheet).note], [1, 'Not sent · try again'])
+  // It loads by now, and the gateway refuses.
+  const loads = setup()
+  loads.input.players[0] = { ...first, ...at(61) }
+  await loads.sheet.read()
+  loads.input.writeErrors = ['rejected']
+  loads.sheet.seek(view(loads.sheet).current!, 200)
+  await settled()
+  assert.deepEqual([loads.writes().length, view(loads.sheet).note], [1, 'Not possible now'])
+  // The connection went while the finger was on it.
+  loads.input.epoch = undefined
+  loads.sheet.sync()
+  loads.sheet.seek(view(loads.sheet).current!, 100)
+  assert.deepEqual([loads.writes().length, view(loads.sheet).note], [1, 'Not sent · try again'])
+  // Another speaker was chosen while the finger was on it.
+  late.sheet.select(second.id)
+  late.sheet.seek(begun, 200)
+  await settled()
+  assert.equal(late.writes().length, 1)
+})
+
 test('an accepted request that changes nothing says so, then lets the artist back', async () => {
   for (const [op, note] of [['mute', 'No confirmation'], ['next', 'Sent · no change yet'], ['previous', 'Sent · no change yet']] as const) {
     const { sheet, pass, writes } = setup()
@@ -252,6 +482,28 @@ test('a level set by someone else while waiting is not sent again', async () => 
   await sheet.act(view(sheet).current!, 'volume', 40)
   assert.equal(writes().length, 1)
   assert.deepEqual([view(sheet).pending, view(sheet).note], [undefined, ''])
+})
+
+test('the chosen speaker tapped again keeps what it was asked for, and still ends a question', async () => {
+  const { sheet, change, pass, writes } = setup()
+  await sheet.read()
+  await sheet.act(view(sheet).current!, 'volume', 29)
+  const waiting = view(sheet).current!
+  sheet.select(first.id)
+  sheet.select(first.id)
+  assert.deepEqual([view(sheet).pending, view(sheet).wanted], ['volume', 29], 'the slider does not jump back')
+  await sheet.act(waiting, 'next')
+  await sheet.act(view(sheet).current!, 'off')
+  assert.equal(view(sheet).confirming, true)
+  sheet.select(first.id)
+  assert.deepEqual([view(sheet).confirming, view(sheet).pending], [false, 'volume'])
+  change({ percent: 29 })
+  await pass(1000)
+  assert.deepEqual([view(sheet).pending, view(sheet).wanted, view(sheet).note], [undefined, undefined, ''], 'the report still ends the wait')
+  await sheet.act(view(sheet).current!, 'volume', 40)
+  sheet.select(second.id)
+  assert.deepEqual([view(sheet).current?.id, view(sheet).pending, view(sheet).wanted], [second.id, undefined, undefined], 'another speaker was asked for nothing')
+  assert.equal(writes().length, 2)
 })
 
 test('confirmation is limited to the same player and revision within ten seconds', async () => {

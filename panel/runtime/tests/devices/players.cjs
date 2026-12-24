@@ -4,7 +4,7 @@ const { chromium } = require('playwright')
 const { script } = require('../test-bundle.cjs')
 const { stage } = require('./stage.cjs')
 
-async function check({ id, detail, exchange, quiet, places, tap, open, back }) {
+async function check({ page, id, detail, keys: items, exchange, quiet, places, tap, open, back }) {
   const tv = (a, s) => ({ device: 'tv', ...(a && { a }), ...(s && { s }) })
 
   await open('tv')
@@ -47,18 +47,29 @@ async function check({ id, detail, exchange, quiet, places, tap, open, back }) {
   await tap(off, { meanwhile: [tv(undefined, 'playing')], command: ['key_off', {}], call: ['turn_off', null] })
   assert.deepEqual((await exchange([{ ...tv(undefined, 'unavailable'), ours: true }])).results, ['confirmed'])
   assert.equal(await detail.getAttribute('data-available'), 'false')
-  assert.equal(await detail.locator('button:enabled').count(), 0, 'no key turns a TV off twice')
+  assert.equal(await detail.locator('button:enabled:not([aria-expanded])').count(), 0, 'no key turns a TV off twice, and its list of sources still opens')
   // On a sound bar all of its keys come from the gateway. They keep their place while it does not answer.
   await quiet([tv({ supported_features: 24377 }, 'on')])
   const steady = await places()
   await quiet([tv(undefined, 'unavailable')])
-  assert.deepEqual([await places(), await detail.locator('button:enabled').count()], [steady, 0])
+  assert.deepEqual([await places(), await detail.locator('button:enabled:not([aria-expanded])').count()], [steady, 0])
   await quiet([tv(undefined, 'on')])
   await back()
 
   await open('speaker')
   assert.equal(await off.count(), 0, 'a speaker that cannot be switched off has no such key')
   await back()
+
+  // A tile that fills a gap below it takes two rows. Its keys then stand below the title, not beside it over both.
+  await quiet([{ device: 'shade', a: { supported_features: 15, current_tilt_position: null } }])
+  const tile = page.locator('.device-tile').filter({ has: id('entry-' + items.shade) })
+  const [whole, title, ...lower] = await tile.evaluate(el => [el, el.querySelector('.whole'), ...el.querySelectorAll('.control')].map(each => {
+    const { x, y, width, height } = each.getBoundingClientRect()
+    return { x, y, width, height }
+  }))
+  assert.equal(lower.length, 3)
+  assert.ok(title.width >= whole.width - 1 && title.height < whole.height * .6, 'the title has the whole width')
+  for (const key of lower) assert.ok(key.y >= title.y + title.height - 1 && key.width > whole.width * .25 && key.height >= 48, JSON.stringify(key))
 }
 
 async function main() {
