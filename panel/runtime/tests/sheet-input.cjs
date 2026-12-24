@@ -41,7 +41,7 @@ const answers = {
   ] }] }),
   climate: () => ({ zones: [] }),
   lunch: ({ op }) => ({ revision: hex('a', 32), months: [{ title: 'North', month: day(0).slice(0, 7), previous: true, next: false }],
-    ...(op === 'read' && { choices: [{ title: 'North', selected: true }, { title: 'East', selected: false }] }) }),
+    ...(op === 'settings' && { choices: [{ title: 'North', selected: true }, { title: 'East', selected: false }] }) }),
   music: () => ({ launcher: 'https://music.test/', players: [{ home: Object.keys(model).find(key => model[key].group === 'music'), id: `item_${hex('a')}`, revision: hex('1', 32), label: 'Kitchen', state: 'playing',
     title: 'Paper Sails', artist: 'Test Artist', percent: 25, muted: false, actions: ['volume', 'pause', 'off'] }] }),
 }
@@ -77,9 +77,11 @@ function installProbe() {
         target.scrollIntoView({ block: 'center', inline: 'center' })
         const box = target.getBoundingClientRect(), x = box.x + box.width / 2, y = box.y + box.height / 2
         const hit = document.elementFromPoint(x, y)
-        if (!hit || !target.contains(hit)) continue
-        const heard = this.heard = [], undo = []
-        for (let at = hit; at; at = at.parentElement) {
+        // A check box can lie under the label that is tapped in its place.
+        if (!hit || !target.contains(hit) && !hit.closest('label')?.contains(target)) continue
+        const heard = this.heard = [], undo = [], under = new Set()
+        for (let at of [hit, target]) for (; at; at = at.parentElement) under.add(at)
+        for (const at of under) {
           const own = handlers(at)
           if (!own) continue
           const kept = { ...own }
@@ -159,7 +161,7 @@ async function run() {
 
     const id = name => page.getByTestId(name)
     const button = name => page.getByRole('button', { name, exact: true })
-    const heard = new Map(), missed = []
+    const heard = new Map(), covered = [], failed = []
     let atRoot
     /** Makes every kind of event that the controls of this scope wait for. */
     async function exercise(scene, scope) {
@@ -167,13 +169,14 @@ async function run() {
       const names = await page.evaluate(scope => window.__probe.names(scope), scope)
       for (const name of names) {
         const place = await page.evaluate(([scope, name]) => window.__probe.take(scope, name), [scope, name])
-        if (!place) { missed.push(`${scene} ${name}`); continue }
+        if (!place) { covered.push(`${scene} ${name}`); continue }
         await gesture(page, name, place)
         const events = await page.evaluate(() => window.__probe.done())
-        assert.ok(events.includes(name), `${scene}: ${name} on a ${place.kind} did not arrive, only ${events.join() || 'nothing'}`)
-        heard.set(name, [...heard.get(name) ?? [], scene])
+        if (events.includes(name)) heard.set(name, [...heard.get(name) ?? [], scene])
+        else failed.push(`${scene}: ${name} on a ${place.kind} arrived as ${events.join() || 'nothing'}`)
       }
-      assert.deepEqual(await page.evaluate(() => window.__probe.root()), atRoot, `${scene} brought another event to the root`)
+      const added = (await page.evaluate(() => window.__probe.root())).filter(name => !atRoot.includes(name))
+      if (added.length) failed.push(`${scene}: only this sheet brings ${added.join()} to the root`)
     }
     async function fresh() {
       await page.goto('about:blank')
@@ -184,12 +187,13 @@ async function run() {
     }
     const sheets = [
       ['weather'], ['notifications', ['dismiss', () => id('notice-dismiss').tap()]], ['schedule'], ['health'], ['climate'], ['cameras'], ['garage'], ['locks'],
-      ['lunch', ['schools', () => id('detail').locator('input[type=checkbox]').first().waitFor()]],
-      ['calendar', ['range', () => button('Date range').tap()], ['add', () => id('calendar-add').first().tap()]],
+      ['lunch', ['schools', () => page.locator('[data-testid^="lunch-settings-"]').first().tap()]],
+      ['calendar', ['range', () => button('Date range').tap()], ['add', async () => { await id('calendar-add').first().tap(); await id('calendar-editor').getByLabel('Title').fill('Concert') }]],
       ['music'], ['movies', ['title', () => id('movie-shelf-in_theaters').getByText('Paper Birds', { exact: true }).tap()]],
       ['photos', ['filter', () => page.locator('[data-testid^="photo-edit-"]').first().tap()], ['settings', () => page.getByRole('button', { name: /Preferences|Settings/ }).first().tap()]],
-      ['board', ['message', () => id('board-tabs').getByRole('button', { name: 'Message' }).tap()], ['art', () => id('board-tabs').getByRole('button', { name: 'Artwork' }).tap()],
-        ['library', () => id('board-tabs').getByRole('button', { name: 'Library' }).tap()],
+      ['board', ['message', async () => { await id('board-tabs').getByRole('button', { name: 'Message' }).tap(); await id('board-text').fill('Hello') }], ['art', () => id('board-tabs').getByRole('button', { name: 'Artwork' }).tap()],
+        ['ai', () => id('board-tabs').getByRole('button', { name: 'AI' }).tap()],
+        ['library', async () => { await id('board-tabs').getByRole('button', { name: 'Library' }).tap(); await id('board-library').locator('button').first().tap() }],
         ['schedule', async () => { await id('board-tabs').getByRole('button', { name: 'Automations' }).tap(); await button('Weather settings').tap() }]],
       ['timers', ['manage', () => id('countdown-manage').tap()], ['edit', () => id('countdown-edit').first().tap()]],
     ]
@@ -203,12 +207,16 @@ async function run() {
       await fresh()
       await (opens[group]?.() ?? id(`group-${group}`)).tap()
       await id('detail').waitFor()
-      await page.waitForTimeout(300)
-      await exercise(group, '[data-testid="detail"]')
-      for (const [name, open] of parts) {
-        await open()
-        await page.waitForTimeout(300)
-        await exercise(`${group} ${name}`, '[data-testid="detail"]')
+      for (const [name, open] of [['', () => {}], ...parts]) {
+        const scene = `${group} ${name}`.trim()
+        try {
+          await open()
+          await page.waitForTimeout(300)
+          await exercise(scene, '[data-testid="detail"]')
+        } catch (error) {
+          failed.push(`${scene}: ${error.message.split('\n')[0]}`)
+          break
+        }
       }
     }
     for (const room of ['kitchen-dining', 'front-yard']) {
@@ -219,7 +227,8 @@ async function run() {
     }
     for (const [name, scenes] of [...heard].sort()) console.log(name.padEnd(12), scenes.length, scenes.join(', '))
     console.log('at the root ', atRoot.join(', '))
-    if (missed.length) console.log('no control within reach:', missed.join(', '))
+    if (covered.length) console.log('no control within reach:', covered.join(', '))
+    assert.deepEqual(failed, [])
     assert.deepEqual(faults, [])
     assert.deepEqual([...heard.keys()].sort(), atRoot, 'each name at the root is one that a control needs')
     // A finger on Home moves often. The root may hear that once, and never through a listener that holds back scrolling.
