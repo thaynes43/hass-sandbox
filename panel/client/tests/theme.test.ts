@@ -409,6 +409,32 @@ test('the key of an open door or an unlocked lock keeps its shape on the amber c
   }
 })
 
+test("a row's chosen key is ringed in the primary, which holds against the tint and the plain key in every palette", () => {
+  const keys = readFileSync(join(src, 'views', 'KeyRows.svelte'), 'utf8')
+  assert.match(keys, /button\[aria-pressed='true'\] \{ box-shadow: inset 0 0 0 2px var\(--primary\); \}/)
+  for (const [id, { color }] of palettes) {
+    for (const scheme of SCHEMES) {
+      const c = (role: string) => color(role, scheme)
+      for (const [name, fill] of [['its tint', c('selected')], ['a plain key', c('high')]]) {
+        const ratio = contrast(c('primary'), fill)
+        assert.ok(ratio >= 3, `${id} ${scheme}: the ring on ${name} is ${ratio.toFixed(2)}:1`)
+      }
+    }
+  }
+})
+
+test("a slider's grip on the theme's own color, such as a speaker's volume, is seen in every palette", () => {
+  const slider = readFileSync(join(src, 'views', 'Slider.svelte'), 'utf8')
+  assert.match(slider, /background: var\(--grip, color-mix\(in srgb, var\(--on-primary\) 85%, transparent\)\);/)
+  for (const [id, { color }] of palettes) {
+    for (const scheme of SCHEMES) {
+      const c = (role: string) => color(role, scheme)
+      const ratio = contrast(mix(c('on-primary'), 0.85, c('primary')), c('primary'))
+      assert.ok(ratio >= 3, `${id} ${scheme}: the grip is ${ratio.toFixed(2)}:1 on its fill`)
+    }
+  }
+})
+
 test('the four states stay apart in every palette and mode, also without red or green cones', () => {
   for (const [id, { color }] of palettes) {
     for (const scheme of SCHEMES) {

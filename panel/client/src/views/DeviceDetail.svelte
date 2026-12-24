@@ -123,7 +123,7 @@
 
 <article class="device-focus" data-testid="device-detail" data-kind={kind} data-available={available}>
   {#if kind === 'light' || kind === 'fan'}
-    <div class="meter" style:--fill={kind === 'light' ? more.tint ?? 'var(--glow)' : null}>
+    <div class="meter" class:lamp={kind === 'light'} style:--fill={kind === 'light' ? more.tint ?? 'var(--glow)' : null}>
       <Slider {level} {of} {shown} ondraft={(value, why) => draft = held(value, why)} upright testid="device-level" text={levelText} name={`${label} ${kind === 'light' ? 'brightness' : 'fan speed'}`} />
     </div>
   {:else if kind === 'cover'}
@@ -262,7 +262,9 @@
   .warmth { --track: linear-gradient(to right, #ff9a3d, #ffd9a8 35%, #fff6ea 62%, #cfe0ff); }
   .hue { --track: linear-gradient(to right, red, #ff0 17%, lime 33%, cyan 50%, blue 67%, #f0f 83%, red); }
   .swatches { --track: linear-gradient(to right, #fff, var(--tint)); }
-  .window { --slat: 20px; --track: linear-gradient(light-dark(#b9dcf7, #41678a), light-dark(#e6f3fb, #6f94ad)); --fill: repeating-linear-gradient(light-dark(#f4f1ea, #56627a) 0 calc(var(--slat) - 3px), light-dark(#d8d3c7, #465169) 0 var(--slat)); }
+  /* A lamp's track is its real color and a window's its slats, so the grip on them stays white. */
+  .lamp { --grip: #ffffffd9; }
+  .window { --grip: #ffffffd9; --slat: 20px; --track: linear-gradient(light-dark(#b9dcf7, #41678a), light-dark(#e6f3fb, #6f94ad)); --fill: repeating-linear-gradient(light-dark(#f4f1ea, #56627a) 0 calc(var(--slat) - 3px), light-dark(#d8d3c7, #465169) 0 var(--slat)); }
   .window.entrance { --slat: 40px; }
   .thermostat { display: grid; flex: none; align-self: center; place-content: center; justify-items: center; gap: 4px; width: 210px; height: 210px; border: 3px solid var(--line); border-radius: 50%; }
   .thermostat strong { font: 500 54px/1.1 var(--font); }

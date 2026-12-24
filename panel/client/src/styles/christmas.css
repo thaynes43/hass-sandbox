@@ -67,7 +67,8 @@
   border-radius: 0.35em;
   background: var(--critical);
   color: var(--surface);
-  box-shadow: 0 0 0 0.2em var(--critical);
+  /* Wider, never taller: where the checkers wrap, the next line keeps its words. */
+  box-shadow: 0.2em 0 0 var(--critical), -0.2em 0 0 var(--critical);
 }
 [data-palette='christmas'] .home .group .checkers [data-state='critical'] [role='img'] { background: var(--surface); color: var(--critical); }
 [data-palette='christmas'] .home .place > .group:has(> .checkers [data-state='critical']):not([data-arr]) {
