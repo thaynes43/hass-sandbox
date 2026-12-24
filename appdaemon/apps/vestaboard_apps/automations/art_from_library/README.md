@@ -1,6 +1,6 @@
 # Art From Library
 
-Vestaboard automation that randomly selects a pixel art frame from the bundled `art_library.json` file and displays it on the board.
+Vestaboard automation that randomly selects a pixel art frame from the bundled `art_library.json` file and displays it on the board. A drawing with a season is only used in its months.
 
 ## How it works
 
@@ -9,7 +9,7 @@ Vestaboard automation that randomly selects a pixel art frame from the bundled `
 3. Listens for the `vestaboard_controller_ready` event so it automatically re-registers if the controller restarts.
 4. After registration, the controller fires back a `vb_auto_config` event carrying the persisted UI config. The interval only starts at that point if `enabled` is true — it is never started during `initialize()`. The `enabled` flag comes from UI config, not YAML args.
 5. When the timer fires, calls `generate_frame()`:
-   - Picks a random entry from the in-memory art library.
+   - Picks a random entry of those that belong to the whole year or to this month.
    - Requires exactly 6 rows × 22 columns of supported integer character codes, with at least one visible character or color tile. Blank (`0`) and black (`70`) alone are visually empty on the black board. The bundled Checkerboard alternates black (`70`) and white (`69`).
    - If the library is missing, empty, or the selected entry is malformed or visually empty, logs the failure and returns the blank sentinel. Scheduled and on-demand generation skip that sentinel, preserving the current board display.
    - Returns the frame's `characters` grid.
@@ -39,7 +39,27 @@ On-demand:
 
 - `providers.vestaboard.character_encoding` — dimensions, supported character/color codes, `blank_grid` sentinel
 - `vestaboard_apps._shared.base.VestaboardAutomation` — controller registration and frame push API
+- `vestaboard_apps._shared.drawings` — reads the library, and finds the drawing that a wish names for the AI Art Generator
 - `art_library.json` — bundled pixel art frames (in the same package directory)
+
+## The library
+
+51 drawings, all made for this board. An entry looks like the picture, so it can be drawn in a text editor:
+
+```json
+{
+  "name": "Bunny",
+  "words": ["rabbit", "bunny rabbit", "easter bunny"],
+  "months": [3, 4],
+  "rows": ["...", "six rows of 22 letters"]
+}
+```
+
+- `rows`: `R O Y G B V W` are the color tiles, `K` is black and `.` is a blank flap. A flap is 1.7 times as tall as wide, so a circle is 10 letters wide and 6 rows tall.
+- `words`: other names for the same thing. Only true ones: whoever asks for a horse must not get the unicorn.
+- `months`: when it has a season.
+
+`appdaemon/tests/test_vestaboard_ai_words_pictures.py` checks that every entry can be drawn and that no name is used twice.
 
 ## Self-provisioned entities
 

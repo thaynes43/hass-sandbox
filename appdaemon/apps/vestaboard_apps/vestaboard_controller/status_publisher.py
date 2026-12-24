@@ -21,6 +21,7 @@ class StatusPublisher:
         ai_art_preview: Optional[dict],
         external_board_frame: Optional[list[list[int]]],
         log_fn: Callable[[str], None],
+        ai_studio: Optional[str] = None,
     ) -> tuple[str, dict[str, Any]]:
         """Return ``(sensor_state, attributes)`` for ``set_state``.
 
@@ -31,6 +32,7 @@ class StatusPublisher:
             ai_art_preview: Current AI art preview dict, or None.
             external_board_frame: Cached board grid read from the physical device.
             log_fn: Logging callable.
+            ai_studio: The AI desk as JSON text (``AiDesk.published``).
 
         Returns:
             Tuple of (state_string, attributes_dict).
@@ -160,6 +162,7 @@ class StatusPublisher:
             "sleeping": board_io.is_sleeping(),
             "sleep_end": board_io.sleep_end,
             "ai_art_preview": ai_art_preview,
+            "ai_studio": ai_studio,
             "queue_state": {
                 "pending": [
                     {
