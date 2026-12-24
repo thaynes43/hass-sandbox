@@ -1217,6 +1217,30 @@ async function calendarBreak({ context, id, observed, page }, spectator, send) {
       assert.deepEqual(await places(what), stood, 'and as it returns')
       if (what === date) await date.tap()
     }
+    // A calendar that becomes unavailable says so without a longer key: the keys after it keep their row and place.
+    const browser = id('calendar-browser')
+    await button(browser, 'Back to month').tap()
+    const keys = async () => {
+      const at = []
+      for (const [width, height] of [[1280, 720], [1920, 1080]]) {
+        await page.setViewportSize({ width, height })
+        at.push(await browser.locator('.tools button').evaluateAll(keys => keys.map(key => {
+          const { x, y, width, height } = key.getBoundingClientRect()
+          return [key.textContent.trim(), x, y, width, height].join(' ')
+        })))
+      }
+      return at
+    }
+    const four = available => ({ ...month, calendars: ['Family', 'Holidays', 'Hot Tub Maintenance', 'School']
+      .map(label => ({ ...month.calendars[0], source: label.toLowerCase(), label, available: available || label !== 'Holidays' })) })
+    answer = () => ({ json: four(true) })
+    await button(browser, 'Today').tap()
+    await button(browser, 'Holidays').and(page.locator(':enabled')).waitFor()
+    const all = await keys()
+    answer = () => ({ json: four(false) })
+    await button(browser, 'Today').tap()
+    await button(browser, 'Holidays unavailable').and(page.locator(':disabled')).waitFor()
+    assert.deepEqual(await keys(), all, 'an unavailable calendar moves no key')
     await back({ id, page })
     return cuts
   } catch (error) {
