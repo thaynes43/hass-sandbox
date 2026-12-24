@@ -336,7 +336,7 @@ async function run() {
       await reads(1)
       const waits = async () => {
         await page.waitForTimeout(300)
-        assert.deepEqual([await key.isDisabled(), await note.innerText()], [true, ''], 'the new session has not answered yet')
+        assert.deepEqual([await key.isDisabled(), await note.innerText()], [true, 'Not on the board yet'], 'the new session has not answered yet')
       }
       await waits()
       // The editors read again by themselves. What frees the keys is the answer to the sheet's own read, a second later.

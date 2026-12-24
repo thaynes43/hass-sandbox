@@ -366,7 +366,7 @@
         <button type="button" class="chip calm" disabled={!ready} aria-expanded={!!form.open} onclick={() => fill({ open: form.open ? undefined : {} })}>Save…</button>
       {/if}
     </div>
-    <div class="stack hung" data-testid="board-preview">
+    <div class="stack hung" aria-busy={!!works} data-testid="board-preview">
       {#if tab === 'art'}
         <BoardDraw frame={art} {color} change={(next, first) => { if (first) keep('art'); art = next }} />
       {:else if works}
