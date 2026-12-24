@@ -13,11 +13,11 @@
   import BoardSchedule from './BoardSchedule.svelte'
   import BoardTap from './BoardTap.svelte'
 
-  // Everything that writes to the board. It is mounted only with a live session and a first reading,
-  // and each change is one request followed by readings.
-  let { ask, first, tab, offline, now, source, go }: { ask: Ask; first: BoardRead; tab: string; offline: boolean; now: number; source?: string; go?: (tab: string) => void } = $props()
-  // svelte-ignore state_referenced_locally
-  let read = $state.raw(first)
+  // Everything that writes to the board. It is mounted from the first reading on, also while the connection is away,
+  // and each change is one request followed by readings. Every session brings another `first`,
+  // and until then the changes are `paused`.
+  let { ask, first, tab, offline, paused, now, source, go }: { ask: Ask; first: BoardRead; tab: string; offline: boolean; paused?: boolean; now: number; source?: string; go?: (tab: string) => void } = $props()
+  let read = $derived(first)
   let busy = $state.raw('')
   let busyTab = $state.raw('')
   let note = $state.raw<{ text: string; bad: boolean; tab: string } | undefined>()
@@ -25,7 +25,7 @@
   const titles: Record<string, string> = { message: 'Message', art: 'Artwork', ai: 'AI', library: 'Library', schedule: 'Automations' }
   let open = true
   $effect(() => () => { open = false })
-  const locked = $derived(offline || !!busy)
+  const locked = $derived(offline || paused || !!busy)
 
   let text = $state.raw('')
   let border = $state.raw('')
