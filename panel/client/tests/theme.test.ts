@@ -883,6 +883,17 @@ test('a dress loads after Home, and the warnings of Home still win where a dress
   assert.match(app, /\[data-palette='glass'\] \.home \.place > \.group\[data-slot\]:not\(\[data-arr='fixed'\], :has\(\.vb\)\),[^{]*\{\n {2}border: 1px solid/)
 })
 
+test('a key on the words of a fault is written in the ink of its own fill', () => {
+  // Christmas and Princess write those words in white, also in light mode. The key has the card's color, not the fault's.
+  const own = (selector: string, prop: string) => stylesheet.nodes.flatMap((node) => node.type === 'rule' && node.selector === selector
+    ? node.nodes.flatMap((each) => each.type === 'decl' && each.prop === prop ? [each.value] : []) : []).join()
+  const roleOf = (value: string) => /^var\(--([\w-]+)\)$/.exec(value)?.[1] ?? ''
+  const pair = [roleOf(own('.fail .chip', 'color')), roleOf(own('.chip', 'background'))] as const
+  for (const [id, { color }] of palettes) for (const scheme of SCHEMES) {
+    assert.ok(contrast(color(pair[0], scheme), color(pair[1], scheme)) >= 4.5, `${id} ${scheme}: ${pair}`)
+  }
+})
+
 test('a dress draws only small inline pictures, and never on a photo, a camera picture or a poster', () => {
   for (const id of DRESSED) {
     dressOf(id).walkRules((rule) => {
