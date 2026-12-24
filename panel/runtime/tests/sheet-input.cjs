@@ -151,6 +151,56 @@ async function gesture(page, name, { x, y, kind }) {
   if (name === 'change') await page.evaluate(() => document.activeElement?.blur())
 }
 
+/**
+ * What a touch began on can leave the page before the finger does. The sheet still knows how the touch ended: the next
+ * tap works at once, and a pull neither stays halfway nor is forgotten. The touches are real ones.
+ */
+async function leftUnderTheFinger(page, id, button) {
+  const cdp = await page.context().newCDPSession(page)
+  const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x === undefined ? [] : [{ x, y }] })
+  const move = async (x, y, dx, dy) => { for (let part = 1; part <= 8; part += 1) await touch('touchMove', x + dx * part / 8, y + dy * part / 8) }
+  const card = id('calendar-list').locator('article'), back = page.locator('#calendar-return')
+  /** Opens today and puts the finger on the edge of its only card, which is free space of the sheet. */
+  async function press() {
+    await id(`calendar-day-${day(0)}`).tap()
+    await card.waitFor()
+    const box = await card.boundingBox(), at = [box.x + box.width - 8, box.y + 14]
+    await touch('touchStart', ...at)
+    return at
+  }
+  const shift = () => id('detail').evaluate(sheet => new DOMMatrixReadOnly(getComputedStyle(sheet).transform).m42)
+  try {
+    let at = await press()
+    // The last day of a month has no next one here.
+    await move(...at, await button('Next day').isEnabled() ? -260 : 260, 0)
+    // The finger rests before it lifts. Chromium takes a quick one for a fling, and the next tap for the end of that.
+    await page.waitForTimeout(150)
+    await touch('touchEnd')
+    await card.waitFor({ state: 'detached' })
+    await back.tap()
+    await back.waitFor({ state: 'detached' })
+
+    at = await press()
+    await move(...at, 0, 60)
+    assert.equal(await shift(), 60, 'the sheet follows the finger')
+    await card.evaluate(gone => gone.remove())
+    await move(at[0], at[1] + 60, 0, 40)
+    assert.equal(await shift(), 100, 'also without the card')
+    await touch('touchCancel')
+    assert.equal(await shift(), 0, 'a touch that is taken away puts the sheet back')
+    await back.tap()
+
+    at = await press()
+    await move(...at, 0, 60)
+    await card.evaluate(gone => gone.remove())
+    await move(at[0], at[1] + 60, 0, 200)
+    await touch('touchEnd')
+    await id('detail').waitFor({ state: 'detached' })
+  } finally {
+    await cdp.detach()
+  }
+}
+
 async function run() {
   const proc = spawn(process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python', ['panel/runtime/tests/browser_server.py'], {
     env: {
@@ -271,6 +321,9 @@ async function run() {
       await id('room-scroll').waitFor()
       await exercise(room, '[data-testid="panel-room"]')
     }
+    await fresh()
+    await opens.calendar().tap()
+    await leftUnderTheFinger(page, id, button)
     for (const [name, scenes] of [...heard].sort()) console.log(name.padEnd(12), scenes.length, scenes.join(', '))
     console.log('at the root ', atRoot.join(', '))
     if (covered.length) console.log('no control within reach:', covered.join(', '))
