@@ -215,6 +215,8 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
   protected stale = false
   #denied = false
   #lastInboundAt = 0
+  /** When the last heartbeat or snapshot was read, on the clock that nobody sets. */
+  #heardAt = 0
   #downSince: number | null
   #failedAttempts = 0
 
@@ -245,7 +247,9 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
     this.#downSince = null
     this.#store = writable(initialState(this.connectionState()))
     this.state = this.#store
-    attachCommandSender?.((message) => this.#send(message))
+    // The gateway knows when it sent that frame, so it can tell whether a door or lock command was held up on its way.
+    attachCommandSender?.((message) => this.#send(/(lock|_door)$/.test(message.actionId) ?
+      { ...message, heard: Math.round(performance.now() - this.#heardAt) } : message))
   }
 
   start(): void {
@@ -482,6 +486,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
   }
 
   #onHeartbeat(message: HeartbeatMessage): void {
+    this.#heardAt = performance.now()
     this.available = message.available
     if (!message.available) {
       // The epoch in hand is from before the outage. Only a newer snapshot
@@ -497,6 +502,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
   }
 
   #onSnapshot(message: SnapshotMessage): void {
+    this.#heardAt = performance.now()
     // Rejected, replayed and replacement snapshots all revoke prior authority.
     this.onAuthorityInvalidated?.()
     // One rule covers the first snapshot and every recovery snapshot: it must

@@ -443,3 +443,35 @@ test('a shade stops during any move of its own, and nothing says that it stands 
     assert.equal(state().feedback?.reason, 'error')
   }
 })
+
+test('a door or lock command says how long ago the last heartbeat or snapshot was read, and no other does', t => {
+  let now = 5000.4
+  t.mock.method(performance, 'now', () => now)
+  const kinds = [['garage', 'cover', 'closed', 'open_door'], ['garage', 'cover', 'open', 'close_door'], ['garage', 'cover', 'opening', 'stop_door'],
+    ['locks', 'lock', 'unlocked', 'lock'], ['locks', 'lock', 'locked', 'unlock'], ['climate', 'climate', 'heat', 'temperature']] as const
+  for (const [group, kind, state, op] of kinds) {
+    const net = new MockNet()
+    let id = 0
+    const session = new ConnectedPanelSession({ connect: net.connect, newRequestId: () => `r${++id}`, random: () => 1 })
+    session.start()
+    net.last.open()
+    net.last.push({ ...snapshot('r1', 'home', 1), model: { [KEY]: { label: 'Made up', kind, group, state, attributes: {} } }, grants: [`${KEY}.${op}`] })
+    const heard = () => {
+      now += 1200
+      assert.ok(session.sendGranted(`${KEY}.${op}`, op === 'temperature' ? { step: 1 } : {}))
+      const sent = net.last.sent.at(-1)!
+      net.last.push({ type: 'result', requestId: sent.requestId, status: 'rejected' })
+      return 'heard' in sent ? sent.heard : 'nothing'
+    }
+    const entry = op !== 'temperature'
+    now += 300.2
+    assert.equal(heard(), entry ? 1500 : 'nothing', op + ' after the snapshot')
+    // A reading is no measure: the gateway cannot tell which one this display has seen last. Nor is a clock that somebody sets.
+    net.last.push({ type: 'diff', epoch: 1, seq: 1, changes: {}, removed: ['other'] })
+    mock.timers.setTime(Date.now() + 1000)
+    assert.equal(heard(), entry ? 2700 : 'nothing', op + ' after a reading')
+    net.last.push({ type: 'heartbeat', id: 'hb-1', available: true })
+    assert.equal(heard(), entry ? 1200 : 'nothing', op + ' after a heartbeat')
+    session.stop()
+  }
+})

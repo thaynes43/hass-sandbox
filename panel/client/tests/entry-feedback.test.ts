@@ -95,7 +95,9 @@ for (const [item, op, verb, moving, endpoint, opposite] of [
     assert.equal(failed.entry.state, endpoint)
     mock.timers.tick(DEFAULT_TIMINGS.feedbackMs)
     assert.equal(tile().feedback, undefined)
-    assert.deepEqual(commands(), [{ type: 'command', requestId: 'r2', epoch: 1, actionId: key + '.' + op, args: {} }])
+    const [{ heard, ...command }, ...more] = commands()
+    assert.deepEqual([command, ...more], [{ type: 'command', requestId: 'r2', epoch: 1, actionId: key + '.' + op, args: {} }])
+    assert.ok(Number.isInteger(heard) && Number(heard) >= 0)
   })
 }
 
@@ -150,12 +152,12 @@ test('a refusal and confirmation on different doors resolve independently', t =>
   }
   change('opening')
   net.last.push({ type: 'result', requestId: 'r2', status: 'rejected' })
-  assert.deepEqual(tile().feedback, { verb: 'Open', pending: false, note: 'Change refused' })
+  assert.deepEqual(tile().feedback, { verb: 'Open', pending: false, note: 'Nothing was sent' })
   assert.equal(tile(other).feedback?.pending, true)
   net.last.push({ type: 'result', requestId: 'r3', status: 'confirmed' })
   assert.equal(tile(other).feedback, undefined)
   assert.equal(tile(other).entry.state, 'closed')
-  assert.equal(tile().feedback?.note, 'Change refused')
+  assert.equal(tile().feedback?.note, 'Nothing was sent')
   assert.equal(commands().length, 2)
 })
 
@@ -351,7 +353,7 @@ test('a way back that is refused says so beside the first way, and another panel
   change('opening', 40, key, 'close_door')
   tile().controls.action(tile().entry, 'close_door')?.invoke()
   result('r3', 'rejected')
-  assert.deepEqual(tile().feedback, { verb: 'Close', pending: false, note: 'Change refused' })
+  assert.deepEqual(tile().feedback, { verb: 'Close', pending: false, note: 'Nothing was sent' })
   assert.equal(tile().row?.busy?.op, 'open_door')
   mock.timers.tick(DEFAULT_TIMINGS.feedbackMs)
   assert.deepEqual(tile().feedback, { verb: 'Open', pending: true, note: '' })
@@ -370,7 +372,7 @@ test('a refused Stop never confirms motion, replays or revives a held Stop', t =
   stop?.invoke()
   net.last.push({ type: 'result', requestId: 'r3', status: 'rejected' })
   assert.equal(tile().row?.busy?.op, 'open_door')
-  assert.deepEqual(tile().feedback, { verb: 'Stop', pending: false, note: 'Change refused' })
+  assert.deepEqual(tile().feedback, { verb: 'Stop', pending: false, note: 'Nothing was sent' })
   assert.deepEqual(read(session.state).pendingActions, [key + '.open_door'])
   stop?.invoke()
   const fresh = tile().controls.action(tile().entry, 'stop_door')
@@ -408,7 +410,7 @@ test('a lock request nobody has answered says so until the house gives up, and a
   ask()
   report('unlocking')
   result('rejected')
-  assert.equal(tile().feedback?.note, 'Change refused')
+  assert.equal(tile().feedback?.note, 'Nothing was sent')
 })
 
 test('the cards that may act on Home come and go with the grants of its snapshot', t => {

@@ -69,6 +69,7 @@ class Command:
     epoch: int
     action_id: str
     args: Any
+    heard: float | None = None  # ms since the display read our last heartbeat or snapshot. An older client has none.
 
 
 @dataclass(frozen=True)
@@ -141,10 +142,13 @@ def parse(text: str, max_bytes: int) -> ClientMessage:
         if not is_id(rid):
             raise ProtocolError("command_request_id")
         assert isinstance(rid, str)
+        heard = msg.pop("heard", None)
         _keys(msg, {"type", "requestId", "epoch", "actionId", "args"}, rid)
         if not _is_pos_int(msg["epoch"]) or not is_id(msg["actionId"]) or not isinstance(msg["args"], dict):
             raise ProtocolError("command_fields", request_id=rid)
-        return Command(rid, msg["epoch"], msg["actionId"], msg["args"])
+        if heard is not None and (type(heard) not in (int, float) or not 0 <= heard <= 60_000):
+            raise ProtocolError("command_fields", request_id=rid)
+        return Command(rid, msg["epoch"], msg["actionId"], msg["args"], heard)
     if kind == "telemetry":
         _keys(msg, {"type", "metrics"})
         return Telemetry(parse_metrics(msg["metrics"]))

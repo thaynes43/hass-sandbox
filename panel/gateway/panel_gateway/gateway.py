@@ -91,6 +91,7 @@ class _Queued:
     answer: str | None = None  # the last result sent to the display
     asked: Ask | None = None  # what every display shows of a lock command, once it was sent
     silent: bool = False  # nobody answered it: neither HA with a failure nor the target
+    due: float | None = None  # when it is too old to go out
     number: int = field(default_factory=itertools.count().__next__)
 
     @property
@@ -898,6 +899,9 @@ class Session:
         # Check and reserve without yielding. The reservation covers time
         # waiting in the queue as well as dispatch and confirmation.
         item = _Queued(cmd.request_id, cmd.epoch, self.generation, action, cmd.args, call, self._state(action, call))
+        # A Stop that waits here for the answer to the command before it still goes out: late is better than never.
+        if action.timely and cmd.heard is not None and not item.door_stop:
+            item.due = self._read + cmd.heard / 1000 + self.limits.press_age
         target = item.reserved_target
         # Only a separately granted Stop can overlap a motion: a garage's, while the
         # door moves, or a shade's. So can the opposite of a garage door's motion. It
@@ -935,7 +939,7 @@ class Session:
             call = action.service_call(cmd.args)
         except PolicyError as exc:
             return str(exc), "rejected", None
-        if self._late(action):
+        if self._late(action, cmd.heard):
             return "late_command", "rejected", None
         if not self.gw.upstream.available:
             return "upstream_unavailable", "error", None
@@ -955,14 +959,22 @@ class Session:
             return "target_ineligible", "rejected", None  # the opted-in rule refuses HA's latest value
         return None, "accepted", call
 
-    def _late(self, action: ActionSpec) -> bool:
+    def _late(self, action: ActionSpec, heard: float | None = None) -> bool:
         """Whether a door or lock command may have been held up on its way from the display.
 
         Frames arrive in the order they were sent, so this needs no clock of the display and holds
         however slow the link is. It counts from when a frame was sent, not from when its answer came:
         an answer can be held up together with the command.
+
+        ``heard`` is how many ms before the command the display had read that frame. It can only make
+        the time shorter: a figure that cannot be true, longer than the frame is old, refuses as well.
         """
-        return action.timely and self.gw.clock.now() - self._read >= self.limits.command_age
+        if not action.timely:
+            return False
+        age = self.gw.clock.now() - self._read
+        return age >= self.limits.command_age or (
+            heard is not None and not -0.1 <= age - heard / 1000 < self.limits.press_age
+        )
 
     def _state(self, action: ActionSpec, call: ServiceCall) -> str | None:
         return self.gw.upstream.target_state(call.entity_id, allow_unknown=action.allow_unknown)
@@ -1042,7 +1054,8 @@ class Session:
         if item.action.action_id not in self.profile.actions:
             self.deny("action_not_allowed")
             return await self._answer(item, "rejected")
-        if self._late(item.action):  # It waited for the command before it, and the display may be gone since.
+        # It waited for the command before it. The display may be gone since, or whoever pressed.
+        if self._late(item.action) or (item.due is not None and self.gw.clock.now() >= item.due):
             self.deny("late_command_at_dispatch")
             return await self._answer(item, "rejected")
         if not self.gw.upstream.available:

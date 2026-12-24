@@ -35,6 +35,8 @@ const free = ({ busy, entry }: Target, operation: string) =>
 const STEADY = /^(shade_(open|stop|close)|position)$/
 // The gateway refuses these only when the device no longer offers just that: it changed under the finger.
 const OFFERED = /^(key_|play$|pause$)/
+// A refused command never left for a door or a lock, and whoever pressed has to know that.
+const ENTRY = /(lock|_door)$/
 type Target = { entry: Entry; epoch: number; operations: string[]; busy: string[] }
 
 /**
@@ -85,7 +87,8 @@ export function bindGrants(viewId: string, send: Send) {
       const open = free(target, operation)
       const enabled = open && valid
       const note = !open ? '' : state.feedback?.actionId === id ? state.feedback.reason === 'rejected' && OFFERED.test(operation) ?
-        'Changed meanwhile · Try again' : messages[state.feedback.reason] :
+        'Changed meanwhile · Try again' : state.feedback.reason === 'rejected' && ENTRY.test(operation) ?
+        'Nothing was sent' : messages[state.feedback.reason] :
         state.activated === id ? 'Scene activated' : ''
       return {
         enabled, pending, note,

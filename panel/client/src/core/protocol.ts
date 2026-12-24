@@ -28,6 +28,8 @@ export interface CommandMessage {
   epoch: number
   actionId: string
   args: Model
+  /** Doors and locks only: how many ms ago the display read the gateway's last heartbeat or snapshot. */
+  heard?: number
 }
 export interface HeartbeatMessage {
   type: 'heartbeat'
