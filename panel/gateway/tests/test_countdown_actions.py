@@ -178,9 +178,9 @@ def test_no_passthrough_fields(bad: dict[str, Any]) -> None:
 @pytest.mark.parametrize(("field", "value"), [
     ("target", "2027-02-29T12:00"), ("target", "2027-02-28T24:00"),
     ("target", "2028-02-29T12:00Z"), ("target", "2028-02-29T12:00:00"),
-    ("title", "  "), ("title", "x" * 81), ("subtitle", "😀" * 61),
-    ("prompt", "x" * 1025), ("prompt", "https://example.invalid"),
-    ("title", SENSOR), ("prompt", "<img>"), ("prompt", "bad\0text"),
+    ("title", "  "), ("title", "x" * 256), ("subtitle", "😀" * 128), ("target", ""),
+    ("prompt", "x" * 16_385), ("title", "password: sample"), ("prompt", "bad\0text"),
+    ("title", "two\nlines"),
     ("title", "\ud800"), ("subtitle", 1), ("style", {}), ("id", OTHER),
     ("style.shadow", 1), ("style.shadow", "false"), ("style.titlePosition", -1),
     ("style.position", 101), ("style.titleSize", 41), ("style.size", "20"),
@@ -248,9 +248,7 @@ def test_incomplete_ambiguous_or_unsafe_cache_cannot_authorize_edits() -> None:
     body = ctx.edit("delete")
     for items in (
         None, [None], [entry(), dict(entry(), private=True)], compact_countdowns(ctx.items),
-        [dict(entry(), id="../other")], [dict(entry(), image_filename="../other")],
-        [dict(entry(), image_prompt=SENSOR)], [dict(entry(), text_style={"color": "url(bad)"})],
-        [dict(entry(), title="Bearer synthetic")], [entry()] * 101,
+        [dict(entry(), id="../other")], [dict(entry(), image_filename="../other")], [entry()] * 101,
     ):
         ctx.attrs["countdowns"] = items
         with pytest.raises(ValueError, match="^unavailable$"):
@@ -272,18 +270,23 @@ def _check_editor(model: dict[str, Any]) -> None:
     assert _OPAQUE.fullmatch(model["revision"]) and type(model["seconds"]) is int and 1 <= model["seconds"] <= 120
     assert len(model["rows"]) <= 100 and len({row["key"] for row in model["rows"]}) == len(model["rows"])
     for row in model["rows"]:
-        assert set(row) - {"promptTooLong"} == {"key", "draft", "generating", "art", "expired", "remaining"}
+        assert set(row) - {"locked"} == {"key", "draft", "generating", "art", "expired", "remaining"}
+        assert row.get("locked", "Too long to edit here") in ("Too long to edit here", "Cannot be shown here")
         assert _OPAQUE.fullmatch(row["key"]) and (row["art"] is None or _OPAQUE.fullmatch(row["art"]))
         assert type(row["generating"]) is bool and row["expired"] is (row["remaining"] == "")
         assert re.fullmatch(r"(?:NOW|[0-9]{1,7}D [0-9]{1,2}H [0-9]{1,2}M)?", row["remaining"], re.ASCII)
         draft = row["draft"]
         assert set(draft) == {"title", "subtitle", "target", "prompt", "style"}
-        for name, limit in (("title", 80), ("subtitle", 120), ("prompt", 4096)):
+        for name, limit in (("title", 255), ("subtitle", 255), ("prompt", 16_384)):
             assert type(draft[name]) is str and len(draft[name].encode("utf-16-le")) <= 2 * limit
-            assert not re.search(r"[<>]|//|\b[a-z_]\w*\.\w+\b", draft[name], re.IGNORECASE)
-        assert draft["title"] and draft["title"] == draft["title"].strip() and draft["subtitle"] == draft["subtitle"].strip()
-        assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d", draft["target"], re.ASCII) and datetime.fromisoformat(draft["target"])
-        assert "promptTooLong" not in row or (row["promptTooLong"] is True and draft["prompt"] == "")
+            assert not re.search("[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]", draft[name])
+            assert name == "prompt" or not re.search("[\n\t]", draft[name])
+        # A row that names nothing at all can still be deleted, and one without a date can be given one.
+        assert draft["title"] == draft["title"].strip() and draft["subtitle"] == draft["subtitle"].strip()
+        assert draft["target"] == "" or (
+            re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d", draft["target"], re.ASCII) and datetime.fromisoformat(draft["target"])
+        )
+        assert "locked" not in row or "" in (draft["title"], draft["subtitle"], draft["prompt"])
         style = draft["style"]
         assert set(style) == {"size", "titleSize", "position", "titlePosition", "color", "shadow"}
         assert re.fullmatch("#[0-9a-f]{6}", style["color"], re.ASCII) and type(style["shadow"]) is bool
@@ -353,7 +356,7 @@ def test_ambiguous_failure_has_no_details_or_replay() -> None:
 
 @pytest.mark.parametrize("prompt", [
     "Sky " * 258 + "\n" + "Wind " * 352 + "🌞",  # 1032-unit first line, 2795 units total.
-    " " + "Sky " * 1023 + "🌞\n",  # 4096 UTF-16 units including outer whitespace.
+    " " + "Sky " * 4095 + "🌞\n",  # 16384 UTF-16 units including outer whitespace.
 ])
 def test_long_published_prompt_survives_edit_and_generation(prompt: str) -> None:
     ctx = Context()
@@ -366,31 +369,88 @@ def test_long_published_prompt_survives_edit_and_generation(prompt: str) -> None
     assert ctx.calls[-1] == ("generate_image", {"id": UID, "prompt": prompt})
 
 
-@pytest.mark.parametrize("unsafe", [
-    "https://example.invalid", "/path", "&#60;", "sensor.sample", "token=sample",
-    "x" * 40, "\x00", "\r", "\ud800", "192.0.2.1",
+@pytest.mark.parametrize("words", [
+    "Party at 7 p.m.", "Trip, e.g. beach", "www.example.com", "https://example.com/a-page-with-a-very-long-name-of-many-words",
+    "Mom & Dad <3", "Fish &amp; chips", "Lunch 12/24", "Top secret: a surprise", "👨‍👩‍👧 reunion", SENSOR,
 ])
-def test_long_lines_preserve_the_whole_plain_text_policy(unsafe: str) -> None:
+def test_a_person_may_write_anything_and_the_row_stays_editable(words: str) -> None:
     ctx = Context()
-    prompt = "Sky " * 255 + "  " + unsafe + " clouds"
+    ctx.items[0].update(title=words, subtitle=words, image_prompt=words + "\n\t" + words)
     body = ctx.edit()
-    body["draft"]["prompt"] = prompt
+    assert body["draft"] == dict(body["draft"], title="New picnic", subtitle=words, prompt=words + "\n\t" + words)
+    body["draft"]["title"] = words + "!"
+    assert ctx.request(**body) == {"requested": True}
+    sent = ctx.calls[-1][1]
+    assert (sent["title"], sent["subtitle"], sent["image_prompt"]) == (words + "!", words, words + "\n\t" + words)
+    assert ctx.request(**(ctx.edit("generate") | {"prompt": words})) == {"requested": True}
+
+
+@pytest.mark.parametrize("field", ["title", "subtitle", "image_prompt"])
+@pytest.mark.parametrize("withheld", [
+    "token=sample", "secret=sample", "secret:sample", "Bearer synthetic", "a1" * 20, "\x00", "\r", "\ud800", "\u202e",
+    "192.0.2.1", OTHER,
+])
+def test_a_withheld_text_is_never_sent_and_costs_only_its_own_row(field: str, withheld: str) -> None:
+    ctx = Context()
+    text = "Sky " * 40 + withheld + " clouds"
+    body = ctx.edit()
+    body["draft"]["prompt" if field == "image_prompt" else field] = text
     with pytest.raises(ValueError, match="^rejected$"):
         ctx.request(**body)
-    ctx.items[0]["image_prompt"] = prompt
-    with pytest.raises(ValueError, match="^unavailable$"):
-        ctx.read()
+    ctx.checks = 100
+    ctx.items[0][field] = text
+    ctx.items.append(entry(OTHER))
+    model = ctx.read()
+    row, other = model["rows"]
+    assert row["locked"] == "Cannot be shown here" and "locked" not in other
+    assert row["draft"]["prompt" if field == "image_prompt" else field] == ""
+    assert json.dumps(withheld)[1:-1] not in json.dumps(model)
+    for op in ("edit", "generate"):
+        with pytest.raises(ValueError, match="^rejected$"):
+            ctx.request(**ctx.edit(op))
     assert not ctx.calls
+    # Deleting needs no text. It names the row by its key alone, and still asks to be confirmed.
+    with pytest.raises(ValueError, match="^rejected$"):
+        ctx.request(op="delete", revision=model["revision"], key=row["key"], confirm=False)
+    assert ctx.request(op="delete", revision=model["revision"], key=row["key"], confirm=True) == {"requested": True}
+    assert ctx.calls == [("delete_countdown", {"id": UID})]
 
 
-@pytest.mark.parametrize("op", ["edit", "generate", "delete"])
+def test_a_row_without_a_usable_date_or_style_can_be_repaired() -> None:
+    ctx = Context()
+    ctx.checks = 100
+    new = {"size": 50, "titleSize": 24, "titlePosition": 8, "position": 70, "color": "#ffd24a", "shadow": True}
+    ctx.items[0].update(target_datetime="soon", countdown_text="", text_style={"color": "url(bad)"}, subtitle=None)
+    body = ctx.edit()
+    assert (body["draft"]["target"], body["draft"]["style"], body["draft"]["subtitle"]) == ("", new, "")
+    with pytest.raises(ValueError, match="^rejected$"):
+        ctx.request(**body)
+    body["draft"]["target"] = "2028-02-29T12:00"
+    assert ctx.request(**body) == {"requested": True}
+    # A date with seconds or a zone of its own is shown as the time at home.
+    for saved in ("2028-02-29T12:00:30", "2028-02-29T17:00:00+00:00"):
+        ctx.items[0]["target_datetime"] = saved
+        assert ctx.read()["rows"][0]["draft"]["target"] == "2028-02-29T12:00"
+
+
+def test_a_prompt_with_a_web_address_is_shown_edited_and_deleted_like_any_other() -> None:
+    ctx = Context()
+    ctx.items[0]["image_prompt"] = "Like https://example.com/pictures/lake.jpg?size=2 at dusk"
+    row = ctx.read()["rows"][0]
+    assert "locked" not in row and row["draft"]["prompt"] == ctx.items[0]["image_prompt"]
+    assert ctx.request(**ctx.edit()) == ctx.request(**ctx.edit("delete")) == {"requested": True}
+    assert [name for name, _ in ctx.calls] == ["save_countdown", "delete_countdown"]
+    assert ctx.calls[0][1]["image_prompt"] == ctx.items[0]["image_prompt"]
+
+
+@pytest.mark.parametrize("op", ["edit", "generate"])
 def test_oversized_publisher_prompt_protects_only_that_row(op: str) -> None:
     ctx = Context()
     ctx.items.append(entry(OTHER))
-    ctx.items[0]["image_prompt"] = "🌞" * 2048 + "!"
+    ctx.items[0]["image_prompt"] = "🌞" * 8192 + "!"
     model = ctx.read()
     locked, other = model["rows"]
-    assert locked["promptTooLong"] and locked["draft"]["prompt"] == ""
+    assert locked["locked"] == "Too long to edit here" and locked["draft"]["prompt"] == ""
     assert "🌞" not in json.dumps(model, ensure_ascii=False)
     with pytest.raises(ValueError, match="^rejected$"):
         ctx.request(**ctx.edit(op))
@@ -400,13 +460,15 @@ def test_oversized_publisher_prompt_protects_only_that_row(op: str) -> None:
         draft=dict(other["draft"], title="Editable"),
     ) == {"requested": True}
     assert ctx.calls[-1][1]["id"] == OTHER
+    assert ctx.request(**ctx.edit("delete")) == {"requested": True}
+    assert ctx.calls[-1] == ("delete_countdown", {"id": UID})
 
 
 @pytest.mark.parametrize("op", ["edit", "generate"])
 def test_editor_rejects_over_limit_utf16_even_in_generation(op: str) -> None:
     ctx = Context()
     body = ctx.edit(op)
-    (body if op == "generate" else body["draft"])["prompt"] = "🌞" * 2048 + "!"
+    (body if op == "generate" else body["draft"])["prompt"] = "🌞" * 8192 + "!"
     with pytest.raises(ValueError, match="^rejected$"):
         ctx.request(**body)
     assert not ctx.calls

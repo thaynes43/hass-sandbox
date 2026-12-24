@@ -44,6 +44,15 @@ _UNSAFE_TEXT = re.compile(
     r"|\b(?:[a-z0-9-]+\.)+[a-z]{2,63}\b",
     re.ASCII | re.IGNORECASE,
 )
+_SECRET = re.compile(
+    r"\b(?:bearer\s+|(?:token|password|api[_ -]?key)\s*[:=]|secret(?:\s*=|:\S)"
+    # A long run of letters and digits. A web address made of words is none.
+    r"|(?=[a-z_-]{0,200}[0-9])(?=[0-9_-]{0,200}[a-z])[a-z0-9_-]{40,})",
+    re.IGNORECASE | re.ASCII,
+)
+# Control and layout characters and lone surrogates, as the client's NOT_PLAIN. The joiners inside an emoji are text.
+_NOT_TEXT = re.compile("[\x00-\x1f\x7f-\x9f\ud800-\udfff\u2028\u2029\u202a-\u202e\u2066-\u2069]")
+_LINES = {ord("\n"): " ", ord("\t"): " "}
 _NOTICE_ID = re.compile(
     r"\b(?:[a-f0-9]{24}|[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"
     r"|[0-9]{1,3}(?:\.[0-9]{1,3}){3})\b",
@@ -91,13 +100,31 @@ def _plain(value: object, *, optional: bool = False) -> str:
     return cleaned
 
 
+def family_text(value: object, *, lines: bool = False) -> str:
+    """What someone at home typed for everyone at home to read, such as a countdown's title.
+
+    It may be anything a person writes: "7 p.m.", a web address, "Mom & Dad" or "<3". Every reader
+    shows it as text and nothing else. Only a credential, an internal ID or an address of a device
+    is withheld, and what is no text at all, such as control characters.
+    """
+    if not isinstance(value, str):
+        raise _InvalidField
+    text = value if lines else value.replace("\t", " ").strip()
+    if _NOT_TEXT.search(text.translate(_LINES) if lines else text) or _NOTICE_ID.search(text) or _SECRET.search(text):
+        raise _InvalidField
+    return text
+
+
 def _countdown(attrs: Mapping[str, object]) -> str:
     active = _object(attrs.get("active_countdown"))
     if active.get("hidden", False) is not False or active.get("private", False) is not False:
         raise _InvalidField
-    title = _plain(active.get("title"))
+    title = active.get("title")
+    if isinstance(title, str) and len(title) > _TEXT_LIMIT:
+        raise _InvalidField
+    title = family_text(title)
     remaining = _plain(active.get("countdown_text"))
-    if any(_INTERNAL_NAME.search(t) or _NOTICE_ID.search(t) for t in (title, remaining)):
+    if not title or _INTERNAL_NAME.search(remaining) or _NOTICE_ID.search(remaining):
         raise _InvalidField
     return f"{title} — {remaining}"
 
