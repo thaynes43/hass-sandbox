@@ -7,8 +7,8 @@ const { EventEmitter, once } = require('node:events')
 const { createInterface } = require('node:readline')
 const { setTimeout: delay } = require('node:timers/promises')
 const { chromium } = require('playwright')
-const { chime, flickCloses, flickKeeps, homeCards, musicRoot, speaker } = require('./home-card-controls.cjs')
-const { tapsInForms, tapsInRoom, tapsOnHome } = require('./double-tap.cjs')
+const { chime, flickCloses, flickKeeps, homeScenes, musicRoot, single, speaker } = require('./home-card-controls.cjs')
+const { tapsAgain, tapsInForms, tapsInRoom, tapsOnClose, tapsOnDock, tapsOnFilm, tapsOnHome, tapsOnRepairs, tapsOnRings } = require('./double-tap.cjs')
 const { garageStop } = require('./garage-stop.cjs')
 const { linkLost, telling } = require('./link-lost.cjs')
 const { lockRetry } = require('./lock-retry.cjs')
@@ -126,6 +126,8 @@ async function display(browser, origin, agent, musicFixture = false, clock = fal
       constructor(...args) { super(...args); window.__controlsTestSocket = this }
     }
   })
+  // When the last tap came. `single` waits by it.
+  await page.addInitScript(() => addEventListener('click', event => { window.__tapped = event.timeStamp }, true))
   // What became of the last touches, on the page's own clock. A key that takes none for a while is told by that.
   if (clock) await page.addInitScript(() => {
     const touches = window.__touches = []
@@ -480,7 +482,7 @@ async function photoPlayback(wall, spectator, send) {
     slow = new Promise(resolve => { answer = resolve })
     await button('Next').tap()
     await button('Play').tap()
-    await button('Pause').tap()
+    await single(button('Pause'))
     await button('Play').waitFor()
     answer()
     await button('Pause').waitFor()
@@ -526,39 +528,61 @@ async function both(browser, { origin, controls: { wallAgent, spectatorAgent } }
   }
 }
 
-/** The cards of Home and their sheets. */
-async function home(browser, fixture, send) {
-  const { origin, controls: { wallAgent, room, key } } = fixture
-  // The speaker card is untouched only on a page that has done nothing else yet.
-  const untouched = await display(browser, origin, wallAgent, true)
-  try {
-    await speaker(untouched)
-    untouched.observed.audit()
-  } finally {
-    await untouched.context.close()
+/** The read-only cameras and photos of Home stay as they are in the controls profile. */
+async function pictures(wall, spectator, send) {
+  await send('week new_album')
+  for (const display of [wall, spectator]) {
+    await display.page.waitForFunction(() => {
+      const image = document.querySelector('[data-testid="group-photos"] .deck-slide[aria-hidden="false"] img')
+      return image && image.complete && image.naturalWidth > 0
+    })
+    const still = display.page.waitForResponse(response =>
+      new URL(response.url()).pathname.startsWith('/media/cameras/') && response.status() === 200)
+    await display.id('group-cameras').tap()
+    await bounded(still, 'authorized camera still for ' + display.observed.current().viewId)
+    await display.page.waitForFunction(() => [...document.querySelectorAll('[data-testid="cameras"] img')].some(image => image.complete && image.naturalWidth > 0))
+    await closeDetail(display)
   }
-  await both(browser, fixture, send, true, async (wall, spectator) => {
-    // The controls profile keeps the existing read-only Home media paths.
-    await send('week new_album')
-    for (const display of [wall, spectator]) {
-      await display.page.waitForFunction(() => {
-        const image = document.querySelector('[data-testid="group-photos"] .deck-slide[aria-hidden="false"] img')
-        return image && image.complete && image.naturalWidth > 0
-      })
-      const still = display.page.waitForResponse(response =>
-        response.url().startsWith(origin + '/media/cameras/') && response.status() === 200)
-      await display.id('group-cameras').tap()
-      await bounded(still, 'authorized camera still for ' + display.observed.current().viewId)
-      await display.page.waitForFunction(() => [...document.querySelectorAll('[data-testid="cameras"] img')].some(image => image.complete && image.naturalWidth > 0))
-      await closeDetail(display)
+  await readOnlyPhotos(spectator)
+  await readOnlyPhotos(wall, 403)
+  await readOnlyPhotos(wall, 404)
+  await photoEditor(wall)
+  await photoPlayback(wall, spectator, send)
+}
+
+const SCENES = { pictures, ...homeScenes }
+/**
+ * CI does the scenes of Home in two halves side by side, each with displays and a gateway of its own. A half does them in
+ * this order. A new scene goes to the half that ends first: each says how long its scenes took.
+ */
+const HALVES = [
+  ['pictures', 'board', 'shelves', 'faultyBoard', 'countdown', 'timer', 'alarm', 'notices', 'lateNotice'],
+  ['movies', 'calendar', 'calendarBreak', 'lunch', 'schedule', 'music', 'musicViewer', 'health'],
+]
+assert.deepEqual(HALVES.flat().toSorted(), Object.keys(SCENES).toSorted(), 'each scene of Home is in exactly one half')
+
+const home = half => async (browser, fixture, send) => {
+  const { origin, controls: { wallAgent, room, key } } = fixture, names = HALVES[half], music = names.includes('music'), took = []
+  const timed = async (name, scene) => {
+    const start = performance.now()
+    const result = await scene()
+    took.push(`${name} ${Math.round((performance.now() - start) / 1000)}`)
+    return result
+  }
+  // The speaker card is untouched only on a page that has done nothing else yet.
+  if (music) await timed('speaker', async () => {
+    const untouched = await display(browser, origin, wallAgent, true)
+    try {
+      await speaker(untouched)
+      untouched.observed.audit()
+    } finally {
+      await untouched.context.close()
     }
-    await readOnlyPhotos(spectator)
-    await readOnlyPhotos(wall, 403)
-    await readOnlyPhotos(wall, 404)
-    await photoEditor(wall)
-    await photoPlayback(wall, spectator, send)
-    const cuts = await homeCards(wall, spectator, send)
-    // After all these sheets, and a link that was cut, both displays still open a room.
+  })
+  await both(browser, fixture, send, music, async (wall, spectator) => {
+    let cuts = 0
+    for (const name of names) cuts += await timed(name, () => SCENES[name](wall, spectator, send)) ?? 0
+    // After all these sheets, and in one half a link that was cut, both displays still open a room.
     for (const each of [wall, spectator]) {
       await each.visit(room)
       await each.id('entry-' + key).waitFor()
@@ -567,7 +591,7 @@ async function home(browser, fixture, send) {
     }
     assert.deepEqual((await send('controls stats')).controlCalls, [], 'the cards of Home must never write here')
   })
-  console.log('Intercepted Home sheets passed for Board, countdown, timer, notices, movies, calendar, lunch and music.')
+  console.log(`Intercepted Home sheets passed, half ${half + 1} of ${HALVES.length}, in seconds: ${took.join(', ')}.`)
 }
 
 /** Lights, shades, a thermostat, a fan and media in the rooms, then the entries of Home. */
@@ -1076,11 +1100,12 @@ async function cards(browser, { origin, controls: { wallAgent, spectatorAgent, m
 }
 
 /** Two quick taps where a long list opens or closes, and in the forms of Home, at one size of display. */
-const taps = (size, where) => async (browser, { origin, controls: { wallAgent, media } }, send) => {
-  const wall = await display(browser, origin, wallAgent)
+const taps = (size, where) => async (browser, { origin, controls }, send) => {
+  const wall = await display(browser, origin, controls.wallAgent)
   await wall.page.setViewportSize(size)
-  if (where === 'room') await tapsInRoom(wall, media, send)
-  else await tapsOnHome(wall), await tapsInForms(wall, send)
+  if (where === 'room') await tapsInRoom(wall, controls.media, send)
+  else if (where === 'dock') await tapsOnDock(wall), await tapsOnClose(wall), await tapsAgain(wall, controls, send)
+  else await tapsOnHome(wall), await tapsInForms(wall, send), await tapsOnFilm(wall), await tapsOnRings(wall, send), await tapsOnRepairs(wall, send)
   assert.deepEqual(wall.observed.diagnostics().errors, [])
 }
 
@@ -1131,10 +1156,10 @@ const beside = (parts, env) => () => Promise.allSettled(parts.map(part => serve(
 /** What CI runs, one step each. The checks of a part mostly wait, so they run side by side. */
 const PARTS = {
   rooms: beside([check, keys(true), keys(false), stalled]),
-  home: beside([home]),
+  home: beside(HALVES.map((_, half) => home(half))),
   // The gateway names a chime, and a speaker in its room, only with the Home card actions, which `rooms` and `home` leave off.
   cards: () => serve(cards, { PANEL_CARD_ACTIONS: '1' }),
-  taps: beside(['room', 'home'].flatMap(where => [[1280, 720], [1920, 1080]].map(([width, height]) => taps({ width, height }, where))), { PANEL_CARD_ACTIONS: '1' }),
+  taps: beside(['room', 'home', 'dock'].flatMap(where => [[1280, 720], [1920, 1080]].map(([width, height]) => taps({ width, height }, where))), { PANEL_CARD_ACTIONS: '1' }),
 }
 
 /** Without a name: all of CI's parts in turn. `door` runs the keys of `rooms` alone, and `stall` its commands that come late. */

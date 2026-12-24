@@ -3865,7 +3865,7 @@ async function checkWeek(display) {
         .map((row) => row.textContent),
       hidden: hidden.length,
       faults: hidden.filter((row) => ['warning', 'degraded', 'critical'].includes(row.dataset.state)).length,
-      head: card.querySelector('.head').textContent.replace(/\s+/g, ' '),
+      head: card.querySelector('.head').innerText.replace(/\s+/g, ' '),
     }
   })
   const healthSettled = async (where) => {
