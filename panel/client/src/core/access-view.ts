@@ -66,6 +66,7 @@ export interface AccessCount {
  * reading, open contact or fault must still override an otherwise normal set.
  */
 export function accessCounts(entries: readonly Entry[]): AccessCount[] {
+  if (entries.some(entry => entry.gone)) return [{ status: 'unknown', flag: '', count: 0, text: 'Last known' }]
   const matched = normallyUnlocked(entries)
   const states = entries.map((entry) => ({ entry, status: accessState(entry)?.status ?? null }))
   if (matched) {

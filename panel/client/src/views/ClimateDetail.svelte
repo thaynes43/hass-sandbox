@@ -114,9 +114,6 @@
     <div class="line">
       <button type="button" class="chip" data-testid="climate-back" onclick={back}><Icon name="back" />Back to climate</button>
     </div>
-    {#if stale}
-      <p class="muted" role="status">Last known reading. It may be out of date.</p>
-    {/if}
     {#if zone}
       <article class="card fact" data-testid="detail-{zone.entry.key}" data-tone={zone.tone} class:warm={zone.status[1][1] === 'Heating'} class:cool={zone.status[1][1] === 'Cooling'}>
         <h2>{zone.entry.label}</h2>

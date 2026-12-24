@@ -217,29 +217,77 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
   assert.ok(last > 8_500, 'the question stays for its usual time')
   assert.equal(sent(), before)
 
-  // A lost link takes the question with it, and here the sheet too. A sheet opened again before the link is back
-  // stays. It has no keys, and the new link brings those for what the door reports by then.
+  // A lost link takes the question with it, and never the sheet. It has no keys then, and the new link brings
+  // those for what the door reports by then.
   const { epoch } = wall.observed.current()
   await reading(home, 'opening', 40)
   await pass(HOLD + 100)
   await act(home, 'stop_door').tap()
   await question(home).waitFor()
+  // Somebody about to confirm goes on tapping there. When the sheet went by itself, such taps opened cards behind it.
+  const { x, y } = aim(await row(home).boundingBox(), CONFIRM)
+  const tapsOn = async when => {
+    for (let n = 0; n < 4; n++) {
+      await page.touchscreen.tap(x, y)
+      await pass(100)
+    }
+    assert.ok(await home.sheet.isVisible(), when + ': a tap meant for Confirm reaches nothing behind the sheet')
+  }
   await wall.context.setOffline(true)
   await send('disconnect')
   await question(home).waitFor({ state: 'detached' })
-  await page.locator('.sheet-exit').waitFor({ state: 'detached' })
-  assert.equal(await home.sheet.count(), 0)
-  await openPlace(wall, home)
+  await tapsOn('as the link goes')
   assert.equal(await home.sheet.locator('button:enabled').count(), 0, 'no key works while the link is down')
+  await home.sheet.getByText('Last known: Opening', { exact: true }).waitFor() // once: not again above the keys
+  await wall.id('detail').locator('.line > .banner').waitFor()
   await send('controls door open 100')
   assert.equal(wall.observed.current().epoch, epoch, 'the link is still down')
   await wall.context.setOffline(false)
   await act(home, 'close_door').waitFor()
   assert.notEqual(wall.observed.current().epoch, epoch)
+  await tapsOn('on the new link')
   assert.equal(await act(home, 'stop_door').count(), 0, 'the key goes by the new reading')
   assert.equal(await question(home).count(), 0, 'a new link does not bring the question back')
   assert.equal(sent(), before, 'nor send it')
-  await closes(home, 'stop_door', ['opening', 42], () => send('unlist'), 'Stop, permission lost')
+
+  // A command under way when the link goes says so, also once the link is back, and goes out only once.
+  const { length } = await services()
+  await pass(HOLD + 100)
+  await act(home, 'close_door').tap()
+  await pass(500)
+  await question(home).tap()
+  await send('controls wait ' + (length + 1))
+  await wall.context.setOffline(true)
+  await send('disconnect')
+  const lost = home.sheet.getByRole('status').filter({ hasText: 'Close · Connection lost' })
+  await lost.waitFor()
+  // The link is away for 11 s, longer than anything is told, and the door moves meanwhile. The words then stand beside
+  // what it does now, long enough to be read.
+  await freeze()
+  await pass(8000)
+  assert.ok(await lost.isVisible(), 'the words outlast the break')
+  await send('controls door closing 60')
+  await wall.context.setOffline(false)
+  for (let n = 0; !await act(home, 'stop_door').count() && n < 200; n++) { await pass(50); await delay(25) }
+  const from = await now()
+  let told = -1
+  for (; await lost.count(); await pass(250)) {
+    told = await now() - from
+    assert.ok(await home.sheet.getByText('Closing', { exact: true }).isVisible(), 'the fresh state stands beside them')
+    assert.ok(told < 8000, 'the words go again')
+  }
+  assert.ok(told >= 4000, `the words stood for ${told} ms on the new link`)
+  await page.clock.resume()
+  assert.deepEqual((await services()).slice(length), ['close_cover'])
+
+  // On a display that comes back as a viewer the sheet stays, and its keys go. This one stays a viewer from here on.
+  const { epoch: allowed } = wall.observed.current()
+  await closes(home, 'stop_door', ['opening', 42], () => send('demote'), 'Stop, permission lost')
+  for (let n = 0; (wall.observed.current().epoch === allowed || !wall.observed.current().available) && n < 200; n++) { await pass(50); await delay(25) }
+  assert.equal(wall.observed.current().grants, undefined, 'the display is a viewer now')
+  await home.sheet.locator('.entry-buttons').waitFor({ state: 'detached' })
+  await home.sheet.getByText('Connection lost').waitFor({ state: 'detached' })
+  assert.ok(await home.sheet.isVisible())
   return taps
 
   /** Somebody taps on while a door or a lock gets there, at the same spots of its row whatever they have become. */

@@ -1,14 +1,3 @@
-export interface CameraSelection {
-  key: string
-  gridKeys: string
-}
-
-// Stopping the watcher withdraws every key, including the playing camera.
-// Keep its original demand while focused. Only the selected still refreshes.
-export function cameraFeedKeys(available: string, selection: CameraSelection | null) {
-  return selection && available.split(',').includes(selection.key) ? selection.gridKeys : available
-}
-
 const path = '/media/cameras'
 const direct = { mode: 'same-origin', cache: 'no-store', redirect: 'error' } as const
 const timeout = () => AbortSignal.timeout(10_000)
@@ -52,7 +41,7 @@ let pending = Promise.resolve()
 const due = new Map<string, number>()
 
 export function watchCameras(
-  epoch: number, keys: string[], selected: () => string,
+  epoch: number, keys: string[], wanted: (key: string) => boolean,
   publish: (frames: ReadonlyMap<string, string> | null) => void,
   setVideoEnabled: (enabled: boolean, wall: boolean) => void,
 ) {
@@ -76,13 +65,12 @@ export function watchCameras(
     publish(new Map(pictures))
   }
 
-  // One transfer at a time. Selection narrows refresh, never the binding.
+  // One transfer at a time. A selection or a camera that is off narrows the refresh, never the binding.
   async function next(round: AbortSignal) {
     let refused = false
     for (const key of keys) {
-      const focus = selected()
       const now = performance.now()
-      if ((focus && key !== focus) || (due.get(key) ?? 0) > now) continue
+      if (!wanted(key) || (due.get(key) ?? 0) > now) continue
       due.set(key, now + 5000)
       try {
         const blob = await still(epoch, key, AbortSignal.any([round, timeout()]))

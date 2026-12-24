@@ -8,5 +8,5 @@ export function assertFactCard(view: string, mount: RegExp): void {
   assert.match(view, /^\s*import FactCard from '\.\/FactCard\.svelte'$/m)
   assert.match(view, mount)
   assert.equal(factCard.match(/data-testid="detail-\{entry\.key\}"/g)?.length, 1)
-  assert.match(factCard, /<article class="card fact" data-testid="detail-\{entry\.key\}" data-tone=\{shown\.tone\}>\s*<h2>\{entry\.label\}<\/h2>/)
+  assert.match(factCard, /<article class="card fact" class:gone=\{entry\.gone\} data-testid="detail-\{entry\.key\}" data-tone=\{shown\.tone\}>\s*<h2>\{entry\.label\}<\/h2>/)
 }

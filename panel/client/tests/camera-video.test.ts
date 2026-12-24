@@ -110,8 +110,8 @@ async function restarted(r: Awaited<ReturnType<typeof playing>>, wait: number, c
 
 test('a feed plays on for hours without a touch, a second request or an extra read', async () => {
   const r = await playing()
-  for (let i = 1; i <= 1000; i++) {
-    mock.timers.tick(17_000)
+  for (let i = 1; i <= 2000; i++) {
+    mock.timers.tick(7000)
     r.advance(20 + i)
   }
   assert.deepEqual(r.states, ['starting', 'playing'])
@@ -125,7 +125,7 @@ test('a frozen wall releases its stream, then reopens the same wall and plays', 
   const r = await playing(keys)
   keys.reverse()
   r.advance(21)
-  mock.timers.tick(17_999)
+  mock.timers.tick(7999)
   r.advance(21)
   assert.equal(r.requests[0].options.signal?.aborted, false)
   mock.timers.tick(1)
@@ -144,40 +144,42 @@ test('a frozen wall releases its stream, then reopens the same wall and plays', 
   r.stop()
 })
 
-test('a feed that keeps failing is asked for at growing waits, at most once a minute, and never twice at a time', async () => {
-  const r = await playing()
+for (const [what, longest] of [['a single camera', 10_000], ['the wall', 30_000]] as const) {
+test(`${what} that keeps failing is asked for at growing waits, never longer than ${longest / 1000} s, and never twice at a time`, async () => {
+  const r = await playing(longest === 30_000 ? [...wall] : undefined)
   r.input.error(new Error())
   await setImmediate()
   r.reply.status = 503
   let count = 1
-  for (const wait of [2000, 5000, 15_000, 30_000, 60_000, 60_000, 60_000]) {
+  for (const wait of [2000, 5000, 10_000, longest, longest, longest]) {
     assert.equal(r.states.at(-1), 'stalled')
     assert.ok(r.requests.every(({ options }) => options.signal?.aborted))
     await restarted(r, wait, ++count)
   }
   r.reply.status = 200
-  await restarted(r, 60_000, ++count)
+  await restarted(r, longest, ++count)
   await r.update()
   assert.equal(r.states.at(-1), 'playing')
   // One picture is not a recovery: the next failure keeps the long wait.
-  mock.timers.tick(18_000)
-  await restarted(r, 60_000, ++count)
+  mock.timers.tick(8000)
+  await restarted(r, longest, ++count)
   await r.update()
   // A steady minute is.
-  for (let i = 1; i <= 4; i++) {
-    mock.timers.tick(15_000)
+  for (let i = 1; i <= 10; i++) {
+    mock.timers.tick(6000)
     r.advance(20 + i)
   }
-  mock.timers.tick(18_000)
+  mock.timers.tick(8000)
   await restarted(r, 2000, count + 1)
   r.stop()
 })
+}
 
 for (const exit of ['Stop', 'visibility event', 'hidden before event']) {
   test(`${exit} during the wait prevents a late reopen`, async () => {
     const r = await playing()
     r.advance(21)
-    mock.timers.tick(18_000)
+    mock.timers.tick(8000)
     assert.equal(r.states.at(-1), 'stalled')
     if (exit === 'Stop') r.stop()
     else {
@@ -209,7 +211,7 @@ for (const reason of ['paused', 'ended', 'seeking', 'never advanced', 'offline',
       r.advance(21)
     }
     await setImmediate()
-    if (!['offline', 'bad clock'].includes(reason)) mock.timers.tick(18_000)
+    if (!['offline', 'bad clock'].includes(reason)) mock.timers.tick(8000)
     assert.deepEqual(r.states, ['starting', 'playing', 'stalled'])
     r.video.currentTime = 20
     await restarted(r, 2000, 2)
@@ -238,6 +240,27 @@ test('time lost to pauses is skipped once it lay unused for half a minute, a ful
   r.stop()
 })
 
+test('a picture that opens on an old keyframe starts near its end', async () => {
+  const r = rig()
+  r.reply.headers.set('X-Panel-Skip', '7.3')
+  r.chunks.push(bytes('avc1.64001F\nx'))
+  const stop = r.start()
+  await setImmediate()
+  // A browser jumps only as far as it has the video, and a part of the start comes first.
+  r.ranges.length = 1
+  r.ranges.end = () => 24
+  await r.update()
+  assert.equal(r.video.currentTime, 0)
+  assert.deepEqual(r.states, ['starting'])
+  r.input.enqueue(bytes('y'))
+  await setImmediate()
+  r.ranges.end = () => 28
+  await r.update()
+  assert.equal(r.video.currentTime, 27.3)
+  assert.deepEqual(r.states, ['starting', 'playing'])
+  stop()
+})
+
 test('every camera opens muted and tells whether it carries sound', async () => {
   for (const [codec, sound] of [['avc1.64001F,mp4a.40.2', true], ['avc1.64001F', false]] as const) {
     const r = rig()
@@ -262,7 +285,7 @@ test('sound stays on over a restart, and a refusal by the browser falls back to 
   assert.equal(r.states.at(-1), 'playing')
   assert.equal(r.video.muted, false)
   r.advance(22)
-  mock.timers.tick(18_000)
+  mock.timers.tick(8000)
   const tries: boolean[] = []
   r.video.play = async () => {
     tries.push(r.video.muted)
@@ -475,7 +498,7 @@ for (const exit of ['hide', 'EOF', 'reader error', 'MSE error', 'play rejection'
     if (exit === 'EOF') r.input.close()
     if (exit === 'reader error') r.input.error(new Error())
     if (exit === 'MSE error') r.buffer.dispatchEvent(new Event('error'))
-    if (exit === 'timeout') mock.timers.tick(18_000)
+    if (exit === 'timeout') mock.timers.tick(8000)
     await setImmediate()
     assert.ok(r.requests[0].options.signal?.aborted)
     // The page never showed this feed if play() refused it.

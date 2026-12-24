@@ -37,14 +37,14 @@ after(() => vite?.close())
 
 const token = (char: string) => char.repeat(24)
 const FRAME = 'MADE UP'.padEnd(132)
-function draw(tab: string, board: Record<string, unknown> = {}, patch: Record<string, unknown> = {}, offline = false) {
+function draw(tab: string, board: Record<string, unknown> = {}, patch: Record<string, unknown> = {}, offline = false, paused = false) {
   const first = readBoard({
     board: { rev: token('a'), source: 'clock', frame: FRAME, sleeping: false, manual: false, ...board },
     library: { message: 2, art: 1 }, creators: ['Ada', 'Guest'], art: null, grants: ['send', 'library', 'art', 'message', 'schedule'],
     autos: [{ auto: 'weather', name: 'Weather', about: '', frame: null, rev: token('c'), on: true, next: null, settings: { ttl_minutes: 60 }, fields: [{ key: 'ttl_minutes', label: 'Time on the board', min: 1, max: 1440, unit: 'min' }] }], ...patch,
   })
   // Drawing a tab never sends anything.
-  return render(Studio, { props: { ask: () => assert.fail('asked'), first, tab, offline, now: 0 } }).body
+  return render(Studio, { props: { ask: () => assert.fail('asked'), first, tab, offline, paused, now: 0 } }).body
 }
 const button = (html: string, name: string) => [...html.matchAll(/<button[^>]*>[\s\S]*?<\/button>/g)].map(([tag]) => tag).find(tag => tag.includes(name))
 
@@ -54,6 +54,23 @@ test('nothing can be sent until there is something to preview', () => {
   assert.doesNotMatch(button(draw('ai', {}, { art }), 'Send to board') ?? 'disabled', /disabled/)
   assert.match(button(draw('ai', {}, { art }, true), 'Send to board') ?? '', / disabled/)
   assert.match(draw('ai', {}, { art: { ...art, frame: null } }), /could not be drawn/)
+})
+
+test('until a new session has answered everything stays in its place and nothing can be sent', () => {
+  taps.boardTaps = { text: 'Half a message', forms: { message: { name: 'Mine', by: 'Ada', rating: 4, open: {} } } }
+  try {
+    const [free, paused] = [false, true].map(wait => draw('message', {}, {}, false, wait))
+    for (const name of ['Send to board', 'Save to library']) {
+      assert.doesNotMatch(button(free, name) ?? 'disabled', /disabled/, name)
+      assert.match(button(paused, name) ?? '', / disabled/, name)
+    }
+    // The connection is there, so it is not called offline.
+    assert.doesNotMatch(paused, /Offline|data-testid="board-note"/)
+    assert.equal(paused.replaceAll(' disabled=""', ''), free.replaceAll(' disabled=""', ''))
+  } finally {
+    delete taps.boardTaps
+  }
+  for (const name of ['Turn off', 'Show 30 s']) assert.match(button(draw('schedule', {}, {}, false, true), name) ?? '', / disabled/, name)
 })
 
 test('the screen says when a send will not behave as expected', () => {

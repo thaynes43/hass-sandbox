@@ -150,12 +150,12 @@ test('a refusal and confirmation on different doors resolve independently', t =>
   }
   change('opening')
   net.last.push({ type: 'result', requestId: 'r2', status: 'rejected' })
-  assert.deepEqual(tile().feedback, { verb: 'Open', pending: false, note: 'Change refused' })
+  assert.deepEqual(tile().feedback, { verb: 'Open', pending: false, note: 'Nothing was sent' })
   assert.equal(tile(other).feedback?.pending, true)
   net.last.push({ type: 'result', requestId: 'r3', status: 'confirmed' })
   assert.equal(tile(other).feedback, undefined)
   assert.equal(tile(other).entry.state, 'closed')
-  assert.equal(tile().feedback?.note, 'Change refused')
+  assert.equal(tile().feedback?.note, 'Nothing was sent')
   assert.equal(commands().length, 2)
 })
 
@@ -351,7 +351,7 @@ test('a way back that is refused says so beside the first way, and another panel
   change('opening', 40, key, 'close_door')
   tile().controls.action(tile().entry, 'close_door')?.invoke()
   result('r3', 'rejected')
-  assert.deepEqual(tile().feedback, { verb: 'Close', pending: false, note: 'Change refused' })
+  assert.deepEqual(tile().feedback, { verb: 'Close', pending: false, note: 'Nothing was sent' })
   assert.equal(tile().row?.busy?.op, 'open_door')
   mock.timers.tick(DEFAULT_TIMINGS.feedbackMs)
   assert.deepEqual(tile().feedback, { verb: 'Open', pending: true, note: '' })
@@ -370,7 +370,7 @@ test('a refused Stop never confirms motion, replays or revives a held Stop', t =
   stop?.invoke()
   net.last.push({ type: 'result', requestId: 'r3', status: 'rejected' })
   assert.equal(tile().row?.busy?.op, 'open_door')
-  assert.deepEqual(tile().feedback, { verb: 'Stop', pending: false, note: 'Change refused' })
+  assert.deepEqual(tile().feedback, { verb: 'Stop', pending: false, note: 'Nothing was sent' })
   assert.deepEqual(read(session.state).pendingActions, [key + '.open_door'])
   stop?.invoke()
   const fresh = tile().controls.action(tile().entry, 'stop_door')
@@ -408,7 +408,45 @@ test('a lock request nobody has answered says so until the house gives up, and a
   ask()
   report('unlocking')
   result('rejected')
-  assert.equal(tile().feedback?.note, 'Change refused')
+  assert.equal(tile().feedback?.note, 'Nothing was sent')
+})
+
+test('a lost link is told on the row of a lock or a door for five seconds from its return, beside the fresh state', t => {
+  for (const [item, op, verb, fresh] of [[lock, 'unlock', 'Unlock', 'jammed'], [garage, 'open_door', 'Open', 'opening']] as const) {
+    // From the moment the link is lost to its return. The time without a link does not count.
+    for (const [away, told] of [[0, true], [3000, true], [20_000, true], [40_000, true], [61_000, false]] as const) {
+      const { net, tile, session } = panel(t, item, [op])
+      tile().controls.action(tile().entry, op)?.invoke()
+      net.last.drop()
+      assert.equal(tile().row, undefined, 'no row without a link')
+      mock.timers.tick(away)
+      for (let wait = 0; net.last.closed && wait < 100; wait++) mock.timers.tick(100)
+      net.last.open()
+      net.last.push({ ...snapshot(String(net.last.sent[0].requestId), 'home', 1),
+        model: { [key]: { ...item, state: fresh } }, grants: [key + '.' + op, ...(op === 'unlock' ? [] : [key + '.stop_door'])] })
+      const says = told ? { verb, pending: false, note: 'Connection lost' } : undefined
+      assert.deepEqual(tile().feedback, says, `${op} after ${away} ms`)
+      assert.equal(tile().entry.state, fresh)
+      mock.timers.tick(DEFAULT_TIMINGS.feedbackMs - 1)
+      net.last.push({ type: 'heartbeat', id: 'hb-9', available: true })
+      assert.deepEqual(tile().feedback, says)
+      mock.timers.tick(1)
+      assert.equal(tile().feedback, undefined)
+      // What is told later has its own five seconds, also a minute after the link was lost.
+      for (let beat = 0; beat < 60 && away < 40_000; beat++) {
+        if (beat % 5 === 0) {
+          tile().controls.action(tile().entry, op === 'unlock' ? op : 'stop_door')?.invoke()
+          net.last.push({ type: 'result', requestId: net.last.sent.at(-1)?.requestId, status: 'rejected' })
+        }
+        assert.equal(tile().feedback?.note, 'Nothing was sent', `${beat} s later`)
+        mock.timers.tick(999)
+        net.last.push({ type: 'heartbeat', id: 'hb-' + beat, available: true })
+        assert.equal(tile().feedback?.note, 'Nothing was sent', `${beat} s and more later`)
+        mock.timers.tick(1)
+      }
+      session.stop()
+    }
+  }
 })
 
 test('the cards that may act on Home come and go with the grants of its snapshot', t => {

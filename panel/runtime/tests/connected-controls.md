@@ -48,10 +48,16 @@ new position every 0.5 s. The check covers its Stop, a door that is sent back on
 way, both keys of one that stands half open, and somebody who taps on while the door
 or a lock changes: no late tap may start it again. Before the lock's keys,
 `lock-retry.cjs` takes the synthetic lock through a jam, an unknown reading, an outage
-and refused requests: both keys, another try each time, and no accidental Confirm. Run
-them alone with `connected-controls.cjs door`, or `door all` for every pattern at
+and refused requests: both keys, another try each time, and no accidental Confirm. Before
+that, `link-lost.cjs` moves the door or the lock while the link is gone, with the locks
+sheet, the garage sheet, the room and the door's own sheet open: its state is "Last known"
+from the cut to the first reading after it, and no color says that it still holds. Run
+these parts with `connected-controls.cjs door`, or `door all` for every pattern at
 every pace.
-They move the page's clock on instead of waiting. `page-clock.cjs` puts that clock in
+In a third part the gateway stands still for 11 s right after Confirm on the garage card, in real time. The command
+then arrives late: nothing reaches the door, the sheet stays, and "Connection lost" stands there for at least 4 s
+beside the fresh state. `connected-controls.cjs stall 8,11,14` runs it alone, for as many seconds.
+The other parts move the page's clock on instead of waiting. `page-clock.cjs` puts that clock in
 and keeps it from going back, which Playwright's own does when it is busy: a tap that
 was due then comes too early for the page, and a key that works looks broken. When one
 of these parts fails, it prints the keys, the page's time and the last touches.

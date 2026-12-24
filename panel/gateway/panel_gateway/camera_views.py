@@ -271,20 +271,22 @@ class CameraViews:
         self._recheck(session, demand, key)
         return data
 
-    def grant(self, session: Session, epoch: object, key: object) -> CameraGrant:
+    def grant(self, session: Session, epoch: object, key: object, *, offline: bool = False) -> CameraGrant:
         """Standing permission for ``key`` if ``session`` qualifies for a still of it now.
 
         Nothing is read. The grant stops being valid on view change, a new epoch,
         disconnect, upstream loss, a new generation, inactivity, or when the display
-        stops demanding the key (a later re-add does not revive it).
+        stops demanding the key (a later re-add does not revive it). It also stops while HA
+        reports the camera itself unavailable, unless ``offline`` says that the caller shows
+        others beside it.
         """
-        demand, name = self._admit(session, epoch, key)
+        demand, name = self._admit(session, epoch, key, offline=offline)
 
         def check() -> bool:
             if self._stills.closed:
                 return False
             try:
-                self._recheck(session, demand, name)
+                self._recheck(session, demand, name, offline=offline)
             except CameraViewError:
                 return False
             return True
@@ -297,7 +299,7 @@ class CameraViews:
 
     # --- internals ------------------------------------------------------------------
 
-    def _admit(self, session: Session, epoch: object, key: object) -> tuple[_Demand, str]:
+    def _admit(self, session: Session, epoch: object, key: object, *, offline: bool = False) -> tuple[_Demand, str]:
         """Renew standing demand only when admitting a browser media request."""
         if self._closed or self._stills.closed:
             raise CameraViewError("closed")
@@ -309,12 +311,12 @@ class CameraViews:
             raise CameraViewError("unknown_camera")
         if key not in demand.keys:
             raise CameraViewError("not_in_scope")
-        if not self._usable(key):
+        if not offline and not self._usable(key):
             raise CameraViewError("unavailable")
         self._demands[session] = replace(demand, expires_at=self._clock() + _DEMAND_IDLE_SECONDS)
         return demand, key
 
-    def _recheck(self, session: Session, demand: _Demand, key: str) -> None:
+    def _recheck(self, session: Session, demand: _Demand, key: str, *, offline: bool = False) -> None:
         """After an await: the same demand must still stand and still qualify."""
         if self._closed:
             raise CameraViewError("closed")
@@ -325,7 +327,7 @@ class CameraViews:
         if (current is None or current.keys.get(key) is not demand.keys[key]
                 or not self._authorized(session, demand.epoch)):
             raise CameraViewError("not_authorized")
-        if demand.generation != self._gw.upstream.generation or not self._usable(key):
+        if demand.generation != self._gw.upstream.generation or not (offline or self._usable(key)):
             raise CameraViewError("unavailable")
 
     def _authorized(self, session: Session, epoch: object) -> bool:

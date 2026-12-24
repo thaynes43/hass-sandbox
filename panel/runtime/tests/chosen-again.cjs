@@ -237,10 +237,13 @@ function chosenAgain(page, sent) {
   async function leave(key) {
     const hit = page.evaluate(() => {
       const names = []
-      document.addEventListener('click', ({ target }) => names.push(target.closest('[data-testid]')?.dataset.testid))
+      document.addEventListener('click', ({ target }) => {
+        const key = target.closest('button') ?? target.closest('[data-testid]')
+        names.push(key?.dataset.testid ?? key?.textContent.trim())
+      })
       return new Promise(resolve => setTimeout(resolve, 1000)).then(() => names)
     })
-    const name = await key.getAttribute('data-testid')
+    const name = await key.evaluate(node => node.dataset.testid ?? node.textContent.trim())
     await open(key)
     const names = await hit
     if (names.join() !== name) failed.push(`two taps on ${name} land on ${names.join(' and ')}`)

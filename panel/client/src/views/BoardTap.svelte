@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ending } from '../core/opening.ts'
   import { devicePress } from './device-press.ts'
 
   // One write button. It acts on what was shown when it was pressed. With `confirm`, the first
@@ -14,8 +15,10 @@
     const handle = act, prompt = confirm, previous = armed, shown = text
     return () => {
       if (disabled || handle !== act || confirm !== prompt || text !== shown || armed !== previous) return
-      if (prompt && !previous) armed = true
-      else {
+      if (prompt && !previous) {
+        ending() // a double tap must not answer its own question
+        armed = true
+      } else {
         armed = false
         handle()
       }

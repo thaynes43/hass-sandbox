@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test, { type TestContext } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
-import { cameraDemand, cameraEntries, garageCamera } from '../src/core/camera-demand.ts'
-import { cameraFeedKeys, watchCameras } from '../src/core/camera-view.ts'
+import { cameraDemand, cameraEntries, cameraOn, garageCamera } from '../src/core/camera-demand.ts'
+import { watchCameras } from '../src/core/camera-view.ts'
 import type { ReadOnlySessionState } from '../src/core/session.ts'
 import { describe, readView } from '../src/core/view-model.ts'
 
@@ -26,7 +26,16 @@ test('only bound Home cameras in the open epoch can request pictures, with stabl
   assert.deepEqual(rows.map(e => [e.label, describe(e, 0).value]), [['Synthetic porch', 'Idle'], ['Synthetic yard', 'Unavailable']])
   const many = readView('home', Object.fromEntries([...nine, 'last'].map(key => [key, { ...front }]))).entries
   assert.deepEqual(cameraEntries(many).map(e => e.key), nine)
-  assert.equal(cameraDemand(rows, live, 7, true), 'cam_a')
+  // One that is off stays in the demand. Taking it out would start the pictures of all the others again.
+  assert.deepEqual(rows.map(cameraOn), [true, false])
+  const both = cameraDemand(rows, live, 7, true)
+  assert.equal(both, 'cam_a,cam_b')
+  for (const [a, b] of [['idle', 'idle'], ['unavailable', 'recording'], ['unknown', 'idle'], [null, 'idle']]) {
+    assert.equal(cameraDemand([{ ...rows[0], state: a }, { ...rows[1], state: b }], live, 7, true), both)
+  }
+  for (const state of ['unavailable', 'unknown', '', null]) {
+    assert.equal(cameraDemand(rows.map(row => ({ ...row, state })), live, 7, true), '', 'nothing to ask for')
+  }
   assert.equal(cameraDemand([{ ...rows[0], label: 'New name', state: 'recording' }], live, 7, true), 'cam_a')
   assert.equal(cameraDemand(rows, live, 7, false), '')
   for (const change of [{ stale: true }, { available: false }, { denied: true }, { phase: 'syncing' as const },
@@ -59,17 +68,19 @@ test('garage requires one marked Home camera and scopes every request to that op
   assert.equal(revoked.length, 1)
 })
 
-test('selection holds its grid demand until back, loss of its own key or suspension', () => {
-  const selection = { key: 'cam_a', gridKeys: 'cam_a,cam_b' }
-  const initial = cameraFeedKeys(selection.gridKeys, null)
-  assert.equal(cameraFeedKeys(selection.gridKeys, selection), initial)
-  for (const available of ['cam_a', 'cam_a,cam_b', 'cam_c,cam_a']) {
-    assert.equal(cameraFeedKeys(available, selection), initial)
-    assert.equal(cameraFeedKeys(available, null), available)
-  }
-  for (const available of ['cam_b', 'cam_ab,cam_b', '']) {
-    assert.equal(cameraFeedKeys(available, selection), available)
-  }
+test('a camera that is off is not asked for a still, and is again once it is on', async t => {
+  const { state, open, calls, tick } = rig(t)
+  state.off = 'way1'
+  open(['way0', 'way1', 'way2'])
+  await tick()
+  const asked = () => calls.splice(0).filter(call => call.url !== path).map(call => call.url.slice(path.length + 1))
+  assert.deepEqual(asked(), ['way0', 'way2'])
+  await tick(5000)
+  assert.deepEqual(asked(), ['way0', 'way2'])
+  state.off = ''
+  await tick(5000)
+  assert.deepEqual(asked(), ['way0', 'way1', 'way2'])
+  assert.equal(calls.length, 0, 'and nobody declares the demand again for it')
 })
 
 const path = '/media/cameras'
@@ -89,7 +100,7 @@ function rig(t: TestContext) {
   const wallCapabilities: boolean[] = []
   let time = 0
   const state = {
-    selected: '', frames: undefined as ReadonlyMap<string, string> | null | undefined,
+    selected: '', off: '', frames: undefined as ReadonlyMap<string, string> | null | undefined,
     respond: (call: Call): Response | Promise<Response> => call.url === path ? accepted() : image(),
   }
   t.mock.timers.enable({ apis: ['setTimeout'] })
@@ -100,7 +111,7 @@ function rig(t: TestContext) {
     return state.respond({ url, options })
   })
   function open(keys: string[], epoch = 7) {
-    const feed = watchCameras(epoch, keys, () => state.selected, frames => state.frames = frames,
+    const feed = watchCameras(epoch, keys, key => (!state.selected || key === state.selected) && key !== state.off, frames => state.frames = frames,
       (enabled, wall) => {
         videoCapabilities.push(enabled)
         wallCapabilities.push(wall)
@@ -392,17 +403,17 @@ test('Cameras stay on screen: no view closes, pauses or watches for touches, onl
   assert.equal(view.match(/selection = /g)?.length, 3, 'only its declaration, a tap and Escape change what is enlarged')
   assert.match(view, /visible \? demand : ''/)
   assert.match(view, /feed\.stop\(\)/)
-  assert.match(view, /!inline && wallEnabled && feedKeys\.split\(','\)\.length === 9/)
-  assert.match(view, /\{#if videoEnabled && frames && epoch && \(selected \|\| wallKeys\)\}\s*<CameraVideo/)
+  assert.match(view, /!inline && wallEnabled && keys\.split\(','\)\.length === 9 \? keys : ''/)
+  assert.match(view, /\{#if videoEnabled && frames && epoch && \(selected \? wanted\(selected\) : wallKeys\)\}\s*<CameraVideo/)
 })
 
 test('the garage picture is locked to one marked camera and grows without touching its feed', () => {
   const view = readFileSync(new URL('../src/views/CameraDetail.svelte', import.meta.url), 'utf8')
   assert.match(view, /entries\.length === 1 && entries\[0\]\.garageCamera && entries\[0\]\.key === demand/)
-  assert.match(view, /selected = \$derived\(inline \? keys : selection\?\.key/)
+  assert.match(view, /selected = \$derived\(inline \? keys : selection\)/)
   assert.match(view, /large = \$derived\(inline \? full : !!selected\)/)
   assert.match(view, /if \(event\.key === 'Escape' && large\)/)
   assert.match(view, /if \(inline\) full = !full/)
   // What decides about the feed and the player knows nothing of the size.
-  for (const line of view.split('\n').filter(line => /keys = |feedKeys|videoEnabled|<CameraVideo/.test(line))) assert.doesNotMatch(line, /full|large/)
+  for (const line of view.split('\n').filter(line => /keys = |wanted = |videoEnabled|<CameraVideo/.test(line))) assert.doesNotMatch(line, /full|large/)
 })
