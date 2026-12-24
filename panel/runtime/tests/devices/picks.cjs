@@ -148,13 +148,21 @@ async function check({ page, id, detail, keys, exchange, quiet, touch, places, t
    * Opens it, or closes it. Its line stays under the finger, also where the sheet was only as high as its keys. The clock
    * stands still here, so a tap right after another one never counts. The keyboard always does.
    */
-  async function unfold(open = true, keyboard = !open) {
-    const line = list.locator('[aria-expanded]'), { y } = await line.boundingBox()
+  async function unfold(open = true, keyboard = !open, end = false) {
+    const line = list.locator('[aria-expanded]')
+    if (end) await line.evaluate(line => { const sheet = line.closest('.device-sheet'); sheet.scrollTop = sheet.scrollHeight })
+    const { y } = await line.boundingBox()
     if (keyboard) await line.press('Enter')
     else await line.tap()
     await list.locator('div').waitFor({ state: open ? 'visible' : 'detached' })
     const moved = (await line.boundingBox()).y - y
     assert.ok(Math.abs(moved) < 1, `the line of ${open ? 'an opened' : 'a closed'} list moved by ${moved}`)
+    // The sheet stays on the display: from --sheet-edge at its top to the same at its lower edge.
+    const { top, below, edge } = await line.evaluate(line => {
+      const { top, bottom } = line.closest('.detail').getBoundingClientRect()
+      return { top, below: innerHeight - bottom, edge: Math.min(36, Math.max(20, innerHeight * 0.03)) }
+    })
+    assert.ok(top > edge - 1 && below > edge - 1, `after its list was ${open ? 'opened' : 'closed'} the sheet stands ${top} from the top and ${below} from the lower edge`)
   }
   assert.match(await list.locator('[aria-expanded]').innerText(), /Source\s*Input 1/)
   assert.ok((await list.boundingBox()).y > (await detail.getByRole('status').boundingBox()).y, 'what happened is said above the list')
@@ -174,6 +182,9 @@ async function check({ page, id, detail, keys, exchange, quiet, touch, places, t
   const inputs = (await list.locator('div button').allInnerTexts()).map(name => name.trim())
   await changed('key_source-Input 3', says('tv', { source_list: ['Synthetic New One', ...inputs] }), ['key_source', { at: 2, mark: mark('Input 3') }])
   assert.equal(await list.locator('div button').first().innerText(), 'Synthetic New One')
+  // The sheet is short without its list, and was scrolled to its end with it.
+  await unfold(false, true, true)
+  await unfold(true, true)
   await unfold(false)
   await back()
 
@@ -210,6 +221,10 @@ async function check({ page, id, detail, keys, exchange, quiet, touch, places, t
     const [sheet, line] = [await page.locator('.device-sheet').boundingBox(), await list.locator('[aria-expanded]').boundingBox()]
     assert.ok(line.y + line.height <= sheet.y + sheet.height, 'a new row leaves the line in view')
     if (!opened) await whole('the sheet has room for a new row')
+  }
+  for (const end of [false, true]) {
+    await unfold(true, true, end)
+    await unfold(false, true, true)
   }
   await unfold(true, true)
   await quiet([says('lamp', { effect_list: [] })])
