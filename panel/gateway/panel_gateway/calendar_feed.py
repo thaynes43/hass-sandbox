@@ -15,7 +15,10 @@ Rules:
   only while that is still true, on the same HA connection, for the same local day
   and within ``max_age``. On the way back to Home the last one of the day stands in,
   whatever its age, until the read that starts at once answers or fails: seconds.
-  Otherwise the item falls back to its entity state.
+  So does yesterday's after midnight on an open Home, within ``max_age``: it lacks
+  only the last of the seven days. Otherwise the item falls back to its entity state.
+* Home is sent anew at the moment an event begins or ends and at midnight, because
+  the words on its calendar card depend on it.
 * A failed read (transport, status, redirect, size, time, shape) drops the source's
   previous events, so the item falls back to its entity state; nothing old is shown.
 * Event text is untrusted: a summary with markup, a URL, an entity ID or control
@@ -493,16 +496,31 @@ class CalendarFeed:
         return due
 
     async def _run(self) -> None:
+        turn: datetime | None = None
         while not self._stopped:
             self._wake.clear()
-            today, _, _ = window(self._wall())
-            if any(r.day != today for r in self._readings.values()):
-                self._readings = {e: r for e, r in self._readings.items() if r.day == today}
-                self._on_change()  # day rollover: yesterday's reading is never served
+            now = self._wall()
+            today = window(now)[0]
+            self._readings = {e: r for e, r in self._readings.items() if self._of_day(e, r, today)}
+            if turn is not None and turn <= now:
+                self._on_change()
+            turn = self._next_turn(now)
             for entity, epoch in self._due(today):
                 await self._read(entity, epoch)
+                turn = min(turn, self._next_turn(now))
             with contextlib.suppress(TimeoutError):
-                await wait_for(self._clock, self._wake.wait(), self.limits.poll_interval)
+                # Never past a turn, also not past one that came during the reads.
+                left = (turn - self._wall()).total_seconds()
+                await wait_for(self._clock, self._wake.wait(), min(max(left, 0.0), self.limits.poll_interval))
+
+    def _of_day(self, entity: str, reading: _Reading, today: date) -> bool:
+        """Of today, or of yesterday while the first read of today has neither answered nor failed."""
+        return reading.day == today or reading.day == today - timedelta(days=1) and entity in self._attempts
+
+    def _next_turn(self, now: datetime) -> datetime:
+        """When Home next says something else without news: an event begins or ends, or the day does."""
+        midnight = datetime.combine(window(now)[0] + timedelta(days=1), time(), HOME_ZONE)
+        return min([midnight, *(at for r in self._readings.values() for ev in r.events for at in (ev.start, ev.end) if at > now)])
 
     def _current(self, entity: str, epoch: object, generation: int, today: date) -> bool:
         return (
@@ -550,8 +568,10 @@ class CalendarFeed:
 
     # -- projection ---------------------------------------------------------------------
 
-    def overlay(self, view_id: str, model: dict[str, Any]) -> dict[str, Any]:
-        """Replace each Home source with a valid current reading by its dated entries."""
+    def overlay(
+        self, view_id: str, model: dict[str, Any], sources: dict[str, list[dict[str, Any]]] | None = None,
+    ) -> dict[str, Any]:
+        """Replace each Home source with a valid current reading by its dated entries, in ``sources`` as well."""
         if view_id != "home" or not self._readings:
             return model
         now = self._wall()
@@ -562,7 +582,7 @@ class CalendarFeed:
             if (
                 reading is None
                 or entity not in self._wanted
-                or reading.day != today
+                or not self._of_day(entity, reading, today)
                 or reading.generation != self._upstream.generation
                 or entity in self._attempts and self._clock.now() - reading.at > self.limits.max_age
                 or not self._usable(entity)
@@ -573,9 +593,13 @@ class CalendarFeed:
             aliases = [(k, label) for k, label in source.features if k in home and k in model]
             if not aliases:
                 continue
+            sources = {} if sources is None else sources
             for alias, _ in aliases:
                 del model[alias]
+                sources.pop(alias, None)
             key, label = aliases[0]
             taken = {**self._policy.features, **model}
-            model.update(project_source(key, label, reading.events, now, self.limits.max_entries_per_source, taken))
+            dated = project_source(key, label, reading.events, now, self.limits.max_entries_per_source, taken)
+            sources[key] = list(dated.values())
+            model.update(dated)
         return model

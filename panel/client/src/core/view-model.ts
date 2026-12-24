@@ -1,3 +1,5 @@
+import type { HomeAgenda } from './agenda.ts'
+import type { Page } from './calendar-range.ts'
 import type { KeyRow } from './device-keys.ts'
 import type { Glance } from './climate-glance.ts'
 import type { Sheet } from './comfort-view.ts'
@@ -93,14 +95,18 @@ export interface SchoolClass {
 
 /** What the Schedule sheet says around the classes, in finished words. */
 export interface ScheduleSheet {
+  /** The house's date these words were made for. */
+  today: string
   /** Seven days from today, and any other date with rows. Empty while no date has any. */
-  days: readonly { date: string; when: 'earlier' | 'today' | 'tomorrow' | 'later'; name: string; heading: string }[]
+  days: readonly { date: string; when?: 'earlier' | 'today' | 'tomorrow' | 'later'; name: string; heading: string }[]
   /** The day to show until one is chosen: the first from today on with rows. */
   shown: string
   /** For each day of the rotation: Today, a word for the next school day, or nothing. */
   tags: readonly string[]
   /** Each subject of the rotation once. */
   legend: readonly SchoolClass[]
+  /** What takes their place once `today` has passed: the same dates, no word for any, and the next day with rows. */
+  after: Pick<ScheduleSheet, 'days' | 'shown' | 'tags'>
 }
 
 export interface ScheduleCycle {
@@ -295,6 +301,10 @@ export interface Entry {
   yard?: number
   /** This display may open the last 24 hours of the device. */
   past?: true
+  /** The next seven days of all calendars, laid out by the gateway, with the first event. The calendar's sheet draws them. */
+  week?: Page
+  /** The calendar's card on Home, with the first event as well. */
+  agenda?: HomeAgenda
   /** A power reading, whose tile in a room draws its last three hours. */
   power?: true
   schoolDays?: readonly SchoolDay[]
@@ -343,6 +353,7 @@ const PARTS: Model = {
   sky: { value: '', days: [{ date: '', said: '' }] },
   notices: [{ text: '' }],
   countdowns: [{ title: '', text: '', target: '' }],
+  agenda: { days: [{ rows: [{ title: '' }] }] },
   schoolCard: { rows: [{ when: '', title: '', text: '', icons: [''] }] },
   boardFrame: '',
   boardStatus: {},

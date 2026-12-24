@@ -1,4 +1,5 @@
-// Two quick taps on the line of a long list, in a speaker's room and in Home's Music sheet. Made-up speakers and sources.
+// Two quick taps on the line of a long list, in a speaker's room and in Home's Music sheet, and on the keys of two forms
+// that go away with the first tap. Made-up speakers, sources and settings.
 const assert = require('node:assert/strict')
 const { setTimeout: delay } = require('node:timers/promises')
 const { checkCard, musicRoot } = require('./home-card-controls.cjs')
@@ -203,4 +204,114 @@ async function tapsOnHome(wall) {
   })
 }
 
-module.exports = { tapsInRoom, tapsOnHome }
+/** Two taps 120 ms apart on `key`, `down` from its top. The second one has the time at which a finger comes, however busy the machine is. */
+async function twice({ page }, key, down = 0.5) {
+  // Before and after it a tap at the same place counts again, and what moved stands still.
+  const settled = () => delay(400)
+  await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+  await key.evaluate(key => key.scrollIntoView({ block: 'nearest' }))
+  await settled()
+  const { x, y, width, height } = await key.boundingBox()
+  const cdp = await page.context().newCDPSession(page)
+  try {
+    const first = Date.now()
+    for (const at of [first, first + 120]) {
+      await delay(at - Date.now())
+      for (const type of ['touchStart', 'touchEnd']) {
+        await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: x + width / 2, y: y + height * down }], timestamp: at / 1000 })
+      }
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    }
+    await settled()
+  } finally {
+    await cdp.detach()
+  }
+}
+
+/** Photo settings: a key that is gone after the first tap leaves its place to one that does something else. */
+async function tapsInPhotos(wall) {
+  const { id, page } = wall
+  const people = ['Ada', 'Ben', 'Cleo', 'Dora', 'Emil'], posts = []
+  const settings = {
+    revision: 'a'.repeat(64), status: 'idle', active: 0, empty: [], viewer: { paused: false, interval: 30, resume: 600 }, people, albums: [],
+    fetched: { at: '2026-11-03T17:15:20Z', text: '12 photos' },
+    config: {
+      filters: ['Beach', 'Lake', 'Snow'].map(name => ({ name, selection: 'all_photos' })), num_photos: 10, update_interval_minutes: 60,
+      download_quality: 'original', location_aliases: {}, favorite_people: people, people_cutoff: 5, show_favorite_people_only: false,
+    },
+  }
+  const pattern = '**/assets/photo-settings'
+  await page.route(pattern, route => {
+    if (route.request().method() === 'POST') posts.push(route.request().postDataJSON().op)
+    return route.fulfill({ json: settings })
+  })
+  await id('group-photos').getByTitle('Photo settings').tap()
+  const editor = id('photo-settings'), key = name => editor.getByRole('button', { name, exact: true })
+  const unsaved = async (is, why) => assert.equal(await editor.and(page.locator('[data-unsaved]')).count(), is ? 1 : 0, why)
+  await id('photo-edit-0').waitFor()
+  await twice(wall, id('photo-edit-0'))
+  await key('Pause filter').waitFor()
+  await unsaved(false, 'a filter that opens takes no second tap')
+  await key('Pause filter').tap()
+  await key('Remove').tap()
+  await twice(wall, key('Cancel'))
+  await key('Remove').waitFor()
+  await unsaved(true, 'Cancel twice keeps the change made before')
+  assert.equal(await key('Resume filter').count(), 1)
+  assert.deepEqual(posts, [], 'and does not save it')
+  await key('Preferences').tap()
+  await twice(wall, key('Remove Ada from favorites'))
+  const left = await editor.getByRole('button', { name: / from favorites$/ }).evaluateAll(all => all.map(each => each.getAttribute('aria-label').split(' ')[1]))
+  assert.deepEqual(left, people.slice(1), 'only the person who was tapped is removed')
+  await twice(wall, key('Revert'))
+  await id('photo-edit-2').waitFor()
+  await unsaved(false, 'Revert twice changes nothing else')
+  // The name of a room comes up where "Discard" closed the sheet.
+  await id('photo-edit-0').tap()
+  await delay(400) // the keys of the filter came up under this tap
+  await key('Pause filter').tap()
+  await page.locator('#detail-back').tap()
+  await twice(wall, key('Discard'))
+  await id('detail').waitFor({ state: 'detached' })
+  assert.equal(await id('panel-room').count(), 0, 'Discard twice opens no room')
+  assert.deepEqual(posts, [])
+  await page.unroute(pattern)
+}
+
+/** The settings of an automation on the Board. */
+async function tapsOnBoard(wall) {
+  const rev = 'a'.repeat(24)
+  await checkCard(wall, 'board', 'board', () => ({
+    board: { rev, source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false }, library: null, creators: ['Guest'], art: null, grants: ['schedule'],
+    autos: ['Weather', 'Art library', 'Rotation', 'Lunch', 'Quotes', 'Birthdays'].map(name => ({
+      auto: name.toLowerCase().replace(' ', '-'), name, about: 'Made-up words.', frame: 'TEST'.padEnd(132), rev, on: true, next: 0,
+      settings: { time_list: ['07:30', '12:00', '18:45'], ttl_minutes: 15 },
+      fields: [{ key: 'time_list', label: 'Show at' }, { key: 'ttl_minutes', label: 'Time on the board', min: 1, max: 1440, unit: 'min' }],
+    })),
+  }), async calls => {
+    const autos = wall.id('board-automations'), times = autos.locator('input[type="time"]')
+    const key = name => autos.getByRole('button', { name, exact: true })
+    await wall.id('board-tabs').getByRole('button', { name: 'Automations', exact: true }).tap()
+    await autos.waitFor()
+    // On the small display its own keys, in the last row, come up under the upper edge of its "Discard changes".
+    for (const name of ['Weather', 'Quotes']) {
+      const before = await autos.getByRole('button').allInnerTexts()
+      await twice(wall, key(name + ' settings'))
+      assert.equal(await times.count(), 3, 'settings that open take no second tap')
+      await twice(wall, key('Remove time 1'))
+      assert.deepEqual(await times.evaluateAll(all => all.map(each => each.value)), ['12:00', '18:45'], 'only the time that was tapped is removed')
+      await twice(wall, key('Discard changes'), 0.15)
+      assert.deepEqual(await autos.getByRole('button').allInnerTexts(), before, 'Discard changes twice asks for nothing else')
+    }
+    assert.ok(calls().every(({ op }) => op === 'read'), 'nothing is sent')
+  })
+}
+
+async function tapsInForms(wall, send) {
+  await send('week new_album') // the card of photos comes with an album
+  await tapsInPhotos(wall)
+  await tapsOnBoard(wall)
+}
+
+module.exports = { tapsInForms, tapsInRoom, tapsOnHome }
+if (require.main === module) throw new Error('This file checks nothing by itself. Run: node panel/runtime/tests/connected-controls.cjs taps')

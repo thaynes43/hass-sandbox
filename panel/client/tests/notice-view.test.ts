@@ -536,3 +536,10 @@ test('the detail sends nothing itself, leaves shared actions to a live epoch, an
   assert.match(source, /\{:else if sheet\.paused\}[\s\S]{0,120}Rotation paused/)
   assert.match(source, /data-testid="notice-hold" onclick=\{\(\) => follow\(entry\.key, holdPin\(sheet\)\)\}/)
 })
+
+test('the place dots in the sheet keep one line, however little room the actions leave them', () => {
+  // The carousel's dots wrap (Carousel.svelte) and shrank here: beside "Notice buttons are unavailable…" and "Try again"
+  // at 1280x720 three dots stood on two rows (measured). They neither shrink nor wrap now; the actions' words wrap instead.
+  assert.match(source, /\.foot > :global\(\.deck-dots\) \{\s*flex: none;\s*order: 2;\s*margin-left: auto;\s*\}/)
+  assert.match(source, /\.foot > :global\(\.actions\) \{\s*flex: 1;/)
+})

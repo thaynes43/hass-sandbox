@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test } from 'node:test'
-import { dropEarly, ending, opening, OPENING_MS } from '../src/core/opening.ts'
+import { dropEarly, ending, opening, OPENING_MS, quiet } from '../src/core/opening.ts'
 import { cover, coverOpening } from '../src/views/press-shield.ts'
 import { sheet, sheetSpace } from '../src/views/sheet.ts'
 
@@ -45,12 +45,13 @@ class Node extends EventTarget {
 let page: Node[] = []
 let reduced = false
 let scrim: Node | null = null
+let early = false
 const shields = () => page.filter(node => node.className === 'sheet-exit').length
 const doc = Object.assign(new EventTarget(), {
   hidden: false,
   createElement: () => new Node(),
   querySelector: (): Node | null => scrim,
-  body: { append: (node: Node) => { page.push(node) } },
+  body: { append: (node: Node) => { page.push(node) }, classList: { toggle: (_name: string, on: boolean) => { early = on } } },
 })
 const show = (hidden: boolean) => {
   doc.hidden = hidden
@@ -337,7 +338,7 @@ test('until the sheet is there, an early pointer click is stopped and the keyboa
   const clock = mock.method(performance, 'now', () => time)
   const stopped = (timeStamp: number, detail: number) => {
     let stops = 0
-    dropEarly({ timeStamp, detail, stopPropagation: () => { stops++ } } as unknown as MouseEvent)
+    dropEarly({ timeStamp, detail, stopPropagation: () => { stops++ }, preventDefault() {} } as unknown as MouseEvent)
     return stops === 1
   }
   opening(true)
@@ -354,6 +355,32 @@ test('until the sheet is there, an early pointer click is stopped and the keyboa
   clock.mock.restore()
 })
 
+test('for 2.5 seconds after a view opens or a key is pressed nothing says that it waits', () => {
+  const click = () => dropEarly({ type: 'click', timeStamp: 90_000, clientX: 0, clientY: 0, detail: 1 } as unknown as MouseEvent)
+  scrim = null
+  quiet()
+  mock.timers.tick(2499)
+  assert.equal(early, true)
+  mock.timers.tick(1)
+  assert.equal(early, false, 'the words come')
+  click()
+  assert.equal(early, true, 'a key can ask for something, too')
+  mock.timers.tick(1000)
+  scrim = new Node() // something on the page waits by now
+  click()
+  mock.timers.tick(1500)
+  assert.equal(early, false, 'whoever presses meanwhile does not wait longer for the words')
+  click()
+  assert.equal(early, false, 'and does not take them away')
+  quiet()
+  mock.timers.tick(2000)
+  quiet()
+  mock.timers.tick(2499)
+  assert.equal(early, true, 'the next view has its own time')
+  mock.timers.tick(1)
+  assert.equal(early, false)
+})
+
 test('a press that comes too early is stopped with its click, for a bar starts with the press', () => {
   let time = 1000
   const clock = mock.method(performance, 'now', () => time)
@@ -366,8 +393,8 @@ test('a press that comes too early is stopped with its click, for a bar starts w
   const no = 'no focus,stopped'
   assert.deepEqual(tap(960), ['', ''], 'the tap that closes a list')
   ending()
-  assert.deepEqual(tap(1080), [no, 'stopped'], 'the volume bar stands there now')
-  assert.deepEqual(tap(1340, 620), [no, 'stopped'], 'the time of the press decides, also for a click after it')
+  assert.deepEqual(tap(1080), [no, no], 'the volume bar stands there now. A label there gives its field no click either')
+  assert.deepEqual(tap(1340, 620), [no, no], 'the time of the press decides, also for a click after it')
   assert.deepEqual(tap(1350), ['', ''], 'the next one counts')
   time = 2000
   ending()
@@ -383,7 +410,7 @@ test('a press that comes too early is stopped with its click, for a bar starts w
   assert.equal(does('click', 4050, 700), '', 'also when the finger came down before the end')
   time = 5000
   opening(true)
-  assert.deepEqual([tap(5100, 100), does('click', 5200, 0, 0)], [[no, 'stopped'], ''], 'what opens takes no press anywhere. The keyboard always counts')
+  assert.deepEqual([tap(5100, 100), does('click', 5200, 0, 0)], [[no, no], ''], 'what opens takes no press anywhere. The keyboard always counts')
   opening(false)
   clock.mock.restore()
 })
@@ -392,7 +419,7 @@ test('where something ends, only a second tap in the same place is stopped', () 
   const clock = mock.method(performance, 'now', () => 1000)
   const stopped = (timeStamp: number, clientX: number, clientY: number, detail = 1) => {
     let stops = 0
-    dropEarly({ timeStamp, clientX, clientY, detail, stopPropagation: () => { stops++ } } as unknown as MouseEvent)
+    dropEarly({ timeStamp, clientX, clientY, detail, stopPropagation: () => { stops++ }, preventDefault() {} } as unknown as MouseEvent)
     return stops === 1
   }
   // Done ends Arrange, and Theme stands there now.

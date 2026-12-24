@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import threading
+import weakref
 from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from contextlib import aclosing
 
@@ -25,7 +27,7 @@ class Feeds:
         self.log: list[str] = []
         self.consumed: asyncio.Queue[bytes] = asyncio.Queue()
 
-    async def source(self, entity: str) -> AsyncIterator[bytes]:
+    async def source(self, entity: str) -> AsyncGenerator[bytes]:
         self.opened.add(entity)
         self.log.append(entity)
         if self.opened == set(CAMERAS):
@@ -73,8 +75,8 @@ def encoder(monkeypatch: pytest.MonkeyPatch) -> Encoder:
     class Decoder:
         """Each piece is one picture, a second after the one before."""
 
-        def __init__(self, init: bytes) -> None:
-            assert init == b"init"
+        def __init__(self, init: bytes, skip: float) -> None:
+            assert (init, skip) == (b"init", 0.0)
             self.count = 0
 
         def decode(self, piece: bytes) -> list[tuple[float, bytes]]:
@@ -96,7 +98,7 @@ async def test_only_nine_distinct_sources_can_open(entities: tuple[str, ...], en
     assert not feeds.opened and not encoder.outputs
 
 
-STEP = 1 / FPS
+STEP = 0.2  # between two pictures of a made-up piece, which has a second of them
 
 
 def piece(name: str, at: float, count: int = 5) -> list[tuple[float, bytes]]:
@@ -107,7 +109,7 @@ def test_tile_plays_at_its_own_speed_then_holds_the_last_picture_and_marks_a_los
     tile = camera_wall._Tile()
     assert tile.sample(10) is None
     tile.add(piece("a", 700, 2), 10, fresh=True)
-    expires = 10 + 2 * STEP + camera_wall._HOLD
+    expires = 10 + STEP + 1 / FPS + camera_wall._HOLD
     assert [tile.sample(10 + at) for at in (0, 0.9 * STEP, 1.1 * STEP, 1)] == [b"a0", b"a0", b"a1", b"a1"]
     assert tile.sample(expires - STEP / 2) == b"a1"
     assert tile.sample(expires + STEP / 2) is None and not tile.frames
@@ -152,6 +154,165 @@ async def test_one_ready_tile_starts_wall_despite_failed_and_stalled_sources(enc
         assert await anext(stream) == b"------c--"
     assert encoder.outputs == 2 and encoder.closed == 1
     assert encoder.writer != threading.get_ident()
+    feeds.assert_stopped()
+
+
+@async_test
+async def test_a_camera_that_is_still_opening_shows_its_still_and_a_lost_one_its_mark(
+    encoder: Encoder, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    feeds, asked = Feeds(), []
+
+    async def still(entity: str) -> bytes:
+        asked.append(entity)
+        if entity == CAMERAS[2]:
+            raise OSError("no still")
+        return entity[-1].encode()
+
+    monkeypatch.setattr(camera_wall, "still_tile", lambda data: data)
+    monkeypatch.setattr(camera_wall, "_OPENS", 0.6)
+    feeds.segments[CAMERAS[1]].put_nowait(None)
+    wall = camera_wall.CameraWall(feeds.source, lambda entity: entity != CAMERAS[8], still)
+    async with asyncio.timeout(5), aclosing(wall.stream(CAMERAS)) as stream:
+        first = asyncio.create_task(anext(stream))
+        while len(asked) < 8 or CAMERAS[1] not in feeds.closed:
+            await asyncio.sleep(0.01)
+        assert not first.done()  # stills alone do not start the wall: the display has them already
+        feeds.segments[CAMERAS[6]].put_nowait(b"a")
+        assert await first == b"0--345a7-"
+        feeds.segments[CAMERAS[0]].put_nowait(b"b")
+        while (tiles := await anext(stream)) != b"b--345a7-":
+            assert tiles == b"0--345a7-"
+        while (tiles := await anext(stream)) != b"b-----a--":
+            assert tiles.startswith(b"b--") and tiles[6:7] == b"a"
+    assert sorted(asked) == sorted(set(CAMERAS) - {CAMERAS[8]})
+    assert feeds.closed == feeds.opened and asyncio.all_tasks() == {asyncio.current_task()}
+
+
+@async_test
+async def test_a_still_that_comes_after_the_live_picture_is_not_shown(encoder: Encoder, monkeypatch: pytest.MonkeyPatch) -> None:
+    feeds, late = Feeds(), asyncio.Event()
+
+    async def still(entity: str) -> bytes:
+        await late.wait()
+        return entity[-1].encode()
+
+    monkeypatch.setattr(camera_wall, "still_tile", lambda data: data)
+    monkeypatch.setattr(camera_wall, "_HOLD", 0.0)
+    feeds.segments[CAMERAS[0]].put_nowait(b"a")
+    async with asyncio.timeout(5), aclosing(camera_wall.CameraWall(feeds.source, still=still).stream(CAMERAS)) as stream:
+        while await anext(stream) != b"-" * 9:  # the camera has played, and then its pictures ran out
+            pass
+        late.set()
+        while (tiles := await anext(stream)) != b"-12345678":
+            assert tiles[:1] == b"-"
+        for _ in range(3):
+            assert await anext(stream) == b"-12345678"
+
+
+@pytest.mark.parametrize("left", ["playing", "opening", "by itself"])
+@async_test
+async def test_a_wall_that_is_over_leaves_nothing_to_the_garbage_collector(left: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Nine decoders hold about 100 MiB in a handful of objects. The collector counts only the objects, so it comes late.
+    made: list[weakref.ref[object]] = []
+
+    class Codec:
+        def __init__(self, *_: object) -> None:
+            made.append(weakref.ref(self))
+
+        def decode(self, piece: bytes) -> list[tuple[float, bytes]]:
+            return [(100.0, piece)] if left != "opening" else []
+
+        def encode(self, tiles: Sequence[bytes | None]) -> bytes:
+            return b"".join(tile or b"-" for tile in tiles)
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(camera_wall, "TileDecoder", Codec)
+    monkeypatch.setattr(camera_wall, "WallEncoder", Codec)
+    if left == "by itself":
+        monkeypatch.setattr(camera_wall, "_HOLD", 0.0)
+        monkeypatch.setattr(camera_wall, "_SILENT", 0.05)
+
+    async def open_and_leave(wall: camera_wall.CameraWall, feeds: Feeds) -> None:
+        for queue in feeds.segments.values():
+            queue.put_nowait(b"a")
+        async with aclosing(wall.stream(CAMERAS)) as stream:
+            if left == "opening":
+                first = asyncio.create_task(anext(stream, None))
+                while feeds.consumed.qsize() < len(CAMERAS):
+                    await asyncio.sleep(0.01)
+                first.cancel()
+                await asyncio.wait({first})
+                return
+            async for tiles in stream:
+                if left == "playing" and tiles == b"a" * 9:
+                    return
+
+    feeds = Feeds()
+    wall = camera_wall.CameraWall(feeds.source)
+    gc.collect()
+    gc.disable()
+    try:
+        async with asyncio.timeout(20):
+            for opening in range(1, 13):
+                feeds.consumed = asyncio.Queue()
+                await open_and_leave(wall, feeds)
+                for worker in (camera_wall._DECODE, camera_wall._ENCODE):  # each lets go of its last job
+                    await asyncio.get_running_loop().run_in_executor(worker, int)
+                assert len(made) == opening * (9 + (left != "opening"))
+                assert not [ref for ref in made if ref() is not None], f"after opening {opening}"
+    finally:
+        gc.enable()
+
+
+@async_test
+async def test_the_old_start_of_a_stream_neither_starts_the_wall_nor_shows(encoder: Encoder, monkeypatch: pytest.MonkeyPatch) -> None:
+    feeds, asked, told = Feeds(), [], asyncio.Event()
+
+    class Late:
+        """The gateway's reader says once the init segment is out how much of what follows is old."""
+
+        def __init__(self, entity: str) -> None:
+            self.items, self.skip = feeds.source(entity), 0.0
+
+        def __aiter__(self) -> Late:
+            return self
+
+        async def __anext__(self) -> bytes:
+            item = await anext(self.items)
+            self.skip = 7.5 if item == b"init" else self.skip
+            return item
+
+        async def aclose(self) -> None:
+            await self.items.aclose()
+
+    class Decoder:
+        def __init__(self, init: bytes, skip: float) -> None:
+            asked.append(skip)
+
+        def decode(self, piece: bytes) -> list[tuple[float, bytes]]:
+            return [] if piece == b"old" else [(107.5, piece)]
+
+    monkeypatch.setattr(camera_wall, "TileDecoder", Decoder)
+    add = camera_wall._Tile.add
+
+    def heard(tile: camera_wall._Tile, frames: list[tuple[float, bytes]], now: float, *, fresh: bool) -> None:
+        assert fresh
+        add(tile, frames, now, fresh=fresh)
+        told.set()
+
+    monkeypatch.setattr(camera_wall._Tile, "add", heard)
+    async with asyncio.timeout(3), aclosing(camera_wall.CameraWall(Late).stream(CAMERAS)) as stream:
+        first = asyncio.create_task(anext(stream))
+        feeds.segments[CAMERAS[4]].put_nowait(b"old")
+        await told.wait()
+        await asyncio.sleep(0.05)
+        assert not first.done() and not encoder.outputs
+        feeds.segments[CAMERAS[4]].put_nowait(b"n")
+        assert await first == b"----n----"
+    assert asked == [7.5] * 9
     feeds.assert_stopped()
 
 

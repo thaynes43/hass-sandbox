@@ -128,7 +128,7 @@
     {/if}
   {/if}
   <div class="tools commit">
-    <p class:muted={!notice} role="status">{pending ? 'Checking calendar…' : !live ? 'Waiting for the calendar. Nothing is lost.' : notice || op === 'edit' && calendar!.replaces || ''}</p>
+    <p class:muted={!notice} role="status">{pending ? 'Checking calendar…' : !live && op ? 'Waiting for the calendar. Nothing is lost.' : !live && event?.revision ? 'Waiting for the calendar.' : notice || op === 'edit' && calendar!.replaces || ''}</p>
     {#if op}
       <button type="button" class="chip" class:danger={op === 'delete'} class:primary={op !== 'delete'}
         data-testid="calendar-submit" disabled={!live || !body || pending}

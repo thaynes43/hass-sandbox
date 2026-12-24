@@ -145,7 +145,7 @@ const homeTemplates = new Set([
   ...editorFields.keys(), THERMOSTAT_KEYS, COUNTDOWN_SETTINGS, DRAW, DOCK, MOVIE_GLANCE, MOVIE_DISMISS, POSTER,
   ...photoEditors, HISTORY, HOME, PHOTO, PHOTO_CARD, CAROUSEL, NOTICES, CAMERA_VIDEO, GROUP, ALARM, SLOT, ICON, DETAIL,
   MUSIC_GLANCE, MUSIC_TILE, MUSIC_CONTROLS, MUSIC_LAUNCH, MUSIC_ASSISTANT, VOLUME,
-  ...Array.from(lazyDetails.values(), ({ file }) => file), 'src/views/CalendarEvent.svelte', 'src/views/StatePane.svelte',
+  ...Array.from(lazyDetails.values(), ({ file }) => file), 'src/views/StatePane.svelte',
 ])
 const CSS = 'src/styles/app.css'
 const KITCHEN_CSS = 'src/styles/kitchen.css'

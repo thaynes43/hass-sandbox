@@ -72,7 +72,7 @@
     <p class="warn grow" role="status">{problem}</p>
     <button type="button" class="chip" onclick={load}>Try again</button>
   </div>
-{:else if !list}<p class="muted">Loading…</p>
+{:else if !list}<p class="muted wait">Loading…</p>
 {:else}
   <div class="filters">
     {#each list.filters as { key, label, value, options } (key)}

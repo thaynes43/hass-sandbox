@@ -133,3 +133,10 @@ def test_the_calendar_names_the_source_only_when_there_are_several() -> None:
 def test_only_a_weather_entry_with_a_reading_has_a_sky(row: dict[str, Any]) -> None:
     add_sky({"w": row}, NOON)
     assert SKY not in row
+
+
+@pytest.mark.parametrize("other", [{"on": True}, {}, True, None, "text", ["weather"], {"kind": "weather"}, {"group": "weather"}, {"group": "weather", "kind": "weather"}])
+def test_an_entry_of_another_shape_costs_neither_home_nor_the_weather_beside_it(other: object) -> None:
+    row, kept = weather(day("10")), json.dumps(other)
+    add_sky({"lamp": other, "w": row}, NOON)
+    assert row[SKY]["days"][0]["condition"] == "Rainy" and json.dumps(other) == kept

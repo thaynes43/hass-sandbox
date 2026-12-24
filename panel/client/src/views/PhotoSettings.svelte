@@ -4,7 +4,7 @@
   import { ending } from '../core/opening.ts'
   import { messages, photoSettings, type Settings, type Command, type Filter, type Config } from '../core/photo-settings.ts'
   import type { Entry } from '../core/view-model.ts'
-  import { detail, session, themeOpen } from '../shell/runtime.ts'
+  import { session, themeOpen } from '../shell/runtime.ts'
   import Icon from '../shell/Icon.svelte'
   import FirstRead from './FirstRead.svelte'
   import PhotoGlance from './PhotoGlance.svelte'
@@ -52,7 +52,9 @@
   /** No fetch can be asked for. */
   const still = $derived(paused || !!dirty || fetcher?.state === 'fetching')
   // The row with Save, or with a question, comes up where the finger that made the change may still be.
-  $effect(() => { if (dirty || prompt) ending() })
+  // The same when it goes away. `prompt` first: with a change already made `dirty` alone would hide it from the effect.
+  let shown = false
+  $effect(() => { if (prompt || dirty || shown) shown = (ending(), true) })
   // A fetch can end while the sheet is open. What it used is then read again, and nothing else changes.
   $effect(() => {
     if (!last || !fresh || untrack(() => model?.fetched.at) === last) return
@@ -137,6 +139,7 @@
   }
 
   function open(next: typeof page, at = 0) {
+    ending() // the keys of the next page come up under the finger
     page = next
     index = at
     prompt = null
@@ -166,7 +169,14 @@
     if (draft) draft = { ...draft, filters }
   }
 
+  /** What a key takes away makes room for its neighbor: "Remove Ada" twice must not take the next person too. */
+  function change(next: Config) {
+    ending()
+    draft = next
+  }
+
   function edit(next: Filter) {
+    ending()
     if (draft) replace(draft.filters.map((item, i) => i === index ? next : item))
   }
 
@@ -186,9 +196,9 @@
     replace(next)
   }
 
+  /** To close is the sheet's own part, so that it leaves like any other: nothing under it takes a second tap. */
   function confirm() {
-    if (prompt === 'close') detail.set(null)
-    else if (prompt === 'reload') void request()
+    if (prompt === 'reload') void request()
     else if (prompt === 'remove' && draft) {
       replace(draft.filters.filter((_, i) => i !== index))
       open('filters')
@@ -289,7 +299,7 @@
               </div>
             {/each}
           {:else if page === 'preferences'}
-            <PhotoPreferences partial={value => unfinished = value} config={draft} people={saved.people} change={next => draft = next} />
+            <PhotoPreferences partial={value => unfinished = value} config={draft} people={saved.people} {change} />
           {:else if current}
             {@const item = current}
             <div class="tools">
@@ -306,7 +316,7 @@
         <div class="row feedback">
           <p class="grow">{prompt === 'remove' ? 'Remove this filter?' : 'Discard unsaved changes?'}</p>
           <button type="button" onclick={() => prompt = null}>Cancel</button>
-          <button type="button" class="accent" onclick={confirm}>{prompt === 'remove' ? 'Remove' : 'Discard'}</button>
+          <button type="button" class="accent" data-sheet-close={prompt === 'close' ? '' : undefined} onclick={confirm}>{prompt === 'remove' ? 'Remove' : 'Discard'}</button>
         </div>
       {:else if dirty || pending || notice}
         <div class="row feedback" inert={pending}>

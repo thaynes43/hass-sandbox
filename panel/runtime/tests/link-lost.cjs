@@ -100,3 +100,4 @@ async function linkLost(wall, view, { name, from, to, move, back, moves }, send)
 }
 
 module.exports = { linkLost, telling }
+if (require.main === module) throw new Error('This file checks nothing by itself. Run: node panel/runtime/tests/connected-controls.cjs rooms')

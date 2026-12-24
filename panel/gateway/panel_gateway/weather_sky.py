@@ -98,8 +98,9 @@ def _lines(day: dict[str, Any]) -> Iterator[dict[str, Any]]:
 
 
 def add_sky(model: Mapping[str, Any], now: datetime) -> None:
-    """Give each weather entry of Home its words, after its forecast is there."""
-    rows = [row for row in model.values() if row["group"] == row["kind"] == "weather" and row["state"]]
+    """Give each weather entry of Home its words, after its forecast is there. Any other entry may look as it likes."""
+    entries = (row for row in model.values() if isinstance(row, dict))
+    rows = [row for row in entries if row.get("group") == row.get("kind") == "weather" and row.get("state")]
     today = now.astimezone(_ZONE).date().isoformat()
     for row in rows:
         row[SKY] = _sky(row, now)

@@ -4,7 +4,7 @@
   import Facts from './Facts.svelte'
   import LunchDetail from './LunchDetail.svelte'
   import Icon from '../shell/Icon.svelte'
-  import { lunchHeading, type LunchAccess, type LunchIntent } from '../core/school-view.ts'
+  import { dated, lunchHeading, type LunchAccess, type LunchIntent } from '../core/school-view.ts'
   import { attributeRows } from '../core/attribute-rows.ts'
   import { describe, type Entry, type SchoolClass } from '../core/view-model.ts'
 
@@ -38,7 +38,8 @@
 <div class="school" data-testid="school-detail">
   {#each entries as entry (entry.key)}
     {@const reading = describe(entry, now)}
-    {@const { schoolDays: listed = [], scheduleSheet: sheet, scheduleCycle: cycle } = entry}
+    {@const { schoolDays: listed = [], scheduleCycle: cycle } = entry}
+    {@const sheet = dated(entry.scheduleSheet, now)}
     {#if cycle || sheet}
       {@const selected = picked[entry.key]}
       {@const dayOf = (wanted?: string) => sheet?.days.find(({ date }) => date === wanted)}

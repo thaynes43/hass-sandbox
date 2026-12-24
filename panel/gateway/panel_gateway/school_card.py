@@ -182,9 +182,10 @@ def _sheet(source: Mapping[str, Any], today: date) -> dict[str, Any]:
     listed = {row["date"] for row in rows}
     # Seven days from today, blank ones as well, and every other date with a row.
     week = {(today + timedelta(days=offset)).isoformat() for offset in range(7)} if rows else set()
-    days = []
+    days, plain = [], []
     for day in map(date.fromisoformat, sorted(week | listed)):
         when = "Earlier" if day < today else _when(day, today)
+        plain.append({"date": day.isoformat(), "name": f"{day:%a} · {day:%b} {day.day}", "heading": f"{day:%A, %B} {day.day}"})
         days.append({
             "date": day.isoformat(), "when": when.lower() or "later", "name": f"{when or day.strftime('%a')} · {day:%b} {day.day}",
             "heading": f"{f'{when} · ' if when else ''}{day:%A, %B} {day.day}",
@@ -205,8 +206,13 @@ def _sheet(source: Mapping[str, Any], today: date) -> dict[str, Any]:
         key = item["icon"], item["name"]
         if "course" not in legend.get(key, {}):
             legend[key] = {name: item[name] for name in ("icon", "name", "course", "quiet") if name in item}
-    start = today.isoformat()
-    return {"days": days, "shown": min((day for day in listed if day >= start), default=start), "tags": tags, "legend": list(legend.values())}
+    start, later = (min((day for day in listed if day >= first), default=first) for first in (today.isoformat(), (today + timedelta(days=1)).isoformat()))
+    return {
+        "today": today.isoformat(), "days": days, "shown": start,
+        "tags": tags, "legend": list(legend.values()),
+        # A display that loses its link keeps this sheet over midnight. From then on it calls no date today.
+        "after": {"days": plain, "shown": later, "tags": []},
+    }
 
 
 def add_school_cards(model: dict[str, Any], *, now: datetime) -> None:

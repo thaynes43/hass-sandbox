@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { weekAgenda } from '../src/core/agenda-week.ts'
 import { weekWeather } from '../src/core/agenda-weather.ts'
+import { civilToday } from '../src/core/civil.ts'
+import { shift } from '../src/core/calendar-range.ts'
 import type { Entry, ForecastDay } from '../src/core/view-model.ts'
 import { day as worded, weather } from './weather-row.ts'
 
@@ -13,19 +14,10 @@ const source = (key: string, days: readonly ForecastDay[] = [], extra: Partial<E
 /** A day of the made-up forecast that says how warm it gets. */
 const day = (date: string, high = 64): ForecastDay => worded(date, { said: `Rainy, high ${high}°` })
 
-const event: Entry = {
-  key: 'family',
-  label: 'Test family',
-  group: 'calendar',
-  kind: 'calendar',
-  state: 'off',
-  attributes: { message: 'Test practice', start_time: '2031-03-12T18:00:00-04:00', end_time: '2031-03-12T19:00:00-04:00' },
-}
-
 /** What the view shows in each day heading: the lines found under that day's own date. */
-function headings(sources: readonly Entry[], now: number, calendar: readonly Entry[] = []): [string, string[]][] {
+function headings(sources: readonly Entry[], now: number): [string, string[]][] {
   const forecast = weekWeather(sources, now)
-  return weekAgenda(calendar, now).days.map(({ iso }) => [iso, forecast.get(iso) ?? []])
+  return Array.from({ length: 7 }, (_, days) => shift(civilToday(now)!, days)).map(date => [date, forecast.get(date) ?? []])
 }
 
 function shown(sources: readonly Entry[], now: number): Record<string, string[]> {
@@ -116,12 +108,10 @@ test('after dark the line of today names the night sky, and no other line does',
   assert.deepEqual(shown(sources, NOON + 86_400_000), { '2031-03-11': ['Clear night, high 64°'] })
 })
 
-test('the calendar week is the same with or without weather, and nothing handed in is changed', () => {
+test('nothing handed in is changed, and asked twice the answer is the same', () => {
   const forecast = Object.freeze([Object.freeze(day('2031-03-12')), Object.freeze(day('2031-03-10'))])
   const sources = Object.freeze([Object.freeze(source('w', forecast))])
-  const before = JSON.stringify(weekAgenda([event], NOON))
-  assert.deepEqual(headings(sources, NOON, [event]).filter(([, lines]) => lines.length > 0).map(([iso]) => iso), ['2031-03-10', '2031-03-12'])
-  assert.equal(JSON.stringify(weekAgenda([event], NOON)), before)
+  assert.deepEqual(headings(sources, NOON).filter(([, lines]) => lines.length > 0).map(([iso]) => iso), ['2031-03-10', '2031-03-12'])
   assert.deepEqual(forecast.map(({ date }) => date), ['2031-03-12', '2031-03-10'])
   // Asked twice, the answer is the same and the first answer is not added to.
   const first = weekWeather(sources, NOON)

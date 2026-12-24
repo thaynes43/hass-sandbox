@@ -2,6 +2,7 @@
   import { tick, untrack } from 'svelte'
   import { EVERYDAY_LAYOUT, LABELS, leadingPlaces } from '../core/layout.ts'
   import { showsReadings } from '../core/status.ts'
+  import Late from '../shell/Late.svelte'
   import Lost from '../shell/Lost.svelte'
   import ModuleSlot from '../shell/ModuleSlot.svelte'
   import { featureLoader } from '../shell/registry.ts'
@@ -74,12 +75,7 @@
       {:else if failed}
         <Lost label={$detail?.title ?? ''} lost={true} retry={() => { attempt += 1 }} to="Home" back={close} />
       {:else}
-        <div class="detail wait">
-          <div class="line">
-            <button type="button" class="chip" onclick={close}>Back to Home</button>
-            <span role="status">Opening…</span>
-          </div>
-        </div>
+        <Late title={$detail?.title ?? ''} {close} />
       {/if}
     {/if}
     <!-- The three lanes are in reading order. kitchen.css sets each place on the four columns. -->

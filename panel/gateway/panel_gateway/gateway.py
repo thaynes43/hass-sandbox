@@ -19,6 +19,7 @@ from starlette.websockets import WebSocket
 from panel_gateway import protocol as p
 from panel_gateway.board_shown import SHOWN, board_item, overlay_board
 from panel_gateway.calendar_feed import CalendarFeed, CalendarFetcher, CalendarLimits
+from panel_gateway.calendar_layout import home_card, stand_in
 from panel_gateway.checker_rows import hide_notes
 from panel_gateway.clock import Clock, MonotonicClock, wait_for
 from panel_gateway.config import DisplayIdentity, GatewayConfig, token_digest
@@ -184,6 +185,7 @@ class Gateway:
                 attribute_keys[feature.entity] = attribute_keys.get(feature.entity, frozenset()) | {"state_class"}
         # Read for Home's weather only. The projection still carries just the approved fields.
         self._wall = wall
+        self._calendar_wall = calendar_wall or wall
         self._weather = HomeWeather()
         for entity in self._forecast_entities:
             attribute_keys[entity] = attribute_keys.get(entity, frozenset()) | WEATHER_FIELDS
@@ -311,8 +313,16 @@ class Gateway:
         else:
             add_room_glance(model)
         add_row_words(model)
+        calendars = {key: [item] for key, item in model.items() if view_id == "home" and item.get("group") == "calendar"}
         if self.calendar is not None:
-            model = self.calendar.overlay(view_id, model)
+            model = self.calendar.overlay(view_id, model, calendars)
+        listed = {key: item for key, item in model.items() if view_id == "home" and item.get("group") == "calendar"}
+        if card := home_card(listed, now := self._calendar_wall()):
+            # Beside the first entry: the card, and the week that the sheet shows while the calendar itself cannot be read.
+            first = next(item for item in listed.values() if item["kind"] == "calendar")
+            first["agenda"] = card
+            if week := stand_in(calendars, now):
+                first["week"] = week
         add_row_facts(model)
         return model
 
