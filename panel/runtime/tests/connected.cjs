@@ -1373,11 +1373,14 @@ async function checkLan(display) {
   const back = id('back')
   const weather = id('group-weather')
   const stale = id('stale-banner')
-  // R10 measures a tap on this room after a pause. The file of the rooms is there by then, as on a display in use.
-  await id('nav-' + slugs[1]).tap()
-  await id('entry-row_2_0').getByText('22°C', { exact: true }).waitFor()
-  await back.tap()
-  await home()
+  // Every room has been open before R10 measures a tap on one, as on a display in use. The audit counts them too.
+  assert.equal(slugs.length, 12)
+  for (const [i, slug] of slugs.entries()) {
+    await id('nav-' + slug).tap()
+    await id(`entry-row_${i + 1}_0`).getByText(`${21 + i}°C`, { exact: true }).waitFor()
+    await back.tap()
+    await home()
+  }
   const oldReading = weather.getByText('20°C', { exact: true })
   await oldReading.waitFor()
   await stale.waitFor({ state: 'hidden' })
