@@ -494,7 +494,7 @@ test('every mark of the chosen one is ringed in the primary as well as tinted, a
     ['views/LunchDetail.svelte', /\.lunch-date\[aria-pressed='true'\] \{([^}]*)\}/],
     ['views/MusicControls.svelte', /\.speaker\[aria-pressed='true'\] \{([^}]*)\}/],
     ['views/PhotoSettings.svelte', /\.photo-settings :global\(\[aria-pressed='true'\]\) \{([^}]*)\}/],
-    ['views/CalendarAgenda.svelte', /\.agenda-day\.today \{([^}]*)\}/],
+    ['views/CalendarBrowser.svelte', /\.week > \[aria-current\] \{([^}]*)\}/],
     ['views/EntryControls.svelte', /button\.current \{([^}]*)\}/],
   ]
   for (const [file, rule] of marks) {

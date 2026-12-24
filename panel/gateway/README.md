@@ -624,7 +624,7 @@ gateway = Gateway(config, transport=..., calendar_fetcher=fetcher)
 - **The week that stands in.** The first calendar entry of Home also has `week`: the same entries as the
   calendar's own answer would have them (`calendar_layout.stand_in`), seven days from today with their `hours`,
   for a display that only looks. The calendar sheet shows it while the calendar cannot be read. A calendar
-  without a reading is `available: false`. An event that is on without a time, and `"N more this week"`, stand
+  without a reading is `available: false`; when none has one, there is no `week`. An event that is on without a time, and `"N more this week"`, stand
   under today as whole days. The line of the time now moves every quarter of an hour, so that it does not send the
   entry anew each minute. A client from before it ignores the field; one after it says that the dates could not be
   loaded when an older gateway sends none.

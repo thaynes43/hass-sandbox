@@ -81,7 +81,7 @@ def time_words(source: str, start_text: str, end_text: str) -> dict[str, object]
     first, last = (
         " · ".join([date_words(at)] * many + [_clock(at) + zone] * (not whole)) for at, zone in zip((start, end), zones, strict=True)
     )
-    span = f"{first} – {last}"
+    span = first if start == end else f"{first} – {last}"
     return {
         "day": "" if many else date_words(start),
         "when": span if not whole else f"All day · {span}" if many else "All day",
@@ -232,7 +232,7 @@ def _times(attributes: Mapping[str, Any]) -> tuple[str, str] | None:
 
 
 def stand_in(entries: Mapping[str, Iterable[Mapping[str, Any]]], now: datetime) -> dict[str, Any] | None:
-    """The next seven days from the entries of each Home calendar, by the item's key, or None without a calendar."""
+    """The next seven days from the entries of each Home calendar, by the item's key, or None when none has a reading."""
     now = now.astimezone(HOME_ZONE)
     # The line of the time now would otherwise change what Home sends every minute.
     now = now.replace(minute=now.minute // 15 * 15)
@@ -261,7 +261,7 @@ def stand_in(entries: Mapping[str, Iterable[Mapping[str, Any]]], now: datetime) 
         calendars.append({
             "source": source, "label": label, "available": bool(read), "create": False, "events": events, "revision": None,
         })
-    if not calendars:
+    if not any(calendar["available"] for calendar in calendars):
         return None
     return {
         "start": str(span[0]), "end": str(span[1]), "today": str(span[0]), "calendars": calendars, **layout("week", span, calendars, now),

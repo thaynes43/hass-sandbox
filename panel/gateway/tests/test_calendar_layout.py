@@ -282,13 +282,30 @@ def test_what_has_no_time_stands_under_today(state: str, attributes: dict[str, A
 @pytest.mark.parametrize("end", ["", "2026-03-11T08:00:00-04:00", "2026-03-12", "later"])
 def test_an_end_that_is_none_leaves_the_start(end: str) -> None:
     page = stood(school=[dated("Call", at(11, "14:00"), end)])
-    assert titles(page) == [["Call"], *[[]] * 6] and page["calendars"][0]["events"][0]["when"] == "2:00 PM – 2:00 PM"
+    assert titles(page) == [["Call"], *[[]] * 6] and page["calendars"][0]["events"][0]["when"] == "2:00 PM"
+
+
+def test_the_days_and_their_events_hold_over_a_change_of_the_clock_and_of_the_year() -> None:
+    # The clock goes forward on March 14, 2027. At 1:30 and 3:30 an hour has passed.
+    before = datetime(2027, 3, 13, 10, tzinfo=HOME_ZONE)
+    page = stand_in({"school": [
+        dated("Before", "2027-03-14T06:30:00Z", "2027-03-14T07:00:00Z"), dated("After", "2027-03-14T07:30:00Z", "2027-03-14T08:00:00Z"),
+        dated("Late", "2027-03-15T03:30:00Z", "2027-03-15T03:45:00Z"), dated("Next", "2027-03-15T04:30:00Z", "2027-03-15T05:00:00Z"),
+        dated("Short day", "2027-03-14", "2027-03-15"),
+    ]}, before)
+    assert page is not None and [day["date"][8:] for day in page["days"]] == ["13", "14", "15", "16", "17", "18", "19"]
+    assert titles(page) == [[], ["Short day", "Before", "After", "Late"], ["Next"], [], [], [], []]
+    trip = stand_in({"school": [dated("Trip", "2026-12-30", "2027-01-02")]}, datetime(2026, 12, 28, 10, tzinfo=HOME_ZONE))
+    assert trip is not None and trip["label"] == "Dec 28 – Jan 3, 2027" and titles(trip) == [[], [], ["Trip"], ["Trip"], ["Trip"], [], []]
+    assert trip["calendars"][0]["events"][0]["when"] == "All day · Wed, Dec 30, 2026 – Fri, Jan 1, 2027"
 
 
 def test_only_a_calendar_with_a_reading_is_available() -> None:
     page = stood(school=[entry(None, message="Old", start_time="2026-03-12", end_time="2026-03-13")], work=[entry("off")], meter=[entry("20", kind="sensor")])
     assert [(row["source"], row["available"], row["events"]) for row in page["calendars"]] == [("school", False, []), ("work", True, [])]
-    assert stand_in({"meter": [entry("20", kind="sensor")]}, NOON) is None and stand_in({}, NOON) is None
+    # Without any reading there is nothing to show in place of the calendar, and the sheet says so.
+    for nothing in ({"meter": [entry("20", kind="sensor")]}, {"school": [entry(None)], "work": [entry(None)]}, {}):
+        assert stand_in(nothing, NOON) is None
 
 
 def test_the_line_of_the_time_moves_every_quarter_of_an_hour() -> None:
