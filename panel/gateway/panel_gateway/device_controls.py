@@ -60,7 +60,8 @@ KNOWN_SHADE_SCENES = frozenset(
     ("rooms/cloffice", f"scene.upstairs_gateway_cloffice_{action}")
     for action in ("tilt_open", "open", "privacy", "close")
 )
-_SETTLED_PLAYER = frozenset({"playing", "paused", "idle"})
+# A TV on an HDMI input says ``on``.
+_SETTLED_PLAYER = frozenset({"playing", "paused", "idle", "on"})
 
 
 def bound_feature(base: Policy, view: object, key: object, entity: object) -> ConnectedFeature:

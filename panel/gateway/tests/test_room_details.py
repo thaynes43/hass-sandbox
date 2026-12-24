@@ -17,6 +17,7 @@ from panel_gateway.lan_controls import (
 )
 from panel_gateway.policy import ActionSpec, PolicyError
 from panel_gateway.room_details import DetailCall
+from panel_gateway.room_picks import PickCall
 from panel_gateway.room_power import item_key
 from panel_gateway.upstream import upstream_value
 from tests.harness import async_test, of_type
@@ -36,7 +37,8 @@ from tests.test_lan_controls import READER, SECOND, LanHarness, identities, stat
 from tests.test_room_device_policy import LAMP, ROOM, grant, results
 
 NEW = {
-    LAMP: ("warmth", "color"), SHADE: ("position", "tilt"), PLAYER: ("next", "previous", "mute"),
+    LAMP: ("warmth", "color", "key_effect"), SHADE: ("position", "tilt", "key_tilt_open", "key_tilt_close"),
+    PLAYER: ("key_next", "key_previous", "key_mute", "key_off", "key_louder", "key_quieter", "key_toggle", "key_shuffle", "key_repeat", "key_source"),
 }
 LIGHT = {
     "supported_color_modes": ["color_temp", "xy"], "color_mode": "color_temp", "brightness": 128,
@@ -112,25 +114,32 @@ def test_without_the_matching_grant_the_switch_adds_nothing(entity: str, grants:
     key = item_key(ROOM, entity)
     on = compiled(**grants)
     assert not {name for name in ids(on) if name.startswith(key)} & {f"{key}.{name}" for name in NEW[entity]}
-    assert not any(name.startswith(item_key("home", PLAYER)) and name.endswith(("next", "previous", "mute")) for name in ids(on))
+    assert not any(name.startswith(item_key("home", PLAYER)) and name.endswith(NEW[PLAYER]) for name in ids(on))
 
 
 def test_every_call_is_bounded_and_no_garage_call_is_well_formed() -> None:
     policy = compiled().policy
     data: dict[str, set[Any]] = {}
-    for name in ("warmth", "color", "position", "tilt", "next", "previous", "mute"):
+    for name in ("warmth", "color", *NEW[SHADE], *NEW[PLAYER]):
         for spec in (a for a in policy.actions.values() if a.action_id.endswith("." + name)):
             for call in spec.allowed_calls:
-                assert isinstance(call, DetailCall) and call.well_formed
+                assert call.well_formed
+                if isinstance(call, PickCall):  # a place in the device's own list, see test_room_picks
+                    continue
+                assert isinstance(call, DetailCall)
                 data.setdefault(f"{call.domain}.{call.service}", set()).add(str(call.service_data()))
     assert set(data) == {
-        "light.turn_on", "cover.set_cover_position", "cover.set_cover_tilt_position",
+        "light.turn_on", "cover.set_cover_position", "cover.set_cover_tilt_position", "cover.open_cover_tilt", "cover.close_cover_tilt",
         "media_player.media_next_track", "media_player.media_previous_track", "media_player.volume_mute",
+        "media_player.turn_off", "media_player.volume_up", "media_player.volume_down",
+        "media_player.media_play_pause", "media_player.shuffle_set", "media_player.repeat_set",
     }
+    assert data["media_player.repeat_set"] == {f"{{'repeat': '{mode}'}}" for mode in ("off", "all", "one")}
     assert len(data["light.turn_on"]) == 101 + 72 * 5
     assert len(data["cover.set_cover_position"]) == 101
     assert data["media_player.volume_mute"] == {"{'is_volume_muted': True}", "{'is_volume_muted': False}"}
-    assert data["media_player.media_next_track"] == {"None"}
+    for service in ("media_next_track", "media_previous_track", "media_play_pause", "turn_off", "volume_up", "volume_down"):
+        assert data["media_player." + service] == {"None"}
     for bad in (
         DetailCall("cover", "set_cover_position", GARAGE, name="position", amount=50),
         DetailCall("cover", "set_cover_position", SHADE, name="position", amount=101),
@@ -144,6 +153,8 @@ def test_every_call_is_bounded_and_no_garage_call_is_well_formed() -> None:
         DetailCall("light", "turn_on", SHADE, name="hs_color", amount=(0, 100)),
         DetailCall("media_player", "volume_mute", PLAYER, name="is_volume_muted", amount=1),
         DetailCall("media_player", "media_next_track", PLAYER, volume_level=0.5),
+        DetailCall("media_player", "turn_on", PLAYER),
+        DetailCall("media_player", "turn_off", LAMP),
     ):
         assert not bad.well_formed
     assert not any(entity.startswith("cover.ratgdo") for _, entity in KNOWN_SHADES)
@@ -155,8 +166,8 @@ def test_every_call_is_bounded_and_no_garage_call_is_well_formed() -> None:
                      {"hue": [1], "saturation": 100}, {"hue": 1.5, "saturation": 100}, {"hue": None, "saturation": 100}]),
     (SHADE, "position", [{"percent": 101}, {"percent": -1}, {"percent": 0.5}, {"percent": "50"}, {"percent": False}, []]),
     (SHADE, "tilt", [{"percent": 101}, {"percent": None}, {}]),
-    (PLAYER, "mute", [{"on": 1}, {"on": "true"}, {}]),
-    (PLAYER, "next", [{"on": True}, None]),
+    (PLAYER, "key_mute", [{"on": 1}, {"on": "true"}, {}]),
+    (PLAYER, "key_next", [{"on": True}, None]),
 ])
 def test_malformed_and_out_of_range_values_never_become_a_call(entity: str, name: str, bad: list[Any]) -> None:
     spec = action(entity, name)
@@ -176,9 +187,11 @@ def test_details_say_only_what_the_device_reports() -> None:
     for broken in ("color_temp", [1], ["x" * 40], None):
         assert "details" not in reading(LAMP, "on", LIGHT | {"supported_color_modes": broken})
     assert reading(LAMP, "on", LIGHT | {"hs_color": [400, 5], "color_mode": "xy"})["details"]["color"] == {}
-    assert reading(SHADE, "open", COVER)["details"] == {"position": 40, "tilt": 0}
+    shade = reading(SHADE, "open", COVER)["details"]
+    assert [line.get("op") for line in shade.pop("keys")] == [None, "position"] and shade == {"position": 40, "tilt": 0}
     assert "details" not in reading(SHADE, "open", COVER | {"supported_features": 11})
-    assert reading(PLAYER, "playing", SPEAKER)["details"] == {"next": True, "previous": True, "muted": False}
+    speaker = reading(PLAYER, "playing", SPEAKER)["details"]
+    assert len(speaker.pop("keys")) == 1 and speaker == {"muted": False}
     # Read for the commands only: the item's own attribute list does not grow.
     assert "current_tilt_position" not in reading(SHADE, "open", COVER)["attributes"]
     assert set(reading(LAMP, "on", LIGHT)["attributes"]) <= {"brightness"}
@@ -216,13 +229,13 @@ def test_a_command_needs_reported_support_a_real_change_and_the_reported_range()
     assert not position.admits({"percent": 75}, fixed)
 
     speaker = reading(PLAYER, "playing", SPEAKER)
-    assert action(PLAYER, "mute").admits({"on": True}, speaker) and not action(PLAYER, "mute").admits({"on": False}, speaker)
-    assert action(PLAYER, "next").admits({}, speaker)
-    assert not action(PLAYER, "next").admits({}, reading(PLAYER, "playing", SPEAKER | {"supported_features": 4}))
-    for spec in (warmth, color, position, tilt, action(PLAYER, "next"), action(PLAYER, "mute")):
+    assert action(PLAYER, "key_mute").admits({"on": True}, speaker) and not action(PLAYER, "key_mute").admits({"on": False}, speaker)
+    assert action(PLAYER, "key_next").admits({}, speaker)
+    assert not action(PLAYER, "key_next").admits({}, reading(PLAYER, "playing", SPEAKER | {"supported_features": 4}))
+    for spec in (warmth, color, position, tilt, action(PLAYER, "key_next"), action(PLAYER, "key_mute")):
         for state in (None, "", "unknown", "unavailable"):
             assert not spec.permits({}, state)
-    assert not action(PLAYER, "next").permits({}, "idle")
+    assert not action(PLAYER, "key_next").admits({}, reading(PLAYER, "idle", SPEAKER))
 
 
 def harness() -> LanHarness:
@@ -248,9 +261,9 @@ async def lower(h: Any, tilt: int = 0) -> None:
     (SHADE, "position", {"percent": 75}, "set_cover_position", {"position": 75}, {"a": {"current_position": 41}}, {"s": "opening"}),
     (SHADE, "tilt", {"percent": 100}, "set_cover_tilt_position", {"tilt_position": 100}, {"a": {"current_position": 75}},
      {"a": {"current_tilt_position": 99}}),
-    (PLAYER, "next", {}, "media_next_track", None, {"a": {"volume_level": 0.4}}, {"a": {"media_title": "Second fixture"}}),
-    (PLAYER, "previous", {}, "media_previous_track", None, {"a": {"volume_level": 0.4}}, {"a": {"media_position": 0}}),
-    (PLAYER, "mute", {"on": True}, "volume_mute", {"is_volume_muted": True}, {"a": {"volume_level": 0.4}}, {"a": {"is_volume_muted": True}}),
+    (PLAYER, "key_next", {}, "media_next_track", None, {"a": {"volume_level": 0.4}}, {"a": {"media_title": "Second fixture"}}),
+    (PLAYER, "key_previous", {}, "media_previous_track", None, {"a": {"volume_level": 0.4}}, {"a": {"media_position": 0}}),
+    (PLAYER, "key_mute", {"on": True}, "volume_mute", {"is_volume_muted": True}, {"a": {"volume_level": 0.4}}, {"a": {"is_volume_muted": True}}),
 ])
 @async_test
 async def test_each_command_sends_one_exact_call_and_waits_for_its_own_reading(
@@ -426,11 +439,13 @@ async def test_a_move_still_queued_when_another_display_stops_the_shade_never_st
         assert [call["service"] for call in h.ha.service_calls] == ["turn_on", "stop_cover"]
 
 
-def test_only_a_shade_stop_is_answered_before_an_observation() -> None:
-    """That answer means that HA accepted the Stop, so no other command may use it."""
+def test_only_these_are_answered_before_an_observation() -> None:
+    """That answer means that HA accepted the call. It is for those whose effect HA may never report."""
     package = Path(__file__).resolve().parents[1] / "panel_gateway"
-    assert [source.name for source in sorted(package.glob("*.py")) if re.search(r"\bsettled=", source.read_text())] == ["device_controls.py"]
+    assert [source.name for source in sorted(package.glob("*.py")) if re.search(r"\bsettled=", source.read_text())] == ["device_controls.py", "room_picks.py", "room_players.py"]
     controls = compiled(), compile_lan_controls(entries(), identities(), entry_approval(), garage_stop=True)
     actions = [action for control in controls for action in control.policy.actions.values()]
     assert any(action.action_id.endswith(".stop_door") for action in actions)
-    assert {action.action_id for action in actions if action.settled is not None} == {f"{item_key(ROOM, SHADE)}.shade_stop"}
+    assert {action.action_id for action in actions if action.settled is not None} == {
+        f"{item_key(ROOM, SHADE)}.shade_stop", f"{item_key(ROOM, LAMP)}.key_effect", *(f"{item_key(ROOM, PLAYER)}.{name}" for name in ("key_louder", "key_quieter", "key_toggle")),
+    }

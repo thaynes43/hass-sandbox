@@ -10,8 +10,8 @@ const key = 'item_' + 'a'.repeat(24)
 const room = 'rooms/kitchen-dining'
 const GROUP = { light: 'lights', cover: 'covers', media_player: 'media' } as const
 
-function open(kind: keyof typeof GROUP, state: string | null, details: unknown, ops: string[], viewId = room) {
-  const model: Model = { [key]: { label: 'Fixture', group: viewId === 'home' ? 'music' : GROUP[kind], kind, state, attributes: {}, details } }
+function open(kind: keyof typeof GROUP, state: string | null, details: unknown, ops: string[], viewId = room, attributes: Model = {}) {
+  const model: Model = { [key]: { label: 'Fixture', group: viewId === 'home' ? 'music' : GROUP[kind], kind, state, attributes, details } }
   const entry = readView(viewId, model).entries[0]
   const calls: [string, Model][] = []
   const binding = bindRoom(viewId, (id, args) => { calls.push([id.slice(key.length + 1), args]); return 'sent' }, true)
@@ -19,12 +19,12 @@ function open(kind: keyof typeof GROUP, state: string | null, details: unknown, 
     phase: 'live', requestedViewId: viewId, viewId, epoch: 3, seq: 0, model, display: model, available: true, stale: false, denied: false,
     controlsEnabled: true, pendingActions: [], feedback: null,
   } as unknown as SessionState
-  const more = deviceDetails(binding.update(session, [entry], ops.map(op => `${key}.${op}`)), entry)
-  return { more, calls }
+  const controls = binding.update(session, [entry], ops.map(op => `${key}.${op}`))
+  return { more: deviceDetails(controls, entry), calls, controls, entry }
 }
 
 const controls = ({ more }: ReturnType<typeof open>) =>
-  [more.warmth, more.hue, more.vivid, more.position, more.tilt, more.next, more.previous, more.mute, more.favorite(FAVORITES[0])].filter(Boolean).length
+  [more.warmth, more.hue, more.vivid, more.position, more.tilt, more.favorite(FAVORITES[0])].filter(Boolean).length
 const LIGHT = { warmth: { min: 2202, max: 6535, value: 2700 }, color: { hue: 219, saturation: 50 } }
 
 test('a control needs both what the device reports and its own grant', () => {
@@ -32,11 +32,10 @@ test('a control needs both what the device reports and its own grant', () => {
   assert.equal(controls(open('light', 'on', LIGHT, ['set', 'level'])), 0)
   assert.equal(controls(open('light', 'on', undefined, ['warmth', 'color'])), 0)
   assert.equal(controls(open('cover', 'open', { position: 40, tilt: 10 }, ['shade_open', 'position'])), 1)
-  assert.equal(controls(open('media_player', 'playing', { next: true, muted: false }, ['next', 'previous', 'mute'])), 2)
   // A grant for another kind of device never adds a control, and Home has none.
   assert.equal(controls(open('cover', 'open', LIGHT, ['warmth', 'color'])), 0)
   assert.equal(controls(open('light', 'on', { position: 40 }, ['position'])), 0)
-  assert.equal(controls(open('media_player', 'playing', { next: true, muted: false }, ['next', 'mute'], 'home')), 0)
+  assert.equal(controls(open('light', 'on', LIGHT, ['warmth', 'color'], 'home')), 0)
 })
 
 test('warmth stays inside the range the light reports and sends the step, never a temperature', () => {
@@ -92,15 +91,26 @@ test('shades and speakers send whole bounded values, and nothing while unavailab
     if (position !== undefined) assert.equal(more.position?.enabled, true, name + ' keeps its position')
   }
   for (const position of [-1, 101, 4.5, '40', null, true]) assert.equal(open('cover', 'open', { position }, ['position']).more.position, undefined)
-  const speaker = open('media_player', 'playing', { next: true, previous: true, muted: true }, ['next', 'previous', 'mute'])
-  for (const press of [speaker.more.next, speaker.more.previous, speaker.more.mute]) press?.invoke()
-  assert.deepEqual(speaker.calls, [['next', {}], ['previous', {}], ['mute', { on: false }]])
-  // An idle speaker has no track to skip, but can still be muted.
-  const idle = open('media_player', 'idle', { next: true, muted: false }, ['next', 'mute'])
-  assert.deepEqual([idle.more.next?.enabled, idle.more.mute?.enabled], [false, true])
   for (const state of [null, 'unavailable']) {
     const gone = open('cover', state, { position: 40 }, ['position'])
     gone.more.position?.invoke(75)
     assert.deepEqual([gone.more.position?.enabled, gone.calls], [false, []])
   }
+})
+
+test('a TV on a sound bar has no level to slide or step here, and one with its own speakers has', () => {
+  const tv = (state: string, details: Model) => open('media_player', state, details, ['play', 'pause', 'volume'], room, { volume_level: .3 })
+  const level = ({ controls, entry }: ReturnType<typeof open>) => controls.adjustments(entry).filter(button => button.id.startsWith('volume'))
+  for (const state of ['on', 'playing', 'paused', 'idle', 'buffering']) {
+    const bar = tv(state, { steps: true })
+    assert.deepEqual([bar.controls.volume(bar.entry), level(bar)], [undefined, []], 'its keys come from the gateway')
+  }
+  const own = tv('on', {})
+  own.controls.volume(own.entry)?.invoke(40)
+  level(own).find(button => button.id === 'volume-up')?.invoke()
+  assert.deepEqual(own.calls, [['volume', { percent: 40 }], ['volume', { percent: 35 }]])
+  // While it buffers the keys wait where they are.
+  const waits = tv('buffering', {})
+  assert.deepEqual([waits.controls.volume(waits.entry)?.value, waits.controls.volume(waits.entry)?.enabled], [30, false])
+  assert.deepEqual(level(waits).map(button => button.enabled), [false, false])
 })

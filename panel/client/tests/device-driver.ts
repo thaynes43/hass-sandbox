@@ -11,7 +11,7 @@ import Devices from './Devices.svelte'
 
 const net = new MockNet()
 let active = window.startRoom
-let granted = window.levels
+let allowed: string[] | undefined
 let request = 0
 const session = new PanelSession({
   connect: net.connect,
@@ -22,6 +22,9 @@ const bind = () => bindRoom(active, (id, args) => session.command(id, args))
 let room = bind()
 const cache: EntryCache = new WeakMap()
 function project(state = read(session.state)) {
+  // What the client made of the gateway's own list. The peer of the 12 rooms sends none, so its test gives one.
+  const list: readonly string[] = window.levels ?? ('grants' in state && Array.isArray(state.grants) ? state.grants : [])
+  const granted = allowed ? list.filter(id => allowed!.includes(id)) : list
   const entries = readView(state.viewId, state.model, cache).entries
   return { entries: active === state.viewId ? entries : [], controls: room.update(state, entries, granted) }
 }
@@ -51,7 +54,7 @@ Object.assign(window, {
       data.current = project()
     },
     allow(ids: string[]) {
-      granted = ids
+      allowed = ids
       data.current = project()
     },
   },

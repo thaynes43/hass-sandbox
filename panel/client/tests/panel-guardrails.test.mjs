@@ -72,6 +72,7 @@ const regressions = [
   ['an opening session that moves on', 'src/views/Detail.svelte', 'const epoch = $live.epoch\n', 'const epoch = $derived($live.epoch)\n', /R11.*Detail.*live epoch/],
   ['a card action under the live session', 'src/views/PhotoSettings.svelte', 'await photoSettings(epoch,', 'await photoSettings($live.epoch,', /R11.*PhotoSettings.*live epoch/],
   ['a door question under a later session', 'src/views/EntryControls.svelte', 'const armed = asked', 'const armed = request && { ...request, epoch: $live.epoch }', /R11.*EntryControls.*live epoch/],
+  ['a door question confirmed after it has ended', 'src/views/EntryControls.svelte', 'const armed = asked', 'const armed = request', /R11.*EntryControls.*live epoch.*armed = asked/],
   ['a door question that no session ends', 'src/views/EntryControls.svelte', 'stands(request, entry, choice?.op, $live.epoch)', 'stands(request, entry, choice?.op, request.epoch)', /R11.*EntryControls.*live epoch/],
   ['a garage camera that outlives its session', 'src/views/AccessDetail.svelte', '{epoch} demand=', 'epoch={$live.epoch} demand=', /R11.*AccessDetail.*live epoch/],
   ['a changed camera import', 'src/views/Detail.svelte', "void import('./CameraDetail.svelte')", "void import('./Other.svelte')", /R11.*untraced component CameraDetail/],
