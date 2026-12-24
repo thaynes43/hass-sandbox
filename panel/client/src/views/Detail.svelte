@@ -8,7 +8,7 @@
   import { useTimerBoard } from '../core/timer-view.ts'
   import Icon from '../shell/Icon.svelte'
   import { cameraDemand, cameraEntries } from '../core/camera-demand.ts'
-  import { detail, route, session, now, themeOpen, view } from '../shell/runtime.ts'
+  import { detail, noteFault, route, session, now, themeOpen, view } from '../shell/runtime.ts'
   import { boardFact } from '../core/board-detail.ts'
   import { bannerText } from '../core/status.ts'
   import { boardNote, healthReadings, type Entry } from '../core/view-model.ts'
@@ -17,12 +17,12 @@
   let behavior: ReturnType<typeof sheet> | undefined
   onMount(() => {
     if (!sheetNode) return
-    behavior = sheet(sheetNode, { close: () => detail.set(null), enabled: !cctv, state: session.state })
+    behavior = sheet(sheetNode, { close: () => detail.set(null), enabled: !cctv })
     return () => behavior?.destroy()
   })
   $effect(() => {
     const enabled = !cctv
-    behavior?.update({ close: () => detail.set(null), enabled, state: session.state })
+    behavior?.update({ close: () => detail.set(null), enabled })
   })
 
   // Only Room supplies the device instrument.
@@ -104,11 +104,12 @@
   const alternate = $derived($detail?.group === 'timers' ? { group: 'countdown', title: 'Countdown' }
     : $detail?.group === 'countdown' ? { group: 'timers', title: 'Timers' } : null)
   const homeGroup = $derived($view.viewId === 'home' && !$detail?.key ? $detail?.group : undefined)
-  const board = $derived(homeGroup === 'board' ? entries.find(entry => entry.boardFrame || entry.hasBoardStatus) ?? entries[0] : undefined)
+  const board = $derived(homeGroup === 'board' ? entries.find(entry => entry.boardFrame || entry.boardStatus) ?? entries[0] : undefined)
   // Generic readings remain visible when a binding supplies status but no media source.
   const cameras = $derived(homeGroup === 'cameras' ? cameraEntries(entries) : [])
   const cctv = $derived(homeGroup === 'cameras' && cameras.length > 0)
-  // Bind to the opening epoch, even if a new snapshot arrives during import.
+  // Bind to the opening epoch, even if a new snapshot arrives during import. Only the camera
+  // wall follows the live one, so it comes back by itself after a lost connection.
   const epoch = $live.epoch
   // A sheet with a layout of its own stays empty while its file is on the way: the plain text cards would flash up
   // and be replaced. They come if the file fails or takes a second, and at once where that layout does not apply.
@@ -139,6 +140,13 @@
   let MovieDetail = $state.raw<typeof import('./MovieDetail.svelte').default>()
   const title = $derived(homeGroup === 'movies' ? 'Media & Movies'
     : homeGroup === 'calendar' ? 'Family Calendar' : $detail?.title)
+
+  // A fault takes the content of this sheet only. Its Close stays, and so do Home or the room behind it.
+  function onContentFault(error: unknown): void {
+    noteFault()
+    console.error('Panel sheet faulted', error)
+  }
+  const retryOf = (_error: unknown, reset: () => void) => reset
 </script>
 
 <div class="detail" class:cctv class:compact={instrument} bind:this={sheetNode} role="dialog" aria-modal={cctv ? 'true' : undefined} aria-label={title} data-testid="detail" data-entry={$detail?.key ? entries[0]?.kind : undefined}>
@@ -160,6 +168,9 @@
       {#if !$detail?.key && !homeGroup}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
     </div>
   {/if}
+  <!-- One sheet holds Timers and Countdown in turn. A fault in one is not a fault in the other. -->
+  {#key homeGroup}
+  <svelte:boundary onerror={onContentFault}>
   {#if PhotoSettings && photoLive && epoch}
     <PhotoSettings {entries} {epoch} visible={photoEditorVisible} show={value => { photoEditorVisible = value; photoAsking = false }} />
   {/if}
@@ -181,10 +192,10 @@
   {:else if homeGroup === 'movies' && !movieFailed}
     <p class="muted wait" role="status">Loading titles…</p>
   {:else if (homeGroup === 'garage' || homeGroup === 'locks') && AccessDetail}
-    <AccessDetail {entries} now={$now} group={homeGroup} {epoch} />
+    <AccessDetail {entries} now={$now} group={homeGroup} epoch={epoch ?? $live.epoch} />
   {:else if cctv}
     {#if CameraDetail}
-      <CameraDetail entries={cameras} {epoch} demand={cameraDemand(cameras, $live, epoch, !$themeOpen)} />
+      <CameraDetail entries={cameras} epoch={$live.epoch} demand={cameraDemand(cameras, $live, $live.epoch, !$themeOpen)} />
     {:else}
       <p role="status">{cameraFailed ? 'Cameras unavailable' : 'Opening cameras…'}</p>
     {/if}
@@ -219,6 +230,14 @@
       {/each}
     </div>
   {/if}
+  {#snippet failed(error, reset)}
+    <div class="card stack fail" role="alert">
+      <p>This part of the panel stopped. Everything else keeps working.</p>
+      <button type="button" class="chip" onclick={retryOf(error, reset)}>Try again</button>
+    </div>
+  {/snippet}
+  </svelte:boundary>
+  {/key}
 </div>
 
 <style>
@@ -333,30 +352,16 @@
 
     .sheet-handle:active:enabled { transform: none; cursor: grabbing; }
 
-    /* Only the moving sheet gets a snapshot. Home (or the room underneath a
-       detail) stays in place. The group preserves the captured screen coordinates,
-       including a partial drag. Move its old pixels down without a cross-fade. */
     .sheet-enter { animation: sheet-up .19s cubic-bezier(.2,.8,.25,1); }
 
     .sheet-settle { transition: transform .14s ease-out; }
 
     .sheet-exit { position: fixed; inset: 0; z-index: 20; touch-action: none; }
 
-    :root:has(> body > .sheet-exit) { view-transition-name: none; }
-
-    :root:has(> body > .sheet-exit)::view-transition { pointer-events: none; }
-
-    ::view-transition-old(sheet) { animation: sheet-down .16s cubic-bezier(.3,.2,.65,1) both; }
-
-    ::view-transition-old(scrim) { animation-duration: .16s; }
-
     @keyframes sheet-up { from { transform: translateY(100%); } to { transform: translateY(0); } }
-
-    @keyframes sheet-down { from { transform: translateY(0); } to { transform: translateY(100%); } }
 
     @media (prefers-reduced-motion: reduce) {
       .sheet-enter { animation: none; }
-      ::view-transition-old(sheet) { animation: none; }
       .sheet-settle { transition: none; }
     }
 

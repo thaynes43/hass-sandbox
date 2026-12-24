@@ -1,5 +1,18 @@
-import { ROOM_GROUPS, type Entry, type ViewData } from './view-model.ts'
+import type { Entry, ViewData } from './view-model.ts'
 import type { RoomSection } from './room-order.ts'
+
+/** The headings of a room that has no card of its own order, with the group each one lists. */
+export const ROOM_GROUPS: readonly (readonly [id: string, label: string])[] = [
+  ['lights', 'Lights'],
+  ['switches', 'Switches'],
+  ['climate', 'Climate'],
+  ['sensors', 'Sensors'],
+  ['covers', 'Covers'],
+  ['media', 'Media'],
+  ['doors', 'Doors'],
+  ['fans', 'Fans'],
+  ['scenes', 'Scenes'],
+]
 
 const PRESETS = ['tilt_open', 'open', 'privacy', 'close'] as const
 /** A scene that belongs to a shade, shown as a button on the shade's own tile. */

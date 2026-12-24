@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import {
-    lunchChoice, lunchMonth, lunchMonthLabel, lunchWeek, STATUS_LABEL, type LunchAccess, type LunchCell, type LunchIntent,
+    lunchChoice, lunchMonth, lunchMonthLabel, lunchWeek, STATUS_LABEL, type LunchAccess, type LunchIntent,
   } from '../core/school-view.ts'
   import type { LunchDay, LunchMenus } from '../core/view-model.ts'
 
@@ -14,74 +14,95 @@
   } = $props()
 
   let access = $state.raw<LunchAccess>()
-  let pending = $state.raw('')
+  let pending = $state.raw<LunchIntent['op'] | ''>('')
   let feedback = $state.raw('')
   let indices = $state.raw<number[]>([])
   // Only a display with controls is given a request. The viewer build leaves the settings out.
   const controls = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' ? request && access : undefined)
   const choices = $derived(controls?.choices)
-  const busy = $derived(!!pending && pending !== 'read')
+  const busy = $derived(pending === 'save' || pending === 'settings')
   const changed = $derived(choices?.some((choice, index) => choice.selected !== indices.includes(index)))
-  const current = $derived(choices?.filter(choice => choice.selected).length === menus.schools.length &&
-    menus.schools.every(item => choices?.some(choice => choice.selected && choice.title === item.title)))
+  const selected = $derived(menus.schools.filter((item) => !item.other))
+  const current = $derived(choices?.filter(choice => choice.selected).length === selected.length &&
+    selected.every(item => choices?.some(choice => choice.selected && choice.title === item.title)))
 
   // Local choices survive refreshes and go away with the sheet.
   let tab = $state.raw('')
+  let page = $state.raw(0)
   let pickedMonth = $state.raw<string>()
   let pickedDate = $state.raw<string>()
+  // The school a menu was sent for, and its month then. The menu opens when it comes, also late,
+  // unless the person has gone to another month by hand.
+  let sent = $state.raw<{ school: string; month?: string }>()
+  const loading = $derived(pending === 'month' && !feedback && tab === sent?.school)
 
   const school = $derived(menus.schools.find((item) => item.title === tab))
-  const week = $derived(lunchWeek(menus, now))
-  const publication = $derived(school?.status === 'normal' ? controls?.months.find(item => item.title === school.title) : undefined)
+  const week = $derived(lunchWeek(menus, now, page))
+  const publication = $derived(school?.status === 'normal' ? published(controls, school.title) : undefined)
   const month = $derived(school && lunchMonth(menus, school, now, pickedMonth, pickedDate, publication?.month))
-  const stale = $derived(menus.schools.filter((item) => item.status === 'stale').map((item) => item.title))
-  const missing = $derived(menus.schools.filter((item) => item.status === 'unavailable').map((item) => item.title))
+  const stale = $derived(selected.filter((item) => item.status === 'stale').map((item) => item.title))
+  const missing = $derived(selected.filter((item) => item.status === 'unavailable').map((item) => item.title))
 
-  // A live replacement can carry another display's new month links. Refresh
-  // them without reopening an editor, overwriting a draft or retrying a write.
+  // A live replacement can carry another display's new month links, or end a
+  // gap in the source. Read them without reopening an editor, overwriting a
+  // draft or retrying a write.
   let previousMenus: LunchMenus | undefined
   $effect(() => {
     if (menus === previousMenus) return
-    const opening = !previousMenus
     previousMenus = menus
     untrack(() => {
-      if (request && (opening || (access && !choices))) void run({ op: 'read' })
+      if (!choices) void run({ op: 'read' })
     })
   })
 
-  async function run(intent: LunchIntent) {
+  function published(from: LunchAccess | undefined, title?: string) {
+    return from?.months.find(item => item.title === title)
+  }
+
+  async function run(intent: LunchIntent, text = '') {
     if (import.meta.env.VITE_PANEL_CONTROLS !== '1' || !request || pending) return
     pending = intent.op
-    feedback = ''
+    feedback = text
+    if (intent.op === 'month') sent = { school: intent.school, month: published(access, intent.school)?.month }
     try {
-      const result = await request(intent)
-      if (!request) return
-      const editor = intent.op === 'settings' || intent.op === 'save'
-      if (typeof result?.revision !== 'string' || !result.revision || !Array.isArray(result.months) ||
-        result.months.some(item => typeof item.previous !== 'boolean' || typeof item.next !== 'boolean' ||
-          !/^(?!0000)\d{4}-(?:0[1-9]|1[0-2])$/.test(item.month)) || (!editor && result.choices)) throw new Error()
-      if (editor) {
-        if (!Array.isArray(result.choices) || !result.choices.length || result.choices.length > 32 ||
-          result.choices.some(item => typeof item.title !== 'string' || !item.title.trim() || item.title.length > 80 ||
-            typeof item.selected !== 'boolean') ||
-          new Set(result.choices.map(item => item.title)).size !== result.choices.length) throw new Error()
-        indices = result.choices.flatMap((choice, index) => choice.selected ? [index] : [])
-        if (!indices.length) throw new Error()
-        tab = ''
-        if (intent.op === 'save') feedback = 'Schools saved.'
-      } else if (intent.op === 'month') {
-        const updated = result.months.find(item => item.title === intent.school)
-        if (!updated) throw new Error()
-        browse(updated.month)
+      for (let ask: LunchIntent | undefined = intent; ask;) {
+        const result: LunchAccess = await request(ask)
+        const editor = busy
+        if (typeof result?.revision !== 'string' || !result.revision || !Array.isArray(result.months) ||
+          result.months.some(item => typeof item.previous !== 'boolean' || typeof item.next !== 'boolean' ||
+            !/^(?!0000)\d{4}-(?:0[1-9]|1[0-2])$/.test(item.month)) || (!editor && result.choices)) throw new Error()
+        if (editor) {
+          if (!Array.isArray(result.choices) || !result.choices.length || result.choices.length > 32 ||
+            result.choices.some(item => typeof item.title !== 'string' || !item.title.trim() || item.title.length > 80 ||
+              typeof item.selected !== 'boolean') ||
+            new Set(result.choices.map(item => item.title)).size !== result.choices.length) throw new Error()
+          indices = result.choices.flatMap((choice, index) => choice.selected ? [index] : [])
+          if (!indices.length) throw new Error()
+          tab = ''
+          if (intent.op === 'save') feedback = 'Schools saved.'
+        } else {
+          const month = published(result, sent?.school)?.month
+          if (sent && !result.waiting && month !== sent.month) {
+            if (tab === sent.school) browse(month)
+            sent = undefined
+            text = ''
+          }
+          feedback = result.note ?? text
+        }
+        access = result
+        // The gateway answers once the menu is there. It never sends for it again.
+        ask = result.waiting ? { op: 'read', wait: true } : undefined
       }
-      access = result
-    } catch {
-      access = undefined
-      if (intent.op === 'settings') feedback = 'School settings are unavailable. Reopen Lunch to check.'
-      if (intent.op === 'save') feedback = 'Could not confirm your school selection. Reopen Lunch to check.'
-      if (intent.op === 'month') feedback = 'Could not confirm the new menu. Reopen Lunch to check.'
-    } finally {
       pending = ''
+    } catch {
+      pending = ''
+      // Only a refused read takes the controls away. A slow or lost answer does not.
+      if (intent.op !== 'read') {
+        return run({ op: 'read' }, intent.op === 'settings' ? 'School settings are unavailable.' :
+          `Could not confirm ${intent.op === 'save' ? 'your school selection' : 'the new menu'}.`)
+      }
+      access = undefined
+      if (text) feedback = text + ' Reopen Lunch to check.'
     }
   }
 
@@ -92,19 +113,17 @@
 
   function open(title: string) {
     if (access?.choices) access = { revision: access.revision, months: access.months }
-    feedback = ''
+    if (!pending) feedback = ''
     tab = title
+    page = 0
     pickedMonth = pickedDate = undefined
   }
 
   function browse(to: string | undefined) {
     if (!to) return
+    if (tab === sent?.school) sent = undefined
     pickedMonth = to
     pickedDate = undefined
-  }
-
-  function when(cell: LunchCell): string {
-    return cell.today ? 'today' : cell.target ? 'target' : ''
   }
 </script>
 
@@ -144,14 +163,20 @@
     <button type="button" class="chip" class:tint={!!choices} aria-pressed={!!choices} data-testid="lunch-settings-{key}"
       disabled={!!pending} onclick={() => { if (!choices || !current) void run({ op: 'settings' }) }}>Settings</button>
   {/if}
+  {#if !school && !choices}
+    <div class="lunch-more">
+      <button type="button" class="chip" aria-label="Previous week" disabled={!week.previous} onclick={() => page--}>‹</button>
+      <button type="button" class="chip" aria-label="Next week" disabled={!week.next} onclick={() => page++}>›</button>
+    </div>
+  {/if}
 </div>
 
-{#if import.meta.env.VITE_PANEL_CONTROLS === '1' && (feedback || busy)}
-  <p role="status">{feedback || (pending === 'save' ? 'Saving schools…' : pending === 'month' ? 'Loading menu…' : 'Loading schools…')}</p>
+{#if import.meta.env.VITE_PANEL_CONTROLS === '1' && (feedback || busy || pending === 'month')}
+  <p role="status">{feedback || (pending === 'month' ? 'Loading menu…' : pending === 'save' ? 'Saving schools…' : 'Loading schools…')}</p>
 {/if}
 
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && controls && choices}
-  <fieldset class="lunch-settings" disabled={!!pending || !current}>
+  <fieldset class="lunch-settings" disabled={!!pending || !current} data-unsaved={changed ? '' : undefined}>
     <legend>Schools</legend>
     <p>Choose at least one school. Saving changes the lunch menus on all displays.</p>
     {#each choices as choice, index (choice.title)}
@@ -171,7 +196,7 @@
     <div class="lunch-line lunch-head" role="row">
       <span role="columnheader"><span class="lunch-hidden">School</span></span>
       {#each week.days as day (day.date)}
-        <span role="columnheader" data-when={when(day)} data-target={day.target || undefined}>{day.weekday} {day.monthDay}</span>
+        <span role="columnheader" data-target={day.target || undefined}>{day.weekday} {day.monthDay}</span>
       {/each}
     </div>
     {#each week.schools as row (row.title)}
@@ -188,36 +213,37 @@
       </div>
     {/each}
   </div>
-{:else if import.meta.env.VITE_PANEL_CONTROLS === '1' && controls && publication && (publication.previous || publication.next)}
-  <div class="lunch-more" role="group" aria-label="Load another published menu">
-    <span>Load a menu for all displays</span>
-    {#each ['previous', 'next'] as direction (direction)}
-      {@const previous = direction === 'previous'}
-      <button type="button" class="chip" data-testid="lunch-load-{direction}-{key}"
-        disabled={!!pending || !(previous ? publication.previous : publication.next)}
-        onclick={() => run({ op: 'month', revision: controls.revision, school: school.title, direction: previous ? 'previous' : 'next' })}>
-        {previous ? 'Before' : 'After'} {lunchMonthLabel(publication.month)}
-      </button>
-    {/each}
-  </div>
 {/if}
 
 {#if !choices && school && month}
   <div class="lunch-months">
     <button type="button" class="chip" data-testid="lunch-previous-{key}" aria-label="Previous month"
-      disabled={!month.previous || pending === 'month'} onclick={() => browse(month.previous)}>‹</button>
+      disabled={!month.previous || loading} onclick={() => browse(month.previous)}>‹</button>
     <p class="school-heading" aria-live="polite" data-testid="lunch-month-{key}" data-month={month.month}>{month.label}</p>
     <button type="button" class="chip" data-testid="lunch-next-{key}" aria-label="Next month"
-      disabled={!month.next || pending === 'month'} onclick={() => browse(month.next)}>›</button>
+      disabled={!month.next || loading} onclick={() => browse(month.next)}>›</button>
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && controls && publication && (publication.previous || publication.next)}
+      <div class="lunch-more" role="group" aria-label="Load another published menu">
+        <span>Load a menu for all displays</span>
+        {#each ['previous', 'next'] as direction (direction)}
+          {@const previous = direction === 'previous'}
+          <button type="button" class="chip" data-testid="lunch-load-{direction}-{key}"
+            disabled={!!pending || !(previous ? publication.previous : publication.next)}
+            onclick={() => run({ op: 'month', revision: controls.revision, school: school.title, direction: previous ? 'previous' : 'next' })}>
+            {previous ? 'Before' : 'After'} {lunchMonthLabel(publication.month)}
+          </button>
+        {/each}
+      </div>
+    {/if}
   </div>
-  <div class="lunch-month" class:weekend={month.weekdays.length === 7} role="group" aria-label="{month.label} for {school.title}">
+  <div class="lunch-month" class:weekend={month.weekdays.length === 7} aria-busy={loading} role="group" aria-label="{month.label} for {school.title}">
     {#each month.weekdays as name (name)}
       <span class="lunch-weekday" aria-hidden="true">{name}</span>
     {/each}
     {#each month.weeks as row, at (at)}
       {#each row.cells as cell, column (column)}
         {#if cell}
-          <button type="button" class="lunch-date" data-testid="school-day-{key}-{cell.date}" data-when={when(cell)}
+          <button type="button" class="lunch-date" data-testid="school-day-{key}-{cell.date}"
             data-week={row.current ? 'current' : undefined} aria-pressed={cell.date === month.shown.date}
             aria-current={cell.today ? 'date' : undefined} onclick={() => (pickedDate = cell.date)}>
             <span class="lunch-hidden">{cell.heading}</span>
@@ -254,40 +280,42 @@
   .lunch-settings label { display: flex; align-items: center; gap: var(--gap); min-height: 52px; overflow-wrap: anywhere; }
   .lunch-settings input { width: 24px; height: 24px; accent-color: var(--primary); flex-shrink: 0; }
   .lunch-settings button { margin-top: var(--gap); }
-  .lunch-more { border-bottom: 1px solid var(--line); padding-bottom: var(--gap); }
-  .lunch-more span { flex: 1 1 12rem; }
+  .lunch-more { margin-left: auto; }
   .lunch-tabs, .lunch-months, .lunch-more { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap); }
-  .lunch-tabs .chip { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-  .lunch-tabs .chip:not(.tint), .lunch-months .chip, .lunch-more .chip { background: var(--high); }
+  .chip { min-width: 48px; min-height: max(48px, 2.8em); max-width: 100%; font: inherit; white-space: normal; overflow-wrap: anywhere; }
+  .chip:not(.tint) { background: var(--high); }
   .chip:disabled { opacity: 0.4; }
   .lunch-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .lunch-week { border: 1px solid var(--line); border-radius: var(--control); overflow: hidden; }
-  .lunch-line { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  /* A day without a menu leaves its width to the others. */
+  .lunch-week { display: grid; grid-template-columns: minmax(6em, max-content) repeat(5, minmax(7.5em, auto)); border: 1px solid var(--line); border-radius: var(--control); overflow: hidden; }
+  .lunch-line { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
   .lunch-line + .lunch-line { border-top: 1px solid var(--line); }
-  .lunch-line > * { padding: 12px; overflow-wrap: anywhere; }
-  .lunch-head, .lunch-line > [role='rowheader'] { font: var(--label); }
+  .lunch-line > * { padding: 0.55em; overflow-wrap: anywhere; }
   .lunch-week [data-target] { background: var(--selected); color: var(--on-selected); }
-  .lunch-option, .lunch-note, .lunch-includes, .lunch-blank { margin: 0 0 8px; }
+  .lunch-option, .lunch-note, .lunch-includes, .lunch-blank { margin: 0 0 0.35em; font-weight: 400; }
   .lunch-number, .lunch-note { font-weight: 700; }
   .lunch-blank { font-style: italic; }
+  .school-heading { font: 600 1.2em/1.2 var(--font); }
+  .school-title, .school-text { font: inherit; }
   .lunch-month { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+  .lunch-month[aria-busy='true'] { opacity: 0.4; }
   .lunch-month.weekend { grid-template-columns: repeat(7, minmax(0, 1fr)); }
-  .lunch-weekday { font: var(--label); }
+  .lunch-weekday { font-weight: 600; }
   .lunch-date {
-    display: flex; flex-direction: column; gap: 4px; min-height: 96px; padding: 8px 12px; text-align: start;
+    display: flex; flex-direction: column; gap: 4px; min-height: min(96px, 9vh); padding: 8px 12px; text-align: start;
     border: 3px solid transparent; border-radius: var(--control); background: var(--high); color: var(--ink);
   }
   .lunch-date[data-week='current'] { border-color: var(--line); }
-  .lunch-date[data-when='today'] { border-color: var(--primary); }
+  .lunch-date[aria-current] { border-color: var(--primary); }
   .lunch-date[aria-pressed='true'] { background: var(--selected); color: var(--on-selected); }
-  .lunch-day { font: var(--label); }
+  .lunch-day { font-weight: 600; }
   .lunch-brief {
     display: -webkit-box; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere;
     -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4;
   }
   @media (max-width: 700px) {
     .lunch-head { display: none; }
-    .lunch-line { grid-template-columns: minmax(0, 1fr); }
+    .lunch-week { grid-template-columns: minmax(0, 1fr); }
     .lunch-line > [role='cell']::before { content: attr(data-label); font: var(--label); }
     .lunch-date { min-height: 56px; padding: 4px 8px; }
     .lunch-brief { display: none; }

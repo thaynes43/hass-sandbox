@@ -282,6 +282,7 @@ class VestaboardAutomation:
                     max_age_s=self.default_max_age_s,
                     override_ttl=override_ttl,
                     should_expire=True if preview_short else self.get_resolved_should_expire(),
+                    **self.live_fields(),
                 )
             else:
                 self.log(
@@ -443,6 +444,14 @@ class VestaboardAutomation:
         """
         pass
 
+    def live_fields(self) -> dict[str, Any]:
+        """``template`` and ``refresh_interval_minutes`` of the frame just generated.
+
+        Read right after ``generate_frame()``.  Override it in an automation whose
+        frames can carry live values; most have none.
+        """
+        return {}
+
     # ------------------------------------------------------------------
     # Abstract interface
     # ------------------------------------------------------------------
@@ -528,6 +537,7 @@ class VestaboardAutomation:
                     ttl_s=self.get_resolved_ttl_s(),
                     max_age_s=self.default_max_age_s,
                     should_expire=self.get_resolved_should_expire(),
+                    **self.live_fields(),
                 )
             else:
                 self.log("generate_frame returned blank grid — skipping push", level="DEBUG")

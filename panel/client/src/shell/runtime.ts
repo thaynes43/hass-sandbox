@@ -1,12 +1,12 @@
 /// <reference types="vite/client" />
 import { GLANCE_MS, HOLD_MS, populatedShelves } from '../core/movie-view.ts'
-import { EVERYDAY_LAYOUT, loadOrder, resetOrder, saveOrder, swapSlots, type StorageLike } from '../core/layout.ts'
+import { EVERYDAY_LAYOUT, loadOrder, type StorageLike } from '../core/layout.ts'
 import { hrefFor, resolveRoute, type Route } from '../core/router.ts'
 import { HomePanelSession, ReadOnlyPanelSession, type ReadOnlySessionState, type SessionState } from '../core/session.ts'
 import { writable } from '../core/store.ts'
 import { TelemetryCollector, MIN_REPORT_INTERVAL_MS, type Metrics } from '../core/telemetry.ts'
 import { applyTheme, loadTheme, type ThemeChoice } from '../core/theme.ts'
-import { VersionWatcher, parseVersion, reloadAttemptsFrom, reloadTargetFrom, reloadUrl, fileMissing } from '../core/version.ts'
+import { VersionWatcher, heldFor, parseVersion, reloadAttemptsFrom, reloadTargetFrom, reloadUrl, fileMissing } from '../core/version.ts'
 import { EMPTY_VIEW, isCountingDown, readView, type EntryCache, type ViewData } from '../core/view-model.ts'
 import { createWsConnect } from '../core/ws-transport.ts'
 
@@ -61,6 +61,7 @@ export const telemetry = new TelemetryCollector()
 const Session = import.meta.env.VITE_PANEL_CONTROLS === '1' ? HomePanelSession : ReadOnlyPanelSession
 export const session = new Session({
   connect: createWsConnect(),
+  build: __PANEL_VERSION__,
   initialViewId: route.get().viewId ?? undefined,
   onReconnect: (ms) => telemetry.recordReconnect(ms),
 })
@@ -125,10 +126,11 @@ session.state.subscribe((state) => {
   // Calendar details, private movie actions and the garage camera belong to the opening session.
   // Drop the whole garage sheet before fresh door controls could appear
   // alongside an expired feed, even if a restarted gateway reuses the epoch.
+  // Opened while the link was down, it has no feed yet and stays.
   if (latestSession && (state.epoch !== latestSession.epoch || state.available !== latestSession.available ||
     grants(state) !== grants(latestSession))) {
     const group = detail.get()?.group
-    if (group === 'calendar' || group === 'garage' || group === 'movies') detail.set(null)
+    if (group === 'calendar' || (group === 'garage' && latestSession.epoch) || group === 'movies') detail.set(null)
   }
   latestSession = state
   if (state.model === seenModel && state.viewId === seenViewId) {
@@ -162,9 +164,16 @@ export const version = new VersionWatcher({
     const response = await fetch(new URL('version.json', document.baseURI), { cache: 'no-store' })
     return response.ok ? parseVersion(await response.json()) : null
   },
-  reload: (target, attempt) => window.location.replace(reloadUrl(window.location.href, target, attempt)),
-  // Touches inside Music Assistant never reach this page, so an open one is not idle.
-  isBusy: () => !!assistant.get() || ('pendingActions' in latestSession && latestSession.pendingActions.length > 0),
+  reload(target, attempt) {
+    const { location } = window
+    const next = reloadUrl(location.href, target, attempt)
+    // Going to the address that is already open only follows its hash, and loads nothing.
+    if (next === location.href) location.reload()
+    else location.replace(next)
+  },
+  // Touches inside Music Assistant never reach this page, so an open one is not idle. But a wall
+  // left there must not miss every new version. The music plays on, as the server runs it.
+  isBusy: () => assistantHolds() || ('pendingActions' in latestSession && latestSession.pendingActions.length > 0),
   // A reload would close these. A sheet that opened without its own content counts too, and waits out the idle minute.
   isOpen: () => themeOpen.get() || arrange.get().on || !!document.querySelector('[data-sheet]'),
 })
@@ -191,12 +200,16 @@ export const detail = writable<DetailTarget | null>(null)
  * from Home and its sheets: a session that drops for a moment must not end it mid-use.
  */
 export const assistant = writable<{ View: typeof import('../views/MusicAssistant.svelte').default; url: string } | null>(null)
+const assistantHolds = heldFor(assistant, 2 * 3_600_000)
 
 // Diagnostics can retain the Home model. Follow the visible route and sheets too.
 function updateClock(): void {
   const next = view.get()
-  const counting = next.entries.some(isCountingDown) ||
-    (route.get().kind === 'home' && !themeOpen.get() && detail.get()?.group === 'board')
+  const sheet = route.get().kind === 'home' && !themeOpen.get() && detail.get()?.group
+  // Someone can only stop a pending repair in time if its countdown is true to the second.
+  const counting = next.entries.some(isCountingDown) || sheet === 'board' ||
+    (sheet === 'health' && next.byGroup.health?.some(({ healthReport }) =>
+      (healthReport as { repair?: { due?: unknown } } | undefined)?.repair?.due)) || false
   // The legacy health card checks for expiry every 15 seconds. Share the
   // movie boundary even on a quiet Home or while inspecting Health.
   const glance = route.get().kind === 'home' && !themeOpen.get() && (
@@ -222,17 +235,23 @@ export interface ArrangeState {
   picked: string | null
   undo: readonly (readonly string[])[]
 }
-export const arrange = writable<ArrangeState>({ on: false, picked: null, undo: [] })
+const STILL: ArrangeState = { on: false, picked: null, undo: [] }
+export const arrange = writable(STILL)
 
-function setOrder(order: readonly string[], undo: ArrangeState['undo']): void {
-  saveOrder(storage(), DISPLAY_ID, EVERYDAY_LAYOUT, order)
-  slotOrder.set([...order])
-  arrange.set({ on: true, picked: null, undo })
+/**
+ * How cards change places loads with the first tap on Arrange, and a tap made before that waits for it.
+ * If it cannot load, Arrange ends, and the page loads again once nothing is open (version.ts).
+ */
+function arranging(act: (how: typeof import('./arrange.ts')) => void): void {
+  void import('./arrange.ts').then(act, () => arrange.set(STILL))
 }
 
 export function toggleArrange(): void {
   detail.set(null)
-  arrange.set({ on: !arrange.get().on, picked: null, undo: [] })
+  // Done works at once, also while the file is on its way. A tap that still waits for it then moves nothing.
+  if (arrange.get().on) return arrange.set(STILL)
+  arrange.set({ ...STILL, on: true })
+  arranging(() => {})
 }
 
 /** Closes whatever lies over the view: the detail sheet, the picker and Arrange. A closed layer is left alone. */
@@ -240,7 +259,7 @@ export function dismissLayers(): void {
   editingRoom.set(false)
   if (detail.get() !== null) detail.set(null)
   closeTheme()
-  if (arrange.get().on) arrange.set({ on: false, picked: null, undo: [] })
+  if (arrange.get().on) arrange.set(STILL)
 }
 
 /** Leaving a room runs the hash handler once, including when a detail is open. */
@@ -248,32 +267,7 @@ export function goHome(): void {
   window.location.hash = hrefFor('home')
 }
 
-/** First tap picks a group, the second swaps the two places. Tapping the picked one lets go. */
-export function pickGroup(groupId: string): void {
-  const state = arrange.get()
-  const order = slotOrder.get()
-  if (!state.on || !order.includes(groupId)) return
-  if (state.picked === null || state.picked === groupId) {
-    arrange.set({ ...state, picked: state.picked === groupId ? null : groupId })
-    return
-  }
-  setOrder(swapSlots(order, state.picked, groupId), [...state.undo, order])
-}
-
-export function undoArrange(): void {
-  const { on, undo } = arrange.get()
-  const last = undo.at(-1)
-  if (on && last) setOrder(last, undo.slice(0, -1))
-}
-
-/** Back to the default order. While arranging, Undo brings the previous order back. */
-export function resetLayout(): void {
-  const state = arrange.get()
-  const order = slotOrder.get()
-  const defaults = resetOrder(storage(), DISPLAY_ID, EVERYDAY_LAYOUT)
-  slotOrder.set(defaults)
-  if (state.on) arrange.set({ on: true, picked: null, undo: defaults.join() === order.join() ? state.undo : [...state.undo, order] })
-}
+export const pickGroup = (group: string) => arranging((how) => how.pickGroup(group))
 
 // Event Timing's threshold is missing from the DOM typings in use.
 type ObserverInit = PerformanceObserverInit & { durationThreshold?: number }
@@ -310,9 +304,10 @@ export function startRuntime(): void {
     session.setView(next.viewId ?? 'home')
   })
 
-  // Link return and wake retry at once. The session also retries on its own timers.
-  window.addEventListener('online', () => session.wake())
-  window.addEventListener('pageshow', () => session.wake())
+  // Link return, wake and a touch retry at once. The session also retries on its own timers.
+  for (const type of ['online', 'pageshow', 'pointerdown']) {
+    window.addEventListener(type, () => session.wake(), { capture: true, passive: true })
+  }
   document.addEventListener('visibilitychange', () => {
     foreground.set(!document.hidden)
     if (document.visibilityState === 'visible') {

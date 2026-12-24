@@ -53,16 +53,17 @@ async def test_entry_confirmation_can_arrive_after_default_window_but_requires_i
             "type": "command", "requestId": "entry", "epoch": snap["epoch"], "actionId": action.action_id, "args": {},
         })
         assert statuses(client) == ["accepted"]
-        h.ha.push_raw_event({"c": {entity: {"+": {"s": moving, "c": "ctx-entry-window"}}}})
-        await h.clock.advance(0)
-        assert statuses(client) == []
-        assert not of_type(await h.tick(client, timeout - 1), "result")
         h.ha.push_raw_event({"c": {entity: {"+": {"s": final, "c": "ctx-unrelated"}}}})
         await h.clock.advance(0)
         assert statuses(client) == []
         h.ha.push_raw_event({"c": {entity: {"+": {"c": "ctx-entry-window"}}}})
         await h.clock.advance(0)
         assert statuses(client) == []  # the cached final state is no proof
+        h.ha.push_raw_event({"c": {entity: {"+": {"s": moving, "c": "ctx-entry-window"}}}})
+        await h.clock.advance(0)
+        assert statuses(client) == []
+        assert not of_type(await h.tick(client, timeout - 1), "result")
+        # HA has dropped the call's context by now: this report has one of its own.
         h.ha.push_raw_event({"c": {entity: {"+": {"s": final, "c": "ctx-entry-window"}}}})
         await h.clock.advance(0)
         assert statuses(client) == ["confirmed"]

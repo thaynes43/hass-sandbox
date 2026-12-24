@@ -1,7 +1,7 @@
 <script lang="ts">
   import { createModuleSlot } from '../core/modules.ts'
   import type { ModuleLoader } from './registry.ts'
-  import { goHome, noteFault } from './runtime.ts'
+  import { goHome, noteFault, version } from './runtime.ts'
 
   let { slotId, label, load }: { slotId: string; label: string; load: ModuleLoader } = $props()
 
@@ -28,7 +28,10 @@
     onpointerdown={event => { from = event.clientY }} onpointerup={event => { if (event.clientY - from > 72) goHome() }}>
     <h2>{label} is unavailable</h2>
     <p>This part of the panel stopped. Everything else keeps working.</p>
-    <button type="button" class="chip" onclick={retry}>Try again</button>
+    <div class="line">
+      <button type="button" class="chip" onclick={() => { version.again(); retry() }}>Try again</button>
+      {#if !slotId.startsWith('home')}<button type="button" class="chip" onclick={goHome}>Back to Home</button>{/if}
+    </div>
   </div>
 {/snippet}
 
@@ -43,5 +46,5 @@
 {:else if $status.status === 'faulted'}
   {@render fault(slot.retry)}
 {:else}
-  <div class="card muted" aria-busy="true" data-slot={slotId} data-state="loading">{label}</div>
+  <div class="card muted" aria-busy="true" data-slot={slotId} data-state="loading">Opening {label}…</div>
 {/if}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import random
 from typing import Any, Optional
 
@@ -118,6 +119,7 @@ class MessagesFromLibraryApp(hass.Hass, VestaboardAutomation):
 
     def initialize(self) -> None:
         self._frame_library: Optional[Any] = None
+        self._selected: Optional[Any] = None
         self._frame_library_path: Optional[str] = (self.args or {}).get("frame_library_path")
 
         self.register_with_controller()
@@ -173,19 +175,35 @@ class MessagesFromLibraryApp(hass.Hass, VestaboardAutomation):
                 storage_path=path,
                 log_fn=lambda msg: self.log(msg, level="DEBUG"),
             )
-            self._frame_library.load()
-            self.log(f"Frame library loaded from {path!r}", level="INFO")
             return self._frame_library
         except Exception as exc:
-            self.log(f"Failed to load frame library: {exc!r}", level="WARNING")
+            self.log(f"Failed to open frame library: {exc!r}", level="WARNING")
             return None
+
+    def live_fields(self) -> dict[str, Any]:
+        """The template of the message just selected, so the controller fills in its values."""
+        if self._selected is None or not self._selected.template:
+            return {}
+        return {
+            "template": self._selected.template,
+            "refresh_interval_minutes": self._selected.refresh_interval_minutes,
+        }
 
     async def generate_frame(self, **kwargs) -> list[list[int]]:
         cfg = self.args or {}
         min_stars = int(cfg.get("min_stars", 3))
 
         library = self._get_frame_library()
+        # Read for every message: people save, change and delete them meanwhile.
+        fresh = library is not None and await asyncio.to_thread(library.refresh)
+        self._selected = None  # after the wait, in which another message may have been selected
         if library is not None:
+            if not fresh:
+                self.log(
+                    f"Frame library {self._frame_library_path!r} could not be read, "
+                    f"keeping the last good list of {len(library.list_frames())} frame(s)",
+                    level="WARNING",
+                )
             frames = library.list_frames(
                 category="message",
                 min_rating=min_stars,
@@ -197,6 +215,7 @@ class MessagesFromLibraryApp(hass.Hass, VestaboardAutomation):
                     f"(rating={selected.rating}, creator={selected.creator!r})",
                     level="INFO",
                 )
+                self._selected = selected
                 return selected.characters
 
             self.log(

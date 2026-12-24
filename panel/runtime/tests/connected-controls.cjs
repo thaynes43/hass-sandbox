@@ -7,7 +7,9 @@ const { EventEmitter, once } = require('node:events')
 const { createInterface } = require('node:readline')
 const { setTimeout: delay } = require('node:timers/promises')
 const { chromium } = require('playwright')
-const { homeCards, musicRoot, speaker } = require('./home-card-controls.cjs')
+const { flickCloses, flickKeeps, homeCards, musicRoot, speaker } = require('./home-card-controls.cjs')
+const { garageStop } = require('./garage-stop.cjs')
+const { lockRetry } = require('./lock-retry.cjs')
 
 async function bounded(promise, label, timeout = 10_000) {
   let timer
@@ -87,7 +89,7 @@ async function closeDetail(display) {
   await display.page.locator('.sheet-exit').waitFor({ state: 'detached' })
 }
 
-async function display(browser, origin, agent, musicFixture = false) {
+async function display(browser, origin, agent, musicFixture = false, clock = false) {
   const context = await browser.newContext({
     ignoreHTTPSErrors: true, userAgent: agent, hasTouch: true,
     viewport: { width: 1920, height: 1080 }, timezoneId: 'America/New_York',
@@ -109,6 +111,8 @@ async function display(browser, origin, agent, musicFixture = false) {
     }, { times: 1 })
   }
   page.setDefaultTimeout(6500)
+  // Time still passes on this clock, but a check can also move it on.
+  if (clock) await page.clock.install()
   // Keep a handle solely for deliberate hostile wire probes on this same socket.
   // Normal navigation and writes still originate in the unmodified built client.
   await page.addInitScript(() => {
@@ -359,7 +363,38 @@ async function photoEditor(wall) {
     } finally {
       wall.page.off('request', count)
     }
-    await closeDetail(wall)
+    // Free space closes Photos by a swipe, unless that would lose a change. Its first page has
+    // number boxes and no other field, so the form itself says what is not saved.
+    const every = editor.getByLabel('Change photo every', { exact: true })
+    await every.fill('45')
+    await editor.getByText('Resume after pause', { exact: true }).tap()
+    await flickKeeps(wall, every, '45', 'a number that is not set yet is kept')
+    await every.fill('30')
+    const rename = async to => {
+      await editor.getByTestId('photo-edit-0').tap()
+      await name.fill(to)
+      await editor.getByRole('button', { name: /^Filters/ }).tap()
+      await every.waitFor()
+    }
+    await rename('Synthetic change')
+    await flickKeeps(wall, every, '30', 'a changed filter is kept, with no field of it on the page')
+    await editor.getByTestId('photo-edit-0').filter({ hasText: 'Synthetic change' }).waitFor()
+    await rename('Synthetic filter')
+    // A choice on its own, with nothing typed, is kept on both pages that have one.
+    await editor.getByTestId('photo-edit-0').tap()
+    const from = editor.getByLabel(/^Choose photos from/)
+    await from.selectOption('search')
+    await flickKeeps(wall, from, 'search', 'a choice of a filter is kept')
+    await from.selectOption('all_photos')
+    await editor.getByRole('button', { name: /^Filters/ }).tap()
+    await editor.getByRole('button', { name: /^Preferences/ }).tap()
+    const favorite = editor.getByLabel(/^Add a favorite person/)
+    await favorite.selectOption('Synthetic person')
+    await flickKeeps(wall, favorite, 'Synthetic person', 'a person who is not added yet is kept')
+    await favorite.selectOption('')
+    await editor.getByRole('button', { name: /^Filters/ }).tap()
+    await every.waitFor()
+    await flickCloses(wall)
   } finally {
     await wall.page.unroute(pattern, intercept)
   }
@@ -432,7 +467,7 @@ async function check(browser, fixture, send) {
   let spectator
   try {
     spectator = await display(browser, origin, spectatorAgent)
-    const homeGrants = entries.flatMap(entry => (entry.group === 'locks' ? ['lock', 'unlock'] : ['open_door', 'close_door']).map(action => entry.key + '.' + action)).sort()
+    const homeGrants = entries.flatMap(entry => (entry.group === 'locks' ? ['lock', 'unlock'] : ['open_door', 'close_door', 'stop_door']).map(action => entry.key + '.' + action)).sort()
     assert.deepEqual([...wall.observed.current().grants].sort(), homeGrants)
     assert.equal(spectator.observed.current().grants, undefined)
     // The controls profile keeps the existing read-only Home media paths.
@@ -771,7 +806,8 @@ async function check(browser, fixture, send) {
       const y = opener.y + opener.height / 2
       assert.ok(x >= cancel.x && x <= cancel.x + cancel.width && y >= cancel.y && y <= cancel.y + cancel.height,
         'a repeat tap must land on Cancel')
-      assert.ok(opener.x + opener.width <= confirm.x || opener.x >= confirm.x + confirm.width,
+      // A lock's Confirm stands beside the key that was pressed, a garage door's above the row.
+      assert.ok(opener.x + opener.width <= confirm.x || opener.x >= confirm.x + confirm.width || confirm.y + confirm.height <= opener.y,
         'Confirm must not overlap any part of the opener')
       await wall.page.touchscreen.tap(x, y)
       await row.getByTestId('entry-action').waitFor()
@@ -779,6 +815,7 @@ async function check(browser, fixture, send) {
       assert.equal((await send('controls stats')).controlCalls.length, calls)
       await row.getByTestId('entry-action').tap()
       await row.getByTestId('entry-confirm').waitFor()
+      if (entry.group === 'garage') await delay(450) // its Confirm takes no tap at first
       await perform(entry.key + '.' + entry.action, {}, {
         domain: entry.domain, service: entry.service, target: { entity_id: entry.entity },
       }, () => row.getByTestId('entry-confirm').tap(), async state => {
@@ -828,30 +865,42 @@ async function check(browser, fixture, send) {
   }
 }
 
-async function run() {
+/** The door and lock keys, on a clock that is moved on. `door all` runs every pattern at every pace. */
+async function keys(browser, { origin, controls: { wallAgent, garage, entries } }, send) {
+  const wall = await display(browser, origin, wallAgent, false, true)
+  try {
+    const lock = entries.find(entry => entry.group === 'locks')
+    await lockRetry(wall, lock, send)
+    await garageStop(wall, garage, lock, send, process.argv[3] === 'all')
+    assert.deepEqual(wall.observed.diagnostics().errors, [])
+  } finally { await wall.context.close() }
+}
+
+/** Runs one part against a server and a browser of its own. */
+async function serve(part) {
   const proc = spawn(process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python', ['panel/runtime/tests/browser_server.py'], {
     env: {
       PATH: process.env.PATH, HOME: process.env.HOME,
       PYTHONPATH: '.:panel/gateway', PANEL_ADMISSION: 'lan', PANEL_TEST_CONTROLS: '1',
-      PANEL_TEST_WEEK: '1', PANEL_TEST_CAMERAS: '1', PANEL_CAMERA_STILLS: '1',
+      PANEL_GARAGE_STOP: '1', PANEL_TEST_WEEK: '1', PANEL_TEST_CAMERAS: '1', PANEL_CAMERA_STILLS: '1',
       ...(process.env.PANEL_TEST_DIST_DIR && { PANEL_TEST_DIST_DIR: process.env.PANEL_TEST_DIST_DIR }),
     },
     stdio: ['pipe', 'pipe', 'inherit'],
   })
   const exited = once(proc, 'exit')
   const lines = createInterface({ input: proc.stdout })[Symbol.asyncIterator]()
-  const read = async () => {
-    const { done, value } = await bounded(lines.next(), 'runtime response')
+  const read = async limit => {
+    const { done, value } = await bounded(lines.next(), 'runtime response', limit)
     assert.ok(!done, 'runtime closed')
     return JSON.parse(value)
   }
   const send = command => { proc.stdin.write(command + '\n'); return read() }
   let browser, completed = false
   try {
-    const fixture = await read()
+    const fixture = await read(30_000) // a busy machine takes a while to start Python
     assert.ok(fixture.origin.startsWith('https://127.0.0.1:'))
     browser = await chromium.launch({ args: ['--disable-background-networking', '--mute-audio'] })
-    await check(browser, fixture, send)
+    await part(browser, fixture, send)
     completed = true
   } finally {
     await browser?.close()
@@ -864,7 +913,16 @@ async function run() {
       if (completed) throw error
     }
   }
-  console.log('Intercepted Home sheets passed for Board, countdown, timer, notices, movies, calendar and music.')
+}
+
+async function run() {
+  // `door` runs the keys alone. The other part mostly waits, so the two run side by side.
+  const whole = process.argv[2] !== 'door'
+  const parts = await Promise.allSettled((whole ? [check, keys] : [keys]).map(serve))
+  const failed = parts.filter(part => part.status === 'rejected').map(part => part.reason)
+  if (failed.length) throw failed.length > 1 ? new AggregateError(failed, 'both parts failed') : failed[0]
+  if (!whole) return
+  console.log('Intercepted Home sheets passed for Board, countdown, timer, notices, movies, calendar, lunch and music.')
   console.log('LAN controls: privileged + spectator, exact light/shade/thermostat/fan/media calls, 720p/1080p fan level confirmation, other-room denial, lock/garage confirmation and cancellation.')
 }
 

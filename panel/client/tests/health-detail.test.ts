@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { posix as path } from 'node:path'
 import test from 'node:test'
 import {
-  HEALTH_RANKS, alertHistory, checkerReport, healthBoard, muteStatus, type HealthBoard, type HealthRank,
+  HEALTH_RANKS, alertCount, alertHistory, checkerReport, faultText, healthBoard, muteStatus, repairOf, repairText, roundProgress, wallLabel, type HealthBoard, type HealthRank,
 } from '../src/core/health-detail.ts'
 import { attributeRows } from '../src/core/attribute-rows.ts'
 import { clockText, describe, healthFact, healthReadings, readView, type Entry } from '../src/core/view-model.ts'
@@ -305,7 +305,7 @@ test('read selected results in name order, with status, values, counts and unshi
 
 test('an invalid report never destroys the checker or shows unchecked fields', () => {
   for (const bad of [undefined, null, {}, { ...report, clipped: 'false' }, { ...report, results: Array(21).fill(ping) },
-    ...[{}, null, { ...ping, state: 'success' }, { ...ping, name: 'sensor.invalid' }, { ...ping, name: 'P\ning' }]
+    ...[{}, null, { ...ping, state: 'success' }, { ...ping, name: '' }, { ...ping, name: 'x'.repeat(49) }, { ...ping, name: 7 }]
       .map(item => ({ ...report, results: [item] })),
   ]) {
     const entry = resultEntry(bad)
@@ -314,12 +314,20 @@ test('an invalid report never destroys the checker or shows unchecked fields', (
   }
   const malformed = {
     ...report, checked: '2031-02-29T02:03:04', passing: 2,
-    results: [{ ...ping, state: null, value: 'https://synthetic.invalid', changed: checked + 'Z' }],
+    results: [{ ...ping, state: null, value: 'x'.repeat(161), changed: checked + 'Z' }],
   }
   assert.deepEqual(checkerReport(resultEntry(malformed)), {
     checked: null, passing: null, total: null, clipped: false,
     results: [{ name: 'Ping', state: null, value: null, changed: null }],
   })
+})
+
+test('a result has the name and the reading its check gave it', () => {
+  const results = [
+    { name: 'Made-up side door', state: 'ok', value: '4 sensors online; newest event 27m ago (made up door)', changed: null },
+    { name: 'Voice', state: 'warning', value: 'toucan-0.6b-v2 · 18ms', changed: null },
+  ]
+  assert.deepEqual(checkerReport(resultEntry({ ...report, passing: 1, total: 2, results }))?.results, results)
 })
 
 test('a selected result loses its passing rows and summary on disconnect or heartbeat expiry', () => {
@@ -345,32 +353,110 @@ test('the newest 20 public changes across checkers and dependencies keep their r
   const alerts = alertHistory(rows)
   assert.equal(alerts.length, 20)
   assert.deepEqual(alerts[0], {
-    name: 'Ping', label: 'Made-up monitor', time: '2031-12-31 23:57:32', before: 'critical', after: 'OK', elapsed: '2m',
+    name: 'Ping', label: 'Made-up monitor', time: '2031-12-31 23:57:32', sign: 'ok', words: 'critical for 2m → OK',
   })
-  assert.equal(alerts[1].after, 'muted')
-  assert.equal(alerts[2].before, 'in progress')
+  assert.deepEqual([alerts[1].sign, alerts[1].words], ['muted', 'unmuted → muted'])
+  assert.deepEqual([alerts[2].sign, alerts[2].words], ['success', 'in progress → success'])
   assert.equal(alerts[3].time, '2031-12-25 00:00:00')
   assert.deepEqual(alertHistory([
     resultEntry({ history: Array(21).fill(event) }),
     resultEntry({ history: [event] }, 'sensor'),
     resultEntry({ history: [
-      null, { ...event, name: 'sensor.private' }, { ...event, after: 'https://synthetic.invalid' },
+      null, { ...event, name: '' }, { ...event, note: 'x'.repeat(281), before: 'agent', after: 'note' }, { ...event, after: 'https://synthetic.invalid' },
       { ...event, time: '2031-02-29T00:00:00' }, { ...event, before: 'note' }, { ...event, after: 'muted' },
     ] }),
   ]), [])
 })
 
+test('a note stands in the history with its author, and the history says how much there is', () => {
+  const change = { name: 'Ping', time: checked, before: 'critical', after: 'ok', seconds: null }
+  const rows = [
+    resultEntry({ ...report, alerts: 31, history: [change, { name: 'Agent', time: '2032-01-01T08:00:00', note: 'Restarted the made-up plug.' }] }),
+    resultEntry({ ...report, alerts: 4 }, 'dependency'), resultEntry({ ...report, alerts: 'many' }), resultEntry(undefined),
+  ]
+  const [note, line] = alertHistory(rows)
+  assert.deepEqual(note, { name: 'Agent', label: 'Made-up monitor', time: '2032-01-01 08:00:00', sign: 'note', words: 'Restarted the made-up plug.' })
+  assert.equal(line.words, 'critical → OK')
+  assert.equal(alertCount(rows), 35)
+})
+
 test('alert history and paging status are live readings and disappear with an expired heartbeat', () => {
   const event = { name: 'Alerts', time: checked, before: 'unmuted', after: 'muted' }
   const checker = resultEntry({ ...report, history: [event], muted: true, until: '2032-01-01T12:00:00' })
-  assert.equal(muteStatus(checker), 'Alerts muted until 2032-01-01 12:00:00')
-  assert.equal(muteStatus(resultEntry({ muted: true, until: 'bad' })), 'Alerts muted')
-  assert.equal(muteStatus(resultEntry({ muted: 'true' })), null)
-  assert.equal(muteStatus(resultEntry({ muted: false, until: checked })), null)
+  assert.equal(muteStatus(checker, at), 'Alerts muted until Jan 1, 12:00 PM')
+  assert.equal(muteStatus(resultEntry({ muted: true, until: 'bad' }), at), 'Alerts muted')
+  assert.equal(muteStatus(resultEntry({ muted: 'true' }), at), null)
+  assert.equal(muteStatus(resultEntry({ muted: false, until: checked }), at), null)
   const entries = [...health({ beat: { kind: 'input_datetime', state: stamp } }), checker]
   assert.equal(alertHistory(healthReadings(entries, at, false)).length, 1)
   for (const readings of [healthReadings(entries, at, true), healthReadings(entries, at + 180_001, false)]) {
     assert.deepEqual(alertHistory(readings), [])
-    assert.equal(muteStatus(readings.at(-1)!), null)
+    assert.equal(muteStatus(readings.at(-1)!, at), null)
   }
+})
+
+test('a published time reads as a clock time today and with its date on any other day', () => {
+  const noon = Date.UTC(2031, 11, 31, 17)
+  for (const [raw, text] of [
+    ['2031-12-31 00:05:09', '12:05 AM'], ['2031-12-31 12:00:00', '12:00 PM'], ['2031-12-30 23:59:59', 'Dec 30, 11:59 PM'], ['2032-01-02 09:25:00', 'Jan 2, 9:25 AM'],
+    [null, ''], ['', ''], ['2031-02-30 10:00:00', ''], ['2031-12-31', ''],
+  ] as const) assert.equal(wallLabel(raw, noon), text, String(raw))
+})
+
+test('a failing check names its first failing result and counts the others', () => {
+  const result = (name: string, state: string, value: string | null) => ({ name, state, value, changed: null })
+  const why = (...results: unknown[]) => faultText(checkerReport(resultEntry({ ...report, passing: null, total: null, results })))
+  assert.equal(why(result('Ping', 'critical', 'Timeout')), 'Ping: Timeout')
+  assert.equal(why(result('Ping', 'critical', 'critical'), result('Ready', 'ok', '1')), 'Ping')
+  assert.equal(why(result('Ping', 'critical', null), result('Battery', 'warning', '12%'), result('Web UI', 'degraded', null)), 'Battery: 12% and 2 more')
+  assert.equal(why(result('Ping', 'ok', '12ms')), '')
+  assert.equal(faultText(null), '')
+})
+
+test('a round of checks is counted from the times the controller reports', () => {
+  const at = (time: string | null) => resultEntry({ ...report, checked: time })
+  const rows = [at('2031-12-31T23:57:32'), at('2031-12-31T23:58:00'), at('2031-12-31T23:58:09'), at(null), resultEntry(undefined)]
+  const now = new Date(2031, 11, 31, 23, 58, 9).getTime()
+  assert.deepEqual(roundProgress(rows, '2031-12-31T23:58:00', now), [2, 3])
+  assert.deepEqual(roundProgress(rows, '2031-12-31T23:59:00', now), [0, 3])
+  // The end is told for a while after the last check. A round that never ends stays as it is.
+  assert.deepEqual(roundProgress(rows, '2031-12-31T23:57:32', now + 19_999), [3, 3])
+  assert.equal(roundProgress(rows, '2031-12-31T23:57:32', now + 20_000), null)
+  assert.deepEqual(roundProgress(rows, '2031-12-31T23:58:00', now + 600_000), [2, 3])
+  // Without the link no check reports a time. None is not "all 0".
+  for (const none of [[], [at(null), resultEntry(undefined)]]) assert.equal(roundProgress(none, '2031-12-31T23:59:00', now), null)
+})
+
+test('a note lies over the words of the heartbeat, and a key on a card has a color of its own', () => {
+  const source = readFileSync(new URL('../src/views/HealthDetail.svelte', import.meta.url), 'utf8')
+  const rule = (selector: string) => source.split(`\n  ${selector} {\n`)[1]?.split('}')[0] ?? ''
+  assert.match(rule('.note'), /position: absolute;\s+inset: 0;/)
+  assert.match(rule('.beat'), /position: relative;/)
+  assert.equal(source.match(/\{@render note\(\)\}\s+<\/(?:article|div)>/g)?.length, 2, 'with and without a heartbeat')
+  assert.match(rule('.chip:not(.tint, .fail)'), /background: var\(--high\);/)
+})
+
+test('a pending repair counts down and its outcome stays in words', () => {
+  const at = Date.UTC(2031, 11, 31, 17)
+  const raw = { status: 'pending', due: at / 1000 + 250, last: '2031-12-30T09:25:00', auto: true, delay: 5, min: 1, max: 60, step: 1 }
+  const read = (change: Record<string, unknown> = {}) => repairOf(resultEntry({ ...report, repair: { ...raw, ...change } }))
+  const repair = read()!
+  assert.deepEqual([repair.last, repair.tried], ['2031-12-30T09:25:00', '2031-12-30 09:25:00'])
+  assert.equal(repairText(repair, at), 'Auto-repair in 4m 10s')
+  assert.equal(repairText(repair, at + 191_000), 'Auto-repair in 59s')
+  assert.equal(repairText(repair, at + 250_000), 'Starting repair…')
+  assert.equal(repairText(read({ due: null })!, at), 'Auto-repair is pending')
+  assert.equal(repairText(read({ status: 'in_progress', due: null })!, at), 'Repair in progress')
+  assert.equal(repairText(read({ status: 'failed', due: null })!, at), 'Repair failed')
+  assert.equal(repairText(read({ status: 'idle', due: null })!, at), '')
+  // The controller's own words say why, and when it cuts the power again by itself.
+  assert.equal(repairText(read({ status: 'failed', due: null, says: 'Did not recover after 420s (attempt 2; retry at 9:40 PM)' })!, at),
+    'Repair failed · Did not recover after 420s (attempt 2; retry at 9:40 PM)')
+  const devices = [{ name: 'Made-up fan', status: 'in_progress', says: 'Power cycling…' }]
+  assert.deepEqual([read()!.devices, read({ devices })!.devices], [[], devices])
+  for (const change of [
+    { status: 'repairing' }, { status: 'toString' }, { auto: 'true' }, { delay: 0 }, { delay: 2.5 }, { max: null }, { due: 'soon' }, { last: 'yesterday' },
+  ]) assert.equal(read(change), null, JSON.stringify(change))
+  assert.equal(repairOf(resultEntry(report)), null)
+  assert.equal(repairOf(resultEntry(undefined)), null)
 })

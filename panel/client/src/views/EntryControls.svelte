@@ -1,13 +1,25 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import { controls } from '../shell/controls.ts'
+  import { garageName } from '../core/access-view.ts'
   import { entryButtons } from '../core/device-controls.ts'
+  import { session } from '../shell/runtime.ts'
   import Icon from '../shell/Icon.svelte'
+  import { stands, type Question } from './entry-question.ts'
   import type { Entry } from '../core/view-model.ts'
 
-  let { entry }: { entry: Entry } = $props()
+  /** `about` is what a garage door's line says while there is nothing to ask or to tell. */
+  let { entry, about }: { entry: Entry; about?: string } = $props()
+  // A garage door asks on a line of its own above the keys, and its Confirm is always there, where no key ever is.
+  const door = $derived(entry.kind === 'cover')
   const row = $derived(entryButtons($controls, entry))
-  const intent = $derived(row?.next?.op)
+  const offers = $derived(row?.buttons.filter(button => button.action?.enabled) ?? [])
+  // A lock that may stand either way offers both keys. A string, so that only a real change of them counts.
+  const keys = $derived(offers.map(button => button.op).join())
   const feedback = $derived(row?.feedback)
+  // Home Assistant drops a command to a lock it cannot reach, so that one has no key to press.
+  const known = $derived(entry.state === 'unknown' ? 'May be locked or unlocked' :
+    entry.state === null || entry.state === 'unavailable' ? 'Cannot be reached' : '')
   // Every display that shows a lock's request says so once the lock has been silent for this long.
   const asking = $derived(!!entry.pending && entry.pending !== 'error')
   let late = $state(false)
@@ -19,71 +31,140 @@
       late = false
     }
   })
+  // Once a question ends by itself, or a report changes the keys, the next tap was meant for what was there
+  // before. Every key that starts something then waits for 1.5 s without a tap on the row. Stop never waits.
+  let held = $state.raw(false)
+  // A finger that went down before the change belongs to what was there then, however long it rests.
+  let stale = false
+  let wait: ReturnType<typeof setTimeout> | undefined
+  function hold() {
+    held = stale = true
+    clearTimeout(wait)
+    wait = setTimeout(() => held = false, 1500)
+  }
+  const press = () => {
+    if (held) hold(); else stale = false
+    if (early) clearTimeout(soon)
+    if (performance.now() < ready) ready = Infinity
+  }
+  const lift = () => {
+    if (stale) hold()
+    if (early) settle()
+    if (ready === Infinity) ready = performance.now() + 400
+  }
+  let shown = untrack(() => keys)
+  $effect(() => {
+    if (shown !== keys) hold()
+    shown = keys
+  })
+  // A lock has only the places of its keys. With two on offer, each place confirms only its own key, and a change
+  // of mind taps Cancel. A double tap must not confirm either, so Confirm takes a tap only a second after the last
+  // finger has left the row.
+  let early = $state.raw(false)
+  let soon: ReturnType<typeof setTimeout> | undefined
+  function settle() {
+    early = true
+    clearTimeout(soon)
+    soon = setTimeout(() => early = false, 1000)
+  }
+  // A door's Confirm has a spot of its own. For "Open?" and "Close?" it takes no tap for the first 0.4 s, nor
+  // until a finger that is there by then has left it that long: that finger was there before the question.
+  let ready = 0
+  $effect(() => () => {
+    clearTimeout(wait)
+    clearTimeout(soon)
+  })
   // Capture one gesture for one observed state. A stale handle is invalid even
   // when a later session reports the same target and action again.
-  let request = $state.raw<{ item: Entry; op: string; invoke: () => void; until: number } | null>(null)
+  const live = session.state
+  let request = $state.raw<Question | null>(null)
+  const choice = $derived(offers.find(button => button.op === request?.op))
+  const asked = $derived(request && stands(request, entry, choice?.op, $live.epoch) ? request : null)
+  // `asked` stays the same object through a moving door's reports, so they don't restart the time limit.
   $effect(() => {
     if (!request) return
-    if (request.item !== entry || request.op !== intent) {
+    function end() {
       request = null
-      return
+      hold()
     }
-    const timeout = setTimeout(() => request = null, 10000)
+    if (!asked) return end()
+    const timeout = setTimeout(end, 10000)
     return () => clearTimeout(timeout)
   })
 
   function arm(event: globalThis.MouseEvent, op: string) {
-    const action = row?.next?.action
-    if (!event.isTrusted || op !== intent || !action?.enabled) return
-    request = { item: entry, op, invoke: action.invoke, until: performance.now() + 10000 }
+    const action = offers.find(button => button.op === op)?.action
+    if (!event.isTrusted || !action || (held && op !== 'stop_door')) return
+    if (!door && offers.length > 1) settle(); else early = false
+    ready = door && op !== 'stop_door' ? performance.now() + 400 : 0
+    request = { item: entry, op, epoch: $live.epoch, invoke: action.invoke, until: performance.now() + 10000 }
   }
 
   function confirm(event: globalThis.MouseEvent) {
-    if (!event.isTrusted) return
-    const armed = request
+    if (!event.isTrusted || early || performance.now() < ready) return
+    const armed = asked
+    // Stop goes out on the newest reading; the handle from the first tap ended with the report after it.
+    const invoke = armed?.op === 'stop_door' ? choice?.action?.invoke : armed?.invoke
     request = null
-    if (armed?.item === entry && armed.op === intent && performance.now() < armed.until) armed.invoke()
+    if (armed && performance.now() < armed.until) invoke?.()
   }
 </script>
 
+{#snippet says()}{#if asked && choice}{choice.verb} {door ? garageName(entry) : entry.label}?{:else if feedback}{feedback.verb} · {feedback.note || (late ? 'Not confirmed yet' : 'Waiting for response…')}{:else if !door}{known}{/if}{/snippet}
+{#snippet sure()}
+  <button type="button" class="chip primary" data-testid="entry-confirm" aria-disabled={early} onclick={confirm}>Confirm {choice?.verb.toLowerCase()}</button>
+{/snippet}
+
+{#if door}
+  <div class="entry-ask" role="presentation" onpointerdown={press} onpointerup={lift} onpointercancel={lift}>
+    {#if !asked && !feedback}<p>{about}</p>{/if}
+    <p role="status">{@render says()}</p>
+    {#if asked}{@render sure()}{/if}
+  </div>
+{:else if row}
+  <p role="status">{@render says()}</p>
+{/if}
 {#if row}
-  {#if request?.item === entry && row.next && request.op === intent}
-    <p role="status">{row.next.verb} {entry.label}?</p>
-    <div class="entry-buttons">
-      <!-- A second tap at the original position can only cancel, including Stop in the middle. -->
+  <!-- A key that is off gets no click, but a tap on it counts, so the row listens. -->
+  <div class="entry-buttons" role="presentation" onpointerdown={press} onpointerup={lift} onpointercancel={lift}>
+    {#if asked && choice}
+      <!-- A second tap at the original position can only cancel. With two keys on offer, the place of a lock's
+        other one cancels. A door's whole row does. -->
       <button type="button" class="chip" data-testid="entry-cancel"
-        class:right={row.next === row.buttons.at(-1)} class:middle={intent === 'stop_door'}
-        onclick={() => request = null}>Cancel</button>
-      <button type="button" class="chip primary" data-testid="entry-confirm" onclick={confirm}>Confirm {row.next.verb.toLowerCase()}</button>
-    </div>
-  {:else}
-    <p role="status">{#if feedback}{feedback.verb} · {feedback.note || (late ? 'Not confirmed yet' : 'Waiting for response…')}{/if}</p>
-    <div class="entry-buttons">
+        class:right={(choice === row.buttons.at(-1)) !== offers.length > 1} onclick={() => request = null}>Cancel</button>
+      {#if !door}{@render sure()}{/if}
+    {:else}
       {#each row.buttons as button (button.op)}
         <button type="button" class="chip" data-op={button.op}
           data-testid={button === (row.next ?? row.busy) ? 'entry-action' : undefined}
-          disabled={!button.action?.enabled} aria-busy={button === row.busy}
+          disabled={!button.action?.enabled} aria-disabled={held && button.op !== 'stop_door'} aria-busy={button === row.busy}
           class:busy={button === row.busy} class:current={button.current && button !== row.busy} onclick={event => arm(event, button.op)}>
           <Icon name={button.icon} />{button.verb}
         </button>
       {/each}
-    </div>
-  {/if}
+    {/if}
+  </div>
 {/if}
 
 <style>
   p { margin-top: var(--entry-push, 0); min-height: 1.34em; font: 500 var(--entry-text, 15px)/1.34 var(--font); }
   .entry-buttons { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
   .right { order: 1; }
-  .middle { grid-column: span 2; }
+  /* Two lines of text fit beside Confirm, and a longer name ends in dots: nothing here moves a key. */
+  .entry-ask { display: flex; align-items: center; gap: 6px; height: var(--entry-tap, 48px); margin: var(--entry-push, 0) 0 6px; }
+  .entry-ask p {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+    margin: 0; min-height: 0; font: 500 var(--entry-text, 18px)/1.3 var(--font);
+  }
+  .entry-ask button { flex: 0 0 calc(50% - 3px); margin-left: auto; }
   button.chip {
     min-height: var(--entry-tap, 48px); padding: 0 4px; gap: 0.3em; font: 500 var(--entry-text, 15px)/1.34 var(--font); white-space: normal;
     background: var(--high); color: var(--ink);
   }
   button :global(svg) { width: 1.34em; height: 1.34em; }
   button[data-op='stop_door'] :global(svg) { fill: currentColor; }
-  button:disabled { color: var(--muted); }
-  button.primary { background: var(--primary); color: var(--on-primary); }
+  button:disabled, button[aria-disabled='true'] { color: var(--muted); }
+  button.primary:not([aria-disabled='true']) { background: var(--primary); color: var(--on-primary); }
   button.current { background: light-dark(#f2d7c0, #654636); color: var(--ink); }
   button.current[data-op='close_door'] { background: light-dark(#d0d8ed, #394666); }
   button.current[data-op='lock'] { background: light-dark(#bfe4cc, #275744); }

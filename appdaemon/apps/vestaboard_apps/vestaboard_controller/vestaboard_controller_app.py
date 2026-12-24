@@ -26,14 +26,10 @@ import hassapi as hass
 
 from providers.secrets import resolve_arg_secret
 from providers.vestaboard.vestaboard_client import VestaboardClient
-from providers.vestaboard.character_encoding import (
-    apply_border,
-    detect_border_color,
-    text_to_grid,
-)
 
 from vestaboard_apps._shared.frame_queue import FrameQueue
-from vestaboard_apps._shared.template_resolver import has_template, resolve_template
+from vestaboard_apps._shared.live_frame import fill_template
+from vestaboard_apps._shared.template_resolver import find_template_readings, has_template
 
 # Re-export for backward compatibility (tests import from this module)
 from vestaboard_apps.vestaboard_controller.automation_registry import (
@@ -401,7 +397,10 @@ class VestaboardControllerApp(hass.Hass):
                     f"Reconciling board on wake: source={state.displayed.source!r}",
                     level="INFO",
                 )
-                await self._write_to_board(state.displayed.characters, source=state.displayed.source)
+                await self._fill_live_values(state.displayed)
+                # A frame that was replaced while the values were read stays off the board.
+                if self._queue._displayed is state.displayed:
+                    await self._write_to_board(state.displayed.characters, source=state.displayed.source)
         elif not self._was_sleeping and sleeping:
             self.log("Sleep window started — suppressing board writes", level="INFO")
 
@@ -414,9 +413,13 @@ class VestaboardControllerApp(hass.Hass):
                 f"reason={action.reason!r}",
                 level="INFO",
             )
-            await self._write_to_board(action.display_frame.characters, source=action.display_frame.source)
             displayed = action.display_frame
-            self._last_template_refresh = now if (displayed.template and has_template(displayed.template)) else None
+            # It may have waited for hours: show what is true now, not when it was sent.
+            await self._fill_live_values(displayed)
+            # The same here: the newer message wrote itself, and set its own refresh time.
+            if self._queue._displayed is displayed:
+                await self._write_to_board(displayed.characters, source=displayed.source)
+                self._last_template_refresh = now if (displayed.template and has_template(displayed.template)) else None
             self._publish_status()
         elif action.dropped_frames:
             await self._read_board_state()
@@ -438,32 +441,47 @@ class VestaboardControllerApp(hass.Hass):
             refresh_interval_s = displayed_frame.refresh_interval_minutes * 60
             last_refresh = self._last_template_refresh if self._last_template_refresh is not None else 0.0
             if now - last_refresh >= refresh_interval_s:
-                border_color = detect_border_color(displayed_frame.characters) if displayed_frame.characters else None
-                resolved_text, resolutions = resolve_template(
-                    displayed_frame.template, lambda eid: self.get_state(eid)
-                )
-                new_grid = text_to_grid(resolved_text, justify="center", align="center")
-                if border_color is not None:
-                    apply_border(new_grid, border_color)
-                self.log(
-                    f"Template refresh for source={displayed_frame.source!r}: "
-                    f"resolutions={resolutions} resolved_text={resolved_text!r}",
-                    level="INFO",
-                )
-                if new_grid != displayed_frame.characters:
-                    displayed_frame.characters = new_grid
-                    await self._write_to_board(new_grid, source=displayed_frame.source)
-                    self._publish_status()
-                else:
-                    self.log(
-                        f"Template refresh for source={displayed_frame.source!r}: "
-                        f"grid unchanged — skipping board write",
-                        level="DEBUG",
-                    )
-                self._last_template_refresh = now
+                changed = await self._fill_live_values(displayed_frame)
+                # A frame that was replaced while the values were read stays off the board.
+                if self._queue._displayed is displayed_frame:
+                    self._last_template_refresh = now
+                    if changed:
+                        await self._write_to_board(displayed_frame.characters, source=displayed_frame.source)
+                        self._publish_status()
+                    else:
+                        self.log(
+                            f"Template refresh for source={displayed_frame.source!r}: "
+                            f"grid unchanged — skipping board write",
+                            level="DEBUG",
+                        )
 
         if sleep_changed:
             self._publish_status()
+
+    async def _fill_live_values(self, frame: BoardFrame) -> bool:
+        """Fill in the current values of a live frame. Returns whether its cells changed.
+
+        This runs on AppDaemon's main thread, where ``get_state`` returns a task and not
+        the value, so every value is awaited before the text is made.
+        """
+        if not frame.template or not has_template(frame.template):
+            return False
+        try:
+            values: dict[tuple[str, ...], Any] = {}
+            for entity_id, attribute in find_template_readings(frame.template):
+                reading = (entity_id,) if attribute is None else (entity_id, attribute)
+                value = self.get_state(*reading)
+                values[reading] = await value if hasattr(value, "__await__") else value
+            grid, resolved = fill_template(
+                frame.template, lambda *reading: values[reading], frame.characters
+            )
+        except Exception as exc:
+            self.log(f"Template refresh for source={frame.source!r} failed: {exc!r}", level="WARNING")
+            return False
+        self.log(f"Template refresh for source={frame.source!r}: {resolved}", level="INFO")
+        changed = grid != frame.characters
+        frame.characters = grid
+        return changed
 
     # ------------------------------------------------------------------
     # Board writes (kept here for VestaboardClient patch compatibility)

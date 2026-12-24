@@ -201,24 +201,29 @@ class EntryLocks:
             return  # The lock arrived, or a newer request took its place.
         if status == "error":
             ask.word, ask.late = "error", self._clock.now()
-        elif status in ("confirmed", "rejected", "interrupted"):
+        elif status in ("confirmed", "rejected", "interrupted") or self._stands.get(lock) == ARRIVAL[ask.word]:
+            # A lock asked for the state it already reports stays silent. It owes nothing after that.
             del self._panel_asks[lock]
         self._changed()
         self._plan()
 
     # -- what displays are sent ------------------------------------------------------
 
+    def mark(self, lock: str, item: dict[str, Any] | None) -> None:
+        """Add what was asked of ``lock`` to its reading. A command is judged by the same reading."""
+        # A jammed, moving or missing lock already says more than its request.
+        if lock not in self._locks or item is None or item["state"] not in ARRIVAL.values():
+            return
+        now = self._clock.now()
+        asks = (self._helper_asks.get(lock), self._panel_asks.get(lock))
+        words = {word for ask in asks if ask is not None and (word := ask.reads(item["state"], now)) is not None}
+        if words:
+            item["pending"] = "error" if "error" in words else words.pop()
+
     def overlay(self, view_id: str, model: dict[str, Any]) -> None:
         now = self._clock.now()
         for key, lock in self.views.get(view_id, ()):
-            item = model.get(key)
-            # A jammed, moving or missing lock already says more than its request.
-            if item is None or item["state"] not in ARRIVAL.values():
-                continue
-            asks = (self._helper_asks.get(lock), self._panel_asks.get(lock))
-            words = {word for ask in asks if ask is not None and (word := ask.reads(item["state"], now)) is not None}
-            if words:
-                item["pending"] = "error" if "error" in words else words.pop()
+            self.mark(lock, model.get(key))
         lost = sum(now - since >= _LOST_LIMIT for since in self._lost.values())
         if lost > self._lost_noted:
             log.warning("Home locks: %d with a pending helper, %d of them no longer reported", len(self._helpers), lost)

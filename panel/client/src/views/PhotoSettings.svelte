@@ -143,7 +143,8 @@
 {#if visible && model && draft}
   {@const viewer = model.viewer}
   {@const saved = model}
-  <div class="photo-settings" data-testid="photo-settings">
+  <div class="photo-settings" data-testid="photo-settings"
+    data-unsaved={dirty || seconds !== viewer.interval || resume !== viewer.resume ? '' : undefined}>
     <section class="viewer" aria-label="Photo frame">
       <header>
         <div class="grow">
@@ -176,9 +177,9 @@
           <h2>Immich Fetcher</h2>
           <p class="muted">{saved.config.num_photos} photos every {saved.config.update_interval_minutes} min{fetcher?.state === 'fetching' ? ' · Fetching' : fetcher?.state === 'error' ? ' · Fetch failed' : ''}</p>
         </div>
-        {#if fetcher?.attributes['Last fetch']}
-          <small class="times">Last {stamp(fetcher.attributes['Last fetch'])}
-            {#if fetcher.attributes['Next fetch']}<span>Next {stamp(fetcher.attributes['Next fetch'])}</span>{/if}
+        {#if fetcher?.lastFetch}
+          <small class="times">Last {stamp(fetcher.lastFetch)}
+            {#if fetcher.nextFetch}<span>Next {stamp(fetcher.nextFetch)}</span>{/if}
           </small>
         {/if}
         <button type="button" disabled={pending || !!dirty || fetcher?.state === 'fetching'} onclick={e => request({ op: 'refresh' }, e)}>Refresh now</button>

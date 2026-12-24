@@ -102,7 +102,7 @@ class ActionSpec:
     # Opt-in for proofs such as a scene activation timestamp: the confirming
     # event must explicitly report the target state, never inherit it from cache.
     confirm_state: bool = False
-    # Only a compiler-whitelisted, never-fired scene opts in. Unavailable,
+    # Only a compiler-whitelisted, never-fired scene and an entry lock opt in. Unavailable,
     # uninitialised and missing targets still cannot receive any call.
     allow_unknown: bool = False
     # Optional action-specific observation window; None retains the gateway limit.
@@ -114,6 +114,16 @@ class ActionSpec:
     # as Stop on a shade at rest: no later event can then prove it. It judges only the value
     # at dispatch. When True, HA's acceptance of the call is the whole confirmation.
     settled: Callable[[Any], bool] | None = None
+    # Opt-in for a command that several states permit but that was meant for the one it was
+    # given on: it is refused when HA reports another state before it goes out.
+    same_state: bool = False
+    # Opt-in for a target that can take longer than HA keeps the call's context, which is 5 s.
+    # ``arrived(args, state, attributes)`` says whether it stands where it was sent, with the
+    # ``confirm_attributes`` as they were at that report. It confirms a report after those 5 s.
+    # With ``motion`` it has to be this command's own arrival: a report of that state with the
+    # call's context starts it, and the next other state answers, as confirmed or as an error.
+    arrived: Callable[[Mapping[str, Any], str | None, Mapping[str, object]], bool] | None = None
+    motion: str | None = None
 
     def admits(self, args: Mapping[str, Any], value: Any) -> bool:
         """Whether ``admit`` allows the call against the feature's latest ``value``."""
@@ -131,7 +141,7 @@ class ActionSpec:
 
         Without a rule this is always True. With one, missing, empty or unavailable
         states refuse before the rule runs. Unknown also refuses unless the exact
-        never-fired scene action opts in. A broken rule or anything but True refuses.
+        action opts in. A broken rule or anything but True refuses.
         """
         if self.eligible is None:
             return True

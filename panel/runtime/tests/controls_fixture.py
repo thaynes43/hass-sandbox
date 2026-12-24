@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
+import time
 
 from panel_gateway.room_power import item_key
 
@@ -20,11 +22,13 @@ SHADE = "cover.kitchen_shade"
 THERMOSTAT = "climate.fixture_thermostat"
 LOCK = "lock.fixture_entry"
 GARAGE = "cover.fixture_garage"
+GARAGE_ROOM = "rooms/driveway-garage"
 FAN_ROOM = "rooms/shed"
 FAN = "fan.fixture_room_fan"
 MEDIA = "media_player.kitchen"
 WALL = "10.254.123.10"
 SPECTATOR = "10.254.123.12"
+CONTEXT_LIFE = 5.0  # HA forgets a call's context after this, however long the device still moves
 AGENTS = {b"panel-controls-wall": WALL.encode(), b"panel-controls-spectator": SPECTATOR.encode()}
 
 
@@ -33,6 +37,9 @@ class ControlsFixture:
         self.records = records
         self.calls: list[dict] = []
         self.pending: list[dict] = []
+        self.refuse = False
+        self.called: dict[str, tuple[str, float]] = {}  # per device its last call: HA's context, and when
+        self.own = 0
         self.observed = asyncio.Event()
         for room, entities in ((ROOM, (LAMP, UNGRANTED_LAMP)), (OTHER_ROOM, (OTHER_LAMP,))):
             views[room] = [
@@ -66,6 +73,9 @@ class ControlsFixture:
             home.append({"id": item_key("home", entity), "entity": entity,
                          "label": label, "group": group, "attributes": list(attrs)})
             records[entity] = {"s": state, "a": attrs}
+        # The same door again in its room, as in the house.
+        views[GARAGE_ROOM].append({"id": item_key(GARAGE_ROOM, GARAGE), "entity": GARAGE, "label": "Garage door",
+                                   "group": "covers", "attributes": ["current_position", "device_class"]})
 
     @property
     def config(self) -> dict:
@@ -80,8 +90,8 @@ class ControlsFixture:
                     {"view": ROOM, "key": item_key(ROOM, MEDIA), "entity": MEDIA,
                      "actions": ["play", "pause", "volume"]},
                 ],
-                "entry_grants": [{"view": "home", "key": item_key("home", entity), "entity": entity}
-                                 for entity in (LOCK, GARAGE)]}
+                "entry_grants": [{"view": view, "key": item_key(view, entity), "entity": entity}
+                                 for view, entity in (("home", LOCK), ("home", GARAGE), (GARAGE_ROOM, GARAGE))]}
 
     @property
     def description(self) -> dict:
@@ -93,6 +103,8 @@ class ControlsFixture:
                 "thermostat": {"key": item_key(ROOM, THERMOSTAT), "entity": THERMOSTAT},
                 "fan": {"view": FAN_ROOM, "key": item_key(FAN_ROOM, FAN), "entity": FAN},
                 "media": {"key": item_key(ROOM, MEDIA), "entity": MEDIA},
+                "garage": {"entity": GARAGE, "key": item_key("home", GARAGE),
+                           "room": GARAGE_ROOM, "roomKey": item_key(GARAGE_ROOM, GARAGE)},
                 "entries": [{"key": item_key("home", entity), "entity": entity, "group": group,
                              "action": action, "domain": domain, "service": service, "state": state}
                             for entity, group, action, domain, service, state in (
@@ -105,6 +117,14 @@ class ControlsFixture:
                 "controlState": self.records[LAMP]["s"],
                 "controlBrightness": self.records[LAMP]["a"]["brightness"],
                 "controlReadings": {entity: self.records[entity] for entity in (LAMP, SHADE, THERMOSTAT, LOCK, GARAGE, FAN, MEDIA)}}
+
+    def context(self, entity: str) -> str:
+        """What HA gives a report: the context of the device's last call, and after 5 s one of its own."""
+        context, at = self.called.get(entity, ("", -math.inf))
+        if time.monotonic() - at <= CONTEXT_LIFE:
+            return context
+        self.own += 1
+        return f"synthetic-own-{self.own}"
 
     @staticmethod
     def match_scope(ids: object, views: dict) -> list[str]:
@@ -125,7 +145,7 @@ class ControlsFixture:
             SHADE: ("cover", {"open_cover", "close_cover", "stop_cover"}),
             THERMOSTAT: ("climate", {"set_temperature"}),
             LOCK: ("lock", {"lock", "unlock"}),
-            GARAGE: ("cover", {"open_cover", "close_cover"}),
+            GARAGE: ("cover", {"open_cover", "close_cover", "stop_cover"}),
             FAN: ("fan", {"turn_off", "set_percentage"}),
             MEDIA: ("media_player", {"media_play", "media_pause", "volume_set"}),
         }
@@ -153,13 +173,43 @@ class ControlsFixture:
             raise AssertionError("service requires exact data")
         context = f"synthetic-controls-{len(self.calls) + 1}"
         self.calls.append(dict(msg))
-        self.pending.append({"call": dict(msg), "context": context})
-        await ws.send(json.dumps({"type": "result", "id": msg["id"], "success": True,
-                                  "result": {"context": {"id": context}}}))
+        self.called[entity] = context, time.monotonic()
+        if self.refuse:
+            self.refuse = False
+            await ws.send(json.dumps({"type": "result", "id": msg["id"], "success": False,
+                                      "error": {"code": "home_assistant_error", "message": "synthetic"}}))
+        else:
+            self.pending.append({"call": dict(msg)})
+            await ws.send(json.dumps({"type": "result", "id": msg["id"], "success": True,
+                                      "result": {"context": {"id": context}}}))
         self.observed.set()
 
     async def command(self, args: list[str], active: dict) -> dict:
-        assert args and args[0] in ("stats", "wait", "confirm")
+        assert args and args[0] in ("stats", "wait", "confirm", "door", "lock", "refuse", "settled", "forget")
+        if args[0] == "forget":
+            self.called.clear()  # as if every call were more than 5 s ago
+        if args[0] == "refuse":
+            self.refuse = True  # the next call fails
+        if args[0] == "settled":
+            # The lock was already there, so HA has nothing to report after its yes.
+            assert self.pending.pop()["call"]["service"] == self.records[LOCK]["s"].removesuffix("ed")
+        if args[0] in ("door", "lock"):
+            # They report on their own: `door opening 35`, `lock unlocked`. HA sends only what changed.
+            entity = GARAGE if args[0] == "door" else LOCK
+            record = self.records[entity]
+            seen = {"s": args[1], "a": {"current_position": int(args[2])} if entity == GARAGE else {}}
+            if args[1] in ("open", "closed") and record["s"] in ("opening", "closing") and len(self.pending) == 1 and (
+                self.pending[0]["call"]["service"] in ("open_cover", "close_cover")
+            ):
+                self.pending.pop()  # The door gets there by itself. That answers its command.
+            change: dict = {"c": self.context(entity)}
+            if record["s"] != seen["s"]:
+                change["s"] = record["s"] = seen["s"]
+            if not seen["a"].items() <= record["a"].items():
+                change["a"] = seen["a"]
+                record["a"].update(seen["a"])
+            if len(change) > 1:
+                await self.deliver(active, entity, change)
         if args[0] == "wait":
             expected = int(args[1])
             async with asyncio.timeout(5):
@@ -167,6 +217,9 @@ class ControlsFixture:
                     self.observed.clear()
                     await self.observed.wait()
         if args[0] == "confirm":
+            if len(self.pending) == 2 and self.pending[1]["call"]["service"] == "stop_cover":
+                # The motion it ends gets no answer of its own.
+                assert self.pending.pop(0)["call"]["target"] == self.pending[0]["call"]["target"]
             assert len(self.pending) == 1
             pending = self.pending.pop(0)
             call = pending["call"]
@@ -177,15 +230,23 @@ class ControlsFixture:
                 "stop_cover": "open", "set_temperature": "heat", "lock": "locked", "unlock": "unlocked",
                 "set_percentage": "on", "media_play": "playing", "media_pause": "paused",
             }.get(call["service"], record["s"])
+            if len(args) > 1:
+                # `confirm closed`: the door got there before its Stop did.
+                assert call["service"] == "stop_cover" and args[1] in ("open", "closed")
+                record["s"] = args[1]
             record["a"].update(call.get("service_data", {}))
             if entity in (SHADE, GARAGE) and call["service"] != "stop_cover":
                 record["a"]["current_position"] = 100 if record["s"] == "open" else 0
-            change = {"s": record["s"], "a": dict(record["a"]), "c": pending["context"]}
-            delivered = 0
-            for (ws, mid), ids in list(active.items()):
-                if entity in ids:
-                    await ws.send(json.dumps({"type": "event", "id": mid,
-                                              "event": {"c": {entity: {"+": change}}}}))
-                    delivered += 1
-            assert delivered > 0
+            change = {"s": record["s"], "a": dict(record["a"]), "c": self.context(entity)}
+            assert await self.deliver(active, entity, change) > 0
         return self.stats()
+
+    @staticmethod
+    async def deliver(active: dict, entity: str, change: dict) -> int:
+        delivered = 0
+        for (ws, mid), ids in list(active.items()):
+            if entity in ids:
+                await ws.send(json.dumps({"type": "event", "id": mid,
+                                          "event": {"c": {entity: {"+": change}}}}))
+                delivered += 1
+        return delivered

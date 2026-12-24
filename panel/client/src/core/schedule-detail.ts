@@ -1,18 +1,6 @@
 import { civilTime, civilToday, longWeekday, utcFormat } from './civil.ts'
 import { shiftDate } from './school-view.ts'
-import type { Entry, RotationClass } from './view-model.ts'
-
-// Match PowerSchool period_sort_key. Stable sorting keeps ties and unknown
-// codes in first-seen order, even when different days skip different periods.
-function periodRank(period: string): number {
-  const token = period.toUpperCase()
-  if (token === 'ADV') return -1
-  if (/^\d*PA$/.test(token)) return 6
-  const block = /^\d*B(\d+)$/.exec(token)
-  if (!block) return Number.MAX_SAFE_INTEGER
-  const number = Number(block[1])
-  return number <= 5 ? number : number + 1
-}
+import type { Entry, SchoolClass } from './view-model.ts'
 
 const nextDate = utcFormat({ weekday: 'short', month: 'short', day: 'numeric' })
 
@@ -40,26 +28,14 @@ export function rotationMatrix(entry: Entry, now: number) {
       : next < (shiftDate(today, 7) ?? '') ? longWeekday.format(civilTime(next) ?? 0) : nextDate.format(civilTime(next) ?? 0)
     : ''
 
-  const codes = new Set<string>()
-  const legend = new Map<string, RotationClass>()
-  const columns = cycle.days.map((blocks, index) => {
+  const legend = new Map<string, SchoolClass>()
+  const columns = cycle.days.map((classes, index) => {
     const day = index + 1
-    const tag = day === current ? 'Today' : next && day === dated.get(next) ? nextLabel : ''
-    const cells = new Map<string, RotationClass[]>()
-    for (const block of blocks) {
-      const { period, icon, name } = block
-      codes.add(period)
-      cells.set(period, [...(cells.get(period) ?? []), block])
-      legend.set(`${icon}|${name}`, block)
+    for (const item of classes) {
+      const key = item.icon + item.name
+      if (!legend.get(key)?.course) legend.set(key, item)
     }
-    return { day, tag, cells }
+    return { day, tag: day === current ? 'Today' : next && day === dated.get(next) ? nextLabel : '', classes }
   })
-  const periods = [...codes].sort((a, b) => periodRank(a) - periodRank(b))
-  return { columns, periods, legend: [...legend.values()], partial: cycle.status === 'partial' }
-}
-
-/** Keep the optional note and any unstructured text intact. Split only the gateway's prefixes. */
-export function classLine(line: string) {
-  const prefix = /^(?:Period [A-Za-z0-9]{1,16} · )?(?:\d{1,2}:\d{2}(?: AM)?–\d{1,2}:\d{2} [AP]M · )?/.exec(line)?.[0] ?? ''
-  return { prefix, name: line.slice(prefix.length) }
+  return { columns, legend: [...legend.values()], partial: cycle.status === 'partial' }
 }

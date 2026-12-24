@@ -44,6 +44,13 @@ export interface VersionOptions {
   retryCapMs?: number
 }
 
+/** Holds a reload back while something is open, but only so long after it opened. */
+export function heldFor(open: Readable<unknown>, ms: number): () => boolean {
+  let since = -Infinity
+  open.subscribe(value => { since = value ? Date.now() : -Infinity })
+  return () => Date.now() - since < ms
+}
+
 const VERSION_PATTERN = /^[\w.+-]{1,64}$/
 
 export function parseVersion(body: unknown): string | null {
@@ -120,7 +127,7 @@ export class VersionWatcher {
 
   readonly #store
   private readonly options: Required<VersionOptions>
-  readonly #startedAt: number
+  #startedAt: number
   #lastActivityAt: number
   private timer: ReturnType<typeof setTimeout> | null = null
   #running = false
@@ -184,6 +191,16 @@ export class VersionWatcher {
     clearTimeout(this.timer)
     this.timer = null
     void this.#poll()
+  }
+
+  /** Call when someone asks for a missing file again. Only a new page has it, so that is due at once, as for a new fault. */
+  again(): void {
+    if (!this.#broken) return
+    const { brokenIdleMs, now } = this.options
+    this.#startedAt = -Infinity
+    this.#lastActivityAt = now() - brokenIdleMs
+    this.#broken = false
+    this.fileFailed()
   }
 
   private schedule(run: () => void, delay: number): void {

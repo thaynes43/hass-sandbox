@@ -76,7 +76,10 @@ left out, not guessed.
 - **Access** depends on the current Home session. Viewers can browse dates
   and see event titles, times and recurrence. Only authorized controllers
   can receive locations, notes and editing options. Each calendar and
-  event determines which actions are available. See the
+  event determines which actions are available. When a change is refused or
+  not seen in the calendar yet, the form stays open with everything typed and a
+  line says why. It promises that another try only checks when the gateway said
+  so. Leaving the form reads the dates again. See the
   [gateway rules](../gateway/README.md#calendar-browsing-and-editing).
 
 The panel counts only reported events. An unavailable calendar may have
@@ -110,12 +113,14 @@ additional events. All test events are made up.
   On authorized displays the detail offers showtimes when available.
   Opening a film leaves its saved preferences unchanged.
 - Cameras opens a full-screen 3×3 wall. Location names sit over the picture.
-  With wall playback enabled, all nine feeds play as a single muted video.
+  With wall playback enabled, all nine feeds play as a single silent video.
   Tap a tile for that camera’s full frame. Back or Escape restores the wall,
   and the Home icon closes it. If the stream cannot start, **Snapshots**
   identifies the fallback grid. On installations with only selected video
   enabled, tap **Play live** in an enlarged view. Hiding the view stops media.
-  The wall closes after two minutes without pointer or focus activity.
+  The wall and an enlarged camera stay on screen until someone closes them. A feed that
+  stops is opened again by itself, first after two seconds and in the end once a minute.
+  A camera that carries sound opens muted and offers **Unmute**. The next one is muted again.
   See [runtime settings](../runtime/README.md#home-cameras).
 - Notifications follows the active message on Home. Swipe, tap Previous or Next,
   or press the arrow keys to read another one, and Pause to stay on it. On a
@@ -151,14 +156,34 @@ additional events. All test events are made up.
 - Garage Doors shows each door's reported state in a fixed position. Tap
   the card to watch the garage and see the doors together. The marked
   garage camera starts automatically when live video is enabled, even
-  with the nine-camera wall disabled. **Pause video** leaves the door
+  with the nine-camera wall disabled. **Enlarge** grows the running picture over the
+  whole screen, and Back or Escape returns to the doors. **Pause video** leaves the door
   controls alone. The viewer labels stills separately from live video.
-  If the connection drops, reopen Garage after recovery to start a fresh
-  viewing session.
+  If the connection drops, the sheet closes. Reopened before the connection is
+  back, it stays, and the keys and a fresh viewing session come with the new one.
 - On a control display, confirm a door or lock action to start feedback
   on that button. Its pulse starts before the first sensor update. The
   reported position or lock state only changes with Home Assistant.
-  **Stop** is available with a separate grant once the door reports motion.
+  A garage door asks on a line above its keys, which otherwise says how far it is open
+  or since when. **Confirm** is always in the same spot there, where no key ever is, and
+  the whole row of keys becomes **Cancel**. So no tap that was meant for a key can start
+  a door. **Confirm** for **Open** and **Close** takes no tap for 0.4 seconds after the
+  question appears, nor until a finger that is there by then has left it that long.
+  Nothing moves when a question comes or goes.
+  A new reading takes the question back. **Stop** is available with a separate
+  grant once the door reports motion. Its question stays open while that door
+  keeps moving, for the same ten seconds, and **Confirm** stops the door
+  wherever it is by then. It closes when the door comes to rest or the
+  connection changes.
+  When a question ends by itself, or a report changes the keys, **Open**,
+  **Close**, **Lock** and **Unlock** take no tap until that door or lock has had
+  none for 1.5 seconds. A late tap can therefore not start it again. **Stop**
+  never waits.
+  A lock that is jammed or unknown, or whose last request failed, offers both
+  **Lock** and **Unlock**, as often as it takes. Here **Confirm** takes the place of
+  the key that was pressed and **Cancel** that of the other one, so a place only ever
+  confirms its own key. **Confirm** takes a tap a second after the last finger has left
+  the row, and looks quiet until then. A lock that Home Assistant cannot reach offers neither and says so.
   Reduced motion keeps the progress indication without the pulse.
 - Climate groups readings by thermostat. It shows the current temperature,
   mode, activity, humidity and the reported target or heat and cool range.
@@ -181,29 +206,68 @@ additional events. All test events are made up.
   size scrolls. The heading says which day the menu is for: today,
   tomorrow, or the next listed one. On a day off it says **No school today**
   and shows the first menu after the break. Tap Lunch
-  for the Monday-to-Friday comparison, then a school for its published
-  months and a date for the full menu. Warnings identify stale menus and
+  for the Monday-to-Friday comparison, and turn it to any week with a menu.
+  Every published school has a tab with its months, also one that is not
+  selected. Tap a date for the full menu. Warnings identify stale menus and
   missing schools. If the full menus are unavailable, the detail can still
-  show the seven-day rows.
+  show the seven-day rows. On a control display a school's page can also load
+  the menu before or after the published one, and **Settings** chooses the
+  schools. Both change every display. A menu can take a while: the buttons
+  stay in place and grey, first with **Loading menu…** and then with a line
+  that it is still on its way. After 30 seconds without one they come back
+  with a line that says so. The menu opens by itself when it comes, also after
+  that, unless the person has gone to another month. A tap is sent once, and
+  only a refused read or a lost connection takes the controls away.
 - Schedule shows today and the next school day with their dates. An amber
   clock marks an early release or a delay. On a day off the first row gives
   the calendar's reason, such as a holiday. **Schedule is not updating** or
   **School lunch is not updating** means the source failed; a day off never
-  uses those words. Tap it for the six-day rotation by period. Choose a
-  date to see that day's note, classes and reported times. **Rotation**
-  returns to the grid. A partial report carries a warning.
+  uses those words. Tap it for the six-day rotation: its rows are the periods
+  of the day from 1. On a display with controls each class has its teacher and
+  room, and the line above names the school. Lunch and
+  Advisory, which the card leaves out, are muted. The legend gives the full
+  course names, and the line above says when the schedule was last updated and
+  whether both of its sources answered. Choose a date to see that day's note,
+  classes and reported times. **Rotation** returns to the grid. A partial
+  report carries a warning.
 - Health on Home lists every dependency and check, faults first with how
   long they have failed, and rings the card in the color of the worst one.
+  A dependency that is well shows its own sign, such as a cloud.
   The 1280 x 720 display keeps every fault and counts the healthy checks it
   leaves out. In a half-width place the card says only **All OK**, how many
   are failing, or **Unknown** when a check or the heartbeat is missing. The sheet shows the heartbeat age and groups checks that need attention.
   Tap a checker or dependency to see its reported status, last check time,
-  passing count and individual results. The publisher may provide only
+  passing count and individual results, with the names and readings of the
+  house. The publisher may provide only
   counts for large groups. **Back to checks** returns to the list. A stale
   heartbeat or lost connection clears the results, including passing counts.
-  Alert history shows up to 20 recent transitions across the published
-  checks. The list identifies muted alerts and a check can report when
-  its mute ends. Rechecks, paging changes and repairs stay in Home Assistant.
+  **Alert history** has the newest 20 changes and notes across the published
+  checks, each with a sign, and says how many there are. A display without
+  controls sees **Note hidden** in place of what somebody wrote. The list
+  identifies muted alerts and a check can report when its mute ends. A control display has the buttons of the Home Assistant
+  sheet: **Force Re-check** for every check, **Mute 1d**, **Mute 7d**,
+  **Mute** and **Unmute** in a check, and **Clear Alert History**, which
+  takes a second tap. Each is sent once. What the sheet shows afterwards is
+  the controller's own report, so a change that never happened never looks
+  done. If a tap did not do what it says, a line in the place of the
+  heartbeat gives the reason for eight seconds. A viewer sees the same
+  readings without buttons.
+  Where the gateway allows repairs, a check that its controller can repair
+  also has **Repair**, which takes a second tap that names what it restarts,
+  the **Auto-repair** switch and its delay. The controller counts from the
+  start of an outage, so on a check that is not OK, turning auto-repair on or
+  shortening its delay can start the repair at the next check. That takes a
+  second tap, after a line that says so and names the device. A pending repair
+  shows its countdown and a one-tap **Cancel** on every page of the sheet. A
+  Cancel that arrives after the start says that it is too late. A Cancel only
+  puts the repair off: the next failed check starts a new countdown, and the
+  sheet says so. The delay can
+  be stepped or chosen from a list, and the **Auto-repair** switch takes the
+  one on the screen with it. A repair in progress and one that failed say so
+  in the controller's words, with the time of the next try and a line for each
+  fan, and a failed one has a sign of its own in the list. After a new
+  connection the sheet asks the gateway again what it may do. The buttons come
+  back by themselves, and no tap from before is sent.
 
 A sheet with a layout of its own loads that layout when it opens. Until
 then it shows only its header, or for Board, Movies, Cameras and Photos a
@@ -321,7 +385,11 @@ whole room shows at once. A room that cannot fit scrolls by whole rows and says
 fill. As on the original dashboard, tap a light, fan or switch by its name to
 switch it, and tap its icon to open details. The original wires one tile the
 other way round, and the gateway marks it with `iconSwitch`. Slide across a
-dimmable light or fan and release to set the level. Hold for details. The tile
+dimmable light or fan and release to set the level. New readings leave a slide
+alone, on a tile and in the details: a shade moves and a light fades under the
+finger, and the release still sends the chosen value once. If the link, the
+grant or the device goes meanwhile, nothing is sent and the tile or sheet says
+"Not sent" and why, for 5 s. Hold for details. The tile
 shows the press at once and what was asked for until the device answers. A
 second tap within 0.7 s does nothing, so a double tap cannot undo itself. With
 nothing to switch, such as on a viewer display or an unavailable device, the
@@ -344,7 +412,13 @@ Rooms without matching facts keep their summary of available readings.
 Rooms and details slide up from the bottom and leave a shaded margin at
 the top and sides. Drag down from the handle or empty, non-scrolling space,
 tap the margin or × Close, or press Escape to dismiss one layer. Closing a nested
-detail preserves room scroll and focus. The shade behind a sheet follows it. The header and room dock stay inactive
+detail preserves room scroll and focus. A swipe that has started closes: from the
+release the sheet goes on at the speed of the finger and leaves within 300 ms. It
+returns only when the finger goes back up, moves further to the side than down,
+or rests near the start before it lifts. While a field for words
+is open, or a form holds changes that are not saved (`data-unsaved`), a swipe
+starts at the handle only, so nothing typed is lost. Every other way out uses the same motion. Nothing is taken away, and no
+address changes, before the sheet is gone. The shade behind a sheet follows it. The header and room dock stay inactive
 behind a sheet. For its first 350 ms a sheet or room takes no press, so the
 second tap of a double tap neither closes it nor moves a control in it. Reduced motion skips the slide. CCTV keeps its full-screen wall.
 The gateway serves one view at a time.
@@ -366,7 +440,8 @@ first failure, "The panel cannot reach the house" after it, and "This display
 is not signed in" when the gateway closed the socket with 1008, 4401 or 4403.
 Retries continue in every state. A refused HTTP upgrade reaches a browser as
 close code 1006. The client checks `HEAD /session` on that failure. A 401
-clears held readings. An unreachable server leaves the stale warning in place.
+clears held readings. An unreachable server, an error or a page from a proxy
+leaves the stale warning in place.
 An unsigned first visit opens the activation form. While values are on screen but may be
 old, the header says so and the last values stay: while reconnecting, while
 Home Assistant is not answering, and while a full model is awaited after it
@@ -385,7 +460,7 @@ shows the pane and none of the earlier readings.
 | `entry-<key>-power` | The part of a device tile that switches it, normally the name. |
 | `entry-<key>-<control>` | A button on a tile: `shade_open`, `shade_stop`, `shade_close`, `tilt_open`, `open`, `privacy`, `close`, `playback` or `volume`. |
 | `detail`, `detail-<key>`, `back`, `group-<group>-detail` | The detail sheet, its entries, Back, and a room bank's heading. |
-| `device-detail` (with `data-kind`), `device-power`, `device-level`, `device-warmth`, `device-hue`, `device-position`, `device-tilt`, `device-volume` | One room device's sheet and its controls. A slider shows only where the device reports it and this display may set it. |
+| `device-detail` (with `data-kind`), `device-power`, `device-level`, `device-warmth`, `device-hue`, `device-position`, `device-tilt`, `device-volume` | One room device's sheet and its controls. A slider shows only where the device reports it and this display may set it. A shade on its way takes any position, also the one it is passing. Tilt is grey with "Close the shade to tilt" unless the shade reports position 0, or a tilt above 0 while it stands still. |
 | `arrange`, `arrange-bar`, `arrange-undo`, `arrange-reset` | Arrange mode. Cards carry `data-arr` (`movable`, `picked`, `fixed`). |
 | `panel-state` (with `data-state`), `stale-banner` | `connecting`, `offline` or `unauthorized`, and the header notice. |
 | `clock`, `date`, `room-count`, `room-scroll` | Header clock and room details. |
@@ -469,7 +544,7 @@ unknown `type` or fails a field check is dropped and counted (Diagnostics,
 
 | Frame | When |
 | --- | --- |
-| `{"type":"hello","version":1,"viewId":"home","requestId"}` | First frame on every connection. `viewId` is always `home`. |
+| `{"type":"hello","version":1,"viewId":"home","requestId","build"}` | First frame on every connection. `viewId` is always `home`. `build` is the version of the running page, which the gateway writes to its log. After a close with 4400 it is left out, because a gateway from before this field refuses it. |
 | `{"type":"view","viewId","requestId"}` | On navigation to a route with a gateway view, on a diff gap, and straight after `hello` when the current route's view is not `home`. A new request ID every time. Navigating to the view already requested sends nothing. |
 | `{"type":"command","requestId","epoch","actionId","args"}` | At the tap, only while controls are enabled. `epoch` is the active epoch. Never queued, retried or replayed. |
 | `{"type":"heartbeat","id","available"}` | Echo of each gateway heartbeat with the same `id` and `available`. |
@@ -531,13 +606,20 @@ for the epoch they were sent in.
 
 **Liveness and reconnect.** Any valid frame counts as liveness. Eight seconds
 without one marks the session stale, closes the socket and reconnects; the
-banner shows at once. A connect or view request with no accepted snapshot
-within five seconds is abandoned the same way. Retries wait 250 ms, doubling to
-a cap of 2 s; jitter only shortens the wait. Retries continue without any
-browser event. `online`, `pageshow` and becoming visible retry immediately,
-and replace an open socket whose liveness is overdue. One socket exists at a
-time and frames from an earlier socket are ignored. While stale the last model
-stays on screen with controls disabled.
+banner shows at once. A connect or view request with no accepted snapshot within
+five seconds is abandoned the same way. Retries wait 250 ms, doubling to a cap
+of 2 s; jitter only shortens the wait, and only for the first 40 attempts, about
+a minute. Retries continue without any browser event. `online`, `pageshow`,
+becoming visible and a touch retry immediately, and replace an open socket whose
+liveness is overdue. The first attempt of a page is a socket. After a refused
+one, `HEAD /session` decides: a 204 lets the next attempt open a socket, and
+after any other answer or a failed request the next attempt asks again first.
+Chromium holds new sockets back by up to five seconds after a row of failed
+ones, even once the link is back, and does not hold plain requests. A request
+without an answer within 1.5 s (`ASK_MS`) means a silent link, and the next
+attempt opens a socket: Chromium would give the next request the same unanswered
+connection. One socket exists at a time and frames from an earlier socket are
+ignored. While stale the last model stays on screen with controls disabled.
 
 **Builds and permissions.** The default shell uses `ReadOnlyPanelSession`.
 The controls build uses `HomePanelSession`, which keeps the current view's
@@ -612,9 +694,15 @@ is not seen, because the browser reports it as delivered.
 
 Until then the view says that it could not load. Rolldown moves the failure
 handler of an `import()` to a place where a missing style file never reaches it;
-`failuresOutside` in `vite.config.ts` moves it back, for every view. A room that
-could not load shows its message in the middle of the screen. "Try again" loads
-it again, and a pull down on the message or a tap beside it returns Home.
+`failuresOutside` in `vite.config.ts` moves it back, for every view. A room says
+so in the middle of the dimmed Home, and "Opening …" there when its file takes
+longer than a second. The new page opens the same room, so the room comes back by
+itself. "Try again" asks for that page at once, whatever the count says. "Back to
+Home", a pull down on the message and a tap beside it return Home.
+
+A page that a reload opened carries the target and the count in its address. When
+the next reload would have the same address, the page is loaded again in place:
+going to the address that is already open only follows its hash.
 
 ## Checks
 
@@ -746,44 +834,21 @@ the build fits.
 The controls build receives permissions only in an admitted, current snapshot. Entry actions
 require confirmation and a new snapshot invalidates existing gestures.
 
-The bundled Roboto retains the original character map, variable weight,
-kerning, standard ligatures and tabular figures. It was repacked with
-FontTools 4.69.1 from the original font at revision 7502090 using
-`--unicodes='*' --layout-features=kern,tnum,liga --no-hinting --flavor=woff2`.
-The face retains weights 400 through 800 for all
-characters. The weather value also uses 350 for digits, the minus sign,
-decimal punctuation and degree symbol. To rebuild from the previous subset,
-use the following FontTools step on the file from revision 2104af1.
-Its license is included in the image.
+The bundled Roboto is made by `scripts/make-font.py` from the Latin variable font
+of `@fontsource-variable/roboto` 5.3.1. The script holds the checksum of that file
+and the commands to run it. It makes the same bytes each time.
 
-```python
-from fontTools.ttLib import TTFont
-from fontTools.varLib.instancer import instantiateVariableFont
+- It keeps kerning, the standard ligatures and the weights 400 through 800. The
+  weather value also uses 350, for digits, the minus sign, decimal punctuation and
+  the degree symbol. The units and signs beside it keep a width of their own there.
+- It leaves out what a browser does not read: hinting, the table of widths `HVAR`
+  (`gvar` gives the same widths), the style list `STAT` and most names.
+- It leaves out 31 signs, such as `€`, `§` and `¿`. Neither the panel nor the Board
+  has them, and no text of the house did when this was made. When one does arrive,
+  the display's own font draws it. On the wall that is a Roboto too.
+- It draws on a grid of 1,024 steps in place of 2,048. No outline moves by more than
+  a thousandth of the text size, which is 0.06 px in the clock. All digits have one
+  width at every weight, as before.
 
-font = TTFont("original.woff2")
-instantiateVariableFont(font, {"wght": (350, 800)}, inplace=True)
-weather = {font.getBestCmap()[ord(c)] for c in "0123456789.-°,"}
-for glyph, deltas in font["gvar"].variations.items():
-    if glyph not in weather:
-        font["gvar"].variations[glyph] = [d for d in deltas if d.axes["wght"][1] >= 0]
-font["fvar"].instances = []
-font["name"].removeUnusedNames(font)
-font.save("Roboto.woff2")
-```
-
-A later step left out what a browser does not need: the table of widths `HVAR`,
-because `gvar` gives the same widths, the style list `STAT`, and every name but
-the family and the style. The units and signs beside the weather value take
-their own width at 350 along, so all text looks and measures the same.
-
-```python
-from fontTools.ttLib.tables.TupleVariation import TupleVariation
-
-light = {"wght": (-1.0, -1.0, 0.0)}
-for sign, width in {"F": 10, "C": -1, "K": 4, " ": -4, "\u2212": -1}.items():
-    deltas = font["gvar"].variations.setdefault(font.getBestCmap()[ord(sign)], [])
-    points = len(deltas[0].coordinates) - 4 if deltas else 0
-    deltas.append(TupleVariation(light, [None] * points + [(0, 0), (width, 0), (0, 0), (0, 0)]))
-del font["HVAR"], font["STAT"]
-font["name"].names = [name for name in font["name"].names if name.nameID in (1, 2)]
-```
+`tests/font.test.ts` checks that the font has every sign the panel itself writes.
+The license of the font is included in the image.

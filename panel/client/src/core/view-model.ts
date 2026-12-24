@@ -1,3 +1,5 @@
+import { LABELS } from './layout.ts'
+import { populatedShelves } from './movie-view.ts'
 import { isModel, type Model } from './protocol.ts'
 
 /**
@@ -10,7 +12,8 @@ export type AttributeValue = string | number | boolean
 
 export interface SchoolDay {
   menuLines?: string
-  classLines?: string
+  note?: string
+  classes?: readonly SchoolClass[]
   date: string
   title: string
   text: string
@@ -31,9 +34,11 @@ export interface LunchSchool {
   /** `unavailable` is a selected school with no usable report. */
   status: 'normal' | 'stale' | 'unavailable'
   days: readonly LunchDay[]
+  /** Not selected: its own tab only, never part of the week or of Home. */
+  other?: true
 }
 
-/** Every date the lunch sensor holds for the selected schools. The publisher chooses the target day. */
+/** Every date the lunch sensor holds for its schools. The publisher chooses the target day. */
 export interface LunchMenus {
   target: string
   schools: readonly LunchSchool[]
@@ -68,15 +73,25 @@ export interface GlanceDay {
   icons: readonly string[]
 }
 
-export interface RotationClass {
-  period: string
+export interface SchoolClass {
+  /** Its row in the rotation, from 1. */
+  period?: string
   name: string
   icon: string
+  /** Teacher and room. */
+  who?: string
+  /** Lunch and Advisory, which the Home card leaves out. */
+  quiet?: true
+  /** The full name where `name` is short for it. */
+  course?: string
+  /** On a dated class only. */
+  time?: string
 }
 
 export interface ScheduleCycle {
   status: 'normal' | 'partial'
-  days: readonly (readonly RotationClass[])[]
+  periods: number
+  days: readonly (readonly SchoolClass[])[]
 }
 
 export interface ForecastDay {
@@ -125,7 +140,7 @@ export interface Countdown {
 }
 
 export interface Entry {
-  /** A room row as the gateway sent it. The room's own files check any other field before they use it. */
+  /** The row as the gateway sent it. A room's own files check any other field before they use it. */
   raw?: Model
   /** The gateway selects and names room readings. Neither field supplies a value. */
   glanceLabel?: string
@@ -167,15 +182,17 @@ export interface Entry {
   /** Today and the next rotation, in that order. Only on a Schedule sensor that has a reading. */
   scheduleGlance?: readonly GlanceDay[]
   schoolCard?: SchoolCard
-  /** The rows of the Lunch and Schedule sheets as sent. `school-wire.ts` reads them when a sheet opens. */
-  school?: Model
   scheduleCycle?: ScheduleCycle
+  /** When the publisher of a school sheet last wrote, in words. */
+  schoolUpdated?: string
   /** The Board's display: 132 cells in row order. A cell is a character as written, or a to h for a colour. */
   boardFrame?: string
-  /** The controller can report its schedule even while there is no current frame. */
-  hasBoardStatus?: true
-  /** Set while the Board sleeps: when it wakes, in words. */
-  boardSleep?: string
+  /** What the controller says of itself and its schedule, even while there is no current frame. */
+  boardStatus?: Model
+  /** The photo fetcher's last and next run, and how many photos the last one brought. */
+  lastFetch?: string
+  nextFetch?: string
+  lastFetchCount?: number
   key: string
   label: string
   group: string
@@ -184,80 +201,17 @@ export interface Entry {
   state: string | null
   attributes: Readonly<Record<string, AttributeValue>>
   /** The sole typed datetime in Home's Health group. Assigned on the view, outside the parse cache. */
-  healthHeartbeat?: true
+  healthHeartbeat?: boolean
   /** Validated by the on-demand Health view before any result is shown. */
   healthReport?: unknown
 }
 
-export const ROOM_GROUPS: readonly (readonly [id: string, label: string])[] = [
-  ['lights', 'Lights'],
-  ['switches', 'Switches'],
-  ['climate', 'Climate'],
-  ['sensors', 'Sensors'],
-  ['covers', 'Covers'],
-  ['media', 'Media'],
-  ['doors', 'Doors'],
-  ['fans', 'Fans'],
-  ['scenes', 'Scenes'],
-]
-
-export const HOME_GROUP_IDS: readonly string[] = [
-  'weather',
-  'music',
-  'notifications',
-  'garage',
-  'locks',
-  'cameras',
-  'climate',
-  'countdown',
-  'timers',
-  'lunch',
-  'schedule',
-  'board',
-  'calendar',
-  'movies',
-  'photos',
-  'health',
-]
-
 /** The attributes a reading may carry. `attribute-rows.ts` names them for the details. */
-const ATTRIBUTES = [
-  'unit_of_measurement', 'temperature', 'current_temperature', 'target_temp_low', 'target_temp_high',
-  'current_humidity', 'humidity', 'brightness', 'percentage', 'percentage_step', 'current_position',
-  'media_title', 'media_artist', 'volume_level', 'message', 'start_time', 'end_time', 'remaining',
-  'finishes_at', 'last_changed', 'duration', 'device_class', 'hvac_action',
-] as const
-export type AttributeName = (typeof ATTRIBUTES)[number]
-
-const KEY_PATTERN = /^[a-z][a-z0-9_]{0,39}$/
-const MAX_TEXT = 512
-
-export function isText(value: unknown, max = MAX_TEXT): value is string {
-  return typeof value === 'string' && value.length <= max
-}
-
-function isRevision(value: unknown): value is string {
-  return typeof value === 'string' && /^[a-f0-9]{24}$/.test(value)
-}
-
-/** Keep the publisher's text even when the image revision is absent or malformed. */
-export function rowArt(art: unknown) {
-  return isRevision(art) ? { art } : {}
-}
-
-export const isLine = (value: unknown, max: number): value is string => isText(value, max) && !!value.trim() && !NOT_PLAIN.test(value)
-
-// Not plain text: control and layout characters and lone surrogates.
-export const NOT_PLAIN = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/u
-
-const texts = (row: Model, ...names: string[]) => names.every((name) => isText(row[name], 65536))
-
-/** A card is drawn whole or not at all. Without one the summary shows. */
-function isSchoolCard(card: unknown): card is SchoolCard {
-  return isModel(card) && texts(card, 'today', 'when', 'title', 'flag', 'note') && Array.isArray(card.rows) &&
-    card.rows.every((row) => isModel(row) && texts(row, 'when', 'title', 'text') && (row.day === null || whole(row.day, 1, 6)) &&
-      Array.isArray(row.icons) && row.icons.every((icon) => isText(icon, 24)))
-}
+export type AttributeName =
+  'unit_of_measurement' | 'temperature' | 'current_temperature' | 'target_temp_low' | 'target_temp_high' |
+  'current_humidity' | 'humidity' | 'brightness' | 'percentage' | 'percentage_step' | 'current_position' |
+  'media_title' | 'media_artist' | 'volume_level' | 'message' | 'start_time' | 'end_time' | 'remaining' |
+  'finishes_at' | 'last_changed' | 'duration' | 'device_class' | 'hvac_action'
 
 /** Home Assistant's weather conditions and their names. The gateway sends no other one in a forecast. */
 export const CONDITIONS: ReadonlyMap<string, string> = new Map([
@@ -280,240 +234,53 @@ export const CONDITIONS: ReadonlyMap<string, string> = new Map([
 ])
 
 /** Weather measurements share the scale supplied by their own source. Never convert or infer it. */
-export function temperatureUnit(attributes: Readonly<Record<string, unknown>>): string | null {
-  for (const unit of [attributes.temperature_unit, attributes.unit_of_measurement]) {
-    if (isText(unit) && /^(?:°[CF]|K)$/.test(unit.trim())) return unit.trim()
-  }
-  return null
+export function temperatureUnit({ unit_of_measurement: unit }: Readonly<Record<string, unknown>>): string | null {
+  return typeof unit === 'string' && /^(°[CF]|K)$/.test(unit) ? unit : null
 }
 
-function bounded(value: unknown, min: number, max: number): value is number | null {
-  return value === null || (typeof value === 'number' && value >= min && value <= max)
+/** The groups of a room that have no place on Home, and the countdown, which stands in for the timers there. */
+const OTHERS = new Set(['countdown', 'lights', 'switches', 'sensors', 'covers', 'media', 'doors', 'fans', 'scenes'])
+
+/** What every row has, by example. */
+const ROW = { label: '', group: '', kind: '', attributes: {} }
+
+/** The parts of a row that Home draws without a look of its own, by example: a text, a list of rows with their texts. */
+const PARTS: Model = {
+  forecast: [{ date: '' }],
+  notices: [{ text: '' }],
+  countdowns: [{ title: '', text: '', target: '' }],
+  schoolCard: { rows: [{ when: '', title: '', text: '', icons: [''] }] },
+  boardFrame: '',
+  boardStatus: {},
 }
 
-function dailyForecast(raw: unknown): ForecastDay[] | undefined {
-  if (!Array.isArray(raw) || !raw.length || raw.length > 7) return
-  const days: ForecastDay[] = []
-  let previous = ''
-  for (const row of raw) {
-    if (!isModel(row)) return
-    const { date, condition, high, low, precipitation, amount } = row
-    if (!isText(date, 10) || calendarInstant(date) === null || date <= previous) return
-    if (condition !== null && (!isText(condition, 24) || !CONDITIONS.has(condition))) return
-    if (!bounded(high, -1000, 1000) || !bounded(low, -1000, 1000) || !bounded(precipitation, 0, 100)) return
-    days.push({ date, condition: condition ?? '', high, low, precipitation, ...(isText(amount, 12) && { amount }) })
-    previous = date
-  }
-  return days
-}
+const like = (value: unknown, part: unknown): boolean => Array.isArray(part)
+  ? Array.isArray(value) && value.every((item) => like(item, part[0]))
+  : isModel(part) ? isModel(value) && Object.keys(part).every((name) => like(value[name], part[name]))
+  : typeof value === 'string'
 
-export const whole = (value: unknown, min: number, max: number): value is number =>
-  Number.isInteger(value) && (value as number) >= min && (value as number) <= max
-
-/** Only well-formed metadata. A bad value is left out and never costs the notice its text. */
-export function noticeMeta(row: Record<string, unknown>): NoticeMeta {
-  const { priority, createdAt, expiresAt } = row
-  return {
-    ...(whole(priority, 0, 100) && { priority }),
-    ...(whole(createdAt, 1, 4_102_444_800) && whole(expiresAt, createdAt, 4_102_444_800) && { createdAt, expiresAt }),
+/**
+ * One item of a view under its key. The gateway sends every field under the name it has here,
+ * and only when it is whole, bounded and safe to show (its wire tests hold that), so no value is
+ * checked a second time. Only the shape is, because a row that cannot be drawn would take its card along.
+ * The key is, because it becomes a part of addresses.
+ */
+export function parseEntry(key: string, raw: unknown): Entry | null {
+  if (!/^[a-z][a-z0-9_]{0,39}$/.test(key) || !like(raw, ROW)) return null
+  const entry = { ...raw as Model, key, raw } as Entry & Model
+  // A reading that Home Assistant itself calls unknown has no state of its own.
+  if (entry.unknown) entry.state = 'unknown'
+  if (!(LABELS.has(entry.group) || OTHERS.has(entry.group)) || (entry.state !== null && typeof entry.state !== 'string')) return null
+  // A part of another shape is left out, and the reading stays.
+  for (const name in PARTS) if (name in entry && !like(entry[name], PARTS[name])) delete entry[name]
+  try {
+    // One that cannot be put into words after all is left out here and costs no other row its place.
+    describe(entry, 0)
+    populatedShelves([entry])
+    return entry
+  } catch {
+    return null
   }
-}
-
-export const MAX_ROTATION = 32
-
-/** A faulty feed keeps its summary. Never admit part of a list or two active rows. */
-function rotation<T extends { active: boolean }>(raw: unknown, read: (row: Model) => T | undefined): T[] | undefined {
-  if (!Array.isArray(raw) || !raw.length || raw.length > MAX_ROTATION) return
-  const rows: T[] = []
-  let current = false
-  for (const item of raw) {
-    if (!isModel(item)) return
-    const row = read(item)
-    if (!row || (row.active && current)) return
-    current ||= row.active
-    rows.push(row)
-  }
-  return rows
-}
-
-function readNotice(row: Model): Notice | undefined {
-  const { text, active } = row
-  if (isText(text) && text.trim() && typeof active === 'boolean') {
-    return { text, active, ...noticeMeta(row), ...rowArt(row.art) }
-  }
-}
-
-/** The whole style or none of it. */
-function countdownStyle(raw: unknown): { style: CountdownStyle } | undefined {
-  if (!isModel(raw)) return
-  const { size, titleSize, position, titlePosition, color, shadow } = raw
-  if (!whole(size, 20, 80) || !whole(titleSize, 10, 40) || !whole(position, 0, 100) || typeof shadow !== 'boolean' ||
-    !isText(color, 7) || !/^#[0-9a-f]{6}$/.test(color)) return
-  if (titlePosition === undefined) return { style: { size, titleSize, position, color, shadow } }
-  if (whole(titlePosition, 0, 100)) return { style: { size, titleSize, position, titlePosition, color, shadow } }
-}
-
-/** Copy only approved countdown fields. The optional subtitle, style and art may fail independently. */
-export function readCountdown(row: Model): Countdown | undefined {
-  const { title, text, target, active, subtitle } = row
-  if (!isText(title, 80) || !title.trim() || !isText(text, 40) || !text.trim() || typeof active !== 'boolean') return
-  if (!isText(target, 16) || (target && (target.length !== 16 || calendarInstant(target) === null))) return
-  return { title, text, target, active, ...(isText(subtitle, 120) && subtitle.trim() && { subtitle }), ...countdownStyle(row.style), ...rowArt(row.art) }
-}
-
-// Not a name to read: control and layout characters, slashes, markup, and dotted words such as hosts and entity IDs.
-const NOT_A_NAME = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069<>/\\]|&#?\w+;|\b[a-z_]\w*\.\w+\b|\b\w+_\w+\b/iu
-
-/** One entry, or null when any field is not exactly as the contract says. */
-export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string>, room = false): Entry | null {
-  if (!KEY_PATTERN.test(key) || !isModel(raw)) return null
-  const { label, group, kind, state, attributes } = raw
-  if (!isText(label, 120) || label === '' || !isText(group, 40) || !groups.has(group)) return null
-  if (!isText(kind, 40) || !(state === null || isText(state)) || !isModel(attributes)) return null
-  const clean: Record<string, AttributeValue> = {}
-  for (const name of ATTRIBUTES) {
-    const value = attributes[name]
-    if (isText(value) || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) {
-      clean[name] = value
-    }
-  }
-  if (group === 'calendar' && kind === 'calendar' && attributes.recurring === true) clean.recurring = true
-  if (group === 'weather' && kind === 'weather') {
-    const unit = temperatureUnit(attributes)
-    delete clean.unit_of_measurement
-    if (unit) clean.temperature_unit = unit
-    // The generic facts list otherwise repeats malformed measurements as raw text.
-    const humidity = numeric(clean.humidity)
-    if (humidity === null || humidity < 0 || humidity > 100) delete clean.humidity
-    if (numeric(clean.temperature) === null) delete clean.temperature
-  }
-  // Only a garage cover in a state of its own keeps a last change, and only as one exact UTC second.
-  // A real date reads back as it was written, so text a date parser would repair is dropped.
-  // Match the gateway range of 2000 through 2099.
-  const changed = clean.last_changed
-  if (
-    group !== 'garage' ||
-    kind !== 'cover' ||
-    !/^(open(ing)?|clos(ed|ing))$/.test(state ?? '') ||
-    typeof changed !== 'string' ||
-    !changed.startsWith('20') ||
-    new Date(changed).toJSON() !== changed.replace('Z', '.000Z')
-  ) {
-    delete clean.last_changed
-  }
-  const entry: Entry = { key, label, group, kind, state, attributes: clean }
-  if (room) entry.raw = raw
-  if (!room && group === 'health' && (kind === 'checker' || kind === 'dependency') && isModel(raw.healthReport)) {
-    entry.healthReport = raw.healthReport
-  }
-  const { roomOrder, roomSection } = raw
-  if (room && whole(roomOrder, 1, 128) &&
-      typeof roomSection === 'string' && /^[A-Za-z0-9 &,'()-]{0,48}$/.test(roomSection)) {
-    entry.roomSection = roomSection
-    entry.roomOrder = roomOrder
-  }
-  const { glanceLabel, glanceOrder } = raw
-  if (room && isText(glanceLabel, 26) && /^[A-Za-z0-9][A-Za-z0-9 ()-]*$/.test(glanceLabel) &&
-      whole(glanceOrder, 1, 12)) {
-    entry.glanceLabel = glanceLabel
-    entry.glanceOrder = glanceOrder
-  }
-  if (!room && group === 'cameras' && kind === 'camera' && raw.garageCamera === true) entry.garageCamera = true
-  if (kind === 'lock') {
-    if (group === 'locks' && raw.expectUnlocked === true) entry.expectUnlocked = true
-    const pending = (['locking', 'unlocking', 'error'] as const).find((word) => word === raw.pending)
-    if (pending && state !== null) entry.pending = pending
-  }
-  if (group === 'lights' && kind === 'light' && whole(raw.yard, 1, 19)) entry.yard = raw.yard
-  if (state === null && raw.unknown === true && (entry.glanceLabel || kind === 'media_player' || (kind === 'scene' && group === 'scenes') || ['climate', 'garage', 'locks'].includes(group))) {
-    const device = clean.device_class
-    const contact = kind === 'binary_sensor' && ACCESS_SENSORS.has(device)
-    return { ...entry, state: 'unknown', attributes: contact ? { device_class: device } : {} }
-  }
-  if (kind === 'sensor' && (group === 'lunch' || group === 'schedule')) {
-    entry.school = raw
-    if (isSchoolCard(raw.schoolCard)) entry.schoolCard = raw.schoolCard
-  }
-  if (group === 'weather' && kind === 'weather' && state !== null) {
-    const forecast = dailyForecast(raw.forecast)
-    if (forecast) entry.forecast = forecast
-    entry.night = raw.night === true
-    entry.more = raw.more
-    if (isText(raw.old, 24)) entry.old = raw.old
-  }
-  if (group === 'movies' && kind === 'sensor' && (state === 'ok' || state === 'partial')) {
-    const rows = raw.movieRows
-    if (Array.isArray(rows) && rows.length <= 80) {
-      const reported = raw.movieCategories
-      if (Array.isArray(reported) && reported.length <= 4) {
-        entry.movieCategories = reported.filter((x: unknown) => isText(x, 12))
-      }
-      entry.movieRows = rows.flatMap((row: unknown) => {
-        if (!isModel(row)) return []
-        const { category, title, year, runtime } = row
-        if (!isText(category) || !['in_theaters', 'plex_movies', 'plex_shows', 'coming_soon'].includes(category)) return []
-        if (!isText(title, 80) || !title.trim() || !isText(year, 4) || (year && !/^[1-9][0-9]{3}$/.test(year))) return []
-        if (!isText(runtime, 4) || (runtime && (!/^[1-9][0-9]*$/.test(runtime) || Number(runtime) > 1440))) return []
-        const facts = isModel(row.details) ? Object.entries(row.details).filter((fact): fact is [string, string] =>
-          /^[a-z]{4,13}$/.test(fact[0]) && isText(fact[1], 160) && !!fact[1].trim()) : []
-        return [{ category, title, year, runtime, ...rowArt(row.art), ...(facts.length && { details: Object.fromEntries(facts) }) }]
-      })
-    }
-  }
-  if (group === 'countdown' && kind === 'sensor' && state !== null) {
-    const countdowns = rotation(raw.countdowns, readCountdown)
-    if (countdowns) entry.countdowns = countdowns
-  }
-  if (group === 'notifications' && kind === 'sensor' && state !== null) {
-    const notices = rotation(raw.notices, readNotice)
-    if (notices) {
-      entry.notices = notices
-      if (raw.notificationPaused === true) entry.notificationPaused = true
-    } else if (isRevision(raw.idleArt)) entry.idleArt = raw.idleArt
-  }
-  // Only the publisher's normalized run times and count, never its settings.
-  if (group === 'photos' && kind === 'sensor' && ['idle', 'fetching', 'error'].includes(state ?? '')) {
-    for (const [field, name] of [['lastFetch', 'Last fetch'], ['nextFetch', 'Next fetch']]) {
-      const stamp = raw[field]
-      if (!isText(stamp, 20) || new Date(stamp).toJSON() !== stamp.replace('Z', '.000Z')) continue
-      clean[name] = stamp
-      if (field === 'lastFetch' && whole(raw.lastFetchCount, 0, 100000)) {
-        clean['Photos fetched'] = raw.lastFetchCount
-      }
-    }
-  }
-  if (group === 'photos' && kind === 'sensor' && (state === 'playing' || state === 'paused')) {
-    // A bad or missing name leaves the reading as it was. The name is kept as sent.
-    const revision = raw.photoRevision
-    if (isRevision(revision)) {
-      entry.photoRevision = revision
-      const rail = raw.photoRail
-      if (isModel(rail) && Array.isArray(rail.photos) && rail.photos.length < 8 && rail.photos.every(isRevision) &&
-        rail.photos.includes(revision) && Number.isInteger(rail.place) && Number.isInteger(rail.of)) {
-        entry.photoRail = { photos: rail.photos, place: rail.place as number, of: rail.of as number }
-      }
-    }
-    const name = raw.photoFilter
-    if (isText(name, 80) && /[\p{L}\p{N}\p{P}\p{S}]/u.test(name) && !NOT_A_NAME.test(name)) entry.photoFilter = name
-  }
-  if (group === 'music' && kind === 'media_player' && state !== null) {
-    Object.assign(entry, rowArt(raw.art), raw.muted === true && { muted: true })
-  }
-  if (group === 'board' && kind === 'sensor' && state === 'ok') {
-    // Exactly 132 cells from the Board's own alphabet. The detail validates status separately.
-    const frame = raw.boardFrame
-    if (typeof frame === 'string' && /^[ A-Z0-9!@#$()+&=;:'"%,./?a-h-]{132}$/.test(frame)) entry.boardFrame = frame
-    if (isModel(raw.boardStatus)) {
-      entry.hasBoardStatus = true
-      const sleep = boardSleep(raw.boardStatus)
-      if (sleep) entry.boardSleep = sleep
-    }
-  }
-  if (group === 'timers' && (kind === 'timer' || kind === 'input_boolean')) {
-    const slot = raw.timerSlot
-    if (slot === 1 || slot === 2 || slot === 3) entry.timerSlot = slot
-  }
-  return entry
 }
 
 export interface ViewData {
@@ -528,9 +295,6 @@ export interface ViewData {
 }
 
 export const EMPTY_VIEW: ViewData = { viewId: null, entries: [], byGroup: {}, skipped: 0 }
-
-const HOME_SET = new Set(HOME_GROUP_IDS)
-const ROOM_SET = new Set(ROOM_GROUPS.map(([id]) => id))
 
 /** Entries already parsed, by the model value they came from. A diff replaces only the keys it names. */
 export type EntryCache = WeakMap<object, Entry | null>
@@ -551,41 +315,25 @@ export function calendarInstant(value: AttributeValue | undefined): number | nul
   return Number.isNaN(at) ? null : at
 }
 
-function orderCalendar(entries: readonly Entry[]): Entry[] {
-  // An active source without a start is still happening now. Within each
-  // tier sort by start, retaining key order for ties and missing times.
-  return entries.map((entry) => {
-    const known = entry.kind === 'calendar' && (entry.state === 'on' || entry.state === 'off')
-    const start = known ? calendarInstant(entry.attributes.start_time) : null
-    const tier = known && entry.state === 'on' ? 0 : start !== null ? 1 : 2
-    return { entry, tier, at: start ?? Number.MAX_SAFE_INTEGER }
-  }).sort((a, b) => a.tier - b.tier || a.at - b.at).map(({ entry }) => entry)
-}
-
 /**
- * Reads a view's model into entries in key order. The calendar group puts
- * current and dated readings first. A sole Health datetime is the heartbeat.
- * Home accepts only Home groups and a room only room groups.
+ * Reads a view's model into entries in key order. A sole Health datetime is the heartbeat.
  */
 export function readView(viewId: string | null, model: Model | null, cache: EntryCache = new WeakMap()): ViewData {
   if (viewId === null || model === null) return { ...EMPTY_VIEW, viewId }
-  const groups = viewId === 'home' ? HOME_SET : ROOM_SET
-  const room = viewId.startsWith('rooms/')
   const entries: Entry[] = []
   const byGroup: Record<string, Entry[]> = {}
   let skipped = 0
   let ringingSlots: number[] | undefined
   for (const key of Object.keys(model).sort()) {
     const raw = model[key]
-    if (room && key === 'ringingSlots' && Array.isArray(raw) && raw.length <= 3 &&
-        raw.every(slot => slot === 1 || slot === 2 || slot === 3) && new Set(raw).size === raw.length) {
-      ringingSlots = raw
+    if (key === 'ringingSlots') {
+      if (Array.isArray(raw)) ringingSlots = raw
       continue
     }
     // A value object belongs to one key of one model, so its parse can be kept.
     let entry = isModel(raw) ? cache.get(raw) : undefined
     if (entry === undefined) {
-      entry = parseEntry(key, raw, groups, room)
+      entry = parseEntry(key, raw)
       if (isModel(raw)) cache.set(raw, entry)
     }
     if (entry === null) {
@@ -595,16 +343,11 @@ export function readView(viewId: string | null, model: Model | null, cache: Entr
     entries.push(entry)
     ;(byGroup[entry.group] ??= []).push(entry)
   }
-  if (byGroup.calendar) byGroup.calendar = orderCalendar(byGroup.calendar)
-  const health = byGroup.health
-  if (health) {
-    const dates = health.filter(({ kind }) => kind === 'input_datetime')
-    if (dates.length === 1) {
-      const date = dates[0]
-      const heartbeat: Entry = { ...date, healthHeartbeat: true }
-      health[health.indexOf(date)] = heartbeat
-      entries[entries.indexOf(date)] = heartbeat
-    }
+  const dates = byGroup.health?.filter(({ kind }) => kind === 'input_datetime') ?? []
+  if (dates.length === 1) {
+    // A copy: the entry itself is kept for the next view, which may hold a second date.
+    const heartbeat = { ...dates[0], healthHeartbeat: true }
+    for (const list of [entries, byGroup.health]) list[list.indexOf(dates[0])] = heartbeat
   }
   return { viewId, entries, byGroup, skipped, ...(ringingSlots && { ringingSlots }) }
 }
@@ -703,12 +446,6 @@ export function clockText(value: AttributeValue | undefined, now: number): strin
   return formatClock(at, now)
 }
 
-export function calendarClockText(value: AttributeValue | undefined, now: number): string | null {
-  if (typeof value !== 'string' || value.trim() === '') return null
-  const at = calendarInstant(value)
-  return at === null || value.length === 10 ? value : formatClock(at, now)
-}
-
 export function span(ms: number): string {
   const total = Math.max(0, Math.ceil(ms / 1000))
   const hours = Math.floor(total / 3600)
@@ -721,30 +458,21 @@ const HEARTBEAT_STALE_MS = 180_000
 const HEARTBEAT_SKEW_MS = 5000
 const HEARTBEAT_DATE_TIME = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/
 
+/** How old AppDaemon's last report is. Its state is HA's wall time, read in the display's own time zone. */
 function heartbeatAge(state: string, now: number): number | 'stale' | null {
-  if (state.length !== 19 || !HEARTBEAT_DATE_TIME.test(state)) return null
-  // Like the legacy card, read HA's wall time in the display's local time zone.
-  const at = new Date(state.replace(' ', 'T'))
-  const age = now - at.getTime()
-  if (!Number.isFinite(age) || age < -HEARTBEAT_SKEW_MS) return null
-  // Date may roll impossible dates or local times forward. Accept only the reported fields.
-  const reported = state.split(/[- :]/).map(Number)
-  const local = [at.getFullYear(), at.getMonth() + 1, at.getDate(), at.getHours(), at.getMinutes(), at.getSeconds()]
-  if (!local.every((part, index) => part === reported[index])) return null
-
-  // Date chooses the earlier instant when a wall time repeats. Check whether
-  // the following offset also maps to this time, including half-hour changes.
-  const nextDay = new Date(at.getTime() + 86_400_000)
-  const shift = nextDay.getTimezoneOffset() - at.getTimezoneOffset()
-  if (shift > 0) {
-    const later = new Date(at.getTime() + shift * 60_000)
-    const laterAge = now - later.getTime()
-    if (later.getTimezoneOffset() === nextDay.getTimezoneOffset() && laterAge >= -HEARTBEAT_SKEW_MS) {
-      // Both times are plausible. Only call it stale when both are overdue.
-      return laterAge > HEARTBEAT_STALE_MS ? 'stale' : null
-    }
+  if (!HEARTBEAT_DATE_TIME.test(state)) return null
+  const iso = state.replace(' ', 'T')
+  const at = Date.parse(iso)
+  const plausible = (time: number) => now - time >= -HEARTBEAT_SKEW_MS
+  // Date rolls an impossible date or time forward. Accept only one that reads back as reported.
+  const reads = (time: number) => new Date(time - new Date(time).getTimezoneOffset() * 60_000).toISOString().slice(0, 19) === iso
+  if (!plausible(at) || !reads(at)) return null
+  // Date chooses the earlier instant when a wall time repeats. When the later one is plausible too, the age
+  // is not known: only call it stale when both are overdue. One zone turns back by half an hour.
+  for (const shift of [1_800_000, 3_600_000]) {
+    if (reads(at + shift) && plausible(at + shift)) return now - at - shift > HEARTBEAT_STALE_MS ? 'stale' : null
   }
-  return age
+  return now - at
 }
 
 /** AppDaemon's overall status, one of its checks or something they depend on. */
@@ -777,6 +505,12 @@ export function elapsed(ms: number): string {
   return `${seconds}s`
 }
 
+/** How long the oldest failing result has failed. The gateway sends its epoch second with a failing check only. */
+export function failingFor({ healthReport }: Entry, now: number): string {
+  const since = Number((healthReport as { since?: unknown } | undefined)?.since)
+  return since ? elapsed(now - since * 1000) : ''
+}
+
 function describeHeartbeat(label: string, state: string, now: number): Reading {
   const age = heartbeatAge(state, now)
   if (age === null) return { title: label, value: 'Unknown', detail: '', tone: 'na' }
@@ -795,32 +529,31 @@ function describeHeartbeat(label: string, state: string, now: number): Reading {
 
 export type AccessStatus = 'jammed' | 'failed' | 'unlocked' | 'open' | 'moving' | 'unavailable' | 'unknown' | 'locked' | 'closed'
 
-type AccessStates = ReadonlyMap<string, AccessStatus>
-const stateTable = (states: Record<string, AccessStatus>): AccessStates => new Map(Object.entries(states))
-const LOCK_STATES = stateTable({ locked: 'locked', unlocked: 'unlocked', jammed: 'jammed', open: 'open', locking: 'moving', unlocking: 'moving', opening: 'moving' })
-const COVER_STATES = stateTable({ open: 'open', closed: 'closed', opening: 'moving', closing: 'moving' })
-const OPENING_STATES = stateTable({ on: 'open', off: 'closed' })
-const LATCH_STATES = stateTable({ on: 'unlocked', off: 'locked' })
-const ACCESS_ENTITIES: ReadonlyMap<unknown, readonly [string, AccessStates]> = new Map([
-  ['lock', ['Lock', LOCK_STATES]],
-  ['cover', ['Cover', COVER_STATES]],
+// What each kind is called, and the states it can report. Any other state is not known.
+const ENTITIES: ReadonlyMap<unknown, readonly [label: string, states: readonly string[]]> = new Map([
+  ['lock', ['Lock', ['locked', 'unlocked', 'jammed', 'open', 'locking', 'unlocking', 'opening']]],
+  ['cover', ['Cover', ['open', 'closed', 'opening', 'closing']]],
 ])
-const ACCESS_SENSORS: ReadonlyMap<unknown, readonly [string, AccessStates]> = new Map([
-  ['door', ['Door sensor', OPENING_STATES]],
-  ['garage_door', ['Garage door sensor', OPENING_STATES]],
-  ['window', ['Window sensor', OPENING_STATES]],
-  ['opening', ['Opening sensor', OPENING_STATES]],
-  ['lock', ['Lock sensor', LATCH_STATES]],
+// The same for a sensor by its device class, with what its on and its off say.
+const CONTACTS: ReadonlyMap<unknown, readonly [label: string, on: AccessStatus, off: AccessStatus]> = new Map([
+  ['door', ['Door sensor', 'open', 'closed']],
+  ['garage_door', ['Garage door sensor', 'open', 'closed']],
+  ['window', ['Window sensor', 'open', 'closed']],
+  ['opening', ['Opening sensor', 'open', 'closed']],
+  ['lock', ['Lock sensor', 'unlocked', 'locked']],
 ])
 
 /** The state comes from exact values for this kind and device class. */
 export function accessState({ kind, state, attributes, pending }: Entry): { label: string; status: AccessStatus } | null {
-  const type = kind === 'binary_sensor' ? ACCESS_SENSORS.get(attributes.device_class) : ACCESS_ENTITIES.get(kind)
-  if (!type) return null
+  const contact = kind === 'binary_sensor' ? CONTACTS.get(attributes.device_class) : undefined
+  const entity = ENTITIES.get(kind)
+  if (!contact && !entity) return null
   return {
-    label: kind === 'cover' && attributes.device_class === 'garage' ? 'Garage door' : type[0],
+    label: kind === 'cover' && attributes.device_class === 'garage' ? 'Garage door' : (contact ?? entity)![0],
     status: state === null || state === 'unavailable' ? 'unavailable'
-      : pending ? (pending === 'error' ? 'failed' : 'moving') : (type[1].get(state) ?? 'unknown'),
+      : pending ? (pending === 'error' ? 'failed' : 'moving')
+      : contact ? (state === 'on' ? contact[1] : state === 'off' ? contact[2] : 'unknown')
+      : !entity![1].includes(state) ? 'unknown' : /ing$/.test(state) ? 'moving' : state as AccessStatus,
   }
 }
 
@@ -840,7 +573,7 @@ const BINARY: Readonly<Record<string, readonly [string, string]>> = {
 
 const QUIET = new Set(['off', 'idle', 'closed', 'locked', 'standby', 'paused', 'clear', 'not_home'])
 
-function join(parts: (string | null | false | undefined)[]): string {
+export function join(parts: (string | null | false | undefined)[]): string {
   return parts.filter(Boolean).join(' · ')
 }
 
@@ -849,21 +582,21 @@ export function isCountingDown(entry: Entry): boolean {
   return entry.kind === 'timer' && entry.state === 'active' && instant(entry.attributes.finishes_at) !== null
 }
 
-/**
- * Turns one entry into the words shown for it. Only the entry's own state and
- * attributes are used, plus the local clock for times.
- */
-export function boardSleep({ sleeping, wake }: Record<string, unknown>): string {
-  return sleeping !== true ? '' : 'Sleeping' +
-    (typeof wake === 'string' && /^(?:1[0-2]|[1-9]):[0-5]\d [AP]M$/.test(wake) ? ' until ' + wake : '')
+export function boardSleep({ sleeping, wake }: Model = {}): string {
+  return sleeping ? 'Sleeping' + (wake ? ' until ' + wake : '') : ''
 }
 
 /** Why the Board's flaps are blank, or nothing while they show a frame. */
 export function boardNote(entry?: Entry): string {
   if (entry?.boardFrame?.trim()) return ''
-  return entry?.boardSleep ?? (entry?.boardFrame ? '' : entry?.hasBoardStatus ? 'No frame available' : 'Vestaboard is not reporting')
+  return boardSleep(entry?.boardStatus) || (entry?.boardFrame ? '' : entry?.boardStatus ? 'No frame available' : 'Vestaboard is not reporting')
 }
 
+/**
+ * Turns one entry into the words shown for it. Only the entry's own state and
+ * attributes are used, plus the local clock for times. A calendar has its words
+ * in `sheet-words.ts`: Home lists its events and never the calendar itself.
+ */
 export function describe(entry: Entry, now: number): Reading {
   const { label, kind, state, attributes: a } = entry
   const message = typeof a.message === 'string' && a.message !== '' ? a.message : null
@@ -970,19 +703,6 @@ export function describe(entry: Entry, now: number): Reading {
           typeof a.duration === 'string' && `of ${a.duration}`,
         ]),
         tone: state === 'active' ? 'on' : 'idle',
-      }
-    }
-    case 'calendar': {
-      if (message && a.start_time === undefined && state === 'off') {
-        return { title: label, value: message, detail: '', tone: 'idle' }
-      }
-      const start = calendarClockText(a.start_time, now)
-      const end = calendarClockText(a.end_time, now)
-      return {
-        title: message ?? label,
-        value: start ?? (state === 'on' ? 'Now' : 'No start reported'),
-        detail: join([state === 'on' && 'Now', end && `until ${end}`, message && label]),
-        tone: state === 'on' ? 'on' : 'idle',
       }
     }
     default: {

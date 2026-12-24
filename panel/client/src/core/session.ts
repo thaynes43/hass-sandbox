@@ -134,6 +134,8 @@ export interface SessionState extends ReadOnlySessionState {
 
 export interface SessionOptions {
   connect: Connect
+  /** The running build, which `hello` names for the gateway's log. */
+  build?: string
   initialViewId?: string
   newRequestId?: () => string
   random?: () => number
@@ -173,6 +175,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
 
   readonly #store
   readonly #connect: Connect
+  #build: string | undefined
   protected readonly timings: Timings
   protected readonly newRequestId: () => string
   readonly #random: () => number
@@ -232,6 +235,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
     attachCommandSender?: (send: CommandSender) => void,
   ) {
     this.#connect = options.connect
+    this.#build = options.build
     this.timings = { ...DEFAULT_TIMINGS, ...options.timings }
     this.newRequestId = options.newRequestId ?? randomRequestId
     this.#random = options.random ?? Math.random
@@ -338,7 +342,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
     const requestId = this.newRequestId()
     this.#latestRequestId = requestId
     this.#awaitingSnapshot = true
-    this.#send({ type: 'hello', version: PROTOCOL_VERSION, viewId: HELLO_VIEW_ID, requestId })
+    this.#send({ type: 'hello', version: PROTOCOL_VERSION, viewId: HELLO_VIEW_ID, requestId, build: this.#build })
     if (this.#open && this.#requestedViewId !== HELLO_VIEW_ID) this.#requestView()
     else this.publish()
   }
@@ -359,6 +363,8 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
     if (!this.#attempting) return
     // Only a close that carries a code says anything about being refused.
     if (closeCode !== undefined) this.#denied = DENIED_CLOSE_CODES.includes(closeCode)
+    // After a rollback the gateway may be older than this page, and refuse a `hello` with a field it does not know.
+    if (closeCode === 4400) this.#build = undefined
     // A refused display is signed out: what the last identity was shown is not kept for the next viewer.
     if (this.#denied) {
       this.#model = null
@@ -397,8 +403,9 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
     const { backoffBaseMs, backoffCapMs } = this.timings
     const ceiling = Math.min(backoffCapMs, backoffBaseMs * 2 ** Math.min(this.#failedAttempts, 16))
     this.#failedAttempts += 1
-    // Jitter only ever shortens the wait, so the cap holds with jitter included.
-    const delay = ceiling * (0.5 + 0.5 * Math.min(1, Math.max(0, this.#random())))
+    // Jitter only ever shortens the wait, so the cap holds with jitter included. After about a minute the wait
+    // is always full: displays that dropped together are spread out by then, and a long outage is asked about less.
+    const delay = ceiling * (this.#failedAttempts > 40 ? 1 : (1 + this.#random()) / 2)
     this.#retryTimer = setTimeout(() => {
       this.#retryTimer = null
       this.#connectNow()

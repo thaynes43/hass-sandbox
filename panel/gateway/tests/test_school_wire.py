@@ -43,19 +43,40 @@ def _day(value: object) -> str:
 
 
 def _week(rows: Any, group: str) -> None:
-    assert len(rows) <= (28 if group == "lunch" else 7)
+    assert len(rows) <= (28 if group == "lunch" else 8)
     for row in rows:
-        lines = {"menuLines"} if group == "lunch" else {"classLines"}
-        assert {"date", "title", "text", "status"} <= set(row) <= {"date", "title", "text", "status"} | lines
+        extra = {"menuLines"} if group == "lunch" else {"note", "classes"}
+        assert {"date", "title", "text", "status"} <= set(row) <= {"date", "title", "text", "status"} | extra
         _day(row["date"])
         _line(row["title"], 80)
         _line(row["text"], 512, empty=group == "schedule")
         assert row["status"] in ("normal", "stale" if group == "lunch" else "partial")
-        for key, limit, most in (("menuLines", 512, 66), ("classLines", 4096, 33)):
-            if key in row:
-                assert _units(row[key]) <= limit and len(row[key].split("\n")) <= most
-                for line in row[key].split("\n"):
-                    _line(line, limit)
+        if "menuLines" in row:
+            assert _units(row["menuLines"]) <= 512 and len(row["menuLines"].split("\n")) <= 66
+            for line in row["menuLines"].split("\n"):
+                _line(line, 512)
+        if "note" in row:
+            _line(row["note"], 512)
+        if "classes" in row:
+            assert type(row["classes"]) is list and 1 <= len(row["classes"]) <= 32
+            for block in row["classes"]:
+                _class(block, {"time"})
+
+
+def _class(block: dict[str, Any], extra: set[str]) -> None:
+    """One class: its row from 1, a name, a known icon, and who gives it where. No period code."""
+    assert {"name", "icon"} <= set(block) <= {"name", "icon", "period", "who", "quiet"} | extra
+    _line(block["name"], 64)
+    assert len(block["icon"]) <= 24 and _TOKEN.fullmatch(block["icon"])
+    # Text: a client of the release before calls it a code.
+    assert "period" not in block or (type(block["period"]) is str and 1 <= int(block["period"]) <= 192)
+    assert block.get("quiet", True) is True
+    if "who" in block:
+        _line(block["who"], 131)
+    if "course" in block:
+        _line(block["course"], 64)
+    if "time" in block:
+        assert re.fullmatch(r"[0-9: APM–]{9,20}", block["time"])
 
 
 def _menus(menus: Any) -> None:
@@ -63,9 +84,13 @@ def _menus(menus: Any) -> None:
     _day(menus["target"])
     schools = menus["schools"]
     assert 1 <= len(schools) <= 32 and len({school["title"] for school in schools}) == len(schools)
+    # The sheet reads these lists as they come.
+    assert type(schools) is list and all(type(school["days"]) is list for school in schools)
     assert sum(len(school["days"]) for school in schools) <= 256
     for school in schools:
-        assert set(school) == {"title", "status", "days"} and school["status"] in ("normal", "stale", "unavailable")
+        assert {"title", "status", "days"} <= set(school) <= {"title", "status", "days", "other"}
+        assert school["status"] in ("normal", "stale", "unavailable")
+        assert school.get("other", True) is True and not ("other" in school and school["status"] == "unavailable")
         _line(school["title"], 80)
         dates = [_day(day["date"]) for day in school["days"]]
         assert dates == sorted(set(dates))
@@ -95,13 +120,13 @@ def _glance(rows: Any) -> None:
 
 
 def _cycle(cycle: Any) -> None:
-    assert set(cycle) == {"status", "days"} and cycle["status"] in ("normal", "partial")
-    assert len(cycle["days"]) == 6 and any(cycle["days"]) and all(len(day) <= 32 for day in cycle["days"])
+    assert set(cycle) == {"status", "periods", "days"} and cycle["status"] in ("normal", "partial")
+    assert type(cycle["days"]) is list and len(cycle["days"]) == 6 and any(cycle["days"])
+    assert all(type(day) is list and len(day) <= 32 for day in cycle["days"])
+    assert type(cycle["periods"]) is int
     for block in (block for day in cycle["days"] for block in day):
-        assert set(block) == {"period", "name", "icon"}
-        _line(block["name"], 64)
-        assert re.fullmatch(r"[A-Za-z0-9]{1,16}", block["period"], re.ASCII)
-        assert len(block["icon"]) <= 24 and _TOKEN.fullmatch(block["icon"])
+        _class(block, {"course"})
+        assert 1 <= int(block["period"]) <= cycle["periods"]
 
 
 # --- hostile publications --------------------------------------------------------------
@@ -163,6 +188,7 @@ class _Source:
         return rng.choice([None, [], [{
             "short": rng.choice([None, "", self.word()]), "course": self.word(0.02),
             "period": rng.choice(["1", "6B1", "ADV", "B 3", "é", 4, None]),
+            "teacher": rng.choice([None, "Alder, M", self.word()]), "room": rng.choice([None, "7", self.word()]),
             "start": rng.choice(["08:00", "12:30", "bad", None]), "end": rng.choice(["09:00", "13:10"]),
             "icon": rng.choice([*(f"mdi:{icon}" for icon in sorted(KNOWN_ICONS)), "mdi:<svg>", "flask", None, 3]), **self.flags(),
         } for _ in range(count)]])
@@ -178,6 +204,8 @@ class _Source:
             "days": {stamp: self.date_row(stamp) for stamp in self.rng.sample(stamps, self.rng.randint(0, 8))},
             "today": self.date_row(stamps[0]), "next": self.date_row(self.rng.choice(stamps[1:])),
             "cycle": {str(day): self.classes() or [] for day in range(1, 7)},
+            "dates": {stamp: self.rng.choice([None, 1, 6, 7, "2"]) for stamp in self.rng.sample([*stamps, "2026-02-30"], 4)},
+            "closures": self.rng.choice([None, {}, {self.rng.choice(stamps): self.word()}]),
         }
 
 
@@ -194,9 +222,9 @@ def test_whatever_is_published_the_sheets_get_only_whole_plain_bounded_parts() -
             sent["menus"] += 1
             _menus(menus)
         attrs, state = source.schedule(), source.rng.choice(["ok", "partial"])
-        if rows := schedule_week(attrs, now=_NOW, source_state=state, season=True):
+        if dated := schedule_week(attrs, now=_NOW, source_state=state, season=True):
             sent["classes"] += 1
-            _week(rows, "schedule")
+            _week(dated, "schedule")
         if glance := schedule_glance(attrs, now=_NOW, source_state=state):
             sent["glance"] += 1
             _glance(glance)

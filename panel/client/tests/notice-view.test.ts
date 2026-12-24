@@ -3,8 +3,6 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { compile } from 'svelte/compiler'
 import {
-  MAX_NOTICES,
-  MAX_NOTICE_CHARS,
   holdPin,
   locate,
   noticeScale,
@@ -14,7 +12,6 @@ import {
   pinAt,
   priorityText,
   stepPin,
-  type NoticeEntry,
   type Pin,
 } from '../src/core/notice-detail.ts'
 import { noticeTile } from '../src/core/notice-tile.ts'
@@ -26,7 +23,7 @@ import {
   type NoticeHold,
 } from '../src/core/notice-view.ts'
 import { SWIPE_MIN_PX, swipeStep } from '../src/core/swipe.ts'
-import { formatClock, parseEntry, type Entry } from '../src/core/view-model.ts'
+import { formatClock, type Entry } from '../src/core/view-model.ts'
 
 // Every value below is made up for the test. Nothing here is household data.
 
@@ -46,7 +43,7 @@ function sensor(notices?: unknown, patch: Partial<Entry> = {}): Entry {
     attributes: { message: 'Sample two' },
     ...patch,
   }
-  return notices === undefined ? entry : ({ ...entry, notices } as NoticeEntry)
+  return notices === undefined ? entry : ({ ...entry, notices } as Entry)
 }
 
 const THREE = [notice('Sample one'), notice('Sample two', true), notice('Sample three')]
@@ -56,31 +53,12 @@ function walk(entry: Entry, steps: readonly number[], from: Pin | null = null): 
   return steps.reduce<Pin | null>((pin, delta) => stepPin(noticeSheet(entry, NOW, pin), delta) ?? pin, from)
 }
 
-test('an entry with no list, or a list of the wrong shape, reads as having none', () => {
+// At most 32 whole, trimmed and bounded texts with one of them active, or no list at all, leave the gateway:
+// its test_home_wire.py holds that contract.
+test('the list is taken in publisher order, and an entry without one reads as having none', () => {
   assert.equal(noticesOf(sensor()), null)
-  for (const wrong of [null, 'Sample', 7, { text: 'Sample', active: true }]) {
-    assert.equal(noticesOf(sensor(wrong)), null, JSON.stringify(wrong))
-  }
   assert.deepEqual(noticesOf(sensor([])), [])
-})
-
-test('the list keeps publisher order and leaves out blank or wrongly shaped items', () => {
-  const raw = [notice('Sample one'), null, 'Sample', { text: 9, active: true }, notice('   '), { text: ' Sample two ' }, notice('Sample three', true)]
-  assert.deepEqual(noticesOf(sensor(raw)), [notice('Sample one'), notice('Sample two'), notice('Sample three', true)])
-})
-
-test('the list is held to 32 texts of 512 characters, with at most one active', () => {
-  const many = Array.from({ length: MAX_NOTICES + 8 }, (_, at) => notice(`Sample ${at + 1}`, at === 3 || at === 5 || at === 35))
-  const listed = noticesOf(sensor(many)) ?? []
-  assert.equal(listed.length, MAX_NOTICES)
-  assert.equal(listed.at(-1)?.text, `Sample ${MAX_NOTICES}`)
-  assert.deepEqual(listed.flatMap((item, at) => (item.active ? [at] : [])), [3])
-
-  const long = noticesOf(sensor([notice('é'.repeat(MAX_NOTICE_CHARS + 40)), notice('😀'.repeat(MAX_NOTICE_CHARS + 1)), notice('x'.repeat(MAX_NOTICE_CHARS))])) ?? []
-  assert.deepEqual(long.map((item) => Array.from(item.text).length), [MAX_NOTICE_CHARS, MAX_NOTICE_CHARS, MAX_NOTICE_CHARS])
-  assert.ok(long[1].text.isWellFormed(), 'a clipped text never ends on half a character')
-  // Anything truthy but not true is not the active marker.
-  assert.deepEqual(noticesOf(sensor([{ text: 'Sample', active: 'true' }, { text: 'Sample two', active: 1 }]))?.map((item) => item.active), [false, false])
+  assert.deepEqual(noticesOf(sensor(THREE)), THREE)
 })
 
 test('with no list the sheet is generic and shows the existing summary', () => {
@@ -128,20 +106,20 @@ test('the live view follows the active text, and the first text when none is act
 })
 
 test('Previous and Next reach every text in order and go round both ends, as the deployed card does', () => {
-  const texts = Array.from({ length: MAX_NOTICES }, (_, at) => notice(`Sample ${at + 1}`, at === 4))
+  const texts = Array.from({ length: 32 }, (_, at) => notice(`Sample ${at + 1}`, at === 4))
   const entry = sensor(texts)
   const seen = new Set<string>()
   let pin = walk(entry, [-1, -1, -1, -1])
   assert.equal(pin?.index, 0)
-  assert.equal(walk(entry, [-1], pin)?.index, MAX_NOTICES - 1, 'Previous goes round to the last text')
-  for (let at = 0; at < MAX_NOTICES; at += 1) {
+  assert.equal(walk(entry, [-1], pin)?.index, 31, 'Previous goes round to the last text')
+  for (let at = 0; at < 32; at += 1) {
     const sheet = noticeSheet(entry, NOW, pin)
     assert.equal(sheet.index, at)
     assert.equal(sheet.live, false)
     seen.add(sheet.shown?.text ?? '')
     pin = stepPin(sheet, 1) ?? pin
   }
-  assert.equal(seen.size, MAX_NOTICES)
+  assert.equal(seen.size, 32)
   assert.equal(pin?.index, 0, 'Next goes round to the first text')
 })
 
@@ -203,11 +181,11 @@ test('a long text drops a size, and the longest allowed text is still one sheet'
   assert.equal(noticeScale('Sample'), 'xl')
   assert.equal(noticeScale('a\nb\nc'), 'lg')
   assert.equal(noticeScale('x'.repeat(200)), 'lg')
-  assert.equal(noticeScale('x'.repeat(MAX_NOTICE_CHARS)), 'md')
+  assert.equal(noticeScale('x'.repeat(512)), 'md')
   assert.equal(noticeScale(Array.from({ length: 12 }, () => 'line').join('\n')), 'md')
-  const sheet = noticeSheet(sensor([notice(`${'word '.repeat(120)}end`, true)]), NOW)
+  const sheet = noticeSheet(sensor([notice('word '.repeat(102) + 'ok', true)]), NOW)
   assert.equal(sheet.scale, 'md')
-  assert.ok(Array.from(sheet.shown?.text ?? '').length <= MAX_NOTICE_CHARS)
+  assert.equal(sheet.shown?.text.length, 512, 'all of it')
 })
 
 test('a sideways swipe steps, and a tap, a short drag or a vertical move does not', () => {
@@ -320,17 +298,6 @@ test('a count, a status word or an unlisted place is never a slide', () => {
       assert.equal(slide.notice, undefined)
       assert.ok(['No new notifications', 'Notifications unavailable', 'Nothing to show right now'].includes(slide.text), slide.text)
     }
-  }
-})
-
-test('a list with one unreadable notice never reaches the card', () => {
-  const parsed = (notices: unknown) => parseEntry('notice_001', { ...sensor(notices), attributes: {} }, new Set(['notifications']))
-  assert.equal(parsed(THREE)?.notices?.length, 3)
-  for (const wrong of [notice(''), notice('   '), { text: 7, active: true }, { text: 'Sample' }, notice('Sample four', true), null]) {
-    const entry = parsed([...THREE, wrong])
-    assert.ok(entry)
-    assert.equal(entry.notices, undefined, JSON.stringify(wrong))
-    assert.equal(noticeCard([entry], NOW)?.slides[0].notice, undefined)
   }
 })
 
@@ -519,16 +486,6 @@ const MADE = NOW / 1000 - 600
 function dated(text: string, active: boolean, createdAt: number, art?: string): Notice {
   return { text, active, priority: 50, createdAt, expiresAt: createdAt + 3600, ...(art && { art }) }
 }
-
-test('malformed metadata is left out and never costs the notice its text', () => {
-  const good = { priority: 100, createdAt: MADE, expiresAt: MADE + 60 }
-  assert.deepEqual(noticesOf(sensor([{ ...notice('Sample'), ...good, source_id: 'x' }])), [{ ...notice('Sample'), ...good }])
-  for (const bad of [
-    { priority: '100' }, { priority: 101 }, { priority: -1 }, { priority: 2.5 }, { priority: true }, { priority: null },
-    { createdAt: MADE }, { expiresAt: MADE }, { createdAt: MADE, expiresAt: MADE - 1 }, { createdAt: '1', expiresAt: MADE },
-    { createdAt: NaN, expiresAt: MADE }, { createdAt: MADE, expiresAt: Infinity }, { createdAt: MADE * 1000, expiresAt: MADE * 1000 },
-  ]) assert.deepEqual(noticesOf(sensor([{ ...notice('Sample'), ...bad }])), [notice('Sample')], JSON.stringify(bad))
-})
 
 test('priority and lifetime are worded from what the publisher sent, or not at all', () => {
   assert.deepEqual([100, 50, 25, 10, 0, undefined].map(priorityText),

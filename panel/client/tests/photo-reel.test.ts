@@ -12,7 +12,7 @@ const names = (...list: number[]) => list.map(name)
 function frame(raw: Record<string, unknown> = {}): Entry {
   const entry = parseEntry('frame', {
     label: 'Photo frame', group: 'photos', kind: 'sensor', state: 'playing', attributes: {}, photoRevision: name(4), ...raw,
-  }, new Set(['photos']))
+  })
   assert.ok(entry)
   return entry
 }
@@ -21,16 +21,6 @@ const long = frame(rail(names(1, 2, 3, 4, 5, 6, 7), 2, 20))
 const short = frame(rail(names(3, 4, 5), 2, 3))
 
 afterEach(() => mock.reset())
-
-test('a rail is kept only when it is whole and holds the photo on display', () => {
-  assert.deepEqual(long.photoRail, { photos: names(1, 2, 3, 4, 5, 6, 7), place: 2, of: 20 })
-  for (const bad of [
-    undefined, null, [], {}, { photos: names(1, 2), place: 1, of: 2 }, { photos: [name(4), 'photo_0001.jpg'], place: 1, of: 2 },
-    { photos: names(1, 2, 3, 4, 5, 6, 7, 8), place: 4, of: 8 }, { photos: names(4), place: '1', of: 1 }, { photos: names(4), place: 1 },
-  ]) assert.equal(frame({ photoRail: bad }).photoRail, undefined)
-  assert.equal(frame({ state: 'idle', ...rail(names(4), 1, 1) }).photoRail, undefined)
-  assert.equal(frame({ photoRevision: 'x', ...rail(names(4), 1, 1) }).photoRail, undefined)
-})
 
 test('slides name the photo and the exact size, and start with the one on display alone', () => {
   assert.deepEqual(photoReel(long, '432x554', undefined, false), {

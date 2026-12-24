@@ -18,6 +18,7 @@ from starlette.websockets import WebSocket
 
 from panel_gateway import protocol as p
 from panel_gateway.calendar_feed import CalendarFeed, CalendarFetcher, CalendarLimits
+from panel_gateway.checker_rows import hide_notes
 from panel_gateway.clock import Clock, MonotonicClock, wait_for
 from panel_gateway.config import DisplayIdentity, GatewayConfig, token_digest
 from panel_gateway.connected import (
@@ -36,12 +37,15 @@ from panel_gateway.policy import (
     ServiceCall,
 )
 from panel_gateway.room_glance import add_room_glance
+from panel_gateway.school_card import hide_people
 from panel_gateway.transport import Transport
 from panel_gateway.upstream import Dispatch, Upstream, UpstreamError
 from panel_gateway.weather_home import FIELDS as WEATHER_FIELDS
 from panel_gateway.weather_home import HomeWeather, utc_now
 
 log = logging.getLogger("panel_gateway")
+# Nothing configures the loggers above in the pod. The web server's is the one that reaches its log.
+pod_log = logging.getLogger("uvicorn.error")
 
 SESSION_COOKIE = "panel_session"
 _MAX_TOKEN_LEN = 256
@@ -76,9 +80,13 @@ class _Queued:
     action: ActionSpec
     args: Any
     call: ServiceCall | None = None
+    state: str | None = None  # what HA reported of the target when the command was accepted
     confirming: bool = False
     initial_value: Any = None
     interrupted: bool = False
+    seen: int = 0  # the last report of the target that ``_arrival`` has judged
+    under_way: bool = False  # the target has reported the motion that this command started
+    ended: str | None = None  # the answer to it since that motion ended
     answer: str | None = None  # the last result sent to the display
     asked: Ask | None = None  # what every display shows of a lock command, once it was sent
     silent: bool = False  # nobody answered it: neither HA with a failure nor the target
@@ -518,6 +526,9 @@ class Session:
             if not self._view_allowed(hello.view_id):
                 self.deny("view_not_allowed")
                 return await self.close(p.CLOSE_FORBIDDEN)
+            # Which build a wall runs, and no more: no address and no name of a display.
+            role = "control display" if self.identity.profile_id == self.profile.profile_id == "lan-room-controls" else "viewer"
+            pod_log.info("Panel connected: build %s, %s", hello.build or "not named", role)
             self._open(hello.view_id, hello.request_id)
             self._spawn(self._heartbeat())
             self._spawn(self._pump())
@@ -601,7 +612,17 @@ class Session:
                 # Reserved camelCase key outside the binding ID alphabet.
                 # No timer names, command tickets or Home grants enter a room.
                 model["ringingSlots"] = ringing
+        if self.view_id == "home" and not self._may_act():
+            hide_notes(model)
+            hide_people(model)
         return model
+
+    def _may_act(self) -> bool:
+        """One of the displays that the household chose for control. Every other one only looks."""
+        return (
+            self.gw.config.lan_controls is not None
+            and self.identity.profile_id == self.profile.profile_id == "lan-room-controls"
+        )
 
     def _view_allowed(self, view_id: str) -> bool:
         return p.valid_view_id(view_id) and view_id in self.gw.config.policy.views and view_id in self.profile.views
@@ -789,7 +810,7 @@ class Session:
         assert self.generation is not None and call is not None
         # Check and reserve without yielding. The reservation covers time
         # waiting in the queue as well as dispatch and confirmation.
-        item = _Queued(cmd.request_id, cmd.epoch, self.generation, action, cmd.args, call)
+        item = _Queued(cmd.request_id, cmd.epoch, self.generation, action, cmd.args, call, self._state(action, call))
         target = item.reserved_target
         # Only a separately granted Stop can overlap a motion: a garage's, while the
         # door moves, or a shade's. It holds its own reservation until its answer, even
@@ -838,11 +859,14 @@ class Session:
             return "scope_not_ready", "error", None  # HA has not sent this view's first event yet
         if action.feature not in self.model or not self.gw.upstream.controllable(call.entity_id, allow_unknown=action.allow_unknown):
             return "target_unavailable", "rejected", None  # never shown as controllable, or HA lacks it
-        if not action.permits(cmd.args, self.gw.upstream.target_state(call.entity_id, allow_unknown=action.allow_unknown)):
+        if not action.permits(cmd.args, self._state(action, call)):
             return "target_ineligible", "rejected", None  # the opted-in rule refuses HA's latest state
         if not self._admits(action, cmd.args):
             return "target_ineligible", "rejected", None  # the opted-in rule refuses HA's latest value
         return None, "accepted", call
+
+    def _state(self, action: ActionSpec, call: ServiceCall) -> str | None:
+        return self.gw.upstream.target_state(call.entity_id, allow_unknown=action.allow_unknown)
 
     def _admits(self, action: ActionSpec, args: Any) -> bool:
         """The opted-in ``admit`` rule on the feature's latest value from HA's scoped cache."""
@@ -850,7 +874,10 @@ class Session:
             return True
         upstream = self.gw.upstream
         feature = self.gw.config.policy.features[action.feature]
-        return action.admits(args, feature.value(upstream.states, upstream.attributes))
+        value = feature.value(upstream.states, upstream.attributes)
+        for entity in feature.entities:
+            self.gw.locks.mark(entity, value)
+        return action.admits(args, value)
 
     async def _dispatcher(self) -> None:
         while not self._closed:
@@ -876,6 +903,9 @@ class Session:
             held.remove(item)
             if not held:
                 del self._reserved_targets[target]
+            if item.door_stop or item.shade_stop:
+                for session in self.gw._sessions:  # A motion that waited for this answer can give its own.
+                    session.upstream_changed()
             if item.asked is not None:
                 self.gw.locks.answer(target, item.asked, None if item.silent else item.answer)
 
@@ -931,7 +961,8 @@ class Session:
                 return await self._answer(item, "rejected")
             # No await between this check and the call being sent: a change queued while
             # the command waited is judged here, on HA's latest state.
-            if not item.action.permits(item.args, self.gw.upstream.target_state(call.entity_id, allow_unknown=item.action.allow_unknown)) or not (
+            state = self._state(item.action, call)
+            if (item.action.same_state and state != item.state) or not item.action.permits(item.args, state) or not (
                 self._admits(item.action, item.args)
             ):
                 self.deny("target_ineligible_at_dispatch")
@@ -985,7 +1016,11 @@ class Session:
             if upstream.generation != dispatch.generation:
                 break  # HA reconnected: nothing on the new connection proves this command
             observed_rule = item.action.confirm_observation
-            if observed_rule is not None:
+            if item.action.arrived is not None and (ended := self._arrival(item, entity_id, dispatch)) is not None:
+                return await self._answer(item, ended)
+            if item.action.motion is not None:
+                pass  # Only its own arrival answers it.
+            elif observed_rule is not None:
                 for states, reported in upstream.correlated_observations(entity_id, dispatch, item.action.require_context):
                     attributes = {key: value for key, value in reported.items() if key in item.action.confirm_attributes}
                     if observed_rule(item.args, item.initial_value, states.get(entity_id), attributes):
@@ -1002,12 +1037,41 @@ class Session:
             changed = self._state_changed
             with contextlib.suppress(TimeoutError):
                 await wait_for(clock, changed.wait(), remaining)
+        if item.ended is not None:  # A Stop still waits, but this is known.
+            return await self._answer(item, item.ended)
         item.silent = True
         log.info(
             "command error kind=confirmation_timeout display=%s",
             self.identity.display_id,
         )
         await self._answer(item, "error")
+
+    def _arrival(self, item: _Queued, entity_id: str, dispatch: Dispatch) -> str | None:
+        """The answer in where the target went, also once HA has dropped the call's context."""
+        action = item.action
+        assert action.arrived is not None
+        for report in self.gw.upstream.reports(entity_id, dispatch, item.seen):
+            item.seen = report.seq
+            if item.ended is not None:
+                break
+            there = action.arrived(item.args, report.state, report.known)
+            if action.motion is None:
+                if report.late and there:
+                    item.ended = "confirmed"
+                continue
+            if report.state is None or not (item.under_way or report.own):
+                continue  # It names no state, or somebody else moves the target.
+            if report.state == action.motion:
+                item.under_way = True
+            elif there:
+                item.ended = "confirmed"
+            elif item.under_way:
+                item.ended = "error"
+        # A Stop that waits for its own answer speaks first: where the door rests may be its doing.
+        stopping = any(
+            prior.stops(item) for session in self.gw._sessions for prior in session._reserved_targets.get(entity_id, ())
+        )
+        return None if stopping else item.ended
 
     def _correlated_values(
         self, action: ActionSpec, feature: FeatureSpec, entity_id: str, dispatch: Dispatch

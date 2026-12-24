@@ -79,7 +79,7 @@ test('in the built files a view hears that its styles are missing, and opens whe
 })
 
 // This reads the rules. `check:bundle` and `check:controls` prove the result on the built files.
-test('Home, the chime and the sheets group apart, leaving rooms, the ring, Theme and Diagnostics independent', () => {
+test('Home, the timers and the sheets group apart, leaving rooms, the ring, Theme and Diagnostics independent', () => {
   const [home, ...others] = [...chunkGroups].sort((a, b) => b.priority - a.priority)
   // Only Home's rule is a function.
   const groups = others as { name: string; priority: number; minShareCount?: number; test?: RegExp }[]
@@ -87,16 +87,15 @@ test('Home, the chime and the sheets group apart, leaving rooms, the ring, Theme
   assert.deepEqual(rule, { name: 'panel-initial', priority: 4, tags: ['$initial'], includeDependenciesRecursively: false })
   assert.ok(groups.every(group => group.priority < home.priority), 'no group takes a module from Home')
   const groupOf = (file: string) => groups.find(({ test }) => test?.test('/panel/client/src/' + file))?.name
-  assert.equal(groupOf('core/timer-chime.ts'), 'chime')
   // These load without the sheets, so a sheet that fails to load cannot stop them.
   for (const view of ['Theme', 'Diagnostics', 'ConnectedRoom', 'Room', 'CountdownEditor']) assert.equal(groupOf(`views/${view}.svelte`), undefined, view)
-  assert.equal(groupOf('views/TimerAlarm.svelte'), 'timers')
+  // The ring and its sound load together with Home once a timer runs, in one file that no sheet has a part in.
+  for (const file of ['views/TimerAlarm.svelte', 'core/timer-chime.ts', 'core/timer-facts.ts', 'views/device-press.ts']) assert.equal(groupOf(file), 'timers', file)
   // Nor do they share a file with a sheet through the parts they have in common.
   // Every component imports all of Svelte's index, so the first group that holds one takes the form fields.
   const views = readdirSync(join(import.meta.dirname, '..', 'src', 'views')).filter(file => file.endsWith('.svelte'))
   assert.equal(groups.find(({ test }) => views.some(file => test?.test('/panel/client/src/views/' + file)))?.name, 'common')
-  for (const file of ['core/theme-choices.ts', 'views/Facts.svelte']) assert.equal(groupOf(file), 'common', file)
-  for (const file of ['core/timer-facts.ts', 'views/device-press.ts']) assert.equal(groupOf(file), 'parts', file)
+  for (const file of ['core/theme-choices.ts', 'views/Facts.svelte', 'shell/arrange.ts', 'core/layout-change.ts']) assert.equal(groupOf(file), 'common', file)
   // Home draws the speaker's controls by itself. What they do waits for a touch, and brings no sheet.
   // Every display with grants draws them, so they are packed with Home and not in a file of their own.
   assert.match(readFileSync(join(import.meta.dirname, '..', 'src', 'views', 'MusicGlance.svelte'), 'utf8'), /^ {2}import MusicTile from '\.\/MusicTile\.svelte'$/m)

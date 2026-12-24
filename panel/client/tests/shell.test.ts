@@ -5,11 +5,9 @@ import {
   EVERYDAY_LAYOUT,
   layoutKey,
   loadOrder,
-  moveSlot,
-  resetOrder,
   resolveOrder,
-  saveOrder,
 } from '../src/core/layout.ts'
+import { moveSlot, resetOrder, saveOrder } from '../src/core/layout-change.ts'
 import { createModuleSlot } from '../src/core/modules.ts'
 import { TELEMETRY_WIRE_LIMITS, parseServerMessage } from '../src/core/protocol.ts'
 import { ROUTES, hrefFor, resolveRoute } from '../src/core/router.ts'
@@ -18,12 +16,14 @@ import { TelemetryCollector, toWireMetrics, type Metrics } from '../src/core/tel
 import { sanitizeMetrics } from '../src/core/telemetry-report.ts'
 import {
   VersionWatcher,
+  heldFor,
   parseVersion,
   reloadAttemptsFrom,
   reloadTargetFrom,
   reloadUrl,
   fileMissing,
 } from '../src/core/version.ts'
+import { writable } from '../src/core/store.ts'
 import { flush, read } from './helpers.ts'
 
 beforeEach(() => mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 }))
@@ -677,6 +677,39 @@ test('a delayed reload moves to the newer version read at idle', async () => {
   assert.deepEqual(attempts, [1])
 })
 
+test('Music Assistant holds a waiting version for two hours after it opened, and stays open without one', async () => {
+  const hour = 3_600_000
+  const open = writable<object | null>(null)
+  const targets: string[] = []
+  let served = '1'
+  const watch = new VersionWatcher({
+    current: '1', fetchVersion: async () => served, reload: target => targets.push(target), isBusy: heldFor(open, 2 * hour),
+  })
+  watch.start()
+  await flush()
+  // Nothing new: hours pass and it stays.
+  open.set({})
+  await idle(5 * hour)
+  assert.deepEqual(targets, [])
+  // Closed and opened again: the two hours start over, and the new version comes in between.
+  open.set(null)
+  open.set({})
+  await idle(hour)
+  served = '2'
+  await idle(hour - 5000)
+  assert.deepEqual(targets, [])
+  await idle(10_000)
+  assert.deepEqual(targets, ['2'])
+})
+
+test('closing Music Assistant lets a waiting version in at once', async () => {
+  const open = writable<object | null>({})
+  const hold = heldFor(open, 7_200_000)
+  assert.equal(hold(), true)
+  open.set(null)
+  assert.equal(hold(), false)
+})
+
 test('a touch or a command that lands while the version is being read again holds the reload', async () => {
   const busy = { value: false }
   const targets: string[] = []
@@ -761,6 +794,41 @@ test('a script that failed to load brings a new page as soon as the server answe
   assert.equal(read(watch.state).updateAvailable, false)
   await idle(3_600_000)
   assert.deepEqual(targets, ['1'])
+})
+
+test('asking for a missing file again brings the new page at once, however many the page already had', async () => {
+  // This page was itself opened by the second reload for the version it runs.
+  const open = { value: false }
+  const { watch, targets, attempts, calls } = watcher(['1', '1', null, '1'], { current: '1', reloadedFor: '1', reloadAttempts: 2, open })
+  watch.start()
+  await flush()
+  watch.again()
+  await flush()
+  assert.equal(calls(), 1, 'nothing is missing yet')
+  watch.fileFailed()
+  await flush()
+  await idle(20_000)
+  assert.deepEqual([calls(), targets], [2, []], 'by itself the third comes minutes later')
+  watch.noteActivity()
+  watch.again()
+  await flush()
+  assert.deepEqual([calls(), targets], [3, []], 'no server, no reload')
+  await idle(5000)
+  assert.deepEqual([targets, attempts], [['1'], [1]])
+})
+
+test('asking for a missing file again leaves a sheet that opened meanwhile its idle minute', async () => {
+  const { watch, reloads } = watcher(['1'], { current: '1', open: { value: true } })
+  watch.start()
+  await flush()
+  watch.fileFailed()
+  watch.noteActivity()
+  watch.again()
+  await flush()
+  await idle(50_000)
+  assert.equal(reloads(), 0)
+  await idle(10_000)
+  assert.equal(reloads(), 1)
 })
 
 test('a missing script does not reload under an open sheet or a pending command', async () => {

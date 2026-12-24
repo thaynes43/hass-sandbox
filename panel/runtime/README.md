@@ -21,10 +21,11 @@ Set these values explicitly in the deployment environment.
 | `PANEL_BINDINGS_FILE` | Absolute path to the private connected-policy bindings JSON. |
 | `PANEL_ADMISSION` | `token` (default) or `lan` (read-only by default). |
 | `PANEL_DISPLAYS_FILE` | Absolute path to a private JSON object mapping each token digest or LAN address to a unique display ID. By default all displays use the read-only `everyday` profile. |
-| `PANEL_MUSIC_ORIGIN` | Optional separate HTTPS origin of the Music Assistant player. Requires card actions. Only control displays receive that frame permission and launcher. The player loads after a tap, keeps its own authentication and closes on return to the panel, or after half an hour if nobody answers its question. Its sign-in is kept by the browser for this origin and is shared with a Home Assistant dashboard that frames the same player, when all three hosts are under one registrable domain. “Sign in with Home Assistant” cannot open inside the panel, because Home Assistant refuses to be framed by another origin: use a Music Assistant name and password. Omit to disable. |
+| `PANEL_MUSIC_ORIGIN` | Optional separate HTTPS origin of the Music Assistant player. Requires card actions. Only control displays receive that frame permission and launcher. The player loads after a tap, keeps its own authentication and stays open until someone returns to the panel. If a new version of the panel is waiting, the page reloads two hours after the player was opened at the latest. Its sign-in is kept by the browser for this origin and is shared with a Home Assistant dashboard that frames the same player, when all three hosts are under one registrable domain. “Sign in with Home Assistant” cannot open inside the panel, because Home Assistant refuses to be framed by another origin: use a Music Assistant name and password. Omit to disable. |
 | `PANEL_CARD_ACTIONS` | Set to `1` for Home card actions. Requires LAN controls and the current display session on Home. |
 | `PANEL_GARAGE_STOP` | Set to `1` to include confirmed Stop actions for the two mapped garage covers. Requires existing entry controls. |
 | `PANEL_ROOM_DETAILS` | Set to `1` to add color, position, tilt and track commands to room devices that already have the matching grant. Off by default. See below. |
+| `PANEL_HEALTH_REPAIR` | Set to `1` to add Repair, Cancel and auto-repair to the Health sheet of a control display. A repair cuts the power of real equipment, so it is off by default. Requires `PANEL_CARD_ACTIONS`. |
 | `PANEL_PHOTO_SETTINGS` | Optional. Set to `1` only for the controls build and its admitted display addresses. |
 | `PANEL_CONTROLS_FILE` | Optional absolute path to the private grants file for the LAN controls client. |
 | `PANEL_DIST_DIR` | Absolute path to the built client directory containing `index.html`, `version.json`, and `assets/`. |
@@ -67,11 +68,17 @@ Supply `power_grants` and `level_grants` arrays for lights and fans, which
 can be empty. Optional `device_grants` rows add an explicit `actions` array
 for switches, listed shades and scenes, media playback and volume, or a
 single Fahrenheit setpoint between 60 and 80 in heat or cool mode. Optional
-`entry_grants` rows allow both directions for a named lock or garage door.
+`entry_grants` rows allow both directions for a named lock or garage door. A lock
+that is jammed or unknown, or whose last request failed, takes either one.
 The browser requires a second tap within ten seconds for each entry action.
 The gateway rechecks the active view, grant, freshness and current state and
 requires a matching Home Assistant observation. An unconfirmed response is
-never retried. Check actual state before trying again.
+never retried. Check actual state before trying again. A newer reading takes
+the question back, except for a garage door's Stop. The door reports its position
+about twice a second, so that question stays open, within the ten seconds, while
+the same door still reports opening or closing on the same connection. After a
+question that ended by itself, or a report that changed the keys, the browser
+ignores taps on Open, Close, Lock and Unlock until 1.5 seconds pass without one.
 
 A shade's Stop is the one exception. Many shades report `open` or `closed`
 while they still move, so nothing shows that they stopped. There the answer
@@ -93,6 +100,10 @@ already grants. It needs no new grant, and only the control displays get them:
 | Known shade open and close, both | `position` and `tilt`, whole percents |
 | Speaker `volume` | `next`, `previous` and `mute` |
 
+Most shades tilt only with the cloth down, and a tilt sent to an open one could
+run it all the way down. So `tilt` is refused unless the shade reports position
+0, or a tilt above 0 while it is neither opening nor closing.
+
 A command exists only while the device reports that it supports it, and only
 inside the range it reports. Locks, garage doors, thermostats, scenes, switches
 and Home get nothing. A cover that reports itself as a garage, door or gate is
@@ -104,7 +115,7 @@ Set it only after every control display runs a client from the same release or a
 later one. An older client refuses a room's whole list of grants when it finds a
 command it does not know, so that room would show no controls at all.
 
-To disable control, unset `PANEL_MUSIC_ORIGIN`, `PANEL_CARD_ACTIONS`, `PANEL_GARAGE_STOP`, `PANEL_ROOM_DETAILS` and `PANEL_PHOTO_SETTINGS`, remove the controls file setting and select `/app/dist`
+To disable control, unset `PANEL_MUSIC_ORIGIN`, `PANEL_CARD_ACTIONS`, `PANEL_GARAGE_STOP`, `PANEL_HEALTH_REPAIR`, `PANEL_ROOM_DETAILS` and `PANEL_PHOTO_SETTINGS`, remove the controls file setting and select `/app/dist`
 in the same rollout. The original display map and Home Assistant credential
 remain unchanged. Verify zero actions and check the live read-only views.
 
@@ -185,17 +196,20 @@ gateway checks the admitted LAN address, active Home WebSocket epoch and
 policy. Each read also requires current demand for the key.
 The gateway rechecks demand on view or upstream changes. The browser
 releases it when it hides or closes the detail. The gateway also expires
-inactive demand after 150 seconds if the release did not arrive.
+inactive demand after 150 seconds if the release did not arrive. A still read
+renews it, and so does a live stream with each part the display takes. A picture can
+therefore stay on screen for hours, and a display that is gone lets its demand lapse.
 
 Stills are JPEG responses of at most 300,000 bytes with
 `Cache-Control: no-store`. The gateway serializes upstream still reads and
-shares concurrent requests for the same camera. The focused feed and the wall
-share one live output per gateway process for at most five minutes. Playback
+shares concurrent requests for the same camera. A gateway process serves up to
+four live outputs at a time with no limit on their length, and answers 503 beyond that.
+Every wall on screen shares one composite and one encoder. Playback
 requires Media Source Extensions and the reported codec. A focused view
-receives the original H.264 fragmented MP4 with optional AAC. The player is
-muted. Garage requests just its marked camera and starts video automatically
+receives the original H.264 fragmented MP4 with optional AAC. The player starts
+muted, and only a tap turns the sound on. Garage requests just its marked camera and starts video automatically
 when granted, including with the wall disabled. It falls back to snapshots
-when the live slot is occupied. Video can trail the door sensors because
+while no live output is available and keeps trying. Video can trail the door sensors because
 Home Assistant publishes complete segments. Camera URLs, entity IDs and credentials stay on the server.
 
 When the wall is enabled, the demand response advertises
@@ -203,14 +217,15 @@ When the wall is enabled, the demand response advertises
 `GET /media/cameras/wall/mosaic`. It supplies all nine opaque keys in ASCII
 order in one comma-separated `X-Panel-Keys` header. The gateway derives that
 order independently and keeps all nine grants under review. Revoking any
-grant ends delivery. The selected feed uses the same slot.
+grant ends delivery.
 
 The gateway opens one HLS reader per authorized tile on demand. It decodes
 complete HA segments in memory on one worker and emits a silent 1152×648
 H.264 stream at five frames per second on another. Expect the delay of a
 complete source segment plus output buffering. Each tile keeps one sampled
-segment of up to twelve seconds. A lost input gets an offline mark. When the
-stream fails, the display labels the fallback snapshots. Hiding or closing
+segment of up to twelve seconds. A lost input gets an offline mark and is opened
+again after 5, 10, 20, 40 and then every 60 seconds. A display that falls behind loses
+its own stream only. When the stream fails, the display labels the fallback snapshots. Hiding or closing
 the view releases media. Set the wall flag to zero to retain the still grid
 and manual single-camera playback.
 

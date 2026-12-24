@@ -17,8 +17,11 @@ export interface Adjustment extends Button {
   label: string
 }
 /** One absolute reading a slider can move. Send its final value once, on release. */
-export type Level = Action & { value: number; steps?: number[]; invoke(value: number): void }
+/** `passing`: the device is on its way through `value`, so even that is a change. */
+export type Level = Action & { value: number; steps?: number[]; passing?: boolean; invoke(value: number): void }
 export interface DeviceControls {
+  /** The display is connected and this room's readings are current. */
+  live: boolean
   has(entry: Entry): boolean
   power(entry: Entry): Button | undefined
   level(entry: Entry): Level | undefined
@@ -94,11 +97,15 @@ function fanLevels(step: unknown): number[] | undefined {
   return Array.from({ length: count }, (_, index) => Math.floor(100 * (index + 1) / count))
 }
 
-function ready({ state, attributes }: Entry, op: Operation): boolean {
+/** A lock that may stand either way, or did not do what it was last asked, can be sent either way. */
+const unsure = ({ state, pending }: Entry) => pending === 'error' || /^(jammed|open|unknown)$/.test(state ?? '')
+
+function ready(entry: Entry, op: Operation): boolean {
+  const { state, attributes } = entry
   const type = attributes.device_class
   switch (op) {
-    case 'lock': return state === 'unlocked'
-    case 'unlock': return state === 'locked'
+    case 'lock': return state === 'unlocked' || unsure(entry)
+    case 'unlock': return state === 'locked' || unsure(entry)
     case 'open_door': return type === 'garage' && state === 'closed'
     case 'close_door': return type === 'garage' && state === 'open'
     case 'stop_door': return type === 'garage' && (state === 'opening' || state === 'closing')
@@ -120,7 +127,7 @@ function ready({ state, attributes }: Entry, op: Operation): boolean {
 export function bindRoom(viewId: string, send: Send, steppedFans = false) {
   const binding = bindGrants(viewId, send)
   function update(state: SessionState, entries: readonly Entry[], grants: readonly string[]): DeviceControls {
-    const { has, handle, playback } = binding.update(state, entries, grants)
+    const { live, has, handle, playback } = binding.update(state, entries, grants)
 
     function action(entry: Entry, operation: Operation): Button | undefined {
       if (operation.startsWith('shade_') && ['garage', 'door', 'gate'].includes(String(entry.attributes.device_class))) return
@@ -175,7 +182,7 @@ export function bindRoom(viewId: string, send: Send, steppedFans = false) {
     }
 
     return {
-      has, handle, action, adjustments, playback,
+      live, has, handle, action, adjustments, playback,
       power(entry) {
         const a = handle(entry, 'set', entry.state === 'on' || entry.state === 'off')
         if (!a) return
