@@ -20,14 +20,19 @@ from panel_gateway import board_actions as board
 from panel_gateway import board_readings
 from panel_gateway.board_frame import COLOR_TO_CHAR
 from panel_gateway.card_http import PATH, mount_card_actions
+from panel_gateway.lan_controls import LanControls
 from tests import test_board_actions as base
 from tests.harness import ORIGIN, async_test, of_type
 from tests.test_board_actions import HELLO, OTHER, grid, saved
 from tests.test_board_readings import HOUSE, RESOLVER, TEMPERATURE
 from tests.test_board_readings import policy as room
 from tests.test_connected import _item as item_of
+from tests.test_device_controls import PLAYER, SHADE
 from tests.test_lan_controls import FIRST, READER, LanHarness
-from tests.test_room_device_policy import FAN, LAMP
+from tests.test_room_details import COVER, LIGHT
+from tests.test_room_details import SPEAKER as PLAYS
+from tests.test_room_details import compiled as with_details
+from tests.test_room_device_policy import FAN, LAMP, grant
 
 REPO = Path(__file__).resolve().parents[3]
 LAYOUTS: list[dict[str, Any]] = json.loads((REPO / "panel/client/tests/board-live.json").read_text())
@@ -416,8 +421,8 @@ def test_live_values_can_be_taken_out_of_a_saved_message() -> None:
 
 
 class Rig(LanHarness):
-    def __init__(self) -> None:
-        super().__init__()
+    def __init__(self, result: LanControls | None = None) -> None:
+        super().__init__(result)
         self.ha.states[board.CONFIGURATION] = "ok"
         mount_card_actions(self.app, self.gateway, {"board": board.for_home(self.config.policy)})
 
@@ -448,6 +453,34 @@ async def test_a_control_display_reads_a_room_and_sends_its_value_and_a_viewer_g
             refusal = await post(r, epochs[READER], READER, **body)
             assert refusal.status_code == 403 and refusal.content == b""
         assert not r.ha.service_calls
+
+
+@async_test
+async def test_the_picker_has_what_the_rooms_show_when_their_details_are_on() -> None:
+    async with Rig(with_details(level_grants=[grant(LAMP), grant(FAN)])) as r:
+        found = r.ha.attributes
+        found[LAMP] = {**LIGHT, "supported_features": 4, "effect": "slow_glow", "effect_list": ["None", "slow_glow"]}
+        found[SHADE] = COVER
+        found[FAN] = {"percentage": 33, "supported_features": 12, "preset_mode": "Breeze", "preset_modes": ["Breeze"], "direction": "reverse"}
+        found[PLAYER] = {**PLAYS, "source": "Made up", "source_list": ["Made up"]}
+        r.ha.states.update({LAMP: "on", SHADE: "open", FAN: "on", PLAYER: "playing"})
+        client = await r.display(FIRST, view="home")
+        epoch = of_type(client.drain(), "snapshot")[-1]["epoch"]
+        for entity, wanted in {
+            LAMP: {"effect": "Slow glow"}, SHADE: {"current_position": "40%", "current_tilt_position": "0%"}, PLAYER: {"source": "Made up"},
+            FAN: {"percentage": "33%", "preset_mode": "Breeze", "direction": "Reverse"},
+        }.items():
+            names = {reading.attribute: reading for reading in board_readings.readings(r.config.policy) if reading.entity == entity}
+            answer = await post(r, epoch, FIRST, op="readings", key=names[next(iter(wanted))].group, before="", after="")
+            rows = {name: value for _, name, value in answer.json()["rows"]}
+            assert {attribute: rows.get(names[attribute].name) for attribute in wanted} == wanted, entity
+        # A light without effects has no row for one.
+        lamp = {reading.attribute: reading for reading in board_readings.readings(r.config.policy) if reading.entity == LAMP}
+        for plain in (LIGHT, {**LIGHT, "effect": None, "effect_list": []}):
+            found[LAMP] = plain
+            answer = await post(r, epoch, FIRST, op="readings", key=lamp["effect"].group, before="", after="")
+            listed = [name for _, name, _ in answer.json()["rows"]]
+            assert lamp[None].name in listed and lamp["effect"].name not in listed
 
 
 async def post(r: Rig, epoch: int, address: str, **body: Any) -> Any:

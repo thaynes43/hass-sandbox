@@ -246,7 +246,7 @@ def told(reading: Reading, states: Mapping[str, State]) -> tuple[str, str] | Non
 def offered(reading: Reading, states: Mapping[str, State]) -> bool:
     """Whether the list has it: not what this device never has. A message can hold it all the same, for a device that is away."""
     sign = _OWN.get(reading.attribute or "")
-    return sign is None or states.get(reading.entity, ("", {}))[1].get(sign) not in (None, "")
+    return sign is None or states.get(reading.entity, ("", {}))[1].get(sign) not in (None, "", [])
 
 
 def named_in(text: str) -> list[str]:
