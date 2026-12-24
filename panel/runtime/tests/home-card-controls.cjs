@@ -823,6 +823,7 @@ async function calendarBreak({ context, id, observed, page }, send) {
     await id('calendar-day-2028-02-01').waitFor()
     assert.equal(await editor.count(), 0)
     assert.equal(await button(id('calendar-browser'), '+ Add event').count(), 0)
+    assert.equal(await id('calendar-browser').getByText(/Not saved/).count(), 0, 'its refusal goes with the form')
     await back({ id, page })
   } catch (error) {
     console.error('Calendar break failed:', calls.map(([epoch, body]) => [epoch, body.op]).slice(-12))

@@ -150,10 +150,12 @@
       opened = undefined
       page = dates
       read = now
+      // The dates are here, so a failure from before the break, or of a form that is gone, says nothing more.
+      if (failed) notice = ''
+      failed = false
       if (next.quiet) return
       monthly = next.month
       picked = next.focus
-      failed = false
       notice = next.message
     } finally {
       if (!opened) pending = false
