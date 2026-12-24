@@ -201,15 +201,27 @@ async function garageStop(wall, garage, lock, send, all) {
   await pass(HOLD + 100)
   await act(home, 'stop_door').tap()
   await question(home).waitFor()
+  // Somebody about to confirm goes on tapping there. When the sheet went by itself, such taps opened cards behind it.
+  const { x, y } = aim(await row(home).boundingBox(), CONFIRM)
+  const goesOn = async when => {
+    for (let n = 0; n < 4; n++) {
+      await page.touchscreen.tap(x, y)
+      await pass(100)
+    }
+    assert.ok(await home.sheet.isVisible(), when + ': a tap meant for Confirm reaches nothing behind the sheet')
+  }
   await wall.context.setOffline(true)
   await send('disconnect')
+  await goesOn('as the link goes')
   await question(home).waitFor({ state: 'detached' })
+  await goesOn('without a link')
   assert.equal(await home.sheet.locator('button:enabled').count(), 0, 'no key works while the link is down')
   await send('controls door open 100')
   assert.equal(wall.observed.current().epoch, epoch, 'the link is still down')
   await wall.context.setOffline(false)
   await act(home, 'close_door').waitFor()
   assert.notEqual(wall.observed.current().epoch, epoch)
+  await goesOn('on the new link')
   assert.equal(await act(home, 'stop_door').count(), 0, 'the key goes by the new reading')
   assert.equal(await question(home).count(), 0, 'a new link does not bring the question back')
   assert.equal(sent(), before, 'nor send it')
@@ -232,7 +244,7 @@ async function garageStop(wall, garage, lock, send, all) {
 
   // On a display that comes back without its permission the sheet stays, and its keys go.
   await closes(home, 'stop_door', ['opening', 42], () => send('unlist'), 'Stop, permission lost')
-  for (let n = 0; (wall.observed.current().grants || !wall.observed.current().available) && n < 200; n++) await delay(25)
+  for (let n = 0; (wall.observed.current().grants || !wall.observed.current().available) && n < 200; n++) { await pass(50); await delay(25) }
   assert.equal(wall.observed.current().grants, undefined)
   await home.sheet.locator('button').first().waitFor({ state: 'detached' })
   await home.sheet.waitFor()

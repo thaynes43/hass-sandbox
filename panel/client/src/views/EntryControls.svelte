@@ -22,6 +22,12 @@
     entry.state === null || entry.state === 'unavailable' ? 'Cannot be reached' : '')
   // Every display that shows a lock's request says so once the lock has been silent for this long.
   const asking = $derived(!!entry.pending && entry.pending !== 'error')
+  // The keys go with the link, and with them what they said. A command that was under way then says so until it is back.
+  let sent = $state.raw('')
+  $effect(() => {
+    if (row) sent = row.buttons.find(button => button.action?.pending)?.verb ?? ''
+  })
+  const lost = $derived(row || $controls?.live ? '' : sent)
   let late = $state(false)
   $effect(() => {
     if (!asking) return
@@ -110,18 +116,18 @@
   }
 </script>
 
-{#snippet says()}{#if asked && choice}{choice.verb} {door ? garageName(entry) : entry.label}?{:else if feedback}{feedback.verb} · {feedback.note || (late ? 'Not confirmed yet' : 'Waiting for response…')}{:else if !door}{known}{/if}{/snippet}
+{#snippet says()}{#if asked && choice}{choice.verb} {door ? garageName(entry) : entry.label}?{:else if lost}{lost} · Connection lost{:else if feedback}{feedback.verb} · {feedback.note || (late ? 'Not confirmed yet' : 'Waiting for response…')}{:else if !door}{known}{/if}{/snippet}
 {#snippet sure()}
   <button type="button" class="chip primary" data-testid="entry-confirm" aria-disabled={early} onclick={confirm}>Confirm {choice?.verb.toLowerCase()}</button>
 {/snippet}
 
 {#if door}
   <div class="entry-ask" role="presentation" onpointerdown={press} onpointerup={lift} onpointercancel={lift}>
-    {#if !asked && !feedback}<p>{about}</p>{/if}
+    {#if !asked && !feedback && !lost}<p>{about}</p>{/if}
     <p role="status">{@render says()}</p>
     {#if asked}{@render sure()}{/if}
   </div>
-{:else if row}
+{:else if row || lost}
   <p role="status">{@render says()}</p>
 {/if}
 {#if row}

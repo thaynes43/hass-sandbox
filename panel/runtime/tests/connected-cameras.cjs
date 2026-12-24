@@ -533,28 +533,36 @@ async function checkGarageReturn({ page, ctx, id, send, origin, home, faults }) 
     assert.deepEqual(asks.keys, [keys[8]])
     assert.ok(asks.epoch > since, 'the picture belongs to the new link')
     since = asks.epoch
-    await playing(garage).waitFor()
+    await garage.locator('video.playing').waitFor()
     await streams(last + 1, last)
   }
   let since = epoch
-  // Opened without a link, the sheet has a place for the picture and nothing in it.
+  const close = async () => {
+    await page.keyboard.press('Escape')
+    await id('detail').waitFor({ state: 'detached' })
+    await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+  }
+  await id('group-garage').tap()
+  await live.waitFor()
+  await close()
+  // Opened again without a link, the sheet has a place for the picture and nothing in it.
   await ctx.setOffline(true)
   await send('disconnect')
   await id('group-garage').tap()
   await garage.getByText('Preview unavailable', { exact: true }).waitFor()
+  await streams(1, 1)
   await ctx.setOffline(false)
   await live.waitFor()
-  await streams(1, 0)
-  await interrupt(1, 'small')
+  await streams(2, 1)
+  await interrupt(2, 'small')
   await live.waitFor()
   await garage.getByRole('button', { name: /^Enlarge / }).tap()
   await id('camera-back').waitFor()
-  await interrupt(2, 'enlarged')
+  await interrupt(3, 'enlarged')
   await id('camera-back').tap()
   await live.waitFor()
-  await page.keyboard.press('Escape')
-  await id('detail').waitFor({ state: 'detached' })
-  await streams(3, 3)
+  await close()
+  await streams(4, 4)
   assert.deepEqual(faults, [])
 }
 
