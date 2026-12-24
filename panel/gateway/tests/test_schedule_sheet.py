@@ -56,6 +56,9 @@ def test_the_days_are_those_of_the_house() -> None:
     days = sheet(datetime(2032, 1, 1, 4, 30, tzinfo=UTC), schoolDays=rows(d31="Day 3"))["days"]
     assert [day["heading"] for day in days[:2]] == ["Today · Wednesday, December 31", "Tomorrow · Thursday, January 1"]
     assert days[-1]["date"] == "2032-01-06"
+    # The display takes the marks away once this date has passed, so it must be the one they were made for.
+    assert sheet(datetime(2032, 1, 1, 4, 30, tzinfo=UTC), scheduleCycle=CYCLE)["today"] == "2031-12-31"
+    assert sheet(datetime(2032, 1, 1, 5, tzinfo=UTC), scheduleCycle=CYCLE)["today"] == "2032-01-01"
     # The change of the clock drops and repeats no date.
     spring = sheet(date(2031, 3, 8), schoolDays=[{**rows(d15="Day 1")[0], "date": "2031-03-09"}])["days"]
     assert [day["name"] for day in spring][2:] == ["Mon · Mar 10", "Tue · Mar 11", "Wed · Mar 12", "Thu · Mar 13", "Fri · Mar 14"]

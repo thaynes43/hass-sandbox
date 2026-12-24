@@ -1,5 +1,5 @@
 import { DAY_MS, civilToday, isoDate, monthDay, shortWeekday, utcFormat } from './civil.ts'
-import type { Entry, LunchDay, LunchMenus, LunchSchool } from './view-model.ts'
+import type { Entry, LunchDay, LunchMenus, LunchSchool, ScheduleSheet } from './view-model.ts'
 
 export const fullFormat = utcFormat({ weekday: 'long', month: 'long', day: 'numeric' })
 
@@ -104,3 +104,13 @@ export function lunchMonth(
     today: civilToday(now),
   }
 }
+
+/**
+ * Today, Tomorrow and every other mark hold only on the day they were made for. A new day brings a new sheet.
+ * Without a link the old one stays over midnight: then each date stands alone, and none is called today.
+ */
+export const dated = (sheet: ScheduleSheet | undefined, now: number): ScheduleSheet | undefined =>
+  !sheet || sheet.today === civilToday(now) ? sheet : {
+    ...sheet, tags: [],
+    days: sheet.days.map(({ date, name, heading }) => ({ date, name: name.replace(/^\w+ · /, ''), heading: heading.replace(/^\w+ · /, '') })),
+  }

@@ -22,8 +22,8 @@ registerHooks({
   },
 })
 const { default: View } = await import('../src/views/SchoolDetail.svelte')
-const page = (entry: Entry) => render(View, { props: { entries: [entry], now: NOON } }).body.replaceAll(/<!--[\s\S]*?-->/g, '')
-const drawn = (entry: Entry) => page(entry).replaceAll(/<[^>]+>/g, ' ').replaceAll(/\s+/g, ' ')
+const page = (entry: Entry, now = NOON) => render(View, { props: { entries: [entry], now } }).body.replaceAll(/<!--[\s\S]*?-->/g, '')
+const drawn = (entry: Entry, now = NOON) => page(entry, now).replaceAll(/<[^>]+>/g, ' ').replaceAll(/\s+/g, ' ')
 
 // Synthetic rows only. Monday 2031-12-15 12:00 in New York is 17:00 UTC.
 const NOON = Date.UTC(2031, 11, 15, 17)
@@ -41,7 +41,7 @@ const DAYS = [
 ]
 const SCIENCE = { period: '1', name: 'Science', icon: 'flask', who: 'Mx. Alder', course: 'Science of made-up things' }
 const LUNCH = { period: '2', name: 'Lunch', icon: 'food', quiet: true }
-const SHEET = { days: DAYS, shown: '2031-12-16', tags: ['Today', 'Wednesday', '', '', '', ''], legend: [{ icon: 'flask', name: 'Science', course: SCIENCE.course }] }
+const SHEET = { today: '2031-12-15', days: DAYS, shown: '2031-12-16', tags: ['Today', 'Wednesday', '', '', '', ''], legend: [{ icon: 'flask', name: 'Science', course: SCIENCE.course }] }
 const CYCLE = { status: 'normal', periods: 2, days: [[SCIENCE], [LUNCH, LUNCH], [], [], [], []] }
 const ROWS = [row('2031-12-14', 'Day 5'), row('2031-12-16', 'Day 1', 'Science, Art'), row('2031-12-16', 'Club', 'Chess')]
 const schedule = (changes: object) => ({ key: 'plan', label: 'Schedule', group: 'schedule', kind: 'sensor', state: 'Summary', attributes: {}, ...changes }) as Entry
@@ -69,6 +69,18 @@ test('the rotation opens first, marks its days and keeps every class in its peri
   // Without dated rows the rotation has no keys for days.
   assert.doesNotMatch(page(schedule({ scheduleSheet: { ...SHEET, days: [] }, scheduleCycle: { ...CYCLE, status: 'partial' } })), /schedule-dates/)
   assert.match(drawn(schedule({ scheduleSheet: { ...SHEET, days: [] }, scheduleCycle: { ...CYCLE, status: 'partial' } })), /Partial · Some/)
+})
+
+test('without a link over midnight no date is called today any more, and every class stays', () => {
+  const plan = schedule({ schoolDays: ROWS, scheduleSheet: SHEET })
+  const midnight = Date.UTC(2031, 11, 16, 5)
+  assert.equal(page(plan, midnight - 1), page(plan))
+  assert.equal(drawn(plan, midnight), ' Schedule Dec 14 Day 5 Dec 15 Nothing listed Dec 16 Day 1 Dec 17 Nothing listed Tuesday, December 16 Day 1 Science, Art Club Chess ')
+  assert.doesNotMatch(page(plan, midnight), /today|tomorrow|earlier/i)
+  // The marks over the rotation go with them, also without a dated row.
+  const cycle = schedule({ scheduleSheet: { ...SHEET, days: [] }, scheduleCycle: CYCLE })
+  assert.match(drawn(cycle), /Day 1 Today Day 2 Wednesday Day 3/)
+  assert.match(drawn(cycle, midnight), /Period Day 1 Day 2 Day 3 Day 4 Day 5 Day 6 1 Science/)
 })
 
 test('a gateway from before these words still gives the rotation, or else what it says of the schedule', () => {

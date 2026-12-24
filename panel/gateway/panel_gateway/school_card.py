@@ -206,7 +206,10 @@ def _sheet(source: Mapping[str, Any], today: date) -> dict[str, Any]:
         if "course" not in legend.get(key, {}):
             legend[key] = {name: item[name] for name in ("icon", "name", "course", "quiet") if name in item}
     start = today.isoformat()
-    return {"days": days, "shown": min((day for day in listed if day >= start), default=start), "tags": tags, "legend": list(legend.values())}
+    return {
+        "today": start, "days": days, "shown": min((day for day in listed if day >= start), default=start),
+        "tags": tags, "legend": list(legend.values()),
+    }
 
 
 def add_school_cards(model: dict[str, Any], *, now: datetime) -> None:

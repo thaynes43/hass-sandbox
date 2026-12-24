@@ -132,9 +132,9 @@ def _cycle(cycle: Any) -> None:
 
 def _sheet(sheet: dict[str, Any], row: dict[str, Any]) -> None:
     """The words of the Schedule sheet. It draws them as they come, and finds the rows of a day by its date."""
-    assert set(sheet) == {"days", "shown", "tags", "legend"}
+    assert set(sheet) == {"today", "days", "shown", "tags", "legend"}
     dates = [day["date"] for day in sheet["days"]]
-    assert dates == sorted(set(dates)) and all(date.fromisoformat(day).isoformat() == day for day in (*dates, sheet["shown"]))
+    assert dates == sorted(set(dates)) and all(date.fromisoformat(day).isoformat() == day for day in (*dates, sheet["shown"], sheet["today"]))
     if "schoolDays" in row:
         assert {day["date"] for day in row["schoolDays"]} <= set(dates) and sheet["shown"] in dates and len(dates) <= 7 + len(row["schoolDays"])
     else:

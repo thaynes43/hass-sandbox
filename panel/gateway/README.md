@@ -890,7 +890,8 @@ supplies an entity ID, upstream URL or service name.
   reintroduce a hidden class. Selection and season inputs stay off the wire.
 - `scheduleSheet` holds what the Schedule sheet says around those rows: the `days`
   with their names, the one `shown` first, the `tags` over the rotation and the
-  `legend` of its icons. It is there with `schoolDays` or `scheduleCycle`.
+  `legend` of its icons. It is there with `schoolDays` or `scheduleCycle`. A display
+  that is without a link after `today` shows the dates without these marks.
 
 A tap for another month of a menu waits up to 11 seconds in its own answer.
 AppDaemon fetches one menu at a time, behind a running refresh, and reports no

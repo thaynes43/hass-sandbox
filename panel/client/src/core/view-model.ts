@@ -93,8 +93,10 @@ export interface SchoolClass {
 
 /** What the Schedule sheet says around the classes, in finished words. */
 export interface ScheduleSheet {
+  /** The house's date these words were made for. */
+  today: string
   /** Seven days from today, and any other date with rows. Empty while no date has any. */
-  days: readonly { date: string; when: 'earlier' | 'today' | 'tomorrow' | 'later'; name: string; heading: string }[]
+  days: readonly { date: string; when?: 'earlier' | 'today' | 'tomorrow' | 'later'; name: string; heading: string }[]
   /** The day to show until one is chosen: the first from today on with rows. */
   shown: string
   /** For each day of the rotation: Today, a word for the next school day, or nothing. */
