@@ -4,7 +4,7 @@
   import BoardFrame from './BoardFrame.svelte'
 
   // What one device did in the last 24 hours. The gateway sends it drawn and worded, so this only shows it.
-  // It has none of a door or a lock for a display that only looks, and then nothing shows here.
+  // For a display that only looks it has measured values alone. Of anything else nothing shows here.
   // `plain` is the line of the last three, for a tile that says the rest and gives it its place. `title` heads one of several.
   // `few` is for a sheet that stands in the middle: it has its height before the answer, so nothing moves.
   let { entry, few, plain, title }: { entry: Entry; few?: boolean; plain?: boolean; title?: string } = $props()

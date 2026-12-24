@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -18,9 +19,9 @@ from panel_gateway.lan_controls import compile_lan_controls
 from panel_gateway.room_history import (
     KEEP,
     PATH,
+    measures,
     mount_room_history,
     summarize,
-    telling,
 )
 from panel_gateway.room_power import item_key
 from panel_gateway.state_history import (
@@ -37,7 +38,15 @@ from panel_gateway.upstream import UpstreamError
 from tests.fakes import SYNTHETIC_HA_TOKEN
 from tests.harness import ORIGIN, async_test, of_type
 from tests.test_lan_controls import FIRST, READER, LanHarness, approval, identities
-from tests.test_room_device_policy import OTHER, ROOM, binding
+from tests.test_room_device_policy import (
+    _COMPILE,
+    FAN,
+    LAMP,
+    OTHER,
+    ROOM,
+    SWITCH,
+    binding,
+)
 
 LOOK = {fill: look for look, (fill, _) in LOOKS.items()}
 POWER = "sensor.fixture_heater_power"
@@ -46,6 +55,7 @@ HEAT = "climate.fixture_heat"
 SCENE = "scene.fixture_evening"
 PRIVATE = ("lock.fixture_side", "cover.fixture_garage_left", "binary_sensor.fixture_hall")
 AWAY = "sensor.fixture_other_room"
+AIR, AIM = "sensor.fixture_air", "sensor.fixture_heat_target"
 KEY, AWAY_KEY = item_key(ROOM, POWER), item_key(OTHER, AWAY)
 NOW = 1_900_000_000 // 300 * 300 + 17
 START = NOW // 300 * 300 - 3 * 3600
@@ -79,22 +89,25 @@ class Reader:
 class Rooms(LanHarness):
     def __init__(self, heat: list[str] | None = None, home: dict[str, str] | None = None) -> None:
         data = binding()
-        for entity, group in ((WASHER, "sensors"), (HEAT, "climate"), (SCENE, "scenes"), *zip(PRIVATE, ("doors", "covers", "sensors"), strict=True)):
+        for entity, group in (
+            (WASHER, "sensors"), (HEAT, "climate"), (SCENE, "scenes"), (AIR, "sensors"), (AIM, "sensors"),
+            *zip(PRIVATE, ("doors", "covers", "sensors"), strict=True),
+        ):
             data["views"][ROOM].append({
                 "id": item_key(ROOM, entity), "entity": entity, "label": "Fixture", "group": group,
-                "attributes": heat or [] if entity == HEAT else [],
+                "attributes": heat or [] if entity == HEAT else ["unit_of_measurement", "device_class"] if entity in (AIR, AIM) else [],
             })
         for view, entity in ((ROOM, POWER), (OTHER, AWAY), ("home", POWER)):
             data["views"][view].append({
                 "id": item_key(view, entity), "entity": entity, "label": "Fixture power",
-                "group": "sensors" if view != "home" else "climate", "attributes": ["unit_of_measurement"],
+                "group": "sensors" if view != "home" else "climate", "attributes": ["unit_of_measurement", "device_class"],
             })
         data["views"]["home"].append({"id": item_key("home", BOARD_PUBLISHER), "entity": BOARD_PUBLISHER, "label": "Board", "group": "board", "attributes": []})
         data["views"]["home"].append({"id": item_key("home", WASHER), "entity": WASHER, "label": "Fixture", "group": "health", "attributes": []})
         for entity, group in (home or {}).items():
             data["views"]["home"].append({"id": item_key("home", entity), "entity": entity, "label": "Fixture", "group": group, "attributes": []})
         super().__init__(compile_lan_controls(data, identities(), approval()))
-        self.ha.states.update({POWER: "41.5", AWAY: "3", WASHER: "running", HEAT: "heat", BOARD_PUBLISHER: "ok", SCENE: "2030-01-01T00:00:00+00:00"})
+        self.ha.states.update({POWER: "41.5", AWAY: "3", WASHER: "running", HEAT: "heat", AIR: "70", AIM: "71", LAMP: "off", FAN: "off", SWITCH: "off", BOARD_PUBLISHER: "ok", SCENE: "2030-01-01T00:00:00+00:00"})
         self.ha.states.update(zip(PRIVATE, ("locked", "closed", "off"), strict=True))
         self.ha.attributes[POWER] = {"unit_of_measurement": "W"}
         self.ha.last_changed |= {POWER: NOW - 60.5, WASHER: NOW - 600, HEAT: NOW - 5000}
@@ -132,12 +145,11 @@ def test_each_point_is_a_mean_and_a_gap_stays_a_gap() -> None:
     assert summarize(None, START, 36, 1).values == [None] * 36
 
 
-@pytest.mark.parametrize("address", [FIRST, READER])
 @async_test
-async def test_any_admitted_display_reads_a_sensor_of_the_room_it_shows(address: str) -> None:
+async def test_a_wall_display_reads_a_sensor_of_the_room_it_shows() -> None:
     async with Rooms() as h:
-        epoch = await h.open(address)
-        reply = await h.ask(epoch, address=address)
+        epoch = await h.open()
+        reply = await h.ask(epoch)
         assert reply.status_code == 200
         # Two readings alone are two dots, drawn from zero up. The tile says the rest.
         assert reply.json() == {"note": "", "line": ["", "M0,10.6L0,10.6M300,6L300,6"]}
@@ -147,7 +159,7 @@ async def test_any_admitted_display_reads_a_sensor_of_the_room_it_shows(address:
             "type": "recorder/statistics_during_period", "statistic_ids": [POWER], "period": "5minute", "types": ["mean"],
         }
         assert not h.ha.service_calls
-        body = (await h.ask(epoch, hours="24", address=address)).json()
+        body = (await h.ask(epoch, hours="24")).json()
         assert (body["note"], len(body["points"])) == ("Low 40 W · High 42.1 W · Changed 1 minute ago", 72)
 
 
@@ -191,13 +203,12 @@ async def test_everything_but_the_open_rooms_own_sensor_is_refused_without_a_rea
         assert not h.reader.asked
 
 
-@pytest.mark.parametrize("address", [FIRST, READER])
 @async_test
-async def test_a_device_answers_with_the_words_of_its_tile_and_when_each_began(address: str) -> None:
+async def test_a_device_answers_with_the_words_of_its_tile_and_when_each_began() -> None:
     async with Rooms() as h:
         h.reader.rows[WASHER] = [state(-900, "power_off"), state(100, "running"), state(100, "unavailable"), state(400.25, "end")]
-        epoch = await h.open(address)
-        reply = await h.ask(epoch, item_key(ROOM, WASHER), "24", address=address)
+        epoch = await h.open()
+        reply = await h.ask(epoch, item_key(ROOM, WASHER), "24")
         body = reply.json()
         # The recorder had not written the newest change yet. HA's own live state adds it.
         assert [[LOOK[fill], word] for fill, word, _ in body["rows"]] == [["s0", "Running"], ["idle", "End"], ["na", "Unavailable"]]
@@ -299,53 +310,105 @@ async def test_the_board_tells_what_its_flaps_showed() -> None:
         assert body["note"] == "3 messages · Changed 1 minute ago" and "bars" not in body and h.reader.asked == [(SHOWN, NOW - DAY, False)]
 
 
-def _feature(kind: str, entity: str, group: str, label: str = "Fixture") -> Any:
-    return SimpleNamespace(kind=kind, entity=f"{kind}.fixture_{entity}", group=group, label=label)
+# Whose past any display may see, for every kind of entity that a binding may name. A new kind needs a decision here.
+OPEN = {
+    "weather": True, "climate": True,  # of a thermostat the temperature alone
+    "sensor": False,  # unless it measures one of OPEN_CLASSES
+} | dict.fromkeys((
+    "binary_sensor", "calendar", "camera", "cover", "fan", "image", "input_boolean", "input_datetime", "input_select", "input_text",
+    "light", "lock", "media_player", "scene", "switch", "timer",
+), False)
+OPEN_CLASSES = (
+    "absolute_humidity", "aqi", "atmospheric_pressure", "carbon_dioxide", "carbon_monoxide", "humidity", "nitrogen_dioxide", "nitrogen_monoxide",
+    "nitrous_oxide", "ozone", "pm1", "pm10", "pm25", "pm4", "sulphur_dioxide", "temperature", "volatile_organic_compounds",
+    "volatile_organic_compounds_parts",
+)
+# Everything else Home Assistant can call a sensor. Several of these tell of a lamp, an appliance, a door or a person.
+CLOSED_CLASSES = (
+    "apparent_power", "area", "battery", "blood_glucose_concentration", "conductivity", "current", "data_rate", "data_size", "date", "distance",
+    "duration", "energy", "energy_distance", "energy_storage", "enum", "frequency", "gas", "illuminance", "irradiance", "moisture", "monetary", "ph",
+    "power", "power_factor", "precipitation", "precipitation_intensity", "pressure", "reactive_energy", "reactive_power", "signal_strength",
+    "sound_pressure", "speed", "temperature_delta", "timestamp", "uptime", "voltage", "volume", "volume_flow_rate", "volume_storage", "water",
+    "weight", "wind_direction", "wind_speed", "made_up", "", None,
+)
 
 
-@pytest.mark.parametrize(("expected", "feature", "attributes"), [
-    (True, _feature("lock", "side", "locks"), {}),
-    (True, _feature("lock", "side", "controls"), {}),
-    (True, _feature("sensor", "status", "locks"), {}),
-    (True, _feature("cover", "bay", "garage"), {}),
-    (True, _feature("cover", "bay", "covers"), {"device_class": "garage"}),
-    (True, _feature("cover", "garage_left", "covers"), {}),
-    (True, _feature("cover", "frontdoor", "covers"), {}),
-    (True, _feature("cover", "5", "covers"), {}),
-    (True, _feature("cover", "shades", "covers"), {"device_class": "gate"}),
-    (False, _feature("cover", "5", "covers", "Shade 5"), {}),
-    (False, _feature("cover", "study_shades", "covers"), {}),
-    (False, _feature("cover", "study", "covers"), {"device_class": "shade"}),
-    *((True, _feature("binary_sensor", "x", "sensors"), {"device_class": name})
-      for name in ("door", "garage_door", "window", "opening", "lock", "motion", "occupancy", "presence", "sound", None)),
-    (False, _feature("binary_sensor", "x", "sensors"), {"device_class": "moisture"}),
-    (True, _feature("person", "x", "sensors"), {}),
-    (True, _feature("input_select", "x", "sensors"), {}),
-    (True, _feature("sensor", "hall_occupancy", "sensors"), {}),
-    (True, _feature("sensor", "hall_target", "sensors"), {"device_class": "distance", "unit_of_measurement": "m"}),
-    (False, _feature("sensor", "outdoor_block_clock", "sensors"), {}),
-    (False, _feature("sensor", "garage_temperature", "sensors"), {"unit_of_measurement": "°F"}),
-    *((False, _feature(kind, "x", "sensors"), {}) for kind in ("light", "climate", "weather", "media_player", "switch", "fan")),
-])
-def test_doors_and_people_are_told_apart_from_the_rest(expected: bool, feature: Any, attributes: dict[str, Any]) -> None:
-    assert telling(feature, attributes) is expected
+def _measures(kind: str, **attributes: Any) -> bool:
+    return measures(SimpleNamespace(kind=kind, entity=f"{kind}.fixture", group="sensors", label="Fixture"), attributes)  # type: ignore[arg-type]
+
+
+def test_every_kind_a_binding_may_name_has_a_decision_about_its_past() -> None:
+    assert set(OPEN) == set(_COMPILE.DOMAINS)
+    # A class, a unit or a name opens no other kind.
+    odd: list[dict[str, Any]] = [{}, {"device_class": "temperature", "state_class": "measurement", "unit_of_measurement": "°F"}]
+    assert {kind: _measures(kind, **odd[0]) for kind in OPEN} == OPEN
+    assert {kind: _measures(kind, **odd[1]) for kind in OPEN} == OPEN | {"sensor": True}
+    assert not _measures("person") and not _measures("made_up", **odd[1])
+
+
+def test_a_sensor_is_open_only_for_what_it_measures() -> None:
+    for name in OPEN_CLASSES:
+        assert _measures("sensor", device_class=name, state_class="measurement"), name
+        # A target has the class and the unit of a temperature, but somebody set it.
+        assert not _measures("sensor", device_class=name, unit_of_measurement="°F"), name
+        assert not _measures("sensor", device_class=name, state_class="total"), name
+    for closed in CLOSED_CLASSES:
+        assert not _measures("sensor", device_class=closed, state_class="measurement", unit_of_measurement="W"), closed
+    assert not set(OPEN_CLASSES) & set(CLOSED_CLASSES)
 
 
 @async_test
-async def test_a_viewer_never_learns_when_a_door_was_locked_or_somebody_was_home() -> None:
-    # Its rows say nothing of a past there, and asking for it all the same is refused.
-    async with Rooms() as h:
-        for entity in PRIVATE:
+async def test_a_viewer_sees_the_past_of_what_was_measured_and_of_nothing_else() -> None:
+    # Its rows say nothing of another past, and asking for it all the same is refused, also after a wall display asked.
+    async with Rooms(heat=["current_temperature", "temperature", "hvac_action"]) as h:
+        h.ha.attributes[POWER] |= {"device_class": "power", "state_class": "measurement"}
+        h.ha.attributes[AIR] = {"device_class": "temperature", "state_class": "measurement", "unit_of_measurement": "°F"}
+        h.ha.attributes[AIM] = {"device_class": "temperature", "unit_of_measurement": "°F"}
+        h.ha.statistics = {**(h.ha.statistics or {}), AIR: [row(0, 68), row(35, 70)], AIM: [row(0, 71)]}
+        closed = (*PRIVATE, WASHER, LAMP, FAN, SWITCH, POWER, AIM)
+        for entity in closed:
             h.reader.rows[entity] = [state(0, "off"), state(100, "on")]
+        h.reader.rows[HEAT] = [state(0, "heat", current_temperature=66, temperature=71, hvac_action="heating")]
+        wall_client, viewer_client = await h.display(FIRST, view=ROOM), await h.display(READER, view=ROOM)
+        seen = [of_type(client.drain(), "snapshot")[-1] for client in (wall_client, viewer_client)]
+        wall, viewer = (snapshot["epoch"] for snapshot in seen)
+        marked = [{key for key, item in snapshot["model"].items() if "past" in item or "power" in item} for snapshot in seen]
+        assert marked[1] == {item_key(ROOM, AIR), item_key(ROOM, HEAT)}
+        assert marked[0] >= marked[1] | {item_key(ROOM, entity) for entity in closed}
+        assert "state_class" not in json.dumps(seen) and "measurement" not in json.dumps(seen[1]).replace("unit_of_measurement", "")
+        for entity in (*closed, AIR):
+            key, own = item_key(ROOM, entity), entity in (POWER, AIM, AIR)
+            for hours in ("24", "3") if own else ("24",):
+                full, reply = await h.ask(wall, key, hours), await h.ask(viewer, key, hours, address=READER)
+                assert full.status_code == 200, entity
+                expected = (200, full.content) if entity == AIR else (404, b"")
+                assert (reply.status_code, reply.content) == expected, entity
+        # The socket has no question about the past at all. It ends a display that asks one.
+        asked = len(h.reader.asked)
+        await viewer_client.send({"type": "history", "key": item_key(ROOM, LAMP), "hours": 24, "epoch": viewer})
+        await h.clock.advance(1)
+        assert "history" not in json.dumps(viewer_client.drain()) and len(h.reader.asked) == asked
+
+
+@async_test
+async def test_a_viewer_sees_the_temperature_of_a_thermostat_without_its_target_and_mode() -> None:
+    async with Rooms(heat=["current_temperature", "temperature", "hvac_action"]) as h:
+        h.reader.rows[HEAT] = [
+            state(-900, "heat", current_temperature=66, temperature=71, hvac_action="idle"),
+            state(9000, "heat", current_temperature=66, temperature=71, hvac_action="heating"),
+            state(40_000, "heat", current_temperature=69, temperature=71, hvac_action="idle"),
+        ]
+        h.ha.attributes[HEAT] = {"hvac_action": "idle"}
         wall, viewer = await h.open(), await h.open(READER)
-        for entity in PRIVATE:
-            key = item_key(ROOM, entity)
-            assert (await h.ask(wall, key, "24")).status_code == 200, entity
-            # Not from what the wall display's own question left behind either.
-            refused = await h.ask(viewer, key, "24", address=READER)
-            assert (refused.status_code, refused.content) == (404, b""), entity
-        assert len(h.reader.asked) == len(PRIVATE)
-        assert (await h.ask(viewer, item_key(ROOM, WASHER), "24", address=READER)).status_code == 200
+        whole = (await h.ask(wall, item_key(ROOM, HEAT), "24")).json()
+        assert len(whole["line"]) == 3 and "Heating" in json.dumps(whole["rows"]) and "Changed" in whole["note"]
+        plain = (await h.ask(viewer, item_key(ROOM, HEAT), "24", address=READER)).json()
+        assert plain["note"] == "Low 66° · High 69°" and len(plain["line"]) == 2
+        assert plain["bars"] == plain["rows"] == [] and len(plain["points"]) > 60
+        assert all(re.fullmatch(r"(Sun|Mon|Tue|Wed|Thu|Fri|Sat)? ?\d+:\d\d [AP]M · (6\d°|No reading)", text) for _, text in plain["points"]), plain["points"]
+        assert len(h.reader.asked) == 1, "the viewer got what the wall display had read"
+        # What the wall display gets is not cut by it.
+        assert (await h.ask(wall, item_key(ROOM, HEAT), "24")).json() == whole
 
 
 def test_only_well_formed_rows_count_and_they_come_back_in_order() -> None:
@@ -358,8 +421,8 @@ def test_only_well_formed_rows_count_and_they_come_back_in_order() -> None:
 
 
 def test_a_timeline_starts_at_once_and_joins_equal_words() -> None:
-    assert timeline([]) == [(0, None)]
-    assert timeline([(30, "on"), (30, "off"), (40, "off"), (50, "on")]) == [(0, None), (30, "off"), (50, "on")]
+    assert timeline([]) == ([(0, None)], {None: 1}, 0)
+    assert timeline([(30, "on"), (30, "off"), (40, "off"), (50, "on")]) == ([(0, None), (30, "off"), (50, "on")], {None: 1, "off": 1, "on": 1}, 0)
 
 
 def test_a_busy_day_is_drawn_coarser_but_keeps_its_shares_and_its_newest_changes() -> None:
@@ -370,10 +433,11 @@ def test_a_busy_day_is_drawn_coarser_but_keeps_its_shares_and_its_newest_changes
     busy: list[tuple[float, str | None]] = [
         run for place in range(4000) for run in ((place * 20.0, "on"), (place * 20.0 + 5, "off"))
     ]
-    runs = timeline(busy)
+    runs, counts, exact = timeline(busy)
     assert 200 < len(runs) <= MOST and runs[-LATEST:] == busy[-LATEST:]
+    assert counts == {"on": 4000, "off": 4000} and exact == busy[-LATEST][0]
     assert abs(share(runs, "on") - 20_000) < 60 and abs(share(runs, "off") - 60_000) < 60
-    endless = timeline([(place * 2.0, str(place)) for place in range(40_000)])
+    endless, _, _ = timeline([(place * 2.0, str(place)) for place in range(40_000)])
     assert len(endless) == MOST and endless[0] == (0, None) and endless[-1] == (79_998, "39999")
 
 
@@ -423,9 +487,9 @@ async def test_the_history_is_one_bounded_read_that_names_the_entity_and_the_day
 @async_test
 async def test_the_rows_say_whose_past_this_display_may_ask_for_and_which_reading_is_power() -> None:
     async with Rooms() as h:
-        marked = {}
+        marked, clients = {}, {}
         for address in (FIRST, READER):
-            client = await h.display(address, view=ROOM)
+            client = clients[address] = await h.display(address, view=ROOM)
             model = of_type(client.drain(), "snapshot")[-1]["model"]
             assert all(row.get("past", True) is row.get("power", True) is True for row in model.values())
             marked[address] = {key for key, row in model.items() if "past" in row}
@@ -434,15 +498,18 @@ async def test_the_rows_say_whose_past_this_display_may_ask_for_and_which_readin
             for key in model:
                 h.reader.rows = {entity: [state(0, "on")] for entity in (*PRIVATE, WASHER, HEAT)}
                 assert ((await h.ask(epoch, key, "24", address=address)).status_code == 200) is (key in marked[address]), key
-            assert {key for key, row in model.items() if "power" in row} == {KEY}
-        assert marked[FIRST] - marked[READER] == {item_key(ROOM, entity) for entity in PRIVATE}
-        assert item_key(ROOM, SCENE) not in marked[FIRST] and {KEY, item_key(ROOM, WASHER), item_key(ROOM, HEAT)} <= marked[READER]
+            assert {key for key, row in model.items() if "power" in row} == ({KEY} if address == FIRST else set())
+        assert marked[READER] == {item_key(ROOM, HEAT)}
+        assert item_key(ROOM, SCENE) not in marked[FIRST] and {KEY, item_key(ROOM, WASHER), *(item_key(ROOM, entity) for entity in PRIVATE)} <= marked[FIRST]
         # A change of the device sends its row again, marked like before.
-        client.drain()
-        h.ha.set_state(WASHER, "end")
-        h.ha.set_state(PRIVATE[0], "unlocked")
-        (diff,) = of_type(await h.tick(client, 1), "diff")
-        assert [(row["state"], "past" in row) for _, row in sorted(diff["changes"].items(), key=lambda item: item[1]["state"])] == [("end", True), ("unlocked", False)]
+        for client in clients.values():
+            client.drain()
+        for entity, value in ((HEAT, "off"), (WASHER, "end"), (PRIVATE[0], "unlocked")):
+            h.ha.set_state(entity, value)
+        await h.clock.advance(1)
+        sent = {address: of_type(client.drain(), "diff") for address, client in clients.items()}
+        found = {address: {row["state"]: "past" in row for diff in diffs for row in diff["changes"].values()} for address, diffs in sent.items()}
+        assert found == {FIRST: {"off": True, "end": True, "unlocked": True}, READER: {"off": True, "end": False, "unlocked": False}}
 
 
 @async_test
@@ -454,7 +521,7 @@ async def test_home_marks_only_the_devices_whose_sheet_has_a_button_for_it() -> 
     async with Rooms(home=items) as h:
         for entity in items:
             h.ha.states[entity] = "on"
-        for address, expected in ((FIRST, {"lock", "cover", "media_player"}), (READER, {"media_player"})):
+        for address, expected in ((FIRST, {"lock", "cover", "media_player"}), (READER, set())):
             client = await h.display(address, view="home")
             model = of_type(client.drain(), "snapshot")[-1]["model"]
             assert {model[key]["kind"] for entity in items if "past" in model[key := item_key("home", entity)]} == expected

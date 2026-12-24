@@ -11,7 +11,8 @@ writes, and the words for a state are those of the device's tile (``room_glance`
   without one is left out, as it looks like the bar behind it.
 * ``marks``: ``[place, hour]`` at 12 and 6 on the clock.
 * ``points``: ``[end, text]`` in order: what a finger reads that is before ``end``.
-* ``rows``: ``[fill, word, when]`` for each change, the newest first.
+* ``rows``: ``[fill, word, when]`` for each change, the newest first. After a very busy day the last one only
+  says how many came before.
 
 A fill and the ink on it are roles of the display's theme (``LOOKS``): ``idle`` for a rest, ``na`` for no
 state, ``warm`` and ``cool`` for what a thermostat does, and ``s0`` to ``s3`` for every other word, in the
@@ -56,13 +57,18 @@ Say = Callable[[str], tuple[str, str]]
 
 @dataclass(frozen=True)
 class Day:
-    """What was read. ``step`` and ``values`` are the line, ``aims`` its targets and ``runs`` the states."""
+    """What was read. ``step`` and ``values`` are the line, ``aims`` its targets and ``runs`` the states.
+
+    A very busy day is merged before ``exact``. ``counts`` says how often each state really came.
+    """
 
     start: int
     step: int = 0
     values: Series = field(default_factory=list)
     aims: Sequence[Series] = ()
     runs: Sequence[Run] = ()
+    counts: Mapping[str | None, int] = field(default_factory=dict)
+    exact: float = 0
 
 
 def clock(at: float, now: float) -> str:
@@ -176,16 +182,22 @@ def _parts(day: Day, span: float) -> list[tuple[float, float, str | None]]:
     return [(min(begin, span), min(end, span), word) for (begin, word), (end, _) in pairwise([*day.runs, (span, None)])]
 
 
-def _changes(day: Day, parts: list[tuple[float, float, str | None]], now: float) -> list[tuple[str | None, str]]:
+def _changes(day: Day, parts: list[tuple[float, float, str | None]], now: float) -> tuple[list[tuple[str | None, str]], int]:
     """Each state that began in this day, the newest first, with when it began and how long it lasted.
 
     Only the newest is still going on. Its place says so and not the time: the house's clock can be a moment
-    ahead, and a display reads again as soon as something changes.
+    ahead, and a display reads again as soon as something changes. What was merged is no change that anybody
+    saw, so it is only counted: the number says how many came before the ones listed.
     """
-    return [
+    listed = [
         (word, f"{clock(day.start + begin, now)} · {lasted(end - begin) if older else 'now'}")
-        for older, (begin, end, word) in enumerate(reversed(parts)) if begin > 0
+        for older, (begin, end, word) in enumerate(reversed(parts)) if begin > 0 and begin >= day.exact
     ]
+    return listed, sum(day.counts.values()) - 1 - len(listed) if day.exact else 0
+
+
+def _earlier(count: int, name: str) -> list[tuple[str, str, str]]:
+    return [("", _count(count, f"earlier {name}"), "")] if count > 0 else []
 
 
 def _note(text: str, changed: int | None, now: float) -> str:
@@ -194,10 +206,11 @@ def _note(text: str, changed: int | None, now: float) -> str:
 
 def messages(day: Day, now: float, *, changed: int | None) -> dict[str, Any]:
     """The day of the Vestaboard: its rows carry the 132 cells of each frame. A bar of frames says nothing."""
-    rows = [("", word or "Not reported", when) for word, when in _changes(day, _parts(day, now - day.start), now)]
+    listed, before = _changes(day, _parts(day, now - day.start), now)
     known = any(word for _, word in day.runs)
-    note = _count(len(rows), "message") if rows else "No new messages" if known else "No messages recorded"
-    return {"note": _note(note, changed, now), "rows": rows}
+    note = _count(len(listed) + before, "message") if listed else "No new messages" if known else "No messages recorded"
+    rows = [("", word or "Not reported", when) for word, when in listed]
+    return {"note": _note(note, changed, now), "rows": rows + _earlier(before, "message")}
 
 
 def picture(
@@ -246,7 +259,9 @@ def picture(
         note = "No readings"
     elif busy and len({word for _, word in busy}) == 1 and len(busy) < len(parts):
         # Only where one word says it: a washer has many.
-        note = f"{told[busy[0][1]][0]} {_count(len(busy), 'time')}, {lasted(sum(long for long, _ in busy))} in all"
+        _, word = busy[0]
+        times = day.counts[word] if day.exact else len(busy)
+        note = f"{told[word][0]} {_count(times, 'time')}, {lasted(sum(long for long, _ in busy))} in all"
 
     points: list[tuple[float, str]] = []
     lines = [(place * day.step, (place + 1) * day.step, value) for place, value in enumerate(day.values if seen else ())]
@@ -261,6 +276,8 @@ def picture(
         if line < len(lines):
             value = lines[line][2]
             text = [at(begin), "No reading" if value is None else amount(value, unit), word]
+        elif parts[part][1] <= day.exact:
+            text = [word, f"around {at(parts[part][0])}"]
         else:
             since, until, _ = parts[part]
             text = [word, f"{at(since) if since else 'before'} – {at(until) if until < span else 'now'}",
@@ -268,10 +285,11 @@ def picture(
         if edge > begin:
             points.append((percent(edge), " · ".join(filter(None, text))))
         begin = edge
+    listed, before = _changes(day, parts, now)
     return answer | {
         "note": _note(note, changed, now),
         "bars": [(left, width, LOOKS[look][0], word, LOOKS[look][1]) for left, width, look, word in bars if look != "idle" or word],
         "marks": hours(day.start, day.start + span),
         "points": points,
-        "rows": [(LOOKS[looks[word]][0], told[word][0], when) for word, when in _changes(day, parts, now)],
+        "rows": [(LOOKS[looks[word]][0], told[word][0], when) for word, when in listed] + _earlier(before, "change"),
     }

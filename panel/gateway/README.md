@@ -588,7 +588,8 @@ other than 24 hours, and 3 hours for a tile that shows only the line of a number
   its states are averaged instead.
 - Any other device has a bar and a list of its changes. The words are those of its
   tile. Above 400 changes the older ones are drawn coarser: each word keeps its
-  share of the time, and the newest 40 changes stay as they were.
+  share of the time, and the newest 40 changes stay as they were. The list then has
+  those 40 and says how many came before, and the count is still that of the whole day.
 - A thermostat and the weather have both: the temperature, and for a thermostat its
   targets and what it did.
 - Home's Board has the frames its flaps showed.
@@ -600,12 +601,18 @@ session and epoch, with current readings: any device of a room, or of Home's wea
 speaker, climate, garage, lock and Board cards. Scenes have no history in Home
 Assistant.
 
-**Who may read it.** The admitted wall displays read all of it. When a door was
-locked or open and when somebody was at home is for them alone: for a lock, a garage
-door, a door or window contact, motion and occupancy a viewer gets 404. A device whose
-kind or class the gateway does not know counts as one of these (`telling` in
-`room_history.py`). A viewer may read temperatures, power, lights, appliances, shades,
-speakers and the weather. Current readings are not affected.
+**Who may read it.** The admitted wall displays read all of it. What people or their
+presence operate also says when somebody was at home, so a viewer gets only the past of
+measured values, by a list of what is allowed (`measures` in `room_history.py`): the
+weather, and a sensor of temperature, humidity, air pressure or air quality whose
+`state_class` is `measurement`. A target has the class of a temperature but no
+`state_class`. Of a thermostat a viewer gets the temperature, without its target, its mode
+and the time of its last change. Everything else is refused with 404, for example lights,
+fans, shades, speakers, switches, appliances, doors, locks, motion, the Board's frames and
+every kind or class the gateway does not know. A light that a presence sensor switches is a
+light in this rule. A reading of power is refused too: it can belong to one appliance, and
+nothing in it says whether it does. A test goes over every kind a binding may name, and a
+new one fails it until somebody decides. Current readings are not affected.
 
 The rows of a view follow the same rule, so a display decides nothing: `past: true`
 stands in the row of each device of a room that this display may ask about, and on Home

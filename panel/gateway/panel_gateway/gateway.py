@@ -158,6 +158,10 @@ class Gateway:
         # OP1329: set only when Home health binds the health check publisher.
         self._checker_prefix = checker_prefix(policy)
         attribute_keys = dict(policy.entity_attributes)
+        # Whether a reading was measured or set decides who may see its past. No display gets the word itself.
+        for feature in policy.features.values():
+            if isinstance(feature, ConnectedFeature) and feature.kind == "sensor" and "device_class" in feature.attributes:
+                attribute_keys[feature.entity] = attribute_keys.get(feature.entity, frozenset()) | {"state_class"}
         # Read for Home's weather only. The projection still carries just the approved fields.
         self._wall = wall
         self._weather = HomeWeather()
