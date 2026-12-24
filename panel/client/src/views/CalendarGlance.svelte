@@ -69,7 +69,8 @@
   .cal-row + .cal-row { margin-top: 4px; }
   .cal-row[data-tone='on'] { background: color-mix(in srgb, var(--calendar-color) 24%, transparent); }
   .cal-time { color: var(--muted); font-size: max(12px, 0.86em); font-weight: 400; white-space: nowrap; }
-  .cal-row[data-tone='on'] > .cal-time { color: var(--calendar-color); font-weight: 600; }
+  /* Mostly ink, so the time of what is on now holds on any card, also on a shine or a colored place. */
+  .cal-row[data-tone='on'] > .cal-time { color: color-mix(in srgb, var(--calendar-color) 30%, var(--ink)); font-weight: 600; }
   .cal-time > :last-child { display: none; }
   [aria-hidden='true'] { visibility: hidden; }
 
