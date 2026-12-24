@@ -23,8 +23,7 @@
   let indices = $state.raw<number[]>([])
   // Only a display with controls is given a request. The viewer build leaves the settings out.
   // Between two connections they hold their place, and so do the schools that someone is choosing.
-  const controls = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' ? access : undefined)
-  const choices = $derived(controls?.choices)
+  const choices = $derived(access?.choices)
   const busy = $derived(pending === 'save' || pending === 'settings')
   // Whether the gateway has answered on this connection. Until then nothing can be sent.
   let fresh = $derived((void keys, false))
@@ -46,7 +45,7 @@
 
   const school = $derived(menus.schools.find((item) => item.title === tab))
   const week = $derived(lunchWeek(menus, now, page))
-  const publication = $derived(school?.status === 'normal' ? published(controls, school.title) : undefined)
+  const publication = $derived(school?.status === 'normal' ? published(access, school.title) : undefined)
   const month = $derived(school && lunchMonth(menus, school, now, pickedMonth, pickedDate, publication?.month))
   const stale = $derived(selected.filter((item) => item.status === 'stale').map((item) => item.title))
   const missing = $derived(selected.filter((item) => item.status === 'unavailable').map((item) => item.title))
@@ -197,7 +196,7 @@
     <button type="button" class="chip" class:tint={school === item} aria-pressed={school === item}
       disabled={busy} onclick={() => open(item.title)}>{item.title}</button>
   {/each}
-  {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && controls}
+  {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && access}
     <button type="button" class="chip" class:tint={!!choices} aria-pressed={!!choices} data-testid="lunch-settings-{key}"
       disabled={!!pending || paused} onclick={() => { if (!choices || !current) void run({ op: 'settings' }) }}>Settings</button>
   {/if}
@@ -219,7 +218,7 @@
   }} />{/if}
 {/if}
 
-{#if import.meta.env.VITE_PANEL_CONTROLS === '1' && controls && choices}
+{#if import.meta.env.VITE_PANEL_CONTROLS === '1' && access && choices}
   <fieldset class="lunch-settings" disabled={!!pending || !current} data-unsaved={changed ? '' : undefined}>
     <legend>Schools</legend>
     <p>Choose at least one school. Saving changes the lunch menus on all displays.</p>
@@ -232,7 +231,7 @@
       </label>
     {/each}
     <button type="button" class="chip tint" disabled={paused || !changed || !indices.length} data-testid="lunch-save-{key}"
-      onclick={() => run({ op: 'save', revision: controls.revision, indices })}>Save schools</button>
+      onclick={() => run({ op: 'save', revision: access!.revision, indices })}>Save schools</button>
   </fieldset>
   {#if !current && !pending && !paused}<p role="status">The school list changed. Tap Settings to see the latest selection.</p>{/if}
 {:else if !school}
@@ -266,14 +265,14 @@
     <p class="school-heading" aria-live="polite" data-testid="lunch-month-{key}" data-month={month.month}>{month.label}</p>
     <button type="button" class="chip" data-testid="lunch-next-{key}" aria-label="Next month"
       disabled={!month.next || loading} onclick={() => browse(month.next)}>›</button>
-    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && controls && publication && (publication.previous || publication.next)}
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && access && publication && (publication.previous || publication.next)}
       <div class="lunch-more" role="group" aria-label="Load another published menu">
         <span>Load a menu for all displays</span>
         {#each ['previous', 'next'] as direction (direction)}
           {@const previous = direction === 'previous'}
           <button type="button" class="chip" data-testid="lunch-load-{direction}-{key}"
             disabled={!!pending || paused || !(previous ? publication.previous : publication.next)}
-            onclick={() => run({ op: 'month', revision: controls.revision, school: school.title, direction: previous ? 'previous' : 'next' })}>
+            onclick={() => run({ op: 'month', revision: access!.revision, school: school.title, direction: previous ? 'previous' : 'next' })}>
             {previous ? 'Before' : 'After'} {lunchMonthLabel(publication.month)}
           </button>
         {/each}

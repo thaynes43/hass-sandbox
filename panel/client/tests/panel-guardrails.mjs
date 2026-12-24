@@ -314,7 +314,7 @@ const liveEpochs = new Map([
   ['src/views/History.svelte', ['&& $live.requestedViewId === $live.viewId ? $live.epoch : null']],
   ['src/views/Diagnostics.svelte', ['${$live.epoch ?? ']],
   // Keys of an open sheet (core/first-read.ts). They are replaced with the session, never moved to the next one.
-  ['src/views/SchoolDetail.svelte', ["return cardRequest<LunchAccess>('lunch', $keys.epoch, intent)"]],
+  ['src/views/SchoolDetail.svelte', ["=> cardRequest<LunchAccess>('lunch', $keys!.epoch, intent)\n"]],
   ['src/views/MovieDetail.svelte', ['movieRequests(cardRequest, $keys.epoch, () =>']],
 ])
 function inspectEpochs(components, complain) {
@@ -324,7 +324,7 @@ function inspectEpochs(components, complain) {
       if (rest.split(use).length !== 2) complain(file, `the live epoch must be used once as ${use.trim()}`)
       rest = rest.replace(use, '')
     }
-    if (/(?<![!=]==\s*)\$\w+\.epoch\b(?!\s*[!=]==)/.test(rest)) complain(file, 'only the camera wall and History may follow the live epoch')
+    if (/(?<![!=]==\s*)\$\w+[!?]?\.epoch\b(?!\s*[!=]==)/.test(rest)) complain(file, 'only the camera wall and History may follow the live epoch')
   }
 }
 

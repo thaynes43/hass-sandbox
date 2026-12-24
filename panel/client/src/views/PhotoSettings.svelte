@@ -80,7 +80,6 @@
 
   function take(next: Settings) {
     failed = unfinished = false
-    unsure = ''
     model = next
     draft = next.config
     typed = {}
@@ -141,10 +140,11 @@
     pending = true
     prompt = null
     const fetches = body?.op === 'refresh' || body?.op === 'fetch'
-    if (fetches) unsure = 'Fetch not confirmed'
+    unsure = fetches ? 'Fetch not confirmed' : ''
     try {
       const result = await within(keys, photoSettings(keys.epoch, abort.signal, body))
       take(result)
+      unsure = ''
       notice = body?.op === 'save' ? 'Saved' : fetches ? 'Fetch requested' : ''
       if (!body) open('filters')
     } catch (error) {

@@ -27,7 +27,7 @@
   const keys = import.meta.env.VITE_PANEL_CONTROLS === '1' ? sheetKeys(link) : undefined
   const ask: Ask | undefined = $derived.by(() => {
     const own = $keys
-    return import.meta.env.VITE_PANEL_CONTROLS === '1' && own ? serial(body => cardRequest('board', own === $keys ? own.epoch : NaN, body)) : undefined
+    return import.meta.env.VITE_PANEL_CONTROLS === '1' && own ? serial(body => cardRequest('board', own.over ? NaN : own.epoch, body)) : undefined
   })
   /** For the editors: each request goes out in the session of its tap. The readings after a change go on in the next one. */
   const lasting: Ask = async body => untrack(() => ask!(body))

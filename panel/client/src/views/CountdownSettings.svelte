@@ -1,18 +1,17 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
-  import { cardEpoch, cardRequest } from '../core/card-actions.ts'
+  import { cardEpoch, cardRequest, link } from '../core/card-actions.ts'
   import { countdownChannel, type Settings } from '../core/countdown-editor.ts'
   import { targetText } from '../core/countdown-sheet.ts'
   import type { Keys } from '../core/first-read.ts'
-  import { now, session } from '../shell/runtime.ts'
+  import { now } from '../shell/runtime.ts'
   import FirstRead from './FirstRead.svelte'
 
   let { keys, available, managing, manage }: {
     /** Of the session. What is typed in the editor outlives it, and is sent only with the keys of the next one. */
     keys: Keys; available: boolean; managing: boolean; manage: (open: boolean) => void
   } = $props()
-  const live = session.state
-  const active = $derived((void $live, available && !keys.over))
+  const active = $derived((void $link, available && !keys.over))
   const channel = $derived.by(() => {
     const own = keys
     return countdownChannel(own, () => available && !own.over ? cardEpoch() : undefined, cardRequest)
