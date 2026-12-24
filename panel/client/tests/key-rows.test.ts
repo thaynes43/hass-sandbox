@@ -44,6 +44,13 @@ test('keys of different commands say each whether they are on, asked or cannot b
   ])
 })
 
+test('a row where several can be on says it of each, and what was asked does not show as done', () => {
+  const group = { op: 'group', name: 'Group', now: null, all: [['a1', 'Study', { on: true, with: { at: 1, on: false } }], ['b2', 'Porch', { on: false, with: { at: 2, on: true } }], ['c3', 'Attic', { on: false, off: true }]] }
+  const [study, porch, attic] = ['group-a1 | Study | true | false | false | ', 'group-b2 | Porch | false | false | false | ', 'group-c3 | Attic | false | false | true | ']
+  assert.deepEqual(keys([group]).buttons, [study, porch, attic])
+  assert.deepEqual(keys([group], { group: 'b2' }).buttons, [study, porch.replace('false | false | false', 'false | true | false'), attic])
+})
+
 test('a row is named for a screen reader with its device, and shows its own name only when it has one', () => {
   assert.match(keys([PRESET]).html, /role="group" aria-label="Preset of Hall"[\s\S]*<span[^>]*>Preset<\/span>/)
   const { html } = keys([{ all: [['louder', 'Louder']] }])

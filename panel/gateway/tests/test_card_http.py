@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from httpx2 import ASGITransport, AsyncClient, Response
 
-from panel_gateway import climate_actions, lunch_actions
+from panel_gateway import climate_actions, lunch_actions, music_actions
 from panel_gateway.card_context import CardContext
 from panel_gateway.card_http import mount_card_actions
 from panel_gateway.lan_controls import LanControls, compile_lan_controls
@@ -64,7 +64,7 @@ def module(handler: Handler = handle) -> FixtureModule:
 
 class Cards(LanHarness):
     def __init__(self, handler: Handler = handle, *, result: LanControls | None = None, **additional: ModuleType) -> None:
-        super().__init__(result)
+        super().__init__(result, card_actions="music" in additional)
         self.ha.attributes[LAMP] = {**self.ha.attributes[LAMP], "queue": [{"index": 1}]}
         mount_card_actions(self.app, self.gateway, {"board": module(handler), **additional})
 
@@ -665,3 +665,46 @@ async def test_climate_reads_take_no_turn_and_changes_wait_for_theirs_beside_lun
         assert (await slow).json() == (await later).json() == {"status": "sent"}
         assert [call["target"] for call in r.ha.service_calls[1:]] == [{"entity_id": _LOWER}, {"entity_id": _UPPER}]
         await arrive(r, waiting)
+
+
+_KITCHEN, _STUDY = "media_player.kitchen", "media_player.study"
+
+
+def music_cards() -> Cards:
+    data = binding()
+    grants: list[Payload] = []
+    for entity in (_KITCHEN, _STUDY):
+        data["views"][ROOM].append({
+            "id": item_key(ROOM, entity), "entity": entity, "label": "Speaker", "group": "media", "attributes": ["volume_level"],
+        })
+        grants.append({**grant(entity, ROOM), "actions": ["volume"]})
+    cards = Cards(result=compile_lan_controls(data, identities(), approval() | {"device_grants": grants}), music=music_actions)
+    for entity in (_KITCHEN, _STUDY):
+        cards.ha.states[entity] = "idle"
+        cards.ha.attributes[entity] = {
+            "supported_features": 2048 | 524288, "source": "TV", "source_list": ["TV", "Line-in"], "group_members": [],
+        }
+    return cards
+
+
+@async_test
+async def test_a_speakers_sources_and_group_go_through_the_real_card_as_home_assistant_sends_them() -> None:
+    async with music_cards() as r:
+        _, epoch = await r.display_epoch()
+
+        async def ask(**body: object) -> Response:
+            return await r.request(epoch, raw=json.dumps({"name": "music", "body": body}).encode())
+
+        reply = await ask(op="read")
+        assert reply.status_code == 200
+        kitchen = next(row for row in reply.json()["players"] if row["home"] == item_key("home", _KITCHEN))
+        source, group = kitchen["keys"]
+        assert [found[1] for found in source["all"]] == ["TV", "Line-in"]
+        assert "media_player." not in reply.text
+        for line, at in ((source, 1), (group, 0)):
+            sent = await ask(op=line["op"], player=kitchen["id"], revision=kitchen["revision"], args=line["all"][at][2]["with"])
+            assert (sent.status_code, sent.json()) == (200, {"sent": True})
+        assert [(call["service"], call["target"], call["service_data"]) for call in r.ha.service_calls] == [
+            ("select_source", {"entity_id": _KITCHEN}, {"source": "Line-in"}),
+            ("join", {"entity_id": _KITCHEN}, {"group_members": [_STUDY]}),
+        ]

@@ -25,7 +25,7 @@
       <!-- By place: when Play turns into Pause it is still the key under the finger. -->
       {#each row.all as [value, label, more], place (place)}
         {@const wanted = asked?.[row.op ?? value]}
-        {@const on = row.op ? (wanted ?? row.now) === value : more?.on}
+        {@const on = more?.on ?? (row.op && (wanted ?? row.now) === value)}
         <!-- The row that was under the finger, also when a newer reading replaces it before the click. -->
         {@const act = hold(row, value, more)}
         <button type="button" class="chip" class:tint={on} data-testid={(row.op ? row.op + '-' : '') + value}

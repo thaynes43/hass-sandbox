@@ -11,11 +11,12 @@ from typing import Any, Protocol
 from panel_gateway.connected import calendar_title
 from panel_gateway.device_controls import _volume_level
 from panel_gateway.room_exterior import ROOMS as EXTERIOR
-from panel_gateway.room_keys import offered, row
+from panel_gateway.room_keys import Row, key, offered, row
 from panel_gateway.room_main import ROOMS as MAIN
-from panel_gateway.room_picks import order_keys, picked, source_row
+from panel_gateway.room_picks import choice_row, order_keys, picked, source_row
 from panel_gateway.room_power import item_key
 from panel_gateway.room_upstairs import ROOMS as UPSTAIRS
+from panel_gateway.upstream import upstream_value
 
 
 class CardContext(Protocol):
@@ -47,10 +48,13 @@ _PLAYERS = {
     for view, rows in rooms.items()
     for entity, _, label in rows if entity in TARGETS
 }
+# What the rows of a room's speaker are made of. A card gets it as Home Assistant sends it.
+_CHOSEN = frozenset({"source", "source_list", "shuffle", "repeat"})
 # Title, artist and level are already in the connected media projection.
 FIELDS: dict[str, frozenset[str]] = {
-    entity: frozenset({"supported_features", "is_volume_muted", "source", "source_list", "shuffle", "repeat"}) for entity in TARGETS
+    entity: _CHOSEN | {"supported_features", "is_volume_muted", "group_members"} for entity in TARGETS
 }
+_GROUPING = 524288
 
 # HA MediaPlayerEntityFeature bits, independent even for opposite directions.
 _ACTIVE = {"playing", "paused", "idle", "on"}
@@ -66,10 +70,64 @@ _CALLS = {
     "off": (256, "turn_off", _ACTIVE),
 }
 # Its source, shuffle and repeat are the rows that its room has, with the same rule: only what a row offers goes out.
-_KEYS = frozenset({"select_source", "shuffle_set", "repeat_set"})
+_KEYS = frozenset({"select_source", "shuffle_set", "repeat_set", "join", "unjoin"})
 SERVICES: frozenset[tuple[str, str]] = frozenset(
     ("media_player", service) for service in _KEYS | {service for _, service, _ in _CALLS.values()}
 )
+
+
+def _group(every: Mapping[str, Mapping[str, Any]], entity: str) -> list[str]:
+    """Who plays together with ``entity``, the one that leads first. Alone it leads itself."""
+    members = every.get(entity, {}).get("group_members")
+    whole = type(members) is list and len(members) > 1 and entity in members and all(type(each) is str for each in members)
+    return members if whole else [entity]
+
+
+def _together(ctx: CardContext, mine: str, other: str) -> tuple[str, str, dict[str, Any]] | None:
+    """The call that lets two speakers play the same, or ends it. ``None`` where it would tear a group apart.
+
+    As the household's own voice command does it: a speaker joins the one that leads, never a member, and the
+    one that leads never leaves, because the music is its own.
+    """
+    every, states = ctx.attributes, ctx.states
+    ours, theirs = _group(every, mine), _group(every, other)
+    if other in ours:
+        return (mine if other == ours[0] else other), "unjoin", {}
+    # The music that plays is the one that is shared, also when it plays there and not here. A silent speaker
+    # goes to a group, too: there is nothing here to lose, and the group stays whole.
+    if len(ours) == 1 and states.get(mine) != "playing" and (states.get(other) == "playing" or len(theirs) > 1):
+        leads, joins = theirs[0], mine
+    elif len(theirs) == 1:
+        leads, joins = ours[0], other
+    else:
+        return None
+    return (leads, "join", {"group_members": [joins]}) if leads in ctx.entities & TARGETS else None
+
+
+def _group_row(ctx: CardContext, mine: str) -> list[Row]:
+    """The other speakers that answer, each on while it plays the same as this one."""
+    states, every = ctx.states, ctx.attributes
+
+    def groups(entity: str, among: set[str]) -> bool:
+        features = every.get(entity, {}).get("supported_features")
+        return entity in ctx.entities and states.get(entity) in among and type(features) is int and bool(features & _GROUPING)
+
+    if not groups(mine, _ACTIVE | {"buffering"}):
+        return []
+    ours = _group(every, mine)
+    keys, names = [], []
+    for at, (player, (entity, label)) in enumerate(_PLAYERS.items()):
+        # One that is off wakes up when it joins. One that loads keeps its place in the row.
+        if entity == mine or not groups(entity, _ACTIVE | {"off", "standby", "buffering"}):
+            continue
+        on = entity in ours
+        if on:
+            names.append(label)
+        ready = "buffering" not in {states[mine], states[entity]} and _together(ctx, mine, entity) is not None
+        keys.append(key(player, label, given={"at": at, "on": not on}, on=on, ready=ready))
+    found = choice_row({}, "key_group", "Group", keys, None)
+    # A long list is closed: its name says who is in the group.
+    return [{**line, "name": "Group with " + ", ".join(names)} if names and "fold" in line else line for line in found]
 
 
 def _reading(ctx: CardContext, player: str) -> dict[str, Any]:
@@ -95,10 +153,11 @@ def _reading(ctx: CardContext, player: str) -> dict[str, Any]:
         and (op != "mute" or muted is False)
         and (op != "unmute" or muted is True)
     ]
-    # A name or a choice of a speaker that is off or gone is an old one.
-    known = attrs if state in _ACTIVE else {}
-    shuffle, repeat = order_keys(known, True)
-    keys = row([*shuffle, *repeat]) + source_row(known, True)
+    # A name or a choice of a speaker that is off or gone is an old one. While it loads, they wait.
+    ready = state in _ACTIVE
+    known = _known(attrs, features) if ready or state == "buffering" else {}
+    shuffle, repeat = order_keys(known, ready)
+    keys = row([*shuffle, *repeat]) + source_row(known, ready) + _group_row(ctx, entity)
     track = state in {"playing", "paused", "buffering"}
     title = attrs.get("media_title") if track else None
     artist = attrs.get("media_artist") if track else None
@@ -113,6 +172,22 @@ def _reading(ctx: CardContext, player: str) -> dict[str, Any]:
         "muted": muted, "title": calendar_title(title), "artist": calendar_title(artist),
         "actions": actions, "revision": revision, **({"keys": keys} if keys else {}),
     }
+
+
+def _known(attrs: Mapping[str, Any], features: int) -> dict[str, object]:
+    """These attributes as a room has them: bounded, and a list of names as one text."""
+    return {"supported_features": features, **{name: upstream_value(name, attrs.get(name)) for name in _CHOSEN}}
+
+
+def _choice(ctx: CardContext, entity: str, op: str, args: object) -> tuple[str, str, dict[str, Any]] | None:
+    """The call of a key that this speaker offers now, with its target."""
+    if op != "key_group":
+        attrs = ctx.attributes.get(entity, {})
+        found = picked(_known(attrs, attrs["supported_features"]), op, args)
+        return (entity, *found) if found else None
+    if not isinstance(args, dict) or type(args.get("at")) is not int or type(args.get("on")) is not bool:
+        return None
+    return _together(ctx, entity, list(_PLAYERS.values())[args["at"]][0])
 
 
 async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
@@ -159,10 +234,10 @@ async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("rejected")
         service = _CALLS[op][1]
     else:
-        choice = picked(ctx.attributes.get(entity, {}), op, body["args"])
-        if choice is None or not offered({"details": current}, op, body["args"]):
+        choice = _choice(ctx, entity, op, body["args"]) if offered({"details": current}, op, body["args"]) else None
+        if choice is None:
             raise ValueError("rejected")
-        service, data = choice
+        entity, service, data = choice
 
     try:
         await ctx.call("media_player", service, entity, data)

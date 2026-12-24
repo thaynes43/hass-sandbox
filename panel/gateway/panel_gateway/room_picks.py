@@ -92,7 +92,7 @@ def _choices(reported: Reported, listed: str, ready: bool = True) -> list[Key]:
     ]
 
 
-def _choice_row(reported: Reported, op: str, name: str, keys: list[Key], now: object) -> list[Row]:
+def choice_row(reported: Reported, op: str, name: str, keys: list[Key], now: object) -> list[Row]:
     found = row(keys, op=op, name=name, now=now if isinstance(now, str) else None)
     return [{**line, "fold": True} for line in found] if len(keys) > _LONG else found
 
@@ -126,7 +126,7 @@ def effect_details(reported: Reported) -> Details:
     found = light_details(reported)
     names = _choices(reported, "effect_list") if _features(reported) & _EFFECT else []
     names.sort(key=lambda each: each[0].lower() not in _PLAIN)  # the way back to normal light comes first
-    rows = _choice_row(reported, "key_effect", "Effect", names, reported.get("effect"))
+    rows = choice_row(reported, "key_effect", "Effect", names, reported.get("effect"))
     return {**found, "keys": rows} if rows else found
 
 
@@ -136,9 +136,9 @@ def effect_keys(feature: ConnectedFeature) -> list[ActionSpec]:
 
 def fan_details(reported: Reported) -> Details:
     bits, way = _features(reported), reported.get("direction")
-    rows = _choice_row(reported, "key_mode", "Mode", _choices(reported, "preset_modes") if bits & _MODE else [], reported.get("preset_mode"))
+    rows = choice_row(reported, "key_mode", "Mode", _choices(reported, "preset_modes") if bits & _MODE else [], reported.get("preset_mode"))
     if bits & _DIRECTION and way in _WAYS:
-        rows += _choice_row(reported, "key_direction", "Direction", [
+        rows += choice_row(reported, "key_direction", "Direction", [
             key(each, _words(each), given={"at": at}) for at, each in enumerate(_WAYS)
         ], way)
     return {"keys": rows} if rows else {}
@@ -158,7 +158,7 @@ def fan_keys(feature: ConnectedFeature) -> list[ActionSpec]:
 
 def source_row(reported: Reported, ready: bool) -> list[Row]:
     names = _choices(reported, "source_list", ready) if _features(reported) & _SOURCE else []
-    return _choice_row(reported, "key_source", "Source", names, reported.get("source"))
+    return choice_row(reported, "key_source", "Source", names, reported.get("source"))
 
 
 def order_keys(reported: Reported, ready: bool) -> tuple[list[Key], list[Key]]:

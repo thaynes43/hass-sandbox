@@ -70,10 +70,10 @@ def config(result: LanControls, **over: object) -> GatewayConfig:
 
 
 class LanHarness(Harness):
-    def __init__(self, result: LanControls | None = None) -> None:
+    def __init__(self, result: LanControls | None = None, **over: object) -> None:
         result = result or compiled()
         super().__init__(states=STATES, policy=result.policy, command_burst=20)
-        self.config = replace(config(result), limits=self.config.limits)
+        self.config = replace(config(result, **over), limits=self.config.limits)
         self.gateway = Gateway(self.config, transport=self.ha, clock=self.clock, rng=random.Random(7))
         self.app = create_app(self.gateway)
         self.ha.attributes = {**ATTRS, FAN: {"percentage": 33, "percentage_step": 16.66666667}}

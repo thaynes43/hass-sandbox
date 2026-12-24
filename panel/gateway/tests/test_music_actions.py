@@ -68,11 +68,13 @@ def test_mapped_only_opaque_projection_and_declarations() -> None:
     assert not ctx.calls
     assert len(TARGETS) == 10 and TARGETS.isdisjoint({NEAR, TV})
     assert FIELDS == {
-        entity: {"is_volume_muted", "supported_features", "source", "source_list", "shuffle", "repeat"} for entity in TARGETS
+        entity: {"is_volume_muted", "supported_features", "source", "source_list", "shuffle", "repeat", "group_members"}
+        for entity in TARGETS
     }
     assert SERVICES == {("media_player", service) for service in (
         "media_previous_track", "media_next_track", "media_pause", "media_play", "volume_set",
         "volume_mute", "turn_on", "turn_off", "select_source", "shuffle_set", "repeat_set",
+        "join", "unjoin",
     )}
     assert Context(TV, NEAR).send(op="read") == {"players": []}
 
@@ -102,8 +104,8 @@ def test_only_declared_direction_and_service(
     assert ctx.calls == [("media_player", service, SECOND, data)]
 
 
-# As ``upstream_value`` keeps a list.
-CHOICES = {"supported_features": ALL | 2048 | 32768 | 262144, "source_list": "TV\nLine-in", "source": "TV", "shuffle": False, "repeat": "off"}
+# As Home Assistant sends them: a card gets its own fields unchanged.
+CHOICES = {"supported_features": ALL | 2048 | 32768 | 262144, "source_list": ["TV", "Line-in"], "source": "TV", "shuffle": False, "repeat": "off"}
 
 
 def choosing(**changed: Any) -> Context:
@@ -126,7 +128,7 @@ def test_a_speaker_offers_the_choices_of_its_room() -> None:
         assert "keys" not in silent.send(op="read")["players"][0]
 
 
-@pytest.mark.parametrize("state", ["off", "standby", "unavailable", "unknown", "buffering"])
+@pytest.mark.parametrize("state", ["off", "standby", "unavailable", "unknown"])
 def test_a_speaker_that_does_not_run_offers_no_choice(state: str) -> None:
     ctx = choosing()
     args = key(ctx, "Line-in")
@@ -135,6 +137,155 @@ def test_a_speaker_that_does_not_run_offers_no_choice(state: str) -> None:
     with pytest.raises(ValueError, match="^rejected$"):
         ctx.send(**ctx.request("key_source", args=args))
     assert not ctx.calls
+
+
+def test_while_it_loads_its_choices_keep_their_places_and_wait() -> None:
+    ctx = choosing()
+    before, args = ctx.send(op="read")["players"][0]["keys"], key(ctx, "Line-in")
+    ctx.states[FIRST] = "buffering"
+    after = ctx.send(op="read")["players"][0]["keys"]
+    assert [[found[:2] for found in line["all"]] for line in after] == [[found[:2] for found in line["all"]] for line in before]
+    assert all(found[2]["off"] for line in after for found in line["all"])
+    with pytest.raises(ValueError, match="^rejected$"):
+        ctx.send(**ctx.request("key_source", args=args))
+    assert not ctx.calls
+
+
+@pytest.mark.parametrize("names", [None, "TV\nLine-in", {"TV": 1}, [], [1, None], ["x" * 61], ["a\nb"]])
+def test_a_list_that_is_none_offers_no_source(names: object) -> None:
+    ctx = choosing(source_list=names)
+    assert [line.get("op") for line in ctx.send(op="read")["players"][0]["keys"]] == [None]
+
+
+HOUSE = ("media_player.kitchen", "media_player.study", "media_player.living_room")
+GROUPS = ALL | 524288
+
+
+def house(states: str = "playing idle idle", *groups: tuple[int, ...]) -> Context:
+    """Kitchen, study and living room. Each group is given by places, the one that leads first."""
+    ctx = Context(*HOUSE)
+    for at, state in enumerate(states.split()):
+        ctx.states[HOUSE[at]] = state
+        ctx.attributes[HOUSE[at]].update(supported_features=GROUPS, group_members=[])
+    for group in groups:
+        for at in group:
+            ctx.attributes[HOUSE[at]]["group_members"] = [HOUSE[each] for each in group]
+    return ctx
+
+
+def reading(ctx: Context, at: int) -> dict[str, Any]:
+    home = item_key("home", HOUSE[at])
+    return next(row for row in ctx.send(op="read")["players"] if row["home"] == home)
+
+
+def members(ctx: Context, at: int) -> dict[str, str]:
+    """What the group row of this speaker says of each other one."""
+    row = next((line for line in reading(ctx, at).get("keys", []) if line.get("op") == "key_group"), {"all": []})
+    return {label: ("on" if more["on"] else "alone") + (" waits" if "off" in more else "") for _, label, more in row["all"]}
+
+
+def press(ctx: Context, at: int, other: int) -> None:
+    found = reading(ctx, at)
+    label = reading(ctx, other)["label"]
+    row = next(line for line in found["keys"] if line.get("op") == "key_group")
+    args = next(more["with"] for _, name, more in row["all"] if name == label)
+    assert ctx.send(op="key_group", player=found["id"], revision=found["revision"], args=args) == {"sent": True}
+
+
+def test_a_speaker_shows_the_others_and_never_their_entities() -> None:
+    ctx = house("playing idle idle", (0, 1))
+    study, living = (reading(ctx, at)["label"] for at in (1, 2))
+    assert members(ctx, 0) == {study: "on", living: "alone"}
+    assert "media_player." not in json.dumps(ctx.send(op="read"))
+    assert not ctx.calls
+
+
+@pytest.mark.parametrize(("states", "groups", "at", "other", "service", "target", "joins"), [
+    ("playing idle idle", (), 0, 1, "join", 0, 1),        # the other one comes along
+    ("playing playing idle", (), 0, 1, "join", 0, 1),
+    ("idle idle idle", (), 1, 0, "join", 1, 0),
+    ("playing off idle", (), 0, 1, "join", 0, 1),         # one that is off wakes up
+    ("idle playing idle", (), 0, 1, "join", 1, 0),        # the music plays there, so this one goes there
+    ("idle playing playing", ((2, 1),), 0, 1, "join", 2, 0),  # and there it joins the one that leads
+    ("idle idle idle", ((2, 1),), 0, 1, "join", 2, 0),    # a silent one goes to a silent group
+    ("playing playing idle", ((1, 0),), 0, 2, "join", 1, 2),  # a member brings another to the one that leads
+    ("playing playing idle", ((0, 1),), 0, 1, "unjoin", 1, None),
+    ("playing playing playing", ((2, 0, 1),), 0, 1, "unjoin", 1, None),
+    ("playing playing idle", ((1, 0),), 0, 1, "unjoin", 0, None),  # the one that leads keeps its music: this one leaves
+])
+def test_grouping_never_tears_a_group_and_shares_what_plays(
+    states: str, groups: tuple[tuple[int, ...], ...], at: int, other: int, service: str, target: int, joins: int | None,
+) -> None:
+    ctx = house(states, *groups)
+    press(ctx, at, other)
+    data = {} if joins is None else {"group_members": [HOUSE[joins]]}
+    assert ctx.calls == [("media_player", service, HOUSE[target], data)]
+
+
+def test_what_would_tear_another_group_waits() -> None:
+    ctx = house("playing playing playing", (1, 2))
+    assert set(members(ctx, 0).values()) == {"alone waits"}
+    # The one that leads is not on this display.
+    ctx = house("playing playing idle", (1, 0))
+    ctx.entities = frozenset({HOUSE[0], HOUSE[2]})
+    assert members(ctx, 0) == {reading(ctx, 2)["label"]: "alone waits"}
+    # Or it is none of the card's speakers.
+    ctx = house()
+    ctx.entities |= {NEAR}
+    ctx.attributes[HOUSE[0]]["group_members"] = [NEAR, HOUSE[0]]
+    assert set(members(ctx, 0).values()) == {"alone waits"}
+    for at in (0, 1):
+        ctx = house("playing playing playing", (1, 2))
+        found = reading(ctx, 0)
+        waiting = next(line for line in found["keys"] if line.get("op") == "key_group")["all"][at][2]["with"]
+        with pytest.raises(ValueError, match="^rejected$"):
+            ctx.send(op="key_group", player=found["id"], revision=found["revision"], args=waiting)
+        assert not ctx.calls
+
+
+def test_only_speakers_that_can_group_and_answer_are_in_the_row() -> None:
+    for state in ("unavailable", "unknown", "other"):
+        ctx = house(f"playing {state} idle")
+        assert list(members(ctx, 0)) == [reading(ctx, 2)["label"]]
+        assert members(ctx, 1) == {}
+    ctx = house()
+    ctx.attributes[HOUSE[1]]["supported_features"] = ALL
+    assert list(members(ctx, 0)) == [reading(ctx, 2)["label"]] and members(ctx, 1) == {}
+    for state in ("off", "standby"):
+        assert members(house(f"{state} idle idle"), 0) == {}
+    ctx = house("buffering idle idle", (0, 1))
+    assert set(members(ctx, 0).values()) == {"on waits", "alone waits"}
+    # The third may still join them through the one that answers.
+    assert set(members(ctx, 2).values()) == {"alone waits", "alone"}
+
+
+@pytest.mark.parametrize("broken", [None, "media_player.study", [HOUSE[1], HOUSE[2]], [HOUSE[0], 5], {HOUSE[0]: 1, HOUSE[1]: 1}])
+def test_a_group_that_cannot_be_read_is_none(broken: object) -> None:
+    ctx = house()
+    ctx.attributes[HOUSE[0]]["group_members"] = broken
+    assert set(members(ctx, 0).values()) == {"alone"}
+
+
+@pytest.mark.parametrize("args", [
+    {}, None, [], {"at": 0}, {"on": True}, {"at": 99, "on": True}, {"at": -1, "on": True}, {"at": 1.0, "on": 1}, {"entity_id": HOUSE[1]},
+])
+def test_grouping_takes_only_an_offered_key(args: Any) -> None:
+    ctx = house()
+    found = reading(ctx, 0)
+    with pytest.raises(ValueError, match="^rejected$"):
+        ctx.send(op="key_group", player=found["id"], revision=found["revision"], args=args)
+    assert not ctx.calls
+
+
+def test_a_long_group_row_says_in_its_name_who_is_in_it() -> None:
+    ctx = Context(*TARGETS)
+    for entity in TARGETS:
+        ctx.attributes[entity].update(supported_features=GROUPS, group_members=[FIRST, SECOND] if entity in {FIRST, SECOND} else [])
+    rows = {row["home"]: row["keys"][-1] for row in ctx.send(op="read")["players"]}
+    grouped, alone = rows[item_key("home", FIRST)], rows[item_key("home", "media_player.back_yard")]
+    label = next(found[1] for found in grouped["all"] if found[2]["on"])
+    assert (grouped["name"], grouped["fold"], len(grouped["all"])) == (f"Group with {label}", True, 9)
+    assert (alone["name"], alone["fold"]) == ("Group", True)
 
 
 @pytest.mark.parametrize(("op", "value", "service", "data"), [
@@ -174,7 +325,7 @@ def test_where_it_is_already_and_without_arguments_nothing_is_sent() -> None:
 def test_a_changed_list_is_a_changed_speaker() -> None:
     ctx = choosing()
     body = ctx.request("key_source", args=key(ctx, "Line-in"))
-    ctx.attributes[FIRST]["source_list"] = "Fixture Radio\nTV\nLine-in"
+    ctx.attributes[FIRST]["source_list"] = ["Fixture Radio", "TV", "Line-in"]
     with pytest.raises(ValueError, match="^conflict$"):
         ctx.send(**body)
     # The display asks again with the new reading. The old place now has another name, and the mark says so.

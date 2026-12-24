@@ -189,22 +189,28 @@ const source = (now: string) => ({ op: 'key_source', name: 'Source', now, all: [
 const shuffle = (on: boolean) => ({ all: [['key_shuffle', 'Shuffle', { on, with: { on: !on } }]] }) as KeyRow
 const line = { op: 'key_source', value: 'Line-in', args: { at: 1, mark: 9 } }
 const mix = { op: 'key_shuffle', value: 'key_shuffle', args: { on: true } }
+const group = (on: boolean) => ({ op: 'key_group', name: 'Group', now: null, all: [['a1', 'Study', { on, with: { at: 1, on: !on } }], ['b2', 'Porch', { on: true, with: { at: 2, on: false } }]] }) as KeyRow
+const joins = { op: 'key_group', value: 'a1', args: { at: 1, on: true } }
 
 test('a source or shuffle goes out with its own arguments, and is done when its row shows it', async () => {
-  for (const [choice, done] of [[line, [shuffle(false), source('Line-in')]], [mix, [shuffle(true), source('TV')]]] as const) {
+  for (const [choice, done] of [
+    [line, [shuffle(false), source('Line-in'), group(false)]], [mix, [shuffle(true), source('TV'), group(false)]], [joins, [shuffle(false), source('TV'), group(true)]],
+  ] as const) {
     const { sheet, change, pass, writes, input } = setup()
-    input.players[0] = { ...first, keys: [shuffle(false), source('TV')] }
+    input.players[0] = { ...first, keys: [shuffle(false), source('TV'), group(false)] }
     await sheet.read()
     await sheet.act(view(sheet).current!, 'key', undefined, undefined, choice)
     assert.deepEqual(writes(), [{ op: choice.op, player: first.id, revision: first.revision, args: choice.args }])
     assert.deepEqual([view(sheet).pending, view(sheet).choice], ['key', choice])
-    // Another change, and a speaker that has no rows any more, prove nothing.
+    // Another change, a speaker that has no rows any more and one whose key is gone prove nothing.
     change({ percent: 60 })
     await pass(1000)
     assert.equal(view(sheet).pending, 'key')
-    change({ keys: undefined })
-    await pass(1000)
-    assert.equal(view(sheet).pending, 'key')
+    for (const keys of [undefined, [{ ...group(true), all: group(true).all.slice(1) }]]) {
+      change({ keys })
+      await pass(1000)
+      assert.equal(view(sheet).pending, 'key')
+    }
     change({ keys: done as unknown as KeyRow[] })
     await pass(1000)
     assert.deepEqual([view(sheet).pending, view(sheet).choice, view(sheet).note], [undefined, undefined, ''])
