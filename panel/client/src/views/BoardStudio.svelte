@@ -36,7 +36,7 @@
   let read = $derived(first)
   let busy = $state.raw('')
   let busyTab = $state.raw('')
-  let note = $state.raw<{ text: string; bad: boolean; tab: string; ai?: boolean } | undefined>()
+  let note = $state.raw<{ text: string; bad: boolean; tab: string } | undefined>()
   const visibleNote = $derived(note?.tab === tab ? note : undefined)
   const titles: Record<string, string> = { pic: 'Pictures', message: 'Words', art: 'Paint', library: 'Library', schedule: 'Automations' }
   let open = true
@@ -271,7 +271,7 @@
     const of = kind
     // The gateway takes 6 to 32 letters and digits.
     const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
-    wishes = { ...wishes, [of]: { id, idea, on: true, old: wish?.idea === idea && wish.made?.frame ? wish.made : undefined } }
+    wishes = { ...wishes, [of]: { id, idea, on: true, old: wish?.idea === idea && wish.made?.frame ? { ...wish.made, fault: undefined } : undefined } }
     try {
       await ask({ op: 'make', kind: of, idea, id })
     } catch (error) {
@@ -286,8 +286,7 @@
     if (!open || now?.id !== id) return
     const { old } = now
     // Without another one the first one stays, and the reason is told beside it.
-    if (made.why && old) note = { text: made.why, bad: true, tab: of === 'picture' ? 'pic' : of, ai: true }
-    wishes = { ...wishes, [of]: { ...now, made: made.why && old ? { ...old, over: made.over } : made } }
+    wishes = { ...wishes, [of]: { ...now, made: made.why && old ? { ...old, over: made.over, fault: made.why } : made } }
   }
   for (const of of ['picture', 'message'] as const) {
     const was = wishes[of]
@@ -298,7 +297,7 @@
   // A few colors run over the board while AI is at work, three flaps a second.
   const RUN = 'gfedcba'.padEnd(BLANK.length)
   let at = $state.raw(0)
-  const works = $derived(!!ai && !made)
+  const works = $derived(ai && !made && ai.id)
   const soon = $derived(at > 20 ? 'A little longer' : 'About 10 seconds')
   $effect(() => {
     if (!works) return
@@ -338,11 +337,11 @@
   <div class="choices told" role="status" data-testid="board-note">
     {#if busy}<p>{busyTab !== tab ? (titles[busyTab] ?? 'Board') + ': ' : ''}{busy}</p>
     {:else if visibleNote}<p class:warn={visibleNote.bad} class:tint={!visibleNote.bad} class:state={!visibleNote.bad}>{visibleNote.text}</p>
-      {#if visibleNote.bad && !visibleNote.ai}<button type="button" class="chip" disabled={locked} onclick={refresh}>Check again</button>{/if}
+      {#if visibleNote.bad}<button type="button" class="chip" disabled={locked} onclick={refresh}>Check again</button>{/if}
     {:else if offline}<p class="warn">Offline. Changes are paused.</p>
     {:else if tab !== 'schedule'}
       <p class="state" class:tint={draft && !hangs}>{works ? (kind === 'picture' ? 'AI is drawing' : 'AI is writing') + (ai!.old ? ' another one' : '') : made?.why ? 'That did not work' : hangs ? 'On the board now' : empty ? 'Paint with your finger' : 'Not on the board yet'}</p>
-      <span class="muted">{works ? ai!.old && soon : made?.why ? '' : hangs ? source : made?.from}</span>
+      <span class:muted={!made?.fault} class:warn={made?.fault}>{works ? ai!.old && soon : made?.fault ?? (made?.why ? '' : hangs ? source : made?.from)}</span>
     {/if}
     {#each ['picture', 'message'] as const as of (of)}
       {@const other = wishes[of]}
@@ -527,7 +526,7 @@
   .ask { display: flex; gap: 8px; }
   .ask > :global(.chip) { flex: none; height: auto; background: var(--selected); color: var(--on-selected); }
   .foot > :global(.chip) { min-height: var(--send, 60px); }
-  .foot > :global(.chip), .ask > :global(:is(input, textarea, .chip)) { font-size: var(--word, 16px); line-height: 1.35; }
+  .foot > :global(.chip), .paints > .chip, .ask > :global(:is(input, textarea, .chip)) { font-size: var(--word, 16px); line-height: 1.35; }
   .foot > :global(.primary) { flex: 1; font-size: calc(var(--word, 16px) * 1.4); }
   .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
   .tile { display: flex; align-items: center; gap: 9px; min-height: var(--tile, 60px); padding: 6px 8px; border-radius: var(--control); background: var(--high); text-align: left; font: 500 var(--name, 16px)/1.2 var(--font); }

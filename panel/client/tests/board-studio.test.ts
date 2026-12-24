@@ -124,9 +124,14 @@ test('while AI makes another one the first one stays, and cannot be sent by mist
     assert.doesNotMatch(button(html, '>Stop<') ?? 'disabled', /disabled/)
     assert.match(button(html, 'Send to board') ?? '', / disabled/, 'the next one could come under the finger')
   }
-  // It did not come: the first one is as it was, with no key for another where that would end the same way.
-  assert.ok(button(asked('pic', { made: { frame: BOAT, over: false }, old: { frame: BOAT } }), 'Another one'))
-  assert.equal(button(asked('pic', { made: { frame: BOAT, over: true }, old: { frame: BOAT } }), 'Another one'), undefined)
+  // It did not come: the first one is as it was, the reason beside it, with no key for another where that would end the same way.
+  for (const over of [false, true]) {
+    const html = asked('pic', { made: { frame: BOAT, fault: 'Synthetic reason.', over } })
+    assert.equal(shown(html), BOAT)
+    assert.match(html, /Not on the board yet<\/p> *<span class="[^"]*\bwarn">Synthetic reason\.<\/span>/)
+    assert.equal(!!button(html, 'Another one'), !over)
+    assert.doesNotMatch(button(html, 'Send to board') ?? 'disabled', / disabled/)
+  }
 })
 
 test('a failure is told with its reason, and nothing stands in for the result', () => {

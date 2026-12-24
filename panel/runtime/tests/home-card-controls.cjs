@@ -313,6 +313,7 @@ async function makers(wall) {
     await note.getByText('AI is drawing another one').waitFor()
     end({ why: 'Synthetic reason.', over: true })
     await note.getByText('Synthetic reason.').waitFor()
+    await note.getByText('Not on the board yet').waitFor()
     await shows('e')
     assert.equal(await another.count(), 0, 'it would end the same way today')
     assert.ok(await send.isEnabled())

@@ -412,7 +412,9 @@ is always in the same place. Its time is on the key beside it and opens there.
 
 AI draws or writes for an idea, such as `Random film quote`, and only shows it. A person sends it. While it
 works a few colors run over the board, everything else goes on working, and on another tab or after the
-popup was closed a key leads back to it. Another one asks again, Save idea makes a tile of the idea, and
+popup was closed a key leads back to it. Another one asks again: the last one stays on show until the next
+is there, which is at once when AI has one left over and otherwise takes about ten seconds. Until then it cannot
+be sent, a second tap asks for nothing more, and Stop or a failure leaves it as it was. Save idea makes a tile of the idea, and
 Also by itself lets the automation use it too: that is off at first, and the line beside it says when the next one
 comes. A failure gives its reason and never a stand-in. An AppDaemon before 1.33.0 has no such desk. Then one
 sentence says so and the rest works.

@@ -23,8 +23,8 @@ export interface BoardRead {
 export type AiKind = 'picture' | 'message'
 /** `kept` are the saved ideas, and whether AI also uses each one by itself. `when` says what that means: before, and when it comes. */
 export interface BoardDesk { asked: (BoardMade & { id: string; busy: boolean })[]; kept: Record<string, boolean>; when?: string[] }
-/** What AI made: cells to look at, or `why` there are none. After an `over` another try today ends the same way. */
-export interface BoardMade { frame?: string; words?: BoardWords; from?: string; why?: string; over?: boolean }
+/** What AI made: cells to look at, or `why` there are none. After an `over` another try today ends the same way. `fault` is why another one did not come, beside the one that stays. */
+export interface BoardMade { frame?: string; words?: BoardWords; from?: string; why?: string; fault?: string; over?: boolean }
 /** The ready drawings, the ready words and the ideas for AI. The outlines and small pictures come drawn. */
 export interface BoardIdeas {
   pictures: [name: string, frame: string, image: string][]
