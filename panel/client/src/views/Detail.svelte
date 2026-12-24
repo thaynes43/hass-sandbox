@@ -233,10 +233,7 @@
     </div>
   {/if}
   {#snippet failed(error, reset)}
-    <div class="card stack fail" role="alert">
-      <p>This part of the panel stopped. Everything else keeps working.</p>
-      <button type="button" class="chip" onclick={retryOf(error, reset)}>Try again</button>
-    </div>
+    <Lost label={title ?? ''} lost={false} retry={retryOf(error, reset)} to={$route.label} back={() => detail.set(null)} />
   {/snippet}
   </svelte:boundary>
   {/key}
@@ -271,7 +268,7 @@
       grid-column: 1 / -1;
     }
 
-    .detail > .lost { margin: auto; }
+    .detail > .fail { margin: auto; }
 
     .full {
       font: var(--title);
