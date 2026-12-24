@@ -356,8 +356,9 @@
 
   <!-- A write result stays visible even when the lists cannot be read after it. -->
   {#if interactive && !held}<FirstRead what="movie buttons" {read} keys={$keys} />{/if}
-  {#if interactive && (held || note)}
-    <div class="row footer" data-testid="movie-tools">
+  {#if interactive && ($keys || held || note)}
+    <!-- Its place is kept until the answer comes. -->
+    <div class="row footer" class:none={!held && !note} data-testid="movie-tools">
       <span class="grow muted" role="status">{pending ? 'Sending…' : note || ago(held?.updated, now)}</span>
       {#if can('refresh')}<button type="button" data-testid="movie-refresh" disabled={!!pending} onclick={() => write('refresh')}>↻ Refresh</button>{/if}
     </div>
@@ -514,6 +515,8 @@
   .tagline { font-style: italic; }
   .shows, .summary, .footer { border-top: 1px solid var(--line); margin-top: 8px; }
   .shows, .summary { line-height: 1.55; padding-top: 10px; }
+  .footer { min-height: calc(var(--tap) + 1px); }
+  .none { visibility: hidden; }
   .shows .ratings { color: var(--primary); margin: 4px 0 8px; }
   .dayhead { width: 100%; white-space: nowrap; border-bottom: 1px solid var(--line); }
   .dayhead .muted { font-weight: 400; }

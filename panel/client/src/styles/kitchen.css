@@ -23,10 +23,8 @@
 }
 
 .home > .pane { grid-area: 1 / 1 / -1 / -1; }
-/* What says that something is on its way keeps its place, but nobody sees it at first (core/opening.ts).
- * Keys that are asked for have no place yet. */
+/* What says that something is on its way keeps its place, but nobody sees it at first (core/opening.ts). */
 .early .wait { opacity: 0; }
-.early .row.wait { display: none; }
 /* The file of a sheet is nearly always here before its empty frame shows. The frame takes the taps meant for Home at once. */
 .late { transition: opacity 0s 0.3s; }
 @starting-style { .late { opacity: 0; } }

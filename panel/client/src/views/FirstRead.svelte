@@ -29,10 +29,13 @@
       return first.close
     })
   })
+
+  /** Beside the title of the sheet, which gives way, so nothing else moves when it comes or goes. */
+  const beside = (node: globalThis.Element) => node.closest('.detail')?.querySelector('h1')?.after(node)
 </script>
 
 {#if keys && waiting !== 'no'}
-  <div class="row" class:wait={!waiting} data-testid="first-read">
+  <div class="row" class:wait={!waiting} data-testid="first-read" use:beside>
     <p class="muted" role="status">{waiting === 'lost' ? `${what[0].toUpperCase() + what.slice(1)} are unavailable. The panel tries again by itself.` : `Loading ${what}…`}</p>
     {#if waiting === 'lost'}<button type="button" class="chip" onclick={() => first.again()}>Try again</button>{/if}
   </div>

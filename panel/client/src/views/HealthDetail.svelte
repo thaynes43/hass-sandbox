@@ -405,6 +405,7 @@
     display: flex;
     flex: none;
     gap: 8px;
+    min-height: var(--tap);
   }
 
   .minutes {
