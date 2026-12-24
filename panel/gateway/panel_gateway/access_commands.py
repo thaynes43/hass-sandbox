@@ -4,8 +4,10 @@ Only a fresh endpoint permits its opposite. The optional Stop needs motion. With
 that stands half open may also be opened, and one on its way may be sent the other way.
 A lock that jammed, does not say where it stands, or did not do what it was last
 asked permits both Lock and Unlock. One that HA cannot reach permits neither: HA
-drops a call to it without a word. No toggles, service data, PINs, retries, sensor
-actions, or access to general-purpose window coverings.
+drops a call to it without a word. A command that was held up on its way from the
+display is refused, because that display may have said that the link was lost. No
+toggles, service data, PINs, retries, sensor actions, or access to general-purpose
+window coverings.
 """
 
 from __future__ import annotations
@@ -75,6 +77,7 @@ def _action(
         reserve_target=True,
         allow_unknown=lock,
         same_state=lock,
+        timely=True,
         # A door reports its own way there. A lock reports only where it stands, and that can take
         # longer than HA keeps the context of the call.
         arrived=arrived if lock or motion else None,

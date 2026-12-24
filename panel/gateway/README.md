@@ -229,6 +229,21 @@ refused unless the request says that the display `asked` first.
   alone cannot confirm. A matching event shows the state reported by HA and
   cannot establish physical movement. An HA failure or a lost connection during
   dispatch is `error`, or `rejected` for a thermostat. Commands are dropped on disconnect and never replayed.
+- **A door or lock command that comes late (`timely`).** The way between display and
+  gateway can stand still for some seconds with a command on it. A display that hears
+  nothing for 8 s gives the link up, says "Connection lost" and takes the keys away. So
+  Open, Close, Stop, Lock and Unlock are `rejected` when they may be 7 s old or more
+  (`Limits.command_age`), at intake and again just before dispatch.
+  - *How old a command can be.* Frames arrive in the order they were sent. A command thus
+    proves that the display had read the last heartbeat it answered and the snapshot whose
+    epoch the command names. The age counts from when the gateway sent the newer of the
+    two. That needs no clock of the display, and it holds on a link of any speed.
+  - *What it does not catch.* The heartbeats are 5 s apart, so a stall of 2 to 7 s is
+    noticed only when a heartbeat waits in it for more than 2 s. Otherwise the command
+    goes out late, but before the display gives up the link.
+  - *A slow display.* It loses no press as long as it answers a heartbeat within 2 s.
+    After that a press is refused until the answer comes, and the display says "Change
+    refused". The log has `deny reason=late_command`.
 - **What takes longer than 5 s.** HA drops a call's context after 5 s
   (`CONTEXT_RECENT_TIME_SECONDS`), so what a target reports later has a context of its
   own, and the rule above would never confirm it. `tests/fakes.py` does the same. Two
