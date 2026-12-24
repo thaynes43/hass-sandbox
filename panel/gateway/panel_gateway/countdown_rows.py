@@ -92,6 +92,26 @@ def published_target(value: object) -> str:
     )
 
 
+def target_words(target: str, now: datetime) -> dict[str, str]:
+    """The day of a target, with its year when that is another one, and its time. Midnight has no time of day.
+
+    A display puts Today or Tomorrow in place of the day by its own clock, which also runs without a link.
+    """
+    if not target:
+        return {}
+    at = datetime.fromisoformat(target)
+    day = f"{at:%a, %b} {at.day}"
+    words = {"day": day if at.year == now.astimezone(_ZONE).year else f"{day}, {at.year}"}
+    return words if target.endswith("T00:00") else {**words, "time": f" · {at.hour % 12 or 12}:{at:%M %p}"}
+
+
+def add_target_words(model: Mapping[str, Any], now: datetime) -> None:
+    """Put the words of its target beside each countdown."""
+    for item in model.values():
+        for row in item.get("countdowns", ()) if isinstance(item, dict) else ():
+            row.update(target_words(row["target"], now))
+
+
 def _subtitle(value: object) -> str:
     """The entry's second line, or "" when it has none that can be shown."""
     try:

@@ -12,11 +12,18 @@ from typing import Any
 
 import pytest
 
-from panel_gateway import photo_reference
+from panel_gateway import countdown_actions, photo_reference
 from panel_gateway.countdown_actions import FIELDS, SERVICES, TARGETS, handle
 from panel_gateway.countdown_rows import compact_countdowns
 
 SENSOR = "sensor.countdown_status"
+
+
+@pytest.fixture(autouse=True)
+def at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without a change to see, the gateway looks once and does not wait."""
+    monkeypatch.setattr(countdown_actions, "WAIT", 0)
+
 UID = "12345678-aaaa-4000-8000-123456789abc"
 OTHER = "12345678-aaaa-4000-8000-123456789def"
 
@@ -41,6 +48,7 @@ class Context:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.error = ""
         self.checks = 10
+        self.now = datetime(2028, 1, 5, 17, tzinfo=UTC).timestamp()
 
     def valid(self) -> bool:
         self.checks -= 1
