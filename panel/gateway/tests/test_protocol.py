@@ -123,8 +123,10 @@ async def test_a_view_is_timed_in_the_house_and_on_the_display_only_when_asked(c
         assert lines()[1:] == ["View read by the display after 2000 ms, free again after 2500 ms, viewer"]
         await client.send({**first, "type": "heartbeat"})
         assert len(lines()) == 2
+        await client.send({"type": "telemetry", "metrics": {"tapMs": 2400, "longTaskMs": 1900.4}})
+        assert lines()[2:] == ["Panel measured: longTaskMs 1900, tapMs 2400, viewer"]
         await client.disconnect()
-        assert lines()[2:] == ["Panel gone: code 1001 after 2 s, viewer"]
+        assert lines()[3:] == ["Panel gone: code 1001 after 2 s, viewer"]
 
 
 @pytest.mark.parametrize(
