@@ -137,7 +137,7 @@
           <strong>{place !== null ? `${place}%` : stateLabel}</strong>
           {#if !doorKeys}<span>{place !== null ? 'Release to move' : opening}</span>{/if}
         {:else if kind === 'climate'}
-          <strong>{climate.target?.replace('–', '° – ') ?? 'Not reported'}</strong><span>Target {climate.target?.includes('–') ? 'range' : 'temperature'} · {stateLabel}</span>
+          <strong>{climate.target?.replace('–', climate.unit + ' – ') ?? 'Not reported'}</strong><span>Target {climate.target?.includes('–') ? 'range' : 'temperature'} · {stateLabel}</span>
         {:else if kind === 'media_player'}
           <strong class="track clamp2">{reading.title === label ? stateLabel : reading.title}</strong>
           <span>{reading.title === label ? '' : [entry.attributes.media_artist, stateLabel].filter(Boolean).join(' · ')}</span>
