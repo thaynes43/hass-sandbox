@@ -17,15 +17,18 @@ export function playerReady(state: Entry['state'], op: Playback['operation']) {
 }
 
 const messages: Record<FeedbackReason, string> = {
-  interrupted: 'Interrupted by Stop', rejected: 'Change refused', timeout: 'No confirmation', error: 'Not confirmed',
+  interrupted: 'Interrupted', rejected: 'Change refused', timeout: 'No confirmation', error: 'Not confirmed',
   disconnected: 'Connection lost', unavailable: 'No confirmation',
 }
 
 export type Handle = { enabled: boolean; pending: boolean; note: string; submit(args: Model): void }
 
 export type Send = (id: string, args: Model) => string | null
-/** Nothing else is under way for this device, or only the motion that this Stop ends. */
-const free = ({ busy }: Target, operation: string) => !busy.length || (busy.length === 1 && stops(operation, busy[0]))
+/** Whether this sends a garage door back that is on its way. */
+export const turns = ({ also, state }: Entry, operation?: string) => operation === also && state !== 'open'
+/** Nothing else is under way for this device, or only what this Stop or this way back ends. */
+const free = ({ busy, entry }: Target, operation: string) =>
+  busy.every(id => stops(operation, id) && (/stop/.test(operation) || turns(entry, operation)))
 // A shade on its way reports while a finger is on Stop. These commands name where it is to go or that it is to
 // stay, whatever it reads, so a newer reading does not take the press back. A garage door's have other names.
 const STEADY = /^(shade_(open|stop|close)|position)$/
@@ -61,7 +64,7 @@ export function bindGrants(viewId: string, send: Send) {
         if (!/^item_[0-9a-f]{24}$/.test(key) || !Object.hasOwn(state.model, key)) continue
         const operations = allowed.get(key)?.filter(op => supportsAction(viewId, kind, group, op))
         if (!operations?.length) continue
-        // A Stop may be in flight alongside one garage or shade motion. Any change
+        // A Stop or a way back may be in flight alongside one garage or shade motion. Any change
         // to that set must invalidate held handles, even while still busy.
         const busy = state.pendingActions.filter(id => id.startsWith(key + '.'))
         const prior = targets.get(key)
