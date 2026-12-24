@@ -80,7 +80,10 @@ export const UNCALLED: Record<string, string[]> = {
 
 const files = new Set([...FACTS, ...FIXED].map(([file]) => file).concat(Object.keys(UNCALLED), Object.keys(DOORS)))
 const doorMark = '__PANEL_SVELTE_DOOR__'
-const literal = (text: string) => text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')
+/** Any way to reach such a method by its name: `.x`, `?.x` or `['x']`. */
+export const uncalled = new RegExp(`(?:\\.|\\[["'\`])(${Object.values(UNCALLED).flat().join('|')})(?![\\w$])`)
+/** The text itself, and never the end or the start of a longer name. */
+const literal = (text: string) => `${/^\w/.test(text) ? '(?<![\\w$.#])' : ''}${text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}(?![\\w$])`
 
 /** One file of Svelte's runtime with the lists written into it. For a proof it gets checks of them instead. */
 export function trimmed(file: string, code: string, proof = false): string {
@@ -97,7 +100,7 @@ export function trimmed(file: string, code: string, proof = false): string {
   }
   for (const [where, name, value] of FIXED) {
     if (where !== file) continue
-    const write = new RegExp(`(?<!(?:let|const) )\\b${name} = `, 'g')
+    const write = new RegExp(`(?<!(?:let|const) )(?<![\\w$.#])${name} = `, 'g')
     if (proof) {
       edit(write, (found) => `$$written[${label(name)}] = ${found}`)
       code += `\n$$keep(${label(name)}, ${value});\n`
@@ -107,7 +110,7 @@ export function trimmed(file: string, code: string, proof = false): string {
     }
   }
   for (const method of proof ? [] : UNCALLED[file] ?? []) {
-    edit(new RegExp(`\\n\\t${literal(method)}\\([^\\n]*\\{\\n.*?\\n\\t\\}(?=\\n)`, 's'), () => '')
+    edit(new RegExp(`\\n\\t${method}\\([^\\n]*\\{\\n.*?\\n\\t\\}(?=\\n)`, 's'), () => '')
   }
   for (const name of DOORS[file] ?? []) {
     edit(new RegExp(`(?<=\\nexport (?:async )?function ${name}\\([^\\n]*\\) \\{)\\n.*?(?=\\n\\}\\n)`, 's'), (body) => ` ${doorMark}(${JSON.stringify(name)});${proof ? body : ''}`)
@@ -151,8 +154,8 @@ export function svelteRuntime(version: string, proof: boolean): Plugin {
         if (chunk.type !== 'chunk') continue
         const opened = new RegExp(`${doorMark}\\W+(\\w+)`).exec(chunk.code)?.[1]
         if (opened) this.error(`${chunk.fileName} needs Svelte's ${opened}, which svelte-runtime.ts leaves out`)
-        const called = !proof && Object.values(UNCALLED).flat().find((method) => chunk.code.includes(`.${method}(`))
-        if (called) this.error(`${chunk.fileName} still calls ${called}, which svelte-runtime.ts leaves out`)
+        const called = !proof && uncalled.exec(chunk.code)?.[1]
+        if (called) this.error(`${chunk.fileName} still asks for ${called}, which svelte-runtime.ts leaves out`)
       }
     },
   }

@@ -6,7 +6,7 @@ import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { parse, VERSION } from 'svelte/compiler'
 import ts from 'typescript'
 import { build } from 'vite'
-import { DOORS, FACTS, FIXED, proofCode, REVIEWED, svelteRuntime, trimmed, UNCALLED } from '../svelte-runtime.ts'
+import { DOORS, FACTS, FIXED, proofCode, REVIEWED, svelteRuntime, trimmed, UNCALLED, uncalled } from '../svelte-runtime.ts'
 
 const root = join(import.meta.dirname, '..')
 const source = (file: string) => readFileSync(join(root, 'node_modules/svelte/src/internal', file), 'utf8')
@@ -38,6 +38,18 @@ test('each place is still in Svelte, and what the lists make of a file is whole'
     }
   }
   assert.throws(() => trimmed('client/reactivity/batch.js', 'export let batch_values = null;'), /no longer has/)
+  // A longer name that ends or starts like one on the lists is another one.
+  const each = source('client/dom/blocks/each.js')
+  for (const other of ['undone.length === length', 'done.length === lengths', 'row.done.length === length']) {
+    assert.ok(trimmed('client/dom/blocks/each.js', `${each}\nif (${other}) {}`).includes(other), other)
+  }
+})
+
+test('a method that is left out may not be reached in any way', () => {
+  for (const code of ['batch.settled()', 'batch?.settled()', 'batch?.settled?.()', "batch['settled']", 'const { is_ready } = b; b.is_ready']) assert.match(code, uncalled)
+  for (const code of ['Promise.allSettled(rows)', 'rows.unsettled()', 'row.settled_at', '"settled"']) assert.doesNotMatch(code, uncalled)
+  // Svelte itself reaches them by name only, so the look at the built files finds every use.
+  for (const file of Object.keys(UNCALLED)) assert.doesNotMatch(source(file), /\b(?:this|batch|boundary|current_batch)\[/)
 })
 
 test('a component that starts to use a feature which is left out stops the build', async () => {
