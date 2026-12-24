@@ -19,7 +19,7 @@ registerHooks({
   },
 })
 
-for (const group of ['calendar', 'garage', 'movies']) {
+for (const group of ['garage', 'movies']) {
   test(group + ' stays open for live updates and closes before another session can inherit it', async () => {
     const { detail, session } = await import('../src/shell/runtime.ts')
     const state = session.state as Writable<SessionState>
@@ -57,3 +57,21 @@ for (const group of ['calendar', 'garage', 'movies']) {
     assert.equal(detail.get()?.group, 'lunch')
   })
 }
+
+test('the calendar sheet stays open over a lost connection, a new session and other rights, but not over a refusal', async () => {
+  const { detail, session } = await import('../src/shell/runtime.ts')
+  const state = session.state as Writable<SessionState>
+  const wall: SessionState = {
+    ...state.get(), phase: 'live', available: true, stale: false, viewId: 'home', model: {}, epoch: 1, grants: ['lamp.set'],
+  }
+  const sheet = { title: 'Calendar', group: 'calendar' }
+  state.set(wall)
+  detail.set(sheet)
+  for (const change of [{ epoch: null, phase: 'offline', stale: true }, {}, { epoch: 2 }, { epoch: 2, available: false }, { epoch: 3, grants: undefined }] as const) {
+    state.set({ ...wall, ...change })
+    assert.equal(detail.get(), sheet)
+  }
+  // A refusal empties the model.
+  state.set({ ...wall, model: {}, epoch: null, denied: true })
+  assert.equal(detail.get(), null)
+})

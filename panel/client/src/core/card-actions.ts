@@ -61,7 +61,7 @@ async function post<T>(
     mode: 'same-origin', redirect: 'error', cache: 'no-store', body: JSON.stringify({ name, body }),
     signal: globalThis.AbortSignal.timeout(16_000),
   }).catch(() => { throw new Error('unconfirmed') })
-  if (!response.ok) throw new Error(errors[response.status] || 'unconfirmed')
+  if (!response.ok) throw new Error(errors[response.status] || 'unconfirmed', { cause: response.status })
   const result: T = await response.json()
   if ((current !== timerEpoch && name !== 'climate' && detail.get() !== sheet) || current() !== epoch) throw new Error('unconfirmed')
   return result

@@ -51,6 +51,11 @@ gateway really sends with that switch and the shipped client really keeps. A sec
 room has a raised shade that tilts and a TV on a sound bar: Tilt Open, Mute and Off
 each leave once and are confirmed by the device's own report.
 
+After a swipe, a check lifts the finger without speed before it taps: about 16 ms a step,
+and not the whole way in one jump. After a jump Chromium takes the next tap only to stop
+the glide and sends no click. It does that on a plain page too, and sometimes even where
+nothing can scroll that way.
+
 The browser blocks external HTTP requests. For the mocked Music Assistant
 card, Playwright pins the test wall's frame policy to a synthetic HTTPS origin
 and fulfills one frame request locally after a tap. The check verifies the

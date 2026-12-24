@@ -150,14 +150,14 @@ function tick(): void {
 }
 
 session.state.subscribe((state) => {
-  // Calendar details, private movie actions and the garage camera belong to the opening session.
+  // Private movie actions and the garage camera belong to the opening session.
   // Drop the whole garage sheet before fresh door controls could appear
   // alongside an expired feed, even if a restarted gateway reuses the epoch.
   // Opened while the link was down, it has no feed yet and stays.
   if (latestSession && (state.epoch !== latestSession.epoch || state.available !== latestSession.available ||
     grants(state) !== grants(latestSession))) {
     const group = detail.get()?.group
-    if (group === 'calendar' || (group === 'garage' && latestSession.epoch) || group === 'movies') detail.set(null)
+    if ((group === 'garage' && latestSession.epoch) || group === 'movies') detail.set(null)
   }
   latestSession = state
   if (state.model === seenModel && state.viewId === seenViewId) {

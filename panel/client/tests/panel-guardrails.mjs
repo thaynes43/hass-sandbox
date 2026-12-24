@@ -48,6 +48,7 @@ const ROOM_GESTURES = 'src/views/room-gestures.ts'
 const PRESS_SHIELD = 'src/views/press-shield.ts'
 const OPENING = 'src/core/opening.ts'
 const SHEET = 'src/views/sheet.ts'
+const FIRST_READ = 'src/core/first-read.ts'
 const timeGroup = "homeGroup==='timers'||homeGroup==='countdown'"
 const photoEditors = new Set(['src/views/PhotoSettings.svelte', 'src/views/PhotoPreferences.svelte', 'src/views/PhotoFilter.svelte'])
 const lazyDetails = new Map([
@@ -108,6 +109,13 @@ function previewStyle(file, owner, directive) {
   if (file === DRAW && owner.name === 'span' && classes(owner).includes('cursor')) {
     return directive === "style:left='{cursor%COLUMNS/COLUMNS*100}%'" ||
       directive === "style:top='{Math.floor(cursor/COLUMNS)/6*100}%'"
+  }
+  // The hours of a week, the place of an event among them with its lines of text, and the line of the time now.
+  if (file === 'src/views/CalendarBrowser.svelte') {
+    return (classes(owner).includes('week') && directive === 'style:--hours={page.hours.length}') ||
+      (classes(owner).includes('entry') && directive === 'style:inset={choice.inset}') ||
+      (classes(owner).includes('two') && directive === 'style:-webkit-line-clamp={linesOf(choice)}') ||
+      (classes(owner).includes('now') && directive === 'style:top={page.now}')
   }
   // The carousel moves whole slides and their track, by transform and translate alone.
   if (file === CAROUSEL && owner.name === 'span') {
@@ -958,6 +966,8 @@ function inspectTimers(scripts, components, report) {
           exception(file, 'room tile hold')
         } else if (knownTimeout && file === PRESS_SHIELD && openingShield(node, owner)) {
           exception(file, 'opening shield')
+        } else if (knownTimeout && file === FIRST_READ && name === 'later' && delayText === '1000+ms+Math.random()*1000') {
+          exception(file, 'first read again')
         } else if (knownTimeout && file === SHEET && sheetGone(node, owner)) {
           exception(file, 'sheet deadline')
         } else if (!(knownTimeout && file === CAMERA_DRIVER && cameraTimer(node, owner))) {

@@ -71,6 +71,7 @@ COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/board_shown.py \
      panel/gateway/panel_gateway/board_status.py \
      panel/gateway/panel_gateway/calendar_feed.py \
+     panel/gateway/panel_gateway/calendar_layout.py \
      panel/gateway/panel_gateway/calendar_rules.py \
      panel/gateway/panel_gateway/camera_http.py \
      panel/gateway/panel_gateway/camera_names.py \

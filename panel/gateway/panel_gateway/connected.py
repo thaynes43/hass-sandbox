@@ -619,25 +619,30 @@ def _no_project(states: Mapping[str, str]) -> None:
     return None  # ConnectedFeature.value replaces the generic projection
 
 
-def calendar_title(value: object) -> str | None:
+# More than a calendar text has. Home Assistant takes no longer one from the panel.
+_LONGEST_TEXT = 65_536
+
+
+def calendar_title(value: object, limit: int = 120) -> str | None:
     """Strict text policy for calendar fields and other plain labels."""
     if not isinstance(value, str):
         return None
     text = value.strip()
-    if len(text) > 120 or not _valid_label_text(text) or _ENTITY_ID_IN_TEXT.search(text):
+    if len(text) > limit or not _valid_label_text(text) or _ENTITY_ID_IN_TEXT.search(text):
         return None
     if _UNSAFE_TEXT.search(text) or any(unicodedata.category(ch) == "Cf" for ch in text):
         return None
     return text
 
 
-def calendar_display_title(value: object) -> str | None:
-    """Render plain breadcrumb separators while keeping the full title policy."""
-    if isinstance(value, str) and len(value) <= 120 and " > " in value:
+def calendar_display_title(value: object, limit: int = 120) -> str | None:
+    """Render plain breadcrumb separators while keeping the full title policy. A title that is too long is cut."""
+    if isinstance(value, str) and " > " in value:
         parts = value.split(" > ")
         if all(part and part == part.strip() for part in parts):
             value = " › ".join(parts)
-    return calendar_title(value)
+    title = calendar_title(value, _LONGEST_TEXT)
+    return title if title is None or len(title) <= limit else title[:limit - 1].rstrip() + "…"
 
 
 def calendar_display_text(value: object, limit: int) -> str:
