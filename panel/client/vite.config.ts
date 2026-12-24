@@ -347,7 +347,8 @@ export function sharedNames(): Plugin {
             if (names.length && !names.some(({ imported }) => 'name' in imported && exportNames.includes(imported.name))) this.warn('Rolldown names exports in another way now, see `exportNames`')
           }
         }
-        const { code: named = code, map } = await minify(code, { module: true, compress: false, mangle: { reserved: exportNames }, nameCache: { vars: { props } }, sourceMap: Boolean(sourcemap) })
+        // Terser keeps a shared name free wherever the file uses it. A function that does not may call something else so.
+        const { code: named = code, map } = await minify(code, { module: true, compress: false, mangle: true, nameCache: { vars: { props } }, sourceMap: Boolean(sourcemap) })
         return { code: named, map: map as string | undefined }
       },
     },
