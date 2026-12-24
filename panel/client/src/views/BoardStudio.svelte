@@ -108,10 +108,12 @@
     if (tab !== 'library') pick(undefined)
   })
   // Read again for each tab and whenever the live reading names another source, so the warnings
-  // and the revision a send is checked against are for the board as it is now.
+  // and the revision a send is checked against are for the board as it is now. What it starts with is new already.
+  let begun = false
   $effect(() => {
     void source
-    if (tab) void refresh()
+    if (tab && begun) void refresh()
+    begun = true
   })
 
   async function run(what: string, body: Model, seen: (read: BoardRead) => boolean | Promise<boolean>, done: string, waits = QUICK) {

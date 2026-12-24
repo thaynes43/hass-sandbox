@@ -25,14 +25,17 @@ const ideas = {
   words: [['Good night', 'GOOD NIGHT', 'f', 'M4 4h9v9z']], ideas: { picture: [['AI surprise', 'M4 4h9v9z']], message: [['A joke', 'M4 4h9v9z']] },
 }
 
+// AI answers at once here, with the same picture for everybody.
+const asked = [{ id: 'synthetic1', idea: 'Winter trees', busy: false, frame }]
+
 // What the gateway's card actions would answer: enough for every field and button to be on show.
 const answers = {
-  board: ({ op, category, page }) => op === 'ideas' ? ideas : op === 'library'
+  board: ({ op, category, page, id }) => op === 'make' ? void asked.push({ id, busy: false, frame }) ?? { requested: true } : op === 'ideas' ? ideas : op === 'library'
     ? { category, page, pages: 3, items: [0, 1, 2].map(n => ({ item: hex('abc'[n]), name: `Saved item ${n}`, rating: n, frame, words: { text: 'SAVED', border: '' }, live: null })) }
     : {
         board: { rev: hex('a'), source: 'clock', frame, sleeping: false, manual: false }, library: { message: 14, art: 9 },
         grants: ['send', 'library', 'schedule'], ai: {
-          picture: { asked: [{ id: 'synthetic1', idea: 'Winter trees', busy: false, frame }], kept: { 'Winter trees': true } }, message: { asked: [], kept: { 'A riddle': false } },
+          picture: { asked, kept: { 'Winter trees': true } }, message: { asked, kept: { 'A riddle': false } },
         },
         autos: [{ auto: 'weather', name: 'Weather', rev: hex('c'), on: true, next: 0, settings: { time_list: ['07:30', '12:00'], ttl_minutes: 15, should_expire: true },
           fields: [{ key: 'time_list', label: 'Show at' }, { key: 'ttl_minutes', label: 'Time on the board', min: 1, max: 1440, unit: 'min' }, { key: 'should_expire', label: 'Leave the board when time ends' }] }],
@@ -146,7 +149,7 @@ function installProbe() {
 
 /** How long an answer takes while the chosen keys are tapped, and what asks for one without changing anything. */
 const ANSWER_MS = 150
-const READS = ['read', 'detail', 'library', 'month', 'settings']
+const READS = ['read', 'detail', 'library', 'month', 'settings', 'ideas']
 
 async function gesture(page, name, { x, y, kind }) {
   if (['click', 'pointerdown', 'pointerup'].includes(name)) return page.touchscreen.tap(x, y)

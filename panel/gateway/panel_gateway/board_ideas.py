@@ -46,7 +46,7 @@ _WHY: dict[str, dict[str, str]] = {
     },
     "off": dict.fromkeys(KINDS, "AI is switched off right now."),
     "unsuitable": {"picture": "AI does not draw that. Try another idea.", "message": "AI does not write that. Try another idea."},
-    "unfit": {"picture": "AI found no good picture for that. Try other words.", "message": "Nothing AI wrote fits on the board. Try other words."},
+    "unfit": {"picture": "AI found no good picture for that. Try other words.", "message": "AI found nothing good for that. Try other words."},
     "busy": dict.fromkeys(KINDS, "AI is busy with two others. Try again soon."),
     "down": dict.fromkeys(KINDS, "AI did not answer. Try again."),
 }

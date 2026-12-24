@@ -155,7 +155,7 @@ async function board(wall) {
     await id('board-text').fill('Test')
     const [sheet, picture] = await Promise.all([id('board-compose'), id('board-preview').getByTestId('board-frame')].map(part => part.boundingBox()))
     assert.ok(picture.width > sheet.width * .7, `the preview takes the room there is, not ${picture.width} of ${sheet.width}`)
-    await button(id('board-compose'), 'Time on the board').tap()
+    await button(id('board-compose'), 'Time on the board: 30 min').tap()
     await button(id('board-timing'), '5 min').tap()
     await submit.tap()
     await id('board-note').getByText('It is on the board now.').waitFor()

@@ -12,11 +12,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+
 from panel_gateway import board_actions as board
 from panel_gateway import board_ideas as ideas
 from panel_gateway.board_frame import CELLS, valid_frame
 from panel_gateway.calendar_feed import HOME_ZONE
-
 from tests.test_board_actions import (
     APPS,
     HELLO,

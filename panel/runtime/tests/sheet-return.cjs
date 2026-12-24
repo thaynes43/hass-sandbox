@@ -91,6 +91,8 @@ async function run() {
       }))
       await page.route('**/assets/card-actions', async route => {
         const { name, body } = route.request().postDataJSON()
+        // The Board asks for its ready-made things beside its readings.
+        if (body.op === 'ideas') return route.fulfill({ json: { pictures: [], words: [], ideas: { picture: [], message: [] } } })
         // The speaker card on Home reads by itself.
         if (name !== 'music') asked.push({ name, op: body.op, epoch: Number(route.request().headers()['x-panel-epoch']), at: Date.now() })
         await slow[body.op]

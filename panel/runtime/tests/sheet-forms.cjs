@@ -102,7 +102,7 @@ const forms = {
 
 /** The Board has more than one draft. Only what it shares with the others is looked at here, sheet-return.cjs has the rest. */
 const board = {
-  group: 'board', read: ['read'],
+  group: 'board', read: ['read', 'ideas'],
   answer: () => ({
     board: { rev: hex('a'), source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false },
     library: { message: 0, art: 0 }, creators: ['Ada', 'Guest'], ai: { off: 'Synthetic: no AI here.' }, grants: ['send', 'library'], autos: [],
