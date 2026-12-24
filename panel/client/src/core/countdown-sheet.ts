@@ -35,8 +35,8 @@ export interface CountdownSheet {
 }
 
 /** The target in words: Today or Tomorrow by the New York date, else its day in the gateway's words. Its time stands behind. */
-export const targetText = ({ target, day = '', time = '' }: Partial<Countdown>, now: number) =>
-  (['Today', 'Tomorrow'][Date.parse(target!.slice(0, 10)) / DAY_MS - localDay(now)] ?? day) + time
+export const targetText = ({ target, day = '', time = '' }: Pick<Countdown, 'target' | 'day' | 'time'>, now: number) =>
+  (['Today', 'Tomorrow'][Date.parse(target.slice(0, 10)) / DAY_MS - localDay(now)] ?? day) + time
 
 /** One sheet per entry, in the order given. Only `now` and the entries decide the result. */
 export function countdownSheets(entries: readonly Entry[], now: number): CountdownSheet[] {
