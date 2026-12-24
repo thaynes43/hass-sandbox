@@ -2,9 +2,21 @@
 export const OPENING_MS = 350
 let until = 0
 let here = false
-let early = false
+let early: boolean | undefined = false
+/** The last whole tap: its place, until when a second one belongs to it, the key it met and the name of that key. */
 let x = 0
 let y = 0
+let last = 0
+let key: Element | null | undefined
+let said: string | undefined
+
+/** The key at the place of the last tap. Not the key under the finger: two keys side by side may be tapped in turn. */
+const there = () => document.elementFromPoint(x, y)?.closest('a, button, input, select, label')
+/** Its label, or its text without the numbers: those change by themselves, and "+1 min" becomes "+2 min" with each tap. */
+const name = (of = there()) => of?.ariaLabel || of?.textContent?.replace(/\d/g, '')
+/** Another key has come up at that place, or the same one means something else now. One drawn anew has the same name. */
+const changed = () => name() !== said || there() !== key && key?.isConnected
+
 let words: ReturnType<typeof setTimeout> | undefined
 
 /**
@@ -23,6 +35,7 @@ const hush = (on: boolean) => document.body.classList.toggle('early', on)
 export function opening(open: boolean): void {
   until = open ? performance.now() + OPENING_MS : 0
   here = false
+  look()
 }
 
 /** The same where something ends and another key comes back under the finger. A press at any other place counts, and ends it. */
@@ -31,6 +44,15 @@ export function ending(): void {
   here = true
 }
 
+/** The sheet that the last tap has closed is off the screen only now, and only now another key lies there. */
+export function left(): void {
+  const now = performance.now()
+  if (now < last + 500) last = now + OPENING_MS
+}
+
+/** While a press that does not count lasts, the finger finds no key, so none looks pressed (app.css). A list still scrolls. */
+const look = (none = false) => document.body.toggleAttribute('data-stopped', none)
+
 /**
  * Stops a press that comes too early, and its click with it: a bar or a wheel already starts with the press.
  * While the code of a sheet still loads there is only the scrim, and a click there would close it again. The sheet
@@ -38,10 +60,20 @@ export function ending(): void {
  */
 export function dropEarly(event: MouseEvent): void {
   const press = event.type === 'pointerdown'
-  const soon = event.timeStamp < until && !(here && Math.hypot(event.clientX - x, event.clientY - y) > 40)
+  const far = Math.hypot(event.clientX - x, event.clientY - y) > 40
+  // Without a call from anybody: a quick second tap at the same place counts only where the same key still lies there.
+  // The keys of a door or a lock have an order of their own for that, and Stop always counts.
+  const soon = event.timeStamp < until && !(here && far) ||
+    press && !far && event.timeStamp < last && !(event.target as Element).closest('[class^="entry-"]') && changed()
   if (press) early = soon
   if ((press || event.detail) && (soon || early)) {
     early = press // its click goes with it
+    look(press)
+    if (press) {
+      // Its click ends it. There is none after a scroll or a long press, nor under a sheet that has just opened.
+      addEventListener('pointercancel', () => look(), { once: true })
+      setTimeout(look, 1000)
+    }
     event.preventDefault() // it takes no focus either, and a label passes no click on to its field
     return event.stopPropagation()
   }
@@ -49,6 +81,9 @@ export function dropEarly(event: MouseEvent): void {
   if (press) return // the place is that of a whole tap
   x = event.clientX
   y = event.clientY
+  last = event.timeStamp + OPENING_MS
+  key = there()
+  said = name()
   // This key may ask for something. What is waited for already goes on counting.
   if (!document.querySelector('.wait')) quiet()
 }

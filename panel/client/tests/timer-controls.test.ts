@@ -8,6 +8,8 @@ import { timerBoard, type SlottedEntry, type TimerSlot } from '../src/core/timer
 import { read } from './helpers.ts'
 
 // Kitchen timer buttons (OP1418). Every reading and answer here is made up.
+// The first tap on Cancel also ends the mark of a press that did not count (core/opening.ts).
+Object.assign(globalThis, { document: { body: { toggleAttribute() {} } } })
 beforeEach(() => mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 }))
 afterEach(() => mock.timers.reset())
 

@@ -8,7 +8,7 @@ const { createInterface } = require('node:readline')
 const { setTimeout: delay } = require('node:timers/promises')
 const { chromium } = require('playwright')
 const { chime, flickCloses, flickKeeps, homeCards, musicRoot, speaker } = require('./home-card-controls.cjs')
-const { tapsInForms, tapsInRoom, tapsOnHome } = require('./double-tap.cjs')
+const { tapsAgain, tapsInForms, tapsInRoom, tapsOnClose, tapsOnDock, tapsOnHome } = require('./double-tap.cjs')
 const { garageStop } = require('./garage-stop.cjs')
 const { linkLost, telling } = require('./link-lost.cjs')
 const { lockRetry } = require('./lock-retry.cjs')
@@ -1076,10 +1076,11 @@ async function cards(browser, { origin, controls: { wallAgent, spectatorAgent, m
 }
 
 /** Two quick taps where a long list opens or closes, and in the forms of Home, at one size of display. */
-const taps = (size, where) => async (browser, { origin, controls: { wallAgent, media } }, send) => {
-  const wall = await display(browser, origin, wallAgent)
+const taps = (size, where) => async (browser, { origin, controls }, send) => {
+  const wall = await display(browser, origin, controls.wallAgent)
   await wall.page.setViewportSize(size)
-  if (where === 'room') await tapsInRoom(wall, media, send)
+  if (where === 'room') await tapsInRoom(wall, controls.media, send)
+  else if (where === 'dock') await tapsOnDock(wall), await tapsOnClose(wall), await tapsAgain(wall, controls, send)
   else await tapsOnHome(wall), await tapsInForms(wall, send)
   assert.deepEqual(wall.observed.diagnostics().errors, [])
 }
@@ -1134,7 +1135,7 @@ const PARTS = {
   home: beside([home]),
   // The gateway names a chime, and a speaker in its room, only with the Home card actions, which `rooms` and `home` leave off.
   cards: () => serve(cards, { PANEL_CARD_ACTIONS: '1' }),
-  taps: beside(['room', 'home'].flatMap(where => [[1280, 720], [1920, 1080]].map(([width, height]) => taps({ width, height }, where))), { PANEL_CARD_ACTIONS: '1' }),
+  taps: beside(['room', 'home', 'dock'].flatMap(where => [[1280, 720], [1920, 1080]].map(([width, height]) => taps({ width, height }, where))), { PANEL_CARD_ACTIONS: '1' }),
 }
 
 /** Without a name: all of CI's parts in turn. `door` runs the keys of `rooms` alone, and `stall` its commands that come late. */
