@@ -268,7 +268,7 @@
 
 {#snippet add()}
   {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && (adds || empty)}
-    <button type="button" class="chip primary add" disabled={!ready || !!wanted}
+    <button type="button" class="chip primary add" data-testid="calendar-add" disabled={!ready || !!wanted}
       onclick={() => open({})} onkeydown={picked ? back : undefined}>+ Add event</button>
   {/if}
 {/snippet}
