@@ -192,7 +192,9 @@ It ran once, on 24 December 2026, with three models in six settings for twelve w
 | gpt-6.1-terra low | 0.56 cents | 13 s | 10 of 12 |
 | gpt-image-2.6-flare, its image reduced to flaps | 2.10 cents | 4 s | not asked; pizza, horse and soccer player were hard to recognize |
 
-Tall animals are the weak spot of all of them: a horse looks like a dachshund, and an elephant has no clear trunk.
+Tall animals were the weak spot of all of them: a horse looked like a dachshund, and an elephant had no clear trunk. The instructions got two sentences for them. A check on the same day with a horse, an elephant, a giraffe, a cow, a soccer player and a fire truck gave six pictures that were known at once, for 0.76 cents and 10 s each.
+
+That check is `VESTABOARD_AI_CHECK=1`. It asks only the installed model for those six, for about 5 cents. Use it after a change of the instructions.
 
 ## Upstream/downstream dependencies
 
