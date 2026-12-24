@@ -27,7 +27,8 @@ test('the shared sheet rules are in the component the suites load for them', () 
 })
 
 test('what says that it waits is there at once and seen after 2.5 seconds, but a late sheet has its frame and title before', () => {
-  assert.match(read('src/shell/Late.svelte'), /<div class="room detail late"[^>]*>\s*<div class="line">\s*<button [^]*<\/h1>\s*<\/div>\s*<p class="muted wait" role="status">/)
+  // A room has a head of its own, which some palettes dress.
+  assert.match(read('src/shell/Late.svelte'), /<div class="\{slotId \? 'room' : 'detail'\} late"[^>]*>\s*<div class="line" class:roomhead=\{slotId\}>\s*<button [^]*<\/h1>\s*<\/div>\s*<p class="muted wait" role="status">/)
   const css = read('src/styles/kitchen.css')
   assert.ok(css.includes('.early .wait { opacity: 0; }'))
   assert.ok(css.includes('@starting-style { .late { opacity: 0; } }'))
