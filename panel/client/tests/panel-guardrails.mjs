@@ -605,9 +605,9 @@ function inspectHome(files, components, scripts, report) {
         const poster = file === POSTER && name === 'img' && ++photos === 1 &&
           compact(variable(component.scripts[0], 'src')?.getText() ?? '') === '$derived(revision&&$held.get(revision)?.src)' &&
           compact(component.source.slice(node.start, node.end)) === "<imgclass='art'{src}alt=''decoding='sync'draggable='false'/>"
-        // The logo of a rating, from the gateway's own build and by the score it already sent. Nothing else picks it.
+        // The logo of a rating, from the gateway's own build: the path is fixed here, and the gateway names the score.
         const logo = file === MOVIE && name === 'img' && ++photos === 1 &&
-          compact(component.source.slice(node.start, node.end)) === '<imgsrc={rating.logo}alt={rating.label}/>'
+          compact(component.source.slice(node.start, node.end)) === "<imgsrc='./assets/rating/{logo}'alt={label}/>"
         // Allow only the source-less video controlled by the camera driver.
         const video = file === CAMERA_VIDEO && name === 'video' && ++videos === 1 &&
           component.source.slice(node.start, node.end) ===

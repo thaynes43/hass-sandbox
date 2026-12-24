@@ -13,8 +13,20 @@ export interface MovieRow {
   /** Whole minutes in digits, or empty when the runtime is not known. */
   readonly runtime: string
   readonly art?: string
-  /** Facts for the chosen title, by name. Only bounded text, and only what the publisher lists. */
-  readonly details?: Readonly<Record<string, string>>
+  readonly details?: MovieDetails
+}
+
+/** What the gateway says of a title, in finished words. Only bounded text, and only what the publisher lists. */
+export interface MovieDetails {
+  readonly subtitle?: string
+  readonly liked?: string
+  readonly tagline?: string
+  readonly showing?: string
+  readonly summary?: string
+  /** Certification, length and genres, then who made it and when, then the subtitle. */
+  readonly lines?: readonly string[]
+  /** A score with the name and the place of its logo. */
+  readonly ratings?: readonly (readonly [label: string, value: string, logo: string])[]
 }
 
 /** An entry that may carry the rows. The parser owns the field: this file only reads it. */

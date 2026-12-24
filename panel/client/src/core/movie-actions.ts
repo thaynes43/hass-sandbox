@@ -1,4 +1,4 @@
-import type { MovieRow } from './movie-view.ts'
+import type { MovieDetails, MovieRow } from './movie-view.ts'
 
 /**
  * What the Movies sheet can ask for, and how its answers are read (OP1420). It
@@ -36,7 +36,8 @@ export interface ShowDay {
 
 export interface MovieExtra {
   readonly key: string
-  readonly facts: Readonly<Record<string, string>>
+  /** What a title's own detail adds. It takes the place of what its row says. */
+  readonly facts: MovieDetails
   readonly showtimes: { readonly note: string; readonly days: readonly ShowDay[] }
 }
 
@@ -50,12 +51,6 @@ export function titleOf(lists: MovieLists | null, row: MovieRow | null | undefin
 /** Changes when Home's titles change, and so when the keys and likes need reading again. */
 export function listMark(rows: readonly MovieRow[] | undefined): string {
   return JSON.stringify(rows?.map(({ category, title, year }) => [category, title, year]) ?? null)
-}
-
-/** The row with what its detail adds. A fact the detail could not vouch for keeps the row's own. */
-export function withExtra(row: MovieRow, extra: MovieExtra | null | undefined): MovieRow {
-  if (!extra) return row
-  return { ...row, runtime: extra.facts.runtime || row.runtime, details: { ...row.details, ...extra.facts } }
 }
 
 function dayNumber(date: string): number {

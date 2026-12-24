@@ -213,7 +213,15 @@ def _movies(row: dict[str, Any]) -> None:
         assert re.fullmatch(r"(?:[1-9][0-9]{3})?", movie["year"], re.ASCII)
         assert re.fullmatch(r"(?:[1-9][0-9]{0,3})?", movie["runtime"], re.ASCII) and int(movie["runtime"] or 0) <= 1440
         _art(movie)
-        for name, fact in movie.get("details", {}).items():
+        facts = dict(movie.get("details", {}))
+        lines, ratings = facts.pop("lines", ["-"]), facts.pop("ratings", [["TMDb", "1.0", "tmdb/1.0"]])
+        assert 1 <= len(lines) <= 3 and 1 <= len(ratings) <= 4
+        for line in lines:
+            _plain(line, 240)
+        for name, score, logo in ratings:
+            assert name in ("TMDb", "IMDb", "RT critics", "RT audience") and logo == f"{logo.split('/')[0]}/{score.rstrip('%')}"
+            assert re.fullmatch(r"(tmdb|imdb)/\d{1,2}\.\d|(critics|audience)/\d{1,3}", logo, re.ASCII)
+        for name, fact in facts.items():
             _plain(fact, _FACTS.get(name, 80))
             assert name not in _FACTS or name not in _FACT_SHAPES
             assert name in _FACTS or re.fullmatch(_FACT_SHAPES[name], fact, re.ASCII)
