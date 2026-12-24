@@ -337,7 +337,8 @@
   .rows { --key: 136px; }
   .rows > button { min-height: 52px; padding: 6px 12px; border-radius: var(--control); background: var(--high); font: 400 16px/20px var(--font); }
   .rows span { display: block; font-weight: 600; }
-  .swatch { display: grid; grid-template: 1fr / 1fr; place-content: stretch; width: 48px; min-height: 48px; padding: 5px; border-radius: var(--control); }
+  .swatch { display: grid; flex: 1; grid-template: 1fr / 1fr; place-content: stretch; gap: 10px; width: 48px; min-height: 48px; padding: 5px;
+    border: 1px solid var(--line); border-radius: var(--control); background: var(--canvas); }
   .swatch > span { width: 100%; height: 100%; margin: 0; transform: none; border-radius: 6px; }
   .swatch[aria-pressed='true'] { outline: 3px solid var(--primary); outline-offset: -3px; }
   textarea { resize: none; }
