@@ -307,11 +307,13 @@
   .swatch[aria-pressed='true'] { outline: 3px solid var(--primary); outline-offset: -3px; }
   textarea { resize: none; }
   .told { grid-column: 1 / -1; }
-  /* On a low screen the form of a saved item is taller than the card. The keys and what they answer stay in sight. */
   .foot { gap: inherit; }
+  /* The form of a saved item just fits a low screen. What makes it taller scrolls, and the keys stay where they are. */
   @media (min-width: 861px) and (max-height: 800px) {
     .compose { scroll-padding-bottom: 90px; }
-    .foot { position: sticky; bottom: 0; margin: -8px 0 -14px; padding: 8px 0 14px; background: var(--surface); }
+    .compose > .body { min-height: 100px; }
+    .foot { flex-flow: row wrap-reverse; align-items: center; position: sticky; bottom: -14px; margin: -8px 0 -14px; padding: 8px 0 14px; background: var(--surface); }
+    .foot > .told { order: 1; }
   }
   @media (max-width: 860px) { .studio { grid-template: auto / 1fr; overflow-y: auto; } .studio > :global(.card), .compose > .body { flex: none; overflow: visible; } .compose > .body { container-type: normal; } .body > :global(.vb), .body > :global(.draw) { width: 100%; } }
 </style>
