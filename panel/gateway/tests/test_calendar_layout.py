@@ -476,6 +476,21 @@ def test_the_card_holds_over_a_change_of_the_clock() -> None:
     assert lines(spring) == ["Sun 14: Before 1:30 AM, After 3:30 AM"]
 
 
+def test_what_is_on_goes_by_the_moment_in_the_hour_that_comes_twice() -> None:
+    # On November 1, 2026 the clock goes from 1:59 back to 1:00 at 06:00 in UTC.
+    def says(minute: int, start: str, end: str) -> list[str]:
+        now = datetime(2026, 11, 1, 5, tzinfo=UTC) + timedelta(minutes=minute)
+        return lines(carded([dated("Call", start, end)], now))
+
+    second = "2026-11-01T01:30:00-05:00", "2026-11-01T02:30:00-05:00"
+    assert says(53, *second) == ["Sun 1: Call 1:30 – 2:30 AM"], "1:53 for the first time"
+    assert says(89, *second) == ["Sun 1: Call 1:30 – 2:30 AM"] and says(90, *second) == ["Sun 1: Call until 2:30 AM"]
+    # It ends by the clock on the wall before it has begun.
+    over = "2026-11-01T01:45:00-04:00", "2026-11-01T01:15:00-05:00"
+    assert says(44, *over) == ["Sun 1: Call 1:45 – 1:15 AM"]
+    assert says(45, *over) == says(74, *over) == ["Sun 1: Call until 1:15 AM"] and says(75, *over) == []
+
+
 def test_the_card_and_the_week_that_stands_in_name_the_same_events_of_a_day() -> None:
     entries = {TUB: {**dated("Filter", "2026-03-11", "2026-03-12"), "label": "Hot tub"}, FAMILY: dated("Lunch", at(11, "12:30"), at(11, "13:30"))}
     page = stood(**{key: [row] for key, row in entries.items()})

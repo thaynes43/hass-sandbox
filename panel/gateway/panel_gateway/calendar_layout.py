@@ -228,7 +228,8 @@ def _times(attributes: Mapping[str, Any]) -> tuple[str, str] | None:
         points.append(point)
     if not texts:
         return None
-    if len(texts) == 1 or points[0] > points[1] or (len(texts[0]) == 10) != (len(texts[1]) == 10):
+    # By the moment. Two times of one zone compare by the clock on the wall, which shows an hour in November twice.
+    if len(texts) == 1 or points[0].timestamp() > points[1].timestamp() or (len(texts[0]) == 10) != (len(texts[1]) == 10):
         points[1:], texts[1:] = [points[0]], [texts[0]]
     if all(at.time() == time() for at in points):
         # An entity's own state gives a whole day from midnight to midnight.
@@ -324,11 +325,13 @@ def home_card(entries: Mapping[str, Mapping[str, Any]], now: datetime) -> dict[s
             day, active, words, order = today, True, ("Now", "Now"), math.inf
         else:
             start, until = _moment(times[0]), _moment(times[1])
-            end = until if until > start else None
-            active = on if end is None else start <= now < end
-            if not active and (end <= now if end else start.date() < today):
+            # By the moment, as in `_times`: the clock on the wall shows an hour in November twice.
+            order, over, at_now = start.timestamp(), until.timestamp(), now.timestamp()
+            end = until if over > order else None
+            active = on if end is None else order <= at_now < over
+            if not active and (over <= at_now if end else start.date() < today):
                 continue
-            day, order = today if active else max(start.date(), today), start.timestamp()
+            day = today if active else max(start.date(), today)
             words = _card_words(start, end, len(times[0]) == 10, active, day, today)
         # What is on now comes first in its day, and a household chore after what people have to be at.
         found.append(((day, label.lower().startswith("hot tub"), not active, order, not on), day, {
