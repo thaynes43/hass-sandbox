@@ -296,6 +296,7 @@ has both, with its targets dashed. Each says when the device last changed.
 - A display that only looks has the history of measured values alone: temperature,
   humidity, air quality and the weather. For every other device the gateway sends no
   `past` and no `power`, and refuses the question. Its power tiles show no line then.
+  Of a thermostat it has the line of the temperature, with no bar and no list below.
 
 It loads with the sheets and asks when it is shown, when the device changes and once
 a minute. After a failed read the last picture stays, and says that it is not the latest.

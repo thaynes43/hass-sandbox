@@ -8,13 +8,15 @@ import { render } from 'svelte/server'
 import type { Entry } from '../src/core/view-model.ts'
 
 // Every label and reading is made up. The answer is put in place of the one the component would read, so nothing is sent.
-const given = globalThis as unknown as { picture?: object | null; touched: number }
+const given = globalThis as unknown as { picture?: object | null; touched: number; linked: { grants?: object[] } }
+// The state of the connection. A display that controls has grants.
+const linked: { grants?: object[] } = given.linked = { grants: [{}] }
 registerHooks({
   load(url, context, next) {
     const { pathname } = new URL(url)
     const module = (source: string) => ({ format: 'module' as const, shortCircuit: true, source })
     if (pathname.endsWith('/shell/runtime.ts')) {
-      return module("import { writable } from 'svelte/store'; export const foreground = writable(true); export const session = { state: writable({}) }")
+      return module("import { writable } from 'svelte/store'; export const foreground = writable(true); export const session = { state: writable(globalThis.linked) }")
     }
     if (!pathname.endsWith('.svelte')) return next(url, context)
     let source = readFileSync(fileURLToPath(url), 'utf8')
@@ -76,6 +78,22 @@ test('a sheet in the middle has every part it will need before the answer, and n
   }
   assert.deepEqual(parts(of('sensor', '°F'), { note: '', line: DAY.line }), [true, false, false])
   assert.equal(shown(undefined, { few: true }).text, 'Last 24 hours Loading…')
+})
+
+test('a thermostat gives a display that only looks its temperature, and no empty bar that would say it rested', () => {
+  const thermostat = { ...entry, kind: 'climate' } as Entry, cooled = { note: 'Low 66° · High 69°', line: DAY.line.slice(0, 2), marks: DAY.marks }
+  const parts = (picture: object | undefined, few: boolean) => ['<svg', 'class="bar', 'class="log'].map(part => shown(picture, { few }, -1, thermostat).body.includes(part))
+  assert.deepEqual(parts(cooled, true), [true, true, true])
+  for (const grants of [undefined, []]) {
+    linked.grants = grants
+    try {
+      for (const picture of [undefined, cooled]) assert.deepEqual(parts(picture, true), [true, false, false], 'as high before the answer as after it')
+      assert.deepEqual(parts(cooled, false), [true, false, false])
+      // A control display that has lost its connection keeps the bars it has. Anything else is as before.
+      assert.deepEqual(parts(DAY, true), [true, true, true])
+      assert.match(shown(DAY, { few: true }).body, /class="bar/)
+    } finally { linked.grants = [{}] }
+  }
 })
 
 test('a row of the Board is the frame its flaps showed', () => {
