@@ -69,8 +69,8 @@ left out, not guessed.
   up to three, or two and **+N more**, which opens the day. A line marks the time now.
   Tap an event to open it. Tap an empty hour to add an event there. A display that
   adds none opens the day, as a tap on the name of a day does everywhere.
-- **List** has a card for each event of a month with its place and notes, and the
-  forecast beside the day. It opens at today.
+- **List** has a card for each event of a month with its place and notes. The
+  forecast stands above the events of its day. The list opens at today.
 - **All three** move with a sideways swipe or the arrows, by a month or a week, and
   by a day while a day is open. **Today** returns to the current one. The calendar
   icon is **Date range**: 1–42 days as a grid, with the two dates as its heading. Dates
