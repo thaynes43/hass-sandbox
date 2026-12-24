@@ -1,12 +1,14 @@
 <script lang="ts">
   import Icon from '../shell/Icon.svelte'
-  import { failingFor, hiddenCue, type Entry } from '../core/view-model.ts'
+  import { failingFor, hiddenCue, isCheck, type Entry } from '../core/view-model.ts'
 
   let { entries, now, fitted }: { entries: readonly Entry[]; now: number; fitted: (cue: string) => void } = $props()
 
   // A short display keeps every fault and dependency, five checks, and the number it leaves out.
   const rest = $derived(entries.filter((entry) => entry.kind === 'checker').slice(5).filter(({ state }) => !state || state === 'ok'))
 
+  // Without one check that reports, the head already says why (Stale or Unknown), and a count of unknowns adds nothing.
+  const known = $derived(entries.some((entry) => isCheck(entry) && entry.state))
   let list = $state.raw<globalThis.HTMLSpanElement>()
   // Only whole rows show, wherever the card is scrolled: the top of a row cut off by its edge said nothing. The
   // head counts those that need a look among the others, a line that sums up checks counting for all of them.
@@ -18,8 +20,8 @@
       // The line over the checks goes with their first row.
       const line = box.lastElementChild as globalThis.HTMLElement
       line.style.borderTopColor = (line.firstElementChild as globalThis.HTMLElement | null)?.style.visibility ? 'transparent' : ''
-      fitted(hiddenCue(rows.flatMap((row) => row.style.visibility && row.getClientRects().length
-        ? row.dataset.state ?? rest.map(({ state }) => state ?? 'unknown') : [])))
+      fitted(known ? hiddenCue(rows.flatMap((row) => row.style.visibility && row.getClientRects().length
+        ? row.dataset.state ?? rest.map(({ state }) => state ?? 'unknown') : [])) : '')
     }, { root: box.parentElement, threshold: [0, 0.99] })
     for (const row of rows) watch.observe(row)
     return () => watch.disconnect()
