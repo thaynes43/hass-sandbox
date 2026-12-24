@@ -40,6 +40,8 @@
   .rotation { flex: 1; min-height: 0; display: grid; grid-auto-rows: minmax(0, 1fr); gap: 6px; }
   .rotation-row { display: grid; grid-template-columns: 68px 34px minmax(0, 1fr); align-items: center; gap: 8px; padding: 0 8px; min-height: 0; border-radius: 9px; background: color-mix(in srgb, var(--primary) 5%, transparent); }
   .rotation-date { display: grid; gap: 2px; font-size: 13px; line-height: 1.1; white-space: nowrap; }
+  /* While cards are arranged the heading takes the room of a day: today stays, whole. */
+  :global([data-arr]) .rotation-row + .rotation-row { display: none; }
   .rotation-date > :last-child { color: var(--muted); }
   .rotation-date .rotation-partial { color: var(--primary); }
   .rotation-day { display: grid; place-items: center; padding: 3px 0; border-radius: 7px; line-height: 1; background: var(--selected); font-size: 19px; font-weight: 500; }

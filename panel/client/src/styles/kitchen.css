@@ -70,6 +70,8 @@
 .frame .clock { font-size: clamp(42px, 5.3vh, 60px); letter-spacing: -.02em; }
 .frame .date { font-size: clamp(15px, 2vh, 22px); }
 .frame header > .row:first-child { gap: 16px; }
+/* A notice or the Arrange bar is as tall as the header and no taller, so it never lies over the cards below. */
+.frame header .banner { align-self: stretch; min-height: 0; padding-block: 0; }
 
 .home .group {
   overflow: auto;

@@ -128,3 +128,19 @@ test('Home marks every place with a stable index and its fit, and the stylesheet
   const height = rows * (836 + 12) / 48 - 12
   assert.ok(Math.abs(460 / height - 3 / 4) < 0.03, `portrait ${460 / height}`)
 })
+
+test('a notice or the Arrange bar keeps to the header, whose keys fit it at every height, and the Schedule shows one whole day while arranging', () => {
+  const css = read('../src/styles/kitchen.css').replace(/\/\*[\s\S]*?\*\//g, '')
+  assert.match(css, /\.frame header \.banner \{ align-self: stretch; min-height: 0; padding-block: 0; \}/)
+  // The header row and its keys, as clamp(min, vh, max): the keys inside the bar are never taller than the row.
+  const clamp = (text: string) => text.match(/clamp\((\d+)px, ([\d.]+)vh, (\d+)px\)/)!.slice(1).map(Number)
+  const [rowMin, rowVh, rowMax] = clamp(css.match(/\.frame \{\n {2}grid-template-rows: (clamp\([^)]*\))/)![1])
+  const [keyMin, keyVh, keyMax] = clamp(css.match(/\.frame header \.chip \{ min-height: (clamp\([^)]*\))/)![1])
+  for (let height = 600; height <= 1440; height += 10) {
+    const row = Math.min(rowMax, Math.max(rowMin, rowVh * height / 100))
+    const key = Math.min(keyMax, Math.max(keyMin, keyVh * height / 100))
+    assert.ok(key <= row, `${height}: a key of ${key} in a row of ${row}`)
+  }
+  // Two days do not fit under the heading and its "Stays here" at 720 or 1080 (38 and 65 px for both, measured).
+  assert.match(read('../src/views/ScheduleGlance.svelte'), /:global\(\[data-arr\]\) \.rotation-row \+ \.rotation-row \{ display: none; \}/)
+})
