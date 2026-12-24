@@ -204,7 +204,8 @@ def mount_room_history(app: FastAPI, gateway: Gateway, reader: StateReader, *, n
             if state not in words:
                 # The view's own projection decides what a state may say, now and then.
                 shown = feature.value({entity: state}, {})
-                words[state] = shown["state"] if shown else None
+                # HA writes an empty state when a device is taken away.
+                words[state] = (shown["state"] or None) if shown else None
             return words[state]
 
         # The recorder writes every few seconds, so the newest change can still be missing.

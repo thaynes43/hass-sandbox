@@ -391,6 +391,19 @@ async def test_a_viewer_sees_the_past_of_what_was_measured_and_of_nothing_else()
 
 
 @async_test
+async def test_an_empty_state_is_no_word_of_the_device() -> None:
+    async with Rooms(heat=["hvac_action"]) as h:
+        h.reader.rows[HEAT] = [state(0, "heat", hvac_action="heating"), state(100, ""), state(400, "heat", hvac_action="heating")]
+        h.reader.rows[WASHER] = [state(0, "running"), state(100, ""), state(400, "running")]
+        h.ha.set_state(WASHER, "running")
+        h.ha.attributes[HEAT] = {"hvac_action": "heating"}
+        epoch = await h.open()
+        for entity, word in ((HEAT, "Heating"), (WASHER, "Running")):
+            rows = (await h.ask(epoch, item_key(ROOM, entity), "24")).json()["rows"]
+            assert [said for _, said, _ in rows] == [word, "Unavailable"] and rows[1][0] == LOOKS["na"][0], entity
+
+
+@async_test
 async def test_a_viewer_sees_the_temperature_of_a_thermostat_without_its_target_and_mode() -> None:
     async with Rooms(heat=["current_temperature", "temperature", "hvac_action"]) as h:
         h.reader.rows[HEAT] = [
