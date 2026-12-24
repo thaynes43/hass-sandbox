@@ -67,12 +67,10 @@
   </div>
 {/if}
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1'}
-  {#key $keys}
-    {#if $keys && !fresh}
-      <!-- Another picture says that the board reports again, so nobody waits for the next try. -->
-      {#key frame}<FirstRead what="board controls" {read} back={$keys.back} refused={() => first = undefined} />{/key}
-    {/if}
-  {/key}
+  {#if !fresh}
+    <!-- Another picture says that the board reports again, so nobody waits for the next try. -->
+    {#key frame}<FirstRead what="board controls" {read} keys={$keys} refused={() => first = undefined} />{/key}
+  {/if}
 {/if}
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && ask && first && Studio}
   <Studio ask={lasting} {first} {tab} {offline} paused={!fresh} {now} source={report.source} go={choose} />

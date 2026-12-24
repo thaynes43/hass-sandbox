@@ -108,9 +108,7 @@
     <p class="card muted none">This is no longer reported.</p>
   {:else}
     {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && actions}
-      {#key $keys}
-        {#if $keys && !$panel?.ready}<FirstRead what="health buttons" read={actions.open} back={$keys.back} />{/if}
-      {/key}
+      {#if !$panel?.ready}<FirstRead what="health buttons" read={actions.open} keys={$keys} />{/if}
     {/if}
     <section class="pulse card" data-rank={beat?.rank ?? 'none'} aria-label="Heartbeat">
       <span class="mark"><Icon name="health" /></span>

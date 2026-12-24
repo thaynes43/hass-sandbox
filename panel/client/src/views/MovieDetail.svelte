@@ -359,11 +359,7 @@
   </div>
 
   <!-- A write result stays visible even when the lists cannot be read after it. -->
-  {#if interactive}
-    {#key $keys}
-      {#if $keys && !held}<FirstRead what="movie buttons" {read} back={$keys.back} />{/if}
-    {/key}
-  {/if}
+  {#if interactive && !held}<FirstRead what="movie buttons" {read} keys={$keys} />{/if}
   {#if interactive && (held || note)}
     <div class="row footer" data-testid="movie-tools">
       <span class="grow muted" role="status">{pending ? 'Sending…' : note || ago(held?.updated, now)}</span>

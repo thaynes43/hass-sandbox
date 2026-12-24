@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import type { Keys } from '../core/first-read.ts'
+  import { within, type Keys } from '../core/first-read.ts'
   import {
     lunchChoice, lunchMonth, lunchMonthLabel, lunchWeek, type LunchAccess, type LunchIntent,
   } from '../core/school-view.ts'
@@ -31,9 +31,7 @@
   const paused = $derived(!request || !fresh)
   const changed = $derived(choices?.some((choice, index) => choice.selected !== indices.includes(index)))
   const selected = $derived(menus.schools.filter((item) => !item.other))
-  /** Somebody else has changed the schools. The choice made here is not put on top of that. */
-  let outdated = $state.raw(false)
-  const current = $derived(!outdated && choices?.filter(choice => choice.selected).length === selected.length &&
+  const current = $derived(choices?.filter(choice => choice.selected).length === selected.length &&
     selected.every(item => choices?.some(choice => choice.selected && choice.title === item.title)))
 
   // Local choices survive refreshes and go away with the sheet.
@@ -77,37 +75,28 @@
   const unconfirmed = (op: string) => op === 'save' ? 'Could not confirm your school selection.' :
     op === 'month' ? 'Could not confirm the new menu.' : ''
   const REOPEN = ' Reopen Lunch to check.'
-  /** Without `access` FirstRead asks, until the gateway says what this display may change. */
+  /** FirstRead asks, until the gateway says what this display may change. A choice that is being made goes on. */
   async function read() {
-    const own = keys
-    if (choices) await resume()
-    else {
+    const next = choices && await within(() => keys, request!({ op: 'settings' }))
+    // Meanwhile somebody may have gone on to a menu.
+    if (next && choices) {
+      const told = JSON.stringify(next.choices)
+      const made = told === JSON.stringify(choices.map((choice, index) => ({ ...choice, selected: indices.includes(index) })))
+      if (made) feedback = feedback && 'Schools saved.'
+      // Otherwise somebody else has changed the schools. The choice made here is not put on top of that: it keeps its
+      // old revision, which the gateway refuses.
+      if (made || !changed || told === JSON.stringify(choices)) {
+        if (!changed) indices = chosen(next.choices)
+        access = next
+      }
+    } else {
       const lost = await run({ op: 'read' }, feedback.replace(REOPEN, ''))
       if (lost) throw lost
     }
-    if (own === keys) fresh = true
+    fresh = true
   }
 
   const chosen = (from: LunchAccess['choices']) => from!.flatMap((choice, index) => choice.selected ? [index] : [])
-  /** Another connection. Places in a list mean the same schools only while the list is the same. */
-  async function resume() {
-    const own = keys
-    const next = await request!({ op: 'settings' })
-    if (own !== keys) return
-    if (!next?.months || !next.choices) throw new Error()
-    // Meanwhile somebody may have gone on to a menu.
-    if (!choices) access = { revision: next.revision, months: next.months }
-    else {
-      const same = next.choices.length === choices.length && next.choices.every((choice, index) => choice.title === choices[index].title)
-      const now = String(chosen(next.choices))
-      if (same && now === String(indices)) feedback = feedback && 'Schools saved.'
-      else if (changed && !(same && now === String(chosen(choices)))) {
-        outdated = true
-        return
-      } else if (!changed) indices = chosen(next.choices)
-      access = next
-    }
-  }
 
   function published(from: LunchAccess | undefined, title?: string) {
     return from?.months.find(item => item.title === title)
@@ -116,15 +105,12 @@
   /** Ends with the reason when a read failed or could not be sent. */
   async function run(intent: LunchIntent, text = ''): Promise<Error | undefined> {
     if (import.meta.env.VITE_PANEL_CONTROLS !== '1' || !request || pending) return new Error('unavailable')
-    const own = keys
     pending = intent.op
     feedback = text
-    outdated = false
     if (intent.op === 'month') sent = { school: intent.school, month: published(access, intent.school)?.month }
     try {
       for (let ask: LunchIntent | undefined = intent; ask;) {
-        const result: LunchAccess = await request(ask)
-        if (own !== keys) return
+        const result: LunchAccess = await within(() => keys, request(ask))
         const editor = busy
         // The gateway builds the answer from what it has checked, so only its shape is looked at.
         if (!result?.months || (editor && !result.choices)) throw new Error()
@@ -147,7 +133,6 @@
       }
       pending = ''
     } catch (error) {
-      if (own !== keys) return
       pending = ''
       // Only a refused read takes the controls away. A slow or lost answer does not.
       if (intent.op !== 'read') {
@@ -228,12 +213,10 @@
   <p role="status">{feedback || (pending === 'month' ? 'Loading menu…' : pending === 'save' ? 'Saving schools…' : 'Loading schools…')}</p>
 {/if}
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1'}
-  {#key keys}
-    {#if keys && (!access || !fresh)}<FirstRead what="lunch settings" {read} back={keys.back} refused={() => {
-      access = undefined
-      if (feedback) feedback += REOPEN
-    }} />{/if}
-  {/key}
+  {#if !access || !fresh}<FirstRead what="lunch settings" {read} {keys} refused={() => {
+    access = undefined
+    if (feedback) feedback += REOPEN
+  }} />{/if}
 {/if}
 
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && controls && choices}
@@ -251,7 +234,7 @@
     <button type="button" class="chip tint" disabled={paused || !changed || !indices.length} data-testid="lunch-save-{key}"
       onclick={() => run({ op: 'save', revision: controls.revision, indices })}>Save schools</button>
   </fieldset>
-  {#if !current && !pending}<p role="status">The school list changed. Tap Settings to see the latest selection.</p>{/if}
+  {#if !current && !pending && !paused}<p role="status">The school list changed. Tap Settings to see the latest selection.</p>{/if}
 {:else if !school}
   <div class="lunch-week" role="table" aria-label="{label}, Monday to Friday" data-testid="lunch-week-{key}" data-target={week.target}>
     <div class="lunch-line lunch-head" role="row">

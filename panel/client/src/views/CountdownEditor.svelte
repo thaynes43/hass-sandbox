@@ -1,18 +1,19 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte'
   import {
-    changed, cleanDraft, failure, followed, LINE_LIMIT, made, newDraft, previewText, PROMPT_LIMIT, sliders, validDraft,
-    type Change, type CountdownStyle, type Draft, type EditorChannel, type EditorRow, type Settings,
+    changed, cleanDraft, failure, LINE_LIMIT, newDraft, observed, previewText, PROMPT_LIMIT, sliders, validDraft,
+    type Change, type CountdownStyle, type Draft, type EditorChannel, type EditorRow, type Observation, type Settings,
   } from '../core/countdown-editor.ts'
+  import { within } from '../core/first-read.ts'
   import Icon from '../shell/Icon.svelte'
   import CountdownWords from './CountdownWords.svelte'
   import Photo from './Photo.svelte'
   import { now } from '../shell/runtime.ts'
 
-  let { initial, latest, channel, paused, when, close }: {
-    initial: Settings
-    /** The first reading of a later session. */
-    latest?: Settings
+  let { reading, channel, paused, when, close }: {
+    /** The first one, and later the first one of each session. */
+    reading: Settings
+    /** Each session has one of its own. */
     channel: EditorChannel
     /** Without a session nothing can be sent. What is typed stays, and goes on. */
     paused?: boolean
@@ -21,13 +22,14 @@
     close: () => void
   } = $props()
 
-  let model = $state.raw(untrack(() => initial))
-  let seconds = $state.raw(untrack(() => initial.seconds))
+  let model = $state.raw(untrack(() => reading))
+  let seconds = $state.raw(untrack(() => reading.seconds))
   let draft = $state.raw<Draft>(newDraft())
   let editing = $state.raw(false)
   let selected = $state.raw<string>()
-  let confirming = $state.raw(false)
-  let busy = $state.raw(false)
+  // A question ends with the session it was asked in, and so does whatever was on its way.
+  let confirming = $derived((void channel, false))
+  let busy = $derived((void channel, false))
   let blocked = $state.raw(false)
   let notice = $state.raw('')
   let checks = $state.raw(0)
@@ -35,6 +37,7 @@
   let unsure: Change | undefined
   let mounted = true
   onDestroy(() => { mounted = false })
+  const answer = <T,>(from: Promise<T>) => within(() => mounted && channel, from)
 
   const current = $derived(model.rows.find(row => row.key === selected))
   // A locked countdown has nothing to edit. The one thing to do with it is asked at once.
@@ -70,68 +73,57 @@
     notice = ''
   }
 
-  // A question ends with the session it was asked in, and so does whatever was on its way.
-  $effect(() => {
-    void channel
-    untrack(() => {
-      confirming = busy = false
-      if (!unsure) return
-      blocked = true
-      notice = failure(undefined)
-    })
-  })
-
   // The draft goes on, on what the new session has read. That also tells whether a change was made.
   $effect(() => {
-    const next = latest
-    if (next) untrack(() => {
+    const next = reading
+    untrack(() => {
       const change = unsure
       unsure = undefined
-      if (change) {
-        blocked = false
-        if (made(model, next, change)) {
-          model = next
-          list()
-          notice = done(change)
-          return
-        }
+      if (next === model) return
+      if (change) blocked = false
+      // After a restart every picture has another name, so a name says nothing about a new one.
+      const result = change && change.op !== 'generate' && observed(model, next, change)
+      if (result) finish(change, next, result)
+      else if (!blocked) {
+        if (current?.locked) list()
+        if (take(next) && change) notice = current?.generating ? 'Generating image…' : 'Change not confirmed. Check it, then try again.'
       }
-      if (blocked) return
-      if (current?.locked) list()
-      if (take(next) && change) notice = current?.generating ? 'Generating image…' : 'Change not confirmed. Check it, then try again.'
     })
   })
 
-  const done = ({ op }: Change) => op === 'interval' ? 'Interval saved.' : op === 'delete' ? 'Countdown removed.' : 'Countdown saved.'
+  function finish({ op }: Change, next: Settings, result: Observation) {
+    unsure = undefined
+    model = next
+    checks = 0
+    if (op !== 'generate') list()
+    notice = result === 'started' ? 'Generating image…' : result === 'image' ? 'New image reported.'
+      : result === 'savedOnly' ? 'Countdown saved. Image generation not confirmed.'
+      : op === 'interval' ? 'Interval saved.' : op === 'delete' ? 'Countdown removed.' : 'Countdown saved.'
+  }
 
   /** Never silently rebases the user's retained draft onto someone else's edit. */
   function take(next: Settings): boolean {
-    const row = current && followed(current, next.rows)
-    if (current && !row) {
+    const row = next.rows.find(row => row.key === selected)
+    if (current && (!row || row.locked || changed(current, row.draft))) {
       blocked = true
       notice = failure(new Error('conflict'))
       return false
     }
     if (seconds === model.seconds) seconds = next.seconds
-    selected = row?.key
     model = next
     return true
   }
 
   async function reload() {
     if (busy || paused) return
-    const own = channel
     busy = true
     try {
-      const next = await own.read()
-      if (own !== channel) return
-      model = next
+      model = await answer(channel.read())
       list()
       checks = 0
       blocked = false
       unsure = undefined
     } catch {
-      if (own !== channel) return
       blocked = true
       notice = 'Settings unavailable. Close this view and reopen it when connected.'
     }
@@ -152,8 +144,8 @@
     const key = selected
     checks++
     try {
-      const next = await channel.read()
-      if (!mounted || model !== before || selected !== key || busy || confirming) return
+      const next = await answer(channel.read())
+      if (model !== before || selected !== key || busy || confirming) return
       if (!take(next)) return
       const finished = before.rows.filter(old => old.generating && (!key || old.key === key))
         .find(old => !next.rows.find(row => row.key === old.key)?.generating)
@@ -165,30 +157,20 @@
       }
     } catch {
       // The link may be gone, and the draft must outlive that. A later check or a reload tells.
-      if (mounted && model === before && key === selected && !busy && checks >= 30) notice = 'No image update yet. Reload to check again.'
+      if (model === before && key === selected && !busy && checks >= 30) notice = 'No image update yet. Reload to check again.'
     }
   }
 
   async function submit(change: Change) {
     if (disabled || (change.op === 'delete' && !asking)) return
-    const own = channel
     busy = true
     unsure = change
     confirming = false
     notice = change.op === 'delete' ? 'Deleting…' : change.op === 'generate' ? 'Requesting image…' : 'Saving…'
     try {
-      const update = await own.submit(model, change, () => new Promise(resolve => setTimeout(resolve, 1050)))
-      if (!mounted || own !== channel) return
-      unsure = undefined
-      model = update.model
-      checks = 0
-      if (change.op !== 'generate') list()
-      if (update.result === 'started') notice = 'Generating image…'
-      else if (update.result === 'image') notice = 'New image reported.'
-      else if (update.result === 'savedOnly') notice = 'Countdown saved. Image generation not confirmed.'
-      else notice = done(change)
+      const made = await answer(channel.submit(model, change, () => new Promise(resolve => setTimeout(resolve, 1050))))
+      finish(change, made.model, made.result)
     } catch (error) {
-      if (own !== channel) return
       notice = failure(error)
       // Preserve the draft, but require a fresh read after an ambiguous outcome.
       blocked = !(error instanceof Error && error.message === 'rejected')

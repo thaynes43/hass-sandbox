@@ -96,6 +96,43 @@ def test_read_is_sanitized_and_revision_tracks_only_configuration(
     assert photos.read()["revision"] != first["revision"]
 
 
+@async_test
+async def test_a_draft_from_the_last_session_learns_what_became_of_it_and_nothing_is_written() -> None:
+    gateway = SyntheticGateway()
+    photos = PhotoSettings(cast(Gateway, gateway))
+    saved: dict[str, Any] = {
+        "filters": [{"name": "Trips", "selection": "album", "album_name": "Lakes"}], "num_photos": 20,
+        "update_interval_minutes": 90, "download_quality": "preview", "location_aliases": {}, "favorite_people": [],
+        "people_cutoff": 2, "show_favorite_people_only": False,
+    }
+    published = gateway.upstream.attributes[FETCHER]
+    published.clear()
+    published |= {
+        **saved, "people_available": ["Ada"], "albums_available": [{"name": "Lakes"}, {"name": "Hills"}],
+        "active_filter_index": 0, "empty_filters": [],
+    }
+    before = photos.read()
+    # As a display sends it: with what the gateway leaves out of its own words, and in another order.
+    typed = {**saved, "filters": [{"paused": False, "album_name": "Hills", "selection": "album", "name": "Trips", "people": []}]}
+    body = {"op": "check", "revision": before["revision"], "config": typed}
+
+    async def check(**part: Any) -> str | None:
+        answer = await photos.command({**body, **part}, lambda: True)
+        assert {key: value for key, value in answer.items() if key != "draft"} == photos.read()
+        return answer.get("draft")
+
+    assert await check() is None  # nobody has saved anything
+    assert await check(config={"half": "typed"}) is None
+    published["filters"] = [{"name": "Trips", "selection": "album", "album_name": "Hills"}]
+    assert await check() == "made"
+    for other in ({**typed, "num_photos": 21}, saved, {"half": "typed"}, None):
+        assert await check(config=other) == "taken"
+    for wrong in ({"index": 0}, {"config": None, "op": "check", "more": 1}):
+        with pytest.raises(ValueError, match="^invalid$"):
+            await photos.command({**body, **wrong}, lambda: True)
+    assert not gateway.upstream.calls
+
+
 @pytest.mark.parametrize(("reported", "expected"), [
     ({"last_fetch": "2031-01-06T12:00:00-05:00", "last_fetch_filter": " Beach Days ", "last_fetch_count": 20},
      {"at": "2031-01-06T17:00:00Z", "text": "“Beach Days” · 20 photos"}),

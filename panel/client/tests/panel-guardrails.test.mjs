@@ -81,7 +81,7 @@ const regressions = [
   ['door controls that follow the live session', 'src/views/Detail.svelte', 'epoch={epoch ?? $live.epoch} />', 'epoch={$live.epoch} />', /R11.*Detail.*live epoch/],
   ['photo settings that follow the live session', 'src/views/Detail.svelte', '<PhotoSettings {entries} keys={$photoKeys}', '<PhotoSettings {entries} keys={{ epoch: $live.epoch, back: false }}', /R11.*Detail.*live epoch/],
   ['an opening session that moves on', 'src/views/Detail.svelte', 'const epoch = $live.epoch\n', 'const epoch = $derived($live.epoch)\n', /R11.*Detail.*live epoch/],
-  ['a card action under the live session', 'src/views/PhotoSettings.svelte', 'photoSettings(own.epoch, abort.signal, body)', 'photoSettings($live.epoch, abort.signal, body)', /R11.*PhotoSettings.*live epoch/],
+  ['a card action under the live session', 'src/views/PhotoSettings.svelte', 'photoSettings(keys.epoch, abort.signal, body)', 'photoSettings($live.epoch, abort.signal, body)', /R11.*PhotoSettings.*live epoch/],
   ['a door question under a later session', 'src/views/EntryControls.svelte', 'const armed = asked', 'const armed = request && { ...request, epoch: $live.epoch }', /R11.*EntryControls.*live epoch/],
   ['a door question confirmed after it has ended', 'src/views/EntryControls.svelte', 'const armed = asked', 'const armed = request', /R11.*EntryControls.*live epoch.*armed = asked/],
   ['a door question sent for its own session', 'src/views/EntryControls.svelte', 'send(armed, entry, $live.epoch,', 'send(armed, entry, armed.epoch,', /R11.*EntryControls.*live epoch/],

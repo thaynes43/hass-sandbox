@@ -96,27 +96,6 @@ export function changed(row: EditorRow, draft: Draft): boolean {
   return !sameDraft(row.draft, cleanDraft(draft))
 }
 
-/**
- * The row that is being edited, in a later reading: the same words, and nobody has changed them. A gateway that has
- * started again gives every row another key. There it is the only row with those words.
- */
-export function followed(row: EditorRow, rows: readonly EditorRow[]): EditorRow | undefined {
-  const same = rows.filter(next => !next.locked && !changed(row, next.draft))
-  return same.find(next => next.key === row.key) ?? (same.length === 1 && !rows.some(next => next.key === row.key) ? same[0] : undefined)
-}
-
-/** Whether a change whose answer got lost was made after all. Words and numbers tell, also in the first reading of a gateway that has started again. */
-export function made(before: Settings, after: Settings, change: Change): boolean {
-  if (change.op === 'interval') return after.seconds === change.seconds
-  if ('draft' in change) {
-    const count = (from: Settings) => from.rows.filter(row => sameDraft(row.draft, change.draft)).length
-    return count(after) > count(before)
-  }
-  const old = before.rows.find(row => row.key === change.key)
-  return change.op === 'delete' && !!old && after.rows.length < before.rows.length
-    && after.rows.filter(row => sameDraft(row.draft, old.draft)).length < before.rows.filter(row => sameDraft(row.draft, old.draft)).length
-}
-
 export type Observation = 'saved' | 'started' | 'image' | 'savedOnly'
 
 /** An ACK says nothing about AppDaemon. Match a changed, authoritative read.

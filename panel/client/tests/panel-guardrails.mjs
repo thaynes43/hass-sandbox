@@ -381,7 +381,7 @@ function nestedView(file, node, parents, component) {
         compact(step.thenStatement.getText()).startsWith("voidimport('./BoardStudio.svelte').then(module=>Studio=module.default,"))) return STUDIO
   }
   // The editor opens with a permission and an answer. It outlives its session, and is paused without them.
-  if (file === COUNTDOWN_SETTINGS && branches.at(-1) === 'managing&&CountdownEditor&&initial' &&
+  if (file === COUNTDOWN_SETTINGS && branches.at(-1) === 'managing&&CountdownEditor&&reading' &&
       compact(component.source).includes('{channel}paused={!active||!allowed}when=')) {
     const steps = method('open')
     if (steps[0] && compact(steps[0].getText()) === "if(import.meta.env.VITE_PANEL_CONTROLS!=='1'||!active||!allowed||opening)return" &&

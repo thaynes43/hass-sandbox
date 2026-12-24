@@ -26,9 +26,8 @@
   let refused = $derived((void keys, false))
   let failed = $state.raw(false)
   let opening = $state.raw(false)
-  let initial = $state.raw<Settings>()
-  /** What a later session read first. */
-  let latest = $state.raw<Settings>()
+  /** What the editor opens with, and what each later session read first. */
+  let reading = $state.raw<Settings>()
   let CountdownEditor = $state.raw<typeof import('./CountdownEditor.svelte').default>()
 
   onDestroy(() => {
@@ -38,7 +37,7 @@
   })
 
   async function read() {
-    latest = await channel.read()
+    reading = await channel.read()
     allowed = true
   }
 
@@ -48,8 +47,7 @@
     failed = false
     try {
       CountdownEditor = (await import('./CountdownEditor.svelte')).default
-      latest = undefined
-      initial = await channel.read()
+      reading = await channel.read()
       manage(true)
     } catch {
       failed = true
@@ -59,9 +57,9 @@
   }
 </script>
 
-{#if managing && CountdownEditor && initial}
+{#if managing && CountdownEditor && reading}
   {@render first()}
-  <CountdownEditor {initial} {latest} {channel} paused={!active || !allowed} when={target => targetText(target, $now)} close={() => { manage(false); initial = undefined }} />
+  <CountdownEditor {reading} {channel} paused={!active || !allowed} when={target => targetText(target, $now)} close={() => manage(false)} />
 {:else if available && !refused}
   <div class="row">
     <button type="button" class="chip manage" data-testid="countdown-manage" disabled={!active || !allowed || opening} onclick={open}>
@@ -72,9 +70,7 @@
   </div>
 {/if}
 {#snippet first()}
-  {#key keys}
-    {#if active && !allowed}<FirstRead what="countdown settings" {read} back={keys.back} refused={() => { refused = true; manage(false) }} />{/if}
-  {/key}
+  {#if active && !allowed}<FirstRead what="countdown settings" {read} {keys} refused={() => { refused = true; manage(false) }} />{/if}
 {/snippet}
 
 <style>

@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import type { Component } from 'svelte'
 import { compile } from 'svelte/compiler'
 import { render } from 'svelte/server'
-import { same, type Config, type Settings } from '../src/core/photo-settings.ts'
+import type { Settings } from '../src/core/photo-settings.ts'
 import { parseEntry } from '../src/core/view-model.ts'
 
 // Every value below is made up for the test. Nothing here is household data.
@@ -37,9 +37,9 @@ async function drawn(entries: readonly unknown[], state: Record<string, unknown>
     assert.match(source, start)
     source = source.replace(start, (_, head: string) => `${head}(${JSON.stringify(value)})`)
   }
-  const answered = '$derived((void keys, false))'
+  const answered = 'let fresh = $derived((void keys, false))'
   assert.equal(source.split(answered).length, 2)
-  source = source.replace(answered, `$derived((void keys, ${fresh}))`)
+  source = source.replace(answered, `let fresh = $derived((void keys, ${fresh}))`)
   const { js } = compile(source, { filename: 'PhotoSettings.svelte', generate: 'server' })
   const code = js.code
     .replace(/import (\w+) from '[^']*\/(\w+)\.svelte'/g, (_, of: string, file: string) => `const ${of} = (out) => out.push('[${file}]')`)
@@ -90,17 +90,4 @@ test('until a new session has answered the draft stays in its place and nothing 
     // The line for a read that takes long is a stand-in here, and the only thing that is new.
     assert.equal(waits.replace('[FirstRead]', '').replaceAll(' disabled=""', ''), free.replaceAll(' disabled=""', ''))
   }
-})
-
-test('settings count as saved when the gateway reports them in its own words', () => {
-  const draft: Config = { ...MODEL.config, filters: [{ paused: false, selection: 'album', name: 'Trips', album_name: 'Lakes', search_query: 'typed before', people: [], randomize: true }] }
-  const saved: Config = { ...MODEL.config, filters: [{ name: 'Trips', selection: 'album', album_name: 'Lakes' }] }
-  assert.ok(same(draft, saved))
-  for (const part of [{ paused: true }, { randomize: false }, { rating: 4 }, { album_name: 'Hills' }, { people: ['Ada'] }]) {
-    assert.ok(!same({ ...saved, filters: [{ ...saved.filters[0], ...part }] }, saved), JSON.stringify(part))
-  }
-  assert.ok(!same({ ...saved, num_photos: 21 }, saved))
-  assert.ok(!same({ ...saved, filters: [...saved.filters, { name: 'More', selection: 'all_photos' }] }, saved))
-  const [one, two] = ['a', 'b'].map(of => ({ [of]: { city: 'Town' } }))
-  assert.ok(same({ ...saved, location_aliases: { ...one, ...two } }, { ...saved, location_aliases: { ...two, ...one } }))
 })

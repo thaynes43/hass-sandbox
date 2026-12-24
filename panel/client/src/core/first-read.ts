@@ -82,6 +82,20 @@ export const holds = (keys: Keys, state: ReadOnlySessionState): boolean =>
   state.epoch === keys.epoch && state.phase === 'live' && state.available && !state.stale
 
 /**
+ * An answer, for as long as its session is there: for as long as `session` tells the same. Without one, or in the next
+ * one, nothing comes any more, neither the answer nor a failure, and what waited for it ends there. The first read of
+ * the next session tells what became of a change.
+ */
+export async function within<T>(session: () => unknown, answer: Promise<T>): Promise<T> {
+  const own = session()
+  try {
+    return await answer
+  } finally {
+    if (!own || session() !== own) await new Promise(() => {})
+  }
+}
+
+/**
  * The session for the keys of an open sheet, or undefined on a display that only looks. Keys do not
  * outlive a session, and a new session brings new ones into the sheet: nothing asked or typed in one is sent
  * in the next. While the connection is away the last ones stand. They send nothing, because their epoch is

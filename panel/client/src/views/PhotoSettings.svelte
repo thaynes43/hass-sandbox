@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte'
-  import { holds, type Keys } from '../core/first-read.ts'
-  import { messages, photoSettings, same, type Settings, type Command, type Filter, type Config } from '../core/photo-settings.ts'
+  import { holds, within, type Keys } from '../core/first-read.ts'
+  import { messages, photoSettings, type Settings, type Command, type Filter, type Config } from '../core/photo-settings.ts'
   import type { Entry } from '../core/view-model.ts'
   import { detail, session, themeOpen } from '../shell/runtime.ts'
   import Icon from '../shell/Icon.svelte'
@@ -20,10 +20,11 @@
   let draft = $state.raw<Config | null>(null)
   let page = $state.raw<'filters' | 'preferences' | 'edit'>('filters')
   let index = $state.raw(0)
-  let pending = $state.raw(false)
+  // What was asked ends with its session.
+  let pending = $derived((void keys, false))
+  let prompt = $derived<'remove' | 'close' | 'reload' | null>((void keys, null))
   let notice = $state.raw('')
   let failed = $state.raw(false)
-  let prompt = $state.raw<'remove' | 'close' | 'reload' | null>(null)
   let unfinished = $state.raw(false)
   let seconds = $state.raw(0)
   let resume = $state.raw(0)
@@ -35,7 +36,9 @@
   // Whether this session has answered. Until then nothing can be sent.
   let fresh = $derived((void keys, false))
   const paused = $derived(!fresh || !holds(keys, $live))
-  // The change that waits for its answer. When its session ends, nobody knows whether it was made.
+  // An answer that comes while the connection is away counts for nothing: a session that is over is refused everything.
+  const answer = <T,>(from: Promise<T>) => within(() => !abort.signal.aborted && holds(keys, $live) && keys, from)
+  // The change that waits for its answer. The next session tells whether it was made.
   let sent: Command['op'] | undefined
   const frame = $derived(entries.find(entry => entry.photoRevision))
   const dirty = $derived(unfinished || (model && draft && model.config !== draft && JSON.stringify(model.config) !== JSON.stringify(draft)))
@@ -48,53 +51,52 @@
   const last = $derived(fetcher?.lastFetch)
   // A fetch can end while the sheet is open. What it used is then read again, and nothing else changes.
   $effect(() => {
-    const own = keys
     if (!last || !fresh || untrack(() => model?.fetched.at) === last) return
-    photoSettings(own.epoch, abort.signal).then(next => { if (next && model && own === keys) model = { ...model, fetched: next.fetched } }, () => {})
+    untrack(() => answer(photoSettings(keys.epoch, abort.signal))).then(next => { if (next && model) model = { ...model, fetched: next.fetched } }, () => {})
   })
   const types = { all_photos: 'All photos', search: 'Search', album: 'Album' }
 
-  // What was asked ends with its session.
-  let asked = untrack(() => keys)
-  $effect(() => {
-    if (keys === asked) return
-    asked = keys
-    untrack(() => {
-      pending = false
-      prompt = null
-      if (!model) void request()
-    })
-  })
-
-  /** What the frame says at the start of another session. It never replaces what was typed here. */
+  /** The first answer of each session. It never replaces what was typed here. */
   async function read() {
-    const own = keys
-    const next = await photoSettings(own.epoch, abort.signal)
-    if (own !== keys || !model || !draft) return
+    const asked = draft
+    const next = await answer(photoSettings(keys.epoch, abort.signal,
+      model && asked ? { op: 'check', revision: model.revision, config: asked } : undefined))
+      .catch((error: unknown) => {
+        if (!model) show(false)
+        throw error
+      })
     if (!next) throw new Error('unavailable', { cause: 403 })
-    const before = model.viewer
-    const kept = same(next.config, draft)
-    const unsure = sent
-    sent = undefined
     fresh = true
-    failed = !!dirty && !kept && next.revision !== model.revision
-    if (failed) {
-      notice = messages[unsure === 'save' ? 504 : 409]
-      return
+    const op = sent
+    sent = undefined
+    const { draft: became } = next
+    if (!model) take(next)
+    else if (dirty && became === 'taken') {
+      failed = true
+      notice = messages[op === 'save' ? 504 : 409]
+    } else {
+      failed = false
+      if (became === 'taken') open('filters')
+      if (draft === asked && (became || !dirty)) draft = next.config
+      if (seconds === model.viewer.interval) seconds = next.viewer.interval
+      if (resume === model.viewer.resume) resume = next.viewer.resume
+      model = next
+      notice = became && op === 'save' ? 'Saved' : op === 'fetch' || op === 'refresh' ? 'Fetch not confirmed' : ''
     }
-    if (kept || !dirty) {
-      if (!kept) open('filters')
-      draft = next.config
-    }
-    if (seconds === before.interval) seconds = next.viewer.interval
-    if (resume === before.resume) resume = next.viewer.resume
+  }
+
+  function take(next: Settings) {
+    failed = unfinished = false
     model = next
-    notice = unsure === 'save' && kept ? 'Saved' : unsure === 'fetch' || unsure === 'refresh' ? 'Fetch not confirmed' : ''
+    draft = next.config
+    seconds = next.viewer.interval
+    resume = next.viewer.resume
+    // Keep the live FactCards and their single frame mounted through admission.
+    show(true)
   }
 
   // Closing the sheet drops the editor and its private data, and so does a display that only looks now.
   onMount(() => {
-    void request()
     function guard(event: globalThis.Event) {
       if (!dirty || $themeOpen) return
       if (event instanceof globalThis.KeyboardEvent) {
@@ -142,40 +144,25 @@
   }
 
   async function request(body?: Command, event?: globalThis.Event) {
-    if (pending || abort.signal.aborted || (body && (paused || !event?.isTrusted || document.hidden || $themeOpen))) return
-    const own = keys
+    if (pending || paused || (body && (!event?.isTrusted || document.hidden || $themeOpen))) return
     pending = true
     prompt = null
     sent = body?.op
     try {
-      const result = await photoSettings(own.epoch, abort.signal, body)
-      if (abort.signal.aborted || own !== keys) return
-      fresh = true
+      const result = await answer(photoSettings(keys.epoch, abort.signal, body))
+      if (!result) throw new Error(messages[503])
       sent = undefined
-      // Keep the live FactCards and their single frame mounted through admission.
-      show(!!result)
-      failed = false
-      notice = ''
-      unfinished = false
-      model = result
-      draft = result?.config ?? null
-      if (!result) return
-      seconds = result.viewer.interval
-      resume = result.viewer.resume
-      if (body?.op === 'save') notice = 'Saved'
-      else if (body?.op === 'refresh' || body?.op === 'fetch') notice = 'Fetch requested'
+      take(result)
+      notice = body?.op === 'save' ? 'Saved' : body?.op === 'refresh' || body?.op === 'fetch' ? 'Fetch requested' : ''
       if (!body) open('filters')
     } catch (error) {
-      if (abort.signal.aborted || own !== keys) return
-      if (!model) show(false)
       // A clear answer other than a late one: nothing was changed.
       if (error instanceof Error && error.cause && error.cause !== 504) sent = undefined
       failed = true
       notice = error instanceof Error && !(error instanceof TypeError) && !(error instanceof SyntaxError)
         ? error.message : 'Photo settings are unavailable. Reload to check the frame.'
-    } finally {
-      if (own === keys) pending = false
     }
+    pending = false
   }
 
   function replace(filters: Filter[]) {
@@ -222,15 +209,12 @@
   }
 </script>
 
-{#key keys}
-  {#if model && !fresh}
-    <FirstRead what="photo settings" {read} back={keys.back} refused={() => {
-      model = draft = null
-      failed = false
-      show(false)
-    }} />
-  {/if}
-{/key}
+{#if !fresh}
+  <FirstRead what="photo settings" {read} {keys} refused={() => {
+    model = draft = null
+    show(false)
+  }} />
+{/if}
 {#if visible && model && draft}
   {@const viewer = model.viewer}
   {@const saved = model}
@@ -341,11 +325,6 @@
         </div>
       {/if}
     </section>
-  </div>
-{:else if failed}
-  <div class="line">
-    <p class="grow" role="status">{notice}</p>
-    <button type="button" class="chip" disabled={pending} onclick={() => request()}>Reload</button>
   </div>
 {/if}
 

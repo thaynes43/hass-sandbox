@@ -31,4 +31,4 @@ const channel = countdownChannel(1, () => 1, async (_, __, body) => {
   return { requested: true }
 })
 Object.assign(window, { sent: () => sent.splice(0) })
-mount(CountdownEditor, { target: document.body, props: { initial: settings(), channel, when: (target: string) => target && 'June 12', close() {} } })
+mount(CountdownEditor, { target: document.body, props: { reading: settings(), channel, when: (target: string) => target && 'June 12', close() {} } })

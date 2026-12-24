@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
-import { firstRead, sheetKeys, type Keys, type Waiting } from '../src/core/first-read.ts'
+import { firstRead, sheetKeys, within, type Keys, type Waiting } from '../src/core/first-read.ts'
 import type { SessionState } from '../src/core/session.ts'
 import { writable } from '../src/core/store.ts'
 
@@ -28,6 +28,21 @@ function sheet(t: TestContext, answers: (Error | true | undefined)[], back = fal
   }
 }
 const gone = new Error('unavailable')
+
+test('an answer counts only in the session it was asked in, and so does a failure', async () => {
+  const [one, two] = [{ epoch: 1 }, { epoch: 1 }]
+  for (const [asked, answered, comes] of [[one, one, true], [one, two, false], [one, undefined, false], [undefined, undefined, false], [undefined, one, false]] as const) {
+    for (const answer of [() => 'saved', () => { throw gone }]) {
+      let keys: object | undefined = asked
+      let heard: unknown
+      void within(() => keys, Promise.resolve().then(answer)).then(value => { heard = value }, (error: unknown) => { heard = error })
+      keys = answered
+      await settle()
+      await settle()
+      assert.equal(heard !== undefined, comes, `${asked?.epoch} ${answered?.epoch}`)
+    }
+  }
+})
 
 test('a first read that fails is said, and asked again by itself after two seconds', async t => {
   const { said, reads, pass } = sheet(t, [gone, true])

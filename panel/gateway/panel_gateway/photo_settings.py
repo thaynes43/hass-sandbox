@@ -36,6 +36,7 @@ PUBLISHERS = frozenset({FETCHER, VIEWER})
 _REVISION = re.compile(r"[0-9a-f]{64}")
 _SHAPES = {
     "save": {"op", "revision", "config"},
+    "check": {"op", "revision", "config"},
     "fetch": {"op", "revision", "index"},
     "refresh": {"op"},
     "pause": {"op", "paused"},
@@ -140,6 +141,8 @@ class PhotoSettings:
         op = body.get("op")
         if type(op) is not str or op not in _SHAPES or set(body) != _SHAPES[op]:
             raise ValueError("invalid")
+        if op == "check":
+            return self._kept(body)
         if self._busy:
             raise ValueError("busy")
         self._busy = True
@@ -147,6 +150,21 @@ class PhotoSettings:
             return await (self._play if op in _PLAYBACK else self._command)(op, body, valid)
         finally:
             self._busy = False
+
+    def _kept(self, body: dict[str, Any]) -> dict[str, Any]:
+        """What became of a draft that a form still holds when its session is over. Writes nothing.
+
+        The answer is a reading. ``draft`` is "made" if these settings are the saved ones, and "taken" if
+        somebody else saved others.
+        """
+        reading = self.read()
+        if body["revision"] == reading["revision"]:
+            return reading
+        try:
+            made = _revision(validate_config(body["config"], reading)) == reading["revision"]
+        except ValueError:
+            made = False
+        return {**reading, "draft": "made" if made else "taken"}
 
     def _displayed(self) -> str | None:
         return photo_reference(self.gateway.upstream.attributes.get(VIEWER, {}).get("image_url"))
