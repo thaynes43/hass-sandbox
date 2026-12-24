@@ -347,17 +347,6 @@
 
     .compact > .line > .muted { max-width: 34%; }
 
-    /* A room loads this file too, for its own Close. */
-    .chip.close {
-      flex: none;
-      align-self: flex-start;
-      padding-inline: 16px;
-      gap: 7px;
-      font: 500 clamp(16px, 1.7vh, 19px)/1.2 var(--font);
-    }
-
-    .chip.close svg { width: 22px; height: 22px; }
-
     .detail .clamp2 { overflow: visible; overflow-wrap: anywhere; -webkit-line-clamp: unset; line-clamp: unset; }
 
     .device-sheet { overflow-y: auto; min-height: 0; }

@@ -242,7 +242,10 @@
         <Theme onclose={shutTheme} />
       {:else}
         <section id="theme" class="detail theme" role="status">
-          <button type="button" class="chip" onclick={shutTheme}>Back</button>
+          <div class="line">
+            <button type="button" class="chip" onclick={shutTheme}><Icon name="back" />Back</button>
+            <h1 class="grow ell">Theme</h1>
+          </div>
           {#if themeFailed}Theme unavailable. Close and try again.{:else}<span class="wait">Loading themes…</span>{/if}
         </section>
       {/if}
