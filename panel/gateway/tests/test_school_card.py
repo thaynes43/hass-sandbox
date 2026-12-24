@@ -42,8 +42,9 @@ def _cards(
     add_school_cards(model, now=now)
     for key, row in model.items():
         assert "schoolOut" not in row
-        # The card is added. The sheet's own rows stay as they were.
-        assert {**row, "schoolCard": None} == {**{k: v for k, v in before[key].items() if k != "schoolOut"}, "schoolCard": None}
+        # The card is added, and the words around the Schedule sheet. The sheet's own rows stay as they were.
+        assert ("scheduleSheet" in row) is (key == "b_classes" and bool({"schoolDays", "scheduleCycle"} & set(row)))
+        assert {**{name: value for name, value in row.items() if name != "scheduleSheet"}, "schoolCard": None} == {**{k: v for k, v in before[key].items() if k != "schoolOut"}, "schoolCard": None}
     return model["a_menu"].get("schoolCard"), model["b_classes"].get("schoolCard")
 
 

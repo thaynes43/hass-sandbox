@@ -2,7 +2,7 @@
   import { untrack } from 'svelte'
   import { within, type Keys } from '../core/first-read.ts'
   import {
-    lunchChoice, lunchMonth, lunchMonthLabel, lunchWeek, type LunchAccess, type LunchIntent,
+    dayLabel, fullFormat, lunchChoice, lunchMonth, lunchMonthLabel, lunchOn, lunchWeek, monday, weekday, type LunchAccess, type LunchIntent,
   } from '../core/school-view.ts'
   import type { LunchDay, LunchMenus } from '../core/view-model.ts'
   import FirstRead from './FirstRead.svelte'
@@ -234,8 +234,8 @@
   <div class="lunch-week" role="table" aria-label="{label}, Monday to Friday" data-testid="lunch-week-{key}" data-target={week.target}>
     <div class="lunch-line lunch-head" role="row">
       <span role="columnheader"><span class="lunch-hidden">School</span></span>
-      {#each week.days as day (day.date)}
-        <span role="columnheader" data-target={day.target || undefined}>{day.weekday} {day.monthDay}</span>
+      {#each week.dates as date (date)}
+        <span role="columnheader" data-target={date === week.target || undefined}>{dayLabel(date)}</span>
       {/each}
     </div>
     {#each week.schools as row (row.title)}
@@ -244,9 +244,9 @@
           {row.title}
           {#if row.status === 'stale'}<span class="school-flag" data-status="stale">Stale</span>{/if}
         </div>
-        {#each row.cells as cell (cell.date)}
-          <div role="cell" data-date={cell.date} data-label="{cell.weekday} {cell.monthDay}" data-target={cell.target || undefined}>
-            {@render menu(cell.day, row.status)}
+        {#each week.dates as date (date)}
+          <div role="cell" data-date={date} data-label={dayLabel(date)} data-target={date === week.target || undefined}>
+            {@render menu(lunchOn(row, date), row.status)}
           </div>
         {/each}
       </div>
@@ -279,34 +279,31 @@
     {#each month.weekdays as name (name)}
       <span class="lunch-weekday" aria-hidden="true">{name}</span>
     {/each}
-    {#each month.weeks as row, at (at)}
-      {#each row.cells as cell, column (column)}
-        {#if cell}
-          <button type="button" class="lunch-date" data-testid="school-day-{key}-{cell.date}"
-            data-week={row.current ? 'current' : undefined} aria-pressed={cell.date === month.shown.date}
-            aria-current={cell.today ? 'date' : undefined} onclick={() => (pickedDate = cell.date)}>
-            <span class="lunch-hidden">{cell.heading}</span>
-            <span class="lunch-day" aria-hidden="true">{cell.number}</span>
-            {#if cell.day}
-              <span class="lunch-brief">{cell.day.unreadable ? 'Could not be read' :
-                [cell.day.notice, ...(cell.day.options ?? []).map((option, index) => `${index + 1}. ${option}`)].filter(Boolean).join('\n')}</span>
-            {/if}
-          </button>
-        {:else}
-          <span></span>
+    {#each { length: weekday(month.dates[0]) }, blank (blank)}<span></span>{/each}
+    {#each month.dates as date (date)}
+      {@const day = lunchOn(school, date)}
+      <button type="button" class="lunch-date" data-testid="school-day-{key}-{date}"
+        data-week={month.today && monday(date) === monday(month.today) ? 'current' : undefined} aria-pressed={date === month.shown}
+        aria-current={date === month.today ? 'date' : undefined} onclick={() => (pickedDate = date)}>
+        <span class="lunch-hidden">{fullFormat.format(Date.parse(date))}</span>
+        <span class="lunch-day" aria-hidden="true">{Number(date.slice(8))}</span>
+        {#if day}
+          <span class="lunch-brief">{day.unreadable ? 'Could not be read' :
+            [day.notice, ...(day.options ?? []).map((option, index) => `${index + 1}. ${option}`)].filter(Boolean).join('\n')}</span>
         {/if}
-      {/each}
+      </button>
     {/each}
   </div>
-  <section class="school-day" data-testid="school-rows-{key}" data-date={month.shown.date}
-    data-when={month.shown.today ? 'today' : ''} aria-label={month.shown.heading}>
-    <p class="school-heading">{month.shown.heading}</p>
+  {@const heading = fullFormat.format(Date.parse(month.shown))}
+  <section class="school-day" data-testid="school-rows-{key}" data-date={month.shown}
+    data-when={month.shown === month.today ? 'today' : ''} aria-label={heading}>
+    <p class="school-heading">{heading}</p>
     <div class="school-row" data-status={school.status}>
       <p class="school-title">
         <span>{school.title}</span>
         {#if school.status === 'stale'}<span class="school-flag" data-status="stale">Stale</span>{/if}
       </p>
-      <div class="school-text">{@render menu(month.shown.day, school.status)}</div>
+      <div class="school-text">{@render menu(lunchOn(school, month.shown), school.status)}</div>
     </div>
   </section>
 {:else if !choices && school}

@@ -888,6 +888,9 @@ supplies an entity ID, upstream URL or service name.
   each, and `periods`, the number of rows. A hidden date suppresses this overview. A rejected schedule field
   suppresses the reading until replaced or removed, so a fallback cannot
   reintroduce a hidden class. Selection and season inputs stay off the wire.
+- `scheduleSheet` holds what the Schedule sheet says around those rows: the `days`
+  with their names, the one `shown` first, the `tags` over the rotation and the
+  `legend` of its icons. It is there with `schoolDays` or `scheduleCycle`.
 
 A tap for another month of a menu waits up to 11 seconds in its own answer.
 AppDaemon fetches one menu at a time, behind a running refresh, and reports no

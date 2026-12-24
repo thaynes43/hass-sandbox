@@ -18,6 +18,7 @@ from panel_gateway.lunch_week import lunch_menus, lunch_week
 from panel_gateway.schedule_cycle import schedule_cycle
 from panel_gateway.schedule_glance import KNOWN_ICONS, schedule_glance
 from panel_gateway.schedule_week import schedule_week
+from panel_gateway.school_card import add_school_cards
 
 _NOW = datetime(2026, 12, 15, 17, tzinfo=UTC)
 _TODAY = date(2026, 12, 15)
@@ -129,6 +130,26 @@ def _cycle(cycle: Any) -> None:
         assert 1 <= int(block["period"]) <= cycle["periods"]
 
 
+def _sheet(sheet: dict[str, Any], row: dict[str, Any]) -> None:
+    """The words of the Schedule sheet. It draws them as they come, and finds the rows of a day by its date."""
+    assert set(sheet) == {"days", "shown", "tags", "legend"}
+    dates = [day["date"] for day in sheet["days"]]
+    assert dates == sorted(set(dates)) and all(date.fromisoformat(day).isoformat() == day for day in (*dates, sheet["shown"]))
+    if "schoolDays" in row:
+        assert {day["date"] for day in row["schoolDays"]} <= set(dates) and sheet["shown"] in dates and len(dates) <= 7 + len(row["schoolDays"])
+    else:
+        assert not dates
+    for day in sheet["days"]:
+        assert set(day) == {"date", "when", "name", "heading"} and day["when"] in ("earlier", "today", "tomorrow", "later")
+        assert re.fullmatch(r"\w{3,8} · [A-Z][a-z]{2} \d{1,2}", day["name"])
+        assert re.fullmatch(r"(\w+ · )?[A-Z][a-z]+day, [A-Z][a-z]+ \d{1,2}", day["heading"])
+    assert len(sheet["tags"]) == 6 and all(re.fullmatch(r"|Today|Tomorrow|[A-Z][a-z]+day|[A-Z][a-z]{2}, [A-Z][a-z]{2} \d{1,2}", tag) for tag in sheet["tags"])
+    subjects = [(item["icon"], item["name"]) for item in sheet["legend"]]
+    assert len(set(subjects)) == len(subjects) and all(set(item) <= {"icon", "name", "course", "quiet"} for item in sheet["legend"])
+    # Nothing is explained that the rotation does not have, so its own rules hold here as well.
+    assert set(subjects) == {(item["icon"], item["name"]) for day in row.get("scheduleCycle", {}).get("days", ()) for item in day}
+
+
 # --- hostile publications --------------------------------------------------------------
 
 _ODD: tuple[object, ...] = (
@@ -231,4 +252,10 @@ def test_whatever_is_published_the_sheets_get_only_whole_plain_bounded_parts() -
         if cycle := schedule_cycle(attrs, source_state=state):
             sent["cycle"] += 1
             _cycle(cycle)
-    assert all(sent[part] > 30 for part in ("week", "menus", "classes", "glance", "cycle")), sent
+        parts = {"schoolDays": dated, "scheduleGlance": glance, "scheduleCycle": cycle}
+        row: dict[str, Any] = {"label": "Schedule", "group": "schedule", "kind": "sensor", "state": None, **{name: part for name, part in parts.items() if part}}
+        add_school_cards({"plan": row}, now=_NOW)
+        if "scheduleSheet" in row:
+            sent["sheet"] += 1
+            _sheet(row["scheduleSheet"], row)
+    assert all(sent[part] > 30 for part in ("week", "menus", "classes", "glance", "cycle", "sheet")), sent
