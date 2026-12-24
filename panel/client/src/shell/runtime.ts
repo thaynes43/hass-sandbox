@@ -6,7 +6,7 @@ import { HomePanelSession, ReadOnlyPanelSession, type ReadOnlySessionState, type
 import { writable } from '../core/store.ts'
 import { TelemetryCollector, MIN_REPORT_INTERVAL_MS, type Metrics } from '../core/telemetry.ts'
 import { applyTheme, loadTheme, type ThemeChoice } from '../core/theme.ts'
-import { VersionWatcher, draftHold, heldFor, parseVersion, reloadAttemptsFrom, reloadTargetFrom, reloadUrl, scriptMissing } from '../core/version.ts'
+import { VersionWatcher, draftHold, fileMissing, heldFor, parseVersion, reloadAttemptsFrom, reloadTargetFrom, reloadUrl } from '../core/version.ts'
 import { EMPTY_VIEW, isCountingDown, readView, type EntryCache, type ViewData } from '../core/view-model.ts'
 import { createWsConnect } from '../core/ws-transport.ts'
 
@@ -80,6 +80,34 @@ export const homeHeld = writable(false)
 export const homeActs = writable(false)
 let retainedHome = EMPTY_VIEW
 let latestSession: ReadOnlySessionState | SessionState
+/**
+ * The sheet that a page could not load and that the next page opens, with its first readings. It is kept for
+ * that one reload only, and without a chosen title or a right to act: the new session decides on that.
+ */
+const SHEET_KEY = 'panel.sheet'
+let sheet = takeSheet()
+function takeSheet(): DetailTarget | null {
+  try {
+    const kept = window.sessionStorage.getItem(SHEET_KEY)
+    window.sessionStorage.removeItem(SHEET_KEY)
+    return kept ? JSON.parse(kept) as DetailTarget : null
+  } catch {
+    return null
+  }
+}
+/** Whether a sheet or a room stands there with its content, and not only with the words that it could not load. */
+const showsSheet = () => !!document.querySelector('[data-sheet]:not(:has(.lost))')
+function keepSheet(): void {
+  // The next version can come before the link is back. The sheet of the last page then still waits for that.
+  const open = detail.get(), target = open ?? sheet
+  if (!target || (open && showsSheet())) return
+  const { title, group, key, keys } = target
+  try {
+    window.sessionStorage.setItem(SHEET_KEY, JSON.stringify({ title, group, key, keys }))
+  } catch {
+    // The new page then shows the view alone.
+  }
+}
 // Grants retain their identity across ordinary diffs and heartbeats.
 const grants = (state: ReadOnlySessionState | SessionState) => (state as SessionState).grants
 function updateHomeView(): void {
@@ -126,13 +154,14 @@ session.state.subscribe((state) => {
   // Calendar details and the garage camera belong to the opening session.
   // Drop the whole garage sheet before fresh door controls could appear
   // alongside an expired feed, even if a restarted gateway reuses the epoch.
-  // Opened while the link was down, it has no feed yet and stays.
+  // Opened while the link was down, it has no feed yet and stays. So does one that could not load and shows nothing.
   if (latestSession && (state.epoch !== latestSession.epoch || state.available !== latestSession.available ||
     grants(state) !== grants(latestSession))) {
     const group = detail.get()?.group
-    if (group === 'calendar' || (group === 'garage' && latestSession.epoch)) detail.set(null)
+    if ((group === 'calendar' || (group === 'garage' && latestSession.epoch)) && showsSheet()) detail.set(null)
   }
   latestSession = state
+  if (state.denied) sheet = null
   if (state.model === seenModel && state.viewId === seenViewId) {
     updateHomeView()
     return
@@ -152,6 +181,11 @@ session.state.subscribe((state) => {
   if (state.denied) editingRoom.set(false)
   if (state.denied && detail.get() !== null) detail.set(null)
   if (state.denied) assistant.set(null)
+  if (sheet && state.phase === 'live') {
+    // Whoever has opened another one meanwhile keeps that.
+    if (!detail.get()) detail.set(sheet)
+    sheet = null
+  }
 })
 
 route.subscribe(updateHomeView)
@@ -161,15 +195,23 @@ export const version = new VersionWatcher({
   reloadedFor: reloadTargetFrom(window.location.search),
   reloadAttempts: reloadAttemptsFrom(window.location.search),
   async fetchVersion() {
-    const response = await fetch(new URL('version.json', document.baseURI), { cache: 'no-store' })
+    // A read that never ends would be the last one, and "Try again" would wait for it.
+    const response = await fetch(new URL('version.json', document.baseURI), { cache: 'no-store', signal: AbortSignal.timeout(10_000) })
     return response.ok ? parseVersion(await response.json()) : null
   },
-  reload: (target, attempt) => window.location.replace(reloadUrl(window.location.href, target, attempt)),
+  reload(target, attempt) {
+    keepSheet()
+    const { location } = window
+    const next = reloadUrl(location.href, target, attempt)
+    // Going to the address that is already open only follows its hash, and loads nothing.
+    if (next === location.href) location.reload()
+    else location.replace(next)
+  },
   // Touches inside Music Assistant never reach this page, so an open one is not idle. But a wall
   // left there must not miss every new version. The music plays on, as the server runs it.
   isBusy: () => assistantHolds() || draft.holds() || ('pendingActions' in latestSession && latestSession.pendingActions.length > 0),
-  // A reload would close these. A sheet that opened without its own content counts too, and waits out the idle minute.
-  isOpen: () => themeOpen.get() || arrange.get().on || !!document.querySelector('[data-sheet]'),
+  // A reload would close these. A sheet that says it could not load has nothing to lose, and opens again after it.
+  isOpen: () => themeOpen.get() || arrange.get().on || showsSheet(),
 })
 
 export function noteFault(): void {
@@ -253,6 +295,7 @@ export function toggleArrange(): void {
 /** Closes whatever lies over the view: the detail sheet, the picker and Arrange. A closed layer is left alone. */
 export function dismissLayers(): void {
   editingRoom.set(false)
+  sheet = null
   if (detail.get() !== null) detail.set(null)
   closeTheme()
   if (arrange.get().on) arrange.set(STILL)
@@ -342,7 +385,7 @@ export function startRuntime(): void {
   observe('longtask', (entry) => telemetry.recordLongTask(entry.duration))
   // One place for every view that loads on demand, whatever it shows on a failure.
   observe('resource', (entry) => {
-    if (scriptMissing(entry as PerformanceResourceTiming)) version.scriptFailed()
+    if (fileMissing(entry as PerformanceResourceTiming)) version.fileFailed()
   })
 
   tick()

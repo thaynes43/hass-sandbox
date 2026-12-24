@@ -152,9 +152,14 @@ test('the card and the detail sheet show the reading with no new control', () =>
   const exit = sheet.match(cameraExit)?.[1] ?? ''
   assert.match(exit, /class="exit-cctv" id="detail-back" aria-label="Back to Home"/)
   assert.match(exit, /onclick=\{\(\) => detail\.set\(null\)\}/)
-  // After a fault the content has one button. It only draws the content again.
+  // After a fault the content has the message of every fault. Its buttons only draw the content again and close the sheet.
   const fault = /\{#snippet failed\(error, reset\)\}([^]*?)\{\/snippet\}/
-  assert.deepEqual(sheet.match(fault)?.[1].match(/<button\b[^>]*>/g), ['<button type="button" class="chip" onclick={retryOf(error, reset)}>'])
+  assert.equal(sheet.match(fault)?.[1].trim(), "<Lost label={title ?? ''} lost={false} retry={retryOf(error, reset)} to={$route.label} back={() => detail.set(null)} />")
+  const lost = readFileSync(new URL('../src/shell/Lost.svelte', import.meta.url), 'utf8')
+  assert.deepEqual(lost.match(/<button\b[^]*?<\/button>/g), [
+    '<button type="button" class="chip" onclick={() => { if (lost) version.again(); retry?.() }}>Try again</button>',
+    '<button type="button" class="chip" onclick={back}>Back to {to}</button>',
+  ])
   assert.ok(sheet.includes('const retryOf = (_error: unknown, reset: () => void) => reset'))
   const buttons = sheet.replace(cameraExit, '').replace(fault, '').replace(/\{#if (?:alternate && [^}]+|followable\.length)\}[^]*?\{\/if\}/g, '').match(/<button\b[^]*?<\/button>/g) ?? []
   assert.equal(buttons.length, 2)
