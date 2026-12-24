@@ -325,7 +325,7 @@ class ArtFrame:
         self._render = render
         self._hidden = hidden
         self._clock = clock or MonotonicClock()
-        # At most 96 x 48 kB and 48 x 64 kB: under 8 MB in all. A picture is read once and
+        # At most 96 x 48 kB and 48 x 180 kB: under 14 MB in all. A picture is read once and
         # kept, so a burst covers a gateway start: every poster of a full sheet, and for the
         # cards on Home the shown picture with both neighbors, before a finger asks for one.
         self._posters = _Lane(self._clock, cached=96, burst=96, per_second=4.0)

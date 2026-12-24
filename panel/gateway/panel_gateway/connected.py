@@ -306,6 +306,7 @@ _FETCH_TIME = re.compile(
     r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:[0-5]\d)", re.ASCII
 )
 _NO_STATE = frozenset({"unavailable", "unknown"})
+_TURNS = {"opening": "close_door", "closing": "open_door"}
 _HTML_OR_URL = re.compile(r"<\s*[A-Za-z/!?]|://|&#|&[A-Za-z]+;")
 _BIDI_CONTROLS = frozenset(chr(c) for c in (*range(0x202A, 0x202F), *range(0x2066, 0x206A)))
 _KITCHEN_TIMER_SLOTS = tuple(
@@ -496,6 +497,13 @@ class ConnectedFeature(FeatureSpec):
             found := self.details({**(attributes or {}).get(self.entity, {}), "state": state})
         ):
             result["details"] = found
+        if attrs.get("device_class") == "garage" and any(a.action_id == self.key + ".stop_door" for a in self.actions):
+            # Where a door can be stopped, it can also be sent the other way from there.
+            position = attrs.get("current_position")
+            # HA calls a door that stands half way open as well. Only its position tells.
+            half = state == "open" and type(position) is int and 0 <= position < 100
+            if also := "open_door" if half else _TURNS.get(state or ""):
+                result["also"] = also
         if self.members:
             result["members"] = list(self.members)
         if self.room_card is not None:

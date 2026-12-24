@@ -239,6 +239,10 @@ refused unless the request says that the display `asked` first.
     that never starts, or starts for somebody else, is an `error` at the limit of 30 s.
     While a Stop waits for its own answer the motion waits too, and a confirmed Stop
     makes it `interrupted`.
+    With `PANEL_GARAGE_STOP` a moving door also takes the way back, beside the command
+    that moves it. The first command is `interrupted` once the door reports the turn, or
+    that it is back, with the second call's context. If it never turns, the second is an
+    `error` after 30 s and the first keeps its own answer.
   - *A lock, and a shade that does not report its movement,* have no such report. After
     the 5 s a change that shows the target where it was sent ends the command as
     `confirmed`. Nobody can tell then who moved it, and no display claims that: it shows
@@ -369,6 +373,11 @@ binding may include `target_temp_low` and `target_temp_high` for dual setpoints.
 Older bindings continue to show their existing readings until updated.
 Attributes are only the item's bound keys with bounded scalar
 values (strings up to 255, finite numbers, booleans).
+
+A garage door with a Stop action carries `also`, the second way it may be sent from
+where it is: `open_door` when it is open below 100 percent or closing, `close_door` when
+it is opening. The gateway admits a command by the same word. Without a position, or
+without that action, there is no `also`.
 
 A Home `garage` item of kind `cover` with a usable state may also carry
 `attributes.last_changed`, the UTC time HA last changed its state, as

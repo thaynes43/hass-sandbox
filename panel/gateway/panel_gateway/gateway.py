@@ -10,7 +10,7 @@ import logging
 import random
 from collections import OrderedDict
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -91,6 +91,7 @@ class _Queued:
     answer: str | None = None  # the last result sent to the display
     asked: Ask | None = None  # what every display shows of a lock command, once it was sent
     silent: bool = False  # nobody answered it: neither HA with a failure nor the target
+    number: int = field(default_factory=itertools.count().__next__)
 
     @property
     def door_stop(self) -> bool:
@@ -124,6 +125,18 @@ class _Queued:
     def stops(self, motion: _Queued) -> bool:
         """Whether this is the Stop for that motion: a garage's or a shade's own, never the other's."""
         return (self.door_stop and motion.door_motion) or (self.shade_stop and motion.shade_motion)
+
+    @property
+    def turns(self) -> bool:
+        """Whether it was given to a door on its way. That door has to stop before it can go the other way."""
+        return self.door_motion and self.state in ("opening", "closing")
+
+    def ends(self, motion: _Queued) -> bool:
+        """Whether this may go out while that motion has no answer yet, and is what ends it: its Stop, or a
+        later command that turns the door round while it moves that way."""
+        return self.stops(motion) or (
+            self.turns and motion.door_motion and self.state == motion.action.motion and self.number > motion.number
+        )
 
     @property
     def reserved_target(self) -> str | None:
@@ -847,10 +860,11 @@ class Session:
         item = _Queued(cmd.request_id, cmd.epoch, self.generation, action, cmd.args, call, self._state(action, call))
         target = item.reserved_target
         # Only a separately granted Stop can overlap a motion: a garage's, while the
-        # door moves, or a shade's. It holds its own reservation until its answer, even
-        # if the original command finishes first or belongs to another display.
+        # door moves, or a shade's. So can the opposite of a garage door's motion. It
+        # holds its own reservation until its answer, even if the original command
+        # finishes first or belongs to another display.
         if target is not None and any(
-            not item.stops(prior)
+            not item.ends(prior)
             for session in self.gw._sessions for prior in session._reserved_targets.get(target, ())
         ):
             self.deny("volume_pending" if call.volume_level is not None else "target_pending")
@@ -937,7 +951,7 @@ class Session:
             held.remove(item)
             if not held:
                 del self._reserved_targets[target]
-            if item.door_stop or item.shade_stop:
+            if item.door_stop or item.shade_stop or item.turns:
                 for session in self.gw._sessions:  # A motion that waited for this answer can give its own.
                     session.upstream_changed()
             if item.asked is not None:
@@ -953,7 +967,7 @@ class Session:
         # command, so that nobody waits for an end it was told not to reach. It claims no more.
         for session in self.gw._sessions:
             for prior in session._reserved_targets.get(entity_id, ()):
-                if stop.stops(prior) and prior.generation == generation:
+                if stop.ends(prior) and prior.generation == generation:
                     prior.interrupted = True
                     session.upstream_changed()
 
@@ -966,7 +980,7 @@ class Session:
         # A previously queued motion must not restart a stopped door or shade
         # while the Stop is still awaiting its own correlated observation.
         if (target := item.reserved_target) is not None and any(
-            prior.stops(item) for session in self.gw._sessions
+            prior.ends(item) for session in self.gw._sessions
             for prior in session._reserved_targets.get(target, ())
         ):
             self.deny("target_pending")
@@ -1097,13 +1111,18 @@ class Session:
                 continue  # It names no state, or somebody else moves the target.
             if report.state == action.motion:
                 item.under_way = True
-            elif there:
+                self._interrupt_motion(item, entity_id, dispatch.generation)
+            elif there and (
+                item.under_way or not item.turns or report.state != "open" or report.known.get("current_position") is not None
+            ):
+                # Only "open" without a position may also be the stop before the turn.
+                self._interrupt_motion(item, entity_id, dispatch.generation)
                 item.ended = "confirmed"
             elif item.under_way:
                 item.ended = "error"
-        # A Stop that waits for its own answer speaks first: where the door rests may be its doing.
+        # A Stop or a turn that waits for its own answer speaks first: where the door rests may be its doing.
         stopping = any(
-            prior.stops(item) for session in self.gw._sessions for prior in session._reserved_targets.get(entity_id, ())
+            prior.ends(item) for session in self.gw._sessions for prior in session._reserved_targets.get(entity_id, ())
         )
         return None if stopping else item.ended
 
