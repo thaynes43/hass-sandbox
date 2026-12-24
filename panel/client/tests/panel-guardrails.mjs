@@ -1044,6 +1044,9 @@ export function inspectPanel(files) {
         if (value.some((part) => part.type !== 'Text')) report('R12', file, 'unreviewed dynamic inline style')
         else styles.push([file, `x { ${value.map((part) => part.data).join('')} }`])
       }
+      // Svelte takes braces in an attribute for code: "[0-9]{2}" asks for a digit and a 2, and nothing says so.
+      if (node.type === 'Attribute' && node.name.toLowerCase() === 'pattern' && Array.isArray(node.value) &&
+          node.value.some(part => part.type !== 'Text')) report('R11', file, 'braces inside a pattern are code')
       if (node.type === 'StyleDirective' && /^(?:-webkit-)?(?:filter|backdrop-filter|transition|animation)(?:-|$)/i.test(node.name)) {
         report('R12', file, `unreviewed Svelte style:${node.name}`)
       }
