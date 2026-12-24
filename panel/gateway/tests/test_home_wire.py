@@ -25,7 +25,7 @@ import pytest
 
 from panel_gateway.board_shown import SHOWN
 from panel_gateway.checker_rows import _CHECKERS, _HIDDEN, PUBLISHER
-from panel_gateway.climate_facts import FLOORS
+from panel_gateway.climate_facts import FLOORS, climate_reading
 from panel_gateway.connected import (
     _FRONT_YARD_POSITIONS,
     _ROOM_CARDS,
@@ -47,7 +47,16 @@ from tests.fakes import FakeClock, PanelClient
 from tests.harness import Harness, async_test, make_config
 from tests.test_connected import _item
 from tests.test_forecast import ForecastHA, day, hour
-from tests.test_school_wire import _GOOD, _ODD, _cycle, _glance, _menus, _units, _week
+from tests.test_school_wire import (
+    _GOOD,
+    _ODD,
+    _cycle,
+    _glance,
+    _menus,
+    _sheet,
+    _units,
+    _week,
+)
 
 _NOW = datetime(2026, 12, 15, 17, tzinfo=UTC)
 _REVISION = re.compile(r"[a-f0-9]{24}", re.ASCII)
@@ -63,9 +72,9 @@ _BOARD_NAMES = frozenset({
 
 # --- the contract ----------------------------------------------------------------------
 
-def _short(value: str) -> bool:
-    """At most 512 of the display's own characters. It draws half of a pair as a mark, so that may pass."""
-    return len(value.encode("utf-16-le", "surrogatepass")) // 2 <= 512
+def _short(value: str, limit: int = 512) -> bool:
+    """At most 512, or so many, of the display's own characters. It draws half of a pair as a mark, so that may pass."""
+    return len(value.encode("utf-16-le", "surrogatepass")) // 2 <= limit
 
 
 def _text(value: object, limit: int, *, empty: bool = False) -> None:
@@ -108,6 +117,31 @@ def _forecast(rows: Any) -> None:
         assert "amount" not in row or re.fullmatch(r"[\d.]{1,8} (?:in|mm)", row["amount"])
 
 
+_ICONS = {"moon", "alert", "weather", *(f"weather-{code}" for code in (CONDITIONS | {"partlycloudy-night"}) - {"sunny", "clear-night", "exceptional"})}
+
+
+def _sky(row: dict[str, Any]) -> None:
+    """The reading and the days in words. Whatever may be missing is left out, and never sent as nothing."""
+    sky, words = row["sky"], ("condition", "icon", "said")
+    assert {"value", "detail", "days"} <= set(sky) <= {"value", "condition", "detail", "icon", "at", "days"} and None not in sky.values()
+    # The state as it came, when it is no condition and there is no temperature.
+    assert _short(sky["value"]) and _short(sky["detail"], 20) and _short(sky.get("condition", "-"), 40)
+    assert sky.get("icon", "moon") in _ICONS and ("at" not in sky or ("old" not in row and math.isfinite(sky["at"])))
+    # The same days as the ones for a display of before, in the same order.
+    assert [one["date"] for one in sky["days"]] == [one["date"] for one in row.get("forecast", ())]
+    for one in sky["days"]:
+        assert {"date", "short", "name", "monthDay", "said"} <= set(one) and None not in one.values()
+        assert set(one) <= {"date", "short", "name", "monthDay", "high", "low", "range", "precipitation", "dark", *words}
+        for key, limit in (("short", 3), ("name", 9), ("monthDay", 6), ("high", 7), ("low", 7), ("precipitation", 12)):
+            _plain(one.get(key, "-"), limit)
+        assert "range" not in one or (len(one["range"]) == 2 and -1000 <= one["range"][0] <= one["range"][1] <= 1000)
+        for part in (one, one.get("dark", {"said": "-"})):
+            assert set(part) - set(one) == set() and part.get("icon", "moon") in _ICONS
+            _plain(part.get("condition", "-"), 40)
+            _plain(part["said"], 240)  # with the name of its source
+        assert "dark" not in one or (row.get("night") is True and set(one["dark"]) == set(words))
+
+
 def _more(more: dict[str, Any]) -> None:
     assert set(more) <= {"hours", "air", "source"}
     for key, limit in (("air", 60), ("source", 40)):
@@ -118,6 +152,7 @@ def _more(more: dict[str, Any]) -> None:
         _whole(row["at"], 1, _LAST * 1000)
         _plain(row["hour"], 9)
         assert row["condition"] is None or row["condition"] in CONDITIONS | {"partlycloudy-night"}
+        assert row.get("icon", "moon") in _ICONS and ("icon" in row) == (row["condition"] is not None)
         assert row["temperature"] is not None
         _number(row["temperature"], -1000, 1000)
         _text(row.get("precipitation", "0%"), 12)
@@ -230,6 +265,9 @@ def _school(row: dict[str, Any]) -> None:
     for key, check in (("lunchMenus", _menus), ("scheduleGlance", _glance), ("scheduleCycle", _cycle)):
         if key in row:
             check(row[key])
+    assert ("scheduleSheet" in row) is (row["group"] == "schedule" and bool({"schoolDays", "scheduleCycle"} & set(row)))
+    if "scheduleSheet" in row:
+        _sheet(row["scheduleSheet"], row)
     if (card := row.get("schoolCard")) is not None:
         assert all(type(card[name]) is str and len(card[name]) <= 65536 for name in _CARD_TEXTS)
         for line in card["rows"]:
@@ -241,10 +279,65 @@ def _school(row: dict[str, Any]) -> None:
 _CHOICES = {"mode": "Mode", "preset": "Preset", "fan": "Fan"}
 
 
+def _reading(tile: dict[str, Any], glance: dict[str, Any], sheet: dict[str, Any]) -> None:
+    """What a thermostat says in a room, on Home and on its sheet. The display draws every word as it comes."""
+    assert {"value", "tone", "detail"} <= set(tile) <= {"value", "tone", "detail", "glance"}
+    assert set(glance) == {"label", "mode", "tone", "current", "target", "unit", "active", "doing"}
+    assert set(sheet) == {"live", "tone", "mode", "temps", "gap", "status", "rows"} and type(sheet["live"]) is bool
+    assert tile["tone"] == glance["tone"] == sheet["tone"] in ("on", "idle", "na") and sheet["live"] == (sheet["tone"] != "na")
+    assert glance["unit"] in ("°", "°F", "°C", "K") and glance["active"] in ("", "heating", "cooling")
+    for text in (tile["value"], glance["label"], glance["mode"], glance["doing"], sheet["mode"]):
+        assert type(text) is str and text.strip() and _short(text)
+    for text in (tile["detail"], tile.get("glance", "-"), glance["current"] or "-", glance["target"] or "-", sheet["gap"] or "-"):
+        assert type(text) is str and _short(text)
+    assert [name for name, _ in sheet["temps"]] in (["Current", "Target"], ["Current", "Heat target", "Cool target"])
+    assert all(text is None or re.fullmatch(r"-?\d+(\.\d)?°( – -?\d+(\.\d)?°)?", text, re.ASCII) for _, text in sheet["temps"])
+    assert [name for name, _ in sheet["status"]][:2] == ["Mode", "Activity"]
+    names = [name for name, _ in (*sheet["status"], *sheet["rows"])]
+    assert len(set(names)) == len(names) <= 24  # the sheet knows its lines by their names
+    assert all(type(text) is str and _short(text) for line in (*sheet["status"], *sheet["rows"]) for text in line)
+
+
+# The display words these itself: they move, run by the clock, or say one plain word.
+_UNSAID = {"climate", "timer", "calendar", "lock", "cover", "appdaemon", "checker", "dependency"}
+_TEXTS = {"lunch", "schedule", "countdown", "notifications"}
+
+
+def _said(row: dict[str, Any]) -> None:
+    """Every other reading comes with its words, and a missing one never with the words of the last."""
+    group, kind, state, device = row["group"], row["kind"], row["state"], row["attributes"].get("device_class")
+    text = group in _TEXTS and kind not in ("light", "fan", "binary_sensor", "media_player")
+    reason = (row.get("schoolCard") or {}).get("note")
+    if (said := row.get("said")) is None:
+        contact = kind == "binary_sensor" and device in ("door", "garage_door", "window", "opening", "lock")
+        moment = device == "timestamp" or kind == "input_datetime" or (type(state) is str and re.match(r"\d{4}-\d\d-\d\dT\d", state))
+        assert kind in _UNSAID or contact or moment or (state is None and not text)
+        return
+    assert kind not in _UNSAID and {"value", "detail", "tone"} <= set(said) <= {"value", "detail", "tone", "title", "note"}
+    assert all(type(said[key]) is str for key in ("value", "detail", *(["title"] if "title" in said else [])))
+    assert said.get("title", "-") and said["tone"] in ("on", "idle", "na")
+    assert said["value"].strip() or not re.search(r"[^\W_]", state)  # Blank only for a state without anything to read.
+    # A state and its unit, or a player's artist, label and volume.
+    assert _short(said["value"], 1100) and _short(said["detail"], 1100) and _short(said.get("title", ""))
+    assert ("note" in said) == (text or bool(reason)) and type(said.get("note", True)) is bool
+    if reason:
+        assert said == {"value": reason, "detail": "", "tone": "na", "note": True}
+    elif state is None:
+        assert said == {"value": "Unknown" if row.get("unknown") else "Unavailable", "detail": "", "tone": "na", "note": False}
+    else:
+        assert said.get("note") is not False
+
+
 def _climate(row: dict[str, Any]) -> None:
     """What a thermostat offers, in the order and words its sheet shows, and the readings below it."""
     details = row.get("details", {})
-    assert set(details) <= {"keys", "target", "rows"} and all(details.values()) and (row["state"] is not None or not details)
+    # Its words are there also without a reading. What it offers is not.
+    assert {"tile", "glance", "sheet"} <= set(details) <= {"tile", "glance", "sheet", "keys", "target", "rows"} and all(details.values())
+    _reading(details["tile"], details["glance"], details["sheet"])
+    if row["state"] is None:
+        word = "Unknown" if row.get("unknown") else "Unavailable"
+        assert details == {name: climate_reading(row["label"], word.lower(), {})[name] for name in ("tile", "glance", "sheet")}
+        assert details["tile"] == {"value": word, "tone": "na", "detail": ""}
     ops = [group["op"] for group in details.get("keys", ())]
     assert ops == [op for op in _CHOICES if op in ops]
     for group in details.get("keys", ()):
@@ -360,10 +453,31 @@ def _stand_in(page: dict[str, Any]) -> None:
             assert not place or (re.fullmatch(r"(-?\d+(\.\d+)?% ?){4}", place[0]) and 0 < place[1] <= 1)
 
 
+def _calendar_card(card: dict[str, Any]) -> None:
+    """The days and rows of the calendar's card, with every word on it."""
+    assert set(card) == {"days", "events", "down", "partial"} and type(card["partial"]) is bool
+    rows = [row for item in card["days"] for row in item["rows"]]
+    assert [row["at"] for row in rows] == list(range(len(rows))) and len(rows) <= card["events"]
+    days = [date.fromisoformat(item["iso"]) for item in card["days"]]
+    assert days == sorted(set(days))
+    for item, at in zip(card["days"], days, strict=True):
+        assert set(item) == {"iso", "name", "number", "today", "rows"} and item["rows"]
+        assert (item["name"], item["number"]) == (f"{at:%a}", at.day) and type(item["today"]) is bool
+    for row in rows:
+        assert set(row) == {"key", "label", "title", "when", "short", "tone", "at"} and row["tone"] in ("on", "idle")
+        assert re.fullmatch(r"[a-z][a-z0-9_]{0,39}", row["key"], re.ASCII)
+        _text(row["label"], 120)
+        _plain(row["title"], 200)
+        _plain(row["when"], 40)
+        _plain(row["short"], 40)
+    if card["down"]:
+        _text(card["down"], 2000)
+
+
 # Where a field may stand. A field that is not listed is unknown here, so a new one needs its rule first.
-_ANYWHERE = {"label", "group", "kind", "state", "attributes", "unknown"}
+_ANYWHERE = {"label", "group", "kind", "state", "attributes", "unknown", "said"}
 _HOME_FIELDS: dict[str, set[str]] = {
-    "weather": {"forecast", "more", "night", "old"},
+    "weather": {"forecast", "more", "night", "old", "sky"},
     "music": {"art", "muted", "past", "track"},
     "garage": {"past"},
     "notifications": {"notices", "notificationPaused", "idleArt"},
@@ -372,13 +486,13 @@ _HOME_FIELDS: dict[str, set[str]] = {
     "countdown": {"countdowns"},
     "timers": {"timerSlot"},
     "lunch": {"schoolDays", "lunchMenus", "schoolCard"},
-    "schedule": {"schoolDays", "scheduleGlance", "scheduleCycle", "schoolCard"},
+    "schedule": {"schoolDays", "scheduleGlance", "scheduleCycle", "scheduleSheet", "schoolCard"},
     "board": {"boardFrame", "boardStatus"},
     "movies": {"movieRows", "movieCategories"},
     "photos": {"photoFilter", "photoRevision", "photoRail", "lastFetch", "nextFetch", "lastFetchCount"},
     "health": {"healthReport"},
     "climate": {"details", "members"},
-    "calendar": {"week"},
+    "calendar": {"agenda", "week"},
 }
 _PUBLISHERS = {"weather": "weather", "calendar": "calendar", "music": "media_player", "cameras": "camera", "locks": "lock", "climate": "climate"}  # All others are sensors.
 _ROOM_FIELDS = {
@@ -418,13 +532,18 @@ def check_row(view: str, key: str, row: Any) -> None:
     # A day off is the exception: the school listings stay, without a summary of their own. The rest names only a place.
     if own := (set(row) & _HOME_FIELDS.get(group, set())) - {"past"} if home and group not in ("timers", "health") else set():
         assert kind == _PUBLISHERS.get(group, "sensor")
-        assert state is not None or group in ("lunch", "schedule", "calendar") or own <= {"expectUnlocked", "garageCamera", "cameraName", "members"}
+        assert state is not None or group in ("lunch", "schedule", "calendar") or own <= {"expectUnlocked", "garageCamera", "cameraName", "members", *(["details"] if kind == "climate" else [])}
     if "forecast" in row:
         _forecast(row["forecast"])
+    assert ("sky" in row) == (group == kind == "weather" and bool(state)) or not home
+    if "sky" in row:
+        _sky(row)
     if "more" in row:
         _more(row["more"])
     if "old" in row:
         _plain(row["old"], 24)
+    if "agenda" in row:
+        _calendar_card(row["agenda"])
     if "week" in row:
         _stand_in(row["week"])
     if "notices" in row:
@@ -456,6 +575,7 @@ def check_row(view: str, key: str, row: Any) -> None:
     assert "timerSlot" not in row or (row["timerSlot"] in (1, 2, 3) and kind in ("timer", "input_boolean"))
     if kind == "climate":
         _climate(row)
+    _said(row)
     assert "members" not in row or kind == "climate"
     if "healthReport" in row:
         _health(row)
@@ -792,7 +912,7 @@ async def test_every_row_of_a_hostile_house_leaves_whole_and_bounded() -> None:
     # A contract that nothing reaches proves nothing, so every field must have left at least once.
     # The school fields and a room's levels have publications and tests of their own.
     # The mark for a reading of power leaves for a wall display only (test_room_history.py).
-    apart = {"schoolDays", "lunchMenus", "scheduleGlance", "scheduleCycle", "details", "power"}
+    apart = {"schoolDays", "lunchMenus", "scheduleGlance", "scheduleCycle", "scheduleSheet", "details", "power"}
     assert not {field for field in set().union(_ANYWHERE, _ROOM_FIELDS, {"°", "a note", *("health " + name for name in _REPORT), *("fact " + name for name in (*_FACTS, *_FACT_SHAPES))}, *_HOME_FIELDS.values()) - apart if not seen[field]}
 
 

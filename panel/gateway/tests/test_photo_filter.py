@@ -119,6 +119,10 @@ def test_frame_projects_only_the_filter_name(state: str) -> None:
     assert model["frame"] == {
         "label": "Photo frame", "group": "photos", "kind": "sensor", "state": state,
         "attributes": {}, "photoFilter": "Beach Days",
+        "said": {
+            "title": "Beach Days", "value": state.capitalize(), "detail": "Filter on display",
+            "tone": "on" if state == "playing" else "idle",
+        },
     }
     text = repr(model)
     for private in ("frame.jpg", "/local", "gen-0000", "cache_bust", "interval_seconds", "Synthetic Photo Frame"):

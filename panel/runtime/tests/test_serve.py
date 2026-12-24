@@ -348,6 +348,7 @@ def test_activated_browser_uses_read_only_gateway_over_loopback(
                         "group": "weather",
                         "kind": "sensor",
                         "label": "Temperature",
+                        "said": {"detail": "", "tone": "idle", "value": "21°C"},
                         "state": "21",
                     }
                 }

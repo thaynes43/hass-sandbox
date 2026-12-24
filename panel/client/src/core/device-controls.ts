@@ -1,4 +1,4 @@
-import { brightnessPercent, type Entry } from './view-model.ts'
+import { levelOf, type Entry } from './view-model.ts'
 import type { SessionState } from './session.ts'
 import { bindGrants, playerReady, type Handle, type Playback, type Send } from './device-grants.ts'
 
@@ -76,16 +76,9 @@ export function entryButtons(controls: DeviceControls | undefined, entry: Entry)
   return { buttons, next: buttons.find(b => b.action?.enabled), feedback, busy }
 }
 
-function levelOf(entry: Entry): number | null {
-  if (entry.details?.plain) return null // a light that is only switched
-  if (entry.state === 'off') return 0
-  if (entry.state !== 'on') return null
-  const lamp = entry.kind === 'light'
-  const value = lamp ? entry.attributes.brightness : entry.attributes.percentage
-  const max = lamp ? 255 : 100
-  return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= max
-    ? (lamp ? brightnessPercent(value) : value) : null
-}
+/** What a control starts from, so only a whole number counts. A light that is only switched has none. */
+const levelNow = (entry: Entry) => entry.details?.plain ? null : entry.state === 'off' ? 0 :
+  entry.state === 'on' && Number.isInteger(entry.attributes[entry.kind === 'light' ? 'brightness' : 'percentage']) && levelOf(entry) || null
 
 /**
  * What has a volume to show. A TV on an HDMI input says `on`. A speaker buffers between two
@@ -94,12 +87,6 @@ function levelOf(entry: Entry): number | null {
 const SOUNDS = /^(playing|paused|idle|on|buffering)$/
 /** It takes one step at a time and no level: a TV that plays through a sound bar. */
 const stepped = ({ details }: Entry) => !!details?.steps
-
-function volumeOf({ state, attributes }: Entry): number | null {
-  const value = attributes.volume_level
-  return SOUNDS.test(state ?? '') && typeof value === 'number' && value >= 0 && value <= 1
-    ? Math.round(value * 100) : null
-}
 
 /** Mirror the gateway's finite set of fan speeds, rounded down to whole percents. */
 function fanLevels(step: unknown): number[] | undefined {
@@ -203,7 +190,7 @@ export function bindRoom(viewId: string, send: Send, steppedFans = false) {
         return { enabled, pending, note, invoke: () => a.submit({ on: entry.state !== 'on' }) }
       },
       level(entry) {
-        const value = levelOf(entry)
+        const value = levelNow(entry)
         const a = handle(entry, 'level', value !== null)
         if (!a || value === null) return
         const stepped = steppedFans && entry.kind === 'fan'
@@ -216,7 +203,7 @@ export function bindRoom(viewId: string, send: Send, steppedFans = false) {
         } }
       },
       volume(entry) {
-        const value = stepped(entry) ? null : volumeOf(entry)
+        const value = !stepped(entry) && SOUNDS.test(entry.state ?? '') && typeof entry.attributes.volume_level === 'number' ? levelOf(entry) : null
         const a = handle(entry, 'volume', value !== null && entry.state !== 'buffering')
         if (!a || value === null) return
         const { enabled, pending, note } = a

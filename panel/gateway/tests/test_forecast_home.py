@@ -6,7 +6,7 @@ import asyncio
 import json
 import logging
 import random
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 import pytest
@@ -80,6 +80,18 @@ async def test_home_forecast_uses_only_the_approved_feature_and_bounded_fields()
                 {"date": f"2026-12-{n:02d}", "condition": "rainy", "high": 12, "low": 3, "precipitation": 40}
                 for n in range(1, MAX_DAYS + 1)
             ],
+            "said": {"value": "21°", "detail": "Sunny", "tone": "idle"},
+            "sky": {
+                "value": "21°", "condition": "Sunny", "detail": "", "icon": "weather", "at": 21,
+                "days": [
+                    {
+                        "date": f"2026-12-{n:02d}", "short": f"{date(2026, 12, n):%a}", "name": f"{date(2026, 12, n):%A}", "monthDay": f"Dec {n}",
+                        "condition": "Rainy", "icon": "weather-rainy", "high": "12°", "low": "3°", "range": [3, 12], "precipitation": "40%",
+                        "said": "Rainy, high 12°, low 3°, 40% chance of precipitation",
+                    }
+                    for n in range(1, MAX_DAYS + 1)
+                ],
+            },
         }
         assert model["item_002"]["attributes"] == {}
         messages = home.drain()
@@ -101,6 +113,8 @@ async def test_missing_or_unsupported_forecast_keeps_current_weather(unsupported
         assert snapshot["model"]["item_001"] == {
             "label": "Reading", "group": "weather", "kind": "weather", "state": "sunny",
             "attributes": {"temperature": 21},
+            "said": {"value": "21°", "detail": "Sunny", "tone": "idle"},
+            "sky": {"value": "21°", "condition": "Sunny", "detail": "", "icon": "weather", "at": 21, "days": []},
         }
         assert h.gateway.upstream.forecasts == {}
 
@@ -280,6 +294,10 @@ async def test_home_weather_carries_amounts_wind_hours_night_and_credit_in_words
             ("6 PM", "partlycloudy-night", None), ("Wed 12 AM", "cloudy", None), ("6 AM", "clear-night", None), ("7 AM", "sunny", None),
             ("9 AM", "rainy", "0.05 in"), ("5 PM", "partlycloudy-night", "35%"),
         ]
+        assert [row["icon"] for row in weather["more"]["hours"][:3]] == ["weather-partlycloudy-night", "weather-cloudy", "moon"]
+        assert [weather["sky"][key] for key in ("condition", "icon")] == ["Clear night", "moon"]
+        assert [row.get("precipitation") for row in weather["sky"]["days"]] == [None, "0.6 in", None, None]
+        assert weather["sky"]["days"][0]["dark"]["icon"] == "weather-partlycloudy-night"
         sent = json.dumps(home.drain())
         for private in ("30.428", "azimuth", "sun.sun", "Norwegian", "wind_speed", "next_rising"):
             assert private not in sent

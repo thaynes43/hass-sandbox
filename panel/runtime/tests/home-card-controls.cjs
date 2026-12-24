@@ -1861,3 +1861,4 @@ async function homeCards(wall, spectator, send) {
 }
 
 module.exports = { checkCard, chime, flickCloses, flickKeeps, homeCards, musicRoot, speaker, swipeUp }
+if (require.main === module) throw new Error('This file checks nothing by itself. Run: node panel/runtime/tests/connected-controls.cjs home')
