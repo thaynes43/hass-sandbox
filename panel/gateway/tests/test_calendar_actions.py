@@ -12,7 +12,7 @@ from typing import Any, ClassVar, cast
 import pytest
 
 from panel_gateway import calendar_actions
-from panel_gateway.calendar_actions import SERVICES, _handle, _window
+from panel_gateway.calendar_actions import SERVICES, _asked, _handle
 from panel_gateway.calendar_feed import CalendarFetchError
 from panel_gateway.card_context import CardContext
 from panel_gateway.room_power import item_key
@@ -279,7 +279,7 @@ def test_no_direct_ids_or_unconfirmed_delete(patch: dict[str, Any]) -> None:
 
 
 @pytest.mark.parametrize("patch", [
-    {"title": None}, {"title": ""}, {"title": "x" * 121}, {"notes": "x" * 1001}, {"title": "  "},
+    {"title": None}, {"title": ""}, {"title": "x" * 1025}, {"notes": "x" * 8193}, {"title": "  "},
     {"location": "https://example.test"}, {"rrule": "FREQ=DAILY"}, {"start": "2026-03-07T08:00"},
     {"end": "2026-03-08"}, {"start": "2026-03-08T02:30", "end": "2026-03-08T03:30"},
     {"start": "2026-11-01T01:30", "end": "2026-11-01T03:30"},
@@ -526,18 +526,18 @@ def test_every_event_comes_with_its_words(start: str, end: str, day: str, when: 
     ("2026-08-31", "2026-07-26", "2026-09-06"), ("2028-02-29", "2028-01-30", "2028-03-05"),
 ])
 def test_first_read_is_the_month_in_whole_weeks(today: str, start: str, end: str) -> None:
-    window = _window({"op": "read"}, date.fromisoformat(today))
-    assert window == (date.fromisoformat(start), date.fromisoformat(end))
+    view, window = _asked({"op": "read"}, date.fromisoformat(today))
+    assert view == "month" and window == (date.fromisoformat(start), date.fromisoformat(end))
     assert (window[1] - window[0]).days % 7 == 0 and (window[1] - window[0]).days <= 42
 
 
 def test_a_busy_calendar_loses_its_longest_notes_before_its_events() -> None:
-    long = {**ROW, "description": "Made-up line\n" * 70}
-    ctx = Context(*({**long, "uid": f"event-{n}"} for n in range(60)), {**ROW, "uid": "short", "description": "Made-up line"})
+    long = {**ROW, "description": "Made-up line\n" * 600}
+    ctx = Context(*({**long, "uid": f"event-{n}"} for n in range(20)), {**ROW, "uid": "short", "description": "Made-up line"})
     view = ctx.run(op="read")["calendars"][0]
-    assert view["available"] and len(view["events"]) == 61 and len(json.dumps(view)) <= 40_000
+    assert view["available"] and len(view["events"]) == 21 and len(json.dumps(view)) <= 100_000
     notes = Counter(event["notes"][:12] for event in view["events"])
-    assert notes["[not shown]"] > 20 and notes["Made-up line"] > 1
+    assert notes["[not shown]"] > 5 and notes["Made-up line"] > 5
     assert view["events"][-1]["notes"] == "Made-up line"
     # Notes that did not fit are not lost by an edit of the title.
     hidden = view["events"][0]
@@ -557,8 +557,6 @@ def test_place_and_notes_keep_their_lines_and_lose_only_unsafe_ones() -> None:
         "Step one", "", "TA › pH › Hardness", "[not shown]", "[not shown]", "[not shown]", ("Long line. " * 20).strip(),
     ]
     assert event["edit"] and event["remove"]
-    long = Context({**ROW, "description": "word " * 400}).run(op="read")["calendars"][0]["events"][0]["notes"]
-    assert len(long) <= 1000 and long.endswith("word…")
 
 
 @pytest.mark.parametrize(("rule", "words"), [
@@ -674,7 +672,7 @@ def test_an_unseen_event_can_be_sent_again_once_ha_has_polled_google() -> None:
 def test_a_change_ha_refused_is_not_awaited_and_may_be_sent_again(name: str) -> None:
     ctx, request = changing(name, 0)
     ctx.reply = {"id": 1, "type": "result", "success": False, "error": {"code": "failed", "message": "private"}}
-    with pytest.raises(ValueError, match="^unavailable$"):
+    with pytest.raises(ValueError, match="^refused$"):
         ctx.run(**request)
     assert ctx.calls[-1][0] != "GET" and not ctx.sent and ctx.took < 0.2
     ctx.reply = None

@@ -23,6 +23,7 @@ from itertools import islice
 from types import ModuleType
 from typing import Any, Protocol, TypeGuard
 
+from panel_gateway import calendar_layout as sheet
 from panel_gateway import calendar_rules as rules
 from panel_gateway.calendar_feed import HOME_ZONE, CalendarFetcher, CalendarFetchError
 from panel_gateway.card_context import Refused
@@ -91,8 +92,7 @@ def for_home(entities: Iterable[str], fetcher: CalendarFetcher | None) -> Module
     async def read_view(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
         if fetcher is None:
             raise ValueError("unavailable")
-        today = datetime.fromtimestamp(ctx.now, HOME_ZONE).date()
-        return await _read(ctx, today, body, sources, fetcher, viewer=True)
+        return await _read(ctx, datetime.fromtimestamp(ctx.now, HOME_ZONE), body, sources, fetcher, viewer=True)
 
     module = ModuleType(__name__)
     targets = frozenset(target for _, target in sources.values())
@@ -111,8 +111,10 @@ _LOCAL = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}")
 _AWARE = re.compile(_LOCAL.pattern + r"(?::[0-9]{2}(?:\.[0-9]{1,6})?)?(?:Z|[+-][0-9]{2}:[0-5][0-9])")
 _WINDOW = frozenset({"start", "end"})
 _TEXT = {"title": "summary", "location": "location", "notes": "description"}
-# Longest text shown for reading. What can be written stays at the title limit.
-_SHOWN = {"location": 240, "notes": 1000}
+# A cap of the panel on what it saves; Google's API reference names no maximum. A longer text that is already there
+# is shown whole, and it stays as it is unless someone changes that text.
+_CAP = {"title": 1024, "location": 1024, "notes": 8192}
+_WHOLE = 65_536
 # What a change to a repeating event takes: the choice, what a deletion does, its button, and what an edit does.
 _SCOPES = (
     ("one", "Only this one", "Deletes this date only. The others stay.", "Delete this one", "Changes this date only."),
@@ -133,6 +135,7 @@ _SAID = {
     "conflict": "Not changed. This event has changed in the meantime. Go back and open it again.",
     "rejected": "Not saved. The calendar does not allow this.",
     "unavailable": "Not saved. The calendar does not answer. Try again.",
+    "refused": "Not saved. The calendar did not take it.",
     "unconfirmed": "Not confirmed. Check the calendar, then try again.",
 }
 
@@ -145,8 +148,7 @@ class _Told(ValueError):
         self.text = text
 
 
-_MAX_DAYS = 42
-_MAX_VIEW = 40_000
+_MAX_VIEW = 100_000
 # Stands for a text that a page did not get. An edit that sends it back changes nothing there.
 _HIDDEN = "[not shown]"
 _ONE = timedelta(days=1)
@@ -168,16 +170,32 @@ def _day(value: object) -> date:
     raise ValueError("rejected")
 
 
+def _reachable(window: Window, today: date) -> bool:
+    return 1 <= (window[1] - window[0]).days <= sheet.MAX_DAYS and (today - window[0]).days <= 730 and (window[1] - today).days <= 731
+
+
 def _window(body: dict[str, Any], today: date) -> Window:
-    if body == {"op": "read"}:
-        # The month in whole weeks from Sunday, as the client's own months.
-        first = today.replace(day=1)
-        end = (first + timedelta(days=32)).replace(day=1)
-        return first - timedelta(days=first.isoweekday() % 7), end + timedelta(days=-end.isoweekday() % 7)
-    start, end = _day(body["start"]), _day(body["end"])
-    if not 1 <= (end - start).days <= _MAX_DAYS or (today - start).days > 730 or (end - today).days > 731:
+    window = _day(body["start"]), _day(body["end"])
+    if not _reachable(window, today):
         raise ValueError("rejected")
-    return start, end
+    return window
+
+
+def _asked(body: dict[str, Any], today: date) -> tuple[str, Window | None]:
+    """The view and its dates, or none when they are too far away or too many. Without a word it is this month."""
+    if body.keys() == {"op", "start", "end"}:
+        return "dates", _window(body, today)
+    view, go, hidden = body.get("view", "month"), body.get("go", 0), body.get("hidden", [])
+    if (
+        not body.keys() <= {"op", "view", "at", "last", "go", "hidden"} or view not in sheet.VIEWS or ("last" in body) != (view == "dates")
+        or type(go) is not int or abs(go) > 1 or not isinstance(hidden, list) or not all(isinstance(name, str) for name in hidden)
+    ):
+        raise ValueError("rejected")
+    at, last = _day(body["at"]) if "at" in body else today, _day(body["last"]) if "last" in body else None
+    with suppress(ValueError, OverflowError):
+        if _reachable(window := sheet.window(view, at, go, last), today):
+            return view, window
+    return view, None
 
 
 def _midnight(day: date) -> datetime:
@@ -238,7 +256,7 @@ class _Event:
 
     @property
     def display_title(self) -> str:
-        return self.fields["title"] or calendar_display_title(self.raw.get("summary")) or ""
+        return self.fields["title"] or calendar_display_title(self.raw.get("summary"), _WHOLE) or ""
 
     @property
     def day(self) -> date:
@@ -253,7 +271,7 @@ class _Event:
         """Text for reading. It is never written back: what nobody changed keeps what Home Assistant holds."""
         return {
             "title": self.display_title,
-            **{key: self.fields[key] or calendar_display_text(self.raw.get(_TEXT[key]), limit) for key, limit in _SHOWN.items()},
+            **{key: self.fields[key] or calendar_display_text(self.raw.get(_TEXT[key]), _WHOLE) for key in ("location", "notes")},
         }
 
     def moments(self) -> tuple[object, ...]:
@@ -305,7 +323,7 @@ def _event(raw: dict[str, Any], window: Window) -> _Event | None:
     # valid out-of-range entries without hiding the entire calendar.
     if start >= _midnight(window[1]) or (end <= _midnight(window[0]) and start < _midnight(window[0])):
         return None
-    fields = {key: calendar_title(raw.get(name)) or "" for key, name in _TEXT.items()}
+    fields = {key: calendar_title(raw.get(name), _WHOLE) or "" for key, name in _TEXT.items()}
     for key, point in (("start", start), ("end", end)):
         fields[key] = point.date().isoformat() if day else point.isoformat()
     recurring = any(raw.get(key) is not None for key in (
@@ -386,21 +404,24 @@ def _viewer_projection(source: str, events: list[_Event]) -> dict[str, Any]:
 
 
 async def _read(
-    ctx: CardContext, today: date, body: dict[str, Any], sources: Sources, fetcher: CalendarFetcher, *, viewer: bool,
+    ctx: CardContext, now: datetime, body: dict[str, Any], sources: Sources, fetcher: CalendarFetcher, *, viewer: bool,
 ) -> dict[str, Any]:
-    if body.get("op") != "read" or body.keys() not in ({"op"}, {"op", "start", "end"}):
+    if body.get("op") != "read":
         raise ValueError("rejected")
-    window = _window(body, today)
+    today = now.date()
+    view, window = _asked(body, today)
+    if window is None:
+        return {"text": f"Choose 1 to {sheet.MAX_DAYS} days within two years of today."}
     calendars = []
     for source, (label, target) in sources.items():
         if target not in ctx.entities:
             continue
         try:
             events = await _fetch(ctx, fetcher, target, window)
-            view = _viewer_projection(source, events) if viewer else _project(source, window, events, _features(ctx, target))
+            shown = _viewer_projection(source, events) if viewer else _project(source, window, events, _features(ctx, target))
             # A very busy calendar loses its longest notes before it loses its events.
-            over = len(json.dumps(view)) - _MAX_VIEW
-            for event in sorted(view["events"], key=lambda row: len(row["notes"]), reverse=True):
+            over = len(json.dumps(shown)) - _MAX_VIEW
+            for event in sorted(shown["events"], key=lambda row: len(row["notes"]), reverse=True):
                 if over <= 0:
                     break
                 over -= len(json.dumps(event["notes"])) - len(json.dumps(_HIDDEN))
@@ -409,13 +430,14 @@ async def _read(
             if over > 0:
                 raise ValueError("unavailable")
         except ValueError:
-            view = {"available": False, "create": False, "events": [], "revision": None}
-        calendars.append({"source": source, "label": label, **view})
+            shown = {"available": False, "create": False, "events": [], "revision": None}
+        calendars.append({"source": source, "label": label, **shown})
     if not ctx.valid() or not any(row["available"] for row in calendars):
         raise ValueError("unavailable")
     into = [(row["source"], row["label"]) for row in calendars if row["create"]]
     return {
         "start": str(window[0]), "end": str(window[1]), "today": str(today), "calendars": calendars,
+        **sheet.layout(view, window, calendars, now, body.get("hidden", ())),
         **({} if viewer else {**_CHOICES, "into": into}),
     }
 
@@ -450,32 +472,30 @@ class _Draft:
 
 def _words(key: str, value: object, base: _Event | None) -> str:
     """One text of the form. What nobody changed stays exactly as Home Assistant holds it."""
-    if not isinstance(value, str) or len(value) > 8192:
-        raise ValueError("rejected")
+    if not isinstance(value, str):
+        raise ValueError("rejected")  # noqa: TRY004 - fixed card error contract
     text, held = _plain(value), str(base.raw.get(_TEXT[key]) or "") if base else ""
     if base is not None and text in (base.shown()[key].strip(), _HIDDEN):
         return held
+    limit = _CAP[key]
     if key == "title":
         if not text:
             raise _Told("Enter a title.")
-        if calendar_title(text) != text:
-            raise _Told("Not saved. Use at most 120 plain characters for the title, without links.")
+        if calendar_title(text, limit) != text:
+            raise _Told(f"Not saved. Use at most {limit} plain characters for the title, without links.")
         return text
-    limit = _SHOWN[key]
-    if text and len(calendar_display_text(held, 8192)) > limit:
-        raise _Told(f"Not saved. The {key} are longer than this display shows. Leave them as they are, or clear them.")
+    if len(text) > limit:
+        raise _Told(f"Not saved. The {key} can have {limit} characters.")
     # Line by line, so that a link that is not shown survives a change next to it.
     lines, kept = [], defaultdict[str, list[str]](list)
     for line in held.splitlines():
-        kept[calendar_display_text(line, 8192)].append(line)
+        kept[calendar_display_text(line, _WHOLE)].append(line)
     if text.split("\n").count(_HIDDEN) not in (0, len(kept[_HIDDEN])):
         raise _Told("Not saved. Keep every line that says “[not shown]”, or remove all of them.")
     for line in text.split("\n"):
-        if not kept[line] and calendar_display_text(line, 8192) == _HIDDEN:
+        if not kept[line] and calendar_display_text(line, _WHOLE) == _HIDDEN:
             raise _Told(f"Not saved. This display cannot save links or codes in the {key}.")
-        lines.append(kept[line].pop(0) if kept[line] else calendar_display_text(line, 8192))
-    if len(text) > limit:
-        raise _Told(f"Not saved. The {key} can have {limit} characters.")
+        lines.append(kept[line].pop(0) if kept[line] else calendar_display_text(line, _WHOLE))
     return "\n".join(lines).strip()
 
 
@@ -544,7 +564,7 @@ async def _acknowledged(command: Awaitable[Any]) -> bool:
     except Refused as exc:
         # An unexpected error can follow a finished write. It answers nothing, as silence does.
         if exc.code not in (None, "unknown_error"):
-            raise ValueError("unavailable") from None
+            raise ValueError("refused") from None
         return False
     except ValueError as exc:
         # Any other error came before the write.
@@ -849,9 +869,10 @@ async def _handle(
         raise ValueError("unavailable")
     if not isinstance(body, dict) or not isinstance(op := body.get("op"), str):
         raise ValueError("rejected")  # noqa: TRY004 - fixed card error contract
-    today = datetime.fromtimestamp(ctx.now, HOME_ZONE).date()
+    now = datetime.fromtimestamp(ctx.now, HOME_ZONE)
+    today = now.date()
     if op == "read":
-        return await _read(ctx, today, body, sources, fetcher, viewer=False)
+        return await _read(ctx, now, body, sources, fetcher, viewer=False)
 
     if op in _ASKED and _earlier(body):
         body = _as_form(body)

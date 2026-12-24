@@ -221,7 +221,9 @@ def test_a_new_series_goes_out_once_with_its_rule(form: dict[str, Any], rule: st
     ({"title": " "}, "Enter a title."),
     ({"title": "See https://example.test"}, "without links"),
     ({"notes": "x\nhttps://example.test"}, "cannot save links or codes in the notes"),
-    ({"location": "x" * 241}, "can have 240 characters"),
+    ({"location": "x" * 1025}, "can have 1024 characters"),
+    ({"notes": "x\n" * 4097}, "can have 8192 characters"),
+    ({"title": "x" * 1025}, "at most 1024 plain characters"),
     ({"end": "2026-03-09"}, "end must come after the start"),
     ({"allDay": False, "from": "10:00", "to": "10:00"}, "end must come after the start"),
     ({"allDay": False, "from": "", "to": "10:00"}, "full dates and times"),
@@ -252,6 +254,10 @@ def test_words_reach_the_display_and_an_earlier_client_still_gets_its_codes(monk
     module = calendar_actions.for_home([TARGET], calendar)
     body = calendar.ask("create", title="")
     assert asyncio.run(module.handle(calendar.card, body)) == {"confirmed": False, "text": "Enter a title."}
+    calendar.refuse = {"call_service"}
+    refused = asyncio.run(module.handle(calendar.card, calendar.ask("create", title="Party", notes="x" * 8192)))
+    assert refused == {"confirmed": False, "text": "Not saved. The calendar did not take it."}
+    calendar.refuse = set()
     page = asyncio.run(module.handle(calendar.card, {"op": "read"}))
     earlier = {"op": "create", "source": "family", **MONTH, "revision": page["calendars"][0]["revision"],
                "event": {"title": "", "location": "", "notes": "", "start": "2026-03-10", "end": "2026-03-11"}}
@@ -556,11 +562,28 @@ def test_a_finished_change_leaves_the_second_try_of_another_display_alone() -> N
 
 @pytest.mark.parametrize("flags", [GOOGLE, LOCAL])
 @pytest.mark.parametrize("scope", ["one", "all"])
-def test_very_long_notes_stay_when_something_else_changes(scope: str, flags: int) -> None:
+def test_very_long_texts_stay_whole_when_something_else_changes(scope: str, flags: int) -> None:
     calendar = weekly(flags)
-    notes = calendar.kept[TARGET]["class"]["description"] = "Bring a towel\n" * 800
-    calendar.done("edit", "2026-03-17", scope=scope, to="19:00")
-    assert {row["description"].strip() for row in calendar.rows()} == {notes.strip()} and len(notes) > 8192
+    held = {"summary": "Swim class " * 120, "location": "Long road " * 120, "description": "Bring a towel\n" * 800}
+    calendar.kept[TARGET]["class"].update(held)
+    shown = calendar.run(op="read", **MONTH)["calendars"][0]["events"][0]
+    assert [shown[key] for key in ("title", "location", "notes")] == [text.strip() for text in held.values()], "a long text is there to read"
+    # Only a change of the long text itself is refused, with its reason. The others can still change.
+    for key, cap in (("title", 1024), ("location", 1024), ("notes", 8192)):
+        with pytest.raises(calendar_actions._Told) as info:
+            calendar.run(**calendar.ask("edit", "2026-03-17", of=shown["title"], scope=scope, **{key: shown[key] + "!"}))
+        assert str(cap) in info.value.text and not calendar.calls
+    calendar.done("edit", "2026-03-17", of=shown["title"], scope=scope, to="19:00")
+    for key, text in held.items():
+        assert {row[key].strip() for row in calendar.rows()} == {text.strip()}
+
+
+def test_texts_as_long_as_the_calendar_takes_are_saved_whole_and_come_back_whole() -> None:
+    calendar = Calendar(LOCAL)
+    texts = {"title": "t" * 1024, "location": "p" * 1024, "notes": "Bring a towel\n" * 580 + "The end."}
+    calendar.done("create", **texts)
+    row = next(event for event in calendar.run(op="read", **MONTH)["calendars"][0]["events"])
+    assert {key: row[key] for key in texts} == texts and 8000 < len(texts["notes"]) <= 8192
 
 
 def test_moving_an_event_to_another_calendar() -> None:
@@ -582,7 +605,7 @@ def test_copying_an_event_into_two_calendars_and_one_of_them_fails() -> None:
     calendar.refuse = {"call_service"}
     body = calendar.ask("create", title="Party", into=["family", "maintenance"])
     assert calendar.run(**body) == {"confirmed": False}
-    assert calendar.said == " ".join(f"{label}: Not saved. The calendar does not answer. Try again." for label in ("Family", "Hot tub"))
+    assert calendar.said == " ".join(f"{label}: Not saved. The calendar did not take it." for label in ("Family", "Hot tub"))
 
 
 def test_a_title_with_other_separators_is_kept_unless_someone_changes_it() -> None:
@@ -605,9 +628,8 @@ def test_notes_can_change_next_to_a_link_that_is_not_shown(notes: str, saved: st
 
 @pytest.mark.parametrize(("held", "notes", "words"), [
     ("https://example.test/a\nhttps://example.test/b", "[not shown]\nMore", "Keep every line"),
-    ("word " * 300, "Something else", "longer than this display shows"),
 ])
-def test_notes_that_are_not_shown_in_full_are_never_cut_by_a_change(held: str, notes: str, words: str) -> None:
+def test_lines_that_are_not_shown_are_never_lost_by_a_change(held: str, notes: str, words: str) -> None:
     calendar = Calendar(LOCAL)
     calendar.add("party", "2026-03-12", "2026-03-13", "Party", description=held)
     with pytest.raises(calendar_actions._Told) as info:

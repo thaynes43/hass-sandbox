@@ -1,0 +1,205 @@
+"""Where the calendar sheet puts days and events. All events are made up."""
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from typing import Any
+
+import pytest
+
+from panel_gateway.calendar_feed import HOME_ZONE
+from panel_gateway.calendar_layout import MAX_DAYS, layout, window
+from tests.test_calendar_actions import MONTH, ROW, Context
+
+NOON = datetime(2026, 3, 11, 12, 0, tzinfo=HOME_ZONE)
+WEEK = date(2026, 3, 8), date(2026, 3, 15)
+
+
+def event(title: str, start: str, end: str, rank: int = 1) -> dict[str, Any]:
+    whole = len(start) == 10
+    return {"title": title, "start": start, "end": end, "rank": 0 if whole else rank, "times": ("", "") if whole else ("from", "until")}
+
+
+def at(day: int, clock: str) -> str:
+    return datetime.fromisoformat(f"2026-03-{day:02}T{clock}").replace(tzinfo=HOME_ZONE).isoformat()
+
+
+def week(*events: dict[str, Any], hidden: tuple[str, ...] = (), now: datetime = NOON, other: tuple[dict[str, Any], ...] = ()) -> dict[str, Any]:
+    return layout("week", WEEK, [{"source": "family", "events": events}, {"source": "tub", "events": other}], now, hidden)
+
+
+def sides(row: list[Any]) -> list[float]:
+    return [float(side.rstrip("%")) for side in row[3].split(" ")]
+
+
+def test_months_and_weeks_follow_each_other_without_a_gap_or_a_repeat() -> None:
+    for view in ("month", "list", "week"):
+        day = date(2025, 12, 24)
+        for _ in range(60):
+            first, end = window(view, day)
+            assert first <= day < end and (end - first).days <= MAX_DAYS
+            if view != "list":
+                assert first.isoweekday() == end.isoweekday() == 7
+            page = layout(view, (first, end), [], NOON)
+            assert [row["date"] for row in page["days"]] == [str(first + timedelta(n)) for n in range((end - first).days)]
+            after = window(view, date.fromisoformat(page["at"]), 1)
+            before = layout(view, after, [], NOON)
+            assert window(view, date.fromisoformat(before["at"]), -1) == (first, end)
+            assert after[0] == end if view != "month" else after[0] <= end
+            day = date.fromisoformat(before["at"])
+
+
+@pytest.mark.parametrize(("view", "day", "last", "label", "days"), [
+    ("month", "2026-03-31", None, "March 2026", 35), ("month", "2028-02-29", None, "February 2028", 35),
+    ("list", "2028-02-29", None, "February 2028", 29),
+    ("week", "2026-03-11", None, "Mar 8 – 14, 2026", 7), ("week", "2026-12-30", None, "Dec 27 – Jan 2, 2027", 7),
+    ("dates", "2026-10-29", "2026-11-04", "Thu, Oct 29, 2026 – Wed, Nov 4, 2026", 7),
+    ("dates", "2028-02-29", "2028-02-29", "Tue, Feb 29, 2028", 1),
+])
+def test_each_view_has_its_dates_and_their_name(view: str, day: str, last: str | None, label: str, days: int) -> None:
+    span = window(view, date.fromisoformat(day), 0, date.fromisoformat(last) if last else None)
+    page = layout(view, span, [], NOON)
+    assert (page["label"], len(page["days"]), page.get("last")) == (label, days, last)
+
+
+def test_only_a_month_dims_the_days_next_to_it() -> None:
+    page = layout("month", window("month", date(2026, 3, 1)), [], NOON)
+    assert [day["date"] for day in page["days"] if "out" in day] == ["2026-04-01", "2026-04-02", "2026-04-03", "2026-04-04"]
+    assert (page["days"][0]["name"], page["days"][0]["head"]) == ("Sun, Mar 1, 2026", ("Sun", "1"))
+    ranged = layout("dates", (date(2026, 3, 30), date(2026, 4, 2)), [], NOON)
+    assert [day["head"][1] for day in ranged["days"]] == ["3/30", "3/31", "4/1"] and not any("out" in day for day in ranged["days"])
+
+
+def test_a_new_event_and_another_view_start_at_today_or_at_what_is_shown() -> None:
+    here = week()
+    assert (here["fresh"], here["near"]) == ("2026-03-11", "2026-03-11")
+    # The last week of January that shows six days of February belongs to February.
+    away = layout("week", window("week", date(2027, 1, 31)), [], NOON)
+    assert (away["at"], away["fresh"], away["near"]) == ("2027-01-31", "2027-01-31", "2027-02-03")
+    month = layout("month", window("month", date(2027, 5, 9)), [], NOON)
+    assert (month["fresh"], month["near"], month["at"]) == ("2027-05-01",) * 3
+
+
+def test_a_day_lists_whole_days_first_and_leaves_out_the_day_an_event_ends_at_midnight() -> None:
+    page = week(
+        event("Late", at(9, "20:00"), at(10, "00:00")), event("Class", at(9, "09:00"), at(9, "10:00")), event("Trip", "2026-03-08", "2026-03-10"),
+        event("Moment", at(12, "00:00"), at(12, "00:00")), other=(event("Filters", at(9, "07:00"), at(9, "08:00"), rank=2),),
+    )
+    listed = [[row[:3] for row in day["rows"]] for day in page["days"]]
+    assert listed == [[[0, 2, ""]], [[0, 2, ""], [0, 1, "from"], [0, 0, "from"], [1, 0, "from"]], [], [], [[0, 3, "from"]], [], []]
+
+
+def test_a_night_away_names_its_start_and_its_end_and_stands_above_the_days_between() -> None:
+    page = week(event("Camp", at(9, "18:00"), at(12, "10:30")))
+    rows = [day["rows"] for day in page["days"]]
+    assert [row[0][2] for row in rows if row] == ["from", "", "", "until"]
+    assert [len(row[0]) for row in rows if row] == [5, 3, 3, 5], "a day it covers has no place over the hours"
+    # From six to midnight, and on the last day from the first hour on.
+    assert page["hours"][0][0] == "08:00" and page["hours"][-1] == ("23:00", "23:59", "11 PM")
+    assert sides(rows[1][0]) == [62.5, 0, 0, 0] and sides(rows[4][0]) == [0, 0, 84.38, 0]
+
+
+def test_the_week_shows_eight_to_nine_and_more_only_for_an_event_outside() -> None:
+    quiet = week(event("Class", at(9, "08:00"), at(9, "21:00")))
+    assert [quiet["hours"][n] for n in (0, 4, -1)] == [("08:00", "09:00", "8 AM"), ("12:00", "13:00", "12 PM"), ("20:00", "21:00", "8 PM")]
+    assert sides(quiet["days"][1]["rows"][0]) == [0, 0, 0, 0] and quiet["days"][1]["rows"][0][4] == 1
+    early = week(event("Flight", at(9, "05:50"), at(9, "07:10")), event("Show", at(10, "20:00"), at(10, "22:15")))
+    assert (early["hours"][0][2], early["hours"][-1][2]) == ("5 AM", "10 PM")
+    # What a display hides opens no hours and takes no width.
+    beside = event("Beside", at(9, "05:00"), at(9, "06:00"))
+    assert week(other=(beside,), hidden=("tub", "gone"))["hours"] == quiet["hours"]
+
+
+def test_events_at_one_time_share_the_width_and_never_cover_each_other() -> None:
+    page = week(
+        event("A", at(9, "09:00"), at(9, "11:00")), event("B", at(9, "10:00"), at(9, "12:00")), event("C", at(9, "11:00"), at(9, "13:00")),
+        event("D", at(9, "13:00"), at(9, "14:00")), event("E", at(9, "15:00"), at(9, "15:05")), event("F", at(9, "15:10"), at(9, "15:20")),
+    )
+    rows = {"ABCDEF"[row[1]]: sides(row) for row in page["days"][1]["rows"]}
+    # C takes the place that A leaves, and D has the whole width again.
+    assert [rows[name][3] for name in "ABCD"] == [0, 50, 0, 0] and [rows[name][1] for name in "ABCD"] == [50, 0, 50, 0]
+    # A short event is drawn for half an hour, so the next one moves aside.
+    assert (rows["E"][3], rows["F"][3]) == (0, 50)
+    boxes = list(rows.values())
+    for index, one in enumerate(boxes):
+        assert min(one) >= 0 and one[0] + one[2] < 100 and one[1] + one[3] < 100
+        for two in boxes[index + 1:]:
+            over = one[0] < 100 - two[2] and two[0] < 100 - one[2] and one[3] < 100 - two[1] and two[3] < 100 - one[1]
+            assert not over
+    hidden = week(event("A", at(9, "09:00"), at(9, "11:00")), other=(event("B", at(9, "09:00"), at(9, "11:00")),), hidden=("tub",))
+    alone, unseen = hidden["days"][1]["rows"]
+    assert sides(alone)[1::2] == [0, 0] and len(unseen) == 3
+
+
+def test_four_at_once_and_a_quarter_of_an_hour_all_keep_a_place_of_their_own() -> None:
+    page = week(*(event(name, at(9, f"1{n}:00"), at(9, "15:00")) for n, name in enumerate("ABCD")), event("Pill", at(9, "15:00"), at(9, "15:15")))
+    rows = sorted(page["days"][1]["rows"], key=lambda row: row[1])
+    assert [sides(row)[3] for row in rows] == [0, 25, 50, 75, 0] and [sides(row)[1] for row in rows] == [75, 50, 25, 0, 0]
+    # A quarter of an hour is drawn as half an hour, a line of text.
+    assert rows[4][4] == round(0.5 / 13, 3) and rows[0][4] == round(5 / 13, 3)
+
+
+def test_a_night_event_stays_whole_at_the_edge_of_the_week() -> None:
+    page = week(event("Night shift", at(9, "22:00"), at(10, "06:00")), event("Early", at(12, "00:05"), at(12, "00:10")))
+    assert (page["hours"][0][0], page["hours"][-1][0]) == ("00:00", "23:00")
+    shift = week(event("Night shift", at(9, "22:00"), at(10, "06:00")))
+    # Its rest on the next morning does not open eight more hours for every day. It stands at the first one.
+    assert shift["hours"][0][0] == "08:00" and sides(shift["days"][2]["rows"][0])[0] == 0 and shift["days"][2]["rows"][0][4] == round(0.5 / 16, 3)
+
+
+def test_the_line_of_now_is_there_only_within_the_hours_of_this_week() -> None:
+    assert week()["now"] == "30.8%"
+    assert week(now=NOON.replace(hour=8))["now"] == "0%" and "now" not in week(now=NOON.replace(hour=7, minute=59))
+    assert "now" not in week(now=NOON.replace(hour=22)) and "now" not in week(now=NOON + timedelta(days=7))
+    assert "now" not in layout("month", window("month", NOON.date()), [], NOON)
+
+
+def test_the_hours_follow_the_clock_of_the_house_when_it_changes() -> None:
+    # Sunday March 8, 2026: from 1:30 to 3:30 by the clock is one hour.
+    page = week(event("Train", "2026-03-08T06:30:00+00:00", "2026-03-08T07:30:00+00:00"))
+    assert page["hours"][0][0] == "01:00" and page["days"][0]["rows"][0][4] == round(2 / 20, 3)
+    # Sunday November 1, 2026: the hour from one to two comes twice, so half past midnight to half past one is two hours.
+    span = window("week", date(2026, 11, 1))
+    for start, end in (("2026-11-01T04:30:00+00:00", "2026-11-01T06:30:00+00:00"), ("2026-11-01T17:00:00+00:00", "2026-11-01T18:00:00+00:00")):
+        rows = layout("week", span, [{"source": "family", "events": [event("Long hour", start, end)]}], NOON)
+        assert len(rows["days"][0]["rows"]) == 1 and rows["days"][0]["rows"][0][4] == round(1 / len(rows["hours"]), 3)
+    assert sides(rows["days"][0]["rows"][0])[0] == round(4 / 13 * 100, 2), "noon is noon"
+
+
+def test_a_read_answers_with_the_view_it_was_asked_for() -> None:
+    ctx = Context({**ROW, "start": "2026-03-10T09:00:00-04:00", "end": "2026-03-10T10:00:00-04:00"})
+    month = ctx.run(op="read")
+    assert (month["view"], month["start"], month["end"], month["label"]) == ("month", *MONTH.values(), "March 2026")
+    page = ctx.run(op="read", view="week", at="2026-03-10", hidden=["", "tub"])
+    assert (page["start"], page["end"], page["label"]) == ("2026-03-08", "2026-03-15", "Mar 8 – 14, 2026")
+    assert page["days"][2]["rows"] == [[0, 0, "9am", "7.69% 0% 84.62% 0%", 0.077]]
+    assert "hours" not in month and "now" not in page
+    following = ctx.run(op="read", view="week", at=page["at"], go=1)
+    assert following["start"] == page["end"]
+    ranged = ctx.run(op="read", view="dates", at="2026-03-10", last="2026-03-12", go=-1)
+    assert (ranged["at"], ranged["last"]) == ("2026-03-07", "2026-03-09")
+    # The dates that a page names are what a change sends back, so they can be read again as they are.
+    assert ctx.run(op="read", start=page["start"], end=page["end"])["calendars"] == page["calendars"]
+
+
+@pytest.mark.parametrize("asked", [
+    {"view": "dates", "at": "2026-03-02", "last": "2026-03-01"}, {"view": "dates", "at": "2026-03-01", "last": "2026-04-12"},
+    {"view": "dates", "at": "0001-01-01", "last": "0001-01-02"}, {"view": "dates", "at": "9999-12-31", "last": "9999-12-31"},
+    {"view": "week", "at": "9999-12-31"}, {"view": "week", "at": "0001-01-01"}, {"at": "2028-05-01"}, {"view": "list", "at": "9999-12-31"},
+    {"at": "2024-04-01", "go": -1},
+])
+def test_dates_out_of_reach_are_told_and_not_read(asked: dict[str, Any]) -> None:
+    ctx = Context()
+    assert not ctx.run(op="read", **asked) and ctx.said == "Choose 1 to 42 days within two years of today."
+    assert not ctx.calls
+
+
+@pytest.mark.parametrize("asked", [
+    {"view": "year"}, {"view": []}, {"view": "dates"}, {"view": "month", "last": "2026-03-01"}, {"at": "2026-02-30"}, {"at": ""}, {"at": None},
+    {"go": 2}, {"go": True}, {"go": 1.0}, {"hidden": "tub"}, {"hidden": [1]}, {"start": "2026-03-01"},
+    {**MONTH, "view": "month"}, {"source": "family"},
+])
+def test_other_words_are_refused(asked: dict[str, Any]) -> None:
+    ctx = Context()
+    with pytest.raises(ValueError, match="^rejected$"):
+        ctx.run(op="read", **asked)
+    assert not ctx.calls
