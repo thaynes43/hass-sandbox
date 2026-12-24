@@ -36,6 +36,9 @@ function observe(page, origin) {
   })
   return {
     requests, failed, responses, snapshots, leaked,
+    // To compare, take these and never the requests. A comparison that fails prints what it got, and a request leads
+    // to its page and the whole browser: that took more than 20 GB of memory.
+    paths: () => requests.map(({ path }) => path),
     reads: () => requests.filter(({ path }) => path !== cameraPath),
     demand: (response) => response.url() === origin + cameraPath && response.request().method() === 'POST',
   }
@@ -48,7 +51,7 @@ async function land(display, trace) {
   const snapshot = await until(() => trace.snapshots.find((msg) => msg.viewId === 'home'), 'no live Home epoch')
   assert.ok(Number.isSafeInteger(snapshot.epoch) && snapshot.epoch > 0)
   await page.locator('[data-testid="group-cameras"][data-count="9"]:not([aria-disabled="true"])').waitFor()
-  assert.deepEqual(trace.requests, [], 'landing Home must not request camera media')
+  assert.deepEqual(trace.paths(), [], 'landing Home must not request camera media')
   assert.deepEqual((await send('camera stats')).cameraAttempts, [])
   return snapshot.epoch
 }
@@ -64,7 +67,7 @@ async function checkDefaultOff(display) {
   const trace = observe(page, origin)
   const epoch = await land(display, trace)
   await delay(5200)
-  assert.deepEqual(trace.requests, [], 'a refresh interval on Home must not start camera media')
+  assert.deepEqual(trace.paths(), [], 'a refresh interval on Home must not start camera media')
   const [demand] = await Promise.all([
     page.waitForResponse(trace.demand),
     id('group-cameras').tap(),
@@ -76,7 +79,7 @@ async function checkDefaultOff(display) {
   assert.equal(await detail.getByText('Camera 1', { exact: true }).count(), 1)
   assert.equal(await detail.locator('img').count(), 0)
   assert.doesNotMatch(await detail.innerHTML(), privateSource)
-  assert.deepEqual(trace.reads(), [], 'refused demand must never attempt a still')
+  assert.deepEqual(trace.paths().filter(path => path !== cameraPath), [], 'refused demand must never attempt a still')
   assert.deepEqual((await send('camera stats')).cameraAttempts, [])
   assert.deepEqual(trace.leaked, [])
   assert.deepEqual(display.faults, [])
@@ -301,7 +304,7 @@ async function checkVideo(display) {
   assert.equal(initial.status(), 403, 'the live route requires open camera demand')
   assert.equal((await initial.body()).length, 0)
   assert.deepEqual((await stats()).videoOpened, [])
-  assert.deepEqual(trace.requests, [], 'Home must leave both still and live media idle')
+  assert.deepEqual(trace.paths(), [], 'Home must leave both still and live media idle')
 
   const [demand] = await Promise.all([
     page.waitForResponse(trace.demand),
@@ -607,7 +610,8 @@ async function checkGarageFile({ page, id, send, origin, home }) {
   const garage = id('garage-camera'), lost = garage.locator('.lost')
   const missing = route => route.abort('internetdisconnected')
   for (const asked of [false, true]) {
-    await land({ page, origin, home, send: async () => ({ cameraAttempts: [] }) }, observe(page, origin))
+    const trace = observe(page, origin)
+    await land({ page, origin, home, send: async () => ({ cameraAttempts: [] }) }, trace)
     // The locks bring everything else that this sheet needs.
     await id('group-locks').tap()
     await id('access-detail').waitFor()
@@ -627,23 +631,32 @@ async function checkGarageFile({ page, id, send, origin, home }) {
     if (asked) await lost.getByRole('button', { name: 'Try again', exact: true }).tap()
     await loaded
     await garage.locator('video.playing').waitFor()
+    // The picture ends with its sheet. Otherwise the next page would seem to ask for one.
+    await Promise.all([page.waitForResponse(trace.demand), page.keyboard.press('Escape')])
+    await page.locator('.sheet-exit').waitFor({ state: 'detached' })
   }
 }
 
 /**
  * A sheet is tapped, and the session changes before its file is there. The tap still opens it, for the new session:
  * once with the first sheet of a page, which fetches the frame of all sheets, and once with the sheet's own file.
+ * The picture in it belongs to the new session alone, and it ends with the sheet.
  */
 async function checkLateSheet({ page, id, send, origin, home, faults }) {
   await page.addInitScript(installVideoDriver)
-  for (const own of [false, true]) {
+  const streams = () => send('video stats').then(({ videoOpened, videoClosed }) => [videoOpened.length, videoClosed.length].join())
+  const close = async () => {
+    await page.keyboard.press('Escape')
+    await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+  }
+  for (const [round, own] of [[1, false], [2, true]]) {
     const trace = observe(page, origin)
     const first = await land({ page, origin, home, send: async () => ({ cameraAttempts: [] }) }, trace)
     if (own) {
-      await id('group-climate').tap()
-      await id('climate-detail').waitFor()
-      await page.keyboard.press('Escape')
-      await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+      // Its file is not the one of the garage (chunkGroups in vite.config.ts).
+      await id('group-board').tap()
+      await id('board-detail').waitFor()
+      await close()
     }
     let release
     const held = new Promise(resolve => { release = resolve })
@@ -653,12 +666,19 @@ async function checkLateSheet({ page, id, send, origin, home, faults }) {
     await id('group-garage').tap()
     await asked
     await send('disconnect')
-    await until(() => trace.snapshots.some(msg => msg.viewId === 'home' && msg.epoch > first), 'no new session', 8000)
+    const { epoch } = await until(() => trace.snapshots.find(msg => msg.viewId === 'home' && msg.epoch > first), 'no new session', 8000)
     release()
+    await id('access-detail').locator('.access-card').first().waitFor()
+    const demands = () => trace.requests.filter(({ path }) => path === cameraPath).map(({ request }) => request.postDataJSON())
     await id('garage-camera').locator('video.playing').waitFor()
-    assert.ok(await id('access-detail').locator('.access-card').first().isVisible())
+    assert.deepEqual(demands(), [{ epoch, keys: [keys[8]] }], 'only the new session asks for the picture')
+    assert.equal(await streams(), `${round},${round - 1}`)
     assert.equal(await page.locator('.fail').count(), 0)
     await page.unroute('**/assets/*.js', late)
+    await close()
+    await until(() => demands().length === 2, 'the picture is not given back')
+    assert.deepEqual(demands()[1], { epoch, keys: [] })
+    await until(async () => await streams() === `${round},${round}`, 'the picture outlives its sheet')
   }
   assert.deepEqual(faults, [])
 }
