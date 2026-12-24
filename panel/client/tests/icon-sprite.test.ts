@@ -84,10 +84,12 @@ test('the build writes the sprite into the page and compiles the built component
   assert.match(config, /const controls = env\.VITE_PANEL_CONTROLS === '1'/)
   assert.ok(config.includes(`plugins: [
       iconSprite(),
+      cssNames(join(root, 'src')),
       svelte({ compilerOptions: command === 'build' ? { cssHash: componentScope() } : {} }),
       svelteRuntime(svelteVersion, env.VITE_PANEL_SVELTE_PROOF === '1'),
       browserRuntime(),
       versionFile(version, controls),
+      sharedNames(),
     ]`))
   // The module is part of what the build is made from.
   assert.match(config, /const files = \[[^\]]*'icon-sprite\.ts'[^\]]*\]/)

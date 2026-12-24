@@ -46,7 +46,7 @@ _INK, _PAPER = "var(--ink)", "var(--surface)"
 _HATCH = f"color-mix(in oklab, var(--muted) 34%, {_PAPER})"
 LOOKS = {
     "s0": ("var(--primary)", _PAPER), "warm": ("var(--warm)", _PAPER), "cool": ("var(--cool)", _PAPER), "idle": ("var(--high)", _INK),
-    "s1": (f"color-mix(in oklab, var(--primary) 46%, {_PAPER})", _INK),
+    "s1": (f"color-mix(in oklab, var(--primary) 40%, {_PAPER})", _INK),
     "s2": (f"color-mix(in oklab, var(--primary) 84%, {_PAPER})", _PAPER),
     "s3": (f"color-mix(in oklab, var(--primary) 30%, {_INK})", _PAPER),
     # Hatched, because "not known" is no word like the others.

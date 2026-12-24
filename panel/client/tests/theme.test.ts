@@ -306,7 +306,7 @@ function lateBlock(id: string): postcss.Rule | undefined {
   return blocks[0]
 }
 
-// Colored cards: a palette that turns them on gives Weather, Movies and Health these roles of its own.
+// Colored cards: a palette that turns them on gives the three accent places these roles of its own.
 const ISLAND = ['surface', 'high', 'line', 'muted', 'primary', 'selected', 'critical', 'unknown']
 const ISLAND_NAMES = ['islands', 'island-scheme', ...ISLAND.map((role) => `island-${role}`)]
 
@@ -651,10 +651,44 @@ function islandColor(values: Record<string, string>, scheme: Scheme) {
   return (role: string) => resolve(values, ISLAND.includes(role) ? `island-${role}` : role, scheme)
 }
 
+const ACCENT = ".home .place:is([data-place='0'], [data-keep='lunch'], [data-place='11']) > .group:not(.warn)"
+
+test('the three accent places touch nowhere on the Home grid, beside, above or at a corner, at every height', () => {
+  const kitchen = readFileSync(join(src, 'styles', 'kitchen.css'), 'utf8')
+  const places = [...ACCENT.matchAll(/\[data-(place|keep)='([^']+)'\]/g)].map(([attr]) => attr)
+  assert.equal(places.length, 3)
+  // Each place's area, and the rows a shorter display gives it (kitchen.css, max-height: 980px).
+  const short = kitchen.slice(kitchen.indexOf('@media (max-height: 980px)'))
+  const area = (attr: string) => {
+    const at = new RegExp(`\\.home \\.place${attr.replace(/[[\]]/g, '\\$&')} \\{ grid-area: (\\d+) / (\\d+) / span (\\d+) / span (\\d+); \\}`).exec(kitchen)
+    assert.ok(at, `${attr} has no grid area`)
+    const [row, column, rows, columns] = at.slice(1).map(Number)
+    const moved = new RegExp(`${attr.replace(/[[\]]/g, '\\$&')}[^{]*\\{ grid-row: (\\d+) / span (\\d+); \\}`).exec(short.slice(0, short.indexOf('\n}')))
+    const tall = { row, rows, column, columns }
+    return [tall, moved ? { ...tall, row: Number(moved[1]), rows: Number(moved[2]) } : tall]
+  }
+  const touch = (a: { row: number; rows: number; column: number; columns: number }, b: typeof a) =>
+    a.row <= b.row + b.rows && b.row <= a.row + a.rows && a.column <= b.column + b.columns && b.column <= a.column + a.columns
+  for (const height of [0, 1]) {
+    const boxes = places.map((attr) => area(attr)[height])
+    for (const [index, box] of boxes.entries()) {
+      for (const [other, next] of boxes.slice(index + 1).entries()) {
+        assert.ok(!touch(box, next), `${places[index]} and ${places[index + 1 + other]} touch`)
+      }
+    }
+  }
+  // The dresses put their snow and velvet on the same places.
+  for (const id of ['christmas', 'princess']) {
+    assert.ok(readFileSync(join(src, 'styles', `${id}.css`), 'utf8').includes(`[data-palette='${id}'] ${ACCENT} {`), id)
+    assert.doesNotMatch(readFileSync(join(src, 'styles', `${id}.css`), 'utf8'), /home\.(weather|health)/, id)
+  }
+})
+
 test('colored cards are one rule for every palette, and a palette only fills in their colors', () => {
   assert.equal(islandRules.length, 1)
   const [rule] = islandRules
-  assert.equal(rule.selector, ".home .place > .group:is([data-slot='home.weather'], [data-slot='home.movies'], [data-slot='home.health'])")
+  // The accent belongs to the place, as the fit does, never to a card (Tom, 24 Dec): whichever card is arranged there.
+  assert.equal(rule.selector, ACCENT)
   const set: Record<string, string> = {}
   rule.walkDecls((declaration) => void (set[declaration.prop] = declaration.value))
   assert.deepEqual(set, {

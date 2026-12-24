@@ -460,6 +460,9 @@ class Session:
         self._availability_changed = False
         self._state_changed = asyncio.Event()
         self._probes: OrderedDict[str, None] = OrderedDict()
+        # Probes that time a view (config.time_views): when its snapshot left, and when the display had read it.
+        self._timed: dict[str, tuple[float, float | None]] = {}
+        self._since = gw.clock.now()
         self._probe_ids = itertools.count(1)
         self._last_refresh_minute = int(gw.clock.now() // 60)
         self._last_echo = gw.clock.now()
@@ -532,6 +535,8 @@ class Session:
     async def _receive_text(self) -> str | None:
         msg = await self.ws.receive()
         if msg["type"] == "websocket.disconnect":
+            # 1001 is a page that was left or loaded again. 1006 is one that died, or a link that broke.
+            self._note("Panel gone: code %s after %d s", msg.get("code"), self.gw.clock.now() - self._since)
             return None
         text = msg.get("text")
         if text is None:
@@ -597,6 +602,7 @@ class Session:
             if msg.probe_id in self._probes:
                 self._probes.pop(msg.probe_id)
                 self._last_echo = self.gw.clock.now()
+                await self._time_echo(msg.probe_id)
         elif isinstance(msg, p.Command):
             await self._command(msg)
         elif isinstance(msg, p.Telemetry):
@@ -676,9 +682,36 @@ class Session:
         self.view_id = view_id
         self.request_id = request_id
         self.epoch = None  # no command is valid while the scope moves
+        now = self.gw.clock.now
+        asked = now()
         async with self._send_lock:
+            turn = now()
             await self.gw.refresh_scope()
+            read = now()
             await self._snapshot()
+            sent = now()
+            self._note(
+                "View %s answered in %d ms: waited %d, house %d, sent %d%s", "home" if view_id == "home" else "room",
+                *(1000 * t for t in (sent - asked, turn - asked, read - turn, sent - read)), "" if self.ready else ", not ready",
+            )
+            if self.gw.config.time_views:
+                await self._probe((sent, None))
+
+    async def _time_echo(self, probe_id: str) -> None:
+        """The display echoes in order. The first echo follows the snapshot, the second one the work it caused."""
+        if (timed := self._timed.pop(probe_id, None)) is None:
+            return
+        sent, shown = timed
+        now = self.gw.clock.now()
+        if shown is None:
+            await self._probe((sent, now))
+        else:
+            self._note("View read by the display after %d ms, free again after %d ms", 1000 * (shown - sent), 1000 * (now - sent))
+
+    def _note(self, line: str, *values: object) -> None:
+        """One line with times only: no room, name or address."""
+        if self.gw.config.time_views:
+            pod_log.info(line + ", %s", *values, "control display" if self._may_act() else "viewer")
 
     async def _snapshot(self) -> None:
         """Send a snapshot of the current view under a new epoch. Caller holds the send lock.
@@ -820,11 +853,13 @@ class Session:
             if not await self._resync_if_new_generation():
                 await self._emit_diff()
 
-    async def _probe(self) -> None:
+    async def _probe(self, timed: tuple[float, float | None] | None = None) -> None:
         probe_id = f"hb-{next(self._probe_ids)}"
         self._probes[probe_id] = None
         while len(self._probes) > 8:
             self._probes.popitem(last=False)
+        if timed is not None:
+            self._timed = {probe_id: timed}  # one view at a time: a newer one replaces it
         await self._send(p.heartbeat(probe_id, self.gw.upstream.available))
 
     async def _heartbeat(self) -> None:
