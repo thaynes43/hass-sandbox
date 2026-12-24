@@ -79,9 +79,9 @@ test("Home's one-line reading does not cut the text of a sheet's cards, which ar
 
 test('Home marks every place with a stable index and its fit, and the stylesheet sizes each one on four columns', () => {
   const home = read('../src/views/Home.svelte')
-  assert.match(home, /class="place" data-place=\{place\} data-fit=\{fitOf\(place\)\}/)
-  assert.match(home, /class="place" data-place="fixed" data-keep=\{slot\.id\} data-fit=\{EVERYDAY_LAYOUT\.keep\.fit\}/)
-  assert.match(home, /class="place" data-place=\{LEAD \+ index\} data-fit=\{fitOf\(LEAD \+ index\)\}/)
+  assert.match(home, /class="place" class:held=\{held\(id\)\} data-place=\{place\} data-fit=\{fitOf\(place\)\}/)
+  assert.match(home, /class="place" class:held=\{held\(slot\.id\)\} data-place="fixed" data-keep=\{slot\.id\} data-fit=\{EVERYDAY_LAYOUT\.keep\.fit\}/)
+  assert.match(home, /class="place" class:held=\{held\(id\)\} data-place=\{LEAD \+ index\} data-fit=\{fitOf\(LEAD \+ index\)\}/)
 
   const css = read('../src/styles/kitchen.css').replace(/\/\*[\s\S]*?\*\//g, '')
   const areas = new Map([...css.matchAll(/\.home \.place\[data-(place|keep)='([a-z0-9]+)'\] \{ grid-area: (\d+) \/ (\d+) \/ span (\d+) \/ span (\d+); \}/g)]
