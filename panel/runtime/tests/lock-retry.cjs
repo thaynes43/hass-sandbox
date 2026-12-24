@@ -19,6 +19,11 @@ async function lockRetry(wall, lock, send) {
   /** The gateway can have a command before the browser reports the frame. */
   const sent = async count => { for (let n = 0; commands() < count && n < 40; n++) await delay(25) }
   const services = async () => (await send('controls stats')).controlCalls.map(call => call.service)
+  /** As in garage-stop.cjs: the server lives on, and with it what tells why a call is missing. */
+  async function reached(count, label) {
+    for (const end = performance.now() + 5000; (await services()).length < count && performance.now() < end;) await delay(25)
+    assert.equal((await services()).length, count, label)
+  }
   const offered = async () => [await key('unlock').isEnabled({ timeout: 2000 }), await key('lock').isEnabled({ timeout: 2000 })]
   const reads = (state, text) => page.locator(`[data-testid="detail-${lock.key}"][data-status="${state}"]`).filter({ hasText: text }).waitFor()
   /** One report, and then nobody taps for long enough. */
@@ -50,7 +55,7 @@ async function lockRetry(wall, lock, send) {
     await pass(SETTLED)
     if (answer === 'refuse') await send('controls refuse')
     await tap(at[both ? op : other[op]])
-    await send('controls wait ' + (calls.length + 1))
+    await reached(calls.length + 1, op + ': Confirm sends it')
     await sent(before + 1)
     assert.equal(commands(), before + 1)
     assert.deepEqual(await services(), [...calls, op])
@@ -152,7 +157,7 @@ async function lockRetry(wall, lock, send) {
         await tap(at[then])
       }
       if (pace > 1000) {
-        await send('controls wait ' + (calls.length + 1))
+        await reached(calls.length + 1, label + ': Confirm sends it')
         await sent(before + 1)
       } else await delay(20)
       assert.deepEqual(await services(), pace > 1000 ? [...calls, then] : calls, label)
