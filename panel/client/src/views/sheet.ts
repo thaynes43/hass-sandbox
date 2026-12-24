@@ -211,7 +211,7 @@ export function sheet(node: HTMLElement, initial: Options) {
     touch = first.identifier
     began(point(first.clientX, first.clientY, event))
     const place = event.target as HTMLElement
-    for (const name of ['touchmove', 'touchend', 'touchcancel'] as const) place.addEventListener(name, apart, { passive: false })
+    for (const name of ['touchmove', 'touchend', 'touchcancel'] as const) place.addEventListener(name, apart, { signal, passive: false })
   }
   /**
    * What a touch began on can leave the page before it ends: a swipe turns its day, a timer runs out. The rest of the
