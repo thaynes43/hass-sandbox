@@ -2408,6 +2408,26 @@ async function checkCover({ page, id, home, origin, requests, bodies }) {
   await page.locator('[data-testid="panel-room"]').getByRole('button', { name: 'Close room', exact: true }).tap()
   await home()
   assert.deepEqual(reads().slice(known.length).filter(url => known.includes(url)), [], "Home's pictures were kept")
+
+  // The first pictures of Home are still under way as the room opens, as many as are fetched at once. The gateway then
+  // refuses them. That holds up no cover, and Home, dimmed behind the room, asks for nothing.
+  const waiting = []
+  let opened = false
+  const slow = route => opened ? route.continue() : void waiting.push(route)
+  await page.route('**/assets/art/*', slow)
+  await page.goto(origin + '/')
+  await home()
+  while (waiting.length < 4) await page.waitForTimeout(50)
+  await id('nav-living-room').tap()
+  await tile.waitFor()
+  opened = true
+  const before = reads().length
+  await Promise.all(waiting.map(route => route.fulfill({ status: 503 })))
+  await cover.waitFor()
+  assert.deepEqual(reads().slice(before).map(url => url.split('/').at(-1)), names)
+  await page.unroute('**/assets/art/*', slow)
+  await page.locator('[data-testid="panel-room"]').getByRole('button', { name: 'Close room', exact: true }).tap()
+  await home()
 }
 
 // Reuse the artwork session so the initial Home request budget is exercised first.
