@@ -27,7 +27,13 @@ function installKeys() {
     open++
     return ask(...request).finally(() => requestAnimationFrame(() => requestAnimationFrame(() => open--)))
   }
+  // What the last taps landed on, for the report of one that did nothing.
+  const hits = []
+  addEventListener('touchstart', ({ target, timeStamp }) => {
+    hits.push(`${Math.round(timeStamp)} ms ${target.closest('[data-testid]')?.dataset.testid ?? ''} ${target.className}`)
+  }, true)
   window.__chosen = {
+    report: () => `${hits.slice(-4).join(', ')}. On show: ${tidy(document.body.innerText)}`,
     /** The keys that belong together, each with its name, whether it is chosen and whether it can be pressed. */
     groups(scope) {
       const keys = [...document.querySelectorAll(says.map(name => `${scope} [${name}]`).join())]
