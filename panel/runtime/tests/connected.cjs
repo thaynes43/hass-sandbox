@@ -1619,11 +1619,10 @@ async function checkSheets(display) {
     const label = `Reading 0 group ${i}`
     const row = `detail-row_0_${i}`
     if (group === 'calendar') {
-      // This fixture has only a sensor and no month adapter. Its generic
-      // heading disappears when the lazy agenda loads. Check the final
-      // source row in the Week fallback, after the month request settles.
-      await id('agenda-sources').getByTestId(row).getByText(label, { exact: true }).waitFor()
-      await id('agenda').getByText('Month unavailable. Showing this week.', { exact: true }).waitFor()
+      // This fixture has only a sensor and no month adapter, so there are no days to stand in for the month.
+      // The sheet says that instead of a week without events, once the month request settles.
+      await id('calendar-browser').getByText(/^Could not load these dates\./).waitFor()
+      assert.ok(await id('calendar-week').isDisabled())
     } else if (group === 'board') {
       // The board has a sheet of its own, and the plain row is never drawn before it.
       // This fixture has no frame. More info lists the source.
@@ -1637,7 +1636,7 @@ async function checkSheets(display) {
     } else {
       await detail.getByTestId(row).getByRole('heading', { name: label, exact: true }).waitFor()
     }
-    assert.equal(await detailRows.count(), 1, group)
+    assert.equal(await detailRows.count(), group === 'calendar' ? 0 : 1, group)
     if (group === 'climate') {
       await id('climate-back').tap()
       await id('open-row_0_' + i).waitFor()
@@ -2663,12 +2662,20 @@ async function checkViewerCalendar({ origin, page, id }, epoch) {
   }
   // This fixture serves the week feed without a monthly calendar handler.
   await open()
-  await id('agenda').getByText('Month unavailable. Showing this week.', { exact: true }).waitFor()
-  assert.equal(await page.locator('[data-testid^="agenda-day-"]').count(), 7)
-  assert.equal(await id('agenda-weather').count(), 7)
-  assert.match((await id('agenda-weather').allTextContents()).join(' '), /fog/i)
-  assert.equal(await id('agenda').getByText('Night walk', { exact: true }).count(), 1)
-  assert.equal(await id('agenda').getByText('Later in week', { exact: true }).count(), 2)
+  const stood = id('calendar-browser')
+  await stood.getByText('Month unavailable. Showing this week.', { exact: true }).waitFor()
+  assert.equal(await stood.locator('[data-testid^="calendar-day-"]').count(), 7)
+  const events = stood.locator('.entry')
+  assert.equal(await events.filter({ hasText: 'Night walk' }).count(), 1)
+  assert.equal(await events.filter({ hasText: 'Later in week' }).count(), 2)
+  assert.ok(await id('calendar-month').isDisabled())
+  // The same days as a list have the weather of each and the times in full.
+  await id('calendar-list').tap()
+  const forecast = await stood.locator('.list .listed > .muted').allTextContents()
+  assert.equal(forecast.filter(line => /fog|snowy/i.test(line)).length, await stood.locator('.list > section').count())
+  assert.match(forecast[0], /fog/i)
+  await stood.getByText('9:30 PM – 10:30 PM', { exact: true }).waitFor()
+  assert.equal(await stood.getByRole('heading', { name: 'Later in week' }).count(), 2)
   await id('back').tap()
   page.off('request', record)
   assert.deepEqual(calls, [read, read], 'each opening issues one viewer read and no card action')

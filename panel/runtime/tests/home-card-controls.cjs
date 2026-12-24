@@ -1093,15 +1093,17 @@ async function calendarBreak({ context, id, observed, page }, spectator, send) {
   await page.route(endpoint, intercept)
   try {
     // The first read fails. The week stands in until the month has come.
+    const browser = id('calendar-browser')
+    const off = browser.getByText('Month unavailable. Showing this week.', { exact: true })
     await id('calendar-open').tap()
-    await id('agenda').getByText('Month unavailable. Showing this week.', { exact: true }).waitFor()
+    await off.waitFor()
     answer = () => ({ json: { ...month, into: [['family', 'Family']] } })
     await id('calendar-day-2028-02-01').waitFor()
-    assert.deepEqual(calls.map(([, body]) => body), [read, read, read])
+    assert.deepEqual(calls.map(([, body]) => body), [read, read])
 
     // The keys of the month stand where the title of another sheet has its notice. The calendar says it below them.
-    const add = button(id('calendar-browser'), '+ Add event')
-    const lost = id('calendar-browser').getByText('Calendar disconnected. It comes back by itself.', { exact: true })
+    const add = button(browser, '+ Add event')
+    const lost = browser.getByText('Calendar disconnected. It comes back by itself.', { exact: true })
     await cut()
     await lost.waitFor()
     assert.deepEqual(await notice(), [0, []])
@@ -1167,49 +1169,73 @@ async function calendarBreak({ context, id, observed, page }, spectator, send) {
     assert.equal(await id('calendar-browser').getByText(/Not saved/).count(), 0, 'its refusal goes with the form')
     await back({ id, page })
 
-    // Who has chosen a day of the week stays there, and no key moves: not as a calendar fails, not as the link goes,
-    // not as the month comes back.
+    // Who has chosen the days from Home stays there, and no key moves: not as the link goes, not as the month comes back.
     answer = () => ({ status: 503, body: '' })
     await id('calendar-open').tap()
-    const off = id('agenda').getByText('Month unavailable. Showing this week.', { exact: true })
     await off.waitFor()
-    const day = id('agenda').locator('[data-testid^="agenda-pick-"]').first()
-    const key = id('agenda-month')
-    await day.tap()
-    const places = async (what = day) => {
+    /** Where each one stands, at both sizes. */
+    const places = async what => {
       const at = []
       for (const [width, height] of [[1280, 720], [1920, 1080]]) {
         await page.setViewportSize({ width, height })
-        at.push(await what.boundingBox())
+        at.push(await what.evaluateAll(all => all.map(node => {
+          const { x, y, width, height } = node.getBoundingClientRect()
+          return [node.textContent.trim(), x, y, width, height].join(' ')
+        })))
       }
       return at
     }
-    const before = await places()
-    assert.ok(await key.isEnabled())
-    // The longest line there is. No calendar of this fixture fails, so its caution is put in by hand.
-    await off.evaluate(off => {
-      const caution = document.createElement('span')
-      caution.className = 'agenda-caution'
-      caution.textContent = '2 calendars are unavailable, so their events are not shown'
-      off.before(caution)
-    })
-    assert.deepEqual(await places(), before, 'the days stay where they are under a caution')
+    const keys = browser.locator('.tools button')
+    const dates = browser.locator('[id^="date-"]')
+    const day = await dates.first().getAttribute('id')
+    assert.equal(await dates.count(), 7)
+    /** What needs the calendar is off, and none of it is away. */
+    const closed = async () => {
+      for (const name of ['Previous', 'Next', 'Today', 'Month', 'Date range', '+ Add event']) assert.ok(await button(browser, name).isDisabled(), name)
+      for (const name of ['Week', 'List']) assert.ok(await button(browser, name).isEnabled(), name)
+    }
+    await closed()
+    await id('calendar-list').tap()
+    await id('calendar-agenda').waitFor()
+    assert.equal(await dates.first().getAttribute('id'), day, 'the list has the same days')
+    await closed()
+    await id('calendar-week').tap()
+    for (const what of ['week', 'day']) {
+      answer = () => ({ status: 503, body: '' })
+      if (what === 'day') await dates.first().tap()
+      const stood = await places(keys)
+      await cut()
+      await lost.waitFor()
+      assert.deepEqual(await places(keys), stood, `the keys of the ${what} stay where they are without the link`)
+      answer = () => ({ json: { ...month, into: [['family', 'Family']] } })
+      await context.setOffline(false)
+      await add.and(page.locator(':enabled')).waitFor()
+      assert.deepEqual(await places(keys), stood, 'and when the month can be read again')
+      assert.equal(await off.count() + await lost.count(), 0)
+      if (what === 'week') {
+        assert.equal(await dates.first().getAttribute('id'), day)
+        assert.equal(await dates.count(), 7)
+      } else await browser.getByRole('button', { name: 'Back to week' }).tap()
+    }
+    // So does an event that is open.
+    await browser.locator('.entry').filter({ hasText: 'Night walk' }).tap()
     await cut()
-    await key.and(page.locator(':disabled')).waitFor()
-    assert.deepEqual(await places(), before, 'and without the link')
-    answer = () => ({ json: month })
+    const answered = page.waitForResponse(endpoint, { timeout: 8000 })
     await context.setOffline(false)
-    await off.waitFor({ state: 'detached' })
-    assert.ok(await key.isEnabled())
-    assert.deepEqual(await places(), before, 'and when the month can be read again')
-    await key.tap()
+    await answered
+    await add.waitFor({ state: 'detached' })
+    await editor.getByText(/ · 9:30 PM – 10:30 PM$/).waitFor()
+    await editor.getByText('View only', { exact: true }).waitFor()
+    await button(editor, 'Back to dates').tap()
+    assert.equal(await dates.first().getAttribute('id'), day)
+    answer = () => ({ json: month })
+    await id('calendar-month').tap()
     const date = id('calendar-day-2028-02-01')
     await date.waitFor()
     // The same in the month, and in a day opened from it.
     for (const what of [date, id('calendar-list')]) {
       const stood = await places(what)
       await cut()
-      const lost = id('calendar-browser').getByText('Calendar disconnected. It comes back by itself.', { exact: true })
       await lost.waitFor()
       assert.deepEqual(await places(what), stood, 'the dates stay where they are without the link')
       await context.setOffline(false)
@@ -1218,29 +1244,23 @@ async function calendarBreak({ context, id, observed, page }, spectator, send) {
       if (what === date) await date.tap()
     }
     // A calendar that becomes unavailable says so without a longer key: the keys after it keep their row and place.
-    const browser = id('calendar-browser')
     await button(browser, 'Back to month').tap()
-    const keys = async () => {
-      const at = []
-      for (const [width, height] of [[1280, 720], [1920, 1080]]) {
-        await page.setViewportSize({ width, height })
-        at.push(await browser.locator('.tools button').evaluateAll(keys => keys.map(key => {
-          const { x, y, width, height } = key.getBoundingClientRect()
-          return [key.textContent.trim(), x, y, width, height].join(' ')
-        })))
-      }
-      return at
-    }
     const four = available => ({ ...month, calendars: ['Family', 'Holidays', 'Hot Tub Maintenance', 'School']
       .map(label => ({ ...month.calendars[0], source: label.toLowerCase(), label, available: available || label !== 'Holidays' })) })
     answer = () => ({ json: four(true) })
     await button(browser, 'Today').tap()
     await button(browser, 'Holidays').and(page.locator(':enabled')).waitFor()
-    const all = await keys()
+    const all = await places(keys)
     answer = () => ({ json: four(false) })
     await button(browser, 'Today').tap()
     await button(browser, 'Holidays unavailable').and(page.locator(':disabled')).waitFor()
-    assert.deepEqual(await keys(), all, 'an unavailable calendar moves no key')
+    assert.deepEqual(await places(keys), all, 'an unavailable calendar moves no key')
+    // The gateway may refuse this display. Then nothing that it has read stays on view, and the days from Home stand in.
+    answer = () => ({ status: 403, body: '' })
+    await button(browser, 'Today').tap()
+    await off.waitFor()
+    await closed()
+    assert.equal(await dates.first().getAttribute('id'), day)
     await back({ id, page })
     return cuts
   } catch (error) {

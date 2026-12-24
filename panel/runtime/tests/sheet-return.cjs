@@ -412,7 +412,7 @@ async function run() {
       // words stand over Home.
       ['movies', 'Media & Movies', 'movie-shelf-in_theaters', true],
       ['garage', 'Garage Doors', 'access-detail', true],
-      ['calendar', 'Family Calendar', 'agenda', false],
+      ['calendar', 'Family Calendar', 'calendar-browser', false],
     ].map(async ([group, title, content, framed]) => {
       const both = await wall(async page => {
         await page.addInitScript(() => {
@@ -495,7 +495,7 @@ async function run() {
     shown = report(waits)
     await waits.open('board')
     await waits.close()
-    for (const [group, content] of [['garage', 'access-detail'], ['calendar', 'agenda']]) {
+    for (const [group, content] of [['garage', 'access-detail'], ['calendar', 'calendar-browser']]) {
       const held = [], hold = route => void held.push(route)
       await waits.page.route(VERSION, gone)
       await waits.page.route(SCRIPTS, hold)

@@ -43,8 +43,7 @@ their local day.
 
 ### Calendar agenda
 
-`src/core/agenda.ts` reads the Home `calendar` group as local days, and
-`src/core/agenda-week.ts` builds the calendar detail's week from them. One
+`src/core/agenda.ts` reads the Home `calendar` group as local days for the card. One
 reading of kind `calendar` with state `on` or `off` and a readable
 `start_time` is one event. Several readings may share a calendar's label. A
 reading that is `off` with no start or message is an empty calendar. A
@@ -66,7 +65,8 @@ left out, not guessed.
   A long title takes a second line when its day has room.
 - **Week** shows the hours from 8 AM to 9 PM, and more of them only when an event
   lies outside. Events at the same time stand side by side. Whole days are on top:
-  up to three, or two and **+N more**, which opens the day. A line marks the time now.
+  up to three, or two and **+N more**, which opens the day. A line marks the time now, behind the
+  words of an event.
   Tap an event to open it. Tap an empty hour to add an event there. A display that
   adds none opens the day, as a tap on the name of a day does everywhere.
 - **List** has a card for each event of a month with its place and notes. The
@@ -82,13 +82,14 @@ left out, not guessed.
   answered a read, and nothing goes out without a tap. If the display may no
   longer change events by then, the form closes and its text is gone.
 - **The next seven days** of the live Home feed stand in while the calendar does not
-  answer. They open by themselves if the initial month request fails, and with **Week**
-  until the first answer. The month is then
-  asked for again after 2, 4, 8 and 16 seconds and every half minute, and it
-  comes back by itself unless someone has opened a day or an event. Select a date
-  or use **Previous** and **Next** to move within the week. Multi-day events
-  appear on each day they cover. Tap an event for its times, duration and
-  recurrence indicator. **Back to calendar** returns to the same row.
+  answer. The gateway sends them with Home, laid out as its own week, so the same **Week** and
+  **List** draw them, with the colors of the calendars. They open by themselves if the initial
+  month request fails, and with **Week** or **List** until the first answer. The keys that need the
+  calendar keep their places and are off. The month is asked for again after 2, 4, 8 and
+  16 seconds and every half minute. It comes back by itself unless someone has chosen one of the
+  two, a day or an event: then only the keys come on. The feed has no places and no notes, and
+  nothing in it can be changed. Without these days, as from an older gateway or when no calendar
+  has a reading, the sheet says that it could not load the dates.
 - **Texts** have no limit in the form. The gateway has one, and says so beside the
   button with the text still in place.
 - **Access** depends on the current Home session. Viewers can browse dates
