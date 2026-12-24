@@ -4,7 +4,7 @@
   import { ending } from '../core/opening.ts'
   import { messages, photoSettings, type Settings, type Command, type Filter, type Config } from '../core/photo-settings.ts'
   import type { Entry } from '../core/view-model.ts'
-  import { detail, session, themeOpen } from '../shell/runtime.ts'
+  import { session, themeOpen } from '../shell/runtime.ts'
   import Icon from '../shell/Icon.svelte'
   import FirstRead from './FirstRead.svelte'
   import PhotoGlance from './PhotoGlance.svelte'
@@ -191,9 +191,9 @@
     replace(next)
   }
 
+  /** To close is the sheet's own part, so that it leaves like any other: nothing under it takes a second tap. */
   function confirm() {
-    if (prompt === 'close') detail.set(null)
-    else if (prompt === 'reload') void request()
+    if (prompt === 'reload') void request()
     else if (prompt === 'remove' && draft) {
       replace(draft.filters.filter((_, i) => i !== index))
       open('filters')
@@ -311,7 +311,7 @@
         <div class="row feedback">
           <p class="grow">{prompt === 'remove' ? 'Remove this filter?' : 'Discard unsaved changes?'}</p>
           <button type="button" onclick={() => prompt = null}>Cancel</button>
-          <button type="button" class="accent" onclick={confirm}>{prompt === 'remove' ? 'Remove' : 'Discard'}</button>
+          <button type="button" class="accent" data-sheet-close={prompt === 'close' ? '' : undefined} onclick={confirm}>{prompt === 'remove' ? 'Remove' : 'Discard'}</button>
         </div>
       {:else if dirty || pending || notice}
         <div class="row feedback" inert={pending}>

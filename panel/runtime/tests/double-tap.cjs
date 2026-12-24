@@ -262,9 +262,15 @@ async function tapsInPhotos(wall) {
   await twice(wall, key('Revert'))
   await id('photo-edit-2').waitFor()
   await unsaved(false, 'Revert twice changes nothing else')
-  assert.deepEqual(posts, [])
-  await page.locator('main > .scrim').tap({ position: { x: 8, y: 8 } })
+  // The name of a room comes up where "Discard" closed the sheet.
+  await id('photo-edit-0').tap()
+  await delay(400) // the keys of the filter came up under this tap
+  await key('Pause filter').tap()
+  await page.locator('#detail-back').tap()
+  await twice(wall, key('Discard'))
   await id('detail').waitFor({ state: 'detached' })
+  assert.equal(await id('panel-room').count(), 0, 'Discard twice opens no room')
+  assert.deepEqual(posts, [])
   await page.unroute(pattern)
 }
 
