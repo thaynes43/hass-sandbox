@@ -798,7 +798,7 @@ test('solid faults are one rule in each faulted tile, and every word on such a t
   assert.equal(palettes.get('christmas')?.own.faults, 'solid')
   // A failed card on Home writes every word in on-error, also on an accent place, whose rule it follows and matches.
   const glance = readFileSync(join(src, 'styles', 'glance.css'), 'utf8')
-  const failed = glance.indexOf("@container style(--faults: solid) {\n  .home .place > .group.fail[data-slot] { --muted: var(--on-error); color: var(--on-error); }\n}")
+  const failed = glance.indexOf("@container style(--faults: solid) {\n  .home .place > .group.fail[data-slot] { --muted: var(--on-error); --primary: var(--on-error); color: var(--on-error); }\n}")
   assert.ok(failed > glance.indexOf('@container style(--islands: on)'), 'after the accent places')
   for (const [id, { color }] of palettes) {
     if (palettes.get(id)?.own.faults !== 'solid') continue
