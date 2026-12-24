@@ -470,7 +470,10 @@ class VestaboardControllerApp(hass.Hass):
     async def _write_again(self, now: float, sleeping: bool) -> None:
         """Write what should hang there now once more, when the board did not take it the last time."""
         if sleeping:
-            self._board_io.stop_retry()  # waking up writes the displayed frame
+            # Waking up writes the displayed frame. That the board was cleared has to be kept until then.
+            if self._board_io.waits_for != self.CLEARED:
+                self._board_io.stop_retry()
+            return
         # A write that still waits for the board says by itself how it ended.
         if self._board_lock.locked() or not self._board_io.retry_due(now):
             return
@@ -527,8 +530,7 @@ class VestaboardControllerApp(hass.Hass):
 
     async def _write_to_board(self, characters: list[list[int]], source: str = "unknown") -> None:
         """Write a frame to the physical Vestaboard."""
-        if self._board_io.is_sleeping():
-            self.log("Board write suppressed — sleep window active", level="DEBUG")
+        if self._suppressed(source):
             return
         if not self._vb_ip or not self._vb_api_key:
             self.log(
@@ -537,7 +539,21 @@ class VestaboardControllerApp(hass.Hass):
             )
             return
         # One after the other: a slow write must not put an older frame over a newer one.
+        waited = self._board_lock.locked()
         async with self._board_lock:
+            displayed = self._queue._displayed
+            if waited:
+                # Much can have changed meanwhile. The first of those that waited brings what should hang there now,
+                # and the others have nothing left to do.
+                if self._suppressed(source):
+                    return
+                if displayed:
+                    characters, source = displayed.characters, displayed.source
+                elif source != self.CLEARED:
+                    return
+                if self._board_io.settled(displayed.frame_id if displayed else source, characters):
+                    return
+            written = displayed.frame_id if displayed else source if source == self.CLEARED else None
             try:
                 async with VestaboardClient(
                     ip=self._vb_ip, api_key=self._vb_api_key
@@ -553,18 +569,25 @@ class VestaboardControllerApp(hass.Hass):
                     level="INFO",
                 )
             else:
-                displayed = self._queue._displayed
-                wanted = displayed.frame_id if displayed else source if source == self.CLEARED else None
-                first = self._board_io.write_failed(wanted, time.time())
+                first = self._board_io.write_failed(written, time.time())
                 # One line for an outage, and one when it is over.
                 self.log(
                     f"Board write failed (source={source!r}): {reason}"
-                    + (". It is tried again while it should hang there." if wanted else ""),
+                    + (". What should hang there is tried again until it does." if written else ""),
                     level="WARNING" if first else "DEBUG",
                 )
         # Not with every try, only when something else is so.
         if self._writes() != self._told:
             self._publish_status()
+
+    def _suppressed(self, source: str) -> bool:
+        """Whether the board sleeps. Waking up writes the displayed frame, and clears a board that was cleared."""
+        if not self._board_io.is_sleeping():
+            return False
+        self.log("Board write suppressed — sleep window active", level="DEBUG")
+        if source == self.CLEARED and self._queue._displayed is None:
+            self._board_io.wait_for(self.CLEARED, time.time())
+        return True
 
     def _writes(self) -> tuple:
         displayed = self._queue._displayed

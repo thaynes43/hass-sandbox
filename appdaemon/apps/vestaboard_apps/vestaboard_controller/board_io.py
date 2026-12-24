@@ -56,10 +56,9 @@ class BoardIO:
         return "" if since is None else f" after {failed} failed in {round(now - since)} s"
 
     def write_failed(self, what: str | None, now: float) -> bool:
-        """Note a write that did not reach the board. ``what`` is the frame that is wanted there now.
+        """Note that ``what``, the ID of a frame, did not reach the board. Returns whether it is the first of an outage.
 
-        Returns whether it is the first of an outage. The distance to the next try grows, and begins anew with
-        another frame.
+        The distance to the next try grows, and begins anew with another frame.
         """
         first = self._failed_since is None
         if first:
@@ -70,6 +69,14 @@ class BoardIO:
         self.waits_for = what
         self._again_at = None if what is None else now + RETRY_S[min(self._tries, len(RETRY_S) - 1)]
         return first
+
+    def wait_for(self, what: str, now: float) -> None:
+        """Have it written with the next tick that may write."""
+        self.waits_for, self._tries, self._again_at = what, 0, now
+
+    def settled(self, what: str, characters: list[list[int]]) -> bool:
+        """The write before this one brought it already, or tried just now and has set the time of the next try."""
+        return self._shows == characters or self.waits_for == what
 
     def retry_due(self, now: float) -> bool:
         return self._again_at is not None and now >= self._again_at

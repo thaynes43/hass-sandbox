@@ -98,7 +98,7 @@ def test_a_frame_that_failed_is_on_the_board_with_the_next_tick(wall: Wall) -> N
 
     asyncio.run(story())
     assert wall.log("Board write") == [
-        "Board write failed (source='user'): Cannot connect to host. It is tried again while it should hang there.",
+        "Board write failed (source='user'): Cannot connect to host. What should hang there is tried again until it does.",
         "Board write successful (source='user') after 1 failed in 15 s:",
     ]
 
@@ -256,6 +256,91 @@ def test_a_board_that_was_cleared_while_it_was_away_is_empty_when_it_is_back(wal
         assert (wall.shown, len(wall.tries)) == ("", 3)
         await wall.wait(10 * 60)
         assert len(wall.tries) == 3
+
+    asyncio.run(story())
+
+
+def test_of_the_frames_that_wait_behind_a_slow_write_only_the_newest_is_written(wall: Wall) -> None:
+    async def story() -> None:
+        wall.gate = slow = asyncio.Event()
+        for text in ("ONE", "TWO", "THREE", "FOUR"):
+            await wall.push(text)
+        wall.gate = None
+        slow.set()
+        await wall.settle()
+        assert ([text for _, text in wall.tries], wall.shown) == (["ONE", "FOUR"], "FOUR")
+        assert wall.published() == (True, "written")
+
+    asyncio.run(story())
+
+
+def test_a_frame_that_took_over_during_a_write_that_fails_begins_with_the_shortest_distance(wall: Wall) -> None:
+    async def story() -> None:
+        wall.gate, wall.away = asyncio.Event(), "Cannot connect to host"
+        for text in ("ONE", "TWO", "THREE"):
+            await wall.push(text)
+        wall.gate.set()
+        await wall.settle()
+        assert [text for _, text in wall.tries] == ["ONE", "THREE"], "THREE failed once, not once for each that waited"
+        await wall.wait(60)
+        assert wall.tries[2:] == [(15, "THREE"), (30, "THREE"), (60, "THREE")]
+
+    asyncio.run(story())
+    (line,) = wall.log("Board write")
+    assert "Cannot connect" in line
+
+
+def test_a_write_that_waited_does_not_go_out_in_the_sleep_window(wall: Wall) -> None:
+    async def story() -> None:
+        wall.gate = slow = asyncio.Event()
+        await wall.push("ONE")
+        await wall.push("TWO")
+        wall.sleeps, wall.gate = True, None
+        await wall.wait(TICK)
+        slow.set()
+        await wall.settle()
+        assert [text for _, text in wall.tries] == ["ONE"]
+        wall.sleeps = False
+        await wall.wait(TICK)
+        assert wall.shown == "TWO"
+
+    asyncio.run(story())
+
+
+@pytest.mark.parametrize("when", ["before", "during"])
+def test_a_board_that_was_cleared_and_then_slept_is_empty_when_it_wakes(wall: Wall, when: str) -> None:
+    async def story() -> None:
+        await wall.push("HELLO")
+        wall.away, wall.sleeps = "Cannot connect to host", when == "during"
+        wall.app._handle_clear_board()
+        await wall.settle()
+        tries = len(wall.tries)
+        wall.sleeps, wall.away = True, ""
+        await wall.wait(60 * 60)
+        assert (len(wall.tries), wall.shown) == (tries, "HELLO")
+        wall.sleeps = False
+        await wall.wait(TICK)
+        assert (len(wall.tries), wall.shown) == (tries + 1, "")
+        await wall.wait(10 * 60)
+        assert len(wall.tries) == tries + 1
+
+    asyncio.run(story())
+
+
+def test_waking_up_writes_once_also_when_that_takes_longer_than_a_tick(wall: Wall) -> None:
+    async def story() -> None:
+        wall.sleeps = True
+        await wall.push("HELLO")
+        await wall.wait(TICK)
+        wall.sleeps, wall.gate = False, asyncio.Event()
+        ticks = []
+        for _ in range(3):
+            wall.now += TICK
+            ticks.append(asyncio.ensure_future(wall.app._tick()))
+            await wall.settle()
+        wall.gate.set()
+        await asyncio.gather(*ticks)
+        assert ([text for _, text in wall.tries], wall.shown) == (["HELLO"], "HELLO")
 
     asyncio.run(story())
 

@@ -257,11 +257,12 @@ A write that fails is tried again with the ticks, after 5, 15, 30 and 60 seconds
 (`RETRY_S` in `board_io.py`). What is written is always the frame that is displayed at that moment, a live frame with
 the values of that moment. It ends when a write works, when the time of the frame is over, or when the sleep window
 begins, because waking up writes the displayed frame anyway. Another frame writes itself at once and begins with the
-shortest distance. A board that was cleared while it could not be reached is cleared when it is back.
+shortest distance. A board that was cleared while it could not be reached, or while it slept, is cleared when it is back.
 
 Writes go one after the other, so a slow one cannot put an older frame over a newer one, and each gives up after 20
-seconds. The log has one `WARNING` at the first failure (`Board write failed … It is tried again while it should hang
-there.`) and says in the line of the write that worked how long it lasted. The tries between are `DEBUG`.
+seconds. Of those that wait behind a slow one only the newest is written, and none once the sleep window has begun.
+The log has one `WARNING` at the first failure (`Board write failed … What should hang there is tried again until it
+does.`) and says in the line of the write that worked how long it lasted. The tries between are `DEBUG`.
 
 The status sensor says in `displayed_write` whether the displayed frame really hangs on the board: `written`, `trying`
 (also between two tries), or `asleep` when it waits for the end of the sleep window. It is null when the queue shows
