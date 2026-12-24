@@ -28,7 +28,13 @@ from panel_gateway.art_reference import (
     countdown_art,
 )
 from panel_gateway.countdown_style import SLIDERS, home_style
-from panel_gateway.summaries import _INTERNAL_NAME, _NOTICE_ID, _InvalidField, _plain
+from panel_gateway.summaries import (
+    _INTERNAL_NAME,
+    _NOTICE_ID,
+    _InvalidField,
+    _plain,
+    family_text,
+)
 
 MAX_ROWS = 32
 TITLE_UTF16_LIMIT = 80
@@ -58,7 +64,13 @@ def _utf16_cap(value: str, limit: int) -> str:
     return value
 
 
-def _target(value: object) -> str:
+def _typed(value: object) -> str:
+    if isinstance(value, str) and len(value) > _FIELD_LIMIT:
+        raise _InvalidField
+    return family_text(value)
+
+
+def published_target(value: object) -> str:
     if value is None or value == "":
         return ""
     if not isinstance(value, str) or len(value) > _TARGET_LIMIT:
@@ -81,14 +93,11 @@ def _target(value: object) -> str:
 
 
 def _subtitle(value: object) -> str:
-    """The entry's second line as plain text, or "" when it has none that is safe to show."""
+    """The entry's second line, or "" when it has none that can be shown."""
     try:
-        text = _plain(value, optional=True)
+        return _utf16_cap(_typed(value), SUBTITLE_UTF16_LIMIT)
     except _InvalidField:
         return ""
-    if _INTERNAL_NAME.search(text) or _NOTICE_ID.search(text):
-        return ""
-    return _utf16_cap(text, SUBTITLE_UTF16_LIMIT)
 
 
 def _visible(entry: object) -> Row | None:
@@ -103,14 +112,14 @@ def _visible(entry: object) -> Row | None:
     if text == "":
         return None  # expired (or no target), exactly as the publisher hides it
     try:
-        title = _plain(entry.get("title"))
+        title = _typed(entry.get("title"))
         remaining = _plain(text)
-        if any(_INTERNAL_NAME.search(t) or _NOTICE_ID.search(t) for t in (title, remaining)):
+        if not title or _INTERNAL_NAME.search(remaining) or _NOTICE_ID.search(remaining):
             return None
         title = _utf16_cap(title, TITLE_UTF16_LIMIT)
         if len(remaining.encode("utf-16-le")) > TEXT_LIMIT * 2:
             raise _InvalidField
-        target = _target(entry.get("target_datetime"))
+        target = published_target(entry.get("target_datetime"))
     except _InvalidField:
         return None
     row: Row = {"title": title, "text": remaining, "target": target, "active": False}

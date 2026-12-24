@@ -52,6 +52,7 @@ COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/art_reference.py \
      panel/gateway/panel_gateway/board_frame.py \
      panel/gateway/panel_gateway/climate_actions.py \
+     panel/gateway/panel_gateway/climate_facts.py \
      panel/gateway/panel_gateway/lunch_actions.py \
      panel/gateway/panel_gateway/music_actions.py \
      panel/gateway/panel_gateway/board_actions.py \

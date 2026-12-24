@@ -31,6 +31,8 @@ const MUSIC_LAUNCH = 'src/views/MusicLaunch.svelte'
 const MUSIC_ASSISTANT = 'src/views/MusicAssistant.svelte'
 const VOLUME = 'src/views/VolumeSlider.svelte'
 const HISTORY = 'src/views/History.svelte'
+const SLIDER = 'src/views/Slider.svelte'
+const THERMOSTAT_KEYS = 'src/views/ThermostatKeys.svelte'
 const SCHOOL = 'src/views/SchoolDetail.svelte'
 const MOVIE = 'src/views/MovieDetail.svelte'
 const MOVIE_GLANCE = 'src/views/MovieGlance.svelte'
@@ -72,6 +74,9 @@ const editorFields = new Map([
   ['src/views/LunchDetail.svelte', ['fieldset', 'legend', 'label', 'input:checkbox']],
   ['src/views/HealthDetail.svelte', ['select', 'option']],
   [STUDIO, ['input:text', 'textarea']],
+  [SLIDER, ['i', 'input:range']],
+  // A long row of keys opens under its name.
+  ['src/views/KeyRows.svelte', ['details', 'summary']],
   ['src/views/BoardLibrary.svelte', ['input:text']],
   ['src/views/BoardSchedule.svelte', ['label', 'input:time', 'input:number']],
   [COUNTDOWN_EDITOR, ['label', 'input:range', 'input:text', 'input:datetime-local', 'input:color', 'textarea']],
@@ -92,6 +97,13 @@ function previewStyle(file, owner, directive) {
   if (owner?.type !== 'RegularElement') return false
   if (owner.name === 'span' && classes(owner).includes('volume-fill')) {
     return file === VOLUME && directive === "style:width='{shown}%'"
+  }
+  // The place of a slider's handle, and of the temperature now behind it, as numbers the stylesheet reads.
+  if (file === SLIDER && owner.name === 'div' && classes(owner).includes('slide')) {
+    return ['style:--at={at}', 'style:--steps={steps?.length}'].includes(directive)
+  }
+  if (file === THERMOSTAT_KEYS && owner.name === 'div' && classes(owner).includes('target')) {
+    return directive === 'style:--now={share(entry.attributes.current_temperature)}'
   }
   if (file === DRAW && owner.name === 'span' && classes(owner).includes('cursor')) {
     return directive === "style:left='{cursor%COLUMNS/COLUMNS*100}%'" ||
@@ -114,14 +126,14 @@ function previewStyle(file, owner, directive) {
   }
   // The place, sizes and colour kept with a countdown, as custom properties the stylesheet reads.
   if (file === SCENES && owner.name === 'span' && classes(owner).includes('words')) {
-    return ['style:--size={style?.size}', 'style:--title={style?.titleSize}', 'style:--y={style?.position}',
-      'style:--title-y={style?.titlePosition}', 'style:--ink={style?.color}'].includes(directive)
+    return ['style:--size={style?.size}', 'style:--title-size={style?.titleSize}', 'style:--y={style?.position}',
+      'style:--title-y={style?.titlePosition}', 'style:--time={style?.color}'].includes(directive)
   }
   return false
 }
 
 const homeTemplates = new Set([
-  ...editorFields.keys(), COUNTDOWN_SETTINGS, DRAW, DOCK, MOVIE_GLANCE, MOVIE_DISMISS, POSTER,
+  ...editorFields.keys(), THERMOSTAT_KEYS, COUNTDOWN_SETTINGS, DRAW, DOCK, MOVIE_GLANCE, MOVIE_DISMISS, POSTER,
   ...photoEditors, HISTORY, HOME, PHOTO, PHOTO_CARD, CAROUSEL, NOTICES, CAMERA_VIDEO, GROUP, ALARM, SLOT, ICON, DETAIL,
   MUSIC_GLANCE, MUSIC_TILE, MUSIC_CONTROLS, MUSIC_LAUNCH, MUSIC_ASSISTANT, VOLUME,
   ...Array.from(lazyDetails.values(), ({ file }) => file), 'src/views/CalendarEvent.svelte', 'src/views/StatePane.svelte',

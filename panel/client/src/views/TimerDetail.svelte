@@ -68,7 +68,7 @@
           aria-pressed={$sound === 'on'} onclick={chime.tap}>
           {$sound === 'on' ? 'Sound on' : $sound === 'blocked' ? 'Tap for sound' : 'Turn on sound'}
         </button>
-        <p class="muted">Chimes on this screen in Home and rooms.</p>
+        <p class="muted">{$sound === 'off' ? 'This screen stays silent when a timer is done.' : 'Chimes on this screen in Home and rooms.'}</p>
       {/if}
       {#if $panel?.mode !== 'ready'}
         <p class="muted" data-testid="timer-view-only">View only. Timer buttons are not available here.</p>
