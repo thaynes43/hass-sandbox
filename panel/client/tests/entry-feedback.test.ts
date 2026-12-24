@@ -423,7 +423,7 @@ test('a lost link is told on the row of a lock or a door for five seconds from i
       for (let wait = 0; net.last.closed && wait < 100; wait++) mock.timers.tick(100)
       net.last.open()
       net.last.push({ ...snapshot(String(net.last.sent[0].requestId), 'home', 1),
-        model: { [key]: { ...item, state: fresh } }, grants: [key + '.' + op] })
+        model: { [key]: { ...item, state: fresh } }, grants: [key + '.' + op, ...(op === 'unlock' ? [] : [key + '.stop_door'])] })
       const says = told ? { verb, pending: false, note: 'Connection lost' } : undefined
       assert.deepEqual(tile().feedback, says, `${op} after ${away} ms`)
       assert.equal(tile().entry.state, fresh)
@@ -432,6 +432,18 @@ test('a lost link is told on the row of a lock or a door for five seconds from i
       assert.deepEqual(tile().feedback, says)
       mock.timers.tick(1)
       assert.equal(tile().feedback, undefined)
+      // What is told later has its own five seconds, also a minute after the link was lost.
+      for (let beat = 0; beat < 60 && away < 40_000; beat++) {
+        if (beat % 5 === 0) {
+          tile().controls.action(tile().entry, op === 'unlock' ? op : 'stop_door')?.invoke()
+          net.last.push({ type: 'result', requestId: net.last.sent.at(-1)?.requestId, status: 'rejected' })
+        }
+        assert.equal(tile().feedback?.note, 'Nothing was sent', `${beat} s later`)
+        mock.timers.tick(999)
+        net.last.push({ type: 'heartbeat', id: 'hb-' + beat, available: true })
+        assert.equal(tile().feedback?.note, 'Nothing was sent', `${beat} s and more later`)
+        mock.timers.tick(1)
+      }
       session.stop()
     }
   }
