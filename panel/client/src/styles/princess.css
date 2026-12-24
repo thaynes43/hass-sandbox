@@ -116,12 +116,13 @@
   --charm: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 24'><path fill='%23f2b736' d='M9 3Q9 11 17 11Q9 11 9 19Q9 11 1 11Q9 11 9 3zM20 2Q20 6 24 6Q20 6 20 10Q20 6 16 6Q20 6 20 2zM20 15Q20 18 23 18Q20 18 20 21Q20 18 17 18Q20 18 20 15z'/></svg>") right calc(var(--pad) + var(--badge) * 1.5) top var(--pad) / auto var(--badge) no-repeat;
 }
 
-/* A fault on the raspberry is a white plate, and its card is ringed in white (checkers.css). */
+/* A fault on the raspberry is a white plate, and its card is ringed in white (checkers.css). The plate
+ * grows sideways only, so it never covers the line above or below it. */
 [data-palette='princess'] .home .group:not(.tint, .warn, .fail) .checkers [data-state='critical'] {
   border-radius: .35em;
   background: var(--critical);
   color: var(--surface);
-  box-shadow: 0 0 0 .2em var(--critical);
+  box-shadow: .2em 0 0 var(--critical), -.2em 0 0 var(--critical);
 }
 [data-palette='princess'] .home .group:not(.tint, .warn, .fail) .checkers [data-state='critical'] [role='img'] {
   background: var(--surface);
@@ -129,9 +130,11 @@
 }
 
 /* Every warning keeps its daylight gold and dark words at bedtime too: a gold plate, never olive. That covers a
- * ringing timer in its sheet and the key of an unlocked or open door. Without specificity, so a warning that
- * mixes its own fill (a lock's card) keeps it, in the daylight colors. */
-[data-palette='princess'] :where(.warn, .slot[data-status='ringing'], button.current:not([data-op='close_door'], [data-op='lock'])) {
+ * ringing timer in its sheet, the key of an unlocked or open door, and the amber tiles of the Health sheet
+ * (a missing heartbeat, a check whose dependency faults, a warning or degraded state). Without specificity,
+ * so a warning that mixes or sets its own fill (a lock's card, a Health tile) keeps it, in the daylight colors. */
+[data-palette='princess'] :where(.warn, .slot[data-status='ringing'], button.current:not([data-op='close_door'], [data-op='lock']),
+  .board[data-state] :is(.pulse:is([data-rank='missing'], [data-rank='none']), .check[data-rank='fault'], .status:is([data-status='warning'], [data-status='degraded']))) {
   color-scheme: light;
   background: #ffd36b;
   color: var(--ink);
