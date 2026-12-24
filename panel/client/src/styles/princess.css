@@ -3,12 +3,11 @@
  * Its colors and its raspberry cards are in Home (app.css, glance.css). This file is the dress:
  * the small colors that need not be right in the first frame, a castle between two hearts in
  * the header, a gold crown on the clock, a scalloped valance on each card, a rainbow by the
- * calendar, sparkles by the movies, hearts for knobs, gold warnings at bedtime and an amethyst
- * dock with gold icons. It loads with the theme picker (views/Theme.svelte), and at startup when
- * Princess is the saved palette (App.svelte), so Home carries none of it. Without it the page is
- * Princess in flat colors. Every drawing is original and stands still. Nothing here touches a
- * photo, a camera picture or a poster, and a card in a warning, fault or selected state keeps
- * its own fill.
+ * calendar, sparkles by the movies, hearts for knobs, gold warnings at bedtime and a dock of gems.
+ * It loads with the theme picker (views/Theme.svelte), and at startup when Princess is the saved
+ * palette (App.svelte), so Home carries none of it. Without it the page is Princess in flat colors.
+ * Every drawing is original and stands still. Nothing here touches a photo, a camera picture or a
+ * poster, and a card in a warning, fault or selected state keeps its own fill.
  */
 
 [data-palette='princess'] {
@@ -155,40 +154,17 @@
   background: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='-1 -1 26 24'><path d='M12 21C5 15.5 1 12 1 7a5.5 5.5 0 0 1 11-1.5A5.5 5.5 0 0 1 23 7c0 5-4 8.5-11 14z' fill='%23ffd66e' stroke='white' stroke-width='1.8'/></svg>") 50% / contain no-repeat;
 }
 
-/* The amethyst dock: gem tiles with gold icons. The open room keeps its own colors. */
-[data-palette='princess'] .rail a:not([aria-current]) {
-  color-scheme: dark;
-  background: #5b2a86;
-  border-color: #8f5cc2;
-  color: var(--ink);
-}
-[data-palette='princess'] .rail a:not([aria-current]) span:first-child { background: #46206a; color: #ffd66e; }
-[data-palette='princess'] .rail a:not([aria-current]):active { background: #7e45b6; border-color: #ffd66e; }
+/* Dock gems: amethyst with gold icons at bedtime, lilac with amethyst icons and gold edges by day. */
+[data-palette='princess'] .rail a:not([aria-current]) { background: light-dark(#f3e6fc, #5b2a86); border-color: light-dark(#cfa040, #8f5cc2); color: light-dark(#4a1d6e, #fff); }
+[data-palette='princess'] .rail a:not([aria-current]) span:first-child { background: light-dark(var(--high), #46206a); color: light-dark(#5b2a86, #ffd66e); }
+[data-palette='princess'] .rail a:not([aria-current]):active { background: light-dark(var(--high), #7e45b6); border-color: light-dark(#a8770c, #ffd66e); }
 
 [data-palette='princess'] .home .place > .group .badge { border-radius: 50%; }
 
-/* Rooms open under an amethyst head, as the dock they come from; sheets under a raspberry one, as the colored
- * cards. White words, and lighter pill ends for the chips. The band is the row itself, edge to edge with the
- * tiles. The calendar keeps its own toolbar, whose chips carry its filters' state. */
-[data-palette='princess'] .room .roomhead {
-  color-scheme: dark;
-  background: #4f2378;
-  color: var(--ink);
-  border-radius: var(--pill);
-}
-[data-palette='princess'] .detail:not(.theme, .cctv, :has(> .browser > .tools)) > .line {
-  color-scheme: dark;
-  background: #7a0d44;
-  color: var(--ink);
-  border-radius: var(--pill);
-}
-[data-palette='princess'] .room .roomhead .chip {
-  color-scheme: dark;
-  background: #64308f;
-  color: var(--ink);
-}
-[data-palette='princess'] .detail:not(.theme, .cctv, :has(> .browser > .tools)) > .line .chip {
-  color-scheme: dark;
-  background: #900f50;
-  color: var(--ink);
-}
+/* Rooms open in their dock's colors, sheets in the raspberry of the colored cards, by day a blush. The band is
+ * the row itself, edge to edge with the tiles, its chips lighter. The calendar keeps its own toolbar, whose chips
+ * carry its filters' state. */
+[data-palette='princess'] .room .roomhead { background: light-dark(var(--high), #4f2378); border-radius: var(--pill); }
+[data-palette='princess'] .detail:not(.theme, .cctv, :has(> .browser > .tools)) > .line { background: light-dark(var(--selected), #7a0d44); border-radius: var(--pill); }
+[data-palette='princess'] .room .roomhead .chip { background: light-dark(var(--surface), #64308f); }
+[data-palette='princess'] .detail:not(.theme, .cctv, :has(> .browser > .tools)) > .line .chip { background: light-dark(var(--surface), #900f50); }

@@ -297,6 +297,25 @@ const rootValues = declared(root)
 // not be right in the first frame; the first frame, before it arrives, has to hold with the root's.
 const DRESSED = ['glass', 'christmas', 'princess']
 const dressOf = (id: string) => postcss.parse(readFileSync(join(src, 'styles', `${id}.css`), 'utf8'))
+/** A dress rule drawn in the page's own mode, so Auto follows the system: each color it sets with light-dark(), in
+ * each scheme, a role of the palette read as the page has it. */
+function dressRule(id: string, selector: string): Record<string, Record<Scheme, string>> {
+  const rules = dressOf(id).nodes.flatMap((node) => (node.type === 'rule' && node.selector === selector ? [node] : []))
+  assert.equal(rules.length, 1, `${id}: one rule for ${selector}`)
+  const palette = palettes.get(id as (typeof PALETTES)[number]['id'])
+  assert.ok(palette)
+  const set: Record<string, Record<Scheme, string>> = {}
+  const read = (value: string, scheme: Scheme) => {
+    const role = /^var\(--([\w-]+)\)$/.exec(value)?.[1]
+    return role ? palette.color(role, scheme) : value.length === 4 ? `#${[...value.slice(1)].map((digit) => digit + digit).join('')}` : value
+  }
+  rules[0].walkDecls((declaration) => {
+    assert.notEqual(declaration.prop, 'color-scheme', `${id}: ${selector} keeps the page's mode`)
+    const pair = /^light-dark\((#[0-9a-f]+|var\(--[\w-]+\)), (#[0-9a-f]+)\)$/.exec(declaration.value)
+    if (pair) set[declaration.prop] = { light: read(pair[1], 'light'), dark: read(pair[2], 'dark') }
+  })
+  return set
+}
 const LATE = ['cue-house', 'cue-plans', 'cue-kitchen', 'cue-media', 'cal-family', 'cal-holiday', 'cal-tub',
   'sky-cloud', 'sky-sun', 'sky-rain', 't10', 't32', 't52', 't70', 't85', 't100', 'rim', 'shade', 'scrim']
 function lateBlock(id: string): postcss.Rule | undefined {
@@ -781,7 +800,7 @@ test('a dress that puts a surface in its own color-scheme keeps its words and ic
       }
     })
   }
-  // Christmas's fir dock is one.
+  // The gold warning plates are. The dock and the heads follow the page's own mode (the test after the next).
   assert.ok(surfaces >= 1)
 })
 
@@ -846,7 +865,7 @@ test('a palette with banded heads has its dress draw both, a room head and a she
     assert.ok(DRESSED.includes(id), id)
     const drawn: string[] = []
     dressOf(id).walkRules((rule) => {
-      rule.walkDecls('color-scheme', () => void drawn.push(rule.selector))
+      rule.walkDecls('background', () => void drawn.push(rule.selector))
     })
     assert.ok(drawn.some((selector) => /\.roomhead$/.test(selector)), `${id} draws no room head`)
     assert.ok(drawn.some((selector) => /> \.line$/.test(selector)), `${id} draws no sheet head`)
@@ -905,7 +924,7 @@ test('Princess sets its own states and alarm: a fault is a red, and a ringing ti
   }
 })
 
-test('Princess puts its colored cards on raspberry and its dock on amethyst, with white words and gold', () => {
+test('Princess puts its colored cards on raspberry and its dock on gems, amethyst with gold at bedtime and lilac by day', () => {
   const princess = palettes.get('princess')
   assert.ok(princess)
   assert.equal(princess.own.islands, 'on')
@@ -918,21 +937,67 @@ test('Princess puts its colored cards on raspberry and its dock on amethyst, wit
   // Gold on them: the links and the selected outline.
   const [, , gold] = lab(card('primary'))
   assert.ok(gold > 40, `the colored cards' primary is ${card('primary')}`)
-  // The dock is one amethyst, set where its color-scheme is (the dress), with gold icons.
-  const dock = dressOf('princess').nodes.flatMap((node) => (node.type === 'rule' && node.selector === "[data-palette='princess'] .rail a:not([aria-current])" ? [node] : []))
-  assert.equal(dock.length, 1)
-  const set: Record<string, string> = {}
-  dock[0].walkDecls((declaration) => void (set[declaration.prop] = declaration.value))
-  assert.equal(set['color-scheme'], 'dark')
-  assert.ok(lab(set.background)[2] < -25, `the dock is ${set.background}`)
-  // Its icons are gold, each on a deeper amethyst pill like the one under the open room's icon.
-  const icons = dressOf('princess').nodes.flatMap((node) => (node.type === 'rule' && node.selector === "[data-palette='princess'] .rail a:not([aria-current]) span:first-child" ? [node] : []))
-  assert.equal(icons.length, 1)
-  const icon: Record<string, string> = {}
-  icons[0].walkDecls((declaration) => void (icon[declaration.prop] = declaration.value))
-  assert.ok(lab(icon.color)[2] > 40, `the dock's icons are ${icon.color}`)
-  assert.ok(lab(icon.background)[2] < -25 && lab(icon.background)[0] < lab(set.background)[0], `the icon pill is ${icon.background}`)
-  assert.ok(contrast(icon.color, icon.background) >= 4.5, 'gold icons on their pill')
+  // The dock is one amethyst at bedtime and one lilac by day, with amethyst words by day and white at bedtime.
+  const dock = dressRule('princess', "[data-palette='princess'] .rail a:not([aria-current])")
+  assert.ok(lab(dock.background.dark)[2] < -25, `the dock is ${dock.background.dark} at bedtime`)
+  assert.ok(lab(dock.background.light)[0] > 85 && lab(dock.background.light)[2] < -5, `the dock is ${dock.background.light} by day`)
+  assert.ok(lab(dock.color.light)[2] < -25, `the dock's words are ${dock.color.light} by day`)
+  // Gold edges by day.
+  assert.ok(lab(dock['border-color'].light)[2] > 30, `the dock's edge is ${dock['border-color'].light} by day`)
+  // Its icons are gold at bedtime and amethyst by day, each on a deeper pill like the one under the open room's icon.
+  const icon = dressRule('princess', "[data-palette='princess'] .rail a:not([aria-current]) span:first-child")
+  assert.ok(lab(icon.color.dark)[2] > 40, `the dock's icons are ${icon.color.dark} at bedtime`)
+  assert.ok(lab(icon.color.light)[2] < -25, `the dock's icons are ${icon.color.light} by day`)
+  for (const scheme of SCHEMES) {
+    assert.ok(lab(icon.background[scheme])[0] < lab(dock.background[scheme])[0], `the icon pill is ${icon.background[scheme]} (${scheme})`)
+    assert.ok(contrast(icon.color[scheme], icon.background[scheme]) >= 4.5, `icons on their pill (${scheme})`)
+  }
+})
+
+test('by day the dock, room heads and sheet heads of Christmas and Princess are light, at bedtime as before, and Auto follows the system', () => {
+  // Tom likes them at bedtime, so those colors stay exactly as they were. (#0000: Christmas draws no pill.)
+  const night = {
+    christmas: ['#2b6650', '#c9a45c99', '#0000', '#2b6650', '#c9a45c99', '#1d4a38', '#7a1a2d', '#2c5f49', '#95354c'],
+    princess: ['#5b2a86', '#8f5cc2', '#46206a', '#7e45b6', '#ffd66e', '#4f2378', '#7a0d44', '#64308f', '#900f50'],
+  }
+  const sheet = '.detail:not(.theme, .cctv, :has(> .browser > .tools)) > .line'
+  const solid = (hex: string) => hex.length === 7
+  for (const id of ['christmas', 'princess'] as const) {
+    const palette = palettes.get(id)
+    assert.ok(palette)
+    const at = (tail: string) => dressRule(id, `[data-palette='${id}'] ${tail}`)
+    const [dock, pill, press, room, head, roomChip, headChip] = ['.rail a:not([aria-current])', '.rail a:not([aria-current]) span:first-child',
+      '.rail a:not([aria-current]):active', '.room .roomhead', sheet, '.room .roomhead .chip', `${sheet} .chip`].map(at)
+    assert.deepEqual([dock.background, dock['border-color'], pill.background, press.background, press['border-color'], room.background,
+      head.background, roomChip.background, headChip.background].map((pair) => pair.dark), night[id], `${id} at bedtime`)
+    for (const [name, rule] of Object.entries({ dock, pill, press, room, head, roomChip, headChip })) {
+      assert.ok(luminance(rule.background.light) > 0.55, `${id}: the ${name} is ${rule.background.light} by day`)
+    }
+    for (const scheme of SCHEMES) {
+      // A key's words and its icon, also while it is pressed. Christmas draws its icons in primary, on no pill at bedtime.
+      const words = dock.color?.[scheme] ?? palette.color('ink', scheme)
+      const icon = pill.color?.[scheme] ?? palette.color('primary', scheme)
+      for (const key of [dock, press]) {
+        const fill = key.background[scheme]
+        assert.ok(contrast(words, fill) >= 4.5, `${id} ${scheme}: words ${words} on ${fill}`)
+        const under = solid(pill.background[scheme]) ? pill.background[scheme] : fill
+        assert.ok(contrast(icon, under) >= 3, `${id} ${scheme}: icons ${icon} on ${under}`)
+      }
+      // The heads write the page's ink, muted and primary, and their chips its ink.
+      for (const band of [room, head]) {
+        for (const role of ['ink', 'muted', 'primary']) {
+          const ratio = contrast(palette.color(role, scheme), band.background[scheme])
+          assert.ok(ratio >= 4.5, `${id} ${scheme}: ${role} on ${band.background[scheme]} is ${ratio.toFixed(2)}:1`)
+        }
+      }
+      for (const chip of [roomChip, headChip]) assert.ok(contrast(palette.color('ink', scheme), chip.background[scheme]) >= 4.5, `${id} ${scheme}: a chip`)
+    }
+  }
+  // light-dark() alone follows the mode, Auto's system setting included: no dress asks the media or the mode attribute.
+  for (const id of DRESSED) {
+    dressOf(id).walkAtRules('media', (rule) => assert.doesNotMatch(rule.params, /prefers-color-scheme/, id))
+    assert.doesNotMatch(readFileSync(join(src, 'styles', `${id}.css`), 'utf8'), /data-mode/, id)
+  }
 })
 
 test('the palettes look different, and Noctis keeps its navy and a tighter card', () => {
