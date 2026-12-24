@@ -130,11 +130,12 @@
 }
 
 /* Every warning keeps its daylight gold and dark words at bedtime too: a gold plate, never olive. That covers a
- * ringing timer in its sheet, the key of an unlocked or open door, and the amber tiles of the Health sheet
+ * ringing timer in its sheet, the Schedule's clock, the key of an unlocked or open door, and the amber tiles of the Health sheet
  * (a missing heartbeat, a check whose dependency faults, a warning or degraded state). Without specificity,
- * so a warning that mixes or sets its own fill (a lock's card, a Health tile) keeps it, in the daylight colors. */
-[data-palette='princess'] :where(.warn, .slot[data-status='ringing'], button.current:not([data-op='close_door'], [data-op='lock']),
-  .board[data-state] :is(.pulse:is([data-rank='missing'], [data-rank='none']), .check[data-rank='fault'], .status:is([data-status='warning'], [data-status='degraded']))) {
+ * so a warning that mixes or sets its own fill (a lock's card, a Health tile) keeps it, in the daylight colors.
+ * A reading from before the link went warns of nothing (app.css), so it has no plate. */
+[data-palette='princess'] :where(.warn, .rotation-note, .slot[data-status='ringing'], button.current:not([data-op='close_door'], [data-op='lock']),
+  .board[data-state] :is(.pulse:is([data-rank='missing'], [data-rank='none']), .check[data-rank='fault'], .status:is([data-status='warning'], [data-status='degraded']))):not(:where(.lapsed :not(.banner), .gone, .gone *)) {
   color-scheme: light;
   background: #ffd36b;
   color: var(--ink);

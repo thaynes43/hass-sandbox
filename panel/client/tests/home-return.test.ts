@@ -249,6 +249,12 @@ test('every color that tells a state steps back, and the notice keeps its own', 
   const [rule, body] = /\n([^\n]*\.gone,\n[^{]*)\{([^}]*)\}/.exec(styles)!.slice(1)
   for (const role of [...roles.filter(role => role !== '--unknown'), '--primary', '--ink']) assert.match(body, new RegExp(role + ': var\\(--(?:muted|high)\\);'), role)
   assert.equal(rule.replace(/\s+/g, ' ').trim(), '.gone, .lapsed :is(.home, .room, .detail) > :not(.line, .banner, .detail)')
+  // A dress and the yard paint some states in colors of their own.
+  const own = (file: string) => readFileSync(new URL(`../src/styles/${file}.css`, import.meta.url), 'utf8')
+  const painted = [...own('christmas').matchAll(/^\[data-palette='christmas'\] ([^{}\n]*(?:\.warm|\.tick)[^{}\n]*) \{/gm)].map(([, selector]) => selector)
+  assert.equal(painted.length, 5)
+  for (const selector of painted) assert.ok(selector.startsWith('main:not(.lapsed) '), selector)
+  assert.match(own('yard'), /\n\.lapsed \[data-yard\] \{ --lit: var\(--muted\);/)
   const app = readFileSync(new URL('../src/App.svelte', import.meta.url), 'utf8')
   assert.ok(app.includes('<main class:theming={$themeOpen} class:lapsed={$lapsed}>'), 'one mark for whatever is on view')
 })

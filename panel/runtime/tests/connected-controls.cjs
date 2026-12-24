@@ -945,7 +945,8 @@ async function linksLost(wall, garage, lock, send) {
   await wall.id('group-locks').tap()
   await wall.id('access-detail').waitFor()
   await settled()
-  assert.ok((await telling(sheet)).includes('ok'), 'a locked door is told by its color while the link is there')
+  const shown = await telling(sheet)
+  assert.ok(shown.includes('ok'), 'a locked door is told by its color while the link is there, not by ' + shown)
   await linkLost(wall, sheet, {
     name: 'the locks', from: 'Locked', to: 'Unlocked', move: () => send('controls lock unlocked'), back: () => send('controls lock locked'),
   }, send)
