@@ -1,42 +1,74 @@
 <script lang="ts">
-  import { tick, untrack } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import Icon from '../shell/Icon.svelte'
   import { calendarColor } from '../core/calendar-color.ts'
   import { civilToday } from '../core/civil.ts'
   import {
-    cellFit, cellRows, cellTime, customRange, dateLabel, daysOf, inMonth, monthOf, moveRange, newDate, rangeLabel, shift, when,
+    cellFit, cellRows, cellTime, customRange, dateLabel, daysOf, inMonth, monthOf, moveRange, newDate, rangeLabel, shift,
     type CalendarEvent, type CalendarSource, type Page, type Range,
   } from '../core/calendar-range.ts'
   import type { CalendarSession } from '../core/calendar-session.ts'
   import { swipeStep } from '../core/swipe.ts'
+  import { storage } from '../shell/runtime.ts'
   import CalendarEditor from './CalendarEditor.svelte'
 
-  let { initial, session, now, exit }: {
-    initial: Page; session: CalendarSession; now: number; exit: () => void
+  let { session, now, start, exit }: {
+    session: CalendarSession; now: number; start: string; exit: (unread?: boolean) => void
   } = $props()
+  const HIDDEN = 'panel.calendar-hidden.v1'
 
-  let page = $state.raw(untrack(() => initial))
-  let picked = $state.raw('')
+  // The month, or the day tapped on Home, stands in its place from the start. Its first answer fills it.
+  let page = $state.raw<Page>(untrack(() => {
+    const today = civilToday(now) ?? '1970-01-01'
+    return { ...monthOf(start || today), today, calendars: [] }
+  }))
+  const empty = $derived(!page.calendars.length)
+  let picked = $state.raw(untrack(() => start))
   let monthly = $state.raw(true)
-  let hidden = $state.raw<string[]>([])
+  let hidden = $state.raw((storage()?.getItem(HIDDEN) ?? '').split(','))
   let pending = $state.raw(false)
   let failed = $state.raw(false)
   let notice = $state.raw('')
   let choosing = $state.raw(false)
   let first = $state.raw('')
   let last = $state.raw('')
-  let opened = $state.raw<{ calendar: CalendarSource; event?: CalendarEvent }>()
+  let opened = $state.raw<{ calendar?: CalendarSource; event?: CalendarEvent }>()
   const today = $derived(civilToday(now) ?? page.today)
   const live = $derived(Number.isFinite(now) && session.live())
+  const ready = $derived(live && !empty)
+  onMount(() => void load(start ? page : undefined, true, start))
+
+  // Dates older than a minute are read again, unless someone is changing an event. Only a change is drawn.
+  let read = 0
+  let behind: Promise<void> | undefined
+  $effect(() => {
+    if (now - read < 60_000 || !ready || pending || failed || opened) return
+    read = now
+    behind = ask(page).then(next => {
+      if (!pending && JSON.stringify(next) !== JSON.stringify(page)) page = next
+    }, () => {})
+  })
+  const ask = (bounds?: Range) => session.request<Page>({ op: 'read', ...(bounds && { start: bounds.start, end: bounds.end }) })
   const range = $derived(customRange(first, last))
   const days = $derived(daysOf(page, hidden))
   const day = $derived(days.find(item => item.date === picked))
   const shown = $derived(page.calendars.filter(source => source.available && !hidden.includes(source.source)))
-  const writable = $derived(page.calendars.filter(source => source.available && source.create))
   const blank = $derived(new Date(page.start).getUTCDay())
 
   let height = $state.raw(0)
   const fit = $derived(cellFit(height, Math.ceil((blank + days.length) / 7)))
+
+  function show(source: string, visible: boolean): void {
+    hidden = visible ? hidden.filter(name => name !== source) : [...hidden, source]
+    try {
+      storage()?.setItem(HIDDEN, hidden.join())
+    } catch { /* This display only forgets it. */ }
+  }
+
+  function open(choice: { calendar?: CalendarSource; event?: CalendarEvent }): void {
+    opened = choice
+    notice = ''
+  }
 
   function select(date: string): void {
     const id = date ? 'calendar-return' : 'date-' + picked
@@ -74,21 +106,22 @@
     choosing = true
   }
 
-  async function load(bounds: Range, month: boolean, focus = '', message = '', kept?: CalendarSource): Promise<void> {
-    if (pending || !session.live()) return
+  async function load(bounds?: Range, month = true, focus = '', message = ''): Promise<void> {
+    if (pending) return
     pending = true
     notice = ''
     choosing = false
-    opened = kept && opened
+    opened = undefined
     try {
-      page = await session.request<Page>({ op: 'read', start: bounds.start, end: bounds.end })
-      // A new event stays open when the calendar moved on, for the calendar as it is now.
-      opened = kept && { calendar: page.calendars.find(item => item.source === kept.source) ?? kept }
+      await behind
+      page = await ask(bounds)
+      read = now
       monthly = month
       picked = focus
       failed = false
       notice = message
     } catch {
+      if (empty) return exit(true)
       failed = true
       notice = message + ' Could not load these dates.'
     } finally {
@@ -96,45 +129,48 @@
     }
   }
 
+  /** A change that may have arrived without a clear answer. The gateway then looks for it first. */
+  let unsure = ''
   async function save(body: Record<string, unknown>): Promise<void> {
     if (pending || !opened || !session.live()) return
     pending = true
     notice = ''
-    const result = await session.request<{ confirmed: boolean }>(body)
-      .then(reply => reply.confirmed, (cause: Error) => cause.message)
+    await behind
+    const asked = JSON.stringify(body)
+    const reply = await session.request<{ confirmed: boolean; text: string; open?: boolean }>({ ...body, ...(asked === unsure && { again: true }) })
+      .catch(() => ({ confirmed: false, open: true, text: 'Not confirmed. Check the calendar, then try again.' }))
+    unsure = reply.open ? asked : ''
     pending = false
     // A successful write is followed by a view refresh, never another write.
-    if (result === true) return load(page, monthly, picked, body.op === 'delete' ? 'Event deleted.' : 'Event saved.')
+    if (reply.confirmed) {
+      // What was just saved must not stay out of sight.
+      for (const source of body.into as string[] ?? []) show(source, true)
+      return load(page, monthly, picked, reply.text)
+    }
     // Otherwise the form stays open as it was typed, and leaving it reads the dates again.
-    // Only the gateway knows that it sent a new event, and then looks for it before another one.
     failed = true
-    notice = result === false ? 'Not confirmed. It was sent and may still appear. Trying again only checks.'
-      : result === 'conflict' ? 'Not saved. Calendar changed or event already exists.'
-        : result === 'rejected' ? 'Not saved. Check the date and use plain text without links.'
-          : 'Not confirmed. Check the calendar, then try again.'
-    if (result === 'conflict' && !opened.event) await load(page, monthly, picked, notice, opened.calendar)
+    notice = reply.text
   }
 </script>
 
 {#snippet add()}
-  {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && writable.length}
-    <button type="button" class="chip primary add" data-testid="calendar-add" disabled={!live}
-      onclick={() => opened = { calendar: writable[0] }} onkeydown={picked ? back : undefined}>+ Add event</button>
+  {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && (page.into?.length || empty)}
+    <button type="button" class="chip primary add" data-testid="calendar-add" disabled={!ready}
+      onclick={() => open({})} onkeydown={picked ? back : undefined}>+ Add event</button>
   {/if}
 {/snippet}
 
-<section class="agenda browser" aria-label="Calendar dates" aria-busy={pending} inert={pending} data-testid="calendar-browser"
+<section class="agenda browser" aria-label="Calendar dates" aria-busy={pending} inert={pending && !empty} data-testid="calendar-browser"
   onpointerdown={event => { from = event.isPrimary ? event : undefined; swiped = false }} onpointerup={release} onpointercancel={() => from = undefined}
   onclickcapture={event => { if (swiped && event.detail) event.stopPropagation() }}>
   {#if !live}
     <p role="status">Calendar disconnected. Reopen the calendar to refresh.</p>
-  {:else if notice}
+  {:else if notice && !opened}
     <p role="status">{notice}</p>
   {/if}
   {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && opened}
-    <CalendarEditor {page} calendar={opened.calendar} event={opened.event} date={newDate(page, picked, today, monthly)} {pending} {live}
-      calendars={writable} choose={calendar => opened = { calendar }} {save}
-      back={() => failed && session.live() ? load(page, monthly, picked, notice) : opened = undefined} />
+    <CalendarEditor {page} calendar={opened.calendar} event={opened.event} date={newDate(page, picked, today, monthly)} {pending} {live} {notice}
+      {save} back={() => failed && session.live() ? load(page, monthly, picked, notice) : opened = undefined} />
   {:else if day && !failed}
     <div class="tools">
       <button type="button" class="chip" id="calendar-return" onclick={() => select('')} onkeydown={back}>
@@ -152,44 +188,45 @@
         <article class="card" data-calendar-color={calendarColor(calendar.label)}>
           <p class="source">{calendar.label}{event.recurring ? ' · ' + (event.repeat || 'Repeats') : ''}</p>
           {#if editable}
-            <button type="button" class="agenda-title" onclick={() => opened = choice} onkeydown={back}>
+            <button type="button" class="agenda-title" onclick={() => open(choice)} onkeydown={back}>
               <span>{event.title || 'Untitled event'}</span><Icon name="next" />
             </button>
           {:else}
             <h2 class="agenda-title">{event.title || 'Untitled event'}</h2>
           {/if}
-          <p>{when(event, picked)}</p>
+          <p>{event.when}</p>
           {#if event.location}<p class="muted">{event.location}</p>{/if}
           {#if event.notes}<p class="muted">{event.notes}</p>{/if}
         </article>
       {:else}
-        <p class="muted">{shown.length ? 'Nothing listed on the visible calendars.' : 'All available calendars are hidden.'}</p>
+        <p class="muted">{empty ? 'Loading calendar…' : shown.length ? 'Nothing listed on the visible calendars.' : 'All available calendars are hidden.'}</p>
       {/each}
     </section>
   {:else}
     <div class="tools">
-      <button class="chip icon" type="button" aria-label="Previous" disabled={!live}
+      <button class="chip icon" type="button" aria-label="Previous" disabled={!ready}
         onclick={() => step(-1)}><Icon name="back" /></button>
       <h2>{rangeLabel(page, monthly)}</h2>
-      <button class="chip icon" type="button" aria-label="Next" disabled={!live}
+      <button class="chip icon" type="button" aria-label="Next" disabled={!ready}
         onclick={() => step(1)}><Icon name="next" /></button>
-      <button class="chip tint" type="button" disabled={!live} onclick={() => load(monthOf(today), true)}>Today</button>
-      {#if !failed}
+      <button class="chip tint" type="button" disabled={!ready} onclick={() => load(monthOf(today), true)}>Today</button>
+      {#if empty}
+        <span class="filters" role="status">Loading calendar…</span>
+      {:else if !failed}
         <div class="tools filters" role="group" aria-label="Calendars to show">
           {#each page.calendars as calendar (calendar.source)}
             {@const off = hidden.includes(calendar.source)}
             <button type="button" class="chip source" data-calendar-color={calendarColor(calendar.label)}
-              disabled={!calendar.available} aria-pressed={!off && calendar.available} onclick={() => hidden = off
-                ? hidden.filter(name => name !== calendar.source) : [...hidden, calendar.source]}>
+              disabled={!calendar.available} aria-pressed={!off && calendar.available} onclick={() => show(calendar.source, off)}>
               {calendar.label}{!calendar.available ? ' unavailable' : ''}
             </button>
           {/each}
         </div>
       {/if}
-      <button class="chip" type="button" data-testid="calendar-week" onclick={exit}>Week</button>
-      <button class="chip" type="button" disabled={!live} aria-expanded={choosing}
+      <button class="chip" type="button" data-testid="calendar-week" onclick={() => exit()}>Week</button>
+      <button class="chip" type="button" disabled={!ready} aria-expanded={choosing}
         onclick={() => choosing ? choosing = false : choose()}>Date range</button>
-      <button class="chip" type="button" disabled={!live}
+      <button class="chip" type="button" disabled={!ready}
         onclick={() => load(page, monthly)}>Refresh</button>
       {#if !failed}{@render add()}{/if}
     </div>
@@ -210,7 +247,7 @@
           <span>{name}</span>
         {/each}
       </div>
-      <div class="dates" class:compact={fit.compact} role="group" aria-label="Days" bind:clientHeight={height}>
+      <div class="dates" class:compact={fit.compact} role="group" aria-label="Days" inert={empty} bind:clientHeight={height}>
         {#each Array.from({ length: blank }, (_, index) => index) as index (index)}<span></span>{/each}
         {#each days as item (item.date)}
           {@const extra = item.events.length - fit.limit}

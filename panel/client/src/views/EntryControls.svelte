@@ -5,7 +5,7 @@
   import { entryButtons } from '../core/device-controls.ts'
   import { session } from '../shell/runtime.ts'
   import Icon from '../shell/Icon.svelte'
-  import { stands, type Question } from './entry-question.ts'
+  import { send, stands, type Question } from './entry-question.ts'
   import type { Entry } from '../core/view-model.ts'
 
   /** `about` is what a garage door's line says while there is nothing to ask or to tell. */
@@ -27,7 +27,6 @@
   $effect(() => {
     if (row) sent = row.buttons.find(button => button.action?.pending)?.verb ?? ''
   })
-  const lost = $derived(row || $controls?.live ? '' : sent)
   let late = $state(false)
   $effect(() => {
     if (!asking) return
@@ -100,25 +99,34 @@
     return () => clearTimeout(timeout)
   })
 
+  // Between the question and Confirm the link or the grants may have changed. Whoever confirmed is told that nothing left.
+  let unsent = $state.raw(false)
+  $effect(() => {
+    if (!unsent) return
+    const timeout = setTimeout(() => unsent = false, 10000)
+    return () => clearTimeout(timeout)
+  })
+  const told = $derived(unsent ? 'Not sent. Try again.' : row || $controls?.live || !sent ? '' : sent + ' · Connection lost')
+
   function arm(event: globalThis.MouseEvent, op: string) {
     const action = offers.find(button => button.op === op)?.action
     if (!event.isTrusted || !action || (held && op !== 'stop_door')) return
     if (!door && offers.length > 1) settle(); else early = false
     ready = door && op !== 'stop_door' ? performance.now() + 400 : 0
+    unsent = false
     request = { item: entry, op, epoch: $live.epoch, invoke: action.invoke, until: performance.now() + 10000 }
   }
 
   function confirm(event: globalThis.MouseEvent) {
     if (!event.isTrusted || early || performance.now() < ready) return
     const armed = asked
-    // A moving door is asked on its newest reading; the handle from the first tap ended with the report after it.
-    const invoke = armed?.item === entry ? armed.invoke : choice?.action?.invoke
+    unsent = !(armed && performance.now() < armed.until && send(armed, entry, $live.epoch, choice?.action?.invoke))
     request = null
-    if (armed && performance.now() < armed.until) invoke?.()
+    if (unsent) hold()
   }
 </script>
 
-{#snippet says()}{#if asked && choice}{choice.verb} {door ? garageName(entry) : entry.label}?{:else if lost}{lost} · Connection lost{:else if feedback}{feedback.verb} · {feedback.note || (late ? 'Not confirmed yet' : 'Waiting for response…')}{:else if !door}{known}{/if}{/snippet}
+{#snippet says()}{#if asked && choice}{choice.verb} {door ? garageName(entry) : entry.label}?{:else if told}{told}{:else if feedback}{feedback.verb} · {feedback.note || (late ? 'Not confirmed yet' : 'Waiting for response…')}{:else if !door}{known}{/if}{/snippet}
 {#snippet cancel(right?: boolean)}
   <button type="button" class="chip" data-testid="entry-cancel" class:right onclick={() => request = null}>Cancel</button>
 {/snippet}
@@ -128,11 +136,11 @@
 
 {#if door}
   <div class="entry-ask" role="presentation" onpointerdown={press} onpointerup={lift} onpointercancel={lift}>
-    {#if !asked && !feedback && !lost}<p>{about}</p>{/if}
+    {#if !asked && !told && !feedback}<p>{about}</p>{/if}
     <p role="status">{@render says()}</p>
     {#if asked}{@render sure()}{/if}
   </div>
-{:else if row || lost}
+{:else if row || told}
   <p role="status">{@render says()}</p>
 {/if}
 {#if row}

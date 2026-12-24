@@ -2180,7 +2180,7 @@ async function checkCuratedSummary({ page, id, home }) {
 
 async function checkViewerCalendar({ origin, page, id }, epoch) {
   const endpoint = origin + '/assets/calendar-view'
-  const open = () => id('group-calendar').getByText('Late evening', { exact: true }).tap()
+  const open = () => id('calendar-open').tap()
   const calls = []
   const record = request => {
     if (!['/assets/calendar-view', '/assets/card-actions'].includes(new URL(request.url()).pathname)) return
@@ -2190,12 +2190,14 @@ async function checkViewerCalendar({ origin, page, id }, epoch) {
     })
   }
   const read = { url: endpoint, method: 'POST', epoch: String(epoch), payload: { name: 'calendar', body: { op: 'read' } } }
+  const bounds = ({ start, end }) => start && { start, end }
   const month = route => route.fulfill({ json: {
-    start: '2028-02-01', end: '2028-03-01', today: '2028-02-01',
+    start: '2028-02-01', end: '2028-03-01', today: '2028-02-01', ...bounds(route.request().postDataJSON().body),
     calendars: [{
       source: 'family', label: 'Family', available: true, create: false, revision: null,
       events: [{
         title: 'Practice', start: '2028-02-29T17:30:00-05:00', end: '2028-02-29T18:30:00-05:00',
+        day: 'Tue, Feb 29, 2028', when: '5:30 PM – 6:30 PM', times: ['5:30pm', 'until 6:30pm'], rank: 1,
         recurring: false, location: '', notes: '', edit: false, remove: false, revision: null,
       }],
     }],
@@ -2233,6 +2235,16 @@ async function checkViewerCalendar({ origin, page, id }, epoch) {
     assert.equal(await id('agenda').getByText('Later in week', { exact: true }).count(), 2)
     await id('back').tap()
     assert.deepEqual(calls, [read], 'day details and Week use local data')
+    // A row on Home opens its own day, and asks for the month that has it.
+    const row = id('group-calendar').locator('[data-day]').filter({ hasText: 'Late evening' })
+    const day = await row.getAttribute('data-day')
+    await row.tap()
+    await id('calendar-list').waitFor()
+    assert.equal(calls.length, 2)
+    const { start, end, ...rest } = calls.pop().payload.body
+    assert.deepEqual(rest, { op: 'read' })
+    assert.ok(start <= day.slice(0, 8) + '01' && day < end && (new Date(end) - new Date(start)) / 864e5 <= 42, 'the month of the tapped day')
+    await id('back').tap()
   } finally {
     await page.unroute(endpoint, month)
   }

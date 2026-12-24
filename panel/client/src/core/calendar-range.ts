@@ -1,13 +1,23 @@
-import { calendarColor } from './calendar-color.ts'
-import { DAY_MS, HOME_ZONE, civilTime, isoDate, utcFormat, wall } from './civil.ts'
+import { DAY_MS, civilTime, isoDate, utcFormat } from './civil.ts'
 
 /** Calendar bounds and all-day events both have an exclusive end on the wire. */
 export interface Range { start: string; end: string }
 export interface EventFields extends Range { title: string; location: string; notes: string }
+/** An event with its words, as the gateway prepared them. */
 export interface CalendarEvent extends EventFields {
+  /** Its date, unless it lasts over several. */
+  day: string
+  /** Its time, with the dates when there are several. */
+  when: string
+  /** The time in the cell of its first day and of its last. */
+  times: readonly [string, string]
+  /** All-day events first and household chores last, as on Home. */
+  rank: number
   recurring: boolean
   /** The repeat rule in words, when it is a plain one. */
   repeat?: string
+  /** The rule for the form: unit, every, weekdays, end and limit. `KEEP` for one that the form cannot hold. */
+  rule?: string
   revision: string | null
   edit: boolean
   remove: boolean
@@ -17,22 +27,30 @@ export interface CalendarSource {
   label: string
   available: boolean
   create: boolean
+  /** What a change costs in a calendar that cannot change an event in place. */
+  replaces?: string
   revision: string | null
   events: CalendarEvent[]
 }
-export interface Page extends Range { today: string; calendars: CalendarSource[] }
+/** What a display with controls may choose from: the value, its words and more words for some. */
+type Choices = readonly (readonly string[])[]
+export interface Page extends Range {
+  today: string
+  calendars: CalendarSource[]
+  into?: Choices
+  scopes?: Choices
+  repeats?: Choices
+  weekdays?: Choices
+  ends?: Choices
+}
 export interface Choice { calendar: CalendarSource; event: CalendarEvent }
-export interface Form extends EventFields { allDay: boolean; from: string; to: string }
+export interface Form extends EventFields {
+  allDay: boolean; from: string; to: string
+  repeat: string; every: string; days: string[]; ends: string; limit: string
+}
 
 const monthName = utcFormat({ month: 'long', year: 'numeric' })
 const fullDay = utcFormat({ weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })
-const clock = new Intl.DateTimeFormat('en-US', {
-  timeZone: HOME_ZONE, hour: 'numeric', minute: '2-digit',
-})
-const zoned = new Intl.DateTimeFormat('en-US', {
-  timeZone: HOME_ZONE, hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
-})
-
 export function shift(date: string, days: number): string {
   const at = civilTime(date)
   return at === null ? '' : isoDate(at + DAY_MS * days)
@@ -79,15 +97,9 @@ export function rangeLabel(range: Range, monthly: boolean): string {
   return monthly ? monthName.format(Date.parse(inMonth(range))) : `${dateLabel(range.start)} – ${dateLabel(shift(range.end, -1))}`
 }
 
-/** The gateway already rendered timed starts in the household's zone. */
-export function cellTime(event: Range, date: string): string {
-  if (event.start.length === 10) return ''
-  const starts = event.start.startsWith(date)
-  if (!starts && !event.end.startsWith(date)) return ''
-  const at = starts ? event.start : event.end
-  const hour = Number(at.slice(11, 13))
-  const minutes = at.slice(14, 16)
-  return `${starts ? '' : 'until '}${hour % 12 || 12}${minutes === '00' ? '' : ':' + minutes}${hour < 12 ? 'am' : 'pm'}`
+/** The words of a day's cell for an event that starts or ends on it. */
+export function cellTime(event: CalendarEvent, date: string): string {
+  return event.start.startsWith(date) ? event.times[0] : event.end.startsWith(date) ? event.times[1] : ''
 }
 
 /** Match CalendarBrowser's row gap, date header and event line heights. */
@@ -106,30 +118,9 @@ export function cellFit(height: number, weeks: number) {
  */
 export function cellRows(events: readonly Choice[], limit: number): [Choice, number][] {
   const long = events.filter(({ event }) => event.title.length > 11)
-    .sort((a, b) => Number(rank(a) > 1) - Number(rank(b) > 1) || b.event.title.length - a.event.title.length)
+    .sort((a, b) => Number(a.event.rank > 1) - Number(b.event.rank > 1) || b.event.title.length - a.event.title.length)
     .slice(0, Math.max(0, limit - events.length))
   return events.slice(0, limit).map(choice => [choice, long.includes(choice) ? 2 : 1])
-}
-
-/** The day view already names the day. The zone is named only when the clock changes during the event. */
-export function when(event: EventFields, date = ''): string {
-  // The day view also names the year.
-  const label = (day: string) => date ? dateLabel(day).slice(0, -6) : dateLabel(day)
-  if (event.start.length === 10) {
-    const last = shift(event.end, -1)
-    if (last !== event.start) return `All day · ${label(event.start)} – ${label(last)}`
-    return last === date ? 'All day' : label(last) + ' · All day'
-  }
-  const from = event.start.slice(0, 10)
-  const to = event.end.slice(0, 10)
-  const until = from === to ? '' : `${label(to)} · `
-  const time = event.start.slice(-6) === event.end.slice(-6) ? clock : zoned
-  return `${from === date ? '' : label(from) + ' · '}${time.format(Date.parse(event.start))} – ${until}${time.format(Date.parse(event.end))}`
-}
-
-/** All-day events first and household chores last, as on Home. */
-function rank({ calendar, event }: Choice): number {
-  return calendarColor(calendar.label) === 6 ? 2 : event.start.length === 10 ? 0 : 1
 }
 
 /** The gateway supplies New York offsets. A timed event ending at midnight
@@ -137,7 +128,7 @@ function rank({ calendar, event }: Choice): number {
 export function daysOf(page: Page, hidden: readonly string[]) {
   const items = page.calendars.flatMap(calendar =>
     calendar.available && !hidden.includes(calendar.source) ? calendar.events.map(event => ({ calendar, event })) : [],
-  ).sort((a, b) => rank(a) - rank(b) || Date.parse(a.event.start) - Date.parse(b.event.start))
+  ).sort((a, b) => a.event.rank - b.event.rank || Date.parse(a.event.start) - Date.parse(b.event.start))
   const days = []
   for (let date = page.start; date < page.end && days.length < 42; date = shift(date, 1)) {
     const events = items.filter(({ event }) => {
@@ -153,40 +144,13 @@ export function daysOf(page: Page, hidden: readonly string[]) {
 
 export function formFor(date: string, event?: CalendarEvent): Form {
   const allDay = !event || event.start.length === 10
+  const [repeat, every = '1', days, ends = '', limit = ''] = (event?.rule ?? '').split(' ')
   return {
     title: event?.title ?? '', location: event?.location ?? '', notes: event?.notes ?? '', allDay,
     start: event?.start.slice(0, 10) ?? date,
     end: event ? (allDay ? shift(event.end, -1) : event.end.slice(0, 10)) : date,
     from: allDay ? '09:00' : event!.start.slice(11, 16),
     to: allDay ? '10:00' : event!.end.slice(11, 16),
+    repeat, every, days: days ? days.split(',') : [], ends, limit,
   }
-}
-
-/** Both possible offsets of the household are tested. Skip nonexistent and repeated minutes. */
-function validMinute(local: string): boolean {
-  const at = Date.parse(local + 'Z')
-  return new Date(at).toJSON()?.slice(0, 16) === local && [4, 5].filter(behind => wall(at + behind * 3_600_000) === at).length === 1
-}
-
-export function draft(form: Form): EventFields | undefined {
-  const range = customRange(form.start, form.end)
-  const title = form.title.trim(), location = form.location.trim(), notes = form.notes.trim()
-  if (!range || !title || [title, location, notes].some(text => text.length > 120)) return
-  if (form.allDay) return { title, location, notes, ...range }
-  const start = `${form.start}T${form.from}`, end = `${form.end}T${form.to}`
-  if (end <= start || !validMinute(start) || !validMinute(end)) return
-  return { title, location, notes, start, end }
-}
-
-export function writeBody(page: Page, calendar: CalendarSource, selected: CalendarEvent | undefined,
-  fields: EventFields | undefined, confirm = false): Record<string, unknown> | undefined {
-  if (!page.calendars.includes(calendar) || !calendar.available || (selected && !calendar.events.includes(selected))) return
-  const revision = selected ? selected.revision : calendar.revision
-  if (!revision) return
-  const base = { start: page.start, end: page.end, source: calendar.source, revision }
-  if (confirm) return selected?.remove && !fields ? { ...base, op: 'delete', confirm: true } : undefined
-  if (!fields) return
-  if (selected) return selected.edit ? { ...base, op: 'edit', event: fields } : undefined
-  if (!calendar.create || fields.start.slice(0, 10) < page.start || fields.start.slice(0, 10) >= page.end) return
-  return { ...base, op: 'create', event: fields }
 }

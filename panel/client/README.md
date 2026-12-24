@@ -78,7 +78,7 @@ left out, not guessed.
   can receive locations, notes and editing options. Each calendar and
   event determines which actions are available. When a change is refused or
   not seen in the calendar yet, the form stays open with everything typed and a
-  line says why. It promises that another try only checks when the gateway said
+  line beside its button says why. Both stay in view while a long form scrolls. It promises that another try only checks when the gateway said
   so. Leaving the form reads the dates again. See the
   [gateway rules](../gateway/README.md#calendar-browsing-and-editing).
 

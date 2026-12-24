@@ -666,7 +666,10 @@ async def main() -> None:
                     if cmd == "unlist":
                         assert lan
                         forwarded = LAN_UNLISTED
-                    if cmd in ("disconnect", "unlist"):
+                    if cmd == "demote":
+                        # The control display comes back at an address that may only look.
+                        AGENTS.update(dict.fromkeys(AGENTS, SPECTATOR.encode()))
+                    if cmd in ("disconnect", "unlist", "demote"):
                         # Drop the display connection like a gateway restart, keeping the listener up.
                         for connection in tuple(server.server_state.connections):
                             connection.shutdown()

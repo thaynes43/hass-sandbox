@@ -193,6 +193,7 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
     await thereAndBack(place)
     await goesOn(place)
     await guarded(place)
+    await unsent(place)
     await inTurn(place)
     await hammerDoor(place)
   }
@@ -264,12 +265,14 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
   await lost.waitFor()
   assert.deepEqual((await services()).slice(length), ['close_cover'])
 
-  // On a display that comes back without its permission the sheet stays, and its keys go.
-  await closes(home, 'stop_door', ['opening', 42], () => send('unlist'), 'Stop, permission lost')
-  for (let n = 0; (wall.observed.current().grants || !wall.observed.current().available) && n < 200; n++) { await pass(50); await delay(25) }
-  assert.equal(wall.observed.current().grants, undefined)
-  await home.sheet.locator('button').first().waitFor({ state: 'detached' })
-  await home.sheet.waitFor()
+  // On a display that comes back as a viewer the sheet stays, and its keys go. This one stays a viewer from here on.
+  const { epoch: allowed } = wall.observed.current()
+  await closes(home, 'stop_door', ['opening', 42], () => send('demote'), 'Stop, permission lost')
+  for (let n = 0; (wall.observed.current().epoch === allowed || !wall.observed.current().available) && n < 200; n++) { await pass(50); await delay(25) }
+  assert.equal(wall.observed.current().grants, undefined, 'the display is a viewer now')
+  await home.sheet.locator('.entry-buttons').waitFor({ state: 'detached' })
+  await home.sheet.getByText('Connection lost').waitFor({ state: 'detached' })
+  assert.ok(await home.sheet.isVisible())
   return taps
 
   /** Somebody taps on while a door or a lock gets there, at the same spots of its row whatever they have become. */
@@ -596,6 +599,40 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
     await send('controls confirm')
     await act(place, 'close_door').waitFor()
     await slidOff(place)
+    await page.clock.resume()
+  }
+
+  /** The display stood still, so Confirm comes too late for the question. Whoever tapped it is told, and the next try counts. */
+  async function unsent(place) {
+    await reading(place, 'closed', 0)
+    await freeze()
+    await settles(place)
+    await pass(HOLD + 100)
+    const from = await mark(), says = place.sheet.getByRole('status').filter({ hasText: /^Not sent\. Try again\.$/ })
+    const ask = async () => {
+      await act(place, 'open_door').tap()
+      await place.sheet.getByRole('status').filter({ hasText: /^Open .+\?$/ }).waitFor()
+      await pass(GUARD)
+    }
+    await ask()
+    await page.evaluate(() => {
+      const { now } = performance, late = performance.now() + 10_000
+      performance.now = () => late
+      window.__catchUp = () => { performance.now = now }
+    })
+    await question(place).tap()
+    await says.waitFor()
+    await page.evaluate(() => window.__catchUp())
+    assert.equal(await question(place).count(), 0)
+    await nothing(from, place.name + ': a Confirm after the time')
+    await pass(HOLD)
+    await wall.observed.pace()
+    await ask()
+    assert.equal(await says.count(), 0, place.name + ': a new question takes the line back')
+    await question(place).tap()
+    await reached(from.calls.length + 1, place.name + ': the next try goes out')
+    await send('controls confirm')
+    await act(place, 'close_door').waitFor()
     await page.clock.resume()
   }
 

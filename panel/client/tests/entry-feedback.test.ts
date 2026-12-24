@@ -6,7 +6,7 @@ import { DEFAULT_TIMINGS } from '../src/core/session.ts'
 import { readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
 import type { Model } from '../src/core/protocol.ts'
 import { deviceIcon } from '../src/views/device-icons.ts'
-import { stands, type Question } from '../src/views/entry-question.ts'
+import { send, stands, type Question } from '../src/views/entry-question.ts'
 import { MockNet, read, snapshot } from './helpers.ts'
 
 const key = 'item_' + 'a'.repeat(24)
@@ -46,8 +46,14 @@ function panel(t: TestContext, item: typeof garage | typeof lock, operations: st
     const row = entryButtons(controls, entry)
     return { entry, controls, feedback: row?.feedback, row }
   }
+  /** Another layer of the page changes, which ends every handle as shell/control-store.ts does it. */
+  function layer() {
+    binding.clear()
+    const state = read(session.state)
+    controls = binding.update(state, entries, state.grants ?? [])
+  }
   const commands = () => net.sockets.flatMap(socket => socket.sent.filter(frame => frame.type === 'command'))
-  return { net, session, tile, change, commands }
+  return { net, session, tile, change, commands, layer }
 }
 
 for (const [item, op, verb, moving, endpoint, opposite] of [
@@ -429,7 +435,10 @@ function asking({ tile, session }: ReturnType<typeof panel>) {
   const { entry, row } = tile()
   assert.ok(row?.next?.action?.enabled)
   const asked: Question = { item: entry, op: row.next.op, epoch: read(session.state).epoch, until: Infinity, invoke: row.next.action.invoke }
-  return { asked, open: () => stands(asked, tile().entry, tile().row?.next?.op, read(session.state).epoch) }
+  return {
+    asked, open: () => stands(asked, tile().entry, tile().row?.next?.op, read(session.state).epoch),
+    confirm: () => send(asked, tile().entry, read(session.state).epoch, tile().row?.buttons.find(button => button.op === asked.op)?.action?.invoke),
+  }
 }
 
 const DOOR_OPS = ['open_door', 'close_door', 'stop_door']
@@ -530,6 +539,44 @@ test('a Stop question ends once the door rests or its reading, link or permissio
   const { open } = asking(door)
   door.net.last.drop()
   assert.equal(open(), false)
+})
+
+test('Confirm says whether anything left, whatever happened since the question', t => {
+  for (const [item, ops] of [[garage, DOOR_OPS], [lock, ['unlock', 'lock']]] as const) {
+    const quiet = panel(t, item, [...ops])
+    assert.equal(asking(quiet).confirm(), true)
+    assert.equal(quiet.commands().length, 1)
+
+    // The question is still on the sheet, but its handle is gone.
+    const covered = panel(t, item, [...ops]), under = asking(covered)
+    covered.layer()
+    assert.equal(under.open(), true)
+    assert.equal(under.confirm(), false)
+    assert.deepEqual(covered.commands(), [])
+    assert.equal(asking(covered).confirm(), true, 'the next try goes out')
+
+    const again = panel(t, item, [...ops]), before = asking(again)
+    again.net.last.push({ ...snapshot('r1', 'home', 2), model: { [key]: item }, grants: ops.map(op => `${key}.${op}`) })
+    assert.equal(read(again.session.state).epoch, 2)
+    assert.equal(before.confirm(), false, 'another link')
+    assert.deepEqual(again.commands(), [])
+  }
+})
+
+test('Stop and the way back still go out when the command that moved the door ends after the question', t => {
+  for (const status of ['confirmed', 'error']) for (const op of ['stop_door', 'close_door'] as const) {
+    const door = panel(t, garage, DOOR_OPS), { net, tile, change, commands } = door
+    assert.equal(asking(door).confirm(), true)
+    net.last.push({ type: 'result', requestId: 'r2', status: 'accepted' })
+    change('opening', 40, key, 'close_door')
+    const { entry, controls } = tile(), action = () => tile().controls.action(tile().entry, op)
+    const asked: Question = { item: entry, op, epoch: 1, until: Infinity, invoke: controls.action(entry, op)!.invoke }
+    net.last.push({ type: 'result', requestId: 'r2', status })
+    assert.equal(tile().entry, entry, 'no newer reading')
+    assert.equal(asked.invoke(), false, 'the first handle has ended')
+    assert.equal(send(asked, tile().entry, 1, action()?.invoke), true)
+    assert.deepEqual(commands().map(command => command.actionId), [key + '.open_door', `${key}.${op}`])
+  }
 })
 
 test('Open, Close, Lock and Unlock stay strict: any newer reading takes the question back, and none becomes a Stop', t => {

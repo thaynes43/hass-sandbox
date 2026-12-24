@@ -68,7 +68,8 @@ async function checkCard(wall, name, group, reply, exercise) {
     if (group === 'movies') await id('group-movies').getByRole('button', { name: 'All movies and shows' }).tap()
     // The middle of the speaker card is its launch. Its words open the sheet.
     else if (group === 'music') await id('music-glance').locator('.words').tap()
-    else await id('group-' + group).tap()
+    // A row of the calendar card opens its day. Its heading opens the month.
+    else await id(group === 'calendar' ? 'calendar-open' : 'group-' + group).tap()
     const bodies = () => calls.map(call => call.payload.body)
     await exercise(bodies)
     await back(wall)
@@ -643,44 +644,62 @@ async function lunch(wall, send) {
 
 async function calendar(wall) {
   const { id, page } = wall
-  const bounds = { start: '2028-02-01', end: '2028-03-01' }
-  const revision = 'a'.repeat(32)
-  const selected = 'b'.repeat(32)
-  const moved = 'd'.repeat(32)
-  const event = { title: 'Family picnic', location: 'Park', notes: '', start: '2028-02-29', end: bounds.end }
-  // Sent but not seen in time, refused because the calendar moved on, and saved.
-  const adds = [{ confirmed: false }, 409, { confirmed: true }]
-  const deletions = [504, 409]
+  const bounds = { start: '2028-01-30', end: '2028-03-05' }
+  const revision = 'b'.repeat(32)
+  const event = {
+    title: 'Family picnic', location: 'Park', notes: '', start: '2028-02-29', end: '2028-03-01', day: 'Tue, Feb 29, 2028', when: 'All day',
+    times: ['', ''], rank: 0, recurring: true, repeat: 'Every week', rule: 'WEEKLY 1   ', revision, edit: true, remove: true,
+  }
+  // The gateway answers in words, whether it was saved or not.
+  const unseen = 'Not confirmed. It was sent and may still appear. Trying again only checks.'
+  const refusal = 'Not saved. This event is already in Family.'
+  const replaces = 'Saving replaces the event. Guests are not kept.'
+  const answers = [
+    { confirmed: false, open: true, text: unseen }, { confirmed: false, text: refusal }, { confirmed: true, text: 'Event saved.' },
+    { confirmed: false, text: 'Not saved. The calendar changed.' }, { confirmed: true, text: 'Deleted.' },
+  ]
   let saved = false
-  let current = revision
-  let refused = false
-  await checkCard(wall, 'calendar', 'calendar', body => {
-    if (body.op === 'create') {
-      const reply = adds.shift()
-      if (reply === 409) current = moved
-      saved = reply.confirmed === true
+  let lost = false
+  // Held back until the row beside the month was measured while it loads.
+  let first
+  const measured = new Promise(resolve => first = resolve)
+  await checkCard(wall, 'calendar', 'calendar', async body => {
+    await measured
+    if (body.op !== 'read') {
+      const reply = answers.shift()
+      if (reply.confirmed) saved = body.op === 'create'
       return reply
     }
-    if (body.op === 'delete') {
-      const reply = deletions.shift()
-      refused = reply === 409
-      return reply
-    }
-    if (refused) {
-      refused = false
+    if (lost) {
+      lost = false
       return 503
     }
     return {
-      ...bounds, today: '2028-02-01',
-      calendars: [{
-        source: 'family', label: 'Family', available: true, create: true, revision: saved ? 'c'.repeat(32) : current,
-        events: saved ? [{ ...event, revision: selected, recurring: false, edit: true, remove: true }] : [],
-      }],
+      ...bounds, today: '2028-02-01', into: [['family', 'Family'], ['tub', 'Hot tub']],
+      scopes: [
+        ['one', 'Only this date', 'Delete only this date?', 'Delete this date', 'Only this date changes.'],
+        ['future', 'This and later', 'Delete this date and all later ones?', 'Delete this and later', 'Earlier dates stay.'],
+      ],
+      repeats: [['', 'Never'], ['WEEKLY', 'Weekly', 'weeks']], weekdays: ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'].map(day => [day, day]),
+      ends: [['', 'Never'], ['count', 'After a number']],
+      calendars: [
+        { source: 'family', label: 'Family', available: true, create: true, revision, replaces, events: saved ? [event] : [] },
+        { source: 'tub', label: 'Hot tub', available: true, create: true, revision, events: [] },
+      ],
     }
   }, async calls => {
     const browser = id('calendar-browser')
     const editor = id('calendar-editor')
-    await browser.waitFor()
+    await browser.getByText('Loading calendar…', { exact: true }).waitFor()
+    // Sideways only: the sheet may still be on its way up.
+    const row = async () => Promise.all(['Week', 'Date range', '+ Add event'].map(async name => {
+      const { x, width } = await button(browser, name).boundingBox()
+      return [Math.round(x), Math.round(width)]
+    }))
+    const loading = await row()
+    first()
+    await button(browser, 'Hot tub').waitFor()
+    assert.deepEqual(await row(), loading, 'the answer moves no button')
     assert.deepEqual(calls(), [read], 'opening the Home calendar loads the month directly')
     // Close shares a row with the month and the day. It must take a tap in every view.
     const closeReachable = () => id('detail').getByTestId('back').tap({ trial: true })
@@ -699,44 +718,69 @@ async function calendar(wall) {
     await flickKeeps(wall, title, 'Family picnic', 'a swipe beside the fields keeps the event')
     await title.fill(event.title)
     await editor.getByLabel('Location', { exact: true }).fill(event.location)
-    const add = { ...bounds, op: 'create', source: 'family', revision, event }
+    await button(editor, 'Hot tub').tap()
+    await button(editor, 'Weekly').tap()
+    await button(editor, 'FR').tap()
+    await button(editor, 'After a number').tap()
+    const form = {
+      title: event.title, location: event.location, notes: '', allDay: true, start: '2028-02-29', end: '2028-02-29', from: '09:00', to: '10:00',
+      repeat: 'WEEKLY', every: '1', days: ['FR'], ends: 'count', limit: '10',
+    }
+    const add = { op: 'create', form, into: ['family', 'tub'] }
+    // The same event is asked for again until its answer is clear. A gateway that has just started then only looks for it.
+    const again = { ...add, again: true }
+    // The form is longer than the sheet. Its button, and what came of it, stay in view.
+    const inView = async text => {
+      const [frame, ...parts] = await Promise.all([browser, id('calendar-submit'), editor.getByText(text, { exact: true })].map(part => part.boundingBox()))
+      for (const { y, height } of parts) assert.ok(y >= frame.y && y + height <= frame.y + frame.height + 1, text + ' is in view')
+    }
     for (const [notice, sent, offline] of [
-      ['Not confirmed. It was sent and may still appear. Trying again only checks.', [add]],
-      ['Not confirmed. Check the calendar, then try again.', [add], true],
-      ['Not saved. Calendar changed or event already exists.', [add, add, { ...read, ...bounds }]],
+      [unseen, [add]], ['Not confirmed. Check the calendar, then try again.', [add], true], [refusal, [add, again]],
     ]) {
       if (offline) await page.route(endpoint, route => route.abort(), { times: 1 })
       await id('calendar-submit').tap()
-      await browser.getByText(notice, { exact: true }).waitFor()
+      await editor.getByText(notice, { exact: true }).waitFor()
+      await inView(notice)
+      await title.scrollIntoViewIfNeeded()
+      await inView(notice)
       assert.equal(await editor.getByLabel('Title', { exact: true }).inputValue(), event.title, 'what was typed stays')
       assert.equal(await editor.getByLabel('Location', { exact: true }).inputValue(), event.location, 'what was typed stays')
       assert.deepEqual(calls(), [read, ...sent])
     }
     await id('calendar-submit').tap()
     await browser.getByText('Event saved.', { exact: true }).waitFor()
+    assert.deepEqual(calls().slice(3), [add, { ...read, ...bounds }])
     await id('calendar-list').getByText('Family picnic', { exact: true }).tap()
     await button(editor, 'Delete…').tap()
-    await editor.getByRole('alert').waitFor()
+    await editor.getByRole('alert').getByText('Delete only this date? This cannot be undone.').waitFor()
+    assert.equal(await editor.getByText(replaces).count(), 0)
     await button(editor, 'Cancel').tap()
-    assert.deepEqual(calls().slice(4), [{ ...add, revision: moved }, { ...read, ...bounds }])
+    await button(editor, 'Edit').tap()
+    await inView(replaces)
+    await button(editor, 'Cancel').tap()
+    await button(editor, 'Copy…').tap()
+    await title.waitFor()
+    assert.equal(await editor.getByText(replaces).count(), 0, 'a copy replaces nothing')
+    await button(editor, 'Cancel').tap()
+    assert.equal(calls().length, 5, 'only a confirmed deletion is sent')
     await button(editor, 'Delete…').tap()
-    await button(editor, 'Confirm delete').tap()
-    // Nothing here may say that a deletion will still appear, or that it was not sent.
-    await browser.getByText('Not confirmed. Check the calendar, then try again.', { exact: true }).waitFor()
-    await button(editor, 'Confirm delete').tap()
-    await browser.getByText('Not saved. Calendar changed or event already exists.', { exact: true }).waitFor()
-    const deletion = { ...bounds, op: 'delete', source: 'family', revision: selected, confirm: true }
-    assert.deepEqual(calls().slice(6), [deletion, deletion])
+    await button(editor, 'This and later').tap()
+    await editor.getByRole('alert').getByText('Delete this date and all later ones? This cannot be undone.').waitFor()
+    await button(editor, 'Delete this and later').tap()
+    await browser.getByText('Not saved. The calendar changed.', { exact: true }).waitFor()
+    const deletion = { ...bounds, op: 'delete', source: 'family', revision, scope: 'future', confirm: true }
+    assert.deepEqual(calls().slice(5), [deletion])
     assert.equal(await id('calendar-submit').count(), 1, 'a refusal keeps the event open')
     // Leaving it reads the dates again. When that fails too, the open day is hidden,
     // so the arrows must load dates instead of moving that day.
+    lost = true
     await button(editor, 'Cancel').tap()
     await button(editor, 'Back to dates').tap()
     await browser.getByText(/Could not load these dates/).waitFor()
-    assert.deepEqual(calls().slice(8), [{ ...read, ...bounds }])
+    assert.deepEqual(calls().slice(6), [{ ...read, ...bounds }])
     await button(browser, 'Next').tap()
     await id('calendar-day-2028-02-29').waitFor()
-    assert.deepEqual(calls().slice(9), [{ ...read, start: '2028-02-27', end: '2028-04-02' }])
+    assert.deepEqual(calls().slice(7), [{ ...read, start: '2028-02-27', end: '2028-04-02' }])
     assert.equal(await browser.getByText(/Not saved/).count(), 0)
     // The handle still closes, with a field open too. Without one, free space does as well.
     await button(browser, '+ Add event').tap()
