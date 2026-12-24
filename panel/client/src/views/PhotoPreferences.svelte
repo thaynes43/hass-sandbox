@@ -72,7 +72,7 @@
     <input type="number" min="1" max="99" step="1" required value={config.people_cutoff} oninput={(event) => update({ people_cutoff: event.currentTarget.valueAsNumber })} />
 
   </label>
-  <label class="check">
+  <label class="row">
     <input type="checkbox" checked={config.show_favorite_people_only} onchange={(event) => update({ show_favorite_people_only: event.currentTarget.checked })} />
     <span>Suggest favorite people only</span>
   </label>
@@ -81,9 +81,9 @@
     <strong>Favorite people</strong>
 
     {#if config.favorite_people.length}
-      <div class="chips">
+      <div class="row chips">
         {#each config.favorite_people as person, index (index)}
-          <button type="button" class="person" aria-label="Remove {person} from favorites" onclick={() => update({ favorite_people: config.favorite_people.filter((_, at) => at !== index) })}>
+          <button type="button" class="tint" aria-label="Remove {person} from favorites" onclick={() => update({ favorite_people: config.favorite_people.filter((_, at) => at !== index) })}>
             <span>{person}{!people.includes(person) ? ' · unavailable' : ''}</span>
             <span aria-hidden="true">×</span>
           </button>
@@ -92,7 +92,7 @@
     {:else}
       <small>No favorite people selected.</small>
     {/if}
-    <div class="add-row">
+    <div class="row foot">
       <label class="grow">
         <span>Add a favorite person</span>
         <select value={favorite} onchange={e => favorite = e.currentTarget.value} disabled={!availablePeople.length || config.favorite_people.length >= 2048}>
@@ -125,8 +125,8 @@
             <input maxlength="128" value={alias.country ?? ''} oninput={(event) => editAlias(aliasName, 'country', event.currentTarget.value)} />
           </label>
         </div>
-        <div class="alias-foot">
-          <small>{used ? 'In use by a filter.' : 'At least one location field is required.'}</small>
+        <div class="row alias-foot">
+          <small class="grow">{used ? 'In use by a filter.' : 'At least one location field is required.'}</small>
           <button type="button" disabled={used} aria-label="Remove location alias {aliasName}" onclick={() => removeAlias(aliasName)}>Remove</button>
         </div>
       </fieldset>
@@ -145,8 +145,8 @@
         <label><span>State or region</span><input maxlength="128" value={region} oninput={e => region = e.currentTarget.value} /></label>
         <label><span>Country</span><input maxlength="128" value={country} oninput={e => country = e.currentTarget.value} /></label>
       </div>
-      <div class="alias-foot">
-        <small id="{id}-alias-help" role="status">{duplicate ? 'Name already used.' : reserved ? 'Choose another alias name.' : aliasEntries.length >= 64 ? 'Up to 64 aliases can be configured.' : 'Name and one location required.'}</small>
+      <div class="row alias-foot">
+        <small class="grow" id="{id}-alias-help" role="status">{duplicate ? 'Name already used.' : reserved ? 'Choose another alias name.' : aliasEntries.length >= 64 ? 'Up to 64 aliases can be configured.' : 'Name and one location required.'}</small>
         <button type="button" disabled={!name || duplicate || reserved || !hasLocation || aliasEntries.length >= 64} onclick={addAlias}>Add alias</button>
       </div>
     </fieldset>
@@ -154,23 +154,17 @@
 </div>
 
 <style>
-  .preferences { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; grid-column: 1 / -1; min-width: 0; }
-  label, .collection { display: grid; align-content: start; gap: 8px; min-width: 0; }
+  .preferences { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+  label:not(.row), .collection { display: grid; align-content: start; gap: 8px; min-width: 0; }
   .wide { grid-column: 1 / -1; }
   .collection { padding-top: 20px; border-top: 1px solid var(--line); gap: 12px; }
   strong { font-size: 19px; font-weight: 550; }
-  small { color: var(--muted); font-size: 14px; line-height: 1.5; }
-  .check { display: flex; align-items: center; gap: 12px; }
-  .add-row, .alias-foot { display: flex; align-items: end; gap: 12px; }
-  .grow, .alias-foot small { flex: 1; min-width: 0; }
-  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
-  .person { display: inline-flex; align-items: center; gap: 12px; background: var(--selected); color: var(--on-selected); }
-  .person span:first-child { overflow-wrap: anywhere; }
-  .person span:last-child { font-size: 22px; }
+  .foot { align-items: end; }
+  .chips { flex-wrap: wrap; }
+  .tint span:last-child { font-size: 22px; }
   .alias { display: grid; gap: 14px; min-width: 0; margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: var(--control); }
-  legend { max-width: 100%; padding: 0 6px; color: var(--ink); font-size: 17px; overflow-wrap: anywhere; }
+  legend { max-width: 100%; padding: 0 6px; color: var(--ink); font-size: 17px; }
   .location-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-  .alias-foot { align-items: center; justify-content: space-between; }
   .alias-foot button { flex-shrink: 0; }
   @media (max-width: 560px) {
     .preferences, .location-fields { grid-template-columns: minmax(0, 1fr); }

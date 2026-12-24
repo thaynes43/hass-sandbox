@@ -15,9 +15,15 @@ export interface MovieTitle {
   readonly liked: boolean
 }
 
+/** A hidden title is in no row of Home, so it brings its poster and its line of text. */
+export interface HiddenTitle extends MovieTitle {
+  readonly art: string | null
+  readonly note: string
+}
+
 export interface MovieLists {
   readonly titles: readonly MovieTitle[]
-  readonly hidden: readonly MovieTitle[]
+  readonly hidden: readonly HiddenTitle[]
   /** When the publisher last wrote its lists, in Unix seconds. */
   readonly updated: number | null
   readonly actions: readonly string[]

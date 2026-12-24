@@ -16,7 +16,7 @@ WORKDIR /src/panel/client
 COPY panel/VERSION /src/panel/VERSION
 COPY panel/client/package.json panel/client/package-lock.json ./
 RUN npm ci --no-audit --no-fund
-COPY panel/client/index.html panel/client/icon-sprite.ts panel/client/vite.config.ts panel/client/tsconfig.json ./
+COPY panel/client/index.html panel/client/icon-sprite.ts panel/client/svelte-runtime.ts panel/client/vite.config.ts panel/client/tsconfig.json ./
 COPY panel/client/src ./src
 RUN npm run build \
  && test -f dist/index.html && test -f dist/version.json && test -d dist/assets \
@@ -65,6 +65,8 @@ COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/timer_actions.py \
      panel/gateway/panel_gateway/health_actions.py \
      panel/gateway/panel_gateway/health_words.py \
+     panel/gateway/panel_gateway/history_view.py \
+     panel/gateway/panel_gateway/board_shown.py \
      panel/gateway/panel_gateway/board_status.py \
      panel/gateway/panel_gateway/calendar_feed.py \
      panel/gateway/panel_gateway/calendar_rules.py \
@@ -83,6 +85,7 @@ COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/forecast.py \
      panel/gateway/panel_gateway/countdown_rows.py \
      panel/gateway/panel_gateway/movie_rows.py \
+     panel/gateway/panel_gateway/rating_logos.py \
      panel/gateway/panel_gateway/photo_http.py \
      panel/gateway/panel_gateway/photo_config.py \
      panel/gateway/panel_gateway/photo_settings.py \
@@ -103,6 +106,7 @@ COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/room_players.py \
      panel/gateway/panel_gateway/room_tilt.py \
      panel/gateway/panel_gateway/room_history.py \
+     panel/gateway/panel_gateway/state_history.py \
      panel/gateway/panel_gateway/room_names.py \
      panel/gateway/panel_gateway/room_shades.py \
      panel/gateway/panel_gateway/room_icons.py \

@@ -23,6 +23,7 @@ from PIL import Image
 
 from panel_gateway.art_frame import (
     ART_LIMITS,
+    NOTICE_LIMITS,
     WIDE_LIMITS,
     ArtFrame,
     ArtReader,
@@ -195,13 +196,15 @@ def test_publisher_formats_become_a_bounded_stripped_jpeg(fmt: str, kwargs: dict
     small = Image.open(io.BytesIO(render_art(_image(fmt, 120, 90, **kwargs))))
     assert small.size == (120, 90)  # never upscaled
     assert (ART_LIMITS.max_width, ART_LIMITS.max_height, ART_LIMITS.max_output_bytes) == (480, 300, 48_000)
+    assert (NOTICE_LIMITS.max_width, NOTICE_LIMITS.max_height, NOTICE_LIMITS.max_output_bytes) == (960, 600, 180_000)
 
 
 @pytest.mark.parametrize("fmt", ["JPEG", "PNG", "WEBP"])
 def test_detailed_art_still_fits_the_byte_limit(fmt: str) -> None:
     source = _image(fmt, 960, 600, noise=True, **({"lossless": True} if fmt == "WEBP" else {}))
-    assert len(source) > 48_000
+    assert len(source) > 180_000
     assert 0 < len(render_art(source)) <= 48_000
+    assert 0 < len(render_art(source, NOTICE_LIMITS)) <= 180_000
 
 
 def _framed(width: int = 1536, height: int = 1024) -> Image.Image:
@@ -332,8 +335,8 @@ def test_current_read_is_served_once_and_cached_for_every_display(published: _Pu
 
     out = asyncio.run(go())
     assert len(set(out)) == 1 and reader.calls == [A]
-    assert out[0].startswith(b"\xff\xd8\xff") and len(out[0]) <= 48_000
-    assert Image.open(io.BytesIO(out[0])).size == (480, 300)
+    assert out[0].startswith(b"\xff\xd8\xff") and len(out[0]) <= 180_000
+    assert Image.open(io.BytesIO(out[0])).size == (960, 600)
     # Only Home entities HA has reported on this connection reach the reference policy.
     assert published.calls == [({TEMP}, {TEMP})]
 
@@ -459,6 +462,23 @@ def test_wrong_or_unpublished_revision_is_refused_without_fetch(published: _Publ
     art.close()
 
 
+def test_the_poster_of_a_hidden_film_is_read_while_it_is_listed_and_costs_no_card_its_picture(published: _Published) -> None:
+    hidden = {_rev(_path("poster_b")): _path("poster_b"), "bad": _path("poster_c")}
+    art, gw, reader, _ = _art(hidden=lambda: hidden)
+    assert _reason(art, _rev(_path("poster_b"))) == "ok" and reader.calls == [_path("poster_b")]
+    assert set(art.current().values()) == {A, _path("poster_b")}
+    hidden.clear()
+    gw.upstream.state_revision += 1
+    assert _reason(art, _rev(_path("poster_b"))) == "not_found" and reader.calls == [_path("poster_b")]
+    # The cards of Home come first when there is no room for every picture.
+    published.paths = [_path(f"poster_{n}") for n in range(255)]
+    hidden.update({_rev(path): path for path in (_path("hidden_1"), _path("hidden_2"))})
+    gw.upstream.state_revision += 1
+    assert list(art.current().values()) == [*published.paths, _path("hidden_1")]
+    gw.home_active = False
+    assert _reason(art, _rev(_path("hidden_1"))) == "unavailable"
+
+
 def test_posters_cannot_push_out_or_hold_up_any_other_picture(published: _Published) -> None:
     posters = [_poster(i) for i in range(200)]
     published.paths = [A, COUNTDOWN, *posters]
@@ -486,7 +506,7 @@ def test_each_kind_of_picture_gets_the_shape_its_card_needs(published: _Publishe
     for path, source in ((A, (1536, 1024)), (COUNTDOWN, (1536, 1024)), (COVER, (640, 640)), (_poster(1), (342, 513))):
         reader.data = _image("PNG", *source)
         sizes.append(Image.open(io.BytesIO(asyncio.run(art.get(_rev(path))))).size)
-    assert sizes == [(450, 300), (880, 320), (360, 360), (320, 480)]
+    assert sizes == [(900, 600), (880, 320), (360, 360), (320, 480)]
     art.close()
 
 

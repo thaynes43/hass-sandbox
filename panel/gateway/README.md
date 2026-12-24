@@ -39,6 +39,7 @@ because the gateway checks message size only after receiving a frame.
 | --- | --- |
 | `policy.py` | Feature, view, profile and action declarations. Undeclared references are rejected. |
 | `checker_rows.py` | Projects Home Health statuses and read-only results from the existing checker subscription (OP1329, OP1393). |
+| `board_shown.py` | Reads the flaps of the Vestaboard itself (`sensor.vestaboard_message`) beside Home, in place of the frame its controller chose. |
 | `board_status.py` | Restricts the Board preview to published display status, sleep times, queue and upcoming schedule. |
 | `lunch_week.py` | Projects the selected schools' seven-day menu rows and every listed school's published months within the date limit. |
 | `schedule_glance.py`, `schedule_week.py`, `schedule_cycle.py` | Build the Schedule card, dated classes and six-day rotation. |
@@ -237,6 +238,10 @@ refused unless the request says that the display `asked` first.
     that never starts, or starts for somebody else, is an `error` at the limit of 30 s.
     While a Stop waits for its own answer the motion waits too, and a confirmed Stop
     makes it `interrupted`.
+    With `PANEL_GARAGE_STOP` a moving door also takes the way back, beside the command
+    that moves it. The first command is `interrupted` once the door reports the turn, or
+    that it is back, with the second call's context. If it never turns, the second is an
+    `error` after 30 s and the first keeps its own answer.
   - *A lock, and a shade that does not report its movement,* have no such report. After
     the 5 s a change that shows the target where it was sent ends the command as
     `confirmed`. Nobody can tell then who moved it, and no display claims that: it shows
@@ -368,6 +373,11 @@ Older bindings continue to show their existing readings until updated.
 Attributes are only the item's bound keys with bounded scalar
 values (strings up to 255, finite numbers, booleans).
 
+A garage door with a Stop action carries `also`, the second way it may be sent from
+where it is: `open_door` when it is open below 100 percent or closing, `close_door` when
+it is opening. The gateway admits a command by the same word. Without a position, or
+without that action, there is no `also`.
+
 A Home `garage` item of kind `cover` with a usable state may also carry
 `attributes.last_changed`, the UTC time HA last changed its state, as
 `YYYY-MM-DDTHH:MM:SSZ` (OP1043 H4p). It comes only from the top-level `lc`
@@ -432,7 +442,7 @@ For Home Movies, only the media dashboard status publisher supplies listings.
 An `ok` or `partial` report can add `movieRows` with category, title, optional
 year and runtime in minutes. Four known categories provide up to twenty visible
 titles each. Filtering precedes caching. Hidden records, poster paths and raw metadata
-stay out of the model. Errors remove all listings.
+stay out of the model. A control display's Movies sheet asks for the hidden titles itself. Errors remove all listings.
 A row can also carry `details`, bounded text for the title a viewer opens: subtitle,
 certification, genres, director, tagline, release date, TMDb, IMDb and Rotten Tomatoes
 ratings, box office, and `showing` when a configured theater lists the film. Only
@@ -461,7 +471,11 @@ estimate. Missing or malformed lists remain distinct from empty lists.
 Only these derived readings enter the cache. Raw frames, message templates,
 library entries, publisher labels and automation configuration stay out.
 The controller reports its intended frame even while board writes are
-suppressed during sleep.
+suppressed during sleep. So Home also reads `sensor.vestaboard_message`, what HA's
+integration reads back from the board every 15 seconds: 6 lines of 22 characters
+that become `boardFrame` when they are exactly one board. This one fixed entity needs
+no binding. It belongs to a Home that binds the publisher, and Home never waits for it:
+while it is missing or unreadable, `boardFrame` is the controller's frame.
 
 The upstream ingests compact `subscribe_entities` events: `a` replaces an entity's
 state and attributes, `c` applies `+` (state, context, attribute delta) and `-`
@@ -612,21 +626,58 @@ returning data and sends responses with `Cache-Control: no-store`.
   in another calendar. Only `unknown_error`, or an error without a code, counts as no answer,
   because it can follow a finished write.
 
-## Room sensor history
+## Device history
 
-`GET /assets/room-history/{key}/{hours}` returns recent readings of one room
-sensor as `{start, step, values}`: 36 points for 3 hours or 72 for 24. Each
-point is a mean, or null when Home Assistant recorded nothing. Both control
-displays and viewers may read it. It has no body, no entity ID and no range
-other than those two.
+`GET /assets/room-history/{key}/{hours}` returns what one device did lately, for
+the sheet that shows it, finished: a display draws its paths and shows its words
+(`history_view.py` lists the fields). It has no body, no entity ID and no range
+other than 24 hours, and 3 hours for a tile that shows only the line of a number.
 
-The key must belong to a sensor of the room that display shows, in its current
-session and epoch, with current readings. The gateway reads Home Assistant's
-own five minute statistics (`recorder/statistics_during_period`), which any
-signed-in user may read, so it needs no new grant or token scope. An answer
-is at most 289 short rows. It is kept for two minutes and shared, and new reads
-are rate limited. Only a sensor with a `state_class` has statistics. The
-others answer with nulls and the page says there are no readings.
+- A sensor with a unit has a line of 72 means, or 36 for 3 hours, with a gap where
+  nothing was recorded. The gateway reads Home Assistant's own five minute
+  statistics, at most 289 short rows. A sensor without a `state_class` has none, so
+  its states are averaged instead.
+- Any other device has a bar and a list of its changes. The words are those of its
+  tile. Above 400 changes the older ones are drawn coarser: each word keeps its
+  share of the time, and the newest 40 changes stay as they were. The list then has
+  those 40 and says how many came before, and the count is still that of the whole day.
+- A thermostat and the weather have both: the temperature, and for a thermostat its
+  targets and what it did.
+- Home's Board has the frames its flaps showed.
+
+Times are the house's, in the 12-hour form of every clock text the gateway writes.
+
+The key must belong to an item of the view that display shows, in its current
+session and epoch, with current readings: any device of a room, or of Home's weather,
+speaker, climate, garage, lock and Board cards. Scenes have no history in Home
+Assistant.
+
+**Who may read it.** The admitted wall displays read all of it. What people or their
+presence operate also says when somebody was at home, so a viewer gets only the past of
+measured values, by a list of what is allowed (`measures` in `room_history.py`): the
+weather, and a sensor of temperature, humidity, air pressure or air quality whose
+`state_class` is `measurement`. A target has the class of a temperature but no
+`state_class`. Of a thermostat a viewer gets the temperature, without its target, its mode
+and the time of its last change. Everything else is refused with 404, for example lights,
+fans, shades, speakers, switches, appliances, doors, locks, motion, the Board's frames and
+every kind or class the gateway does not know. A light that a presence sensor switches is a
+light in this rule. A reading of power is refused too: it can belong to one appliance, and
+nothing in it says whether it does. A test goes over every kind a binding may name, and a
+new one fails it until somebody decides. Current readings are not affected.
+
+The rows of a view follow the same rule, so a display decides nothing: `past: true`
+stands in the row of each device of a room that this display may ask about, and on Home
+in the speaker, garage and lock rows, whose sheets have a button for it. `power: true`
+marks a room's reading in W or kW, whose tile draws its last three hours.
+
+State history is read with `GET /api/history/period` on a connection of its own
+(`state_history.py`), with a limit of 1 MiB and 10 seconds. A message above the
+shared socket's limit would end every display's connection. Any signed-in user
+may read both sources, so they need no new grant or token scope. What was read is kept
+for five minutes, or until the device changes, and shared. The answer is drawn from it
+anew for each request, so a display that asks every minute shows times that are right.
+New reads are rate limited. A day over the limit is answered with "Too many changes to
+show", which is kept for five minutes too: another read would end the same way.
 
 ## Home detail projections
 

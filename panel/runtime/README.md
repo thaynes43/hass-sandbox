@@ -253,10 +253,15 @@ using the same admission checks as the Immich frame. The gateway only reads
 existing local files from the media dashboard, dashboard notifications and
 countdown publishers. AppDaemon remains the sole producer. No browser calls
 a poster vendor, ComfyUI or an HA media URL. A failed image leaves its text
-in place.
+in place. The poster of a dismissed film is on no card. Only the Movies sheet of a
+control display is told its revision, and only while the publisher lists the film.
 
-A single gateway shares up to 32 JPEGs (at most 480 by 300 and 48,000 bytes
-each) across displays, coalesces reads for the same revision and rechecks
+`GET /assets/rating/{source}/{score}` answers an admitted display with the logo beside
+a film's rating, a fixed picture of the build. A Rotten Tomatoes score of 60 % and more
+gets the fresh one.
+
+A single gateway shares its latest JPEGs across displays (a notice is at most 960 by
+600 and 180,000 bytes, a countdown 64,000 and a poster or cover 48,000 bytes), coalesces reads for the same revision and rechecks
 the publication before returning bytes. Closing Home or losing the upstream
 connection makes the images unavailable. The browser discards object URLs
 when it hides or removes the image.

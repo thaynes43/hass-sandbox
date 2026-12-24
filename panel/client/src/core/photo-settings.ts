@@ -31,6 +31,8 @@ export interface Settings {
   revision: string
   viewer: { paused: boolean; interval: number; resume: number }
   status: 'idle' | 'fetching' | 'error'
+  /** The last fetch: its time as Home reports it, and what it used, in words. */
+  fetched: { at: string | null; text: string }
   active: number
   people: string[]
   albums: string[]
