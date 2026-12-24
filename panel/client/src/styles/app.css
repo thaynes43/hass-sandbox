@@ -241,7 +241,6 @@
 }
 
 [data-palette='glass'] .home .place > .group[data-slot]:not([data-arr='fixed'], :has(.vb)),
-[data-palette='glass'].swatch .mini:not(.raised),
 [data-palette='glass'] .rail a:not([aria-current], :active) {
   border: 1px solid light-dark(#ffffffa6, #ffffff29);
   border-top-color: light-dark(#fff, #ffffff52);
@@ -430,13 +429,6 @@ main.theming > :not(.theme) {
   min-width: 0;
   white-space: normal;
   overflow-wrap: anywhere;
-}
-
-.grid {
-  display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
-  gap: var(--gap);
-  align-items: start;
 }
 
 .scroll {
@@ -705,11 +697,6 @@ main.theming > :not(.theme) {
   padding: 6px 0;
 }
 
-.two {
-  display: flex;
-  flex-direction: column;
-}
-
 .detail {
   gap: 16px;
   padding: 24px;
@@ -741,20 +728,6 @@ main.theming > :not(.theme) {
 .pane p {
   max-width: 900px;
   font: var(--title);
-}
-
-/* A palette drawn from its own tokens: canvas, a card, a raised card and the accents.
-   The message board's color buttons take their edge from it too. */
-.swatch {
-  display: grid;
-  flex: 1;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-  gap: 10px;
-  min-height: 96px;
-  padding: 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--card);
-  background: var(--canvas);
 }
 
 /* A door or a lock on its way. Opacity alone, so nothing is laid out or painted again. */

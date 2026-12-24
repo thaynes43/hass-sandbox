@@ -149,9 +149,9 @@ main { position: relative; }
   background: color-mix(in srgb, var(--canvas) 60%, var(--surface));
   border: 1px solid var(--line);
 }
-.roomhead, .detail:not(.theme) > .line, .close { --tap: 54px; }
-.roomhead, .detail:not(.theme) > .line { gap: var(--gap); }
-.room .roomhead h1, .detail h1 { font-size: clamp(24px, 1.5vw, 28px); line-height: 1.2; letter-spacing: -0.015em; }
+.detail:not(.theme) > .line, .close { --tap: 54px; }
+.detail:not(.theme) > .line { gap: var(--gap); }
+.detail h1 { font-size: clamp(24px, 1.5vw, 28px); line-height: 1.2; letter-spacing: -0.015em; }
 .home .group .reading.more,
 .home .group .sub, .home .group .reading .muted {
   font-size: max(12px, 0.88em);

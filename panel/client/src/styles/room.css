@@ -14,7 +14,12 @@
 /* A pressed row keeps its place, and must not paint over the sheet as the finger lifts. */
 .room :is(.unit, .section-name):active:enabled { transform: none; }
 
-.room .roomhead { flex: none; min-height: 54px; font: 450 clamp(15px, 1vw, 18px)/1.25 var(--font); }
+.room .roomhead { --tap: 54px; flex: none; gap: var(--gap); min-height: 54px; font: 450 clamp(15px, 1vw, 18px)/1.25 var(--font); }
+.room .roomhead h1 { font-size: clamp(24px, 1.5vw, 28px); line-height: 1.2; letter-spacing: -0.015em; }
+@media (max-width: 900px) {
+  .room .roomhead { flex-wrap: wrap; }
+  .room .roomhead h1 { min-width: 0; }
+}
 
 /* The readings, grouped as on the original: a bold place, then what it reports.
    They share the title's line and wrap beside it, never inside a reading. */

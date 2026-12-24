@@ -28,6 +28,12 @@
 
 [data-palette='glass'] :is(.room, .detail) { --wash: light-dark(#f4f9fffa, #131a23fa); }
 
+/* The swatch's lit edge, whose width the picker keeps (views/Theme.svelte). */
+[data-palette='glass'].swatch .mini:not(.raised) {
+  border-color: light-dark(#ffffffa6, #ffffff29);
+  border-top-color: light-dark(#fff, #ffffff52);
+}
+
 [data-palette='glass'] .frame > header {
   margin: -0.65vh -1.05vw 0;
   padding: 0.65vh 1.05vw 0;

@@ -257,7 +257,7 @@
   .transport { justify-content: center; gap: 20px; }
   .transport .key { flex: none; width: 72px; height: 72px; padding: 0; border-radius: 50%; }
   .transport .main { width: 88px; height: 88px; }
-  .key.swatch { flex: none; width: 56px; min-width: 56px; min-height: 56px; padding: 0; border-radius: 50%; background: var(--tint); }
+  .key.swatch { flex: none; width: 56px; min-width: 56px; min-height: 56px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--tint); }
   .tune { display: flex; flex-direction: column; gap: 6px; }
   .tune > p { display: flex; justify-content: space-between; font: 500 17px/22px var(--font); }
   .tune > p > span { color: var(--muted); }

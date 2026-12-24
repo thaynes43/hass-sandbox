@@ -154,6 +154,31 @@
     gap: 6px;
   }
 
+  /* A palette drawn from its own tokens: canvas, a card, a raised card and the accents. */
+  .swatch {
+    display: grid;
+    flex: 1;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 10px;
+    min-height: 96px;
+    padding: 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--card);
+    /* The color only: a dress draws its own picture over the swatch (glass.css, christmas.css). */
+    background-color: var(--canvas);
+  }
+
+  /* Liquid Glass's lit edge takes room, so its width is here; its colors come with its dress. */
+  .swatch[data-palette='glass'] .mini:not(.raised) {
+    border-width: 1px;
+    border-style: solid;
+  }
+
+  .two {
+    display: flex;
+    flex-direction: column;
+  }
+
   .mini {
     gap: 10px;
     padding: 14px;
