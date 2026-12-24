@@ -226,7 +226,9 @@ async function run() {
       for (const part of [0, 1]) jobs.push([size, wall => visit(wall, true, late.filter((_, at) => at % 2 === part))])
       if (process.env.WAITING_ONLY && !process.env.WAITING_ONLY.includes('files')) continue
       jobs.push([size, wall => files(wall, 'room', wall.id('nav-' + slugs[0]), wall.id('room-scroll'))])
-      jobs.push([size, wall => files(wall, 'sheet', wall.id('group-board'), wall.page.getByText(SAYS.board))])
+      // The calendar's card has a shorter name than its sheet.
+      const sheet = ['board', 'calendar'][index]
+      jobs.push([size, wall => files(wall, sheet, wall.id('group-' + sheet), wall.page.getByText(SAYS[sheet]))])
       jobs.push([size, wall => files(wall, 'themes', wall.id('theme-open'), wall.id('theme'), 'Loading themes')])
     }
     // The gateway lets one address in four times.
