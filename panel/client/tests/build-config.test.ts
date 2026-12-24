@@ -119,6 +119,10 @@ test('the build leaves out only calls that do nothing on a page that no server r
     ['if (node && hydrating) { node = value }', false],
     ['if (!mounting) return', false],
   ] as const) assert.equal(onlyHydrates(`export function act(value) { ${body} }`, 'act'), idle, body)
+  // What a parameter runs comes before the question.
+  for (const [parameter, idle] of [['count = 1', true], ['count = take()', false], ['{ count }', false]] as const) {
+    assert.equal(onlyHydrates(`export function act(${parameter}) { if (!hydrating) return }`, 'act'), idle, parameter)
+  }
   assert.equal(onlyHydrates('export function other() { if (!hydrating) return }', 'act'), false)
 })
 

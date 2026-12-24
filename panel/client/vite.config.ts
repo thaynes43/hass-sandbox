@@ -87,7 +87,10 @@ const whileHydrating = {
 /** Does this function of Svelte's do nothing at all unless it hydrates? */
 export function onlyHydrates(code: string, name: string): boolean {
   const module = ts.createSourceFile('runtime.js', code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS)
-  const body = module.statements.filter(ts.isFunctionDeclaration).find(statement => statement.name?.text === name)?.body?.statements
+  const found = module.statements.filter(ts.isFunctionDeclaration).find(statement => statement.name?.text === name)
+  // A default runs before the body, so it may only be a plain value.
+  if (!found?.parameters.every(parameter => ts.isIdentifier(parameter.name) && (!parameter.initializer || ts.isLiteralExpression(parameter.initializer)))) return false
+  const body = found.body?.statements
   const first = body?.[0]
   if (!first || !ts.isIfStatement(first) || first.elseStatement) return false
   const { expression, thenStatement } = first
