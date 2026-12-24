@@ -1,7 +1,20 @@
 // Build a test-only entry in memory without adding a route or a shipped asset.
 const assert = require('node:assert/strict')
+const { readFileSync } = require('node:fs')
 const { resolve } = require('node:path')
 const { pathToFileURL } = require('node:url')
+
+/**
+ * Vite leaves out the styles of a component that is not used. app-styles.ts brings Detail.svelte for its styles alone:
+ * the rules that every sheet shares, its width among them. Without them a suite measures a sheet that no display shows.
+ */
+const sharedStyles = {
+  name: 'shared-sheet-styles',
+  transform: {
+    order: 'post',
+    handler: (code, id) => /\/Detail\.svelte\?.*type=style/.test(id) ? { code, map: null, meta: { vite: { cssScopeTo: undefined } } } : null,
+  },
+}
 
 async function script(entry) {
   const root = resolve('panel/client')
@@ -14,7 +27,7 @@ async function script(entry) {
   // These two operate the rooms' own controls, which the viewer build leaves out.
   const controls = pilot || entry === 'device-driver.ts'
   const config = await build({
-    root, logLevel: 'error',
+    root, logLevel: 'error', plugins: [sharedStyles],
     ...(controls && { define: { 'import.meta.env.VITE_PANEL_CONTROLS': '"1"' } }),
     ...(pilot && { resolve: { alias: { '../shell/runtime.ts': resolve(root, 'tests/pilot/runtime.ts') } } }),
     build: {
@@ -27,7 +40,10 @@ async function script(entry) {
   const code = outputs.filter(item => item.type === 'chunk')
   assert.equal(code.length, 1)
   assert.deepEqual(code[0].imports, [])
-  return { js: code[0].code, css: outputs.filter(item => item.fileName.endsWith('.css')).map(item => item.source).join('\n') }
+  const css = outputs.filter(item => item.fileName.endsWith('.css')).map(item => item.source).join('\n')
+  const source = readFileSync(resolve(root, 'tests', entry), 'utf8')
+  if (source.includes("'./app-styles.ts'")) assert.ok(css.includes('.sheet-handle'), 'the rules that every sheet shares are in this bundle')
+  return { js: code[0].code, css }
 }
 
 module.exports = { script }

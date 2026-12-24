@@ -7,9 +7,11 @@ from typing import Any
 
 import pytest
 
+from panel_gateway.art_reference import COVER_KEYS
 from panel_gateway.climate_facts import READS as CLIMATE_READS
 from panel_gateway.connected import _ROOM_CARDS, VIEW_IDS, load_policy, project_view
 from panel_gateway.device_controls import KNOWN_SHADE_SCENES, KNOWN_SHADES
+from panel_gateway.media_track import TRACK_KEYS
 from panel_gateway.room_exterior import ROOMS as EXTERIOR_ROOMS
 from panel_gateway.room_facts import glance_fact, glance_words
 from panel_gateway.room_icons import room_icon
@@ -99,8 +101,10 @@ def test_exact_cards_keep_keys_order_scope_and_empty_sections(view_id: str) -> N
         if entity == "fan.primary_bedroom_fan_fan":
             expected["iconSwitch"] = True
         assert row == expected
-        # A thermostat's modes, presets and limits are read for its details, and are never attributes of the card.
-        assert policy.entity_attributes[entity] == (CLIMATE_READS if domain == "climate" else frozenset())
+        # A thermostat's modes, presets and limits are read for its details, a speaker's cover for its picture and
+        # how far its track is for the line below the title. They are never attributes of the card.
+        reads = {"climate": CLIMATE_READS, "media_player": TRACK_KEYS | {*COVER_KEYS}}
+        assert policy.entity_attributes[entity] == reads.get(domain, frozenset())
     emitted = json.dumps(model)
     assert not any(
         json.dumps(entity) in emitted or json.dumps(entity.partition(".")[2]) in emitted

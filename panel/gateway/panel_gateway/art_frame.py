@@ -6,7 +6,8 @@ budgets and worker, and works whether or not the photo publisher is bound.
 A request names a revision, never a path. ``panel_gateway.art_reference`` decides
 which revisions are published now and which approved ``/local/...`` path each one
 names. A revision is served while it is in that current set, an admitted display has
-Home open and HA has reported the Home entities on this connection. That is checked
+Home open and HA has reported the Home entities on this connection. The covers of a room's
+players are served in the same way while that room is open. That is checked
 before the read, after the fetch, after the render and again before returning bytes. If the
 sibling module is missing or returns anything unexpected, nothing is served. The
 published map is reused until the upstream connection, scope or entity cache changes.
@@ -28,7 +29,7 @@ A path is treated as immutable: once rendered, a revision is not fetched again w
 stays cached, and every display and tab shares it. Posters are many and paged through, so
 they have their own cache, loads and fetch budget (``_Lane``) and cannot push out or hold
 up a countdown, notice or cover. A lookup drops entries that are known to be withdrawn.
-While Home is closed or HA is away nothing is served and the answer is ``unavailable``,
+While Home is closed or HA is away none of its pictures is served and the answer is ``unavailable``,
 but the rendered bytes stay: reading every picture again is what left cards without one
 after each visit to a room. Reads of one revision share a fetch, and one image is
 transformed at a time. A picture that HA could not send is ``unavailable``, so a display asks
@@ -56,6 +57,7 @@ from typing import TYPE_CHECKING, Final
 from PIL import Image, ImageFilter, ImageOps
 
 from panel_gateway.art_reference import (
+    HOME_VIEW,
     MAX_PATH_SEGMENT,
     countdown_path,
     idle_art,
@@ -332,11 +334,17 @@ class ArtFrame:
         self._others = _Lane(self._clock, cached=48, burst=32, per_second=2.0)
         self._misses = _Bucket(self._clock, burst=20, per_second=0.5)
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="art-frame")
-        self._current_key: tuple[int, int, frozenset[str], frozenset[str]] | None = None
+        self._current_key: tuple[int, int, frozenset[str], frozenset[str], frozenset[str]] | None = None
         self._current_art: Mapping[str, str] = _EMPTY_ART
         self._failed_until: dict[str, tuple[float, str]] = {}
         self._certain = False  # whether a revision missing from the current set is withdrawn
         self._closed = False
+        policy = gateway.config.policy
+        # The views that can show a picture: Home, and each room with a player.
+        self._pictured = frozenset(
+            view for view, each in policy.views.items()
+            if view == HOME_VIEW or any(getattr(policy.features[key], "cover", False) for key in each.features)
+        )
 
     def permits(self, profile_id: str) -> bool:
         """Only the read-only everyday profile, and only when it may open Home."""
@@ -351,7 +359,8 @@ class ArtFrame:
         """Every revision published now and its approved path; empty when unsure (fail closed)."""
         upstream = self._gw.upstream
         # A room can keep the same entities in scope after the last display leaves Home.
-        if self._closed or not self._gw.home_active or not upstream.scope_ready(frozenset()):
+        views = self._gw.open_views & self._pictured
+        if self._closed or not views or not upstream.scope_ready(frozenset()):
             # Nothing is known to be withdrawn: serve nothing, and keep what is rendered.
             self._certain = False
             self._current_key = None
@@ -359,37 +368,39 @@ class ArtFrame:
             return _EMPTY_ART
         # Include both scopes: a dropped entity is revoked as soon as demand changes,
         # and an added one only counts once HA has delivered its subscription snapshot.
-        key = (upstream.generation, upstream.state_revision, upstream.desired, upstream.subscribed)
+        key = (upstream.generation, upstream.state_revision, upstream.desired, upstream.subscribed, views)
         if key != self._current_key:
-            art = self._published(upstream.desired & upstream.subscribed)
+            art = self._published(upstream.desired & upstream.subscribed, views)
             self._current_key = key
             self._current_art = MappingProxyType(art)
-            # Coming back to Home, some entities can still wait for their first reading.
-            self._certain = upstream.scope_ready(self._gw.config.policy.view_entities("home"))
+            # Coming back to Home, some entities can still wait for their first reading. A room alone
+            # says nothing about the pictures of Home, which stay for the way back.
+            self._certain = HOME_VIEW in views and upstream.scope_ready(self._gw.config.policy.view_entities("home"))
             if self._certain:
                 self._revoke(art)
         return self._current_art
 
-    def _published(self, scope: frozenset[str]) -> dict[str, str]:
+    def _published(self, scope: frozenset[str], views: frozenset[str]) -> dict[str, str]:
         try:
             policy = self._gw.config.policy
             upstream = self._gw.upstream
-            ready = policy.view_entities("home") & scope
+            ready = frozenset().union(*(policy.view_entities(view) for view in views)) & scope
             if not ready:
                 return {}
             states = {e: s for e in ready if isinstance(s := upstream.states.get(e), str)}
             attributes = {e: dict(a) for e in ready if e in states and isinstance(a := upstream.attributes.get(e), dict)}
             from panel_gateway.art_reference import current_art
 
-            published = current_art(policy, states, attributes)
-            if not isinstance(published, dict) or len(published) > _MAX_CURRENT:
+            maps = [current_art(policy, states, attributes, view) for view in sorted(views)]
+            if any(not isinstance(published, dict) or len(published) > _MAX_CURRENT for published in maps):
                 return {}
-            # Hidden films are on no card. Only a display that may bring one back is told its revision.
-            room = _MAX_CURRENT - len(published)
+            # Hidden films are on no card. Only a display that may bring one back is told its revision, and that is on Home.
+            hidden = self._hidden() if HOME_VIEW in views else {}
+            room = max(0, _MAX_CURRENT - sum(map(len, maps)))
             # A bad entry is never served, and never costs the other cards their pictures.
             return {
                 revision: path
-                for revision, path in (*published.items(), *islice(self._hidden().items(), room))
+                for revision, path in (*(pair for published in maps for pair in published.items()), *islice(hidden.items(), room))
                 if isinstance(revision, str) and REVISION.fullmatch(revision) and _approved(path) is not None
             }
         except Exception:  # noqa: BLE001 - a missing or failing reference policy publishes nothing

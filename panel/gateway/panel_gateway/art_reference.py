@@ -209,20 +209,21 @@ def current_art(
     policy: Policy,
     states: Mapping[str, str],
     attributes: Mapping[str, Mapping[str, object]],
+    view_id: str = HOME_VIEW,
 ) -> dict[str, str]:
-    """Map each ``art`` revision Home shows right now to its approved server-only path.
+    """Map each ``art`` revision that Home, or another view, shows right now to its approved server-only path.
 
     ``states`` and ``attributes`` are the upstream cache, exactly what the gateway projects
-    from. Home is projected with the same policy, so a path is returned only when its
+    from. The view is projected with the same policy, so a path is returned only when its
     revision is on the speaker, is the idle picture, or is in a movie, countdown or notice row that projection carries: nothing from a
     hidden, private, invalid, deduplicated or capped row, another view, an unbound
     publisher or an unavailable source. There is no path input: a caller can only look up
     a revision in this map.
     """
-    view = policy.views.get(HOME_VIEW)
+    view = policy.views.get(view_id)
     if view is None:
         return {}
-    projected = _projected(policy.project(HOME_VIEW, states, attributes))
+    projected = _projected(policy.project(view_id, states, attributes))
     if not projected:
         return {}
     current: dict[str, str] = {}
