@@ -7,6 +7,7 @@ const { spawn } = require('node:child_process')
 const { once } = require('node:events')
 const { createInterface } = require('node:readline')
 const { chromium } = require('playwright')
+const { movingClock } = require('./page-clock.cjs')
 
 const hex = (letter, length = 24) => letter.repeat(length)
 const day = ahead => new Date(Date.now() + ahead * 864e5).toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
@@ -284,7 +285,7 @@ async function run() {
     await display.context.close()
 
     // Here the page's clock stands still but for `pass`, so no question lapses and nothing asks again by itself.
-    const calm = await wall(page => page.clock.install())
+    const calm = await wall(movingClock)
     shown = report(calm)
     const at = calm.id, sheet = at('detail')
     const pass = ms => calm.page.clock.runFor(ms)
@@ -356,7 +357,7 @@ async function run() {
     const minute = 60_000
     async function versioned(group, act) {
       const old = await wall(async page => {
-        await page.clock.install()
+        await movingClock(page)
         await page.route('**/version.json*', route => route.fulfill({ json: { version: 'next-build' } }))
       })
       shown = report(old)
