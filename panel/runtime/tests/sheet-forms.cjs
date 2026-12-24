@@ -1,0 +1,345 @@
+// Production client -> HTTPS/LAN runtime -> gateway -> simulated HA WebSocket.
+// Whatever someone types in a form on a sheet must outlast the gateway: a rollout restarts it under every open sheet.
+// The three forms here keep it the same way, so they go through the same scenes at the same time, each on a wall of its
+// own. The answers of the gateway to them are played here. All data is made up.
+const assert = require('node:assert/strict')
+const { spawn } = require('node:child_process')
+const { once } = require('node:events')
+const { createInterface } = require('node:readline')
+const { chromium } = require('playwright')
+
+const hex = (value, length = 24) => String(value).repeat(length).slice(0, length)
+const month = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }).slice(0, 7)
+const SCHOOLS = ['West', 'Selected school 1', 'East']
+
+/** What the house has saved. A change counts up, as every reading then has another revision. */
+let house
+const reset = () => { house = { title: 'Day trip', schools: SCHOOLS.slice(0, 2), filter: 'Beach', changes: (house?.changes ?? 0) + 1 } }
+reset()
+
+/**
+ * The forms: how to get to one, what to type, what it then holds, what one save changes, and what the sheet says.
+ * `answer` is the gateway's. A gateway that has started again names rows and revisions anew, so it takes the `link`.
+ */
+const forms = {
+  countdown: {
+    group: 'timers', read: ['read'], op: 'edit',
+    answer: (body, link) => body.op === 'read' ? { revision: hex(`${link}${house.changes}`), seconds: 30, canAdd: true, rows: [
+      { key: hex(link % 10), remaining: '160D 2H 3M', expired: false, generating: false, art: null, draft: {
+        title: house.title, subtitle: '', target: `${Number(month.slice(0, 4)) + 1}-06-02T09:15`, prompt: '',
+        style: { size: 50, titleSize: 24, position: 70, titlePosition: 8, color: '#ffd24a', shadow: true },
+      } },
+    ] } : { requested: true },
+    fits: (body, link) => body.revision === hex(`${link}${house.changes}`) && body.key === hex(link % 10),
+    save: body => { house.title = body.draft.title },
+    other: () => { house.title = 'Road trip' },
+    async open({ id }) {
+      if (!await id('countdown-editor').count()) await id('countdown-manage').and(id('detail').locator(':enabled')).tap()
+      await id('countdown-edit').first().tap()
+    },
+    form: ({ id }) => id('countdown-editor'),
+    key: ({ id }) => id('countdown-save'),
+    type: (wall, stage) => forms.countdown.form(wall).getByLabel('Title', { exact: true }).fill(stage === 1 ? 'Half a' : 'Half a title'),
+    holds: wall => forms.countdown.form(wall).getByLabel('Title', { exact: true }).inputValue(),
+    typed: ['Half a', 'Half a title'],
+    reload: 'Discard and reload',
+    made: 'Countdown saved.',
+    unsure: 'Change not confirmed. Check it, then try again.',
+    taken: 'Another change arrived. Reload before editing again.',
+  },
+  lunch: {
+    group: 'lunch', read: ['read', 'settings', 'waiting'], op: 'save',
+    answer: (body, link) => ({ revision: hex(`${link}${house.changes}`, 32), months: [{ title: 'North', month, previous: true, next: false }],
+      ...(body.op !== 'read' && { choices: SCHOOLS.map(title => ({ title, selected: house.schools.includes(title) })) }) }),
+    fits: (body, link) => body.revision === hex(`${link}${house.changes}`, 32),
+    save: body => { house.schools = body.indices.map(index => SCHOOLS[index]) },
+    other: () => { house.schools = ['West'] },
+    open: ({ id }) => id('detail').locator('[data-testid^="lunch-settings-"]:enabled').tap(),
+    form: ({ id }) => id('detail').locator('.lunch-settings'),
+    key: ({ id }) => id('detail').locator('[data-testid^="lunch-save-"]'),
+    type: (wall, stage) => forms.lunch.form(wall).getByRole('checkbox', { name: SCHOOLS[stage === 1 ? 2 : 1] }).tap(),
+    holds: wall => forms.lunch.form(wall).locator('label').evaluateAll(labels => labels.filter(label => label.querySelector('input').checked).map(label => label.textContent.trim()).join()),
+    typed: [SCHOOLS.join(), 'West,East'],
+    reload: 'Settings',
+    made: 'Schools saved.',
+    unsure: 'Could not confirm your school selection.',
+    taken: 'The school list changed. Tap Settings to see the latest selection.',
+  },
+  photos: {
+    group: 'photos', read: [undefined], op: 'save',
+    answer: () => ({
+      revision: hex(house.changes, 64), status: 'idle', active: 0, empty: [], viewer: { paused: false, interval: 30, resume: 600 },
+      people: [], albums: [], fetched: { at: null, text: '' },
+      config: {
+        filters: [{ name: house.filter, selection: 'all_photos', rating: 4 }], num_photos: 10, update_interval_minutes: 60, download_quality: 'original',
+        location_aliases: {}, favorite_people: [], people_cutoff: 5, show_favorite_people_only: false,
+      },
+    }),
+    fits: body => body.revision === hex(house.changes, 64),
+    save: body => { house.filter = body.config.filters[0].name },
+    other: () => { house.filter = 'Mountains' },
+    async open({ id }) { if (await id('photo-edit-0').count()) await id('photo-edit-0').tap() },
+    form: ({ id }) => id('photo-settings'),
+    key: ({ id }) => id('photo-settings').getByRole('button', { name: 'Save changes' }),
+    type: (wall, stage) => forms.photos.form(wall).getByLabel('Filter name', { exact: true }).fill(stage === 1 ? 'Half a' : 'Half a name'),
+    holds: wall => forms.photos.form(wall).getByLabel('Filter name', { exact: true }).inputValue(),
+    typed: ['Half a', 'Half a name'],
+    reload: 'Reload', discard: 'Discard',
+    made: 'Saved',
+    unsure: 'Unsaved changes',
+    taken: 'Settings changed elsewhere. Reload before saving.',
+  },
+}
+
+async function run() {
+  const proc = spawn(process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python', ['panel/runtime/tests/browser_server.py'], {
+    env: {
+      PATH: process.env.PATH, HOME: process.env.HOME, PYTHONPATH: '.:panel/gateway', PANEL_ADMISSION: 'lan',
+      PANEL_TEST_CONTROLS: '1', PANEL_TEST_WEEK: '1', PANEL_TEST_CAMERAS: '1', PANEL_CAMERA_STILLS: '1',
+      ...(process.env.PANEL_TEST_DIST_DIR && { PANEL_TEST_DIST_DIR: process.env.PANEL_TEST_DIST_DIR }),
+    },
+    stdio: ['pipe', 'pipe', 'inherit'],
+  })
+  const exited = once(proc, 'exit')
+  const lines = createInterface({ input: proc.stdout })[Symbol.asyncIterator]()
+  const read = async () => JSON.parse((await lines.next()).value)
+  const send = command => { proc.stdin.write(command + '\n'); return read() }
+  const { origin, controls } = await read()
+  const browser = await chromium.launch({ args: ['--disable-background-networking', '--mute-audio'] })
+  const walls = []
+  const each = act => Promise.all(walls.map(act))
+  /** Waits for something that no element shows. */
+  async function until(what, is) {
+    for (let n = 0; n < 150; n++) {
+      if (await is()) return
+      await walls[0].page.waitForTimeout(100)
+    }
+    assert.fail('never: ' + what)
+  }
+  try {
+    for (const [name, form] of Object.entries(forms)) {
+      const context = await browser.newContext({
+        ignoreHTTPSErrors: true, hasTouch: true, reducedMotion: 'reduce', userAgent: controls.wallAgent,
+        viewport: { width: 1920, height: 1080 }, timezoneId: 'America/New_York',
+      })
+      await context.route(url => /^https?:$/.test(url.protocol) && url.origin !== origin, route => route.abort())
+      const page = await context.newPage()
+      page.setDefaultTimeout(12_000)
+      // `held` keeps back the answers to reads, `stuck` those to a change. `makes`: whether that change is made.
+      const wall = { name, form, context, page, id: test => page.getByTestId(test), link: 0, asked: [], changes: [], faults: [], held: undefined, stuck: undefined, makes: true }
+      page.on('pageerror', error => wall.faults.push(error.message))
+      page.on('websocket', socket => {
+        let counted = false
+        socket.on('framereceived', ({ payload }) => {
+          const message = JSON.parse(String(payload))
+          if (counted || message.type !== 'snapshot' || !message.available || message.viewId !== 'home') return
+          counted = true
+          wall.link += 1
+        })
+      })
+      // A gateway that has started again counts its sessions from 1 again. So does every connection here.
+      await page.addInitScript(() => {
+        const { get } = Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'data')
+        const links = new WeakMap()
+        Object.defineProperty(MessageEvent.prototype, 'data', { get() {
+          const data = get.call(this)
+          if (typeof data !== 'string') return data
+          const epochs = links.get(this.target) ?? []
+          links.set(this.target, epochs)
+          return data.replace(/"epoch":(\d+)/, (_, epoch) => {
+            if (!epochs.includes(epoch)) epochs.push(epoch)
+            return `"epoch":${epochs.indexOf(epoch) + 1}`
+          })
+        } })
+      })
+      const answered = async (route, body) => {
+        const link = wall.link
+        wall.asked.push(body.op)
+        if (form.read.includes(body.op)) {
+          await wall.held
+          return route.fulfill({ json: form.answer(body, link) }).catch(() => {})
+        }
+        wall.changes.push(body.op)
+        if (!form.fits(body, link)) return route.fulfill({ status: 409, body: '' })
+        if (wall.makes) {
+          form.save(body)
+          house.changes += 1
+        }
+        await wall.stuck
+        return route.fulfill({ json: form.answer(body, link) }).catch(() => {})
+      }
+      await page.route('**/assets/card-actions', route => {
+        const { name: card, body } = route.request().postDataJSON()
+        return card === name ? answered(route, body) : route.fulfill({ status: 403, body: '' })
+      })
+      await page.route('**/assets/photo-settings', route => name === 'photos'
+        ? answered(route, route.request().method() === 'GET' ? {} : route.request().postDataJSON()) : route.fulfill({ status: 403, body: '' }))
+      await page.goto(`${origin}/`)
+      await wall.id('group-weather').waitFor()
+      walls.push(wall)
+    }
+    const able = wall => wall.form.key(wall).and(wall.page.locator(':enabled'))
+    const says = (wall, words) => wall.id('detail').getByRole('status').filter({ hasText: words }).first().waitFor()
+    const unsaved = wall => wall.id('detail').locator('[data-unsaved]').count()
+    /** Keeps back answers until the function it gives is called. */
+    const hold = what => {
+      const free = []
+      for (const wall of walls) wall[what] = new Promise(resolve => free.push(resolve))
+      return () => { for (const [at, wall] of walls.entries()) { wall[what] = undefined; free[at]() } }
+    }
+    /** The gateway starts again under the open sheets. `away` looks at them while there is no link. */
+    async function restart(away = async () => {}) {
+      const before = walls.map(wall => wall.link)
+      await each(({ id }) => id('detail').evaluate(sheet => { sheet.dataset.opened = 'once' }))
+      await each(({ context }) => context.setOffline(true))
+      await send('disconnect')
+      await each(away)
+      assert.deepEqual(walls.map(wall => wall.link), before, 'the link is still down')
+      await each(({ context }) => context.setOffline(false))
+      await until('a new session everywhere', () => walls.every((wall, at) => wall.link > before[at]))
+    }
+    const kept = async (wall, stage, why) => {
+      assert.equal(await wall.form.holds(wall), wall.form.typed[stage - 1], `${wall.name}: ${why}`)
+      assert.equal(await wall.page.locator('[data-testid="detail"][data-opened="once"]').count(), 1, `${wall.name}: the same sheet`)
+    }
+
+    await each(async wall => {
+      const { form, id } = wall
+      await (form.group === 'photos' ? id('group-photos').getByTitle('Photo settings') : id('group-' + form.group)).tap()
+      await id('detail').waitFor()
+      if (form.group === 'photos') await id('photo-settings').waitFor()
+      await form.open(wall)
+      await form.type(wall, 1)
+      await able(wall).waitFor()
+    })
+
+    // The link goes away in the middle of it. Typing goes on, and nothing can be sent until the new session has answered.
+    let free = hold('held')
+    await restart(async wall => {
+      await until(wall.name + ' is paused', () => wall.form.key(wall).isDisabled())
+      await wall.form.type(wall, 2)
+      wall.asked.length = 0
+    })
+    await until('a read in the new session', () => walls.every(wall => wall.asked.length))
+    await each(async wall => {
+      await kept(wall, 2, 'what was typed is there before the answer')
+      assert.ok(await wall.form.key(wall).isDisabled(), `${wall.name}: it cannot be sent yet`)
+    })
+    // That answer comes when yet another session has begun, and frees nothing there.
+    const late = free
+    const first = walls.map(wall => wall.held)
+    free = hold('held')
+    await restart()
+    await until('a read in the session after that', () => walls.every(wall => wall.asked.length > 1))
+    late()
+    await Promise.all(first)
+    free = (again => () => { again(); free = undefined })(free)
+    await walls[0].page.waitForTimeout(500)
+    free()
+    await each(async wall => {
+      await able(wall).waitFor()
+      await kept(wall, 2, 'what was typed is there after it')
+      assert.ok(await unsaved(wall), `${wall.name}: and still counts as not saved`)
+      assert.deepEqual(wall.changes, [], `${wall.name}: nothing went out by itself`)
+    })
+
+    // The session ends while a change is on its way, and it was not made. The form can send it again, and does not do so itself.
+    let answer = hold('stuck')
+    for (const wall of walls) wall.makes = false
+    await each(wall => able(wall).tap())
+    await until('a change on its way', () => walls.every(wall => wall.changes.length))
+    await restart()
+    answer()
+    await each(async wall => {
+      await says(wall, wall.form.unsure)
+      await able(wall).waitFor()
+      await kept(wall, 2, 'the draft is there after a change that was lost')
+      assert.deepEqual(wall.changes, [wall.form.op], `${wall.name}: sent once`)
+    })
+
+    // Somebody else changes the same thing meanwhile. The draft stays to be read, and is not put on top of that.
+    await restart(async wall => { wall.form.other() })
+    house.changes += 1
+    await each(async wall => {
+      await says(wall, wall.form.taken)
+      await kept(wall, 2, 'the draft is there beside the other change')
+      if (wall.name !== 'photos') assert.ok(await wall.form.key(wall).isDisabled(), `${wall.name}: it cannot replace the other change`)
+      assert.deepEqual(wall.changes, [wall.form.op])
+    })
+    reset()
+    await each(async wall => {
+      const { form, id } = wall
+      await id('detail').getByRole('button', { name: form.reload, exact: true }).tap()
+      if (form.discard) await id('detail').getByRole('button', { name: form.discard, exact: true }).tap()
+      await until(wall.name + ' starts anew', async () => !await unsaved(wall))
+    })
+
+    // This time the change was made, and only its answer got lost. The next session sees that.
+    await each(async wall => {
+      wall.makes = true
+      await wall.form.open(wall)
+      await wall.form.type(wall, 1)
+      await able(wall).waitFor()
+    })
+    answer = hold('stuck')
+    await each(wall => able(wall).tap())
+    await until('a change on its way', () => walls.every(wall => wall.changes.length === 2))
+    await restart()
+    answer()
+    await each(async wall => {
+      await says(wall, wall.form.made)
+      assert.equal(await unsaved(wall), 0, `${wall.name}: nothing is left to save`)
+    })
+    assert.deepEqual([house.title, house.schools.join(), house.filter], ['Half a', SCHOOLS.join(), 'Half a'])
+    await walls[0].page.waitForTimeout(1500)
+    for (const wall of walls) assert.deepEqual(wall.changes, [wall.form.op, wall.form.op], `${wall.name}: sent once`)
+
+    // A display that comes back as a viewer loses the form and the draft, and asks for nothing.
+    reset()
+    await each(async wall => {
+      const { form, id } = wall
+      if (wall.name === 'photos') await id('detail').getByRole('button', { name: /^Filters/ }).tap()
+      await form.open(wall)
+      // The draft has the names of before, until the form is read again.
+      if (wall.name === 'photos') await form.type(wall, 2)
+      else if (wall.name === 'countdown') await form.type(wall, 2)
+      else await form.type(wall, 1)
+      assert.ok(await unsaved(wall))
+      wall.tools = await wall.context.newCDPSession(wall.page)
+    })
+    const agent = userAgent => wall => wall.tools.send('Emulation.setUserAgentOverride', { userAgent })
+    await restart(agent(controls.spectatorAgent))
+    await each(async wall => {
+      await wall.form.form(wall).waitFor({ state: 'detached' })
+      wall.asked.length = 0
+    })
+    await walls[0].page.waitForTimeout(2500)
+    await each(async wall => {
+      assert.deepEqual([wall.asked, await unsaved(wall), await wall.id('first-read').count()], [[], 0, 0], `${wall.name}: a viewer`)
+    })
+    await restart(agent(controls.wallAgent))
+    await each(async wall => {
+      if (wall.name === 'photos') await wall.form.form(wall).waitFor()
+      else if (wall.name === 'countdown') await wall.id('countdown-manage').and(wall.page.locator(':enabled')).waitFor()
+      else await wall.id('detail').locator('[data-testid^="lunch-settings-"]:enabled').waitFor()
+      await wall.form.open(wall)
+      assert.equal(await unsaved(wall), 0, `${wall.name}: the draft does not come back with the rights`)
+      assert.ok(!wall.form.typed.includes(await wall.form.holds(wall)), `${wall.name}: it shows what is saved`)
+      assert.deepEqual([wall.changes.length, wall.faults], [2, []])
+    })
+  } catch (error) {
+    for (const { name, page, asked, changes, link, faults } of walls) {
+      const text = await page.getByTestId('detail').innerText({ timeout: 500 }).catch(() => 'no sheet')
+      console.error(JSON.stringify({ name, link, asked: asked.slice(-12), changes, faults, text: text.slice(0, 700) }))
+    }
+    throw error
+  } finally {
+    await browser.close()
+    proc.stdin.end('finish\n')
+    const [code] = await exited
+    assert.equal(code, 0)
+  }
+}
+
+run().then(() => console.log('Forms on a sheet: countdown, lunch and photos keep what is typed over a gateway restart, send nothing by themselves and nothing twice.'),
+  error => { console.error(error); process.exitCode = 1 })

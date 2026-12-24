@@ -22,11 +22,11 @@
   let feedback = $state.raw('')
   let indices = $state.raw<number[]>([])
   // Only a display with controls is given a request. The viewer build leaves the settings out.
-  // Between two sessions the schools that someone is choosing stay. The rest comes back with the next answer.
+  // Between two connections the schools that someone is choosing stay. The rest comes back with the next answer.
   const controls = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && (request || access?.choices) ? access : undefined)
   const choices = $derived(controls?.choices)
   const busy = $derived(pending === 'save' || pending === 'settings')
-  // Whether this session has answered. Until then nothing can be sent.
+  // Whether the gateway has answered on this connection. Until then nothing can be sent.
   let fresh = $derived((void keys, false))
   const paused = $derived(!request || !fresh)
   const changed = $derived(choices?.some((choice, index) => choice.selected !== indices.includes(index)))
@@ -89,7 +89,7 @@
   }
 
   const chosen = (from: LunchAccess['choices']) => from!.flatMap((choice, index) => choice.selected ? [index] : [])
-  /** Another session. Places in a list mean the same schools only while the list is the same. */
+  /** Another connection. Places in a list mean the same schools only while the list is the same. */
   async function resume() {
     const own = keys
     const next = await request!({ op: 'settings' })

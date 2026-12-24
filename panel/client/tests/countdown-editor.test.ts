@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { changed, cleanDraft, countdownChannel, newDraft, observed, previewText, validDraft } from '../src/core/countdown-editor.ts'
+import {
+  changed, cleanDraft, countdownChannel, followed, made, newDraft, observed, previewText, validDraft, type Change, type EditorRow, type Settings,
+} from '../src/core/countdown-editor.ts'
 
 function countdown(prompt: string) {
   return {
@@ -76,4 +78,52 @@ test('a locked row says why, cannot confirm an edit to empty text, and its delet
   const gone = { ...after, revision: 'e'.repeat(24), rows: [other] }
   assert.equal(observed(after, gone, { op: 'delete', key: locked.key, confirm: true }), 'saved')
   assert.equal(observed(after, { ...gone, rows: [locked, other] }, { op: 'delete', key: locked.key, confirm: true }), undefined)
+})
+
+const edited = (row: EditorRow, part: Partial<EditorRow['draft']>): EditorRow => ({ ...row, draft: { ...row.draft, ...part } })
+const some = (n: number): EditorRow => ({ key: String(n).repeat(24), remaining: '', expired: false, generating: false, art: null, draft: { ...newDraft(), title: `Trip ${n}`, target: '2031-06-12T18:15' } })
+/** The same rows from a gateway that has started again: every key is another one. */
+const restarted = (rows: EditorRow[]) => rows.map(row => ({ ...row, key: row.key.replaceAll(/./g, digit => String(9 - Number(digit))) }))
+
+test('a row is found again after the gateway has started again, by its words, and only while nobody has changed it', () => {
+  const [one, two] = [some(1), some(2)]
+  assert.equal(followed(one, [two, one])?.key, one.key)
+  const next = restarted([one, two])
+  assert.equal(followed(one, next)?.key, next[0].key)
+  assert.equal(followed(one, [edited(one, { title: 'Changed' }), two]), undefined)
+  assert.equal(followed(one, restarted([edited(one, { title: 'Changed' }), two])), undefined)
+  assert.equal(followed(one, [two]), undefined, 'removed')
+  assert.equal(followed(one, [{ ...one, locked: 'Cannot be shown here' }]), undefined)
+  // Two rows with the same words cannot be told apart once their keys are others.
+  const twin = { ...one, key: '3'.repeat(24) }
+  assert.equal(followed(one, [twin, one])?.key, one.key)
+  assert.equal(followed(one, restarted([twin, one])), undefined)
+  // The key stands for a row whose words are others now, so the one with the same words is not it.
+  assert.equal(followed(one, [edited(one, { title: 'Changed' }), twin]), undefined)
+})
+
+test('after a lost link the next reading tells whether a change was made', () => {
+  const rows = [some(1), some(2)]
+  const at = (rows: EditorRow[], seconds = 30): Settings => ({ revision: 'a'.repeat(24), seconds, canAdd: true, rows })
+  const draft = { ...rows[0].draft, title: 'Longer trip' }
+  const [edit, add, remove, interval, generate]: Change[] = [
+    { op: 'edit', key: rows[0].key, draft }, { op: 'add', draft, generate: false }, { op: 'delete', key: rows[0].key, confirm: true },
+    { op: 'interval', seconds: 45 }, { op: 'generate', key: rows[0].key, prompt: 'A lake' },
+  ]
+  for (const as of [(rows: EditorRow[]) => rows, restarted]) {
+    const after: [Change, Settings][] = [
+      [edit, at(as([edited(rows[0], { title: 'Longer trip' }), rows[1]]))], [add, at(as([...rows, { ...some(3), draft }]))],
+      [remove, at(as([rows[1]]))], [interval, at(as(rows), 45)],
+    ]
+    for (const [change, next] of after) {
+      assert.ok(made(at(rows), next, change), change.op)
+      assert.ok(!made(at(rows), at(as(rows)), change), `${change.op}: nothing has changed`)
+    }
+    // Somebody else's change is not taken for it.
+    assert.ok(!made(at(rows), at(as([rows[0]])), remove), 'another row was removed')
+    assert.ok(!made(at(rows), at(as([edited(rows[0], { title: 'Not that' }), rows[1]])), edit))
+    assert.ok(!made(at(rows), at(as([edited(rows[0], { title: 'Not that' }), rows[1]])), remove), 'it was edited, not removed')
+    // An image takes minutes. The row itself says that it is being made.
+    assert.ok(!made(at(rows), at(as([{ ...rows[0], generating: true }, rows[1]])), generate))
+  }
 })
