@@ -369,9 +369,13 @@ export function calendarInstant(value: AttributeValue | undefined): number | nul
 
 /**
  * Reads a view's model into entries in key order. A sole Health datetime is the heartbeat.
+ *
+ * Every answer of the gateway is made of new objects. An entry that says what it said in `was`, the last reading
+ * of the same view, stays the same object, and so does a group of such entries. Then no card works again on it.
  */
-export function readView(viewId: string | null, model: Model | null, cache: EntryCache = new WeakMap()): ViewData {
+export function readView(viewId: string | null, model: Model | null, cache: EntryCache = new WeakMap(), was = EMPTY_VIEW): ViewData {
   if (viewId === null || model === null) return { ...EMPTY_VIEW, viewId }
+  const before = new Map(was.entries.map(({ key, raw }) => [key, raw]))
   const entries: Entry[] = []
   const byGroup: Record<string, Entry[]> = {}
   let skipped = 0
@@ -385,7 +389,8 @@ export function readView(viewId: string | null, model: Model | null, cache: Entr
     // A value object belongs to one key of one model, so its parse can be kept.
     let entry = isModel(raw) ? cache.get(raw) : undefined
     if (entry === undefined) {
-      entry = parseEntry(key, raw)
+      const prior = before.get(key)
+      entry = prior && JSON.stringify(prior) === JSON.stringify(raw) ? cache.get(prior)! : parseEntry(key, raw)
       if (isModel(raw)) cache.set(raw, entry)
     }
     if (entry === null) {
@@ -398,8 +403,13 @@ export function readView(viewId: string | null, model: Model | null, cache: Entr
   const dates = byGroup.health?.filter(({ kind }) => kind === 'input_datetime') ?? []
   if (dates.length === 1) {
     // A copy: the entry itself is kept for the next view, which may hold a second date.
-    const heartbeat = { ...dates[0], healthHeartbeat: true }
+    const heartbeat = cache.get(dates[0]) ?? { ...dates[0], healthHeartbeat: true }
+    cache.set(dates[0], heartbeat)
     for (const list of [entries, byGroup.health]) list[list.indexOf(dates[0])] = heartbeat
+  }
+  for (const group in byGroup) {
+    const last = was.byGroup[group] as Entry[] | undefined
+    if (last?.length === byGroup[group].length && last.every((entry, n) => entry === byGroup[group][n])) byGroup[group] = last
   }
   return { viewId, entries, byGroup, skipped, ...(ringingSlots && { ringingSlots }) }
 }

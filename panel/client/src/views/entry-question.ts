@@ -11,7 +11,7 @@ export interface Question { item: Entry; op: string; epoch: number | null; until
  * Grants come with a snapshot, so one epoch is one link and one permission.
  */
 export function stands(asked: Question, entry: Entry, op: string | undefined, epoch: number | null): boolean {
-  return asked.op === op && (asked.item === entry || moves(asked, entry, epoch))
+  return asked.op === op && asked.epoch === epoch && (asked.item === entry || moves(asked, entry, epoch))
 }
 
 /**

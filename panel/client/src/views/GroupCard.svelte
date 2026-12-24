@@ -1,6 +1,8 @@
 <script module lang="ts">
   // Outside the card: Home leaves the page behind a room, and the shelf is still there on the way back.
   const turn: ShelfTurn = { time: 0, next: 0 }
+  /** One list for every empty group, so that it reads as unchanged. */
+  const NONE: readonly Entry[] = []
 </script>
 
 <script lang="ts">
@@ -15,7 +17,7 @@
   import { GLANCE_MS, movieGlance, turnShelf, type ShelfHold, type ShelfTurn } from '../core/movie-view.ts'
   import { noticeCard } from '../core/notice-view.ts'
   import { EVERYDAY_LAYOUT, LABELS } from '../core/layout.ts'
-  import { accessState, boardNote, describe, healthFact, healthReadings, isCheck } from '../core/view-model.ts'
+  import { accessState, boardNote, describe, healthFact, healthReadings, isCheck, type Entry } from '../core/view-model.ts'
   import { bannerText } from '../core/status.ts'
   import { civilToday } from '../core/civil.ts'
   import CalendarGlance from './CalendarGlance.svelte'
@@ -46,7 +48,7 @@
 
   const group = $derived(slotId.slice(slotId.indexOf('.') + 1))
   const place = $derived($slotOrder.indexOf(group))
-  const source = $derived($view.byGroup[group] ?? [])
+  const source = $derived($view.byGroup[group] ?? NONE)
   const onlyCountdown = $derived(group === 'timers' && !source.length && !!$view.byGroup.countdown?.length)
   const live = session.state
   // Behind a room, and until Home answers after it, the checks are as old as the visit. Their ages are those
@@ -57,11 +59,12 @@
     if (!$homeHeld) sent = $now
     return sent
   })
-  const health = $derived(group === 'health' ? healthReadings(source, healthTime, $route.kind === 'home' && !!bannerText($live)) : null)
+  const aged = $derived($route.kind === 'home' && !!bannerText($live))
+  const health = $derived(group === 'health' ? healthReadings(source, healthTime, aged) : null)
   const checks = $derived(health && health.length > 2 && health.every((row) => row.healthHeartbeat || isCheck(row)))
   const entries = $derived(onlyCountdown ? $view.byGroup.countdown : health ?? source)
   // The Timers board, read once for the heading, the tap and the rows. Null for every other group.
-  const timers = $derived(group === 'timers' ? timerCard(entries, $view.byGroup.countdown ?? [], $now) : null)
+  const timers = $derived(group === 'timers' ? timerCard(entries, $view.byGroup.countdown ?? NONE, $now) : null)
   // The board with the buttons takes the card while a timer is not idle, on every display. It loads with
   // the first timer. Until then the plain rows show.
   const ticking = $derived(!!timers?.board.rows.length && !$arrange.on)

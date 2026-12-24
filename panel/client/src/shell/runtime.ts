@@ -135,6 +135,8 @@ let everySecond = false
 let rotating = false
 let clockTimer: ReturnType<typeof setTimeout> | null = null
 const entryCache: EntryCache = new WeakMap()
+/** The last reading of each view, for this identity only. */
+let read: Record<string, ViewData> = {}
 
 // A page turn can land just before a clock boundary. Start the pause at
 // interaction time and resume on the first shared update after 30 seconds.
@@ -167,7 +169,8 @@ session.state.subscribe((state) => {
   }
   seenModel = state.model
   seenViewId = state.viewId
-  const next = readView(state.viewId, state.model, entryCache)
+  const id = state.viewId ?? ''
+  const next = read[id] = readView(state.viewId, state.model, entryCache, read[id])
   // The idle clock can trail a newly received heartbeat by almost a minute.
   // Sample time only when that reading changes, without adding a timer.
   const heartbeat = next.byGroup.health?.find((entry) => entry.healthHeartbeat)
@@ -177,6 +180,7 @@ session.state.subscribe((state) => {
   view.set(next)
   updateHomeView()
   // A refusal empties the model. A sheet left open then has nothing of the last identity to show.
+  if (state.denied) read = {}
   if (state.denied) editingRoom.set(false)
   if (state.denied && detail.get() !== null) detail.set(null)
   if (state.denied) assistant.set(null)
