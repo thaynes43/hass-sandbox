@@ -248,6 +248,18 @@ def told(reading: Reading, states: Mapping[str, State]) -> tuple[str, str] | Non
     return "{" + place + (f"|{form}" if form else "") + "}", filled(raw, form)
 
 
+def says_how(reading: Reading, states: Mapping[str, State]) -> bool:
+    """Whether the entity tells now how its value is written, where that is not the same for all of its kind.
+
+    A weather report that is away has lost its units. A sensor that is away still has its own, but one that Home
+    Assistant does not have, as while it starts, says nothing.
+    """
+    state, attributes = states.get(reading.entity, (None, {}))
+    if units := _UNIT.findall(reading.how):
+        return state not in (None, "unavailable", "unknown") or all(attributes.get(unit) for unit in units)
+    return state is not None or reading.how not in ("sensor", "binary_sensor")
+
+
 def offered(reading: Reading, states: Mapping[str, State]) -> bool:
     """Whether the list has it: not what this device does not report. A message can hold it all the same, for a device that is away."""
     sign = _OWN.get(reading.attribute or "")

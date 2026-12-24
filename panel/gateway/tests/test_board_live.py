@@ -430,6 +430,72 @@ def test_changing_a_saved_message_keeps_every_placeholder_it_had() -> None:
     assert sent(ctx, **SEND, rev=rev(ctx), live=live("[Gate]"))[1]["template"] == "{cover.made_up_gate}"
 
 
+SKY = "weather.made_up"
+UNITS = "[Weather temperature] [Shed temperature]"
+WITH_UNITS = f"{{{SKY}.temperature|1°F}} {{{SHED}|0°F}}"
+IN_HOUSE = {**Context().house, SKY: ("sunny", {"temperature": 41.27, "temperature_unit": "°F"})}
+# A weather report that is away has lost its units. A sensor that is away still has its unit, until Home Assistant has no such sensor.
+AWAY = (
+    {**IN_HOUSE, SKY: ("unavailable", {}), SHED: ("unavailable", TEMPERATURE)}, {**IN_HOUSE, SKY: ("unknown", {})},
+    {key: value for key, value in IN_HOUSE.items() if key != SKY}, {key: value for key, value in IN_HOUSE.items() if key != SHED},
+)
+PAGE = {"op": "library", "category": "message", "page": 0, "sort": "new", "creator": "", "stars": "0"}
+
+
+@pytest.mark.parametrize("away", AWAY)
+def test_a_value_that_was_never_read_here_is_not_written_without_its_unit(away: dict[str, tuple[str, Mapping[str, object]]]) -> None:
+    ctx = Context()
+    ctx.house = away
+    for body in ({**SEND, "rev": rev(ctx)}, SAVE, {**SAVE, "op": "saved"}):
+        refused(ctx, "unavailable", **body, live=live(UNITS))
+    # What says how it is written without its entity can be saved all the same.
+    ctx.house = {}
+    assert sent(ctx, **SAVE, live=live("[Gate] [Attic temperature] [Weather humidity]"))[1]["template"] == (
+        "{cover.made_up_gate} {climate.made_up.current_temperature|1°} {weather.made_up.humidity|0%}")
+    # In a saved message it has a name of its own while its entity is away, and keeps its form.
+    ctx.house = away
+    ctx.library = [saved("id-live", "Live", template=WITH_UNITS, refresh_interval_minutes=5)]
+    row = items(ctx)[0]
+    assert " as saved]" in row["words"]["text"]
+    edit = {"op": "edit", "item": row["item"], "frame": OTHER, "name": "Live", "creator": "Someone", "rating": 3}
+    assert sent(ctx, **edit, live=live(row["words"]["text"]))[1]["template"] == WITH_UNITS
+
+
+@pytest.mark.parametrize("away", AWAY)
+@pytest.mark.parametrize("first", ["the picker", "the library", "a message"])
+def test_a_value_that_was_read_here_keeps_its_unit_while_its_entity_is_away(first: str, away: dict[str, tuple[str, Mapping[str, object]]]) -> None:
+    ctx = Context()
+    ctx.house = IN_HOUSE
+    house = board.for_home(HOUSE)
+
+    def ask(**body: Any) -> dict[str, Any]:
+        answer: dict[str, Any] = asyncio.run(house.handle(ctx, body))
+        return answer
+
+    def template() -> str:
+        ask(**SEND, rev=rev(ctx), live=live(UNITS))
+        return str(json.loads(ctx.calls.pop()[3]["payload"])["template"])
+
+    if first == "the picker":
+        for key in ("Weather", "[Shed temperature]"):
+            ask(op="readings", key=key, before="", after="")
+    elif first == "a message":
+        assert template() == WITH_UNITS
+    ctx.library = [saved("new", "New", "NEW".ljust(132), creator="Ada", rating=4, template=WITH_UNITS, refresh_interval_minutes=5)]
+    if first == "the library":
+        ask(**PAGE)
+    ctx.house = away
+    assert template() == WITH_UNITS
+    assert ask(**{**SAVE, "op": "saved"}, live=live(UNITS)) == {"saved": True}
+    # Its name is that of the picker still. One that Home Assistant does not have cannot be told now and goes by what is saved.
+    assert ask(**PAGE)["items"][0]["words"]["text"].count(" as saved]") == len(IN_HOUSE) - len(away)
+    # Another display is told the same, another gateway is not, and what the entity says next counts again.
+    with pytest.raises(ValueError, match="unavailable"):
+        asyncio.run(board.for_home(HOUSE).handle(ctx, {**SAVE, "live": live(UNITS)}))
+    ctx.house = {**IN_HOUSE, SKY: ("sunny", {"temperature": 5.1, "temperature_unit": "°C"})}
+    assert template() == WITH_UNITS.replace("1°F", "1°C")
+
+
 def test_live_values_can_be_taken_out_of_a_saved_message() -> None:
     ctx = Context()
     edit = {"op": "edit", "item": saved_live(ctx), "frame": OTHER, "name": "Live", "creator": "Someone", "rating": 3}

@@ -504,6 +504,10 @@ those into the percent that a tile shows.
 | `library` | `words` is what a message says and the color around it, with names in place of the placeholders. It is null for one that needs the drawing editor. A message with live values also has `live`: its values in tiles, its minutes and a line about them. Its `frame` shows it as it would hang now |
 | `send`, `save`, `edit`, `saved` with `live: {text, every}` | As without it. `every` is 1 to 60 minutes, or null for a value that is filled in once, when it is sent |
 
+A placeholder is saved with its unit or its words. A weather report that is away has no units, so the
+gateway keeps the ones it was told last, for as long as it runs. When it has not been told any, `send`, `save`
+and `edit` with that name are `unavailable` and write nothing. A placeholder that is in the library already stays as it is.
+
 A value in tiles is as the controller writes it: capitals, and U+E000 for a sign that stays empty
 without ending the word there. New cells without `live` are a plain message, so an `edit` with them
 takes the live values out of a saved one. An `edit` without cells keeps them.
