@@ -765,6 +765,11 @@ rendered: the branches for hydration, and about 700 calls in the views that do
 nothing without it (`whileHydrating` in `vite.config.ts`). It reads those
 functions in the installed Svelte and stops if one of them may do more.
 
+In each built file the templates of its views stand together (`templatesTogether`),
+because markup compresses best beside markup. The events that the views hear at the
+root are one list in Svelte's own file (`collectEvents`), not one per view. Both
+change where the code stands and not what it does.
+
 ### Keeping details out of Home
 
 Home loads every module it can reach through a static import, whole: all the
@@ -862,9 +867,12 @@ and the commands to run it. It makes the same bytes each time.
 - It leaves out 31 signs, such as `€`, `§` and `¿`. Neither the panel nor the Board
   has them, and no text of the house did when this was made. When one does arrive,
   the display's own font draws it. On the wall that is a Roboto too.
-- It draws on a grid of 1,024 steps in place of 2,048. No outline moves by more than
-  a thousandth of the text size, which is 0.06 px in the clock. All digits have one
-  width at every weight, as before.
+- It draws on a grid of 1,024 steps in place of 2,048. All digits have one width at
+  every weight, as before.
+- A weight other than 400 leaves out each point that the browser places within two of
+  those steps by itself. No outline moves by more than three thousandths of the text
+  size, all changes together, and at weight 400 by less than one. Widths and kerning
+  stay as they are.
 
 `tests/font.test.ts` checks that the font has every sign the panel itself writes.
 The license of the font is included in the image.
