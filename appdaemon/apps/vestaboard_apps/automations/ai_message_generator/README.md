@@ -100,7 +100,7 @@ None. The controller provisions all shared entities.
 | `ai_spending_path` | No | — | JSON file for the dollars spent today. Name the same file in both AI apps. Without it each app counts alone and forgets at a restart. A damaged file ends the day for the AI |
 | `daily_dollars` | No | `1.50` | The most that both AI apps together may spend in a day |
 | `daily_limit` | No | `60` | Paid requests a day for people |
-| `daily_limit_by_itself` | No | `10` | Paid requests a day for the schedule |
+| `daily_limit_by_itself` | No | `20` | Paid requests a day for the schedule. Enough for one an hour while the board is awake, so the schedule only skips a turn when somebody sets it to come more often |
 
 ### UI-editable config (stored in controller's `automation_config_path`)
 

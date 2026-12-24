@@ -638,8 +638,12 @@ def test_the_apps_as_they_are_installed_share_one_limit_and_every_model_has_a_pr
     for name in ("ai_spending_path", "daily_dollars"):
         assert drawn[name] == written[name]
     assert drawn["daily_dollars"] == ai_maker.AiMaker.DAILY_DOLLARS
+    sleep = apps["vestaboard_controller"]["sleep_window"]
+    hour = lambda name: int(sleep[name].split(":")[0]) + int(sleep[name].split(":")[1]) / 60
+    awake = 24 - (hour("end") - hour("start")) % 24
     for app in (drawn, written):
         assert app["ai_fallback_conf"].keys() == app["ai_provider_conf"].keys()
+        assert app["daily_limit_by_itself"] > awake, "a schedule that fires every hour never skips a turn"
     bundles = [app[conf] for app in (drawn, written) for conf in ("ai_provider_conf", "ai_fallback_conf")]
     for bundle in {name for conf in bundles for name in conf.values()}:
         settings = load_bundle(bundle)

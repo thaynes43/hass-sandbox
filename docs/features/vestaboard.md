@@ -165,7 +165,7 @@ art_generated_by_ai:
   ai_spending_path: /media/vestaboard/ai-spending.json
   daily_dollars: 1.5  # for both AI apps together
   daily_limit: 30  # paid requests a day
-  daily_limit_by_itself: 8  # of these for the schedule
+  daily_limit_by_itself: 20  # and these for the schedule
 
 message_generated_by_ai:
   module: vestaboard_apps.automations.ai_message_generator.ai_message_generator_app
@@ -179,7 +179,7 @@ message_generated_by_ai:
   ai_spending_path: /media/vestaboard/ai-spending.json
   daily_dollars: 1.5
   daily_limit: 60
-  daily_limit_by_itself: 10
+  daily_limit_by_itself: 20
 
 calendar_summary_family:
   module: vestaboard_apps.automations.calendar_summary.calendar_summary_app
