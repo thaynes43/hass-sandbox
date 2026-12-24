@@ -19,18 +19,19 @@ reset()
 
 /**
  * The forms: how to get to one, what to type, what it then holds, what one save changes, and what the sheet says.
- * `answer` is the gateway's. A gateway that has started again names rows and revisions anew, so it takes the `link`.
+ * `answer` is the gateway's. One that has started again names its revisions anew, except for photos, so it takes the
+ * `link`. A row keeps its key.
  */
 const forms = {
   countdown: {
     group: 'timers', read: ['read'], op: 'edit',
     answer: (body, link) => body.op === 'read' ? { revision: hex(`${link}${house.changes}`), seconds: 30, canAdd: true, rows: [
-      { key: hex(link % 10), remaining: '160D 2H 3M', expired: false, generating: false, art: null, draft: {
+      { key: hex('a'), remaining: '160D 2H 3M', expired: false, generating: false, art: null, draft: {
         title: house.title, subtitle: '', target: `${Number(month.slice(0, 4)) + 1}-06-02T09:15`, prompt: '',
         style: { size: 50, titleSize: 24, position: 70, titlePosition: 8, color: '#ffd24a', shadow: true },
       } },
     ] } : { requested: true },
-    fits: (body, link) => body.revision === hex(`${link}${house.changes}`) && body.key === hex(link % 10),
+    fits: (body, link) => body.revision === hex(`${link}${house.changes}`) && body.key === hex('a'),
     save: body => { house.title = body.draft.title },
     other: () => { house.title = 'Road trip' },
     async open({ id }) {
@@ -66,8 +67,9 @@ const forms = {
     taken: 'The school list changed. Tap Settings to see the latest selection.',
   },
   photos: {
-    group: 'photos', read: [undefined], op: 'save',
-    answer: () => ({
+    group: 'photos', read: [undefined, 'check'], op: 'save',
+    answer: ({ op, revision, config }) => ({
+      ...(op === 'check' && revision !== hex(house.changes, 64) && { draft: config.filters[0].name === house.filter ? 'made' : 'taken' }),
       revision: hex(house.changes, 64), status: 'idle', active: 0, empty: [], viewer: { paused: false, interval: 30, resume: 600 },
       people: [], albums: [], fetched: { at: null, text: '' },
       config: {
@@ -137,8 +139,10 @@ async function run() {
           wall.link += 1
         })
       })
-      // A gateway that has started again counts its sessions from 1 again. So does every connection here.
-      await page.addInitScript(() => {
+      // A gateway that has started again counts its sessions from 1 again. So does every connection here. And Home
+      // shows the schools that are saved, as `window.schools` tells them.
+      await page.addInitScript(all => {
+        window.schools = all.slice(0, 2)
         const { get } = Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'data')
         const links = new WeakMap()
         Object.defineProperty(MessageEvent.prototype, 'data', { get() {
@@ -146,12 +150,15 @@ async function run() {
           if (typeof data !== 'string') return data
           const epochs = links.get(this.target) ?? []
           links.set(this.target, epochs)
-          return data.replace(/"epoch":(\d+)/, (_, epoch) => {
+          const own = data.replace(/"epoch":(\d+)/, (_, epoch) => {
             if (!epochs.includes(epoch)) epochs.push(epoch)
             return `"epoch":${epochs.indexOf(epoch) + 1}`
           })
+          return own.includes('"lunchMenus"') ? JSON.stringify(JSON.parse(own, (key, value) => key !== 'lunchMenus' ? value : {
+            ...value, schools: all.map(title => ({ title, status: 'normal', days: [], ...(!window.schools.includes(title) && { other: true }) })),
+          })) : own
         } })
-      })
+      }, SCHOOLS)
       const answered = async (route, body) => {
         const link = wall.link
         wall.asked.push(body.op)
@@ -194,6 +201,7 @@ async function run() {
       await each(({ context }) => context.setOffline(true))
       await send('disconnect')
       await each(away)
+      await each(({ page }) => page.evaluate(schools => { window.schools = schools }, house.schools))
       assert.deepEqual(walls.map(wall => wall.link), before, 'the link is still down')
       await each(({ context }) => context.setOffline(false))
       await until('a new session everywhere', () => walls.every((wall, at) => wall.link > before[at]))
@@ -258,21 +266,25 @@ async function run() {
     })
 
     // Somebody else changes the same thing meanwhile. The draft stays to be read, and is not put on top of that.
-    await restart(async wall => { wall.form.other() })
+    for (const { other } of Object.values(forms)) other()
     house.changes += 1
+    await restart()
     await each(async wall => {
       await says(wall, wall.form.taken)
       await kept(wall, 2, 'the draft is there beside the other change')
       if (wall.name !== 'photos') assert.ok(await wall.form.key(wall).isDisabled(), `${wall.name}: it cannot replace the other change`)
       assert.deepEqual(wall.changes, [wall.form.op])
     })
-    reset()
     await each(async wall => {
       const { form, id } = wall
       await id('detail').getByRole('button', { name: form.reload, exact: true }).tap()
       if (form.discard) await id('detail').getByRole('button', { name: form.discard, exact: true }).tap()
       await until(wall.name + ' starts anew', async () => !await unsaved(wall))
     })
+    // A form without a draft just shows what the next session reads.
+    reset()
+    await restart()
+    await walls[0].page.waitForTimeout(500)
 
     // This time the change was made, and only its answer got lost. The next session sees that.
     await each(async wall => {
