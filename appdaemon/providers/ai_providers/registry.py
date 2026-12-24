@@ -411,7 +411,7 @@ def simple_text_config_from_appdaemon_args(args: dict[str, Any]) -> SimpleTextPr
 
 # --- Moderation ---
 
-def moderation_from_appdaemon_args(args: dict[str, Any]) -> Optional[OpenAIModeration]:
+def moderation_from_appdaemon_args(args: dict[str, Any], timeout_s: float = 10.0) -> Optional[OpenAIModeration]:
     """The moderation service that goes with the app's simple_text provider.
 
     None when that provider has none. OpenAI's is free and uses the same key.
@@ -423,6 +423,7 @@ def moderation_from_appdaemon_args(args: dict[str, Any]) -> Optional[OpenAIModer
         OpenAIModerationConfig(
             api_key=_require_api_key("openai", cfg.api_key),
             base_url=str(cfg.base_url or "https://api.openai.com"),
+            timeout_s=timeout_s,
         )
     )
 

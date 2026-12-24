@@ -17,7 +17,7 @@ from vestaboard_apps._shared.frame_queue import BoardFrame, FrameQueue
 from vestaboard_apps._shared.live_frame import fill_template
 from vestaboard_apps._shared.template_resolver import has_template
 
-from vestaboard_apps.vestaboard_controller.ai_desk import KINDS
+from vestaboard_apps.vestaboard_controller.ai_desk import KINDS, WAIT_S
 from vestaboard_apps.vestaboard_controller.automation_registry import AutomationRegistry
 
 # The automation that makes each kind, by its ID or its type.
@@ -576,11 +576,18 @@ class CommandRouter:
             self._log(f"{command}: no usable idea", level="WARNING")
             return
 
-        if command == "ai_make" and not desk.ask(kind, request_id, idea):
-            self._log(f"ai_make: {idea!r} is under way already, so it is not asked twice")
-            return
+        if command == "ai_make":
+            if not desk.ask(kind, request_id, idea):
+                self._log(f"ai_make: {idea!r} is under way or known already, so it is not asked twice")
+                self._publish_status()
+                return
+            # An app that went away never answers, and then nothing else would publish the end.
+            self._app.run_in(self._app._on_ai_wait_over, WAIT_S + 1)
         if command == "ai_stop":
-            desk.stop(kind, request_id)
+            request_id = desk.stop(kind, request_id)
+            if not request_id:
+                self._publish_status()
+                return
 
         auto_id, automation = self._registry.find(*_AI_APPS[kind])
         if automation is None:

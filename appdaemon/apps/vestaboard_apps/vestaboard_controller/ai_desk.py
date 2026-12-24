@@ -41,31 +41,50 @@ class AiDesk:
                     request.update(status="failed", reason="down")
 
     def ask(self, kind: str, request_id: str, idea: str) -> bool:
-        """Note a request. False when it is a second tap on one that is known or under way."""
+        """Note a request. False when no app has to start on it.
+
+        That is the same tap twice, or somebody else's request for what is being made already.
+        The second one then waits for the same answer, called the ``job``.
+        """
         self._end_lost()
         requests = self._requests[kind]
-        for request in requests:
-            if request["request_id"] == request_id or (
-                request["status"] == "working" and idea_id(request["idea"]) == idea_id(idea)
-            ):
-                return False
-        requests.insert(0, {"request_id": request_id, "idea": idea, "status": "working", "asked_at": self._now()})
-        del requests[_KEPT:]
-        return True
+        if any(request["request_id"] == request_id for request in requests):
+            return False
+        same = next(
+            (r for r in requests if r["status"] == "working" and idea_id(r["idea"]) == idea_id(idea)), None
+        )
+        requests.insert(0, {
+            "request_id": request_id, "idea": idea, "status": "working",
+            "asked_at": same["asked_at"] if same else self._now(), "job": same["job"] if same else request_id,
+        })
+        self._make_room(kind)
+        return same is None
 
-    def stop(self, kind: str, request_id: str) -> bool:
-        """Drop a request nobody waits for any more."""
-        before = len(self._requests[kind])
-        self._requests[kind] = [r for r in self._requests[kind] if r["request_id"] != request_id]
-        return len(self._requests[kind]) < before
+    def _make_room(self, kind: str) -> None:
+        """Drop the oldest results. A request that is being worked on stays, because its answer is paid for."""
+        requests = self._requests[kind]
+        finished = [request for request in reversed(requests) if request["status"] != "working"]
+        for request in finished[: max(0, len(requests) - _KEPT)]:
+            requests.remove(request)
 
-    def answer(self, kind: str, request_id: str, result: dict[str, Any]) -> bool:
-        """The end of a request. False when it was cancelled or given up before."""
-        for request in self._requests[kind]:
-            if request["request_id"] == request_id and request["status"] == "working":
-                request.update({name: result[name] for name in _RESULT if name in result})
-                return True
-        return False
+    def stop(self, kind: str, request_id: str) -> str:
+        """Drop a request nobody waits for any more. Returns the job that this leaves without anybody."""
+        requests = self._requests[kind]
+        dropped = next((r for r in requests if r["request_id"] == request_id), None)
+        if dropped is None:
+            return ""
+        requests.remove(dropped)
+        alone = not any(r["job"] == dropped["job"] and r["status"] == "working" for r in requests)
+        return dropped["job"] if alone and dropped["status"] == "working" else ""
+
+    def answer(self, kind: str, job: str, result: dict[str, Any]) -> bool:
+        """The end of a job. False when everybody cancelled it or it was given up before."""
+        self._end_lost()
+        waiting = [r for r in self._requests[kind] if r["job"] == job and r["status"] == "working"]
+        for request in waiting:
+            request.update({name: result[name] for name in _RESULT if name in result})
+        self._make_room(kind)
+        return bool(waiting)
 
     def set_desk(self, kind: str, ideas: Any, left: Any) -> None:
         self._desks[kind] = {
@@ -76,4 +95,10 @@ class AiDesk:
     def published(self) -> str:
         """JSON text, because Home Assistant drops zeros from nested lists in attributes."""
         self._end_lost()
-        return json.dumps({kind: {**self._desks[kind], "requests": self._requests[kind]} for kind in KINDS})
+        return json.dumps({
+            kind: {
+                **self._desks[kind],
+                "requests": [{k: v for k, v in request.items() if k != "job"} for request in self._requests[kind]],
+            }
+            for kind in KINDS
+        })

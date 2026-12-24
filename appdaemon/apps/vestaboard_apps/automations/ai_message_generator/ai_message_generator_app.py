@@ -119,7 +119,7 @@ class AiMessageGeneratorApp(hass.Hass, AiMaker):
 
     def _on_random_fire(self, kwargs: dict) -> None:
         self._clear_random_interval_handle()  # handle already fired
-        self.create_task(self._generate_and_push(by_itself=True))
+        self.make_by_itself()
         self._start_random_interval()
 
     def instructions(self) -> str:

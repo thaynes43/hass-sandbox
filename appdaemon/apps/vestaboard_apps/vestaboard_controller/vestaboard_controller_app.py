@@ -576,6 +576,9 @@ class VestaboardControllerApp(hass.Hass):
     # Status publishing
     # ------------------------------------------------------------------
 
+    def _on_ai_wait_over(self, kwargs: dict) -> None:
+        self._publish_status()  # this ends a request that got no answer
+
     def _publish_status(self) -> None:
         """Publish current queue state to the status sensor entity."""
         now = time.time()

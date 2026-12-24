@@ -11,6 +11,7 @@ A result is a dict with ``characters`` (the grid) and ``title``, and for a messa
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import random
@@ -19,6 +20,7 @@ from dataclasses import replace
 from datetime import date
 from datetime import time as clock
 from typing import Any, Callable, Optional
+from weakref import WeakValueDictionary
 
 from providers.ai_providers.multimodal_text_provider import ExternalDataGenError
 
@@ -35,6 +37,9 @@ REASONS = {
     "off": "no AI is set up",
     "busy": "two others are being made",
 }
+
+
+_CONTROLLER = "sensor.vestaboard_controller_status"
 
 
 class AiFailed(Exception):
@@ -69,9 +74,12 @@ class AiMaker(VestaboardAutomation):
 
     #: The whole request in seconds. The panel waits a little longer than this.
     BUDGET_S = 70
-    #: A second round needs at least this much of it.
+    #: A round needs at least this much of it, and this much stays for what comes after the answer.
     _ROUND_S = 20
+    _AFTER_S = 8
+    #: Requests at a time that somebody waits for, and with those that were cancelled.
     _AT_ONCE = 2
+    _AT_ONCE_WITH_CANCELLED = 4
     _MAX_SPARE_TOPICS = 40
     #: After a drawing was shown, the same wish means "another one" for this long.
     _SAME_WISH_S = 1800
@@ -112,14 +120,18 @@ class AiMaker(VestaboardAutomation):
     # -------------------------------------------------------------- lifecycle
 
     def register_with_controller(self) -> None:
-        self._store = AiStore((self.args or {}).get("ai_state_path"), lambda text, level: self.log(text, level=level))
+        # As they are in the YAML. The settings that the card and the panel change are merged into
+        # ``self.args`` later, and nobody may raise a limit or change the model that way.
+        self._settings = dict(self.args or {})
+        self._store = AiStore(self._settings.get("ai_state_path"), lambda text, level: self.log(text, level=level))
         self._spending = AiSpending(
-            (self.args or {}).get("ai_spending_path"), lambda text, level: self.log(text, level=level)
+            self._settings.get("ai_spending_path"), lambda text, level: self.log(text, level=level)
         )
         self._spares: dict[str, tuple[date, list[dict]]] = {}
         self._drawn: dict[str, float] = {}
+        self._working: set[str] = set()
         self._stopped: set[str] = set()
-        self._at_work = 0
+        self._topics_at_work: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         super().register_with_controller()
         self._event_handles.append(self.listen_event(self._on_ai_event, "vb_auto_ai"))
         self.run_daily(self._on_new_day, clock(0, 0, 5))
@@ -139,11 +151,11 @@ class AiMaker(VestaboardAutomation):
         name, default = (
             ("daily_limit_by_itself", self.DAILY_LIMIT_BY_ITSELF) if by_itself else ("daily_limit", self.DAILY_LIMIT)
         )
-        value = (self.args or {}).get(name, default)
+        value = self._settings.get(name, default)
         return value if type(value) is int and value >= 0 else default
 
     def _daily_dollars(self) -> float:
-        value = (self.args or {}).get("daily_dollars", self.DAILY_DOLLARS)
+        value = self._settings.get("daily_dollars", self.DAILY_DOLLARS)
         return float(value) if type(value) in (int, float) and 0 <= value < math.inf else self.DAILY_DOLLARS
 
     def _on_new_day(self, kwargs: dict) -> None:
@@ -162,7 +174,7 @@ class AiMaker(VestaboardAutomation):
         if action == "make" and idea and request:
             self.create_task(self._answer(request, idea))
         elif action == "stop":
-            if self._at_work:
+            if request in self._working:
                 self._stopped.add(request)
         elif action == "keep" and idea:
             by_itself = data.get("by_itself")
@@ -174,10 +186,11 @@ class AiMaker(VestaboardAutomation):
             self._tell_desk()
 
     async def _answer(self, request: str, idea: str) -> None:
-        if self._at_work >= self._AT_ONCE:
+        waited_for = len(self._working - self._stopped)
+        if waited_for >= self._AT_ONCE or len(self._working) >= self._AT_ONCE_WITH_CANCELLED:
             self._tell_result(request, {"status": "failed", "reason": "busy"})
             return
-        self._at_work += 1
+        self._working.add(request)
         try:
             made = await self.make(idea, stopped=lambda: request in self._stopped)
             self._tell_result(request, {"status": "ready", **made})
@@ -190,7 +203,7 @@ class AiMaker(VestaboardAutomation):
             self.log(f"AI {self.kind} for {idea!r} failed: {exc!r}", level="ERROR")
             self._tell_result(request, {"status": "failed", "reason": "down"})
         finally:
-            self._at_work -= 1
+            self._working.discard(request)
             self._stopped.discard(request)
 
     def _tell(self, command: str, payload: dict[str, Any]) -> None:
@@ -209,6 +222,13 @@ class AiMaker(VestaboardAutomation):
         self._tell("ai_desk", {"ideas": self._store.ideas, "left": left})
 
     # --------------------------------------------------- when nobody typed one
+
+    def make_by_itself(self) -> None:
+        """The timer of the automation fired. While the board sleeps nobody would see what it pays for."""
+        if self.get_state(_CONTROLLER, attribute="sleeping") is True:
+            self.log(f"The board sleeps, so no AI {self.kind} is made for it", level="INFO")
+            return
+        self.create_task(self._generate_and_push(by_itself=True))
 
     async def pick_topic(self) -> tuple[str, str]:
         """One of the app's topics or of the saved ideas that run by themselves, and its readings."""
@@ -244,10 +264,21 @@ class AiMaker(VestaboardAutomation):
         stopped: Callable[[], bool] = lambda: False,
     ) -> dict:
         """A new result for *topic*. *data* are readings from the home that it must use."""
+        ends = time.monotonic() + self.BUDGET_S
+        if data:
+            return await self._make(topic, data, by_itself, stopped, ends)
+        # Somebody who cancels and asks again waits for the first answer, which is paid for already.
+        lock = self._topics_at_work.setdefault(idea_id(topic), asyncio.Lock())
+        async with lock:
+            if stopped():
+                raise AiStopped
+            return await self._make(topic, data, by_itself, stopped, ends)
+
+    async def _make(self, topic: str, data: str, by_itself: bool, stopped: Callable[[], bool], ends: float) -> dict:
         made = self._ready_or_spare(topic, by_itself) if not data else None
         if made is None:
             try:
-                results = await self._paid(topic, data, by_itself, stopped)
+                results = await self._paid(topic, data, by_itself, stopped, ends)
             finally:
                 self._tell_desk()  # the count has changed, also when it came to nothing
             # What was paid for is kept when somebody cancelled in the meantime.
@@ -282,14 +313,15 @@ class AiMaker(VestaboardAutomation):
             return spares.pop(0)
         return None
 
-    async def _paid(self, topic: str, data: str, by_itself: bool, stopped: Callable[[], bool]) -> list[dict]:
-        if not (self.args or {}).get("ai_provider_conf"):
+    async def _paid(
+        self, topic: str, data: str, by_itself: bool, stopped: Callable[[], bool], ends: float
+    ) -> list[dict]:
+        if not self._settings.get("ai_provider_conf"):
             raise AiFailed("off")
         limit = self._limit(by_itself)
         if self._store.used(by_itself) >= limit:
             raise AiFailed("limit", f"{limit} requests")
-        ends = time.monotonic() + self.BUDGET_S
-        if any(await self._flagged([topic])):
+        if any(await self._flagged([topic], ends)):
             raise AiFailed("unsuitable", "topic")
         try:
             day = self._spending.hold(self.REQUEST_DOLLARS, self._daily_dollars())
@@ -316,16 +348,18 @@ class AiMaker(VestaboardAutomation):
         good: list[dict] = []
         problems: list[str] = []
         for number in (1, 2):
-            left = ends - time.monotonic()
+            left = ends - self._AFTER_S - time.monotonic()
             if stopped():
                 raise AiStopped
+            if left < self._ROUND_S:
+                if number == 1:
+                    raise AiFailed("down", "no time is left for an answer")
+                break
             if number == 1:
                 # Counted before the wait, so a second request cannot slip past the limit.
                 if self._store.used(by_itself) >= limit:
                     raise AiFailed("limit", f"{limit} requests")
                 self._store.count(by_itself)
-            elif left < self._ROUND_S:
-                break
             asked = {"topic": topic, "today": f"{date.today():%A, %d %B %Y}"}
             asked.update({name: value for name, value in (("data", data), ("recent", recent), ("problems", problems)) if value})
             try:
@@ -349,7 +383,7 @@ class AiMaker(VestaboardAutomation):
             if problems:
                 self.log(f"AI {self.kind} for {topic!r}, round {number}: {' '.join(problems)}", level="INFO")
             if good:
-                bad = await self._flagged([self.words_of(result) for result in good])
+                bad = await self._flagged([self.words_of(result) for result in good], ends)
                 good = [result for result, flagged in zip(good, bad) if not flagged]
                 if not good:
                     raise AiFailed("unsuitable", "every result")
@@ -362,7 +396,7 @@ class AiMaker(VestaboardAutomation):
         """One paid answer. Runs in a worker thread, because it takes seconds."""
         from providers.ai_providers.registry import build_simple_text_provider, simple_text_config_from_appdaemon_args
 
-        cfg = simple_text_config_from_appdaemon_args(self.args)
+        cfg = simple_text_config_from_appdaemon_args(self._settings)
         instructions = self.instructions()
         # A token has about four letters, so this is on the safe side.
         tokens = (len(instructions) + len(json.dumps(self.schema)) + len(question)) // 2
@@ -403,19 +437,21 @@ class AiMaker(VestaboardAutomation):
             level="INFO",
         )
 
-    async def _flagged(self, texts: list[str]) -> list[bool]:
+    async def _flagged(self, texts: list[str], ends: float) -> list[bool]:
         """Which texts moderation refuses. No answer from it means no result at all."""
         if not any(texts):
             return [False] * len(texts)
         try:
-            return await self.run_in_executor(self._moderate, texts)
+            return await self.run_in_executor(self._moderate, texts, min(10.0, max(1.0, ends - time.monotonic())))
         except ExternalDataGenError as exc:
             raise AiFailed("down", str(exc)[:300]) from exc
-        except ValueError as exc:  # no key, or a provider that does not exist
+        except ValueError as exc:  # no key, or a provider without moderation
             raise AiFailed("off", str(exc)) from exc
 
-    def _moderate(self, texts: list[str]) -> list[bool]:
+    def _moderate(self, texts: list[str], timeout_s: float) -> list[bool]:
         from providers.ai_providers.registry import moderation_from_appdaemon_args
 
-        moderation = moderation_from_appdaemon_args(self.args)
-        return moderation.flagged(texts) if moderation else [False] * len(texts)
+        moderation = moderation_from_appdaemon_args(self._settings, timeout_s)
+        if moderation is None:
+            raise ValueError("this provider has no moderation, and without one nothing is made")
+        return moderation.flagged(texts)

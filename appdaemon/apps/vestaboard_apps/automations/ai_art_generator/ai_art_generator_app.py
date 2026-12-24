@@ -48,7 +48,7 @@ class AiArtGeneratorApp(hass.Hass, AiMaker):
 
     kind = "picture"
     DAILY_LIMIT = 30
-    DAILY_LIMIT_BY_ITSELF = 4
+    DAILY_LIMIT_BY_ITSELF = 8
     schema = ai_pictures.SCHEMA
     any_topic = "your choice: one cheerful thing that fits the season"
 
@@ -195,7 +195,7 @@ class AiArtGeneratorApp(hass.Hass, AiMaker):
 
     def _on_random_fire(self, kwargs: dict) -> None:
         self._clear_random_interval_handle()  # handle already fired
-        self.create_task(self._generate_and_push(by_itself=True))
+        self.make_by_itself()
         self._start_random_interval()
 
     def instructions(self) -> str:
@@ -203,6 +203,9 @@ class AiArtGeneratorApp(hass.Hass, AiMaker):
 
     def read_answer(self, answer: dict[str, Any], recent: list[str]) -> tuple[list[dict], list[str]]:
         return ai_pictures.read_answer(answer)
+
+    def words_of(self, result: dict) -> str:
+        return result["title"]
 
     def ready_made(self, topic: str) -> Optional[dict]:
         drawing = drawing_for(topic, self._drawings)
@@ -218,7 +221,7 @@ class AiArtGeneratorApp(hass.Hass, AiMaker):
     def _judge_config(self) -> Any:
         from providers.ai_providers.registry import multimodal_text_config_from_appdaemon_args
 
-        return multimodal_text_config_from_appdaemon_args(self.args)
+        return multimodal_text_config_from_appdaemon_args(self._settings)
 
     async def best_first(self, topic: str, results: list[dict], left_s: float, bill: Bill) -> list[dict]:
         """The pictures as an AI ranks them that sees them the way the family will."""

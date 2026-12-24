@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
 from datetime import date
 from typing import Any, Callable, Optional
 
@@ -38,6 +39,8 @@ class AiStore:
         self._today = today
         self._writable = True
         self._data: dict[str, Any] = {}
+        # Ideas are saved from the app's own thread, the rest from the event loop.
+        self._lock = threading.RLock()
         self._load()
 
     def _load(self) -> None:
@@ -83,21 +86,23 @@ class AiStore:
 
     def keep(self, text: str, by_itself: Optional[bool] = None) -> bool:
         """Save an idea, or change whether the automation uses it. False when there is no room."""
-        ideas = self.ideas
-        for idea in ideas:
-            if idea["id"] == idea_id(text):
-                if by_itself is not None:
-                    idea["by_itself"] = by_itself
-                break
-        else:
-            if len(ideas) >= MAX_IDEAS:
-                return False
-            ideas.insert(0, {"text": text, "by_itself": by_itself is True})
-        self._set_ideas(ideas)
-        return True
+        with self._lock:
+            ideas = self.ideas
+            for idea in ideas:
+                if idea["id"] == idea_id(text):
+                    if by_itself is not None:
+                        idea["by_itself"] = by_itself
+                    break
+            else:
+                if len(ideas) >= MAX_IDEAS:
+                    return False
+                ideas.insert(0, {"text": text, "by_itself": by_itself is True})
+            self._set_ideas(ideas)
+            return True
 
     def forget(self, text: str) -> None:
-        self._set_ideas([idea for idea in self.ideas if idea["id"] != idea_id(text)])
+        with self._lock:
+            self._set_ideas([idea for idea in self.ideas if idea["id"] != idea_id(text)])
 
     def _set_ideas(self, ideas: list[dict[str, Any]]) -> None:
         self._data["ideas"] = [{"text": idea["text"], "by_itself": idea["by_itself"]} for idea in ideas]
@@ -112,13 +117,14 @@ class AiStore:
         return [str(title) for title in titles] if isinstance(titles, list) else []
 
     def remember(self, topic: str, title: str) -> None:
-        found = self._data.get("recent")
-        topics = dict(found) if isinstance(found, dict) else {}
-        titles = [*self.recent(topic), title][-_MAX_RECENT:]
-        topics.pop(idea_id(topic), None)
-        topics[idea_id(topic)] = titles  # last, so the topics nobody asks for fall out first
-        self._data["recent"] = dict(list(topics.items())[-_MAX_TOPICS:])
-        self._save()
+        with self._lock:
+            found = self._data.get("recent")
+            topics = dict(found) if isinstance(found, dict) else {}
+            titles = [*self.recent(topic), title][-_MAX_RECENT:]
+            topics.pop(idea_id(topic), None)
+            topics[idea_id(topic)] = titles  # last, so the topics nobody asks for fall out first
+            self._data["recent"] = dict(list(topics.items())[-_MAX_TOPICS:])
+            self._save()
 
     # ------------------------------------------------------------------ count
 
@@ -131,8 +137,9 @@ class AiStore:
         return count if type(count) is int else 0
 
     def count(self, by_itself: bool, step: int = 1) -> None:
-        counts = {"asked": self.used(False), "by_itself": self.used(True)}
-        name = "by_itself" if by_itself else "asked"
-        counts[name] = max(0, counts[name] + step)
-        self._data["day"] = {"date": self._today().isoformat(), **counts}
-        self._save()
+        with self._lock:
+            counts = {"asked": self.used(False), "by_itself": self.used(True)}
+            name = "by_itself" if by_itself else "asked"
+            counts[name] = max(0, counts[name] + step)
+            self._data["day"] = {"date": self._today().isoformat(), **counts}
+            self._save()

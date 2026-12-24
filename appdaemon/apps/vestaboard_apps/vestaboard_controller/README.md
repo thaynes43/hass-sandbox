@@ -372,11 +372,11 @@ People see what the AI made before it goes to the board. `ai_make` with a `kind`
 ```
 
 - `status` is `working`, `ready` or `failed`. A failure has a `reason`, listed in the README of the AI Message Generator. A request without an answer fails after 80 seconds.
-- The last four requests of each kind are kept, newest first, so two displays can each wait for their own.
-- A second `ai_make` with a known `request_id`, or with an idea that is being worked on, is the same tap twice. It starts nothing and costs nothing.
-- `ai_stop` removes a request. What was paid for is kept by the app for the next time.
+- The last four requests of each kind are kept, newest first. One that is `working` never makes room for another.
+- A second `ai_make` with a known `request_id` is the same tap twice and changes nothing. One with a new `request_id` for an idea that is being worked on waits for the same answer, so two displays can ask for the same thing and pay once.
+- `ai_stop` removes a request. When nobody else waits for it, the app keeps what was paid for, and the next request for that idea gets it.
 - `ai_keep_idea` saves an idea. The schedule uses it only after somebody sent it with `by_itself: true`.
-- `left` is how many paid requests people have left today.
+- `left` is how many paid requests people have left today. It is 0 when the money for the day is spent, and new at midnight.
 
 ## Template resolution
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import threading
 from datetime import date
 from typing import Any, Callable, Optional
 
@@ -33,6 +34,9 @@ class Bill:
             into, out = price(model)
             cost = question_tokens * into + output_tokens * out
         self.spent += cost
+
+
+_lock = threading.Lock()  # both apps write the same file
 
 
 class AiSpending:
@@ -81,26 +85,28 @@ class AiSpending:
 
         OSError when it cannot be saved, because then there would be no limit.
         """
-        spent = self._read()
-        if spent == math.inf:
-            # Nobody knows what was spent, so today is over. The file holds nothing else worth keeping.
-            self._log(f"{self._path} is damaged. AI stops for today and starts again tomorrow", "ERROR")
-            self._write(most)
-            return ""
-        if spent + dollars > most + 1e-9:
-            return ""
-        self._write(spent + dollars)
-        return self._today().isoformat()
+        with _lock:
+            spent = self._read()
+            if spent == math.inf:
+                # Nobody knows what was spent, so today is over. The file holds nothing else worth keeping.
+                self._log(f"{self._path} is damaged. AI stops for today and starts again tomorrow", "ERROR")
+                self._write(most)
+                return ""
+            if spent + dollars > most + 1e-9:
+                return ""
+            self._write(spent + dollars)
+            return self._today().isoformat()
 
     def settle(self, day: str, held: float, spent: float) -> None:
         """Replace what was reserved on *day* by what it came to."""
-        today = self.today()
-        if today == math.inf or day != self._today().isoformat():  # a new day starts from nothing
-            return
-        try:
-            self._write(max(0.0, today - held + spent))
-        except OSError as exc:
-            self._log(f"Cannot save {self._path}, so today counts ${held:.2f} instead of ${spent:.4f}: {exc!r}", "ERROR")
+        with _lock:
+            today = self.today()
+            if today == math.inf or day != self._today().isoformat():  # a new day starts from nothing
+                return
+            try:
+                self._write(max(0.0, today - held + spent))
+            except OSError as exc:
+                self._log(f"Cannot save {self._path}, so today counts ${held:.2f} instead of ${spent:.4f}: {exc!r}", "ERROR")
 
     def _write(self, dollars: float) -> None:
         data = {"date": self._today().isoformat(), "dollars": round(dollars, 6)}

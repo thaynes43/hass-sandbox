@@ -116,8 +116,9 @@ class Home:
         app.cancel_listen_event = lambda handle: None
         app.fire_event = lambda event, **data: self.fire(event, data)
         app.create_task = asyncio.ensure_future
-        app.run_in = app.run_daily = app.cancel_timer = app.listen_state = MagicMock()
-        app.get_state = lambda entity, attribute=None: self.states.get(entity)
+        app.run_in, app.run_daily, app.cancel_timer, app.listen_state = MagicMock(), MagicMock(), MagicMock(), MagicMock()
+        app.get_state = lambda entity, attribute=None: (
+            (self.states.get(entity) or {}).get(attribute) if attribute else self.states.get(entity))
         app.set_state = lambda entity, state=None, attributes=None: self.states.update({entity: attributes})
 
         async def run_in_executor(func, *a, **kw):
@@ -157,7 +158,7 @@ class Home:
     async def done(self) -> None:
         for _ in range(500):
             await asyncio.sleep(0.005)
-            if not self.words._at_work and not self.pictures._at_work and len(asyncio.all_tasks()) == 1:
+            if not self.words._working and not self.pictures._working and len(asyncio.all_tasks()) == 1:
                 return
         raise AssertionError("still working")
 
@@ -329,7 +330,80 @@ def test_the_same_tap_twice_counts_once(tmp_path):
             home.make("a joke", "r1")
             await home.done()
         assert len(ai.asked) == 1 and home.studio()["left"] == 59
-        assert [r["request_id"] for r in home.studio()["requests"]] == ["r1"]
+        # Two displays may ask for the same at once, so each finds the answer under its own number.
+        assert [(r["request_id"], r["text"]) for r in home.studio()["requests"]] == [("r2", "ONE"), ("r1", "ONE")]
+        assert "job" not in home.request("r1")
+
+    play(tmp_path, scenario)
+
+
+def test_one_of_two_displays_can_cancel_without_ending_it_for_the_other(tmp_path):
+    async def scenario(home: Home) -> None:
+        with openai(words("One")) as ai:
+            ai.gate = threading.Event()
+            home.make("a joke", "kitchen")
+            home.make("a joke", "hall")
+            await asyncio.sleep(0.05)
+            home.relay("ai_stop", kind="message", request_id="kitchen")
+            ai.gate.set()
+            await home.done()
+        assert [(r["request_id"], r["status"]) for r in home.studio()["requests"]] == [("hall", "ready")]
+
+    play(tmp_path, scenario)
+
+
+def test_cancel_and_the_same_again_waits_for_the_answer_that_is_paid_for(tmp_path):
+    async def scenario(home: Home) -> None:
+        with openai(words("A", "B", "C")) as ai:
+            ai.gate = threading.Event()
+            for number in range(3):
+                home.make("a joke", f"r{number}")
+                await asyncio.sleep(0.05)
+                if number < 2:
+                    home.relay("ai_stop", kind="message", request_id=f"r{number}")
+            ai.gate.set()
+            await home.done()
+            home.make("a joke", "r3")
+            await home.done()
+        assert (home.request("r2")["text"], home.request("r3")["text"]) == ("A", "B")
+        assert len(ai.asked) == 1 and home.studio()["left"] == 59
+
+    play(tmp_path, scenario)
+
+
+def test_a_cancelled_request_does_not_make_the_next_idea_wait(tmp_path):
+    async def scenario(home: Home) -> None:
+        with openai(*[words("Same")] * 4) as ai:
+            ai.gate = threading.Event()
+            for number in range(5):
+                home.make(f"idea {number}", f"r{number}")
+                await asyncio.sleep(0.03)
+                if number < 2:
+                    home.relay("ai_stop", kind="message", request_id=f"r{number}")
+            assert [home.request(f"r{n}")["status"] for n in (2, 3, 4)] == ["working", "working", "failed"]
+            assert home.request("r4")["reason"] == "busy"
+            for number in (2, 3):
+                home.relay("ai_stop", kind="message", request_id=f"r{number}")
+            home.make("idea 5", "r5")
+            await asyncio.sleep(0.03)
+            assert home.request("r5")["reason"] == "busy", "four are paid for at once at the most"
+            ai.gate.set()
+            await home.done()
+
+    play(tmp_path, scenario)
+
+
+def test_a_request_that_is_being_paid_for_never_falls_off_the_desk(tmp_path):
+    async def scenario(home: Home) -> None:
+        with openai(words("Same"), words("Same")) as ai:
+            ai.gate = threading.Event()
+            for number in range(8):
+                home.make(f"idea {number}", f"r{number}")
+            await asyncio.sleep(0.05)
+            assert [r["request_id"] for r in home.studio()["requests"]] == ["r7", "r6", "r1", "r0"]
+            ai.gate.set()
+            await home.done()
+        assert [home.request(r)["status"] for r in ("r0", "r1")] == ["ready", "ready"]
 
     play(tmp_path, scenario)
 
@@ -591,8 +665,10 @@ def test_a_request_that_nobody_works_on_any_more_ends(tmp_path):
             home.make("a joke", "r1")
             await asyncio.sleep(0.05)
             now = home.controller._ai_desk._now()
+            (callback, delay), _ = home.controller.run_in.call_args
+            assert delay > ai_desk.WAIT_S, "nothing else would publish the end"
             home.controller._ai_desk._now = lambda: now + ai_desk.WAIT_S + 1
-            home.controller._publish_status()
+            callback({})
             assert home.request("r1")["reason"] == "down"
             ai.gate.set()
             await home.done()
@@ -601,8 +677,101 @@ def test_a_request_that_nobody_works_on_any_more_ends(tmp_path):
     play(tmp_path, scenario)
 
 
-def test_the_app_gives_up_before_the_desk_does():
+def test_an_answer_that_comes_after_the_end_is_not_taken():
+    clock = [0.0]
+    desk = ai_desk.AiDesk(now=lambda: clock[0])
+    desk.ask("message", "r1", "a joke")
+    clock[0] = ai_desk.WAIT_S + 1
+    assert desk.answer("message", "r1", {"status": "ready"}) is False
+    assert json.loads(desk.published())["message"]["requests"][0]["reason"] == "down"
+
+
+@pytest.mark.parametrize("answer_s", [28, 38])
+def test_the_app_gives_up_before_the_desk_does(tmp_path, monkeypatch, answer_s):
+    """Also when the first answer is slow and has to be asked again. Every wait is cut to the time that is left."""
     assert ai_maker.AiMaker.BUDGET_S < ai_desk.WAIT_S
+    clock, waits = [0.0], []
+    monkeypatch.setattr(ai_maker.time, "monotonic", lambda: clock[0])
+
+    async def scenario(home: Home) -> None:
+        long = "word " * 40
+        with openai(words(long), words("Fits")) as ai:
+            answer = ai.__call__
+
+            def slow(req, timeout=None):
+                waits.append(timeout)
+                clock[0] += min(timeout, answer_s if "chat" in req.full_url else 10)
+                return answer(req, timeout)
+
+            with patch("urllib.request.urlopen", slow):
+                home.make("a joke", "r1")
+                await home.done()
+        assert clock[0] <= ai_maker.AiMaker.BUDGET_S
+        assert home.request("r1")["status"] in ("ready", "failed")
+
+    # asyncio has its own reference to the real clock, so only the app sees this one
+    play(tmp_path, scenario)
+    assert waits and all(wait <= 60 for wait in waits)
+
+
+def test_nobody_lifts_a_limit_or_changes_the_model_from_the_card(tmp_path):
+    async def scenario(home: Home) -> None:
+        home.relay("set_automation_config", automation_id="message_generated_by_ai", config={
+            "daily_limit": 100000, "daily_dollars": 1000, "ttl_minutes": 7,
+            "ai_provider_conf": {"simple_text": {"bundle": "openai-board-words", "model": "gpt-6.3-astra"}}})
+        assert home.words.args["ttl_minutes"] == 7, "the settings of the card still arrive"
+        with openai(words("One")) as ai:
+            home.make("a joke", "r1")
+            await home.done()
+        assert ai.asked[0]["model"] == "gpt-6.1-terra"
+        assert home.studio()["left"] == 59 and home.words._daily_dollars() == 1.5
+
+    play(tmp_path, scenario)
+
+
+def test_nothing_is_made_by_itself_while_the_board_sleeps(tmp_path):
+    async def scenario(home: Home) -> None:
+        asleep = home.controller._board_io.is_sleeping = MagicMock(return_value=True)
+        home.controller._publish_status()
+        with openai(words("Good morning")) as ai:
+            home.words._on_random_fire({})
+            home.pictures._on_random_fire({})
+            await home.done()
+            assert ai.asked == [] and home.pushed == [] and home.words._store.used(True) == 0
+            asleep.return_value = False
+            home.controller._publish_status()
+            home.words._on_random_fire({})
+            await home.done()
+        assert len(home.pushed) == 1
+
+    play(tmp_path, scenario)
+
+
+def test_a_provider_without_moderation_makes_nothing(tmp_path, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+
+    async def scenario(home: Home) -> None:
+        with openai() as ai:
+            home.make("a joke", "r1")
+            await home.done()
+        assert home.request("r1")["reason"] == "off" and ai.asked == []
+        assert "no moderation" in home.warnings()
+
+    play(tmp_path, scenario, ai_provider_conf={"simple_text": "gemini-default"})
+
+
+def test_ideas_can_be_saved_from_two_threads_at_once(tmp_path):
+    store = ai_store.AiStore(str(tmp_path / "state.json"), lambda text, level: pytest.fail(text))
+    threads = [
+        threading.Thread(target=lambda: [store.keep(f"idea {n}") for n in range(20)]),
+        threading.Thread(target=lambda: [store.count(False) or store.remember("t", str(n)) for n in range(60)]),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    again = ai_store.AiStore(str(tmp_path / "state.json"), lambda text, level: pytest.fail(text))
+    assert (len(again.ideas), again.used(False), len(again.recent("t"))) == (20, 60, 25)
 
 
 # --------------------------------------------------------------- saved ideas
