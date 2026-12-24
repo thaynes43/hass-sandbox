@@ -1,3 +1,4 @@
+import type { KeyRow } from './device-keys.ts'
 import { LABELS } from './layout.ts'
 import { populatedShelves } from './movie-view.ts'
 import { isModel, type Model } from './protocol.ts'
@@ -139,6 +140,9 @@ export interface Countdown {
   art?: string
 }
 
+/** A track's length and the place in it, in seconds: where it stands, or the moment it would have begun. */
+export interface Track { of: number; at?: number; from?: number }
+
 export interface HealthResult {
   name: string
   state: 'ok' | 'critical' | 'warning' | 'degraded' | null
@@ -185,7 +189,26 @@ export interface HealthReport {
   alerts?: number
 }
 
+/**
+ * What a room device offers beyond its tile, whole and bounded as the gateway's `room_details` builds it.
+ * A thermostat's are others, also by this name: see `Details` in thermostat.ts.
+ */
+export interface DeviceDetails {
+  warmth?: { min: number; max: number; value?: number }
+  /** Empty while the light shows a white. */
+  color?: { hue?: number; saturation?: number }
+  /** A light that is on or off, and nothing between. */
+  plain?: true
+  position?: number
+  tilt?: number
+  muted?: boolean
+  /** Its volume goes one step at a time, and has no level. */
+  steps?: true
+  keys?: KeyRow[]
+}
+
 export interface Entry {
+  details?: DeviceDetails
   /** The row as the gateway sent it. A room's own files check any other field before they use it. */
   raw?: Model
   /** The gateway selects and names room readings. Neither field supplies a value. */
@@ -235,6 +258,8 @@ export interface Entry {
   scheduleGlance?: readonly GlanceDay[]
   schoolCard?: SchoolCard
   scheduleCycle?: ScheduleCycle
+  /** How far a player's track is. Never on a stream. */
+  track?: Track
   /** When the publisher of a school sheet last wrote, in words. */
   schoolUpdated?: string
   /** The Board's display: 132 cells in row order. A cell is a character as written, or a to h for a colour. */
@@ -295,7 +320,7 @@ const OTHERS = new Set(['countdown', 'lights', 'switches', 'sensors', 'covers', 
 /** What every row has, by example. */
 const ROW = { label: '', group: '', kind: '', attributes: {} }
 
-/** The parts of a row that Home draws without a look of its own, by example: a text, a list of rows with their texts. */
+/** The parts of a row that are drawn without a look of their own, by example: a text, a list of rows with their texts. */
 const PARTS: Model = {
   forecast: [{ date: '' }],
   notices: [{ text: '' }],
@@ -303,6 +328,7 @@ const PARTS: Model = {
   schoolCard: { rows: [{ when: '', title: '', text: '', icons: [''] }] },
   boardFrame: '',
   boardStatus: {},
+  details: {},
   healthReport: { results: [{ name: '' }] },
 }
 

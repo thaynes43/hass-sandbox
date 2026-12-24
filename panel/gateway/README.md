@@ -467,6 +467,12 @@ facts already in that status list are sent. The synopsis and the showtimes thems
 are published only on the publisher's detail sensor after a `get_detail` command, which
 can query TMDb. The gateway neither reads that sensor nor sends the command.
 
+A speaker or TV whose track has a known length carries `track`, on Home and in its
+room: `of`, the length in seconds, and `from`, the second at which it would have begun
+had it played through, or `at`, where a paused one stands. `from` stays the same while a
+track plays, so the row changes only when somebody moves it or another one begins. The
+Music card gives `at` as it is when it answers, and `set` where the speaker can be moved.
+
 On Home, visible movie, notice and countdown rows may include an opaque `art`
 revision, and an empty notifications list an `idleArt` one. It identifies an already published file on the same HA instance.
 The [runtime](../runtime/README.md) serves the reduced image only while the

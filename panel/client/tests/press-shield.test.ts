@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test } from 'node:test'
-import { dropEarly, opening, OPENING_MS } from '../src/core/opening.ts'
+import { dropEarly, ending, opening, OPENING_MS } from '../src/core/opening.ts'
 import { cover, coverOpening } from '../src/views/press-shield.ts'
 import { sheet, sheetSpace } from '../src/views/sheet.ts'
 
@@ -351,5 +351,25 @@ test('until the sheet is there, an early pointer click is stopped and the keyboa
   opening(true)
   opening(false)
   assert.equal(stopped(9200, 1), false, 'Escape closed the sheet, so the next tap on Home counts')
+  clock.mock.restore()
+})
+
+test('where something ends, only a second tap in the same place is stopped', () => {
+  const clock = mock.method(performance, 'now', () => 1000)
+  const stopped = (timeStamp: number, clientX: number, clientY: number, detail = 1) => {
+    let stops = 0
+    dropEarly({ timeStamp, clientX, clientY, detail, stopPropagation: () => { stops++ } } as unknown as MouseEvent)
+    return stops === 1
+  }
+  // Done ends Arrange, and Theme stands there now.
+  assert.equal(stopped(1000, 1670, 40), false)
+  ending()
+  assert.deepEqual([stopped(1100, 1672, 44), stopped(1200, 1660, 40)], [true, true], 'also a third one')
+  assert.equal(stopped(1210, 1540, 40), false, 'the key beside it works at once')
+  assert.equal(stopped(1349, 1540, 40), true)
+  assert.equal(stopped(1350, 1540, 40), false, 'and every place does after that')
+  assert.equal(stopped(1100, 1540, 40, 0), false, 'the keyboard always counts')
+  opening(true)
+  assert.equal(stopped(1100, 300, 700), true, 'what has just opened takes no press anywhere')
   clock.mock.restore()
 })

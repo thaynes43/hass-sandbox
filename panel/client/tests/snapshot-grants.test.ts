@@ -146,6 +146,18 @@ test('command code that loads late acts on the grants already here, once for eve
   assert.equal(commands().length, 1)
 })
 
+test('a new command to a device ends the word on its last one, and leaves that of another device', () => {
+  const { net, session, state } = boot()
+  const [set, level] = GRANTS, other = OTHER + '.set'
+  net.last.push(frame(1, { grants: [set, level, other], model: { [KEY]: LIGHT, [OTHER]: LIGHT } }))
+  net.last.push({ v: 1, type: 'result', requestId: session.sendGranted(set, { on: false }), status: 'rejected' })
+  assert.equal(state().feedback?.actionId, set)
+  assert.notEqual(session.sendGranted(other, { on: false }), null)
+  assert.equal(state().feedback?.actionId, set)
+  assert.notEqual(session.sendGranted(level, { percent: 40 }), null)
+  assert.equal(state().feedback, null)
+})
+
 test('command code that loads late withdraws a grant it does not accept before it can be used', async () => {
   const { net, commands, state, equip } = bootHome()
   net.last.push(frame(1, { model: { [KEY]: { ...LIGHT, kind: 'switch' } } }))
@@ -368,10 +380,10 @@ test('the extra room commands are accepted beside the others and take only their
     net.last.push(frame(1, { model: { [KEY]: { ...LIGHT, kind, group } }, grants: [`${KEY}.${op}`] }))
     return session.sendGranted(`${KEY}.${op}`, args) !== null
   }
-  for (const [op, args] of [['warmth', { step: 0 }], ['warmth', { step: 100 }], ['color', { hue: 0, saturation: 20 }], ['color', { hue: 71, saturation: 100 }],
+  for (const [op, args] of [['warmth', { step: 0 }], ['warmth', { step: 100 }], ['color', { hue: 0, saturation: 0 }], ['color', { hue: 5, saturation: 10 }], ['color', { hue: 71, saturation: 100 }],
     ['position', { percent: 0 }], ['tilt', { percent: 100 }], ['key_mute', { on: true }], ['key_next', {}], ['key_previous', {}]] as const) assert.ok(send(op, args), op)
   for (const [op, args] of [['warmth', { step: 101 }], ['warmth', { step: 2.5 }], ['warmth', { percent: 5 }], ['color', { hue: 72, saturation: 60 }], ['color', { hue: 5 }],
-    ['color', { hue: 5, saturation: 0 }], ['position', { percent: 101 }], ['position', { percent: -1 }], ['tilt', { percent: '5' }], ['tilt', {}],
+    ['color', { hue: 5, saturation: 101 }], ['color', { hue: 5, saturation: -1 }], ['position', { percent: 101 }], ['position', { percent: -1 }], ['tilt', { percent: '5' }], ['tilt', {}],
     ['level', { percent: 0 }], ['set', { on: true, extra: 1 }]] as const) assert.ok(!send(op, args as Model), op)
   // What a described key takes is the gateway's to say, and to check: `offered` in its room_keys.py.
   assert.ok(send('key_mute', { on: 1 }))

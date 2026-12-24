@@ -14,8 +14,9 @@ function device(keys: KeyRow[] | undefined, ops: string[], view = 'rooms/kitchen
   const key = 'item_' + (++count).toString(16).padStart(24, '0')
   const calls: [string, Model][] = []
   const binding = bindRoom(view, (id, args) => { calls.push([id.slice(key.length + 1), args]); return 'sent' }, true)
-  const at = (keys: KeyRow[] | undefined, patch: Record<string, unknown> = {}, picked?: Record<string, string>) => {
-    const model: Model = { [key]: { label: 'Fixture', group: view === 'home' ? 'music' : 'media', kind: 'media_player', state: keys ? 'playing' : null, attributes: {}, ...(keys && { details: { keys } }) } }
+  /** `undefined` is a device that does not answer, `null` one that answers and offers no keys. */
+  const at = (keys: KeyRow[] | null | undefined, patch: Record<string, unknown> = {}, picked?: Record<string, string>) => {
+    const model: Model = { [key]: { label: 'Fixture', group: view === 'home' ? 'music' : 'media', kind: 'media_player', state: keys === undefined ? null : 'playing', attributes: {}, ...(keys && { details: { keys } }) } }
     const [entry] = readView(view, model).entries
     const session = { phase: 'live', requestedViewId: view, viewId: view, epoch: 3, seq: 0, model, display: model, available: true, stale: false, denied: false,
       controlsEnabled: true, pendingActions: [], feedback: null, ...patch } as unknown as SessionState
@@ -77,4 +78,7 @@ test('a device that does not answer keeps its keys, grey, and they send nothing'
   assert.deepEqual([gone.rows[0].all.length, ready(gone), tall(gone.entry)], [2, [], true])
   assert.deepEqual(calls, [])
   assert.equal(tall(device([MUTE], ['key_mute']).first.entry), false)
+  // It answers again and has none any more.
+  const none = at(null)
+  assert.deepEqual([none.rows, tall(none.entry), at(undefined).rows], [[], false, []])
 })

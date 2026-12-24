@@ -1,4 +1,3 @@
-import { isModel } from './protocol.ts'
 import type { Entry } from './view-model.ts'
 
 /** What a thermostat offers and reports. The words and the scale come finished from the gateway's `climate_facts`. */
@@ -10,7 +9,7 @@ export interface Keys { op: Choice; name: string; now: string | null; all: [valu
 interface Details { keys: Keys[]; target?: Scale & { one: boolean; two: boolean }; rows: [name: string, value: string][] }
 
 export function offers(entry: Entry): Details {
-  const { keys = [], target, rows = [] } = (isModel(entry.raw?.details) ? entry.raw.details : {}) as Partial<Details>
+  const { keys = [], target, rows = [] } = (entry.details ?? {}) as Partial<Details>
   return { keys: keys.map(group => group.op === 'mode' ? { ...group, now: entry.state } : group), target, rows }
 }
 

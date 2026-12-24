@@ -203,7 +203,7 @@ class Gateway:
         self._home_players: frozenset[str] = frozenset()
         # The card actions installed for control displays, named to them with their Home snapshot.
         self.card_names: tuple[str, ...] = ()
-        # The same for the rooms whose own thermostat may act.
+        # The same for the rooms whose own thermostat or speaker may act.
         self.room_cards: dict[str, tuple[str, ...]] = {}
         self._alarm_pairs = kitchen_alarm_pairs(policy) if config.card_actions else ()
         self._alarm_entities = frozenset(entity for _, timer, indicator in self._alarm_pairs for entity in (timer, indicator))
@@ -315,8 +315,10 @@ class Gateway:
     def scope(self) -> frozenset[str]:
         """Entities the authorised, active views of connected displays need right now."""
         scope = frozenset(e for s in self._sessions if s.view_id is not None for e in s._view_scope())
+        # A speaker's sheet, on Home or in its room, tells and moves the others that it can play together with.
         if self._home_players and self.config.lan_controls is not None and any(
-            s.view_id == "home" and not s._closed and s.identity.profile_id == s.profile.profile_id == "lan-room-controls"
+            (s.view_id == "home" or "music" in self.room_cards.get(s.view_id or "", ()))
+            and not s._closed and s.identity.profile_id == s.profile.profile_id == "lan-room-controls"
             for s in self._sessions
         ):
             return scope | self._home_players
@@ -326,6 +328,11 @@ class Gateway:
     def home_active(self) -> bool:
         """Whether an admitted display currently has Home open."""
         return any(session.view_id == "home" for session in self._sessions)
+
+    @property
+    def open_views(self) -> frozenset[str]:
+        """Every view that an admitted display has open."""
+        return frozenset(session.view_id for session in self._sessions if session.view_id is not None)
 
     def view_active(self, view_id: str) -> bool:
         """Whether an admitted display has ``view_id`` open with a ready snapshot HA still backs."""
