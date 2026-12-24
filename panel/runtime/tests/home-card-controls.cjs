@@ -1,6 +1,7 @@
 // Exercise the built Home sheets against synthetic replies. The same-origin
 // session, snapshot, projected readings and touch gestures are real.
 const assert = require('node:assert/strict')
+const { setTimeout: delay } = require('node:timers/promises')
 const { legible } = require('./legible.cjs')
 const { calendarPage, hours } = require('./calendar-page.cjs')
 
@@ -35,6 +36,74 @@ async function flick({ id, page }, handle = false) {
     await cdp.detach()
   }
 }
+/** A swipe straight up that begins on `target`, at `part` of its width. It stands still for a moment before it lifts: a sheet that glides on takes the next touch only to stop. */
+async function swipeUp({ page }, target, part) {
+  const box = await target.boundingBox()
+  const cdp = await page.context().newCDPSession(page)
+  try {
+    for (const up of [0, 15, 30, 45, 60, 75, 90, 105, 120, ...Array(8).fill(120)]) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: up ? 'touchMove' : 'touchStart', touchPoints: [{ x: box.x + box.width * part, y: box.y + box.height / 2 - up }],
+      })
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)))
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  } finally {
+    await cdp.detach()
+  }
+}
+
+/**
+ * Two taps on the line of a long list, `[aria-expanded]` in `sheet`. The list opens and scrolls into view, so one of its
+ * keys comes under the finger. A quick second tap reaches nothing, one half a second later what stands there by then.
+ * `sent` counts the commands. The answer is whether the line moved at all.
+ */
+async function tapsTwice({ page }, sheet, sent) {
+  const line = sheet.locator('section > [aria-expanded]')
+  const says = open => sheet.locator(`section > [aria-expanded="${open}"]`).waitFor()
+  const later = since => page.waitForFunction(since => Date.now() - since > 400, since)
+  const cdp = await page.context().newCDPSession(page)
+  let moved
+  try {
+    for (const gap of [80, 200, 300, 520]) {
+      await line.scrollIntoViewIfNeeded()
+      const box = await line.boundingBox()
+      const x = box.x + box.width * .3, y = box.y + box.height / 2 // not between two columns
+      const tap = async at => {
+        for (const type of ['touchStart', 'touchEnd']) {
+          await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }], timestamp: at / 1000 })
+        }
+      }
+      const before = sent()
+      const first = Date.now()
+      await tap(first)
+      await says(true)
+      // A tap has the time at which the finger came, so a busy machine cannot turn a quick one into a slow one, nor the reverse.
+      const second = gap < 350 ? first + gap : Date.now() + gap
+      await delay(second - Date.now())
+      const under = await line.evaluate((line, [x, y]) => {
+        const key = document.elementFromPoint(x, y).closest('button')
+        return key === line ? 'the line' : key?.dataset.testid
+      }, [x, y])
+      assert.ok(under, 'there is a key under the finger')
+      moved = under !== 'the line'
+      await tap(second)
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      const open = gap < 350 || moved
+      await says(open)
+      assert.equal(sent() - before, gap < 350 || !moved ? 0 : 1, `two taps ${gap} ms apart, over ${under}`)
+      if (!open) continue
+      await later(Date.now())
+      await line.tap()
+      await says(false)
+      await later(Date.now())
+    }
+  } finally {
+    await cdp.detach()
+  }
+  return moved
+}
+
 async function flickCloses(display, handle) {
   await flick(display, handle)
   await display.id('detail').waitFor({ state: 'detached' })
@@ -1263,6 +1332,10 @@ async function speaker(wall) {
     await volumeFill(slider, 100)
     change({ percent: 100 })
     await card.locator('[data-testid="volume-slider"][aria-valuenow="100"][aria-busy="false"]').waitFor()
+    // A swipe up over the bar is no tap on it.
+    const given = writes.length
+    await swipeUp(wall, slider, 0.3)
+    assert.deepEqual([await slider.getAttribute('aria-valuenow'), writes.length], ['100', given], 'a swipe sets no volume on the card')
     await card.getByTestId('music-mute').tap()
     await card.getByText('Muting…').waitFor()
     change({ muted: true, actions: ['previous', 'pause', 'next', 'volume', 'unmute'] })
@@ -1394,6 +1467,11 @@ async function choicesAt(wall, id, page, first, other) {
       const key = await detail.getByTestId(name).boundingBox()
       assert.ok(key.height >= 48 && key.y >= board.y && key.y + key.height <= board.y + board.height, `${name} ends in the board`)
     }
+    await detail.locator('.rows [aria-expanded]').tap()
+    await detail.locator('.rows [aria-expanded="false"]').waitFor()
+    await page.waitForFunction(since => Date.now() - since > 400, Date.now())
+    const moved = await tapsTwice(wall, detail, () => calls().filter(body => body.op !== 'read').length)
+    assert.ok(moved || page.viewportSize().height > 720, 'the list opens below what can be seen')
   })
 }
 
@@ -1450,7 +1528,9 @@ async function music(wall) {
     await volumeFill(slider, 1)
     await musicLauncher(wall, id('detail'), 'Back to Music')
     await volumeFill(slider, 1)
-    assert.deepEqual(writes(), [], 'preview, launch and return must stay local')
+    await swipeUp(wall, slider, 0.8)
+    await volumeFill(slider, 1)
+    assert.deepEqual(writes(), [], 'preview, a swipe up over the bar, launch and return must stay local')
     await id('music-player').filter({ hasText: other.label }).tap()
     await id('media-off').tap()
     await button(id('detail'), 'Turn off Dining room?').waitFor()
@@ -1642,4 +1722,4 @@ async function homeCards(wall, spectator, send) {
   return cuts
 }
 
-module.exports = { chime, flickCloses, flickKeeps, homeCards, musicRoot, speaker }
+module.exports = { chime, flickCloses, flickKeeps, homeCards, musicRoot, speaker, swipeUp, tapsTwice }
