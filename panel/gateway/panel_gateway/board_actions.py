@@ -604,7 +604,8 @@ def _write(ctx: CardContext, op: str, body: Mapping[str, Any]) -> tuple[str, dic
             # Its live values are written into the text it was made from, which would win over these cells.
             if item.live:
                 raise ValueError("rejected")
-            changes["frame"] = _grid(_frame(body["frame"]))
+            # The text these cells were once written from goes too: the original card would open and save that one.
+            changes |= {"frame": _grid(_frame(body["frame"])), "template": None}
         return "update_frame", changes
     if op == "move":
         item = _find(_library(published), body["item"])

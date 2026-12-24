@@ -3,6 +3,7 @@ import { after, before, test } from 'node:test'
 import type { Component } from 'svelte'
 import { createServer, type ViteDevServer } from 'vite'
 import { readBoard } from '../src/core/board-actions.ts'
+import { frameText, layoutText } from '../src/core/board-text.ts'
 
 // The Board controls as first drawn (OP1417). Every reading here is made up.
 
@@ -132,7 +133,7 @@ test('a new item is saved with its name, creator and rating', () => {
 })
 
 test('a saved item that is being changed is named, and can become a new one instead', () => {
-  const editing = { tab: 'message', item: saved, category: 'message', cells: true }
+  const editing = { tab: 'message', item: saved, category: 'message', cells: FRAME }
   const html = tapped('message', { text: 'made up', naming: 'message', name: 'Kite', editing })
   assert.match(words(html), /Changes “Kite” in the library Save as new/)
   assert.doesNotMatch(button(html, 'Change library item') ?? 'disabled', /disabled/)
@@ -144,6 +145,20 @@ test('a saved item that is being changed is named, and can become a new one inst
   const kept = tapped('library', { naming: 'library', name: 'Kite', picked: live, editing: { tab: 'library', item: live, category: 'message', cells: false } })
   assert.doesNotMatch(button(kept, 'Change library item') ?? 'disabled', /disabled/)
   assert.doesNotMatch(kept, /Save as new/)
+})
+
+test('the cells of a saved message stay as they are until its words are changed', () => {
+  // Laid out anew, two words in columns would move together and into the middle.
+  const columns = 'MON   72'.padEnd(132)
+  const { text, border } = frameText(columns)!
+  const editing = { tab: 'message', item: { ...saved, frame: columns }, category: 'message', cells: layoutText(text, border).frame }
+  assert.notEqual(editing.cells, columns)
+  const shown = (typed: string) => {
+    const preview = tapped('message', { text: typed, editing }).split('data-testid="board-frame"')[1].replace(/<!--[\s\S]*?-->/g, '')
+    return [...preview.matchAll(/<span[^>]*>([^<]?)<\/span>/g)].slice(0, 132).map(([, cell]) => cell).join('')
+  }
+  assert.equal(shown(text), columns)
+  assert.equal(shown('MON 73'), layoutText('MON 73').frame)
 })
 
 test('the library shows the choices and words the gateway sent, and what can be done with the chosen item', () => {

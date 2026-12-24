@@ -38,14 +38,15 @@
   let by = $state.raw('Guest')
   let rating = $state.raw(3)
   let naming = $state.raw('')
-  // The saved item a tab changes instead of making a new one.
-  let editing = $state.raw<{ tab: string; item: BoardItem; category: BoardKind; cells: boolean } | undefined>()
+  // The saved item a tab changes instead of making a new one, and the draft its cells became there, if it has any
+  // to change. Words are laid out anew, so until somebody changes them the item's own cells stand.
+  let editing = $state.raw<{ tab: string; item: BoardItem; category: BoardKind; cells: string | false } | undefined>()
   const mine = $derived(editing?.tab === tab ? editing : undefined)
   let undo = $state.raw<{ tab: string; art: string; text: string; border: string; editing: typeof editing } | undefined>()
 
   const minutes = $derived(minutesOf(time))
   const layout = $derived(layoutText(text, border))
-  const draft = $derived(tab === 'message' ? layout.frame : tab === 'art' ? art : tab === 'ai' ? read.art?.frame : picked?.frame)
+  const draft = $derived(tab === 'message' ? mine?.cells === layout.frame ? mine.item.frame : layout.frame : tab === 'art' ? art : tab === 'ai' ? read.art?.frame : picked?.frame)
   const empty = $derived(tab === 'message' ? !text.trim() : !draft || draft === BLANK && !(tab === 'library' && picked?.live))
   const ready = $derived(!empty && !!minutes && !(tab === 'message' && layout.over))
   async function refresh() {
@@ -98,7 +99,7 @@
     const old = mine
     const category = old?.category ?? (tab === 'message' ? 'message' : 'art')
     const wanted = { name: name.trim(), by, rating }
-    const frame = old && !old.cells ? null : draft ?? null
+    const frame = old && (!old.cells || draft === old.item.frame) ? null : draft ?? null
     if (await run('Saving…', { ...old ? { op: 'edit', item: old.item.item } : { op: 'save', category }, frame, name: wanted.name, creator: wanted.by, rating },
       inLibrary(ask, wanted, category, frame), old ? 'Library item changed.' : 'Saved to the library.')) {
       naming = name = ''
@@ -133,7 +134,7 @@
     if (cells) keep(next)
     if (item) ({ name, by, rating } = item)
     if (!change) name = ''
-    editing = item && change ? { tab: next, item, category, cells } : undefined
+    editing = item && change ? { tab: next, item, category, cells: cells && (words ? layoutText(words.text, words.border).frame : frame) } : undefined
     naming = change ? next : ''
     if (!cells) return
     if (words) ({ text, border } = words)
