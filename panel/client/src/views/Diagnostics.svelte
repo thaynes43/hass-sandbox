@@ -1,7 +1,7 @@
 <script lang="ts">
   import Facts from './Facts.svelte'
+  import { reportText } from '../core/telemetry-report.ts'
   import { toWireMetrics } from '../core/telemetry.ts'
-  import { sanitizeMetrics } from '../core/telemetry-report.ts'
   import { themeLabel } from '../core/theme-choices.ts'
   // With this page, so that the button works even when nothing more can load.
   import { resetLayout } from '../shell/arrange.ts'
@@ -44,7 +44,7 @@
     ['Update waiting for idle', $versionState.updateAvailable ? 'Yes' : 'No'],
     ['Layout order', $slotOrder.join(', ')],
     ['Theme', `${themeLabel($theme)}${$themeKept ? '' : ' (not saved in this browser)'}`],
-    ['Last telemetry report', JSON.stringify(sanitizeMetrics($lastReport))],
+    ['Last telemetry report', reportText($lastReport)],
     ['Sent to gateway', JSON.stringify(toWireMetrics($lastReport) ?? {})],
   ])
 </script>
