@@ -57,7 +57,7 @@
 
   // Dates older than a minute are read again, unless someone is changing an event. Only a change is drawn.
   let read = 0
-  /** The read on its way. The next request waits for it. */
+  /** The request on its way, which can be from before a break. The next one waits for it. */
   let behind: Promise<void> | undefined
   $effect(() => {
     if (now - read < 60_000 || !live || wanted || pending || opened) return
@@ -66,11 +66,12 @@
       if (!pending && JSON.stringify(next) !== JSON.stringify(page)) page = next
     }, () => {})
   })
-  function ask(bounds?: Range): Promise<Page> {
-    const answer = session.request<Page>({ op: 'read', ...(bounds && { start: bounds.start, end: bounds.end }) })
+  function request<T>(body: Record<string, unknown>): Promise<T> {
+    const answer = session.request<T>(body)
     behind = answer.then(() => {}, () => {})
     return answer
   }
+  const ask = (bounds?: Range) => request<Page>({ op: 'read', ...(bounds && { start: bounds.start, end: bounds.end }) })
   const range = $derived(customRange(first, last))
   const days = $derived(daysOf(page, hidden))
   const day = $derived(days.find(item => item.date === picked))
@@ -181,7 +182,7 @@
     notice = ''
     await behind
     const asked = JSON.stringify(body)
-    const reply = await session.request<{ confirmed: boolean; text: string; open?: boolean }>({ ...body, ...(asked === unsure && { again: true }) })
+    const reply = await request<{ confirmed: boolean; text: string; open?: boolean }>({ ...body, ...(asked === unsure && { again: true }) })
       .catch(() => ({ confirmed: false, open: true, text: 'Not confirmed. Check the calendar, then try again.' }))
     unsure = reply.open ? asked : ''
     pending = false
