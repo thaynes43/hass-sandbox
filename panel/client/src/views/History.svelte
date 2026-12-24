@@ -7,6 +7,7 @@
   // For a display that only looks it has measured values alone. Of anything else nothing shows here.
   // `plain` is the line of the last three, for a tile that says the rest and gives it its place. `title` heads one of several.
   // `few` is for a sheet that stands in the middle: it has its height before the answer, so nothing moves.
+  // An answer without bars leaves their place empty: an empty bar would say that nothing happened.
   let { entry, few, plain, title }: { entry: Entry; few?: boolean; plain?: boolean; title?: string } = $props()
 
   interface Picture {
@@ -70,7 +71,7 @@
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="field" data-sheet-no-drag onpointerdown={touch} onpointermove={touch}>
           {#if picture?.line || few && (!told || entry.kind === 'climate')}{@render drawing()}{/if}
-          {#if barred && (few || picture?.bars?.length)}<div class="bar">{#each picture?.bars as [left, width, fill, word, ink], at (at)}<span style:left="{left}%" style:width="{width}%" style:background="{fill}" style:color="{ink}">{word}</span>{/each}</div>{/if}
+          {#if barred && (few || picture?.bars?.length)}<div class="bar" class:none={picture && !picture.bars}>{#each picture?.bars as [left, width, fill, word, ink], at (at)}<span style:left="{left}%" style:width="{width}%" style:background="{fill}" style:color="{ink}">{word}</span>{/each}</div>{/if}
           {#each picture?.marks as [place, hour] (place)}<span class="mark" style:left="{place}%">{hour}</span>{/each}
           {#if reading}<span class="finger" style:left="{touched}%"></span>{/if}
         </div>
@@ -102,6 +103,7 @@
   .area { fill: var(--primary); stroke: none; opacity: 0.16; }
   .aim { stroke: var(--muted); stroke-dasharray: 2 7; }
   .bar { position: relative; height: 48px; margin-top: 10px; overflow: hidden; border-radius: var(--inner); background: var(--high); }
+  .none { visibility: hidden; }
   .bar > *, .mark, .finger { position: absolute; bottom: 0; white-space: nowrap; }
   /* A moment of motion stays visible: a day is wider than any screen. */
   .bar > * { top: 0; min-width: 2px; overflow: hidden; align-content: center; text-indent: 8px; }

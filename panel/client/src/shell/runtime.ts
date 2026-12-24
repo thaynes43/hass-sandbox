@@ -181,8 +181,8 @@ session.state.subscribe((state) => {
   if (state.denied && detail.get() !== null) detail.set(null)
   if (state.denied) assistant.set(null)
   if (sheet && state.phase === 'live') {
-    // Whoever has opened another one meanwhile keeps that.
-    if (!detail.get()) detail.set(sheet)
+    // Whoever has opened the picker or Arrange meanwhile keeps that. So does who has gone elsewhere (dismissLayers).
+    if (!themeOpen.get() && !arrange.get().on) detail.set(sheet)
     sheet = null
   }
 })
@@ -293,6 +293,7 @@ export function toggleArrange(): void {
 
 /** Closes whatever lies over the view: the detail sheet, the picker and Arrange. A closed layer is left alone. */
 export function dismissLayers(): void {
+  sheet = null
   editingRoom.set(false)
   sheet = null
   if (detail.get() !== null) detail.set(null)
