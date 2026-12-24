@@ -17,7 +17,6 @@
   } from '../core/board-actions.ts'
   import type { Model } from '../core/protocol.ts'
   import { BLANK, CHARACTERS, layoutText, MAX_TEXT, minutesOf, SWATCHES } from '../core/board-text.ts'
-  import { ending } from '../core/opening.ts'
   import Icon from '../shell/Icon.svelte'
   import BoardDraw from './BoardDraw.svelte'
   import BoardFrame from './BoardFrame.svelte'
@@ -272,7 +271,6 @@
   }
   const aside = () => { if (kind) set(kind, false) }
   function stop() {
-    ending() // the next key must not take the second tap
     void ask({ op: 'stop', kind, id: wish!.id }).catch(() => {})
     wishes = { ...wishes, [kind!]: wish!.old && { ...wish!, id: '', made: wish!.old } }
   }
@@ -285,7 +283,6 @@
       if (wish.idea === idea) return set(kind, true)
       stop()
     }
-    ending()
     note = undefined
     const of = kind
     // The gateway takes 6 to 32 letters and digits.

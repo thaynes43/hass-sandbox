@@ -155,11 +155,11 @@
       <div class="date-range">
         <label>
           <span>From</span>
-          <input aria-label="Date range {index + 1} start" value={item.start} placeholder="MM-DD" maxlength="5" pattern="[0-9]{2}-[0-9]{2}" required oninput={(event) => range(index, 'start', event.currentTarget.value)} />
+          <input aria-label="Date range {index + 1} start" value={item.start} placeholder="MM-DD" maxlength="5" pattern="[0-9][0-9]-[0-9][0-9]" required oninput={(event) => range(index, 'start', event.currentTarget.value)} />
         </label>
         <label>
           <span>Through</span>
-          <input aria-label="Date range {index + 1} end" value={item.end ?? ''} placeholder="Same day" maxlength="5" pattern="[0-9]{2}-[0-9]{2}" oninput={(event) => range(index, 'end', event.currentTarget.value)} />
+          <input aria-label="Date range {index + 1} end" value={item.end ?? ''} placeholder="Same day" maxlength="5" pattern="[0-9][0-9]-[0-9][0-9]" oninput={(event) => range(index, 'end', event.currentTarget.value)} />
         </label>
         <button type="button" aria-label="Remove date range {index + 1}" onclick={() => update({ recurring_date_ranges: filter.recurring_date_ranges?.filter((_, at) => at !== index) })}>Remove</button>
       </div>

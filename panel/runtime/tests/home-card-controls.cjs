@@ -63,6 +63,15 @@ async function flickKeeps(display, field, value, why) {
   assert.equal(await field.inputValue(), value, why)
 }
 
+/**
+ * A tap of its own. Sooner after the last one and at its place it would be the second of a double tap, and the panel drops
+ * that where another key has come up. A finger may tap again at once. Playwright holds back the end of such a tap and waits.
+ */
+async function single(key) {
+  await key.page().waitForFunction(() => performance.now() > window.__tapped + 350)
+  await key.tap()
+}
+
 /** What the Board can suggest. It asks for it beside its readings, and it is the same for every home. */
 const PIXEL = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=='
 const SUGGESTED = { pictures: [['Synthetic drawing', 'b'.repeat(3).padEnd(132), PIXEL]], words: [['Synthetic words', 'READY WORDS', '', 'M4 4h9v9z']],
@@ -753,7 +762,7 @@ async function alarm(wall, spectator, send) {
     assert.deepEqual(calls.map(call => call.payload.body), [read, write])
     // A fresh tap on a valid ring sends one more stop. The report remains
     // visible and disabled until the authoritative indicator turns off.
-    await stop.tap()
+    await single(stop)
     await page.locator('[data-testid="timer3-tile-stop"]:disabled[aria-busy="false"]').waitFor()
     const bodies = [read, write, read, write]
     assert.deepEqual(calls, bodies.map(body => ({ method: 'POST', epoch, payload: { name: 'timer', body } })))
@@ -817,8 +826,8 @@ async function notices(wall) {
     await id('notice-dismiss').tap()
     await id('notice-confirm').getByText(notice.text).waitFor()
     assert.deepEqual(calls(), [read, read, hold])
-    await id('notice-keep').tap()
-    await id('notice-dismiss').tap()
+    await single(id('notice-keep'))
+    await single(id('notice-dismiss'))
     await id('notice-dismiss-confirm').tap()
     await id('notice-action-note').filter({ hasText: 'The display changed first, so nothing was sent.' }).waitFor()
     assert.deepEqual(calls(), [read, read, hold, release, read, hold, { op: 'dismiss', notice: notice.token }, release])
@@ -889,9 +898,9 @@ async function movies(wall) {
     await id('movie-like').tap()
     await button(id('movie-title'), 'Liked').waitFor()
     await id('movie-dismiss').tap()
-    await id('movie-keep').tap()
+    await single(id('movie-keep'))
     assert.deepEqual(calls(), [read, { op: 'detail', key }, { op: 'like', key, on: true }])
-    await id('movie-dismiss').tap()
+    await single(id('movie-dismiss'))
     await id('movie-dismiss-yes').tap()
     await id('movie-hidden').tap()
     await button(id('movie-detail'), 'Restore Paper Birds').tap()
@@ -1988,7 +1997,7 @@ async function repairs({ id, page }, calls, answer, send) {
   // This display may act, so it also reads what somebody wrote. A viewer does not: see checkWeek.
   await id('health-detail').getByRole('button', { name: 'Alert history' }).tap()
   await id('health-history').getByText('Restarted the made-up broker, see …', { exact: true }).waitFor()
-  await id('health-detail').getByRole('button', { name: 'Back to checks' }).tap()
+  await single(id('health-detail').getByRole('button', { name: 'Back to checks' }))
   await id('health-detail').getByRole('button', { name: 'Printer', exact: true }).tap()
   const row = id('health-repair-row')
   await row.filter({ hasText: 'Repair failed · Did not recover after 300s (attempt 2; retry at 2:55 PM)' }).waitFor()
@@ -2099,25 +2108,16 @@ async function schedule({ id }) {
   await id('school-detail').waitFor({ state: 'detached' })
 }
 
-async function homeCards(wall, spectator, send) {
-  await board(wall)
-  await shelves(wall)
-  await faultyBoard(wall)
-  await countdown(wall)
-  await timer(wall, spectator, send)
-  await alarm(wall, spectator, send)
-  await notices(wall)
-  await lateNotice(wall, send)
-  await movies(wall)
-  await calendar(wall)
-  const cuts = await calendarBreak(wall, spectator, send)
-  await lunch(wall, send)
-  await schedule(wall)
-  await music(wall)
-  await musicViewer(spectator)
-  await health(wall, send)
-  return cuts
+/** Everything that is done with a card of Home and its sheet. One that cuts the link of the displays says how often. */
+const homeScenes = {
+  board, shelves, faultyBoard, countdown, timer, alarm, notices,
+  lateNotice: (wall, spectator, send) => lateNotice(wall, send),
+  movies, calendar, calendarBreak,
+  lunch: (wall, spectator, send) => lunch(wall, send),
+  schedule, music,
+  musicViewer: (wall, spectator) => musicViewer(spectator),
+  health: (wall, spectator, send) => health(wall, send),
 }
 
-module.exports = { checkCard, chime, flickCloses, flickKeeps, homeCards, makers, musicRoot, newWords, speaker, swipeUp }
+module.exports = { checkCard, chime, flickCloses, flickKeeps, homeScenes, makers, musicRoot, newWords, single, speaker, swipeUp }
 if (require.main === module) throw new Error('This file checks nothing by itself. Run: node panel/runtime/tests/connected-controls.cjs home')

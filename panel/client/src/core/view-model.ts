@@ -4,7 +4,7 @@ import type { KeyRow } from './device-keys.ts'
 import type { Glance } from './climate-glance.ts'
 import type { Sheet } from './comfort-view.ts'
 import { LABELS } from './layout.ts'
-import { populatedShelves } from './movie-view.ts'
+import { populatedShelves, type MovieRow } from './movie-view.ts'
 import { isModel, type Model } from './protocol.ts'
 
 /**
@@ -276,7 +276,7 @@ export interface Entry {
   also?: string
   garageCamera?: true
   movieCategories?: readonly string[]
-  movieRows?: readonly { category: string; title: string; year: string; runtime: string; art?: string; details?: Record<string, string> }[]
+  movieRows?: readonly MovieRow[]
   countdowns?: readonly Countdown[]
   /** Home's weather: the reading and the days ahead. */
   sky?: Sky
@@ -582,6 +582,13 @@ export function healthFact(entries: readonly Entry[]): string {
   const off = entries.filter((row) => isCheck(row) && row.state !== 'ok')
   const bad = off.filter((row) => row.state && row.kind !== 'appdaemon').length
   return bad ? `${bad} failing` : off[0] ? 'Unknown' : 'All OK'
+}
+
+/** What a Health card says of the rows it cannot show whole: how many of them fail, or else how many are unknown,
+ * so nothing looks well because its row fell away. */
+export function hiddenCue(states: readonly string[]): string {
+  const unknown = states.filter((state) => state === 'unknown').length, bad = states.filter((state) => state !== 'ok').length - unknown
+  return bad ? `+${bad} failing` : unknown ? `+${unknown} unknown` : ''
 }
 
 /** The largest whole unit of a time, as the original health card counts: 40s, 12m, 3h or 2d. */

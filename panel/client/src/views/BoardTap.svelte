@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { ending } from '../core/opening.ts'
   import Icon from '../shell/Icon.svelte'
   import { devicePress } from './device-press.ts'
 
@@ -19,7 +18,6 @@
     return () => {
       if (disabled || handle !== act || confirm !== prompt || text !== shown || armed !== previous) return
       if (prompt && !previous) {
-        ending() // a double tap must not answer its own question
         armed = true
       } else {
         armed = false

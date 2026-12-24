@@ -151,7 +151,7 @@ test('the sheet uses only approved poster revisions, and its only requests are t
     /<button type="button" class="film" aria-pressed=\{isPicked\(row, chosen\)\} onclick=\{\(\) => open\(row\)\}>/,
     '<button type="button" class="back" data-testid="movie-back" onclick={close}>',
     '<button type="button" data-testid="movie-keep" onclick={() => asking = false}>',
-    /<button type="button" class="fail" data-testid="movie-dismiss-yes" disabled=\{!!pending\} onclick=\{\(\) => write\('dismiss', mine.key\)\}>/,
+    /<button type="button" class="fail" aria-label="Dismiss \{mine\.title\}" data-testid="movie-dismiss-yes" disabled=\{!!pending\} onclick=\{\(\) => write\('dismiss', mine.key\)\}>/,
     /<button type="button" data-testid="movie-refresh" disabled=\{!!pending\} onclick=\{\(\) => write\('refresh'\)\}>/,
     /<button type="button" aria-label="Restore \{title.title\}" disabled=\{!!pending\} onclick=\{\(\) => write\('restore', title.key\)\}>/,
     /<button type="button" data-testid=\{row \? 'movie-shelf-like' : 'movie-like'\} aria-label=\{row && 'Like ' \+ item.title\}\s+aria-pressed=\{item.liked\} disabled=\{!!pending\} onclick=\{\(\) => write\('like', item.key, !item.liked\)\}>/,
@@ -161,7 +161,7 @@ test('the sheet uses only approved poster revisions, and its only requests are t
     'bind:this={lists[shelf.id]} onscroll={event => along(shelf.id, event.currentTarget)}',
     'bind:this={sheet}',
     // The only picture beside the posters: the logo of a rating, which the gateway serves from its own build.
-    '<img src={rating.logo} alt={rating.label} />',
+    '<img src="./assets/rating/{logo}" alt={label} />',
     // What is kept: the open title, the last note, and what is folded or scrolled.
     'let pick = $state.raw<MoviePick | null>(untrack(() => initial ?? null))', "let note = $state.raw('')",
     // The gateway's answers, and what is asked or under way, last as long as the requests of one session.
@@ -207,7 +207,7 @@ test('the reading module is pure: it imports only the entry type', () => {
 
 test('the request helper names only its own card and keeps nothing outside the sheet', () => {
   const core = readFileSync(new URL('../src/core/movie-actions.ts', import.meta.url), 'utf8')
-  assert.deepEqual([...core.matchAll(/^import .*$/gm)].map((match) => match[0]), ["import type { MovieRow } from './movie-view.ts'"])
+  assert.deepEqual([...core.matchAll(/^import .*$/gm)].map((match) => match[0]), ["import type { MovieDetails, MovieRow } from './movie-view.ts'"])
   assert.deepEqual([...core.matchAll(/send<T>\(([^)]*)\)/g)].map((match) => match[1]), ["'movie', epoch, body"])
   assert.doesNotMatch(core, /\bfetch\b|WebSocket|setTimeout|setInterval|Date\.now|localStorage|console\.|media_dashboard|script\./)
 })

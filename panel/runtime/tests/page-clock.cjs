@@ -5,6 +5,7 @@
  *
  * A door or lock command says how long ago the page read the gateway's last heartbeat or snapshot. The gateway holds
  * that against a clock that nobody moves on, and refuses what cannot be true. So this one figure is told in real time.
+ * It is below zero when a check set the clock back after such a message, which no display can do.
  */
 async function movingClock(page) {
   const forward = () => {
@@ -19,7 +20,7 @@ async function movingClock(page) {
         super(...args)
         this.addEventListener('message', ({ data }) => { if (['heartbeat', 'snapshot'].includes(JSON.parse(data).type)) this.read = real() })
       }
-      send(data) { super.send(data.replace(/"heard":\d+/, () => `"heard":${Math.round(real() - this.read)}`)) }
+      send(data) { super.send(data.replace(/"heard":-?\d+/, () => `"heard":${Math.round(real() - this.read)}`)) }
     }
   }
   await page.clock.install()
