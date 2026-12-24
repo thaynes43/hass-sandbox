@@ -429,7 +429,9 @@
 {/snippet}
 
 {#snippet ideas(of: AiKind)}
-  {#each [...Object.keys(read.ai[of]?.kept ?? {}).map(text => [text, SPARK]), ...list?.ideas[of] ?? []] as [text, path] (text)}
+  {@const own = list?.ideas[of] ?? []}
+  <!-- A ready idea that is saved too stays where it is, with its own picture. -->
+  {#each [...Object.keys(read.ai[of]?.kept ?? {}).filter(text => !own.some(([name]) => name.toLowerCase() === text.toLowerCase())).map(text => [text, SPARK]), ...own] as [text, path] (text)}
     <button type="button" class="tile" aria-pressed={ai?.idea === text} disabled={locked} onclick={() => make(text)}><Icon {path} />{text}</button>
   {/each}
 {/snippet}

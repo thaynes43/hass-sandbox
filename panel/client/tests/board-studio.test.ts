@@ -172,6 +172,13 @@ test('a saved idea says when AI uses it by itself', () => {
   assert.equal(button(kept(false), 'Also by itself'), undefined)
 })
 
+test('a ready idea that is saved too keeps its one tile and its picture', () => {
+  const html = tapped('message', { list: LIST }, { ai: { picture: { asked: [], kept: {} }, message: { asked: [], kept: { 'Kind words': false, 'a joke': true } } } })
+  assert.equal(html.match(/a joke/gi)?.length, 1)
+  assert.match(html, /M0 0h3"[^]{0,60}A joke/)
+  assert.ok(button(html, 'Kind words'))
+})
+
 test('without the AI desk the screen says so once, and everything else works', () => {
   const patch = { ai: { off: 'AI ideas come with the next update.' } }
   for (const [tab, name] of [['pic', 'Duck'], ['message', 'Good night']]) {

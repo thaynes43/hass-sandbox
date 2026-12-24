@@ -79,7 +79,7 @@ async function checkCard(wall, name, group, reply, exercise) {
       return route.fulfill({ json: { players: [] } })
     }
     // The Board asks beside its readings for what it can suggest. That is the same for every home.
-    if (payload.body.op === 'ideas') return route.fulfill({ json: { pictures: [], words: [], ideas: { picture: [], message: [] } } })
+    if (payload.body.op === 'ideas') return route.fulfill({ json: { pictures: [], words: [], ideas: { picture: [['A duck', 'M4 4h9v9z']], message: [] } } })
     calls.push({ method: request.method(), epoch: request.headers()['x-panel-epoch'], payload })
     const result = await reply(payload.body)
     await route.fulfill(typeof result === 'number' ? { status: result, body: '' } : { json: result })
@@ -334,7 +334,8 @@ async function makers(wall) {
     await note.getByText('On the board now').waitFor()
     assert.deepEqual(sent('keep'), [{ op: 'keep', kind: 'picture', idea: 'a duck', on: true, auto: false }])
     await button(id('board-tabs'), 'Pictures').tap()
-    await button(id('board-studio'), 'a duck').waitFor()
+    await button(compose, 'Idea saved').waitFor()
+    assert.equal(await id('board-studio').locator('.tile').count(), 1, 'a ready idea that is saved too is there once')
   })
 }
 
