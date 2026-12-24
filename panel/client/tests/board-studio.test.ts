@@ -3,6 +3,7 @@ import { after, before, test } from 'node:test'
 import type { Component } from 'svelte'
 import { createServer, type ViteDevServer } from 'vite'
 import { readBoard } from '../src/core/board-actions.ts'
+import { layoutText } from '../src/core/board-text.ts'
 
 // The Board controls as first drawn (OP1417). Every reading here is made up.
 
@@ -132,7 +133,7 @@ test('a new item is saved with its name, creator and rating', () => {
 })
 
 test('a saved item that is being changed is named, and can become a new one instead', () => {
-  const editing = { tab: 'message', item: saved, category: 'message', cells: true }
+  const editing = { tab: 'message', item: saved, category: 'message', cells: FRAME }
   const html = tapped('message', { text: 'made up', naming: 'message', name: 'Kite', editing })
   assert.match(words(html), /Changes “Kite” in the library Save as new/)
   assert.doesNotMatch(button(html, 'Change library item') ?? 'disabled', /disabled/)
@@ -144,6 +145,19 @@ test('a saved item that is being changed is named, and can become a new one inst
   const kept = tapped('library', { naming: 'library', name: 'Kite', picked: live, editing: { tab: 'library', item: live, category: 'message', cells: false } })
   assert.doesNotMatch(button(kept, 'Change library item') ?? 'disabled', /disabled/)
   assert.doesNotMatch(kept, /Save as new/)
+})
+
+test('the cells of a saved message stay as they are until its words are changed', () => {
+  // Laid out anew, two words in columns would move together and into the middle.
+  const columns = 'MON   72'.padEnd(132)
+  const text = 'MON   72'
+  const editing = { tab: 'message', item: { ...saved, frame: columns, words: { text, border: '' } }, category: 'message', cells: layoutText(text).frame }
+  assert.notEqual(editing.cells, columns)
+  const preview = (typed: string) => shown(tapped('message', { text: typed, editing, values: new Map([['Shed', '72']]) }))
+  assert.equal(preview(text), columns)
+  assert.equal(preview('MON 73'), layoutText('MON 73').frame)
+  // The board lays out live values itself, also when they are the same cells now.
+  assert.equal(preview('MON [Shed]'), layoutText(text).frame)
 })
 
 test('the library shows the choices and words the gateway sent, and what can be done with the chosen item', () => {

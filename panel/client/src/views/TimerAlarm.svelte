@@ -53,9 +53,9 @@
         controls = lost = undefined
       }
     })
-    // Where the sound is on, the bell is here before the ring. A ring brings the rest: the sound's button and what Stop sends.
+    // Where the sound is on, as in the kitchen, the bell is here before the ring. A ring brings the rest: the sound's button and what Stop sends.
     $effect(() => {
-      if (acts && (firstRing || storage()?.getItem('panel.timer-chime.v1') === 'on')) {
+      if (acts && (firstRing || $live.cards?.includes('chime') || storage()?.getItem('panel.timer-chime.v1') === 'on')) {
         void import('../core/timer-chime.ts').then(module => chime = module.pageChime({ session, storage, view }), () => {})
       }
       if (acts && firstRing) code!.wake()

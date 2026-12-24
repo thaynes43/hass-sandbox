@@ -424,6 +424,11 @@ from an outage, so it would be wrong for every lock after each one.
 The Home countdown publisher can additionally supply up to 32 visible
 `countdowns` with title, remaining text, local target time and an active flag.
 The display receives no publisher record IDs, file paths, prompts or raw source objects.
+A title and a subtitle may be anything a person writes, such as "Party at 7 p.m." or a web
+address: every reader shows them as plain text. Only text that holds a credential, an internal
+ID or a device address, or control characters, is withheld. The countdown editor has the same
+rule for all three texts. There such a row stays in the list, locked, and costs no other row. A
+locked row can be deleted, by its key and with the usual confirmation. No other command is taken for it.
 
 For Home Movies, only the media dashboard status publisher supplies listings.
 An `ok` or `partial` report can add `movieRows` with category, title, optional

@@ -14,7 +14,7 @@ writes, and the words for a state are those of the device's tile (``room_glance`
 * ``rows``: ``[fill, word, when]`` for each change, the newest first. After a very busy day the last one only
   says how many came before.
 
-A fill and the ink on it are roles of the display's theme (``LOOKS``): ``idle`` for a rest, ``na`` for no
+A fill and the ink on it are roles of the display's theme (``LOOKS``): ``idle`` for a rest, the hatched ``na`` for no
 state, ``warm`` and ``cool`` for what a thermostat does, and ``s0`` to ``s3`` for every other word, in the
 order they came.
 """
@@ -42,11 +42,15 @@ _SKIES = {
 }
 _ACTS = {"heating": "warm", "preheating": "warm", "cooling": "cool"}
 _INK, _PAPER = "var(--ink)", "var(--surface)"
+# In every palette, light and dark, a word is readable on its fill, and no fill passes for another.
+_HATCH = f"color-mix(in oklab, var(--muted) 34%, {_PAPER})"
 LOOKS = {
     "s0": ("var(--primary)", _PAPER), "warm": ("var(--warm)", _PAPER), "cool": ("var(--cool)", _PAPER), "idle": ("var(--high)", _INK),
-} | {
-    look: (f"color-mix(in oklab, var(--{role}) {part}%, {_PAPER})", ink)
-    for look, role, part, ink in (("s1", "primary", 40, _INK), ("s2", "primary", 72, _PAPER), ("s3", "primary", 24, _INK), ("na", "muted", 34, _INK))
+    "s1": (f"color-mix(in oklab, var(--primary) 46%, {_PAPER})", _INK),
+    "s2": (f"color-mix(in oklab, var(--primary) 84%, {_PAPER})", _PAPER),
+    "s3": (f"color-mix(in oklab, var(--primary) 30%, {_INK})", _PAPER),
+    # Hatched, because "not known" is no word like the others.
+    "na": (f"repeating-linear-gradient(135deg, {_HATCH} 0 4px, {_PAPER} 4px 9px)", _INK),
 }
 # The letters a whole bar has room for, at the smaller display: across a sheet, in a device's own sheet, and
 # where devices stand side by side. A word that does not fit its part of the bar is left out, never cut.

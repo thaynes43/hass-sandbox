@@ -744,11 +744,9 @@ def _write(ctx: CardContext, op: str, body: Mapping[str, Any], live: _Live | Non
         if body["creator"] != item.by:
             changes["creator"] = _maker(body["creator"], published, items)
         if body["frame"] is not None:
-            changes["frame"] = _grid(_frame(body["frame"]))
-            # The text it was made from would win over these cells: live values that were taken out would still be
-            # filled in, and the card would open the old words of a plain message.
-            if filled or item.template is not None:
-                changes.update(filled or {"template": None, "refresh_interval_minutes": None})
+            # The text these cells were once written from goes too, and would win over them: the board would still fill in
+            # live values that were taken out, and the original card would open and save the old words.
+            changes |= {"frame": _grid(_frame(body["frame"])), **(filled or {"template": None, "refresh_interval_minutes": None})}
         return "update_frame", changes
     if op == "move":
         item = _find(_library(published), body["item"])

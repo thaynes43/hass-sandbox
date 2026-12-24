@@ -6,6 +6,9 @@ import json
 import random
 import re
 from datetime import datetime
+from itertools import combinations, product
+from math import dist
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -114,7 +117,7 @@ def test_a_device_has_a_bar_in_its_words_and_its_changes_the_newest_first() -> N
     assert "line" not in found
     assert found["note"] == "Open 1 time, 10 h in all · Changed 1 hour ago"
     # A rest without a word looks like the bar behind it. Another state is drawn over a rest.
-    rest, away, on = "var(--high)", "color-mix(in oklab, var(--muted) 34%, var(--surface))", "var(--primary)"
+    rest, away, on = "var(--high)", LOOKS["na"][0], "var(--primary)"
     assert found["bars"] == [
         (0, 41.667, rest, "Closed", "var(--ink)"), (91.667, 4.167, away, "", "var(--ink)"), (41.667, 41.667, on, "Open", "var(--surface)"),
     ]
@@ -168,11 +171,72 @@ def test_only_the_last_state_goes_on_even_right_after_a_change() -> None:
         assert [when.partition(" · ")[2] for _, _, when in found["rows"]] == ["now", "9 h 59 min"], at
 
 
+_CSS = Path(__file__).resolve().parents[2] / "client/src/styles/app.css"
+_ROLE = re.compile(r"var\(--([\w-]+)\)")
+
+
+def _palettes() -> dict[str, dict[str, str]]:
+    """The first colors of each palette, over those of the page root."""
+    rules: dict[str, dict[str, str]] = {}
+    for selector, body in re.findall(r"([^{}@]+)\{([^{}]*)\}", re.sub(r"/\*.*?\*/", "", _CSS.read_text(), flags=re.DOTALL)):
+        for name in selector.split(","):
+            rules.setdefault(name.strip(), {}).update(re.findall(r"--([\w-]+):\s*([^;]+);", body))
+    return {name: rules[":root"] | own for name, own in rules.items() if name.startswith("[data-palette=") and "primary" in own}
+
+
+def _oklab(color: str, colors: dict[str, str], dark: bool) -> list[float]:
+    """Where a fill or an ink ends up on the display."""
+    if mixed := re.fullmatch(r"color-mix\(in oklab, (.+) (\d\d)%, (.+)\)", color):
+        share = int(mixed[2]) / 100
+        return [share * one + (1 - share) * other for one, other in
+                zip(_oklab(mixed[1], colors, dark), _oklab(mixed[3], colors, dark), strict=True)]
+    if named := _ROLE.fullmatch(color):
+        return _oklab(colors[named[1]].strip(), colors, dark)
+    if pair := re.fullmatch(r"light-dark\((.+), (.+)\)", color):
+        return _oklab(pair[2 if dark else 1].strip(), colors, dark)
+    parts = [int(color[at:at + 2], 16) / 255 for at in (1, 3, 5)]
+    red, green, blue = [part / 12.92 if part <= .04045 else ((part + .055) / 1.055) ** 2.4 for part in parts]
+    long = (.4122214708 * red + .5363325363 * green + .0514459929 * blue) ** (1 / 3)
+    middle = (.2119034982 * red + .6806995451 * green + .1073969566 * blue) ** (1 / 3)
+    short = (.0883024619 * red + .2817188376 * green + .6299787005 * blue) ** (1 / 3)
+    return [
+        .2104542553 * long + .793617785 * middle - .0040720468 * short, 1.9779984951 * long - 2.428592205 * middle + .4505937099 * short,
+        .0259040371 * long + .7827717662 * middle - .808675766 * short,
+    ]
+
+
+def _light(color: list[float]) -> float:
+    lightness, a, b = color
+    long, middle, short = [
+        part ** 3 for part in (lightness + .3963377774 * a + .2158037573 * b, lightness - .1055613458 * a - .0638541728 * b,
+                               lightness - .0894841775 * a - 1.291485548 * b)
+    ]
+    return -.0405 * long + 1.1123 * middle - .0718 * short
+
+
+def test_a_word_is_readable_on_its_fill_and_no_fill_passes_for_another_in_any_palette() -> None:
+    palettes = _palettes()
+    assert len(palettes) >= 7
+    for (name, colors), dark in product(palettes.items(), (False, True)):
+        found: dict[str, list[float]] = {}
+        for look, (fill, ink) in LOOKS.items():
+            # Of a hatched fill each of the two stripes has to carry the word.
+            stripes = re.findall(r"color-mix\([^%]+%, var\([^)]+\)\)|var\([^)]+\)", fill) if "gradient" in fill else [fill]
+            assert len(stripes) == (2 if look == "na" else 1), look
+            for stripe in stripes:
+                found[look] = _oklab(stripe, colors, dark)
+                high, low = sorted((_light(found[look]), _light(_oklab(ink, colors, dark))), reverse=True)
+                assert (high + .05) / (low + .05) >= 4.45, (name, dark, look, stripe)
+        for one, other in combinations(("idle", "s0", "s1", "s2", "s3"), 2):
+            assert dist(found[one], found[other]) >= .075, (name, dark, one, other)
+
+
 def test_every_answer_is_whole_and_bounded_because_the_display_draws_it_as_it_comes() -> None:
     paths = re.compile(r"(?:[MLQVH,. \-0-9]|Z)*", re.ASCII)
     # A color is always a role of the theme, whole or as a part over the card it lies on.
     one = r"var\(--(?:primary|muted|warm|cool|high|ink|surface)\)"
-    role = re.compile(rf"{one}|color-mix\(in oklab, {one} \d\d%, {one}\)")
+    part = rf"(?:{one}|color-mix\(in oklab, {one} \d\d%, {one}\))"
+    role = re.compile(rf"{part}|repeating-linear-gradient\(135deg, {part} 0 4px, {part} 4px 9px\)")
     kinds = {
         "light": ["on", "off"], "lock": ["locked", "unlocking", "jammed"], "climate": ["heating", "idle", "off"], "weather": ["sunny", "snowy-rainy"],
         "sensor": ["Ready", "a_b", "<b>", "x" * 255, " ", "2031-01-06T01:00:00+00:00"], "media_player": ["playing", "idle"],

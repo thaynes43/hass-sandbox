@@ -141,15 +141,16 @@ async function board(wall) {
     assert.deepEqual(alive.live, { text: 'Load[Synthetic load]', every: 5 })
     assert.equal(alive.frame.trim(), 'LOAD42%', 'the cells show the value of now')
     // A saved message keeps its live values through a change, and loses them only when the change takes them out: then it names none.
-    for (const [words, live] of [['Now [Synthetic load]', { text: 'Now [Synthetic load]', every: 5 }], ['Plain']]) {
+    for (const [words, live] of [['Now [Synthetic load]', { text: 'Now [Synthetic load]', every: 5 }], ['Plain'], ['Load 42%']]) {
       await button(id('board-tabs'), 'Library').tap()
       await id('board-library').getByRole('button', { name: 'Synthetic load' }).tap()
       await button(id('board-studio'), 'Edit').tap()
       await id('board-text').fill(words)
       const change = wall.page.waitForRequest(request => request.postDataJSON()?.body?.op === 'edit')
       await button(id('board-compose'), 'Change library item').tap()
-      const { item, live: said, name } = (await change).postDataJSON().body
+      const { item, live: said, name, frame: cells } = (await change).postDataJSON().body
       assert.deepEqual({ item, live: said, name }, { item: kept.item, live, name: kept.name })
+      assert.equal(cells?.length, 132, 'without cells the change would keep the live values: ' + words)
       await id('board-note').getByText('Library item changed.').waitFor()
     }
     // The settings of an automation can be numbers alone. A changed one is not lost to a swipe either.
@@ -380,6 +381,43 @@ async function alarm(wall, spectator, send) {
     await spectator.page.unroute(endpoint, deny)
     await page.unroute(endpoint, intercept)
   }
+}
+
+// The kitchen display, known by its address, sounds a ring that nobody asked it to. Another screen never does.
+async function chime(wall, spectator, send) {
+  const { id, page, observed } = wall
+  const listen = display => display.page.evaluate(() => {
+    window.testBells = 0
+    const start = window.OscillatorNode.prototype.start
+    window.OscillatorNode.prototype.start = function (...when) { window.testBells += 1; return start.apply(this, when) }
+  })
+  const moved = async (step, named) => {
+    const { epoch } = observed.current()
+    await send('week ' + step)
+    const snapshot = await observed.wait('received', message => message.type === 'snapshot' && message.epoch > epoch, step)
+    assert.equal(snapshot.cards.includes('chime'), named)
+  }
+  const kept = () => page.evaluate(() => localStorage.getItem('panel.timer-chime.v1'))
+  await listen(wall)
+  await listen(spectator)
+  assert.equal(await kept(), null)
+  assert.ok(!observed.current().cards.includes('chime'), 'the tracker names another address at first')
+  await moved('chime_here', true)
+  await send('week ring')
+  await page.waitForFunction(() => window.testBells > 0)
+  assert.deepEqual([await id('alarm-sound').count(), await kept()], [0, null], 'nobody had to turn it on')
+  await spectator.id('group-timers').locator('[data-status="ringing"]').waitFor()
+  await send('week silence')
+  await id('timer3-tile-stop').waitFor({ state: 'detached' })
+  // The display got another address, and this one is not the kitchen any more.
+  await moved('chime_away', false)
+  const before = await page.evaluate(() => window.testBells)
+  await send('week ring')
+  await id('alarm-sound').filter({ hasText: 'Turn on sound' }).waitFor()
+  assert.equal(await page.evaluate(() => window.testBells), before)
+  assert.equal(await spectator.page.evaluate(() => window.testBells), 0)
+  await send('week silence')
+  await id('timer3-tile-stop').waitFor({ state: 'detached' })
 }
 
 async function notices(wall) {
@@ -1145,4 +1183,4 @@ async function homeCards(wall, spectator, send) {
   await health(wall, send)
 }
 
-module.exports = { flickCloses, flickKeeps, homeCards, musicRoot, speaker }
+module.exports = { chime, flickCloses, flickKeeps, homeCards, musicRoot, speaker }

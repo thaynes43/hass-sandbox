@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test } from 'node:test'
-import { CHIME_KEY, MAX_RING_MS, createChime, ringing } from '../src/core/timer-chime.ts'
+import { CHIME_KEY, MAX_RING_MS, createChime, pageChime, ringing, type ChimePage } from '../src/core/timer-chime.ts'
+import { writable } from '../src/core/store.ts'
 import { readView, type ViewData } from '../src/core/view-model.ts'
 import { read } from './helpers.ts'
 
@@ -200,4 +201,77 @@ test('unlocking sound after a ring clears does not play the old alarm', async ()
   r.touch()
   await settle()
   assert.deepEqual([r.bells(), r.status()], [0, 'on'])
+})
+
+test('the kitchen display chimes from the start, whatever its storage lost or kept from before', async () => {
+  for (const kept of [null, 'off', 'on']) {
+    const r = rig({ kept })
+    r.chime.byDefault(true)
+    await settle()
+    assert.deepEqual([r.status(), r.bells(), r.store.get(CHIME_KEY) ?? null], ['on', 0, kept], 'and nobody chose it')
+    r.chime.rings(['1'])
+    assert.equal(r.bells(), 1)
+  }
+  const r = rig({ allow: false })
+  r.chime.byDefault(true)
+  r.chime.rings(['1'])
+  await settle()
+  assert.deepEqual([r.status(), r.bells()], ['blocked', 0], 'the browser still decides')
+  Audio.allow = true
+  r.touch()
+  await settle()
+  assert.deepEqual([r.status(), r.bells()], ['on', 1])
+})
+
+test('silence chosen in the kitchen stays, and another screen never chimes by itself', async () => {
+  const r = rig()
+  r.chime.byDefault(true)
+  await settle()
+  mock.timers.tick(1000)
+  r.chime.tap()
+  await settle()
+  assert.deepEqual([r.status(), r.store.get(CHIME_KEY)], ['off', 'mute'])
+  const again = rig({ kept: 'mute' })
+  again.chime.byDefault(true)
+  again.chime.rings(['1'])
+  await settle()
+  assert.deepEqual([again.status(), again.bells()], ['off', 0])
+  again.chime.tap()
+  await settle()
+  assert.deepEqual([again.status(), again.bells(), again.store.get(CHIME_KEY)], ['on', 1, 'on'])
+  // The setting moved to another display. What someone turned on stays on.
+  again.chime.byDefault(false)
+  assert.equal(again.status(), 'on')
+  for (const kept of [null, 'off', 'mute']) {
+    const other = rig({ kept })
+    other.chime.byDefault(true)
+    other.chime.byDefault(false)
+    other.chime.rings(['1'])
+    await settle()
+    assert.deepEqual([other.status(), other.bells()], ['off', 0])
+  }
+})
+
+test('the page follows the gateway, and between two snapshots its last word stands', async () => {
+  Object.assign(Audio, { allow: true, tones: 0, made: 0, cuts: 0 })
+  const target = new EventTarget()
+  Object.assign(globalThis, { window: Object.assign(target, { AudioContext: Audio }) })
+  try {
+    const state = writable({ ...room, cards: undefined as string[] | undefined })
+    const view = { get: () => readView(room.viewId, { ringingSlots: [1] }) }
+    const chime = pageChime({ view, session: { state } as unknown as ChimePage['session'], storage: () => null })
+    const said = async (change: object) => {
+      state.set({ ...room, cards: undefined, ...change })
+      await settle()
+      return read(chime.status)
+    }
+    assert.equal(read(chime.status), 'off')
+    assert.equal(await said({ cards: ['chime'] }), 'on')
+    assert.equal(Audio.tones, 9)
+    assert.equal(await said({ available: false }), 'on')
+    assert.equal(await said({ cards: ['timer', 'chime'] }), 'on')
+    assert.equal(await said({ cards: ['timer'] }), 'off')
+  } finally {
+    Reflect.deleteProperty(globalThis, 'window')
+  }
 })

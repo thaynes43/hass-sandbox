@@ -46,7 +46,7 @@ const answers = {
     title: 'Paper Sails', artist: 'Test Artist', percent: 25, muted: false, actions: ['volume', 'pause', 'off'] }] }),
 }
 const photos = {
-  revision: 'r1', viewer: { paused: false, interval: 20, resume: 60 }, status: 'idle', active: 0, people: ['Ann', 'Ben'], albums: ['Lake'], empty: [],
+  revision: 'r1', viewer: { paused: false, interval: 20, resume: 60 }, status: 'idle', active: 0, people: ['Ann', 'Ben'], albums: ['Lake'], empty: [], fetched: { at: null, text: '' },
   config: { num_photos: 40, update_interval_minutes: 60, people_cutoff: 5, show_favorite_people_only: false, favorite_people: ['Ann'], download_quality: 'preview',
     location_aliases: { Home: { city: 'Springfield', state: 'MA', country: 'United States' } },
     filters: [{ name: 'Sea', selection: 'search', search_query: 'sea', search_pool_size: 200, people: ['Ann'], recurring_date_ranges: [{ start: '12-01', end: '12-31' }], favorites_only: true, rating: 4 }] },

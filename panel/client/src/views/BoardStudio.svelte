@@ -44,8 +44,9 @@
   let by = $state.raw('Guest')
   let rating = $state.raw(3)
   let naming = $state.raw('')
-  // The saved item a tab changes instead of making a new one.
-  let editing = $state.raw<{ tab: string; item: BoardItem; category: BoardKind; cells: boolean } | undefined>()
+  // The saved item a tab changes instead of making a new one, and the draft its cells became there, if it has any
+  // to change. Words are laid out anew, so until somebody changes them the item's own cells stand.
+  let editing = $state.raw<{ tab: string; item: BoardItem; category: BoardKind; cells: string | false } | undefined>()
   const mine = $derived(editing?.tab === tab ? editing : undefined)
   let undo = $state.raw<{ tab: string; art: string; text: string; border: string; every: number | null; editing: typeof editing } | undefined>()
 
@@ -53,7 +54,7 @@
   const layout = $derived(layoutText(text, border, values))
   // Sent with the cells of every tab: only a message can have live values.
   const live = $derived(tab === 'message' && layout.live ? { live: { text, every } } : undefined)
-  const draft = $derived(tab === 'message' ? layout.frame : tab === 'art' ? art : tab === 'ai' ? read.art?.frame : picked?.frame)
+  const draft = $derived(tab === 'message' ? mine?.cells === layout.frame && !live ? mine.item.frame : layout.frame : tab === 'art' ? art : tab === 'ai' ? read.art?.frame : picked?.frame)
   const empty = $derived(tab === 'message' ? !text.trim() : !draft || draft === BLANK && !(tab === 'library' && picked?.live))
   const ready = $derived(!empty && !!minutes && !(tab === 'message' && layout.over))
   async function refresh() {
@@ -107,7 +108,8 @@
     const old = mine
     const category = old?.category ?? (tab === 'message' ? 'message' : 'art')
     const wanted = { name: name.trim(), by, rating }
-    const frame = old && !old.cells ? null : draft ?? null
+    // Other live values can stand in the same cells.
+    const frame = old && (!old.cells || !live && !old.item.live && draft === old.item.frame) ? null : draft ?? null
     if (await run('Saving…', { ...old ? { op: 'edit', item: old.item.item } : { op: 'save', category }, frame, name: wanted.name, creator: wanted.by, rating, ...live },
       inLibrary(ask, wanted, category, frame, true, live), old ? 'Library item changed.' : 'Saved to the library.')) {
       naming = name = ''
@@ -170,16 +172,16 @@
     const next = !cells ? tab : item?.words ? 'message' : 'art'
     if (cells) keep(next)
     if (item) ({ name, by, rating } = item)
-    if (!change) name = ''
-    editing = item && change ? { tab: next, item, category, cells } : undefined
-    naming = change ? next : ''
-    if (!cells) return
-    if (item?.words) ({ text, border } = item.words)
-    else art = frame
     if (item?.live) {
       every = item.live.every
       values = new Map([...values, ...item.live.values])
     }
+    if (!change) name = ''
+    editing = item && change ? { tab: next, item, category, cells: cells && (item.words ? layoutText(item.words.text, item.words.border, values).frame : frame) } : undefined
+    naming = change ? next : ''
+    if (!cells) return
+    if (item?.words) ({ text, border } = item.words)
+    else art = frame
     note = { text: item?.live?.note ?? 'Copied. Undo restores the earlier draft.', bad: false, tab: next }
     go?.(next)
   }

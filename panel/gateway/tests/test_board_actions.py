@@ -416,7 +416,7 @@ def test_save_edit_and_delete() -> None:
     assert sent(ctx, **change) == ("update_frame", {"frame_id": "id-one", "name": "First", "rating": 5})
     # The cells and the creator go along only when they are changed.
     assert sent(ctx, **change | {"frame": fresh, "creator": "Guest"}) == (
-        "update_frame", {"frame_id": "id-one", "name": "First", "rating": 5, "creator": "Guest", "frame": grid(fresh)})
+        "update_frame", {"frame_id": "id-one", "name": "First", "rating": 5, "creator": "Guest", "frame": grid(fresh), "template": None, "refresh_interval_minutes": None})
     refused(ctx, "conflict", **change | {"name": "picture"})
     for wrong in ({"rating": 6}, {"creator": "Nobody"}, {"frame": " " * 132}, {"frame": "short"}):
         refused(ctx, "rejected", **change | wrong)
