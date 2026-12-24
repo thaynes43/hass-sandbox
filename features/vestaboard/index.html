@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -53,7 +53,7 @@
       
     
     
-    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -602,6 +602,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#live-values" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Live values
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#board-automations" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1078,6 +1089,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#live-values" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Live values
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#board-automations" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1225,6 +1247,8 @@
 <li><strong>should_expire</strong> — if true, the frame auto-leaves the board when TTL elapses; if false, the frame holds the board until displaced</li>
 </ul>
 <p>When a frame is displaced from the board (by a force-push or a new frame after TTL expiry), it moves to the fallback queue with its remaining TTL preserved. The fallback queue is consulted before the pending queue — displaced frames resume before new content shows. Fallback frames with less than 30 seconds of remaining TTL are pruned.</p>
+<h2 id="live-values">Live values</h2>
+<p>A message can hold a reading of the house, such as a temperature or whether a door is closed. The controller fills it in when the message reaches the board and again every few minutes, for as long as the message is up. A reading that is missing shows as <code>N/A</code>. The README of the controller app lists the forms a placeholder can take.</p>
 <h2 id="board-automations">Board automations</h2>
 <p>Automation apps are independent AppDaemon apps that register with the controller on startup by firing a <code>vestaboard_controller_command</code> event. The controller fires a <code>vestaboard_controller_ready</code> event on startup so automations automatically re-register after a controller restart.</p>
 <table>
@@ -1241,7 +1265,7 @@
 </tr>
 <tr>
 <td><strong>messages_from_library</strong></td>
-<td>Selects a random message from the frame library on a configurable random interval</td>
+<td>Selects a random message from the frame library on a configurable random interval, with its live values filled in</td>
 </tr>
 <tr>
 <td><strong>art_from_library</strong></td>
