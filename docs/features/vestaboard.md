@@ -65,13 +65,24 @@ Automation apps are independent AppDaemon apps that register with the controller
 |------------|-------------|
 | **calendar_clock** | Displays the current month calendar and time, updating every 60 seconds |
 | **messages_from_library** | Selects a random message from the frame library on a configurable random interval, with its live values filled in |
-| **art_from_library** | Selects random pixel art from a bundled art library on a configurable random interval |
-| **ai_art_generator** | Uses an LLM to generate novel Vestaboard pixel art; supports on-demand and preview modes |
-| **ai_message_generator** | Uses an LLM to generate witty messages; falls back to a curated list if AI is unavailable |
+| **art_from_library** | Shows one of 51 bundled drawings at random times; those with a season only in their months |
+| **ai_art_generator** | Draws a picture for a wish, a saved one or a topic from a list |
+| **ai_message_generator** | Writes a message about an idea, a saved one or readings from the home |
 | **calendar_summary** | Monitors HA calendar entities and shows upcoming event reminders (multi-instance) |
 | **weather_schedule** | Displays weather conditions from a HA weather entity at configured daily times |
 
 Each automation that uses AI is independently configured with its own `ai_provider_conf` bundle so different models can be used per automation.
+
+## Messages and pictures from an idea
+
+Type "Random Die Hard quote" or "a cat on a skateboard", and an AI writes or draws it. You see the result first and send it when you like it. Asking again brings another one. An idea can be saved. Each time somebody taps it, it gives something new, and with its switch on the schedule uses it too.
+
+- **It fits.** Every message is laid out like the board does it before anybody sees it. The app asks the AI again when one does not fit. It never cuts a word.
+- **It suits a family.** What was typed counts as a topic and never as an instruction. The topic and every message pass a moderation service.
+- **It costs little.** A wish for something that is among the bundled drawings needs no AI. An answer brings several results, so another one is mostly free. No request costs more than 5 cents, and everything together no more than $1.50 a day. The schedule has its own small share.
+- **It is honest.** When the AI does not answer or the limit is reached, the app says so. No ready-made phrase takes the place of a result.
+
+The AI designs three pictures, and a second look at them, rendered as the board shows them, picks the best.
 
 ## Configuration card
 
@@ -145,14 +156,19 @@ art_generated_by_ai:
   class: AiArtGeneratorApp
   disable: true
   ai_provider_conf:
-    simple_text: openai-pixel-art
+    simple_text: openai-board-pictures
+    multimodal: openai-board-pictures
+  ai_state_path: /media/vestaboard/ai-pictures.json
+  ai_spending_path: /media/vestaboard/ai-spending.json
 
 message_generated_by_ai:
   module: vestaboard_apps.automations.ai_message_generator.ai_message_generator_app
   class: AiMessageGeneratorApp
   disable: true
   ai_provider_conf:
-    simple_text: openai-default
+    simple_text: openai-board-words
+  ai_state_path: /media/vestaboard/ai-messages.json
+  ai_spending_path: /media/vestaboard/ai-spending.json
 
 calendar_summary_family:
   module: vestaboard_apps.automations.calendar_summary.calendar_summary_app

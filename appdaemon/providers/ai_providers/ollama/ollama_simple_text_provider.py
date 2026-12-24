@@ -56,6 +56,7 @@ class OllamaSimpleTextProvider(SimpleTextProvider):
         input_text: str,
         instructions: str,
         expected_keys: Optional[list[str]] = None,
+        response_schema: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         if not str(instructions or "").strip():
             raise ExternalDataGenError("instructions is required")
@@ -78,6 +79,13 @@ class OllamaSimpleTextProvider(SimpleTextProvider):
             "think": False,
             "options": {"num_predict": int(self._config.max_output_tokens)},
         }
+        if response_schema:
+            prompt = instructions.strip()
+            body["messages"] = [
+                {"role": "system", "content": prompt},
+                {"role": "user", "content": str(input_text or "")},
+            ]
+            body["format"] = response_schema
 
         url = f"{self._config.base_url.rstrip('/')}/api/chat"
         req = urllib.request.Request(
@@ -118,7 +126,7 @@ class OllamaSimpleTextProvider(SimpleTextProvider):
                     e.reason,
                     (detail or "")[:200],
                 )
-                raise ExternalDataGenError(f"ollama http error: {e.code} {e.reason}; {detail}") from e
+                raise ExternalDataGenError(f"ollama http error: {e.code} {e.reason}; {detail}", status=e.code) from e
             except urllib.error.URLError as e:
                 logger.warning(
                     "ollama simple-text request failed (timeout/connection): timeout_s=%s err=%s",

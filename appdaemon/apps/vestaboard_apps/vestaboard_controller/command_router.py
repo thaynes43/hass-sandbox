@@ -12,11 +12,20 @@ from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parents[3]))  # adds appdaemon/
 
+from vestaboard_apps._shared.ai_store import clean_idea
 from vestaboard_apps._shared.frame_queue import BoardFrame, FrameQueue
 from vestaboard_apps._shared.live_frame import fill_template
 from vestaboard_apps._shared.template_resolver import has_template
 
+from vestaboard_apps.vestaboard_controller.ai_desk import KINDS, WAIT_S
 from vestaboard_apps.vestaboard_controller.automation_registry import AutomationRegistry
+
+# The automation that makes each kind, by its ID or its type.
+_AI_APPS = {
+    "message": ("message_generated_by_ai", "ai_message_generator"),
+    "picture": ("art_generated_by_ai", "ai_art_generator"),
+}
+_MAX_REQUEST_ID = 64
 
 
 class CommandRouter:
@@ -125,6 +134,8 @@ class CommandRouter:
             self._create_task(self._handle_generate_by_type(
                 payload, "message_generated_by_ai", "generate_ai_message"
             ))
+        elif command in ("ai_make", "ai_stop", "ai_keep_idea", "ai_forget_idea", "ai_result", "ai_desk"):
+            self._handle_ai(command, payload)
         elif command == "preview_automation":
             self._create_task(self._handle_preview_automation(payload))
         else:
@@ -524,6 +535,9 @@ class CommandRouter:
             self._log("generate_ai_art_preview: ai art automation not registered", level="WARNING")
             return
         subject = str(payload.get("subject", "abstract art"))
+        # The card takes any preview it reads as the answer, so the last one has to go first.
+        self._set_ai_art_preview(None)
+        self._publish_status()
         self._fire_event(
             "vb_auto_generate",
             automation_id=auto_id,
@@ -533,6 +547,60 @@ class CommandRouter:
         self._log(
             f"generate_ai_art_preview: generate event fired to {auto_id!r} subject={subject!r}"
         )
+
+    def _handle_ai(self, command: str, payload: dict) -> None:
+        """The AI desk: requests and ideas on their way to an AI app, and what it answers."""
+        desk = self._app._ai_desk
+        kind = payload.get("kind")
+        if kind not in KINDS:
+            self._log(f"{command}: unknown kind {kind!r}", level="WARNING")
+            return
+        request_id = payload.get("request_id")
+        if command == "ai_desk":
+            desk.set_desk(kind, payload.get("ideas"), payload.get("left"))
+            self._publish_status()
+            return
+        if command == "ai_result":
+            known = desk.answer(kind, str(request_id), payload)
+            self._log(f"AI {kind} {payload.get('status')} request={request_id!r}{'' if known else ' (nobody waits for it)'}")
+            if known:
+                self._publish_status()
+            return
+
+        idea = clean_idea(payload.get("idea"))
+        if command in ("ai_make", "ai_stop"):
+            if not isinstance(request_id, str) or not 0 < len(request_id) <= _MAX_REQUEST_ID:
+                self._log(f"{command}: no usable request_id", level="WARNING")
+                return
+        if command != "ai_stop" and not idea:
+            self._log(f"{command}: no usable idea", level="WARNING")
+            return
+
+        if command == "ai_make":
+            if not desk.ask(kind, request_id, idea):
+                self._log(f"ai_make: {idea!r} is under way or known already, so it is not asked twice")
+                self._publish_status()
+                return
+            # An app that went away never answers, and then nothing else would publish the end.
+            self._app.run_in(self._app._on_ai_wait_over, WAIT_S + 1)
+        if command == "ai_stop":
+            request_id = desk.stop(kind, request_id)
+            if not request_id:
+                self._publish_status()
+                return
+
+        auto_id, automation = self._registry.find(*_AI_APPS[kind])
+        if automation is None:
+            self._log(f"{command}: no app makes a {kind}", level="WARNING")
+            if command == "ai_make":
+                desk.answer(kind, request_id, {"status": "failed", "reason": "off"})
+        else:
+            event = {"action": command.split("_")[1], "idea": idea, "request_id": request_id}
+            if command == "ai_keep_idea":
+                event["by_itself"] = payload.get("by_itself")
+            self._fire_event("vb_auto_ai", automation_id=auto_id, **event)
+            self._log(f"{command}: sent to {auto_id!r} idea={idea!r} request={request_id!r}")
+        self._publish_status()
 
     async def _handle_preview_automation(self, payload: dict) -> None:
         """Fire a generate event to a specific automation by ID for preview."""

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import random
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +22,7 @@ from providers.vestaboard.character_encoding import (
 )
 
 from vestaboard_apps._shared.base import VestaboardAutomation
+from vestaboard_apps._shared.drawings import in_season, load_drawings
 
 _ART_LIBRARY_PATH = Path(__file__).parent / "art_library.json"
 _VALID_CODES = {0, *CODE_TO_CHAR, *COLOR_CODES.values()}
@@ -91,11 +92,7 @@ class ArtFromLibraryApp(hass.Hass, VestaboardAutomation):
 
     def _load_library(self) -> None:
         try:
-            with open(_ART_LIBRARY_PATH, "r", encoding="utf-8") as fh:
-                library = json.load(fh)
-            if not isinstance(library, list):
-                raise ValueError("Art library must be a list of frames")
-            self._library = library
+            self._library = load_drawings(_ART_LIBRARY_PATH)
             self.log(
                 f"Loaded {len(self._library)} art frames from library",
                 level="INFO",
@@ -141,7 +138,7 @@ class ArtFromLibraryApp(hass.Hass, VestaboardAutomation):
             self.log("Art library is empty — skipping display", level="WARNING")
             return blank_grid()
 
-        art = random.choice(self._library)
+        art = random.choice(in_season(self._library, date.today().month))
         characters = art.get("characters") if isinstance(art, dict) else None
         if not _usable_art_grid(characters):
             name = art.get("name", "?") if isinstance(art, dict) else "?"
@@ -154,7 +151,7 @@ class ArtFromLibraryApp(hass.Hass, VestaboardAutomation):
             return blank_grid()
 
         self.log(
-            f"Selected art frame: {art.get('name', 'unknown')} — {art.get('description', '')}",
+            f"Selected art frame: {art.get('name', 'unknown')}",
             level="INFO",
         )
         return characters

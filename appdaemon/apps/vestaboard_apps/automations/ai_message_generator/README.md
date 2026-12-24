@@ -1,23 +1,56 @@
 # AI Message Generator
 
-Vestaboard automation that uses an LLM to generate witty, personality-driven bordered messages and display them on the board. Falls back to a curated list of built-in messages when the AI provider is unavailable or fails.
+Vestaboard automation that has an AI write messages for the board: about an idea somebody typed, about a saved one, or about readings from the home. It writes when somebody asks, and at random times when it is enabled.
 
 ## How it works
 
-1. On `initialize()`, registers with the controller by firing a `vestaboard_controller_command` event with `command="register_automation"` — no direct `get_app()` call is needed.
-2. Listens for the `vestaboard_controller_ready` event so it automatically re-registers if the controller restarts.
-3. Waits for the controller to fire back a `vestaboard_automation_config_<id>` event. When that config arrives (via `on_config_updated()`), if `enabled` is `true`, schedules a random interval timer between `frequency_min_minutes` and `frequency_max_minutes`.
-4. When the timer fires, calls `generate_frame()`:
-   - If `prompt_data_bundles_path` is configured, reads the external YAML file, randomly selects a bundle, resolves all entity values via `get_state()`, and adds a data-aware section to the prompt input. If no bundles path is configured (or the file is missing/empty), the AI is still called but without any bundle context data.
-   - If `ai_provider_conf` is not set at all, the app skips the AI call entirely and falls back to `_generate_fallback_frame()`.
-   - Otherwise, builds a `SimpleTextProvider` via `build_simple_text_provider()` from the AI provider registry and calls it with `_AI_MESSAGE_PROMPT` as the system instructions.
-   - The prompt persona is a family-home mudroom board: warm, clever, family-friendly messages — motivational quotes, fun facts, dad jokes, seasonal greetings, witty observations, or household reminders.
-   - The prompt instructs the LLM to return a JSON object `{"message": "...", "border_color": "..."}`. The message is plain text of 1–4 lines (each at most 20 characters, all caps). The `border_color` field is one of: `red`, `orange`, `yellow`, `green`, `blue`, `violet`.
-   - The code validates `border_color` against `_VALID_BORDER_COLORS`. If the LLM's value is missing or invalid, a random color is chosen as fallback.
-   - The border is NOT part of the returned message text — `_build_bordered_grid()` applies it: row 1 and row 6 become solid color tiles, and columns 1 and 22 of rows 2–5 become color tiles, leaving a 20-character × 4-row text area.
-5. If the AI call fails, falls back to a random message from the built-in fallback list, rendered with a random border color.
-6. The frame is pushed to the controller by firing a `vestaboard_controller_command` event with `command="push_automation_frame"`, then the next random interval is scheduled.
-7. On-demand generation via the controller's `generate_ai_message` command fires a `vb_auto_generate (with automation_id in data)` event back to this app.
+1. `initialize()` registers with the controller by event, and again whenever `vestaboard_controller_ready` says that the controller restarted. The timer starts when the controller sends the stored settings back.
+2. When the timer fires, the app picks one topic at random: an entry of `prompt_data_bundles_path`, or a saved idea that somebody has switched to run by itself. Without either it leaves the choice to the model.
+3. A topic with entities gets their values at that moment.
+4. The result goes to the controller as `push_automation_frame`, and the next time is scheduled.
+
+What the AI is told is in `vestaboard_apps/_shared/ai_words.py`: the space on the board, that a quote has to be real and names its source, what fits a family, and what the board had lately. `fitted()` lays every message out like the board does. A message that fits only without its border loses the border. One that does not fit at all is refused with the number of rows it needs. A word is never cut.
+
+## A request
+
+`AiMaker` (`vestaboard_apps/_shared/ai_maker.py`) runs it for both AI apps, the cheapest way first:
+
+1. **What is left** of an earlier answer about the same topic, on the same day. A paid answer brings up to four messages, so "another one" is mostly free and immediate. Results made from readings of the home are never kept.
+2. **A paid request**, when today's limit allows it. The typed topic goes through OpenAI's moderation (free) before, and it reaches the model as data in its own role, never among the instructions. The answer has to follow a JSON schema. Each message is laid out for the board, checked against the latest ones and moderated. When nothing in it can be used, the app asks once more and says what was wrong, if the rest of the 5 cents covers it.
+
+Two requests for the same topic never pay at the same time: the second waits, and mostly finds something left of the first answer.
+
+Nothing stands in for a result that did not come. The request ends with one of these reasons, and the board stays as it is:
+
+| Reason | Meaning |
+|---|---|
+| `limit` | Today's limit is used up, in requests or in money. There is a new one at midnight |
+| `unsuitable` | Moderation or the model refused the topic, or every result |
+| `unfit` | Two answers held nothing that fits the board |
+| `down` | No answer from the AI |
+| `off` | No AI is set up, its key is missing, its provider has no moderation (only OpenAI has), the model is too dear, or what is spent cannot be saved |
+| `busy` | Two other requests are under way |
+
+A request takes 70 seconds at most. AppDaemon goes on working meanwhile, because the calls run in a worker thread.
+
+### Who can ask
+
+| From | Command | Result |
+|---|---|---|
+| The wall panel | `ai_make`, `ai_stop`, `ai_keep_idea`, `ai_forget_idea` | Waits in `ai_studio` until somebody sends it. See the controller's README |
+| The Lovelace card | `generate_ai_message` | Picks a topic like the schedule does, and goes to the board |
+| The schedule | none | Goes to the board. Counts toward the automation's own share |
+
+### Cost
+
+`daily_limit` and `daily_limit_by_itself` count paid requests of one day, for people and for the schedule. They are separate, so the schedule cannot use up what a child may ask for. While the board sleeps, the schedule makes nothing. A request that OpenAI refuses (an HTTP error) is not counted. A timeout is, because nobody knows whether it was billed.
+
+Money has two limits of its own (`vestaboard_apps/_shared/ai_spending.py`). Both are worked out from the tokens that OpenAI reports and the prices in `providers/ai_providers/prices.py`:
+
+- **5 cents for one request**, whatever happens. The app limits the length of each answer so that the worst case still fits, and leaves out a second round that would not.
+- **`daily_dollars` for one day**, for both AI apps together. A request reserves its 5 cents in the file before it starts and gives back the rest. A restart or two requests at once cannot pass the limit.
+
+When the money for the day is spent, bundled drawings and what is left of earlier answers still work. These limits and the provider settings count as they are in the YAML: what the card saves with `set_automation_config` cannot change them. The log says what each request cost and how much of the day is spent. A new model needs its price in `prices.py`. Until then it counts as the dearest one.
 
 ## Architecture
 
@@ -40,7 +73,8 @@ On-demand:
 
 - `providers.ai_providers.registry` — builds `SimpleTextProvider` from capability bundle config
 - `providers.vestaboard.character_encoding` — character/color code constants, `text_to_grid`
-- `vestaboard_apps._shared.base.VestaboardAutomation` — controller registration and frame push API
+- `vestaboard_apps._shared.ai_maker.AiMaker` — the request, on top of `VestaboardAutomation`
+- `vestaboard_apps._shared.ai_words`, `ai_store` — instructions and layout; ideas, latest results and count
 - `vestaboard_apps._shared.template_resolver` — `resolve_entities()` for bundle entity resolution
 
 ## Self-provisioned entities
@@ -55,8 +89,13 @@ None. The controller provisions all shared entities.
 |-----|----------|---------|-------------|
 | `module` | Yes | — | `vestaboard_apps.automations.ai_message_generator.ai_message_generator_app` |
 | `class` | Yes | — | `AiMessageGeneratorApp` |
-| `ai_provider_conf` | No | — | AI provider capability bundle config. Must include a `simple_text` bundle name. If omitted, the app always uses the fallback message list |
-| `prompt_data_bundles_path` | No | — | Absolute path to a YAML file containing prompt data bundles. The file is re-read on every fire (no caching). If omitted or the file is missing, falls back to random personality-driven messages |
+| `ai_provider_conf` | No | — | AI provider capability bundle config. Must include a `simple_text` bundle name. Its OpenAI key also serves moderation. If omitted, every request fails with `off` |
+| `prompt_data_bundles_path` | No | — | Absolute path to a YAML file containing prompt data bundles. The file is re-read on every fire (no caching). If omitted or the file is missing, only saved ideas are used, and without those the model chooses |
+| `ai_state_path` | No | — | JSON file for the saved ideas, the latest results for each topic, and today's count. Without it they are lost at a restart. A file that cannot be read is never written over |
+| `ai_spending_path` | No | — | JSON file for the dollars spent today. Name the same file in both AI apps. Without it each app counts alone and forgets at a restart. A damaged file ends the day for the AI |
+| `daily_dollars` | No | `1.50` | The most that both AI apps together may spend in a day |
+| `daily_limit` | No | `60` | Paid requests a day for people |
+| `daily_limit_by_itself` | No | `10` | Paid requests a day for the schedule |
 
 ### UI-editable config (stored in controller's `automation_config_path`)
 
@@ -88,8 +127,7 @@ The bundles file is a YAML list. Each entry is a "bundle" that tells the LLM wha
 **Hot-reload behavior:** The file is read fresh on every fire. You can edit it at any time — changes take effect on the next fire without restarting AppDaemon.
 
 **Error handling:**
-- If the file doesn't exist, a WARNING is logged once and the app falls back to random personality-driven messages.
-- If the file can't be parsed, a WARNING is logged and the app falls back.
+- If the file doesn't exist or can't be parsed, a WARNING is logged and the app goes on without it.
 - Individual malformed entries (missing `description` key, not a dict) are skipped with a WARNING; valid entries in the same file still work.
 
 **Best practices for adding bundles:**
@@ -112,16 +150,21 @@ message_generated_by_ai:
   class: AiMessageGeneratorApp
   disable: true
   ai_provider_conf:
-    simple_text: openai-default
+    simple_text: openai-board-words
   prompt_data_bundles_path: /media/vestaboard/prompt-data-bundles.yaml
+  ai_state_path: /media/vestaboard/ai-messages.json
+  ai_spending_path: /media/vestaboard/ai-spending.json
 ```
 
 ## Manual setup required
 
-- An AI provider must be configured in `providers/ai_providers/model_settings/` with a bundle name matching `ai_provider_conf.simple_text` (e.g. `openai-default`).
-- The corresponding API key env var (e.g. `OPENAI_API_KEY`) must be available in the runtime environment.
-- Without `ai_provider_conf`, the app still works using the built-in fallback message list.
-- The prompt data bundles file must be placed at the configured `prompt_data_bundles_path`. If absent, the app gracefully falls back to random messages.
+- An AI provider must be configured in `providers/ai_providers/model_settings/` with a bundle name matching `ai_provider_conf.simple_text` (e.g. `openai-board-words`).
+- The corresponding API key env var (`OPENAPI_TOKEN` for OpenAI) must be available in the runtime environment.
+- The prompt data bundles file must be placed at the configured `prompt_data_bundles_path`. It may be absent.
+
+## Choosing the model
+
+`appdaemon/tests/integration-tests/test_vestaboard_ai_comparison.py` asks several models for the same twelve messages and pictures, and writes one page with the results, cost and time side by side. It is paid, so it is off unless `RUN_VESTABOARD_AI_COMPARISON=1`, and it stops at a dollar limit. The bundles were chosen from published prices. The comparison has not been run yet.
 
 ## Upstream/downstream dependencies
 

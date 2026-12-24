@@ -48,7 +48,7 @@ Build an **Automation Instance Table** like:
 | weather_schedule | Weather | `weather.forecast_home` | 60m | False | 07:45, 17:45 (force_push=True) |
 | messages_from_library | Messages From Library | frame-library.json | 30m | True | Random 30-120m |
 | art_from_library | Art From Library | frame-library.json | 30m | True | Random 60-240m |
-| art_generated_by_ai | AI Art Generator | openai-pixel-art | 30m | True | Random 30-240m |
+| art_generated_by_ai | AI Art Generator | openai-board-pictures | 30m | True | Random 30-240m |
 | message_generated_by_ai | AI Message Generator | openai-default | 30m | False | Random 30-240m |
 
 ### 1b. UI config (from HA sensor)
