@@ -73,13 +73,12 @@ test('without an admission nothing is read or sent', async () => {
   assert.equal(view(sheet).current, undefined)
 })
 
-test('a malformed reading or unrecognized opener ends the controls, never defaults to the first player', async () => {
-  for (const scenario of ['missing', 'duplicate', 'bad action', 'bad percent', 'bad revision']) {
+test('an answer that is none or an unrecognized opener ends the controls, never defaults to the first player', async () => {
+  for (const [scenario, players] of Object.entries({
+    missing: [first, second], 'no list': undefined, 'an empty row': [first, null], 'not a speaker': [first, { id: second.id }],
+  })) {
     const { sheet, input, calls } = setup(scenario === 'missing' ? 'unknown' : first.id)
-    if (scenario === 'duplicate') input.players.push(first)
-    if (scenario === 'bad action') input.players[0] = { ...first, actions: ['constructor' as 'on'] }
-    if (scenario === 'bad percent') input.players[0] = { ...first, percent: 101 }
-    if (scenario === 'bad revision') input.players[0] = { ...first, revision: 'old' }
+    input.players = players as Player[]
     await sheet.read()
     input.players = [first, second]
     await sheet.read()

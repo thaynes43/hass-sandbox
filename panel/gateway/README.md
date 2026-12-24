@@ -39,6 +39,7 @@ because the gateway checks message size only after receiving a frame.
 | --- | --- |
 | `policy.py` | Feature, view, profile and action declarations. Undeclared references are rejected. |
 | `checker_rows.py` | Projects Home Health statuses and read-only results from the existing checker subscription (OP1329, OP1393). |
+| `board_readings.py` | The readings a message on the Board can hold, by name: the list, the wording and the placeholders the controller fills in. |
 | `board_shown.py` | Reads the flaps of the Vestaboard itself (`sensor.vestaboard_message`) beside Home, in place of the frame its controller chose. |
 | `board_status.py` | Restricts the Board preview to published display status, sleep times, queue and upcoming schedule. |
 | `lunch_week.py` | Projects the selected schools' seven-day menu rows and every listed school's published months within the date limit. |
@@ -483,6 +484,46 @@ integration reads back from the board every 15 seconds: 6 lines of 22 characters
 that become `boardFrame` when they are exactly one board. This one fixed entity needs
 no binding. It belongs to a Home that binds the publisher, and Home never waits for it:
 while it is missing or unreadable, `boardFrame` is the controller's frame.
+
+**Live values on the Board** (`board_readings.py`). A message from a control display can
+name readings: `SHED [Shed temperature]`. The list is made from the bindings, so it is what
+Home's cards and the rooms show, and nothing else has to be kept up to date. Each name stands
+for one reading. Where two devices have the same label, the part of the room, the room or a
+number is put to it. Lists and pictures (Lunch, Schedule, Calendar, Photos, Movies, Cameras,
+the Board itself), scenes, dropdowns and moments in time have no reading.
+
+A light's effect, a fan's speed, mode and direction, a shade's tilt and a player's source are
+listed only for a device that reports them. Most lights never say which effect they show, so
+an effect is listed only while there is one. A light's brightness and a player's volume are not
+in the list: Home Assistant reports them as 0 to 255 and 0 to 1, and a placeholder cannot turn
+those into the percent that a tile shows.
+
+| Request to the `board` card | Answer |
+| --- | --- |
+| `readings {key, before, after}` | One step of the picker. An empty key: the cards and rooms. The key of one: its readings with their values now. The key of a reading: the text on both sides of the cursor with its name in it, and its value in tiles |
+| `library` | `words` is what a message says and the color around it, with names in place of the placeholders. It is null for one that needs the drawing editor. A message with live values also has `live`: its values in tiles, its minutes and a line about them. Its `frame` shows it as it would hang now |
+| `send`, `save`, `edit`, `saved` with `live: {text, every}` | As without it. `every` is 1 to 60 minutes, or null for a value that is filled in once, when it is sent |
+
+A value in tiles is as the controller writes it: capitals, and U+E000 for a sign that stays empty
+without ending the word there. New cells without `live` are a plain message, so an `edit` with them
+takes the live values out of a saved one. An `edit` without cells keeps them.
+
+Only the gateway turns a name into the placeholder of an entity. All else in the text becomes
+what the Board can show, so a typed `{` is a blank and never reaches Home Assistant, and no
+answer has an entity in it. The placeholder has the panel's wording (`{sensor.made_up|0°F}`),
+which needs AppDaemon 1.32.0. The controller cuts the values when they and the text have more than
+132 characters. It counts every space and line end, and lays out one space between words. So the
+gateway writes no more than one, the display offers no message that is still longer, and the
+library shows a saved one with the values as they are cut. `tests/test_board_readings.py` runs every wording through the
+controller's own code, and `tests/test_board_live.py` every layout.
+
+A saved message can hold a placeholder that no card or room shows (`[Other reading 417]`), or one
+that is written in another way (`[Shed temperature as saved]`). Such a name stands for that
+placeholder for as long as a message in the library has it, so a changed copy keeps it. The
+first kind has no value here (`???`). Both are sent like any other.
+
+The values are read with `Upstream.peek`: one `subscribe_entities` for bound
+entities only, which ends with its first event.
 
 The upstream ingests compact `subscribe_entities` events: `a` replaces an entity's
 state and attributes, `c` applies `+` (state, context, attribute delta) and `-`

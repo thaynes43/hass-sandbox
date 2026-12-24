@@ -99,8 +99,8 @@
 [data-palette='princess'] .home .place > .brief { --lace-depth: 4px; }
 
 /* The raspberry cards are velvet with a gold valance: a little lighter where the light falls, deeper
- * below, and never lighter than the color their words are measured on. */
-[data-palette='princess'] .home .group:is([data-slot='home.health'], [data-slot='home.weather'], [data-slot='home.movies']) {
+ * below, and never lighter than the color their words are measured on. They are the accent places (glance.css). */
+[data-palette='princess'] .home .place:is([data-place='0'], [data-keep='lunch'], [data-place='11']) > .group:not(.warn) {
   --lace: #f5c75c;
   --wash: linear-gradient(160deg, #a5135d, var(--surface) 45%, #76093f);
 }

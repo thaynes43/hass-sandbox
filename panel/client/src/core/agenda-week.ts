@@ -126,7 +126,7 @@ export function weekAgenda(entries: readonly Entry[], now: number): WeekAgenda {
   // As on Home. The sort is stable, so what is on now and the start order stay.
   for (const { items } of days) items.sort((a, b) => Number(chore(a)) - Number(chore(b)))
   const range = `${dateLabel(today)} – ${dateLabel(last)}`
-  const summary = count === 0 ? 'No events reported for these seven days' : count === 1 ? '1 event reported' : `${count} events reported`
+  const summary = count === 0 ? 'No events reported' : count === 1 ? '1 event reported' : `${count} events reported`
   const caution =
     unavailable === 0
       ? ''

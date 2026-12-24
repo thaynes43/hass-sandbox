@@ -152,7 +152,7 @@ test('the open title shows its poster, facts and Back above the shelves, with on
 test('Back stays when the open title or its list goes away, and no old fact is left behind', async () => {
   const pick = pickOf(row('Harbor', { details: FACTS }))
   for (const [entries, said] of [
-    [[sensor([row('Tide')])], 'This title is no longer listed.'],
+    [[sensor([row('Tide')])], 'This is no longer reported.'],
     [[sensor([row('Harbor')], 'error')], 'This list is not reported right now.'],
     [[], 'This list is not reported right now.'],
   ] as const) {

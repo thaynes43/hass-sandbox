@@ -331,7 +331,7 @@ async function photoEditor(wall) {
   try {
     await wall.id('group-photos').getByTitle('Photo settings').tap()
     const detail = wall.id('detail')
-    const unavailable = 'Photo settings are temporarily unavailable.'
+    const unavailable = 'Photo settings are unavailable.'
     await detail.getByText(unavailable, { exact: true }).waitFor()
     await assertPhotoReadings(wall)
     assert.equal(requests.length, 1, 'the failed settings read waits for an explicit retry')
