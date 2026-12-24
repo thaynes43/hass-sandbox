@@ -223,13 +223,21 @@ async function speakerRoom(wall, spectator, media, send) {
       keys: [...player.keys.filter(row => row.op !== 'key_group'), { op: 'key_group', name: 'Group', now: null, fold: true, all: keys }],
     }] } })
   })
-  await report('playing')
+  const inputs = ['TV', 'Line-in', 'Queue', ...[1, 2, 3, 4, 5, 6].map(at => 'Input ' + at)]
+  const commands = () => asked.length + wall.observed.messages('sent', 'command').length
   for (const [width, height] of [[1280, 720], [1920, 1080]]) {
     await page.setViewportSize({ width, height })
-    await own.sheet.locator('section > [aria-expanded="false"]').waitFor()
-    await settled()
-    const moved = await tapsTwice(wall, own.sheet, () => asked.length)
-    assert.ok(moved || height > 720, 'the list opens below what can be seen')
+    for (const name of ['Group', 'Source']) {
+      const answer = async source => {
+        await report('playing', { source_list: inputs, source, volume_level: 0.25 })
+        await own.sheet.getByTestId('device-volume').and(page.locator(':enabled')).waitFor()
+      }
+      await answer('TV')
+      await own.sheet.locator('section > [aria-expanded="false"]').nth(1).waitFor()
+      await settled()
+      const over = await tapsTwice(wall, own.sheet, name, commands, () => answer('Input 1'))
+      if (height === 720) assert.deepEqual(over, name === 'Group' ? ['key_group-a', undefined] : ['key_source-Input 1', 'device-volume'])
+    }
   }
   assert.deepEqual(asked.filter(op => op !== 'key_group'), [])
 }

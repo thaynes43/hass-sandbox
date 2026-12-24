@@ -54,13 +54,14 @@ async function swipeUp({ page }, target, part) {
 }
 
 /**
- * Two taps on the line of a long list, `[aria-expanded]` in `sheet`. The list opens and scrolls into view, so one of its
- * keys comes under the finger. A quick second tap reaches nothing, one half a second later what stands there by then.
- * `sent` counts the commands. The answer is whether the line moved at all.
+ * Two taps on the line `name` of a long list in `sheet`, to open it and to close it. The line moves with the list, so
+ * something else comes under the finger: one of its keys, or a bar, which already starts with the press. A quick second
+ * tap reaches nothing, one half a second later what stands there by then. `sent` counts the commands, and `answer` lets
+ * the device report what was asked. The result says what came under the finger, first opening and then closing.
  */
-async function tapsTwice({ page }, sheet, sent) {
-  const line = sheet.locator('section > [aria-expanded]')
-  const says = open => sheet.locator(`section > [aria-expanded="${open}"]`).waitFor()
+async function tapsTwice({ page }, sheet, name, sent, answer = async () => {}) {
+  const line = sheet.locator('section > [aria-expanded]', { hasText: name })
+  const says = open => line.and(page.locator(`[aria-expanded="${open}"]`)).waitFor()
   const later = since => page.waitForFunction(since => Date.now() - since > 400, since)
   /** Opens the list, or closes it, and lets the time pass in which a second tap at that place counts for nothing. */
   const toggled = async open => {
@@ -68,54 +69,60 @@ async function tapsTwice({ page }, sheet, sent) {
     await says(open)
     await later(Date.now())
   }
-  // Where on the line one of the keys will stand. Between two of them there is nothing to press.
-  await line.scrollIntoViewIfNeeded()
-  const old = await line.boundingBox()
-  await toggled(true)
-  const down = await line.evaluate((line, { x, y, width, height }) => {
-    for (let down = 4; down < height - 4; down += 4) {
-      const key = document.elementFromPoint(x + width * .3, y + down)?.closest('button')
-      if (key && key !== line) return down
-    }
-  }, old)
-  const moved = down !== undefined
-  await toggled(false)
+  const bars = () => sheet.locator('input[type="range"]').evaluateAll(all => all.map(bar => bar.value))
   const cdp = await page.context().newCDPSession(page)
+  const over = []
   try {
-    for (const gap of [80, 200, 300, 520]) {
+    for (const open of [true, false]) {
+      // Where on the line something will stand that a tap sets off. Between two keys there is nothing to press, and what is
+      // chosen already sends nothing.
       await line.scrollIntoViewIfNeeded()
-      const box = await line.boundingBox()
-      const x = box.x + box.width * .3, y = box.y + (down ?? box.height / 2)
-      const tap = async at => {
-        for (const type of ['touchStart', 'touchEnd']) {
-          await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }], timestamp: at / 1000 })
+      const old = await line.boundingBox()
+      await toggled(open)
+      const spot = await line.evaluate((line, { x, y, width, height }) => {
+        for (const right of [0.3, 0.85]) for (let down = 4; down < height - 4; down += 4) {
+          const at = document.elementFromPoint(x + width * right, y + down)?.closest('button:not([aria-expanded], [aria-pressed="true"]), input, [role="slider"]')
+          if (at) return { right, down, under: at.dataset.testid }
         }
+      }, old)
+      over.push(spot?.under)
+      await toggled(!open)
+      for (const gap of [80, 200, 300, ...spot ? [520] : []]) {
+        await line.scrollIntoViewIfNeeded()
+        const box = await line.boundingBox()
+        const x = box.x + box.width * (spot?.right ?? 0.3), y = box.y + (spot?.down ?? box.height / 2)
+        const tap = async at => {
+          for (const type of ['touchStart', 'touchEnd']) {
+            await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }], timestamp: at / 1000 })
+          }
+        }
+        const before = [sent(), await bars()]
+        const first = Date.now()
+        await tap(first)
+        await says(open)
+        // A tap has the time at which the finger came, so a busy machine cannot turn a quick one into a slow one, nor the reverse.
+        const second = gap < 350 ? first + gap : Date.now() + gap
+        await delay(second - Date.now())
+        const under = await page.evaluate(([x, y]) => document.elementFromPoint(x, y).closest('button, input, [role="slider"]')?.dataset.testid, [x, y])
+        if (spot) assert.equal(under, spot.under)
+        await tap(second)
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+        const why = `two taps ${gap} ms apart that ${open ? 'open' : 'close'} ${name}, over ${under}`
+        if (gap < 350) assert.deepEqual([sent(), await bars()], before, why)
+        else {
+          assert.equal(sent(), before[0] + 1, why)
+          await answer()
+        }
+        await says(open)
+        await later(Date.now())
+        await toggled(!open)
       }
-      const before = sent()
-      const first = Date.now()
-      await tap(first)
-      await says(true)
-      // A tap has the time at which the finger came, so a busy machine cannot turn a quick one into a slow one, nor the reverse.
-      const second = gap < 350 ? first + gap : Date.now() + gap
-      await delay(second - Date.now())
-      const under = await line.evaluate((line, [x, y]) => {
-        const key = document.elementFromPoint(x, y).closest('button')
-        return key === line ? 'the line' : key?.dataset.testid
-      }, [x, y])
-      assert.equal(under !== 'the line', moved, `${under} is under the finger`)
-      assert.ok(under, 'there is a key under the finger')
-      await tap(second)
-      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-      const open = gap < 350 || moved
-      await says(open)
-      assert.equal(sent() - before, gap < 350 || !moved ? 0 : 1, `two taps ${gap} ms apart, over ${under}`)
-      await later(Date.now())
-      if (open) await toggled(false)
+      await toggled(open)
     }
   } finally {
     await cdp.detach()
   }
-  return moved
+  return over
 }
 
 async function flickCloses(display, handle) {
@@ -1472,6 +1479,7 @@ async function choicesAt(wall, id, page, first, other) {
     assert.equal(page.frames().length, 1)
     // With the whole house to choose from, the list opens under its name and scrolls there. The keys below it stay whole.
     house = true
+    place = 200
     await id('key_shuffle').tap()
     await detail.locator('.rows [aria-expanded]').tap()
     await detail.locator('.rows [aria-expanded="true"] + div button').last().waitFor()
@@ -1484,8 +1492,9 @@ async function choicesAt(wall, id, page, first, other) {
     await detail.locator('.rows [aria-expanded]').tap()
     await detail.locator('.rows [aria-expanded="false"]').waitFor()
     await page.waitForFunction(since => Date.now() - since > 400, Date.now())
-    const moved = await tapsTwice(wall, detail, () => calls().filter(body => body.op !== 'read').length)
-    assert.ok(moved || page.viewportSize().height > 720, 'the list opens below what can be seen')
+    const over = await tapsTwice(wall, detail, 'Group', () => calls().filter(body => body.op !== 'read').length)
+    assert.match(over[0], /^key_group-/)
+    if (page.viewportSize().height === 720) assert.equal(over[1], 'music-track', 'closed, the bar of the track is under the finger')
   })
 }
 
