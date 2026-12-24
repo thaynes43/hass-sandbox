@@ -472,6 +472,18 @@ async function run() {
     assert.equal(await unsaved(countdown), 0)
     await photos.id('detail').getByRole('button', { name: 'Reload', exact: true }).tap()
     await until('the second number of the house', async () => await after.inputValue() === '300')
+    // Revert gives up the filter only. What somebody else set is still said, and Set cannot replace it.
+    await every.fill('50')
+    await photos.form.open(photos)
+    await photos.form.type(photos, 1)
+    await numbers([], { every: 45 }, ['photos'], 'a filter is changed as well')
+    await photos.id('detail').getByRole('button', { name: 'Revert', exact: true }).tap()
+    await photos.form.key(photos).waitFor({ state: 'detached' })
+    assert.equal(await photos.id('detail').getByText(words.photos).count(), 1, 'Revert: the other change is still said')
+    assert.deepEqual([await every.inputValue(), await keys.photos.isDisabled()], ['50', true], 'Revert: the number stays and cannot be sent')
+    await photos.id('detail').getByRole('button', { name: 'Reload', exact: true }).tap()
+    await until('the number of the house', async () => await every.inputValue() === '45')
+    assert.equal(await photos.id('detail').getByText(words.photos).count(), 0)
 
     // A display that comes back as a viewer loses the form and the draft, and asks for nothing.
     await anew()
