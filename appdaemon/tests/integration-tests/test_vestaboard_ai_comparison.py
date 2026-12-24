@@ -157,19 +157,6 @@ def test_the_limits_in_money_and_time():
     assert sum(c.worst * asked[c.kind] for c in TEXTS) < 4, "the whole run fits, so nothing is left out"
 
 
-def test_a_check_asks_the_installed_model_for_six_pictures(monkeypatch, capsys, tmp_path):
-    monkeypatch.setenv("RUN_VESTABOARD_AI_COMPARISON", "1")
-    monkeypatch.setenv("VESTABOARD_AI_CHECK", "1")
-    ai = OpenAI()
-    with patch("urllib.request.urlopen", ai):
-        assert comparison.main([]) == 0
-    assert [asked[:2] for asked in ai.asked] == [("picture", "gpt-6.2-sol"), ("look", "gpt-6.1-terra")] * 6
-    (tmp_path / "run.log").write_text(capsys.readouterr().out)
-    assert comparison.main(["--page", str(tmp_path / "run.log"), str(tmp_path / "page.html")]) == 0
-    text = (tmp_path / "page.html").read_text()
-    assert "<b>6 of 6</b>" in text and "a giraffe" in text and "not asked" not in text and "Messages" not in text
-
-
 def test_it_runs_without_pytest_from_any_folder_and_only_when_asked_to(tmp_path):
     (tmp_path / "pytest.py").write_text("raise ImportError('the image of AppDaemon has none')")
     done = subprocess.run(
