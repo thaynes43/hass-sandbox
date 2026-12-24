@@ -1,0 +1,336 @@
+"""What the two AI apps share: one request from the wish to a result that can be shown.
+
+The order is always the cheapest first: a hand-made drawing that is what was asked for,
+then a result left over from an earlier answer, and only then a paid request. Every paid
+answer brings several results, so "another one" is mostly free and immediate.
+
+A result is a dict with ``characters`` (the grid) and ``title``, and for a message also
+``text``, ``border`` and ``from``. When there is none, ``AiFailed`` says why in one of
+``REASONS``. Nothing else ever stands in for a result.
+"""
+
+from __future__ import annotations
+
+import json
+import random
+import time
+from dataclasses import replace
+from datetime import date
+from typing import Any, Callable, Optional
+
+from providers.ai_providers.multimodal_text_provider import ExternalDataGenError
+
+from vestaboard_apps._shared.ai_store import AiStore, clean_idea, idea_id
+from vestaboard_apps._shared.base import VestaboardAutomation
+from vestaboard_apps._shared.template_resolver import resolve_entities
+
+REASONS = {
+    "limit": "today's limit is used up",
+    "unsuitable": "the topic or every result is not fit for the family",
+    "unfit": "nothing the AI made fits the board",
+    "down": "the AI did not answer",
+    "off": "no AI is set up",
+    "busy": "two others are being made",
+}
+
+
+class AiFailed(Exception):
+    def __init__(self, reason: str, detail: str = "") -> None:
+        super().__init__(f"{REASONS[reason]}{': ' if detail else ''}{detail}")
+        self.reason = reason
+
+
+class AiStopped(Exception):
+    """Somebody cancelled the request."""
+
+
+class AiMaker(VestaboardAutomation):
+    #: "message" or "picture": how the controller and the panel call what this app makes.
+    kind: str = ""
+
+    #: Paid requests in a day, for people and for the automation. YAML can change both.
+    DAILY_LIMIT: int = 0
+    DAILY_LIMIT_BY_ITSELF: int = 0
+
+    #: The whole request in seconds. The panel waits a little longer than this.
+    BUDGET_S = 70
+    #: A second round needs at least this much of it.
+    _ROUND_S = 20
+    _AT_ONCE = 2
+    _MAX_SPARE_TOPICS = 40
+    #: After a drawing was shown, the same wish means "another one" for this long.
+    _SAME_WISH_S = 1800
+
+    # ------------------------------------------------------------ to override
+
+    def instructions(self) -> str:
+        raise NotImplementedError
+
+    schema: dict[str, Any] = {}
+
+    def read_answer(self, answer: dict[str, Any], recent: list[str]) -> tuple[list[dict], list[str]]:
+        """What the answer holds that the board can show, and what is wrong with the rest."""
+        raise NotImplementedError
+
+    def ready_made(self, topic: str) -> Optional[dict]:
+        """Something that needs no AI because it is just what was asked for."""
+        return None
+
+    async def best_first(self, topic: str, results: list[dict], left_s: float) -> list[dict]:
+        return results
+
+    def words_of(self, result: dict) -> str:
+        """The text of a result that has to pass moderation."""
+        return ""
+
+    def topics(self) -> list[tuple[str, list[dict]]]:
+        """The topics of the app's own list, each with the entities it is about."""
+        return []
+
+    #: The topic when nobody named one and there is no list.
+    any_topic: str = ""
+
+    # -------------------------------------------------------------- lifecycle
+
+    def register_with_controller(self) -> None:
+        self._store = AiStore((self.args or {}).get("ai_state_path"), lambda text, level: self.log(text, level=level))
+        self._spares: dict[str, tuple[date, list[dict]]] = {}
+        self._drawn: dict[str, float] = {}
+        self._stopped: set[str] = set()
+        self._at_work = 0
+        super().register_with_controller()
+        self._event_handles.append(self.listen_event(self._on_ai_event, "vb_auto_ai"))
+        self.log(
+            f"AI {self.kind} ready: {self._limit(False)} requests a day for people "
+            f"({self._store.used(False)} used), {self._limit(True)} for the automation "
+            f"({self._store.used(True)} used), {len(self._store.ideas)} saved ideas",
+            level="INFO",
+        )
+
+    def _fire_register_event(self) -> None:
+        super()._fire_register_event()
+        self._tell_desk()
+
+    def _limit(self, by_itself: bool) -> int:
+        name, default = (
+            ("daily_limit_by_itself", self.DAILY_LIMIT_BY_ITSELF) if by_itself else ("daily_limit", self.DAILY_LIMIT)
+        )
+        value = (self.args or {}).get(name, default)
+        return value if type(value) is int and value >= 0 else default
+
+    # ------------------------------------------------ requests from the panel
+
+    def _on_ai_event(self, event_name: str, data: dict, kwargs: dict) -> None:
+        """``make``, ``stop``, ``keep`` or ``forget``, already checked by the controller."""
+        if data.get("automation_id") != self.name:
+            return
+        action = data.get("action")
+        idea = clean_idea(data.get("idea"))
+        request = str(data.get("request_id") or "")
+        self.log(f"AI {self.kind} event: {action} idea={idea!r} request={request!r}", level="INFO")
+        if action == "make" and idea and request:
+            self.create_task(self._answer(request, idea))
+        elif action == "stop":
+            if self._at_work:
+                self._stopped.add(request)
+        elif action == "keep" and idea:
+            by_itself = data.get("by_itself")
+            if not self._store.keep(idea, by_itself if type(by_itself) is bool else None):
+                self.log(f"No room for another idea: {idea!r}", level="WARNING")
+            self._tell_desk()
+        elif action == "forget" and idea:
+            self._store.forget(idea)
+            self._tell_desk()
+
+    async def _answer(self, request: str, idea: str) -> None:
+        if self._at_work >= self._AT_ONCE:
+            self._tell_result(request, {"status": "failed", "reason": "busy"})
+            return
+        self._at_work += 1
+        try:
+            made = await self.make(idea, stopped=lambda: request in self._stopped)
+            self._tell_result(request, {"status": "ready", **made})
+        except AiStopped:
+            self.log(f"AI {self.kind} for {idea!r} was cancelled", level="INFO")
+        except AiFailed as exc:
+            self.log(f"No AI {self.kind} for {idea!r}: {exc}", level="WARNING")
+            self._tell_result(request, {"status": "failed", "reason": exc.reason})
+        except Exception as exc:
+            self.log(f"AI {self.kind} for {idea!r} failed: {exc!r}", level="ERROR")
+            self._tell_result(request, {"status": "failed", "reason": "down"})
+        finally:
+            self._at_work -= 1
+            self._stopped.discard(request)
+
+    def _tell(self, command: str, payload: dict[str, Any]) -> None:
+        self.fire_event(
+            "vestaboard_controller_command", command=command, payload=json.dumps({"kind": self.kind, **payload})
+        )
+
+    def _tell_result(self, request: str, result: dict[str, Any]) -> None:
+        self._tell("ai_result", {"request_id": request, **result})
+
+    def _tell_desk(self) -> None:
+        """The saved ideas, and how many requests are left for people today."""
+        left = max(0, self._limit(False) - self._store.used(False))
+        self._tell("ai_desk", {"ideas": self._store.ideas, "left": left})
+
+    # --------------------------------------------------- when nobody typed one
+
+    async def pick_topic(self) -> tuple[str, str]:
+        """One of the app's topics or of the saved ideas that run by themselves, and its readings."""
+        ideas = [(idea["text"], []) for idea in self._store.ideas if idea["by_itself"]]
+        topic, entities = random.choice([*self.topics(), *ideas] or [(self.any_topic, [])])
+        if not entities:
+            return topic, ""
+
+        state_cache: dict[str, Optional[str]] = {}
+        for entity in entities:
+            entity_id = entity.get("entity_id", "")
+            if entity_id:
+                state = self.get_state(entity_id)
+                if hasattr(state, "__await__"):  # a coroutine when AppDaemon is asked in one
+                    state = await state
+                state_cache[entity_id] = str(state) if state is not None else None
+        enriched = resolve_entities(entities, state_cache.get)
+        self.log(
+            f"Topic {topic!r} with {[{e.get('entity_id'): e['current_value']} for e in enriched]}", level="INFO"
+        )
+        return topic, "\n".join(
+            f"- {e.get('description', e.get('entity_id', ''))}: {e['current_value']}" for e in enriched
+        )
+
+    # ------------------------------------------------------------- one result
+
+    async def make(
+        self,
+        topic: str,
+        *,
+        data: str = "",
+        by_itself: bool = False,
+        stopped: Callable[[], bool] = lambda: False,
+    ) -> dict:
+        """A new result for *topic*. *data* are readings from the home that it must use."""
+        made = self._ready_or_spare(topic, by_itself) if not data else None
+        if made is None:
+            try:
+                results = await self._paid(topic, data, by_itself, stopped)
+            finally:
+                self._tell_desk()  # the count has changed, also when it came to nothing
+            # What was paid for is kept when somebody cancelled in the meantime.
+            cancelled = stopped()
+            made, spares = results[0], results if cancelled else results[1:]
+            if not data:  # readings change, so their leftovers are out of date at once
+                self._spares.pop(idea_id(topic), None)
+                self._spares[idea_id(topic)] = (date.today(), spares)
+                while len(self._spares) > self._MAX_SPARE_TOPICS:
+                    del self._spares[next(iter(self._spares))]
+            if cancelled:
+                raise AiStopped
+        self._store.remember(topic, made["title"])
+        return made
+
+    def _ready_or_spare(self, topic: str, by_itself: bool) -> Optional[dict]:
+        key = idea_id(topic)
+        drawing = self.ready_made(topic)
+        if drawing is not None:
+            # A person who asks again soon wants another one. The automation never repeats itself.
+            again = (
+                drawing["title"] in self._store.recent(topic) if by_itself
+                else time.monotonic() - self._drawn.get(key, -self._SAME_WISH_S) < self._SAME_WISH_S
+            )
+            if not again:
+                self._drawn[key] = time.monotonic()
+                self.log(f"{topic!r} is a drawing from the library: {drawing['title']!r}", level="INFO")
+                return drawing
+        day, spares = self._spares.get(key, (None, []))
+        if day == date.today() and spares:
+            self.log(f"{topic!r}: one of {len(spares)} results left from the last answer", level="INFO")
+            return spares.pop(0)
+        return None
+
+    async def _paid(self, topic: str, data: str, by_itself: bool, stopped: Callable[[], bool]) -> list[dict]:
+        if not (self.args or {}).get("ai_provider_conf"):
+            raise AiFailed("off")
+        limit = self._limit(by_itself)
+        if self._store.used(by_itself) >= limit:
+            raise AiFailed("limit", f"{limit} requests")
+        ends = time.monotonic() + self.BUDGET_S
+        if any(await self._flagged([topic])):
+            raise AiFailed("unsuitable", "topic")
+        recent = self._store.recent(topic)
+        good: list[dict] = []
+        problems: list[str] = []
+        for number in (1, 2):
+            left = ends - time.monotonic()
+            if stopped():
+                raise AiStopped
+            if number == 1:
+                # Counted before the wait, so a second request cannot slip past the limit.
+                if self._store.used(by_itself) >= limit:
+                    raise AiFailed("limit", f"{limit} requests")
+                self._store.count(by_itself)
+            elif left < self._ROUND_S:
+                break
+            asked = {"topic": topic, "today": f"{date.today():%A, %d %B %Y}"}
+            asked.update({name: value for name, value in (("data", data), ("recent", recent), ("problems", problems)) if value})
+            try:
+                answer = await self.run_in_executor(self._ask, json.dumps(asked, ensure_ascii=False), left)
+            except ExternalDataGenError as exc:
+                if number == 1 and exc.status is not None:
+                    self._store.count(by_itself, -1)  # refused, so it cost nothing
+                raise AiFailed("down", str(exc)[:300]) from exc
+            except ValueError as exc:
+                self._store.count(by_itself, -1)
+                raise AiFailed("off", str(exc)) from exc
+            if answer.get("unsuitable") is True:
+                raise AiFailed("unsuitable", "refused by the model")
+            good, problems = self.read_answer(answer, recent)
+            if problems:
+                self.log(f"AI {self.kind} for {topic!r}, round {number}: {' '.join(problems)}", level="INFO")
+            if good:
+                bad = await self._flagged([self.words_of(result) for result in good])
+                good = [result for result, flagged in zip(good, bad) if not flagged]
+                if not good:
+                    raise AiFailed("unsuitable", "every result")
+                break
+        if not good:
+            raise AiFailed("unfit", " ".join(problems))
+        return await self.best_first(topic, good, ends - time.monotonic())
+
+    def _ask(self, question: str, left_s: float) -> dict[str, Any]:
+        """One paid answer. Runs in a worker thread, because it takes seconds."""
+        from providers.ai_providers.registry import build_simple_text_provider, simple_text_config_from_appdaemon_args
+
+        cfg = simple_text_config_from_appdaemon_args(self.args)
+        provider = build_simple_text_provider(replace(cfg, timeout_s=min(cfg.timeout_s or 60.0, left_s)))
+        answer = provider.generate_from_text(
+            input_text=question, instructions=self.instructions(), response_schema=self.schema
+        )
+        self.log_cost(answer)
+        return answer
+
+    def log_cost(self, answer: dict[str, Any]) -> None:
+        meta = answer.get("_meta") or {}
+        self.log(
+            f"AI {self.kind}: model={meta.get('model')!r} seconds={meta.get('elapsed_s')} "
+            f"tokens={(meta.get('response') or {}).get('usage')}",
+            level="INFO",
+        )
+
+    async def _flagged(self, texts: list[str]) -> list[bool]:
+        """Which texts moderation refuses. No answer from it means no result at all."""
+        if not any(texts):
+            return [False] * len(texts)
+        try:
+            return await self.run_in_executor(self._moderate, texts)
+        except ExternalDataGenError as exc:
+            raise AiFailed("down", str(exc)[:300]) from exc
+        except ValueError as exc:  # no key, or a provider that does not exist
+            raise AiFailed("off", str(exc)) from exc
+
+    def _moderate(self, texts: list[str]) -> list[bool]:
+        from providers.ai_providers.registry import moderation_from_appdaemon_args
+
+        moderation = moderation_from_appdaemon_args(self.args)
+        return moderation.flagged(texts) if moderation else [False] * len(texts)

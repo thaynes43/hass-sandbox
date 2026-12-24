@@ -1,10 +1,10 @@
-"""AI Art Generator automation app — uses LLM to generate pixel art on request."""
+"""AI Art Generator automation app: draws a picture for a wish, a saved one or a topic from a list."""
 
 from __future__ import annotations
 
-import json
-import random
-from typing import Any
+import tempfile
+from dataclasses import replace
+from typing import Any, Optional
 
 import sys
 from pathlib import Path
@@ -15,83 +15,30 @@ import yaml
 
 import hassapi as hass
 
+from providers.ai_providers.multimodal_text_provider import ExternalDataGenError
 from providers.vestaboard.character_encoding import blank_grid
+from providers.vestaboard.render import render_png
 
-from vestaboard_apps._shared.base import VestaboardAutomation
+from vestaboard_apps._shared import ai_pictures
+from vestaboard_apps._shared.ai_maker import AiFailed, AiMaker
+from vestaboard_apps._shared.drawings import drawing_for, load_drawings
 
-_VALID_CODES = set(range(0, 61)) | {63, 64, 65, 66, 67, 68, 69, 70}
-
-_ART_PROMPT_TEMPLATE = """\
-You are a pixel artist creating art for a physical display board with 6 rows \
-and 22 columns. The art must fill the ENTIRE canvas — use ALL 6 rows and \
-spread the design across ALL 22 columns.
-
-Subject: {subject}
-
-## Color codes
-0=blank, 63=red, 64=orange, 65=yellow, 66=green, 67=blue, 68=violet, 69=white, 70=black
-
-## Critical rules
-1. Output EXACTLY 6 rows, each with EXACTLY 22 integer codes.
-2. The design MUST span the full width. Columns 0-21 should all be used. \
-Do NOT leave columns 11-21 blank — that wastes half the display.
-3. The design MUST use all 6 rows. Do not leave rows empty.
-4. Use at least 3 colors for visual interest.
-5. Center the design: equal blank padding on left and right sides.
-
-## Output format
-Return ONLY: {{"grid": [[row0], [row1], [row2], [row3], [row4], [row5]]}}
-
-## Examples of GOOD centered art (uses full canvas)
-
-Star:
-{{"grid": [\
-[0,0,0,0,0,0,0,0,0,0,65,65,0,0,0,0,0,0,0,0,0,0],\
-[0,0,0,0,0,0,0,0,65,65,65,65,65,65,0,0,0,0,0,0,0,0],\
-[0,65,65,65,65,65,65,65,65,65,65,65,65,65,65,65,65,65,65,65,65,0],\
-[0,0,0,65,65,65,65,65,65,65,65,65,65,65,65,65,65,65,65,0,0,0],\
-[0,0,0,0,0,65,65,65,65,65,0,0,65,65,65,65,65,0,0,0,0,0],\
-[0,0,0,0,65,65,65,0,0,0,0,0,0,0,0,65,65,65,0,0,0,0]\
-]}}
-
-Heart:
-{{"grid": [\
-[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\
-[0,0,0,63,63,63,0,0,0,0,0,0,0,0,0,0,63,63,63,0,0,0],\
-[0,0,63,63,63,63,63,63,63,0,0,0,0,63,63,63,63,63,63,63,0,0],\
-[0,0,0,63,63,63,63,63,63,63,63,63,63,63,63,63,63,63,63,0,0,0],\
-[0,0,0,0,0,63,63,63,63,63,63,63,63,63,63,63,63,0,0,0,0,0],\
-[0,0,0,0,0,0,0,0,63,63,63,63,63,63,0,0,0,0,0,0,0,0]\
-]}}
-
-Now create pixel art of: {subject}
-"""
+# What a caller sends that names no subject.
+_NO_SUBJECT = "abstract art"
 
 
-def _validate_grid(grid: Any) -> tuple[bool, str]:
-    if not isinstance(grid, list):
-        return False, f"grid is not a list: {type(grid)}"
-    if len(grid) != 6:
-        return False, f"grid has {len(grid)} rows, expected 6"
-    for i, row in enumerate(grid):
-        if not isinstance(row, list):
-            return False, f"row {i} is not a list: {type(row)}"
-        if len(row) != 22:
-            return False, f"row {i} has {len(row)} columns, expected 22"
-        for j, code in enumerate(row):
-            if not isinstance(code, int) or code not in _VALID_CODES:
-                return False, (
-                    f"row {i} col {j} has invalid code {code!r}; "
-                    f"valid codes are 0-60, 63-70"
-                )
-    return True, ""
+class AiArtGeneratorApp(hass.Hass, AiMaker):
+    """Draws pictures for the board, on demand and at random times when it is enabled.
 
-
-class AiArtGeneratorApp(hass.Hass, VestaboardAutomation):
-    """On-demand automation that generates pixel art via LLM.
-
-    Supports random interval scheduling when enabled with frequency config.
+    ``AiMaker`` runs a request. This class says what a picture is, looks at the ones the
+    AI proposes, and picks the topic when nobody named one.
     """
+
+    kind = "picture"
+    DAILY_LIMIT = 30
+    DAILY_LIMIT_BY_ITSELF = 4
+    schema = ai_pictures.SCHEMA
+    any_topic = "your choice: one cheerful thing that fits the season"
 
     automation_type = "ai_art_generator"
     display_name = "AI Art Generator"
@@ -143,6 +90,7 @@ class AiArtGeneratorApp(hass.Hass, VestaboardAutomation):
     def initialize(self) -> None:
         self._art_bundles_path = (self.args or {}).get("art_prompt_bundles_path")
         self._art_bundles_missing_warned = False
+        self._drawings = load_drawings()
         self.register_with_controller()
         # Do NOT start interval here — wait for config event from controller
 
@@ -227,142 +175,62 @@ class AiArtGeneratorApp(hass.Hass, VestaboardAutomation):
         )
         return valid
 
-    def _pick_art_bundle(self) -> dict | None:
-        """Randomly select an art prompt bundle, or return None if none available."""
-        bundles = self._load_art_bundles()
-        if not bundles:
-            return None
-        return random.choice(bundles)
-
-    async def _build_art_subject(self, bundle: dict) -> str:
-        """Build a subject string from an art bundle, optionally enriched with HA entity data."""
-        subject = bundle.get("subject", "abstract art")
-        entities = bundle.get("entities", [])
-
-        if not entities:
-            self.log(f"Art bundle selected: {subject!r} (no entities)", level="INFO")
-            return subject
-
-        from vestaboard_apps._shared.template_resolver import resolve_entities
-
-        state_cache: dict[str, str] = {}
-        for ent in entities:
-            eid = ent.get("entity_id", "")
-            if eid:
-                state = self.get_state(eid)
-                if hasattr(state, "__await__"):
-                    state = await state
-                state_cache[eid] = str(state) if state is not None else None
-
-        enriched = resolve_entities(entities, lambda eid: state_cache.get(eid))
-
-        data_lines = [
-            f"- {e.get('description', e.get('entity_id', ''))}: {e['current_value']}"
-            for e in enriched
-        ]
-
-        self.log(
-            f"Art bundle selected: {subject!r} | "
-            f"Resolved entities: {[{e.get('entity_id'): e['current_value']} for e in enriched]}",
-            level="INFO",
-        )
-
-        data_section = "\n".join(data_lines)
-        return f"{subject}\n\nContext data:\n{data_section}"
-
     def _on_random_fire(self, kwargs: dict) -> None:
         self._clear_random_interval_handle()  # handle already fired
-        bundle = self._pick_art_bundle()
-        if bundle:
-            self.create_task(self._generate_and_push_from_bundle(bundle))
-        else:
-            self.create_task(self._generate_and_push(subject="abstract art"))
+        self.create_task(self._generate_and_push(by_itself=True))
         self._start_random_interval()
 
-    async def _generate_and_push_from_bundle(self, bundle: dict) -> None:
-        """Generate art from a bundle and push the frame."""
-        subject = await self._build_art_subject(bundle)
-        await self._generate_and_push(subject=subject)
+    def instructions(self) -> str:
+        return ai_pictures.instructions(self._drawings)
 
-    async def generate_frame(self, subject: str = "abstract art", **kwargs) -> list[list[int]]:
-        cfg = self.args or {}
-        ai_provider_conf = cfg.get("ai_provider_conf")
+    def read_answer(self, answer: dict[str, Any], recent: list[str]) -> tuple[list[dict], list[str]]:
+        return ai_pictures.read_answer(answer)
 
-        if not ai_provider_conf:
-            self.log("No ai_provider_conf configured — returning blank grid", level="WARNING")
+    def ready_made(self, topic: str) -> Optional[dict]:
+        drawing = drawing_for(topic, self._drawings)
+        return drawing and {"characters": drawing["characters"], "title": f"{drawing['name']} from the library"}
+
+    async def best_first(self, topic: str, results: list[dict], left_s: float) -> list[dict]:
+        """The pictures as an AI ranks them that sees them the way the family will."""
+        if len(results) < 2 or left_s < 3:
+            return results
+        try:
+            verdict = await self.run_in_executor(self._judge, topic, results, left_s)
+        except (ExternalDataGenError, ValueError) as exc:
+            self.log(f"Nobody judged the pictures for {topic!r}, so the first one is used: {exc}", level="WARNING")
+            return results
+        ranked = ai_pictures.best_first(results, verdict)
+        self.log(f"Pictures for {topic!r}, best first: {[picture['title'] for picture in ranked]}", level="INFO")
+        return ranked
+
+    def _judge(self, topic: str, pictures: list[dict], left_s: float) -> dict[str, Any]:
+        from providers.ai_providers.registry import build_multimodal_text_provider, multimodal_text_config_from_appdaemon_args
+
+        cfg = multimodal_text_config_from_appdaemon_args(self.args)
+        provider = build_multimodal_text_provider(replace(cfg, timeout_s=min(cfg.timeout_s or 60.0, left_s)))
+        with tempfile.NamedTemporaryFile(suffix=".png") as image:
+            image.write(render_png(*(picture["characters"] for picture in pictures)))
+            image.flush()
+            verdict = provider.generate_from_image(
+                input_image_path=image.name,
+                instructions=ai_pictures.judge_question(topic, len(pictures)),
+                expected_keys=["order", "clear"],
+            )
+        self.log_cost(verdict)
+        return verdict
+
+    def topics(self) -> list[tuple[str, list[dict]]]:
+        return [(str(bundle["subject"]), bundle.get("entities") or []) for bundle in self._load_art_bundles()]
+
+    async def generate_frame(self, subject: str = _NO_SUBJECT, by_itself: bool = False, **kwargs) -> list[list[int]]:
+        """A picture of *subject*, or of one of the topics. Blank, which nobody pushes, when there is none."""
+        data = ""
+        if not subject.strip() or subject == _NO_SUBJECT:
+            subject, data = await self.pick_topic()
+        try:
+            made = await self.make(subject, data=data, by_itself=by_itself)
+        except AiFailed as exc:
+            self.log(f"No AI picture of {subject!r}: {exc}", level="WARNING")
             return blank_grid()
-
-        # If no explicit subject was provided, try to pick from bundles
-        if subject == "abstract art":
-            bundle = self._pick_art_bundle()
-            if bundle:
-                subject = await self._build_art_subject(bundle)
-
-        self.log(f"Generating AI pixel art for subject: {subject!r}", level="INFO")
-
-        for attempt in range(1, 3):
-            try:
-                grid = await self._call_ai(ai_provider_conf, subject)
-                ok, err = _validate_grid(grid)
-                if ok:
-                    self.log(f"AI pixel art generated successfully (attempt {attempt})", level="INFO")
-                    return grid
-                self.log(f"Attempt {attempt} grid validation failed: {err}", level="WARNING")
-            except Exception as exc:
-                self.log(f"Attempt {attempt} AI call failed: {exc!r}", level="WARNING")
-
-        self.log("All AI art generation attempts failed — returning blank grid", level="ERROR")
-        return blank_grid()
-
-    async def _call_ai(self, ai_provider_conf: dict[str, Any], subject: str) -> list[list[int]]:
-        from providers.ai_providers.registry import (
-            build_simple_text_provider,
-            simple_text_config_from_appdaemon_args,
-        )
-
-        provider_cfg = simple_text_config_from_appdaemon_args(
-            {"ai_provider_conf": ai_provider_conf}
-        )
-        provider = build_simple_text_provider(provider_cfg)
-
-        prompt = _ART_PROMPT_TEMPLATE.format(subject=subject)
-
-        result = provider.generate_from_text(
-            input_text=f"Create pixel art of: {subject}",
-            instructions=prompt,
-            expected_keys=["grid"],
-        )
-
-        meta = result.get("_meta", {})
-        req_meta = meta.get("request", {})
-        resp_meta = meta.get("response", {})
-        self.log(
-            f"AI art response — model={meta.get('model')!r} "
-            f"max_tokens={req_meta.get('max_completion_tokens')} "
-            f"usage={resp_meta.get('usage')}",
-            level="INFO",
-        )
-        self.log(f"AI art raw content: {resp_meta.get('content_preview')}", level="INFO")
-
-        raw_grid = result.get("grid")
-        if raw_grid is None:
-            raise ValueError("AI response missing 'grid' key")
-
-        if isinstance(raw_grid, str):
-            raw_grid = json.loads(raw_grid)
-
-        grid = [[int(code) for code in row] for row in raw_grid]
-
-        for i, row in enumerate(grid):
-            nonzero = [j for j, v in enumerate(row) if v != 0]
-            if nonzero:
-                self.log(
-                    f"  row {i}: cols {nonzero[0]}-{nonzero[-1]} "
-                    f"left_pad={nonzero[0]} right_pad={21 - nonzero[-1]} "
-                    f"filled={len(nonzero)} → {row}",
-                    level="INFO",
-                )
-            else:
-                self.log(f"  row {i}: empty → {row}", level="INFO")
-
-        return grid
+        self.log(f"AI picture of {subject!r}: {made['title']!r}", level="INFO")
+        return made["characters"]

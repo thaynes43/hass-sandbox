@@ -25,12 +25,27 @@ bundles:
   openai-countdown:
     image_model: gpt-image-2
 
-  openai-pixel-art:
-    multimodal_model: gpt-5.2
-    multimodal_image_detail: auto
-    simple_text_model: gpt-5.2
-    simple_text_max_output_tokens: 1200
-    image_model: gpt-image-1.5
+  # What the Vestaboard writes. The limit is far above a normal answer (about 700
+  # tokens with the thinking), because an answer that is cut off is paid and useless.
+  openai-board-words:
+    simple_text_model: gpt-6.1-terra
+    simple_text_reasoning_effort: low
+    simple_text_max_output_tokens: 2000
+    simple_text_timeout_s: 40
+
+  # What the Vestaboard draws: simple_text designs three pictures in one answer, and
+  # multimodal looks at them and picks. Estimated at 2 cents a request. The output limits
+  # below allow 5 cents, and 9.4 when nothing fit and the app has to ask a second time.
+  openai-board-pictures:
+    simple_text_model: gpt-6.1-terra
+    simple_text_reasoning_effort: medium
+    simple_text_max_output_tokens: 8000
+    simple_text_timeout_s: 60
+    multimodal_model: gpt-6.1-terra
+    multimodal_reasoning_effort: low
+    multimodal_max_output_tokens: 1000
+    multimodal_image_detail: high
+    multimodal_timeout_s: 20
 
   openai-budget:
     multimodal_model: gpt-5.2

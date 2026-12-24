@@ -51,6 +51,7 @@ class GeminiSimpleTextProvider(SimpleTextProvider):
         input_text: str,
         instructions: str,
         expected_keys: Optional[list[str]] = None,
+        response_schema: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         if not str(instructions or "").strip():
             raise ExternalDataGenError("instructions is required")
@@ -85,7 +86,12 @@ class GeminiSimpleTextProvider(SimpleTextProvider):
                 "maxOutputTokens": int(self._config.max_output_tokens),
             },
         }
-        if expected_keys:
+        if response_schema:
+            prompt = instructions.strip()
+            body["systemInstruction"] = {"parts": [{"text": prompt}]}
+            body["contents"] = [{"parts": [{"text": str(input_text or "")}]}]
+            body["generationConfig"]["responseJsonSchema"] = response_schema
+        elif expected_keys:
             body["generationConfig"]["responseSchema"] = build_response_schema(expected_keys)
 
         url = f"{self._config.base_url.rstrip('/')}/models/{self._config.model}:generateContent"
@@ -114,7 +120,8 @@ class GeminiSimpleTextProvider(SimpleTextProvider):
                 pass
             safe_log_preview("gemini simple_text response_error", detail)
             raise ExternalDataGenError(
-                f"gemini http error: {e.code} {e.reason}; {detail}"
+                f"gemini http error: {e.code} {e.reason}; {detail}",
+                status=e.code,
             ) from e
         except Exception as e:
             raise ExternalDataGenError(f"gemini request failed: {e!r}") from e
@@ -150,6 +157,6 @@ class GeminiSimpleTextProvider(SimpleTextProvider):
                 "prompt": prompt,
                 "input_text": str(input_text or ""),
             },
-            "response": {"content": content},
+            "response": {"content": content, "usage": payload.get("usageMetadata")},
         }
         return obj

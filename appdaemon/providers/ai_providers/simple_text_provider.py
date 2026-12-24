@@ -34,9 +34,16 @@ class SimpleTextProvider(Protocol):
         input_text: str,
         instructions: str,
         expected_keys: Optional[list[str]] = None,
+        response_schema: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Generate structured data from text input.
         Returns a dict with requested keys plus _meta.
+
+        ``response_schema`` is a JSON schema that the answer must follow. With it the
+        instructions and the input are kept apart, so that text somebody typed cannot
+        pass for an instruction. Write it for OpenAI's strict mode, the narrowest of
+        the three: an object at the top, every property required, and
+        ``additionalProperties: false``.
         """
         raise NotImplementedError

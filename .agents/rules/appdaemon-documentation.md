@@ -72,9 +72,9 @@ Update this map when adding new apps, providers, or docs. Agents creating new ap
 | `calendar_clock` | `appdaemon/apps/vestaboard_apps/automations/calendar_clock/README.md` | Calendar grid + clock display, updated every 60 seconds |
 | `calendar_summary` | `appdaemon/apps/vestaboard_apps/automations/calendar_summary/README.md` | Upcoming HA calendar events with countdown (multi-instance) |
 | `messages_from_library` | `appdaemon/apps/vestaboard_apps/automations/messages_from_library/README.md` | Random messages from frame library with curated fallback |
-| `art_from_library` | `appdaemon/apps/vestaboard_apps/automations/art_from_library/README.md` | Random pixel art from bundled art_library.json |
-| `ai_art_generator` | `appdaemon/apps/vestaboard_apps/automations/ai_art_generator/README.md` | LLM-generated pixel art with grid validation and retry |
-| `ai_message_generator` | `appdaemon/apps/vestaboard_apps/automations/ai_message_generator/README.md` | LLM-generated witty messages with curated fallback |
+| `art_from_library` | `appdaemon/apps/vestaboard_apps/automations/art_from_library/README.md` | Random drawing from the bundled art_library.json, by season |
+| `ai_art_generator` | `appdaemon/apps/vestaboard_apps/automations/ai_art_generator/README.md` | Pictures from a wish: a bundled drawing, or three AI designs of which a second look picks the best |
+| `ai_message_generator` | `appdaemon/apps/vestaboard_apps/automations/ai_message_generator/README.md` | Messages from an idea, a saved one or readings, laid out and checked before anybody sees them |
 | `weather_schedule` | `appdaemon/apps/vestaboard_apps/automations/weather_schedule/README.md` | Weather summary displayed on a daily schedule |
 | `health_checks` | `appdaemon/apps/health_checks/README.md` | System health monitoring: controller + network protocol checkers + dashboard cards |
 | `media_dashboard_app` | `appdaemon/apps/media_dashboard_app/README.md` | Media dashboard: Plex new arrivals, in-theaters, coming-soon with showtimes and thumbs up/down |
@@ -179,6 +179,8 @@ vestaboard_controller (vestaboard_apps/vestaboard_controller)
        ├─ ai_message_generator      fires register_automation + push_automation_frame + update_next_fire_time
        └─ weather_schedule          fires register_automation + push_automation_frame
   └─ fires vestaboard_controller_ready on startup (automations re-register automatically)
+  └─ fires vb_auto_ai to ai_art_generator and ai_message_generator (both on _shared/ai_maker.AiMaker), which
+  |    answer with ai_result and ai_desk; published as ai_studio for the wall panel
   └─ vestaboard_configuration (reads status sensor, forwards card commands via vestaboard_controller_command event)
 
 media_dashboard_app (standalone — fetches from Tautulli, TMDb, SerpApi; publishes sensors for compact and detail Lovelace cards)

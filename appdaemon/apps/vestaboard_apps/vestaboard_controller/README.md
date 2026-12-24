@@ -316,7 +316,7 @@ When an automation registers, the controller creates a `RemoteAutomationProxy` o
 | Entity | Type | Purpose |
 |--------|------|---------|
 | `script.vestaboard_controller_relay` | Script | Relay for card/automation commands; fires `vestaboard_controller_command` event |
-| `sensor.vestaboard_controller_status` | Sensor (via `set_state`) | Publishes queue state, automation list, displayed frame, and AI art preview |
+| `sensor.vestaboard_controller_status` | Sensor (via `set_state`) | Publishes queue state, automation list, displayed frame, AI art preview, and the AI desk (`ai_studio`) |
 
 ## Supported commands (via relay script or direct event)
 
@@ -338,6 +338,8 @@ When an automation registers, the controller creates a `RemoteAutomationProxy` o
 | `generate_ai_art_preview` | `subject` | Generate AI art and store as preview without pushing to board |
 | `clear_ai_art_preview` | — | Clear the AI art preview from status |
 | `generate_ai_message` | `override_ttl` | On-demand AI-generated message |
+| `ai_make`, `ai_stop`, `ai_keep_idea`, `ai_forget_idea` | see [The AI desk](#the-ai-desk) | Requests and saved ideas of the wall panel |
+| `ai_result`, `ai_desk` | `kind`, and the result or the ideas | What an AI app answers (fired by the AI apps) |
 | `preview_automation` | `automation_id` | Fire a generate event to any registered automation by ID for instant preview |
 
 ## Events fired by the controller
@@ -348,6 +350,33 @@ When an automation registers, the controller creates a `RemoteAutomationProxy` o
 | `vb_auto_config (with automation_id in data)` | `config` (dict) | Config update pushed to a specific automation |
 | `vb_auto_enabled (with automation_id in data)` | `enabled` (bool) | Enable/disable signal pushed to a specific automation |
 | `vb_auto_generate (with automation_id in data)` | `generate_kwargs` (dict), `preview_only` (bool) | On-demand generate request to a specific automation |
+| `vb_auto_ai (with automation_id in data)` | `action` (`make`, `stop`, `keep`, `forget`), `idea`, `request_id`, `by_itself` | A checked request of the AI desk for an AI app |
+
+## The AI desk
+
+People see what the AI made before it goes to the board. `ai_make` with a `kind` (`message` or `picture`), an `idea` (up to 120 characters) and a `request_id` of the caller's choice starts a request. `ai_studio`, a JSON text in the status sensor, shows how it goes. Nothing on the desk ever reaches the board by itself: the caller sends a result with `push_frame`.
+
+```json
+{
+  "message": {
+    "ideas": [{"id": "...", "text": "Random Die Hard quote", "by_itself": false}],
+    "left": 59,
+    "requests": [{
+      "request_id": "...", "idea": "...", "status": "ready", "asked_at": 1798000000.0,
+      "text": "WELCOME TO THE\nPARTY, PAL!", "border": "red", "from": "John McClane, Die Hard",
+      "title": "...", "characters": [[63, 63]]
+    }]
+  },
+  "picture": {"ideas": [], "left": 30, "requests": []}
+}
+```
+
+- `status` is `working`, `ready` or `failed`. A failure has a `reason`, listed in the README of the AI Message Generator. A request without an answer fails after 80 seconds.
+- The last four requests of each kind are kept, newest first, so two displays can each wait for their own.
+- A second `ai_make` with a known `request_id`, or with an idea that is being worked on, is the same tap twice. It starts nothing and costs nothing.
+- `ai_stop` removes a request. What was paid for is kept by the app for the next time.
+- `ai_keep_idea` saves an idea. The schedule uses it only after somebody sent it with `by_itself: true`.
+- `left` is how many paid requests people have left today.
 
 ## Template resolution
 

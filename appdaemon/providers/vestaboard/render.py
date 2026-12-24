@@ -20,9 +20,11 @@ CELL_W = 24
 CELL_H = 41
 _GAP_X = 4
 _GAP_Y = 8
+_BETWEEN = 24  # the light band between two frames
 
 BOARD = (16, 17, 18)
 FLAP = (35, 36, 38)
+PAPER = (200, 200, 200)
 TILE_COLORS: dict[int, tuple[int, int, int]] = {
     63: (218, 41, 28),
     64: (250, 116, 0),
@@ -45,22 +47,26 @@ def _row_pixels(row: list[int], inside: bool) -> bytes:
         half = _GAP_X // 2
         if 0 < code < 63:
             bar = (CELL_W - _GAP_X) // 3
-            tile = bytes(FLAP) * bar + bytes((200, 200, 200)) * (CELL_W - _GAP_X - 2 * bar) + bytes(FLAP) * bar
+            tile = bytes(FLAP) * bar + bytes(PAPER) * (CELL_W - _GAP_X - 2 * bar) + bytes(FLAP) * bar
         else:
             tile = bytes(color) * (CELL_W - _GAP_X)
         line += bytes(BOARD) * half + tile + bytes(BOARD) * half
     return bytes(line)
 
 
-def render_png(grid: list[list[int]]) -> bytes:
-    """The frame as an RGB PNG of 528 by 246 pixels."""
-    width, height = COLS * CELL_W, ROWS * CELL_H
+def render_png(*grids: list[list[int]]) -> bytes:
+    """The frames below each other, as an RGB PNG. One frame is 528 by 246 pixels."""
+    width = COLS * CELL_W
+    height = len(grids) * ROWS * CELL_H + (len(grids) - 1) * _BETWEEN
     raw = bytearray()
-    for row in grid:
-        gap = b"\x00" + _row_pixels(row, inside=False)
-        tiles = b"\x00" + _row_pixels(row, inside=True)
-        half = _GAP_Y // 2
-        raw += gap * half + tiles * (CELL_H - _GAP_Y) + gap * half
+    for number, grid in enumerate(grids):
+        if number:
+            raw += (b"\x00" + bytes(PAPER) * width) * _BETWEEN
+        for row in grid:
+            gap = b"\x00" + _row_pixels(row, inside=False)
+            tiles = b"\x00" + _row_pixels(row, inside=True)
+            half = _GAP_Y // 2
+            raw += gap * half + tiles * (CELL_H - _GAP_Y) + gap * half
 
     def chunk(kind: bytes, data: bytes) -> bytes:
         body = kind + data

@@ -60,6 +60,7 @@ from .openai.openai_simple_text_provider import (
     OpenAISimpleTextConfig,
     OpenAISimpleTextProvider,
 )
+from .openai.openai_moderation import OpenAIModeration, OpenAIModerationConfig
 from .gemini.gemini_simple_text_provider import (
     GeminiSimpleTextConfig,
     GeminiSimpleTextProvider,
@@ -236,6 +237,7 @@ class MultimodalTextProviderConfig:
     timeout_s: Optional[float] = None
     max_output_tokens: Optional[int] = None
     image_detail: Optional[str] = None
+    reasoning_effort: Optional[str] = None  # OpenAI only
 
 
 def build_multimodal_text_provider(cfg: MultimodalTextProviderConfig) -> MultimodalTextProvider:
@@ -252,6 +254,7 @@ def build_multimodal_text_provider(cfg: MultimodalTextProviderConfig) -> Multimo
                 timeout_s=float(cfg.timeout_s or 60.0),
                 max_output_tokens=int(cfg.max_output_tokens or 300),
                 image_detail=str(cfg.image_detail or "low"),
+                reasoning_effort=cfg.reasoning_effort,
             )
         )
 
@@ -315,6 +318,7 @@ def multimodal_text_config_from_appdaemon_args(args: dict[str, Any]) -> Multimod
         timeout_s=timeout_s,
         max_output_tokens=max_output_tokens,
         image_detail=image_detail,
+        reasoning_effort=flat.get("reasoning_effort"),
     )
 
 
@@ -328,6 +332,7 @@ class SimpleTextProviderConfig:
     model: Optional[str] = None
     timeout_s: Optional[float] = None
     max_output_tokens: Optional[int] = None
+    reasoning_effort: Optional[str] = None  # OpenAI only
 
 
 def build_simple_text_provider(cfg: SimpleTextProviderConfig) -> SimpleTextProvider:
@@ -343,6 +348,7 @@ def build_simple_text_provider(cfg: SimpleTextProviderConfig) -> SimpleTextProvi
                 model=model,
                 timeout_s=float(cfg.timeout_s or 60.0),
                 max_output_tokens=int(cfg.max_output_tokens or 300),
+                reasoning_effort=cfg.reasoning_effort,
             )
         )
 
@@ -399,6 +405,25 @@ def simple_text_config_from_appdaemon_args(args: dict[str, Any]) -> SimpleTextPr
         model=flat.get("model"),
         timeout_s=timeout_s,
         max_output_tokens=max_output_tokens,
+        reasoning_effort=flat.get("reasoning_effort"),
+    )
+
+
+# --- Moderation ---
+
+def moderation_from_appdaemon_args(args: dict[str, Any]) -> Optional[OpenAIModeration]:
+    """The moderation service that goes with the app's simple_text provider.
+
+    None when that provider has none. OpenAI's is free and uses the same key.
+    """
+    cfg = simple_text_config_from_appdaemon_args(args)
+    if cfg.provider != SimpleTextProviderName.OPENAI:
+        return None
+    return OpenAIModeration(
+        OpenAIModerationConfig(
+            api_key=_require_api_key("openai", cfg.api_key),
+            base_url=str(cfg.base_url or "https://api.openai.com"),
+        )
     )
 
 

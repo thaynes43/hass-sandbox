@@ -1,31 +1,55 @@
 # AI Art Generator
 
-Vestaboard automation that uses an LLM to generate pixel art for a given subject and display it on the board. Validates the 6×22 grid output and retries once on validation failure.
+Vestaboard automation that draws pictures for the board: for a wish somebody typed, for a saved one, or for a topic from a list. It draws when somebody asks, and at random times when it is enabled.
 
 ## How it works
 
-1. On `initialize()`, registers with the controller by firing a `vestaboard_controller_command` event with `command="register_automation"` — no direct `get_app()` call is needed.
-2. Listens for the `vestaboard_controller_ready` event so it automatically re-registers if the controller restarts.
-3. After registration, the controller fires back the persisted UI config via a `vb_auto_config` event. `on_config_updated()` handles this event and, if `enabled` is `true`, schedules a random interval timer between `frequency_min_minutes` and `frequency_max_minutes`. The interval is **not** started during `initialize()` — it only starts once the controller delivers the config. When the timer fires:
-   - If `art_prompt_bundles_path` is configured and the file contains valid bundles, randomly picks one. If the bundle has `entities`, resolves their HA state values and includes them as context data in the subject.
-   - Otherwise, generates art for the default subject `"abstract art"`.
-4. `generate_frame(subject=...)` is the public entry point:
-   - If called with the default subject `"abstract art"` (i.e. no explicit subject was given), it first attempts to pick a bundle from `art_prompt_bundles_path`. If a bundle is found, it is used as the subject instead of `"abstract art"`. This means on-demand requests without an explicit subject also benefit from the bundles file when it is configured.
-   - Builds a structured prompt instructing the LLM to output a JSON `{"grid": [[...], ...]}` with exactly 6 rows × 22 columns using valid Vestaboard codes (0–60, 63–70).
-   - Calls `build_simple_text_provider()` from the AI provider registry using `ai_provider_conf.simple_text`.
-   - Parses and validates the returned grid. Invalid codes are codes outside `0–60` and `63–70`.
-   - Retries once if the first attempt produces an invalid grid.
-   - Returns a blank grid if both attempts fail.
-5. The frame is pushed to the controller by firing a `vestaboard_controller_command` event with `command="push_automation_frame"`.
-6. On-demand generation via the controller's `generate_ai_art` command fires a `vb_auto_generate (with automation_id in data)` event with a user-specified subject.
-7. Preview mode via the controller's `generate_ai_art_preview` command fires a `vb_auto_generate (with automation_id in data)` event with `preview_only=True`. The automation generates the art and fires back a `vestaboard_controller_command` event with `command="push_ai_art_preview_result"` — the result is stored in the controller status without being pushed to the board, so the card can show it for review before saving or pushing.
+1. `initialize()` registers with the controller by event, and again whenever `vestaboard_controller_ready` says that the controller restarted. The timer starts when the controller sends the stored settings back.
+2. When the timer fires, the app picks one topic at random: an entry of `art_prompt_bundles_path`, or a saved idea that somebody has switched to run by itself. Without either it leaves the choice to the model.
+3. A topic with entities gets their values at that moment.
+4. The result goes to the controller as `push_automation_frame`, and the next time is scheduled.
+
+The model writes a picture as six rows of 22 letters (`.ROYGBVW`), because it can line up letters and never could line up number codes. What it is told is in `vestaboard_apps/_shared/ai_pictures.py`: a flap is 1.7 times as tall as wide, one large subject, silhouette first, and four of the hand-made drawings as examples. It designs three pictures in one answer. They are rendered the way the board shows them (`providers/vestaboard/render.py`), and a second, small request looks at that image, puts the best first and drops those a child would not know. When that request fails, the first picture is used.
+
+## A request
+
+`AiMaker` (`vestaboard_apps/_shared/ai_maker.py`) runs it for both AI apps, the cheapest way first:
+
+1. **A drawing from the library** (`art_from_library/art_library.json`), when it is all of what was asked for: "a cat" or "draw me a kitty", but not "a cat on a boat". Asking again within half an hour means another one, so the AI draws it. The schedule shows such a drawing once for each topic.
+2. **What is left** of an earlier answer about the same topic, on the same day. A paid answer brings up to three pictures, so "another one" is mostly free and immediate. Results made from readings of the home are never kept.
+3. **A paid request**, when today's limit allows it. The typed topic goes through OpenAI's moderation (free) before, and it reaches the model as data in its own role, never among the instructions. The answer has to follow a JSON schema. Each row must have 22 of the letters. When nothing in it can be used, the app asks once more and says what was wrong.
+
+Nothing stands in for a result that did not come. The request ends with one of these reasons, and the board stays as it is:
+
+| Reason | Meaning |
+|---|---|
+| `limit` | Today's limit is used up |
+| `unsuitable` | Moderation or the model refused the topic, or every result |
+| `unfit` | Two answers held nothing that fits the board |
+| `down` | No answer from the AI |
+| `off` | No AI is set up, or its key is missing |
+| `busy` | Two other requests are under way |
+
+A request takes 70 seconds at most. AppDaemon goes on working meanwhile, because the calls run in a worker thread.
+
+### Who can ask
+
+| From | Command | Result |
+|---|---|---|
+| The wall panel | `ai_make`, `ai_stop`, `ai_keep_idea`, `ai_forget_idea` | Waits in `ai_studio` until somebody sends it. See the controller's README |
+| The Lovelace card | `generate_art` | Waits in `ai_art_preview`. A blank picture means that there is none |
+| The schedule | none | Goes to the board. Counts toward the automation's own share |
+
+### Cost
+
+`daily_limit` and `daily_limit_by_itself` count paid requests of one day, for people and for the schedule. They are separate, so the schedule cannot use up what a child may ask for. A request that OpenAI refuses (an HTTP error) is not counted. A timeout is, because nobody knows whether it was billed. Every paid answer is logged with its model, seconds and tokens.
 
 ## Architecture
 
 ```
 AiArtGeneratorApp
   → fire_event("vestaboard_controller_command", command="register_automation")
-  → run_in(random delay) → _pick_art_bundle() → generate_frame(subject=...)
+  → run_in(random delay) → generate_frame() → pick_topic()
   → fire_event("vestaboard_controller_command", command="update_next_fire_time")
   → fire_event("vestaboard_controller_command", command="push_automation_frame")
   → VestaboardControllerApp handles push → FrameQueue → VestaboardClient
@@ -47,9 +71,10 @@ Preview mode:
 
 ## Dependencies
 
-- `providers.ai_providers.registry` — builds `SimpleTextProvider` from capability bundle config
-- `providers.vestaboard.character_encoding` — `blank_grid`
-- `vestaboard_apps._shared.base.VestaboardAutomation` — controller registration and frame push API
+- `providers.ai_providers.registry` — the model that draws, the one that looks, and moderation
+- `providers.vestaboard` — letters to a grid, and a grid to an image
+- `vestaboard_apps._shared.ai_maker.AiMaker` — the request, on top of `VestaboardAutomation`
+- `vestaboard_apps._shared.ai_pictures`, `drawings`, `ai_store` — instructions and checks; the library; ideas, latest results and count
 - `vestaboard_apps._shared.template_resolver` — `resolve_entities()` for art bundle entity resolution
 
 ## Self-provisioned entities
@@ -64,8 +89,11 @@ None. The controller provisions all shared entities.
 |-----|----------|---------|-------------|
 | `module` | Yes | — | `vestaboard_apps.automations.ai_art_generator.ai_art_generator_app` |
 | `class` | Yes | — | `AiArtGeneratorApp` |
-| `ai_provider_conf` | Yes | — | AI provider capability bundle config. Must include a `simple_text` bundle name |
-| `art_prompt_bundles_path` | No | — | Absolute path to a YAML file containing art prompt bundles. The file is re-read on every fire (no caching). If omitted or the file is missing, falls back to `"abstract art"` as the default subject |
+| `ai_provider_conf` | Yes | — | AI provider capability bundle config. `simple_text` draws, `multimodal` looks at the pictures. Its OpenAI key also serves moderation |
+| `art_prompt_bundles_path` | No | — | Absolute path to a YAML file containing art prompt bundles. The file is re-read on every fire (no caching). If omitted or the file is missing, only saved ideas are used, and without those the model chooses |
+| `ai_state_path` | No | — | JSON file for the saved ideas, the latest results for each topic, and today's count. Without it they are lost at a restart. A file that cannot be read is never written over |
+| `daily_limit` | No | `30` | Paid requests a day for people |
+| `daily_limit_by_itself` | No | `4` | Paid requests a day for the schedule |
 
 ### UI-editable config (stored in controller's `automation_config_path`)
 
@@ -98,11 +126,10 @@ The bundles file is a YAML list. Each entry is a "bundle" that provides a subjec
 **Hot-reload behavior:** The file is read fresh on every fire. You can edit it at any time — changes take effect on the next fire without restarting AppDaemon.
 
 **Error handling:**
-- If the file doesn't exist, a WARNING is logged once and the app falls back to `"abstract art"`.
-- If the file can't be parsed, a WARNING is logged and the app falls back.
+- If the file doesn't exist or can't be parsed, a WARNING is logged and the app goes on without it.
 - Individual malformed entries (missing `subject` key, not a dict) are skipped with a WARNING; valid entries in the same file still work.
 
-**How entity context works:** When a bundle has `entities`, the app resolves their current HA state values and appends them as context data to the subject string. The LLM then uses this context to create more relevant art (e.g., sunny weather → warm colors, rainy → cool colors).
+**How entity context works:** When a bundle has `entities`, the app resolves their current HA state values and hands them to the model beside the topic. The LLM then uses this context to create more relevant art (e.g., sunny weather → warm colors, rainy → cool colors).
 
 **Paths:**
 - Dev: `/mnt/cephfs-hdd/misc/hass-media/vestaboard/art-prompt-bundles.yaml`
@@ -118,34 +145,21 @@ art_generated_by_ai:
   class: AiArtGeneratorApp
   disable: true
   ai_provider_conf:
-    simple_text: openai-pixel-art
+    simple_text: openai-board-pictures
+    multimodal: openai-board-pictures
   art_prompt_bundles_path: /media/vestaboard/art-prompt-bundles.yaml
+  ai_state_path: /media/vestaboard/ai-pictures.json
 ```
-
-## Valid Vestaboard codes
-
-| Code | Meaning |
-|------|---------|
-| `0` | Blank (black background) |
-| `1–26` | Letters A–Z |
-| `27–36` | Digits 1–9, 0 |
-| `37–60` | Punctuation and special characters |
-| `63` | Red tile |
-| `64` | Orange tile |
-| `65` | Yellow tile |
-| `66` | Green tile |
-| `67` | Blue tile |
-| `68` | Violet tile |
-| `69` | White tile |
-| `70` | Black tile |
-
-Codes `61–62` are not valid and will cause validation failure.
 
 ## Manual setup required
 
-- An AI provider must be configured in `providers/ai_providers/model_settings/` with a bundle name matching `ai_provider_conf.simple_text` (e.g. `openai-pixel-art`).
-- The corresponding API key env var (e.g. `OPENAI_API_KEY`) must be available in the runtime environment.
-- The art prompt bundles file must be placed at the configured `art_prompt_bundles_path`. If absent, the app gracefully falls back to generating abstract art.
+- An AI provider must be configured in `providers/ai_providers/model_settings/` with a bundle name matching `ai_provider_conf.simple_text` (e.g. `openai-board-pictures`).
+- The corresponding API key env var (`OPENAPI_TOKEN` for OpenAI) must be available in the runtime environment.
+- The art prompt bundles file must be placed at the configured `art_prompt_bundles_path`. It may be absent.
+
+## Choosing the model
+
+`appdaemon/tests/integration-tests/test_vestaboard_ai_comparison.py` asks several models for the same twelve messages and pictures, and writes one page with the results, cost and time side by side. It is paid, so it is off unless `RUN_VESTABOARD_AI_COMPARISON=1`, and it stops at a dollar limit. The bundles were chosen from published prices. The comparison has not been run yet.
 
 ## Upstream/downstream dependencies
 
