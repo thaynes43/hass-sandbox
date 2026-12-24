@@ -8,9 +8,9 @@ Vestaboard automation that randomly selects a saved message from the frame libra
 2. Listens for the `vestaboard_controller_ready` event so it automatically re-registers if the controller restarts.
 3. The controller fires back a `vb_auto_config` event containing the persisted config (including `enabled`, frequencies, etc.). Only when that event arrives and `enabled` is `true` does the app schedule a random interval timer between `frequency_min_minutes` and `frequency_max_minutes`. The interval is never started at `initialize()` — the comment in that method reads "Do NOT start interval here — wait for config event from controller".
 4. When the timer fires, calls `generate_frame()`:
-   - Loads the `FrameLibrary` from disk (lazy — loaded once on first use).
+   - Reads the frame library file again, so a message that was just saved, changed or deleted counts at once. It only reads: the configuration app owns the file and its backup. If the file is missing, unreadable or half written, the last good list stays and a warning is logged.
    - Filters for frames with `category="message"` and `rating >= min_stars`.
-   - Picks one at random and returns its stored `characters` grid.
+   - Picks one at random and returns its stored `characters` grid. A message with live values goes out with its `template` and `refresh_interval_minutes` as well (`live_fields()`), so the controller fills the values in.
    - If no qualifying library frames exist, picks from the built-in fallback message list and renders it with a randomly colored border.
 5. The frame is pushed to the controller by firing a `vestaboard_controller_command` event with `command="push_automation_frame"`, then the next random interval is scheduled.
 6. The automation can also be triggered on-demand via the controller's `generate_random_message` command, which fires a `vb_auto_generate (with automation_id in data)` event back to this app.
