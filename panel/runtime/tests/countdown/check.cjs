@@ -149,9 +149,80 @@ async function deletions(browser, bundle) {
   console.log('Locked countdowns were deleted by touch, each after its confirmation, and none could be opened')
 }
 
+/**
+ * The title, its second line and the time stand where the household put them, and move only as far as they must to
+ * be whole inside the card. A title of more lines than the card can hold gets smaller letters.
+ */
+async function words(browser, bundle) {
+  const page = await browser.newPage({ offline: true })
+  const faults = []
+  page.on('pageerror', error => faults.push(error.message))
+  await page.addStyleTag({ content: 'body { margin: 0; }' + bundle.css })
+  await page.addScriptTag({ content: bundle.js })
+  const long = 'The whole family drives to the snowy mountains and stays there for the holidays!'
+  const titles = [['Trip'], ['Winter trip to the snowy mountains'], ['Winter trip to the snowy mountains', 'With everyone'], [long, 'With everyone'],
+    // The editor takes no more than 255 characters for each.
+    [Array(4).fill(long).join(' ').slice(0, 255), Array(4).fill(long).join(' ').slice(0, 255)], ['Donaudampfschifffahrtsgesellschaftskapitaen']]
+  let moved = 0, stayed = 0, smaller = 0
+  // Home at both sizes, and the editor's preview.
+  for (const [width, height] of [[459, 269], [306, 136], [806, 471]]) {
+    const unit = Math.min(width / 440, height / 247.5)
+    for (const [title, subtitle] of titles) for (const titleSize of [10, 24, 40]) for (const at of [0, 8, 50, 92, 100, undefined]) for (const size of [20, 80]) {
+      const style = { size, titleSize, color: '#ffd24a', position: at ?? 70, ...(at !== undefined && { titlePosition: at }), shadow: true }
+      const seen = await page.evaluate(async ([row, box]) => {
+        window.show(row, box)
+        await new Promise(done => setTimeout(done))
+        const home = document.querySelector('.words').getBoundingClientRect()
+        const of = selector => {
+          const node = document.querySelector(selector), range = document.createRange()
+          const { top, height } = node.getBoundingClientRect()
+          range.selectNodeContents(node)
+          const letters = [...range.getClientRects()].filter(rect => rect.width)
+          return {
+            top: top - home.top, height, font: parseFloat(getComputedStyle(node).fontSize),
+            out: Math.max(...letters.flatMap(rect => [home.top - rect.top, rect.bottom - home.bottom, home.left - rect.left, rect.right - home.right])),
+          }
+        }
+        return { title: of('.scene-title'), time: of('.scene-left') }
+      }, [{ title, subtitle, text: '160D 2H 1M', style }, [width, height]])
+      const label = JSON.stringify([width, title, titleSize, at, size, seen])
+      // These are the boxes of the lines. Capitals and figures begin and end .2 em inside them, so nothing is cut here.
+      assert.ok(seen.title.out <= .05 * seen.title.font + 1.5, 'the title is whole: ' + label)
+      assert.ok(seen.time.out <= .2 * seen.time.font, 'the time is whole: ' + label)
+      const full = Math.max(13, titleSize * unit)
+      if (seen.title.font < full - .1) {
+        smaller++
+        assert.ok(title.length > 45, 'a title of one or two lines keeps its size: ' + label)
+      } else if (at === undefined) assert.ok(Math.abs(seen.title.top - 14 * unit) < 1, 'without a saved place it is at the top: ' + label)
+      // The wall card's own rule: the place is the middle of a block with 14 above the words and 10 below.
+      const wanted = at === undefined ? 14 * unit : at / 100 * height - seen.title.height / 2 + 2 * unit
+      if (wanted > 0 && wanted + seen.title.height < height) {
+        stayed++
+        assert.ok(Math.abs(seen.title.top - wanted) < 1, 'where it fits it stays: ' + label)
+      } else moved++
+      const time = style.position / 100 * height - seen.time.height / 2
+      if (time > 0 && time + seen.time.height < height - 12) assert.ok(Math.abs(seen.time.top - time) < 1, 'the time stays where it fits: ' + label)
+    }
+  }
+  assert.ok(moved > 50 && stayed > 50 && smaller > 5, JSON.stringify({ moved, stayed, smaller }))
+  // A shorter title gets its full size back.
+  const font = () => page.locator('.scene-title').evaluate(node => parseFloat(getComputedStyle(node).fontSize))
+  const style = { size: 50, titleSize: 40, color: '#ffd24a', position: 70, titlePosition: 8, shadow: true }
+  const show = title => page.evaluate(([row, box]) => window.show(row, box), [{ title, text: '3D', style }, [459, 269]])
+  await show(long)
+  await page.waitForFunction(() => parseFloat(getComputedStyle(document.querySelector('.scene-title')).fontSize) < 40)
+  await show('Trip')
+  await page.waitForFunction(() => parseFloat(getComputedStyle(document.querySelector('.scene-title')).fontSize) > 41)
+  assert.ok(await font() > 41)
+  assert.deepEqual(faults, [])
+  await page.close()
+  console.log(`Countdown words are whole at three card sizes: ${stayed} titles stay where they were put, ${moved} move into the card, ${smaller} get smaller letters`)
+}
+
 async function run() {
   const bundle = await script('countdown/driver.ts')
   const own = await script('countdown/settings-driver.ts')
+  const caption = await script('countdown/words-driver.ts')
   const browser = await chromium.launch({ args: ['--disable-background-networking', '--mute-audio'] })
   const peer = spawn(process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python', ['panel/runtime/tests/countdown/peer.py'], {
     env: { PYTHONPATH: 'panel/gateway:panel/features/countdown', PATH: process.env.PATH },
@@ -167,6 +238,7 @@ async function run() {
       return JSON.parse(value)
     })
     await deletions(browser, own)
+    await words(browser, caption)
   } finally {
     peer.stdin.end()
     await browser.close()
