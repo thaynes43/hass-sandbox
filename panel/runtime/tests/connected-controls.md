@@ -30,8 +30,11 @@ of Home, on every entry of the dock, on "Close", beside a device's sheet, on a l
 keys that somebody presses quickly on purpose: only those get both taps. In lists whose rows go with
 the tap, ringing timers and waiting repairs, the next row may not take the second one, and a film's
 "Dismiss" may not answer its own question. After a double tap that
-opens or closes something, the very next tap on another key has to count. All of it runs at
-1280×720 and 1920×1080, six displays side by side (`double-tap.cjs`). Without a name the script runs every part in turn.
+opens or closes something, the very next tap on another key has to count (`double-tap.cjs`).
+Then it taps the arrows of the countdowns, the calendar and the films on Home again and again at
+one place, 500 and 200 ms apart. Each stays under the finger. A tap on the rim of a card opens
+its sheet (`arrows-stand.cjs`). All of it runs at 1280×720 and 1920×1080, six displays side by
+side. Without a name the script runs every part in turn.
 
 `TEST_PYTHON` can name another Python interpreter with the same dependencies.
 Docker is unnecessary. The test starts local TLS and fake Home Assistant servers

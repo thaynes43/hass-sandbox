@@ -7,6 +7,7 @@ const { EventEmitter, once } = require('node:events')
 const { createInterface } = require('node:readline')
 const { setTimeout: delay } = require('node:timers/promises')
 const { chromium } = require('playwright')
+const { arrowsStand } = require('./arrows-stand.cjs')
 const { chime, flickCloses, flickKeeps, homeScenes, musicRoot, single, speaker } = require('./home-card-controls.cjs')
 const { tapsAgain, tapsInForms, tapsInRoom, tapsOnClose, tapsOnDock, tapsOnFilm, tapsOnHome, tapsOnRepairs, tapsOnRings } = require('./double-tap.cjs')
 const { garageStop } = require('./garage-stop.cjs')
@@ -1099,11 +1100,11 @@ async function cards(browser, { origin, controls: { wallAgent, spectatorAgent, m
   for (const { observed } of [wall, spectator]) assert.deepEqual(observed.diagnostics().errors, [])
 }
 
-/** Two quick taps where a long list opens or closes, and in the forms of Home, at one size of display. */
+/** Two quick taps where a long list opens or closes and in the forms of Home, and many on one arrow, at one size of display. */
 const taps = (size, where) => async (browser, { origin, controls }, send) => {
   const wall = await display(browser, origin, controls.wallAgent)
   await wall.page.setViewportSize(size)
-  if (where === 'room') await tapsInRoom(wall, controls.media, send)
+  if (where === 'room') await arrowsStand(wall, send), await tapsInRoom(wall, controls.media, send)
   else if (where === 'dock') await tapsOnDock(wall), await tapsOnClose(wall), await tapsAgain(wall, controls, send)
   else await tapsOnHome(wall), await tapsInForms(wall, send), await tapsOnFilm(wall), await tapsOnRings(wall, send), await tapsOnRepairs(wall, send)
   assert.deepEqual(wall.observed.diagnostics().errors, [])

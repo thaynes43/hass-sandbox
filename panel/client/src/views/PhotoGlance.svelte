@@ -7,8 +7,8 @@
   import Carousel from './Carousel.svelte'
 
   // The photo frame: the picture, and the frame's own previous, pause and next. On Home it is the
-  // card, with the filter's name and its settings. In the settings sheet it is the picture and the
-  // buttons. While cards are arranged it is a still picture.
+  // card, with the filter's name and its settings, which open from its rim too. In the settings
+  // sheet it is the picture and the buttons. While cards are arranged it is a still picture.
   let { entry, count, open, still }: { entry: Entry; count?: number; open?: () => void; still?: boolean } = $props()
 
   const acts = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && !still && $homeActs)
@@ -81,7 +81,8 @@
 </script>
 
 <div class:card={open} class:group={open} class="reel" bind:this={box} data-testid={open && 'group-photos'}
-  data-slot={open && 'home.photos'} data-count={count}>
+  data-slot={open && 'home.photos'} data-count={count} role="presentation"
+  onclick={event => { if (!(event.target as globalThis.Element).closest('button')) open?.() }}>
   <Carousel slides={size ? reel.slides : []} at={size ? reel.at : 0} label="Photos" icon="photos" more
     turn={acts && !alone ? turn : undefined} {paused} pause={acts ? pause : undefined} tap={open}
     foot={open || acts ? foot : undefined} />

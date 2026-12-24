@@ -81,6 +81,15 @@
       </select>
     {/each}
   </div>
+  <!-- Above the items: a last page with only a few of them moves neither key. -->
+  {#if list.pages > 1}
+    {@const at = list.page}
+    <div class="choices">
+      <button type="button" class="chip" disabled={!at} onclick={() => turnTo(at - 1)}>Previous</button>
+      <span class="grow muted">Page {at + 1} of {list.pages}</span>
+      <button type="button" class="chip" disabled={at + 1 >= list.pages} onclick={() => turnTo(at + 1)}>Next</button>
+    </div>
+  {/if}
   <div class="items" data-testid="board-library">
     {#each list.items as item (item.item)}
       <button type="button" class="item" aria-pressed={picked?.item === item.item} onclick={() => pick(item)}>
@@ -91,14 +100,6 @@
     {/each}
   </div>
   {#if !list.items.length}<p class="muted">Nothing saved here{read.library?.[category] ? ' with this creator and rating' : ' yet'}</p>{/if}
-  {#if list.pages > 1}
-    {@const at = list.page}
-    <div class="choices">
-      <button type="button" class="chip" disabled={!at} onclick={() => turnTo(at - 1)}>Previous</button>
-      <span class="grow muted">Page {at + 1} of {list.pages}</span>
-      <button type="button" class="chip" disabled={at + 1 >= list.pages} onclick={() => turnTo(at + 1)}>Next</button>
-    </div>
-  {/if}
   {#if picked}
     {@const item = picked}
     {@const other = category === 'art' ? 'message' : 'art'}

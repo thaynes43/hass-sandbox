@@ -258,9 +258,9 @@
   <div class="lunch-months">
     <button type="button" class="chip" data-testid="lunch-previous-{key}" aria-label="Previous month"
       disabled={!month.previous || loading} onclick={() => browse(month.previous)}>‹</button>
-    <p class="school-heading" aria-live="polite" data-testid="lunch-month-{key}" data-month={month.month}>{month.label}</p>
     <button type="button" class="chip" data-testid="lunch-next-{key}" aria-label="Next month"
       disabled={!month.next || loading} onclick={() => browse(month.next)}>›</button>
+    <p class="school-heading" aria-live="polite" data-testid="lunch-month-{key}" data-month={month.month}>{month.label}</p>
     {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && access && publication && (publication.previous || publication.next)}
       <div class="lunch-more" role="group" aria-label="Load another published menu">
         <span>Load a menu for all displays</span>

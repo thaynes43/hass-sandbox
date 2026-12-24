@@ -319,8 +319,8 @@
         <Icon name="back" />Back to {page.view}
       </button>
       <button type="button" class="chip icon" aria-label="Previous day" disabled={day === days[0]} onclick={() => step(-1)}><Icon name="back" /></button>
-      <h2>{day.name}</h2>
       <button type="button" class="chip icon" aria-label="Next day" disabled={day === days.at(-1)} onclick={() => step(1)}><Icon name="next" /></button>
+      <h2>{day.name}</h2>
       {@render add()}
     </div>
     <section class="listed" aria-label="Selected date" data-testid="calendar-list">
@@ -332,11 +332,12 @@
     </section>
   {:else}
     <div class="tools">
+      <!-- Both before the name, whose length would push "Today" under a finger that taps on. -->
       <button class="chip icon" type="button" aria-label="Previous" disabled={!ready}
         onclick={() => step(-1)}><Icon name="back" /></button>
-      <h2>{page.label}</h2>
       <button class="chip icon" type="button" aria-label="Next" disabled={!ready}
         onclick={() => step(1)}><Icon name="next" /></button>
+      <h2>{page.label}</h2>
       <button class="chip tint" type="button" disabled={!ready} onclick={() => load({ view: page.view === 'dates' ? 'month' : page.view })}>Today</button>
       {#if !page.calendars.length}
         <span class="filters" class:wait={!said} role="status">{said ? '' : 'Loading calendar…'}</span>
