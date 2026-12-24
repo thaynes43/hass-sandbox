@@ -3,8 +3,18 @@ export const OPENING_MS = 350
 let until = 0
 let here = false
 let early = false
+/** The last whole tap: its place, until when a second one belongs to it, the key it met and the words on that key. */
 let x = 0
 let y = 0
+let last = 0
+let key: Element | null | undefined
+let said: string | null | undefined
+
+/** The key at the place of the last tap. Not the key under the finger: two keys side by side may be tapped in turn. */
+const there = () => document.elementFromPoint(x, y)?.closest('a, button, input, select, label, [role]')
+const words = (of = there()) => of && (of.ariaLabel || of.textContent)
+/** Another key has come up at that place. One that was only drawn anew says the same as before. */
+const changed = () => there() !== key && (key?.isConnected || words() !== said)
 
 /** Call it on every change: a sheet that closes early leaves nothing behind. */
 export function opening(open: boolean): void {
@@ -25,7 +35,9 @@ export function ending(): void {
  */
 export function dropEarly(event: MouseEvent): void {
   const press = event.type === 'pointerdown'
-  const soon = event.timeStamp < until && !(here && Math.hypot(event.clientX - x, event.clientY - y) > 40)
+  const far = Math.hypot(event.clientX - x, event.clientY - y) > 40
+  // Without a call from anybody: a quick second tap at the same place counts only where the same key still lies there.
+  const soon = event.timeStamp < until && !(here && far) || press && !far && event.timeStamp < last && changed()
   if (press) early = soon
   if ((press || event.detail) && (soon || early)) {
     early = press // its click goes with it
@@ -36,4 +48,7 @@ export function dropEarly(event: MouseEvent): void {
   if (press) return // the place is that of a whole tap
   x = event.clientX
   y = event.clientY
+  last = event.timeStamp + OPENING_MS
+  key = there()
+  said = words()
 }

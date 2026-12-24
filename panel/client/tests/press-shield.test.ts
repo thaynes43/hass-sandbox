@@ -50,6 +50,7 @@ const doc = Object.assign(new EventTarget(), {
   hidden: false,
   createElement: () => new Node(),
   querySelector: (): Node | null => scrim,
+  elementFromPoint: (x: number): unknown => x < 0 || null,
   body: { append: (node: Node) => { page.push(node) } },
 })
 const show = (hidden: boolean) => {
@@ -385,6 +386,65 @@ test('a press that comes too early is stopped with its click, for a bar starts w
   opening(true)
   assert.deepEqual([tap(5100, 100), does('click', 5200, 0, 0)], [[no, no], ''], 'what opens takes no press anywhere. The keyboard always counts')
   opening(false)
+  clock.mock.restore()
+})
+
+test('a quick second tap counts only where the same key still lies under the finger', () => {
+  const clock = mock.method(performance, 'now', () => 1000)
+  class Key { isConnected = true; ariaLabel: string | null = null; textContent; constructor(words: string) { this.textContent = words } closest() { return this } }
+  // What lies in the row at y 500: every key is 48 wide.
+  const row: (Key | null)[] = [], lies = mock.method(doc, 'elementFromPoint', (x: number) => row[Math.floor(x / 48)] ?? null)
+  const counts = (at: number, x = 24) => {
+    let stops = 0
+    const does = (type: string, timeStamp: number) => dropEarly({
+      type, timeStamp, clientX: x, clientY: 500, detail: type === 'click' ? 1 : 0, stopPropagation: () => { stops++ }, preventDefault() {},
+    } as unknown as MouseEvent)
+    does('pointerdown', at)
+    does('click', at + 30)
+    return stops === 0
+  }
+  /** Puts another key there. The one before is gone from the page. */
+  const put = (words: string, at = 0) => { if (row[at]) row[at].isConnected = false; return row[at] = new Key(words) }
+  opening(false)
+
+  put('+')
+  assert.deepEqual([11000, 11110, 11220, 11330, 11440].map(at => counts(at)), Array(5).fill(true), 'five quick taps on the same key')
+
+  assert.ok(counts(12000))
+  put('Save')
+  assert.deepEqual([counts(12120), counts(12300), counts(12380)], [false, false, true], 'Save has come up there, and takes a press 350 ms after the click')
+
+  assert.ok(counts(13000))
+  row[0]!.textContent = 'Saved'
+  assert.ok(counts(13120), 'the same key with new words. Whoever gives it a new meaning calls ending()')
+
+  put('Next')
+  assert.deepEqual([14000, 14110, 14220].map(at => { const did = counts(at); put('Next'); return did }), [true, true, true], 'a key that is drawn anew')
+  const icon = put('')
+  icon.ariaLabel = 'Next'
+  assert.ok(counts(15000))
+  put('').ariaLabel = 'Remove'
+  assert.ok(!counts(15120), 'a key with an icon is known by its label')
+
+  put('Edit')
+  assert.ok(counts(15500))
+  put('Save')
+  assert.ok(counts(15620, 300), 'a key at any other place works at once')
+
+  // The lists of a room move by a row, and the key that was there is still on the page.
+  row[0] = new Key('Lamp')
+  assert.ok(counts(16000))
+  row[0] = new Key('Lamp')
+  assert.ok(!counts(16120), 'another lamp of the same name')
+
+  Object.assign(row, [new Key('-'), new Key('+')])
+  assert.deepEqual([[17000, 40], [17110, 60], [17220, 40], [17330, 60]].map(([at, x]) => counts(at, x)), Array(4).fill(true), 'two keys side by side, in turn')
+
+  row.length = 0
+  assert.ok(counts(18000), 'beside every key')
+  put('Lamp')
+  assert.ok(!counts(18120), 'a key has come up where nothing was')
+  lies.mock.restore()
   clock.mock.restore()
 })
 
