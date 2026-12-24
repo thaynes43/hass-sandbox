@@ -17,6 +17,7 @@
 
 <script lang="ts">
   import type { DeviceControls } from '../core/device-controls.ts'
+  import { ending } from '../core/opening.ts'
   import type { Entry } from '../core/view-model.ts'
   import { detail } from '../shell/runtime.ts'
   import { tileLevel } from './device-level.ts'
@@ -57,6 +58,10 @@
     return ''
   })
   const open = (entry: Entry) => detail.set({ title: entry.label, key: entry.key })
+  const fold = () => {
+    ending() // the map changes its size, and a light comes under the finger
+    list = !list
+  }
   let sent = ''
   let at = 0
   /** Tap toggles as on the original map. Without that grant it opens details. */
@@ -105,6 +110,6 @@
       <span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS[kind]} /></svg></span>{caption}
     </button>
   {/each}
-  <button type="button" class="chip yard-list" aria-expanded={list} onclick={() => { list = !list }}>{list ? 'Hide list' : 'List'}</button>
+  <button type="button" class="chip yard-list" aria-expanded={list} onclick={fold}>{list ? 'Hide list' : 'List'}</button>
   {#if report}<p class="yard-note" role="status">{report}</p>{/if}
 </div>
