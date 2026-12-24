@@ -64,7 +64,7 @@ function namesIn(source: string): Map<string, string> {
 
 /** What is wrong with the names in the built files, taken together. */
 export function faultIn(code: string, names: Map<string, string>): string | undefined {
-  const [set, used] = [/(?<![\w-])--([a-z][\w-]*)["'`]?\s*[:,=]/g, /var\(\s*--([a-z][\w-]*)/g]
+  const [set, used] = [/(?<![\w-]|var\(\s*)--([a-z][\w-]*)["'`]?\s*[:,=]/g, /var\(\s*--([a-z][\w-]*)/g]
     .map((pattern) => new Set(Array.from(code.matchAll(pattern), ([, name]) => name)))
   for (const [, name] of code.matchAll(IN_STYLE)) if (names.has(name)) return `--${name} is left as a word`
   for (const name of used) if (!set.has(name)) return `var(--${name}) asks for a property that nothing sets`
