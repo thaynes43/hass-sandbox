@@ -179,3 +179,4 @@ async function measureHome(display) {
 }
 
 module.exports = { measureHome }
+if (require.main === module) throw new Error('This file checks nothing by itself. Run: node panel/runtime/tests/connected.cjs measured')

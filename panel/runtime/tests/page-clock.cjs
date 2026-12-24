@@ -29,3 +29,4 @@ async function movingClock(page) {
 }
 
 module.exports = { movingClock }
+if (require.main === module) throw new Error('This file only helps other checks. It runs nothing by itself.')

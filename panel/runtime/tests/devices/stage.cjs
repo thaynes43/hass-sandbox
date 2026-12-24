@@ -83,3 +83,4 @@ async function stage(browser, bundle, { width, height }, check) {
   }
 }
 module.exports = { stage }
+if (require.main === module) throw new Error('This file only helps other checks. It runs nothing by itself.')
