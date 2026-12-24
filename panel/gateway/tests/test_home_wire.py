@@ -279,7 +279,8 @@ def _health(row: dict[str, Any]) -> None:
     for result in report["results"]:
         assert set(result) == {"name", "state", "value", "changed"} and result["state"] in (None, "ok", *_FAULTS)
         _plain(result["name"], 96)
-        assert result["value"] is None or _plain(result["value"], 320) is None
+        if result["value"] is not None:
+            _plain(result["value"], 320)
         _wall(result["changed"])
     hits = sum(result["state"] == "ok" for result in report["results"])
     assert (report["total"] is None) is (report["passing"] is None)
@@ -302,7 +303,8 @@ def _health(row: dict[str, Any]) -> None:
         _wall(repair["last"])
         for part in (repair, *repair.get("devices", ())):
             assert part["status"] in _REPAIRS
-            assert part.get("says") is None or _plain(part["says"], 480) is None
+            if part.get("says") is not None:
+                _plain(part["says"], 480)
         assert "devices" not in repair or repair["devices"]
         for device in repair.get("devices", ()):
             _plain(device["name"], 40)
