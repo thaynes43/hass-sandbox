@@ -533,6 +533,8 @@ The gateway serves one view at a time.
 around it, a press on another key does nothing, and nor does one on the same key once it has another name ("Turn on"
 became "Turn off"). The time starts again when a sheet that the tap has closed is gone. A key's name is its `aria-label`,
 or its text without the numbers, so "+1 min", a step or "Next track" count however fast they are tapped.
+A key drawn anew with the same name counts as the same key. So a key whose row goes with the tap needs the name of
+that row in its `aria-label` ("Cancel Printer"), or the next row's key takes the second tap.
 A key that folds something, or asks its own question, and keeps its name calls `ending()`. The rows of a
 door or a lock (`entry-…` in `EntryControls.svelte`) have an order of their own, and the rule leaves them alone.
 All of it is in `core/opening.ts`.

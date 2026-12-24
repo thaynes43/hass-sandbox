@@ -151,7 +151,7 @@ test('the sheet uses only approved poster revisions, and its only requests are t
     /<button type="button" class="film" aria-pressed=\{isPicked\(row, chosen\)\} onclick=\{\(\) => open\(row\)\}>/,
     '<button type="button" class="back" data-testid="movie-back" onclick={close}>',
     '<button type="button" data-testid="movie-keep" onclick={() => asking = false}>',
-    /<button type="button" class="fail" data-testid="movie-dismiss-yes" disabled=\{!!pending\} onclick=\{\(\) => write\('dismiss', mine.key\)\}>/,
+    /<button type="button" class="fail" aria-label="Dismiss \{mine\.title\}" data-testid="movie-dismiss-yes" disabled=\{!!pending\} onclick=\{\(\) => write\('dismiss', mine.key\)\}>/,
     /<button type="button" data-testid="movie-refresh" disabled=\{!!pending\} onclick=\{\(\) => write\('refresh'\)\}>/,
     /<button type="button" aria-label="Restore \{title.title\}" disabled=\{!!pending\} onclick=\{\(\) => write\('restore', title.key\)\}>/,
     /<button type="button" data-testid=\{row \? 'movie-shelf-like' : 'movie-like'\} aria-label=\{row && 'Like ' \+ item.title\}\s+aria-pressed=\{item.liked\} disabled=\{!!pending\} onclick=\{\(\) => write\('like', item.key, !item.liked\)\}>/,
