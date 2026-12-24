@@ -26,7 +26,7 @@ const startedBy = {
   ].map((source) => [source, 'a tap on a card'])),
   // Holds src/shell/arrange.ts. Home starts it with its Arrange button only, and Theme and Diagnostics take it along.
   common: 'a tap on the Arrange button',
-  'src/views/Theme.svelte': 'a tap on the theme button',
+  'src/views/Theme.svelte': 'a tap on the theme button, or a saved palette with a dress',
   'src/views/Room.svelte': 'the address of a room',
   'src/views/ConnectedRoom.svelte': 'the address of a room',
   'src/views/Diagnostics.svelte': 'its address',

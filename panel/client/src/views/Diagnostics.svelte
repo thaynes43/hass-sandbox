@@ -58,3 +58,12 @@
     <button type="button" class="chip" data-testid="reset-layout" onclick={resetLayout}>Reset layout</button>
   </div>
 </section>
+
+<style>
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    gap: var(--gap);
+    align-items: start;
+  }
+</style>

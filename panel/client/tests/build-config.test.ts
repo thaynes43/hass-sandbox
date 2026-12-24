@@ -22,7 +22,7 @@ test('every built file has a name that the server serves', () => {
   const named = (rule: string, name: string) => rule.replace('[name]', name.replace(/\.\w+$/, '')).replace('[hash]', 'aB3_-xY9').replace('[extname]', /\.\w+$/.exec(name)?.[0] ?? '')
   for (const file of [
     ...['Diagnostics', 'sheet'].map(name => named(output.chunkFileNames({ name }), name)),
-    ...['index.css', 'sheet-styles.css', 'Roboto.woff2'].map(name => named(output.assetFileNames({ names: [name] }), name)),
+    ...['index.css', 'room-styles.css', 'sheet-styles.css', 'Roboto.woff2'].map(name => named(output.assetFileNames({ names: [name] }), name)),
   ]) {
     assert.match(file, /^assets\//)
     assert.match(file.slice(7), new RegExp(`^(?:${pattern})$`), file)
@@ -71,10 +71,12 @@ test('Home, the timers and the sheets group apart, leaving rooms, the ring, Them
   const root = join(import.meta.dirname, '..', 'src')
   const sheets = readdirSync(join(root, 'views')).filter(file => ['day', 'status', 'media', 'board'].includes(groupOf('views/' + file) ?? ''))
   assert.ok(sheets.length > 10 && sheets.every(file => file.endsWith('.svelte')))
-  // One file of styles for all of them. Home, the rooms and what loads without the sheets keep their own.
+  // Two files of styles for all of them and the rooms, each whole group in one, so that no tap loads both.
+  // Home and what loads without the sheets keep their own.
   const styled = (view: string) => groupOf(`views/${view}.svelte?svelte&type=style&lang.css`)
-  for (const file of sheets) assert.equal(styled(file.slice(0, -7)), 'sheet-styles', file)
-  for (const view of ['Detail', 'FactCard', 'EntryControls', 'DeviceActions', 'GraphTile', 'History', 'ConnectedRoom', 'Room', 'RoomBank', 'RoomEdit', 'DeviceTile', 'DeviceDetail', 'Slider', 'TimerAlarm', 'Theme', 'Diagnostics']) {
+  for (const file of sheets) assert.equal(styled(file.slice(0, -7)), groupOf('views/' + file) === 'day' ? 'room-styles' : 'sheet-styles', file)
+  for (const view of ['CalendarBrowser', 'CalendarEditor', 'CalendarEvent', 'Room', 'RoomBank', 'RoomEdit', 'DeviceTile', 'DeviceDetail', 'Slider']) assert.equal(styled(view), 'room-styles', view)
+  for (const view of ['Detail', 'FactCard', 'EntryControls', 'DeviceActions', 'GraphTile', 'History', 'ConnectedRoom', 'TimerAlarm', 'Theme', 'Diagnostics']) {
     assert.equal(styled(view), undefined, view)
   }
   assert.deepEqual(groups.filter(group => !group.test), [{ name: 'sheet', priority: 2, minShareCount: 2 }])
