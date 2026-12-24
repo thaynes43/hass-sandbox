@@ -99,7 +99,12 @@ def test_the_examples_are_the_drawings_of_the_library():
 
 
 @pytest.mark.parametrize("rows, problem", [
-    (["." * 22] * 6, "too small"), (["R" * 22] * 6, "one color"), (["R" * 22] * 5, "5 rows"), (None, "0 rows"),
+    (["." * 22] * 6, "too small"), (["R" * 22] * 6, "one color"), (["R" * 22] * 5, "5 rows"),
+    (["R" * 22, "O" * 22, "Y" * 22, "G" * 22, "B" * 22, "V" * 22], "only stripes"),
+    (["RRROOOYYYGGGBBBVVVWWWR"] * 6, "only stripes"), (["......RRWWRRWWRR......"] * 5 + ["." * 22], "only stripes"),
+    (["....WWWWWWWWWWWWWW...."] * 4 + ["." * 22] * 2, "only stripes"),
+    ([("ROYGBVW" * 5)[r:r + 22] for r in range(6)], "only stripes"),
+    ([("RWW" * 9)[2 * r % 3:][:22] for r in range(6)], "only stripes"), (None, "0 rows"),
     (["R" * 21 + "x"] * 6, "row 1"), (["R" * 22] * 2 + ["." * 22] * 4, "too small"),
 ])
 def test_what_is_no_picture_is_refused(rows, problem):
@@ -164,3 +169,11 @@ def test_a_drawing_with_a_season_stays_out_of_the_others():
     assert "Santa" in december - june and "Pumpkin" not in june | december and "Cat" in june & december
     santa = [d for d in DRAWINGS if d["name"] == "Santa"]
     assert in_season(santa, 6) == santa
+
+
+def test_only_mere_stripes_count_as_stripes_and_a_flag_may_be_that():
+    # The checks are for what an AI answers. These two drawings of ours mean to be patterns.
+    assert [d["name"] for d in load_drawings() if ai_pictures.problem_of(d["characters"])] == ["Rainbow stripes", "Checkerboard"]
+    france = ["....BBBBWWWWWRRRR....."] * 6
+    good, problems = ai_pictures.read_answer({"pictures": [{"title": "Flag of France", "rows": france}]})
+    assert len(good) == 1 and not problems
