@@ -396,9 +396,13 @@ nothing to switch, such as on a viewer display or an unavailable device, the
 whole tile opens details. Garage doors and locks open details first and ask for
 confirmation there. A grouped shade carries its scenes as buttons: Tilt Open,
 Open, Privacy, Close. The gateway links a scene to its shade with `shade`,
-`shadeOrder` and `shadeAction`. A single shade has open, stop and close. A
-speaker has play or pause and a volume button, which turns the tile into a volume
-slider until it is tapped again or left alone for 8 s. A display sees only the
+`shadeOrder` and `shadeAction`. A single shade has open, stop and close,
+and below them Tilt Open and Tilt Close when it reports both; its tile then takes
+two rows. Pressed on a raised shade, the tile says "Coming down to tilt…". Down with its slats open, it says "Closed · Tilt 98%". A
+speaker says what it plays, and has previous, play or pause, next and mute in a
+second row, and a volume button, which turns the tile into a volume slider until
+it is tapped again or left alone for 8 s. A room that would have to scroll for
+that leaves its speakers one row with play and volume. A display sees only the
 buttons it was granted. A tap activates any other granted scene.
 The Front Yard map fills its sheet. A tap toggles a granted light and a hold
 opens its details. An unlit light is a pale symbol on a dark disc, a lit one a
@@ -458,9 +462,9 @@ shows the pane and none of the earlier readings.
 | `group-<group>` | A Home card or a room bank, with `data-count`. On Home its wrapper has `data-place` (`0` to `11`, or `fixed`). |
 | `entry-<key>` | One line, with `data-tone` (`on`, `idle`, `na`). On a device that can be switched this is the part that opens details, normally the icon. |
 | `entry-<key>-power` | The part of a device tile that switches it, normally the name. |
-| `entry-<key>-<control>` | A button on a tile: `shade_open`, `shade_stop`, `shade_close`, `tilt_open`, `open`, `privacy`, `close`, `playback` or `volume`. |
+| `entry-<key>-<control>` | A button on a tile: `shade_open`, `shade_stop`, `shade_close`, `key_tilt_open`, `key_tilt_close`, `tilt_open`, `open`, `privacy`, `close`, `playback` or `volume`. |
 | `detail`, `detail-<key>`, `back`, `group-<group>-detail` | The detail sheet, its entries, Back, and a room bank's heading. |
-| `device-detail` (with `data-kind`), `device-power`, `device-level`, `device-warmth`, `device-hue`, `device-position`, `device-tilt`, `device-volume` | One room device's sheet and its controls. A slider shows only where the device reports it and this display may set it. A shade on its way takes any position, also the one it is passing. Tilt is grey with "Close the shade to tilt" unless the shade reports position 0, or a tilt above 0 while it stands still. |
+| `device-detail` (with `data-kind`), `device-power`, `device-level`, `device-warmth`, `device-hue`, `device-position`, `device-tilt`, `device-volume`, `volume-down`, `volume-up` | One room device's sheet and its controls. The other keys are the gateway's list (`details.keys`), drawn by `KeyRows.svelte`: a key's id is its command, such as `key_mute` or `play`, or `<command>-<value>` in a row that is one choice, such as `position-50`. A list of more than six names is closed until its line is tapped. A TV on a sound bar takes no level, so its volume is the name of a row of keys. A slider shows only where the device reports it and this display may set it. A shade on its way takes any position, also the one it is passing. Tilt is grey with "Close the shade to tilt" unless the shade reports position 0, or a tilt above 0 while it stands still. |
 | `arrange`, `arrange-bar`, `arrange-undo`, `arrange-reset` | Arrange mode. Cards carry `data-arr` (`movable`, `picked`, `fixed`). |
 | `panel-state` (with `data-state`), `stale-banner` | `connecting`, `offline` or `unauthorized`, and the header notice. |
 | `clock`, `date`, `room-count`, `room-scroll` | Header clock and room details. |
@@ -735,6 +739,11 @@ The default package ceiling for other callers stays at 150,000 gzip bytes. The C
 `--packaged-limit=BYTES` and the Node API accepts
 `checkBundle(directory, { packagedLimit: bytes })`. This setting applies
 only to the package. The Home and navigation limits stay fixed.
+
+The build leaves out what Svelte does only on pages that a server has
+rendered: the branches for hydration, and about 700 calls in the views that do
+nothing without it (`whileHydrating` in `vite.config.ts`). It reads those
+functions in the installed Svelte and stops if one of them may do more.
 
 ### Keeping details out of Home
 

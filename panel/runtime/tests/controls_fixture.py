@@ -26,6 +26,10 @@ GARAGE_ROOM = "rooms/driveway-garage"
 FAN_ROOM = "rooms/shed"
 FAN = "fan.fixture_room_fan"
 MEDIA = "media_player.kitchen"
+# A room as `PANEL_ROOM_DETAILS` serves it: a shade that is up and tilts, and a TV on a sound bar.
+DETAIL_ROOM = "rooms/primary"
+TILTING = "cover.1_5"
+TV = "media_player.primary_bedroom_lg_tv"
 WALL = "10.254.123.10"
 SPECTATOR = "10.254.123.12"
 CONTEXT_LIFE = 5.0  # HA forgets a call's context after this, however long the device still moves
@@ -60,6 +64,17 @@ class ControlsFixture:
         views[FAN_ROOM].append({"id": item_key(FAN_ROOM, FAN), "entity": FAN,
                                 "label": "Room fan", "group": "fans", "attributes": ["percentage", "percentage_step"]})
         records[FAN] = {"s": "on", "a": {"percentage": 16, "percentage_step": 16.6667}}
+        for entity, label, group, state, attrs, bound in (
+            (TILTING, "Bed shade", "covers", "open", {
+                "current_position": 100, "device_class": "shade", "supported_features": 255, "current_tilt_position": 0,
+            }, ("current_position", "device_class")),
+            (TV, "Fixture TV", "media", "on", {
+                "volume_level": 0.25, "supported_features": 24377, "is_volume_muted": False,
+            }, ("volume_level",)),
+        ):
+            views[DETAIL_ROOM].append({"id": item_key(DETAIL_ROOM, entity), "entity": entity,
+                                       "label": label, "group": group, "attributes": list(bound)})
+            records[entity] = {"s": state, "a": attrs}
         home = views["home"]
         home[:] = [row for row in home if row["group"] not in {"locks", "garage"}]
         # The music sheet binds its opening player to the compiled Home key.
@@ -89,6 +104,10 @@ class ControlsFixture:
                      "actions": ["temperature"]},
                     {"view": ROOM, "key": item_key(ROOM, MEDIA), "entity": MEDIA,
                      "actions": ["play", "pause", "volume"]},
+                    {"view": DETAIL_ROOM, "key": item_key(DETAIL_ROOM, TILTING), "entity": TILTING,
+                     "actions": ["shade_open", "shade_close", "shade_stop"]},
+                    {"view": DETAIL_ROOM, "key": item_key(DETAIL_ROOM, TV), "entity": TV,
+                     "actions": ["play", "pause", "volume"]},
                 ],
                 "entry_grants": [{"view": view, "key": item_key(view, entity), "entity": entity}
                                  for view, entity in (("home", LOCK), ("home", GARAGE), (GARAGE_ROOM, GARAGE))]}
@@ -103,6 +122,8 @@ class ControlsFixture:
                 "thermostat": {"key": item_key(ROOM, THERMOSTAT), "entity": THERMOSTAT},
                 "fan": {"view": FAN_ROOM, "key": item_key(FAN_ROOM, FAN), "entity": FAN},
                 "media": {"key": item_key(ROOM, MEDIA), "entity": MEDIA},
+                "detailed": {"view": DETAIL_ROOM, "shade": item_key(DETAIL_ROOM, TILTING), "shadeEntity": TILTING,
+                             "tv": item_key(DETAIL_ROOM, TV), "tvEntity": TV},
                 "garage": {"entity": GARAGE, "key": item_key("home", GARAGE),
                            "room": GARAGE_ROOM, "roomKey": item_key(GARAGE_ROOM, GARAGE)},
                 "entries": [{"key": item_key("home", entity), "entity": entity, "group": group,
@@ -116,7 +137,7 @@ class ControlsFixture:
         return {"controlCalls": self.calls, "controlPending": len(self.pending),
                 "controlState": self.records[LAMP]["s"],
                 "controlBrightness": self.records[LAMP]["a"]["brightness"],
-                "controlReadings": {entity: self.records[entity] for entity in (LAMP, SHADE, THERMOSTAT, LOCK, GARAGE, FAN, MEDIA)}}
+                "controlReadings": {entity: self.records[entity] for entity in (LAMP, SHADE, THERMOSTAT, LOCK, GARAGE, FAN, MEDIA, TILTING, TV)}}
 
     def context(self, entity: str) -> str:
         """What HA gives a report: the context of the device's last call, and after 5 s one of its own."""
@@ -148,6 +169,8 @@ class ControlsFixture:
             GARAGE: ("cover", {"open_cover", "close_cover", "stop_cover"}),
             FAN: ("fan", {"turn_off", "set_percentage"}),
             MEDIA: ("media_player", {"media_play", "media_pause", "volume_set"}),
+            TILTING: ("cover", {"open_cover_tilt", "close_cover_tilt"}),
+            TV: ("media_player", {"turn_off", "volume_mute", "volume_up"}),
         }
         assert entity in allowed
         domain, services = allowed[entity]
@@ -167,9 +190,11 @@ class ControlsFixture:
             elif entity == MEDIA:
                 assert msg["service"] == "volume_set" and set(data) == {"volume_level"}
                 assert type(data["volume_level"]) in (int, float) and 0 <= data["volume_level"] <= 1
+            elif entity == TV:
+                assert msg["service"] == "volume_mute" and data == {"is_volume_muted": True}
             else:
                 raise AssertionError("unexpected service data")
-        elif msg["service"] in ("set_temperature", "set_percentage", "volume_set"):
+        elif msg["service"] in ("set_temperature", "set_percentage", "volume_set", "volume_mute"):
             raise AssertionError("service requires exact data")
         context = f"synthetic-controls-{len(self.calls) + 1}"
         self.calls.append(dict(msg))
@@ -237,6 +262,9 @@ class ControlsFixture:
             record["a"].update(call.get("service_data", {}))
             if entity in (SHADE, GARAGE) and call["service"] != "stop_cover":
                 record["a"]["current_position"] = 100 if record["s"] == "open" else 0
+            if entity == TILTING:
+                record["s"] = "closed"  # it came down to tilt
+                record["a"].update(current_position=0, current_tilt_position=98 if call["service"] == "open_cover_tilt" else 0)
             change = {"s": record["s"], "a": dict(record["a"]), "c": self.context(entity)}
             assert await self.deliver(active, entity, change) > 0
         return self.stats()
