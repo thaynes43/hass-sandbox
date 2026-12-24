@@ -11,7 +11,7 @@ export function opening(open: boolean): void {
   here = false
 }
 
-/** The same where something ends and another key comes back under the finger. Any other place can be pressed at once. */
+/** The same where something ends and another key comes back under the finger. A press at any other place counts, and ends it. */
 export function ending(): void {
   opening(true)
   here = true
@@ -23,7 +23,8 @@ export function ending(): void {
  * A click from the keyboard or a screen reader has no `detail` and always counts.
  */
 export function dropEarly(event: MouseEvent): void {
-  if (event.detail && event.timeStamp < until && !(here && Math.hypot(event.clientX - x, event.clientY - y) > 40)) event.stopPropagation()
+  if (event.detail && event.timeStamp < until && !(here && Math.hypot(event.clientX - x, event.clientY - y) > 40)) return event.stopPropagation()
+  if (here) until = 0
   x = event.clientX
   y = event.clientY
 }
