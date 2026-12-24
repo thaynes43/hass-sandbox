@@ -130,7 +130,7 @@
   .name { font: 500 18px/1.3 var(--font); }
   .speaker > .muted { font: 400 15px/1.3 var(--font); }
   .level { grid-area: level; align-self: center; font: 500 18px/1.2 var(--font); }
-  .speaker[aria-pressed='true'] { background: var(--selected); color: var(--on-selected); }
+  .speaker[aria-pressed='true'] { background: var(--selected); color: var(--on-selected); box-shadow: inset 0 0 0 2px var(--primary); }
   .speaker[aria-pressed='true'] > .muted { color: inherit; }
   .speaker[data-state='unavailable']:not([aria-pressed='true']) { opacity: .6; }
   .speaker:active { box-shadow: inset 0 0 0 3px var(--primary); }

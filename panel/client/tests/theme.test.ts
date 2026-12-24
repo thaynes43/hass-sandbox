@@ -409,9 +409,25 @@ test('the key of an open door or an unlocked lock keeps its shape on the amber c
   }
 })
 
-test("a row's chosen key is ringed in the primary, which holds against the tint and the plain key in every palette", () => {
-  const keys = readFileSync(join(src, 'views', 'KeyRows.svelte'), 'utf8')
-  assert.match(keys, /button\[aria-pressed='true'\] \{ box-shadow: inset 0 0 0 2px var\(--primary\); \}/)
+test('every mark of the chosen one is ringed in the primary as well as tinted, and the ring holds in every palette', () => {
+  const ring = 'box-shadow: inset 0 0 0 2px var(--primary);'
+  const read = (file: string) => readFileSync(join(src, file), 'utf8')
+  // The tint alone is within 1.35:1 of the plain key beside it, so each place that tints the chosen one rings it too.
+  const marks: [string, RegExp][] = [
+    ['styles/app.css', /\.chip\.tint\[aria-pressed='true'\] \{\n {2}([^}]*)\}/],
+    ['views/DeviceDetail.svelte', /\.pair \.key\.here \{([^}]*)\}/],
+    ['views/BoardDetail.svelte', /\.board :global\(\[aria-expanded='true'\]\) \{([^}]*)\}/],
+    ['views/ClimateModes.svelte', /button\[aria-pressed='true'\] \{([^}]*)\}/],
+    ['views/LunchDetail.svelte', /\.lunch-date\[aria-pressed='true'\] \{([^}]*)\}/],
+    ['views/MusicControls.svelte', /\.speaker\[aria-pressed='true'\] \{([^}]*)\}/],
+    ['views/PhotoSettings.svelte', /\.photo-settings button\[aria-pressed="true"\] \{([^}]*)\}/],
+    ['views/SchoolDetail.svelte', /\.school-pick\[aria-pressed='true'\] \{([^}]*)\}/],
+    ['views/CalendarAgenda.svelte', /\.agenda-day\.today \{([^}]*)\}/],
+  ]
+  for (const [file, rule] of marks) {
+    const body = rule.exec(read(file))?.[1] ?? ''
+    assert.ok(body.includes(ring), `${file}: the chosen one is not ringed`)
+  }
   for (const [id, { color }] of palettes) {
     for (const scheme of SCHEMES) {
       const c = (role: string) => color(role, scheme)

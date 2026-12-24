@@ -252,7 +252,8 @@
   .key.here:disabled { opacity: 1; }
   .pair { display: flex; gap: 4px; padding: 4px; border-radius: 22px; background: var(--high); }
   .pair .key { min-height: 64px; background: none; }
-  .pair .key.here { background: var(--selected); }
+  /* The side where the device is now is ringed as well as tinted: the tint alone is within 1.35:1 of the track. */
+  .pair .key.here { background: var(--selected); box-shadow: inset 0 0 0 2px var(--primary); }
   .pair.warm .key.here:last-child { background: var(--attention); color: var(--ink); }
   .pair .key[aria-busy='true'] { opacity: 1; background: color-mix(in srgb, var(--selected) 50%, transparent); }
   .key.swatch { flex: none; width: 56px; min-width: 56px; min-height: 56px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--tint); }
