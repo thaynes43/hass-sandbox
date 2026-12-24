@@ -6,7 +6,7 @@ import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { type CompileOptions, VERSION as svelteVersion } from 'svelte/compiler'
 import { minify } from 'terser'
 import ts from 'typescript'
-import { defineConfig, type ESTree, loadEnv, type Plugin } from 'vite'
+import { defineConfig, type ESTree, loadEnv, type Plugin, Visitor } from 'vite'
 import { cssNames } from './css-names.ts'
 import { iconSprite } from './icon-sprite.ts'
 import { svelteRuntime } from './svelte-runtime.ts'
@@ -330,13 +330,13 @@ export function sharedNames(): Plugin {
     enforce: 'post',
     async renderChunk(code, { isEntry }, { sourcemap }, { chunks }) {
       const home = `./${Object.values(chunks).find((chunk) => chunk.isEntry)?.fileName.split('/').at(-1)}`
-      const props: Record<string, string> = {}, uses = new Map<string, number>()
-      for (const [word] of code.matchAll(/[\w$]+/g)) uses.set(word, (uses.get(word) ?? 0) + 1)
+      const props: Record<string, string> = {}, uses = new Map<string, number>(), program = this.parse(code)
+      new Visitor({ Identifier: ({ name }) => { uses.set(name, (uses.get(name) ?? 0) + 1) } }).visit(program)
       const share = (local: string, name: ESTree.ModuleExportName) => {
-        // Terser does not see that a file has this word for something else. Such a file keeps a letter of its own.
+        // Terser does not see that a file has this name for something else. Such a file keeps a letter of its own.
         if ('name' in name && exportNames.includes(name.name) && uses.get(name.name) === 1) props[`$${local}`] = name.name
       }
-      for (const node of this.parse(code).body) {
+      for (const node of program.body) {
         if (node.type === 'ExportNamedDeclaration' && isEntry) {
           for (const { local, exported } of node.specifiers) if ('name' in local) share(local.name, exported)
         } else if (node.type === 'ImportDeclaration' && node.source.value === home) {
