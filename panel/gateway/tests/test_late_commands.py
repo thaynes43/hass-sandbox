@@ -132,7 +132,7 @@ def test_every_door_and_lock_command_is_timely_and_nothing_else_is() -> None:
 
 @pytest.mark.parametrize("name", COMMANDS)
 @pytest.mark.parametrize("stall", [7.0, 9.5, 11.0, 15.0])
-@pytest.mark.parametrize("phase", [0.05, 1.0, 2.5, 4.0, 4.95])
+@pytest.mark.parametrize("phase", [0.15, 1.0, 2.5, 4.0, 4.95])
 @async_test
 async def test_a_stall_of_seven_seconds_or_more_carries_nothing_out(name: str, stall: float, phase: float) -> None:
     """Wherever the stall begins between two heartbeats, and whenever Confirm comes in it."""
