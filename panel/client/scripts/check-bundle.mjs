@@ -92,11 +92,16 @@ function htmlRoots(html, assets) {
   return roots
 }
 
-// The view loader takes the view, the files it needs and the URL they are relative to.
+// The view loader takes the view, the files it needs and the URL they are relative to. `viewNeeds` in
+// vite.config.ts leaves that URL out, and then its list tells: nothing else takes an import() and a list.
 function loadsView(call) {
-  const url = ts.isCallExpression(call) && call.arguments[2]
-  return url && ts.isPropertyAccessExpression(url) && ts.isMetaProperty(url.expression) && url.name.text === 'url'
+  if (!ts.isCallExpression(call)) return false
+  const [view, needs, url] = call.arguments
+  if (url) return ts.isPropertyAccessExpression(url) && ts.isMetaProperty(url.expression) && url.name.text === 'url'
+  return Boolean(needs) && ts.isArrayLiteralExpression(needs) && imports(view)
 }
+const imports = (node) => (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword)
+  || Boolean(ts.forEachChild(node, imports))
 
 // A Vite preload callback runs with the enclosing loader. So do IIFEs and
 // promise continuations. None of those create a separate navigation.

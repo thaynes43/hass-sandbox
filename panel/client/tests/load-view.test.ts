@@ -34,6 +34,13 @@ test('a view waits for its styles, and its scripts are only asked for ahead of t
   assert.equal(shown, 'view')
 })
 
+test('names without an address are relative to the file of the loader', async () => {
+  const { all } = await page()
+  const { loadView } = await import('../src/shell/load-view.ts')
+  await loadView(async () => 'view', ['./view.js'])
+  assert.equal(all.at(-1)!.href, new URL('../src/shell/view.js', import.meta.url).href)
+})
+
 test('each file is asked for once, also by two views at the same time', async () => {
   const { all, link, load } = await page()
   const both = Promise.all([load(['a.js', 'sheet.css']), load(['b.js', 'sheet.css'])])
