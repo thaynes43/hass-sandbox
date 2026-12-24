@@ -246,6 +246,8 @@
   section { display: flex; flex: 1; flex-direction: column; justify-content: center; gap: 16px; min-width: 0; }
   .reading, .row { display: flex; align-items: center; gap: 10px; }
   .reading > p { flex: 1; min-width: 0; }
+  /* A song has the place of two lines and its artist, so that no key moves when the next one has a longer name. */
+  .reading > p:has(.clamp2) { min-height: calc(2.4 * clamp(26px, 2vw, 34px) + 24px); }
   .reading strong { display: block; font: 500 clamp(36px, 3vw, 52px)/1.1 var(--font); letter-spacing: -.02em; overflow-wrap: anywhere; }
   .reading .track { font-size: clamp(26px, 2vw, 34px); line-height: 1.2; }
   .reading span, .thermostat > span { display: block; min-height: 24px; color: var(--muted); font: 400 18px/24px var(--font); }
@@ -292,9 +294,10 @@
   @media (max-height: 780px) {
     .device-focus { gap: 28px; padding: 0 6px 6px; }
     section { gap: 11px; }
+    section:has(.clamp2) { gap: 8px; } /* a speaker has up to eight rows */
     .key { min-height: 56px; }
     .thermostat { width: 180px; height: 180px; }
-    .told.fault { margin-block: -5px; padding-block: 5px; }
+    .told.fault { margin-block: -4px; padding-block: 4px; }
   }
   @media (max-width: 540px) { .device-focus { flex-direction: column; align-items: stretch; } .meter, .thermostat { align-self: center; } }
 </style>
