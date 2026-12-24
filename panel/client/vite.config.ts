@@ -472,9 +472,9 @@ export function viewNeeds(): Plugin {
           const target = imported(view)
           const name = target && ts.isStringLiteralLike(target) ? posix.join(folder, target.text) : ''
           if (target && bundle[name]?.type !== 'chunk') known = false
-          const needs = [...new Set(collect(name, new Set([file.fileName, ...home])))].map((need) => posix.relative(folder, need))
+          const needs = [...new Set(collect(name, new Set([file.fileName, ...home])))].map((need) => `\`./${posix.relative(folder, need)}\``)
           // The import() itself asks for a view's own script. It only needs a name when it has to wait for styles or brings other scripts.
-          lists.push({ from: view.end, to: node.arguments.end, text: needs.length > 1 ? `,\`${needs.join()}\`` : '' })
+          lists.push({ from: mark.end - mark.text.length, to: mark.end, text: `[${needs.length > 1 ? needs.join() : ''}]` })
         }
         visit(ts.createSourceFile('chunk.js', file.code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS))
         if (known) for (const { from, to, text } of lists.sort((a, b) => b.from - a.from)) file.code = file.code.slice(0, from) + text + file.code.slice(to)
@@ -522,9 +522,8 @@ export default defineConfig(({ mode, command }) => {
       manifest: true,
       // Use Terser's compression alongside Rolldown's Oxc minifier.
       minify: 'terser',
-      terserOptions: { ecma: 2022, compress: { passes: 3, ...JSON.parse(process.env.T_OPT ?? '{}') }, mangle: false, maxWorkers: 1 },
+      terserOptions: { ecma: 2022, compress: { passes: 3 }, mangle: false, maxWorkers: 1 },
       rolldownOptions: {
-        ...JSON.parse(process.env.R_OPT ?? '{}'),
         output: {
           minify: { compress: true, mangle: { reserved: exportNames }, codegen: true },
           // Imports and the lists of `viewNeeds` repeat these URLs across the lazy

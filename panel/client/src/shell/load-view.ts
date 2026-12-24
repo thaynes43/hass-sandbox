@@ -10,10 +10,10 @@ const files = new Map<string, Promise<void> | undefined>()
  * shows without them. Styles that did not load are asked for again with the next attempt. They
  * then stand last in the head, and not in their first place as with Vite's helper.
  */
-export function loadView<View>(view: () => Promise<View>, needs: readonly string[] | string = '', from = import.meta.url): Promise<View> {
+export function loadView<View>(view: () => Promise<View>, needs: readonly string[] = [], from?: string): Promise<View> {
   // The page's own styles are here. A second copy would come after those of the views and win.
   if (!files.size) for (const { href } of document.querySelectorAll('link')) files.set(href, undefined)
-  return Promise.all((needs.length ? String(needs).split(',') : []).map(name => {
+  return Promise.all(needs.map(name => {
     const { href } = new URL(name, from)
     if (!files.has(href)) {
       const link = document.createElement('link')

@@ -87,6 +87,10 @@ export class TelemetryCollector {
     this.#minIntervalMs = options.minIntervalMs ?? MIN_REPORT_INTERVAL_MS
   }
 
+  get sampleCount(): number {
+    return this.#seen.taps.length
+  }
+
   #add(kind: 'tap' | 'longTask' | 'reconnect', ms: number): boolean {
     if (!usable(ms)) return false
     const sum = this.#seen[kind]

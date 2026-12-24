@@ -100,6 +100,16 @@ export function defaultIds(layout: LayoutDefinition): string[] {
   return layout.slots.map((slot) => slot.id)
 }
 
+// Undo could save a factory order as an override. Only exact, unversioned
+// defaults migrate. Version 4 already matches the UniFi Connect order.
+function oldDefault(order: unknown): boolean {
+  return Array.isArray(order) && [
+    'notifications weather countdown calendar music movies photos garage locks climate cameras health board',
+    'weather calendar notifications cameras garage locks music movies climate photos health board',
+    'weather notifications health garage locks cameras climate board calendar movies photos music',
+  ].includes(order.join(' '))
+}
+
 /** Missing, unreadable or wrongly shaped preferences load the default. */
 export function loadOrder(storage: StorageLike | null, displayId: string, layout: LayoutDefinition): string[] {
   let saved: unknown = null
@@ -107,6 +117,7 @@ export function loadOrder(storage: StorageLike | null, displayId: string, layout
     const text = storage?.getItem(layoutKey(displayId, layout.id))
     const parsed: unknown = text ? JSON.parse(text) : null
     if (typeof parsed === 'object' && parsed !== null && 'v' in parsed && parsed.v === STORAGE_FORMAT && 'order' in parsed) {
+      if (layout.id === EVERYDAY_LAYOUT.id && !('layout' in parsed) && oldDefault(parsed.order)) return defaultIds(layout)
       saved = parsed.order
     }
   } catch {
