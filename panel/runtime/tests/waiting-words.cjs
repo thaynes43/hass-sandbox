@@ -12,8 +12,8 @@ const { calendarPage } = require('./calendar-page.cjs')
 
 const SLOWDOWN = 16
 const WORDS_MS = 2500
-/** By then the title of a sheet is there whose file is late. */
-const TITLE_MS = 1500
+/** The title of a sheet whose file is late comes after this (kitchen.css), and after the time that this machine needs to draw it. */
+const TITLE_MS = 300
 const SOON_MS = 50
 /** An answer or a file that takes this long is waited for in words. How long the page needs to draw them depends on the machine. */
 const LATE_MS = 4000
@@ -164,8 +164,8 @@ async function run() {
     return frames
   }
   const isHome = ({ page }) => page.waitForFunction(() => !document.querySelector('[data-sheet], .home-layer[inert], .home > [inert]'))
-  async function back(wall, name) {
-    await tap(wall, `${name}, and back`, wall.id('back').last())
+  async function back(wall, name, close = 'back') {
+    await tap(wall, `${name}, and back`, wall.id(close).last())
     await isHome(wall)
     await wall.page.waitForTimeout(200)
     await judge(wall, `${name}, and back`)
@@ -197,10 +197,15 @@ async function run() {
     const framed = frames.find(({ head }) => head.length === 2)?.at
     const said = frames.map(({ words }) => words[0])
     const from = said.findIndex(Boolean)
-    if (!(framed < TITLE_MS)) wrong.push(`${wall.size} files ${view}: its title came after ${framed} ms`)
+    // The same sheet once more, with its file: this is how long the machine takes.
+    await back(wall, `files ${view}`, view === 'themes' ? 'theme-close' : 'back')
+    await tap(wall, `files ${view}, again`, key)
+    await until.waitFor()
+    const own = (await judge(wall, `files ${view}, again`)).find(({ head }) => head.length === 2)?.at
+    if (!(framed < TITLE_MS + 3 * own)) wrong.push(`${wall.size} files ${view}: its title came after ${framed} ms, and with its file after ${own} ms`)
     const gap = said.findIndex((word, at) => at > from && !word)
     const turns = frames.filter(({ words }, at) => !at || words[0] !== said[at - 1])
-    told.push(`  title after ${framed} ms, ${turns.map(({ at, words }) => `${words[0] ?? 'nothing'} (${at})`).join(', ')}`)
+    told.push(`  title after ${framed} ms, with its file after ${own} ms, ${turns.map(({ at, words }) => `${words[0] ?? 'nothing'} (${at})`).join(', ')}`)
     if (gap >= 0 && said.slice(gap).some(Boolean)) wrong.push(`${wall.size} files ${view}: the words went and came again`)
   }
 

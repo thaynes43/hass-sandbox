@@ -30,12 +30,13 @@
     })
   })
 
-  /** Beside the title of the sheet, which gives way, so nothing else moves when it comes or goes. */
-  const beside = (node: globalThis.Element) => node.closest('.detail')?.querySelector('h1')?.after(node)
+  // Its place is beside the title of the sheet, where nothing else moves when it comes or goes.
+  let line = $state.raw<globalThis.HTMLDivElement>()
+  $effect(() => { if (line) line.closest('.detail')?.querySelector('h1')?.after(line) })
 </script>
 
 {#if keys && waiting !== 'no'}
-  <div class="row" class:wait={!waiting} data-testid="first-read" use:beside>
+  <div class="row" class:wait={!waiting} data-testid="first-read" bind:this={line}>
     <p class="muted" role="status">{waiting === 'lost' ? `${what[0].toUpperCase() + what.slice(1)} are unavailable. The panel tries again by itself.` : `Loading ${what}…`}</p>
     {#if waiting === 'lost'}<button type="button" class="chip" onclick={() => first.again()}>Try again</button>{/if}
   </div>
