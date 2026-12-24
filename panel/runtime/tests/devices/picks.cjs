@@ -144,10 +144,14 @@ async function check({ page, id, detail, keys, exchange, quiet, touch, places, t
   // A long list is one line until it is opened, and every name in it can be reached.
   await open('tv')
   const list = detail.locator('section:has(> [aria-expanded])')
-  /** Opens it. It moves into view with its names. */
-  async function unfold() {
-    await list.locator('[aria-expanded]').tap()
-    await list.locator('div').waitFor()
+  /** Opens it, or closes it. Its line stays under the finger, also where the sheet was only as high as its keys. */
+  async function unfold(open = true) {
+    const line = list.locator('[aria-expanded]'), { y } = await line.boundingBox()
+    if (open) await line.tap()
+    else await line.press('Enter')
+    await list.locator('div').waitFor({ state: open ? 'visible' : 'detached' })
+    const moved = (await line.boundingBox()).y - y
+    assert.ok(Math.abs(moved) < 1, `the line of ${open ? 'an opened' : 'a closed'} list moved by ${moved}`)
   }
   assert.match(await list.locator('[aria-expanded]').innerText(), /Source\s*Input 1/)
   assert.ok((await list.boundingBox()).y > (await detail.getByRole('status').boundingBox()).y, 'what happened is said above the list')
@@ -167,24 +171,30 @@ async function check({ page, id, detail, keys, exchange, quiet, touch, places, t
   const inputs = (await list.locator('div button').allInnerTexts()).map(name => name.trim())
   await changed('key_source-Input 3', says('tv', { source_list: ['Synthetic New One', ...inputs] }), ['key_source', { at: 2, mark: mark('Input 3') }])
   assert.equal(await list.locator('div button').first().innerText(), 'Synthetic New One')
+  await unfold(false)
   await back()
 
   // Home Assistant took it: more is not known of a light that never says what it shows.
   await open('lamp')
   const effects = ['blink', 'breathe', 'candle', 'channel_change', 'fireplace', 'none', 'sparkle', 'sunset']
-  // With its colors and a few more names, the sheet is full on the smaller display: the list opens below what can be seen.
+  // With its colors and a few more names there is more room above its line than below, and on the smaller display not
+  // enough there either: the list takes all of it, up to the note, and scrolls.
   const more = [...effects, 'cosmos', 'glisten', 'opal', 'prism', 'underwater']
   await quiet([says('lamp', { supported_color_modes: ['color_temp', 'hs'], color_mode: 'hs', hs_color: [220, 60], effect_list: more })])
   await unfold()
-  for (const name of ['blink', 'underwater']) {
-    const edge = await margins(id('key_effect-' + name))
-    assert.ok(edge.top >= -0.5 && edge.bottom >= -0.5, `an opened list shows its names: ${name} ${JSON.stringify(edge)}`)
-  }
+  const names = await list.locator('div').evaluate(names => {
+    const sheet = names.closest('.device-sheet').getBoundingClientRect(), { top, bottom } = names.getBoundingClientRect()
+    return { free: top - sheet.top, below: sheet.bottom - bottom, cut: names.scrollHeight - names.clientHeight }
+  })
+  assert.ok(names.free >= 0 && names.below >= 52 && (names.cut < 1 || names.free < 50), `an opened list shows its names: ${JSON.stringify(names)}`)
+  await inside(id('key_effect-underwater'))
+  await inside(id('key_effect-blink'))
   await inside(id('key_effect-candle'))
   await id('key_effect-candle').tap()
   const effect = await exchange()
   assert.deepEqual([effect.calls, effect.results], [[['turn_on', { effect: 'candle' }]], ['accepted', 'confirmed']])
   await changed('key_effect-breathe', says('lamp', { effect_list: more.toReversed() }), ['key_effect', { at: 1, mark: mark('breathe') }])
+  await unfold(false)
   await back()
 }
 

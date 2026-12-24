@@ -20,10 +20,11 @@ CI runs each part as a step of its own: `rooms` on the runner of `views`, the ot
 on the runner of `sheets`. Each has a server and displays of its own. `rooms` holds the
 lights, shades, thermostat, fan and media in their rooms, and the entries of Home. `home`
 uses the cards of Home and their sheets. `cards` is described below. `taps` taps twice on
-the line of a long list, which opens or closes and brings something else under the finger:
-80, 200 and 300 ms apart nothing may be sent, 520 ms apart the second tap counts. It does
-so in a speaker's room and in Home's Music sheet, at 1280×720 and 1920×1080, all four side
-by side (`double-tap.cjs`). Without a name the script runs every part in turn.
+the line of a long list, which opens or closes. The line may not move by a pixel, and the
+list has to be in view. 80 ms apart the second tap does nothing, 520 ms apart it meets the
+same line again, and neither sends a command. It does so in a speaker's room, from the
+start and from the end of the sheet, and in Home's Music sheet, at 1280×720 and 1920×1080,
+all four side by side (`double-tap.cjs`). Without a name the script runs every part in turn.
 
 `TEST_PYTHON` can name another Python interpreter with the same dependencies.
 Docker is unnecessary. The test starts local TLS and fake Home Assistant servers

@@ -18,13 +18,44 @@
   const { press, move, cancel, keyPress, invoke } = devicePress()
   /** Arguments, so that it keeps what it was made with. A closure in the markup reads the row as it is when the finger lifts. */
   const hold = (row: Row, value: string, more: Key[2]) => () => send(row, value, more)
-  /** The long row that is open. */
-  let open = $state.raw<string>()
-  async function unfold({ currentTarget }: { currentTarget: globalThis.HTMLElement }, op?: string) {
-    open = open === op ? '' : op
-    ending() // the rows move, and another key comes under the finger
+  /** The long rows that are open. Home's Music sheet has room for one. */
+  let open = $state.raw<(string | undefined)[]>([])
+  /** Opens a long row, or closes it, all before the next frame. The line that was tapped stays under the finger. */
+  async function unfold({ currentTarget: line }: { currentTarget: globalThis.HTMLElement }, op?: string) {
+    const sheet = line.closest<globalThis.HTMLElement>('.device-sheet')
+    const { top, bottom } = line.getBoundingClientRect()
+    const moved = () => line.getBoundingClientRect().top - top
+    const others = open.filter(other => other !== op)
+    open = others.length < open.length ? others : sheet ? [...others, op] : [op]
+    ending() // what stands around the line moves all the same
     await tick()
-    if (open) currentTarget.parentElement!.scrollIntoView({ block: 'nearest' })
+    const list = line.nextElementSibling as globalThis.HTMLElement | null
+    if (!sheet) {
+      // It opens above the lines, which stand on the lower edge of their board, and is as high as that has room for.
+      if (list) list.style.maxHeight = list.offsetHeight - moved() + 'px'
+      return
+    }
+    const card = sheet.parentElement!
+    if (list) {
+      // Below, or above where it does not fit and more of it can be seen. The word on what became of a press stands there.
+      card.style.cssText = 'height: 100%'
+      const seen = sheet.getBoundingClientRect(), below = seen.bottom - bottom - 8, above = top - seen.top - 48
+      const up = list.offsetHeight > below && above > below
+      list.style.cssText = `order: ${up ? -1 : 0}; max-height: ${up ? above : below}px; overflow-y: auto`
+    }
+    // The sheet is as high up as it can be, and scrolls. By what is left it comes down, or its lower edge comes up.
+    const lay = (down: number) => {
+      card.style.cssText = `margin-top: calc(var(--sheet-edge) + ${down}px); max-height: calc(100% - 2 * var(--sheet-edge) - ${down}px)`
+    }
+    lay(0)
+    sheet.style.paddingBottom = ''
+    sheet.scrollTop += Math.ceil(moved()) // it scrolls by whole pixels
+    const rest = moved()
+    if (rest < 0) lay(-rest)
+    else if (list || sheet.scrollHeight === sheet.clientHeight) card.style.maxHeight = card.offsetHeight - rest + 'px'
+    // After a scroll in a full sheet, the closed list leaves its place empty until the next time.
+    else sheet.style.paddingBottom = rest + 'px'
+    sheet.scrollTop += moved()
   }
 </script>
 
@@ -48,12 +79,12 @@
 
 {#each rows as row, at (row.op ?? at)}
   {#if row.fold}
-    <!-- A long list opens under its name, which also says where the device is. -->
+    <!-- A long list opens beside its name, which also says where the device is. -->
     <section>
-      <button type="button" class="chip" aria-expanded={open === row.op} onclick={event => unfold(event, row.op)}>
+      <button type="button" class="chip" aria-expanded={open.includes(row.op)} onclick={event => unfold(event, row.op)}>
         {row.name}<span class="muted">{row.all.find(([value]) => value === row.now)?.[1]}</span>
       </button>
-      {#if open === row.op}{@render keys(row)}{/if}
+      {#if open.includes(row.op)}{@render keys(row)}{/if}
     </section>
   {:else}
     <div class="keys" role="group" aria-label={row.name ? `${row.name} of ${of}` : of}>
@@ -69,12 +100,13 @@
   /* Equal keys on one line, and on as many lines as a long row needs. */
   div > div, section > div { flex: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; min-width: 0; }
   /* A long list has long names, and stands last: opened, it pushes nothing away and the note stays above it. */
-  section { order: 1; }
-  section > div { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+  section { display: flex; flex-direction: column; gap: 8px; order: 1; }
+  section > div { flex: none; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
   section > button { display: flex; align-items: center; gap: 16px; width: 100%; padding-inline: 18px; text-align: left; }
   section > button::after { content: ''; flex: none; width: 9px; height: 9px; margin: -5px 4px 0 auto; border: solid; border-width: 0 2.5px 2.5px 0; rotate: 45deg; }
   section > button > span { flex: 1; text-align: right; }
-  [aria-expanded='true'] { margin-bottom: 8px; }
+  /* Its list may stand above it, right below another line. */
+  [aria-expanded='true'] { box-shadow: inset 0 0 0 2px var(--primary); }
   [aria-expanded='true']::after { margin-top: 5px; rotate: 225deg; }
   button { min-width: 0; min-height: 52px; padding: 4px 6px; border-radius: 18px; font: 500 18px/1.15 var(--font); text-align: center; white-space: normal; overflow-wrap: anywhere; touch-action: pan-y; }
   button:not(.tint) { background: var(--high); }

@@ -355,7 +355,8 @@
 
     .detail .clamp2 { overflow: visible; overflow-wrap: anywhere; -webkit-line-clamp: unset; line-clamp: unset; }
 
-    .device-sheet { overflow-y: auto; min-height: 0; }
+    /* KeyRows keeps a line in its place when its list opens. The browser would do so for the picture beside it. */
+    .device-sheet { flex: auto; overflow-y: auto; min-height: 0; overflow-anchor: none; }
     .device-sheet > .card { margin: 12px; font: var(--detail); }
 
     .sheet-handle {
