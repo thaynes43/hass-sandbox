@@ -11,7 +11,7 @@
 
   let { ask, read, locked, picked, run, pick, reuse }: {
     ask: Ask; read: BoardRead; locked: boolean; picked: BoardItem | undefined
-    run: (what: string, body: Model, seen: (read: BoardRead) => boolean | Promise<boolean>, done: string) => Promise<boolean>
+    run: (what: string, body: Model, seen: (read: BoardRead) => boolean | Promise<boolean>, done: string) => Promise<boolean | undefined>
     pick: (item: BoardItem | undefined) => void
     reuse: (item: BoardItem, category: BoardKind, change?: boolean) => void
   } = $props()

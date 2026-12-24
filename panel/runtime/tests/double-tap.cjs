@@ -374,7 +374,7 @@ async function tapsInPhotos(wall) {
 async function tapsOnBoard(wall) {
   const rev = 'a'.repeat(24)
   await checkCard(wall, 'board', 'board', () => ({
-    board: { rev, source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false }, library: null, creators: ['Guest'], art: null, grants: ['schedule'],
+    board: { rev, source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false }, library: null, creators: ['Guest'], ai: { off: 'Synthetic: no AI here.' }, grants: ['schedule'],
     autos: ['Weather', 'Art library', 'Rotation', 'Lunch', 'Quotes', 'Birthdays'].map(name => ({
       auto: name.toLowerCase().replace(' ', '-'), name, about: 'Made-up words.', frame: 'TEST'.padEnd(132), rev, on: true, next: 0,
       settings: { time_list: ['07:30', '12:00', '18:45'], ttl_minutes: 15 },

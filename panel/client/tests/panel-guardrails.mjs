@@ -38,6 +38,7 @@ const MOVIE = 'src/views/MovieDetail.svelte'
 const MOVIE_GLANCE = 'src/views/MovieGlance.svelte'
 const MOVIE_DISMISS = 'src/views/MovieDismiss.svelte'
 const POSTER = 'src/views/Poster.svelte'
+const BOARD_STUDIO = 'src/views/BoardStudio.svelte'
 const ACCESS = 'src/views/AccessDetail.svelte'
 const BOARD = 'src/views/BoardDetail.svelte'
 const DRAW = 'src/views/BoardDraw.svelte'
@@ -608,13 +609,17 @@ function inspectHome(files, components, scripts, report) {
         // The logo of a rating, from the gateway's own build: the path is fixed here, and the gateway names the score.
         const logo = file === MOVIE && name === 'img' && ++photos === 1 &&
           compact(component.source.slice(node.start, node.end)) === "<imgsrc='./assets/rating/{logo}'alt={label}/>"
+        // The small picture of a ready drawing. The gateway draws it, and it comes inside the answer.
+        const drawing = file === BOARD_STUDIO && name === 'img' && ++photos === 1 &&
+          component.source.includes('{#each list?.pictures as [name, frame, image] (name)}') &&
+          compact(component.source.slice(node.start, node.end)) === "<imgsrc={image}alt=''/>"
         // Allow only the source-less video controlled by the camera driver.
         const video = file === CAMERA_VIDEO && name === 'video' && ++videos === 1 &&
           component.source.slice(node.start, node.end) ===
             "<video bind:this={video} muted playsinline class:playing={phase === 'playing'} onvolumechange={() => muted = video.muted}></video>"
         const assistant = file === MUSIC_ASSISTANT && name === 'iframe' && ++musicFrames === 1 &&
           musicFrame(component, node, parents)
-        if (!frame && !slide && !poster && !logo && !video && !assistant && !allowed.has(name) && !editorField(file, node, name)) complain(file, `unsupported <${name}>`)
+        if (!frame && !slide && !poster && !logo && !drawing && !video && !assistant && !allowed.has(name) && !editorField(file, node, name)) complain(file, `unsupported <${name}>`)
         // The gateway draws a graph from the readings. It is a path of a class, never an asset.
         const drawn = file === HISTORY && node.attributes.every(({ type, name: of }) => type === 'Attribute' &&
           (name === 'path' ? ['class', 'd'] : ['viewBox', 'preserveAspectRatio', 'aria-hidden']).includes(of))
