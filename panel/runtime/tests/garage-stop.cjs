@@ -556,7 +556,53 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
     await send('controls wait ' + (from.calls.length + 1))
     await nothing({ commands: from.commands + 1, calls: [...from.calls, 'open_cover'] }, place.name + ': the tap after it')
     await send('controls confirm')
+    await act(place, 'close_door').waitFor()
+    await slidOff(place)
     await page.clock.resume()
+  }
+
+  /**
+   * A finger goes down on Cancel just after the question, and the door starts by itself. The key goes from under the
+   * finger, which then slides off the row before it lifts, so the row never hears of that. The next question works.
+   */
+  async function slidOff(place) {
+    await reading(place, 'closed', 0)
+    await pass(HOLD + 100)
+    const box = await row(place).boundingBox(), { x, y } = aim(box, LEFT)
+    await act(place, 'open_door').tap()
+    await question(place).waitFor()
+    const from = await mark()
+    const key = await place.sheet.getByTestId('entry-cancel').elementHandle()
+    const heard = await page.evaluateHandle(() => {
+      const ends = []
+      for (const type of ['pointerup', 'pointercancel']) {
+        addEventListener(type, event => ends.push(!!event.target.closest?.('.entry-buttons, .entry-ask')), { capture: true })
+      }
+      return ends
+    })
+    await hand.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x, y }] })
+    await reading(place, 'opening', 3)
+    assert.equal(await key.evaluate(button => button.isConnected), false, place.name + ': the key under the finger has gone')
+    const { y: top } = await place.sheet.locator('.entry-ask').boundingBox()
+    // In one jump. The browser takes a slower slide for its own and ends the touch while it is still on the keys.
+    await hand.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ id: 1, x, y: top - 20 }] })
+    await hand.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    assert.deepEqual(await heard.jsonValue(), [false], place.name + ': the finger lifts outside, and the row does not hear it')
+    await nothing(from, place.name + ': a finger that slid off the keys')
+    await travel(place, 'opening', 3, 1, HOLD + 100)
+    await wall.observed.pace()
+    for (const part of [LEFT, CONFIRM]) {
+      const at = aim(box, part)
+      taps++
+      await page.touchscreen.tap(at.x, at.y)
+      if (part === LEFT) assert.equal(await question(place).innerText(), 'Confirm close')
+      if (part === LEFT) await pass(GUARD)
+    }
+    await reached(from.calls.length + 1, place.name + ': after a finger that slid off, Confirm takes the first tap')
+    await nothing({ commands: from.commands + 1, calls: [...from.calls, 'close_cover'] }, place.name + ': one command after a finger that slid off')
+    await reading(place, 'closing', 6)
+    await reading(place, 'closed', 0)
+    await act(place, 'open_door').waitFor()
   }
 
   /** One command all the way, for longer than Home Assistant knows whose it was. */
