@@ -63,6 +63,7 @@ from panel_gateway.board_readings import (
     put,
     readings,
     saved_places,
+    shortened,
     source_of,
     template,
     tiles,
@@ -618,7 +619,7 @@ async def _opened(ctx: CardContext, house: tuple[Reading, ...], items: list[_Ite
         text = as_text(item.template or "", places)
         found = [(name, tiles(values[name])) for name in named_in(text) if name in values]
         shown = text
-        for name, value in found:
+        for name, value in shortened(text, dict(found)).items():
             shown = shown.replace(f"[{name}]", value)
         border = item.frame[0] if item.frame and item.frame[0] in "abcdefgh" and item.frame[:COLUMNS] == item.frame[0] * COLUMNS else ""
         opened[item.token] = {

@@ -23,7 +23,10 @@ const SAME: Record<string, string> = { '‘': "'", '’': "'", '“': '"', '”'
 
 export interface Layout {
   frame: string
-  /** Rows of text that did not fit. Nothing with a row missing is offered to send. */
+  /**
+   * Rows of text that did not fit. Nothing with a row missing is offered to send. It is 1 as well when text and live
+   * values fill every row but have, with the gaps, more characters than the board has cells: the controller cuts the values then.
+   */
   over: number
   /** Characters the board has no tile for, each once. */
   missing: string[]
@@ -31,8 +34,8 @@ export interface Layout {
   live: boolean
 }
 
-/** With `cut` a word longer than the line loses its end, as in the controller, which lays out live values itself. */
-function wrap(line: string, width: number, cut: boolean) {
+/** A word longer than the line goes on in the next one, or stays `whole`. */
+function wrap(line: string, width: number, whole: boolean) {
   const rows: string[] = []
   let row = ''
   for (let word of line.split(' ').filter(Boolean)) {
@@ -40,8 +43,7 @@ function wrap(line: string, width: number, cut: boolean) {
       rows.push(row)
       row = ''
     }
-    if (cut) word = word.slice(0, width)
-    for (; word.length > width; word = word.slice(width)) rows.push(word.slice(0, width))
+    for (; !whole && word.length > width; word = word.slice(width)) rows.push(word.slice(0, width))
     row = row ? row + ' ' + word : word
   }
   return [...rows, row]
@@ -80,11 +82,13 @@ export function layoutText(text: string, border = '', values: ReadonlyMap<string
       frame += border.repeat(COLUMNS)
       continue
     }
-    const row = shown[at - top] ?? ''
+    // The controller lays out live values itself, and a word longer than the line loses its end there.
+    const row = (shown[at - top] ?? '').slice(0, width)
     const side = edge ? border : ''
     frame += side + (' '.repeat(Math.floor((width - row.length) / 2)) + row).padEnd(width) + side
   }
-  return { frame: frame.replaceAll('\ue000', ' '), over: rows.length - shown.length, missing: [...missing], live }
+  const over = rows.length - shown.length || +(live && rows.join(' ').length > BLANK.length)
+  return { frame: frame.replaceAll('\ue000', ' '), over, missing: [...missing], live }
 }
 
 /** Put one of the characters or colours in a cell. Off the board (-1) it leaves the frame as it was. */

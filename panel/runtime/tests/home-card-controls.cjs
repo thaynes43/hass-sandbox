@@ -90,7 +90,8 @@ async function board(wall) {
   const kept = { item: 'e'.repeat(24), name: 'Synthetic load', by: 'Guest', rating: 3, note: 'Synthetic', frame,
     words: { text: 'Load [Synthetic load]', border: '' }, live: { every: 5, values: [['Synthetic load', '42%']], note: 'Synthetic live values.' } }
   let sent = 0
-  await checkCard(wall, 'board', 'board', body => {
+  let typed
+  await checkCard(wall, 'board', 'board', async body => {
     if (body.op === 'send') {
       sent++
       return { requested: true }
@@ -99,6 +100,7 @@ async function board(wall) {
     if (body.op === 'saved') return { saved: true }
     if (body.op === 'library') return { page: 0, pages: 1, items: [kept], filters: [] }
     if (body.op === 'readings') {
+      if (body.key === '[Synthetic load]') await typed
       return body.key === '[Synthetic load]' ? { before: body.before + body.key, after: body.after, values: [['Synthetic load', '42%']] }
         : { rows: body.key ? [['', '‹ All', 'Synthetic room'], ['[Synthetic load]', 'Synthetic load', '42%']] : [['Synthetic room', 'Synthetic room', '1']] }
     }
@@ -130,10 +132,17 @@ async function board(wall) {
     assert.deepEqual(calls().filter(body => body.op !== 'read'), [{ op: 'send', rev, frame, minutes: 5, stay: false }])
     assert.deepEqual(calls().at(-1), read, 'the controller must report the new frame')
     // A live value goes in where the cursor is, and the message says what it is made of.
-    await id('board-text').fill('Load')
+    await id('board-text').fill('Loa')
     await button(id('board-studio'), 'Live value').tap()
     await id('board-readings').getByRole('button', { name: 'Synthetic room' }).tap()
+    // A letter typed before the answer is there stays, and the value goes behind it.
+    let goOn
+    typed = new Promise(resolve => { goOn = resolve })
+    const asked = wall.page.waitForRequest(request => request.postDataJSON()?.body?.key === '[Synthetic load]')
     await id('board-readings').getByRole('button', { name: 'Synthetic load' }).tap()
+    await asked
+    await id('board-text').fill('Load')
+    goOn()
     await wall.page.waitForFunction(() => document.querySelector('[data-testid=board-text]').value === 'Load[Synthetic load]')
     const going = wall.page.waitForRequest(request => request.postDataJSON()?.body?.op === 'send')
     await submit.tap()

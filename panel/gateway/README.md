@@ -504,7 +504,10 @@ takes the live values out of a saved one. An `edit` without cells keeps them.
 Only the gateway turns a name into the placeholder of an entity. All else in the text becomes
 what the Board can show, so a typed `{` is a blank and never reaches Home Assistant, and no
 answer has an entity in it. The placeholder has the panel's wording (`{sensor.made_up|0°F}`),
-which needs AppDaemon 1.32.0. `tests/test_board_readings.py` runs every wording through the
+which needs AppDaemon 1.32.0. The controller cuts the values when they and the text have more than
+132 characters. It counts every space and line end, and lays out one space between words. So the
+gateway writes no more than one, the display offers no message that is still longer, and the
+library shows a saved one with the values as they are cut. `tests/test_board_readings.py` runs every wording through the
 controller's own code, and `tests/test_board_live.py` every layout.
 
 A saved message can hold a placeholder that no card or room shows (`[Other reading 417]`), or one

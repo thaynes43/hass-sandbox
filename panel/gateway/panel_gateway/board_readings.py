@@ -97,6 +97,7 @@ TILES = "".join(CODE_TO_CHAR.values())
 _NO_TILE = "\ue000"  # in a value for a display: a sign that the controller leaves empty, without ending the word there
 _BORDER = re.compile(r"([a-h])\1{21}(?:\1.{20}\1){4}\1{22}")
 _COLORS = re.compile("[a-h]")
+_HERE = "\ue001"  # where a name stood in a typed text
 _PLACEHOLDER = re.compile(r"\{([a-z_]+\.[a-z0-9_]+)(?:\.([a-z0-9_]+))?(?:\|([^{}|]+))?\}")  # as in template_resolver.py
 
 Source = tuple[str, str | None]  # the entity, and the attribute when it is not the state
@@ -269,11 +270,24 @@ def put(before: str, after: str, name: str) -> tuple[str, str]:
 
 
 def template(text: str, places: Mapping[str, str]) -> str:
-    """``text`` with a placeholder for each name. All else is what the Board can show, so never a brace: as the display draws it."""
+    """``text`` with a placeholder for each name. All else is what the Board can show, so never a brace: as the display draws it.
+
+    One space between words: the controller lays out no more (``text_to_grid``), but it counts them (``shortened``).
+    """
     parts = _MARK.split(text.replace("\r\n", "\n").replace("\r", "\n").rstrip())
-    return "".join(
-        places[part] if at % 2 and part in places else _typed(f"[{part}]" if at % 2 else part) for at, part in enumerate(parts)
-    )
+    names = iter([part for part in parts[1::2] if part in places])
+    typed = "".join(_HERE if at % 2 and part in places else _typed(f"[{part}]" if at % 2 else part) for at, part in enumerate(parts))
+    lines = "\n".join(" ".join(line.split()) for line in typed.split("\n"))
+    return re.sub(_HERE, lambda _: places[next(names)], lines)
+
+
+def shortened(text: str, values: Mapping[str, str]) -> Mapping[str, str]:
+    """The values as the controller fills them in (``resolve_template``): cut when they and the text are longer than the Board."""
+    room = COLUMNS * ROWS - len(_MARK.sub(lambda mark: "" if mark[1] in values else mark[0], text))
+    taken = sum(map(len, values.values()))
+    if taken <= room:
+        return values
+    return {name: value[:max(1, int(room * (len(value) / taken)))] if room > 0 else "" for name, value in values.items()}
 
 
 def _typed(text: str) -> str:

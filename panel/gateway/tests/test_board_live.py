@@ -236,8 +236,9 @@ def test_anything_else_in_a_live_part_is_refused(wrong: Any) -> None:
 def test_what_is_typed_around_a_name_is_what_the_board_can_show_and_never_a_placeholder() -> None:
     ctx = Context()
     for text, wanted in (
-        ("{sensor.made_up_shed} [Gate]", " SENSOR.MADE UP SHED  {cover.made_up_gate}"), ("{[Gate]}", " {cover.made_up_gate} "), ("abc [gate] [Gate]", "ABC  GATE  {cover.made_up_gate}"),
-        ("Café “ok”… \U0001f389[Gate]\r\n\n", 'CAFE "OK"...  {cover.made_up_gate}'), ("{[Gate]|0}[Gate]", " {cover.made_up_gate} 0 {cover.made_up_gate}"),
+        ("{sensor.made_up_shed} [Gate]", "SENSOR.MADE UP SHED {cover.made_up_gate}"), ("{[Gate]}", "{cover.made_up_gate}"), ("abc [gate] [Gate]", "ABC GATE {cover.made_up_gate}"),
+        ("Café “ok”… \U0001f389[Gate]\r\n\n", 'CAFE "OK"... {cover.made_up_gate}'), ("{[Gate]|0}[Gate]", "{cover.made_up_gate} 0 {cover.made_up_gate}"),
+        ("\n\n  Gate \t is   [Gate]  \n   now  ", "\n\nGATE IS {cover.made_up_gate}\nNOW"),
         ("[Gate]Gate", "{cover.made_up_gate}GATE"),
         ("\u00df\u200d[Gate]", "SS{cover.made_up_gate}"),
     ):
@@ -289,8 +290,9 @@ def test_a_live_message_is_saved_and_known_again() -> None:
     ctx.library = [saved("new", "New", "NEW".ljust(132), creator="Ada", rating=4, template="NOW {cover.made_up_gate}", refresh_interval_minutes=10)]
     assert ask(ctx, **wanted, live=live("NOW [Gate]", 10)) == {"saved": True}
     # Another text or time with the same cells is not that message yet.
-    for other in (live("NOW [Gate]", 11), live("NOW [Gate]", None), live("NOW  [Gate]", 10)):
+    for other in (live("NOW [Gate]", 11), live("NOW [Gate]", None), live("NOW, [Gate]", 10)):
         assert ask(ctx, **wanted, live=other)["saved"] is False
+    assert ask(ctx, **wanted, live=live("NOW   [Gate] ", 10))["saved"] is True  # the board shows no more than one space
     assert ask(ctx, **wanted)["saved"] is False  # its live values were to go
     assert ask(ctx, **wanted | {"frame": None})["saved"] is True
     # The original card keeps the words of a plain message too.
@@ -533,14 +535,24 @@ def controller() -> Any:
 @pytest.mark.parametrize("case", LAYOUTS, ids=[case["about"] for case in LAYOUTS])
 def test_the_controller_lays_a_live_message_out_as_the_display_did(case: dict[str, Any]) -> None:
     """``board-text.test.ts`` proves the same cells for the display."""
-    places = {name: f"<{at}>" for at, name in enumerate(case["values"])}
-    text = board_readings.template(case["text"], places)
-    for name, place in places.items():
+    places = {name: f"{{sensor.made_up_{at}}}" for at, name in enumerate(case["values"])}
+    states = {}
+    for name, (raw, tiles) in case["values"].items():
         assert f"[{name}]" in case["text"]
-        raw, tiles = case["values"][name]
         assert board_readings.tiles(raw) == tiles  # what the display lays out
-        text = text.replace(place, "???" if raw is None else raw)
+        states[places[name][1:-1]] = "???" if raw is None else raw
+    # Through the step that cuts the values of a long text too.
+    text = RESOLVER.resolve_template(board_readings.template(case["text"], places), states.get)[0]
     assert layout(text, case["border"]) == grid("".join(case["rows"]))
+
+
+def test_the_controller_cuts_the_values_of_a_board_that_is_full_to_the_last_cell() -> None:
+    """So the display does not offer one (``over`` in ``board-text.test.ts``)."""
+    def written(first: int) -> str:
+        text = "x" * first + "\n" + ("x" * 21 + "\n") * 4 + "y" * 17 + "     [Gate]"
+        return str(RESOLVER.resolve_template(board_readings.template(text, {"Gate": "{cover.made_up_gate}"}), lambda _: "open")[0])
+
+    assert [(len(written(first)), written(first)[-6:]) for first in (21, 22)] == [(132, "Y open"), (132, "YY ope")]
 
 
 def layout(text: str, border: str) -> Any:
@@ -555,3 +567,22 @@ def test_the_library_draws_a_saved_message_as_the_controller_does() -> None:
         text = "".join(pick.choice(words) + pick.choice(["", " "]) for _ in range(pick.randrange(0, 14)))
         for border in ("", "c"):
             assert grid(board_readings.drawn(text, border)) == layout(text, border), repr(text)
+
+
+def test_the_library_draws_a_saved_message_with_the_values_the_controller_leaves() -> None:
+    ctx, cut = Context(), 0
+    pick = random.Random(11)
+    words = ["INSIDE", "x" * 9, " " * 9, "\n", " ", f"{{{SHED}}}", f"{{{GATE}|open=Open for now}}", f"{{{SPEAKER}.media_title}}"]
+    for _ in range(300):
+        template = f"{{{SHED}}}" + "".join(pick.choice(words) for _ in range(pick.randrange(20, 60)))
+        ctx.library = [saved("id-long", "Long", template=template)]
+        text, _values = RESOLVER.resolve_template(template, lambda entity, name=None: ctx.house[entity][1][name] if name else ctx.house[entity][0])
+        cut += "69.44" not in text
+        assert grid(items(ctx)[0]["frame"]) == layout(text, ""), repr(template)
+    assert 60 < cut < 240
+    # Opened, it has the whole values, and sent from there the board has them too.
+    ctx.library = [saved("id-long", "Long", template="\n".join(["INSIDE".ljust(22) + f"{{{SHED}}}"] * 5 + ["GATE".ljust(22) + f"{{{GATE}}}"]))]
+    opened = items(ctx)[0]
+    assert not re.search("69|OPEN", opened["frame"]) and dict(opened["live"]["values"]) == {"Shed temperature as saved": "69.44", "Gate": "OPEN"}
+    again = sent(ctx, **SEND, rev=rev(ctx), live=live(opened["words"]["text"]))[1]["template"]
+    assert again == "\n".join([f"INSIDE {{{SHED}}}"] * 5 + [f"GATE {{{GATE}}}"])

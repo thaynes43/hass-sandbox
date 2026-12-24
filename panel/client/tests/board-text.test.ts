@@ -74,4 +74,11 @@ test('brackets are a live value only around a name the gateway gave', () => {
   assert.deepEqual(words('x'.repeat(23)), ['X'.repeat(22), 'X'])
   assert.deepEqual(words('x'.repeat(23) + ' [Shed]'), ['X'.repeat(22), '69°F'])
   assert.equal(layoutText('[Shed]\n'.repeat(7), '', values).over, 1)
+  // Six rows filled to the last cell are more with their gaps than the controller takes, and it cuts the values.
+  // The gateway's tests have the same two through the controller.
+  const full = (first: number, name = '[Shed]') => layoutText(`${'x'.repeat(first)}\n${('x'.repeat(21) + '\n').repeat(4)}${'y'.repeat(17)}     ${name}`, '', values).over
+  assert.deepEqual([full(21), full(22), full(22, '69°F')], [0, 1, 0])
+  // A word that loses its end counts whole.
+  const long = (word: number) => layoutText(`${'x'.repeat(word)}\n[Shed]`, '', values).over
+  assert.deepEqual([long(127), long(128)], [0, 1])
 })

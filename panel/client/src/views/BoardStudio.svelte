@@ -155,9 +155,12 @@
   /** One step of the picker. The gateway makes the lists, and puts a reading in the text where the cursor is. */
   async function choose(key: string) {
     const at = field!.selectionStart
+    const was = text
     try {
-      const step = await ask({ op: 'readings', key, before: text.slice(0, at), after: text.slice(at) }) as BoardPick
+      const step = await ask({ op: 'readings', key, before: was.slice(0, at), after: was.slice(at) }) as BoardPick
       if (step.rows) rows = step.rows
+      // Somebody typed on meanwhile: it goes in where the cursor is now.
+      else if (text !== was) await choose(key)
       else {
         keep('message')
         values = new Map([...values, ...step.values])
