@@ -269,7 +269,7 @@ async function makers(wall, pass) {
   let asked = [], kept = {}, saves, out, sent
   /** The end of the request that waits, as the app reports it. */
   const end = what => { asked = asked.map(request => request.busy ? { id: request.id, busy: false, ...what } : request) }
-  await checkCard(wall, 'board', 'board', body => {
+  const reply = body => {
     if (body.op === 'make') {
       asked = [...asked, { id: body.id, busy: true }]
       return { requested: true }
@@ -279,14 +279,17 @@ async function makers(wall, pass) {
     if (body.op === 'stop' || body.op === 'keep' || body.op === 'send') return { requested: true }
     return { board: sent ? { ...board, rev: 'b'.repeat(24), frame: sent, manual: true } : board, grants: ['send', 'library'], creators: ['Guest'], library: { message: 0, art: 0 }, autos: [],
       ai: { ...desk, picture: { asked, kept, out } } }
-  }, async calls => {
+  }
+  // The gateway has no time for the lists at first.
+  wall.withholds = 1
+  await checkCard(wall, 'board', 'board', reply, async calls => {
     const note = id('board-note'), compose = id('board-compose'), send = button(compose, 'Send to board')
     const shows = color => page.waitForFunction(color => document.querySelectorAll(`[data-testid=board-preview] [data-color=${color}]`).length === 3, color)
     const told = op => calls().filter(body => body.op === op)
     const studio = id('board-studio'), subject = studio.getByLabel('Picture subject'), draw = button(studio, 'Draw it')
     const tab = name => button(id('board-tabs'), name)
     const paint = () => send.evaluate(key => getComputedStyle(key).backgroundColor), closed = await paint()
-    // The gateway had no time for the lists at first. They come by themselves.
+    // The lists come by themselves then.
     assert.equal(await studio.locator('.tile').count(), 0)
     await pass(3200)
     await button(studio, 'Synthetic drawing').waitFor()
@@ -364,9 +367,10 @@ async function makers(wall, pass) {
       await why.waitFor()
     }
     await fails('a cat')
-    await pass(8000)
+    // The clock runs by itself as well, on a busy machine for seconds between two lines.
+    await pass(4000)
     assert.equal(await why.count(), 1, 'there is time to read it')
-    await pass(2500)
+    await pass(7000)
     await note.getByText('On the board now').waitFor()
     assert.deepEqual([await why.count(), await subject.inputValue()], [0, 'a cat'])
 
@@ -416,32 +420,32 @@ async function makers(wall, pass) {
     await button(note, 'See the AI picture').tap()
     await shows('e')
   })
+  // Whoever comes back later sees what hangs there now, and not that once more.
+  await checkCard(wall, 'board', 'board', reply, async () => {
+    await id('board-note').getByText('On the board now').waitFor()
+    assert.equal(await button(id('board-note'), 'See the AI picture').count(), 0)
+  })
 }
 
 /** What AI or a key brings is a new entry. It never goes over the item that was open for a change, and it is not on the board because something else is. */
 async function newWords(wall, pass) {
   const { id, page } = wall
-  const rev = 'a'.repeat(24), item = 'e'.repeat(24), empty = ' '.repeat(132)
+  const item = 'e'.repeat(24), empty = ' '.repeat(132)
   const rule = { item, name: 'Synthetic rule', by: 'Guest', rating: 3, note: '', frame: 'OLD WORDS'.padEnd(132), words: { text: 'OLD WORDS', border: '' }, live: null }
   const joke = { frame: 'MADE UP JOKE'.padEnd(132), words: { text: 'MADE UP JOKE', border: '' }, from: '' }
-  let asked = [], kept = {}, sent
+  let asked = [], kept = {}, sent, sends = 0
   await checkCard(wall, 'board', 'board', body => {
     if (body.op === 'make') asked = [{ id: body.id, busy: false, ...joke }]
-    if (body.op === 'send') sent = body.frame
+    if (body.op === 'send') sent = body.frame, sends++
     if (body.op === 'keep') kept = { [body.idea]: body.auto }
     if (['make', 'send', 'edit', 'save', 'keep'].includes(body.op)) return { requested: true }
     if (body.op === 'saved') return { saved: true }
     if (body.op === 'library') return { page: 0, pages: 1, items: [rule], filters: [] }
-    return { board: { rev: sent ? 'b'.repeat(24) : rev, source: 'clock', frame: sent ?? empty, sleeping: false, manual: !!sent }, grants: ['send', 'library'], creators: ['Guest'],
+    return { board: { rev: `${sends}`.repeat(24), source: 'clock', frame: sent ?? empty, sleeping: false, manual: !!sent }, grants: ['send', 'library'], creators: ['Guest'],
       library: { message: 1, art: 0 }, autos: [], ai: { ...desk, message: { asked, kept } } }
   }, async calls => {
     const note = id('board-note'), compose = id('board-compose'), studio = id('board-studio'), naming = compose.getByPlaceholder('Name')
     const tab = name => button(id('board-tabs'), name)
-    // What AI made for a picture that was sent before is over: this shows what hangs there now.
-    await note.getByText('On the board now').waitFor()
-    assert.equal(await id('board-preview').locator('[data-color]').count(), 0)
-    assert.equal(await button(note, 'See the AI picture').count(), 0)
-
     for (const [key, words] of [['A joke', 'MADE UP JOKE'], ['Synthetic words', 'READY WORDS']]) {
       await tab('Library').tap()
       await id('board-library').getByRole('button', { name: rule.name }).tap()

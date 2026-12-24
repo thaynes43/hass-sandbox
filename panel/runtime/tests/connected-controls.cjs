@@ -1076,22 +1076,24 @@ async function cards(browser, { origin, controls: { wallAgent, spectatorAgent, m
 }
 
 /** What AI makes for the Board, on a clock that is moved on. */
-async function wishes(browser, { origin, controls: { wallAgent, garage } }, send) {
+const wishes = scene => async (browser, { origin, controls: { wallAgent, garage } }, send) => {
   const wall = await display(browser, origin, wallAgent, false, true)
   const reports = () => wall.observed.messages('received', 'diff').length
-  /** The panel gives up a link that is silent for eight seconds, so the door reports now and then. */
+  /** The panel gives up a link that is silent for eight seconds, so the door reports before and after each step. */
+  const report = async () => {
+    const seen = reports(), { controlReadings: { [garage.entity]: { s, a } } } = await send('controls stats')
+    await send(`controls door ${s} ${a.current_position ^ 1}`)
+    for (const end = performance.now() + 5000; reports() === seen && performance.now() < end;) await delay(5)
+    await wall.page.evaluate(() => {})
+  }
   const pass = async ms => {
+    await report()
     for (let left = ms; left > 0; left -= 4000) {
       await wall.page.clock.runFor(Math.min(left, 4000))
-      const seen = reports(), { controlReadings: { [garage.entity]: { s, a } } } = await send('controls stats')
-      await send(`controls door ${s} ${a.current_position ^ 1}`)
-      for (const end = performance.now() + 5000; reports() === seen && performance.now() < end;) await delay(5)
-      await wall.page.evaluate(() => {})
+      await report()
     }
   }
-  wall.withholds = 1
-  await makers(wall, pass)
-  await newWords(wall, pass)
+  await scene(wall, pass)
   assert.deepEqual(wall.observed.diagnostics().errors, [])
 }
 
@@ -1153,7 +1155,7 @@ const PARTS = {
   rooms: beside([check, keys(true), keys(false), stalled]),
   home: beside([home]),
   // The gateway names a chime, and a speaker in its room, only with the Home card actions, which `rooms` and `home` leave off.
-  cards: beside([cards, wishes], { PANEL_CARD_ACTIONS: '1' }),
+  cards: beside([cards, wishes(makers), wishes(newWords)], { PANEL_CARD_ACTIONS: '1' }),
   taps: beside(['room', 'home'].flatMap(where => [[1280, 720], [1920, 1080]].map(([width, height]) => taps({ width, height }, where))), { PANEL_CARD_ACTIONS: '1' }),
 }
 
