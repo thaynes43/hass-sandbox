@@ -235,6 +235,13 @@ jobs:
           set -euo pipefail
           export NODE_PATH="$PWD/panel/tools/node_modules"
           timeout 110 nice -n 19 node panel/runtime/tests/sheet-return.cjs
+      - name: Look at every frame while the rooms and sheets wait for their readings
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'views' }}
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$PWD/panel/tools/node_modules"
+          timeout 170 nice -n 19 node panel/runtime/tests/waiting-words.cjs
       - name: Generate a feature and render both sources offline
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'views' }}
         timeout-minutes: 1

@@ -23,11 +23,24 @@
 }
 
 .home > .pane { grid-area: 1 / 1 / -1 / -1; }
-/* A sheet is usually there at once. Say that it is opening only when it is not. Until then the box
- * already takes the taps meant for Home, and its button, which nobody can see yet, has no size. */
-.wait { transition: opacity 0s 0.3s; }
-.wait button { transition: transform 0s 0.3s; }
-@starting-style { .wait { opacity: 0; } .wait button { transform: scale(0); } }
+/* What says that something is on its way keeps its place, but nobody sees it at first (core/opening.ts).
+ * Keys that are asked for have no place yet. */
+.early .wait { opacity: 0; }
+.early .row.wait { display: none; }
+/* The file of a sheet is nearly always here before its empty frame shows. The frame takes the taps meant for Home at once. */
+.late { transition: opacity 0s 0.3s; }
+@starting-style { .late { opacity: 0; } }
+/* The handle of the sheet comes here, and a room has less room below it. */
+.late::before { content: ''; flex: 0 0 28px; }
+.late[data-slot] { gap: 8px; }
+.chip.close {
+  flex: none;
+  align-self: flex-start;
+  padding-inline: 16px;
+  gap: 7px;
+  font: 500 clamp(16px, 1.7vh, 19px)/1.2 var(--font);
+}
+.chip.close svg { width: 22px; height: 22px; }
 
 /* The compact speaker leaves more height for the forecast and illustrated notice.
  * In column two the countdown has about the shape of its picture, above the school menus. */

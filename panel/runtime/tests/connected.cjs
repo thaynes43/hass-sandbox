@@ -975,13 +975,13 @@ const checkKeptSheets = first => async ({ origin, page, id, home }) => {
   }
 }
 
-// A room comes with a file of its own. While that is on its way or lost, its words stand in the middle of the
-// dimmed Home. The room then opens by itself when the network is back, and at once for a tap on "Try again".
+// A room comes with a file of its own. While that is on its way its frame stands there with its title, and if it
+// is lost, a message in the middle of the dimmed Home. The room then opens by itself when the network is back, and at once for a tap on "Try again".
 async function checkFailedRoom({ origin, page, id, home, slugs }) {
   const files = '**/assets/*.js'
   const message = page.locator('main > [data-slot^="rooms/"][data-state]')
-  const middle = async (state, words) => {
-    await page.locator(`main > [data-state="${state}"]`).getByText(words).waitFor()
+  const lost = async () => {
+    await page.locator('main > [data-state="faulted"]').getByText(/ is unavailable$/).waitFor()
     await inMiddle(page, message)
   }
   async function fail(address, slug) {
@@ -993,9 +993,9 @@ async function checkFailedRoom({ origin, page, id, home, slugs }) {
     await page.route('**/version.json', LOST)
     await page.route(files, hold)
     await id('nav-' + slug).tap()
-    await middle('loading', /^Opening .+…$/)
+    await page.locator('main > [data-state="loading"]').getByRole('heading', { level: 1 }).waitFor()
     release()
-    await middle('faulted', / is unavailable$/)
+    await lost()
     return () => Promise.all([page.unroute(files, hold), page.unroute('**/version.json', LOST)])
   }
   const opened = async slug => {
@@ -1009,7 +1009,7 @@ async function checkFailedRoom({ origin, page, id, home, slugs }) {
   await message.getByRole('button', { name: 'Back to Home', exact: true }).tap()
   await message.waitFor({ state: 'detached' })
   await id('nav-' + slugs[1]).tap()
-  await middle('faulted', / is unavailable$/)
+  await lost()
   let loaded = page.waitForEvent('load', { timeout: 16_000 })
   await back()
   await loaded

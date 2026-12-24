@@ -210,18 +210,12 @@
   {:else if BoardDetail && board && !$detail?.boardInfo}
     <BoardDetail frame={board.boardFrame} note={boardNote(board)} now={$now} raw={$live.model?.[board.key]} offline={!!bannerText($live)}
       more={() => $detail && detail.set({ ...$detail, boardInfo: true })} />
-  {:else if board && !lost && !$detail?.boardInfo}
-    <p class="muted wait" role="status">Opening the board…</p>
   {:else if homeGroup === 'movies' && MovieDetail}
     <MovieDetail {entries} now={$now} initial={$detail?.movie} />
-  {:else if homeGroup === 'movies' && !lost}
-    <p class="muted wait" role="status">Loading titles…</p>
   {:else if (homeGroup === 'garage' || homeGroup === 'locks') && AccessDetail}
     <AccessDetail {entries} now={$now} group={homeGroup} epoch={$live.epoch} />
   {:else if cctv && CameraDetail}
     <CameraDetail entries={cameras} epoch={$live.epoch} demand={cameraDemand(cameras, $live, $live.epoch, !$themeOpen)} />
-  {:else if cctv && !lost}
-    <p role="status">Opening cameras…</p>
   {:else if homeGroup === 'climate' && ClimateDetail}
     <ClimateDetail {entries} now={$now} stale={!!bannerText($live)} />
   {:else if homeGroup === 'countdown' && CountdownDetail}
@@ -237,7 +231,9 @@
   {:else if (homeGroup === 'lunch' || homeGroup === 'schedule') && SchoolDetail}
     <SchoolDetail {entries} now={$now} />
   {:else if photoAsking && $photoKeys}
-    <p class="muted wait" role="status">Opening photos…</p>
+    <!-- The photo is there half a second after a word would come, so nothing is said. -->
+  {:else if !lost && (cctv || homeGroup === 'movies' || board && !$detail?.boardInfo)}
+    <p class="muted wait" role="status">Opening {title}…</p>
   {:else if lost && own}
     <Lost label={title ?? ''} lost={true} to={$route.label} back={() => detail.set(null)} />
   {:else if !photoEditorVisible && !(coming && own)}
@@ -351,17 +347,6 @@
     .frame main .room > .detail.compact:is([data-entry='climate'], :has(.colors, .sleeve)) { width: min(940px, 100% - 2 * var(--inset)); }
 
     .compact > .line > .muted { max-width: 34%; }
-
-    /* A room loads this file too, for its own Close. */
-    .chip.close {
-      flex: none;
-      align-self: flex-start;
-      padding-inline: 16px;
-      gap: 7px;
-      font: 500 clamp(16px, 1.7vh, 19px)/1.2 var(--font);
-    }
-
-    .chip.close svg { width: 22px; height: 22px; }
 
     .detail .clamp2 { overflow: visible; overflow-wrap: anywhere; -webkit-line-clamp: unset; line-clamp: unset; }
 

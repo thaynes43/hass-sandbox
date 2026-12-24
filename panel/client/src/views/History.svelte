@@ -65,7 +65,7 @@
   {:else}
     <section class="history card muted line" data-testid="history-{entry.key}">
       <h2>{title ?? 'Last 24 hours'}</h2>
-      <p role="status">{reading ?? picture?.note ?? 'Loading…'}</p>
+      <p class:wait={!picture} role="status">{reading ?? picture?.note ?? 'Loading…'}</p>
       {#if picture?.rows && picture.rows.length > count}<button type="button" class="chip" class:last={!few} onclick={() => { more += 48 }}>Earlier changes</button>{/if}
       {#if few || picture?.marks}
         <!-- svelte-ignore a11y_no_static_element_interactions -->

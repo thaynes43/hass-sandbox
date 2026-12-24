@@ -296,9 +296,24 @@ additional events. All test events are made up.
   connection the sheet asks the gateway again what it may do. The buttons come
   back by themselves, and no tap from before is sent.
 
+A room or a sheet that waits for its first readings shows its frame and its
+title. It says that it waits after 2.5 seconds and not before: an answer is
+nearly always there sooner, and words that come and go are all that anyone
+would notice. This one rule holds for every such word, also for the way back to
+Home. Whatever says "Loading…", "Opening…" or "Connecting" has the class `wait`,
+and `quiet` in `core/opening.ts` hides that class for the time. The time counts
+from the opening, from a tap on a key, or from the return of the link. It does
+not start again when one word takes the place of another, or when someone taps
+while something waits. Words that tell of a fault, a refusal or the answer to a tap
+("Saving…") do not have the class and come at once.
+
+The file of a room, and the one that all sheets of Home share, come with the
+first tap. If that takes longer than 0.3 seconds, `Late.svelte` shows the frame,
+the title and Close where they will be.
+
 A sheet with a layout of its own loads that layout when it opens. Until
-then it shows only its header, or for Board, Movies, Cameras and Photos a
-line that says it is opening. If the header stays alone for a second, the
+then it shows only its header, and for Board, Movies and Cameras such a line as
+well. If the header stays alone for a second, the
 ordinary live text readings stand there while the file is on its way. They
 come at once where the layout does not apply, such as timers without the
 board or a list in a room. If the file fails, the sheet says that it could
