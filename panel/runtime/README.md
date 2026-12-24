@@ -369,16 +369,23 @@ uv pip install --python panel/gateway/.venv/bin/python -r panel/runtime/requirem
 npm --prefix panel/tools ci --ignore-scripts --no-audit --no-fund
 nice -n 19 panel/tools/node_modules/.bin/playwright install --only-shell chromium
 NODE_PATH="$PWD/panel/tools/node_modules" timeout 330 nice -n 19 node panel/runtime/tests/connected.cjs measured
+NODE_PATH="$PWD/panel/tools/node_modules" timeout 270 nice -n 19 node panel/runtime/tests/connected.cjs sheets
 NODE_PATH="$PWD/panel/tools/node_modules" timeout 270 nice -n 19 node panel/runtime/tests/connected.cjs views
 NODE_PATH="$PWD/panel/tools/node_modules" timeout 120 nice -n 19 node panel/runtime/tests/connected.cjs files
 ```
 
-CI runs `measured` and `views` at the same time on separate runners. `measured` holds
-the timed LAN checks, so nothing competes with them. `files` follows it on the same
-runner: files that fail, come late or never come, and every sheet of Home left open
-past the ten seconds after which a missing file is told. It runs four pages at a time
-and shortens the ten seconds where they need not be real. `views` holds all other checks. Without
-a part, the script runs all three in turn.
+CI runs `measured`, `sheets` and `views` at the same time on separate runners.
+`measured` holds the timed LAN checks, so nothing competes with them. `files` follows it
+on the same runner: files that fail, come late or never come, and every sheet of Home
+left open past the ten seconds after which a missing file is told. It runs four pages at
+a time and shortens the ten seconds where they need not be real. `sheets` opens every
+sheet of Home and of the rooms and closes them in every way. `views` holds all other
+checks, two at a time. Without a part, the script runs all four in turn.
+
+A new check of `views` or `files` is an entry in `VIEWS` or `FILES`: each has a gateway
+and a display of its own, and a free worker takes the next one. The log has the seconds
+of each, so put a long one near the top. A check of `views` that compares times goes in
+`VIEWS_ALONE`: it runs after the others, with nothing beside it.
 
 ## R8 first usable tap
 
