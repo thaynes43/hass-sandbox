@@ -207,7 +207,7 @@
   --on-error: #fff3ec;
   --faults: solid;
   --heads: band;
-  --lit: light-dark(#8a5d00, #ffd08a);
+  --lit: light-dark(#7a5200, #ffd08a);
   --glow: light-dark(#f2c14e, #ffb547);
   /* A ringing timer is bright gold tied with cranberry. */
   --alarm: light-dark(#f6c445, #f2ae35);
