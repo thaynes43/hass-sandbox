@@ -415,6 +415,38 @@ async function run(chosen) {
       await id(`calendar-day-${day(0)}`).tap()
       await id('calendar-list').getByRole('button', { name: 'Family picnic' }).tap()
       await again.leave(button('Delete…'))
+      // A label of the form comes up under the lower part of Edit. It would hand the second tap to its field, and with it the keyboard.
+      const size = page.viewportSize()
+      for (const [width, height] of [[1920, 1080], [1280, 720]]) {
+        await page.setViewportSize({ width, height })
+        const picnic = async () => {
+          await fresh()
+          await press(id('calendar-open'))
+          await id(`calendar-day-${day(0)}`).tap()
+          await id('calendar-list').getByRole('button', { name: 'Family picnic' }).tap()
+        }
+        const editor = id('calendar-editor')
+        await picnic()
+        const key = await button('Edit').boundingBox()
+        await button('Edit').tap()
+        await editor.getByLabel('Title').waitFor()
+        // Away from every field and key: a touch close to one of them goes to it.
+        const spot = await editor.evaluate((form, key) => {
+          const others = Array.from(form.querySelectorAll('input, select, textarea, button'), other => other.getBoundingClientRect())
+          for (let y = key.y + key.height - 3; y > key.y; y -= 2) for (let x = key.x + 3; x < key.x + key.width; x += 2) {
+            const away = others.every(box => Math.hypot(Math.max(box.x - x, x - box.right, 0), Math.max(box.y - y, y - box.bottom, 0)) > 14)
+            if (away && document.elementFromPoint(x, y)?.closest('label')) return { x, y }
+          }
+        }, key)
+        assert.ok(spot, 'a label comes up under Edit at ' + width)
+        await picnic()
+        await page.touchscreen.tap(spot.x, spot.y)
+        await editor.getByLabel('Title').waitFor()
+        await page.touchscreen.tap(spot.x, spot.y)
+        await page.waitForTimeout(400) // a field that takes the focus has it by then
+        if (await page.evaluate(() => document.activeElement.matches('input, select, textarea'))) failed.push(`two taps on Edit at ${width} put the cursor in a field`)
+      }
+      await page.setViewportSize(size)
       // The first change in the photo settings brings a row with Save, which may come under the finger.
       await fresh()
       await press(id('group-photos'))

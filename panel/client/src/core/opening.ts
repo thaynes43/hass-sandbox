@@ -29,7 +29,7 @@ export function dropEarly(event: MouseEvent): void {
   if (press) early = soon
   if ((press || event.detail) && (soon || early)) {
     early = press // its click goes with it
-    if (press) event.preventDefault() // it takes no focus either
+    event.preventDefault() // it takes no focus either, and a label passes no click on to its field
     return event.stopPropagation()
   }
   if (here) until = 0
