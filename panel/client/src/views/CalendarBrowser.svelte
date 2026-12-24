@@ -126,6 +126,13 @@
   // A sideways swipe moves like the arrows. The browser takes over a vertical move to scroll.
   let from: globalThis.PointerEvent | undefined
   let swiped = false
+  let browser: globalThis.HTMLElement
+  // Left alone, Chromium takes the end of a quick swipe for a fling and the next tap, on any button,
+  // for the finger that stops it: no click follows. It must not be passive, so it is not in the markup.
+  $effect(() => browser.addEventListener('touchmove', event => {
+    const { clientX, clientY } = event.touches[0]
+    if (from && !opened && Math.abs(clientX - from.clientX) > Math.abs(clientY - from.clientY)) event.preventDefault()
+  }, { passive: false }))
   function release(event: globalThis.PointerEvent): void {
     const direction = from?.pointerId === event.pointerId ? swipeStep(event.clientX - from.clientX, event.clientY - from.clientY) : 0
     from = undefined
@@ -255,13 +262,13 @@
   </button>
 {/snippet}
 
-<section class="agenda browser" aria-label="Calendar dates" aria-busy={pending} inert={pending && !empty} data-testid="calendar-browser"
+<section class="agenda browser" aria-label="Calendar dates" aria-busy={pending} inert={pending && !empty} data-testid="calendar-browser" bind:this={browser}
   onpointerdown={event => { from = event.isPrimary ? event : undefined; swiped = false }} onpointerup={release} onpointercancel={() => from = undefined}
   onclickcapture={event => { if (swiped && event.detail) event.stopPropagation() }}>
   {#if !live && !opened}
     <p role="status">Calendar disconnected. It comes back by itself.</p>
   {:else if notice && !opened}
-    <p role="status">{notice}</p>
+    <p role="status" class:long={notice.length > 140}>{notice}</p>
   {/if}
   {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && opened}
     <CalendarEditor {page} calendar={opened.calendar} event={opened.event} date={opened.date ?? (picked || page.fresh)} hour={opened.hour} {pending} live={live && !wanted} {notice}
@@ -414,9 +421,15 @@
   /* Close shares the row of the month or day, which leaves each week another line. It lies above
    * that row, whose empty start would otherwise take its taps. */
   :global(.detail:has(> .browser > .tools) > .line) { position: relative; z-index: 1; width: max-content; height: 48px; margin-bottom: calc(-48px - var(--gap)); }
-  :global(.detail:has(> .browser > .tools) > .line > h1) { display: none; }
+  /* No notice of a lost link either, which would cover that row. The calendar tells it in a line of its own. */
+  :global(.detail:has(> .browser > .tools) > .line > :is(h1, .banner)) { display: none; }
   :global(.detail:has(> .browser > .tools) > .line > .close) { min-height: 48px; }
   .browser > .tools:first-of-type { order: -1; padding-left: 116px; }
+  /* The link or a read goes and comes back while a finger is on its way to a day. So this line takes no room of
+   * its own: it stands left of the grip, where nothing else is. Only a text of three rows stays above the days. */
+  @media (min-width: 861px) {
+    .browser > p:not(.long) { position: absolute; z-index: 2; top: 10px; left: 24px; max-width: calc(50% - 56px); pointer-events: none; }
+  }
   [aria-busy='true'] > .dates { opacity: .5; }
   .tools { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px; }
   .chip:not(.icon), input { padding: 0 12px; font: inherit; }

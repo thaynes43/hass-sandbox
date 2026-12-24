@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte'
+  import { ending } from '../core/opening.ts'
   import { photoSettings, type Settings, type Command, type Filter, type Config } from '../core/photo-settings.ts'
   import type { Entry } from '../core/view-model.ts'
   import { detail, themeOpen } from '../shell/runtime.ts'
@@ -36,6 +37,8 @@
   const rail = $derived(frame?.photoRail)
   const last = $derived(fetcher?.lastFetch)
   const ready = $derived(!!model)
+  // The row with Save, or with a question, comes up where the finger that made the change may still be.
+  $effect(() => { if (dirty || prompt) ending() })
   // A fetch can end while the sheet is open. What it used is then read again, and nothing else changes.
   $effect(() => {
     if (!last || !ready || untrack(() => model?.fetched.at) === last) return

@@ -32,12 +32,16 @@ COMMANDS = {
 class Wall:
     """A display with its own timers behind a way that takes ``delay`` in each direction and can stand still.
 
-    Nothing is lost on the way and nothing overtakes. The display answers each heartbeat ``busy`` seconds
-    after it came, and gives up the link when nothing came for 8 s, as the client does.
+    Nothing is lost on the way and nothing overtakes. The display reads and answers each heartbeat ``busy``
+    seconds after it came, and gives up the link when nothing came for 8 s, as the client does. With ``tells``
+    its commands say how long ago it read the last one, as they do since that client knows the field.
     """
 
-    def __init__(self, h: LanHarness, client: Any, epoch: int, *, delay: float = 0.0, busy: float = 0.0) -> None:
-        self.h, self.client, self.epoch, self.delay, self.busy = h, client, epoch, delay, busy
+    def __init__(
+        self, h: LanHarness, client: Any, epoch: int, *, delay: float = 0.0, busy: float = 0.0, tells: bool = True,
+    ) -> None:
+        self.h, self.client, self.epoch, self.delay, self.busy, self.tells = h, client, epoch, delay, busy, tells
+        self.read = h.clock.now()
         self.down: list[tuple[float, dict[str, Any]]] = []
         self.up: list[tuple[float, dict[str, Any] | None]] = []
         self.answers: list[tuple[float, dict[str, Any]]] = []
@@ -54,6 +58,7 @@ class Wall:
         assert self.lost_at is None, "the keys are gone"
         self.up.append((self.now + self.delay, {
             "type": "command", "requestId": request or name, "epoch": self.epoch, "actionId": COMMANDS[name][0], "args": {},
+            **({"heard": round(1000 * (self.now - self.read))} if self.tells else {}),
         }))
 
     def _open(self) -> bool:
@@ -90,6 +95,7 @@ class Wall:
             self.up.append((self.now + self.delay, None))
         while self.answers and self.answers[0][0] <= self.now + 1e-9:
             message = self.answers.pop(0)[1]
+            self.read = self.now
             if self.lost_at is None:
                 self.up.append((self.now + self.delay, message))
         while self._open() and self.up and self.up[0][0] <= self.now + 1e-9:
@@ -99,7 +105,7 @@ class Wall:
         return before != (len(self.results), len(self.up), len(self.down), len(self.answers), self.lost_at)
 
 
-async def wall(h: LanHarness, **way: float) -> Wall:
+async def wall(h: LanHarness, **way: Any) -> Wall:
     client = await h.display(view="home")
     return Wall(h, client, of_type(client.drain(), "snapshot")[-1]["epoch"], **way)
 
@@ -120,6 +126,7 @@ def test_the_limit_lies_between_the_heartbeats_and_the_moment_a_display_gives_up
     assert int(liveness) / 1000 == GIVES_UP
     limits = Limits()
     assert limits.heartbeat_interval + 2 <= limits.command_age < GIVES_UP
+    assert 2 < limits.press_age <= 3
 
 
 def test_every_door_and_lock_command_is_timely_and_nothing_else_is() -> None:
@@ -134,8 +141,8 @@ def test_every_door_and_lock_command_is_timely_and_nothing_else_is() -> None:
 @pytest.mark.parametrize("stall", [7.0, 9.5, 11.0, 15.0])
 @pytest.mark.parametrize("phase", [0.15, 1.0, 2.5, 4.0, 4.95])
 @async_test
-async def test_a_stall_of_seven_seconds_or_more_carries_nothing_out(name: str, stall: float, phase: float) -> None:
-    """Wherever the stall begins between two heartbeats, and whenever Confirm comes in it."""
+async def test_without_the_figure_a_stall_of_seven_seconds_or_more_carries_nothing_out(name: str, stall: float, phase: float) -> None:
+    """A display with an older client. Wherever the stall begins between two heartbeats, and whenever Confirm comes in it."""
     for after in (0.1, 1.5, stall / 2, stall - 0.1):
         async with rig(name) as h:
             w = await wall(h, delay=0.05)
@@ -150,54 +157,70 @@ async def test_a_stall_of_seven_seconds_or_more_carries_nothing_out(name: str, s
             assert w.lost_at is not None or w.results == [(name, "rejected")]
 
 
+async def sent_after(name: str, stall: float, phase: float, after: float, **way: Any) -> tuple[float | None, Wall]:
+    """How long after Confirm the command went to HA, or None. Confirm comes ``after`` seconds into the stall."""
+    async with rig(name) as h:
+        w = await wall(h, **way)
+        start = 10 + phase
+        w.stalled = (start, start + stall)
+        await w.until(start + after)
+        w.press(name)
+        pressed = w.now
+        while not h.ha.service_calls and w.now < start + stall + 2:
+            await w.until(w.now + 0.25)
+        assert w.lost_at is None or not h.ha.service_calls, "after Connection lost"
+        assert services(h) in ([], [COMMANDS[name][3]])
+        return (w.now - pressed if h.ha.service_calls else None), w
+
+
 @pytest.mark.parametrize("name", COMMANDS)
+@pytest.mark.parametrize("tells", [False, True])
 @async_test
-async def test_after_connection_lost_nothing_is_carried_out(name: str) -> None:
-    """The rule itself: a command of a display that has given up the link never moves a door, however long the stall is."""
-    lost = done = 0
-    for stall in (3.0, 3.2, 4.0, 5.0, 6.0, 6.9, 7.9, 8.1, 9.5, 12.0):
-        for phase in (0.05, 0.1, 1.7, 3.3, 4.9, 4.95):
+async def test_no_command_goes_out_late_or_after_connection_lost(name: str, tells: bool) -> None:
+    """The rule itself, for stalls of any length that begin anywhere between two heartbeats."""
+    lost, ages = 0, []
+    for stall in (2.0, 3.2, 4.0, 5.0, 6.5, 7.9, 8.1, 12.0):
+        for phase in (0.1, 1.7, 3.3, 4.95):
             for delay in (0.0, 0.7):
-                async with rig(name) as h:
-                    w = await wall(h, delay=delay)
-                    start = 10 + phase
-                    w.stalled = (start, start + stall)
-                    await w.until(start + 0.1)
-                    w.press(name)
-                    pressed = w.now
-                    while not h.ha.service_calls and w.now < start + stall + 2:
-                        await w.until(w.now + 0.25)
-                    if h.ha.service_calls:
-                        done += 1
-                        assert w.lost_at is None and w.now - pressed < 7.25
-                    lost += w.lost_at is not None
-    assert lost > 20 and done > 20  # both happened
+                age, w = await sent_after(name, stall, phase, 0.1, delay=delay, tells=tells)
+                lost += w.lost_at is not None
+                if age is not None:
+                    ages.append(age)
+    assert lost > 10 and len(ages) > 6  # both happened
+    late = 3 if tells and name != "stop" else 7
+    assert late - 1.6 < max(ages) < late + 0.25
+
+
+@pytest.mark.parametrize("name", COMMANDS)
+@pytest.mark.parametrize("after", [0.1, 2.0])
+@async_test
+async def test_a_stall_is_judged_by_the_time_since_confirm(name: str, after: float) -> None:
+    """Three seconds of it are the limit, wherever the heartbeats lie. A Stop has 7 s from the last one."""
+    for phase in (0.5, 2.0, 3.0):
+        for wait, goes in ((1.9, True), (3.1, False), (4.5, False)):
+            age, _ = await sent_after(name, after + wait, phase, after)
+            if name == "stop":
+                goes = phase + after + wait < 7
+            assert (age is not None) == goes, (phase, wait)
 
 
 @pytest.mark.parametrize("name", COMMANDS)
 @async_test
-async def test_a_stall_of_three_seconds_is_a_slow_answer_unless_a_heartbeat_waits_for_two_of_them(name: str) -> None:
-    for phase, sent in ((0.5, True), (3.9, True), (4.9, False)):
-        async with rig(name) as h:
-            w = await wall(h)
-            start = 10 + phase
-            w.stalled = (start, start + 3)
-            await w.until(start + 0.2)
-            w.press(name)
-            await w.until(start + 3.5)
-            assert w.lost_at is None
-            assert services(h) == ([COMMANDS[name][3]] if sent else [])
-            assert w.results[0] == (name, "accepted" if sent else "rejected")
+async def test_without_the_figure_a_stall_of_three_seconds_shows_only_if_a_heartbeat_waits_in_it(name: str) -> None:
+    for phase, goes in ((0.5, True), (3.9, True), (4.9, False)):
+        age, w = await sent_after(name, 3, phase, 0.2, tells=False)
+        assert (age is not None) == goes and w.lost_at is None
+        assert w.results[0] == (name, "accepted" if goes else "rejected")
 
 
 @pytest.mark.parametrize("name", COMMANDS)
 @async_test
 async def test_an_honest_press_on_a_slow_display_goes_out_at_any_moment(name: str) -> None:
     """The wall is slow, and a room that is being built keeps it from answering for a while."""
-    for delay, busy in ((0.0, 0.0), (0.05, 0.4), (0.75, 0.0), (0.05, 1.8)):
+    for delay, busy, tells in ((0.0, 0.0, True), (0.05, 0.4, True), (0.75, 0.0, True), (0.05, 1.8, True), (0.05, 1.8, False)):
         for at in (0.5, 3.0, 4.9, 5.1, 6.4, 6.8, 7.1, 9.95, 11.0, 11.9, 13.3, 26.85):
             async with rig(name) as h:
-                w = await wall(h, delay=delay, busy=busy)
+                w = await wall(h, delay=delay, busy=busy, tells=tells)
                 await w.until(at)
                 w.press(name)
                 await w.until(at + 2)
@@ -295,6 +318,111 @@ async def test_a_command_that_waited_for_another_one_until_the_display_was_gone_
         h.ha.release_acks()
         await h.clock.advance(0)
         assert services(h) == ["unlock"] and h.gateway.denials["late_command_at_dispatch"] == 1
+
+
+@pytest.mark.parametrize("figure", [-1, -0.5, -30_000, 60_001, 1e300, True, False, "0", [0], {}, 1_200, 9_000])
+@async_test
+async def test_a_figure_that_cannot_be_true_refuses(figure: object) -> None:
+    """1 s after the last frame was sent, when a press without a figure goes out and so does one with a true one."""
+    async with rig("open") as h:
+        client = await h.display(view="home")
+        epoch = of_type(client.drain(), "snapshot")[-1]["epoch"]
+        await h.clock.advance(1)
+        client.drain()
+        order = {"type": "command", "epoch": epoch, "actionId": COMMANDS["open"][0], "args": {}}
+        await client.send(order | {"requestId": "odd", "heard": figure})
+        assert results(client.drain()) == [("odd", "rejected")] and services(h) == []
+        await client.send(order | {"requestId": "true", "heard": 1_000})
+        assert results(client.drain()) == [("true", "accepted")] and services(h) == ["open_cover"]
+
+
+@async_test
+async def test_the_gateway_says_that_it_takes_the_figure() -> None:
+    """The client sends it to no other: after a rollback an older gateway would refuse every door command with it."""
+    async with rig("open") as h:
+        assert of_type((await h.display(view="home")).drain(), "snapshot")[-1]["heard"] is True
+
+
+@async_test
+async def test_a_display_cannot_make_its_command_younger_than_the_gateway_knows() -> None:
+    async with rig("open") as h:
+        client = await h.display(view="home")
+        epoch = of_type(client.drain(), "snapshot")[-1]["epoch"]
+        await h.clock.advance(7)
+        await client.send({
+            "type": "command", "requestId": "old", "epoch": epoch, "actionId": COMMANDS["open"][0], "args": {}, "heard": 7_000,
+        })
+        assert results(client.drain())[-1:] == [("old", "rejected")] and services(h) == []
+
+
+@pytest.mark.parametrize("second", ["open", "stop"])
+@async_test
+async def test_a_command_that_waits_here_goes_out_in_time_and_only_a_stop_goes_out_later(second: str) -> None:
+    """HA takes its time with the command before it, and the link is fine."""
+    for wait, goes in ((2.5, True), (3.5, second == "stop")):
+        h = rig(second)
+        h.ha.states[LOCK] = "locked"
+        async with h:
+            w = await wall(h)
+            await w.until(11)
+            h.ha.hold_acks = True
+            w.press("unlock")
+            w.press(second)
+            await w.until(11 + wait)
+            assert services(h) == ["unlock"]
+            h.ha.release_acks()
+            await h.clock.advance(0)
+            assert services(h)[1:] == ([COMMANDS[second][3]] if goes else [])
+
+
+@async_test
+async def test_a_stop_that_was_held_up_on_its_way_still_ends_the_motion() -> None:
+    """4.9 s after the press. Any other command is refused then. A door that has come to rest gets nothing."""
+    for name, state, goes in (
+        ("stop", "opening", True), ("stop", "closing", True), ("stop", "open", False), ("stop", "closed", False),
+        ("close", "opening", False), ("open", "closing", False),
+    ):
+        async with rig("stop") as h:
+            w = await wall(h, delay=0.05)
+            w.stalled = (10.5, 15.9)
+            await w.until(11)
+            w.press(name)
+            await w.until(12)
+            h.ha.set_state(DOOR, state)
+            await w.until(16.5)
+            assert w.lost_at is None and services(h) == [COMMANDS[name][3]] * goes, (name, state)
+
+
+@async_test
+async def test_a_stop_is_refused_once_the_display_may_have_said_that_the_link_is_lost() -> None:
+    async with rig("stop") as h:
+        client = await h.display(view="home")
+        epoch = of_type(client.drain(), "snapshot")[-1]["epoch"]
+        order = {"type": "command", "epoch": epoch, "actionId": COMMANDS["stop"][0], "args": {}, "heard": 0}
+        await h.clock.advance(7)
+        await client.send(order | {"requestId": "old"})
+        assert results(client.drain()) == [("old", "rejected")] and services(h) == []
+
+
+@pytest.mark.parametrize("report", ["open", "closed", "unavailable", "unknown"])
+@async_test
+async def test_a_late_stop_that_waits_here_does_not_go_out_once_the_door_reports_no_motion(report: str) -> None:
+    """3.5 s after Confirm: a door that still reports motion gets it, whichever way it moves now."""
+    for state, goes in ((report, False), ("opening", True), ("closing", True)):
+        h = rig("stop")
+        h.ha.states[LOCK] = "locked"
+        async with h:
+            w = await wall(h)
+            await w.until(11)
+            h.ha.hold_acks = True
+            w.press("unlock")
+            w.press("stop")
+            await w.until(13)
+            h.ha.set_state(DOOR, state)
+            await w.until(14.5)
+            h.ha.release_acks()
+            await h.clock.advance(0.5)
+            assert services(h) == ["unlock"] + ["stop_cover"] * goes, state
 
 
 @async_test

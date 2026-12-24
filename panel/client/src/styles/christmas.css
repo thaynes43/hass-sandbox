@@ -87,9 +87,10 @@
 /* Every warning keeps its daylight gold and dark words by night too: a gold plate, never amber-brown or olive on
  * fir. That covers a lock's card and its tile in the Locks sheet, a warning badge, the Schedule's clock, a ringing
  * timer in its sheet, the key of an unlocked or open door, and the amber tiles of the Health sheet. Without
- * specificity, so a warning that mixes or sets its own fill keeps it, in the daylight colors. */
+ * specificity, so a warning that mixes or sets its own fill keeps it, in the daylight colors. A reading from before
+ * the link went warns of nothing (app.css), so it has no plate; the same goes for the state colors further down. */
 [data-palette='christmas'] :where(.warn, .rotation-note, .slot[data-status='ringing'], button.current:not([data-op='close_door'], [data-op='lock']),
-  .board[data-state] :is(.pulse:is([data-rank='missing'], [data-rank='none']), .check[data-rank='fault'], .status:is([data-status='warning'], [data-status='degraded']))) {
+  .board[data-state] :is(.pulse:is([data-rank='missing'], [data-rank='none']), .check[data-rank='fault'], .status:is([data-status='warning'], [data-status='degraded']))):not(:where(.lapsed :not(.banner), .gone, .gone *)) {
   color-scheme: light;
   background: #ffdc9c;
   color: var(--ink);
@@ -97,7 +98,7 @@
 
 /* A thermostat that heats has a warm track: terracotta by night, peach by day. Coral mixed into the fir of a key
  * would be khaki. */
-[data-palette='christmas'] .target.warm { --toned: light-dark(#efb59c, #9e3f27); }
+[data-palette='christmas'] main:not(.lapsed) .target.warm { --toned: light-dark(#efb59c, #9e3f27); }
 
 /* The dock is fir with brass edges, and its icons are gold: a lighter pine than the fir cards by night, and a deep
  * fir below the sage by day. Its words are in the dark scheme, so the mode is read from the page, not light-dark(). */
@@ -123,19 +124,19 @@
 }
 
 /* A lit light's bulb glows in a gold disc. */
-[data-palette='christmas'] .device-tile.warm.active .symbol {
+[data-palette='christmas'] main:not(.lapsed) .device-tile.warm.active .symbol {
   background: radial-gradient(circle closest-side, #fff0bf, #f6c445 62%, #e7a92f);
   color: #3a2400;
 }
 
 /* A light that is on fills its share of the tile with a deep, clear amber in the dark, and keeps the pale gold
  * of day in light. One flat color in each mode, so the words on it keep their contrast. */
-[data-palette='christmas'] .device-tile.warm .level > span { background: light-dark(#fcedca, #804c00); opacity: 1; }
+[data-palette='christmas'] main:not(.lapsed) .device-tile.warm .level > span { background: light-dark(#fcedca, #804c00); opacity: 1; }
 /* A shade's or fan's share is cranberry blush by day and fir by night, never the khaki of gold on charcoal. */
-[data-palette='christmas'] .device-tile:not(.warm) .level > span { background: light-dark(#ead0d0, #2f5243); opacity: 1; }
+[data-palette='christmas'] main:not(.lapsed) .device-tile:not(.warm) .level > span { background: light-dark(#ead0d0, #2f5243); opacity: 1; }
 
 /* A healthy check in the Health sheet is fir on a light fir disc, as on Home. */
-[data-palette='christmas'] .check[data-rank='ok'] .tick { background: light-dark(#cde5d4, #26402f); }
+[data-palette='christmas'] main:not(.lapsed) .check[data-rank='ok'] .tick { background: light-dark(#cde5d4, #26402f); }
 
 /* Rooms open under a fir head, as the dock tile they come from; sheets under a cranberry one. Snow-white words,
  * gold accents. The band is the row itself, edge to edge with the tiles, and its chips are its pill ends. The

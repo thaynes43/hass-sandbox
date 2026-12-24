@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { join, posix, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { type CompileOptions, VERSION as svelteVersion } from 'svelte/compiler'
@@ -261,6 +261,56 @@ export function failuresOutside(code: string): string {
   return code
 }
 
+/**
+ * A file that holds several views gives out each one as an object of its exports. Rolldown makes these objects
+ * with a helper, which gets a file of its own that every first touch has to load. This writes each object where
+ * it stands: `{ get default() { return Detail } }`. Code that uses the helper in another way keeps it.
+ */
+export function ownExports(code: string): string {
+  const cuts: { from: number; to: number; text: string }[] = []
+  let uses = 0, known = 0
+  function visit(node: ts.Node): void {
+    ts.forEachChild(node, visit)
+    if (ts.isIdentifier(node) && node.text === '__exportAll') uses += 1
+    if (ts.isImportDeclaration(node)) {
+      const names = node.importClause?.namedBindings
+      if (!names || !ts.isNamedImports(names) || names.elements.length !== 1 || names.elements[0]!.name.text !== '__exportAll') return
+      known += 1
+      cuts.push({ from: node.pos, to: node.end, text: '' })
+    } else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === '__exportAll') {
+      const [object] = node.arguments
+      if (node.arguments.length !== 1 || !object || !ts.isObjectLiteralExpression(object)) return
+      const getters = object.properties.map((item) => ts.isPropertyAssignment(item) && ts.isIdentifier(item.name) && ts.isArrowFunction(item.initializer) &&
+        !item.initializer.parameters.length && ts.isIdentifier(item.initializer.body) ? `get ${item.name.text}() { return ${item.initializer.body.text} }` : '')
+      if (getters.includes('')) return
+      known += 1
+      cuts.push({ from: node.expression.end - node.expression.text.length, to: node.end, text: `{ ${getters.join(', ')} }` })
+    }
+  }
+  visit(ts.createSourceFile('chunk.js', code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS))
+  if (known !== uses) return code
+  for (const { from, to, text } of cuts.sort((a, b) => b.from - a.from)) code = code.slice(0, from) + text + code.slice(to)
+  return code
+}
+
+/** Applies `ownExports` to every file, and takes out the helper's own file once none asks for it. */
+export function withoutExportHelper(): Plugin {
+  return {
+    name: 'panel-without-export-helper',
+    apply: 'build',
+    enforce: 'post',
+    // It gives no map of what it changes, so a build with source maps keeps the helper.
+    renderChunk: (code, _chunk, { sourcemap }) => sourcemap ? null : ownExports(code),
+    generateBundle(_options, bundle) {
+      const files = Object.values(bundle).filter((file) => file.type === 'chunk')
+      const helper = files.find(({ name }) => name === 'rolldown-runtime')
+      if (!helper) return
+      const path = helper.fileName.split('/').at(-1)!
+      if (!files.some(({ code }) => code.includes(path))) delete bundle[helper.fileName]
+    },
+  }
+}
+
 /** Specializes the production browser bundle for a mounted SPA that never hydrates server markup. */
 function browserRuntime(): Plugin {
   const events = new Set<string>()
@@ -382,6 +432,57 @@ export function sharedNames(): Plugin {
   }
 }
 
+/**
+ * Writes beside each `import()` the files that its view needs, for `load-view.ts`: its script and the
+ * scripts and styles that come with it. Vite does the same with a table in every file, and names Home's own
+ * script and styles there too. Those are on the page before any view, so they never load anything.
+ *
+ * The order is Vite's, because the last of two equal rules wins. This runs before Vite, which only looks at
+ * files that still have an open place. So it keeps a file with an import() that this does not know, and all
+ * of a build with source maps.
+ */
+export function viewNeeds(): Plugin {
+  return {
+    name: 'panel-view-needs',
+    apply: 'build',
+    // After Vite has taken out the scripts that only stood for styles.
+    enforce: 'post',
+    generateBundle(_options, bundle) {
+      const collect = (name: string, seen: Set<string>): string[] => {
+        const file = bundle[name]
+        if (file?.type !== 'chunk' || seen.has(name)) return []
+        seen.add(name)
+        return [name, ...file.imports.flatMap((other) => collect(other, seen)), ...file.viteMetadata!.importedCss]
+      }
+      const files = Object.values(bundle).filter((file) => file.type === 'chunk')
+      const home = new Set<string>()
+      for (const { fileName, isEntry } of files) if (isEntry) collect(fileName, home)
+      const imported = (node: ts.Node): ts.Node | undefined => ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
+        ? node.arguments[0] : ts.forEachChild(node, imported)
+      for (const file of files) {
+        if (file.map || !file.code.includes('__VITE_PRELOAD__')) continue
+        const folder = posix.dirname(file.fileName), lists: { from: number; to: number; text: string }[] = []
+        let known = true
+        const visit = (node: ts.Node): void => {
+          ts.forEachChild(node, visit)
+          if (!ts.isCallExpression(node)) return
+          const [view, mark] = node.arguments
+          if (!view || !mark || !ts.isIdentifier(mark) || !mark.text.startsWith('__VITE_PRELOAD__')) return
+          // Without an import() the view is in this file already.
+          const target = imported(view)
+          const name = target && ts.isStringLiteralLike(target) ? posix.join(folder, target.text) : ''
+          if (target && bundle[name]?.type !== 'chunk') known = false
+          const needs = [...new Set(collect(name, new Set([file.fileName, ...home])))].map((need) => `\`./${posix.relative(folder, need)}\``)
+          // The import() itself asks for a view's own script. It only needs a name when it has to wait for styles or brings other scripts.
+          lists.push({ from: mark.end - mark.text.length, to: mark.end, text: `[${needs.length > 1 ? needs.join() : ''}]` })
+        }
+        visit(ts.createSourceFile('chunk.js', file.code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS))
+        if (known) for (const { from, to, text } of lists.sort((a, b) => b.from - a.from)) file.code = file.code.slice(0, from) + text + file.code.slice(to)
+      }
+    },
+  }
+}
+
 // Short, deterministic scope classes for the client, `_a` to `_Z` and then `_aa`. They stand some 2,800
 // times in the build. Assign in filename order so parallel compilation cannot change output or create
 // collisions. Only a component with styles of its own needs one.
@@ -413,6 +514,8 @@ export default defineConfig(({ mode, command }) => {
       browserRuntime(),
       versionFile(version, controls),
       sharedNames(),
+      withoutExportHelper(),
+      viewNeeds(),
     ],
     build: {
       target: 'chrome134',
@@ -423,7 +526,7 @@ export default defineConfig(({ mode, command }) => {
       rolldownOptions: {
         output: {
           minify: { compress: true, mangle: { reserved: exportNames }, codegen: true },
-          // Imports and the preload table repeat these URLs across the lazy
+          // Imports and the lists of `viewNeeds` repeat these URLs across the lazy
           // views. Keep the content hash and use the manifest for source names.
           // The server only knows names that end in a hash of eight characters (`_ASSET` in serve.py).
           chunkFileNames: 'assets/c-[hash].js',

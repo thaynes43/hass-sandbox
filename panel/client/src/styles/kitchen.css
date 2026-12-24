@@ -70,6 +70,12 @@
 .frame .clock { font-size: clamp(42px, 5.3vh, 60px); letter-spacing: -.02em; }
 .frame .date { font-size: clamp(15px, 2vh, 22px); }
 .frame header > .row:first-child { gap: 16px; }
+/* A notice or the Arrange bar is as tall as the header and no taller, so it never lies over the cards below. */
+.frame header .banner { align-self: stretch; min-height: 0; padding-block: 0; }
+/* Beside a connection notice in Arrange the date and "Update ready" give their room to the bar, whose words were cut
+ * to "Tap two…" at 1280 x 720; nobody reloads in the middle of arranging. They come back when the notice goes or
+ * Arrange ends. */
+.frame header:has(.beside) :is(.date, span.chip) { display: none; }
 
 .home .group {
   overflow: auto;

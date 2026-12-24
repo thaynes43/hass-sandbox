@@ -14,7 +14,11 @@ export function garageCamera(entries: readonly Entry[]) {
   return marked.length === 1 ? marked[0] : undefined
 }
 
+/** Home Assistant reports this camera, so there is a picture to ask for. */
+export const cameraOn = (e: Entry) => !!e.state && describe(e, 0).tone !== 'na'
+
+/** All of the cameras for as long as one of them is on: one that drops out must not start the others again. */
 export function cameraDemand(rows: readonly Entry[], live: ReadOnlySessionState, epoch: number | null, visible: boolean) {
   if (!visible || !epoch || epoch !== live.epoch || live.viewId !== 'home' || live.phase !== 'live' || bannerText(live)) return ''
-  return rows.filter(e => e.state && describe(e, 0).tone !== 'na').map(e => e.key).join()
+  return rows.some(cameraOn) ? rows.map(e => e.key).join() : ''
 }
