@@ -11,7 +11,7 @@
   import { levelText, type Entry } from '../core/view-model.ts'
 
   // The status of each lock, garage door and door sensor, and every other entry as reported.
-  let { entries, now, group, epoch }: { entries: readonly Entry[]; now: number; group: 'garage' | 'locks'; epoch: number | null } = $props()
+  let { entries, now, group, epoch, adjustments }: { entries: readonly Entry[]; now: number; group: 'garage' | 'locks'; epoch: number | null; adjustments?: Snippet<[Entry]> } = $props()
 
   const live = session.state
   // The picture keeps its place and its size while the connection is lost.
@@ -28,7 +28,7 @@
     void import('./CameraDetail.svelte').then(module => CameraDetail = module.default, () => cameraFailed = true)
   })
   const access = $derived(accessSheet(entries, now))
-  const doors = $derived(group === 'garage' && entries.length > 0 && entries.length <= 2 && entries.every(e => e.kind === 'cover'))
+  const doors = $derived(group === 'garage' && !adjustments && entries.length > 0 && entries.length <= 2 && entries.every(e => e.kind === 'cover'))
 
   const locks = $derived(access.tiles.filter(tile => tile.entry.kind === 'lock'))
   const others = $derived(access.tiles.filter(tile => tile.entry.kind !== 'lock'))
@@ -98,8 +98,9 @@
     {#if !doors}
       <Facts rows={contact || (tile.entry.kind === 'cover' && tile.entry.attributes.device_class === 'garage')
         ? tile.rows.filter(([key]) => key !== 'Type') : tile.rows} muted={!tile.flag} />
+      {@render adjustments?.(tile.entry)}
     {/if}
-    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && (tile.entry.kind === 'lock' || tile.entry.kind === 'cover')}
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !adjustments && (tile.entry.kind === 'lock' || tile.entry.kind === 'cover')}
       <EntryControls entry={tile.entry} about={about || (tile.entry.gone ? '' : tile.value)} />
     {/if}
   </article>
