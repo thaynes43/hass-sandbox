@@ -368,10 +368,10 @@ test('the extra room commands are accepted beside the others and take only their
     net.last.push(frame(1, { model: { [KEY]: { ...LIGHT, kind, group } }, grants: [`${KEY}.${op}`] }))
     return session.sendGranted(`${KEY}.${op}`, args) !== null
   }
-  for (const [op, args] of [['warmth', { step: 0 }], ['warmth', { step: 100 }], ['color', { hue: 0, saturation: 20 }], ['color', { hue: 71, saturation: 100 }],
+  for (const [op, args] of [['warmth', { step: 0 }], ['warmth', { step: 100 }], ['color', { hue: 0, saturation: 0 }], ['color', { hue: 5, saturation: 10 }], ['color', { hue: 71, saturation: 100 }],
     ['position', { percent: 0 }], ['tilt', { percent: 100 }], ['key_mute', { on: true }], ['key_next', {}], ['key_previous', {}]] as const) assert.ok(send(op, args), op)
   for (const [op, args] of [['warmth', { step: 101 }], ['warmth', { step: 2.5 }], ['warmth', { percent: 5 }], ['color', { hue: 72, saturation: 60 }], ['color', { hue: 5 }],
-    ['color', { hue: 5, saturation: 0 }], ['position', { percent: 101 }], ['position', { percent: -1 }], ['tilt', { percent: '5' }], ['tilt', {}],
+    ['color', { hue: 5, saturation: 101 }], ['color', { hue: 5, saturation: -1 }], ['position', { percent: 101 }], ['position', { percent: -1 }], ['tilt', { percent: '5' }], ['tilt', {}],
     ['level', { percent: 0 }], ['set', { on: true, extra: 1 }]] as const) assert.ok(!send(op, args as Model), op)
   // What a described key takes is the gateway's to say, and to check: `offered` in its room_keys.py.
   assert.ok(send('key_mute', { on: 1 }))

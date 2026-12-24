@@ -47,7 +47,7 @@ const PERCENT = /^{"percent":(\d\d?|100)}$/
 const ARGUMENTS: Record<string, RegExp | undefined> = {
   set: SWITCHED, level: /^{"percent":([1-9]\d?|100)}$/, volume: PERCENT, position: PERCENT, tilt: PERCENT,
   temperature: /^{"step":([1-3]?\d|40)}$/, warmth: /^{"step":(\d\d?|100)}$/,
-  color: /^{"hue":([1-6]?\d|7[01]),"saturation":([2-9]\d|100)}$/,
+  color: /^{"hue":([1-6]?\d|7[01]),"saturation":([1-9]?\d|100)}$/,
 }
 
 /**

@@ -6,6 +6,7 @@
   import { deviceKeys, type KeyRow } from '../core/device-keys.ts'
   import { now } from '../shell/runtime.ts'
   import { devicePress } from './device-press.ts'
+  import ColorWheel from './ColorWheel.svelte'
   import EntryControls from './EntryControls.svelte'
   import KeyRows from './KeyRows.svelte'
   import Photo from './Photo.svelte'
@@ -93,7 +94,7 @@
   const high = $derived(number('target_temp_high'))
   const range = $derived(target === null && low !== null && high !== null && low <= high && /^(auto|heat_cool)$/.test(entry.state ?? ''))
 
-  const actions = $derived([power, level, volume, player, more.warmth, more.hue, more.position, more.tilt, ...buttons])
+  const actions = $derived([power, level, volume, player, more.warmth, more.color, more.position, more.tilt, ...buttons])
   const note = $derived(lost || described?.note || actions.find(action => action?.note)?.note)
   const pending = $derived(!!Object.keys(described?.asked ?? {}).length || actions.some(action => action?.pending))
 
@@ -200,17 +201,6 @@
         <Slider level={more.warmth} {of} shown={more.warmth.value < 0 ? null : more.warmth.value} ondraft={(value, why) => warm = held(value, why)} look="mark" min={more.warmth.min} max={more.warmth.max}
           testid="device-warmth" text={value < 0 ? 'Not reported' : `${kelvin(value)} K`} name={`${label} color temperature`} /></div>
     {/if}
-    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && more.hue}
-      <div class="tune hue"><p>Color</p>
-        <Slider level={more.hue} {of} shown={more.hue.value < 0 ? null : more.hue.value} ondraft={held} look="mark" min={0} max={71} testid="device-hue"
-          text={more.hue.value < 0 ? 'White' : `Hue ${more.hue.value * 5} degrees`} name={`${label} color`} /></div>
-      <div class="row swatches" role="group" aria-label="Favorite colors" style:--tint={`hsl(${more.hue.value * 5} 100% 60%)`}>
-        {#each FAVORITES as shade (shade.name)}{@render key(more.favorite?.(shade), `${shade.name} for ${label}`, '', undefined, undefined, 'swatch', `hsl(${shade.hue * 5} 100% ${100 - shade.saturation / 2}%)`)}{/each}
-        {#if more.vivid}
-          <Slider level={more.vivid} {of} shown={more.vivid.value} ondraft={held} look="mark" min={1} max={5} text={`${more.vivid.value * 20}%`} name={`${label} color strength`} />
-        {/if}
-      </div>
-    {/if}
 
     {#if kind === 'media_player'}
       {#if sounding !== null && (volume || !rows.some(row => row.name))}
@@ -230,6 +220,14 @@
       <p class="told" class:fault={!pending && note && note !== 'Scene activated'} role="status">{pending ? 'Updating…' : note}</p>
     {/if}
   </section>
+  {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && more.color}
+    <div class="colors">
+      <ColorWheel level={more.color} {of} ondraft={held} name={`${label} color`} />
+      <div class="row swatches" role="group" aria-label="Favorite colors">
+        {#each FAVORITES as shade (shade.name)}{@render key(more.favorite?.(shade), `${shade.name} for ${label}`, '', undefined, undefined, 'swatch', `hsl(${shade.hue * 5} 100% ${100 - shade.saturation / 2}%)`)}{/each}
+      </div>
+    </div>
+  {/if}
 </article>
 
 <style>
@@ -258,8 +256,8 @@
   .tune > p { display: flex; justify-content: space-between; font: 500 17px/22px var(--font); }
   .tune > p > span { color: var(--muted); }
   .warmth { --track: linear-gradient(to right, #ff9a3d, #ffd9a8 35%, #fff6ea 62%, #cfe0ff); }
-  .hue { --track: linear-gradient(to right, red, #ff0 17%, lime 33%, cyan 50%, blue 67%, #f0f 83%, red); }
-  .swatches { --track: linear-gradient(to right, #fff, var(--tint)); }
+  .colors { display: grid; flex: none; align-content: center; gap: 16px; width: clamp(254px, 17vw, 320px); }
+  .swatches { justify-content: space-between; }
   .window { --slat: 20px; --track: linear-gradient(light-dark(#b9dcf7, #41678a), light-dark(#e6f3fb, #6f94ad)); --fill: repeating-linear-gradient(light-dark(#f4f1ea, #56627a) 0 calc(var(--slat) - 3px), light-dark(#d8d3c7, #465169) 0 var(--slat)); }
   .window.entrance { --slat: 40px; }
   .sleeve { flex: none; align-self: center; width: 240px; height: 240px; }

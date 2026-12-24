@@ -17,7 +17,7 @@ that reports itself as a garage, door or gate is refused when the command is sen
 The device must report support. ``details`` on a room item says what it reports, and the same
 reading admits a command, so a display can only show and send what the device has. All values
 are fixed at startup: whole percents, 50 K steps inside the reported range, and one color
-format (hue in 5 degree steps, saturation in steps of 20).
+format (hue in 5 degree steps, saturation in steps of 10, where 0 is white).
 """
 
 from __future__ import annotations
@@ -53,7 +53,8 @@ _ENTRY_CLASSES = frozenset({"garage", "door", "gate"})
 _MOVING = frozenset({"opening", "closing"})
 _KELVIN = range(2000, 7001, 50)
 _HUES = range(72)
-_SATURATIONS = range(20, 101, 20)
+_SATURATIONS = range(0, 101, 10)
+_PALE = 15  # below this a light is white, and its hue says nothing
 # HA feature bits: cover set_position and set_tilt_position.
 _POSITION, _TILT = 4, 128
 _READS = MappingProxyType({
@@ -226,14 +227,16 @@ def _light_actions(feature: ConnectedFeature) -> list[ActionSpec]:
         reads = _reads(value, "color")
         return isinstance(reads, dict) and (
             "hue" not in reads or _state(value) == "off"
-            or _apart(args["hue"] * 5, reads["hue"]) > 2 or abs(args["saturation"] - reads["saturation"]) > 2
+            or abs(args["saturation"] - reads["saturation"]) > 2
+            or (args["saturation"] > 0 and _apart(args["hue"] * 5, reads["hue"]) > 2)
         )
 
     def colored(args: Mapping[str, Any], _before: Any, state: str | None, reported: Reported) -> bool:
         # A lamp reports the nearest color it can show, and a vivid one can be some way off.
         shade = _hs(reported.get("hs_color"))
         return state in (None, "on") and shade is not None and (
-            _apart(args["hue"] * 5, shade[0]) <= 20 and abs(args["saturation"] - shade[1]) <= 30
+            abs(args["saturation"] - shade[1]) <= 30
+            and (min(args["saturation"], shade[1]) < _PALE or _apart(args["hue"] * 5, shade[0]) <= 20)
         )
 
     entity, lit = feature.entity, frozenset({"on", "off"})

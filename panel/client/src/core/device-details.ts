@@ -18,6 +18,10 @@ function whole(value: unknown, low: number, high: number): number | null {
   return typeof value === 'number' && Number.isInteger(value) && value >= low && value <= high ? value : null
 }
 
+/** A place on the color wheel as one number: the hue, in steps of 5 degrees, times this, plus the strength. */
+export const WHEEL = 101
+export const shadeOf = (at: number): Shade => ({ hue: Math.max(0, Math.floor(at / WHEEL)), saturation: Math.max(0, at % WHEEL) })
+
 /** The light's own color, for its slider. */
 const tintOf = (hue: number | null, saturation: number | null) =>
   hue === null ? null : `hsl(${hue} ${Math.max(35, saturation ?? 0)}% 62%)`
@@ -67,14 +71,10 @@ export function deviceDetails(controls: DeviceControls | undefined, entry: Entry
   const hue = whole(color?.hue, 0, 360)
   const saturation = whole(color?.saturation, 0, 100)
   const paint = handle('color', color)
-  // A new hue keeps how vivid the light is now. A white light starts vivid.
-  const depth = saturation === null ? 100 : Math.max(20, Math.min(100, Math.round(saturation / 20) * 20))
-  const spin = hue === null ? -1 : Math.round(hue / 5) % 72
 
   return {
     warmth,
-    hue: level(paint, spin, hue => ({ hue, saturation: depth })),
-    vivid: hue === null ? undefined : level(paint, depth / 20, step => ({ hue: spin, saturation: step * 20 })),
+    color: level(paint, hue === null ? -1 : Math.round(hue / 5) % 72 * WHEEL + (saturation ?? 100), shadeOf),
     favorite: ({ hue, saturation }: Shade) => press(paint, { hue, saturation }),
     tint: tintOf(hue, saturation),
     position: percent('position'),

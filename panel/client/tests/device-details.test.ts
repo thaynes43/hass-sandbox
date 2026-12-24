@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { bindRoom } from '../src/core/device-controls.ts'
-import { deviceDetails, FAVORITES, kelvin } from '../src/core/device-details.ts'
+import { deviceDetails, FAVORITES, kelvin, shadeOf, WHEEL } from '../src/core/device-details.ts'
 import type { Model } from '../src/core/protocol.ts'
 import type { SessionState } from '../src/core/session.ts'
 import { readView } from '../src/core/view-model.ts'
@@ -24,7 +24,7 @@ function open(kind: keyof typeof GROUP, state: string | null, details: unknown, 
 }
 
 const controls = ({ more }: ReturnType<typeof open>) =>
-  [more.warmth, more.hue, more.vivid, more.position, more.tilt, more.favorite(FAVORITES[0])].filter(Boolean).length
+  [more.warmth, more.color, more.position, more.tilt, more.favorite(FAVORITES[0])].filter(Boolean).length
 const LIGHT = { warmth: { min: 2202, max: 6535, value: 2700 }, color: { hue: 219, saturation: 50 } }
 
 test('a control needs both what the device reports and its own grant', () => {
@@ -51,16 +51,19 @@ test('warmth stays inside the range the light reports and sends the step, never 
   }
 })
 
-test('a color keeps its strength, a white light starts vivid, and favorites are fixed', () => {
+test('a place on the wheel is a color and how strong it is, and favorites are fixed', () => {
   const { more, calls } = open('light', 'on', LIGHT, ['color'])
-  assert.deepEqual([more.hue?.value, more.vivid?.value], [44, 3])
-  more.hue?.invoke(10)
-  more.vivid?.invoke(1)
+  assert.deepEqual(shadeOf(more.color!.value), { hue: 44, saturation: 50 })
+  more.color?.invoke(more.color.value)
+  for (const [hue, saturation] of [[10, 60], [44, 0], [0, 100], [71, 100]]) {
+    assert.deepEqual(shadeOf(hue * WHEEL + saturation), { hue, saturation })
+    more.color?.invoke(hue * WHEEL + saturation)
+  }
   more.favorite(FAVORITES[3])?.invoke()
-  assert.deepEqual(calls, [['color', { hue: 10, saturation: 60 }], ['color', { hue: 44, saturation: 20 }], ['color', { hue: 2, saturation: 60 }]])
+  assert.deepEqual(calls, [[10, 60], [44, 0], [0, 100], [71, 100], [2, 60]].map(([hue, saturation]) => ['color', { hue, saturation }]))
   const white = open('light', 'on', { color: {} }, ['color'])
-  assert.equal(white.more.vivid, undefined)
-  white.more.hue?.invoke(5)
+  assert.equal(white.more.color?.value, -1, 'a light that shows no color is nowhere on the wheel')
+  white.more.color?.invoke(5 * WHEEL + 100)
   assert.deepEqual(white.calls, [['color', { hue: 5, saturation: 100 }]])
   for (const { hue, saturation } of FAVORITES) assert.ok(hue >= 0 && hue < 72 && saturation % 20 === 0)
 })
