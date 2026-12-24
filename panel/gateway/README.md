@@ -602,10 +602,15 @@ Assistant.
 
 **Who may read it.** The admitted wall displays read all of it. When a door was
 locked or open and when somebody was at home is for them alone: for a lock, a garage
-door, a door or window contact, motion and occupancy a viewer gets 404, and shows no
-history there. A device whose kind or class the gateway does not know counts as one of
-these (`telling` in `room_history.py`). A viewer may read temperatures, power, lights,
-appliances, shades, speakers and the weather. Current readings are not affected.
+door, a door or window contact, motion and occupancy a viewer gets 404. A device whose
+kind or class the gateway does not know counts as one of these (`telling` in
+`room_history.py`). A viewer may read temperatures, power, lights, appliances, shades,
+speakers and the weather. Current readings are not affected.
+
+The rows of a view follow the same rule, so a display decides nothing: `past: true`
+stands in the row of each device of a room that this display may ask about, and on Home
+in the speaker, garage and lock rows, whose sheets have a button for it. `power: true`
+marks a room's reading in W or kW, whose tile draws its last three hours.
 
 State history is read with `GET /api/history/period` on a connection of its own
 (`state_history.py`), with a limit of 1 MiB and 10 seconds. A message above the

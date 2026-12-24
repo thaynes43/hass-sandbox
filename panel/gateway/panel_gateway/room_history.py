@@ -2,8 +2,12 @@
 
 ``GET /assets/room-history/{key}/{hours}``. Any display may ask, a viewer too, because it only reads.
 But when a door was locked or open and when somebody was at home is for the admitted wall displays
-alone: a viewer gets 404 for it and shows no history there. The answer is finished (``history_view.py``): a display draws its paths and shows its words, and
-asks again every minute, so each is as old as that at most.
+alone: a viewer gets 404 for it. The answer is finished (``history_view.py``): a display draws its
+paths and shows its words, and asks again every minute, so each is as old as that at most.
+
+The rows of a view say what to ask for, by the same rule, so a display decides nothing: ``past`` stands
+in the row of each device whose history this display may open (on Home only behind the cards that have
+no place of their own for it), and ``power`` in a room's reading in W or kW, whose tile draws its line.
 
 * A sensor with a unit has a line of means. ``hours`` is 24 (72 points), or 3 (36 points) for the line alone.
 * Any other device, for 24 hours only, has its states, in the words its tile shows.
@@ -45,7 +49,6 @@ from panel_gateway.camera_http import (
 from panel_gateway.connected import ConnectedFeature
 from panel_gateway.gateway import Gateway, TokenBucket
 from panel_gateway.history_view import Day, messages, picture, said
-from panel_gateway.lan_controls import CONTROL_PROFILE_ID
 from panel_gateway.state_history import (
     DAY,
     StateReader,
@@ -66,6 +69,8 @@ POINTS, STEP = RANGES["24"][0], RANGES["24"][1] * ROW
 _NO_HISTORY = frozenset({"scene", "zone", "button", "calendar", "camera", "image"})
 # Home's cards of devices. The others are texts, plans and pictures.
 _HOME = frozenset({"weather", "climate", "music", "garage", "locks"})
+# The ones whose sheet has a button for it. The weather and the climate sheet show it at once.
+_BUTTON = frozenset({"music", "garage", "locks"})
 # The temperature to draw, and the targets beside it.
 _LINES = {"climate": ("current_temperature", ("temperature", "target_temp_low", "target_temp_high")), "weather": ("temperature", ())}
 _ACTIVITY = frozenset({"off", "idle", "heating", "preheating", "cooling", "drying", "fan", "defrosting"})
@@ -133,6 +138,25 @@ def mount_room_history(app: FastAPI, gateway: Gateway, reader: StateReader, *, n
 
     def measured(feature: ConnectedFeature) -> bool:
         return feature.kind == "sensor" and bool(unit(feature))
+
+    def allowed(feature: ConnectedFeature, wall: bool) -> bool:
+        return wall or not telling(feature, upstream.attributes.get(feature.entity, {}))
+
+    def mark(view_id: str, model: dict[str, Any], wall: bool) -> None:
+        for key, row in model.items():
+            shown_in, feature = items.get(key, (None, None))
+            if shown_in != view_id or feature is None or not allowed(feature, wall):
+                continue
+            if view_id == "home":
+                # The helpers of a lock are no devices.
+                if feature.group in _BUTTON and not feature.kind.startswith("input_"):
+                    row["past"] = True
+                continue
+            row["past"] = True
+            if measured(feature) and _POWER.fullmatch(unit(feature)):
+                row["power"] = True
+
+    gateway.mark_past = mark
 
     def activity(entity: str) -> str | None:
         """What a thermostat does now. HA gives no time for it, unlike for a state."""
@@ -244,8 +268,7 @@ def mount_room_history(app: FastAPI, gateway: Gateway, reader: StateReader, *, n
 
         if not valid():
             return _deny(403)
-        wall = session.identity.profile_id == session.profile.profile_id == CONTROL_PROFILE_ID
-        if not wall and telling(feature, upstream.attributes.get(entity, {})):
+        if not allowed(feature, session._may_act()):
             return _deny(404)
         if hours not in RANGES or (hours != "24" and not measured(feature)):
             return _deny(404)

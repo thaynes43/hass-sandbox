@@ -83,6 +83,8 @@ test('a row of the Board is the frame its flaps showed', () => {
   assert.equal(body.match(/data-testid="board-frame"/g)?.length, 1)
   assert.ok(!body.includes('class="dot'), 'a frame has no color of its own')
   assert.match(body, /aria-label="HI"/)
+  // Nothing is drawn over the hours there, so no room is kept for it.
+  assert.ok(!body.includes('class="field') && shown(DAY).body.includes('class="field'))
 })
 
 test('nothing shows before the answer and where the gateway has none for this display', () => {

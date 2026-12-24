@@ -276,14 +276,15 @@ A number has a line with its lowest and highest reading. Any other device has a 
 in the words of its tile and a list of its changes, the newest first. A thermostat
 has both, with its targets dashed. Each says when the device last changed.
 
-- In a room it stands below the controls of every device sheet, and
-  `DeviceFacts.svelte` lists the reported attributes after it. The Shed's power
-  tiles draw the last three hours in their lower half.
+- The gateway puts `past` in the row of each device whose history this display may
+  open, and `power` in a room's power readings. The client asks for nothing else.
+- In a room it stands below the controls of every device sheet, before the reported
+  attributes. A power tile draws the last three hours in its lower half.
 - On Home it is at the end of the weather sheet, of an opened climate reading and of
   the Board's information, which lists the frames of the day. The music, garage and
   lock sheets have a **Last 24 hours** button.
 - A display that only looks has no history of doors, locks, motion and occupancy. The
-  gateway answers 404 there and nothing is shown.
+  gateway sends no `past` for them and refuses the question.
 
 It loads with the sheets and asks when it is shown, when the device changes and once
 a minute. After a failed read the last picture stays, and says that it is not the latest.

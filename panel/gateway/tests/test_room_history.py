@@ -77,7 +77,7 @@ class Reader:
 
 
 class Rooms(LanHarness):
-    def __init__(self, heat: list[str] | None = None) -> None:
+    def __init__(self, heat: list[str] | None = None, home: dict[str, str] | None = None) -> None:
         data = binding()
         for entity, group in ((WASHER, "sensors"), (HEAT, "climate"), (SCENE, "scenes"), *zip(PRIVATE, ("doors", "covers", "sensors"), strict=True)):
             data["views"][ROOM].append({
@@ -91,6 +91,8 @@ class Rooms(LanHarness):
             })
         data["views"]["home"].append({"id": item_key("home", BOARD_PUBLISHER), "entity": BOARD_PUBLISHER, "label": "Board", "group": "board", "attributes": []})
         data["views"]["home"].append({"id": item_key("home", WASHER), "entity": WASHER, "label": "Fixture", "group": "health", "attributes": []})
+        for entity, group in (home or {}).items():
+            data["views"]["home"].append({"id": item_key("home", entity), "entity": entity, "label": "Fixture", "group": group, "attributes": []})
         super().__init__(compile_lan_controls(data, identities(), approval()))
         self.ha.states.update({POWER: "41.5", AWAY: "3", WASHER: "running", HEAT: "heat", BOARD_PUBLISHER: "ok", SCENE: "2030-01-01T00:00:00+00:00"})
         self.ha.states.update(zip(PRIVATE, ("locked", "closed", "off"), strict=True))
@@ -316,6 +318,7 @@ def test_doors_and_people_are_told_apart_from_the_rest(expected: bool, feature: 
 
 @async_test
 async def test_a_viewer_never_learns_when_a_door_was_locked_or_somebody_was_home() -> None:
+    # Its rows say nothing of a past there, and asking for it all the same is refused.
     async with Rooms() as h:
         for entity in PRIVATE:
             h.reader.rows[entity] = [state(0, "off"), state(100, "on")]
@@ -400,3 +403,44 @@ async def test_the_history_is_one_bounded_read_that_names_the_entity_and_the_day
     with pytest.raises(UpstreamError) as failed:
         await HttpStateReader("ws://127.0.0.1:9/api/websocket", lambda: "x").read("sensor.a&end_time=1", 0, False)
     assert failed.value.__cause__ is None  # nothing was sent
+
+
+@async_test
+async def test_the_rows_say_whose_past_this_display_may_ask_for_and_which_reading_is_power() -> None:
+    async with Rooms() as h:
+        marked = {}
+        for address in (FIRST, READER):
+            client = await h.display(address, view=ROOM)
+            model = of_type(client.drain(), "snapshot")[-1]["model"]
+            assert all(row.get("past", True) is row.get("power", True) is True for row in model.values())
+            marked[address] = {key for key, row in model.items() if "past" in row}
+            # What the row says is what the route does.
+            epoch = await h.open(address)
+            for key in model:
+                h.reader.rows = {entity: [state(0, "on")] for entity in (*PRIVATE, WASHER, HEAT)}
+                assert ((await h.ask(epoch, key, "24", address=address)).status_code == 200) is (key in marked[address]), key
+            assert {key for key, row in model.items() if "power" in row} == {KEY}
+        assert marked[FIRST] - marked[READER] == {item_key(ROOM, entity) for entity in PRIVATE}
+        assert item_key(ROOM, SCENE) not in marked[FIRST] and {KEY, item_key(ROOM, WASHER), item_key(ROOM, HEAT)} <= marked[READER]
+        # A change of the device sends its row again, marked like before.
+        client.drain()
+        h.ha.set_state(WASHER, "end")
+        h.ha.set_state(PRIVATE[0], "unlocked")
+        (diff,) = of_type(await h.tick(client, 1), "diff")
+        assert [(row["state"], "past" in row) for _, row in sorted(diff["changes"].items(), key=lambda item: item[1]["state"])] == [("end", True), ("unlocked", False)]
+
+
+@async_test
+async def test_home_marks_only_the_devices_whose_sheet_has_a_button_for_it() -> None:
+    items = {
+        "lock.fixture_front": "locks", "input_select.fixture_front_pending": "locks", "cover.fixture_garage": "garage",
+        "media_player.fixture": "music", "climate.fixture_hall": "climate", "sensor.fixture_heater": "climate",
+    }
+    async with Rooms(home=items) as h:
+        for entity in items:
+            h.ha.states[entity] = "on"
+        for address, expected in ((FIRST, {"lock", "cover", "media_player"}), (READER, {"media_player"})):
+            client = await h.display(address, view="home")
+            model = of_type(client.drain(), "snapshot")[-1]["model"]
+            assert {model[key]["kind"] for entity in items if "past" in model[key := item_key("home", entity)]} == expected
+            assert not any("power" in row for row in model.values())

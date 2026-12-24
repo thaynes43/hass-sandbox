@@ -3,21 +3,21 @@
   import { sheet } from './sheet.ts'
   import { showsReadings } from '../core/status.ts'
   import { roomGlance } from '../core/room-glance.ts'
+  import { attributeRows } from '../core/attribute-rows.ts'
   import type { Entry } from '../core/view-model.ts'
   import { loadRoomPreference, roomSections, resetRoomPreference, saveRoomPreference,
     type RoomPreference, type RoomSection } from '../core/room-order.ts'
-  import { followed, graphed } from '../core/room-history.ts'
   import { planRoom, type Bank } from '../core/room-plan.ts'
   import { roomFacts, roomLayout, shadePresets } from '../core/room-sections.ts'
   import Icon from '../shell/Icon.svelte'
-  import { detail, route, session, theme, view, editingRoom, storage, DISPLAY_ID, noteFault, goHome } from '../shell/runtime.ts'
+  import { detail, now, route, session, theme, view, editingRoom, storage, DISPLAY_ID, noteFault, goHome } from '../shell/runtime.ts'
   import '../styles/room.css'
   import '../styles/yard.css'
   import RoomBank from './RoomBank.svelte'
   import RoomEdit from './RoomEdit.svelte'
   import YardMap from './YardMap.svelte'
   import DeviceDetail from './DeviceDetail.svelte'
-  import DeviceFacts from './DeviceFacts.svelte'
+  import Facts from './Facts.svelte'
   import History from './History.svelte'
   import Detail from './Detail.svelte'
   import StatePane from './StatePane.svelte'
@@ -57,7 +57,7 @@
   let windowHeight = $state.raw(0)
   // A graph needs two rows, and so does a grouped shade with buttons this display may press.
   const plan = $derived(planRoom($route.slug ?? '', visible, windowHeight,
-    entry => graphed(entry) || !!presets.get(entry.key)?.some(p => grants?.includes(p.entry.key + '.activate'))))
+    entry => entry.power || !!presets.get(entry.key)?.some(p => grants?.includes(p.entry.key + '.activate'))))
   let more = $state.raw(false)
   let list = $state.raw<globalThis.HTMLElement>()
   const mark = () => { more = !!list && list.scrollHeight - list.scrollTop - list.clientHeight > 4 }
@@ -139,7 +139,12 @@
     {#if $detail}
       <button type="button" class="scrim room-scrim" tabindex="-1" aria-label="Dismiss details" onclick={closeDetail}></button>
       <Detail {controls}>
-        {#snippet device(entry: Entry)}<DeviceDetail {entry} {controls} />{#if followed(entry)}<History {entry} few />{/if}<DeviceFacts {entry} />{/snippet}
+        {#snippet device(entry: Entry)}
+          {@const rows = attributeRows(entry, $now)}
+          <DeviceDetail {entry} {controls} />
+          {#if entry.past}<History {entry} few />{/if}
+          {#if rows.length}<section class="card stack" data-testid="facts-{entry.key}"><p>Details</p><Facts {rows} /></section>{/if}
+        {/snippet}
       </Detail>
     {/if}
     <div class="line roomhead" inert={!!$detail}>

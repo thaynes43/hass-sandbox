@@ -64,13 +64,15 @@
       <h2>{title ?? 'Last 24 hours'}</h2>
       <p role="status">{reading ?? picture?.note ?? 'Loading…'}</p>
       {#if picture?.rows && picture.rows.length > count}<button type="button" class="chip" class:last={!few} onclick={() => { more += 48 }}>Earlier changes</button>{/if}
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div class="field" data-sheet-no-drag onpointerdown={touch} onpointermove={touch}>
-        {#if picture?.line || few && (!told || entry.kind === 'climate')}{@render drawing()}{/if}
-        {#if told && (few || picture?.bars?.length)}<div class="bar">{#each picture?.bars as [left, width, fill, word, ink], at (at)}<span style:left="{left}%" style:width="{width}%" style:background="{fill}" style:color="{ink}">{word}</span>{/each}</div>{/if}
-        {#each picture?.marks as [place, hour] (place)}<span class="mark" style:left="{place}%">{hour}</span>{/each}
-        {#if reading}<span class="finger" style:left="{touched}%"></span>{/if}
-      </div>
+      {#if few || picture?.marks}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="field" data-sheet-no-drag onpointerdown={touch} onpointermove={touch}>
+          {#if picture?.line || few && (!told || entry.kind === 'climate')}{@render drawing()}{/if}
+          {#if told && (few || picture?.bars?.length)}<div class="bar">{#each picture?.bars as [left, width, fill, word, ink], at (at)}<span style:left="{left}%" style:width="{width}%" style:background="{fill}" style:color="{ink}">{word}</span>{/each}</div>{/if}
+          {#each picture?.marks as [place, hour] (place)}<span class="mark" style:left="{place}%">{hour}</span>{/each}
+          {#if reading}<span class="finger" style:left="{touched}%"></span>{/if}
+        </div>
+      {/if}
       {#if told}
         <div class="log" class:few>
           {#each picture?.rows?.slice(0, count) as [fill, word, when], at (at)}
@@ -88,6 +90,7 @@
   h2 { font: var(--label); }
   h2, [role='status'], .grow { color: var(--ink); }
   [role='status'] { flex: 1; min-height: var(--tap); align-content: center; }
+  .chip { background: var(--high); }
   .last { order: 1; }
   .field, .log, svg { width: 100%; }
   .field { position: relative; padding-bottom: 34px; touch-action: pan-y; }

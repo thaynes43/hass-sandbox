@@ -8,7 +8,6 @@
   import type { DeviceControls } from '../core/device-controls.ts'
 
   import type { RoomSection } from '../core/room-order.ts'
-  import { graphed } from '../core/room-history.ts'
   import type { Bank } from '../core/room-plan.ts'
   import type { Preset } from '../core/room-sections.ts'
 
@@ -32,7 +31,7 @@
       </button>
     {/if}
     {#each entries as entry, index (entry.key)}
-      {#if graphed(entry)}
+      {#if entry.power}
         <div class="power-graph" style:grid-row="span {plan.spans[index]}"><DeviceTile {entry} span={plan.spans[index]} /><History {entry} plain /></div>
       {:else}
         <DeviceTile {entry} {controls} iconSwitch={entry.raw?.iconSwitch === true} presets={presets?.get(entry.key)} span={plan.spans[index]} />
