@@ -235,9 +235,8 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
   }
   await wall.context.setOffline(true)
   await send('disconnect')
-  await tapsOn('as the link goes')
   await question(home).waitFor({ state: 'detached' })
-  await tapsOn('without a link')
+  await tapsOn('as the link goes')
   assert.equal(await home.sheet.locator('button:enabled').count(), 0, 'no key works while the link is down')
   await send('controls door open 100')
   assert.equal(wall.observed.current().epoch, epoch, 'the link is still down')
