@@ -48,7 +48,7 @@ class Context:
         self.library: list[Any] = [saved("id-one", "First"), saved("id-two", "Picture", OTHER, category="art", created_at=NOW)]
         self.published: dict[str, Any] = {
             "creators": ["Ada", "Someone", "Anonymous"],
-            "current_frame": json.dumps(grid(OTHER)), "current_frame_id": None, "current_source": "calendar_clock", "sleeping": False, "ai_art_preview": None,
+            "current_frame": json.dumps(grid(OTHER)), "current_frame_id": None, "current_source": "calendar_clock", "sleeping": False, "ai_art_preview": None, "ai_studio": None,
             "automations": [
                 automation("calendar_clock", ttl_minutes=None, update_interval_minutes=1),
                 automation("art_from_library", frequency_min_minutes=60, frequency_max_minutes=240, min_stars=2),
@@ -155,7 +155,7 @@ def test_every_part_of_a_reading_has_the_type_the_screen_relies_on() -> None:
     for change in ({}, broken, {"current_frame": None, "current_source": None}, {"automations": [None, {"id": 3}, automation("weather_schedule", ttl_minutes="5")]}):
         ctx.published.update(change)
         result = ask(ctx, op="read")
-        assert result.keys() == {"board", "library", "creators", "art", "autos", "grants"}
+        assert result.keys() == {"board", "library", "creators", "art", "ai", "autos", "grants"}
         shown = result["board"]
         assert board._TOKEN.fullmatch(shown["rev"]) and type(shown["source"]) is str
         assert type(shown["sleeping"]) is bool and type(shown["manual"]) is bool

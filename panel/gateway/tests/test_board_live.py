@@ -259,7 +259,7 @@ def test_a_message_holds_twenty_readings_at_most() -> None:
 
 
 def test_a_request_that_only_reads_makes_no_other_display_wait() -> None:
-    assert board.for_home(HOUSE).SHARED == {"readings", "library"}
+    assert board.for_home(HOUSE).SHARED == {"readings", "library", "ideas"}
 
 
 def test_only_these_requests_can_have_a_live_part() -> None:

@@ -465,7 +465,7 @@ def _read(ctx: CardContext) -> dict[str, Any]:
         "library": counts,
         "creators": _creators(published),
         "art": art,
-        "ai": board_ideas.studio(_parsed("ai_studio", published.get("ai_studio")), _cells) or {"off": board_ideas.NO_DESK},
+        "ai": _studio(published) or {"off": board_ideas.NO_DESK},
         "autos": [
             {
                 "auto": name, "name": auto.kind.name, "about": auto.about, "frame": auto.frame, "rev": auto.rev, "on": auto.on, "next": auto.next,
@@ -738,11 +738,15 @@ _WITH_LIVE = frozenset({"send", "save", "edit", "saved"})
 _SHARED = frozenset({"readings", "library", "ideas"})  # these only read, so a second display does not wait
 
 
+def _studio(published: Mapping[str, Any]) -> dict[str, Any] | None:
+    return board_ideas.studio(_parsed("ai_studio", published.get("ai_studio")), _cells)
+
+
 def _ask_ai(op: str, published: Mapping[str, Any], body: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
     kind = body["kind"]
     if kind not in board_ideas.KINDS:
         raise ValueError("rejected")
-    if published.get("ai_studio") is None:
+    if _studio(published) is None:
         raise ValueError("unavailable")
     if op != "keep" and not (isinstance(body["id"], str) and _REQUEST.fullmatch(body["id"])):
         raise ValueError("rejected")
