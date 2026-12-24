@@ -136,13 +136,10 @@
 
 <div class="room" class:sheet-covered={!!$detail} bind:this={sheetNode} data-view={slotId} data-testid="panel-room" data-room={$route.slug} role="dialog" aria-label={$route.label}>
   <button type="button" class="sheet-handle" data-sheet-handle data-sheet-close aria-label="Dismiss room" inert={!!$detail}><span></span></button>
-  {#if !shown}
-    <button type="button" class="chip close" aria-label="Close room" data-sheet-close><Icon name="close" />Close</button>
-    <StatePane label={$route.label} />
-  {:else if $editingRoom}
+  {#if shown && $editingRoom}
     <RoomEdit room={slotId} label={$route.label} {sections} {preference} onsave={save} oncancel={() => editingRoom.set(false)} />
   {:else}
-    {#if $detail}
+    {#if shown && $detail}
       <button type="button" class="scrim room-scrim" tabindex="-1" aria-label="Dismiss details" onclick={closeDetail}></button>
       <Detail {controls}>
         {#snippet device(entry: Entry)}
@@ -157,7 +154,7 @@
       <button type="button" class="chip close" aria-label="Close room" data-testid={$detail ? undefined : 'back'} data-sheet-close><Icon name="close" />Close</button>
       <h1 class="ell">{$route.label}</h1>
       <!-- The readings share the title's line, so the devices get the height. What they may no longer be says so in their place. -->
-      {#if $notice}<span class="banner warn" role="status">{$notice}</span>{/if}
+      {#if shown && $notice}<span class="banner warn" role="status">{$notice}</span>{/if}
       <div class="glance room-facts grow muted" data-testid="room-status" role="list" aria-label="Room readings">
         {#each $notice ? [] : places as place (place[0].id)}
           <div role="presentation">
@@ -167,12 +164,17 @@
           </div>
         {/each}
       </div>
+      {#if shown}
       <span class="count" data-testid="room-count">
         {rows.length === 1 ? '1 item' : `${rows.length} items`}
       </span>
       <button type="button" class="chip" bind:this={arrangeButton} data-testid="room-arrange"
         onclick={() => editingRoom.set(true)}><Icon name="swap" />Arrange</button>
+      {/if}
     </div>
+    {#if !shown}
+      <StatePane label={$route.label} />
+    {:else}
     {#if !kept}<div role="status">Changes last until you leave this room.</div>{/if}
     <div class="bank-window" bind:clientHeight={windowHeight} inert={!!$detail}>
       {#if yard && yard.length}
@@ -203,6 +205,7 @@
       </div>
       {#if curated && more}<div class="more" aria-hidden="true">More<Icon name="next" /></div>{/if}
     </div>
+    {/if}
   {/if}
 </div>
 

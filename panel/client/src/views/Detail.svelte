@@ -32,7 +32,7 @@
   // The opener remains mounted behind the sheet, even in a scrolled room.
   const opener = $route.kind === 'room' ? document.activeElement as globalThis.HTMLElement : null
   onMount(() => {
-    setTimeout(() => { coming = false }, 1000)
+    setTimeout(() => { coming = false }, 2500)
     const late = own ? setTimeout(lose, 10_000) : undefined
     let due = 1
     // After a fault there is no view.
@@ -123,7 +123,7 @@
   // and the garage follow the live one, so their picture comes back by itself after a lost connection.
   const epoch = $live.epoch
   // A sheet with a layout of its own stays empty while its file is on the way: the plain text cards would flash up
-  // and be replaced. They come if the file takes a second, and at once where that layout does not apply.
+  // and be replaced. They come if the file takes 2.5 seconds, and at once where that layout does not apply.
   let coming = $state.raw(true)
   // If the file fails or takes ten seconds, the sheet says so in place of them.
   let lost = $state.raw(false)
@@ -211,18 +211,12 @@
   {:else if BoardDetail && board && !$detail?.boardInfo}
     <BoardDetail frame={board.boardFrame} note={boardNote(board)} now={$now} raw={$live.model?.[board.key]} offline={!!bannerText($live)}
       more={() => $detail && detail.set({ ...$detail, boardInfo: true })} />
-  {:else if board && !lost && !$detail?.boardInfo}
-    <p class="muted wait" role="status">Opening the board…</p>
   {:else if homeGroup === 'movies' && MovieDetail}
     <MovieDetail {entries} now={$now} initial={$detail?.movie} />
-  {:else if homeGroup === 'movies' && !lost}
-    <p class="muted wait" role="status">Loading titles…</p>
   {:else if (homeGroup === 'garage' || homeGroup === 'locks') && AccessDetail}
     <AccessDetail {entries} now={$now} group={homeGroup} epoch={$live.epoch} />
   {:else if cctv && CameraDetail}
     <CameraDetail entries={cameras} epoch={$live.epoch} demand={cameraDemand(cameras, $live, $live.epoch, !$themeOpen)} />
-  {:else if cctv && !lost}
-    <p role="status">Opening cameras…</p>
   {:else if homeGroup === 'climate' && ClimateDetail}
     <ClimateDetail {entries} now={$now} stale={!!bannerText($live)} />
   {:else if homeGroup === 'countdown' && CountdownDetail}
@@ -237,8 +231,8 @@
     <HealthDetail {entries} now={$now} />
   {:else if (homeGroup === 'lunch' || homeGroup === 'schedule') && SchoolDetail}
     <SchoolDetail {entries} now={$now} />
-  {:else if photoAsking && photoLive}
-    <p class="muted wait" role="status">Opening photos…</p>
+  {:else if photoAsking && photoLive || !lost && (cctv || homeGroup === 'movies' || board && !$detail?.boardInfo)}
+    <p class="muted wait" role="status">Opening {title}…</p>
   {:else if lost && own}
     <Lost label={title ?? ''} lost={true} to={$route.label} back={() => detail.set(null)} />
   {:else if !photoEditorVisible && !(coming && own)}

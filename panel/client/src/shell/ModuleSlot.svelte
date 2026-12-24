@@ -35,5 +35,5 @@
 {:else if $status.status === 'faulted'}
   <Lost {label} lost={true} retry={slot.retry} to="Home" {back} {slotId} />
 {:else}
-  <div class="card muted" aria-busy="true" data-slot={slotId} data-state="loading">Opening {label}…</div>
+  <div class="card muted wait" aria-busy="true" data-slot={slotId} data-state="loading">Opening {label}…</div>
 {/if}

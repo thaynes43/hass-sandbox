@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { GLANCE_MS, HOLD_MS, populatedShelves } from '../core/movie-view.ts'
 import { EVERYDAY_LAYOUT, loadOrder, type StorageLike } from '../core/layout.ts'
-import { ending } from '../core/opening.ts'
+import { ending, quiet } from '../core/opening.ts'
 import { hrefFor, resolveRoute, type Route } from '../core/router.ts'
 import { HomePanelSession, ReadOnlyPanelSession, type ReadOnlySessionState, type SessionState } from '../core/session.ts'
 import { bannerText } from '../core/status.ts'
@@ -172,6 +172,7 @@ session.state.subscribe((state) => {
     clearTimeout(lapse)
     lapsed.set(false)
     if (told) lapse = setTimeout(() => lapsed.set(true), 3000)
+    else quiet() // the sheets ask anew
   }
   if (state.model === seenModel && state.viewId === seenViewId && !turned) {
     updateHomeView()

@@ -287,7 +287,7 @@
       {#each day.events as choice (choice.event)}
         {@render card(choice)}
       {:else}
-        <p class="muted">{empty ? 'Loading calendar…' : shown.length ? 'Nothing listed on the visible calendars.' : 'All available calendars are hidden.'}</p>
+        <p class="muted" class:wait={empty}>{empty ? 'Loading calendar…' : shown.length ? 'Nothing listed on the visible calendars.' : 'All available calendars are hidden.'}</p>
       {/each}
     </section>
   {:else}
@@ -299,7 +299,7 @@
         onclick={() => step(1)}><Icon name="next" /></button>
       <button class="chip tint" type="button" disabled={!ready} onclick={() => load({ view: page.view === 'dates' ? 'month' : page.view })}>Today</button>
       {#if empty}
-        <span class="filters" role="status">Loading calendar…</span>
+        <span class="filters wait" role="status">Loading calendar…</span>
       {:else if !failed}
         <div class="tools filters" role="group" aria-label="Calendars to show">
           {#each page.calendars as calendar (calendar.source)}

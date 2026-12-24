@@ -26,12 +26,11 @@ test('the shared sheet rules are in the component the suites load for them', () 
   }
 })
 
-test('a sheet that is still loading says so after a moment, and has no hidden button until then', () => {
+test('what says that it waits is there at once and seen after 2.5 seconds, and has no hidden button until then', () => {
   assert.match(read('src/views/Home.svelte'), /<div class="detail wait">\s*<div class="line">\s*<button /)
   const css = read('src/styles/kitchen.css')
-  assert.ok(css.includes('.wait { transition: opacity 0s 0.3s; }'))
-  assert.ok(css.includes('.wait button { transition: transform 0s 0.3s; }'))
-  assert.ok(css.includes('@starting-style { .wait { opacity: 0; } .wait button { transform: scale(0); } }'))
+  assert.ok(css.includes('.early .wait { opacity: 0; }'))
+  assert.ok(css.includes('.early .wait button { transform: scale(0); }'))
 })
 
 for (const driver of ['device-driver', 'access-sheet-driver', 'instrument-driver']) {

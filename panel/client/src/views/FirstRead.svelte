@@ -21,9 +21,9 @@
   onDestroy(first.close)
 </script>
 
-{#if waiting === 'late' || waiting === 'lost'}
-  <div class="row" data-testid="first-read">
-    <p class="muted" role="status">{waiting === 'late' ? `Loading ${what}…` : `${what[0].toUpperCase() + what.slice(1)} are unavailable. The panel tries again by itself.`}</p>
+{#if waiting !== 'no'}
+  <div class="row" class:wait={!waiting} data-testid="first-read">
+    <p class="muted" role="status">{waiting === 'lost' ? `${what[0].toUpperCase() + what.slice(1)} are unavailable. The panel tries again by itself.` : `Loading ${what}…`}</p>
     {#if waiting === 'lost'}<button type="button" class="chip" onclick={first.again}>Try again</button>{/if}
   </div>
 {/if}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test } from 'node:test'
-import { dropEarly, ending, opening, OPENING_MS } from '../src/core/opening.ts'
+import { dropEarly, ending, opening, OPENING_MS, quiet } from '../src/core/opening.ts'
 import { cover, coverOpening } from '../src/views/press-shield.ts'
 import { sheet, sheetSpace } from '../src/views/sheet.ts'
 
@@ -45,12 +45,13 @@ class Node extends EventTarget {
 let page: Node[] = []
 let reduced = false
 let scrim: Node | null = null
+let early = false
 const shields = () => page.filter(node => node.className === 'sheet-exit').length
 const doc = Object.assign(new EventTarget(), {
   hidden: false,
   createElement: () => new Node(),
   querySelector: (): Node | null => scrim,
-  body: { append: (node: Node) => { page.push(node) } },
+  body: { append: (node: Node) => { page.push(node) }, classList: { toggle: (_name: string, on: boolean) => { early = on } } },
 })
 const show = (hidden: boolean) => {
   doc.hidden = hidden
@@ -352,6 +353,32 @@ test('until the sheet is there, an early pointer click is stopped and the keyboa
   opening(false)
   assert.equal(stopped(9200, 1), false, 'Escape closed the sheet, so the next tap on Home counts')
   clock.mock.restore()
+})
+
+test('for 2.5 seconds after a view opens or a key is pressed nothing says that it waits', () => {
+  const click = () => dropEarly({ type: 'click', timeStamp: 90_000, clientX: 0, clientY: 0, detail: 1 } as unknown as MouseEvent)
+  scrim = null
+  quiet()
+  mock.timers.tick(2499)
+  assert.equal(early, true)
+  mock.timers.tick(1)
+  assert.equal(early, false, 'the words come')
+  click()
+  assert.equal(early, true, 'a key can ask for something, too')
+  mock.timers.tick(1000)
+  scrim = new Node() // something on the page waits by now
+  click()
+  mock.timers.tick(1500)
+  assert.equal(early, false, 'whoever presses meanwhile does not wait longer for the words')
+  click()
+  assert.equal(early, false, 'and does not take them away')
+  quiet()
+  mock.timers.tick(2000)
+  quiet()
+  mock.timers.tick(2499)
+  assert.equal(early, true, 'the next view has its own time')
+  mock.timers.tick(1)
+  assert.equal(early, false)
 })
 
 test('a press that comes too early is stopped with its click, for a bar starts with the press', () => {

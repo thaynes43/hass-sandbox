@@ -191,7 +191,7 @@
 </div>
 
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && (feedback || busy || pending === 'month')}
-  <p role="status">{feedback || (pending === 'month' ? 'Loading menu…' : pending === 'save' ? 'Saving schools…' : 'Loading schools…')}</p>
+  <p class:wait={!feedback && pending !== 'save'} role="status">{feedback || (pending === 'month' ? 'Loading menu…' : pending === 'save' ? 'Saving schools…' : 'Loading schools…')}</p>
 {/if}
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1'}
   {#key keys}

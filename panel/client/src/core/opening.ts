@@ -5,6 +5,19 @@ let here = false
 let early = false
 let x = 0
 let y = 0
+let words: ReturnType<typeof setTimeout> | undefined
+
+/**
+ * For 2.5 seconds nothing says that it waits (kitchen.css). An answer usually comes long before that, and a word
+ * that comes and goes is all that anybody would notice. The time counts from what someone did, so whatever takes the
+ * place of such a word goes on with it.
+ */
+export function quiet(): void {
+  clearTimeout(words)
+  hush(true)
+  words = setTimeout(hush, 2500, false)
+}
+const hush = (on: boolean) => document.body.classList.toggle('early', on)
 
 /** Call it on every change: a sheet that closes early leaves nothing behind. */
 export function opening(open: boolean): void {
@@ -36,4 +49,6 @@ export function dropEarly(event: MouseEvent): void {
   if (press) return // the place is that of a whole tap
   x = event.clientX
   y = event.clientY
+  // This key may ask for something. What is waited for already goes on counting.
+  if (!document.querySelector('.wait')) quiet()
 }

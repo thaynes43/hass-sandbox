@@ -73,7 +73,7 @@ test('a sheet with its own layout shows only its header while its file is on the
 test('the plain rows come when that file is late', () => {
   for (const group of OWN) assert.ok(rows(false, group, reading(group)).includes('a'), group)
   assert.equal(source.split(START).length, 2)
-  assert.match(source, /onMount\(\(\) => \{\s*setTimeout\(\(\) => \{ coming = false \}, 1000\)/)
+  assert.match(source, /onMount\(\(\) => \{\s*setTimeout\(\(\) => \{ coming = false \}, 2500\)/)
 })
 
 test('a sheet whose file is lost says so, offers another try and a way back, and nothing in place of its layout', () => {
