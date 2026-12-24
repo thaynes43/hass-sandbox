@@ -230,9 +230,10 @@
   {:else}
     <div class="fields scroll">
       <div class="card stack">
-        {#each model.fields as { key, label, kind, rows, length } (key)}
+        {#each model.fields as { key, label, rows, length } (key)}
           <label>{label}{#if rows}<textarea {rows} maxlength={length} autocomplete="off" bind:value={() => draft[key], text => change({ [key]: text })} disabled={fixed}></textarea>
-            {:else}<input type={kind ?? 'text'} maxlength={length} step="60" autocomplete="off" value={draft[key]} oninput={e => change({ [key]: e.currentTarget.value })} disabled={fixed} />{/if}</label>
+            {:else if length}<input type="text" maxlength={length} autocomplete="off" bind:value={() => draft[key], text => change({ [key]: text })} disabled={fixed} />
+            {:else}<input type="datetime-local" bind:value={() => draft[key], text => change({ [key]: text })} disabled={fixed} />{/if}</label>
         {/each}
         <div class="row">
           <button type="button" class="chip" data-testid="countdown-generate" disabled={disabled || !canGenerate}

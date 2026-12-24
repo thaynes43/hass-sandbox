@@ -37,8 +37,8 @@ export interface Settings {
   seconds: number
   rows: EditorRow[]
   canAdd: boolean
-  /** What a person writes, field by field. `kind` is the type of its input, and `length` the most one request may carry. */
-  fields: { key: 'title' | 'subtitle' | 'target' | 'prompt'; label: string; kind?: string; rows?: number; length?: number }[]
+  /** What a person writes, field by field. `length` is the most one request may carry. A text of several lines has `rows`, and the date neither. */
+  fields: { key: 'title' | 'subtitle' | 'target' | 'prompt'; label: string; rows?: number; length?: number }[]
   /** The numbers of its style: name, words, least, most and unit. */
   sliders: [key: 'size' | 'titleSize' | 'position' | 'titlePosition', label: string, min: number, max: number, unit: string][]
   /** What a new one starts with. */

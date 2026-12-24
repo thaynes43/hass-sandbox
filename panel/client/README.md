@@ -771,7 +771,8 @@ a viewer loses the draft with the form. The shared part is in `core/first-read.t
 - `FirstRead` asks in each session. What it reads never replaces a draft. It tells what became
   of a change whose answer was lost, and nothing is sent a second time without a tap. A change
   that was refused is not among those: its message stays with the draft.
-  - A countdown keeps its key when the gateway starts again, so `observed` compares the rows.
+  - A countdown keeps its key when the gateway starts again, so the first reading takes the change along as `sent`,
+    with the keys of the rows that were there. The gateway compares the rows and says what became of it (`said`).
     Its revision does not last, so a request that comes late from an old session is refused.
   - Lunch compares the list and the selection. A place in another list is another school.
   - Photos send the draft along as `check`. The gateway writes nothing and says `made` or `taken`.

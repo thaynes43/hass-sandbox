@@ -45,7 +45,7 @@ _FORM: dict[str, Any] = {
     "fields": [
         {"key": "title", "label": "Title", "length": _LINE_LIMIT},
         {"key": "subtitle", "label": "Subtitle", "length": _LINE_LIMIT},
-        {"key": "target", "label": "Date and time · New York", "kind": "datetime-local"},
+        {"key": "target", "label": "Date and time · New York"},
         {"key": "prompt", "label": "Image prompt", "rows": 3, "length": _PROMPT_LIMIT},
     ],
     "sliders": [[name, label, low, high, unit] for (name, _, low, high, _), (label, unit) in zip(SLIDERS, (

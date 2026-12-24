@@ -2,7 +2,7 @@
   "fields": [
     {"key": "title", "label": "Title", "length": 255},
     {"key": "subtitle", "label": "Subtitle", "length": 255},
-    {"key": "target", "label": "Date and time · New York", "kind": "datetime-local"},
+    {"key": "target", "label": "Date and time · New York"},
     {"key": "prompt", "label": "Image prompt", "rows": 3, "length": 16384}
   ],
   "sliders": [
