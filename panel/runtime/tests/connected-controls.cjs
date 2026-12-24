@@ -582,7 +582,7 @@ const home = half => async (browser, fixture, send) => {
   await both(browser, fixture, send, music, async (wall, spectator) => {
     let cuts = 0
     for (const name of names) cuts += await timed(name, () => SCENES[name](wall, spectator, send)) ?? 0
-    // After all these sheets, and a link that was cut, both displays still open a room.
+    // After all these sheets, and in one half a link that was cut, both displays still open a room.
     for (const each of [wall, spectator]) {
       await each.visit(room)
       await each.id('entry-' + key).waitFor()
