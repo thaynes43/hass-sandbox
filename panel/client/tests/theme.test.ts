@@ -955,7 +955,7 @@ test('the picker is one in-flow surface with the agreed hooks, and it adds no ro
   assert.match(picker, /<section[^>]*id="theme"/)
   assert.match(app, /aria-expanded=\{\$themeOpen\}/)
   // Inside main, beside the view that stays mounted underneath.
-  assert.match(app, /<main class:theming=\{\$themeOpen\}>[\s\S]*<ModuleSlot[\s\S]*<Theme [\s\S]*<\/main>/)
+  assert.match(app, /<main class:theming=\{\$themeOpen\} class:lapsed=\{\$lapsed\}>[\s\S]*<ModuleSlot[\s\S]*<Theme [\s\S]*<\/main>/)
   // Arrange and Theme are never offered together.
   assert.match(app, /\{#if !\$arrange\.on\}\s*<button[^>]*data-testid="theme-open"/)
 

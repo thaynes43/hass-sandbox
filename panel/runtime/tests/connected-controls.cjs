@@ -943,6 +943,7 @@ async function linksLost(wall, garage, lock, send) {
   const sheet = wall.id('detail'), room = wall.id('panel-room')
   const settled = () => sheet.evaluate(node => Promise.allSettled(node.getAnimations().map(each => each.finished)))
   await wall.id('group-locks').tap()
+  await wall.id('access-detail').waitFor()
   await settled()
   assert.ok((await telling(sheet)).includes('ok'), 'a locked door is told by its color while the link is there')
   await linkLost(wall, sheet, {
