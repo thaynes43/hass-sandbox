@@ -18,10 +18,10 @@ test('every built file has a name that the server serves', () => {
   const pattern = /^_ASSET = re\.compile\(r"(.+)"\)$/m.exec(server)?.[1]
   assert.ok(pattern)
   const { build } = (config as (env: { command: 'build'; mode: string }) => UserConfig)({ command: 'build', mode: 'production' })
-  const output = build?.rolldownOptions?.output as { chunkFileNames(chunk: { name: string }): string; assetFileNames(asset: { names: string[] }): string }
+  const output = build?.rolldownOptions?.output as { chunkFileNames: string; assetFileNames(asset: { names: string[] }): string }
   const named = (rule: string, name: string) => rule.replace('[name]', name.replace(/\.\w+$/, '')).replace('[hash]', 'aB3_-xY9').replace('[extname]', /\.\w+$/.exec(name)?.[0] ?? '')
   for (const file of [
-    ...['Diagnostics', 'sheet'].map(name => named(output.chunkFileNames({ name }), name)),
+    ...['ConnectedRoom', 'sheet'].map(name => named(output.chunkFileNames, name)),
     ...['index.css', 'room-styles.css', 'sheet-styles.css', 'Roboto.woff2'].map(name => named(output.assetFileNames({ names: [name] }), name)),
   ]) {
     assert.match(file, /^assets\//)
@@ -39,7 +39,8 @@ test('Home, the first touch, the timers and the sheets group apart, leaving Them
   assert.ok(groups.every(group => group.priority < home.priority), 'no group takes a module from Home')
   const groupOf = (file: string) => groups.find(({ test }) => test?.test('/panel/client/src/' + file))?.name
   // These load without the sheets, so a sheet that fails to load cannot stop them.
-  for (const view of ['Theme', 'Diagnostics', 'MusicAssistant', 'ConnectedRoom', 'Room']) assert.equal(groupOf(`views/${view}.svelte`), undefined, view)
+  for (const view of ['Theme', 'ConnectedRoom', 'Room']) assert.equal(groupOf(`views/${view}.svelte`), undefined, view)
+  for (const view of ['Diagnostics', 'MusicAssistant']) assert.equal(groupOf(`views/${view}.svelte`), 'apart', view)
   // A display with a dressed palette loads Theme at once. It must not bring what waits for the first touch,
   // nor may the first touch bring the dresses. So the names come before that file.
   for (const dress of ['glass', 'christmas', 'princess']) assert.equal(groupOf(`styles/${dress}.css`), undefined, dress)
@@ -55,7 +56,7 @@ test('Home, the first touch, the timers and the sheets group apart, leaving Them
   // Home draws the speaker's controls by itself. What they do waits for a touch, and brings no sheet.
   // Every display with grants draws them, so they are packed with Home and not in a file of their own.
   assert.match(readFileSync(join(import.meta.dirname, '..', 'src', 'views', 'MusicGlance.svelte'), 'utf8'), /^ {2}import MusicTile from '\.\/MusicTile\.svelte'$/m)
-  for (const name of ['card-actions', 'timer-send', 'timer-actions', 'notice-share', 'notice-tile', 'music-home', 'music-sheet', 'music-volume']) {
+  for (const name of ['card-actions', 'photo-play', 'timer-send', 'timer-actions', 'notice-share', 'notice-tile', 'music-home', 'music-sheet', 'music-volume']) {
     assert.equal(groupOf(`core/${name}.ts`), 'common', name)
   }
   for (const name of ['MusicTile.svelte', 'MusicDeck.svelte', 'VolumeSlider.svelte', 'MusicLaunch.svelte', 'volume-touch.ts']) {

@@ -735,9 +735,10 @@ views' styles. Calendar, Schedule and Lunch share theirs with the rooms. No view
 may use styles from both, or one tap loads more than 15,000 bytes. The first touch
 loads the file `common`: what a press on a card does, and Arrange. No view with styles
 of its own may join it, or a press would wait for those styles and fail with them.
-`check:bundle` looks for that. Rooms, Diagnostics, Music Assistant, the running timers
-with the ring, and Theme with the dresses keep files of their own: a display with a
-dressed palette loads Theme as soon as it starts. The editors use the current wall
+`check:bundle` looks for that. Diagnostics and Music Assistant share the file `apart`,
+which needs no sheet either. Rooms, the running timers with the ring, and Theme with the
+dresses keep files of their own: a display with a dressed palette loads Theme as soon as
+it starts. The editors use the current wall
 session and fall back to readings on other browsers.
 The default package ceiling for other callers stays at 150,000 gzip bytes. The CLI accepts
 `--packaged-limit=BYTES` and the Node API accepts

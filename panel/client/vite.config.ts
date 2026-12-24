@@ -190,7 +190,7 @@ export function templatesTogether(code: string, drawsHome: boolean): string {
 // Compress Home together, then the views that open over it. A file of its own
 // for every sheet costs each one a fresh gzip window, an import list and more
 // requests on its first tap, so what is used together shares a file. Rolldown keeps
-// everything not named here apart: rooms, Theme, Diagnostics and Music Assistant. A module goes to the
+// everything not named here apart: rooms and Theme. A module goes to the
 // first group that claims it, together with whatever it imports that no group before
 // it holds. So the parts that several groups use must stand first.
 const views = (names: string) => new RegExp(`/src/views/(${names})[^/]*\\.svelte$`)
@@ -211,7 +211,9 @@ export const chunkGroups = [
   // wait for those styles and fail with them. The size check looks for that. This stands before every
   // other group with a component: Svelte's index names the form fields too, so the first component
   // would take them along.
-  { name: 'common', priority: 3, test: new RegExp(`${fields.source}|/src/(core/(layout-change|card-actions|timer-(send|actions)|notice-(share|tile)|music-(home|sheet|volume))\\.ts|shell/arrange\\.ts|views/(Facts|ArrangeBar)\\.svelte)$`) },
+  { name: 'common', priority: 3, test: new RegExp(`${fields.source}|/src/(core/(layout-change|card-actions|photo-play|timer-(send|actions)|notice-(share|tile)|music-(home|sheet|volume))\\.ts|shell/arrange\\.ts|views/(Facts|ArrangeBar)\\.svelte)$`) },
+  // The two views beside the sheets. They open when a sheet cannot load.
+  { name: 'apart', priority: 3, test: views('Diagnostics|MusicAssistant') },
   // What Home loads by itself once a timer runs, with the sound of a ring. It counts as Home.
   // The Timers sheet draws some of the same parts, so it takes this file along.
   { name: 'timers', priority: 3, test: /\/src\/(core\/timer-(facts|chime)\.ts|views\/(device-press\.ts|TimerAlarm.*\.svelte))$/ },
@@ -340,8 +342,7 @@ export default defineConfig(({ mode, command }) => {
           // Imports and the preload table repeat these URLs across the lazy
           // views. Keep the content hash and use the manifest for source names.
           // The server only knows names that end in a hash of eight characters (`_ASSET` in serve.py).
-          // The browser fault test intercepts Diagnostics by its public name.
-          chunkFileNames: chunk => chunk.name === 'Diagnostics' ? 'assets/[name]-[hash].js' : 'assets/c-[hash].js',
+          chunkFileNames: 'assets/c-[hash].js',
           assetFileNames: ({ names: [name = ''] }) => name.endsWith('.css') && name !== 'index.css' ? 'assets/c-[hash].css' : 'assets/[name]-[hash][extname]',
         },
       },
