@@ -25,6 +25,7 @@ _COUNT = 9
 # A wall stays open for as long as somebody leaves it on, so a camera that drops out
 # (its stream restarts, the recorder is updated) has to come back without a new wall.
 _RETRY = (5.0, 10.0, 20.0, 30.0)
+_LOOK = 1.0  # how often a tile compares itself with what Home Assistant reports of its camera
 _STEADY = 60.0  # a feed that ran this long starts over with the shortest wait
 _BEHIND = 15  # chunks, about a second each, that one display may lag before it is dropped
 
@@ -90,9 +91,26 @@ class _Show:
 class CameraWall:
     """Only the HTTP layer supplies identities, in the exact order of the Home grid."""
 
-    def __init__(self, source: Callable[[str], AsyncIterator[bytes]]) -> None:
+    def __init__(self, source: Callable[[str], AsyncIterator[bytes]], online: Callable[[str], bool] = lambda _: True) -> None:
         self._source = source
+        self._online = online
         self._show: _Show | None = None
+
+    async def _tend(self, entity: str, tile: _Tile, ready: asyncio.Event) -> None:
+        """Read a camera only while it is reported. One that is back starts at once, without the wait of a retry."""
+        while True:
+            while not self._online(entity):
+                tile.tried = True
+                ready.set()
+                await asyncio.sleep(_LOOK)
+            reader = asyncio.create_task(self._read(entity, tile, ready))
+            try:
+                while self._online(entity):
+                    await asyncio.sleep(_LOOK)
+            finally:
+                reader.cancel()
+                await asyncio.wait({reader})
+            tile.frames.clear()
 
     async def _read(self, entity: str, tile: _Tile, ready: asyncio.Event) -> None:
         loop = asyncio.get_running_loop()
@@ -153,7 +171,7 @@ class CameraWall:
         loop = asyncio.get_running_loop()
         ready = asyncio.Event()
         tiles = [_Tile() for _ in show.entities]
-        tasks = [asyncio.create_task(self._read(entity, tile, ready))
+        tasks = [asyncio.create_task(self._tend(entity, tile, ready))
                  for entity, tile in zip(show.entities, tiles, strict=True)]
         encoder: WallEncoder | None = None
         try:

@@ -236,6 +236,58 @@ async def test_a_camera_that_dropped_out_returns_to_the_open_wall(encoder: Encod
     feeds.assert_stopped()
 
 
+@pytest.mark.parametrize("off", [1, 8, 9])
+@async_test
+async def test_cameras_that_home_assistant_reports_off_leave_the_others_playing(encoder: Encoder, off: int) -> None:
+    feeds, gone = Feeds(), set(CAMERAS[:off])
+    for entity in CAMERAS[off:]:
+        feeds.segments[entity].put_nowait(b"a")
+    wall = camera_wall.CameraWall(feeds.source, lambda entity: entity not in gone)
+    async with asyncio.timeout(4), aclosing(viewer(wall)) as stream:
+        if off == 9:  # nothing to wait for
+            with pytest.raises(StopAsyncIteration):
+                await anext(stream)
+        else:
+            while await anext(stream) != b"-" * off + b"a" * (9 - off):
+                pass
+    assert feeds.opened == feeds.closed == set(CAMERAS[off:]), "nobody asks for a camera that is off"
+    assert asyncio.all_tasks() == {asyncio.current_task()} and encoder.closed == (off < 9)
+
+
+@async_test
+async def test_a_camera_that_is_reported_again_plays_at_once_and_the_others_never_stop(
+    encoder: Encoder, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(camera_wall, "_LOOK", 0.01)
+    monkeypatch.setattr(camera_wall, "_RETRY", (60.0,))  # the wait of a retry must not count
+    monkeypatch.setattr(camera_wall, "_HOLD", 60.0)
+    feeds, gone = Feeds(), set[str]()
+    wall = camera_wall.CameraWall(feeds.source, lambda entity: entity not in gone)
+
+    async def shows(stream: AsyncGenerator[bytes, None], tile: bytes) -> None:
+        while (picture := await anext(stream))[4:5] != tile:
+            assert picture[:1] == b"a"
+
+    async with asyncio.timeout(4), aclosing(viewer(wall)) as stream:
+        feeds.segments[CAMERAS[0]].put_nowait(b"a")
+        while (await anext(stream))[:1] != b"a":
+            pass
+        for picture in (b"x", b"y"):
+            feeds.segments[CAMERAS[4]].put_nowait(picture)
+            await shows(stream, picture)
+            if picture == b"y":
+                feeds.segments[CAMERAS[4]].put_nowait(None)  # this time its stream breaks before the report
+            gone.add(CAMERAS[4])
+            await shows(stream, b"-")
+            assert CAMERAS[4] in feeds.closed
+            gone.clear()
+        feeds.segments[CAMERAS[4]].put_nowait(b"z")
+        await shows(stream, b"z")
+    assert feeds.log.count(CAMERAS[4]) == 3 and len(feeds.log) == len(CAMERAS) + 2
+    assert encoder.closed == 1
+    feeds.assert_stopped()
+
+
 @async_test
 async def test_lost_feeds_wait_longer_each_time_and_start_over_after_a_steady_run(monkeypatch: pytest.MonkeyPatch) -> None:
     clock, waits, runs = [0.0], list[float](), iter([0, 0, 0, 0, 0, 0, 90, 0])

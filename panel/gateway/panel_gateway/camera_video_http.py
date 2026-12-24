@@ -243,14 +243,15 @@ class _Live:
         keys = sorted(cameras)  # readView sorts ASCII keys independently of binding order
         if supplied != ",".join(keys).encode("ascii"):
             raise _Refused(400)
-        grants = [await self._grant(request, key) for key in keys]
+        # A camera that is off keeps its tile. It must not take the other eight along.
+        grants = [await self._grant(request, key, offline=True) for key in keys]
         if tuple(g.entity_id for g in grants) != tuple(cameras[key] for key in keys):
             raise _Refused(403)
         return tuple(grants)
 
-    async def _grant(self, request: Request, key: str) -> _Grant:
+    async def _grant(self, request: Request, key: str, **wall: bool) -> _Grant:
         try:
-            result = self._authorize(request, self._gateway, self._views, key)
+            result = self._authorize(request, self._gateway, self._views, key, **wall)
             grant = await result if inspect.isawaitable(result) else result
         except self._refused as refused:
             status = getattr(refused, "status", 403)

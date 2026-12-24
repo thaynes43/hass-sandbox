@@ -304,7 +304,7 @@ def _mount_camera_video(app: FastAPI, gateway: _CameraGateway) -> None:
 
         if len(home_cameras(config.policy)) != 9:
             raise ConfigError("PANEL_CAMERA_WALL requires nine Home cameras")
-        mount_camera_video(app, gateway, gateway.views, source, wall=CameraWall(source.stream))
+        mount_camera_video(app, gateway, gateway.views, source, wall=CameraWall(source.stream, gateway.upstream.controllable))
     else:
         mount_camera_video(app, gateway, gateway.views, source)
 

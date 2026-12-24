@@ -235,7 +235,9 @@ When the wall is enabled, the demand response advertises
 `GET /media/cameras/wall/mosaic`. It supplies all nine opaque keys in ASCII
 order in one comma-separated `X-Panel-Keys` header. The gateway derives that
 order independently and keeps all nine grants under review. Revoking any
-grant ends delivery.
+grant ends delivery. A camera that Home Assistant reports unavailable does not: the
+other eight play on, its tile says so, and nobody asks for it until it is reported
+again. Then it starts at once. With all nine unavailable there is no wall.
 
 The gateway opens one HLS reader per authorized tile on demand. It reads the parts of about
 one second that Home Assistant publishes while a segment is still being filmed (`ll_hls`, on
@@ -245,7 +247,7 @@ worker and emits a silent 1152×648 H.264 stream at five frames per second on an
 the length of a part, or of a complete segment, plus output buffering. Each tile plays its
 pictures by the clock of its camera, keeps at most sixty of them, and skips ahead when it has
 fallen behind. A lost input gets an offline mark and is opened
-again after 5, 10, 20, 40 and then every 60 seconds. A display that falls behind loses
+again after 5, 10, 20 and then every 30 seconds. A display that falls behind loses
 its own stream only. When the stream fails, the display labels the fallback snapshots. Hiding or closing
 the view releases media. Set the wall flag to zero to retain the still grid
 and manual single-camera playback.

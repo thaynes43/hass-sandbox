@@ -546,6 +546,29 @@ async def test_mosaic_cannot_combine_demand_across_sessions_sharing_an_ip(wall: 
         assert not wall.calls
 
 
+@async_test
+async def test_mosaic_opens_and_plays_on_while_cameras_are_off(wall: Wall, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cvh, "REVOKE_POLL", 0.02)
+    async with camera_rig.rig() as r:
+        session = await mount_wall(r, wall)
+        r.ha.set_state(WALL_ENTITIES[0], "unavailable")
+        await r.clock.advance(0)
+        wall.source.feed(LINE, INIT)
+        call = Call(r.app, wall_headers(session), path=cvh.WALL_PATH)
+        await call.until_body(len(LINE + INIT))
+        # The one that is off is refused by itself, as a still and as a picture of its own.
+        one = headers(str(session.epoch))
+        refused(await Call(r.app, one, path=f"/media/cameras/{WALL_KEYS[0]}/live").finish(), 503)
+        for entity, state in ((WALL_ENTITIES[0], "idle"), (WALL_ENTITIES[3], "unavailable"), (WALL_ENTITIES[4], "unknown")):
+            r.ha.set_state(entity, state)
+            await r.clock.advance(0)
+            await asyncio.sleep(0.05)
+            assert not call.ended
+        wall.source.feed(SEG1, END)
+        assert (await call.finish()).body == LINE + INIT + SEG1
+        assert wall.calls == [WALL_ENTITIES]
+
+
 @pytest.mark.parametrize("blocked", [True, False])
 @async_test
 async def test_losing_one_wall_grant_stops_a_blocked_or_active_reader(
