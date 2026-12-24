@@ -680,7 +680,8 @@ shared socket's limit would end every display's connection. Any signed-in user
 may read both sources, so they need no new grant or token scope. What was read is kept
 for five minutes, or until the device changes, and shared. The answer is drawn from it
 anew for each request, so a display that asks every minute shows times that are right.
-New reads are rate limited.
+New reads are rate limited. A day over the limit is answered with "Too many changes to
+show", which is kept for five minutes too: another read would end the same way.
 
 ## Home detail projections
 

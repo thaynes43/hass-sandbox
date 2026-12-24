@@ -28,6 +28,7 @@ from panel_gateway.state_history import (
     DAY,
     LATEST,
     MOST,
+    TOO_LONG,
     HttpStateReader,
     averaged,
     changes,
@@ -76,10 +77,13 @@ class Reader:
 
     def __init__(self) -> None:
         self.rows: dict[str, list[dict[str, Any]] | None] = {}
+        self.large: set[str] = set()
         self.asked: list[tuple[str, int, bool]] = []
 
     async def read(self, entity: str, start: int, attributes: bool) -> bytes:
         self.asked.append((entity, start, attributes))
+        if entity in self.large:
+            raise UpstreamError(TOO_LONG)
         rows = self.rows.get(entity, [])
         if rows is None:
             raise UpstreamError("history_failed")
@@ -238,6 +242,26 @@ async def test_a_bar_has_words_where_its_sheet_has_room_for_them() -> None:
         for view, words in ((ROOM, ["Locked", "Unlocked"]), ("home", ["", "Unlocked"])):
             body = (await h.ask(await h.open(view=view), item_key(view, lock), "24")).json()
             assert sorted(word for _, _, _, word, _ in body["bars"]) == [word for word in words if view == ROOM or word]
+
+
+@async_test
+async def test_a_day_too_long_to_read_says_so_and_is_not_read_again_for_a_while() -> None:
+    async with Rooms() as h:
+        h.reader.large = {WASHER, PRIVATE[0]}
+        epoch, key = await h.open(), item_key(ROOM, WASHER)
+        for word, at in (("running", NOW - 9), ("end", NOW - 1)):  # a change makes it no shorter
+            h.ha.connections[-1].push({"id": h.gateway.upstream._sub_id, "type": "event", "event": {"c": {WASHER: {"+": {"s": word, "lc": at}}}}})
+            await h.clock.advance(0)
+            answer = await h.ask(epoch, key, "24")
+            assert (answer.status_code, answer.json()) == (200, {"note": "Too many changes to show"})
+        assert len(h.reader.asked) == 1
+        h.reader.large = set()
+        await h.clock.advance(KEEP + 1)
+        assert (await h.ask(await h.open(), key, "24")).json()["marks"] and len(h.reader.asked) == 2
+        # Who may not see a past does not hear that it is a long one.
+        h.reader.large = {PRIVATE[0]}
+        looks = await h.open(READER)
+        assert (await h.ask(looks, item_key(ROOM, PRIVATE[0]), "24", address=READER)).status_code == 404
 
 
 @async_test
@@ -488,10 +512,10 @@ async def test_the_history_is_one_bounded_read_that_names_the_entity_and_the_day
     )
     assert f"?filter_entity_id={HEAT}&significant_changes_only=0 HTTP" in (await _asked(HEAT, True, good))[1]
     large = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 1048577\r\n\r\n"
-    for bad, reason in ((b"HTTP/1.1 401 Unauthorized\r\n\r\n", "status"), (large, "size")):
+    for bad, reason, told in ((b"HTTP/1.1 401 Unauthorized\r\n\r\n", "status", "history_failed"), (large, "size", TOO_LONG)):
         with pytest.raises(UpstreamError) as failed:
             await _asked(WASHER, False, bad)
-        assert failed.value.__cause__ and failed.value.__cause__.args == (reason,)
+        assert failed.value.args == (told,) and failed.value.__cause__ and failed.value.__cause__.args == (reason,)
     with pytest.raises(UpstreamError) as failed:
         await HttpStateReader("ws://127.0.0.1:9/api/websocket", lambda: "x").read("sensor.a&end_time=1", 0, False)
     assert failed.value.__cause__ is None  # nothing was sent

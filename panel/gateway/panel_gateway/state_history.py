@@ -36,6 +36,9 @@ class StateReader(Protocol):
     async def read(self, entity: str, start: int, attributes: bool) -> bytes: ...
 
 
+TOO_LONG = "history_size"  # the reason when the answer passes the limit: another read would end the same way
+
+
 class HttpStateReader:
     """The day that begins at ``start``, from the HA host the gateway is configured for."""
 
@@ -51,7 +54,7 @@ class HttpStateReader:
         try:
             return await self._http.get(f"/api/history/period/{since}?filter_entity_id={entity}&{rows}")
         except CalendarFetchError as exc:
-            raise UpstreamError("history_failed") from exc
+            raise UpstreamError(TOO_LONG if exc.args == ("size",) else "history_failed") from exc
 
 
 def changes(body: bytes, start: int) -> list[Change]:
