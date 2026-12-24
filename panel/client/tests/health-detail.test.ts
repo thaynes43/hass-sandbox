@@ -6,7 +6,7 @@ import {
   HEALTH_RANKS, alertCount, alertHistory, faultText, healthBoard, muteStatus, repairText, resultsOf, roundProgress, wallLabel, type HealthBoard, type HealthRank,
 } from '../src/core/health-detail.ts'
 import { attributeRows } from '../src/core/attribute-rows.ts'
-import { clockText, describe, healthFact, healthReadings, readView, type Entry } from '../src/core/view-model.ts'
+import { clockText, describe, healthFact, healthReadings, hiddenCue, readView, type Entry } from '../src/core/view-model.ts'
 
 // Every value below is made up for the test. Nothing here is household data.
 
@@ -246,6 +246,36 @@ test('a half-width Health card says the state, and all is well only when every c
   // Hidden, not removed: the ring round the card reads the worst state from them.
   assert.match(card, /\{:else if checks\}\s+<HealthGlance/)
   assert.match(read('../src/styles/checkers.css'), /\[data-fit='half'\] \.checkers, [^{]*\.failing:empty \{ display: none; \}/)
+})
+
+test('a Health card on Home shows only whole rows, and its head counts those among the others that need a look', () => {
+  // A compact place showed the top pixels of a second row, and faults below the card's edge went uncounted.
+  assert.equal(hiddenCue([]), '')
+  assert.equal(hiddenCue(['ok', 'ok']), '', 'rows that are well need no word')
+  assert.equal(hiddenCue(['ok', 'unknown', 'unknown']), '+2 unknown')
+  assert.equal(hiddenCue(['critical', 'unknown', 'warning', 'ok', 'degraded']), '+3 failing', 'a fault before an unknown')
+
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
+  const glance = read('../src/views/HealthGlance.svelte')
+  // Every row, and the line that sums up the checks a short display leaves out, is watched inside the card itself,
+  // the scroll box, so a row shows only while all of it is inside, wherever the card is scrolled.
+  assert.match(glance, /bind:this=\{list\}/)
+  assert.match(glance, /rows = \[\.\.\.\(box\?\.querySelectorAll<globalThis\.HTMLElement>\('\[data-state\], \.rest'\) \?\? \[\]\)\]/)
+  assert.match(glance, /new globalThis\.IntersectionObserver\(/)
+  assert.match(glance, /\{ root: box\.parentElement, threshold: \[0, 0\.99\] \}/)
+  assert.match(glance, /for \(const row of rows\) watch\.observe\(row\)/)
+  assert.match(glance, /style\.visibility = intersectionRatio > 0\.99 \? '' : 'hidden'/)
+  // A row the page leaves out is not counted, and a hidden summing line counts every check it stands for.
+  assert.match(glance, /row\.style\.visibility && row\.getClientRects\(\)\.length\s+\? row\.dataset\.state \?\? rest\.map\(\(\{ state \}\) => state \?\? 'unknown'\) : \[\]/)
+  // With a stale or lost heartbeat every check is unknown, and the head's age already says so.
+  assert.match(glance, /const known = \$derived\(entries\.some\(\(entry\) => entry\.healthHeartbeat && describe\(entry, now\)\.tone === 'idle'\)\)/)
+  assert.match(glance, /fitted\(known \? hiddenCue\(/)
+  assert.match(glance, /return \(\) => watch\.disconnect\(\)/)
+  // The count takes the room of the heartbeat's name, so the head keeps its width and the age stays. It is not in the
+  // age's span, which a held Home hides: the rows it counts still show.
+  const card = read('../src/views/GroupCard.svelte')
+  assert.match(card, /<span class="fact" hidden=\{!cue\}>\{cue\}<\/span>\s+<span class="beat">\{cue \? '' : 'AppDaemon '\}<span>· /)
+  assert.match(card, /<HealthGlance \{entries\} now=\{healthTime\} fitted=\{\(text\) => \(cue = text\)\} \/>/)
 })
 
 test('a lost source or missing, invalid or expired heartbeat clears the entire checker board', () => {
