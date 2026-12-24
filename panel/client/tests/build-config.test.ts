@@ -94,8 +94,18 @@ test('only replacement state can use the smaller Svelte setter', () => {
 test('the build leaves out only calls that do nothing on a page that no server rendered', () => {
   // This reads the installed Svelte, so an update that gives one of them more to do fails here and in the build.
   assert.deepEqual(callsToLeaveOut(), ['$.reset', '$.next', '$.remove_input_defaults', '$.replay_events', '$.remove_textarea_child'])
-  assert.throws(() => callsToLeaveOut(() => 'export function reset(node) { release(node) }'), /Svelte's reset may do more than hydrate/)
-  assert.throws(() => callsToLeaveOut(() => ''), /Svelte's reset may do more/)
+  const installed = (file: string) => readFileSync(join(import.meta.dirname, '..', 'node_modules/svelte/src/internal/client', file), 'utf8')
+  const changed = (file: string, from: string, to: string) => () => callsToLeaveOut(name => {
+    const code = installed(name)
+    assert.ok(name !== file || code.includes(from), from)
+    return name === file ? code.replace(from, to) : code
+  })
+  assert.doesNotThrow(changed('dom/hydration.js', 'export function reset(node) {', 'export function reset(node, more) {'))
+  assert.throws(changed('dom/hydration.js', 'export function reset(node) {', 'export function reset(node) { release(node);'), /Svelte's reset may do more than hydrate/)
+  assert.throws(changed('dom/hydration.js', 'export function next(', 'export function step('), /Svelte's next may do more/)
+  assert.throws(changed('dom/elements/misc.js', 'if (hydrating && get_first_child(dom) !== null)', 'if (get_first_child(dom) !== null)'), /Svelte's remove_textarea_child may do more/)
+  // The components call what the index names. That must be the function that was read.
+  assert.throws(changed('index.js', "'./dom/hydration.js'", "'./dom/mounting.js'"), /Svelte's reset may do more/)
   for (const [body, idle] of [
     ['if (!hydrating) return; node = value', true],
     ['if (hydrating) { node = value }', true],

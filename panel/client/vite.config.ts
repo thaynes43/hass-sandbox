@@ -102,10 +102,16 @@ export function onlyHydrates(code: string, name: string): boolean {
 
 /** The calls the build leaves out, as the compiled components write them. */
 export function callsToLeaveOut(read = (file: string) => readFileSync(join(root, clientRuntime, file), 'utf8')): string[] {
+  const index = ts.createSourceFile('index.js', read('index.js'), ts.ScriptTarget.Latest, false, ts.ScriptKind.JS)
   return Object.entries(whileHydrating).flatMap(([file, names]) => {
     const code = read(file)
+    const exported = index.statements.flatMap(statement => ts.isExportDeclaration(statement) &&
+      statement.moduleSpecifier && ts.isStringLiteral(statement.moduleSpecifier) && statement.moduleSpecifier.text === `./${file}` &&
+      statement.exportClause && ts.isNamedExports(statement.exportClause) ? statement.exportClause.elements : [])
     for (const name of names) {
-      if (!onlyHydrates(code, name)) throw new Error(`Svelte's ${name} may do more than hydrate. Revalidate the calls the Panel leaves out after upgrading Svelte`)
+      if (!exported.some(item => item.name.text === name && !item.propertyName) || !onlyHydrates(code, name)) {
+        throw new Error(`Svelte's ${name} may do more than hydrate. Revalidate the calls the Panel leaves out after upgrading Svelte`)
+      }
     }
     return names.map(name => `$.${name}`)
   })
