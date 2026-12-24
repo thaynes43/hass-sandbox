@@ -376,8 +376,12 @@ async function timer(wall, spectator, send) {
   }
 
   await checkCard(wall, 'timer', 'timers', body => body.op === 'read' ? { slots } : 409, async calls => {
-    await id('timer1-cancel').tap()
+    // The second tap of a double tap does not answer the question. One half a second later does.
+    await wall.page.locator('.sheet-exit').waitFor({ state: 'detached' })
+    const { x, y, width, height } = await id('timer1-cancel').boundingBox()
+    for (let taps = 0; taps < 2; taps++) await wall.page.touchscreen.tap(x + width / 2, y + height / 2)
     await id('timer1-note').filter({ hasText: 'Tap again to cancel' }).waitFor()
+    await wall.page.waitForTimeout(500)
     assert.deepEqual(calls(), [], 'nothing is asked before a press is to be sent')
     await id('timer1-cancel').tap()
     await id('timer1-note').filter({ hasText: 'Timer changed. Check it and try again.' }).waitFor()
@@ -410,13 +414,14 @@ async function homeTimer({ id, page }, slots, start) {
     // The code that sends loads with the first of these.
     for (let taps = 0; taps < 3; taps += 1) await add.tap()
     await add.filter({ hasText: '+3 min' }).waitFor()
-    await id('timer1-tile-cancel').tap()
+    const { x, y, width, height } = await id('timer1-tile-cancel').boundingBox()
+    for (let taps = 0; taps < 2; taps++) await page.touchscreen.tap(x + width / 2, y + height / 2)
     assert.match(await id('timer1-tile-cancel').innerText(), /Tap again/)
     assert.equal(sent.length, 1, 'one request at a time')
     held()
     await add.filter({ hasText: '+1 min' }).waitFor()
     assert.equal(await id('detail').count(), 0, 'a button on Home does not open the sheet')
-    // Three seconds without the second tap, and nothing is ended.
+    // Three seconds without the second tap, and nothing is ended. The second tap of a double tap is none.
     await id('timer1-tile-cancel').filter({ hasNotText: 'Tap again' }).waitFor()
     assert.deepEqual(sent, [slots[0].episode, '1'.repeat(32), '2'.repeat(32)].map(episode => ({ op: 'add', slot: 1, episode })))
   } finally {
@@ -1596,8 +1601,11 @@ async function repairs({ id, page }, calls, answer, send) {
   answer({ confirmed: true })
   await key.filter({ hasText: /^Repair$/ }).waitFor()
   // Any delay in one choice. The switch takes the one on the screen with it.
+  const stood = await Promise.all([id('health-delay'), id('health-delay-save')].map(key => key.boundingBox()))
+  assert.ok(await id('health-delay-save').isDisabled(), 'there is nothing to save yet')
   await id('health-delay').selectOption('30')
-  await id('health-delay-save').waitFor()
+  await id('health-delay-save').and(page.locator(':enabled')).waitFor()
+  assert.deepEqual(await Promise.all([id('health-delay'), id('health-delay-save')].map(key => key.boundingBox())), stood, 'Save does not come under the finger that taps +')
   await flickKeeps({ id, page }, id('health-delay'), '30', 'a delay that is not saved is kept')
   await id('health-auto').tap()
   await page.waitForFunction(() => document.querySelector('[data-testid="health-auto"]')?.matches(':disabled'))

@@ -222,6 +222,7 @@ async function run() {
     assert.equal(await id('timer-view-only').count(), 0)
     await cancel.tap()
     await id('timer1-note').filter({ hasText: 'Tap again to cancel' }).waitFor()
+    await page.waitForTimeout(400) // the question takes no answer for 350 ms
     await cancel.tap()
     for (let n = 0; !asked.some(call => call.op === 'cancel') && n < 60; n++) await page.waitForTimeout(100)
     assert.deepEqual(asked.filter(call => call.op === 'cancel').map(call => call.epoch), [display.epoch()], 'a tap acts in the new session, once')

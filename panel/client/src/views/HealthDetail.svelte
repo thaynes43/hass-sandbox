@@ -260,6 +260,7 @@
             </div>
             {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && cure}
               {@const turning = warned && !repair.auto && warned.delay === delay}
+              {@const saving = repair.auto && warned?.delay === delay}
               <button type="button" class="chip" class:tint={repair.auto} class:fail={turning} data-testid="health-auto" aria-pressed={repair.auto} disabled={busy}
                 onclick={() => auto(!repair.auto, delay)}>{turning ? 'Tap again to turn on' : `Auto-repair ${repair.auto ? 'on' : 'off'}`}</button>
               <div class="buttons" role="group" aria-label="Auto-repair delay" data-unsaved={delay === repair.delay ? undefined : ''}>
@@ -269,11 +270,9 @@
                   {#each delays as minutes (minutes)}<option value={minutes}>{minutes} min</option>{/each}
                 </select>
                 <button type="button" class="chip icon" aria-label="Longer delay" disabled={busy || !near[1]} onclick={() => put(near[1])}>+</button>
-                {#if delay !== repair.delay}
-                  {@const saving = repair.auto && warned?.delay === delay}
-                  <button type="button" class="chip" class:tint={!saving} class:fail={saving} data-testid="health-delay-save" disabled={busy}
-                    onclick={() => auto(repair.auto, delay)}>{saving ? 'Tap again to save' : 'Save'}</button>
-                {/if}
+                <!-- Always there: if it came with the first change, it would push itself under a finger that taps +. -->
+                <button type="button" class="chip" class:tint={!saving} class:fail={saving} data-testid="health-delay-save" disabled={busy || delay === repair.delay}
+                  onclick={() => auto(repair.auto, delay)}>{saving ? 'Tap again to save' : 'Save'}</button>
               </div>
               {#if repair.status !== 'pending' && repair.status !== 'in_progress'}
                 <button type="button" class="chip" class:fail={armed} data-testid="health-repair" disabled={busy} aria-busy={$panel?.sending?.op === 'repair'}
