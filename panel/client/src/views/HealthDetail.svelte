@@ -440,7 +440,7 @@
   }
 
   .sign:is([data-sign='success'], [data-sign='ok']) {
-    color: var(--ok, var(--good));
+    color: var(--ok);
   }
 
   .sign:is([data-sign='failed'], [data-sign='critical']) {

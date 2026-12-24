@@ -6,6 +6,8 @@ const { spawn } = require('node:child_process')
 const { createInterface } = require('node:readline')
 const { once } = require('node:events')
 const { setTimeout: delay } = require('node:timers/promises')
+const { readFileSync } = require('node:fs')
+const { join } = require('node:path')
 
 // CLOCK_MONOTONIC in ms. On Linux the fault server's time.monotonic_ns() reads the same clock.
 const now = () => Number(process.hrtime.bigint()) / 1e6
@@ -349,6 +351,13 @@ async function checkAppearance({ page, id, home, sockets, snapshots }) {
 // A saved palette paints its own colors in the first frame. Its dress (Christmas's lights) travels with the
 // theme picker's file and only decorates: when it arrives nothing moves, and without it the page is the same
 // palette in flat colors, with no error and the picker still opening.
+/** Christmas's light page color as its palette in app.css sets it, so the check follows the palette. */
+function christmasCanvas() {
+  const css = readFileSync(join(__dirname, '..', '..', 'client', 'src', 'styles', 'app.css'), 'utf8')
+  const hex = /--canvas: light-dark\(#([0-9a-f]{6}),/.exec(css.slice(css.indexOf("[data-palette='christmas'] {")))[1]
+  return `rgb(${[0, 2, 4].map((at) => Number.parseInt(hex.slice(at, at + 2), 16)).join(', ')})`
+}
+
 async function checkDress({ origin, page, id, home, faults }) {
   // Lazy stylesheets have hashed names alone, so the dress is known by what it holds.
   const sheets = '**/assets/c-*.css'
@@ -383,7 +392,7 @@ async function checkDress({ origin, page, id, home, faults }) {
   await slow.asked
   await home()
   const first = await look()
-  assert.equal(first.canvas, 'rgb(229, 235, 221)', 'Christmas paints its colors before its dress')
+  assert.equal(first.canvas, christmasCanvas(), 'Christmas paints its colors before its dress')
   assert.notEqual(first.canvas, flat.canvas)
   assert.equal(first.lights, false)
   release()

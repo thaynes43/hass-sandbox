@@ -391,6 +391,23 @@ test('an untinted key has a visible shape on a card and on a sheet in every pale
   }
 })
 
+test('the key of an open door or an unlocked lock keeps its shape on the amber card and on a plain one', () => {
+  const controls = readFileSync(join(src, 'views', 'EntryControls.svelte'), 'utf8')
+  assert.match(controls, /button\.current \{ background: light-dark\(color-mix\(in srgb, var\(--attention\) 88%, var\(--on-attention\)\), var\(--attention\)\); color: var\(--ink\); \}/)
+  for (const [id, { color }] of palettes) {
+    for (const scheme of SCHEMES) {
+      const c = (role: string) => color(role, scheme)
+      const key = scheme === 'light' ? mix(c('attention'), 0.88, c('on-attention')) : c('attention')
+      // AccessDetail mixes its amber card from the same color at 42%.
+      for (const [card, fill] of [['the amber card', mix(c('attention'), 0.42, c('surface'))], ['a plain card', c('surface')]]) {
+        const ratio = contrast(key, fill)
+        assert.ok(ratio >= 1.38, `${id} ${scheme}: the key on ${card} is ${ratio.toFixed(2)}:1`)
+      }
+      assert.ok(contrast(c('ink'), key) >= 4.5, `${id} ${scheme}: words on the key`)
+    }
+  }
+})
+
 test('the four states stay apart in every palette and mode, also without red or green cones', () => {
   for (const [id, { color }] of palettes) {
     for (const scheme of SCHEMES) {

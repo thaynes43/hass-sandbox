@@ -136,7 +136,8 @@
   button[data-op='stop_door'] :global(svg) { fill: currentColor; }
   button:disabled, button[aria-disabled='true'] { color: var(--muted); }
   button.primary:not([aria-disabled='true']) { background: var(--primary); color: var(--on-primary); }
-  button.current { background: color-mix(in srgb, var(--attention) 60%, var(--surface)); color: var(--ink); }
+  /* An open door's or unlocked lock's key keeps its shape on the amber card that tells it (AccessDetail). */
+  button.current { background: light-dark(color-mix(in srgb, var(--attention) 88%, var(--on-attention)), var(--attention)); color: var(--ink); }
   button.current[data-op='close_door'] { background: color-mix(in srgb, var(--moving) 55%, var(--surface)); }
   button.current[data-op='lock'] { background: color-mix(in srgb, var(--ok) 24%, var(--surface)); }
   button[aria-busy='true'] { background: var(--moving); color: var(--ink); }
