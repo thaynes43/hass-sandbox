@@ -74,9 +74,10 @@ function trace(page, origin, musicFixture) {
         intents: messages('sent', 'command').slice(-8).map(({ actionId, args }) => ({ actionId, args })),
       }
     },
-    audit() {
+    /** `cuts`: how often a scene has cut this display's link. Each brings one new connection, and nothing else may. */
+    audit(cuts = 0) {
       assert.deepEqual(errors, [])
-      assert.deepEqual(sockets, [origin.replace('https:', 'wss:') + '/ws'])
+      assert.deepEqual(sockets, Array(cuts + 1).fill(origin.replace('https:', 'wss:') + '/ws'))
       assert.deepEqual(requests.filter(url => !url.startsWith(origin + '/') && !url.startsWith('blob:' + origin + '/')),
         musicFixture ? [musicRoot] : [], 'only the wall may request the single intercepted music frame')
       assert.ok(frames.every(frame => !/light\.fixture_|light\.downstairs_|fan\.fixture_|media_player\.kitchen|synthetic-controls-|access_token/.test(JSON.stringify(frame.message))), 'HA target and contexts stay server-side')
@@ -502,7 +503,7 @@ async function check(browser, fixture, send) {
     await readOnlyPhotos(wall, 404)
     await photoEditor(wall)
     await photoPlayback(wall, spectator, send)
-    await homeCards(wall, spectator, send)
+    const cuts = await homeCards(wall, spectator, send)
     await wall.visit(room) // Spectator still in Home: exercise the real shared scope union.
     await wall.id('entry-' + key + '-power').waitFor()
     await roomTileAlignment(wall, room, [key, shade.key], onTile)
@@ -878,8 +879,8 @@ async function check(browser, fixture, send) {
       await closeDetail(spectator)
     }
     assert.equal((await send('controls stats')).controlCalls.length, 18)
-    wall.observed.audit()
-    spectator.observed.audit()
+    wall.observed.audit(cuts)
+    spectator.observed.audit(cuts)
   } catch (error) {
     const diagnostics = { displays: [], upstream: null }
     for (const display of [wall, spectator].filter(Boolean)) {
