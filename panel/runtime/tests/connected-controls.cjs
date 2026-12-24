@@ -963,6 +963,56 @@ const keys = card => async (browser, { origin, controls: { wallAgent, garage, en
   } finally { await wall.context.close() }
 }
 
+/**
+ * The way to the gateway stands still right after Confirm on the garage card. The command then lies on that way and
+ * arrives late. How old it is, each end reads on its own clock, so this scene waits in real time.
+ * `stall 8,11,14` runs it for as many seconds, one after the other.
+ */
+async function stalled(browser, { origin, controls: { wallAgent, garage } }, send, proc) {
+  const wall = await display(browser, origin, wallAgent), told = []
+  const sheet = wall.id('detail-' + garage.key), key = op => sheet.locator(`button[data-op="${op}"]:enabled`)
+  const lost = sheet.getByRole('status').filter({ hasText: 'Close · Connection lost' })
+  const commands = () => wall.observed.messages('sent', 'command').length
+  const calls = async () => (await send('controls stats')).controlCalls
+  try {
+    await wall.id('group-garage').tap()
+    for (const seconds of (process.argv[2] === 'stall' && process.argv[3] || '11').split(',').map(Number)) {
+      await send('controls door open 100')
+      await key('close_door').waitFor()
+      await delay(1600) // the keys take no press for a moment after a report has changed them
+      const { epoch } = wall.observed.current(), [asked, reached] = [commands(), await calls()]
+      await key('close_door').tap()
+      await sheet.getByTestId('entry-confirm').waitFor()
+      await delay(600)
+      let moved
+      proc.kill('SIGSTOP')
+      try {
+        await sheet.getByTestId('entry-confirm').tap()
+        await delay(seconds * 1000)
+        assert.equal(commands(), asked + 1, 'the command has left the display')
+        moved = send('controls door opening 70') // what the door does by the time the gateway goes on
+      } finally { proc.kill('SIGCONT') }
+      await moved
+      await key('stop_door').waitFor()
+      const from = performance.now()
+      for (; await lost.count(); await delay(100)) {
+        told[seconds] = Math.round(performance.now() - from)
+        assert.ok(await sheet.getByText('Opening', { exact: true }).isVisible(), 'the fresh state stands beside the words')
+        assert.ok(told[seconds] < 8000, 'the words go again')
+      }
+      assert.ok(told[seconds] >= 4000, `after ${seconds} s the words stood for ${told[seconds]} ms on the new link`)
+      assert.ok(wall.observed.current().epoch > epoch)
+      assert.deepEqual([commands(), await calls()], [asked + 1, reached], 'nothing reaches the door, and nothing is sent again')
+    }
+    assert.deepEqual(wall.observed.diagnostics().errors, [])
+    console.log('Stalled right after Confirm: the garage sheet stays, nothing reaches the door, and "Connection lost" stands beside its fresh state for '
+      + Object.entries(told).map(([seconds, ms]) => `${ms} ms after ${seconds} s`).join(', ') + '.')
+  } catch (error) {
+    console.error('Stalled:', JSON.stringify({ told, text: await sheet.innerText({ timeout: 500 }).catch(String), ...wall.observed.diagnostics() }).slice(0, 8000))
+    throw error
+  } finally { await wall.context.close() }
+}
+
 /** Everything that shows a door or a lock: the two sheets on Home, a room, and the sheet of its door. */
 async function linksLost(wall, garage, lock, send) {
   const door = { from: 'Closed', to: 'Open', move: () => send('controls door open 100'), back: () => send('controls door closed 0') }
@@ -1026,7 +1076,7 @@ async function serve(part, env = {}) {
     const fixture = await read(30_000) // a busy machine takes a while to start Python
     assert.ok(fixture.origin.startsWith('https://127.0.0.1:'))
     browser = await chromium.launch({ args: ['--disable-background-networking', '--mute-audio'] })
-    await part(browser, fixture, send)
+    await part(browser, fixture, send, proc)
     completed = true
   } finally {
     await browser?.close()
@@ -1048,15 +1098,15 @@ const beside = parts => () => Promise.allSettled(parts.map(part => serve(part)))
 
 /** What CI runs, one step each. The checks of a part mostly wait, so they run side by side. */
 const PARTS = {
-  rooms: beside([check, keys(true), keys(false)]),
+  rooms: beside([check, keys(true), keys(false), stalled]),
   home: beside([home]),
   // The gateway names a chime, and a speaker in its room, only with the Home card actions, which the other parts leave off.
   cards: () => serve(cards, { PANEL_CARD_ACTIONS: '1' }),
 }
 
-/** Without a name: all of CI's parts in turn. `door` runs the keys of `rooms` alone. */
+/** Without a name: all of CI's parts in turn. `door` runs the keys of `rooms` alone, and `stall` its commands that come late. */
 async function run() {
-  const { [process.argv[2]]: named } = { ...PARTS, door: beside([keys(true), keys(false)]) }
+  const { [process.argv[2]]: named } = { ...PARTS, door: beside([keys(true), keys(false)]), stall: () => serve(stalled) }
   assert.ok(named || !process.argv[2], 'no part ' + process.argv[2])
   for (const part of named ? [named] : Object.values(PARTS)) await part()
 }

@@ -49,7 +49,10 @@ sheet, the garage sheet, the room and the door's own sheet open: its state is "L
 from the cut to the first reading after it, and no color says that it still holds. Run
 these parts with `connected-controls.cjs door`, or `door all` for every pattern at
 every pace.
-They move the page's clock on instead of waiting. `page-clock.cjs` puts that clock in
+In a third part the gateway stands still for 11 s right after Confirm on the garage card, in real time. The command
+then arrives late: nothing reaches the door, the sheet stays, and "Connection lost" stands there for at least 4 s
+beside the fresh state. `connected-controls.cjs stall 8,11,14` runs it alone, for as many seconds.
+The other parts move the page's clock on instead of waiting. `page-clock.cjs` puts that clock in
 and keeps it from going back, which Playwright's own does when it is busy: a tap that
 was due then comes too early for the page, and a key that works looks broken. When one
 of these parts fails, it prints the keys, the page's time and the last touches.
