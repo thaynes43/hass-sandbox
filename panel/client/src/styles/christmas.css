@@ -84,6 +84,21 @@
   box-shadow: inset 0 0 0 3px var(--surface), inset 0 0 0 6px var(--critical);
 }
 
+/* Every warning keeps its daylight gold and dark words by night too: a gold plate, never amber-brown or olive on
+ * fir. That covers a lock's card and its tile in the Locks sheet, a warning badge, the Schedule's clock, a ringing
+ * timer in its sheet, the key of an unlocked or open door, and the amber tiles of the Health sheet. Without
+ * specificity, so a warning that mixes or sets its own fill keeps it, in the daylight colors. */
+[data-palette='christmas'] :where(.warn, .rotation-note, .slot[data-status='ringing'], button.current:not([data-op='close_door'], [data-op='lock']),
+  .board[data-state] :is(.pulse:is([data-rank='missing'], [data-rank='none']), .check[data-rank='fault'], .status:is([data-status='warning'], [data-status='degraded']))) {
+  color-scheme: light;
+  background: #ffdc9c;
+  color: var(--ink);
+}
+
+/* A thermostat that heats has a warm track: terracotta by night, peach by day. Coral mixed into the fir of a key
+ * would be khaki. */
+[data-palette='christmas'] .target.warm { --toned: light-dark(#efb59c, #9e3f27); }
+
 /* The dock is fir with brass edges, and its icons are gold: a lighter pine than the fir cards by night, and a deep
  * fir below the sage by day. Its words are in the dark scheme, so the mode is read from the page, not light-dark(). */
 [data-palette='christmas'] .rail a:not([aria-current]) {
