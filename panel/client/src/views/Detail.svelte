@@ -33,7 +33,7 @@
   // The opener remains mounted behind the sheet, even in a scrolled room.
   const opener = $route.kind === 'room' ? document.activeElement as globalThis.HTMLElement : null
   onMount(() => {
-    setTimeout(() => { coming = false }, 2500)
+    setTimeout(() => { coming = false }, 1000)
     const late = own ? setTimeout(lose, 10_000) : undefined
     let due = 1
     // After a fault there is no view.
@@ -81,7 +81,7 @@
     if (homeGroup === 'photos' && import.meta.env.VITE_PANEL_CONTROLS === '1') {
       photoAsking = 'grants' in $live && Array.isArray($live.grants) && $live.grants.length > 0
       // An answer that hangs must not keep the photo away.
-      setTimeout(() => { photoAsking = false }, 2500)
+      setTimeout(() => { photoAsking = false }, 3000)
       void import('./PhotoSettings.svelte').then(module => PhotoSettings = module.default, () => photoAsking = false)
     }
     if (homeGroup === 'movies') {
@@ -121,7 +121,7 @@
   const cameras = $derived(homeGroup === 'cameras' ? cameraEntries(entries) : [])
   const cctv = $derived(homeGroup === 'cameras' && cameras.length > 0)
   // A sheet with a layout of its own stays empty while its file is on the way: the plain text cards would flash up
-  // and be replaced. They come if the file takes 2.5 seconds, and at once where that layout does not apply.
+  // and be replaced. They come if the file takes a second, and at once where that layout does not apply.
   let coming = $state.raw(true)
   // If the file fails or takes ten seconds, the sheet says so in place of them.
   let lost = $state.raw(false)
@@ -231,7 +231,7 @@
   {:else if (homeGroup === 'lunch' || homeGroup === 'schedule') && SchoolDetail}
     <SchoolDetail {entries} now={$now} />
   {:else if photoAsking && $photoKeys}
-    <!-- The photo is there before it is time to say anything. -->
+    <!-- The photo is there half a second after a word would come, so nothing is said. -->
   {:else if !lost && (cctv || homeGroup === 'movies' || board && !$detail?.boardInfo)}
     <p class="muted wait" role="status">Opening {title}…</p>
   {:else if lost && own}
