@@ -90,3 +90,13 @@ export function planRoom<S extends Pick<RoomSection, 'id' | 'label' | 'entries'>
   }
   return { step: MIN_STEP, head: MIN_STEP, height: 0, bands }
 }
+
+/** `planRoom`, except that the tiles that `yields` keep one row where the room would scroll for them alone. */
+export function fitRoom<S extends Pick<RoomSection, 'id' | 'label' | 'entries'>>(
+  slug: string, sections: readonly S[], height: number,
+  tall: (entry: S['entries'][number]) => boolean, yields: (entry: S['entries'][number]) => boolean,
+): RoomPlan<S> {
+  const full = planRoom(slug, sections, height, tall)
+  const flat = full.height ? full : planRoom(slug, sections, height, entry => tall(entry) && !yields(entry))
+  return flat.height ? flat : full
+}

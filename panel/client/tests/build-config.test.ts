@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { compile } from 'svelte/compiler'
 import type { UserConfig } from 'vite'
-import config, { chunkGroups, componentScope, usesDeepState } from '../vite.config.ts'
+import config, { callsToLeaveOut, chunkGroups, collectEvents, componentScope, mountOnly, onlyHydrates, templatesTogether, usesDeepState } from '../vite.config.ts'
 
 test('the build targets chrome134 and leaves out the modulepreload polyfill it does not need', () => {
   assert.equal(typeof config, 'function')
@@ -22,7 +22,7 @@ test('every built file has a name that the server serves', () => {
   const named = (rule: string, name: string) => rule.replace('[name]', name.replace(/\.\w+$/, '')).replace('[hash]', 'aB3_-xY9').replace('[extname]', /\.\w+$/.exec(name)?.[0] ?? '')
   for (const file of [
     ...['Diagnostics', 'sheet'].map(name => named(output.chunkFileNames({ name }), name)),
-    ...['index.css', 'sheet-styles.css', 'Roboto.woff2'].map(name => named(output.assetFileNames({ names: [name] }), name)),
+    ...['index.css', 'room-styles.css', 'sheet-styles.css', 'Roboto.woff2'].map(name => named(output.assetFileNames({ names: [name] }), name)),
   ]) {
     assert.match(file, /^assets\//)
     assert.match(file.slice(7), new RegExp(`^(?:${pattern})$`), file)
@@ -71,12 +71,17 @@ test('Home, the timers and the sheets group apart, leaving rooms, the ring, Them
   const root = join(import.meta.dirname, '..', 'src')
   const sheets = readdirSync(join(root, 'views')).filter(file => ['day', 'status', 'media', 'board'].includes(groupOf('views/' + file) ?? ''))
   assert.ok(sheets.length > 10 && sheets.every(file => file.endsWith('.svelte')))
-  // One file of styles for all of them. Home, the rooms and what loads without the sheets keep their own.
+  // Two files of styles for all of them and the rooms, each whole group in one, so that no tap loads both.
+  // Home and what loads without the sheets keep their own.
   const styled = (view: string) => groupOf(`views/${view}.svelte?svelte&type=style&lang.css`)
-  for (const file of sheets) assert.equal(styled(file.slice(0, -7)), 'sheet-styles', file)
-  for (const view of ['Detail', 'FactCard', 'EntryControls', 'DeviceActions', 'GraphTile', 'History', 'ConnectedRoom', 'Room', 'RoomBank', 'RoomEdit', 'DeviceTile', 'DeviceDetail', 'Slider', 'TimerAlarm', 'Theme', 'Diagnostics']) {
+  for (const file of sheets) assert.equal(styled(file.slice(0, -7)), groupOf('views/' + file) === 'day' ? 'room-styles' : 'sheet-styles', file)
+  for (const view of ['CalendarBrowser', 'CalendarEditor', 'CalendarEvent', 'Room', 'RoomBank', 'RoomEdit', 'DeviceTile', 'DeviceDetail']) assert.equal(styled(view), 'room-styles', view)
+  for (const view of ['Detail', 'FactCard', 'EntryControls', 'Slider', 'GraphTile', 'History', 'ConnectedRoom', 'TimerAlarm', 'Theme', 'Diagnostics']) {
     assert.equal(styled(view), undefined, view)
   }
+  // Only the speaker's sheet still has these buttons. In a file of their own their styles took twice the bytes.
+  const users = readdirSync(join(root, 'views')).filter(file => /from '\.\/DeviceActions\.svelte'/.test(readFileSync(join(root, 'views', file), 'utf8')))
+  assert.deepEqual([users, styled('DeviceActions')], [['MusicControls.svelte'], 'sheet-styles'])
   assert.deepEqual(groups.filter(group => !group.test), [{ name: 'sheet', priority: 2, minShareCount: 2 }])
 })
 
@@ -89,6 +94,88 @@ test('only replacement state can use the smaller Svelte setter', () => {
   assert.equal(usesDeepState(component('$state(null)')), true)
   assert.equal(usesDeepState(component('$state({ label: "Initial" })')), true)
   assert.equal(usesDeepState("import { set } from 'svelte/internal/client'; export { set };"), true)
+})
+
+test('the build leaves out only calls that do nothing on a page that no server rendered', () => {
+  // This reads the installed Svelte, so an update that gives one of them more to do fails here and in the build.
+  assert.deepEqual(callsToLeaveOut(), ['$.reset', '$.next', '$.remove_input_defaults', '$.replay_events', '$.remove_textarea_child'])
+  const installed = (file: string) => readFileSync(join(import.meta.dirname, '..', 'node_modules/svelte/src/internal/client', file), 'utf8')
+  const changed = (file: string, from: string, to: string) => () => callsToLeaveOut(name => {
+    const code = installed(name)
+    assert.ok(name !== file || code.includes(from), from)
+    return name === file ? code.replace(from, to) : code
+  })
+  assert.doesNotThrow(changed('dom/hydration.js', 'export function reset(node) {', 'export function reset(node, more) {'))
+  assert.throws(changed('dom/hydration.js', 'export function reset(node) {', 'export function reset(node) { release(node);'), /Svelte's reset may do more than hydrate/)
+  assert.throws(changed('dom/hydration.js', 'export function next(', 'export function step('), /Svelte's next may do more/)
+  assert.throws(changed('dom/elements/misc.js', 'if (hydrating && get_first_child(dom) !== null)', 'if (get_first_child(dom) !== null)'), /Svelte's remove_textarea_child may do more/)
+  // The components call what the index names. That must be the function that was read.
+  assert.throws(changed('index.js', "'./dom/hydration.js'", "'./dom/mounting.js'"), /Svelte's reset may do more/)
+  for (const [body, idle] of [
+    ['if (!hydrating) return; node = value', true],
+    ['if (hydrating) { node = value }', true],
+    ['if (hydrating && node !== null) { node = value }', true],
+    ['node = value; if (!hydrating) return', false],
+    ['if (!hydrating) return value', false],
+    ['if (!hydrating) { node = value; return }', false],
+    ['if (hydrating) { node = value } release(node)', false],
+    ['if (hydrating) { node = value } else { release(node) }', false],
+    ['if (hydrating || node !== null) { node = value }', false],
+    ['if (node && hydrating) { node = value }', false],
+    ['if (!mounting) return', false],
+  ] as const) assert.equal(onlyHydrates(`export function act(value) { ${body} }`, 'act'), idle, body)
+  // What a parameter runs comes before the question.
+  for (const [parameter, idle] of [['count = 1', true], ['count = take()', false], ['{ count }', false]] as const) {
+    assert.equal(onlyHydrates(`export function act(${parameter}) { if (!hydrating) return }`, 'act'), idle, parameter)
+  }
+  assert.equal(onlyHydrates('export function other() { if (!hydrating) return }', 'act'), false)
+})
+
+test('a view keeps what a mounted page needs of its templates and nodes', () => {
+  assert.equal(mountOnly('const a = $.from_html(`<p class="</b>">a\\`</i><b> </b></p>`), b = $.from_html(`<!> <br/>`, 1), c = $.from_html(`</p>` + rest)'),
+    'const a = $.from_html(`<p class="</b>">a\\`</i><b> `), b = $.from_html(`<!> <br/>`, 1), c = $.from_html(`</p>` + rest)')
+  assert.equal(mountOnly('$.sibling($.child(p, true), 2, true); $.only_child(q, true); $.only_child(q); $.first_child(f, true); $.child(p, more); child(p, true)'),
+    '$.sibling($.child(p), 2); $.child(q); $.child(q); $.first_child(f); $.child(p, more); child(p, true)')
+  // Every view, with nothing but these two gone.
+  const root = join(import.meta.dirname, '..', 'src')
+  let ends = 0
+  for (const file of readdirSync(root, { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.svelte'))) {
+    const { code } = compile(readFileSync(join(root, file), 'utf8'), { filename: file, generate: 'client' }).js
+    const plain = (text: string) => text.replace(/(?:<\/[\w-]+>)+`(?=[,)])/g, () => { ends += 1; return '`' })
+      .replaceAll('$.only_child(', '$.child(').replace(/(\$\.(?:child|first_child|sibling)\((?:[^()]|\([^()]*\))*), true\)/g, '$1)')
+    assert.equal(plain(mountOnly(code)), plain(code), file)
+  }
+  assert.ok(ends > 300)
+})
+
+test('one list names every event that a view hears at the root', () => {
+  const heard = new Set<string>()
+  assert.equal(collectEvents("a();\n\n$.delegate(['click']);", heard), 'a();\n\n')
+  assert.equal(collectEvents("$.delegate([\n\t'pointerdown',\n\t'click'\n]);\nb();", heard), '\nb();')
+  assert.deepEqual([...heard], ['click', 'pointerdown'])
+  // What it cannot read stays, and so does a call that is made later.
+  for (const code of ['$.delegate(names);', "$.delegate(['click', ...names]);", "  $.delegate(['input']);"]) assert.equal(collectEvents(code, heard), code)
+  assert.equal(heard.size, 2)
+  heard.clear()
+  const root = join(import.meta.dirname, '..', 'src')
+  const used = new Set<string>()
+  for (const file of readdirSync(root, { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.svelte'))) {
+    const code = collectEvents(compile(readFileSync(join(root, file), 'utf8'), { filename: file, generate: 'client' }).js.code, heard)
+    assert.doesNotMatch(code, /\$\.delegate\(/, file)
+    for (const [, name = ''] of code.matchAll(/\$\.delegated\(\s*'(\w+)'/g)) used.add(name)
+  }
+  assert.ok(used.has('click') && used.size > 5)
+  assert.deepEqual([...heard].sort(), [...used].sort())
+})
+
+test('the templates of a file stand together, before Home is drawn', () => {
+  const code = 'import { from_html } from "./a.js";\nvar one = /* @__PURE__ */ from_html(`<p>var two = from_html(\\`</p>`);\nfunction One() { one(); }\n' +
+    'var two = from_html$1(`<b> `, 1);\nfunction Two() { two(); }\nvar other = from_html(text), third = from_html(`<i>`);\nmount(Two);\nexport { One };'
+  const [one, two] = ['\nvar one = /* @__PURE__ */ from_html(`<p>var two = from_html(\\`</p>`);', '\nvar two = from_html$1(`<b> `, 1);']
+  const without = code.replace(one, '').replace(two, '')
+  assert.equal(templatesTogether(code, false), without.replace('\nexport', one + two + '\nexport'))
+  assert.equal(templatesTogether(code, true), without.replace('\nfunction Two', one + two + '\nfunction Two'))
+  for (const plain of ['', 'mount(App);']) for (const home of [true, false]) assert.equal(templatesTogether(plain, home), plain)
 })
 
 // Svelte resolves class={value} with clsx, which any one view would put into Home for all. In quotes

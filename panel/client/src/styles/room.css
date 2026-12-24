@@ -14,7 +14,12 @@
 /* A pressed row keeps its place, and must not paint over the sheet as the finger lifts. */
 .room :is(.unit, .section-name):active:enabled { transform: none; }
 
-.room .roomhead { flex: none; min-height: 54px; font: 450 clamp(15px, 1vw, 18px)/1.25 var(--font); }
+.room .roomhead { --tap: 54px; flex: none; gap: var(--gap); min-height: 54px; font: 450 clamp(15px, 1vw, 18px)/1.25 var(--font); }
+.room .roomhead h1 { font-size: clamp(24px, 1.5vw, 28px); line-height: 1.2; letter-spacing: -0.015em; }
+@media (max-width: 900px) {
+  .room .roomhead { flex-wrap: wrap; }
+  .room .roomhead h1 { min-width: 0; }
+}
 
 /* The readings, grouped as on the original: a bold place, then what it reports.
    They share the title's line and wrap beside it, never inside a reading. */
@@ -33,7 +38,7 @@
 .room-facts span { white-space: nowrap; }
 .room-facts span + span::before { content: '\00b7'; padding: 0 .45em; color: var(--muted); }
 .room-facts b { color: var(--ink); font-weight: 600; }
-.room-facts [data-tone='warm'] { color: light-dark(#875005, #ffd08a); }
+.room-facts [data-tone='warm'] { color: var(--lit); }
 
 .room .unit { gap: 0.5em; font-size: clamp(15px, 1.1vw, 20px); }
 
@@ -82,3 +87,22 @@
 /* It ends at the room's border. A press on that goes through to Home's, which closes the detail too. */
 .room.sheet-covered { pointer-events: none; }
 .room.sheet-covered > :is(.scrim, [data-sheet]) { pointer-events: auto; }
+
+/* The levels of a device: Slider.svelte standing up, filled or as the cloth of a shade. Only rooms have these. */
+.room .slide.upright { flex: none; width: 128px; height: auto; min-height: 320px; border-radius: 30px; }
+.room .slide.upright > i { inset: auto 0 0; width: auto; height: calc(var(--at) * 100%); }
+/* The bright edge is where the finger goes. A reading without a control has none. On the theme's own color
+ * it is that color's ink; a lamp's or a window's track gives its own (DeviceDetail). */
+.room .slide:where(:not(.mark):has(input)) > i::after {
+  content: ''; position: absolute; background: var(--grip, color-mix(in srgb, var(--on-primary) 85%, transparent)); border-radius: 3px;
+  inset: 25% 7px 25% auto; width: 5px;
+}
+.room .slide.upright.fill > i::after { inset: 9px 34% auto; width: auto; height: 5px; }
+.room .slide.upright.shade > i { inset: 0 0 auto; height: calc((1 - var(--at)) * 100%); min-height: 12px; }
+.room .slide.upright.shade > i::after { inset: auto 34% 3px; width: auto; height: 5px; }
+.room .slide[style*='--steps']::before {
+  content: ''; position: absolute; z-index: 1; inset: 0; pointer-events: none;
+  background: repeating-linear-gradient(to top, transparent 0 calc(100% / var(--steps) - 2px), var(--canvas) 0 calc(100% / var(--steps)));
+}
+.room .slide.upright > input { writing-mode: vertical-lr; direction: rtl; }
+@media (max-height: 780px) { .room .slide.upright { width: 112px; min-height: 250px; } }

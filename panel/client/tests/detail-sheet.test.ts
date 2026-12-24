@@ -28,7 +28,8 @@ before(async () => {
       export const session = { state: writable({ epoch: 1, phase: 'live', available: true, stale: false, denied: false, model: {} }) }`,
     // The wait ends in the browser. Here the test says whether it has.
     transform: (code: string, id: string) => id.endsWith('/Detail.svelte') ? code.replace(START, 'let coming = $state.raw(globalThis.sheetComing)') : undefined }
-  vite = await createServer({ appType: 'custom', logLevel: 'error', plugins: [shell], server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
+  // A plugin makes another configuration, and two of those side by side rebuild one cache under each other.
+  vite = await createServer({ appType: 'custom', logLevel: 'error', cacheDir: 'node_modules/.vite-shell', plugins: [shell], server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
   render = (await vite.ssrLoadModule('svelte/server')).render
   Detail = (await vite.ssrLoadModule('/src/views/Detail.svelte')).default
   stores = await vite.ssrLoadModule('/src/shell/runtime.ts') as typeof stores

@@ -7,7 +7,7 @@ const { EventEmitter, once } = require('node:events')
 const { createInterface } = require('node:readline')
 const { setTimeout: delay } = require('node:timers/promises')
 const { chromium } = require('playwright')
-const { flickCloses, flickKeeps, homeCards, musicRoot, speaker } = require('./home-card-controls.cjs')
+const { chime, flickCloses, flickKeeps, homeCards, musicRoot, speaker } = require('./home-card-controls.cjs')
 const { garageStop } = require('./garage-stop.cjs')
 const { lockRetry } = require('./lock-retry.cjs')
 
@@ -453,7 +453,7 @@ async function photoPlayback(wall, spectator, send) {
 }
 
 async function check(browser, fixture, send) {
-  const { origin, controls: { room, otherRoom, entity, key, otherKey, ungrantedKey, wallAgent, spectatorAgent, shade, thermostat, fan, media, entries } } = fixture
+  const { origin, controls: { room, otherRoom, entity, key, otherKey, ungrantedKey, wallAgent, spectatorAgent, shade, thermostat, fan, media, detailed, entries } } = fixture
   // The speaker card is untouched only on a page that has done nothing else yet.
   const untouched = await display(browser, origin, wallAgent, true)
   try {
@@ -498,9 +498,9 @@ async function check(browser, fixture, send) {
     await spectator.visit(room)
     await spectator.id('entry-' + key).waitFor()
     assert.deepEqual([...wall.observed.current().grants].sort(), [
-      key + '.level', key + '.set', thermostat.key + '.temperature',
-      ...['shade_open', 'shade_close', 'shade_stop'].map(action => shade.key + '.' + action),
-      ...['play', 'pause', 'volume'].map(action => media.key + '.' + action),
+      ...['level', 'set', 'warmth', 'color', 'key_effect'].map(action => key + '.' + action), thermostat.key + '.temperature',
+      ...['shade_open', 'shade_close', 'shade_stop', 'position', 'tilt', 'key_tilt_open', 'key_tilt_close'].map(action => shade.key + '.' + action),
+      ...['play', 'pause', 'volume', 'key_next', 'key_previous', 'key_mute', 'key_off', 'key_louder', 'key_quieter', 'key_toggle', 'key_shuffle', 'key_repeat', 'key_source'].map(action => media.key + '.' + action),
     ].sort())
     assert.equal(spectator.observed.current().grants, undefined)
     assert.equal(await spectator.id('entry-' + key + '-power').count(), 0)
@@ -675,6 +675,35 @@ async function check(browser, fixture, send) {
     assert.equal(await wall.id('device-detail').count(), 0, 'a button on the tile must not open details')
     await roomTileLevel(wall, shade.key, null)
     assert.equal(await spectator.page.locator('.device-tile .control').count(), 0, 'a display without grants gets no buttons')
+
+    // What `PANEL_ROOM_DETAILS` adds, as the shipped client makes it of the gateway's own grants and readings.
+    await wall.visit(detailed.view)
+    const lift = action => wall.id(`entry-${detailed.shade}-${action}`)
+    await lift('key_tilt_open').waitFor()
+    assert.deepEqual([await lift('key_tilt_open').isEnabled(), await lift('key_tilt_close').isEnabled()], [true, true], 'up, either key brings it down')
+    for (const [width, height] of [[1280, 720], [1920, 1080]]) {
+      await wall.page.setViewportSize({ width, height })
+      for (const action of ['shade_open', 'shade_stop', 'shade_close', 'key_tilt_open', 'key_tilt_close']) {
+        const box = await lift(action).boundingBox()
+        assert.ok(box.width >= 48 && box.height >= 48, `${action} is a full touch target at ${height}`)
+      }
+    }
+    await perform(detailed.shade + '.key_tilt_open', {}, {
+      domain: 'cover', service: 'open_cover_tilt', target: { entity_id: detailed.shadeEntity },
+    }, () => lift('key_tilt_open').tap(), async () => {
+      await wall.page.locator(`[data-testid="entry-${detailed.shade}-key_tilt_open"][aria-busy="true"]`).waitFor()
+    }, () => wall.id('entry-' + detailed.shade).getByText('Closed · Tilt 98%').waitFor())
+    await wall.id('entry-' + detailed.tv).tap()
+    await wall.id('device-detail').waitFor()
+    assert.equal(await wall.id('device-volume').count(), 0, 'a TV on a sound bar takes no level')
+    await perform(detailed.tv + '.key_mute', { on: true }, {
+      domain: 'media_player', service: 'volume_mute', target: { entity_id: detailed.tvEntity }, service_data: { is_volume_muted: true },
+    }, () => wall.id('key_mute').tap(), async () => {}, () => wall.page.locator('[data-testid="key_mute"][aria-pressed="true"]:enabled').waitFor())
+    await perform(detailed.tv + '.key_off', {}, {
+      domain: 'media_player', service: 'turn_off', target: { entity_id: detailed.tvEntity },
+    }, () => wall.id('key_off').tap(), async () => {}, () => wall.id('device-detail').getByText('Off', { exact: true }).first().waitFor())
+    await closeDetail(wall)
+    await wall.visit(room)
     // Synthetic non-curated readings are intentionally hidden by the production
     // room layout. Make that reading visible through the actual local editor.
     if (!await wall.id('entry-' + thermostat.key).count()) {
@@ -696,13 +725,13 @@ async function check(browser, fixture, send) {
 
     await wall.id('entry-' + media.key).tap()
     const player = wall.id('detail-' + media.key)
-    await player.getByTestId('media-play').waitFor()
+    await player.getByTestId('play').waitFor()
     await perform(media.key + '.play', {}, {
       domain: 'media_player', service: 'media_play', target: { entity_id: media.entity },
-    }, () => player.getByTestId('media-play').tap(), async state => {
+    }, () => player.getByTestId('play').tap(), async state => {
       assert.equal(state.controlReadings[media.entity].s, 'paused')
-      await player.locator('[data-testid="media-play"]:disabled').waitFor()
-    }, () => player.locator('[data-testid="media-pause"]:enabled').waitFor())
+      await player.locator('[data-testid="play"]:disabled').waitFor()
+    }, () => player.locator('[data-testid="pause"]:enabled').waitFor())
     await perform(media.key + '.volume', { percent: 30 }, {
       domain: 'media_player', service: 'volume_set', target: { entity_id: media.entity },
       service_data: { volume_level: 0.3 },
@@ -713,10 +742,10 @@ async function check(browser, fixture, send) {
     }, () => player.locator('p.volume').filter({ hasText: '30%' }).waitFor())
     await perform(media.key + '.pause', {}, {
       domain: 'media_player', service: 'media_pause', target: { entity_id: media.entity },
-    }, () => player.getByTestId('media-pause').tap(), async state => {
+    }, () => player.getByTestId('pause').tap(), async state => {
       assert.equal(state.controlReadings[media.entity].s, 'playing')
-      await player.locator('[data-testid="media-pause"]:disabled').waitFor()
-    }, () => player.locator('[data-testid="media-play"]:enabled').waitFor())
+      await player.locator('[data-testid="pause"]:disabled').waitFor()
+    }, () => player.locator('[data-testid="play"]:enabled').waitFor())
     await closeDetail(wall)
 
     // The same player from its tile: play, then its volume by a real slide.
@@ -806,7 +835,8 @@ async function check(browser, fixture, send) {
       const y = opener.y + opener.height / 2
       assert.ok(x >= cancel.x && x <= cancel.x + cancel.width && y >= cancel.y && y <= cancel.y + cancel.height,
         'a repeat tap must land on Cancel')
-      assert.ok(opener.x + opener.width <= confirm.x || opener.x >= confirm.x + confirm.width,
+      // A lock's Confirm stands beside the key that was pressed, a garage door's above the row.
+      assert.ok(opener.x + opener.width <= confirm.x || opener.x >= confirm.x + confirm.width || confirm.y + confirm.height <= opener.y,
         'Confirm must not overlap any part of the opener')
       await wall.page.touchscreen.tap(x, y)
       await row.getByTestId('entry-action').waitFor()
@@ -814,6 +844,7 @@ async function check(browser, fixture, send) {
       assert.equal((await send('controls stats')).controlCalls.length, calls)
       await row.getByTestId('entry-action').tap()
       await row.getByTestId('entry-confirm').waitFor()
+      if (entry.group === 'garage') await delay(450) // its Confirm takes no tap at first
       await perform(entry.key + '.' + entry.action, {}, {
         domain: entry.domain, service: entry.service, target: { entity_id: entry.entity },
       }, () => row.getByTestId('entry-confirm').tap(), async state => {
@@ -832,7 +863,7 @@ async function check(browser, fixture, send) {
       await closeDetail(wall)
       await closeDetail(spectator)
     }
-    assert.equal((await send('controls stats')).controlCalls.length, 15)
+    assert.equal((await send('controls stats')).controlCalls.length, 18)
     wall.observed.audit()
     spectator.observed.audit()
   } catch (error) {
@@ -874,28 +905,36 @@ async function keys(browser, { origin, controls: { wallAgent, garage, entries } 
   } finally { await wall.context.close() }
 }
 
+/** The kitchen display sounds a ring from the start, at whatever address its tracker names. */
+async function bells(browser, { origin, controls: { wallAgent, spectatorAgent } }, send) {
+  const wall = await display(browser, origin, wallAgent)
+  const spectator = await display(browser, origin, spectatorAgent)
+  await chime(wall, spectator, send)
+  for (const { observed } of [wall, spectator]) assert.deepEqual(observed.diagnostics().errors, [])
+}
+
 /** Runs one part against a server and a browser of its own. */
-async function serve(part) {
+async function serve(part, env = {}) {
   const proc = spawn(process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python', ['panel/runtime/tests/browser_server.py'], {
     env: {
       PATH: process.env.PATH, HOME: process.env.HOME,
-      PYTHONPATH: '.:panel/gateway', PANEL_ADMISSION: 'lan', PANEL_TEST_CONTROLS: '1',
-      PANEL_GARAGE_STOP: '1', PANEL_TEST_WEEK: '1', PANEL_TEST_CAMERAS: '1', PANEL_CAMERA_STILLS: '1',
+      PYTHONPATH: '.:panel/gateway', PANEL_ADMISSION: 'lan', PANEL_TEST_CONTROLS: '1', PANEL_ROOM_DETAILS: '1',
+      PANEL_GARAGE_STOP: '1', PANEL_TEST_WEEK: '1', PANEL_TEST_CAMERAS: '1', PANEL_CAMERA_STILLS: '1', ...env,
       ...(process.env.PANEL_TEST_DIST_DIR && { PANEL_TEST_DIST_DIR: process.env.PANEL_TEST_DIST_DIR }),
     },
     stdio: ['pipe', 'pipe', 'inherit'],
   })
   const exited = once(proc, 'exit')
   const lines = createInterface({ input: proc.stdout })[Symbol.asyncIterator]()
-  const read = async () => {
-    const { done, value } = await bounded(lines.next(), 'runtime response')
+  const read = async limit => {
+    const { done, value } = await bounded(lines.next(), 'runtime response', limit)
     assert.ok(!done, 'runtime closed')
     return JSON.parse(value)
   }
   const send = command => { proc.stdin.write(command + '\n'); return read() }
   let browser, completed = false
   try {
-    const fixture = await read()
+    const fixture = await read(30_000) // a busy machine takes a while to start Python
     assert.ok(fixture.origin.startsWith('https://127.0.0.1:'))
     browser = await chromium.launch({ args: ['--disable-background-networking', '--mute-audio'] })
     await part(browser, fixture, send)
@@ -914,12 +953,16 @@ async function serve(part) {
 }
 
 async function run() {
+  // The gateway names a chime only with the Home card actions, which the other parts leave off.
+  const ring = () => serve(bells, { PANEL_CARD_ACTIONS: '1' })
+  if (process.argv[2] === 'chime') return ring()
   // `door` runs the keys alone. The other part mostly waits, so the two run side by side.
   const whole = process.argv[2] !== 'door'
-  const parts = await Promise.allSettled((whole ? [check, keys] : [keys]).map(serve))
+  const parts = await Promise.allSettled((whole ? [check, keys] : [keys]).map(part => serve(part)))
   const failed = parts.filter(part => part.status === 'rejected').map(part => part.reason)
   if (failed.length) throw failed.length > 1 ? new AggregateError(failed, 'both parts failed') : failed[0]
   if (!whole) return
+  await ring()
   console.log('Intercepted Home sheets passed for Board, countdown, timer, notices, movies, calendar, lunch and music.')
   console.log('LAN controls: privileged + spectator, exact light/shade/thermostat/fan/media calls, 720p/1080p fan level confirmation, other-room denial, lock/garage confirmation and cancellation.')
 }

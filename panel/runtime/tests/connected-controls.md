@@ -40,14 +40,22 @@ Fan keyboard preview and release run at 1280×720 and 1920×1080. Media play, vo
 and pause each require their own correlated HA event. The browser measures
 the Home volume bar and the slider at low levels, through preview and cancel.
 
+The harness sets `PANEL_ROOM_DETAILS=1`, so the grants it expects are the ones the
+gateway really sends with that switch and the shipped client really keeps. A second
+room has a raised shade that tilts and a TV on a sound bar: Tilt Open, Mute and Off
+each leave once and are confirmed by the device's own report.
+
 The browser blocks external HTTP requests. For the mocked Music Assistant
 card, Playwright pins the test wall's frame policy to a synthetic HTTPS origin
 and fulfills one frame request locally after a tap. The check verifies the
 sandbox, absence of a referrer, return to the player, and frame removal.
 The request audit expects exactly this one exception on the wall and none
 on the spectator. All other HTTP and blob URLs must carry the test origin.
-The test leaves live Home card actions disabled. Separate runtime tests
-cover the gateway policy.
+The test leaves live Home card actions disabled, except in its last part. Separate
+runtime tests cover the gateway policy. The last part has a server of its own with
+the actions on: the display whose tracker reports the wall's address sounds a ring by
+itself, and stops doing so when the tracker names another address. Run it alone with
+`connected-controls.cjs chime`.
 All command gestures, including deliberate denied probes, wait at least 550 ms
 after that display's last observed outbound command. The real gateway limits
 remain active. The fan reports six speed steps: Home selects 16%, End selects 100%.

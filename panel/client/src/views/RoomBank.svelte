@@ -71,6 +71,7 @@
 </section>
 
 <style>
+  .two { display: flex; flex-direction: column; }
   .cluster {
     display: grid;
     grid-template-columns: repeat(var(--cols), minmax(0, 1fr));

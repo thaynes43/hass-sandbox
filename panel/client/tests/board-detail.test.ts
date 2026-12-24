@@ -18,7 +18,8 @@ before(async () => {
   const session = { name: 'no-session', enforce: 'pre' as const,
     resolveId: (id: string) => id.endsWith('/card-actions.ts') ? '\0session' : undefined,
     load: (id: string) => id === '\0session' ? 'export const cardEpoch = () => 1; export const cardRequest = () => { throw new Error("asked") }' : undefined }
-  vite = await createServer({ appType: 'custom', logLevel: 'error', plugins: [session], server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
+  // A plugin makes another configuration, and two of those side by side rebuild one cache under each other.
+  vite = await createServer({ appType: 'custom', logLevel: 'error', cacheDir: 'node_modules/.vite-session', plugins: [session], server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
   render = (await vite.ssrLoadModule('svelte/server')).render
   const module = await vite.ssrLoadModule('/src/views/BoardDetail.svelte')
   Detail = module.default

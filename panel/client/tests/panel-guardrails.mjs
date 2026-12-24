@@ -30,6 +30,8 @@ const MUSIC_TILE = 'src/views/MusicTile.svelte'
 const MUSIC_LAUNCH = 'src/views/MusicLaunch.svelte'
 const MUSIC_ASSISTANT = 'src/views/MusicAssistant.svelte'
 const VOLUME = 'src/views/VolumeSlider.svelte'
+const SLIDER = 'src/views/Slider.svelte'
+const THERMOSTAT_KEYS = 'src/views/ThermostatKeys.svelte'
 const SCHOOL = 'src/views/SchoolDetail.svelte'
 const MOVIE = 'src/views/MovieDetail.svelte'
 const MOVIE_GLANCE = 'src/views/MovieGlance.svelte'
@@ -71,6 +73,9 @@ const editorFields = new Map([
   ['src/views/LunchDetail.svelte', ['fieldset', 'legend', 'label', 'input:checkbox']],
   ['src/views/HealthDetail.svelte', ['select', 'option']],
   [STUDIO, ['input:text', 'textarea']],
+  [SLIDER, ['i', 'input:range']],
+  // A long row of keys opens under its name.
+  ['src/views/KeyRows.svelte', ['details', 'summary']],
   ['src/views/BoardLibrary.svelte', ['input:text']],
   ['src/views/BoardSchedule.svelte', ['label', 'input:time', 'input:number']],
   [COUNTDOWN_EDITOR, ['label', 'input:range', 'input:text', 'input:datetime-local', 'input:color', 'textarea']],
@@ -92,6 +97,13 @@ function previewStyle(file, owner, directive) {
   if (owner.name === 'span' && classes(owner).includes('volume-fill')) {
     return file === VOLUME && directive === "style:width='{shown}%'"
   }
+  // The place of a slider's handle, and of the temperature now behind it, as numbers the stylesheet reads.
+  if (file === SLIDER && owner.name === 'div' && classes(owner).includes('slide')) {
+    return ['style:--at={at}', 'style:--steps={steps?.length}'].includes(directive)
+  }
+  if (file === THERMOSTAT_KEYS && owner.name === 'div' && classes(owner).includes('target')) {
+    return directive === 'style:--now={share(entry.attributes.current_temperature)}'
+  }
   if (file === DRAW && owner.name === 'span' && classes(owner).includes('cursor')) {
     return directive === "style:left='{cursor%COLUMNS/COLUMNS*100}%'" ||
       directive === "style:top='{Math.floor(cursor/COLUMNS)/6*100}%'"
@@ -107,14 +119,14 @@ function previewStyle(file, owner, directive) {
   }
   // The place, sizes and colour kept with a countdown, as custom properties the stylesheet reads.
   if (file === SCENES && owner.name === 'span' && classes(owner).includes('words')) {
-    return ['style:--size={style?.size}', 'style:--title={style?.titleSize}', 'style:--y={style?.position}',
-      'style:--title-y={style?.titlePosition}', 'style:--ink={style?.color}'].includes(directive)
+    return ['style:--size={style?.size}', 'style:--title-size={style?.titleSize}', 'style:--y={style?.position}',
+      'style:--title-y={style?.titlePosition}', 'style:--time={style?.color}'].includes(directive)
   }
   return false
 }
 
 const homeTemplates = new Set([
-  ...editorFields.keys(), COUNTDOWN_SETTINGS, DRAW, DOCK, MOVIE_GLANCE, MOVIE_DISMISS, POSTER,
+  ...editorFields.keys(), THERMOSTAT_KEYS, COUNTDOWN_SETTINGS, DRAW, DOCK, MOVIE_GLANCE, MOVIE_DISMISS, POSTER,
   ...photoEditors, HOME, PHOTO, PHOTO_CARD, CAROUSEL, NOTICES, CAMERA_VIDEO, GROUP, ALARM, SLOT, ICON, DETAIL,
   MUSIC_GLANCE, MUSIC_TILE, MUSIC_CONTROLS, MUSIC_LAUNCH, MUSIC_ASSISTANT, VOLUME,
   ...Array.from(lazyDetails.values(), ({ file }) => file), 'src/views/CalendarEvent.svelte', 'src/views/StatePane.svelte',
@@ -230,15 +242,22 @@ function usesRegistry(tree, file, name) {
   })
 }
 
-function inspectHomeImports(node, complain) {
+// The theme picker brings the dresses of the palettes that have one (core/theme.ts `dressed`): plain
+// stylesheets of this client, which the style rules below inspect like every other .css file.
+const DRESSES = new Set(['../styles/glass.css', '../styles/christmas.css', '../styles/princess.css'])
+const DRESS_STYLES = new Set([...DRESSES].map((name) => name.replace('../', 'src/')))
+const dress = (node, file) => file === 'src/views/Theme.svelte' && ts.isImportDeclaration(node) && !node.importClause &&
+  DRESSES.has(node.moduleSpecifier.text)
+
+function inspectHomeImports(node, complain, file) {
   const staticImport = ts.isImportDeclaration(node) || ts.isExportDeclaration(node)
   const dynamicImport = ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
   const specifier = staticImport ? node.moduleSpecifier : dynamicImport ? node.arguments[0] : undefined
-  if (specifier && (!ts.isStringLiteralLike(specifier) || /^(?:[a-z][\w+.-]*:|\/\/)/i.test(specifier.text) ||
+  if (specifier && !dress(node, file) && (!ts.isStringLiteralLike(specifier) || /^(?:[a-z][\w+.-]*:|\/\/)/i.test(specifier.text) ||
       /\.(?:avif|css|gif|jpe?g|mp[34]|png|svg|web[mp]|woff2?)(?:[?#]|$)/i.test(specifier.text))) {
     complain('unsupported external, dynamic or asset import')
   }
-  ts.forEachChild(node, (child) => inspectHomeImports(child, complain))
+  ts.forEachChild(node, (child) => inspectHomeImports(child, complain, file))
 }
 
 // Home loads the shared detail shell only for a visible, selected card.
@@ -266,13 +285,15 @@ function loadsHomeDetail(tree, parents) {
 // readings, which the gateway checks again for each request. The garage sheet closes with its session.
 const liveEpochs = new Map([
   [HOME, ['const epoch = untrack(() => $live.epoch)']],
-  // A door or lock sheet opened while the link is down has no session yet and takes the first one.
+  // A door or lock sheet opened while the link is down has no session yet and follows the live one. Only the
+  // garage camera uses it, and that sheet closes with its session.
   [DETAIL, ['const epoch = $live.epoch\n',
     '<AccessDetail {entries} now={$now} group={homeGroup} epoch={epoch ?? $live.epoch} />',
     '<CameraDetail entries={cameras} epoch={$live.epoch} demand={cameraDemand(cameras, $live, $live.epoch, !$themeOpen)} />']],
-  // A tap on a door or lock notes its session. The question ends as soon as the live one differs.
+  // A tap on a door or lock notes its session. The question ends as soon as the live one differs, and Confirm
+  // sends only one that still stands.
   ['src/views/EntryControls.svelte', ['stands(request, entry, choice?.op, $live.epoch) ? request : null',
-    'request = { item: entry, op, epoch: $live.epoch, invoke: action.invoke,']],
+    'request = { item: entry, op, epoch: $live.epoch, invoke: action.invoke,', 'const armed = asked\n']],
   ['src/views/History.svelte', ['&& $live.requestedViewId === $live.viewId ? $live.epoch : null']],
   ['src/views/Diagnostics.svelte', ['${$live.epoch ?? ']],
 ])
@@ -295,10 +316,12 @@ function nestedView(file, node, parents, component) {
     .map(branch => text(branch.test))
   const method = name => component.scripts[0].statements.find(statement =>
     ts.isFunctionDeclaration(statement) && statement.name?.text === name)?.body?.statements ?? []
+  // The picker mounts only while it is open. A saved palette with a dress (core/theme.ts) loads its file
+  // at startup too, for the dress alone.
   if (file === APP && branches.slice(-2).join() === '$themeOpen,Theme') {
     const source = component.scripts[0].statements
     if (source.some(step => ts.isExpressionStatement(step) && compact(step.getText()).startsWith(
-      "$effect(()=>{if(!$themeOpen||Theme)returnletactive=truethemeFailed=falsevoidimport('./views/Theme.svelte').then(module=>{if(active)Theme=module.default}",
+      "$effect(()=>{if(!($themeOpen||dressed(theme.get().palette))||Theme)returnletactive=truethemeFailed=falsevoidimport('./views/Theme.svelte').then(module=>{if(active)Theme=module.default}",
     ))) return 'src/views/Theme.svelte'
   }
   if (file === APP && branches.at(-1) === '$arrange.on&&ArrangeBar') {
@@ -543,7 +566,7 @@ function inspectHome(files, components, scripts, report) {
     let photos = 0
     let videos = 0
     const imports = defaultImports(component.scripts[0], file)
-    for (const tree of component.scripts) inspectHomeImports(tree, (message) => complain(file, message))
+    for (const tree of component.scripts) inspectHomeImports(tree, (message) => complain(file, message), file)
     walkMarkup(component.ast.fragment, (node, parents) => {
       if (uncheckedMarkup.has(node.type)) complain(file, `unsupported ${node.type}`)
       if (node.type === 'RegularElement') {
@@ -726,6 +749,8 @@ function inspectStyles(file, root, home, report) {
     const tokens = value.replace(cssStringsAndComments, '')
     if (home && /\b(?:url|(?:-webkit-)?image-set|image)\s*\(/i.test(tokens)) {
       if (prop === 'src' && localFont(declaration.parent)) return
+      // A palette's dress may draw small inline SVG: it never loads on Home, and makes no request.
+      if (DRESS_STYLES.has(file) && /^url\("data:image\/svg\+xml,[^"]{1,3000}"\)(?:\s(?:(?!url\(|[\w-]*image|cross-fade|element\()[^"])*)?$/.test(declaration.value)) return
       report('R11', file, `CSS asset in ${declaration.prop}`)
     }
     if (prop === 'backdrop-filter' || /\bblur\s*\(/i.test(tokens)) {

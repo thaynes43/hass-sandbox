@@ -20,6 +20,7 @@
 !panel/gateway/panel_gateway/art_reference.py
 !panel/gateway/panel_gateway/board_frame.py
 !panel/gateway/panel_gateway/climate_actions.py
+!panel/gateway/panel_gateway/climate_facts.py
 !panel/gateway/panel_gateway/lunch_actions.py
 !panel/gateway/panel_gateway/music_actions.py
 !panel/gateway/panel_gateway/board_actions.py
@@ -64,6 +65,10 @@
 !panel/gateway/panel_gateway/room_facts.py
 !panel/gateway/panel_gateway/room_glance.py
 !panel/gateway/panel_gateway/room_details.py
+!panel/gateway/panel_gateway/room_keys.py
+!panel/gateway/panel_gateway/room_picks.py
+!panel/gateway/panel_gateway/room_players.py
+!panel/gateway/panel_gateway/room_tilt.py
 !panel/gateway/panel_gateway/room_history.py
 !panel/gateway/panel_gateway/room_names.py
 !panel/gateway/panel_gateway/room_shades.py

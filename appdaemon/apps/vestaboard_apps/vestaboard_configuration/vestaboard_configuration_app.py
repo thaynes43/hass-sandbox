@@ -727,6 +727,8 @@ class VestaboardConfigurationApp(hass.Hass):
 
         attrs = {
             "current_frame": displayed.get("characters") if displayed else None,
+            # New with every message, and the same when a live one gets new values.
+            "current_frame_id": displayed.get("frame_id") if displayed else None,
             "current_source": ca.get("displayed_source", "none"),
             "current_ttl_expires": ttl_expires,
             "queue": queue_state.get("pending", []),

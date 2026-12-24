@@ -10,6 +10,7 @@ import { iconSprite } from './icon-sprite.ts'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
 const deepStateFlag = '__PANEL_SVELTE_DEEP_STATE__'
+const eventNames = '__PANEL_SVELTE_EVENTS__'
 const sveltePackage = '/node_modules/svelte/'
 const clientRuntime = `${sveltePackage}src/internal/client/`
 
@@ -74,6 +75,118 @@ export function usesDeepState(code: string): boolean {
   return ts.forEachChild(module, visit) ?? false
 }
 
+// Svelte calls these after every element it has filled, to keep its place in markup that a server
+// has rendered, or to clean up after such markup. The Panel mounts on an empty page, where each
+// returns at once, but a call to nothing still takes its bytes 700 times.
+const whileHydrating = {
+  'dom/hydration.js': ['reset', 'next'],
+  'dom/elements/attributes.js': ['remove_input_defaults'],
+  'dom/elements/events.js': ['replay_events'],
+  'dom/elements/misc.js': ['remove_textarea_child'],
+}
+
+/** Does this function of Svelte's do nothing at all unless it hydrates? */
+export function onlyHydrates(code: string, name: string): boolean {
+  const module = ts.createSourceFile('runtime.js', code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS)
+  const found = module.statements.filter(ts.isFunctionDeclaration).find(statement => statement.name?.text === name)
+  // A default runs before the body, so it may only be a plain value.
+  if (!found?.parameters.every(parameter => ts.isIdentifier(parameter.name) && (!parameter.initializer || ts.isLiteralExpression(parameter.initializer)))) return false
+  const body = found.body?.statements
+  const first = body?.[0]
+  if (!first || !ts.isIfStatement(first) || first.elseStatement) return false
+  const { expression, thenStatement } = first
+  // if (!hydrating) return
+  if (ts.isPrefixUnaryExpression(expression) && expression.operator === ts.SyntaxKind.ExclamationToken) {
+    return ts.isIdentifier(expression.operand) && expression.operand.text === 'hydrating' && ts.isReturnStatement(thenStatement) && !thenStatement.expression
+  }
+  // if (hydrating && …) { … }, and nothing after it
+  const flag = ts.isBinaryExpression(expression) && expression.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ? expression.left : expression
+  return body.length === 1 && ts.isIdentifier(flag) && flag.text === 'hydrating'
+}
+
+/** The calls the build leaves out, as the compiled components write them. */
+export function callsToLeaveOut(read = (file: string) => readFileSync(join(root, clientRuntime, file), 'utf8')): string[] {
+  const index = ts.createSourceFile('index.js', read('index.js'), ts.ScriptTarget.Latest, false, ts.ScriptKind.JS)
+  return Object.entries(whileHydrating).flatMap(([file, names]) => {
+    const code = read(file)
+    const exported = index.statements.flatMap(statement => ts.isExportDeclaration(statement) &&
+      statement.moduleSpecifier && ts.isStringLiteral(statement.moduleSpecifier) && statement.moduleSpecifier.text === `./${file}` &&
+      statement.exportClause && ts.isNamedExports(statement.exportClause) ? statement.exportClause.elements : [])
+    for (const name of names) {
+      if (!exported.some(item => item.name.text === name && !item.propertyName) || !onlyHydrates(code, name)) {
+        throw new Error(`Svelte's ${name} may do more than hydrate. Revalidate the calls the Panel leaves out after upgrading Svelte`)
+      }
+    }
+    return names.map(name => `$.${name}`)
+  })
+}
+
+/**
+ * Shortens what the compiler writes for each element of a view: the mark that a node holds text,
+ * which Svelte asks for only when it hydrates, and the end tags that a template ends with, which
+ * the HTML parser adds by itself.
+ */
+export function mountOnly(code: string): string {
+  const cuts: { from: number; to: number; text: string }[] = []
+  function visit(node: ts.Node): void {
+    ts.forEachChild(node, visit)
+    if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return
+    const { expression: { expression: owner, name }, arguments: args } = node
+    if (!ts.isIdentifier(owner) || owner.text !== '$') return
+    const [first] = args
+    const last = args.at(-1)
+    if (['child', 'only_child', 'first_child', 'sibling'].includes(name.text)) {
+      if (args.length > 1 && last?.kind === ts.SyntaxKind.TrueKeyword) cuts.push({ from: args[args.length - 2].end, to: last.end, text: '' })
+      // They differ only while hydrating.
+      if (name.text === 'only_child') cuts.push({ from: name.end - name.text.length, to: name.end, text: 'child' })
+    }
+    if (name.text === 'from_html' && first && ts.isNoSubstitutionTemplateLiteral(first)) {
+      const [closing] = /(?:<\/[\w-]+>)*`$/.exec(code.slice(0, first.end)) ?? ['`']
+      cuts.push({ from: first.end - closing.length, to: first.end, text: '`' })
+    }
+  }
+  visit(ts.createSourceFile('component.js', code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS))
+  for (const { from, to, text } of cuts.sort((a, b) => b.from - a.from)) code = code.slice(0, from) + text + code.slice(to)
+  return code
+}
+
+/**
+ * Takes the list of events that a view wants to hear at the root out of its code and into `heard`.
+ * The build writes one list for all views into Svelte's own file, and mount listens to it. A list
+ * that is written in another way stays where it is and works as before.
+ */
+export function collectEvents(code: string, heard: Set<string>): string {
+  return code.replace(/^\$\.delegate\(\[((?:\s*'\w+',?)+)\s*\]\);$/gm, (_, names: string) => {
+    for (const [name] of names.matchAll(/\w+/g)) heard.add(name)
+    return ''
+  })
+}
+
+/**
+ * Puts the templates of all views in a file next to one another: after its code, or in the file that
+ * draws Home where the last of them stands. They are the same markup again and again, and gzip
+ * finds a repetition the cheaper the nearer it is. A template is only read when its component is
+ * drawn, and nothing but main.ts draws one while a file loads.
+ */
+export function templatesTogether(code: string, drawsHome: boolean): string {
+  const { statements } = ts.createSourceFile('chunk.js', code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS)
+  const templates = statements.filter(statement => {
+    if (!ts.isVariableStatement(statement) || statement.declarationList.declarations.length !== 1) return false
+    const made = statement.declarationList.declarations[0]?.initializer
+    return made && ts.isCallExpression(made) && ts.isIdentifier(made.expression) && /^from_html(\$\d+)?$/.test(made.expression.text) &&
+      made.arguments[0] && ts.isNoSubstitutionTemplateLiteral(made.arguments[0]) && made.arguments.slice(1).every(ts.isNumericLiteral)
+  })
+  const last = drawsHome ? templates.at(-1) : statements.findLast(statement => !ts.isExportDeclaration(statement))
+  const place = last?.end ?? 0
+  let kept = '', moved = '', at = 0
+  for (const { pos, end } of templates) {
+    kept += code.slice(at, pos)
+    moved += code.slice(pos, end)
+    at = end
+  }
+  return kept + code.slice(at, place) + moved + code.slice(place)
+}
+
 // Compress Home together, then the views that open over it. A file of its own
 // for every sheet costs each one a fresh gzip window, an import list and more
 // requests on its first tap, so what is used together shares a file. Rolldown keeps
@@ -81,6 +194,7 @@ export function usesDeepState(code: string): boolean {
 // first group that claims it, together with whatever it imports that no group before
 // it holds. So the parts that several groups use must stand first.
 const views = (names: string) => new RegExp(`/src/views/(${names})[^/]*\\.svelte$`)
+const styles = (names: string) => new RegExp(`/src/views/(${names})\\w*\\.svelte\\?.*type=style`)
 // Svelte's index lists these for every page, but only a field one can type in or pick
 // from uses them, and Home has none. The tag already covers all that Home imports, so
 // its group need not follow the imports a second time and bring them back.
@@ -97,10 +211,13 @@ export const chunkGroups = [
   { name: 'timers', priority: 3, test: /\/src\/(core\/timer-(facts|chime)\.ts|views\/(device-press\.ts|TimerAlarm.*\.svelte))$/ },
   // What a press on Home does: it sends and follows the finger. It waits for the first touch.
   { name: 'acts', priority: 3, test: /\/src\/core\/(card-actions|timer-(send|actions)|notice-(share|tile)|music-(home|sheet|volume))\.ts$/ },
-  // The styles of all sheets, in one file: apart they are many small ones. A view that a
-  // room uses, or that two sheets share, stays out: its styles belong with the sheet file,
-  // which a room loads too.
-  { name: 'sheet-styles', priority: 3, test: /\/src\/views\/(Access|Board|Calendar|Camera|Climate|Countdown|Health|Lunch|Movie|MusicControls|Notice|NowPlaying|Photo|School|TimerDetail|Weather)\w*\.svelte\?.*type=style/ },
+  // The styles of the views in two files, because one tap may load 15,000 bytes of them: apart
+  // they are many small ones, which compress worse. Those of Calendar, Schedule and Lunch are with
+  // the rooms' and not in a third file, which would take 1,000 bytes more in the package.
+  // A view that a sheet and a room or two sheets share stays out: its styles belong with the
+  // sheet file, which both load too.
+  { name: 'room-styles', priority: 3, test: new RegExp(`/src/styles/(room|yard)\\.css$|${styles('Room|Device(Tile|Detail)|Calendar|School|Lunch').source}`) },
+  { name: 'sheet-styles', priority: 3, test: styles('Access|Board|Camera|Climate|Countdown|DeviceActions|Health|Movie|MusicControls|Notice|NowPlaying|Photo|TimerDetail|Weather') },
   // The sheet itself, and whatever else two or more views use.
   { name: 'sheet', priority: 2, minShareCount: 2 },
   { name: 'day', priority: 1, test: views('Calendar|School|Lunch') },
@@ -111,6 +228,7 @@ export const chunkGroups = [
 
 /** Specializes the production browser bundle for a mounted SPA that never hydrates server markup. */
 function browserRuntime(): Plugin {
+  const events = new Set<string>()
   return {
     name: 'panel-browser-runtime',
     apply: 'build',
@@ -119,7 +237,10 @@ function browserRuntime(): Plugin {
     config(config) {
       // Keep Vite's single-file IIFE output for the browser test drivers.
       if (config.build?.lib) return
-      return { build: { rolldownOptions: { output: { codeSplitting: { groups: chunkGroups } } } } }
+      return { build: { rolldownOptions: {
+        treeshake: { manualPureFunctions: callsToLeaveOut() },
+        output: { codeSplitting: { groups: chunkGroups } },
+      } } }
     },
     transform(code, id) {
       if (id === '\0vite/preload-helper.js') {
@@ -142,6 +263,13 @@ function browserRuntime(): Plugin {
           "if (value) throw new Error('This Panel build uses client-side mounting')",
         )
       }
+      // Read for this Svelte. Another version keeps what its compiler wrote until someone has checked it.
+      if (svelteVersion === '5.61.0' && id.endsWith('.svelte')) return collectEvents(mountOnly(code), events)
+      if (svelteVersion === '5.61.0' && id.endsWith(`${clientRuntime}dom/elements/events.js`)) {
+        const list = 'export const all_registered_events = new Set();'
+        if (!code.includes(list)) this.error('Revalidate the Panel event names after upgrading Svelte')
+        return code.replace(list, `export const all_registered_events = new Set(${eventNames});`)
+      }
       if (svelteVersion === '5.61.0' && id.endsWith(`${clientRuntime}reactivity/sources.js`)) {
         // The generic setter keeps the proxy implementation alive even when
         // every component assigns scalar or replacement state. Settle the
@@ -154,8 +282,9 @@ function browserRuntime(): Plugin {
         return code.replace(wrap, `let new_value = should_proxy && ${deepStateFlag} ? proxy(value) : value;`)
       }
     },
-    renderChunk(code) {
-      if (!code.includes(deepStateFlag)) return
+    renderChunk(rendered, { isEntry }) {
+      const code = templatesTogether(rendered, isEntry).replace(eventNames, JSON.stringify([...events].sort()))
+      if (!code.includes(deepStateFlag)) return code
       const needed = Array.from(this.getModuleIds()).some((id) => {
         if (id.includes(sveltePackage)) return false
         const module = this.getModuleInfo(id)

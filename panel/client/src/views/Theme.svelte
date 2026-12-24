@@ -4,6 +4,11 @@
   import { MODES, PALETTES, themeLabel, saveTheme } from '../core/theme-choices.ts'
   import Icon from '../shell/Icon.svelte'
   import { storage, theme, themeKept } from '../shell/runtime.ts'
+  // The dresses of the palettes that have one (core/theme.ts `dressed`). Their colors are in app.css;
+  // the rest is here so that Home never loads it. App.svelte loads this file at startup when one is saved.
+  import '../styles/glass.css'
+  import '../styles/christmas.css'
+  import '../styles/princess.css'
 
   let { onclose }: { onclose: () => void } = $props()
 
@@ -120,9 +125,11 @@
     gap: var(--gap);
   }
 
+  /* Seven palettes: four across, and each row as tall as its swatch and name need. On a small
+   * screen the picker scrolls rather than squeeze a swatch. */
   .palettes {
-    flex: 1 0 470px;
-    min-height: 0;
+    flex: 1 0 auto;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 
   .pick {
@@ -148,6 +155,31 @@
     flex: none;
     align-items: center;
     gap: 6px;
+  }
+
+  /* A palette drawn from its own tokens: canvas, a card, a raised card and the accents. */
+  .swatch {
+    display: grid;
+    flex: 1;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 10px;
+    min-height: 96px;
+    padding: 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--card);
+    /* The color only: a dress draws its own picture over the swatch (glass.css, christmas.css). */
+    background-color: var(--canvas);
+  }
+
+  /* Liquid Glass's lit edge takes room, so its width is here; its colors come with its dress. */
+  .swatch[data-palette='glass'] .mini:not(.raised) {
+    border-width: 1px;
+    border-style: solid;
+  }
+
+  .two {
+    display: flex;
+    flex-direction: column;
   }
 
   .mini {
@@ -180,9 +212,10 @@
     margin-top: auto;
   }
 
+  /* Round at any width: a narrow swatch makes them smaller, never oval. */
   .dot {
-    width: 36px;
-    height: 36px;
+    flex: 0 1 36px;
+    aspect-ratio: 1;
     border-radius: var(--control);
     background: var(--primary);
   }

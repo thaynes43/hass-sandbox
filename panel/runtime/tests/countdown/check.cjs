@@ -91,8 +91,66 @@ async function check(browser, bundle, transact) {
   console.log('Countdown edits, stale draft, reopen, rotation and delete matched the checked-in publisher offline')
 }
 
+/** The panel's own editor: what cannot be shown or edited can still be deleted, by a name that tells nothing. */
+async function deletions(browser, bundle) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, hasTouch: true, offline: true })
+  page.setDefaultTimeout(5000)
+  const faults = []
+  page.on('request', () => faults.push('network request'))
+  page.on('pageerror', error => faults.push(error.message))
+  await page.clock.install()
+  await page.addStyleTag({ content: bundle.css })
+  await page.addScriptTag({ content: bundle.js })
+  const id = name => page.getByTestId(name)
+  const names = () => page.locator('.item .title').allTextContents()
+  const heading = () => page.locator('.confirm h2').textContent()
+  const sent = () => page.evaluate(() => window.sent())
+  const keep = page.getByRole('button', { name: 'Keep countdown' })
+  assert.deepEqual(await names(), ['Meadow walk', 'Countdown 2', 'Countdown 3', 'Boat trip'])
+  assert.deepEqual(await page.locator('.item').evaluateAll(items => items.map(item => item.querySelector('button').disabled)), [false, true, true, true])
+  assert.deepEqual(await page.locator('.item').evaluateAll(items => items.map(item => item.querySelector('button').lastElementChild.textContent)),
+    ['Edit', 'Cannot be shown here', 'Too long to edit here', 'Too long to edit here'])
+
+  // A web address in the image prompt is no reason to lock a countdown.
+  await id('countdown-edit').first().tap()
+  assert.equal(await page.getByLabel('Image prompt').inputValue(), 'Like https://example.invalid/lake.jpg at dusk')
+  await page.getByRole('button', { name: 'Cancel' }).tap()
+
+  // Keeping a locked one leads back to the list, never to a form with its text missing.
+  await page.getByRole('button', { name: 'Delete Countdown 2' }).tap()
+  assert.equal(await heading(), 'Delete “Countdown 2” and its image?')
+  assert.match(await page.locator('.confirm p').textContent(), /^June 12 · This cannot be undone\.$/)
+  assert.equal(await id('countdown-save').count(), 0)
+  await keep.tap()
+  assert.equal(await page.locator('.fields').count(), 0)
+  assert.deepEqual([await sent(), (await names()).length], [[], 4])
+
+  for (const [name, digit, left] of [['Countdown 2', '2', 3], ['Countdown 2', '3', 2], ['Meadow walk', '1', 1]]) {
+    await page.getByRole('button', { name: 'Delete ' + name }).tap()
+    assert.equal(await heading(), `Delete “${name}” and its image?`)
+    if (digit === '3') assert.equal(await page.locator('.confirm p').textContent(), 'This cannot be undone.')
+    await id('countdown-confirm-delete').tap()
+    await page.getByText('Countdown removed.').waitFor()
+    assert.deepEqual(await sent(), [{ op: 'delete', key: digit.repeat(24), confirm: true }])
+    assert.equal((await names()).length, left)
+  }
+
+  // Unanswered, the question stays, the button is off and the form still does not open.
+  await page.getByRole('button', { name: 'Delete Boat trip' }).tap()
+  await id('countdown-confirm-delete').tap()
+  await page.clock.runFor(2500)
+  await page.getByText('Change not confirmed.').waitFor()
+  assert.equal(await heading(), 'Delete “Boat trip” and its image?')
+  assert.ok(await id('countdown-confirm-delete').isDisabled())
+  assert.deepEqual([await page.locator('.fields').count(), await id('countdown-save').count(), (await sent()).length], [0, 0, 1])
+  assert.deepEqual(faults, [])
+  await page.close()
+  console.log('Locked countdowns were deleted by touch, each after its confirmation, and none could be opened')
+}
+
 async function run() {
   const bundle = await script('countdown/driver.ts')
+  const own = await script('countdown/settings-driver.ts')
   const browser = await chromium.launch({ args: ['--disable-background-networking', '--mute-audio'] })
   const peer = spawn(process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python', ['panel/runtime/tests/countdown/peer.py'], {
     env: { PYTHONPATH: 'panel/gateway:panel/features/countdown', PATH: process.env.PATH },
@@ -107,6 +165,7 @@ async function run() {
       assert.ok(!done, 'countdown peer closed')
       return JSON.parse(value)
     })
+    await deletions(browser, own)
   } finally {
     peer.stdin.end()
     await browser.close()

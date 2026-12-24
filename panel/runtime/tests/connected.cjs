@@ -6,6 +6,8 @@ const { spawn } = require('node:child_process')
 const { createInterface } = require('node:readline')
 const { once } = require('node:events')
 const { setTimeout: delay } = require('node:timers/promises')
+const { readFileSync } = require('node:fs')
+const { join } = require('node:path')
 
 // CLOCK_MONOTONIC in ms. On Linux the fault server's time.monotonic_ns() reads the same clock.
 const now = () => Number(process.hrtime.bigint()) / 1e6
@@ -296,7 +298,7 @@ async function checkAppearance({ page, id, home, sockets, snapshots }) {
   await id('theme-noctis').waitFor()
   assert.equal(await page.evaluate(() => document.activeElement.id), 'theme-noctis')
   const colors = new Set()
-  for (const palette of ['noctis', 'ha', 'everyday', 'glass', 'christmas', 'graphite']) {
+  for (const palette of ['noctis', 'ha', 'everyday', 'glass', 'christmas', 'princess', 'graphite']) {
     await id('theme-' + palette).tap()
     await id('mode-dark').tap()
     const dark = await canvas()
@@ -311,7 +313,7 @@ async function checkAppearance({ page, id, home, sockets, snapshots }) {
     await page.emulateMedia({ colorScheme: 'light' })
     assert.equal(await canvas(), light)
   }
-  assert.equal(colors.size, 6)
+  assert.equal(colors.size, 7)
   await id('mode-dark').tap()
   const graphite = await canvas()
   await close.tap()
@@ -344,6 +346,98 @@ async function checkAppearance({ page, id, home, sockets, snapshots }) {
   assert.equal(await page.evaluate(() => document.activeElement.id), 'theme-open')
   await home()
   assert.equal(await canvas(), navy)
+}
+
+// A saved palette paints its own colors in the first frame. Its dress (Christmas's lights) travels with the
+// theme picker's file and only decorates: when it arrives nothing moves, and without it the page is the same
+// palette in flat colors, with no error and the picker still opening.
+/** Christmas's light page color as its palette in app.css sets it, so the check follows the palette. */
+function christmasCanvas() {
+  const css = readFileSync(join(__dirname, '..', '..', 'client', 'src', 'styles', 'app.css'), 'utf8')
+  const hex = /--canvas: light-dark\(#([0-9a-f]{6}),/.exec(css.slice(css.indexOf("[data-palette='christmas'] {")))[1]
+  return `rgb(${[0, 2, 4].map((at) => Number.parseInt(hex.slice(at, at + 2), 16)).join(', ')})`
+}
+
+async function checkDress({ origin, page, id, home, faults }) {
+  // Lazy stylesheets have hashed names alone, so the dress is known by what it holds.
+  const sheets = '**/assets/c-*.css'
+  const serve = (answer) => {
+    let seen
+    const asked = new Promise((resolve) => (seen = resolve))
+    const route = page.route(sheets, async (request) => {
+      const response = await request.fetch()
+      if (!(await response.text()).includes('[data-palette=christmas] header')) return request.fulfill({ response })
+      seen()
+      await answer(request, response)
+    })
+    return { route, asked }
+  }
+  const look = () => page.evaluate(() => ({
+    canvas: getComputedStyle(document.body).backgroundColor,
+    lights: getComputedStyle(document.querySelector('header > span.grow')).backgroundImage !== 'none',
+    boxes: [...document.querySelectorAll('header, .home .place > .group, .rail a')]
+      .map((node) => Object.values(node.getBoundingClientRect().toJSON()).map(Math.round).join()),
+  }))
+  await page.goto(origin + '/')
+  await home()
+  const flat = await look()
+  await page.evaluate(() => localStorage.setItem('panel.theme', JSON.stringify({ v: 1, palette: 'christmas', mode: 'light' })))
+
+  // Hold the dress back: Home is already Christmas, with no lights yet.
+  let release
+  const held = new Promise((resolve) => (release = resolve))
+  const slow = serve(async (request, response) => { await held; await request.fulfill({ response }) })
+  await slow.route
+  await page.reload({ waitUntil: 'domcontentloaded' }) // A held stylesheet holds the load event too.
+  await slow.asked
+  await home()
+  const first = await look()
+  assert.equal(first.canvas, christmasCanvas(), 'Christmas paints its colors before its dress')
+  assert.notEqual(first.canvas, flat.canvas)
+  assert.equal(first.lights, false)
+  release()
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('header > span.grow')).backgroundImage !== 'none')
+  const dressed = await look()
+  assert.equal(dressed.canvas, first.canvas)
+  assert.deepEqual(dressed.boxes, first.boxes, 'the dress moves nothing when it arrives')
+  await page.unroute(sheets)
+
+  // Without the dress: the same palette, flat, usable, and the picker still opens.
+  const lost = serve((request) => request.abort('internetdisconnected'))
+  await lost.route
+  await page.reload()
+  await lost.asked
+  await home()
+  await delay(1000)
+  const bare = await look()
+  assert.equal(bare.canvas, first.canvas)
+  assert.equal(bare.lights, false)
+  assert.deepEqual(bare.boxes, first.boxes)
+  await id('group-weather').tap()
+  await id('detail').waitFor()
+  await id('back').tap()
+  await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+  await home()
+  // The picker says it is unavailable while its file is, and opens with the dress once it loads.
+  await id('theme-open').tap()
+  const notice = page.locator('#theme[role="status"]')
+  await notice.filter({ hasText: 'Theme unavailable. Close and try again.' }).waitFor()
+  await page.unroute(sheets)
+  await notice.getByRole('button', { name: 'Back', exact: true }).tap()
+  await notice.waitFor({ state: 'detached' })
+  await home()
+  await id('theme-open').tap()
+  await id('theme-noctis').tap()
+  assert.equal((await look()).lights, false)
+  await id('theme-christmas').tap()
+  assert.equal((await look()).lights, true)
+  await id('theme-noctis').tap()
+  await id('theme-close').tap()
+  await home()
+  const after = await look()
+  assert.notEqual(after.canvas, first.canvas)
+  assert.equal(after.lights, false)
+  assert.deepEqual(faults, [])
 }
 
 // A room sits above Home. Its items and Theme are separate layers.
@@ -2846,12 +2940,15 @@ async function checkWeek(display) {
     for (const part of ['entry-dual', 'climate-current-dual', 'climate-target-dual', 'entry-zone_1', 'climate-current-zone_1', 'climate-target-zone_1']) {
       assert.ok(await id(part).evaluate(el => el.scrollWidth <= el.clientWidth + 1), part + ' is whole at ' + width)
     }
-    // A range takes two lines here. A cell grows with its text, so the row that holds the cells is the measure.
-    // The range is as wide as its longest part, so its line says whether that is cut at the side.
+    // Half degrees in a range are the longest reading. It stands on one line all the same, inside its cell and clear of
+    // the temperature. A cell grows with its text, so the row that holds the cells is the measure.
     assert.ok(await range.evaluate(cell => {
-      const [name, now, set, row] = [...cell.children, cell.querySelector('.set'), cell.parentElement].map(el => el.getBoundingClientRect())
-      return set.top >= name.bottom - 1 && set.bottom <= Math.min(now.bottom, row.bottom) + 1 && set.right <= now.right + 1
-    }), 'both lines of the range fit at ' + width)
+      const set = cell.querySelector('.set'), text = document.createRange()
+      text.selectNodeContents(set)
+      const [name, current, line, words, row] = [cell.children[0], cell.querySelector('.current'), set, text, cell.parentElement].map(el => el.getBoundingClientRect())
+      return line.height < 2 * parseFloat(getComputedStyle(set).fontSize) && line.top >= name.bottom - 1 && line.bottom <= row.bottom + 1
+        && words.left >= current.right + 1 && words.right <= cell.getBoundingClientRect().right
+    }), 'the range fits on one line at ' + width)
   }
   await send('week no_current')
   await reading('dual', '—', '62.5–78.5°')
@@ -3362,6 +3459,7 @@ const parts = {
     await withDisplay(browser, 'lan', checkDesktopDock, false, null, false)
     await withDisplay(browser, 'lan', checkFailedLoad)
     await withDisplay(browser, 'lan', checkSheetFile)
+    await withDisplay(browser, 'lan', checkDress)
     await withDisplay(browser, 'lan', checkArtwork, 'art')
     await withDisplay(browser, 'lan', checkWeek, true)
     await checkConnectedCameras(browser, withDisplay)

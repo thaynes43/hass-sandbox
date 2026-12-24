@@ -148,6 +148,9 @@ additional events. All test events are made up.
   countdowns. The single-publisher detail pairs the active countdown with
   its existing illustration. It uses the remaining time from AppDaemon and shows target
   dates in New York time when available.
+  Its editor takes any words for title, subtitle and picture. A saved row that
+  it cannot show or that is too long stays in the list with the reason: it can be
+  deleted there and nothing else. Without a title to show it is "Countdown 3", by its place.
 - With all four entry locks configured, Locks follows the wall display's
   expectations. Three normally lock and one normally stays unlocked.
   All OK means their readings match those expectations. Tap for actual
@@ -164,6 +167,12 @@ additional events. All test events are made up.
 - On a control display, confirm a door or lock action to start feedback
   on that button. Its pulse starts before the first sensor update. The
   reported position or lock state only changes with Home Assistant.
+  A garage door asks on a line above its keys, which otherwise says how far it is open
+  or since when. **Confirm** is always in the same spot there, where no key ever is, and
+  the whole row of keys becomes **Cancel**. So no tap that was meant for a key can start
+  a door. **Confirm** for **Open** and **Close** takes no tap for 0.4 seconds after the
+  question appears, nor until a finger that is there by then has left it that long.
+  Nothing moves when a question comes or goes.
   A new reading takes the question back. **Stop** is available with a separate
   grant once the door reports motion. Its question stays open while that door
   keeps moving, for the same ten seconds, and **Confirm** stops the door
@@ -174,26 +183,24 @@ additional events. All test events are made up.
   none for 1.5 seconds. A late tap can therefore not start it again. **Stop**
   never waits.
   A lock that is jammed or unknown, or whose last request failed, offers both
-  **Lock** and **Unlock**, as often as it takes. There **Confirm** takes the place of
+  **Lock** and **Unlock**, as often as it takes. Here **Confirm** takes the place of
   the key that was pressed and **Cancel** that of the other one, so a place only ever
   confirms its own key. **Confirm** takes a tap a second after the last finger has left
   the row, and looks quiet until then. A lock that Home Assistant cannot reach offers neither and says so.
   Reduced motion keeps the progress indication without the pulse.
 - Climate groups readings by thermostat. It shows the current temperature,
   mode, activity, humidity and the reported target or heat and cool range.
-  On a display with a setpoint grant, a heat or cool target between 60 and
-  80 °F can move to the next half-degree in either direction. If the target
-  falls between steps, the buttons show the exact temperatures they will request.
-  The same display can choose a mode from the thermostat's reported list.
-  The selection changes when the thermostat reports the new mode.
-  A thermostat behind a cloud can report minutes later. After three seconds
-  its keys return with the values it last reported, and a line says that the
-  change is not confirmed yet. The line stays until the thermostat reports
-  another mode or target. Nothing is sent again.
-  The keys stand in their places as soon as the sheet opens and stay grey
-  until the gateway has said what they may do. The first sheet after a page
-  load also waits up to three seconds for the answer that says below which
-  thermostat a sensor belongs.
+  On a display with a setpoint grant, the target can be set over the thermostat's
+  whole range in its own steps, with − and + or by sliding. Heat/Cool has one
+  slide for each end, and they stay two degrees apart. Presses in a row are one
+  command, sent a second after the last. A slide is sent when the finger leaves.
+  Mode, preset and fan are rows of keys with what the thermostat offers.
+  A room that shows a thermostat has the same keys in the thermostat's sheet.
+  What was asked stands on the keys at once, marked as asked, and stays until the
+  thermostat reports it or somebody else changes it. A thermostat behind a cloud
+  can report minutes later. After three seconds a line says that the change is
+  not confirmed yet, and after five minutes the reported values return. Nothing
+  is sent again. A change that was refused or never left says so and goes back.
 - Lunch shows the selected schools together, whole and without a touch. It
   takes the largest type that fits. A crowded day runs its dishes together
   before the type gets small, and only a menu too long for the smallest
@@ -348,8 +355,10 @@ The previous photo stays until the next one is loaded and decoded, also when a
 new album starts. Under an open sheet the Home card rests and loads nothing.
 Timers and Countdown share a single card. Active timers take precedence.
 Both details remain accessible from the same sheet. While a timer rings,
-a wall can stop that alarm directly on Home. After sound has been enabled
-on the display, a room can chime without closing the room or adding a second
+a wall can stop that alarm directly on Home. The kitchen display, which the
+gateway names (`PANEL_CHIME_TRACKER`), chimes from the start, also after its
+storage was cleared. On another control display someone turns the sound on in
+the Timers sheet. A room can chime without closing the room or adding a second
 connection. Return Home to stop a ring.
 Each school's lunch menu scrolls independently when it needs more room.
 Tap the Lunch heading for details. After a swipe, Lunch and room lists settle on the
@@ -390,9 +399,13 @@ nothing to switch, such as on a viewer display or an unavailable device, the
 whole tile opens details. Garage doors and locks open details first and ask for
 confirmation there. A grouped shade carries its scenes as buttons: Tilt Open,
 Open, Privacy, Close. The gateway links a scene to its shade with `shade`,
-`shadeOrder` and `shadeAction`. A single shade has open, stop and close. A
-speaker has play or pause and a volume button, which turns the tile into a volume
-slider until it is tapped again or left alone for 8 s. A display sees only the
+`shadeOrder` and `shadeAction`. A single shade has open, stop and close,
+and below them Tilt Open and Tilt Close when it reports both; its tile then takes
+two rows. Pressed on a raised shade, the tile says "Coming down to tilt…". Down with its slats open, it says "Closed · Tilt 98%". A
+speaker says what it plays, and has previous, play or pause, next and mute in a
+second row, and a volume button, which turns the tile into a volume slider until
+it is tapped again or left alone for 8 s. A room that would have to scroll for
+that leaves its speakers one row with play and volume. A display sees only the
 buttons it was granted. A tap activates any other granted scene.
 The Front Yard map fills its sheet. A tap toggles a granted light and a hold
 opens its details. An unlit light is a pale symbol on a dark disc, a lit one a
@@ -452,9 +465,9 @@ shows the pane and none of the earlier readings.
 | `group-<group>` | A Home card or a room bank, with `data-count`. On Home its wrapper has `data-place` (`0` to `11`, or `fixed`). |
 | `entry-<key>` | One line, with `data-tone` (`on`, `idle`, `na`). On a device that can be switched this is the part that opens details, normally the icon. |
 | `entry-<key>-power` | The part of a device tile that switches it, normally the name. |
-| `entry-<key>-<control>` | A button on a tile: `shade_open`, `shade_stop`, `shade_close`, `tilt_open`, `open`, `privacy`, `close`, `playback` or `volume`. |
+| `entry-<key>-<control>` | A button on a tile: `shade_open`, `shade_stop`, `shade_close`, `key_tilt_open`, `key_tilt_close`, `tilt_open`, `open`, `privacy`, `close`, `playback` or `volume`. |
 | `detail`, `detail-<key>`, `back`, `group-<group>-detail` | The detail sheet, its entries, Back, and a room bank's heading. |
-| `device-detail` (with `data-kind`), `device-power`, `device-level`, `device-warmth`, `device-hue`, `device-position`, `device-tilt`, `device-volume` | One room device's sheet and its controls. A slider shows only where the device reports it and this display may set it. A shade on its way takes any position, also the one it is passing. Tilt is grey with "Close the shade to tilt" unless the shade reports position 0, or a tilt above 0 while it stands still. |
+| `device-detail` (with `data-kind`), `device-power`, `device-level`, `device-warmth`, `device-hue`, `device-position`, `device-tilt`, `device-volume`, `volume-down`, `volume-up` | One room device's sheet and its controls. The other keys are the gateway's list (`details.keys`), drawn by `KeyRows.svelte`: a key's id is its command, such as `key_mute` or `play`, or `<command>-<value>` in a row that is one choice, such as `position-50`. A list of more than six names is closed until its line is tapped. A TV on a sound bar takes no level, so its volume is the name of a row of keys. A slider shows only where the device reports it and this display may set it. A shade on its way takes any position, also the one it is passing. Tilt is grey with "Close the shade to tilt" unless the shade reports position 0, or a tilt above 0 while it stands still. |
 | `arrange`, `arrange-bar`, `arrange-undo`, `arrange-reset` | Arrange mode. Cards carry `data-arr` (`movable`, `picked`, `fixed`). |
 | `panel-state` (with `data-state`), `stale-banner` | `connecting`, `offline` or `unauthorized`, and the header notice. |
 | `clock`, `date`, `room-count`, `room-scroll` | Header clock and room details. |
@@ -720,15 +733,27 @@ allows 246,000 bytes for the whole package, including the editors for Photos,
 Board, calendars and other cards. Each detail loads on demand. `chunkGroups`
 in `vite.config.ts` puts related sheets in one file, because a file per sheet
 compresses worse and takes more requests. The first tap on a sheet loads the
-shared sheet file, that sheet's group and the one file that holds the styles of
-all sheets. What a press on a card does is in the file `acts`, which the first
-touch loads. Rooms, Diagnostics, Theme, the running timers, the ring and the
-countdown editor keep files of their own. The editors use the current wall session
-and fall back to readings on other browsers.
+shared sheet file, that sheet's group and one of the two files that hold the
+views' styles. Calendar, Schedule and Lunch share theirs with the rooms. No view
+may use styles from both, or one tap loads more than 15,000 bytes. What a press on
+a card does is in the file `acts`, which the first touch loads. Rooms, Diagnostics,
+Theme, the running timers, the ring and the countdown editor keep files of their
+own. The editors use the current wall session and fall back to readings on other
+browsers.
 The default package ceiling for other callers stays at 150,000 gzip bytes. The CLI accepts
 `--packaged-limit=BYTES` and the Node API accepts
 `checkBundle(directory, { packagedLimit: bytes })`. This setting applies
 only to the package. The Home and navigation limits stay fixed.
+
+The build leaves out what Svelte does only on pages that a server has
+rendered: the branches for hydration, and about 700 calls in the views that do
+nothing without it (`whileHydrating` in `vite.config.ts`). It reads those
+functions in the installed Svelte and stops if one of them may do more.
+
+In each built file the templates of its views stand together (`templatesTogether`),
+because markup compresses best beside markup. The events that the views hear at the
+root are one list in Svelte's own file (`collectEvents`), not one per view. Both
+change where the code stands and not what it does.
 
 ### Keeping details out of Home
 
@@ -827,9 +852,12 @@ and the commands to run it. It makes the same bytes each time.
 - It leaves out 31 signs, such as `€`, `§` and `¿`. Neither the panel nor the Board
   has them, and no text of the house did when this was made. When one does arrive,
   the display's own font draws it. On the wall that is a Roboto too.
-- It draws on a grid of 1,024 steps in place of 2,048. No outline moves by more than
-  a thousandth of the text size, which is 0.06 px in the clock. All digits have one
-  width at every weight, as before.
+- It draws on a grid of 1,024 steps in place of 2,048. All digits have one width at
+  every weight, as before.
+- A weight other than 400 leaves out each point that the browser places within two of
+  those steps by itself. No outline moves by more than three thousandths of the text
+  size, all changes together, and at weight 400 by less than one. Widths and kerning
+  stay as they are.
 
 `tests/font.test.ts` checks that the font has every sign the panel itself writes.
 The license of the font is included in the image.
