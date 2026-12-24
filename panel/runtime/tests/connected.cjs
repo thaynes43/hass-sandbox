@@ -1266,7 +1266,7 @@ async function checkRoomArrange({ page, id, home, slugs }) {
 
 /** Every sheet of Home and of the rooms, two more displays at the same address, and the ways to close a sheet. */
 async function checkSheets(display) {
-  const { origin, groups, slugs, page, id, home, audit, send } = display
+  const { origin, groups, slugs, page, id, home, audit, send, sockets } = display
   assert.equal((await page.goto(origin + '/')).status(), 200)
   await home()
   const detail = id('detail')
@@ -1360,6 +1360,17 @@ async function checkSheets(display) {
   await checkSharedAddress(display)
   await checkDismissal(display)
   await checkMargins(display)
+
+  // The page has kept its link all the way, and after some 90 sheets it still comes back from an outage.
+  assert.equal(sockets.length, 1)
+  const stale = id('stale-banner')
+  await stale.waitFor({ state: 'hidden' })
+  await send('outage')
+  await stale.waitFor()
+  await send('resume')
+  await stale.waitFor({ state: 'hidden' })
+  await id('group-weather').getByText('20°C', { exact: true }).waitFor()
+  assert.equal(sockets.length, 1)
   await audit()
 }
 
