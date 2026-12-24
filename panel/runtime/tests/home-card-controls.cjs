@@ -827,11 +827,13 @@ async function speaker(wall) {
     await card.locator('[data-testid="volume-slider"][aria-valuenow="25"][aria-disabled="false"]').waitFor()
     assert.equal(reads, 0, 'an untouched speaker card sends no request')
     // The first touch asks for the code that sends. Hold it back: the knob follows the finger all
-    // the same, and of two slides made meanwhile the last one is sent, exactly once.
+    // the same, and of two slides made meanwhile the last one is sent, exactly once. That code shares its
+    // file with views, whose styles do not load here: what acts must not wait for them, nor fail with them.
     let release
     const released = new Promise(resolve => { release = resolve })
     const held = []
     const hold = async route => {
+      if (route.request().resourceType() === 'stylesheet') return route.abort()
       if (route.request().resourceType() !== 'script') return route.fallback()
       held.push(route.request().url())
       await released

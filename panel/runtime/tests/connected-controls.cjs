@@ -894,14 +894,18 @@ async function check(browser, fixture, send) {
   }
 }
 
-/** The door and lock keys, on a clock that is moved on. `door all` runs every pattern at every pace. */
-async function keys(browser, { origin, controls: { wallAgent, garage, entries } }, send) {
+/**
+ * The door and lock keys, on a clock that is moved on: on the garage card, or in the room and on the lock.
+ * `door all` runs every pattern at every pace.
+ */
+const keys = card => async (browser, { origin, controls: { wallAgent, garage, entries } }, send) => {
   const wall = await display(browser, origin, wallAgent, false, true)
   try {
     const lock = entries.find(entry => entry.group === 'locks')
-    await lockRetry(wall, lock, send)
-    await garageStop(wall, garage, lock, send, process.argv[3] === 'all')
+    if (!card) await lockRetry(wall, lock, send)
+    const taps = await garageStop(wall, garage, lock, send, { card, all: process.argv[3] === 'all' })
     assert.deepEqual(wall.observed.diagnostics().errors, [])
+    console.log(`Door keys ${card ? 'on the garage card' : 'in the room, and the lock\'s'}: one Stop per confirmation on a door that reports every 0.5 s, at both sizes; every other question closes as before; ${taps} hammered taps through an arrival start nothing.`)
   } finally { await wall.context.close() }
 }
 
@@ -956,11 +960,11 @@ async function run() {
   // The gateway names a chime only with the Home card actions, which the other parts leave off.
   const ring = () => serve(bells, { PANEL_CARD_ACTIONS: '1' })
   if (process.argv[2] === 'chime') return ring()
-  // `door` runs the keys alone. The other part mostly waits, so the two run side by side.
+  // `door` runs the keys alone. The other part mostly waits, so they all run side by side.
   const whole = process.argv[2] !== 'door'
-  const parts = await Promise.allSettled((whole ? [check, keys] : [keys]).map(part => serve(part)))
+  const parts = await Promise.allSettled([...whole ? [check] : [], keys(true), keys(false)].map(part => serve(part)))
   const failed = parts.filter(part => part.status === 'rejected').map(part => part.reason)
-  if (failed.length) throw failed.length > 1 ? new AggregateError(failed, 'both parts failed') : failed[0]
+  if (failed.length) throw failed.length > 1 ? new AggregateError(failed, 'more than one part failed') : failed[0]
   if (!whole) return
   await ring()
   console.log('Intercepted Home sheets passed for Board, countdown, timer, notices, movies, calendar, lunch and music.')

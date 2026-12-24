@@ -316,6 +316,7 @@
     .school-pick[aria-pressed='true'] {
       background: var(--selected);
       color: var(--on-selected);
+      box-shadow: inset 0 0 0 2px var(--primary);
     }
 
     .school-dow {

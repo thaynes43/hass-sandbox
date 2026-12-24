@@ -244,6 +244,7 @@
     .agenda-day.today {
       background: var(--selected);
       color: var(--on-selected);
+      box-shadow: inset 0 0 0 2px var(--primary);
     }
 
     .agenda-dayhead {

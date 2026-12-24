@@ -337,7 +337,7 @@
   }
   .lunch-date[data-week='current'] { border-color: var(--line); }
   .lunch-date[aria-current] { border-color: var(--primary); }
-  .lunch-date[aria-pressed='true'] { background: var(--selected); color: var(--on-selected); }
+  .lunch-date[aria-pressed='true'] { background: var(--selected); color: var(--on-selected); box-shadow: inset 0 0 0 2px var(--primary); }
   .lunch-day { font-weight: 600; }
   .lunch-brief {
     display: -webkit-box; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere;
