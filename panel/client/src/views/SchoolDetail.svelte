@@ -1,7 +1,6 @@
 <script lang="ts">
-  import { cardEpoch, cardRequest, link } from '../core/card-actions.ts'
+  import { cardRequest, link } from '../core/card-actions.ts'
   import { sheetKeys } from '../core/first-read.ts'
-  import { session } from '../shell/runtime.ts'
   import Facts from './Facts.svelte'
   import LunchDetail from './LunchDetail.svelte'
   import Icon from '../shell/Icon.svelte'
@@ -14,13 +13,9 @@
 
   // Each session has settings of its own. Between two of them the menus stay, read only.
   const keys = import.meta.env.VITE_PANEL_CONTROLS === '1' ? sheetKeys(link) : undefined
-  const live = session.state
-  const granted = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && !!$keys && $live.epoch === $keys.epoch && cardEpoch() === $keys.epoch)
+  const granted = $derived((void $link, $keys && !$keys.over))
 
-  async function request(intent: LunchIntent): Promise<LunchAccess> {
-    if (!$keys || !granted || cardEpoch() !== $keys.epoch) throw new Error('unavailable')
-    return cardRequest<LunchAccess>('lunch', $keys.epoch, intent)
-  }
+  const request = (intent: LunchIntent) => cardRequest<LunchAccess>('lunch', $keys!.epoch, intent)
 
   // The chosen day survives refreshes and goes away with the sheet.
   let picked: Record<string, string> = $state.raw({})

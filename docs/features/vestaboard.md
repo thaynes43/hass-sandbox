@@ -33,6 +33,13 @@ Automation apps (calendar_clock, ai_art_generator, ...)
   └─ fire vestaboard_controller_command: update_next_fire_time     (notify controller of next scheduled fire)
        └─ vestaboard_controller_app handles push → board
 
+An idea for the AI (from the wall panel)
+  └─ ai_make, ai_stop, ai_keep_idea, ai_forget_idea through the same relay script and configuration app
+       └─ vestaboard_controller_app fires vb_auto_ai → AI app writes or draws
+            └─ AI app fires vestaboard_controller_command: ai_result, ai_desk
+                 └─ vestaboard_controller_app publishes ai_studio → the panel shows the result
+                      └─ push_frame when somebody sends it → board
+
 Card Preview button
   └─ preview_automation command (with automation_id)
        └─ vestaboard_controller_app fires vb_auto_generate → automation generates frame → board
@@ -40,7 +47,7 @@ Card Preview button
 
 All card-to-AppDaemon communication uses the relay script pattern — the card calls a HA script that fires an event, which AppDaemon listens for. This works for non-admin users.
 
-All automation-to-controller communication is also event-based. Automation apps fire `vestaboard_controller_command` events with commands such as `register_automation`, `push_automation_frame`, `deregister_automation`, `push_ai_art_preview_result`, and `update_next_fire_time`. The controller responds with per-automation events (`vb_auto_config`, `vb_auto_enabled`, `vb_auto_generate`) that include an `automation_id` field in the event data — each automation listens for these and filters by its own ID. This means automation apps can run in a different AppDaemon instance than the controller — no AppDaemon `dependencies:` entries or `get_app()` calls are needed.
+All automation-to-controller communication is also event-based. Automation apps fire `vestaboard_controller_command` events with commands such as `register_automation`, `push_automation_frame`, `deregister_automation`, `push_ai_art_preview_result`, `ai_result`, `ai_desk`, and `update_next_fire_time`. The controller responds with per-automation events (`vb_auto_config`, `vb_auto_enabled`, `vb_auto_generate`, `vb_auto_ai`) that include an `automation_id` field in the event data — each automation listens for these and filters by its own ID. This means automation apps can run in a different AppDaemon instance than the controller — no AppDaemon `dependencies:` entries or `get_app()` calls are needed.
 
 ## Frame queue
 

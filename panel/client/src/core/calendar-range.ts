@@ -105,6 +105,27 @@ export function cellRows(events: readonly Choice[], limit: number): [Choice, num
   return events.slice(0, limit).map(choice => [choice, long.includes(choice) ? 2 : 1])
 }
 
+/**
+ * The days from Home with what the calendar's own answer says of their events: the place, the notes and what
+ * may be done with them. Home knows none of that. An event that the answer does not have stays as Home sent it.
+ */
+export function known(week: Page, own: Page): Page {
+  return {
+    ...week, calendars: week.calendars.map((calendar) => {
+      const real = own.calendars.find(({ source }) => source === calendar.source)
+      const rest = [...real?.events ?? []]
+      return {
+        ...calendar, ...real, available: calendar.available, events: calendar.events.map((event) => {
+          // Each one once: two events can have the same name and time. Home cuts a long name.
+          const at = rest.findIndex(({ title, start, end }) =>
+            title.slice(0, 100) === event.title.slice(0, 100) && start === event.start && end === event.end)
+          return at < 0 ? event : rest.splice(at, 1)[0]
+        }),
+      }
+    }),
+  }
+}
+
 /** The days with their events, without those of the calendars that this display hides. */
 export function daysOf(page: Page, hidden: readonly string[]) {
   return page.days.map(day => ({

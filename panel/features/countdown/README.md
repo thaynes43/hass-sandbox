@@ -52,7 +52,7 @@ The same run draws made-up titles over a picture at the size of the Home card
 on both displays and of the editor's preview. A title, its second line and the
 time stand where the wall card puts them. If they would leave the card, they
 move in just as far as they must, and a title with too many lines gets smaller
-letters. The time also stays above the dots at the bottom of the Home card.
+letters. Both stay above the dots at the bottom of the Home card.
 
 The comparison is limited to accepted, normalized editor inputs. The editor
 trims titles. A raw AppDaemon call could preserve surrounding whitespace or

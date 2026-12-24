@@ -1,13 +1,14 @@
 import type { ReadOnlySessionState, SessionState } from './session.ts'
+import { quiet } from './opening.ts'
 import type { Readable } from './store.ts'
 
 /**
- * What a sheet says in place of keys that wait for their first answer: nothing yet, that it takes long,
- * that it failed and is asked again, or that this display does not get them.
+ * What a sheet says in place of keys that wait for their first answer: that it waits, once that takes long
+ * (core/opening.ts), that it asks again for a person, that it failed, or that this display does not get them.
  */
-export type Waiting = '' | 'late' | 'lost' | 'no'
+export type Waiting = '' | 'again' | 'lost' | 'no'
 
-/** The gateway's answers to a display that may not, and for a card it does not have. Asking again changes neither. */
+/** The gateway's answers to a display that may not, and for a card it does not have. */
 const NO: readonly unknown[] = [403, 404, 422]
 
 /**
@@ -17,9 +18,11 @@ const NO: readonly unknown[] = [403, 404, 422]
  * It asks again after about 2, 4, 8 and 16 seconds, and then every half minute.
  *
  * `read` fails with an Error. Its `cause` is the status of the gateway's answer, if there was one.
- * `back`: the connection has just returned, so nobody has touched anything and the read can wait a moment.
+ * `back`: the connection has just returned, or something else, so nobody has touched anything and the read can wait a moment.
+ * `had`: an earlier session had its answer. A clear no ends the asking, but not then: the sheet still holds what it got,
+ * and maybe a draft, so that is said and asked again like any other failure.
  */
-export function firstRead(read: () => Promise<unknown>, tell: (waiting: Waiting) => void, back = false) {
+export function firstRead(read: () => Promise<unknown>, tell: (waiting: Waiting) => void, back = false, had = false) {
   let waiting: Waiting = ''
   let busy = false
   let done = false
@@ -38,11 +41,9 @@ export function firstRead(read: () => Promise<unknown>, tell: (waiting: Waiting)
     busy = true
     clearTimeout(timer)
     // Once a failure is on the sheet it stays there until an answer comes, so the words do not flicker.
-    const late = waiting ? undefined : setTimeout(() => say('late'), 2000)
     const error = await read().then(() => null, (cause: Error) => cause)
-    clearTimeout(late)
     busy = false
-    if (error && !NO.includes(error.cause)) {
+    if (error && (had || !NO.includes(error.cause))) {
       say('lost')
       later(wait)
       wait = Math.min(wait * 2 + 1000, 29_000)
@@ -51,14 +52,16 @@ export function firstRead(read: () => Promise<unknown>, tell: (waiting: Waiting)
       done = true
     }
   }
-  if (back) later(0)
-  else void ask()
+  if (back) {
+    quiet()
+    later(0)
+  } else void ask()
 
   return {
     /** For a person who does not want to wait. It says at once that it is asking. */
     again(): void {
       if (busy) return
-      say('late')
+      say('again')
       void ask()
     },
     /** Says nothing more and asks nothing more, also when an answer is still on its way. */
@@ -75,6 +78,23 @@ export interface Keys {
   readonly epoch: number
   /** The sheet was open before this session. */
   readonly back: boolean
+  /** The first read was answered, in this session or in one before it. A display that only looks forgets that. */
+  had?: boolean
+  /** The session has ended, or the sheet is closed. Read it together with the state of the link, which tells of it. */
+  over?: true
+}
+
+/**
+ * An answer, for as long as its session is there. After that nothing comes any more, neither the answer nor a failure,
+ * and what waited for it ends there: a session that is over is refused everything. The first read of the next one
+ * tells what became of a change.
+ */
+export async function within<T>(keys: Keys | undefined, answer: Promise<T>): Promise<T> {
+  try {
+    return await answer
+  } finally {
+    if (!keys || keys.over) await new Promise(() => {})
+  }
 }
 
 /**
@@ -92,22 +112,24 @@ export function sheetKeys(link: Readable<ReadOnlySessionState | SessionState>, c
   return {
     subscribe(run) {
       let keys: Keys | undefined
-      let away = true
       let opening = true
       const stop = link.subscribe(state => {
         const last = keys
         const { epoch } = state
-        if (state.phase !== 'live' || !state.available || state.stale || state.denied || epoch === null
-          || state.viewId !== 'home' || state.requestedViewId !== 'home') away = true
-        else {
+        const gone = state.phase !== 'live' || !state.available || state.stale || state.denied || epoch === null
+          || state.viewId !== 'home' || state.requestedViewId !== 'home'
+        if (!gone) {
           if (!('grants' in state && state.grants?.length && (!card || state.cards?.includes(card)))) keys = undefined
-          else if (away || keys?.epoch !== epoch) keys = { epoch, back: !opening }
-          away = false
+          else if (keys?.epoch !== epoch || keys.over) keys = { epoch, back: !opening, had: keys?.had }
         }
+        if (last && (gone || keys !== last)) last.over = true
         if (opening || keys !== last) run(keys)
       })
       opening = false
-      return stop
+      return () => {
+        if (keys) keys.over = true
+        stop()
+      }
     },
   }
 }

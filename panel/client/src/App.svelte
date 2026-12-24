@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte'
-  import { dropEarly, opening } from './core/opening.ts'
+  import { dropEarly, opening, quiet } from './core/opening.ts'
   import { hrefFor } from './core/router.ts'
   import { bannerText, paneKind, paneText, showsReadings, staleNotice } from './core/status.ts'
   import { dressed } from './core/theme.ts'
@@ -52,6 +52,12 @@
 
   // The second tap of a double tap must not close what the first one opened.
   $effect(() => opening(popup))
+
+  // Some views open without a press: at the start, after a hold, and Home by itself.
+  $effect.pre(() => {
+    void [$route, $detail, $themeOpen]
+    quiet()
+  })
 
   const dateFormat = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' })
 
@@ -236,8 +242,11 @@
         <Theme onclose={shutTheme} />
       {:else}
         <section id="theme" class="detail theme" role="status">
-          <button type="button" class="chip" onclick={shutTheme}>Back</button>
-          {themeFailed ? 'Theme unavailable. Close and try again.' : 'Loading themes…'}
+          <div class="line">
+            <button type="button" class="chip" onclick={shutTheme}><Icon name="back" />Back</button>
+            <h1 class="grow ell">Theme</h1>
+          </div>
+          {#if themeFailed}Theme unavailable. Close and try again.{:else}<span class="wait">Loading themes…</span>{/if}
         </section>
       {/if}
     {/if}

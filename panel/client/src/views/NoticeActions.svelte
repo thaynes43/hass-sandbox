@@ -16,7 +16,7 @@
     ondismissed: () => void
   } = $props()
 
-  const { epoch, back } = untrack(() => keys)
+  const { epoch } = untrack(() => keys)
   let view = $state.raw(OFF)
   const { press, move, cancel, keyPress, invoke } = devicePress()
   const control = noticeControl(
@@ -75,7 +75,7 @@
     {/if}
   </div>
 {:else}
-  <FirstRead what="notice buttons" read={control.open} {back} />
+  <FirstRead what="notice buttons" read={control.open} {keys} />
 {/if}
 
 <style>

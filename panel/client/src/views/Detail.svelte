@@ -6,6 +6,7 @@
   import BoardFrame from './BoardFrame.svelte'
   import FactCard from './FactCard.svelte'
   import History from './History.svelte'
+  import { sheetKeys } from '../core/first-read.ts'
   import { useTimerBoard } from '../core/timer-view.ts'
   import Icon from '../shell/Icon.svelte'
   import Lost from '../shell/Lost.svelte'
@@ -119,9 +120,6 @@
   // Generic readings remain visible when a binding supplies status but no media source.
   const cameras = $derived(homeGroup === 'cameras' ? cameraEntries(entries) : [])
   const cctv = $derived(homeGroup === 'cameras' && cameras.length > 0)
-  // Bind to the opening epoch, even if a new snapshot arrives during import. Only the camera wall
-  // and the garage follow the live one, so their picture comes back by itself after a lost connection.
-  const epoch = $live.epoch
   // A sheet with a layout of its own stays empty while its file is on the way: the plain text cards would flash up
   // and be replaced. They come if the file takes a second, and at once where that layout does not apply.
   let coming = $state.raw(true)
@@ -146,7 +144,8 @@
   let photoEditorVisible = $state.raw(false)
   // A display with controls waits for the editor's answer, so the sheet does not change its layout once it is open.
   let photoAsking = $state.raw(false)
-  const photoLive = $derived(homeGroup === 'photos' && !!epoch && epoch === $live.epoch && $live.available && !$live.stale && !$live.denied && $live.phase === 'live')
+  // Each session has keys of its own. What is typed in the editor outlives them.
+  const photoKeys = import.meta.env.VITE_PANEL_CONTROLS === '1' ? sheetKeys(live) : undefined
   let PhotoSettings = $state.raw<typeof import('./PhotoSettings.svelte').default>()
   let MovieDetail = $state.raw<typeof import('./MovieDetail.svelte').default>()
   // What the room sheets have below a device: here it takes the place of a card that fills its sheet.
@@ -193,12 +192,12 @@
   <!-- One sheet holds Timers and Countdown in turn. A fault in one is not a fault in the other. -->
   {#key homeGroup}
   <svelte:boundary onerror={onContentFault}>
-  {#if PhotoSettings && photoLive && epoch}
-    <PhotoSettings {entries} {epoch} visible={photoEditorVisible} show={value => { photoEditorVisible = value; photoAsking = false }} />
+  {#if PhotoSettings && $photoKeys}
+    <PhotoSettings {entries} keys={$photoKeys} visible={photoEditorVisible} show={value => { photoEditorVisible = value; photoAsking = false }} />
   {/if}
   {#if device && instrument}
     <div class="device-sheet" data-testid="detail-{entries[0].key}">
-      {@render device(entries[0])}
+      <div>{@render device(entries[0])}</div>
     </div>
   {:else if past && followable.length}
     <div class="sheets" data-testid="detail-history">
@@ -211,18 +210,12 @@
   {:else if BoardDetail && board && !$detail?.boardInfo}
     <BoardDetail frame={board.boardFrame} note={boardNote(board)} now={$now} raw={$live.model?.[board.key]} offline={!!bannerText($live)}
       more={() => $detail && detail.set({ ...$detail, boardInfo: true })} />
-  {:else if board && !lost && !$detail?.boardInfo}
-    <p class="muted wait" role="status">Opening the board…</p>
   {:else if homeGroup === 'movies' && MovieDetail}
     <MovieDetail {entries} now={$now} initial={$detail?.movie} />
-  {:else if homeGroup === 'movies' && !lost}
-    <p class="muted wait" role="status">Loading titles…</p>
   {:else if (homeGroup === 'garage' || homeGroup === 'locks') && AccessDetail}
     <AccessDetail {entries} now={$now} group={homeGroup} epoch={$live.epoch} />
   {:else if cctv && CameraDetail}
     <CameraDetail entries={cameras} epoch={$live.epoch} demand={cameraDemand(cameras, $live, $live.epoch, !$themeOpen)} />
-  {:else if cctv && !lost}
-    <p role="status">Opening cameras…</p>
   {:else if homeGroup === 'climate' && ClimateDetail}
     <ClimateDetail {entries} now={$now} stale={!!bannerText($live)} />
   {:else if homeGroup === 'countdown' && CountdownDetail}
@@ -237,8 +230,10 @@
     <HealthDetail {entries} now={$now} />
   {:else if (homeGroup === 'lunch' || homeGroup === 'schedule') && SchoolDetail}
     <SchoolDetail {entries} now={$now} />
-  {:else if photoAsking && photoLive}
-    <p class="muted wait" role="status">Opening photos…</p>
+  {:else if photoAsking && $photoKeys}
+    <!-- The photo is there half a second after a word would come, so nothing is said. -->
+  {:else if !lost && (cctv || homeGroup === 'movies' || board && !$detail?.boardInfo)}
+    <p class="muted wait" role="status">Opening {title}…</p>
   {:else if lost && own}
     <Lost label={title ?? ''} lost={true} to={$route.label} back={() => detail.set(null)} />
   {:else if !photoEditorVisible && !(coming && own)}
@@ -268,7 +263,6 @@
   /* Shared by every card detail and room sheet. Home never matches these, so they load here. */
   :global {
     .agenda-days,
-    .banks,
     .sheets {
       display: grid;
       flex: 1;
@@ -336,13 +330,16 @@
       display: none;
     }
 
-    /* One device: a centred card as tall as its controls, over the room it belongs to. */
+    /* One device: a centred card as tall as its controls, over the room it belongs to. With a long list opened or closed
+     * it stands where KeyRows says, so that the line under the finger stays there. The viewer has no such lists. */
     .frame main .room > .detail.compact:not(.cctv) {
+      --top: initial;
+      --end: 0px;
       inset: 0;
       width: min(720px, 100% - 2 * var(--inset));
       height: fit-content;
-      max-height: calc(100% - 2 * var(--sheet-edge));
-      margin: auto;
+      max-height: calc(100% - var(--sheet-edge) - var(--top, var(--sheet-edge)));
+      margin: var(--top, auto) auto auto;
       border-radius: calc(var(--card) + 4px);
     }
 
@@ -351,21 +348,13 @@
 
     .compact > .line > .muted { max-width: 34%; }
 
-    /* A room loads this file too, for its own Close. */
-    .chip.close {
-      flex: none;
-      align-self: flex-start;
-      padding-inline: 16px;
-      gap: 7px;
-      font: 500 clamp(16px, 1.7vh, 19px)/1.2 var(--font);
-    }
-
-    .chip.close svg { width: 22px; height: 22px; }
-
     .detail .clamp2 { overflow: visible; overflow-wrap: anywhere; -webkit-line-clamp: unset; line-clamp: unset; }
 
-    .device-sheet { overflow-y: auto; min-height: 0; }
-    .device-sheet > .card { margin: 12px; font: var(--detail); }
+    .device-sheet { flex: auto; overflow-y: auto; min-height: 0; }
+    /* Only an open list can make it shorter than its content. The device may take that list away. */
+    .device-sheet > div { display: flow-root; margin-bottom: max(0px, var(--end)); }
+    .device-sheet > div:has([aria-expanded='true']) { margin-bottom: var(--end); }
+    .device-sheet > div > .card { margin: 12px; font: var(--detail); }
 
     .sheet-handle {
       display: flex;

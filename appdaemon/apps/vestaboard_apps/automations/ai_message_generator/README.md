@@ -47,7 +47,7 @@ If OpenAI answers 400, 403 or 404 (it does not know the model, or does not take 
 
 ### Cost
 
-`daily_limit` and `daily_limit_by_itself` count paid requests of one day, for people and for the schedule. They are separate in number: what the schedule makes takes nothing from the requests that people have. The money of the day is shared. On a normal day both schedules together spend about 20 cents of it. Only on a day when most requests end in a timeout, which counts at its longest, could they spend most of it. While the board sleeps, the schedule makes nothing. A request that OpenAI refuses (an HTTP error) is not counted. A timeout is, because nobody knows whether it was billed.
+`daily_limit` and `daily_limit_by_itself` count paid requests of one day, for people and for the schedule. They are separate in number: what the schedule makes takes nothing from the requests that people have. The money of the day is shared. On a normal day both schedules together spend at most about 20 cents of it. Only on a day when most requests end in a timeout, which counts at its longest, could they spend most of it. While the board sleeps, the schedule makes nothing. A request that OpenAI refuses (an HTTP error) is not counted. A timeout is, because nobody knows whether it was billed.
 
 Money has two limits of its own (`vestaboard_apps/_shared/ai_spending.py`). Both are worked out from the tokens that OpenAI reports and the prices in `providers/ai_providers/prices.py`:
 
@@ -173,7 +173,7 @@ message_generated_by_ai:
 
 `appdaemon/tests/integration-tests/vestaboard_ai_comparison.py` asks several models for the same twelve messages and pictures, and writes one page with the results side by side, how many of them were usable, the cost and the time. It is paid, so it is off unless `RUN_VESTABOARD_AI_COMPARISON=1`, and it stops at a dollar limit.
 
-It ran once, on 24 December 2026, with three models for twelve topics. All of them wrote messages that fit. **gpt-6.2-sol low** (0.31 cents, 3 s) was chosen because it wrote the best ones. gpt-6.1-terra low (0.18 cents, 4 s) quoted one film slightly wrong, and gpt-6-luna low (0.03 cents, 4 s) was plainer.
+It ran once, on 24 December 2026, with three models for twelve topics. All their messages fit. For a swear word, gpt-6.2-sol and gpt-6.1-terra refused, as they should, and gpt-6-luna wrote something harmless. **gpt-6.2-sol low** (0.31 cents, 3 s) was chosen because it wrote the best ones. gpt-6.1-terra low (0.18 cents, 4 s) quoted one film slightly wrong, and gpt-6-luna low (0.03 cents, 4 s) was plainer.
 
 ## Upstream/downstream dependencies
 

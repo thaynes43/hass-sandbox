@@ -200,14 +200,14 @@
   /* States: a pine tick, an amber warning, a vermilion fault that is never the cranberry of the cards. */
   --ok: light-dark(#14462f, #9fdcaa);
   --caution: light-dark(#c26a00, #fbc837);
-  --critical: light-dark(#cf513c, #f26847);
+  --critical: light-dark(#c4462f, #f5785b);
   --unknown: light-dark(#7d827f, #868f88);
   /* A fault is strong vermilion with white words in both modes, and fills every faulted tile whole. */
   --error: #b3321c;
   --on-error: #fff3ec;
   --faults: solid;
   --heads: band;
-  --lit: light-dark(#8a5d00, #ffd08a);
+  --lit: light-dark(#7a5200, #ffd08a);
   --glow: light-dark(#f2c14e, #ffb547);
   /* A ringing timer is bright gold tied with cranberry. */
   --alarm: light-dark(#f6c445, #f2ae35);
@@ -447,8 +447,7 @@ main.theming > :not(.theme) {
 .banner,
 .chip,
 .head,
-.reading,
-.unit {
+.reading {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -743,12 +742,6 @@ main.theming > :not(.theme) {
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-
-.unit {
-  width: 100%;
-  min-height: var(--tap);
-  padding: 6px 0;
 }
 
 .detail {

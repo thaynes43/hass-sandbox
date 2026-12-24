@@ -22,7 +22,6 @@ import {
   type Entry,
   type EntryCache,
 } from '../src/core/view-model.ts'
-import { ROOM_GROUPS } from '../src/core/room-sections.ts'
 import { sheetReading } from '../src/core/sheet-words.ts'
 import { MockNet, read } from './helpers.ts'
 import { HOME_GROUP_IDS } from './home-groups.ts'
@@ -124,7 +123,7 @@ test('a diff keeps the parsed entries it did not touch, and a dense view keeps e
   const cache: EntryCache = new WeakMap()
   const model: Record<string, unknown> = {}
   for (let index = 1; index <= 48; index += 1) {
-    model[`item_${String(index).padStart(3, '0')}`] = raw({ label: `Item ${index}`, group: ROOM_GROUPS[index % 9][0] })
+    model[`item_${String(index).padStart(3, '0')}`] = raw({ label: `Item ${index}`, group: ['lights', 'switches', 'climate', 'sensors', 'covers', 'media', 'doors', 'fans', 'scenes'][index % 9] })
   }
   const before = readView('rooms/primary', model, cache)
   assert.equal(before.entries.length, 48)
@@ -801,7 +800,7 @@ test('the room view keeps its title and total, puts the status between them and 
   assert.match(head, /rows\.length === 1/)
   assert.match(room, /roomGlance\(facts\)/)
   assert.match(room, /roomSections\(sections, preference\)/)
-  assert.match(room, /<RoomBank \{section\}/)
+  assert.match(room, /<RoomBank \{plan\}/)
 })
 
 // The production client holds no stand-in data source

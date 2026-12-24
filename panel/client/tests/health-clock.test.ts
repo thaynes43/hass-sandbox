@@ -19,6 +19,9 @@ registerHooks({
   },
 })
 
+// core/opening.ts hides the words that say something waits with a class on the page.
+Object.assign(globalThis, { document: { body: { classList: { toggle() {} } } } })
+
 test('a repair counts down by the second in an open Health sheet, and Home keeps its own pace', async () => {
   mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 })
   const { detail, now, session, startRuntime, version } = await import('../src/shell/runtime.ts')
