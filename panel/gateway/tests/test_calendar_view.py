@@ -97,11 +97,12 @@ async def test_viewer_and_wall_get_the_same_minimal_page_only_on_the_read_route(
     async with calendars(monkeypatch, fetcher) as r:
         _, guest = await r.display_epoch(READER)
         _, wall = await r.display_epoch()
-        for ip, epoch, raw in ((READER, guest, request()), (FIRST, wall, request(**MONTH))):
+        for ip, epoch, raw in ((READER, guest, request()), (READER, guest, request(**MONTH)), (FIRST, wall, request(**MONTH))):
             reply = await r.request(epoch, address=ip, path=PATH, raw=raw)
             assert reply.json() == {**MONTH, "today": "2026-03-31", "calendars": [
                 {"source": key, "label": label, "available": True, "create": False, "revision": None, "events": [{
-                    **SLOT, "title": "Lunch", "recurring": True, "repeat": "", "location": "", "notes": "",
+                    **SLOT, "title": "Lunch", "day": "Sun, Mar 8, 2026", "when": "All day", "times": ["", ""],
+                        "rank": 2 if key == "maintenance" else 0, "recurring": True, "repeat": "", "location": "", "notes": "",
                     "revision": None, "edit": False, "remove": False,
                 }]} for key, (label, _) in SOURCES.items()
             ]}
@@ -122,7 +123,7 @@ async def test_viewer_and_wall_get_the_same_minimal_page_only_on_the_read_route(
 
 @async_test
 async def test_month_display_separators_never_make_a_hidden_title_actionable(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Unique IDs and a normal, editable event prove that the title policy is the only restriction.
+    # Unique IDs and normal, editable events prove that the title policy is the only restriction.
     rows = [
         rest_event({**SAVED, "uid": f"event-{index}", "summary": title})
         for index, title in enumerate((SERVICE_TITLE, *UNSAFE_SERVICE_TITLES))
@@ -138,11 +139,12 @@ async def test_month_display_separators_never_make_a_hidden_title_actionable(mon
             events = reply.json()["calendars"][0]["events"]
             expected = [SERVICE_DISPLAY] + [""] * len(UNSAFE_SERVICE_TITLES) + ["Lunch"]
             assert [event["title"] for event in events] == expected
-            for event in events[:-1]:
+            for event in events[1:-1]:
                 assert event["revision"] is None and not event["edit"] and not event["remove"]
-            normal = events[-1]
-            assert normal["edit"] is can_write
-            assert normal["remove"] is can_write
+            # A title whose separators only look different is written back as it was, so it can be changed.
+            for event in (events[0], events[-1]):
+                assert event["edit"] is can_write
+                assert event["remove"] is can_write
         assert not r.ha.service_calls
 
 
@@ -223,9 +225,9 @@ async def test_a_change_that_waits_on_one_wall_leaves_the_calendar_open_on_the_o
         assert (await r.request(other, address=SECOND, raw=add)).status_code == 429
         r.ha.hold_acks = False
         r.ha.release_acks()
-        assert (await waiting).json() == {"confirmed": False}
+        assert (await waiting).json()["confirmed"] is False
         # The other wall asks for the same event. It is looked for, not sent.
-        assert (await r.request(other, address=SECOND, raw=add)).json() == {"confirmed": False}
+        assert (await r.request(other, address=SECOND, raw=add)).json()["confirmed"] is False
         assert len(r.ha.service_calls) == 1
 
         # A wall that closes the calendar and opens it again reads while its old request still ends.

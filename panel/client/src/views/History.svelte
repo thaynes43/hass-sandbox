@@ -1,78 +1,115 @@
 <script lang="ts">
   import type { Entry } from '../core/view-model.ts'
-  import { amount, graphed, loadHistory, trace, type History, type Hours } from '../core/room-history.ts'
   import { foreground, session } from '../shell/runtime.ts'
+  import BoardFrame from './BoardFrame.svelte'
 
-  // Recent readings of one room sensor. It reads when it is shown and then every five minutes.
-  // `plain` draws the line only, for a tile that says the rest.
-  let { entry, hours, plain }: { entry: Entry; hours: Hours; plain?: boolean } = $props()
+  // What one device did in the last 24 hours. The gateway sends it drawn and worded, so this only shows it.
+  // For a display that only looks it has measured values alone. Of anything else nothing shows here.
+  // `plain` is the line of the last three, for a tile that says the rest and gives it its place. `title` heads one of several.
+  // `few` is for a sheet that stands in the middle: it has its height before the answer, so nothing moves.
+  let { entry, few, plain, title }: { entry: Entry; few?: boolean; plain?: boolean; title?: string } = $props()
 
+  interface Picture {
+    note: string; line?: string[]; bars?: [left: number, width: number, fill: string, word: string, ink: string][]
+    marks?: [place: number, hour: string][]; points?: [end: number, text: string][]; rows?: [fill: string, word: string, when: string][]
+  }
   const live = session.state
-  const epoch = $derived($live.phase === 'live' && $live.available && !$live.stale && !$live.denied && $live.requestedViewId === $live.viewId ? $live.epoch : null)
-  const key = $derived(entry.key)
-  let history = $state.raw<History | null>()
-  const end = (from: History) => (from.start + from.step * from.values.length) * 1000
+  const epoch = $derived($live.phase === 'live' && $live.requestedViewId === $live.viewId ? $live.epoch : null)
+  const path = $derived(`./assets/room-history/${entry.key}/${plain ? 3 : 24}`)
+  // A change is read at once. A number changes all the time and waits for the next minute.
+  const told = $derived(!entry.attributes.unit_of_measurement)
+  const word = $derived(told && `${entry.state} ${entry.attributes.hvac_action}`)
+  let picture = $state.raw<Picture | null>()
+  let shown = ''
 
   $effect(() => {
-    const [asked, period, at] = [key, hours, epoch]
-    if (!$foreground || at === null) return
+    void word
+    const asked = path
+    const headers = { 'X-Panel-Epoch': String(epoch) }
+    if (!$foreground || !epoch) return
+    if (shown !== asked) picture = undefined
+    shown = asked
     const stop = new globalThis.AbortController()
-    let timer: ReturnType<typeof setTimeout>
-    async function load() {
-      const found = await loadHistory(asked, period, Number(at), stop.signal)
-      if (stop.signal.aborted) return
-      // A failed read keeps the last line for a while, and never passes an old one off as recent.
-      if (found || !history || Date.now() - end(history) > 1_200_000) history = found
-      timer = found ? setTimeout(load, 300_000) : setTimeout(load, 60_000)
-    }
+    const load = () => fetch(asked, { headers, signal: stop.signal }).then(reply => reply.status === 404 ? null : reply.json()).catch(() => {
+      // The last picture stays, and says that it is not the latest.
+      return { ...picture, note: 'The history did not load. The panel tries again in a minute.' }
+    }).then(found => { if (!stop.signal.aborted) picture = found })
     void load()
-    return () => { stop.abort(); clearTimeout(timer) }
+    const timer = globalThis.setInterval(load, 60_000)
+    return () => { stop.abort(); globalThis.clearInterval(timer) }
   })
 
-  const drawn = $derived(history && trace(history, graphed(entry)))
-  let touched = $state.raw<number | null>(null)
-  const point = $derived(history && touched !== null ? history.values[touched] ?? null : null)
-  const clock = (index: number) => history ? new Date((history.start + history.step * (index + .5)) * 1000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : ''
+  let more = $state.raw(0)
+  const count = $derived(more + (few ? 3 : 12))
+  let touched = $state.raw(-1)
+  let rest: ReturnType<typeof setTimeout>
+  // It stays long enough to be read.
   function touch(event: globalThis.PointerEvent & { currentTarget: globalThis.Element }) {
-    if (!history || plain) return
-    const box = event.currentTarget.getBoundingClientRect()
-    touched = Math.max(0, Math.min(history.values.length - 1, Math.round((event.clientX - box.left) / box.width * (history.values.length - 1))))
+    touched = event.offsetX / event.currentTarget.clientWidth * 100
+    clearTimeout(rest)
+    rest = setTimeout(() => { touched = -1 }, 8000)
   }
-  const leave = () => { touched = null }
+  // Of a thermostat a display that only looks gets the temperature alone. An empty bar would say that it rested all day.
+  const barred = $derived(told && (entry.kind !== 'climate' || !!picture?.bars?.length || 'grants' in $live && Array.isArray($live.grants) && $live.grants.length > 0))
+  const reading = $derived(touched < 0 ? undefined : picture?.points?.find(([end]) => touched < end)?.[1])
 </script>
 
-<figure class:plain data-testid="history-{entry.key}">
-  {#if drawn && history}
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="plot" onpointerdown={touch} onpointermove={event => { if (event.pressure || event.pointerType === 'mouse') touch(event) }} onpointerup={leave} onpointercancel={leave} onpointerleave={leave}>
-      <svg viewBox="0 0 300 100" preserveAspectRatio="none" role="img"
-        aria-label={`${entry.label}, last ${hours} hours: low ${amount(drawn.low, entry)}, high ${amount(drawn.high, entry)}`}>
-        <path class="area" d={drawn.area} /><path class="line" d={drawn.line} />
-      </svg>
-      {#if point !== null && touched !== null}<i style:left={`${touched / (history.values.length - 1) * 100}%`}></i>{/if}
-    </div>
-    {#if !plain}
-      <figcaption>
-        {#if touched !== null}<b>{clock(touched)}</b><b>{point === null ? 'No reading' : amount(point, entry)}</b>
-        {:else}<span>{hours} hours ago</span><span>Low {amount(drawn.low, entry)} · High {amount(drawn.high, entry)}</span><span>Now</span>{/if}
-      </figcaption>
-    {/if}
-  {:else if history === null}
-    <figcaption class="none">No readings for the last {hours} hours</figcaption>
+{#snippet drawing()}
+  <svg viewBox="0 0 300 100" preserveAspectRatio="none" aria-hidden="true"><path class="area" d={picture?.line?.[0]} /><path d={picture?.line?.[1]} /><path class="aim" d={picture?.line?.[2]} /></svg>
+{/snippet}
+
+{#if few ? picture !== null : picture}
+  {#if plain}
+    <div class="plain muted" data-testid="history-{entry.key}">{#if picture?.line}{@render drawing()}{:else}{picture?.note}{/if}</div>
+  {:else}
+    <section class="history card muted line" data-testid="history-{entry.key}">
+      <h2>{title ?? 'Last 24 hours'}</h2>
+      <p role="status">{reading ?? picture?.note ?? 'Loading…'}</p>
+      {#if picture?.rows && picture.rows.length > count}<button type="button" class="chip" class:last={!few} onclick={() => { more += 48 }}>Earlier changes</button>{/if}
+      {#if few || picture?.marks}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="field" data-sheet-no-drag onpointerdown={touch} onpointermove={touch}>
+          {#if picture?.line || few && (!told || entry.kind === 'climate')}{@render drawing()}{/if}
+          {#if barred && (few || picture?.bars?.length)}<div class="bar">{#each picture?.bars as [left, width, fill, word, ink], at (at)}<span style:left="{left}%" style:width="{width}%" style:background="{fill}" style:color="{ink}">{word}</span>{/each}</div>{/if}
+          {#each picture?.marks as [place, hour] (place)}<span class="mark" style:left="{place}%">{hour}</span>{/each}
+          {#if reading}<span class="finger" style:left="{touched}%"></span>{/if}
+        </div>
+      {/if}
+      {#if barred}
+        <div class="log" class:few>
+          {#each picture?.rows?.slice(0, count) as [fill, word, when], at (at)}
+            <p class="row">{#if word[131]}<BoardFrame frame={word} />{:else}{#if fill}<span class="dot" style:background="{fill}"></span>{/if}<span class="grow">{word}</span>{/if}{when}</p>
+          {/each}
+        </div>
+      {/if}
+    </section>
   {/if}
-</figure>
+{/if}
 
 <style>
-  figure { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; margin: 0; }
-  .plot { position: relative; height: 170px; touch-action: pan-y; }
-  .plain, .plain > .plot { flex: 1; height: auto; min-height: 0; }
-  svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-  path { fill: none; }
-  .line { stroke: var(--primary); stroke-width: 2.5px; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-  .area { stroke: none; fill: color-mix(in srgb, var(--primary) 16%, transparent); }
-  i { position: absolute; inset: 0 auto 0 0; width: 2px; margin-left: -1px; background: var(--muted); pointer-events: none; }
-  figcaption { display: flex; justify-content: space-between; gap: 12px; min-height: 24px; color: var(--muted); font: 400 17px/24px var(--font); }
-  figcaption b { color: var(--ink); font-weight: 500; }
-  .none { margin: auto 0; }
-  @media (max-height: 780px) { .plot { height: 130px; } figcaption { font-size: 16px; } }
+  /* It keeps all its rows: the page around it scrolls. */
+  .history { flex-wrap: wrap; row-gap: 12px; min-height: auto; font: var(--detail); }
+  h2 { font: var(--label); }
+  h2, [role='status'], .grow { color: var(--ink); }
+  [role='status'] { flex: 1; min-height: var(--tap); align-content: center; }
+  .chip { background: var(--high); }
+  .last { order: 1; }
+  .field, .log, svg { width: 100%; }
+  .field { position: relative; padding-bottom: 34px; touch-action: pan-y; }
+  .field > * { pointer-events: none; }
+  svg { display: block; height: clamp(130px, 26vh, 300px); overflow: visible; stroke: var(--primary); stroke-width: 2.5px; }
+  path { vector-effect: non-scaling-stroke; }
+  .area { fill: var(--primary); stroke: none; opacity: 0.16; }
+  .aim { stroke: var(--muted); stroke-dasharray: 2 7; }
+  .bar { position: relative; height: 48px; margin-top: 10px; overflow: hidden; border-radius: var(--inner); background: var(--high); }
+  .bar > *, .mark, .finger { position: absolute; bottom: 0; white-space: nowrap; }
+  /* A moment of motion stays visible: a day is wider than any screen. */
+  .bar > * { top: 0; min-width: 2px; overflow: hidden; align-content: center; text-indent: 8px; }
+  .mark { translate: -50%; }
+  .finger { top: 0; bottom: 28px; width: 2px; background: var(--ink); }
+  .log { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 0 36px; align-content: start; }
+  .few { min-height: 135px; }
+  .row { min-height: 44px; border-bottom: 1px solid var(--line); }
+  .dot { width: 14px; height: 14px; border-radius: 50%; }
+  .log :global(.vb) { flex: 1; max-width: 210px; margin-block: 10px; }
 </style>

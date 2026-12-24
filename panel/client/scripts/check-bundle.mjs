@@ -20,16 +20,18 @@ const startedBy = {
   ...Object.fromEntries([
     'sheet', 'day', 'status', 'media', 'board', 'src/views/BoardDetail.svelte', 'src/views/BoardStudio.svelte',
     'src/views/CameraDetail.svelte', 'src/views/CountdownEditor.svelte', 'src/views/PhotoSettings.svelte',
-    'src/core/photo-play.ts', 'src/core/notice-share.ts', 'src/views/MovieDismiss.svelte',
-    'src/views/MusicAssistant.svelte', 'acts', 'src/core/music-home.ts', 'src/core/music-volume.ts',
+    'src/core/notice-share.ts', 'src/views/MovieDismiss.svelte',
+    'src/core/music-home.ts', 'src/core/music-volume.ts',
     'src/core/timer-send.ts',
   ].map((source) => [source, 'a tap on a card'])),
-  // Holds src/shell/arrange.ts. Home starts it with its Arrange button only, and Theme and Diagnostics take it along.
-  common: 'a tap on the Arrange button',
+  // What a press on Home does, and Arrange. Home starts none of it by itself.
+  common: 'the first touch',
   'src/views/Theme.svelte': 'a tap on the theme button, or a saved palette with a dress',
   'src/views/Room.svelte': 'the address of a room',
   'src/views/ConnectedRoom.svelte': 'the address of a room',
   'src/views/Diagnostics.svelte': 'its address',
+  // Diagnostics with Music Assistant. A viewer has only the first, under its own name.
+  apart: 'the address of Diagnostics, or a tap on Music Assistant',
 }
 
 class BundleBudgetError extends Error {}
@@ -364,8 +366,13 @@ const independent = {
   both: ['src/views/Theme.svelte', 'src/views/Diagnostics.svelte', 'src/shell/arrange.ts'],
   controls: ['src/views/TimerAlarm.svelte', 'src/core/timer-chime.ts'],
 }
-const groupOf = { 'src/shell/arrange.ts': 'common', 'src/views/TimerAlarm.svelte': 'timers', 'src/core/timer-chime.ts': 'timers' }
-const sharedFiles = ['index', 'rolldown-runtime', 'common', 'timers']
+const groupOf = {
+  'src/views/Diagnostics.svelte': 'apart', 'src/shell/arrange.ts': 'common',
+  'src/views/TimerAlarm.svelte': 'timers', 'src/core/timer-chime.ts': 'timers',
+}
+const sharedFiles = ['index', 'rolldown-runtime', 'common', 'theme-names', 'timers']
+/** What a press does, such as Stop on a ringing timer. `load-view.ts` waits for all styles of a file and fails with them. */
+const acts = ['common', 'timers']
 
 export function checkIndependent(directory, { controls = false } = {}) {
   const manifest = JSON.parse(readFileSync(join(directory, manifestFile), 'utf8'))
@@ -380,10 +387,22 @@ export function checkIndependent(directory, { controls = false } = {}) {
       if (key !== own && !sharedFiles.includes(row.name)) {
         throw new BundleBudgetError(`${source} needs the file "${row.name}", so it fails when that file does`)
       }
+      if (acts.includes(row.name) && row.css?.length) {
+        throw new BundleBudgetError(`The file "${row.name}" has styles, so a press fails when they do`)
+      }
       for (const next of row.imports ?? []) needed.add(next)
     }
   }
   return sources
+}
+
+/** A proof build (`svelte-runtime.ts`) works like any other, but it stops the page to report a finding. */
+function checkReleasable(directory) {
+  for (const file of readdirSync(join(directory, 'assets'))) {
+    if (file.endsWith('.js') && readFileSync(join(directory, 'assets', file), 'utf8').includes('__PANEL_SVELTE_PROOF__')) {
+      throw new BundleBudgetError('This is a proof build. Build again without VITE_PANEL_SVELTE_PROOF.')
+    }
+  }
 }
 
 function validateLimit(limit) {
@@ -443,6 +462,7 @@ async function main() {
         const mark = process.env.GITHUB_ACTIONS ? '::warning title=Over a size limit::' : 'WARNING: '
         for (const line of excused) console.warn(`${mark}${line} until ${exception.until} (${exception.issue}, ${exception.work})`)
       },
+      () => checkReleasable(output),
       () => console.log(`Independent of the sheets — ${checkIndependent(output, { controls }).join(', ')}`),
     ]) {
       try {

@@ -563,29 +563,34 @@ async function checkDismissal({ page, id, home, slugs, snapshots, sockets, reque
   // drill or switch; the real lazy route still exercises its error boundary.
   const scripts = () => requests.filter((url) => new URL(url).pathname.endsWith('.js')).length
   const loaded = scripts()
-  let injected = false
-  await page.route(/\/assets\/Diagnostics-[^/]+\.js(?:\?.*)?$/, async route => {
+  let injected = 0
+  const inject = async route => {
     const response = await route.fetch()
     const source = await response.text()
-    const exported = /export\s*\{\s*([\w$]+)\s+as\s+default\s*\}\s*;?\s*$/
-    assert.match(source, exported, 'Diagnostics has one default component export')
-    const body = source.replace(exported, (_, component) => `
+    if (!source.includes('data-testid="panel-diagnostics"')) return route.fulfill({ response, body: source })
+    // The markup of Diagnostics, which its component asks for first when it renders.
+    const markup = /([\w$]+)=([\w$]+\(`[^`]*data-testid="panel-diagnostics"[^`]*`(?:,\d+)?\))/
+    assert.match(source, markup, 'Diagnostics has one template of its own')
+    const body = source.replace(markup, (_, name, made) => `${name}=(build => {
       let faultOnce = true;
-      function DiagnosticsBoundaryProbe(...args) {
+      return () => {
         if (faultOnce) { faultOnce = false; throw new Error('test-only render fault'); }
-        return ${component}(...args);
-      }
-      export { DiagnosticsBoundaryProbe as default };
-    `)
-    injected = true
+        return build();
+      };
+    })(${made})`)
+    injected += 1
     await route.fulfill({ response, body })
-  }, { times: 1 })
+  }
+  await page.route('**/assets/*.js', inject)
   await id('nav-diagnostics').tap()
   const fault = page.locator('[data-slot="diagnostics"][data-state="faulted"]')
   await fault.waitFor()
-  assert.equal(injected, true)
+  await page.unroute('**/assets/*.js', inject)
+  assert.equal(injected, 1)
   assert.equal(await page.locator('.home-layer .group').count(), 0)
-  assert.equal(scripts(), loaded + 1)
+  // Its own file, and the names of the palettes where Theme has not brought them.
+  const brought = scripts()
+  assert.ok([1, 2].includes(brought - loaded), `${brought - loaded} scripts for Diagnostics`)
   assert.doesNotMatch(await fault.innerText(), /test-only render fault/)
   assert.equal(await id('nav-home').isVisible(), true)
   await fault.getByRole('button', { name: 'Try again' }).tap()
@@ -598,7 +603,7 @@ async function checkDismissal({ page, id, home, slugs, snapshots, sockets, reque
   await id('reset-layout').waitFor()
   await top.tap()
   await home()
-  assert.equal(scripts(), loaded + 1)
+  assert.equal(scripts(), brought, 'trying again needs no file')
   assert.equal(sockets.length, initial)
 }
 
@@ -1267,6 +1272,7 @@ async function checkLan(display) {
   const { origin, groups, slugs, ctx, page, id, home, audit, send, sockets, snapshots, faults } = display
   const checkLimits = await measureHome(display)
   assert.deepEqual(await ctx.cookies(), [])
+  assert.equal((await send('audit')).reads, 0, 'Home by itself reads no history')
 
   const detail = id('detail')
   const back = id('back')
@@ -1288,6 +1294,7 @@ async function checkLan(display) {
     if (group === 'climate') {
       await id('open-row_0_' + i).tap()
       await id('climate-reading').getByText('20°C', { exact: true }).waitFor()
+      await id('history-row_0_' + i).getByText(/^Low 20\b.* High 20\b/).waitFor()
     }
     const label = `Reading 0 group ${i}`
     const row = `detail-row_0_${i}`
@@ -1344,6 +1351,8 @@ async function checkLan(display) {
         await entry.tap()
         await detailReading(j, value)
         assert.equal(await detailRows.count(), 1)
+        // The same number with the same unit as in Climate, but nothing says that it was measured.
+        assert.equal(await detail.locator('[data-testid^="history-"]').count(), 0, 'no history without a class')
         await leave()
         await entry.waitFor()
       }
@@ -1351,6 +1360,7 @@ async function checkLan(display) {
     await leave()
     await home()
   }
+  assert.equal((await send('audit')).reads, 1, 'of all readings only the measured temperature has a history')
 
   await checkSharedAddress(display)
   await checkDismissal(display)
@@ -2209,7 +2219,7 @@ async function checkCuratedSummary({ page, id, home }) {
 
 async function checkViewerCalendar({ origin, page, id }, epoch) {
   const endpoint = origin + '/assets/calendar-view'
-  const open = () => id('group-calendar').getByText('Late evening', { exact: true }).tap()
+  const open = () => id('calendar-open').tap()
   const calls = []
   const record = request => {
     if (!['/assets/calendar-view', '/assets/card-actions'].includes(new URL(request.url()).pathname)) return
@@ -2219,12 +2229,14 @@ async function checkViewerCalendar({ origin, page, id }, epoch) {
     })
   }
   const read = { url: endpoint, method: 'POST', epoch: String(epoch), payload: { name: 'calendar', body: { op: 'read' } } }
+  const bounds = ({ start, end }) => start && { start, end }
   const month = route => route.fulfill({ json: {
-    start: '2028-02-01', end: '2028-03-01', today: '2028-02-01',
+    start: '2028-02-01', end: '2028-03-01', today: '2028-02-01', ...bounds(route.request().postDataJSON().body),
     calendars: [{
       source: 'family', label: 'Family', available: true, create: false, revision: null,
       events: [{
         title: 'Practice', start: '2028-02-29T17:30:00-05:00', end: '2028-02-29T18:30:00-05:00',
+        day: 'Tue, Feb 29, 2028', when: '5:30 PM – 6:30 PM', times: ['5:30pm', 'until 6:30pm'], rank: 1,
         recurring: false, location: '', notes: '', edit: false, remove: false, revision: null,
       }],
     }],
@@ -2262,6 +2274,16 @@ async function checkViewerCalendar({ origin, page, id }, epoch) {
     assert.equal(await id('agenda').getByText('Later in week', { exact: true }).count(), 2)
     await id('back').tap()
     assert.deepEqual(calls, [read], 'day details and Week use local data')
+    // A row on Home opens its own day, and asks for the month that has it.
+    const row = id('group-calendar').locator('[data-day]').filter({ hasText: 'Late evening' })
+    const day = await row.getAttribute('data-day')
+    await row.tap()
+    await id('calendar-list').waitFor()
+    assert.equal(calls.length, 2)
+    const { start, end, ...rest } = calls.pop().payload.body
+    assert.deepEqual(rest, { op: 'read' })
+    assert.ok(start <= day.slice(0, 8) + '01' && day < end && (new Date(end) - new Date(start)) / 864e5 <= 42, 'the month of the tapped day')
+    await id('back').tap()
   } finally {
     await page.unroute(endpoint, month)
   }
@@ -2390,6 +2412,7 @@ async function checkWeek(display) {
   await weather.tap()
   await id('weather-detail').waitFor()
   await text('43%')
+  await id('history-outside').getByText(/^Low \d+° · High \d+°/).waitFor()
   assert.equal(await id('weather-detail').locator('[data-testid^="forecast-day-"]').count(), 7)
   await id('back').tap()
   await id('arrange').tap()

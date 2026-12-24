@@ -16,6 +16,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 import uvicorn
 from panel_gateway.connected import HOME_GROUPS, VIEW_IDS
@@ -41,12 +42,37 @@ from panel.runtime.tests.week_fixture import (
 LAN_DISPLAY = b"10.254.123.10"
 LAN_UNLISTED = b"10.254.123.11"
 BOARD_STATUS = "sensor.vestaboard_configuration_status"
+BOARD_SHOWN = "sensor.vestaboard_message"
 BOARD_IMAGE = "image.test_board"
 
 
 def mono_ms() -> float:
     """CLOCK_MONOTONIC in ms, the clock Node's process.hrtime reads on Linux (R10)."""
     return time.monotonic_ns() / 1e6
+
+
+def past_states(path: str, records: dict) -> list:
+    """HA's state history of one named entity: a day in which it said what it says now."""
+    url = urlsplit(path)
+    query = parse_qs(url.query)
+    (entity,) = query.pop("filter_entity_id")
+    assert query in ({"significant_changes_only": ["0"]}, {"minimal_response": ["1"], "no_attributes": ["1"]})
+    since = url.path.removeprefix("/api/history/period/")
+    assert 0 < time.time() - datetime.fromisoformat(since).timestamp() < 90_000
+    if entity not in records:
+        assert entity == BOARD_SHOWN  # read beside Home, never one of a view's own
+        return []
+    return [[{"state": records[entity]["s"], "last_changed": since, "last_updated": since, "attributes": records[entity]["a"]}]]
+
+
+def past_means(msg: dict, records: dict) -> dict:
+    """HA's five minute means of one sensor on view, level at what it reads now."""
+    (entity,) = msg["statistic_ids"]
+    assert (msg["period"], msg["types"]) == ("5minute", ["mean"])
+    start = datetime.fromisoformat(msg["start_time"]).timestamp()
+    return {entity: [
+        {"start": (start + place * 300) * 1000, "mean": float(records[entity]["s"])} for place in range(int(time.time() - start) // 300)
+    ]}
 
 
 def board_frame(updated: bool = False) -> str:
@@ -70,6 +96,7 @@ async def main() -> None:
     session = secrets.token_urlsafe(32)
     upstream = ("synthetic-qa-ha-" if video_fixture else "") + secrets.token_urlsafe(32)
     commands = []
+    reads = []  # Every device whose history the gateway read, over either way.
     subscriptions = []
     frames = []  # Every subscription request the gateway sent, as received, for R3.
     seen = set()
@@ -95,13 +122,18 @@ async def main() -> None:
                 "s": str(20 + i),
                 "a": {"unit_of_measurement": "°C", "unused": "do not forward"},
             }
+            attributes = ["unit_of_measurement"]
+            if group == "climate":
+                # A display that only looks sees the past of a sensor that says what it measures.
+                records[key]["a"] |= {"device_class": "temperature", "state_class": "measurement"}
+                attributes.append("device_class")
             entries.append(
                 {
                     "entity": key,
                     "id": f"row_{i}_{j}",
                     "label": f"Reading {i} group {j}",
                     "group": group,
-                    "attributes": ["unit_of_measurement"],
+                    "attributes": attributes,
                 }
             )
         views[name] = entries
@@ -285,8 +317,14 @@ async def main() -> None:
             return response
         if request.path.startswith("/local/photo-frame/live/"):
             return connection.respond(404, "")  # a neighbor photo this house does not have
-        assert week and request.headers.get("Authorization") == f"Bearer {upstream}"
-        response = connection.respond(200, json.dumps(calendar_events(request.path)))
+        assert request.headers.get("Authorization") == f"Bearer {upstream}"
+        if request.path.startswith("/api/history/period/"):
+            found = past_states(request.path, records)
+            reads.append("states")
+        else:
+            assert week
+            found = calendar_events(request.path)
+        response = connection.respond(200, json.dumps(found))
         del response.headers["Content-Type"]
         response.headers["Content-Type"] = "application/json"
         return response
@@ -336,6 +374,10 @@ async def main() -> None:
                     extras[mid] = "sun"
                     await send({"type": "result", "id": mid, "success": True})
                     await send({"type": "event", "id": mid, "event": {"a": {"sun.sun": sun_record()}}})
+                    continue
+                if kind == "recorder/statistics_during_period":
+                    await send({"type": "result", "id": mid, "success": True, "result": past_means(msg, records)})
+                    reads.append("means")
                     continue
                 if controls is not None and week and kind == "subscribe_entities" and CHIME_TRACKER in (msg.get("entity_ids") or ()):
                     # Beside every view, with the locks' own helpers. A new address goes out like any change.
@@ -897,6 +939,7 @@ async def main() -> None:
                                 "scopes": len(active),
                                 "subscriptions": len(subscriptions),
                                 "commands": len(commands),
+                                "reads": len(reads),
                                 **reply,
                             }
                         ),

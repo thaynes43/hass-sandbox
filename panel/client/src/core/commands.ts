@@ -33,10 +33,11 @@ export function supportsAction(view: string, kind: unknown, group: unknown, acti
 }
 
 const MOTIONS: Record<string, RegExp | undefined> = {
-  stop_door: /\.(open|close)_door$/, shade_stop: /\.(shade_(open|close)|position|(key_)?tilt.*)$/,
+  open_door: /\.close_door$/, close_door: /\.open_door$/, stop_door: /\.(open|close)_door$/,
+  shade_stop: /\.(shade_(open|close)|position|(key_)?tilt.*)$/,
 }
 
-/** Whether this operation is the Stop for that action: a garage's or a shade's own. */
+/** Whether this operation ends that action: a garage's or a shade's own Stop, or the way back of a garage door. */
 export function stops(operation: string, id: string): boolean {
   return !!MOTIONS[operation]?.test(id)
 }
@@ -169,7 +170,10 @@ export class CommandDesk {
         clearTimeout(entry.timer)
         this.#pending.delete(entry.requestId)
         // Home Assistant took the shade's Stop. That is no proof that the shade stands still, so say nothing.
-        if (!ended || !shade) this.tell(entry.actionId, message.status)
+        // Nor of a door that this panel itself has sent back: what it was asked last has the word.
+        const back = [...this.#pending.values()].some(({ actionId }) =>
+          actionId.split('.')[0] === entry.actionId.split('.')[0] && stops('stop_door', actionId))
+        if (!ended || !(shade || back)) this.tell(entry.actionId, message.status)
         break
       }
     }

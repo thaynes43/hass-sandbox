@@ -76,8 +76,6 @@
   [aria-expanded='true']::after { margin-top: 5px; rotate: 225deg; }
   button { min-width: 0; min-height: 52px; padding: 4px 6px; border-radius: 18px; font: 500 18px/1.15 var(--font); text-align: center; white-space: normal; overflow-wrap: anywhere; touch-action: pan-y; }
   button:not(.tint) { background: var(--high); }
-  /* The chosen key is ringed too: in some palettes its tint is close to its neighbours'. */
-  button[aria-pressed='true'] { box-shadow: inset 0 0 0 2px var(--primary); }
   button[aria-busy='true'] { background: color-mix(in oklab, var(--selected) 55%, var(--high)); color: var(--ink); }
   button:disabled { opacity: .5; }
   /* What a press will do stands below the name. A key that cannot be pressed says why, so its words stay readable. */

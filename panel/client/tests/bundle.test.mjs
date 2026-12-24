@@ -109,6 +109,21 @@ test('Theme, Diagnostics, Arrange, the chime and the Stop button may not need a 
   manifest.timers.imports = ['common', 'sheet']
   assert.throws(() => check(true), /TimerAlarm\.svelte needs the file "sheet"/)
   manifest.timers.imports = ['common']
+  // Diagnostics may stand in the file that it shares with Music Assistant, under the same rule.
+  const { [views[1]]: diagnostics } = manifest
+  delete manifest[views[1]]
+  manifest.apart = { ...diagnostics, name: 'apart', imports: ['home', 'common', 'sheet'] }
+  assert.throws(() => check(false), /Diagnostics\.svelte needs the file "sheet"/)
+  manifest.apart.imports.pop()
+  // What a press does waits for no styles. Views may have some, and so may Home.
+  for (const name of ['timers', 'common']) {
+    manifest[name].css = ['assets/view.css']
+    assert.throws(() => check(true), new RegExp(`The file "${name}" has styles, so a press fails when they do`))
+    delete manifest[name].css
+  }
+  manifest.apart.css = ['assets/view.css']
+  manifest.home.css = ['assets/main.css']
+  assert.deepEqual(check(true), [...views, ...ring])
   // A sheet reached through a shared file stops them all the same.
   manifest.common.imports.push('sheet')
   assert.throws(() => check(false), /needs the file "sheet"/)

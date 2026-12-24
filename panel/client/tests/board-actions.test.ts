@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  artCleared, explain, failure, hasArt, isSet, readBoard, serial, settingsChanges, settingsProblem, settle, showsAuto, showsSent,
+  artCleared, explain, failure, hasArt, inLibrary, isSet, readBoard, serial, settingsChanges, settingsProblem, settle, showsAuto, showsSent,
   type BoardField, type BoardRead, type Setting,
 } from '../src/core/board-actions.ts'
 import { BLANK, cellAt, isFrame, layoutText, paint } from '../src/core/board-text.ts'
@@ -17,8 +17,8 @@ const alive = () => true
 function raw(board: Record<string, unknown> = {}, patch: Record<string, unknown> = {}) {
   return {
     board: { rev: token('a'), source: 'clock', frame: BLANK, sleeping: false, manual: false, ...board },
-    library: { message: 2, art: 1 }, art: null, grants: ['send', 'library'],
-    autos: [{ auto: 'weather', name: 'Weather', rev: token('c'), on: true, next: 1800000000, settings: { ttl_minutes: 60, should_expire: true, time_list: ['07:30', '15:00'] } }],
+    library: { message: 2, art: 1 }, creators: ['Guest'], art: null, grants: ['send', 'library'],
+    autos: [{ auto: 'weather', name: 'Weather', about: '', frame: null, rev: token('c'), on: true, next: 1800000000, settings: { ttl_minutes: 60, should_expire: true, time_list: ['07:30', '15:00'] } }],
     ...patch,
   }
 }
@@ -96,6 +96,20 @@ test('only a reading that shows the change is success', () => {
   assert.equal(isSet('weather', { time_list: ['15:00', '07:30'], ttl_minutes: 60 }, true)(before), true)
   assert.equal(isSet('weather', {}, false)(before), false)
   assert.equal(isSet('clock', {})(before), false)
+})
+
+test('a library write is done when the gateway finds exactly that item, or no longer finds it', async () => {
+  const asked: unknown[] = []
+  const item = { name: 'Kite', by: 'Ada', rating: 4, note: 'not sent', item: token('e') }
+  const answers = (saved: unknown) => async (body: unknown) => { asked.push(body); return { saved } }
+  assert.equal(await inLibrary(answers(true), item, 'art', HELLO)(), true)
+  assert.deepEqual(asked, [{ op: 'saved', name: 'Kite', creator: 'Ada', rating: 4, category: 'art', frame: HELLO }])
+  assert.equal(await inLibrary(answers(false), item, 'art')(), false)
+  assert.equal(await inLibrary(answers(false), item, 'art', null, false)(), true)
+  assert.equal(await inLibrary(answers(true), item, 'art', null, false)(), false)
+  // An answer that did not come shows nothing, for a deletion too.
+  const lost = async () => { throw new Error('unavailable') }
+  for (const there of [true, false]) assert.equal(await inLibrary(lost, item, 'art', null, there)(), false)
 })
 
 test('a write is sent once and then only read', async () => {

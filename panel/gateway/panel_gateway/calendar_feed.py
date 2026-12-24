@@ -13,7 +13,9 @@ Rules:
 * A source is read only while a display has Home open (the effective scope) and HA
   has sent a usable state for it on the current connection. A reading is served
   only while that is still true, on the same HA connection, for the same local day
-  and within ``max_age``. Otherwise the item falls back to its entity state.
+  and within ``max_age``. On the way back to Home the last one of the day stands in,
+  whatever its age, until the read that starts at once answers or fails: seconds.
+  Otherwise the item falls back to its entity state.
 * A failed read (transport, status, redirect, size, time, shape) drops the source's
   previous events, so the item falls back to its entity state; nothing old is shown.
 * Event text is untrusted: a summary with markup, a URL, an entity ID or control
@@ -89,7 +91,7 @@ class CalendarLimits:
     retry_interval: float = 60.0  # failed source re-read
     poll_interval: float = 30.0  # rollover and refresh check without any wake-up
     fetch_timeout: float = 10.0
-    max_age: float = 900.0  # never serve a reading older than this
+    max_age: float = 900.0  # never serve an older reading, except until the first read after a return
     max_response_bytes: int = 256 * 1024
     max_events_parsed: int = 500
     max_entries_per_source: int = 64  # including the overflow entry
@@ -134,10 +136,13 @@ class HttpCalendarFetcher:
     async def fetch(self, entity_id: str, start: str, end: str) -> bytes:
         if not _ENTITY_ID.match(entity_id):
             raise CalendarFetchError("entity")
+        return await self.get(f"/api/calendars/{quote(entity_id, safe='.')}?{urlencode({'start': start, 'end': end})}")
+
+    async def get(self, path: str) -> bytes:
+        """The JSON at one path of HA's own API. Only server code builds the path."""
         token = self._token()
         if not _TOKEN.match(token):
             raise CalendarFetchError("credential")
-        path = f"/api/calendars/{quote(entity_id, safe='.')}?{urlencode({'start': start, 'end': end})}"
         request = (
             f"GET {path} HTTP/1.1\r\nHost: {self._authority}\r\nAuthorization: Bearer {token}\r\n"
             "Accept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n"
@@ -559,7 +564,7 @@ class CalendarFeed:
                 or entity not in self._wanted
                 or reading.day != today
                 or reading.generation != self._upstream.generation
-                or self._clock.now() - reading.at > self.limits.max_age
+                or entity in self._attempts and self._clock.now() - reading.at > self.limits.max_age
                 or not self._usable(entity)
             ):
                 continue

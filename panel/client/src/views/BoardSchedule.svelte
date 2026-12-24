@@ -2,6 +2,7 @@
   import { isSet, settingsChanges, settingsProblem, showsAuto, type BoardAuto, type BoardRead, type Setting } from '../core/board-actions.ts'
   import { boardTime } from '../core/board-detail.ts'
   import type { Model } from '../core/protocol.ts'
+  import BoardFrame from './BoardFrame.svelte'
   import BoardTap from './BoardTap.svelte'
 
   let { read, now, locked, run }: {
@@ -40,6 +41,8 @@
     {@const next = (auto.next ?? 0) * 1000}
     <article>
       <h2>{auto.name}</h2>
+      {#if auto.frame}<BoardFrame frame={auto.frame} />{/if}
+      <p class="muted">{auto.about}</p>
       <p>{auto.on ? next > now ? 'On · next ' + boardTime(next, now, false) : 'On' : 'Off'}</p>
       <div class="choices">
         <BoardTap text="Show 30 s" confirm="Replace the board now?" label="Show {auto.name} for 30 seconds" disabled={locked} act={() => show(auto)} />
@@ -83,7 +86,10 @@
 
 <style>
   .autos { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(400px, 100%), 1fr)); align-content: start; align-items: start; }
-  article { display: grid; gap: 6px; padding: 12px; border: 1px solid var(--line); border-radius: var(--control); }
+  article { display: grid; grid-template-columns: minmax(0, 1fr) 170px; gap: 6px 14px; padding: 12px; border: 1px solid var(--line); border-radius: var(--control); }
+  /* What it puts on the board, beside its words. */
+  article > :global(.vb) { grid-area: 1 / 2 / span 3; align-self: start; }
+  article > div { grid-column: 1 / -1; }
   .settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 10px; }
   .all { grid-column: 1 / -1; }
   label { display: grid; gap: 4px; color: var(--muted); }

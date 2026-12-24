@@ -4,6 +4,7 @@
   import { type Entry } from '../core/view-model.ts'
   import { weatherMore } from '../core/weather-more.ts'
   import { weatherIcon, weatherReading } from '../core/weather-view.ts'
+  import History from './History.svelte'
 
   // Rendered inside the detail sheet, under its Back heading, in place of the sheets.
   let { entries, now }: { entries: readonly Entry[]; now: number } = $props()
@@ -58,6 +59,7 @@
   {:else}
     <p class="card muted">No daily forecast is reported.</p>
   {/each}
+  {#each entries as entry (entry.key)}{#if entry.kind === 'weather'}<History {entry} />{/if}{/each}
 </div>
 
 <style>
