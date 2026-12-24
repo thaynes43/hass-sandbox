@@ -70,12 +70,20 @@ def encoder(monkeypatch: pytest.MonkeyPatch) -> Encoder:
     fake = Encoder()
     main_thread = threading.get_ident()
 
-    def decode(init: bytes, segment: bytes) -> list[bytes]:
-        assert init == b"init" and threading.get_ident() != main_thread
-        return [segment]
+    class Decoder:
+        """Each piece is one picture, a second after the one before."""
+
+        def __init__(self, init: bytes) -> None:
+            assert init == b"init"
+            self.count = 0
+
+        def decode(self, piece: bytes) -> list[tuple[float, bytes]]:
+            assert threading.get_ident() != main_thread
+            self.count += 1
+            return [(100.0 + self.count, piece)]
 
     monkeypatch.setattr(camera_wall, "WallEncoder", lambda: fake)
-    monkeypatch.setattr(camera_wall, "decode", decode)
+    monkeypatch.setattr(camera_wall, "TileDecoder", Decoder)
     return fake
 
 
@@ -88,15 +96,42 @@ async def test_only_nine_distinct_sources_can_open(entities: tuple[str, ...], en
     assert not feeds.opened and not encoder.outputs
 
 
-def test_tile_plays_then_holds_last_frame_and_discards_stale_data() -> None:
-    tile = camera_wall._Tile(frames=[b"a", b"b"], start=10)
-    interval = 1 / FPS
-    expires = tile.start + 2 * interval + camera_wall._HOLD
-    assert tile.sample(tile.start) == b"a"
-    assert tile.sample(tile.start + 1.5 * interval) == b"b"
-    assert tile.sample(expires - interval / 2) == b"b"
-    assert tile.sample(expires + interval / 2) is None
-    assert tile.frames is None
+STEP = 1 / FPS
+
+
+def piece(name: str, at: float, count: int = 5) -> list[tuple[float, bytes]]:
+    return [(at + index * STEP, f"{name}{index}".encode()) for index in range(count)]
+
+
+def test_tile_plays_at_its_own_speed_then_holds_the_last_picture_and_marks_a_lost_signal() -> None:
+    tile = camera_wall._Tile()
+    assert tile.sample(10) is None
+    tile.add(piece("a", 700, 2), 10, fresh=True)
+    expires = 10 + 2 * STEP + camera_wall._HOLD
+    assert [tile.sample(10 + at) for at in (0, 0.9 * STEP, 1.1 * STEP, 1)] == [b"a0", b"a0", b"a1", b"a1"]
+    assert tile.sample(expires - STEP / 2) == b"a1"
+    assert tile.sample(expires + STEP / 2) is None and not tile.frames
+
+
+def test_a_piece_follows_the_one_before_and_a_late_one_makes_room_for_the_next() -> None:
+    tile = camera_wall._Tile()
+    tile.add(piece("a", 700), 10, fresh=True)
+    tile.add(piece("b", 701), 10.7, fresh=False)  # early: it waits until it is due
+    assert [tile.sample(at) for at in (10.75, 10.95, 11.05)] == [b"a3", b"a4", b"b0"]
+    tile.add(piece("c", 702), 12.5, fresh=False)  # half a second late: shown at once
+    assert tile.sample(12.45) == b"b4" and tile.sample(12.51) == b"c0"
+    tile.add(piece("d", 703), 13.5, fresh=False)  # as late as the one before, and nothing is missing
+    assert [tile.sample(at) for at in (13.45, 13.55)] == [b"c4", b"d0"]
+
+
+def test_a_camera_that_has_fallen_behind_or_starts_again_shows_its_newest_piece() -> None:
+    tile = camera_wall._Tile()
+    for index in range(10):  # the parts since the last keyframe come at once
+        tile.add(piece(f"p{index}", 700 + index), 10 + index * 0.01, fresh=not index)
+        assert tile.sample(10.09) is not None
+    assert tile.sample(10.1) in (b"p80", b"p90") and tile.frames[-1][0] + tile.shift - 10.1 < 2 * camera_wall._SPARE
+    tile.add(piece("new", 3), 11, fresh=True)  # its clock starts anywhere
+    assert tile.sample(11) == b"new0"
 
 
 @async_test

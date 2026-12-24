@@ -209,8 +209,9 @@ requires Media Source Extensions and the reported codec. A focused view
 receives the original H.264 fragmented MP4 with optional AAC. The player starts
 muted, and only a tap turns the sound on. Garage requests just its marked camera and starts video automatically
 when granted, including with the wall disabled. It falls back to snapshots
-while no live output is available and keeps trying. Video can trail the door sensors because
-Home Assistant publishes complete segments. Camera URLs, entity IDs and credentials stay on the server.
+while no live output is available and keeps trying. Video trails the door sensors by a few
+seconds. `X-Panel-Skip` tells the player how many seconds at the start of a stream are
+already old. Camera URLs, entity IDs and credentials stay on the server.
 
 When the wall is enabled, the demand response advertises
 `X-Panel-Camera-Wall: 1`. Only the admitted Home session can request
@@ -219,11 +220,14 @@ order in one comma-separated `X-Panel-Keys` header. The gateway derives that
 order independently and keeps all nine grants under review. Revoking any
 grant ends delivery.
 
-The gateway opens one HLS reader per authorized tile on demand. It decodes
-complete HA segments in memory on one worker and emits a silent 1152×648
-H.264 stream at five frames per second on another. Expect the delay of a
-complete source segment plus output buffering. Each tile keeps one sampled
-segment of up to twelve seconds. A lost input gets an offline mark and is opened
+The gateway opens one HLS reader per authorized tile on demand. It reads the parts of about
+one second that Home Assistant publishes while a segment is still being filmed (`ll_hls`, on
+by default), and complete segments when there are none. A camera that nobody watched shows its
+first picture as soon as Home Assistant has the first part of it. The gateway decodes them in memory on one
+worker and emits a silent 1152×648 H.264 stream at five frames per second on another. Expect
+the length of a part, or of a complete segment, plus output buffering. Each tile plays its
+pictures by the clock of its camera, keeps at most sixty of them, and skips ahead when it has
+fallen behind. A lost input gets an offline mark and is opened
 again after 5, 10, 20, 40 and then every 60 seconds. A display that falls behind loses
 its own stream only. When the stream fails, the display labels the fallback snapshots. Hiding or closing
 the view releases media. Set the wall flag to zero to retain the still grid
