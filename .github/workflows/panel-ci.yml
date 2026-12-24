@@ -222,6 +222,13 @@ jobs:
           set -euo pipefail
           export NODE_PATH="$PWD/panel/tools/node_modules"
           timeout 110 nice -n 19 node panel/runtime/tests/sheet-input.cjs
+      - name: Bring the keys of an open sheet back after a failed read and a gateway restart
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'views' }}
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$PWD/panel/tools/node_modules"
+          timeout 110 nice -n 19 node panel/runtime/tests/sheet-return.cjs
       - name: Generate a feature and render both sources offline
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'views' }}
         timeout-minutes: 1

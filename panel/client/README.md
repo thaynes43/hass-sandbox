@@ -625,6 +625,15 @@ attempt opens a socket: Chromium would give the next request the same unanswered
 connection. One socket exists at a time and frames from an earlier socket are
 ignored. While stale the last model stays on screen with controls disabled.
 
+**Keys of an open sheet.** A sheet asks the gateway once what this display may
+do. When that read fails, `firstRead` in `core/first-read.ts` asks again after
+about 2, 4, 8 and 16 s and then every half minute, and `FirstRead.svelte` says
+so in place of the keys. Only reads are repeated, never a change, and a 403, 404
+or 422 ends it. `sheetKeys` gives the sheet new keys with each new session, so a
+gateway that restarts under an open sheet needs no touch. After such a gap each
+display waits a random second or so before it asks. What was asked or armed in
+one session is never sent in the next. The garage and movie sheets close instead.
+
 **Builds and permissions.** The default shell uses `ReadOnlyPanelSession`.
 The controls build uses `HomePanelSession`, which keeps the current view's
 grants. `CommandDesk` in `core/commands.ts` checks them before it submits a device
@@ -664,7 +673,10 @@ baseline, so an old build that was cached or in flight during a deploy sees
 the new version on its first read. If the file cannot be read, nothing happens
 and it is read again at the next poll. A different served version shows
 "Update ready" and loads the new build once there has been no touch for 60 s
-and no command is pending. A reload that had to wait for that reads
+and no command is pending. What was typed or picked in an open sheet holds it
+too, until the sheet closes, but for at most 10 minutes after the last touch.
+Typing needs no mark. A form that is changed with buttons or a slider sets
+`data-unsaved`. A reload that had to wait for that reads
 `version.json` again at the moment the display is idle and acts on that read
 only: it reloads for the version served then, and not at all if the build is
 no longer behind or the file cannot be read. Touch and pending commands are

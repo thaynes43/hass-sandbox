@@ -188,7 +188,8 @@ async function countdown(wall) {
     assert.ok(await save.isDisabled())
     assert.deepEqual(calls(), [read, read, { op: 'interval', revision, seconds: 31 }, read])
   })
-  await checkCard(wall, 'countdown', 'timers', () => 503, async () => {
+  // Refused for good. A read that only fails is asked again: see sheet-return.cjs.
+  await checkCard(wall, 'countdown', 'timers', () => 403, async () => {
     await id('countdown-detail').waitFor()
     await id('countdown-manage').waitFor({ state: 'detached' })
   })
