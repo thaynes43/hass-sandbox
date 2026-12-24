@@ -64,7 +64,7 @@
 .home .place > .group.fail[data-slot] { --muted: var(--on-error); --primary: var(--on-error); --on-primary: var(--error); color: var(--on-error); }
 /* A lock on its way fills its card with --moving (app.css .busy), and every word on it takes the card's ink. */
 .home .place > .group.busy[data-slot] { --muted: var(--ink); --primary: var(--ink); }
-/* A card that stopped (shell/Lost.svelte) keeps its words and its key inside its place, in the type of the cards
+/* A card that stopped (shell/Lost) keeps its words and its key inside its place, in the type of the cards
  * beside it, on every place. Where a place is too short for all of it, the rest scrolls into view. */
 .home .place > .stack.fail { gap: 4px; padding: clamp(8px, 1.5vh, 16px); overflow: auto; font: 400 clamp(13px, min(1.02vw, 1.7vh), 18px)/1.24 var(--font); }
 .home .place > .stack.fail > h2 { font: 500 1.15em/1.2 var(--font); }
