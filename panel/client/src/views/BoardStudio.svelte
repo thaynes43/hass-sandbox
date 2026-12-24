@@ -329,8 +329,8 @@
   const RUN = 'gfedcba'.padEnd(BLANK.length)
   let at = $state.raw(0)
   const works = $derived(ai && !made && ai.id)
-  /** What it offers again when AI is not at work. */
-  const last = $derived(ai || !wish?.made?.frame ? wish?.made : undefined)
+  /** What it offers again when AI is not at work. Only what `back` leaves has no `id`: a failure while something else is shown brings no key. */
+  const last = $derived(ai || !wish?.id && !wish?.made?.frame ? wish?.made : undefined)
   const says = $derived(works || !!last)
   const soon = $derived(at > 20 ? 'A little longer' : 'About 10 seconds')
   $effect(() => {

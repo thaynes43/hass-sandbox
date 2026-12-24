@@ -168,8 +168,12 @@ test('after a failure or Stop the preview goes back, and no key comes up in the 
   }
   // It says something else than a moment ago, so a tap that is on its way does not count.
   assert.match(button(later('pic', { at: 0 }), 'Try again') ?? '', / disabled/)
-  // Somebody chose something else meanwhile: then it is gone.
-  assert.equal(button(asked('pic', { on: false, made: { frame: BOAT } }, {}, { at: 1, chosen: DUCK }), 'Another one'), undefined)
+  // Somebody chose something else meanwhile: then it is gone, and whatever AI answers brings no key back beside Send to board.
+  for (const [tab, state] of [['pic', { chosen: DUCK }], ['message', { text: 'a typed idea' }]] as const) {
+    for (const made of [undefined, { frame: BOAT }, { why: 'AI did not answer. Try again.' }, { why: 'AI has drawn enough for today.', over: true }]) {
+      assert.doesNotMatch(asked(tab, { on: false, made }, {}, { at: 1, ...state }), /Another one|Try again<|Stop<|Save idea/, tab)
+    }
+  }
 })
 
 test('what AI made can be had anew, kept as an idea, and changed', () => {

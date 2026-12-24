@@ -295,17 +295,18 @@ async function makers(wall, pass) {
   const picture = color => color.repeat(3).padEnd(132)
   let asked = [], kept = {}, saves, out, sent
   /** The end of the request that waits, as the app reports it. */
-  const end = what => { asked = asked.map(request => request.busy ? { id: request.id, busy: false, ...what } : request) }
+  const end = what => { asked = asked.map(request => request.busy ? { ...request, busy: false, ...what } : request) }
+  const of = kind => asked.filter(request => request.kind === kind)
   const reply = body => {
     if (body.op === 'make') {
-      asked = [...asked, { id: body.id, busy: true }]
+      asked = [...asked, { id: body.id, kind: body.kind, busy: true }]
       return { requested: true }
     }
     if (body.op === 'keep') saves = () => { kept = { [body.idea]: body.auto } }
     if (body.op === 'send') sent = body.frame
     if (body.op === 'stop' || body.op === 'keep' || body.op === 'send') return { requested: true }
     return { board: sent ? { ...board, rev: 'b'.repeat(24), frame: sent, manual: true } : board, grants: ['send', 'library'], creators: ['Guest'], library: { message: 0, art: 0 }, autos: [],
-      ai: { ...desk, picture: { asked, kept, out } } }
+      ai: { ...desk, picture: { asked: of('picture'), kept, out }, message: { asked: of('message'), kept: {} } } }
   }
   // The gateway has no time for the lists at first.
   wall.withholds = 1
@@ -445,6 +446,23 @@ async function makers(wall, pass) {
     await button(studio, 'Synthetic drawing').tap()
     await stays()
     await shows('b')
+    // Nor does it bring a key: whatever AI answers while something else is chosen, Send to board stays where it is.
+    for (const [name, line, ask, ready] of [['Pictures', subject, 'Draw it', 'Synthetic drawing'], ['Words', id('board-text'), 'AI, write this', 'Synthetic words']]) {
+      for (const [answer, news] of [[{ why: 'Synthetic no.' }, /^No AI/], [{ frame: picture('d') }, /^See the AI/]]) {
+        await tab(name).tap()
+        await line.fill('a bee')
+        await button(studio, ask).tap()
+        await compose.getByText(/^AI is (drawing|writing)$/).waitFor()
+        await button(studio, ready).tap()
+        await note.getByText('Not on the board yet').waitFor()
+        const keys = await places()
+        assert.equal(keys.length, 2)
+        end(answer)
+        await note.getByRole('button', { name: news }).waitFor()
+        assert.deepEqual(await places(), keys, name)
+      }
+    }
+    await tab('Pictures').tap()
     await fails('a cow')
     await tab('Words').tap()
     await button(note, 'No AI picture').waitFor()
