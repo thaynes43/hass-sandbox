@@ -163,10 +163,14 @@ def test_clock_does_not_stale_editor_but_rotation_setting_and_reorder_do() -> No
     assert not ctx.calls
 
 
+@pytest.mark.parametrize("picture", [True, False])
 def test_a_restarted_gateway_knows_the_rows_again_and_refuses_what_was_sent_to_the_last_one(
-    monkeypatch: pytest.MonkeyPatch,
+    picture: bool, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     ctx = Context()
+    # The name of a picture is another in each process. That alone must not be what refuses.
+    if not picture:
+        del ctx.items[0]["image_url"]
     before, late = ctx.read(), ctx.edit()
     monkeypatch.setattr(photo_reference, "_KEY", b"another process")
     after = ctx.read()

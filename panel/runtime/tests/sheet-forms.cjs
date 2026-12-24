@@ -12,9 +12,9 @@ const hex = (value, length = 24) => String(value).repeat(length).slice(0, length
 const month = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }).slice(0, 7)
 const SCHOOLS = ['West', 'Selected school 1', 'East']
 
-/** What the house has saved. A change counts up, as every reading then has another revision. */
+/** What the house has saved. A change counts up for its form, whose next reading then has another revision. */
 let house
-const reset = () => { house = { title: 'Day trip', added: [], schools: SCHOOLS.slice(0, 2), filter: 'Beach', fetches: 0, changes: (house?.changes ?? 0) + 1 } }
+const reset = () => { house = { title: 'Day trip', added: [], schools: SCHOOLS.slice(0, 2), filter: 'Beach', fetches: 0, changes: Object.fromEntries(['countdown', 'lunch', 'photos'].map(name => [name, (house?.changes[name] ?? 0) + 1])) } }
 reset()
 
 /**
@@ -25,14 +25,14 @@ reset()
 const forms = {
   countdown: {
     group: 'timers', read: ['read'], op: 'edit',
-    answer: (body, link) => body.op === 'read' ? { revision: hex(`${link}${house.changes}`), seconds: 30, canAdd: true, rows: [
+    answer: (body, link) => body.op === 'read' ? { revision: hex(`${link}${house.changes.countdown}`), seconds: 30, canAdd: true, rows: [
       { key: hex('a'), remaining: '160D 2H 3M', expired: false, generating: false, art: null, draft: {
         title: house.title, subtitle: '', target: `${Number(month.slice(0, 4)) + 1}-06-02T09:15`, prompt: '',
         style: { size: 50, titleSize: 24, position: 70, titlePosition: 8, color: '#ffd24a', shadow: true },
       } },
       ...house.added.map((draft, at) => ({ key: hex(at + 1), remaining: '9D 1H 2M', expired: false, generating: false, art: null, draft })),
     ] } : { requested: true },
-    fits: (body, link) => body.revision === hex(`${link}${house.changes}`) && (body.op === 'add' || body.key === hex('a')),
+    fits: (body, link) => body.revision === hex(`${link}${house.changes.countdown}`) && (body.op === 'add' || body.key === hex('a')),
     save: body => { if (body.op === 'add') house.added.push(body.draft); else house.title = body.draft.title },
     other: () => { house.title = 'Road trip' },
     async open({ id }) {
@@ -51,9 +51,9 @@ const forms = {
   },
   lunch: {
     group: 'lunch', read: ['read', 'settings', 'waiting'], op: 'save',
-    answer: (body, link) => ({ revision: hex(`${link}${house.changes}`, 32), months: [{ title: 'North', month, previous: true, next: false }],
+    answer: (body, link) => ({ revision: hex(`${link}${house.changes.lunch}`, 32), months: [{ title: 'North', month, previous: true, next: false }],
       ...(body.op !== 'read' && { choices: SCHOOLS.map(title => ({ title, selected: house.schools.includes(title) })) }) }),
-    fits: (body, link) => body.revision === hex(`${link}${house.changes}`, 32),
+    fits: (body, link) => body.revision === hex(`${link}${house.changes.lunch}`, 32),
     save: body => { house.schools = body.indices.map(index => SCHOOLS[index]) },
     other: () => { house.schools = ['West'] },
     open: ({ id }) => id('detail').locator('[data-testid^="lunch-settings-"]:enabled').tap(),
@@ -70,15 +70,15 @@ const forms = {
   photos: {
     group: 'photos', read: [undefined, 'check'], op: 'save',
     answer: ({ op, revision, config }) => ({
-      ...(op === 'check' && revision !== hex(house.changes, 64) && { draft: config.filters[0].name === house.filter ? 'made' : 'taken' }),
-      revision: hex(house.changes, 64), status: 'idle', active: 0, empty: [], viewer: { paused: false, interval: 30, resume: 600 },
+      ...(op === 'check' && revision !== hex(house.changes.photos, 64) && { draft: config.filters[0].name === house.filter ? 'made' : 'taken' }),
+      revision: hex(house.changes.photos, 64), status: 'idle', active: 0, empty: [], viewer: { paused: false, interval: 30, resume: 600 },
       people: [], albums: [], fetched: { at: null, text: '' },
       config: {
         filters: [{ name: house.filter, selection: 'all_photos', rating: 4 }], num_photos: 10, update_interval_minutes: 60, download_quality: 'original',
         location_aliases: {}, favorite_people: [], people_cutoff: 5, show_favorite_people_only: false,
       },
     }),
-    fits: body => body.revision === hex(house.changes, 64),
+    fits: body => body.revision === hex(house.changes.photos, 64),
     save: body => { if (body.op === 'fetch') house.fetches += 1; else house.filter = body.config.filters[0].name },
     other: () => { house.filter = 'Mountains' },
     async open({ id }) { if (await id('photo-edit-0').count()) await id('photo-edit-0').tap() },
@@ -88,7 +88,7 @@ const forms = {
     holds: wall => forms.photos.form(wall).getByLabel('Filter name', { exact: true }).inputValue(),
     typed: ['Half a', 'Half a name'],
     reload: 'Reload', discard: 'Discard',
-    made: 'Saved',
+    made: /Saved/,
     unsure: 'Unsaved changes',
     taken: 'Settings changed elsewhere. Reload before saving.',
   },
@@ -171,7 +171,7 @@ async function run() {
         if (!form.fits(body, link)) return route.fulfill({ status: 409, body: '' })
         if (wall.makes) {
           form.save(body)
-          house.changes += 1
+          house.changes[name] += 1
         }
         await wall.stuck
         return route.fulfill({ json: form.answer(body, link) }).catch(() => {})
@@ -230,6 +230,8 @@ async function run() {
       assert.equal(await wall.page.locator('[data-testid="detail"][data-opened="once"]').count(), 1, `${wall.name}: the same sheet`)
     }
 
+    // The card of photos comes with an album.
+    await send('week new_album')
     await each(async wall => {
       const { form, id } = wall
       await (form.group === 'photos' ? id('group-photos').getByTitle('Photo settings') : id('group-' + form.group)).tap()
@@ -280,8 +282,13 @@ async function run() {
     })
 
     // Somebody else changes the same thing meanwhile. The draft stays to be read, and is not put on top of that.
-    for (const { other } of Object.values(forms)) other()
-    house.changes += 1
+    const others = () => {
+      for (const [name, { other }] of Object.entries(forms)) {
+        other()
+        house.changes[name] += 1
+      }
+    }
+    others()
     await restart()
     await each(async wall => {
       await says(wall, wall.form.taken)
@@ -313,10 +320,7 @@ async function run() {
 
     // The same, while a change is on its way that was not made. That one is not taken for it.
     await retype(1)
-    await lose(false, () => {
-      for (const { other } of Object.values(forms)) other()
-      house.changes += 1
-    })
+    await lose(false, others)
     await each(async wall => {
       await says(wall, wall.form.taken)
       await kept(wall, 1, 'the draft is there beside the other change')
@@ -358,7 +362,7 @@ async function run() {
     const [draft] = [{ title: 'School play', subtitle: '', target: `${Number(month.slice(0, 4)) + 1}-05-04T18:30`, prompt: '',
       style: { size: 50, titleSize: 24, position: 70, titlePosition: 8, color: '#ffd24a', shadow: true } }]
     house.added.push(draft)
-    house.changes += 1
+    house.changes.countdown += 1
     countdown.makes = true
     await able(countdown).tap()
     await says(countdown, forms.countdown.taken)
