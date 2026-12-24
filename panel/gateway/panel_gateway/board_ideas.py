@@ -50,8 +50,8 @@ _WHY: dict[str, dict[str, str]] = {
     "busy": dict.fromkeys(KINDS, "AI is busy with two others. Try again soon."),
     "down": dict.fromkeys(KINDS, "AI did not answer. Try again."),
 }
-# After these another try today ends the same way.
-_OVER = ("limit", "off")
+# After these no idea helps today.
+_TODAY = ("limit", "off")
 
 # Outlines on a 24 by 24 grid, drawn by the screen in the color of the words' border.
 _SUN = "M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10ZM12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4"
@@ -130,8 +130,9 @@ def _made(kind: str, raw: object, cells: Callable[[object], str | None]) -> dict
     if frame is None or not valid_frame(frame) or not frame.strip():
         reason = str(raw.get("reason"))
         reason = reason if reason in _WHY else "down"
-        over = reason in _OVER
-        return {**request, "why": _WHY[reason][kind] + (f" {_TRY[kind]}" if over else ""), "over": over}
+        why = _WHY[reason][kind] + (f" {_TRY[kind]}" if reason in _TODAY else "")
+        # `over`: the same idea ends the same way, so the display offers no other try.
+        return {**request, "why": why, "over": reason in _TODAY or reason == "unsuitable"}
     request["frame"] = frame
     text, source = raw.get("text"), raw.get("from")
     if kind == "message" and isinstance(text, str) and len(text) <= _MAX_TEXT:

@@ -99,8 +99,9 @@ def test_every_reason_and_limit_of_the_ai_apps_is_known_here() -> None:
         reasons = {reason: asked(kind, {**ALIKE, "status": "failed", "reason": reason})[0] for reason in ideas._WHY}
         assert len({row["why"] for row in reasons.values()}) == len(reasons)
         for reason, row in reasons.items():
-            assert row["over"] is (reason in ("limit", "off")) and row["busy"] is False and "frame" not in row
+            assert row["over"] is (reason in ("limit", "off", "unsuitable")) and row["busy"] is False and "frame" not in row
             assert ("tomorrow" in row["why"]) is (reason == "limit") and row["why"].endswith(".")
+            assert ("still work" in row["why"]) is (reason in ("limit", "off"))
     published = {
         reason for source in APPS.rglob("*.py") for reason in re.findall(r'(?:AiFailed\(|reason=|"reason": )"(\w+)"', source.read_text())
     }
