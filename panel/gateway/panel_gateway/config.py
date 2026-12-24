@@ -62,6 +62,9 @@ class Limits:
     # 8 s without a frame and says so, and from then on nothing may move. The rest over the interval
     # is what a slow display may take to answer a heartbeat before an honest press is refused.
     command_age: float = 7.0
+    # The same for a display that says how long ago it read our last heartbeat. Then its age is known
+    # but for the time those two frames took: a display that is busy for a second is far from it.
+    press_age: float = 3.0
     inbound_burst: int = 40
     inbound_per_second: float = 20.0
     command_burst: int = 5

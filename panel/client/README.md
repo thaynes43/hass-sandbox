@@ -181,8 +181,10 @@ additional events. All test events are made up.
   with the nine-camera wall disabled. **Enlarge** grows the running picture over the
   whole screen, and Back or Escape returns to the doors. **Pause video** leaves the door
   controls alone. The viewer labels stills separately from live video.
-  If the connection drops, the sheet closes. Reopened before the connection is
-  back, it stays, and the keys and a fresh viewing session come with the new one.
+  If the connection drops, the sheet stays, enlarged or not. An open question goes, and
+  the keys and the picture come back by themselves with the new connection.
+  While the sheet is open, a picture that ended is tried again after 10 seconds at most
+  (the wall: 30).
 - On a control display, confirm a door or lock action to start feedback
   on that button. Its pulse starts before the first sensor update. The
   reported position or lock state only changes with Home Assistant.
@@ -529,6 +531,19 @@ answers again. The notice shows in Arrange too, beside the Arrange bar. A
 refusal is the exception: the session drops its model, so a signed-out display
 shows the pane and none of the earlier readings.
 
+**What may no longer hold.** An open sheet or room covers the header, so the same
+notice (`notice` in `shell/runtime.ts`) stands in the line of their title; in a room it
+takes the place of the short readings, and in the narrow sheet of a device that of the
+room's name. The state of a door, a lock or a door contact
+is then marked `gone` as the view is read: `describe()` says "Last known: Closed", the
+counts above the locks say "Last known" and never "All OK", and its card has no color
+of a state. Home warns in its header and dims the lock and garage cards. When that has
+lasted for three seconds, `main` takes the class `lapsed`, and one rule in `app.css`
+turns every color of a state into the muted ink, on Home and in whatever is open. A
+new session or a short break is over sooner and makes nothing blink. All of it ends
+with the first full model after the break, not with the open socket. A new color with
+a meaning belongs into that rule; `tests/home-return.test.ts` says so when it is missing.
+
 **Selectors for browser tests** (`data-testid`):
 
 | Selector | Element |
@@ -626,7 +641,7 @@ unknown `type` or fails a field check is dropped and counted (Diagnostics,
 | --- | --- |
 | `{"type":"hello","version":1,"viewId":"home","requestId","build"}` | First frame on every connection. `viewId` is always `home`. `build` is the version of the running page, which the gateway writes to its log. After a close with 4400 it is left out, because a gateway from before this field refuses it. |
 | `{"type":"view","viewId","requestId"}` | On navigation to a route with a gateway view, on a diff gap, and straight after `hello` when the current route's view is not `home`. A new request ID every time. Navigating to the view already requested sends nothing. |
-| `{"type":"command","requestId","epoch","actionId","args"}` | At the tap, only while controls are enabled. `epoch` is the active epoch. Never queued, retried or replayed. |
+| `{"type":"command","requestId","epoch","actionId","args"}` | At the tap, only while controls are enabled. `epoch` is the active epoch. Never queued, retried or replayed. A door or lock command also has `heard`, how many ms ago the last heartbeat or snapshot was read, if the snapshot says `heard: true`. The gateway refuses such a command when it comes more than about 3 s after the tap. |
 | `{"type":"heartbeat","id","available"}` | Echo of each gateway heartbeat with the same `id` and `available`. |
 | `{"type":"telemetry","metrics"}` | At most once per 60 s, only on a live session, and only with the six gateway fields listed under Telemetry. |
 
@@ -673,6 +688,10 @@ feedback shows for five seconds and the display returns to the last
 authoritative value. The feedback for a missing confirmation, a lost
 connection and an outage says "Change not confirmed": the command may have
 reached the device, so the client does not claim that nothing changed.
+A door or a lock has no row to read this on while the link is down. Its five
+seconds begin when the row is back, up to a minute after the link was lost. A
+refused door or lock says "Nothing was sent": the gateway answers `rejected`
+only before anything goes to Home Assistant.
 `confirmed` ends the command and removes the optimistic value: the display is
 the latest model again, and the next tap starts from it. The client does not
 depend on the order of a `diff` and the `confirmed` result. A confirmation
@@ -710,7 +729,11 @@ gateway that restarts under an open sheet needs no touch. After such a gap each
 display waits a random second or so before it asks. What was asked or armed in
 one session is never sent in the next. A message within a session changes no key, so
 a "Tap again" stands while readings arrive. Movies keeps the open title and the place in
-its lists, and drops likes, hidden titles and showtimes until they are read again.
+its lists, and drops likes, hidden titles and showtimes until they are read again. The Board
+keeps whatever is typed, drawn or chosen in it. Its editors stay, and every change is paused until
+the new session has answered. Each session has a queue of its own there, so a change that still
+waited when its session ended is refused and not sent late. A display that comes back as a viewer
+loses the draft with the editors.
 
 **Builds and permissions.** The default shell uses `ReadOnlyPanelSession`.
 The controls build uses `HomePanelSession`, which keeps the current view's
@@ -888,6 +911,16 @@ the list of plugins, and compare the two. The script gives the first difference 
 npm run build:controls -- --outDir /tmp/without
 node scripts/compare-builds.mjs dist-controls /tmp/without
 ```
+
+Beside each `import()` stands the list of files that the view needs (`viewNeeds` in
+`vite.config.ts`), for `src/shell/load-view.ts`: it asks for them all at once and shows
+the view when its styles are there. The lists are those that Vite would write into a table
+in every file, in the same order, without Home's own script and styles, which are on the
+page already. A build with source maps keeps Vite's tables.
+
+A file with several views gives out each one as an object of its exports. Rolldown's helper
+for these objects would be a file of its own that every first touch loads. The build writes
+the objects out instead (`ownExports`) and leaves that file away.
 
 ### Keeping details out of Home
 

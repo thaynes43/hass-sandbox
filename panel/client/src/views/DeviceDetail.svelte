@@ -4,7 +4,7 @@
   import type { DeviceControls } from '../core/device-controls.ts'
   import { deviceDetails, deviceReadings, FAVORITES, kelvin } from '../core/device-details.ts'
   import { deviceKeys, type KeyRow } from '../core/device-keys.ts'
-  import { now } from '../shell/runtime.ts'
+  import { lapsed, now } from '../shell/runtime.ts'
   import { devicePress } from './device-press.ts'
   import Icon from '../shell/Icon.svelte'
   import ColorWheel from './ColorWheel.svelte'
@@ -127,11 +127,11 @@
   {/if}
 {/snippet}
 
-<article class="device-focus" data-testid="device-detail" data-kind={kind} data-available={available}>
+<article class="device-focus" class:gone={entry.gone} data-testid="device-detail" data-kind={kind} data-available={available}>
   {#if more.plain}
     <!-- Its keys are all there is. -->
   {:else if kind === 'light' || kind === 'fan'}
-    <div class="meter" class:lamp={kind === 'light'} style:--fill={kind === 'light' ? more.tint ?? 'var(--glow)' : null}>
+    <div class="meter" class:lamp={kind === 'light'} style:--fill={kind === 'light' && !$lapsed ? more.tint ?? 'var(--glow)' : null}>
       <Slider {level} {of} {shown} ondraft={(value, why) => draft = held(value, why)} upright testid="device-level" text={levelText} name={`${label} ${kind === 'light' ? 'brightness' : 'fan speed'}`} />
     </div>
   {:else if kind === 'cover'}

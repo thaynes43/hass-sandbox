@@ -7,20 +7,27 @@ from io import BytesIO
 import av
 import pytest
 
-from panel_gateway.camera_video import _check_init, _check_media
-from panel_gateway.wall_codec import FPS, TILE_HEIGHT, TILE_WIDTH, WallEncoder, decode
+from panel_gateway.camera_video import _check_media, _init_codecs
+from panel_gateway.wall_codec import (
+    FPS,
+    TILE_HEIGHT,
+    TILE_WIDTH,
+    TileDecoder,
+    WallEncoder,
+)
 
 
-def _clip(width: int, height: int, count: int, step: int = 1) -> tuple[bytes, bytes]:
-    """10 fps, a keyframe per second, grayscale with bright top and bottom bars."""
+def _clip(width: int, height: int, count: int, step: int = 1, *, gop: int = 10, fragment: int = 0) -> tuple[bytes, bytes]:
+    """10 fps, a keyframe per second, grayscale with bright top and bottom bars. A fragment per keyframe or of so many frames."""
     sink = BytesIO()
+    cut = {"frag_duration": str(fragment * 100_000)} if fragment else {}
     with av.open(
         sink, "w", format="mp4",
-        container_options={"movflags": "empty_moov+frag_keyframe+default_base_moof+skip_trailer"},
+        container_options={"movflags": "empty_moov+default_base_moof+skip_trailer" + "+frag_keyframe" * (not fragment), **cut},
     ) as out:
         stream = out.add_stream(
             "libx264", rate=10, width=width, height=height, thread_count=1,
-            gop_size=10, pix_fmt="yuv420p",
+            gop_size=gop, pix_fmt="yuv420p",
             options={"preset": "ultrafast", "tune": "zerolatency",
                      "x264-params": "scenecut=0:repeat-headers=1"},
         )
@@ -38,27 +45,50 @@ def _clip(width: int, height: int, count: int, step: int = 1) -> tuple[bytes, by
     data = sink.getvalue()
     split = data.index(b"moof") - 4
     init, segment = data[:split], data[split:]
-    _check_init(init, audio=False)
+    assert _init_codecs(init).startswith("avc1.")
     _check_media(segment)
     return init, segment
 
 
-def test_decode_samples_relative_to_first_pts_and_crops_center() -> None:
+def decode(init: bytes, media: bytes) -> list[bytes]:
+    return [tile for _, tile in TileDecoder(init).decode(media)]
+
+
+def _fragments(media: bytes) -> list[bytes]:
+    starts = [0]
+    while (at := media.find(b"moof", starts[-1] + 8)) > 0:
+        starts.append(at - 4)
+    return [media[start:end] for start, end in zip(starts, [*starts[1:], len(media)], strict=True)]
+
+
+def test_decode_samples_by_time_and_crops_center() -> None:
     init, media = _clip(128, 128, 20)
-    start = media.index(b"moof", 8) - 4
-    tiles = decode(init, media[start:])
-    assert len(tiles) == FPS
-    for index, tile in enumerate(tiles):
-        assert len(tile) == TILE_WIDTH * TILE_HEIGHT * 3
-        # Cropping to 16:9 removes both bars. A 10 fps source advances two
-        # intensity steps between successive 5 fps samples.
-        expected = (32 + (10 + 2 * index) * 8 - 16) * 255 / 219
-        assert tile[0] == pytest.approx(expected, abs=6)
-        assert tile[-1] == pytest.approx(expected, abs=6)
+    decoder = TileDecoder(init)
+    for second, fragment in enumerate(_fragments(media)):
+        tiles = decoder.decode(fragment)
+        assert [at for at, _ in tiles] == pytest.approx([second + index / FPS for index in range(FPS)])
+        for index, (_, tile) in enumerate(tiles):
+            assert len(tile) == TILE_WIDTH * TILE_HEIGHT * 3
+            # Cropping to 16:9 removes both bars. A 10 fps source advances two
+            # intensity steps between successive 5 fps samples.
+            expected = (32 + (10 * second + 2 * index) * 8 - 16) * 255 / 219
+            assert tile[0] == pytest.approx(expected, abs=6)
+            assert tile[-1] == pytest.approx(expected, abs=6)
+
+
+def test_a_part_without_a_keyframe_needs_the_parts_before_it() -> None:
+    init, media = _clip(128, 128, 20, gop=20, fragment=5)
+    whole, parts = decode(init, media), _fragments(media)
+    assert len(parts) == 4 and len(whole) == 2 * FPS
+    decoder = TileDecoder(init)
+    assert [tile for part in parts for _, tile in decoder.decode(part)] == whole
+    assert TileDecoder(init).decode(parts[1]) == []
 
 
 def test_decode_caps_output_and_rejects_wrong_dimensions() -> None:
-    assert len(decode(*_clip(64, 64, 122))) == 60
+    init, media = _clip(64, 64, 122)
+    tiles = TileDecoder(init).decode(media)
+    assert len(tiles) == 60 and tiles[-1][0] == pytest.approx(12)  # the newest ones
     tile, = decode(*_clip(1600, 1200, 1))
     assert len(tile) == TILE_WIDTH * TILE_HEIGHT * 3
     assert tile[0] < 40 and tile[-1] < 40
@@ -71,6 +101,10 @@ def test_decode_caps_output_and_rejects_wrong_dimensions() -> None:
     # A later in-band SPS changes the dimensions while the old init is active.
     with pytest.raises(ValueError, match="camera frame"):
         decode(first, segment + changed[changed.index(b"moof", 8) - 4 :])
+    decoder = TileDecoder(first)
+    decoder.decode(_fragments(_clip(128, 128, 20)[1])[1])
+    with pytest.raises(ValueError, match="clock"):
+        decoder.decode(segment)
 
 
 def test_invalid_inputs_and_closed_encoder() -> None:
@@ -102,7 +136,7 @@ def test_wall_round_trip_preserves_order_timing_and_offline_mark() -> None:
         wall.close()
 
     line, init = first.split(b"\n", 1)
-    _check_init(init, audio=False)
+    assert _init_codecs(init).startswith("avc1.")
     position = init.index(b"avcC") + 5
     assert line == b"avc1." + init[position : position + 3].hex().upper().encode("ascii")
     assert any(more[:FPS])
@@ -139,7 +173,6 @@ def test_wall_round_trip_preserves_order_timing_and_offline_mark() -> None:
 
 
 def test_sparse_frames_retain_their_timestamps() -> None:
-    frames = decode(*_clip(96, 54, 3, step=4))
-    assert len(frames) == 5
-    assert frames[0] is frames[1] and frames[2] is frames[3]
-    assert frames[0] != frames[2] != frames[4]
+    frames = TileDecoder((clip := _clip(96, 54, 3, step=4))[0]).decode(clip[1])
+    assert [at for at, _ in frames] == pytest.approx([0, 0.4, 0.8])
+    assert len({tile for _, tile in frames}) == 3

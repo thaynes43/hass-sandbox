@@ -59,10 +59,9 @@
     color: var(--ink);
   }
 }
-/* With solid faults every word of a failed card is in on-error, its rows and its readings too, on every place. */
-@container style(--faults: solid) {
-  .home .place > .group.fail[data-slot] { --muted: var(--on-error); --primary: var(--on-error); color: var(--on-error); }
-}
+/* Every word of a failed card is in on-error, its rows and its readings too, on every place and in every theme. A tag
+ * on it ("Picked") swaps the two: error on on-error. */
+.home .place > .group.fail[data-slot] { --muted: var(--on-error); --primary: var(--on-error); --on-primary: var(--error); color: var(--on-error); }
 .home .place > .group:not([aria-disabled], [data-arr]):active {
   box-shadow: 0 0 0 2px var(--primary);
 }

@@ -14,7 +14,7 @@ const day = ahead => new Date(Date.now() + ahead * 864e5).toLocaleDateString('en
 const month = day(0).slice(0, 7), tomorrow = day(1)
 const film = { key: hex('e'), category: 'in_theaters', title: 'Paper Birds', year: '2026', liked: true }
 const episode = hex('c', 32)
-let model = {}
+let model = {}, onBoard, asleep = false
 const answers = {
   countdown: () => ({ revision: hex('a'), seconds: 30, canAdd: true, rows: [{ key: hex('b'), remaining: '160D 2H 3M', expired: false, generating: false, art: null, draft: {
     title: 'Day trip', subtitle: '', target: `${Number(month.slice(0, 4)) + 1}-06-02T09:15`, prompt: '',
@@ -32,10 +32,10 @@ const answers = {
   timer: () => ({ slots: [
     { slot: 1, state: 'paused', episode, actions: ['add', 'cancel'] }, { slot: 2, state: 'idle', episode: null, actions: [] }, { slot: 3, state: 'idle', episode: null, actions: [] },
   ] }),
-  board: () => ({
-    board: { rev: hex('a'), source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false },
+  board: ({ op, frame }) => op === 'send' ? { requested: !!(onBoard = frame) } : {
+    board: { rev: hex('a'), source: onBoard ? 'user' : 'clock', frame: onBoard ?? ' '.repeat(132), sleeping: asleep, manual: !!onBoard },
     grants: ['send', 'message'], autos: [],
-  }),
+  },
   music: () => ({ launcher: 'https://music.test/', players: [{ home: Object.keys(model).find(key => model[key].group === 'music'), id: `item_${hex('a')}`, revision: hex('1', 32), label: 'Kitchen', state: 'playing',
     title: 'Paper Sails', artist: 'Test Artist', percent: 25, muted: false, actions: ['volume', 'pause', 'off'] }] }),
 }
@@ -49,6 +49,7 @@ const sheets = [
   ['lunch', 'lunch', '[data-testid^="lunch-settings-"]', 'Lunch settings', 'goes'],
   ['health', 'health', '[data-testid="health-recheck"]', 'Health buttons'],
   ['movie', 'movies', '[data-testid="movie-refresh"]', 'Movie buttons'],
+  ['board', 'board', '[data-testid="board-tabs"] button:nth-child(2)', 'Board controls'],
 ]
 
 async function run() {
@@ -133,8 +134,11 @@ async function run() {
         /** Another outdoor temperature arrives, as readings do all day. */
         async reading(degrees) {
           await send('delta ' + degrees)
-          for (let n = 0; !frame.includes(`"${degrees}"`) && n < 60; n++) await page.waitForTimeout(100)
-          assert.ok(frame.includes(`"${degrees}"`), 'the reading reached the page')
+          await this.hears(`"${degrees}"`)
+        },
+        async hears(words) {
+          for (let n = 0; !frame.includes(words) && n < 120; n++) await page.waitForTimeout(100)
+          assert.ok(frame.includes(words), words + ' reached the page')
         },
       }
     }
@@ -218,6 +222,7 @@ async function run() {
     assert.equal(await id('timer-view-only').count(), 0)
     await cancel.tap()
     await id('timer1-note').filter({ hasText: 'Tap again to cancel' }).waitFor()
+    await page.waitForTimeout(400) // the question takes no answer for 350 ms
     await cancel.tap()
     for (let n = 0; !asked.some(call => call.op === 'cancel') && n < 60; n++) await page.waitForTimeout(100)
     assert.deepEqual(asked.filter(call => call.op === 'cancel').map(call => call.epoch), [display.epoch()], 'a tap acts in the new session, once')
@@ -283,6 +288,120 @@ async function run() {
     assert.deepEqual(asked.map(call => call.op).filter(op => !['read', 'detail'].includes(op)), ['like'], 'nothing was sent twice, and no dismissal')
     assert.deepEqual(display.faults, [])
     await display.context.close()
+
+    // What is typed for the board outlives the gateway, nothing is sent by itself, and nothing twice. A restarted gateway
+    // counts from 1 again, so here each connection does.
+    const writer = await wall(page => page.addInitScript(() => {
+      const { get } = Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'data')
+      const links = new WeakMap()
+      Object.defineProperty(MessageEvent.prototype, 'data', { get() {
+        const data = get.call(this)
+        if (typeof data !== 'string') return data
+        const epochs = links.get(this.target) ?? []
+        links.set(this.target, epochs)
+        return data.replace(/"epoch":(\d+)/, (_, epoch) => {
+          if (!epochs.includes(epoch)) epochs.push(epoch)
+          return `"epoch":${epochs.indexOf(epoch) + 1}`
+        })
+      } })
+    }))
+    shown = report(writer)
+    {
+      const { id, asked, page, slow } = writer
+      const words = id('board-text'), note = id('board-note')
+      const key = id('board-compose').getByRole('button', { name: 'Send to board' })
+      const able = key.and(page.locator(':enabled')), sends = () => asked.filter(call => call.op === 'send').length
+      const hold = op => {
+        let release
+        const mine = slow[op] = new Promise(resolve => { release = resolve })
+        return () => { if (slow[op] === mine) slow[op] = undefined; release() }
+      }
+      const reads = async more => { for (let n = 0; asked.length < more && n < 60; n++) await page.waitForTimeout(100) }
+      await writer.open('board')
+      await id('board-tabs').getByRole('button', { name: 'Message' }).tap()
+      await words.fill('Half a')
+      await able.waitFor()
+      let release
+      await writer.restart(async () => {
+        await note.getByText('Offline. Changes are paused.').waitFor()
+        assert.ok(await key.isDisabled())
+        await words.fill('Half a message')
+        asked.length = 0
+        asleep = true
+        release = hold('read')
+      })
+      await reads(1)
+      const waits = async () => {
+        await page.waitForTimeout(300)
+        assert.deepEqual([await key.isDisabled(), await note.count()], [true, 0], 'the new session has not answered yet')
+      }
+      await waits()
+      // The editors read again by themselves. What frees the keys is the answer to the sheet's own read, a second later.
+      const next = hold('read')
+      release()
+      await reads(2)
+      await waits()
+      // That answer comes when yet another session has begun, and says nothing about that one.
+      release = hold('read')
+      await writer.restart()
+      await reads(3)
+      next()
+      await waits()
+      release()
+      await able.waitFor()
+      await id('board-compose').getByText('The board is asleep. It will not change until it wakes.').waitFor()
+      asleep = false
+      assert.deepEqual([await words.inputValue(), await writer.still(), sends()], ['Half a message', 1, 0], 'the text is still there, and nothing went out by itself')
+
+      // It still waits its turn behind a reading when its session ends. Then it is never sent.
+      release = hold('read')
+      asked.length = 0
+      await id('board-tabs').getByRole('button', { name: 'Artwork' }).tap()
+      await id('board-tabs').getByRole('button', { name: 'Message' }).tap()
+      await able.tap()
+      await note.getByText('Sending…').waitFor()
+      slow.read = undefined
+      const before = asked.length
+      await writer.restart()
+      await reads(before + 1)
+      release()
+      await note.getByText('The board controller is unavailable.').waitFor()
+      await able.waitFor()
+      assert.deepEqual([sends(), await words.inputValue(), onBoard], [0, 'Half a message', undefined], 'a send of the session before')
+
+      // The session ends while it is being sent. The next one sees it on the board.
+      release = hold('send')
+      await able.tap()
+      await note.getByText('Sending…').waitFor()
+      await writer.restart()
+      release()
+      await note.getByText('The controller is now showing it.').waitFor()
+      assert.deepEqual([sends(), onBoard.trim()], [1, 'HALF A MESSAGE'], 'sent once')
+
+      // This time the gateway is back before Home Assistant is, and has no reading to show.
+      await words.fill('Another message')
+      let house
+      await writer.restart(async () => {
+        await send('outage')
+        house = writer.hears('"available":false').then(async () => {
+          await page.waitForTimeout(500)
+          assert.deepEqual([await words.inputValue(), await key.isDisabled()], ['Another message', true])
+          await send('resume')
+        })
+      })
+      await house
+      await able.waitFor()
+      assert.deepEqual([await words.inputValue(), sends()], ['Another message', 1])
+
+      // What was typed does not stay on a display that may only look.
+      const tools = await writer.context.newCDPSession(page)
+      await writer.restart(() => tools.send('Emulation.setUserAgentOverride', { userAgent: controls.spectatorAgent }))
+      await words.waitFor({ state: 'detached' })
+      await id('board-detail').waitFor()
+      assert.deepEqual([await id('board-tabs').count(), await writer.still(), sends()], [0, 1, 1])
+      assert.deepEqual(writer.faults, [])
+      await writer.context.close()
+    }
 
     // Both at once, as in a rollout: the file of a sheet is gone, and the link drops too. The sheet that says so waits.
     // The page loads anew before the link is back, and the first session after that opens this sheet, once.
@@ -355,11 +474,11 @@ async function run() {
       await id('detail').getByTestId(content).first().waitFor()
       assert.equal(await id('detail').getByRole('heading', { level: 1 }).innerText(), title)
     })
-    // The next loss is an ordinary one. The garage belongs to its session and closes, the others stay, and none opens again.
+    // The next loss is an ordinary one. Every sheet stays, and none opens again.
     await drop()
     await each(async ({ context, page, id, group, opened, faults }) => {
       await page.waitForTimeout(1000)
-      assert.deepEqual([await id('detail').count(), await opened()], [group === 'garage' ? 0 : 1, 1], `${group}: opened once`)
+      assert.deepEqual([await id('detail').count(), await opened()], [1, 1], `${group}: opened once`)
       await page.reload()
       await id('group-weather').waitFor()
       await page.waitForTimeout(1000)
@@ -368,8 +487,7 @@ async function run() {
       await context.close()
     })
 
-    // A file that is only late comes to a sheet of the session before. The calendar opens then. The garage closes, as its
-    // camera would be the old one beside new door keys. The next tap opens it.
+    // A file that is only late comes to a sheet of the session before, and fills it for the live one.
     const waits = await wall(page => page.addInitScript(() => {
       const set = window.setTimeout
       window.setTimeout = (run, wait, ...rest) => set(run, wait === 10_000 ? 1500 : wait, ...rest)
@@ -387,12 +505,8 @@ async function run() {
       assert.deepEqual([await waits.still(), held.length > 0], [1, true])
       await waits.page.unroute(SCRIPTS, hold)
       await Promise.all(held.map(route => route.continue()))
-      if (group === 'garage') {
-        await waits.id('detail').waitFor({ state: 'detached' })
-        await waits.open(group)
-      }
       await waits.id(content).waitFor()
-      if (group !== 'garage') assert.equal(await waits.still(), 1, group + ' is the same sheet')
+      assert.equal(await waits.still(), 1, group + ' is the same sheet')
       await waits.close()
     }
     assert.deepEqual(waits.faults, [])

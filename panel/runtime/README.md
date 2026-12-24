@@ -21,7 +21,7 @@ Set these values explicitly in the deployment environment.
 | `PANEL_BINDINGS_FILE` | Absolute path to the private connected-policy bindings JSON. |
 | `PANEL_ADMISSION` | `token` (default) or `lan` (read-only by default). |
 | `PANEL_DISPLAYS_FILE` | Absolute path to a private JSON object mapping each token digest or LAN address to a unique display ID. By default all displays use the read-only `everyday` profile. |
-| `PANEL_MUSIC_ORIGIN` | Optional separate HTTPS origin of the Music Assistant player. Requires card actions. Only control displays receive that frame permission and launcher. The player loads after a tap, keeps its own authentication and stays open until someone returns to the panel. If a new version of the panel is waiting, the page reloads two hours after the player was opened at the latest. Its sign-in is kept by the browser for this origin and is shared with a Home Assistant dashboard that frames the same player, when all three hosts are under one registrable domain. “Sign in with Home Assistant” cannot open inside the panel, because Home Assistant refuses to be framed by another origin: use a Music Assistant name and password. Omit to disable. |
+| `PANEL_MUSIC_ORIGIN` | Optional separate HTTPS origin of the Music Assistant player. Requires card actions. Only control displays receive that frame permission and launcher. The player loads after a tap, keeps its own authentication and stays open until someone returns to the panel. If a new version of the panel is waiting, the page reloads two hours after the player was opened at the latest. Its sign-in is kept by the browser for this origin and is shared with a Home Assistant dashboard that frames the same player, when all three hosts are under one registrable domain. “Sign in with Home Assistant” cannot open inside the panel, because Home Assistant refuses to be framed by another origin: use a Music Assistant name and password. A display says so above the player until someone taps “Got it” there. Omit to disable. |
 | `PANEL_CARD_ACTIONS` | Set to `1` for Home card actions. Requires LAN controls and the current display session on Home. A speaker and a thermostat of these cards may also be asked from the sheet in their own room: by a control display, while it shows that room, and only where the room itself may change that speaker's `volume` or that thermostat's `temperature`. |
 | `PANEL_TIME_VIEWS` | Set to `1` to log how long each view change took: waiting, in the house, and on the display. Also logs the close code when a page leaves, and once a minute the display's own figures (tap, long tasks, memory, reconnects). Numbers only: no room, name or address. |
 | `PANEL_CHIME_TRACKER` | The device tracker of the kitchen display, such as `device_tracker.kitchen_display`. The control display at the address in its `ip` attribute chimes for a kitchen timer without anyone turning the sound on. Requires `PANEL_CARD_ACTIONS`, and an entry for that address in `PANEL_DISPLAYS_FILE`: a display at an unknown address is not admitted at all. |
@@ -249,22 +249,28 @@ requires Media Source Extensions and the reported codec. A focused view
 receives the original H.264 fragmented MP4 with optional AAC. The player starts
 muted, and only a tap turns the sound on. Garage requests just its marked camera and starts video automatically
 when granted, including with the wall disabled. It falls back to snapshots
-while no live output is available and keeps trying. Video can trail the door sensors because
-Home Assistant publishes complete segments. Camera URLs, entity IDs and credentials stay on the server.
+while no live output is available and keeps trying. Video trails the door sensors by a few
+seconds. `X-Panel-Skip` tells the player how many seconds at the start of a stream are
+already old. Camera URLs, entity IDs and credentials stay on the server.
 
 When the wall is enabled, the demand response advertises
 `X-Panel-Camera-Wall: 1`. Only the admitted Home session can request
 `GET /media/cameras/wall/mosaic`. It supplies all nine opaque keys in ASCII
 order in one comma-separated `X-Panel-Keys` header. The gateway derives that
 order independently and keeps all nine grants under review. Revoking any
-grant ends delivery.
+grant ends delivery. A camera that Home Assistant reports unavailable does not: the
+other eight play on, its tile says so, and nobody asks for it until it is reported
+again. Then it starts at once. With all nine unavailable there is no wall.
 
-The gateway opens one HLS reader per authorized tile on demand. It decodes
-complete HA segments in memory on one worker and emits a silent 1152×648
-H.264 stream at five frames per second on another. Expect the delay of a
-complete source segment plus output buffering. Each tile keeps one sampled
-segment of up to twelve seconds. A lost input gets an offline mark and is opened
-again after 5, 10, 20, 40 and then every 60 seconds. A display that falls behind loses
+The gateway opens one HLS reader per authorized tile on demand. It reads the parts of about
+one second that Home Assistant publishes while a segment is still being filmed (`ll_hls`, on
+by default), and complete segments when there are none. A camera that nobody watched shows its
+first picture as soon as Home Assistant has the first part of it. The gateway decodes them in memory on one
+worker and emits a silent 1152×648 H.264 stream at five frames per second on another. Expect
+the length of a part, or of a complete segment, plus output buffering. Each tile plays its
+pictures by the clock of its camera, keeps at most sixty of them, and skips ahead when it has
+fallen behind. A lost input gets an offline mark and is opened
+again after 5, 10, 20 and then every 30 seconds. A display that falls behind loses
 its own stream only. When the stream fails, the display labels the fallback snapshots. Hiding or closing
 the view releases media. Set the wall flag to zero to retain the still grid
 and manual single-camera playback.
@@ -380,7 +386,7 @@ CI runs `measured`, `sheets` and `views` at the same time on separate runners.
 on the same runner: files that fail, come late or never come, and every sheet of Home
 left open past the ten seconds after which a missing file is told. It runs four pages at
 a time and shortens the ten seconds where they need not be real. `sheets` opens every
-sheet of Home and of the rooms and closes them in every way. The parts `home` and `cards`
+sheet of Home and of the rooms and closes them in every way. The parts `home`, `cards` and `taps`
 of the [controls test](tests/connected-controls.md) follow it on the same runner. `views`
 holds all other checks, two at a time. Without a part, the script runs all four in turn.
 

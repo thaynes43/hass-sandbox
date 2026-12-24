@@ -240,6 +240,34 @@ async def test_stream_relays_reader_output_unchanged_and_in_order(auth: Auth, ca
 
 
 @async_test
+async def test_old_seconds_at_the_start_are_named_before_the_picture(auth: Auth) -> None:
+    for skip, header in ((7.32, ["7.3"]), (0.0, [])):
+        reader = Reader()
+
+        class Stream:
+            def __init__(self, items: AsyncIterator[bytes]) -> None:
+                self.items, self.aclose = items, items.aclose  # type: ignore[attr-defined]
+                self.skip = 0.0
+
+            def __aiter__(self) -> AsyncIterator[bytes]:
+                return self
+
+            async def __anext__(self, skip: float = skip) -> bytes:
+                item = await anext(self.items)
+                self.skip = skip if item == INIT else self.skip  # known only then
+                return item
+
+        class Source:
+            def stream(self, entity: str, reader: Reader = reader) -> AsyncIterator[bytes]:
+                return Stream(reader.stream(entity))
+
+        app = app_with(Source())  # type: ignore[arg-type]
+        reader.feed(LINE, INIT, SEG1, END)
+        call = await Call(app, headers()).finish()
+        assert (call.header("x-panel-skip"), call.body) == (header, LINE + INIT + SEG1) and reader.closed == 1
+
+
+@async_test
 async def test_async_authorizer_is_awaited(auth: Auth, monkeypatch: pytest.MonkeyPatch) -> None:
     async def authorize(request: Any, gw: Any, views: Any, key: str) -> Any:
         return auth.grant
@@ -516,6 +544,29 @@ async def test_mosaic_cannot_combine_demand_across_sessions_sharing_an_ip(wall: 
         for session in (a, b):
             refused(await Call(r.app, wall_headers(session), path=cvh.WALL_PATH).finish(), 403)
         assert not wall.calls
+
+
+@async_test
+async def test_mosaic_opens_and_plays_on_while_cameras_are_off(wall: Wall, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cvh, "REVOKE_POLL", 0.02)
+    async with camera_rig.rig() as r:
+        session = await mount_wall(r, wall)
+        r.ha.set_state(WALL_ENTITIES[0], "unavailable")
+        await r.clock.advance(0)
+        wall.source.feed(LINE, INIT)
+        call = Call(r.app, wall_headers(session), path=cvh.WALL_PATH)
+        await call.until_body(len(LINE + INIT))
+        # The one that is off is refused by itself, as a still and as a picture of its own.
+        one = headers(str(session.epoch))
+        refused(await Call(r.app, one, path=f"/media/cameras/{WALL_KEYS[0]}/live").finish(), 503)
+        for entity, state in ((WALL_ENTITIES[0], "idle"), (WALL_ENTITIES[3], "unavailable"), (WALL_ENTITIES[4], "unknown")):
+            r.ha.set_state(entity, state)
+            await r.clock.advance(0)
+            await asyncio.sleep(0.05)
+            assert not call.ended
+        wall.source.feed(SEG1, END)
+        assert (await call.finish()).body == LINE + INIT + SEG1
+        assert wall.calls == [WALL_ENTITIES]
 
 
 @pytest.mark.parametrize("blocked", [True, False])

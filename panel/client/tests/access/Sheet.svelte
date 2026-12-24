@@ -31,7 +31,7 @@
           <button type="button" class="chip close">Close</button>
           <h1 class="grow ell">{kind === 'lock' ? 'Locks' : 'Garage'}</h1>
         </div>
-        <AccessDetail entries={[entry]} {group} now={0}>
+        <AccessDetail entries={[entry]} {group} now={0} epoch={$live.epoch}>
           {#snippet adjustments(tile)}
             {#if tile.key === kind && isEnabled(kind, $grants)}
               <ConfirmActions {session} {kind} capabilities={$grants} {label} />

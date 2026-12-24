@@ -46,6 +46,8 @@
 [data-yard]::after { content: ''; position: absolute; inset: -14%; }
 [data-kind='lily'] { --off: #e9ddff; --lit: #8b5cf6; }
 :is([data-kind='porch'], [data-kind='door'], [data-kind='post']) { --off: #cfd6e6; --lit: #ffe58f; --glyph: #2b2410; }
+/* From before the link went (app.css): what was on keeps its shape, not its color. */
+.lapsed [data-yard] { --lit: var(--muted); --glyph: var(--surface); }
 :where([data-yard]) > .mark {
   position: relative;
   flex: none;

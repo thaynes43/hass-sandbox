@@ -27,6 +27,7 @@
     toggleArrange,
     version,
     view,
+    lapsed,
   } from './shell/runtime.ts'
   // Keep the editor off the cold Home path. A late import can never reopen it. A saved palette with a
   // dress (core/theme.ts) loads it at once, for the dress that travels with it; its colors are already there.
@@ -147,7 +148,7 @@
   }
 </script>
 
-<svelte:window {onkeydown} onclickcapture={dropEarly} />
+<svelte:window {onkeydown} onpointerdowncapture={dropEarly} onclickcapture={dropEarly} />
 
 <div class="frame">
   <header class="line" inert={popup}>
@@ -216,7 +217,7 @@
     </div>
   </header>
 
-  <main class:theming={$themeOpen}>
+  <main class:theming={$themeOpen} class:lapsed={$lapsed}>
     {#if $route.kind !== 'diagnostics'}
       <div class="home-layer" inert={$route.kind === 'room'} aria-hidden={$route.kind === 'room' ? 'true' : undefined}>
         <ModuleSlot slotId="home" label="Home" load={ROUTE_MODULES.home} />

@@ -223,7 +223,7 @@
   </button>
 {/snippet}
 
-<div bind:this={tile} class="device-tile" class:sliding={draft !== null} class:active class:warm class:fault class:unavailable
+<div bind:this={tile} class="device-tile" class:sliding={draft !== null} class:active class:warm class:fault class:unavailable class:gone={entry.gone}
   class:metered={!!level || (shade && active)} class:tall={row.length > 0} style:--span={span}
   data-pressed={pressed} data-tone={reading.tone} data-state={entry.state ?? 'unavailable'}>
   {#if level !== null && level > 0}

@@ -249,8 +249,9 @@ export function musicSheet(
     const view = model.get()
     // Another song does not end a slide. Below it is told apart.
     const moves = op === 'seek'
-    if (!at || epoch === undefined || (moves ? view.current?.id !== player.id : view.current !== player) ||
-        view.sending || !(choice || moves || player.actions.includes(op))) return
+    // A choice that was sent and is not reported yet is not sent a second time.
+    if (!at || epoch === undefined || (moves ? view.current?.id !== player.id : view.current !== player) || view.sending ||
+        !(choice ? JSON.stringify(choice) !== JSON.stringify(view.choice) : moves || player.actions.includes(op))) return
     if (view.confirming && op !== 'off') return
     const body: Record<string, unknown> = { op: choice?.op ?? op, player: player.id, ...(choice && { args: choice.args }) }
     if (op === 'volume') {

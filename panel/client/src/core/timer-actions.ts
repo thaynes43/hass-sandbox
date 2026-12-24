@@ -1,3 +1,4 @@
+import { ending } from './opening.ts'
 import { writable, type Readable } from './store.ts'
 import type { TimerSlot, TimerSlotView } from './timer-view.ts'
 
@@ -313,6 +314,7 @@ export function createTimerControls({ epoch, current, request, onStop, now = Dat
             publish()
           }, 3000) // CONFIRM_MS, spelled out for the scheduling guardrail
           armed = { slot, run, at: now(), timer }
+          ending() // a double tap must not answer its own question
           publish()
           return false
         }
