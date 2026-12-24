@@ -30,16 +30,15 @@ function sheet(t: TestContext, answers: (Error | true | undefined)[], back = fal
 const gone = new Error('unavailable')
 
 test('an answer counts only in the session it was asked in, and so does a failure', async () => {
-  const [one, two] = [{ epoch: 1 }, { epoch: 1 }]
-  for (const [asked, answered, comes] of [[one, one, true], [one, two, false], [one, undefined, false], [undefined, undefined, false], [undefined, one, false]] as const) {
-    for (const answer of [() => 'saved', () => { throw gone }]) {
-      let keys: object | undefined = asked
+  for (const answer of [() => 'saved', () => { throw gone }]) {
+    for (const [asked, ends] of [[true, false], [true, true], [false, false]]) {
+      const keys: Keys | undefined = asked ? { epoch: 1, back: false } : undefined
       let heard: unknown
-      void within(() => keys, Promise.resolve().then(answer)).then(value => { heard = value }, (error: unknown) => { heard = error })
-      keys = answered
+      void within(keys, Promise.resolve().then(answer)).then(value => { heard = value }, (error: unknown) => { heard = error })
+      if (keys && ends) keys.over = true
       await settle()
       await settle()
-      assert.equal(heard !== undefined, comes, `${asked?.epoch} ${answered?.epoch}`)
+      assert.equal(heard !== undefined, asked && !ends)
     }
   }
 })
@@ -202,6 +201,20 @@ test('the keys of a sheet stand while the connection is away, and a new session 
   ]) assert.equal(then(gap), first)
   assert.deepEqual(then({ epoch: 5 }), { epoch: 5, back: true })
   assert.deepEqual(then({ epoch: 6 }), { epoch: 6, back: true }, 'also without a gap that was seen')
+})
+
+test('keys are over with their session, also when no gap was seen, and with their sheet', () => {
+  for (const gap of [away, { stale: true }, { available: false }, { denied: true }, { epoch: 5 }, { grants: [] }]) {
+    const { first, then } = follow('countdown')
+    then({ seq: 2 })
+    assert.equal(first!.over, undefined, 'a reading ends nothing')
+    then(gap)
+    assert.equal(first!.over, true)
+    assert.equal(then({ epoch: 6 })!.over, undefined, 'the next ones are not')
+  }
+  let keys: Keys | undefined
+  sheetKeys(writable<SessionState>(live), 'countdown').subscribe(next => { keys = next })()
+  assert.equal(keys!.over, true)
 })
 
 test('it tells of other keys only, and not of every message', () => {

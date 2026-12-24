@@ -1,10 +1,9 @@
 <script lang="ts">
-  import { onDestroy, untrack } from 'svelte'
+  import { untrack } from 'svelte'
   import {
     changed, cleanDraft, failure, LINE_LIMIT, newDraft, observed, previewText, PROMPT_LIMIT, sliders, validDraft,
     type Change, type CountdownStyle, type Draft, type EditorChannel, type EditorRow, type Observation, type Settings,
   } from '../core/countdown-editor.ts'
-  import { within } from '../core/first-read.ts'
   import Icon from '../shell/Icon.svelte'
   import CountdownWords from './CountdownWords.svelte'
   import Photo from './Photo.svelte'
@@ -35,9 +34,6 @@
   let checks = $state.raw(0)
   /** The change whose answer has not come. */
   let unsure: Change | undefined
-  let mounted = true
-  onDestroy(() => { mounted = false })
-  const answer = <T,>(from: Promise<T>) => within(() => mounted && channel, from)
 
   const current = $derived(model.rows.find(row => row.key === selected))
   // A locked countdown has nothing to edit. The one thing to do with it is asked at once.
@@ -77,21 +73,21 @@
   $effect(() => {
     const next = reading
     untrack(() => {
-      const change = unsure
-      unsure = undefined
       if (next === model) return
-      if (change) blocked = false
+      const change = unsure
       // After a restart every picture has another name, so a name says nothing about a new one.
       const result = change && change.op !== 'generate' && observed(model, next, change)
-      if (result) finish(change, next, result)
-      else if (!blocked) {
+      blocked = false
+      unsure = undefined
+      if (result) finish(change, { model: next, result })
+      else {
         if (current?.locked) list()
-        if (take(next) && change) notice = current?.generating ? 'Generating image…' : 'Change not confirmed. Check it, then try again.'
+        if (take(next)) notice = current?.generating ? 'Generating image…' : change ? 'Change not confirmed. Check it, then try again.' : ''
       }
     })
   })
 
-  function finish({ op }: Change, next: Settings, result: Observation) {
+  function finish({ op }: Change, { model: next, result }: { model: Settings; result: Observation }) {
     unsure = undefined
     model = next
     checks = 0
@@ -115,10 +111,10 @@
   }
 
   async function reload() {
-    if (busy || paused) return
+    if (busy) return
     busy = true
     try {
-      model = await answer(channel.read())
+      model = await channel.read()
       list()
       checks = 0
       blocked = false
@@ -144,7 +140,7 @@
     const key = selected
     checks++
     try {
-      const next = await answer(channel.read())
+      const next = await channel.read()
       if (model !== before || selected !== key || busy || confirming) return
       if (!take(next)) return
       const finished = before.rows.filter(old => old.generating && (!key || old.key === key))
@@ -168,13 +164,11 @@
     confirming = false
     notice = change.op === 'delete' ? 'Deleting…' : change.op === 'generate' ? 'Requesting image…' : 'Saving…'
     try {
-      const made = await answer(channel.submit(model, change, () => new Promise(resolve => setTimeout(resolve, 1050))))
-      finish(change, made.model, made.result)
+      finish(change, await channel.submit(model, change, () => new Promise(resolve => setTimeout(resolve, 1050))))
     } catch (error) {
       notice = failure(error)
       // Preserve the draft, but require a fresh read after an ambiguous outcome.
       blocked = !(error instanceof Error && error.message === 'rejected')
-      if (error instanceof Error && ['rejected', 'conflict', 'busy'].includes(error.message)) unsure = undefined
     }
     busy = false
   }

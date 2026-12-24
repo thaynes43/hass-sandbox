@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte'
   import { cardRequest, link } from '../core/card-actions.ts'
-  import { sheetKeys } from '../core/first-read.ts'
+  import { sheetKeys, within } from '../core/first-read.ts'
   import { ago, daysLeft, failure, listMark, movieRequests, showDay, titleOf, withExtra, type MovieExtra, type MovieLists, type MovieTitle, type Write } from '../core/movie-actions.ts'
   import { chosenTitle, isPicked, movieMeta, pickOf, titleFacts, type MoviePick } from '../core/movie-title.ts'
   import { movieShelves, type MovieEntry, type MovieRow } from '../core/movie-view.ts'
@@ -91,15 +91,11 @@
 
   // Until the lists are here the sheet only shows titles, and FirstRead asks for them.
   async function read() {
-    const own = requests
     try {
-      const next = await own?.read()
-      if (next && own === requests) held = next
+      held = await within($keys, requests!.read()) ?? held
     } catch (error) {
-      if (own === requests) {
-        held = null
-        missing = failure(error, 'detail')
-      }
+      held = null
+      missing = failure(error, 'detail')
       throw error
     }
   }

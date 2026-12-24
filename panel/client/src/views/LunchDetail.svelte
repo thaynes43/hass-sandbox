@@ -22,8 +22,8 @@
   let feedback = $state.raw('')
   let indices = $state.raw<number[]>([])
   // Only a display with controls is given a request. The viewer build leaves the settings out.
-  // Between two connections the schools that someone is choosing stay. The rest comes back with the next answer.
-  const controls = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && (request || access?.choices) ? access : undefined)
+  // Between two connections they hold their place, and so do the schools that someone is choosing.
+  const controls = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' ? access : undefined)
   const choices = $derived(controls?.choices)
   const busy = $derived(pending === 'save' || pending === 'settings')
   // Whether the gateway has answered on this connection. Until then nothing can be sent.
@@ -57,18 +57,18 @@
   let previousMenus = untrack(() => menus)
   let previousKeys = untrack(() => keys)
   $effect(() => {
-    const fresh = keys !== previousKeys
-    if (!fresh && menus === previousMenus) return
+    const other = keys !== previousKeys
+    if (!other && menus === previousMenus) return
     previousMenus = menus
     previousKeys = keys
     untrack(() => {
-      if (fresh) {
+      if (other) {
         // What was asked belongs to the connection that is over. That a change was lost with it still has to be read.
-        // A choice that was not sent stays. A display that only looks now loses it.
+        // A display that only looks now loses the choice, too.
         feedback = unconfirmed(pending) || feedback
-        if (!keys || !choices) access = undefined
+        if (!keys) access = undefined
         pending = ''
-      } else if (access && !choices) void run({ op: 'read' })
+      } else if (fresh && !choices) void run({ op: 'read' })
     })
   })
 
@@ -77,18 +77,17 @@
   const REOPEN = ' Reopen Lunch to check.'
   /** FirstRead asks, until the gateway says what this display may change. A choice that is being made goes on. */
   async function read() {
-    const next = choices && await within(() => keys, request!({ op: 'settings' }))
+    const next = choices && await within(keys, request!({ op: 'settings' }))
     // Meanwhile somebody may have gone on to a menu.
     if (next && choices) {
       const told = JSON.stringify(next.choices)
-      const made = told === JSON.stringify(choices.map((choice, index) => ({ ...choice, selected: indices.includes(index) })))
-      if (made) feedback = feedback && 'Schools saved.'
+      if (!changed || told === JSON.stringify(choices.map((choice, index) => ({ ...choice, selected: indices.includes(index) })))) {
+        feedback = feedback && 'Schools saved.'
+        indices = chosen(next.choices)
+        access = next
+      } else if (told === JSON.stringify(choices)) access = next
       // Otherwise somebody else has changed the schools. The choice made here is not put on top of that: it keeps its
       // old revision, which the gateway refuses.
-      if (made || !changed || told === JSON.stringify(choices)) {
-        if (!changed) indices = chosen(next.choices)
-        access = next
-      }
     } else {
       const lost = await run({ op: 'read' }, feedback.replace(REOPEN, ''))
       if (lost) throw lost
@@ -110,7 +109,7 @@
     if (intent.op === 'month') sent = { school: intent.school, month: published(access, intent.school)?.month }
     try {
       for (let ask: LunchIntent | undefined = intent; ask;) {
-        const result: LunchAccess = await within(() => keys, request(ask))
+        const result: LunchAccess = await within(keys, request(ask))
         const editor = busy
         // The gateway builds the answer from what it has checked, so only its shape is looked at.
         if (!result?.months || (editor && !result.choices)) throw new Error()
@@ -140,6 +139,7 @@
         return run({ op: 'read' }, feedback)
       }
       access = undefined
+      fresh = false
       return error as Error
     }
   }
@@ -213,7 +213,7 @@
   <p role="status">{feedback || (pending === 'month' ? 'Loading menu…' : pending === 'save' ? 'Saving schools…' : 'Loading schools…')}</p>
 {/if}
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1'}
-  {#if !access || !fresh}<FirstRead what="lunch settings" {read} {keys} refused={() => {
+  {#if !fresh}<FirstRead what="lunch settings" {read} {keys} refused={() => {
     access = undefined
     if (feedback) feedback += REOPEN
   }} />{/if}

@@ -75,23 +75,20 @@ export interface Keys {
   readonly epoch: number
   /** The sheet was open before this session. */
   readonly back: boolean
+  /** The session has ended, or the sheet is closed. Read it together with the state of the link, which tells of it. */
+  over?: true
 }
 
-/** Whether the session of these keys is still there. The last keys stand while the connection is away. */
-export const holds = (keys: Keys, state: ReadOnlySessionState): boolean =>
-  state.epoch === keys.epoch && state.phase === 'live' && state.available && !state.stale
-
 /**
- * An answer, for as long as its session is there: for as long as `session` tells the same. Without one, or in the next
- * one, nothing comes any more, neither the answer nor a failure, and what waited for it ends there. The first read of
- * the next session tells what became of a change.
+ * An answer, for as long as its session is there. After that nothing comes any more, neither the answer nor a failure,
+ * and what waited for it ends there: a session that is over is refused everything. The first read of the next one
+ * tells what became of a change.
  */
-export async function within<T>(session: () => unknown, answer: Promise<T>): Promise<T> {
-  const own = session()
+export async function within<T>(keys: Keys | undefined, answer: Promise<T>): Promise<T> {
   try {
     return await answer
   } finally {
-    if (!own || session() !== own) await new Promise(() => {})
+    if (!keys || keys.over) await new Promise(() => {})
   }
 }
 
@@ -110,22 +107,24 @@ export function sheetKeys(link: Readable<ReadOnlySessionState | SessionState>, c
   return {
     subscribe(run) {
       let keys: Keys | undefined
-      let away = true
       let opening = true
       const stop = link.subscribe(state => {
         const last = keys
         const { epoch } = state
-        if (state.phase !== 'live' || !state.available || state.stale || state.denied || epoch === null
-          || state.viewId !== 'home' || state.requestedViewId !== 'home') away = true
-        else {
+        const gone = state.phase !== 'live' || !state.available || state.stale || state.denied || epoch === null
+          || state.viewId !== 'home' || state.requestedViewId !== 'home'
+        if (!gone) {
           if (!('grants' in state && state.grants?.length && (!card || state.cards?.includes(card)))) keys = undefined
-          else if (away || keys?.epoch !== epoch) keys = { epoch, back: !opening }
-          away = false
+          else if (keys?.epoch !== epoch || keys.over) keys = { epoch, back: !opening }
         }
+        if (last && (gone || keys !== last)) last.over = true
         if (opening || keys !== last) run(keys)
       })
       opening = false
-      return stop
+      return () => {
+        if (keys) keys.over = true
+        stop()
+      }
     },
   }
 }

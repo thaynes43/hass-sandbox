@@ -11,7 +11,7 @@
   import { readBoard, serial, type Ask, type BoardRead } from '../core/board-actions.ts'
   import { boardDetail, boardTime } from '../core/board-detail.ts'
   import { cardRequest, link } from '../core/card-actions.ts'
-  import { sheetKeys } from '../core/first-read.ts'
+  import { sheetKeys, within } from '../core/first-read.ts'
   import BoardFrame from './BoardFrame.svelte'
   import FirstRead from './FirstRead.svelte'
 
@@ -38,10 +38,7 @@
   let tab = $state.raw('')
   const tabs = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && ask && first ? boardTabs(first.can) : [])
   async function read() {
-    const own = ask
-    const next = readBoard(await lasting({ op: 'read' }))
-    if (own !== ask) return
-    first = next
+    first = readBoard(await within($keys, lasting({ op: 'read' })))
     fresh = true
   }
   function choose(next: string) {

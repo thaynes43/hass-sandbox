@@ -17,14 +17,13 @@
   let waiting = $state.raw<Waiting>('')
   let first: FirstRead
   $effect.pre(() => {
-    if (!keys) return
-    const { back } = keys
-    return untrack(() => {
+    const own = keys
+    return own && untrack(() => {
       waiting = ''
       first = firstRead(read, next => {
         waiting = next
         if (next === 'no') refused?.()
-      }, back)
+      }, own.back)
       return first.close
     })
   })

@@ -19,7 +19,7 @@ test('read and edit preserve all 16384 prompt units, including line breaks and o
   const initial = countdown(prompt)
   const next = { ...initial, draft: { ...initial.draft, title: 'Lunch' } }
   let sent: unknown
-  const channel = countdownChannel(1, () => 1, async (_, __, body) => {
+  const channel = countdownChannel({ epoch: 1, back: false }, () => 1, async (_, __, body) => {
     if (body.op === 'read') return sent
       ? { ...base, revision: 'c'.repeat(24), rows: [next] }
       : { ...base, rows: [initial] }
@@ -60,7 +60,7 @@ test('a person may write anything up to what one request may carry', () => {
 
 test('a saved row without a date opens, and only saving it needs one', async () => {
   const saved = countdown('Meadow')
-  const [row] = (await countdownChannel(1, () => 1, async () => ({ ...base, rows: [{ ...saved, draft: { ...saved.draft, target: '' } }] })).read()).rows
+  const [row] = (await countdownChannel({ epoch: 1, back: false }, () => 1, async () => ({ ...base, rows: [{ ...saved, draft: { ...saved.draft, target: '' } }] })).read()).rows
   assert.equal(row.draft.target, '')
   assert.ok(!validDraft(row.draft))
   assert.ok(validDraft({ ...row.draft, target: '2028-02-29T12:00' }))
@@ -70,7 +70,7 @@ test('a saved row without a date opens, and only saving it needs one', async () 
 test('a locked row says why, cannot confirm an edit to empty text, and its deletion is confirmed as any other', async () => {
   const locked = { ...countdown(''), locked: 'Too long to edit here' }
   const other = { ...countdown(prompt), key: 'd'.repeat(24) }
-  const channel = countdownChannel(1, () => 1, async () => ({ ...base, rows: [locked, other] }))
+  const channel = countdownChannel({ epoch: 1, back: false }, () => 1, async () => ({ ...base, rows: [locked, other] }))
   const after = await channel.read()
   assert.deepEqual(after.rows.map(row => row.locked), ['Too long to edit here', undefined])
   const before = { ...base, revision: 'c'.repeat(24), rows: [countdown('Earlier'), other] }

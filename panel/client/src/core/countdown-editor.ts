@@ -1,4 +1,5 @@
 import { civilTime, wall } from './civil.ts'
+import { within, type Keys } from './first-read.ts'
 import { isModel } from './protocol.ts'
 
 export interface CountdownStyle {
@@ -135,10 +136,11 @@ export type EditorChannel = ReturnType<typeof countdownChannel>
 
 /** Bound once when the detail mounts. Each read, write and response must
  * still belong to that sheet. Closing it invalidates even delayed reads. */
-export function countdownChannel(epoch: number | undefined, current: () => number | undefined, request: Request) {
+export function countdownChannel(keys: Keys, current: () => number | undefined, request: Request) {
+  const { epoch } = keys
   let pending = false
   function check(): number {
-    if (epoch === undefined || current() !== epoch) throw new Error('unavailable')
+    if (current() !== epoch) throw new Error('unavailable')
     return epoch
   }
   async function exchange(body: Record<string, unknown>) {
@@ -168,7 +170,10 @@ export function countdownChannel(epoch: number | undefined, current: () => numbe
       pending = false
     }
   }
-  return { read, submit }
+  return {
+    read: () => within(keys, read()),
+    submit: (...asked: Parameters<typeof submit>) => within(keys, submit(...asked)),
+  }
 }
 
 export function failure(error: unknown): string {

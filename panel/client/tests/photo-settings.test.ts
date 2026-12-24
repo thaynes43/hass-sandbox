@@ -78,7 +78,7 @@ const button = (html: string, name: string) => [...html.matchAll(/<button[^>]*>[
 test('until a new session has answered the draft stays in its place and nothing can be sent', async () => {
   const filters = [{ name: 'Beach Days', selection: 'all_photos' }, { name: 'Half a na', selection: 'all_photos' }]
   for (const [state, keys] of [
-    [{ draft: { ...MODEL.config, filters }, page: 'edit', index: 1 }, ['Save changes']], [{ seconds: 31, resume: 600 }, ['>Set<', 'Refresh now', '>Fetch<']],
+    [{ draft: { ...MODEL.config, filters }, page: 'edit', index: 1 }, ['Save changes']], [{ typed: { interval: 31, resume: 600 } }, ['>Set<', 'Refresh now', '>Fetch<']],
   ] as const) {
     const [free, waits] = [await drawn([frame({ photos: [1, 2, 3].map(name), place: 2, of: 3 }), fetcher], state), await drawn([frame({ photos: [1, 2, 3].map(name), place: 2, of: 3 }), fetcher], state, false)]
     for (const key of keys) {

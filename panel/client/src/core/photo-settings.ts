@@ -69,7 +69,7 @@ function forSave(filter: Filter): Filter {
 }
 
 // Only opened on demand. Never put people, filters or locations in the URL or device storage.
-export async function photoSettings(epoch: number, signal: AbortSignal, body?: Command): Promise<Settings | null> {
+export async function photoSettings(epoch: number, signal: AbortSignal, body?: Command): Promise<Settings> {
   if (body && 'config' in body) body = { ...body, config: { ...body.config, filters: body.config.filters.map(forSave) } }
   const headers = new Headers({ 'X-Panel-Epoch': String(epoch) })
   if (body) headers.set('Content-Type', 'application/json')
@@ -77,7 +77,6 @@ export async function photoSettings(epoch: number, signal: AbortSignal, body?: C
     method: body ? 'POST' : 'GET', headers, body: body && JSON.stringify(body),
     mode: 'same-origin', redirect: 'error', cache: 'no-store', signal,
   })
-  if ([403, 404].includes(response.status)) return null
   if (!response.ok) throw new Error(messages[response.status] || 'Photo settings are unavailable.', { cause: response.status })
   return response.json()
 }
