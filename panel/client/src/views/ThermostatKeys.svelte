@@ -47,7 +47,8 @@
   {#each ends as end (end)}
     {@const value = wanted(end)}
     {@const { min, max, step: size } = limits!}
-    <div class="target {end === 'low' || entry.state === 'heat' ? 'warm' : 'cool'}" style:--now={share(entry.attributes.current_temperature)}>
+    {@const doing = entry.attributes.hvac_action}
+    <div class="target {end !== 'high' && doing === 'heating' ? 'warm' : end !== 'low' && doing === 'cooling' ? 'cool' : 'idle'}" style:--now={share(entry.attributes.current_temperature)}>
       <p><span class="muted">{names[end]}</span> <span class="wanted" data-testid="target-{end}">{degrees(value)}</span></p>
       {@render key(nudge(entry, end, -1), '−', `${end}-down`, step(limits!, target, end, -1) === undefined, `Lower ${names[end]} for ${entry.label}`)}
       <Slider level={{ enabled: true, pending: false, note: '', value: value / size, invoke: marks => own.place(entry, end, marks * size) }} of={entry.key + entry.state}
@@ -71,8 +72,10 @@
   .wanted { font: 500 34px/1.1 var(--font); letter-spacing: -.02em; }
   .warm { --tone: var(--warm); }
   .cool { --tone: var(--cool); }
-  /* The line on the track is the temperature now. */
-  .target { --at-now: calc(8px + var(--now) * (100% - 16px)); --track: linear-gradient(to right, transparent calc(var(--at-now) - 2px), var(--ink) 0 calc(var(--at-now) + 2px), transparent 0), color-mix(in oklab, var(--tone) 38%, var(--high)); }
+  .idle { --tone: var(--high); }
+  /* The track is warm while it heats, cool while it cools and the key's own quiet color while it waits. A palette
+   * may give a tone a track of its own. The line on the track is the temperature now. */
+  .target { --at-now: calc(8px + var(--now) * (100% - 16px)); --track: linear-gradient(to right, transparent calc(var(--at-now) - 2px), var(--ink) 0 calc(var(--at-now) + 2px), transparent 0), var(--toned, color-mix(in oklab, var(--tone) 38%, var(--high))); }
   button { flex: 0 0 64px; min-height: 64px; padding: 0; background: var(--high); font: 500 28px/1 var(--font); touch-action: pan-y; }
   button:disabled { opacity: .5; }
 </style>
