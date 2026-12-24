@@ -129,13 +129,17 @@
     }
   }
 
+  /** A change that may have arrived without a clear answer. The gateway then looks for it first. */
+  let unsure = ''
   async function save(body: Record<string, unknown>): Promise<void> {
     if (pending || !opened || !session.live()) return
     pending = true
     notice = ''
     await behind
-    const reply = await session.request<{ confirmed: boolean; text: string }>(body)
-      .catch(() => ({ confirmed: false, text: 'Not confirmed. Check the calendar, then try again.' }))
+    const asked = JSON.stringify(body)
+    const reply = await session.request<{ confirmed: boolean; text: string; open?: boolean }>({ ...body, ...(asked === unsure && { again: true }) })
+      .catch(() => ({ confirmed: false, open: true, text: 'Not confirmed. Check the calendar, then try again.' }))
+    unsure = reply.open ? asked : ''
     pending = false
     // A successful write is followed by a view refresh, never another write.
     if (reply.confirmed) {
@@ -161,11 +165,11 @@
   onclickcapture={event => { if (swiped && event.detail) event.stopPropagation() }}>
   {#if !live}
     <p role="status">Calendar disconnected. Reopen the calendar to refresh.</p>
-  {:else if notice}
+  {:else if notice && !opened}
     <p role="status">{notice}</p>
   {/if}
   {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && opened}
-    <CalendarEditor {page} calendar={opened.calendar} event={opened.event} date={newDate(page, picked, today, monthly)} {pending} {live}
+    <CalendarEditor {page} calendar={opened.calendar} event={opened.event} date={newDate(page, picked, today, monthly)} {pending} {live} {notice}
       {save} back={() => failed && session.live() ? load(page, monthly, picked, notice) : opened = undefined} />
   {:else if day && !failed}
     <div class="tools">

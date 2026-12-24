@@ -162,7 +162,7 @@ class Context:
     def unseen(self, **body: Any) -> None:
         """The change went out and the calendar does not show it. Only a new event may promise to be sent once."""
         if body["op"] == "create":
-            assert self.run(**body) == {"confirmed": False}
+            assert self.run(**body) == {"confirmed": False, "open": True}
         else:
             with pytest.raises(ValueError, match="^unconfirmed$"):
                 self.run(**body)

@@ -4,9 +4,9 @@
   import { devicePress } from './device-press.ts'
 
   // The choices, their words and every answer come from the gateway. The form goes back as it was typed.
-  let { page, calendar, event, date, pending, live, save, back }: {
+  let { page, calendar, event, date, pending, live, notice, save, back }: {
     page: Page; calendar?: CalendarSource; event?: CalendarEvent; date: string
-    pending: boolean; live: boolean; save: (body: Record<string, unknown>) => Promise<void>; back: () => void
+    pending: boolean; live: boolean; notice: string; save: (body: Record<string, unknown>) => Promise<void>; back: () => void
   } = $props()
 
   /** The step, named as in the request. An event opens with its facts. */
@@ -64,7 +64,6 @@
       {op ? 'Cancel' : 'Back to dates'}
     </button>
     <h2>{!op ? calendar!.label : op === 'edit' ? 'Edit event' : op === 'delete' ? 'Delete event' : event ? 'Copy event' : 'Add event'}</h2>
-    {#if pending}<span role="status">Checking calendar…</span>{/if}
   </div>
   {#if op && op !== 'delete'}
     <div class="card fields">
@@ -120,16 +119,17 @@
       </div>
     {/if}
   {/if}
-  {#if op}
-    <div class="tools commit">
+  <div class="tools commit">
+    <p class:muted={!notice} role="status">{pending ? 'Checking calendar…' : notice || op === 'edit' && calendar!.replaces || ''}</p>
+    {#if op}
       <button type="button" class="chip" class:danger={op === 'delete'} class:primary={op !== 'delete'}
         data-testid="calendar-submit" disabled={!live || !body || pending}
         onpointerdown={e => press(e, action())} onpointermove={move} onpointercancel={cancel} onblur={cancel}
         onkeydown={e => keyPress(e, action())} onclick={e => invoke(e, action())}>
         {op === 'delete' ? (series ? choice?.[3] : 'Confirm delete') : op === 'edit' ? 'Save changes' : 'Add event'}
       </button>
-    </div>
-  {/if}
+    {/if}
+  </div>
 </div>
 
 <style>
@@ -138,7 +138,9 @@
     font: var(--body); overflow-wrap: anywhere;
   }
   .tools { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
-  .commit { justify-content: flex-end; }
+  /* Long forms scroll. Saving, and what came of it, stay in view. */
+  .commit { position: sticky; bottom: 0; padding-top: 8px; background: color-mix(in srgb, var(--canvas) 60%, var(--surface)); }
+  .commit > p { flex: 1; }
   .editor .card { flex: none; min-height: auto; }
   .fields {
     display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 20px; align-items: center;

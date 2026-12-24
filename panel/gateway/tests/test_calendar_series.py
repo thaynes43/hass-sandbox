@@ -4,16 +4,24 @@ from __future__ import annotations
 import asyncio
 import itertools
 import json
+import re
 from dataclasses import replace
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
 
 from panel_gateway import calendar_actions, calendar_rules
-from panel_gateway.calendar_feed import HOME_ZONE
+from panel_gateway.calendar_feed import HOME_ZONE, CalendarFetchError
+from panel_gateway.room_power import item_key
 from panel_gateway.upstream import UpstreamError
-from tests.test_calendar_actions import MONTH, TARGET, Context, form_of
+from tests.test_calendar_actions import (
+    MONTH,
+    TARGET,
+    Context,
+    Skipping,
+    form_of,
+)
 
 OTHER = "calendar.maintenance"
 GOOGLE, LOCAL = 3, 7
@@ -34,9 +42,22 @@ class Calendar(Context):
         self.refuse: set[str] = set()
         self.reads: list[tuple[str, str]] = []
         self.ids = itertools.count(1)
+        self.google = flags == GOOGLE
 
     def add(self, uid: str, start: str, end: str, title: str = "Swim class", rule: str = "", target: str = TARGET, **more: str) -> None:
         self.kept[target][uid] = {"start": start, "end": end, "summary": title, "rrule": rule, "gone": set(), "own": {}, **more}
+
+    @staticmethod
+    def _at(event: dict[str, Any], day: date) -> datetime:
+        """The start on that day. A clock time stays the same over a clock change."""
+        return datetime.fromisoformat(f"{day}{event['start'][10:16] or 'T00:00'}").replace(tzinfo=HOME_ZONE)
+
+    def _name(self, uid: str, event: dict[str, Any], day: date, target: str) -> str:
+        """The ID of one date, as each of the two libraries writes it."""
+        if "T" not in event["start"]:
+            return f"{uid}_{day:%Y%m%d}" if self.google and target == TARGET else f"{day:%Y%m%d}"
+        at = self._at(event, day)
+        return f"{uid}_{at.astimezone(UTC):%Y%m%dT%H%M%SZ}" if self.google and target == TARGET else f"{at:%Y%m%dT%H%M%S}"
 
     def _days(self, event: dict[str, Any], last: date) -> list[date]:
         first = date.fromisoformat(event["start"][:10])
@@ -47,8 +68,10 @@ class Calendar(Context):
         if until := parts.get("UNTIL"):
             # The real libraries fail every later read of the calendar when the end has the wrong form.
             assert until.endswith("Z") == ("T" in event["start"])
-            end = datetime.strptime(until, "%Y%m%dT%H%M%S%z").astimezone(HOME_ZONE).date() if "T" in until else datetime.strptime(until, "%Y%m%d").date()
-            last = min(last, end)
+            end = datetime.fromisoformat(until)
+            last = min(last, end.astimezone(HOME_ZONE).date() if end.tzinfo else end.date())
+            if end.tzinfo and self._at(event, last) > end:
+                last -= ONE
         days, week = [], first - ONE * first.weekday()
         for day in (first + ONE * n for n in range((last - first).days + 1)):
             if parts["FREQ"] == "DAILY":
@@ -63,7 +86,9 @@ class Calendar(Context):
         rows = []
         for uid, event in self.kept[target].items():
             first = date.fromisoformat(event["start"][:10])
-            for day in self._days(event, last):
+            # A date that was changed on its own outlives the end of its series.
+            own = {day for name in event["own"] if (day := date.fromisoformat(name)) <= last}
+            for day in sorted({*self._days(event, last), *own}):
                 if (name := f"{day:%Y%m%d}") in event["gone"]:
                     continue
                 row = {"uid": uid, **{key: event.get(key, "") for key in ("summary", "location", "description")}}
@@ -71,7 +96,9 @@ class Calendar(Context):
                     moved = date.fromisoformat(event[key][:10]) + (day - first)
                     row[key] = str(moved) if len(event[key]) == 10 else datetime.fromisoformat(f"{moved}T{event[key][11:16]}").replace(tzinfo=HOME_ZONE).isoformat()
                 if event["rrule"]:
-                    row |= {"recurrence_id": name, "rrule": event["rrule"], **event["own"].get(name, {})}
+                    # Home Assistant names a rule only when no second line stands beside it.
+                    rule = None if event.get("beside") else event["rrule"]
+                    row |= {"recurrence_id": self._name(uid, event, day, target), "rrule": rule, **event["own"].get(name, {})}
                 rows.append(row)
         return rows
 
@@ -80,7 +107,7 @@ class Calendar(Context):
 
     async def fetch(self, entity_id: str, start: str, end: str) -> bytes:
         self.reads.append((start[:10], end[:10]))
-        rows = [row for row in self.rows(entity_id) if row["start"][:10] < end[:10] and row["end"] > start[:10] and row["uid"] not in self.hidden]
+        rows = [row for row in self.rows(entity_id, date(2028, 6, 1)) if row["start"][:10] < end[:10] and row["end"] > start[:10] and row["uid"] not in self.hidden]
         return json.dumps([
             {**row, **{key: {"dateTime" if "T" in row[key] else "date": row[key]} for key in ("start", "end")}} for row in rows
         ]).encode()
@@ -107,7 +134,11 @@ class Calendar(Context):
 
     def _change(self, message: dict[str, Any]) -> None:
         events, uid = self.kept[message["entity_id"]], message["uid"]
-        event, name = events[uid], message.get("recurrence_id")
+        event, asked = events[uid], message.get("recurrence_id")
+        days = {*self._days(event, date(2030, 1, 1)), *map(date.fromisoformat, event["own"])}
+        day = next((day for day in days if self._name(uid, event, day, message["entity_id"]) == asked), None)
+        assert (day is None) == (asked is None)
+        name = f"{day:%Y%m%d}" if day else None
         if message["type"] == "calendar/event/update":
             data = message["event"]
             new = {"start": data["dtstart"], "end": data["dtend"], **{key: data[key] for key in ("summary", "location", "description")}}
@@ -117,17 +148,22 @@ class Calendar(Context):
                 event.update(new)
         elif name is None:
             del events[uid]
-        elif message.get("recurrence_range") != "THISANDFUTURE" or name in event["own"]:
+        elif message.get("recurrence_range") != "THISANDFUTURE":
             event["gone"].add(name)
         else:
-            last = datetime.strptime(name, "%Y%m%d").date() - ONE
-            if last < date.fromisoformat(event["start"][:10]):
+            # The libraries put the end there without a look at the old one, and leave dates of their own.
+            assert day is not None
+            if day <= date.fromisoformat(event["start"][:10]) and not event["own"]:
                 del events[uid]
                 return
-            timed = "T" in event["start"]
+            timed, last = "T" in event["start"], day - ONE
             rule = calendar_rules.read(event["rrule"])
             assert rule is not None
-            event["rrule"] = replace(rule, until=last, count=None).text(timed=timed)
+            text = replace(rule, until=last, count=None).text(timed=timed)
+            if timed and self.google and message["entity_id"] == TARGET:
+                # gcal_sync: 24 hours before this date, in UTC.
+                text = re.sub(r"UNTIL=\w+", f"UNTIL={self._at(event, day).astimezone(UTC) - ONE:%Y%m%dT%H%M%SZ}", text)
+            event["rrule"] = text
 
     def ask(self, op: str, day: str = "", *, of: str = "Swim class", scope: str = "one", into: list[str] | None = None, **changes: Any) -> dict[str, Any]:
         """What the display would send for the event on that day in this month."""
@@ -196,7 +232,7 @@ def test_a_new_series_goes_out_once_with_its_rule(form: dict[str, Any], rule: st
     ({"repeat": "DAILY", "ends": "count", "limit": "0"}, "9999 times"),
     ({"repeat": "DAILY", "ends": "until", "limit": "2026-03-09"}, "before the first"),
     ({"repeat": "HOURLY"}, "every 1 to 99"),
-    ({"repeat": "KEEP"}, "in the meantime"),
+    ({"repeat": "KEEP"}, "does not say how this series repeats"),
 ])
 def test_a_form_that_cannot_be_saved_says_why_and_sends_nothing(form: dict[str, Any], words: str) -> None:
     calendar = Calendar()
@@ -249,7 +285,8 @@ def test_this_and_later_takes_dates_that_were_changed_on_their_own() -> None:
     calendar.done("delete", "2026-03-17", of="Swim gala", scope="future")
     assert calendar.dates("Swim class") == [day for day in TUESDAYS if day < "2026-03-17" and day != "2026-03-03"]
     assert calendar.dates("Swim gala") == [] and calendar.dates("Swim test") == ["2026-03-03"]
-    assert [call[1].get("recurrence_range") for call in calendar.calls] == [None, None, "THISANDFUTURE"]
+    # The end of the series goes first, so that a refusal leaves everything as it is.
+    assert [call[1].get("recurrence_range") for call in calendar.calls] == ["THISANDFUTURE", None, None]
 
 
 def test_a_deletion_that_stops_half_way_is_not_called_done_and_can_go_on() -> None:
@@ -262,12 +299,107 @@ def test_a_deletion_that_stops_half_way_is_not_called_done_and_can_go_on() -> No
         return await request(conn, message, timeout)
 
     calendar._request = second_fails  # type: ignore[method-assign]
-    with pytest.raises(ValueError, match="^unconfirmed$"):
+    with pytest.raises(calendar_actions._Told) as info:
         calendar.run(**calendar.ask("delete", "2026-03-10", scope="future"))
-    assert calendar.dates("Swim gala") == [] and "2026-03-10" in calendar.dates("Swim class")
+    assert info.value.text == "Not finished. Later dates of this series are still there, the first on Tue, Mar 17, 2026."
+    before = [day for day in TUESDAYS if day < "2026-03-10"]
+    assert calendar.dates("Swim gala") == ["2026-03-17"] and calendar.dates("Swim class") == before
     calendar.refuse, calendar._request = set(), request  # type: ignore[method-assign]
-    calendar.done("delete", "2026-03-10", scope="future")
-    assert calendar.dates("Swim class") == [day for day in TUESDAYS if day < "2026-03-10"]
+    calendar.done("delete", "2026-03-17", of="Swim gala", scope="future")
+    assert calendar.dates("Swim gala") == [] and calendar.dates("Swim class") == before
+
+
+@pytest.mark.parametrize(("end", "left"), [("20260303", ["20260324", "20260331"]), ("20251202", ["20260324"])])
+def test_what_is_left_of_a_series_that_has_ended_goes_without_reviving_it(end: str, left: list[str]) -> None:
+    calendar = weekly(rule=f"FREQ=WEEKLY;BYDAY=TU;UNTIL={end}T220000Z")
+    calendar.kept[TARGET]["class"]["own"] = {name: {"summary": "Swim gala", "rrule": None} for name in left}
+    before = calendar.dates("Swim class")
+    calendar.done("delete", "2026-03-24", of="Swim gala", scope="future")
+    assert calendar.dates("Swim gala") == [] and calendar.dates("Swim class") == before
+    assert [call[1].get("recurrence_range") for call in calendar.calls] == [None] * len(left)
+
+
+@pytest.mark.parametrize("flags", [GOOGLE, LOCAL])
+@pytest.mark.parametrize("op", ["delete", "edit"])
+def test_a_series_without_a_named_rule_is_ended_by_one_command(op: str, flags: int) -> None:
+    """Home Assistant names no rule when a second line, such as left-out dates, stands beside it."""
+    calendar = weekly(flags)
+    event = calendar.kept[TARGET]["class"]
+    event |= {"beside": True, "gone": {"20260303"}, "own": {
+        "20260331": {"start": "2026-04-01T17:00:00-04:00", "end": "2026-04-01T18:00:00-04:00"}, "20260414": {"summary": "Swim gala"},
+    }}
+    changes: dict[str, Any] = {"repeat": "WEEKLY"} if op == "edit" else {}
+    body = calendar.ask(op, "2026-03-17", scope="future", **changes)
+    if op == "edit":
+        body["form"]["title"] = "Diving class"
+    assert calendar.run(**body) == {"confirmed": True}, calendar.said
+    assert calendar.dates("Swim class") == [day for day in TUESDAYS if day < "2026-03-17" and day != "2026-03-03"]
+    assert calendar.dates("Swim gala") == [] and len(calendar.dates("Diving class")) == (42 if op == "edit" else 0)
+    assert [call[1].get("recurrence_range") for call in calendar.calls if call[0].endswith("delete")] == ["THISANDFUTURE", None, None]
+
+
+@pytest.mark.parametrize("scope", ["future", "all"])
+def test_a_series_without_a_named_rule_says_what_can_be_changed(scope: str) -> None:
+    calendar = weekly()
+    calendar.kept[TARGET]["class"]["beside"] = True
+    body = calendar.ask("edit", "2026-03-17", scope=scope)
+    assert body["form"]["repeat"] == "KEEP"
+    body["form"]["title"] = "Diving class"
+    with pytest.raises(calendar_actions._Told) as info:
+        calendar.run(**body)
+    assert info.value.text == (
+        "Not saved. The calendar does not say how this series repeats. Choose “This and later” and how it repeats, or change only this one."
+    )
+    assert not calendar.calls and calendar.dates("Swim class") == TUESDAYS
+
+
+@pytest.mark.parametrize("op", ["delete", "edit"])
+def test_nothing_starts_when_too_many_dates_were_changed_on_their_own(op: str) -> None:
+    calendar = weekly()
+    calendar.kept[TARGET]["class"]["own"] = {f"{day:%Y%m%d}": {"summary": "Swim gala", "rrule": None} for day in (date(2026, 4, 7) + ONE * 7 * n for n in range(7))}
+    held = calendar.rows()
+    changes: dict[str, Any] = {"to": "19:00"} if op == "edit" else {}
+    body = calendar.ask(op, "2026-03-17", scope="future", **changes)
+    with pytest.raises(calendar_actions._Told, match="rejected") as info:
+        calendar.run(**body)
+    assert "Use the calendar app" in info.value.text and not calendar.calls and calendar.rows() == held
+
+
+@pytest.mark.parametrize("flags", [GOOGLE, LOCAL])
+@pytest.mark.parametrize("op", ["delete", "edit"])
+@pytest.mark.parametrize("clock", ["01:30", "17:00", "23:30", ""])
+@pytest.mark.parametrize("day", ["2026-03-07", "2026-03-08", "2026-03-09", "2026-10-31", "2026-11-01", "2026-11-02"])
+def test_the_days_before_stay_around_a_clock_change(day: str, clock: str, op: str, flags: int) -> None:
+    calendar = Calendar(flags)
+    times = (f"2026-02-20T{clock}:00-05:00", f"2026-02-20T{clock[:3]}{int(clock[3:]) + 15}:00-05:00") if clock else ("2026-02-20", "2026-02-21")
+    calendar.add("pill", *times, title="Pill", rule="FREQ=DAILY")
+    was, month = calendar.dates("Pill"), MONTH if day < "2026-04" else {"start": "2026-10-20", "end": "2026-11-10"}
+    row = next(row for row in calendar.run(op="read", **month)["calendars"][0]["events"] if row["start"][:10] == day)
+    body = {"source": "family", **month, "revision": row["revision"], "scope": "future"}
+    calendar.run(**body, **({"op": "delete", "confirm": True} if op == "delete" else {"op": "edit", "form": {**form_of(row), "title": "Pills"}}))
+    assert calendar.dates("Pill") == [date for date in was if date < day], calendar.said
+    assert calendar.dates("Pills") == ([date for date in was if date >= day] if op == "edit" else [])
+
+
+def test_this_and_later_finds_a_date_that_was_changed_more_than_a_year_ahead() -> None:
+    calendar = weekly()
+    calendar.kept[TARGET]["class"]["own"] = {"20270601": {"summary": "Swim gala", "rrule": None}}
+    calendar.done("delete", "2026-03-17", scope="future")
+    assert calendar.dates("Swim gala", last=date(2028, 1, 1)) == [] and len(calendar.calls) == 2
+
+
+def test_a_deletion_is_not_called_undone_when_the_reads_after_it_fail() -> None:
+    calendar = weekly()
+    fetch, body = calendar.fetch, calendar.ask("delete", "2026-03-17", scope="future")
+
+    async def fails_later(entity_id: str, start: str, end: str) -> bytes:
+        if calendar.calls and (start[:10], end[:10]) != tuple(MONTH.values()):
+            raise CalendarFetchError("timeout")
+        return await fetch(entity_id, start, end)
+
+    calendar.fetch = fails_later  # type: ignore[method-assign]
+    with pytest.raises(ValueError, match="^unconfirmed$"):
+        calendar.run(**body)
 
 
 @pytest.mark.parametrize("flags", [GOOGLE, LOCAL])
@@ -323,7 +455,7 @@ def test_a_series_that_no_longer_repeats_leaves_the_date_in_the_form(scope: str,
 def test_the_first_date_is_found_across_a_long_pause_other_weekdays_and_a_moved_start() -> None:
     calendar = weekly(start="2025-09-02", rule="FREQ=WEEKLY;BYDAY=TU,SA")
     event = calendar.kept[TARGET]["class"]
-    winter = [row["recurrence_id"] for row in calendar.rows() if "20251101" < row["recurrence_id"] < "20260215"]
+    winter = [name for row in calendar.rows() if "20251101" < (name := row["start"][:10].replace("-", "")) < "20260215"]
     event["gone"] = set(winter)
     assert len(winter) > 25
     event["own"] = {"20260317": {"summary": "Swim gala", "start": "2026-03-19T17:00:00-04:00", "end": "2026-03-19T18:00:00-04:00", "rrule": None}}
@@ -333,6 +465,14 @@ def test_the_first_date_is_found_across_a_long_pause_other_weekdays_and_a_moved_
     assert calendar.run(**body) == {"confirmed": True}
     assert calendar.dates("Swim class") == [] and len(calendar.kept[TARGET]) == 1
     assert calendar.dates("Diving class")[:2] == ["2025-09-02", "2025-09-06"]
+
+
+@pytest.mark.parametrize(("name", "to"), [("20251104", "2025-11-06"), ("20251111", "2025-10-28"), ("20251125", "2025-10-20")])
+def test_a_moved_date_does_not_move_the_first_date_of_the_series(name: str, to: str) -> None:
+    calendar = weekly()
+    calendar.kept[TARGET]["class"]["own"] = {name: {"start": f"{to}T17:00:00-05:00", "end": f"{to}T18:00:00-05:00", "rrule": None}}
+    calendar.done("edit", "2026-03-17", scope="all", to="19:00")
+    assert calendar.dates("Swim class") == TUESDAYS
 
 
 @pytest.mark.parametrize(("day", "to", "first"), [
@@ -379,10 +519,10 @@ def test_the_old_event_stays_when_the_new_one_is_neither_seen_nor_answered() -> 
     calendar = weekly()
     calendar.acks = False
     body = calendar.ask("edit", "2026-03-17", to="19:00")
-    assert calendar.run(**body) == {"confirmed": False}
+    assert calendar.run(**body) == {"confirmed": False, "open": True}
     assert "The old event stays" in calendar.said and calendar.writes == ["call_service"]
     # Asking again only looks. When it has come, the old one goes.
-    assert calendar.run(**body) == {"confirmed": False}
+    assert calendar.run(**body) == {"confirmed": False, "open": True}
     assert calendar.writes == ["call_service"]
     calendar.acks, calendar.hidden = True, set()
     assert calendar.run(**body) == {"confirmed": True}
@@ -394,7 +534,7 @@ def test_an_old_event_that_does_not_go_is_named_and_a_second_try_adds_nothing() 
     calendar = weekly()
     calendar.refuse = {"calendar/event/delete"}
     body = calendar.ask("edit", "2026-03-17", to="19:00")
-    assert calendar.run(**body) == {"confirmed": False}
+    assert calendar.run(**body) == {"confirmed": False, "open": True}
     assert "the old one is still there" in calendar.said
     calendar.refuse = set()
     assert calendar.run(**body) == {"confirmed": True}
@@ -407,7 +547,7 @@ def test_a_finished_change_leaves_the_second_try_of_another_display_alone() -> N
     calendar.add("party", "2026-03-17", "2026-03-18", "Party")
     party = calendar.ask("edit", "2026-03-17", of="Party", notes="Bring a cake")
     calendar.refuse = {"calendar/event/delete"}
-    assert calendar.run(**party) == {"confirmed": False}
+    assert calendar.run(**party) == {"confirmed": False, "open": True}
     calendar.refuse = set()
     calendar.done("edit", "2026-03-17", to="19:00")
     assert calendar.run(**party) == {"confirmed": True}, calendar.said
@@ -526,3 +666,54 @@ def test_where_earlier_dates_of_a_rule_lie(unit: str, start: str, steps: int, da
 def test_how_many_dates_lie_before_one(rule: str, first: str, day: str, number: int) -> None:
     read = calendar_rules.read(rule)
     assert read is not None and read.dates_before(date.fromisoformat(first), date.fromisoformat(day)) == number
+
+
+@pytest.mark.parametrize("rule", [{}, {"repeat": "WEEKLY", "ends": "count", "limit": "3"}])
+def test_the_same_tap_after_a_restart_only_looks_for_the_event(rule: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(calendar_actions._KEYS, "family", ("Family", item_key("home", TARGET)))
+    calendar = Calendar()
+    calendar.acks = False
+    body = calendar.ask("create", title="Swim class", **rule)
+    assert calendar.run(**body) == {"confirmed": False, "open": True}
+    module = calendar_actions.for_home([TARGET], calendar)
+    calendar.calls.clear()
+
+    def tap(**more: Any) -> dict[str, Any]:
+        with asyncio.Runner(loop_factory=Skipping) as runner:
+            return runner.run(module.handle(calendar.card, {**body, **more}))
+
+    said = tap(again=True)
+    assert not calendar.calls and said == {"confirmed": False, "open": True, "text": "Not confirmed. It was sent and may still appear. Trying again only checks."}
+    calendar.hidden.clear()
+    assert tap(again=True) == {"confirmed": True, "text": "Event saved."} and not calendar.calls
+    # It has arrived, so another one like it is refused as always.
+    assert tap()["text"] == "Not saved. This event is already in Family."
+
+
+def test_the_same_tap_is_sent_when_this_gateway_would_know_of_the_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(calendar_actions._KEYS, "family", ("Family", item_key("home", TARGET)))
+    calendar = Calendar()
+    module = calendar_actions.for_home([TARGET], calendar)
+    asyncio.run(module.handle(calendar.card, {"op": "read"}))
+    calendar.card.later[0] = 16
+    body = calendar.ask("create", title="Swim class")
+    assert asyncio.run(module.handle(calendar.card, {**body, "again": True}))["confirmed"] is True and len(calendar.calls) == 1
+
+
+def test_one_date_does_not_stand_for_a_series() -> None:
+    calendar = Calendar()
+    for target in (TARGET, OTHER):
+        calendar.add(f"one-{target}", "2026-03-10", "2026-03-11", target=target)
+    weekly: dict[str, Any] = {"title": "Swim class", "repeat": "WEEKLY", "ends": "count", "limit": "3"}
+    calendar.done("create", into=["family", "maintenance"], **weekly)
+    assert calendar.dates("Swim class", OTHER) == ["2026-03-10", "2026-03-10", "2026-03-17", "2026-03-24"]
+    with pytest.raises(calendar_actions._Told, match="conflict"):
+        calendar.run(**calendar.ask("create", **weekly))
+    # The other way round a date of a series is that event.
+    with pytest.raises(calendar_actions._Told, match="conflict"):
+        calendar.run(**calendar.ask("create", title="Swim class", start="2026-03-17", end="2026-03-17"))
+
+
+def test_only_a_calendar_that_replaces_events_says_so() -> None:
+    family, other = Calendar().run(op="read", **MONTH)["calendars"]
+    assert family["replaces"] == "Saving replaces the event. Guests and reminders are not kept." and "replaces" not in other

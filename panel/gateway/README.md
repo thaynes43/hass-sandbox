@@ -569,6 +569,17 @@ returning data and sends responses with `Cache-Control: no-store`.
   calendar without an update operation, such as Google's, is changed by adding the
   new event and then removing the old one. So is every change of more than one date.
   When a series no longer repeats, the date in the form stays and the others go.
+  A calendar that has to replace events says so in `replaces`, for the form.
+- **This and later** ends the series with one command and then deletes each later date
+  that was changed on its own. The gateway first reads the two years after the date.
+  With more than six such dates it sends nothing and refers to the calendar app. It
+  answers "Deleted." only when a second read finds nothing left. Home Assistant names no
+  rule for a series with a second line beside it, such as left-out dates. There most
+  dates are alike and lie where their own IDs say, and the first of them ends the
+  series. Changing such a series needs a new repeat rule and "This and later". Google's
+  library ends a series 24 hours before the chosen date. On the day after the clock goes
+  forward that would take the day before too, so the chosen date is deleted on its own
+  and the series ends at the next one.
 - **Several calendars and copies.** `into` lists the calendars for a new event, or the
   one an edited event moves to. A new event with the `source`, `revision` and dates of
   another is a copy of it, with its stored text. The new event is always added before
@@ -582,10 +593,11 @@ returning data and sends responses with `Cache-Control: no-store`.
 - **An event that was not seen** is answered with `{"confirmed": false}` and
   remembered for 16 minutes. The same event from any display is then not sent
   again: the gateway only reads. Changed text is a new event. The gateway forgets an
-  event once it shows up, and all of them when it restarts. An edit or a deletion
-  that was not seen gets `504` and can be sent again at once, which does no harm.
-- **An error from Home Assistant** is answered with `503` and nothing is
-  remembered. Only `unknown_error`, or an error without a code, counts as no answer,
+  event once it shows up, and all of them when it restarts. So the answer also holds
+  `"open": true`, and a display that sends the same event again adds `"again": true`.
+  For its first 16 minutes a gateway that knows nothing of that event only looks for it.
+  A deletion that was not seen can be sent again at once, which does no harm.
+- **An error from Home Assistant** is answered in words and nothing is remembered. Only `unknown_error`, or an error without a code, counts as no answer,
   because it can follow a finished write.
 
 ## Room sensor history

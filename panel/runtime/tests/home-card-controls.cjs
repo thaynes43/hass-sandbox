@@ -616,8 +616,9 @@ async function calendar(wall) {
   // The gateway answers in words, whether it was saved or not.
   const unseen = 'Not confirmed. It was sent and may still appear. Trying again only checks.'
   const refusal = 'Not saved. This event is already in Family.'
+  const replaces = 'Saving replaces the event. Guests are not kept.'
   const answers = [
-    { confirmed: false, text: unseen }, { confirmed: false, text: refusal }, { confirmed: true, text: 'Event saved.' },
+    { confirmed: false, open: true, text: unseen }, { confirmed: false, text: refusal }, { confirmed: true, text: 'Event saved.' },
     { confirmed: false, text: 'Not saved. The calendar changed.' }, { confirmed: true, text: 'Deleted.' },
   ]
   let saved = false
@@ -645,7 +646,7 @@ async function calendar(wall) {
       repeats: [['', 'Never'], ['WEEKLY', 'Weekly', 'weeks']], weekdays: ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'].map(day => [day, day]),
       ends: [['', 'Never'], ['count', 'After a number']],
       calendars: [
-        { source: 'family', label: 'Family', available: true, create: true, revision, events: saved ? [event] : [] },
+        { source: 'family', label: 'Family', available: true, create: true, revision, replaces, events: saved ? [event] : [] },
         { source: 'tub', label: 'Hot tub', available: true, create: true, revision, events: [] },
       ],
     }
@@ -689,12 +690,22 @@ async function calendar(wall) {
       repeat: 'WEEKLY', every: '1', days: ['FR'], ends: 'count', limit: '10',
     }
     const add = { op: 'create', form, into: ['family', 'tub'] }
+    // The same event is asked for again until its answer is clear. A gateway that has just started then only looks for it.
+    const again = { ...add, again: true }
+    // The form is longer than the sheet. Its button, and what came of it, stay in view.
+    const inView = async text => {
+      const [frame, ...parts] = await Promise.all([browser, id('calendar-submit'), editor.getByText(text, { exact: true })].map(part => part.boundingBox()))
+      for (const { y, height } of parts) assert.ok(y >= frame.y && y + height <= frame.y + frame.height + 1, text + ' is in view')
+    }
     for (const [notice, sent, offline] of [
-      [unseen, [add]], ['Not confirmed. Check the calendar, then try again.', [add], true], [refusal, [add, add]],
+      [unseen, [add]], ['Not confirmed. Check the calendar, then try again.', [add], true], [refusal, [add, again]],
     ]) {
       if (offline) await page.route(endpoint, route => route.abort(), { times: 1 })
       await id('calendar-submit').tap()
-      await browser.getByText(notice, { exact: true }).waitFor()
+      await editor.getByText(notice, { exact: true }).waitFor()
+      await inView(notice)
+      await title.scrollIntoViewIfNeeded()
+      await inView(notice)
       assert.equal(await editor.getByLabel('Title', { exact: true }).inputValue(), event.title, 'what was typed stays')
       assert.equal(await editor.getByLabel('Location', { exact: true }).inputValue(), event.location, 'what was typed stays')
       assert.deepEqual(calls(), [read, ...sent])
@@ -705,6 +716,14 @@ async function calendar(wall) {
     await id('calendar-list').getByText('Family picnic', { exact: true }).tap()
     await button(editor, 'Delete…').tap()
     await editor.getByRole('alert').getByText('Delete only this date? This cannot be undone.').waitFor()
+    assert.equal(await editor.getByText(replaces).count(), 0)
+    await button(editor, 'Cancel').tap()
+    await button(editor, 'Edit').tap()
+    await inView(replaces)
+    await button(editor, 'Cancel').tap()
+    await button(editor, 'Copy…').tap()
+    await title.waitFor()
+    assert.equal(await editor.getByText(replaces).count(), 0, 'a copy replaces nothing')
     await button(editor, 'Cancel').tap()
     assert.equal(calls().length, 5, 'only a confirmed deletion is sent')
     await button(editor, 'Delete…').tap()

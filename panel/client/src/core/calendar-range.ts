@@ -27,6 +27,8 @@ export interface CalendarSource {
   label: string
   available: boolean
   create: boolean
+  /** What a change costs in a calendar that cannot change an event in place. */
+  replaces?: string
   revision: string | null
   events: CalendarEvent[]
 }
