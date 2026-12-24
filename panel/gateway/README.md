@@ -423,6 +423,11 @@ from an outage, so it would be wrong for every lock after each one.
 The Home countdown publisher can additionally supply up to 32 visible
 `countdowns` with title, remaining text, local target time and an active flag.
 The display receives no publisher record IDs, file paths, prompts or raw source objects.
+A title and a subtitle may be anything a person writes, such as "Party at 7 p.m." or a web
+address: every reader shows them as plain text. Only text that holds a credential, an internal
+ID or a device address, or control characters, is withheld. The countdown editor has the same
+rule for all three texts. There such a row stays in the list, locked, and costs no other row. A
+locked row can be deleted, by its key and with the usual confirmation. No other command is taken for it.
 
 For Home Movies, only the media dashboard status publisher supplies listings.
 An `ok` or `partial` report can add `movieRows` with category, title, optional
@@ -585,10 +590,15 @@ returning data and sends responses with `Cache-Control: no-store`.
   answers "Deleted." only when a second read finds nothing left. Home Assistant names no
   rule for a series with a second line beside it, such as left-out dates. There most
   dates are alike and lie where their own IDs say, and the first of them ends the
-  series. Changing such a series needs a new repeat rule and "This and later". Google's
+  series. Up to six alike within 300 days are deleted one by one instead: they can be
+  all that is left of a series that has ended, and ending it there would bring back the
+  dates between. Changing such a series needs a new repeat rule and "This and later". Google's
   library ends a series 24 hours before the chosen date. On the day after the clock goes
   forward that would take the day before too, so the chosen date is deleted on its own
   and the series ends at the next one.
+  A changed series that keeps its rule goes on from the place the rule gave the chosen
+  date, also when that date was moved on its own. A day that the rule does not have, and
+  a date that was moved past a later one, need a new rule.
 - **Several calendars and copies.** `into` lists the calendars for a new event, or the
   one an edited event moves to. A new event with the `source`, `revision` and dates of
   another is a copy of it, with its stored text. The new event is always added before
@@ -606,7 +616,9 @@ returning data and sends responses with `Cache-Control: no-store`.
   `"open": true`, and a display that sends the same event again adds `"again": true`.
   For its first 16 minutes a gateway that knows nothing of that event only looks for it.
   A deletion that was not seen can be sent again at once, which does no harm.
-- **An error from Home Assistant** is answered in words and nothing is remembered. Only `unknown_error`, or an error without a code, counts as no answer,
+- **An error from Home Assistant** is answered in words. The gateway remembers that the
+  event never went out, so the next tap sends it, also next to one that is still awaited
+  in another calendar. Only `unknown_error`, or an error without a code, counts as no answer,
   because it can follow a finished write.
 
 ## Room sensor history

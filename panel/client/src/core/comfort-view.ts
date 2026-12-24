@@ -137,15 +137,14 @@ export function sensorReading(entry: Entry, now: number): Reading {
   return state === null || /[\p{L}\p{N}]/u.test(state) ? reading : { ...reading, value: NOT_REPORTED, tone: 'na' }
 }
 
-/** Match only the popup keys returned for this sheet. Keep every unplaced reading in its usual section. */
-export function groupReadings(comfort: ComfortView, floors: readonly { key: string; members: readonly string[] }[]) {
+/** The gateway names the sensors on the floor of each thermostat. Every other reading keeps its usual section. */
+export function groupReadings(comfort: ComfortView) {
   const remaining = new Map(comfort.others.map(entry => [entry.key, entry]))
   const grouped = new Map<string, Entry[]>()
   for (const zone of comfort.zones) {
-    const floor = floors.find(row => row.key === zone.entry.key)
-    if (!floor) continue
     const tiles: Entry[] = []
-    for (const key of floor.members) {
+    const { members } = zone.entry.raw ?? {}
+    for (const key of Array.isArray(members) ? members : []) {
       const entry = remaining.get(key)
       if (!entry || (entry.kind !== 'sensor' && entry.kind !== 'binary_sensor')) continue
       tiles.push(entry)

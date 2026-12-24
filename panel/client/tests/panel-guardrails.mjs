@@ -30,6 +30,8 @@ const MUSIC_TILE = 'src/views/MusicTile.svelte'
 const MUSIC_LAUNCH = 'src/views/MusicLaunch.svelte'
 const MUSIC_ASSISTANT = 'src/views/MusicAssistant.svelte'
 const VOLUME = 'src/views/VolumeSlider.svelte'
+const SLIDER = 'src/views/Slider.svelte'
+const THERMOSTAT_KEYS = 'src/views/ThermostatKeys.svelte'
 const SCHOOL = 'src/views/SchoolDetail.svelte'
 const MOVIE = 'src/views/MovieDetail.svelte'
 const MOVIE_GLANCE = 'src/views/MovieGlance.svelte'
@@ -45,6 +47,7 @@ const ROOM_GESTURES = 'src/views/room-gestures.ts'
 const PRESS_SHIELD = 'src/views/press-shield.ts'
 const OPENING = 'src/core/opening.ts'
 const SHEET = 'src/views/sheet.ts'
+const FIRST_READ = 'src/core/first-read.ts'
 const timeGroup = "homeGroup==='timers'||homeGroup==='countdown'"
 const photoEditors = new Set(['src/views/PhotoSettings.svelte', 'src/views/PhotoPreferences.svelte', 'src/views/PhotoFilter.svelte'])
 const lazyDetails = new Map([
@@ -71,6 +74,9 @@ const editorFields = new Map([
   ['src/views/LunchDetail.svelte', ['fieldset', 'legend', 'label', 'input:checkbox']],
   ['src/views/HealthDetail.svelte', ['select', 'option']],
   [STUDIO, ['input:text', 'textarea']],
+  [SLIDER, ['i', 'input:range']],
+  // A long row of keys opens under its name.
+  ['src/views/KeyRows.svelte', ['details', 'summary']],
   ['src/views/BoardLibrary.svelte', ['input:text']],
   ['src/views/BoardSchedule.svelte', ['label', 'input:time', 'input:number']],
   [COUNTDOWN_EDITOR, ['label', 'input:range', 'input:text', 'input:datetime-local', 'input:color', 'textarea']],
@@ -91,6 +97,13 @@ function previewStyle(file, owner, directive) {
   if (owner?.type !== 'RegularElement') return false
   if (owner.name === 'span' && classes(owner).includes('volume-fill')) {
     return file === VOLUME && directive === "style:width='{shown}%'"
+  }
+  // The place of a slider's handle, and of the temperature now behind it, as numbers the stylesheet reads.
+  if (file === SLIDER && owner.name === 'div' && classes(owner).includes('slide')) {
+    return ['style:--at={at}', 'style:--steps={steps?.length}'].includes(directive)
+  }
+  if (file === THERMOSTAT_KEYS && owner.name === 'div' && classes(owner).includes('target')) {
+    return directive === 'style:--now={share(entry.attributes.current_temperature)}'
   }
   if (file === DRAW && owner.name === 'span' && classes(owner).includes('cursor')) {
     return directive === "style:left='{cursor%COLUMNS/COLUMNS*100}%'" ||
@@ -114,14 +127,14 @@ function previewStyle(file, owner, directive) {
   }
   // The place, sizes and colour kept with a countdown, as custom properties the stylesheet reads.
   if (file === SCENES && owner.name === 'span' && classes(owner).includes('words')) {
-    return ['style:--size={style?.size}', 'style:--title={style?.titleSize}', 'style:--y={style?.position}',
-      'style:--title-y={style?.titlePosition}', 'style:--ink={style?.color}'].includes(directive)
+    return ['style:--size={style?.size}', 'style:--title-size={style?.titleSize}', 'style:--y={style?.position}',
+      'style:--title-y={style?.titlePosition}', 'style:--time={style?.color}'].includes(directive)
   }
   return false
 }
 
 const homeTemplates = new Set([
-  ...editorFields.keys(), COUNTDOWN_SETTINGS, DRAW, DOCK, MOVIE_GLANCE, MOVIE_DISMISS, POSTER,
+  ...editorFields.keys(), THERMOSTAT_KEYS, COUNTDOWN_SETTINGS, DRAW, DOCK, MOVIE_GLANCE, MOVIE_DISMISS, POSTER,
   ...photoEditors, HOME, PHOTO, PHOTO_CARD, CAROUSEL, NOTICES, CAMERA_VIDEO, GROUP, ALARM, SLOT, ICON, DETAIL,
   MUSIC_GLANCE, MUSIC_TILE, MUSIC_CONTROLS, MUSIC_LAUNCH, MUSIC_ASSISTANT, VOLUME,
   ...Array.from(lazyDetails.values(), ({ file }) => file), 'src/views/CalendarEvent.svelte', 'src/views/StatePane.svelte',
@@ -939,6 +952,8 @@ function inspectTimers(scripts, components, report) {
           exception(file, 'room tile hold')
         } else if (knownTimeout && file === PRESS_SHIELD && openingShield(node, owner)) {
           exception(file, 'opening shield')
+        } else if (knownTimeout && file === FIRST_READ && name === 'later' && delayText === '1000+ms+Math.random()*1000') {
+          exception(file, 'first read again')
         } else if (knownTimeout && file === SHEET && sheetGone(node, owner)) {
           exception(file, 'sheet deadline')
         } else if (!(knownTimeout && file === CAMERA_DRIVER && cameraTimer(node, owner))) {
