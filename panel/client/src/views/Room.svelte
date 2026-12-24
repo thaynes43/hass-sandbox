@@ -34,6 +34,7 @@
   onMount(() => {
     if (!sheetNode) return
     behavior = sheet(sheetNode, { close: goHome, enabled: !$detail })
+    entering = sheetNode.classList.contains('sheet-enter')
     if (!document.querySelector('main.theming')) sheetNode.querySelector<globalThis.HTMLElement>('[data-sheet-handle]')?.focus({ preventScroll: true })
     return () => behavior?.destroy()
   })
@@ -99,8 +100,11 @@
     return () => query.removeEventListener('change', sync)
   })
 
+  // The frame with the room's name comes first, and the devices once it moves. On a wall display they take most of
+  // a second, and until then nothing would show that the tap was felt. Without motion, or a browser, nothing waits.
+  let entering = $state.raw(false)
   // Only this room's model is shown. Until its snapshot lands the room says it is loading.
-  const shown = $derived($view.viewId === $route.viewId && showsReadings($live, $route.viewId))
+  const shown = $derived(!entering && $view.viewId === $route.viewId && showsReadings($live, $route.viewId))
   // Older snapshots still use the original device groups.
   const columns = $derived.by(() => {
     const filled: RoomSection<Entry>[][] = [[], [], [], []]
@@ -132,12 +136,10 @@
   </svelte:boundary>
 {/snippet}
 
-<div class="room" class:sheet-covered={!!$detail} bind:this={sheetNode} data-view={slotId} data-testid="panel-room" data-room={$route.slug} role="dialog" aria-label={$route.label}>
+<div class="room" class:sheet-covered={!!$detail} bind:this={sheetNode} data-view={slotId} data-testid="panel-room" data-room={$route.slug} role="dialog" aria-label={$route.label}
+  onanimationstart={() => { entering = false }}>
   <button type="button" class="sheet-handle" data-sheet-handle data-sheet-close aria-label="Dismiss room" inert={!!$detail}><span></span></button>
-  {#if !shown}
-    <button type="button" class="chip close" aria-label="Close room" data-sheet-close><Icon name="close" />Close</button>
-    <StatePane label={$route.label} />
-  {:else if $editingRoom}
+  {#if shown && $editingRoom}
     <RoomEdit room={slotId} label={$route.label} {sections} {preference} onsave={save} oncancel={() => editingRoom.set(false)} />
   {:else}
     {#if $detail}
@@ -152,8 +154,9 @@
       </Detail>
     {/if}
     <div class="line roomhead" inert={!!$detail}>
-      <button type="button" class="chip close" aria-label="Close room" data-testid={$detail ? undefined : 'back'} data-sheet-close><Icon name="close" />Close</button>
+      <button type="button" class="chip close" aria-label="Close room" data-testid={$detail || !shown ? undefined : 'back'} data-sheet-close><Icon name="close" />Close</button>
       <h1 class="ell">{$route.label}</h1>
+      {#if shown}
       <!-- The readings share the title's line, so the devices get the height. -->
       <div class="glance room-facts grow muted" data-testid="room-status" role="list" aria-label="Room readings">
         {#each places as place (place[0].id)}
@@ -169,9 +172,13 @@
       </span>
       <button type="button" class="chip" bind:this={arrangeButton} data-testid="room-arrange"
         onclick={() => editingRoom.set(true)}><Icon name="swap" />Arrange</button>
+      {/if}
     </div>
     {#if !kept}<div role="status">Changes last until you leave this room.</div>{/if}
     <div class="bank-window" bind:clientHeight={windowHeight} inert={!!$detail}>
+      {#if !shown}
+        <StatePane label={$route.label} />
+      {:else}
       {#if yard && yard.length}
         <YardMap entries={yard} {controls} revision={($theme.mode === 'auto' ? night : $theme.mode === 'dark') ? 'dusk' : 'day'} />
       {/if}
@@ -199,11 +206,16 @@
         {/if}
       </div>
       {#if curated && more}<div class="more" aria-hidden="true">More<Icon name="next" /></div>{/if}
+      {/if}
     </div>
   {/if}
 </div>
 
 <style>
+  /* The house usually answers before anyone could read this. It is said only when somebody really waits. */
+  .bank-window > :global(.pane) { margin: auto; }
+  .bank-window > :global([aria-busy='true']) { transition: opacity 0s 3s; }
+  @starting-style { .bank-window > :global([aria-busy='true']) { opacity: 0; } }
   .room .banks.curated { display: block; }
   .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: clamp(18px, 1.5vw, 32px); }
   /* The Kitchen's four top columns continue through the two pairs below. */

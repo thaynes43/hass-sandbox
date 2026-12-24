@@ -218,7 +218,8 @@
 
   <main class:theming={$themeOpen}>
     {#if $route.kind !== 'diagnostics'}
-      <div class="home-layer" inert={$route.kind === 'room'} aria-hidden={$route.kind === 'room' ? 'true' : undefined}>
+      <!-- Covered by the scrim, and Tab stays in the sheet. `inert` would style every card again (Home.svelte). -->
+      <div class="home-layer" aria-hidden={$route.kind === 'room' ? 'true' : undefined}>
         <ModuleSlot slotId="home" label="Home" load={ROUTE_MODULES.home} />
       </div>
     {/if}

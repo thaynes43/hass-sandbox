@@ -30,6 +30,14 @@
   let lost = $state(false)
   let attempt = $state(0)
   const close = () => detail.set(null)
+  // Under a sheet, and until Home has answered after a room, its cards take nothing. As a listener, because the
+  // attribute `inert` makes the browser style every element of Home again, which a wall display feels at each tap.
+  function shut(event: globalThis.Event): void {
+    if (ready && !$detail || !(event.target as globalThis.Element).closest('.place')) return
+    event.stopPropagation()
+  }
+  /** A lock or door never reads as current before Home itself has sent it again. */
+  const held = (id: string) => $homeHeld && (id === 'locks' || id === 'garage')
   $effect.pre(() => {
     if (!opening) return
     void attempt
@@ -61,7 +69,11 @@
 <section
   class="home"
   class:arranging={$arrange.on}
-  class:held={$homeHeld}
+  aria-busy={!ready}
+  onclickcapture={shut}
+  onpointerdowncapture={shut}
+  ontouchstartcapture={shut}
+  oninputcapture={shut}
   data-view={slotId}
   data-layout={EVERYDAY_LAYOUT.id}
   data-testid="panel-home"
@@ -85,23 +97,23 @@
       {/if}
     {/if}
     <!-- The three lanes are in reading order. kitchen.css sets each place on the four columns. -->
-    <div class="wide" inert={!!$detail || !ready}>
+    <div class="wide">
       {#each $slotOrder.slice(0, LEAD) as id, place (id)}
-        <div class="place" data-place={place} data-fit={fitOf(place)}>
+        <div class="place" class:held={held(id)} data-place={place} data-fit={fitOf(place)}>
           <ModuleSlot slotId="home.{id}" label={LABELS.get(id) ?? id} {load} />
         </div>
       {/each}
     </div>
-    <div class="lane keep" inert={!!$detail || !ready}>
+    <div class="lane keep">
       {#each EVERYDAY_LAYOUT.fixed as slot (slot.id)}
-        <div class="place" data-place="fixed" data-keep={slot.id} data-fit={EVERYDAY_LAYOUT.keep.fit}>
+        <div class="place" class:held={held(slot.id)} data-place="fixed" data-keep={slot.id} data-fit={EVERYDAY_LAYOUT.keep.fit}>
           <ModuleSlot slotId="home.{slot.id}" label={slot.label} {load} />
         </div>
       {/each}
     </div>
-    <div class="lane free" inert={!!$detail || !ready}>
+    <div class="lane free">
       {#each $slotOrder.slice(LEAD) as id, index (id)}
-        <div class="place" data-place={LEAD + index} data-fit={fitOf(LEAD + index)}>
+        <div class="place" class:held={held(id)} data-place={LEAD + index} data-fit={fitOf(LEAD + index)}>
           <ModuleSlot slotId="home.{id}" label={LABELS.get(id) ?? id} {load} />
         </div>
       {/each}
@@ -110,11 +122,7 @@
 </section>
 
 <style>
-  /* A lock or door never reads as current before Home itself has sent it again. Nothing moves. */
-  :global {
-    .place { transition: opacity var(--press); }
-    .held .place:has([data-slot='home.locks'], [data-slot='home.garage']) { opacity: 0.5; }
-    /* How long ago is true only of a reading from now. The words keep their room. */
-    .held .beat > span { visibility: hidden; }
-  }
+  /* Nothing moves. The mark is on the one place: on Home itself it would cost the style of every card. */
+  .place { transition: opacity var(--press); }
+  .held { opacity: 0.5; }
 </style>

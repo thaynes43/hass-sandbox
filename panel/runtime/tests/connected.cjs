@@ -527,7 +527,7 @@ async function checkDismissal({ page, id, home, slugs, snapshots, sockets, reque
             `${input} close must restore the resting dock paint: ${slug} at ${viewport.width}`)
           await page.mouse.move(1, 1)
           assert.deepEqual(await paint(current), idle, 'leaving the dock must remove pointer hover paint')
-          await page.waitForFunction(() => !document.querySelector('.home-layer .wide[inert]'))
+          await page.waitForFunction(() => !document.querySelector('.home[aria-busy="true"]'))
           assert.equal(await page.locator('[data-state="faulted"]').count(), 0,
             `${input} room close must leave Home free of fault tiles`)
           assert.deepEqual(snapshots.slice(before), ['rooms/' + slug, 'home'])
@@ -631,7 +631,7 @@ async function checkDesktopDock({ origin, page, id, home, slugs, faults }) {
       else await id('back').click()
       await home()
       await id('panel-room').waitFor({ state: 'detached' })
-      await page.waitForFunction(() => !document.querySelector('.rail [aria-current], .home-layer .wide[inert]'))
+      await page.waitForFunction(() => !document.querySelector('.rail [aria-current], .home[aria-busy="true"]'))
       await link.hover()
       await page.waitForFunction(({ testId, expected, names }) => {
         const style = getComputedStyle(document.querySelector(`[data-testid="${testId}"]`))
@@ -1110,13 +1110,13 @@ async function checkMargins({ page, cdp, id, home, slugs, requests }) {
   const bareHome = async () => {
     await home()
     assert.equal(new URL(page.url()).hash, '#/')
-    assert.equal(await backdrop.getAttribute('inert'), null, 'dismissed Home must be interactive again')
+    assert.equal(await backdrop.getAttribute('aria-hidden'), null, 'dismissed Home must be interactive again')
     assert.equal(await room.count(), 0, 'dismissed room state must be removed')
     assert.equal(await sheet.count(), 0, 'an outside tap must not open a Home card underneath')
     assert.equal(await id('arrange-bar').count(), 0)
   }
   const captureHome = async () => {
-    await page.waitForFunction(() => !document.querySelector('.home-layer .wide[inert]'))
+    await page.waitForFunction(() => !document.querySelector('.home[aria-busy="true"]'))
     return backdrop.evaluate(node => {
       // Every notice of old values from here on, however briefly it shows.
       window.homeNotices = []
@@ -1135,8 +1135,11 @@ async function checkMargins({ page, cdp, id, home, slugs, requests }) {
   const staticContext = async () => {
     await backdrop.waitFor()
     assert.equal(await backdrop.getAttribute('aria-hidden'), 'true')
-    assert.equal(await backdrop.evaluate((node) => node.hasAttribute('inert') && node.inert), true,
-      'the backdrop itself must be inert in Chromium 134')
+    // Not by `inert`: that styles every card again at each tap. Every card lies under the scrim or the sheet.
+    assert.deepEqual(await backdrop.evaluate(node => [...node.querySelectorAll('.place')].filter(place => {
+      const { x, y, width, height } = place.getBoundingClientRect()
+      return node.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+    }).length), 0, 'no card of the backdrop may take a touch')
     const cards = await backdrop.evaluate(node => {
       const cards = [...node.querySelectorAll('.group[data-count]')]
       return {
@@ -1305,7 +1308,7 @@ async function checkMargins({ page, cdp, id, home, slugs, requests }) {
       if (keyboard) await page.keyboard.press('Enter')
       else await weather.tap()
       await sheet.waitFor()
-      assert.equal(await backdrop.getAttribute('inert'), null, 'Home detail preserves its own card tree')
+      assert.equal(await backdrop.getAttribute('aria-hidden'), null, 'Home detail preserves its own card tree')
       if (keyboard) await page.keyboard.press('Escape')
       else await tapOutside(sheet, false)
       await sheet.waitFor({ state: 'hidden' })
@@ -1558,7 +1561,7 @@ async function checkRoomArrange({ page, id, home, slugs }) {
       await focusedArrange()
       assert.equal(new URL(page.url()).hash, '#/rooms/' + slug, 'cancel must dismiss only the editor')
       assert.deepEqual(await rendered(), rowIds('entry-', [keys[1]]), 'cancel must discard the reset draft')
-      await page.locator('.home-layer[inert] .group[data-count]').first().waitFor()
+      await page.locator('.home-layer[aria-hidden="true"] .group[data-count]').first().waitFor()
     }
     await openEditor()
     assert.deepEqual(await draftOrder(), [...keys].reverse(), 'cancel must leave the saved order intact')
@@ -1572,7 +1575,7 @@ async function checkRoomArrange({ page, id, home, slugs }) {
     assert.equal(await room.count(), 0)
     assert.equal(await editor.count(), 0)
     assert.equal(await detail.count(), 0)
-    assert.equal(await page.locator('.home-layer[inert], main > .scrim').count(), 0, 'finish on bare Home')
+    assert.equal(await page.locator('.home-layer[aria-hidden], main > .scrim').count(), 0, 'finish on bare Home')
   } finally {
     await page.setViewportSize(originalViewport)
   }

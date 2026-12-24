@@ -223,7 +223,8 @@
       </span>
     {:else if checks && !half}
       {@const beat = plan.rows[0]?.entry}
-      <span class="beat">AppDaemon <span>· {beat?.healthHeartbeat ? describe(beat, healthTime).value : 'Unknown'}</span></span>
+      <!-- How long ago is true only of a reading from now. The words keep their room. -->
+      <span class="beat">AppDaemon <span style:visibility={$homeHeld ? 'hidden' : undefined}>· {beat?.healthHeartbeat ? describe(beat, healthTime).value : 'Unknown'}</span></span>
     {:else if lunch}
       {#if lunch.flag}<span class="tag" data-testid="lunch-stale">{lunch.flag}</span>{/if}
       <span class="meal-date" data-testid="lunch-date">{fresh ? lunch.when : ''}{lunch.title}</span>

@@ -55,7 +55,7 @@ export interface Timings {
  * The gateway asks Home Assistant for the view first, which takes a fraction of this when all is
  * well. It is far short of a dropped link.
  */
-export const GRACE_MS = 1000
+export const GRACE_MS = 3000
 /** Home comes back with the readings it was left with. Older than this they are announced at once, without that second. */
 export const HELD_MS = 600_000
 
