@@ -157,6 +157,7 @@ async def test_a_filter_is_saved_without_what_was_typed_for_another_source(own: 
 @async_test
 async def test_only_known_fields_of_another_source_are_left_out(wrong: dict[str, Any]) -> None:
     photos, gateway, saved = parsed()
+    gateway.upstream.fail = True  # so that one that is let through fails at once, and not as invalid
     revision = photos.read()["revision"]
     for filters in ([{"name": "Trips", **wrong}], [{"name": "Trips", "selection": "all_photos"}, {"name": "Lakes", **wrong}]):
         with pytest.raises(ValueError, match="^invalid$"):

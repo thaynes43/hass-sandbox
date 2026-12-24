@@ -342,7 +342,7 @@ async function run() {
       if (form.discard) await id('detail').getByRole('button', { name: form.discard, exact: true }).tap()
       await until(wall.name + ' starts anew', async () => !await unsaved(wall))
     })
-    /** A form without a draft just shows what the next session reads. */
+    /** The house changes and the gateway starts again. A form without a draft just shows what the next session reads. */
     const anew = async () => {
       reset()
       for (const wall of walls) wall.asked.length = 0
@@ -420,7 +420,7 @@ async function run() {
     for (const wall of walls) quiet(wall, 'sent once')
 
     // A display that comes back as a viewer loses the form and the draft, and asks for nothing.
-    reset()
+    await anew()
     await each(async wall => {
       const { form, id } = wall
       if (wall.name === 'photos') await id('detail').getByRole('button', { name: /^Filters/ }).tap()
