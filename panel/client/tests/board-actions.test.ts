@@ -170,10 +170,11 @@ test('a request to AI that got lost, or never ends, is told as a failure', async
   let count = 0
   const ask = (rows: unknown[]) => async () => { count += 1; return desk(rows) }
   assert.match((await answered(ask([]), 'picture', 'mine01', () => {}, alive, now)).why ?? '', /did not answer/)
-  assert.equal(count, 5, 'a request that nobody knows is not waited for')
+  assert.equal(count, 6, 'a request that nobody knows is not waited for')
   count = 0
   assert.match((await answered(ask([{ id: 'mine01', busy: true }]), 'picture', 'mine01', () => {}, alive, now)).why ?? '', /did not answer/)
   assert.equal(count, SLOW.length)
+  assert.equal(SLOW[0], 1, 'what was left of an earlier answer is there at once')
   // The app gives up after 70 seconds and the desk after 80. The screen waits longer than both.
   assert.ok(SLOW.reduce((sum, wait) => sum + wait) > 80)
   // Whoever closes the popup ends the readings.

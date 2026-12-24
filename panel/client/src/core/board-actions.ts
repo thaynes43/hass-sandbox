@@ -122,8 +122,8 @@ export const inLibrary = (ask: Ask, { name, by, rating }: Pick<BoardItem, 'name'
 
 /** Seconds before each reading that follows a write. */
 export const QUICK = [1, 1, 2, 3, 4]
-/** The same for AI. The app gives up after 70 seconds and the controller after 80. */
-export const SLOW = [2, ...Array<number>(28).fill(3)]
+/** The same for AI. What was left of an earlier answer is there at once. The app gives up after 70 seconds and the controller after 80. */
+export const SLOW = [1, 1, ...Array<number>(28).fill(3)]
 const second = () => new Promise<void>(resolve => setTimeout(resolve, 1000))
 
 export interface Outcome { done: boolean; read?: BoardRead; code?: string }
@@ -165,7 +165,7 @@ export async function answered(ask: Ask, kind: AiKind, id: string, look: (read: 
     if (!read) continue
     look(read)
     const made = read.ai[kind]?.asked.find(row => row.id === id)
-    if (made ? !made.busy : at > 3) return made ?? LOST
+    if (made ? !made.busy : at > 4) return made ?? LOST
   }
   return LOST
 }

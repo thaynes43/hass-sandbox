@@ -250,6 +250,75 @@ async function board(wall) {
   })
 }
 
+/** What AI makes: the first picture stays until another one is there, however that ends, and a second tap costs nothing. */
+async function makers(wall) {
+  const { id, page } = wall
+  const board = { rev: 'a'.repeat(24), source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false }
+  const picture = color => color.repeat(3).padEnd(132)
+  let asked = []
+  /** The end of the request that waits, as the app reports it. */
+  const end = what => { asked = asked.map(request => request.busy ? { id: request.id, busy: false, ...what } : request) }
+  await checkCard(wall, 'board', 'board', body => {
+    if (body.op === 'make') {
+      asked = [...asked, { id: body.id, busy: true }]
+      return { requested: true }
+    }
+    if (body.op === 'stop') return { requested: true }
+    if (body.op === 'ideas') return { pictures: [], words: [], ideas: { picture: [], message: [] } }
+    return { board, grants: ['send', 'library'], creators: ['Guest'], library: { message: 0, art: 0 }, autos: [],
+      ai: { picture: { asked, kept: {} }, message: { asked: [], kept: {} } } }
+  }, async calls => {
+    const note = id('board-note'), compose = id('board-compose'), send = button(compose, 'Send to board')
+    const shows = color => page.waitForFunction(color => document.querySelectorAll(`[data-testid=board-preview] [data-color=${color}]`).length === 3, color)
+    const sent = op => calls().filter(body => body.op === op)
+    await id('board-studio').getByLabel('Picture subject').fill('a duck')
+    await button(id('board-studio'), 'Draw it').tap()
+    await note.getByText('AI is drawing', { exact: true }).waitFor()
+    await id('board-preview').getByText('About 10 seconds. You can do something else meanwhile.').waitFor()
+    end({ frame: picture('c') })
+    await shows('c')
+    await note.getByText('Not on the board yet').waitFor()
+    assert.ok(await send.isEnabled())
+
+    // Two quick taps ask for one, and the second does not stop it.
+    const another = button(compose, 'Another one')
+    const { x, y, width, height } = await another.boundingBox()
+    for (let taps = 0; taps < 2; taps++) await page.touchscreen.tap(x + width / 2, y + height / 2)
+    await note.getByText('AI is drawing another one').waitFor()
+    await note.getByText('About 10 seconds').waitFor()
+    // Asked for once more in another way, it is still the same request.
+    await button(id('board-studio'), 'Draw it').tap()
+    await page.waitForTimeout(500)
+    assert.deepEqual([sent('make').length, sent('stop').length], [2, 0])
+    assert.deepEqual(sent('make').map(body => body.idea), ['a duck', 'a duck'])
+    await shows('c')
+    assert.ok(await send.isDisabled(), 'the next one could come under the finger')
+    end({ frame: picture('e') })
+    await shows('e')
+
+    // Stopped, the last one is back, and what still comes changes nothing.
+    await another.tap()
+    await note.getByText('AI is drawing another one').waitFor()
+    await page.waitForTimeout(400) // Stop is where the last tap was
+    await button(compose, 'Stop').tap()
+    await note.getByText('Not on the board yet').waitFor()
+    assert.equal(sent('stop')[0].id, sent('make')[2].id)
+    end({ frame: picture('d') })
+    await page.waitForTimeout(2500)
+    await shows('e')
+    assert.ok(await send.isEnabled())
+
+    // Without another one the last one stays too, with the reason.
+    await another.tap()
+    await note.getByText('AI is drawing another one').waitFor()
+    end({ why: 'Synthetic reason.', over: true })
+    await note.getByText('Synthetic reason.').waitFor()
+    await shows('e')
+    assert.equal(await another.count(), 0, 'it would end the same way today')
+    assert.ok(await send.isEnabled())
+  })
+}
+
 /** A tap on the list that is shown already never empties it: it goes back to the first page, and the filter stays. */
 async function shelves(wall) {
   const { id } = wall
@@ -1843,6 +1912,7 @@ async function schedule({ id }) {
 
 async function homeCards(wall, spectator, send) {
   await board(wall)
+  await makers(wall)
   await shelves(wall)
   await faultyBoard(wall)
   await countdown(wall)

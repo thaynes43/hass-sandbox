@@ -1,8 +1,8 @@
 <script module lang="ts">
   import type { AiKind, BoardIdeas, BoardMade } from '../core/board-actions.ts'
 
-  /** What was last asked of AI here. It outlives the popup, so a child can leave and find the answer later. `on`: it is what the preview shows. */
-  interface Wish { id: string; idea: string; on: boolean; made?: BoardMade }
+  /** What was last asked of AI here. It outlives the popup, so a child can leave and find the answer later. `on`: it is what the preview shows. `old`: what it shows until another one is there. */
+  interface Wish { id: string; idea: string; on: boolean; made?: BoardMade; old?: BoardMade }
   let wishes = $state.raw<Partial<Record<AiKind, Wish>>>({})
   let had: BoardIdeas | undefined
   const SPARK = 'M10 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2ZM19 3v5m-2.5-2.5h5'
@@ -36,7 +36,7 @@
   let read = $derived(first)
   let busy = $state.raw('')
   let busyTab = $state.raw('')
-  let note = $state.raw<{ text: string; bad: boolean; tab: string } | undefined>()
+  let note = $state.raw<{ text: string; bad: boolean; tab: string; ai?: boolean } | undefined>()
   const visibleNote = $derived(note?.tab === tab ? note : undefined)
   const titles: Record<string, string> = { pic: 'Pictures', message: 'Words', art: 'Paint', library: 'Library', schedule: 'Automations' }
   let open = true
@@ -257,17 +257,21 @@
   function stop() {
     ending() // the next key must not take the second tap
     void ask({ op: 'stop', kind, id: wish!.id }).catch(() => {})
-    wishes = { ...wishes, [kind!]: undefined }
+    wishes = { ...wishes, [kind!]: wish!.old && { ...wish!, id: '', made: wish!.old } }
   }
   async function make(idea: string) {
     if (!kind || locked) return
-    if (wish && !wish.made) stop()
+    if (wish && !wish.made) {
+      // It is under way already: a second request would only cost.
+      if (wish.idea === idea) return set(kind, true)
+      stop()
+    }
     ending()
     note = undefined
     const of = kind
     // The gateway takes 6 to 32 letters and digits.
     const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
-    wishes = { ...wishes, [of]: { id, idea, on: true } }
+    wishes = { ...wishes, [of]: { id, idea, on: true, old: wish?.idea === idea && wish.made?.frame ? wish.made : undefined } }
     try {
       await ask({ op: 'make', kind: of, idea, id })
     } catch (error) {
@@ -279,7 +283,11 @@
   const follow = async (of: AiKind, id: string) => end(of, id, await answered(ask, of, id, next => { if (!busy) read = next }, () => open && wishes[of]?.id === id))
   function end(of: AiKind, id: string, made: BoardMade) {
     const now = wishes[of]
-    if (open && now?.id === id) wishes = { ...wishes, [of]: { ...now, made } }
+    if (!open || now?.id !== id) return
+    const { old } = now
+    // Without another one the first one stays, and the reason is told beside it.
+    if (made.why && old) note = { text: made.why, bad: true, tab: of === 'picture' ? 'pic' : of, ai: true }
+    wishes = { ...wishes, [of]: { ...now, made: made.why && old ? { ...old, over: made.over } : made } }
   }
   for (const of of ['picture', 'message'] as const) {
     const was = wishes[of]
@@ -287,13 +295,14 @@
   }
   const keepIdea = (on: boolean, auto: boolean) => run('Saving…', { op: 'keep', kind, idea: ai!.idea, on, auto },
     next => keptIdea(next, kind!, ai!.idea)?.[1] === (on ? auto : undefined), '')
-  // A few colors run over the board while AI is at work, two flaps at a time.
+  // A few colors run over the board while AI is at work, three flaps a second.
   const RUN = 'gfedcba'.padEnd(BLANK.length)
   let at = $state.raw(0)
   const works = $derived(!!ai && !made)
+  const soon = $derived(at > 20 ? 'A little longer' : 'About 10 seconds')
   $effect(() => {
     if (!works) return
-    const timer = setInterval(() => at += 1, 500)
+    const timer = setInterval(() => at += 1, 1000)
     return () => {
       clearInterval(timer)
       at = 0
@@ -329,11 +338,11 @@
   <div class="choices told" role="status" data-testid="board-note">
     {#if busy}<p>{busyTab !== tab ? (titles[busyTab] ?? 'Board') + ': ' : ''}{busy}</p>
     {:else if visibleNote}<p class:warn={visibleNote.bad} class:tint={!visibleNote.bad} class:state={!visibleNote.bad}>{visibleNote.text}</p>
-      {#if visibleNote.bad}<button type="button" class="chip" disabled={locked} onclick={refresh}>Check again</button>{/if}
+      {#if visibleNote.bad && !visibleNote.ai}<button type="button" class="chip" disabled={locked} onclick={refresh}>Check again</button>{/if}
     {:else if offline}<p class="warn">Offline. Changes are paused.</p>
     {:else if tab !== 'schedule'}
-      <p class="state" class:tint={draft && !hangs}>{works ? kind === 'picture' ? 'AI is drawing' : 'AI is writing' : made?.why ? 'That did not work' : hangs ? 'On the board now' : empty ? 'Paint with your finger' : 'Not on the board yet'}</p>
-      <span class="muted">{works || made?.why ? '' : hangs ? source : made?.from}</span>
+      <p class="state" class:tint={draft && !hangs}>{works ? (kind === 'picture' ? 'AI is drawing' : 'AI is writing') + (ai!.old ? ' another one' : '') : made?.why ? 'That did not work' : hangs ? 'On the board now' : empty ? 'Paint with your finger' : 'Not on the board yet'}</p>
+      <span class="muted">{works ? ai!.old && soon : made?.why ? '' : hangs ? source : made?.from}</span>
     {/if}
     {#each ['picture', 'message'] as const as of (of)}
       {@const other = wishes[of]}
@@ -360,8 +369,8 @@
       {#if tab === 'art'}
         <BoardDraw frame={art} {color} change={(next, first) => { if (first) keep('art'); art = next }} />
       {:else if works}
-        <BoardFrame frame={RUN.slice(-at * 2 % RUN.length) + RUN.slice(0, -at * 2 % RUN.length)}
-          note="{at > 100 ? 'A little longer' : 'About 15 seconds'}. You can do something else meanwhile." />
+        <BoardFrame frame={ai!.old?.frame ?? RUN.slice(-at * 3 % RUN.length) + RUN.slice(0, -at * 3 % RUN.length)}
+          note={ai!.old ? undefined : soon + '. You can do something else meanwhile.'} />
       {:else if made?.why || picked && !draft}
         <BoardFrame note={made?.why ?? 'Nothing to preview'} />
       {:else}
@@ -464,9 +473,10 @@
         {@render swatches(color, code => color = code, ' ')}
         <div class="choices">{@render undoes()}{@render folds('keys', 'Letters and black')}</div>
         {#if fold === 'keys'}
+          <button type="button" class="chip" aria-pressed={color === 'h'} onclick={() => color = 'h'}>Black</button>
           <div class="keys" role="group" aria-label="Characters">
-            {#each 'h' + CHARACTERS as key (key)}
-              <button type="button" class="chip" aria-pressed={color === key} aria-label={key === 'h' ? 'Black' : undefined} onclick={() => color = key}>{key === 'h' ? '■' : key}</button>
+            {#each CHARACTERS as key (key)}
+              <button type="button" class="chip" aria-pressed={color === key} onclick={() => color = key}>{key}</button>
             {/each}
           </div>
         {/if}

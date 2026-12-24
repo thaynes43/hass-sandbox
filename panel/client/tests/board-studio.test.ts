@@ -99,10 +99,10 @@ test('the preview always says whether that is on the board', () => {
 })
 
 test('while AI works the screen says so, for how long, and how to stop it, and the other choices stay', () => {
-  for (const [tab, doing, time] of [['pic', 'AI is drawing', 'About 15 seconds'], ['message', 'AI is writing', 'About 15 seconds']]) {
+  for (const [tab, doing] of [['pic', 'AI is drawing'], ['message', 'AI is writing']]) {
     const html = asked(tab, {}, {}, { list: LIST })
     assert.match(words(html), new RegExp(doing))
-    assert.match(words(html), new RegExp(`${time}\\. You can do something else meanwhile\\.`))
+    assert.match(words(html), /About 10 seconds\. You can do something else meanwhile\./)
     assert.doesNotMatch(button(html, '>Stop<') ?? 'disabled', /disabled/)
     assert.doesNotMatch(html, /Another one|Save idea|Not on the board yet|On the board now/)
     for (const name of tab === 'pic' ? ['Duck', 'AI surprise'] : ['Good night', 'A joke']) assert.doesNotMatch(button(html, name) ?? 'disabled', /disabled/, name)
@@ -113,6 +113,20 @@ test('while AI works the screen says so, for how long, and how to stop it, and t
   assert.doesNotMatch(words(asked('pic', { made: { frame: BOAT } })), /See the AI picture/)
   assert.match(words(asked('pic', { on: false, made: { frame: BOAT } })), /See the AI picture/)
   assert.doesNotMatch(words(asked('pic', { on: false, made: { frame: FRAME } })), /See the AI picture/, 'it hangs there already')
+})
+
+test('while AI makes another one the first one stays, and cannot be sent by mistake', () => {
+  for (const [tab, doing] of [['pic', 'AI is drawing another one'], ['message', 'AI is writing another one']]) {
+    const html = asked(tab, { old: { frame: BOAT } })
+    assert.equal(shown(html), BOAT, tab)
+    assert.match(words(html), new RegExp(`${doing} About 10 seconds`))
+    assert.doesNotMatch(html, /class="say"|do something else|Not on the board yet|On the board now|Another one|Save idea/)
+    assert.doesNotMatch(button(html, '>Stop<') ?? 'disabled', /disabled/)
+    assert.match(button(html, 'Send to board') ?? '', / disabled/, 'the next one could come under the finger')
+  }
+  // It did not come: the first one is as it was, with no key for another where that would end the same way.
+  assert.ok(button(asked('pic', { made: { frame: BOAT, over: false }, old: { frame: BOAT } }), 'Another one'))
+  assert.equal(button(asked('pic', { made: { frame: BOAT, over: true }, old: { frame: BOAT } }), 'Another one'), undefined)
 })
 
 test('a failure is told with its reason, and nothing stands in for the result', () => {
@@ -249,12 +263,12 @@ test('painting starts with seven big colours, and the letters and black are one 
   const html = draw('art')
   for (const name of colors) assert.ok(button(html, `aria-label="${name}"`), name)
   assert.ok(button(html, 'Erase'))
-  assert.doesNotMatch(html, /Black"|aria-label="Characters"/, 'nobody sees a black flap on this board')
+  assert.doesNotMatch(html, /Black|aria-label="Characters"/, 'nobody sees a black flap on this board')
   assert.match(words(html), /Paint with your finger/)
   const folded = tapped('art', { fold: 'keys' })
   const keys = /aria-label="Characters">([\s\S]*?)<\/div>/.exec(folded)?.[1] ?? ''
-  assert.equal(keys.match(/<button/g)?.length, 56)
-  assert.ok(button(keys, 'aria-label="Black"'))
+  assert.equal(keys.match(/<button/g)?.length, 55)
+  assert.ok(button(folded, 'Black'))
   for (const tab of ['message', 'art']) for (const name of ['Undo', 'Clear']) assert.match(button(draw(tab), name) ?? '', / disabled/, tab + name)
 })
 
