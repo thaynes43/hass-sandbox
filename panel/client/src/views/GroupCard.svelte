@@ -169,7 +169,8 @@
   function open(target: unknown, group: string): void {
     // An overflowing lunch menu keeps its touch and keyboard scroll area.
     if (group === 'lunch' && target instanceof globalThis.Element && target.closest('[data-meal-overflow]')) return
-    if (entries.length > 0) detail.set({ title: label, group, from: target })
+    const title = group === 'movies' ? 'Media & Movies' : group === 'calendar' ? 'Family Calendar' : label
+    if (entries.length > 0) detail.set({ title, group, from: target })
   }
 </script>
 

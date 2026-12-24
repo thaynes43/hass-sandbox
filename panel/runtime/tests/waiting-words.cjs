@@ -12,6 +12,8 @@ const { calendarPage } = require('./calendar-page.cjs')
 
 const SLOWDOWN = 16
 const WORDS_MS = 2500
+/** By then the title of a sheet is there whose file is late. */
+const TITLE_MS = 1500
 const SOON_MS = 50
 /** An answer or a file that takes this long is waited for in words. How long the page needs to draw them depends on the machine. */
 const LATE_MS = 4000
@@ -41,6 +43,9 @@ const SAYS = {
   timers: 'Loading countdown settings…',
 }
 
+/** In these nothing below the title moves up or down, neither with the words nor with the keys. */
+const STEADY = ['health', 'lunch', 'movies', 'notifications', 'timers']
+
 /** In the page: what a person sees that says it waits, and where the title and Close stand in the front sheet. */
 function watch() {
   const says = /^(Connecting|Starting live|Loading\b.*|Opening\b.*…)…?$/
@@ -66,7 +71,9 @@ function watch() {
       const { x, y, height } = element.getBoundingClientRect()
       return [element.textContent.trim(), ...[x - from.x, y - from.y, height].map(Math.round)]
     })
-    record.frames.push({ at, words, head })
+    const places = Object.fromEntries([...sheet?.querySelectorAll(':scope > :not(.line) [data-testid]') ?? []].filter(seen)
+      .map(element => [element.dataset.testid, Math.round(element.getBoundingClientRect().y - from.y)]))
+    record.frames.push({ at, words, head, places })
     requestAnimationFrame(look)
   })
 }
@@ -122,8 +129,9 @@ async function run() {
     await page.goto(`${origin}/`)
     await page.getByTestId('group-weather').waitFor()
     const cdp = await context.newCDPSession(page)
-    await cdp.send('Emulation.setCPUThrottlingRate', { rate: SLOWDOWN })
-    return { size, page, wait, faults, id: test => page.getByTestId(test) }
+    const slow = rate => cdp.send('Emulation.setCPUThrottlingRate', { rate })
+    await slow(SLOWDOWN)
+    return { size, page, slow, wait, faults, id: test => page.getByTestId(test) }
   }
 
   const tap = async (wall, name, key) => {
@@ -141,12 +149,15 @@ async function run() {
     const first = frames.find(({ words: said }) => said.length)
     // The calendar has a head of its own, which stands there with its first answer.
     const heads = frames.map(({ head }) => head).filter(({ length }) => length === 2)
-    // Its title may get its full name then, too, so only the places count.
-    const moved = heads.find(head => head.flat().some((value, at) => Math.abs(value - heads[0].flat()[at]) > 2))
+    const moved = heads.find(head => head.flat().some((value, at) => typeof value === 'string' ? value !== heads[0].flat()[at] : Math.abs(value - heads[0].flat()[at]) > 2))
     told.push(`${size} ${name}: ${frames.length} frames, ${first ? `${first.words.join(', ')} after ${first.at} ms` : 'no word'}`)
     if (!frames.length) wrong.push(`${size} ${name}: no frame`)
     if (early) wrong.push(`${size} ${name}: "${early.words[0]}" after ${early.at} ms`)
     if (moved) wrong.push(`${size} ${name}: the title or Close moved: ${heads[0].join(' ')} -> ${moved.join(' ')}`)
+    if (STEADY.includes(name.split(' ')[1])) for (const [key, y] of Object.entries(Object.assign({}, ...frames.map(({ places }) => places).reverse()))) {
+      const last = frames.findLast(({ places }) => key in places).places[key]
+      if (Math.abs(last - y) > 2) wrong.push(`${size} ${name}: ${key} moved from ${y} to ${last}`)
+    }
     if (words && !frames.some(({ at, words: said }) => at <= LATE_MS && said.some(word => word.startsWith(words)))) {
       wrong.push(`${size} ${name}: nothing said "${words}" within ${LATE_MS} ms`)
     }
@@ -177,6 +188,8 @@ async function run() {
   async function files(wall, view, key, until, words = 'Opening') {
     // A link this slow counts as lost after a while. A room is there before that.
     Object.assign(wall.wait, { link: view === 'room' ? LATE_MS : SOON_MS, answers: LATE_MS, files: LATE_MS })
+    // This is about the times that the page keeps, not about a slow display.
+    await wall.slow(4)
     await isHome(wall)
     await tap(wall, `files ${view}`, key)
     await until.waitFor()
@@ -184,7 +197,7 @@ async function run() {
     const framed = frames.find(({ head }) => head.length === 2)?.at
     const said = frames.map(({ words }) => words[0])
     const from = said.findIndex(Boolean)
-    if (!(framed < frames[from]?.at)) wrong.push(`${wall.size} files ${view}: its title came after ${framed} ms, not before the words`)
+    if (!(framed < TITLE_MS)) wrong.push(`${wall.size} files ${view}: its title came after ${framed} ms`)
     const gap = said.findIndex((word, at) => at > from && !word)
     const turns = frames.filter(({ words }, at) => !at || words[0] !== said[at - 1])
     told.push(`  title after ${framed} ms, ${turns.map(({ at, words }) => `${words[0] ?? 'nothing'} (${at})`).join(', ')}`)

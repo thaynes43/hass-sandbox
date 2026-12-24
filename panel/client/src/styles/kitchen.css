@@ -28,9 +28,8 @@
 /* The file of a sheet is nearly always here before its empty frame shows. The frame takes the taps meant for Home at once. */
 .late { transition: opacity 0s 0.3s; }
 @starting-style { .late { opacity: 0; } }
-/* The handle of the sheet comes here, and a room has less room below it. */
+/* The handle of the sheet comes here. */
 .late::before { content: ''; flex: 0 0 28px; }
-.late[data-slot] { gap: 8px; }
 .chip.close {
   flex: none;
   align-self: flex-start;
@@ -168,8 +167,8 @@ main { position: relative; }
   border: 1px solid var(--line);
 }
 .detail:not(.theme) > .line, .close { --tap: 54px; }
-.detail:not(.theme) > .line { gap: var(--gap); }
-.detail h1 { font-size: clamp(24px, 1.5vw, 28px); line-height: 1.2; letter-spacing: -0.015em; }
+:is(.detail:not(.theme), .late) > .line { flex: none; gap: var(--gap); }
+:is(.detail, .late) h1 { font-size: clamp(24px, 1.5vw, 28px); line-height: 1.2; letter-spacing: -0.015em; }
 .home .group .reading.more,
 .home .group .sub, .home .group .reading .muted {
   font-size: max(12px, 0.88em);

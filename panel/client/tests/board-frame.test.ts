@@ -221,11 +221,11 @@ test('Home and the detail it opens draw the same view with the same words', () =
   assert.equal(card.match(/<button\b/g)?.length, 1)
   assert.match(card, /<span class="title grow ell" class:old>\{old \?\? title\}<\/span>/)
   // The same tap opens the group's detail. There the entry keeps its usual reading, and the grid has the card after it.
-  assert.ok(card.includes('detail.set({ title: label, group, from: target })'))
+  assert.ok(card.includes('detail.set({ title, group, from: target })'))
   assert.match(sheet, /\{#each entries as entry \(entry\.key\)\}\s*<FactCard \{entry\} now=\{\$now\} \/>\s*\{#if entry\.boardFrame\}\s*<article class="card"><BoardFrame frame=\{entry\.boardFrame\} \/><\/article>\s*\{\/if\}\s*\{#if entry\.photoRevision\}/)
   // What the flaps showed today stands under the cards, over the whole width.
   assert.match(sheet, /\{\/each\}\s*\{#if board\?\.boardFrame\}<div class="empty"><History entry=\{board\} \/><\/div>\{\/if\}\s*<\/div>/)
-  assert.match(sheet, /homeGroup === 'calendar' \? 'Family Calendar' : \$detail\?\.title/)
+  assert.match(card, /const title = group === 'movies' \? 'Media & Movies' : group === 'calendar' \? 'Family Calendar' : label\n/)
   assert.match(sheet, /<h1 class="grow ell">\{title\}<\/h1>/)
   // The grid is the same in each of the twelve places: nothing in the card sizes it by place.
   assert.equal(EVERYDAY_LAYOUT.slots.length, 12)
