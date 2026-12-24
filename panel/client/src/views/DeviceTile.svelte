@@ -17,6 +17,7 @@
   import { detail, now } from '../shell/runtime.ts'
   import { isShade, tileLevel } from './device-level.ts'
   import { deviceIcon } from './device-icons.ts'
+  import Photo from './Photo.svelte'
   import { levelSlide, notSent, tileHold, tilePress, type Dial } from './room-gestures.ts'
 
   // `iconSwitch` is the original's one tile that is wired the other way round: its icon
@@ -168,6 +169,7 @@
       Run
     {:else}
       <svg viewBox="0 0 24 24" aria-hidden="true" data-device-icon={icon.name}><path class:filled={icon.filled} d={icon.path} /></svg>
+      {#if entry.art}<Photo keep of={entry.key} revision={entry.art} />{/if}
     {/if}
     {#if fault}<span class="issue" aria-hidden="true">!</span>{:else if unavailable}<span class="unavailable-mark" aria-hidden="true"></span>{/if}
   </span>
@@ -280,6 +282,7 @@
     color: var(--muted); border-radius: 50%; background: color-mix(in srgb, var(--muted) 9%, transparent); }
   .symbol svg { width: max(25px, 58%); height: max(25px, 58%); overflow: visible; }
   .symbol path { fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+  .symbol :global(.art) { position: absolute; inset: 0; height: 100%; border-radius: 50%; }
   .symbol .filled { fill: currentColor; fill-rule: evenodd; stroke: none; }
   .active .symbol { color: var(--device-accent); background: color-mix(in srgb, var(--device-accent) 14%, transparent); }
   .caption { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: clamp(0px, calc((var(--snap-step) - 62px) * .1), 4px); }

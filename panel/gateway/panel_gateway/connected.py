@@ -342,6 +342,7 @@ class ConnectedFeature(FeatureSpec):
     camera_name: str | None = None
     shade_preset: tuple[str, int, str] | None = None
     speaker_card: bool = False
+    cover: bool = False  # a player in a room, whose tile shows what plays with its picture
 
     def value(self, states: Mapping[str, str], attributes: Attributes | None = None) -> dict[str, Any] | None:
         if self.group == "lunch" and self.kind in ("input_text", "binary_sensor"):
@@ -510,6 +511,8 @@ class ConnectedFeature(FeatureSpec):
             reported = (attributes or {}).get(self.entity, {})
             if reported.get(_MUTED_KEY) is True:
                 result["muted"] = True
+        if (self.speaker_card or self.cover) and state is not None:
+            reported = (attributes or {}).get(self.entity, {})
             if state in ("playing", "paused", "buffering") and (cover := shown_cover(self.entity, reported)):
                 result[ART_KEY] = photo_revision(cover)  # opaque, like every other picture
         if season == "off":
@@ -844,6 +847,8 @@ def load_policy(data: object) -> Policy:
                 )
             if view_id == "home" and feature.group == "music" and feature.kind == "media_player":
                 feature = replace(feature, speaker_card=True, attributes=feature.attributes | {_MUTED_KEY, *COVER_KEYS})
+            if view_id != "home" and feature.kind == "media_player":
+                feature = replace(feature, cover=True, attributes=feature.attributes | {*COVER_KEYS})
             if view_id == "home" and feature.group == "garage" and feature.kind == "cover":
                 feature = replace(feature, last_changed=True)  # OP1043 H4p: Home garage covers only
             if view_id == "home" and feature.group == "locks" and (helper := _ENTRY_LOCK_PENDING.get(entity)) is not None:

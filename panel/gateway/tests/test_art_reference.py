@@ -11,6 +11,7 @@ import pytest
 
 from panel_gateway.art_frame import _approved
 from panel_gateway.art_reference import (
+    COVER_KEYS,
     Cover,
     art_reference,
     art_revision,
@@ -475,27 +476,33 @@ def test_the_picture_home_assistant_serves_itself_is_used_when_the_other_is_else
     assert current_art(policy, states, _speaker_cache(policy, entity_picture="https://example.test/cover.jpg")) == {}
 
 
-def test_only_the_home_speaker_shows_a_cover_and_only_while_it_has_a_track() -> None:
-    policy = _speaker_policy()
+@pytest.mark.parametrize("view", ["home", "rooms/shed"])
+def test_a_player_shows_its_cover_only_in_its_own_view_and_only_while_it_has_a_track(view: str) -> None:
+    policy = _speaker_policy(view)
     raw = {SPEAKER: {"media_title": "Made Up Song", "entity_picture": _picture()}}
     for state in ("playing", "paused", "buffering", "idle", "off", "standby", "unknown", "unavailable"):
-        item = project_view(policy, "home", {SPEAKER: state}, raw)["speaker"]
+        item = project_view(policy, view, {SPEAKER: state}, raw)["speaker"]
         shown = state in ("playing", "paused", "buffering")
         assert (ART.fullmatch(item.get("art", "")) is not None) is shown, state
-        assert len(current_art(policy, {SPEAKER: state}, _speaker_cache(policy, **raw[SPEAKER]))) == shown
+        cache = _speaker_cache(policy, **raw[SPEAKER])
+        assert len(current_art(policy, {SPEAKER: state}, cache, view)) == shown
+        assert current_art(policy, {SPEAKER: state}, cache, "rooms/study-foyer" if view == "home" else "home") == {}
         text = json.dumps(item)
         assert not re.search(r"token|entity_picture|proxy|media_player\.|0123456789abcdef", text)
         assert item["attributes"].keys() <= {"media_title"}
     # A new token alone is not a new cover, and a new hash is.
     again = {SPEAKER: {**raw[SPEAKER], "entity_picture": _picture().replace(TOKEN, "another0token")}}
     later = {SPEAKER: {**raw[SPEAKER], "entity_picture": _picture(digest="fedcba9876543210")}}
-    first, same, new = (project_view(policy, "home", {SPEAKER: "playing"}, each)["speaker"]["art"] for each in (raw, again, later))
+    first, same, new = (project_view(policy, view, {SPEAKER: "playing"}, each)["speaker"]["art"] for each in (raw, again, later))
     assert first == same != new
-    room = _speaker_policy("rooms/shed")
-    assert room.entity_attributes[SPEAKER] == {"media_title"}
-    assert "art" not in project_view(room, "rooms/shed", {SPEAKER: "playing"}, raw)["speaker"]
-    held = {SPEAKER: {"entity_picture": Cover(SPEAKER, "0123456789abcdef")}}
-    assert current_art(room, {SPEAKER: "playing"}, held) == {}
+    # Whether its sound is off is said on Home only: a room has a key for that.
+    assert ("is_volume_muted" in policy.entity_attributes[SPEAKER]) is (view == "home")
+
+
+def test_nothing_else_in_a_room_gets_a_cover() -> None:
+    data = binding()
+    data["views"]["rooms/shed"] = [_item("lamp", "light.synthetic_lamp", "lights")]
+    assert not {*COVER_KEYS} & load_policy(data).entity_attributes["light.synthetic_lamp"]
 
 
 IDLE = "/local/dashboard-notify/no_notifications_1765700000.png?v=1765700001"

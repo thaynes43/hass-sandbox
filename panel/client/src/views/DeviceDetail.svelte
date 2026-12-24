@@ -8,6 +8,7 @@
   import { devicePress } from './device-press.ts'
   import EntryControls from './EntryControls.svelte'
   import KeyRows from './KeyRows.svelte'
+  import Photo from './Photo.svelte'
   import { notSent, type Lost } from './room-gestures.ts'
   import Slider from './Slider.svelte'
 
@@ -128,6 +129,8 @@
   {:else if kind === 'climate'}
     <div class="thermostat"><span>Now</span><strong class:missing={number('current_temperature') === null}>{degrees(number('current_temperature'))}</strong>
       <span>{words(entry.attributes.hvac_action) || stateLabel}</span></div>
+  {:else if entry.art}
+    <div class="sleeve"><Photo keep {of} revision={entry.art} /></div>
   {/if}
 
   <section aria-label="{label} controls">
@@ -259,6 +262,8 @@
   .swatches { --track: linear-gradient(to right, #fff, var(--tint)); }
   .window { --slat: 20px; --track: linear-gradient(light-dark(#b9dcf7, #41678a), light-dark(#e6f3fb, #6f94ad)); --fill: repeating-linear-gradient(light-dark(#f4f1ea, #56627a) 0 calc(var(--slat) - 3px), light-dark(#d8d3c7, #465169) 0 var(--slat)); }
   .window.entrance { --slat: 40px; }
+  .sleeve { flex: none; align-self: center; width: 240px; height: 240px; }
+  .sleeve :global(.art) { height: 100%; }
   .thermostat { display: grid; flex: none; align-self: center; place-content: center; justify-items: center; gap: 4px; width: 210px; height: 210px; border: 3px solid var(--line); border-radius: 50%; }
   .thermostat strong { font: 500 54px/1.1 var(--font); }
   .thermostat strong.missing { font-size: 22px; }

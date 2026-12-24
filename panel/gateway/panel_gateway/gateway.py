@@ -299,6 +299,11 @@ class Gateway:
         """Whether an admitted display currently has Home open."""
         return any(session.view_id == "home" for session in self._sessions)
 
+    @property
+    def open_views(self) -> frozenset[str]:
+        """Every view that an admitted display has open."""
+        return frozenset(session.view_id for session in self._sessions if session.view_id is not None)
+
     def view_active(self, view_id: str) -> bool:
         """Whether an admitted display has ``view_id`` open with a ready snapshot HA still backs."""
         if not any(
