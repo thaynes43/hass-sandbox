@@ -68,7 +68,7 @@ test('Save asks the inputs, so they carry the limits', () => {
   assert.match(input(draw({ selection: 'album' }), 'Album'), /placeholder="Any album"/)
   assert.match(input(draw({ selection: 'album' }), 'Album'), /required/)
   assert.match(input(draw(), 'Town'), /maxlength="9"/)
-  assert.match(draw({ selection: 'search', recurring_date_ranges: [{ start: '12-20' }] }), /pattern="\[0-9\]\{2\}-\[0-9\]\{2\}"/)
+  assert.match(draw({ selection: 'search', recurring_date_ranges: [{ start: '12-20' }] }), /pattern="\[0-9\]\[0-9\]-\[0-9\]\[0-9\]"/)
 })
 
 test('a field that counts only with another is not asked without it', () => {
@@ -100,7 +100,7 @@ test('people and places end at their number, and a place in use stays', () => {
 test('one field serves every form', () => {
   const one = (part: Record<string, unknown>, rest: Record<string, unknown> = {}) =>
     plain(render(FormField, { props: { field: { key: 'any', label: 'Name', ...part }, value: 'Harbor', change() {}, ...rest } }).body)
-  assert.match(one({}), /<input type="text" value="Harbor"[^>]*>/)
+  assert.match(one({}), /<input value="Harbor"[^>]*>/)
   for (const kind of ['time', 'datetime-local', 'color', 'range']) assert.ok(one({ kind }).includes(`type="${kind}"`), kind)
   assert.match(one({ rows: 3, length: 40, example: 'Anything' }), /<textarea rows="3" maxlength="40" placeholder="Anything">Harbor<\/textarea>/)
   assert.match(one({}, { from: ['Lake', 'Cabin'] }), /<input[^>]* list="([^"]+)"[^>]*>\s*<datalist id="\1"><option value="Lake"[^>]*><\/option><option value="Cabin"/)

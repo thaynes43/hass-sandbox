@@ -35,7 +35,7 @@
       <textarea rows={f.rows} value={String(now ?? '')} maxlength={f.length} placeholder={f.example} disabled={off} oninput={e => change(e.currentTarget.value)}></textarea>
     {:else}
       <!-- What has a value of its own is read when it is done, or that would come back while somebody types. -->
-      <input type={timed ? 'text' : f.kind ?? 'text'} value={now ?? ''} required={f.required} placeholder={f.example}
+      <input type={timed ? 'text' : f.kind} value={now ?? ''} required={f.required} placeholder={f.example}
         min={f.min} max={f.max} maxlength={f.length} disabled={off} list={from && id}
         oninput={e => f.none || read(e)} onchange={e => f.none && read(e)} />
       {#if from}<datalist {id}>{#each from as item (item)}<option value={item}></option>{/each}</datalist>{/if}

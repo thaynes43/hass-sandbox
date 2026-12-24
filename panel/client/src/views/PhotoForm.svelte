@@ -69,7 +69,7 @@
 <section class="form" class:filter aria-label={filter && 'Filter details'} data-testid={filter ? 'photo-filter-editor' : 'photo-preferences'}>
   {#each form[filter?.selection ?? 'preferences'] as f (f.key)}
     {#if f.key === 'people'}
-      <div class="wide group">
+      <div class="wide block">
         <label for="{id}-person">{f.label}</label>
         {#if chosen.length}{@render chips()}{/if}
         <div class="row chips">
@@ -88,7 +88,7 @@
       </div>
     {:else if f.key === 'recurring_date_ranges'}
       {@const ranges = filter?.recurring_date_ranges ?? []}
-      <div class="wide group">
+      <div class="wide block">
         <div class="row">
           <span class="grow">{f.label}</span>
           <button type="button" onclick={() => set(f.key, [...ranges, { start: '01-01' }])}>Add dates</button>
@@ -100,7 +100,7 @@
               {@const end = side === 'end'}
               <label>
                 <span>{end ? 'Through' : 'From'}</span>
-                <input aria-label="Date range {index + 1} {side}" value={range[side] ?? ''} placeholder={end ? 'Same day' : 'MM-DD'} maxlength="5" pattern="[0-9]{'{2}'}-[0-9]{'{2}'}" required={!end}
+                <input aria-label="Date range {index + 1} {side}" value={range[side] ?? ''} placeholder={end ? 'Same day' : 'MM-DD'} maxlength="5" pattern="[0-9][0-9]-[0-9][0-9]" required={!end}
                   oninput={e => {
                     const next = { ...range, [side]: e.currentTarget.value }
                     if (!next.end) delete next.end
@@ -118,7 +118,7 @@
   {/each}
 
   {#if !filter}
-    <section class="wide group" aria-label={words.favorites}>
+    <section class="wide block" aria-label={words.favorites}>
       <strong>{words.favorites}</strong>
       {#if chosen.length}{@render chips()}{:else}<small>{words.nobody}</small>{/if}
       <div class="row foot">
@@ -134,7 +134,7 @@
       {@render left(person, () => person = '')}
     </section>
 
-    <section class="wide group" aria-label={words.aliases}>
+    <section class="wide block" aria-label={words.aliases}>
       <strong>{words.aliases}</strong>
       {#each aliases as [name, at] (name)}
         {@const used = config.filters.some(filter => filter.location === name)}
@@ -177,10 +177,10 @@
 
 <style>
   .form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
-  .form :global(label:not(.row)), .group { display: grid; align-content: start; gap: 8px; min-width: 0; }
+  .form :global(label:not(.row)), .block { display: grid; align-content: start; gap: 8px; min-width: 0; }
   .form :global(.wide) { grid-column: 1 / -1; }
-  .group { gap: 10px; }
-  section.group { padding-top: 20px; border-top: 1px solid var(--line); gap: 12px; }
+  .block { gap: 10px; }
+  section.block { padding-top: 20px; border-top: 1px solid var(--line); gap: 12px; }
   strong { font-size: 19px; font-weight: 550; }
   .foot { align-items: end; }
   .chips { flex-wrap: wrap; }
