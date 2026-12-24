@@ -9,7 +9,8 @@ const { createInterface } = require('node:readline')
 const { chromium } = require('playwright')
 
 const hex = (letter, length = 24) => letter.repeat(length)
-const month = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }).slice(0, 7)
+const day = ahead => new Date(Date.now() + ahead * 864e5).toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
+const month = day(0).slice(0, 7), tomorrow = day(1)
 const film = { key: hex('e'), category: 'in_theaters', title: 'Paper Birds', year: '2026', liked: true }
 const episode = hex('c', 32)
 let model = {}
@@ -20,9 +21,13 @@ const answers = {
   } }] }),
   notice: () => ({ paused: false, notice: { text: 'Recycling day', token: hex('d', 32), dismissible: true } }),
   lunch: ({ op }) => ({ revision: hex('a', 32), months: [{ title: 'North', month, previous: true, next: false }],
-    ...(op === 'settings' && { choices: [{ title: 'North', selected: true }, { title: 'East', selected: false }] }) }),
+    ...(op === 'settings' && { choices: [...['West', 'Selected school 1'].map(title => ({ title, selected: true })), { title: 'East', selected: false }] }) }),
   health: ({ op }) => op === 'read' ? { actions: ['recheck'], repairs: { Printer: 'power-cycle the printer' } } : { confirmed: true },
-  movie: () => ({ titles: [film], hidden: [], updated: null, actions: ['detail', 'like', 'dismiss', 'restore', 'refresh'] }),
+  movie: ({ op }) => op === 'detail'
+    ? { key: film.key, facts: { summary: 'A test screening.' }, showtimes: { note: '', days: [{ date: tomorrow, theaters: [{ name: 'Local cinema', times: ['6:15 PM'] }] }] } }
+    // A like is answered with other lists, so that a late answer shows if it counts.
+    : { titles: op === 'like' ? [] : [film], hidden: [{ ...film, key: hex('f'), title: 'The Jetty', liked: false }], updated: null,
+        actions: ['detail', 'like', 'dismiss', 'restore', 'refresh'] },
   timer: () => ({ slots: [
     { slot: 1, state: 'paused', episode, actions: ['add', 'cancel'] }, { slot: 2, state: 'idle', episode: null, actions: [] }, { slot: 3, state: 'idle', episode: null, actions: [] },
   ] }),
@@ -71,7 +76,7 @@ async function run() {
       await context.route(url => /^https?:$/.test(url.protocol) && url.origin !== origin, route => route.abort())
       const page = await context.newPage()
       page.setDefaultTimeout(12_000)
-      const asked = [], fail = [], faults = []
+      const asked = [], fail = [], faults = [], slow = {}
       let epoch = 0, frame = ''
       page.on('pageerror', error => faults.push(error.message))
       page.on('websocket', socket => socket.on('framereceived', ({ payload }) => {
@@ -81,10 +86,11 @@ async function run() {
         epoch = message.epoch
         if (message.viewId === 'home') model = message.model
       }))
-      await page.route('**/assets/card-actions', route => {
+      await page.route('**/assets/card-actions', async route => {
         const { name, body } = route.request().postDataJSON()
         // The speaker card on Home reads by itself.
         if (name !== 'music') asked.push({ name, op: body.op, epoch: Number(route.request().headers()['x-panel-epoch']), at: Date.now() })
+        await slow[body.op]
         const status = name === 'music' ? undefined : fail.shift()
         return route.fulfill(status ? { status, body: '' } : answers[name] ? { json: answers[name](body) } : { status: 403, body: '' })
       })
@@ -93,7 +99,7 @@ async function run() {
       const id = name => page.getByTestId(name)
       await id('group-weather').waitFor()
       return {
-        context, page, id, asked, fail, faults, epoch: () => epoch,
+        context, page, id, asked, fail, faults, slow, epoch: () => epoch,
         async open(group) {
           asked.length = 0
           await (group === 'movies' ? id('group-movies').getByRole('button', { name: 'All movies and shows' })
@@ -144,11 +150,6 @@ async function run() {
       assert.equal(await line.count(), 0, `${name}: the line goes with the answer`)
       assert.deepEqual(reads(name), [[name, 'read'], [name, 'read']], `${name}: two reads and nothing else`)
       assert.ok(asked[1].at - asked[0].at > 1900, `${name}: about two seconds apart`)
-      // A new gateway belongs to a new sheet of movies: it closes, as it did before.
-      if (name === 'movie') {
-        await display.close()
-        continue
-      }
       await display.restart(async () => {
         if (goes) await key.waitFor({ state: 'detached' })
         else assert.equal(await key.count(), 1)
@@ -159,6 +160,31 @@ async function run() {
       assert.deepEqual(reads(name).length, 3, `${name}: one read for the new session`)
       assert.equal(asked.at(-1).epoch, display.epoch(), `${name}: it was asked in the new session`)
       await display.close()
+    }
+
+    // The gateway goes away while the chosen schools are being saved. The sheet says that it does not know, and an
+    // answer from the session that is over, good or bad, changes nothing any more.
+    for (const status of [undefined, 504]) {
+      let answer
+      display.slow.save = new Promise(resolve => { answer = resolve })
+      await display.open('lunch')
+      const lunch = id('detail')
+      await lunch.locator('[data-testid^="lunch-settings-"]:enabled').tap()
+      await lunch.getByRole('checkbox', { name: 'East' }).tap()
+      await lunch.locator('[data-testid^="lunch-save-"]:enabled').tap()
+      await lunch.getByText('Saving schools…').waitFor()
+      await display.restart(async () => {})
+      await lunch.locator('[data-testid^="lunch-settings-"]:enabled').waitFor()
+      const unknown = lunch.getByText('Could not confirm your school selection.', { exact: true })
+      await unknown.waitFor()
+      const before = asked.length
+      if (status) fail.push(status)
+      answer()
+      await page.waitForTimeout(1000)
+      assert.deepEqual([await unknown.count(), asked.length, fail.length], [1, before, 0], 'an old answer changes nothing')
+      assert.equal(await lunch.locator('[data-testid^="lunch-settings-"]:enabled').count(), 1)
+      await display.close()
+      display.slow.save = undefined
     }
 
     // A clear no is not asked again.
@@ -188,6 +214,50 @@ async function run() {
     await cancel.tap()
     for (let n = 0; !asked.some(call => call.op === 'cancel') && n < 60; n++) await page.waitForTimeout(100)
     assert.deepEqual(asked.filter(call => call.op === 'cancel').map(call => call.epoch), [display.epoch()], 'a tap acts in the new session, once')
+    await display.close()
+
+    // Movies keeps the open title and the place in its lists. What only a display with rights may see, and what was
+    // asked or under way, ends with the session.
+    const cinema = () => id('movie-showtimes').getByText('Local cinema', { exact: true })
+    const stays = async () => {
+      assert.deepEqual([await display.still(), await id('movie-title').getByRole('heading', { name: 'Paper Birds' }).count(),
+        await page.locator('[data-testid="movie-shelf-in_theaters"][data-opened="once"]').count()], [1, 1, 1], 'the title and the lists stay')
+    }
+    await display.open('movies')
+    await id('movie-shelf-in_theaters').getByText('Paper Birds', { exact: true }).tap()
+    await id('movie-shelf-in_theaters').evaluate(shelf => { shelf.dataset.opened = 'once' })
+    await cinema().waitFor()
+    await id('movie-dismiss').tap()
+    await id('movie-dismiss-yes').waitFor()
+    await display.restart(async () => {})
+    await id('movie-dismiss').waitFor()
+    await cinema().waitFor()
+    assert.equal(await id('movie-dismiss-yes').count(), 0, 'an open question ends with its session')
+    await stays()
+
+    let late
+    display.slow.like = new Promise(resolve => { late = resolve })
+    await id('movie-like').tap()
+    await id('movie-tools').getByText('Sending…').waitFor()
+    await display.restart(async () => {})
+    await page.locator('[data-testid="movie-like"]:enabled').waitFor()
+    await cinema().waitFor()
+    const known = asked.length
+    late()
+    await page.waitForTimeout(1000)
+    assert.deepEqual([await id('movie-like').count(), asked.length], [1, known], 'an old answer changes nothing')
+    await stays()
+
+    await id('movie-hidden').waitFor()
+    const devtools = await display.context.newCDPSession(page)
+    await display.restart(() => devtools.send('Emulation.setUserAgentOverride', { userAgent: controls.spectatorAgent }))
+    await id('movie-like').waitFor({ state: 'detached' })
+    assert.deepEqual([await id('movie-hidden').count(), await id('movie-showtimes').count(), await id('movie-tools').count(), await id('first-read').count()], [0, 0, 0, 0],
+      'a display that comes back as a viewer sees none of it')
+    await stays()
+    await page.waitForTimeout(3000)
+    assert.equal(asked.length, known, 'and asks for nothing')
+    assert.deepEqual(asked.map(call => call.op).filter(op => !['read', 'detail'].includes(op)), ['like'], 'nothing was sent twice, and no dismissal')
     assert.deepEqual(display.faults, [])
     await display.context.close()
 
@@ -227,6 +297,8 @@ async function run() {
     calm.asked.length = 0
     calm.fail.push(503)
     await sheet.getByRole('button', { name: 'Countdown', exact: true }).tap()
+    await at('first-read').waitFor()
+    await pass(500)
     await at('first-read').getByRole('button', { name: 'Try again' }).tap()
     await key('countdown-manage').waitFor()
     assert.equal(calm.asked.length, 2, '"Try again" asks at once')
@@ -242,6 +314,11 @@ async function run() {
       await sheet.getByRole('button', { name: 'Printer', exact: true }).tap()
       await key('health-repair').tap()
     }, () => at('health-repair').filter({ hasText: 'Tap again to power-cycle the printer' }), () => key('health-repair').tap())
+    await leave()
+    await twice('movies', 'dismiss', async () => {
+      await at('movie-shelf-in_theaters').getByText('Paper Birds', { exact: true }).tap()
+      await key('movie-dismiss').tap()
+    }, () => at('movie-dismiss-yes'), () => key('movie-dismiss-yes').tap())
     await leave()
     const east = () => sheet.getByRole('checkbox', { name: 'East', checked: true })
     await twice('lunch', 'save', async () => {

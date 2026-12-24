@@ -1,12 +1,13 @@
 <script lang="ts">
   import FactCard from './FactCard.svelte'
+  import { timerEpoch } from '../core/card-epoch.ts'
   import { sheetKeys } from '../core/first-read.ts'
   import { pageChime } from '../core/timer-chime.ts'
   import { timerFacts, timerName } from '../core/timer-facts.ts'
   import { timerControls } from '../core/timer-send.ts'
   import { timerBoard } from '../core/timer-view.ts'
   import { type Entry } from '../core/view-model.ts'
-  import { session, storage, view } from '../shell/runtime.ts'
+  import { foreground, session, storage, view } from '../shell/runtime.ts'
 
   // Takes the place of the sheets in the detail area, under its header.
   let { entries, now }: { entries: readonly Entry[]; now: number } = $props()
@@ -15,10 +16,13 @@
   // A timer's name is on its slot already.
   const others = $derived(board.others.filter(({ kind }) => !board.slots.length || kind !== 'input_text'))
 
-  // Each session has buttons of its own. While the connection is away their places stay.
+  // Each session has buttons of its own. While the connection is away only their places stay.
+  const live = session.state
   const keys = import.meta.env.VITE_PANEL_CONTROLS === '1' ? sheetKeys(session.state, 'timer') : undefined
   const chime = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && $keys ? pageChime({ view, session, storage }) : null)
-  const controls = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && $keys && chime ? timerControls($keys.epoch, chime.quiet) : null)
+  // A number, so a message that changes nothing about the connection leaves the buttons as they are.
+  const epoch = $derived($keys && $live && $foreground ? timerEpoch() : undefined)
+  const controls = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && epoch !== undefined && chime ? timerControls(epoch, chime.quiet) : null)
   const panel = $derived(controls?.view)
   const sound = $derived(chime?.status)
   $effect(() => controls?.observe(board.slots))

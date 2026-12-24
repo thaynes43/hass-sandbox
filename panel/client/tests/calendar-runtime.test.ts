@@ -19,7 +19,7 @@ registerHooks({
   },
 })
 
-for (const group of ['calendar', 'garage', 'movies']) {
+for (const group of ['calendar', 'garage']) {
   test(group + ' stays open for live updates and closes before another session can inherit it', async () => {
     const { detail, session } = await import('../src/shell/runtime.ts')
     const state = session.state as Writable<SessionState>
@@ -52,8 +52,11 @@ for (const group of ['calendar', 'garage', 'movies']) {
     assert.equal(detail.get(), group === 'garage' ? sheet : null)
     state.set({ ...wall, epoch: null, phase: 'offline', stale: true, grants: undefined })
     assert.equal(detail.get(), null)
-    detail.set({ title: 'Lunch', group: 'lunch' })
-    state.set(viewer)
-    assert.equal(detail.get()?.group, 'lunch')
+    for (const stays of ['lunch', 'movies']) {
+      state.set({ ...wall, epoch: null, phase: 'offline', stale: true, grants: undefined })
+      detail.set({ title: stays, group: stays })
+      state.set(viewer)
+      assert.equal(detail.get()?.group, stays)
+    }
   })
 }

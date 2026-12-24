@@ -160,19 +160,22 @@ test('the sheet uses only approved poster revisions, and its only requests are t
     /<button type="button" class="hidden" data-testid="movie-hidden" aria-expanded=\{showHidden === shelf.id\}\s+onclick=\{\(\) => showHidden = showHidden === shelf.id \? '' : shelf.id\}>/,
     'bind:this={lists[shelf.id]} onscroll={event => along(shelf.id, event.currentTarget)}',
     'bind:this={sheet}',
-    // What is kept: the open title, the gateway's last answers, and what is folded, scrolled, asked or under way.
-    'let pick = $state.raw<MoviePick | null>(untrack(() => initial ?? null))', 'let held = $state.raw<MovieLists | null>(null)',
-    'let extra = $state.raw<MovieExtra | null>(null)', 'let loading = $state.raw(false)', "let missing = $state.raw('')",
-    'let pending = $state.raw<Write | null>(null)', "let note = $state.raw('')", 'let asking = $state.raw(false)',
+    // What is kept: the open title, the last note, and what is folded or scrolled.
+    'let pick = $state.raw<MoviePick | null>(untrack(() => initial ?? null))', "let note = $state.raw('')",
+    // The gateway's answers, and what is asked or under way, last as long as the requests of one session.
+    'const anew = <T,>(value: T) => (void requests, value)', 'let held = $derived(anew<MovieLists | null>(null))',
+    'let extra = $derived(anew<MovieExtra | null>(null))', 'let loading = $derived(anew(false))', "let missing = $derived(anew(''))",
+    'let pending = $derived(anew<Write | null>(null))', 'let asking = $derived(anew(false))',
+    '$effect(() => requests?.close)',
     'let moved = $state.raw<Record<string, number>>({})', "let showHidden = $state.raw('')", 'let expanded = $state.raw<string[]>([])',
-    // Four effects: see which posters are in view, ask for them, read the lists when the titles change,
+    // Four more effects: see which posters are in view, ask for them, read the lists when the titles change,
     // and the open title when its key is known.
     'let inView = $state.raw<readonly string[]>([])', '$effect(() => posters.want(me, [chosen?.row?.art ?? [], inView].flat()))',
     /\$effect\(\(\) => \{\s*void shelves\s*const here[^]*?watch\.observe\(tile\)\s*return \(\) => watch\.disconnect\(\)\s*\}\)/,
     /\$effect\(\(\) => \{\s*void mark\s*untrack\(\(\) => held && void read\(\)\.catch\(\(\) => \{\}\)\)\s*\}\)/,
     /\$effect\(\(\) => \{\s*const key = wanted\s*if \(key\) untrack\(\(\) => void look\(key\)\)\s*\}\)/,
     // The pause before a busy read is asked for its second and last time.
-    'movieRequests(cardRequest, epoch, () => new Promise(resolve => setTimeout(resolve, 1500)))',
+    'movieRequests(cardRequest, $keys.epoch, () => new Promise(resolve => setTimeout(resolve, 1500)))',
   ]
   assert.equal(source.match(/<button /g)?.length, 11)
   assert.equal(source.match(/onclick=/g)?.length, 11)
@@ -182,7 +185,7 @@ test('the sheet uses only approved poster revisions, and its only requests are t
     return rest
   }, source)
   for (const [text, allowedImports] of [
-    [markup, ['svelte', '../core/card-actions.ts', '../core/movie-actions.ts', '../core/movie-title.ts', '../core/movie-view.ts', '../core/posters.ts', './FactCard.svelte', './FirstRead.svelte', './Poster.svelte', '../shell/Icon.svelte']],
+    [markup, ['svelte', '../core/card-actions.ts', '../core/first-read.ts', '../core/movie-actions.ts', '../core/movie-title.ts', '../core/movie-view.ts', '../core/posters.ts', './FactCard.svelte', './FirstRead.svelte', './Poster.svelte', '../shell/Icon.svelte']],
     [factCard, ['./Facts.svelte', '../core/attribute-rows.ts', '../core/sheet-words.ts', '../core/view-model.ts']],
     [facts, []],
   ] as const) {

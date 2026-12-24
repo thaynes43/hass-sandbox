@@ -10,7 +10,7 @@ function sheet(replies: (string | Record<string, unknown>)[] = [], viewer = fals
   const sent: unknown[] = []
   const on: number[] = []
   let epoch = viewer ? undefined : 7
-  const keys = writable<Keys | undefined>(epoch && { epoch, back: false })
+  const keys = writable<Keys | undefined>(epoch ? { epoch, back: false } : undefined)
   const live = {
     get epoch() { return epoch },
     // Like sheetKeys: without a connection the last keys stand.
@@ -18,7 +18,7 @@ function sheet(replies: (string | Record<string, unknown>)[] = [], viewer = fals
       epoch = next
       if (next && next !== keys.get()?.epoch) this.renew()
     },
-    renew() { keys.set(epoch && { epoch, back: true }) },
+    renew() { keys.set(epoch ? { epoch, back: true } : undefined) },
   }
   const actions = createHealthActions({
     keys, current: () => live.epoch, now: () => clock.at,

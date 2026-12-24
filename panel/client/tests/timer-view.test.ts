@@ -486,7 +486,9 @@ test('the card part is spans only, and neither part sets a style, schedules or s
   detail.attributes = detail.attributes.filter((name) => name !== 'onclick' && name !== 'transform')
   // It acts only where the gateway says so, with the same sender as the card. Each session has buttons of its own.
   assert.match(detail.source, /sheetKeys\(session\.state, 'timer'\)/)
-  assert.match(detail.source, /timerControls\(\$keys\.epoch, chime\.quiet\)/)
+  // Built for a number: an object would build them anew with every message, and a question on them would be gone.
+  assert.match(detail.source, /const epoch = \$derived\(\$keys && \$live && \$foreground \? timerEpoch\(\) : undefined\)/)
+  assert.match(detail.source, /epoch !== undefined && chime \? timerControls\(epoch, chime\.quiet\) : null/)
   assert.match(detail.source, /\$effect\(\(\) => controls\?\.destroy\)/)
   assert.match(detail.source, /data-testid="timer-view-only">View only\. Timer buttons are not available here\.</)
   // The board that replaces it brings the buttons and the bell.

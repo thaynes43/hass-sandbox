@@ -4,7 +4,7 @@
 
   // Stands in place of keys that wait for their first answer, and gets it: it reads while it is on the sheet
   // (core/first-read.ts). Show it for as long as the answer is missing, in a {#key} of the session.
-  let { what, read, back = false, refused }: {
+  let { what, read, back, refused }: {
     /** The name of the keys, a plural. */
     what: string
     /** Fails with the gateway's error. The sheet keeps the answer. */

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte'
-  import { cardEpoch, cardRequest } from '../core/card-actions.ts'
+  import { cardRequest, link } from '../core/card-actions.ts'
+  import { sheetKeys } from '../core/first-read.ts'
   import { ago, daysLeft, failure, listMark, movieRequests, showDay, titleOf, withExtra, type MovieExtra, type MovieLists, type MovieTitle, type Write } from '../core/movie-actions.ts'
   import { chosenTitle, isPicked, movieMeta, pickOf, titleFacts, type MoviePick } from '../core/movie-title.ts'
   import { movieShelves, type MovieEntry, type MovieRow } from '../core/movie-view.ts'
@@ -26,19 +27,22 @@
   const chosen = $derived(pick && chosenTitle(entries, pick))
   let sheet: globalThis.HTMLDivElement
 
-  // A display without an epoch only looks. Everything below stays empty for it, as it
+  // A display without keys only looks. Everything below stays empty for it, as it
   // does when the first read fails, and the sheet is then the plain list it always was.
   const interactive = import.meta.env.VITE_PANEL_CONTROLS === '1'
-  const epoch = interactive ? cardEpoch() : undefined
-  const requests = !interactive || epoch === undefined ? null
-    : movieRequests(cardRequest, epoch, () => new Promise(resolve => setTimeout(resolve, 1500)))
-  let held = $state.raw<MovieLists | null>(null)
-  let extra = $state.raw<MovieExtra | null>(null)
-  let loading = $state.raw(false)
-  let missing = $state.raw('')
-  let pending = $state.raw<Write | null>(null)
+  const keys = interactive ? sheetKeys(link) : undefined
+  const requests = $derived(interactive && $keys
+    ? movieRequests(cardRequest, $keys.epoch, () => new Promise(resolve => setTimeout(resolve, 1500))) : null)
+  // What the gateway told this display, and what was asked, ends with the session: the next one may only look.
+  // The open title and the place in the lists stay.
+  const anew = <T,>(value: T) => (void requests, value)
+  let held = $derived(anew<MovieLists | null>(null))
+  let extra = $derived(anew<MovieExtra | null>(null))
+  let loading = $derived(anew(false))
+  let missing = $derived(anew(''))
+  let pending = $derived(anew<Write | null>(null))
+  let asking = $derived(anew(false))
   let note = $state.raw('')
-  let asking = $state.raw(false)
   let showHidden = $state.raw('')
   let expanded = $state.raw<string[]>([])
   const mine = $derived(interactive ? titleOf(held, chosen?.row) : undefined)
@@ -54,7 +58,7 @@
       void mark
       untrack(() => held && void read().catch(() => {}))
     })
-    onMount(() => () => requests?.close())
+    $effect(() => requests?.close)
   }
 
   onMount(() => {
@@ -87,12 +91,15 @@
 
   // Until the lists are here the sheet only shows titles, and FirstRead asks for them.
   async function read() {
+    const own = requests
     try {
-      const next = await requests?.read()
-      if (next) held = next
+      const next = await own?.read()
+      if (next && own === requests) held = next
     } catch (error) {
-      held = null
-      missing = failure(error, 'detail')
+      if (own === requests) {
+        held = null
+        missing = failure(error, 'detail')
+      }
       throw error
     }
   }
@@ -107,19 +114,21 @@
   }
 
   async function look(key: string) {
-    if (!requests || extra?.key === key) return
+    const own = requests
+    if (!own || extra?.key === key) return
+    const still = () => own === requests && wanted === key
     loading = true
     missing = ''
     try {
-      const found = await requests.detail(key, () => wanted === key)
-      if (found && wanted === key) {
+      const found = await own.detail(key, still)
+      if (found && still()) {
         extra = found
         expanded = found.showtimes.days.slice(0, 1).map(day => day.date)
       }
     } catch (error) {
-      if (wanted === key) missing = failure(error, 'detail')
+      if (still()) missing = failure(error, 'detail')
     }
-    if (wanted === key || !wanted) loading = false
+    if (still() || !wanted) loading = false
   }
 
   async function confirm() {
@@ -129,14 +138,15 @@
   }
 
   async function write(op: Write, key?: string, on?: boolean) {
-    if (!requests || pending || !can(op)) return
+    const own = requests
+    if (!own || pending || !can(op)) return
     const was = pick
     pending = op
     asking = false
     note = ''
     try {
-      const next = await requests.write({ op, ...(key && { key }), ...(on !== undefined && { on }) })
-      if (next) held = next
+      const next = await own.write({ op, ...(key && { key }), ...(on !== undefined && { on }) })
+      if (next && own === requests) held = next
       if (op === 'dismiss') {
         note = 'Dismissed. Hidden titles can bring it back.'
         if (was && pick === was) void close()
@@ -144,10 +154,10 @@
       else if (op === 'refresh') note = 'Refresh requested. New titles appear here as they arrive.'
     } catch (error) {
       note = failure(error, op)
-      // Whatever became of it, show what the publisher has now.
-      await read().catch(() => {})
+      // Whatever became of it, show what the publisher has now. A new session has read that already.
+      if (own === requests) await read().catch(() => {})
     }
-    pending = null
+    if (own === requests) pending = null
   }
 
   async function open(row: MovieRow, dismissing = false) {
@@ -338,7 +348,9 @@
 
   <!-- A write result stays visible even when the lists cannot be read after it. -->
   {#if interactive}
-    {#if !held}<FirstRead what="movie buttons" {read} />{/if}
+    {#key $keys}
+      {#if $keys && !held}<FirstRead what="movie buttons" {read} back={$keys.back} />{/if}
+    {/key}
   {/if}
   {#if interactive && (held || note)}
     <div class="row footer" data-testid="movie-tools">

@@ -106,14 +106,14 @@ interface Held { held?: MovieLists; extra?: MovieExtra; loading?: boolean; missi
 async function drawn(entries: readonly MovieEntry[], pick: MoviePick | null, state: Held = {}, now = 0, controls = true): Promise<string> {
   let source = view.replaceAll('import.meta.env.VITE_PANEL_CONTROLS', controls ? "'1'" : "'0'")
   for (const [name, value] of Object.entries(state)) {
-    const start = new RegExp(`(let ${name} = \\$state\\.raw(?:<[^>]*>)?)\\([^)]*\\)`)
+    const start = new RegExp(`(let ${name} = (?:\\$state\\.raw|\\$derived\\(anew)(?:<[^>]*>)?)\\([^)]*\\)`)
     assert.match(source, start)
     source = source.replace(start, (_, head: string) => `${head}(${JSON.stringify(value)})`)
   }
   const { js } = compile(source, { filename: 'MovieDetail.svelte', generate: 'server' })
   const code = js.code
     .replace(/import (\w+) from '[^']*\/(\w+)\.svelte'/g, (_, name: string, file: string) => `const ${name} = (out) => out.push('[${file}]')`)
-    .replace(/from '[^']*\/card-actions\.ts'/, () => "from 'data:text/javascript,export const cardEpoch = () => undefined; export const cardRequest = () => { throw new Error() }'")
+    .replace(/from '[^']*\/card-actions\.ts'/, () => "from 'data:text/javascript,export const link = { subscribe: run => { run({ epoch: null }); return () => {} } }; export const cardRequest = () => { throw new Error() }'")
     .replace(/from '(svelte[^']*)'/g, (_, name: string) => `from '${import.meta.resolve(name)}'`)
     .replace(/from '(\.\.\/core\/[^']*)'/g, (_, name: string) => `from '${new URL(name, new URL('../src/views/', import.meta.url)).href}'`)
   const module = await import(`data:text/javascript,${encodeURIComponent(code)}`) as { default: Component<{ entries: readonly MovieEntry[]; now: number; initial?: MoviePick }> }
