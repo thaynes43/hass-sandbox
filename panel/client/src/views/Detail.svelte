@@ -40,8 +40,8 @@
       if (!view || (due -= 1)) return
       clearTimeout(late)
       lost = false
-      // These two belong to the session that opened them. What comes after it shows nothing.
-      if (sheetNode?.isConnected && epoch && epoch !== $live.epoch && (homeGroup === 'calendar' || homeGroup === 'garage')) detail.set(null)
+      // Its camera belongs to the session that opened it. A file that comes after that shows nothing.
+      if (sheetNode?.isConnected && epoch && epoch !== $live.epoch && homeGroup === 'garage') detail.set(null)
     }
     if (homeGroup === 'calendar') {
       void import('./CalendarAgenda.svelte').then(module => CalendarAgenda = module.default, lose).then(came)

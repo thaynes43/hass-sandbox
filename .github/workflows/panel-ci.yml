@@ -151,13 +151,13 @@ jobs:
     if: needs.changes.outputs.should_run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
-    # Two independent halves on their own runners. "measured" holds the timed
+    # Three independent parts on their own runners. "measured" holds the timed
     # checks, so nothing else competes with them, and after them what a missing
-    # file does. "views" holds all the others.
+    # file does. "sheets" opens and closes every sheet. "views" holds all the others.
     strategy:
       fail-fast: false
       matrix:
-        part: [measured, views]
+        part: [measured, sheets, views]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -276,6 +276,13 @@ jobs:
           set -euo pipefail
           export NODE_PATH="$PWD/panel/tools/node_modules"
           timeout 270 nice -n 19 node panel/runtime/tests/connected.cjs views
+      - name: Open and close every sheet of the connected production build
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'sheets' }}
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$PWD/panel/tools/node_modules"
+          timeout 270 nice -n 19 node panel/runtime/tests/connected.cjs sheets
       - name: Measure the connected production build against a loopback HA protocol server
         # Home idle and R10 include two independent 60 s observation windows.
         # Each performance assertion retains its own limit.

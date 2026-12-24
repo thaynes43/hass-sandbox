@@ -28,57 +28,55 @@ registerHooks({
   },
 })
 
-for (const group of ['calendar', 'garage']) {
-  test(group + ' stays open for live updates and closes before another session can inherit it', async () => {
-    const { detail, session } = await import('../src/shell/runtime.ts')
-    const state = session.state as Writable<SessionState>
-    const viewer: SessionState = {
-      ...state.get(), phase: 'live', available: true, stale: false, viewId: 'home', model: {}, epoch: 1,
-    }
-    const wall = { ...viewer, grants: ['lamp.set'] }
-    const sheet = { title: group, group }
-    state.set(wall)
-    detail.set(sheet)
-    state.set({ ...wall })
-    state.set({ ...wall, seq: 1, model: {} })
-    assert.equal(detail.get(), sheet)
+test('garage stays open for live updates and closes before another session can inherit it', async () => {
+  const { detail, session } = await import('../src/shell/runtime.ts')
+  const state = session.state as Writable<SessionState>
+  const viewer: SessionState = {
+    ...state.get(), phase: 'live', available: true, stale: false, viewId: 'home', model: {}, epoch: 1,
+  }
+  const wall = { ...viewer, grants: ['lamp.set'] }
+  const sheet = { title: 'Garage', group: 'garage' }
+  state.set(wall)
+  detail.set(sheet)
+  state.set({ ...wall })
+  state.set({ ...wall, seq: 1, model: {} })
+  assert.equal(detail.get(), sheet)
 
-    // A disconnected browser keeps the model. A new gateway can start again at epoch 1.
-    state.set({ ...state.get(), epoch: null, phase: 'offline', stale: true, grants: undefined })
+  // A disconnected browser keeps the model. A new gateway can start again at epoch 1.
+  state.set({ ...state.get(), epoch: null, phase: 'offline', stale: true, grants: undefined })
+  assert.equal(detail.get(), null)
+  state.set(viewer)
+  assert.equal(detail.get(), null)
+  for (const change of [wall, viewer, { ...viewer, epoch: 2 }, { ...viewer, epoch: 2, available: false }]) {
+    detail.set(sheet)
+    state.set(change)
     assert.equal(detail.get(), null)
+  }
+  // While the link is down a sheet has neither a camera nor keys of an older session. The new one brings both
+  // to the sheet, so it stays. A loss closes it as before.
+  state.set({ ...wall, epoch: null, phase: 'offline', stale: true, grants: undefined })
+  detail.set(sheet)
+  state.set({ ...wall, epoch: 3 })
+  assert.equal(detail.get(), sheet)
+  state.set({ ...wall, epoch: null, phase: 'offline', stale: true, grants: undefined })
+  assert.equal(detail.get(), null)
+  // One that could not load shows nothing of the old session. It waits for its file.
+  state.set(wall)
+  shows.content = false
+  detail.set(sheet)
+  state.set({ ...wall, epoch: null, phase: 'offline', stale: true, grants: undefined })
+  state.set({ ...wall, epoch: 4 })
+  assert.equal(detail.get(), sheet)
+  shows.content = true
+  state.set({ ...wall, epoch: 5 })
+  assert.equal(detail.get(), null)
+  for (const stays of ['lunch', 'movies']) {
+    state.set({ ...wall, epoch: null, phase: 'offline', stale: true, grants: undefined })
+    detail.set({ title: stays, group: stays })
     state.set(viewer)
-    assert.equal(detail.get(), null)
-    for (const change of [wall, viewer, { ...viewer, epoch: 2 }, { ...viewer, epoch: 2, available: false }]) {
-      detail.set(sheet)
-      state.set(change)
-      assert.equal(detail.get(), null)
-    }
-    // While the link is down a sheet has neither a camera nor keys of an older session. The new one brings both
-    // to the garage sheet, so that one stays. A loss closes it as before.
-    state.set({ ...wall, epoch: null, phase: 'offline', stale: true, grants: undefined })
-    detail.set(sheet)
-    state.set({ ...wall, epoch: 3 })
-    assert.equal(detail.get(), group === 'garage' ? sheet : null)
-    state.set({ ...wall, epoch: null, phase: 'offline', stale: true, grants: undefined })
-    assert.equal(detail.get(), null)
-    // One that could not load shows nothing of the old session. It waits for its file.
-    state.set(wall)
-    shows.content = false
-    detail.set(sheet)
-    state.set({ ...wall, epoch: null, phase: 'offline', stale: true, grants: undefined })
-    state.set({ ...wall, epoch: 4 })
-    assert.equal(detail.get(), sheet)
-    shows.content = true
-    state.set({ ...wall, epoch: 5 })
-    assert.equal(detail.get(), null)
-    for (const stays of ['lunch', 'movies']) {
-      state.set({ ...wall, epoch: null, phase: 'offline', stale: true, grants: undefined })
-      detail.set({ title: stays, group: stays })
-      state.set(viewer)
-      assert.equal(detail.get()?.group, stays)
-    }
-  })
-}
+    assert.equal(detail.get()?.group, stays)
+  }
+})
 
 test('a sheet from before a reload opens once, with the first live session', async () => {
   const keep = JSON.stringify({ title: 'Music', group: 'music' })
@@ -120,9 +118,8 @@ test('a sheet from before a reload opens once, with the first live session', asy
     kept.clear()
   }
 
-  // Another sheet, another view and a refusal each end the wait.
+  // Another view and a refusal each end the wait.
   for (const end of [
-    (now: Awaited<ReturnType<typeof page>>) => now.detail.set({ title: 'Lunch', group: 'lunch' }),
     (now: Awaited<ReturnType<typeof page>>) => now.dismissLayers(),
     (now: Awaited<ReturnType<typeof page>>) => now.set({ ...down, denied: true }),
   ]) {
@@ -136,3 +133,23 @@ test('a sheet from before a reload opens once, with the first live session', asy
     assert.equal(next.detail.get(), null)
   }
 })
+
+for (const group of ['calendar', 'movies']) {
+  test(`the ${group} sheet stays open over a lost connection, a new session and other rights, but not over a refusal`, async () => {
+    const { detail, session } = await import('../src/shell/runtime.ts')
+    const state = session.state as Writable<SessionState>
+    const wall: SessionState = {
+      ...state.get(), phase: 'live', available: true, stale: false, viewId: 'home', model: {}, epoch: 1, grants: ['lamp.set'],
+    }
+    const sheet = { title: group, group }
+    state.set(wall)
+    detail.set(sheet)
+    for (const change of [{ epoch: null, phase: 'offline', stale: true }, {}, { epoch: 2 }, { epoch: 2, available: false }, { epoch: 3, grants: undefined }] as const) {
+      state.set({ ...wall, ...change })
+      assert.equal(detail.get(), sheet)
+    }
+    // A refusal empties the model.
+    state.set({ ...wall, model: {}, epoch: null, denied: true })
+    assert.equal(detail.get(), null)
+  })
+}

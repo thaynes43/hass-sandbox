@@ -151,14 +151,13 @@ function tick(): void {
 }
 
 session.state.subscribe((state) => {
-  // Calendar details and the garage camera belong to the opening session.
+  // The garage camera belongs to the opening session.
   // Drop the whole garage sheet before fresh door controls could appear
   // alongside an expired feed, even if a restarted gateway reuses the epoch.
   // Opened while the link was down, it has no feed yet and stays. So does one that could not load and shows nothing.
   if (latestSession && (state.epoch !== latestSession.epoch || state.available !== latestSession.available ||
     grants(state) !== grants(latestSession))) {
-    const group = detail.get()?.group
-    if ((group === 'calendar' || (group === 'garage' && latestSession.epoch)) && showsSheet()) detail.set(null)
+    if (detail.get()?.group === 'garage' && latestSession.epoch && showsSheet()) detail.set(null)
   }
   latestSession = state
   if (state.denied) sheet = null
@@ -295,8 +294,8 @@ export function toggleArrange(): void {
 
 /** Closes whatever lies over the view: the detail sheet, the picker and Arrange. A closed layer is left alone. */
 export function dismissLayers(): void {
-  editingRoom.set(false)
   sheet = null
+  editingRoom.set(false)
   if (detail.get() !== null) detail.set(null)
   closeTheme()
   if (arrange.get().on) arrange.set(STILL)

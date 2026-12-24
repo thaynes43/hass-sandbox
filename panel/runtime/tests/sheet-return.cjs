@@ -355,11 +355,11 @@ async function run() {
       await id('detail').getByTestId(content).first().waitFor()
       assert.equal(await id('detail').getByRole('heading', { level: 1 }).innerText(), title)
     })
-    // The next loss is an ordinary one. Movies stays, the two that belong to their session close, and none opens again.
+    // The next loss is an ordinary one. The garage belongs to its session and closes, the others stay, and none opens again.
     await drop()
     await each(async ({ context, page, id, group, opened, faults }) => {
       await page.waitForTimeout(1000)
-      assert.deepEqual([await id('detail').count(), await opened()], [group === 'movies' ? 1 : 0, 1], `${group}: opened once`)
+      assert.deepEqual([await id('detail').count(), await opened()], [group === 'garage' ? 0 : 1, 1], `${group}: opened once`)
       await page.reload()
       await id('group-weather').waitFor()
       await page.waitForTimeout(1000)
@@ -368,27 +368,33 @@ async function run() {
       await context.close()
     })
 
-    // The garage's file is only late, and comes to a sheet of the session before. Its camera would be the old one beside
-    // new door keys, so the sheet closes. The next tap opens it.
+    // A file that is only late comes to a sheet of the session before. The calendar opens then. The garage closes, as its
+    // camera would be the old one beside new door keys. The next tap opens it.
     const waits = await wall(page => page.addInitScript(() => {
       const set = window.setTimeout
       window.setTimeout = (run, wait, ...rest) => set(run, wait === 10_000 ? 1500 : wait, ...rest)
     }))
     shown = report(waits)
-    await waits.open('schedule')
+    await waits.open('board')
     await waits.close()
-    const held = []
-    await waits.page.route(VERSION, gone)
-    await waits.page.route(SCRIPTS, route => void held.push(route))
-    await waits.open('garage')
-    await waits.id('detail').locator('.lost').waitFor()
-    await waits.restart()
-    assert.deepEqual([await waits.still(), held.length > 0], [1, true])
-    await waits.page.unroute(SCRIPTS)
-    await Promise.all(held.map(route => route.continue()))
-    await waits.id('detail').waitFor({ state: 'detached' })
-    await waits.open('garage')
-    await waits.id('access-detail').waitFor()
+    for (const [group, content] of [['garage', 'access-detail'], ['calendar', 'agenda']]) {
+      const held = [], hold = route => void held.push(route)
+      await waits.page.route(VERSION, gone)
+      await waits.page.route(SCRIPTS, hold)
+      await waits.open(group)
+      await waits.id('detail').locator('.lost').waitFor()
+      await waits.restart()
+      assert.deepEqual([await waits.still(), held.length > 0], [1, true])
+      await waits.page.unroute(SCRIPTS, hold)
+      await Promise.all(held.map(route => route.continue()))
+      if (group === 'garage') {
+        await waits.id('detail').waitFor({ state: 'detached' })
+        await waits.open(group)
+      }
+      await waits.id(content).waitFor()
+      if (group !== 'garage') assert.equal(await waits.still(), 1, group + ' is the same sheet')
+      await waits.close()
+    }
     assert.deepEqual(waits.faults, [])
     await waits.context.close()
 
