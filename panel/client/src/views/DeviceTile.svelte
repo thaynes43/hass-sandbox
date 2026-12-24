@@ -10,7 +10,6 @@
 <script lang="ts">
   import { describe, type Entry } from '../core/view-model.ts'
   import type { DeviceControls } from '../core/device-controls.ts'
-  import { isModel } from '../core/protocol.ts'
   import { deviceKeys } from '../core/device-keys.ts'
   import type { Preset } from '../core/room-sections.ts'
   import Icon from '../shell/Icon.svelte'
@@ -89,7 +88,7 @@
     ['on', 'playing', 'open', 'opening', 'closing', 'heat', 'cool', 'heat_cool', 'auto', 'unlocked'].includes(entry.state ?? '')))
   const level = $derived(draft ?? waiting?.level ?? (unavailable || fault || (!loud && waiting?.on === false) ? null : reported))
   // Down, a shade says how far its slats are open: no light comes in at 0, and most of it at 100.
-  const slats = $derived(shade && level === 0 && isModel(entry.raw?.details) ? Number(entry.raw.details.tilt) : 0)
+  const slats = $derived(shade && level === 0 && entry.details?.tilt || 0)
   const detailText = $derived(slats > 0 ? `Tilt ${slats}%` : shade || level !== null ? (level === null ? '' : `${level}%`) :
     entry.pending || ['light', 'fan', 'cover'].includes(entry.kind) ? reading.detail : '')
   // A speaker with a track says which, as the original's card does.

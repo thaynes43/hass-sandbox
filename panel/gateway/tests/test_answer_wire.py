@@ -32,11 +32,13 @@ _HASH = re.compile(r"[a-f0-9]{32}", re.ASCII)
 # --- the contract ----------------------------------------------------------------------
 
 def check_keys(rows: Any) -> None:
-    """The rows of keys below a speaker, as ``room_keys`` words them. No list is ever empty."""
+    """The rows of keys of one device, as ``room_keys`` words them. No list is ever empty."""
     assert type(rows) is list and rows
     for row in rows:
-        assert {"all"} <= set(row) <= {"all", "op", "now", "name", "fold"} and ("op" in row) == ("now" in row)
-        assert "op" not in row or re.fullmatch("key_[a-z]+", row["op"])
+        assert {"all"} <= set(row) <= {"all", "op", "now", "name", "fold", "tile"} and ("op" in row) == ("now" in row)
+        assert "op" not in row or re.fullmatch("key_[a-z]+|position", row["op"])
+        # Which of them is on, or None where the device does not say.
+        assert row.get("now") is None or type(row["now"]) is str
         _plain(row.get("name", "-"), 400)
         assert type(row["all"]) is list and row["all"]
         for value, label, *more in row["all"]:
@@ -66,6 +68,9 @@ def check_players(answer: dict[str, Any]) -> None:
         assert _ITEM.fullmatch(player["id"]) and _ITEM.fullmatch(player["home"]) and _HASH.fullmatch(player["revision"])
         _plain(player["label"], 80)
         assert player["state"] in _STATES
+        # What a speaker that is off still reports is an old reading, and so is the title of one that plays nothing.
+        assert player["state"] in {"playing", "paused", "idle", "on"} or player["percent"] is player["muted"] is None
+        assert player["state"] in {"playing", "paused", "buffering"} or player["title"] is player["artist"] is None
         _whole(player["percent"] or 0, 0, 100)
         assert player["muted"] is None or type(player["muted"]) is bool
         for text in (player["title"], player["artist"]):
@@ -102,6 +107,8 @@ def _speakers(house: _House) -> Context:
     ctx.now = _NOW.timestamp()
     for entity in sorted(ctx.entities):
         ctx.states[entity] = house.pick([*_STATES], ("", " ", "Playing", "none", "x" * 300, "<b>"), 0.1)
+        if house.rng.random() < 0.05:
+            del ctx.states[entity]  # Home Assistant does not have it now
         ctx.attributes[entity] = {
             "supported_features": house.pick([ALL | _ROOM, ALL | _ROOM, ALL & ~4, 0], (*_ODD, *_NUMBERS)),
             "volume_level": house.pick([0, 0.25, 0.555, 1.0], (*_ODD, *_NUMBERS, 1.001, -0.2, float("nan"), float("inf"))),

@@ -46,8 +46,9 @@ test('warmth stays inside the range the light reports and sends the step, never 
   more.warmth?.invoke(30)
   assert.deepEqual(calls, [['warmth', { step: 30 }]])
   assert.equal(open('light', 'off', { warmth: { min: 2202, max: 6535 } }, ['warmth']).more.warmth?.value, -1)
-  for (const warmth of [{}, { min: 6500, max: 2200 }, { min: '2200', max: 6500 }, { min: 2200 }, { min: 0, max: 9000 }, null, 3]) {
-    assert.equal(open('light', 'on', { warmth }, ['warmth']).more.warmth, undefined)
+  // Which ranges may arrive is the gateway's: its test_room_details.py holds that. Without one there is no slider.
+  for (const details of [{ color: {} }, undefined, null, [], 3]) {
+    assert.equal(open('light', 'on', details, ['warmth']).more.warmth, undefined)
   }
 })
 
@@ -115,7 +116,7 @@ test('shades and speakers send whole bounded values, and nothing while unavailab
     assert.deepEqual(calls, ready ? [['tilt', { percent: 60 }]] : [], name)
     if (position !== undefined) assert.equal(more.position?.enabled, true, name + ' keeps its position')
   }
-  for (const position of [-1, 101, 4.5, '40', null, true]) assert.equal(open('cover', 'open', { position }, ['position']).more.position, undefined)
+  assert.equal(open('cover', 'open', { tilt: 40 }, ['position', 'tilt']).more.position, undefined)
   for (const state of [null, 'unavailable']) {
     const gone = open('cover', state, { position: 40 }, ['position'])
     gone.more.position?.invoke(75)

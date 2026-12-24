@@ -1,5 +1,4 @@
 import type { DeviceControls } from './device-controls.ts'
-import { isModel } from './protocol.ts'
 import type { Entry } from './view-model.ts'
 
 /** `more` is what few keys need: their arguments, a drawing, whether it is on, that it cannot be pressed, a second line, what the tile says meanwhile, and what to say when nothing came of it. */
@@ -9,9 +8,8 @@ export interface KeyRow { op?: string; name?: string; now?: string | null; tile?
 
 const last = new Map<string, KeyRow[]>()
 /** The rows of keys as the gateway words them. A device that does not answer keeps its last ones, so no key moves. */
-export function keyRows({ key, raw, state }: Entry): KeyRow[] {
-  const keys = isModel(raw?.details) && raw.details.keys
-  if (Array.isArray(keys)) last.set(key, keys)
+export function keyRows({ key, details, state }: Entry): KeyRow[] {
+  if (details?.keys) last.set(key, details.keys)
   else if (state && state !== 'unavailable') last.delete(key)
   return last.get(key) ?? []
 }
@@ -27,7 +25,7 @@ export function deviceKeys(controls: DeviceControls | undefined, entry: Entry, p
   let note = ''
   const rows = keyRows(entry).flatMap(row => {
     const all = row.all.flatMap(([value, label, more]): Key[] => {
-      const a = controls?.handle(entry, row.op ?? value, isModel(entry.raw?.details) && !more?.off)
+      const a = controls?.handle(entry, row.op ?? value, !!entry.details && !more?.off)
       if (!a) return []
       if (a.pending) asked[row.op ?? value] = row.op ? picked[row.op] : value
       note ||= a.note
