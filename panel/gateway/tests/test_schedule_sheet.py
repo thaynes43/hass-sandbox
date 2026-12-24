@@ -59,6 +59,10 @@ def test_the_same_dates_come_without_a_mark_for_a_display_that_loses_its_link() 
         {"date": "2031-12-16", "name": "Tue · Dec 16", "heading": "Tuesday, December 16"},
     ]
     assert page["after"]["tags"] == [] and len(page["after"]["days"]) == len(page["days"]) == 8
+    # Its next day is over by then as well. Without a row from tomorrow on, tomorrow is shown with nothing listed.
+    assert (page["shown"], page["after"]["shown"]) == ("2031-12-15", "2031-12-16")
+    ahead = sheet(schoolDays=rows(d15="Day 1", d18="Day 2"))
+    assert (ahead["shown"], ahead["after"]["shown"]) == ("2031-12-15", "2031-12-18")
 
 
 def test_the_days_are_those_of_the_house() -> None:

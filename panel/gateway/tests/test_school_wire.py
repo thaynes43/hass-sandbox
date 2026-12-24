@@ -144,7 +144,8 @@ def _sheet(sheet: dict[str, Any], row: dict[str, Any]) -> None:
         assert re.fullmatch(r"\w{3,8} · [A-Z][a-z]{2} \d{1,2}", day["name"])
         assert re.fullmatch(r"(\w+ · )?[A-Z][a-z]+day, [A-Z][a-z]+ \d{1,2}", day["heading"])
     # The same dates for a display that is still without a link on another day. No word says how far away one is.
-    assert set(sheet["after"]) == {"days", "tags"} and sheet["after"]["tags"] == []
+    assert set(sheet["after"]) == {"days", "shown", "tags"} and sheet["after"]["tags"] == []
+    assert sheet["after"]["shown"] in dates or not dates
     assert [day["date"] for day in sheet["after"]["days"]] == dates
     for day in sheet["after"]["days"]:
         assert set(day) == {"date", "name", "heading"}

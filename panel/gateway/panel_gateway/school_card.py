@@ -206,12 +206,12 @@ def _sheet(source: Mapping[str, Any], today: date) -> dict[str, Any]:
         key = item["icon"], item["name"]
         if "course" not in legend.get(key, {}):
             legend[key] = {name: item[name] for name in ("icon", "name", "course", "quiet") if name in item}
-    start = today.isoformat()
+    start, later = (min((day for day in listed if day >= first), default=first) for first in (today.isoformat(), (today + timedelta(days=1)).isoformat()))
     return {
-        "today": start, "days": days, "shown": min((day for day in listed if day >= start), default=start),
+        "today": today.isoformat(), "days": days, "shown": start,
         "tags": tags, "legend": list(legend.values()),
         # A display that loses its link keeps this sheet over midnight. From then on it calls no date today.
-        "after": {"days": plain, "tags": []},
+        "after": {"days": plain, "shown": later, "tags": []},
     }
 
 
