@@ -253,7 +253,7 @@
   {#if model?.form && draft}
     <PhotoForm form={model.form} people={model.people} albums={model.albums} config={draft} {filter} {change} {partial} {left} />
   {:else}
-    <p>These settings need a newer gateway. Reload the page after its update.</p>
+    <p>The panel is being updated. Open Photos again in a few minutes.</p>
   {/if}
 {/snippet}
 {#if !fresh}
