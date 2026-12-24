@@ -37,6 +37,8 @@ def check_keys(rows: Any) -> None:
     for row in rows:
         assert {"all"} <= set(row) <= {"all", "op", "now", "name", "fold", "tile"} and ("op" in row) == ("now" in row)
         assert "op" not in row or re.fullmatch("key_[a-z]+|position", row["op"])
+        # Which of them is on, or None where the device does not say.
+        assert row.get("now") is None or type(row["now"]) is str
         _plain(row.get("name", "-"), 400)
         assert type(row["all"]) is list and row["all"]
         for value, label, *more in row["all"]:

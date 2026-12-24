@@ -189,7 +189,10 @@ export interface HealthReport {
   alerts?: number
 }
 
-/** What a room device offers beyond its tile, whole and bounded as the gateway's `room_details` builds it. */
+/**
+ * What a room device offers beyond its tile, whole and bounded as the gateway's `room_details` builds it.
+ * A thermostat's are others, also by this name: see `Details` in thermostat.ts.
+ */
 export interface DeviceDetails {
   warmth?: { min: number; max: number; value?: number }
   /** Empty while the light shows a white. */

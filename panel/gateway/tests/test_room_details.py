@@ -38,7 +38,7 @@ from tests.test_entry_commands import entries
 from tests.test_garage_stop import private as entry_approval
 from tests.test_home_wire import _NUMBERS, _House, _whole
 from tests.test_lan_controls import READER, SECOND, LanHarness, identities, statuses
-from tests.test_room_device_policy import LAMP, ROOM, grant, results
+from tests.test_room_device_policy import FAN, LAMP, ROOM, grant, results
 from tests.test_school_wire import _ODD
 
 NEW = {
@@ -231,14 +231,14 @@ def check_details(details: Any) -> None:
 
 
 def test_every_detail_of_a_hostile_device_is_whole_and_bounded() -> None:
-    policy, seen = compiled().policy, Counter[str]()
-    for seed in range(1500):
+    policy, seen = compiled(level_grants=[grant(LAMP), grant(FAN)]).policy, Counter[str]()
+    for seed in range(2000):
         house = _House(seed)
         pick, names = house.pick, [house.rows(house.word, 12) for _ in range(3)]
         kelvin = [1000, 1500, 1990, 2000, 2010, 2040, 2203, 2703, 6535, 7000, 9000]
-        entity = (LAMP, SHADE, PLAYER)[seed % 3]
+        entity = (LAMP, SHADE, PLAYER, FAN)[seed % 4]
         state = pick({
-            LAMP: ["on", "off"], SHADE: ["open", "closed", "opening", "closing"], PLAYER: ["on", "off", "playing", "paused", "idle", "buffering"],
+            LAMP: ["on", "off"], FAN: ["on", "off"], SHADE: ["open", "closed", "opening", "closing"], PLAYER: ["on", "off", "playing", "paused", "idle", "buffering"],
         }[entity], ("unavailable", "unknown", "", "odd"))
         attributes = {
             "supported_color_modes": pick([["color_temp", "xy"], ["color_temp"], ["hs"], ["onoff"], ["brightness"]]),
@@ -249,6 +249,7 @@ def test_every_detail_of_a_hostile_device_is_whole_and_bounded() -> None:
             "is_volume_muted": pick([True, False], (*_ODD, *_NUMBERS), 0.2), "volume_level": pick([0, 0.25, 1], _NUMBERS),
             "effect": house.word(), "effect_list": names[0], "preset_modes": names[1], "source": house.word(), "source_list": names[2],
             "shuffle": pick([True, False]), "repeat": pick(["off", "all", "one"]),
+            "preset_mode": house.word(), "direction": pick(["forward", "reverse"], (*_ODD, "odd")),
         }
         cached = {key: value for key, raw in attributes.items() if (value := upstream_value(key, raw)) is not None}
         details = policy.features[item_key(ROOM, entity)].value({entity: str(state)}, {entity: cached}).get("details")
@@ -258,9 +259,11 @@ def test_every_detail_of_a_hostile_device_is_whole_and_bounded() -> None:
             check_details(details)
         except AssertionError as error:
             raise AssertionError(f"house {seed}, {details}: {error}") from error
-        seen.update([*details, *details.get("warmth", ()), *details.get("color", ())])
+        ops = [row["op"] for row in details.get("keys", ()) if "op" in row]
+        seen.update([*details, *details.get("warmth", ()), *details.get("color", ()), *ops])
     assert not {
         "warmth", "min", "max", "value", "color", "hue", "saturation", "plain", "position", "tilt", "muted", "steps", "keys",
+        "key_effect", "key_source", "key_mode", "key_direction",
     } - set(seen)
 
 
