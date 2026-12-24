@@ -43,6 +43,7 @@ const regressions = [
   ['a dismiss question for another title', 'src/views/MovieGlance.svelte', 'name(row) === asked', 'asked', /R11.*untraced component Dismiss/],
   ['a poster from another address', 'src/views/Poster.svelte', '$held.get(revision)?.src', "'https://posters.example/' + revision", /R11.*Poster.*<img>/],
   ['a second image beside a poster', 'src/views/Poster.svelte', '{:else}', '<img src={revision} alt="" />{:else}', /R11.*Poster.*<img>/],
+  ['a first read that is asked again without a pause', 'src/core/first-read.ts', '1000 + ms + Math.random()', 'ms + Math.random()', /R12.*first-read\.ts.*sub-second/],
   ['a faster poster retry', 'src/core/posters.ts', '10_000', '100', /R12.*posters\.ts.*sub-second/],
   ['an embedded alarm frame', 'src/views/TimerAlarm.svelte', '</button>', '<iframe></iframe></button>', /R11.*TimerAlarm.*<iframe>/],
   ['a timer bar that changes layout', 'src/views/TimerAlarm.svelte', 'style:transform="scaleX({facts.share})"', 'style:width="{facts.share * 100}%"', /R11.*TimerAlarm.*StyleDirective/],

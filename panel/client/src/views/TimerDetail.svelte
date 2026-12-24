@@ -1,7 +1,6 @@
 <script lang="ts">
-  import { onDestroy, untrack } from 'svelte'
   import FactCard from './FactCard.svelte'
-  import { timerEpoch } from '../core/card-epoch.ts'
+  import { sheetKeys } from '../core/first-read.ts'
   import { pageChime } from '../core/timer-chime.ts'
   import { timerFacts, timerName } from '../core/timer-facts.ts'
   import { timerControls } from '../core/timer-send.ts'
@@ -16,20 +15,19 @@
   // A timer's name is on its slot already.
   const others = $derived(board.others.filter(({ kind }) => !board.slots.length || kind !== 'input_text'))
 
-  const live = session.state
-  // The epoch is taken once, as the sheet opens. A later connection needs a new sheet.
-  const epoch = import.meta.env.VITE_PANEL_CONTROLS === '1' && untrack(() => $live.cards)?.includes('timer') ? timerEpoch() : undefined
-  const chime = import.meta.env.VITE_PANEL_CONTROLS === '1' && epoch !== undefined ? pageChime({ view, session, storage }) : null
-  const controls = import.meta.env.VITE_PANEL_CONTROLS === '1' && chime ? timerControls(epoch, chime.quiet) : null
-  const panel = controls?.view
-  const sound = chime?.status
+  // Each session has buttons of its own. While the connection is away their places stay.
+  const keys = import.meta.env.VITE_PANEL_CONTROLS === '1' ? sheetKeys(session.state, 'timer') : undefined
+  const chime = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && $keys ? pageChime({ view, session, storage }) : null)
+  const controls = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && $keys && chime ? timerControls($keys.epoch, chime.quiet) : null)
+  const panel = $derived(controls?.view)
+  const sound = $derived(chime?.status)
   $effect(() => controls?.observe(board.slots))
-  if (controls) onDestroy(controls.destroy)
+  $effect(() => controls?.destroy)
 </script>
 
 <div class="board" data-testid="timer-detail" data-slots={board.slots.length}>
   {#if board.slots.length > 0}
-    <div class="slots" class:tall={$panel?.mode === 'ready'}>
+    <div class="slots" class:tall={!!$keys}>
       {#each board.slots as slot (slot.slot)}
         {@const { total, note, share } = timerFacts(slot, now)}
         <section class="card slot" data-timer={slot.slot} data-status={slot.status}>
@@ -71,7 +69,11 @@
         <p class="muted">Chimes on this screen in Home and rooms.</p>
       {/if}
       {#if $panel?.mode !== 'ready'}
-        <p class="muted" data-testid="timer-view-only">View only. Timer buttons are not available here.</p>
+        {#if $keys}
+          <p class="muted" role="status">The timer buttons come back with the connection.</p>
+        {:else}
+          <p class="muted" data-testid="timer-view-only">View only. Timer buttons are not available here.</p>
+        {/if}
       {/if}
     </div>
   {/if}

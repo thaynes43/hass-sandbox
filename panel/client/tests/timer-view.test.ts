@@ -484,9 +484,10 @@ test('the card part is spans only, and neither part sets a style, schedules or s
   // Only the bar's length is a style, and it is drawn without layout.
   assert.deepEqual([...detail.source.matchAll(/style:[^=]+="[^"]+"/g)].map(([style]) => style), ['style:transform="scaleX({share})"'])
   detail.attributes = detail.attributes.filter((name) => name !== 'onclick' && name !== 'transform')
-  // It acts only where the gateway says so, with the same sender as the card, on the connection it opened with.
-  assert.match(detail.source, /\$live\.cards\)\?\.includes\('timer'\) \? timerEpoch\(\) : undefined/)
-  assert.match(detail.source, /timerControls\(epoch, chime\.quiet\)/)
+  // It acts only where the gateway says so, with the same sender as the card. Each session has buttons of its own.
+  assert.match(detail.source, /sheetKeys\(session\.state, 'timer'\)/)
+  assert.match(detail.source, /timerControls\(\$keys\.epoch, chime\.quiet\)/)
+  assert.match(detail.source, /\$effect\(\(\) => controls\?\.destroy\)/)
   assert.match(detail.source, /data-testid="timer-view-only">View only\. Timer buttons are not available here\.</)
   // The board that replaces it brings the buttons and the bell.
   assert.doesNotMatch(glance.source, /import\(|from '\.\.\/core\/timer-(?:chime|actions|send)/)

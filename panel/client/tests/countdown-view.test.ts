@@ -332,6 +332,8 @@ function compiledSource(name: string): string {
   const code = compile(source, { filename: `${name}.svelte`, generate: 'server' }).js.code
     .replace(/from (['"])([^'"]+)\1/g, (_, quote: string, path: string) => {
       if (path === '../shell/runtime.ts') return `from ${quote}${inline('const still = value => ({ subscribe: run => (run(value), () => {}) }); export const session = null, storage = null, view = null, movieDeadline = null, detail = still(null), now = still(0)')}${quote}`
+      // No session yet, as before the first answer of the gateway.
+      if (path === '../core/card-actions.ts') return `from ${quote}${inline('export const link = { subscribe: run => (run({ epoch: null }), () => {}) }')}${quote}`
       const child = /(\w+)\.svelte$/.exec(path)?.[1]
       return `from ${quote}${child ? stub(child) : path.startsWith('.') ? new URL(path, file).href : import.meta.resolve(path)}${quote}`
     })

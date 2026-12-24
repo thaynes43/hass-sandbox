@@ -1,30 +1,49 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import { cardEpoch, cardRequest } from '../core/card-actions.ts'
   import { countdownChannel, type Settings } from '../core/countdown-editor.ts'
   import { targetText } from '../core/countdown-sheet.ts'
+  import { firstRead, type Keys, type Waiting } from '../core/first-read.ts'
   import { now, session } from '../shell/runtime.ts'
+  import FirstRead from './FirstRead.svelte'
 
-  let { available, managing, manage }: { available: boolean; managing: boolean; manage: (open: boolean) => void } = $props()
+  let { keys, available, managing, manage }: {
+    /** There is one of these for each session. The next session gets a button and an editor of its own. */
+    keys: Keys; available: boolean; managing: boolean; manage: (open: boolean) => void
+  } = $props()
   // Capture once, before either the read or the optional editor import.
-  const epoch = cardEpoch()
+  const { epoch, back } = untrack(() => keys)
   const live = session.state
   let mounted = false
-  const active = $derived(available && epoch !== undefined && $live.epoch === epoch &&
+  const active = $derived(available && $live.epoch === epoch &&
     $live.phase === 'live' && $live.available && !$live.stale && cardEpoch() === epoch)
   const channel = countdownChannel(epoch, () => mounted && active ? cardEpoch() : undefined, cardRequest)
-  // Undefined until the read has said it. The button holds its place, grey, as it would push the sheet down later.
-  let allowed = $state.raw<boolean>()
+  // Until the read has said it, and while the connection is away, the button holds its place, grey: it would
+  // push the sheet down later.
+  let allowed = $state.raw(false)
+  let waiting = $state.raw<Waiting>('')
+  let first: ReturnType<typeof firstRead> | undefined
+  let failed = $state.raw(false)
   let opening = $state.raw(false)
   let initial = $state.raw<Settings>()
   let CountdownEditor = $state.raw<typeof import('./CountdownEditor.svelte').default>()
 
   onMount(() => {
     mounted = true
-    // No editor affordance on viewers, or when the display's read fails.
-    if (active) void channel.read().then(() => allowed = true, () => allowed = false)
-    else allowed = false
-    return () => { mounted = false }
+    return () => {
+      mounted = false
+      // A new session can replace this one in a single step. Its editor goes with it.
+      manage(false)
+    }
+  })
+
+  $effect(() => {
+    if (!active || allowed) return
+    const reading = first = firstRead(async () => {
+      await channel.read()
+      allowed = true
+    }, next => waiting = next, back)
+    return reading.close
   })
 
   $effect(() => {
@@ -34,12 +53,13 @@
   async function open() {
     if (import.meta.env.VITE_PANEL_CONTROLS !== '1' || !active || !allowed || opening) return
     opening = true
+    failed = false
     try {
       CountdownEditor = (await import('./CountdownEditor.svelte')).default
       initial = await channel.read()
       manage(true)
     } catch {
-      allowed = false
+      failed = true
     } finally {
       opening = false
     }
@@ -51,12 +71,17 @@
     <CountdownEditor {initial} {channel} when={target => targetText(target, $now)} close={() => { manage(false); initial = undefined }} />
   {/if}
 {/if}
-{#if active && allowed !== false && !managing}
-  <button type="button" class="chip manage" data-testid="countdown-manage" disabled={opening || !allowed} onclick={open}>
-    {opening ? 'Opening…' : 'Manage countdowns'}
-  </button>
+{#if available && !managing && waiting !== 'no'}
+  <div class="row">
+    <button type="button" class="chip manage" data-testid="countdown-manage" disabled={!active || !allowed || opening} onclick={open}>
+      {opening ? 'Opening…' : 'Manage countdowns'}
+    </button>
+    {#if failed}<p class="muted" role="status">The editor did not open. Try again.</p>{/if}
+    {#if !allowed}<FirstRead what="countdown settings" {waiting} again={() => first?.again()} />{/if}
+  </div>
 {/if}
 
 <style>
-  .manage { flex: none; align-self: flex-start; }
+  .row { flex: none; }
+  .manage { flex: none; }
 </style>

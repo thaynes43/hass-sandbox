@@ -137,7 +137,9 @@ async function drawn(menus: LunchMenus, tab = '', access?: LunchAccess, indices:
     .replaceAll('import.meta.env.VITE_PANEL_CONTROLS', `'${build}'`)
   const { js, warnings } = compile(seeded, { filename: 'LunchDetail.svelte', generate: 'server' })
   assert.deepEqual(warnings, [])
-  const code = js.code.replace(/from '(svelte[^']*|\.\.[^']*)'/g, (_, name: string) =>
+  // The line for a first read that fails has tests of its own, and nothing has failed in a drawing.
+  const code = js.code.replace("from './FirstRead.svelte'", "from 'data:text/javascript,export default () => {}'")
+    .replace(/from '(svelte[^']*|\.\.[^']*)'/g, (_, name: string) =>
     `from '${name.startsWith('.') ? new URL(name, new URL('../src/views/', import.meta.url)).href : import.meta.resolve(name)}'`)
   const module = await import(`data:text/javascript,${encodeURIComponent(code)}`) as { default: Component<Record<string, unknown>> }
   const request = access ? () => assert.fail('Rendering must not send a command') : undefined

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { cardEpoch, cardRequest } from '../core/card-actions.ts'
+  import { cardEpoch, cardRequest, link } from '../core/card-actions.ts'
+  import { sheetKeys } from '../core/first-read.ts'
   import { session } from '../shell/runtime.ts'
   import Facts from './Facts.svelte'
   import LunchDetail from './LunchDetail.svelte'
@@ -13,14 +14,14 @@
 
   let { entries, now }: { entries: readonly SchoolEntry[]; now: number } = $props()
 
-  // Capture once. A session change leaves this sheet read-only until reopened.
-  const epoch = import.meta.env.VITE_PANEL_CONTROLS === '1' ? cardEpoch() : undefined
+  // Each session has settings of its own. Between two of them the menus stay, read only.
+  const keys = import.meta.env.VITE_PANEL_CONTROLS === '1' ? sheetKeys(link, 'lunch') : undefined
   const live = session.state
-  const granted = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && epoch !== undefined && $live.epoch === epoch && cardEpoch() === epoch)
+  const granted = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && !!$keys && $live.epoch === $keys.epoch && cardEpoch() === $keys.epoch)
 
   async function request(intent: LunchIntent): Promise<LunchAccess> {
-    if (epoch === undefined || !granted || cardEpoch() !== epoch) throw new Error('unavailable')
-    return cardRequest<LunchAccess>('lunch', epoch, intent)
+    if (!$keys || !granted || cardEpoch() !== $keys.epoch) throw new Error('unavailable')
+    return cardRequest<LunchAccess>('lunch', $keys.epoch, intent)
   }
 
   // Local browsing choices survive refreshes and go away with the sheet.
@@ -140,7 +141,7 @@
       <article class="card school-entry" class:lunch={entry.lunchMenus} data-testid="detail-{entry.key}" data-tone={reading.tone}>
         {@render head(entry, entry.group === 'lunch' ? lunchHeading(entry, now) : '')}
         {#if entry.lunchMenus}
-          <LunchDetail menus={entry.lunchMenus} key={entry.key} label={entry.label} {now}
+          <LunchDetail menus={entry.lunchMenus} keys={$keys} key={entry.key} label={entry.label} {now}
             request={import.meta.env.VITE_PANEL_CONTROLS === '1' && granted ? request : undefined} />
         {:else if !board || reading.tone !== 'na'}
           <p class="{reading.note ? 'full' : 'big'}">{reading.value}</p>
