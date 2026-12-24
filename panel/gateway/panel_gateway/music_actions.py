@@ -212,15 +212,17 @@ def _choice(ctx: CardContext, entity: str, op: str, args: object) -> tuple[str, 
     return _together(ctx, entity, list(_PLAYERS.values())[args["at"]][0])[0]
 
 
-async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
+async def handle(ctx: CardContext, body: dict[str, Any], *, own: frozenset[str] | None = None) -> dict[str, Any]:
+    """Home's sheet has every speaker. A room gives its ``own``, and no other one is read or told there."""
     if type(body) is not dict or type(op := body.get("op")) is not str:
         raise ValueError("rejected")
     if not ctx.valid():
         raise ValueError("unavailable")
+    mine = ctx.entities if own is None else ctx.entities & own
     if op == "read":
         if set(body) != {"op"}:
             raise ValueError("rejected")
-        return {"players": [_reading(ctx, key) for key, (entity, _) in _PLAYERS.items() if entity in ctx.entities]}
+        return {"players": [_reading(ctx, key) for key, (entity, _) in _PLAYERS.items() if entity in mine]}
 
     keys = {"op", "player", "revision"}
     player, revision = body.get("player"), body.get("revision")
@@ -246,7 +248,7 @@ async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
     ):
         raise ValueError("rejected")
     entity, _ = _PLAYERS[player]
-    if entity not in ctx.entities:
+    if entity not in mine:
         raise ValueError("rejected")
     current = _reading(ctx, player)
     if current["revision"] != revision:

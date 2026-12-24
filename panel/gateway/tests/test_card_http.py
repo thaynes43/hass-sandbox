@@ -66,7 +66,7 @@ class Cards(LanHarness):
     def __init__(self, handler: Handler = handle, *, result: LanControls | None = None, **additional: ModuleType) -> None:
         super().__init__(result, card_actions="music" in additional)
         self.ha.attributes[LAMP] = {**self.ha.attributes[LAMP], "queue": [{"index": 1}]}
-        mount_card_actions(self.app, self.gateway, {"board": module(handler), **additional})
+        mount_card_actions(self.app, self.gateway, {"board": module(handler), **additional}, music_origin="https://music.test")
 
     async def display_epoch(self, address: str = FIRST, view: str = "home") -> tuple[PanelClient, int]:
         client = await self.display(address, view=view)
@@ -758,21 +758,29 @@ async def test_climate_reads_take_no_turn_and_changes_wait_for_theirs_beside_lun
 _KITCHEN, _STUDY = "media_player.kitchen", "media_player.study"
 
 
-def music_cards() -> Cards:
+def music_cards(rooms: dict[str, dict[str, str]] | None = None) -> Cards:
+    """The speakers of each room with the one action that it is granted there. Without rooms, two with their volume in one."""
     data = binding()
     grants: list[Payload] = []
-    for entity in (_KITCHEN, _STUDY):
-        data["views"][ROOM].append({
-            "id": item_key(ROOM, entity), "entity": entity, "label": "Speaker", "group": "media", "attributes": ["volume_level"],
-        })
-        grants.append({**grant(entity, ROOM), "actions": ["volume"]})
+    rooms = rooms or {ROOM: {_KITCHEN: "volume", _STUDY: "volume"}}
+    for view, speakers in rooms.items():
+        for entity, action in speakers.items():
+            data["views"][view].append({
+                "id": item_key(view, entity), "entity": entity, "label": "Speaker", "group": "media", "attributes": ["volume_level"],
+            })
+            grants.append({**grant(entity, view), "actions": [action]})
     cards = Cards(result=compile_lan_controls(data, identities(), approval() | {"device_grants": grants}), music=music_actions)
-    for entity in (_KITCHEN, _STUDY):
+    for entity in {entity for speakers in rooms.values() for entity in speakers}:
         cards.ha.states[entity] = "idle"
         cards.ha.attributes[entity] = {
-            "supported_features": 2048 | 524288, "source": "TV", "source_list": ["TV", "Line-in"], "group_members": [],
+            "supported_features": 4 | 2048 | 524288, "volume_level": 0.3,
+            "source": "TV", "source_list": ["TV", "Line-in"], "group_members": [],
         }
     return cards
+
+
+def music_request(op: str, **args: object) -> bytes:
+    return json.dumps({"name": "music", "body": {"op": op, **args}}).encode()
 
 
 @async_test
@@ -796,3 +804,94 @@ async def test_a_speakers_sources_and_group_go_through_the_real_card_as_home_ass
             ("select_source", {"entity_id": _KITCHEN}, {"source": "Line-in"}),
             ("join", {"entity_id": _KITCHEN}, {"group_members": [_STUDY]}),
         ]
+
+
+async def presses(r: Cards, epoch: int, address: str = FIRST) -> list[bytes]:
+    """What this display could send to the kitchen's speaker now: its volume, and the key that lets the study join."""
+    reply = await r.request(epoch, raw=music_request("read"), address=address)
+    kitchen = next(row for row in reply.json()["players"] if row["home"] == item_key("home", _KITCHEN))
+    (study,) = next(line["all"] for line in kitchen["keys"] if line["op"] == "key_group")
+    assert study[1] == "Study Sonos"
+    at = {"player": kitchen["id"], "revision": kitchen["revision"]}
+    return [music_request("volume", **at, percent=20), music_request("key_group", **at, args=study[2]["with"])]
+
+
+@async_test
+async def test_a_speaker_plays_together_from_its_own_room() -> None:
+    async with music_cards({ROOM: {_KITCHEN: "volume"}, OTHER: {_STUDY: "volume"}}) as r:
+        wall = await r.display(FIRST, ROOM)
+        await settle()
+        (snap,) = of_type(wall.drain(), "snapshot")
+        # The other room's speaker is read for the row of this one, and is no reading of this room.
+        assert snap["cards"] == ["music"] and item_key(OTHER, _STUDY) not in snap["model"]
+        reply = await r.request(snap["epoch"], raw=music_request("read"))
+        assert [row["home"] for row in reply.json()["players"]] == [item_key("home", _KITCHEN)]
+        # Music Assistant itself opens on Home alone.
+        _, home = await r.display_epoch(SECOND)
+        there = await r.request(home, raw=music_request("read"), address=SECOND)
+        assert there.json()["launcher"] == "https://music.test/" and "launcher" not in reply.json()
+        for raw in await presses(r, snap["epoch"]):
+            assert (await r.request(snap["epoch"], raw=raw)).json() == {"sent": True}
+        assert [(call["service"], call["target"], call["service_data"]) for call in r.ha.service_calls] == [
+            ("volume_set", {"entity_id": _KITCHEN}, {"volume_level": 0.2}),
+            ("join", {"entity_id": _KITCHEN}, {"group_members": [_STUDY]}),
+        ]
+
+
+async def refused(r: Cards, raws: list[bytes], epoch: int, status: int, address: str = FIRST) -> None:
+    r.ha.service_calls.clear()
+    for raw in raws:
+        assert (await r.request(epoch, raw=raw, address=address)).status_code == status
+    assert not r.ha.service_calls
+
+
+@async_test
+async def test_a_viewer_in_the_room_cannot_ask_its_speaker() -> None:
+    async with music_cards({ROOM: {_KITCHEN: "volume"}, OTHER: {_STUDY: "volume"}}) as r:
+        viewer = await r.display(READER, ROOM)
+        (snap,) = of_type(viewer.drain(), "snapshot")
+        # Nor does it make the gateway read the speakers of other rooms.
+        assert "cards" not in snap and _STUDY not in r.gateway.upstream.subscribed
+        _, epoch = await r.display_epoch(FIRST, ROOM)
+        await refused(r, [music_request("read"), *await presses(r, epoch)], snap["epoch"], 403, READER)
+
+
+@async_test
+async def test_a_control_display_that_looks_at_another_room_cannot_ask_a_speaker() -> None:
+    async with music_cards() as r:
+        wall, epoch = await r.display_epoch(FIRST, ROOM)
+        raws = [music_request("read"), *await presses(r, epoch)]
+        # A display that does look at the room keeps the speaker's readings alive, and lends it nothing.
+        await r.display_epoch(SECOND, ROOM)
+        await wall.send({"type": "view", "viewId": OTHER, "requestId": "next"})
+        await settle()
+        (there,) = of_type(wall.drain(), "snapshot")
+        assert "cards" not in there and _KITCHEN in r.gateway.upstream.subscribed
+        for each in (epoch, there["epoch"]):
+            await refused(r, raws, each, 403)
+
+
+@async_test
+async def test_a_room_without_the_speaker_cannot_ask_it_with_the_card_of_its_own() -> None:
+    async with music_cards({ROOM: {_KITCHEN: "volume"}, OTHER: {_STUDY: "volume"}}) as r:
+        _, there = await r.display_epoch(SECOND, ROOM)
+        wall = await r.display(FIRST, OTHER)
+        (snap,) = of_type(wall.drain(), "snapshot")
+        assert snap["cards"] == ["music"]
+        await refused(r, await presses(r, there, SECOND), snap["epoch"], 422)
+
+
+@async_test
+async def test_a_speaker_without_the_volume_grant_is_not_asked_from_its_room() -> None:
+    async with music_cards({ROOM: {_KITCHEN: "play", _STUDY: "volume"}}) as r:
+        _, home = await r.display_epoch(SECOND)
+        raws = await presses(r, home, SECOND)
+        _, epoch = await r.display_epoch(FIRST, ROOM)
+        reply = await r.request(epoch, raw=music_request("read"))
+        assert [row["home"] for row in reply.json()["players"]] == [item_key("home", _STUDY)]
+        await refused(r, raws, epoch, 422)
+    async with music_cards({ROOM: {_KITCHEN: "play"}}) as r:
+        wall = await r.display(FIRST, ROOM)
+        (snap,) = of_type(wall.drain(), "snapshot")
+        assert "cards" not in snap
+        await refused(r, [music_request("read")], snap["epoch"], 403)
