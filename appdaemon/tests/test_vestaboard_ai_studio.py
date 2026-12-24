@@ -805,7 +805,7 @@ def test_an_answer_that_comes_after_the_end_is_not_taken():
     assert json.loads(desk.published())["message"]["requests"][0]["reason"] == "down"
 
 
-@pytest.mark.parametrize("answer_s", [28, 38])
+@pytest.mark.parametrize("answer_s", [28, 31, 38])
 def test_the_app_gives_up_before_the_desk_does(tmp_path, monkeypatch, answer_s):
     """Also when the first answer is slow and has to be asked again. Every wait is cut to the time that is left."""
     assert ai_maker.AiMaker.BUDGET_S < ai_desk.WAIT_S
