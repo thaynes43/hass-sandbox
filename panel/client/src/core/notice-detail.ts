@@ -71,7 +71,6 @@ export interface NoticeSheet {
   paused: boolean
   /** Summary words that are not already on screen as one of the listed texts, or an empty string. */
   summary: string
-  scale: NoticeScale
 }
 
 /**
@@ -87,7 +86,7 @@ export function noticeSheet(entry: Entry, now: number, pin: Pin | null = null): 
     const empty = listed || (entry.kind === 'sensor' && entry.state === '0 notifications')
     return {
       entry, reading, mode: empty ? 'empty' : 'generic', notices: [], index: -1, shown: null,
-      activeIndex: -1, live: true, lost: false, paused: false, summary: '', scale: 'md',
+      activeIndex: -1, live: true, lost: false, paused: false, summary: '',
     }
   }
 
@@ -110,7 +109,6 @@ export function noticeSheet(entry: Entry, now: number, pin: Pin | null = null): 
     lost: pin !== null && held < 0,
     paused: entry.notificationPaused === true,
     summary,
-    scale: noticeScale(shown.text),
   }
 }
 
