@@ -491,9 +491,10 @@ async function tapsAgain(wall, { key: lamp, room, shade }, send) {
   assert.equal(sent(), before + 1, 'a double tap switches a lamp once')
   await tap(Date.now())
   await send('controls wait 2')
-  assert.equal(sent(), before + 2, 'the next tap counts')
   await send('controls confirm')
   await power.and(page.locator('[aria-label^="Turn on"]:enabled')).waitFor()
+  // The house may have the command before this count does. What the key says now comes after both.
+  assert.equal(sent(), before + 2, 'the next tap counts')
   await cdp.detach()
 }
 
