@@ -255,6 +255,9 @@ test('every color that tells a state steps back, and the notice keeps its own', 
   assert.equal(painted.length, 5)
   for (const selector of painted) assert.ok(selector.startsWith('main:not(.lapsed) '), selector)
   assert.match(own('yard'), /\n\.lapsed \[data-yard\] \{ --lit: var\(--muted\);/)
+  // A lamp stands in its own color, which is no role.
+  const device = readFileSync(new URL('../src/views/DeviceDetail.svelte', import.meta.url), 'utf8')
+  assert.ok(device.includes("style:--fill={kind === 'light' && !$lapsed ? "), 'the color of a lamp')
   const app = readFileSync(new URL('../src/App.svelte', import.meta.url), 'utf8')
   assert.ok(app.includes('<main class:theming={$themeOpen} class:lapsed={$lapsed}>'), 'one mark for whatever is on view')
 })

@@ -19,7 +19,7 @@ registerHooks({
     const { pathname } = new URL(url)
     const module = (source: string) => ({ format: 'module' as const, shortCircuit: true, source })
     if (pathname.endsWith('/shell/runtime.ts')) {
-      return module(`import { writable } from 'svelte/store'; export const detail = writable(null); export const now = writable(${Date.parse('2031-01-06T12:00:00Z')})`)
+      return module(`import { writable } from 'svelte/store'; export const [detail, lapsed] = [writable(null), writable(false)]; export const now = writable(${Date.parse('2031-01-06T12:00:00Z')})`)
     }
     // The keys of a thermostat have their own tests.
     if (pathname.endsWith('/core/thermostat-connection.ts')) return module('export const connectThermostats = () => {}')
@@ -474,6 +474,16 @@ test('a state the panel does not know is shown as it came, on the tile and in th
     assert.match(sheet, new RegExp(`class="key here[^>]*Turn ${here} Made-up lamp`))
     assert.match(sheet, new RegExp(`data-testid="device-power" aria-label="Turn ${other} Made-up lamp`))
   }
+})
+
+test('a lamp stands in its own color, and in none once its reading is old', async () => {
+  const { lapsed } = await import('../src/shell/runtime.ts')
+  const entry = room().update(lamp({ details: { color: { hue: 0, saturation: 100 } } })).get(LAMP)
+  const fill = () => /class="[^"]*meter[^"]*lamp[^"]*"([^>]*)>/.exec(render(DeviceDetail, { props: { entry } }).body)?.[1]
+  assert.match(fill() ?? '', /--fill: ?hsl\(0 100% 62%\)/)
+  lapsed.set(true)
+  assert.doesNotMatch(fill() ?? '--fill', /--fill/)
+  lapsed.set(false)
 })
 
 test('a grouped shade carries its own scene buttons in the original order, and the room lists them nowhere else', () => {
