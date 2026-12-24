@@ -48,6 +48,13 @@ def test_a_binary_sensor_says_what_its_two_states_mean() -> None:
     assert said("made_up", kind="binary_sensor", device_class="motion") == ("Made up", "", "on")
 
 
+def test_the_weather_says_its_temperature_in_the_scale_it_came_in() -> None:
+    assert said("partlycloudy", kind="weather", temperature=12, humidity=80.4) == ("12°", "Partlycloudy · 80% humidity", "idle")
+    assert said("sunny", kind="weather", temperature="16", unit_of_measurement="K") == ("16 K", "Sunny", "idle")
+    assert said("sunny", kind="weather", unit_of_measurement="mph", temperature=-0.04) == ("0°", "Sunny", "idle")
+    assert said("snowy_rainy", kind="weather", humidity=101) == ("Snowy rainy", "", "idle")
+
+
 def test_a_measurement_is_rounded_to_a_tenth_and_keeps_its_unit() -> None:
     for state, unit, shown in (
         ("21.46", "°C", "21.5°C"), ("412", "ppm", "412 ppm"), ("0.25", "", "0.3"), ("-0.04", "%", "0%"), ("-3.25", "°F", "-3.2°F"),
@@ -123,7 +130,7 @@ def test_a_scene_and_the_board_say_what_their_state_means() -> None:
 
 
 def test_what_the_display_words_itself_is_left_to_it() -> None:
-    for kind in ("lock", "cover", "timer", "weather", "calendar", "climate"):
+    for kind in ("lock", "cover", "timer", "calendar", "climate"):
         assert row_words(row("open", kind=kind)) is None, kind
     # A health check is one plain word, and there are many.
     for kind in ("appdaemon", "checker", "dependency"):

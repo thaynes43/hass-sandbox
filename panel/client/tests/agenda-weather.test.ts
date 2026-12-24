@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { weekAgenda } from '../src/core/agenda-week.ts'
 import { weekWeather } from '../src/core/agenda-weather.ts'
-import { readView, type Entry } from '../src/core/view-model.ts'
-import type { ForecastDay } from '../src/core/weather-view.ts'
+import type { Entry, ForecastDay } from '../src/core/view-model.ts'
+import { day as worded, weather } from './weather-row.ts'
 
 // Every value here is made up for the test: no real place, calendar, reading or forecast.
 const NOON = Date.parse('2031-03-10T16:00:00Z') // Monday, noon in New York

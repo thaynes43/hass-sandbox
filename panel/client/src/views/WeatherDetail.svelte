@@ -8,7 +8,10 @@
   // Rendered inside the detail sheet, under its Back heading, in place of the sheets.
   let { entries, now }: { entries: readonly Entry[]; now: number } = $props()
 
-  const forecasts = $derived(entries.map(({ key, label }, i) => ({ key, label, days: forecastDays(entries[i], now) })).filter(({ days }) => days.length))
+  const forecasts = $derived(entries.flatMap((entry) => {
+    const days = forecastDays(entry, now)
+    return days.length ? { key: entry.key, label: entry.label, days } : []
+  }))
 </script>
 
 <div class="weather" data-testid="weather-detail">
