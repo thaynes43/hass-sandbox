@@ -1,5 +1,6 @@
 const { measureHome } = require('./load-budget.cjs')
 const { checkConnectedCameras } = require('./connected-cameras.cjs')
+const { calendarPage, hours } = require('./calendar-page.cjs')
 const { chromium } = require('playwright')
 const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
@@ -2180,18 +2181,19 @@ async function checkViewerCalendar({ origin, page, id }, epoch) {
     })
   }
   const read = { url: endpoint, method: 'POST', epoch: String(epoch), payload: { name: 'calendar', body: { op: 'read' } } }
-  const bounds = ({ start, end }) => start && { start, end }
-  const month = route => route.fulfill({ json: {
-    start: '2028-02-01', end: '2028-03-01', today: '2028-02-01', ...bounds(route.request().postDataJSON().body),
+  const month = route => route.fulfill({ json: calendarPage({
+    ...(route.request().postDataJSON().body.view === 'week'
+      ? { view: 'week', start: '2028-02-27', end: '2028-03-05', label: 'Feb 27 – Mar 4, 2028', hours: hours(8, 21) }
+      : { start: '2028-02-01', end: '2028-03-01' }),
     calendars: [{
       source: 'family', label: 'Family', available: true, create: false, revision: null,
       events: [{
         title: 'Practice', start: '2028-02-29T17:30:00-05:00', end: '2028-02-29T18:30:00-05:00',
-        day: 'Tue, Feb 29, 2028', when: '5:30 PM – 6:30 PM', times: ['5:30pm', 'until 6:30pm'], rank: 1,
+        day: 'Tue, Feb 29, 2028', when: '5:30 PM – 6:30 PM', time: '5:30pm', place: ['73.08% 0% 19.23% 0%', 0.077], rank: 1,
         recurring: false, location: '', notes: '', edit: false, remove: false, revision: null,
       }],
     }],
-  } })
+  }) })
   page.on('request', record)
   await page.route(endpoint, month)
   try {
@@ -2216,24 +2218,27 @@ async function checkViewerCalendar({ origin, page, id }, epoch) {
     assert.equal(await writes.count(), 0)
     assert.equal(await id('calendar-editor').count(), 0)
     await browser.getByRole('button', { name: 'Back to month' }).tap()
+    assert.deepEqual(calls, [read], 'the details of a day use what is there')
+    // The week by the hour. A viewer has nothing to add, so an event and an empty hour both open the day.
     await id('calendar-week').tap()
-    await id('agenda').waitFor()
-    assert.equal(await page.locator('[data-testid^="agenda-day-"]').count(), 7)
-    assert.equal(await id('agenda-weather').count(), 7)
-    assert.match((await id('agenda-weather').allTextContents()).join(' '), /fog/i)
-    assert.equal(await id('agenda').getByText('Night walk', { exact: true }).count(), 1)
-    assert.equal(await id('agenda').getByText('Later in week', { exact: true }).count(), 2)
+    await browser.getByRole('heading', { name: 'Feb 27 – Mar 4, 2028' }).waitFor()
+    assert.equal(await browser.locator('[data-testid^="calendar-day-"]').count(), 7)
+    assert.equal(calls.pop().payload.body.view, 'week')
+    for (const target of ['5:30pm Practice', 'Tue, Feb 29, 2028, open']) {
+      await browser.getByRole('button', { name: target, exact: true }).tap()
+      await id('calendar-list').getByRole('heading', { name: 'Practice' }).waitFor()
+      assert.equal(await writes.count() + await id('calendar-editor').count(), 0)
+      await browser.getByRole('button', { name: 'Back to week' }).tap()
+    }
     await id('back').tap()
-    assert.deepEqual(calls, [read], 'day details and Week use local data')
+    assert.deepEqual(calls, [read])
     // A row on Home opens its own day, and asks for the month that has it.
     const row = id('group-calendar').locator('[data-day]').filter({ hasText: 'Late evening' })
     const day = await row.getAttribute('data-day')
     await row.tap()
     await id('calendar-list').waitFor()
     assert.equal(calls.length, 2)
-    const { start, end, ...rest } = calls.pop().payload.body
-    assert.deepEqual(rest, { op: 'read' })
-    assert.ok(start <= day.slice(0, 8) + '01' && day < end && (new Date(end) - new Date(start)) / 864e5 <= 42, 'the month of the tapped day')
+    assert.deepEqual(calls.pop().payload.body, { op: 'read', at: day }, 'the month of the tapped day')
     await id('back').tap()
   } finally {
     await page.unroute(endpoint, month)
@@ -2242,6 +2247,10 @@ async function checkViewerCalendar({ origin, page, id }, epoch) {
   await open()
   await id('agenda').getByText('Month unavailable. Showing this week.', { exact: true }).waitFor()
   assert.equal(await page.locator('[data-testid^="agenda-day-"]').count(), 7)
+  assert.equal(await id('agenda-weather').count(), 7)
+  assert.match((await id('agenda-weather').allTextContents()).join(' '), /fog/i)
+  assert.equal(await id('agenda').getByText('Night walk', { exact: true }).count(), 1)
+  assert.equal(await id('agenda').getByText('Later in week', { exact: true }).count(), 2)
   await id('back').tap()
   page.off('request', record)
   assert.deepEqual(calls, [read, read], 'each opening issues one viewer read and no card action')
