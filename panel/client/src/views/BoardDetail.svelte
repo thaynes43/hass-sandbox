@@ -31,7 +31,8 @@
   })
   /** For the editors: each request goes out in the session of its tap. The readings after a change go on in the next one. */
   const lasting: Ask = async body => untrack(() => ask!(body))
-  let first = $state.raw<BoardRead | undefined>()
+  /** Null once the gateway has said no. */
+  let first = $state.raw<BoardRead | null>()
   // Whether this session has answered. Until then everything keeps its place, and nothing can be sent.
   let fresh = $derived((void ask, false))
   let Studio = $state.raw<typeof import('./BoardStudio.svelte').default>()
@@ -65,8 +66,8 @@
 {/if}
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1'}
   {#if !fresh}
-    <!-- Another picture says that the board reports again, so nobody waits for the next try. -->
-    {#key frame}<FirstRead what="board controls" {read} keys={$keys} refused={() => first = undefined} />{/key}
+    <!-- Another picture says that the board reports again, so nobody waits for the next try. After a no it asks quietly. -->
+    {#key frame}<FirstRead what="board controls" {read} keys={$keys} back={first === null} refused={() => first = null} />{/key}
   {/if}
 {/if}
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && ask && first && Studio}

@@ -29,6 +29,10 @@ function sheet(t: TestContext, answers: (Error | true | undefined)[], back = fal
 }
 const gone = new Error('unavailable')
 
+/** How often the page was told to say nothing for a while (core/opening.ts). */
+let quiet = 0
+Object.assign(globalThis, { document: { body: { classList: { toggle: (_name: string, on: boolean) => { quiet += Number(on) } } } } })
+
 test('an answer counts only in the session it was asked in, and so does a failure', async () => {
   for (const answer of [() => 'saved', () => { throw gone }]) {
     for (const [asked, ends] of [[true, false], [true, true], [false, false]]) {
@@ -56,19 +60,12 @@ test('a first read that fails is said, and asked again by itself after two secon
   assert.equal(reads(), 2, 'nothing is read after the answer')
 })
 
-test('an answer in time says nothing, and a slow one says that it is loading', async t => {
-  const quick = sheet(t, [true])
+test('a first read has nothing to tell until it fails: that it waits is on the sheet from the start', async t => {
+  const { said, reads, reply, pass } = sheet(t, [undefined])
+  await pass(120_000)
+  reply()
   await settle()
-  assert.deepEqual(quick.said, [])
-  t.mock.timers.reset()
-  const slow = sheet(t, [undefined])
-  await slow.pass(1999)
-  assert.deepEqual(slow.said, [])
-  await slow.pass(1)
-  assert.deepEqual(slow.said, ['late'])
-  slow.reply()
-  await settle()
-  assert.deepEqual(slow.said, ['late', ''])
+  assert.deepEqual([said, reads()], [[], 1])
 })
 
 test('it keeps asking for as long as it says so, less and less often, one read at a time', async t => {
@@ -96,15 +93,15 @@ test('Try again asks at once, says so, and never beside a read on its way', asyn
   first.again()
   await settle()
   assert.equal(reads(), 2)
-  assert.deepEqual(said, ['lost', 'late'])
+  assert.deepEqual(said, ['lost', 'again'])
   await pass(10_000)
   assert.equal(reads(), 2, 'the wait that ran before it is over')
   fail(gone)
   await settle()
-  assert.deepEqual(said, ['lost', 'late', 'lost'])
+  assert.deepEqual(said, ['lost', 'again', 'lost'])
   first.again()
   await settle()
-  assert.deepEqual(said, ['lost', 'late', 'lost', 'late', ''])
+  assert.deepEqual(said, ['lost', 'again', 'lost', 'again', ''])
   first.again()
   await settle()
   assert.equal(reads(), 3, 'nothing is asked after the answer')
@@ -156,9 +153,11 @@ test('a fault, a full gateway and a lost answer are asked again', async t => {
 
 test('displays that come back together do not all ask at once, and do not fall into step later', async t => {
   const random = t.mock.method(Math, 'random', () => 0.6)
+  const before = quiet
   const { said, reads, pass } = sheet(t, [gone, gone, true], true)
   await settle()
   assert.equal(reads(), 0)
+  assert.equal(quiet, before + 1, 'nobody has pressed anything, so the time until the words begins here')
   await pass(1599)
   assert.equal(reads(), 0)
   await pass(1)
