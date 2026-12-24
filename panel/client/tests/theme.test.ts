@@ -983,11 +983,13 @@ test('by day the dock, room heads and sheet heads of Christmas and Princess are 
         const under = solid(pill.background[scheme]) ? pill.background[scheme] : fill
         assert.ok(contrast(icon, under) >= 3, `${id} ${scheme}: icons ${icon} on ${under}`)
       }
-      // The heads write the page's ink, muted and primary, and their chips its ink.
+      // The heads write the page's ink, muted and primary, a room's lights that are on its lit (room.css), and their
+      // chips its ink.
       for (const band of [room, head]) {
-        for (const role of ['ink', 'muted', 'primary']) {
-          const ratio = contrast(palette.color(role, scheme), band.background[scheme])
-          assert.ok(ratio >= 4.5, `${id} ${scheme}: ${role} on ${band.background[scheme]} is ${ratio.toFixed(2)}:1`)
+        for (const role of ['ink', 'muted', 'primary', ...(band === room ? ['lit'] : [])]) {
+          const ink = palette.color(role, scheme)
+          const ratio = contrast(ink, band.background[scheme])
+          assert.ok(ratio >= 4.5, `${id} ${scheme}: ${role} ${ink} on ${band.background[scheme]} is ${ratio.toFixed(2)}:1`)
         }
       }
       for (const chip of [roomChip, headChip]) assert.ok(contrast(palette.color('ink', scheme), chip.background[scheme]) >= 4.5, `${id} ${scheme}: a chip`)
