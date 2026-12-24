@@ -349,7 +349,7 @@ function browserRuntime(): Plugin {
         )
       }
       // Read for this Svelte. Another version keeps what its compiler wrote until someone has checked it.
-      if (svelteVersion === '5.61.0' && id.endsWith('.svelte')) return collectEvents(mountOnly(code), events)
+      if (svelteVersion === '5.61.0' && id.endsWith('.svelte')) return collectEvents(mountOnly(code), events).replace(/,\s*\$\$slots: \{[^{}]*\}/g, '')
       if (svelteVersion === '5.61.0' && id.endsWith(`${clientRuntime}dom/elements/events.js`)) {
         const list = 'export const all_registered_events = new Set();'
         if (!code.includes(list)) this.error('Revalidate the Panel event names after upgrading Svelte')
