@@ -49,7 +49,6 @@
   const grants = $derived($live.grants)
   const presets = $derived(shadePresets($view))
   const sections = $derived(roomLayout($view, grants, presets))
-  const curated = $derived($view.entries.some(e => e.roomOrder))
   let changed = $state.raw<RoomPreference | null>(null)
   let kept = $state.raw(true)
   let arrangeButton = $state.raw<globalThis.HTMLButtonElement>()
@@ -65,8 +64,10 @@
     entry => entry.kind === 'media_player'))
   let more = $state.raw(false)
   let list = $state.raw<globalThis.HTMLElement>()
+  // The list beside the yard's map has no height until it is opened.
+  let listHeight = $state.raw(0)
   const mark = () => { more = !!list && list.scrollHeight - list.scrollTop - list.clientHeight > 4 }
-  $effect(() => { if (plan) mark() })
+  $effect(() => { if (plan && listHeight >= 0) mark() })
   const yard = $derived($route.slug === 'front-yard' && rows.filter(e => e.yard))
 
   function closeDetail() {
@@ -103,19 +104,8 @@
 
   // Only this room's model is shown. Until its snapshot lands the room says it is loading.
   const shown = $derived($view.viewId === $route.viewId && showsReadings($live, $route.viewId))
-  // Older snapshots still use the original device groups.
-  const columns = $derived.by(() => {
-    const filled: RoomSection<Entry>[][] = [[], [], [], []]
-    const heights = filled.map(() => 0)
-    for (const section of visible) {
-      const target = heights.indexOf(Math.min(...heights))
-      filled[target].push(section)
-      heights[target] += section.entries.length + 1
-    }
-    return filled
-  })
   const named = $derived($view.entries.some(entry => entry.glanceOrder && entry.glanceLabel))
-  const facts = $derived(curated && named ? roomFacts($view.entries, preference.muted) : rows)
+  const facts = $derived(named ? roomFacts($view.entries, preference.muted) : rows)
   const glance = $derived(shown ? roomGlance(facts) : [])
   // "Vacant" means nothing without its place, so the readings of one place stay together.
   const places = $derived(glance.reduce<(typeof glance)[]>((all, item) => {
@@ -125,11 +115,11 @@
   }, []))
 </script>
 
-{#snippet bank(section: RoomSection<Entry>, plan?: Bank<RoomSection<Entry>>)}
+{#snippet bank(plan: Bank<RoomSection<Entry>>)}
   <svelte:boundary onerror={noteFault}>
-    <RoomBank {section} {plan} {presets} {controls} />
+    <RoomBank {plan} {presets} {controls} />
     {#snippet failed(error, reset)}
-      <button type="button" class="chip" onclick={retryOf(error, reset)}>Retry {section.label}</button>
+      <button type="button" class="chip" onclick={retryOf(error, reset)}>Retry {plan.section.label}</button>
     {/snippet}
   </svelte:boundary>
 {/snippet}
@@ -178,36 +168,26 @@
       {#if yard && yard.length}
         <YardMap entries={yard} {controls} revision={($theme.mode === 'auto' ? night : $theme.mode === 'dark') ? 'dusk' : 'day'} />
       {/if}
-      <div class="banks" class:curated bind:this={list} onscroll={mark} data-testid="room-scroll"
-        style:--snap-step={curated ? `${plan.step}px` : undefined} style:--head={curated ? `${plan.head}px` : undefined}
-        style:--room={curated ? `${plan.height}px` : undefined}>
+      <div class="banks" bind:this={list} bind:clientHeight={listHeight} onscroll={mark} data-testid="room-scroll"
+        style:--snap-step="{plan.step}px" style:--head="{plan.head}px" style:--room="{plan.height}px">
         {#if !rows.length}
           <p class="card muted empty">{sections.length ? 'All items hidden. Open Arrange to show them.' : 'Nothing is reported for this room.'}</p>
-        {:else if curated}
+        {:else}
           {#each plan.bands as band, i (i)}
             <div class="band" class:pair={band.length > 1}>
               {#each band as side, j (j)}
-                <div>{#each side as item (item.section.id)}{@render bank(item.section, item)}{/each}</div>
-              {/each}
-            </div>
-          {/each}
-        {:else}
-          {#each columns as column, index (index)}
-            <div class="stack">
-              {#each column as section (section.id)}
-                {@render bank(section)}
+                <div>{#each side as item (item.section.id)}{@render bank(item)}{/each}</div>
               {/each}
             </div>
           {/each}
         {/if}
       </div>
-      {#if curated && more}<div class="more" aria-hidden="true">More<Icon name="next" /></div>{/if}
+      {#if more}<div class="more" aria-hidden="true">More<Icon name="next" /></div>{/if}
     </div>
   {/if}
 </div>
 
 <style>
-  .room .banks.curated { display: block; }
   .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: clamp(18px, 1.5vw, 32px); }
   /* The Kitchen's four top columns continue through the two pairs below. */
   .room[data-room='kitchen-dining'] .pair { column-gap: 10px; }

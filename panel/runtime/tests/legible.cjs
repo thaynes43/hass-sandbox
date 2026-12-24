@@ -24,8 +24,10 @@ const legible = sheet => sheet.evaluate(sheet => {
     el, box: el.getBoundingClientRect(), seen: seen(el, el.getBoundingClientRect()),
     name: el.getAttribute('aria-label') ?? el.querySelector('input')?.getAttribute('aria-label') ?? el.textContent.trim(),
   }))
+  /** The row a key stands in. With `display: contents` an element has no box, and its keys stand in the next one. */
+  const row = ({ parentElement: up }) => getComputedStyle(up).display === 'contents' ? row(up) : up.getBoundingClientRect()
   for (const [at, key] of keys.entries()) {
-    if (key.box.right > key.el.parentElement.getBoundingClientRect().right + 1) found.push(`“${key.name}” sticks out of its row`)
+    if (key.box.right > row(key.el).right + 1) found.push(`“${key.name}” sticks out of its row`)
     for (const other of keys.slice(at + 1)) if (over(key.seen, other.seen)) found.push(`“${key.name}” and “${other.name}” lie over each other`)
   }
 
