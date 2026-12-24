@@ -87,7 +87,7 @@ Update this map when adding new apps, providers, or docs. Agents creating new ap
 | Provider | README | Description |
 |----------|--------|-------------|
 | `ai_providers` (interface) | `appdaemon/providers/ai_providers/README.md` | LLM + image generation provider layer |
-| `ai_providers/openai` | `appdaemon/providers/ai_providers/openai/README.md` | OpenAI adapter (text, multimodal, image) |
+| `ai_providers/openai` | `appdaemon/providers/ai_providers/openai/README.md` | OpenAI adapter (text, multimodal, image, moderation) |
 | `ai_providers/gemini` | `appdaemon/providers/ai_providers/gemini/README.md` | Google Gemini adapter (text, multimodal, image) |
 | `ai_providers/ollama` | `appdaemon/providers/ai_providers/ollama/README.md` | Ollama local adapter (text, multimodal); `_request_gate.py` keeps one AppDaemon request in flight per endpoint, process-wide, with a bounded queue wait |
 | `ai_providers/comfyui` | `appdaemon/providers/ai_providers/comfyui/README.md` | ComfyUI local adapter (image): named workflow registry (`workflow_registry.yaml` + `workflow_registry.py`), selected by name in AppDaemon config (bundle default or per-app `image_workflow`), validated at startup |

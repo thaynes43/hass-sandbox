@@ -37,7 +37,7 @@ bundles:
   # What the Vestaboard draws: simple_text designs three pictures in one answer, and
   # multimodal looks at them and picks. 0.7 cents and 10 seconds a request. The app lowers
   # these limits where it has to, so that no request can cost more than 5 cents.
-  # Chosen from six that drew the same twelve wishes on 24 December 2026.
+  # Chosen from three models in six settings that drew the same twelve wishes on 24 December 2026.
   openai-board-pictures:
     simple_text_model: gpt-6.2-sol
     simple_text_reasoning_effort: low
