@@ -15,8 +15,8 @@ const made: Record<string, string> = {
     globalThis.answers = () => Promise.all([import('/made/one.js'), import('/made/two.js')]).then((all) => [f1(0), ...all.map((file) => file.default())])`,
   '/made/home.js': each((n) => `export let f${n} = (value) => { globalThis.calls.push(${n}); return value + ${n} }`),
   '/made/one.js': `import * as home from '/made/home.js'
-    const tn = 1000, props = { tn, f3: 3, $t: 4 }
-    export default () => { const nn = (f5) => f5 + props.f3 + props.$t; let sum = tn + nn(1); ${each((n) => `sum = home.f${n}(sum)`)}; { const f7 = (rn) => rn * 2; sum = f7(sum) }; return sum }`,
+    const tn = Date.now() && 1000, props = { tn, f3: 3, $t: 4 }
+    export default () => { globalThis.props = props; const nn = (f5) => f5 + props.f3 + tn; let sum = nn(1) + nn(2); ${each((n) => `sum = home.f${n}(sum)`)}; return [sum, tn, 2].map((rn) => rn * 2 + nn(rn)) }`,
   '/made/two.js': `import { ${Array.from({ length: count }, (_, n) => `f${count - 1 - n}`).join(', ')} } from '/made/home.js'
     const all = { ${Array.from({ length: count }, (_, n) => `f${n}`).join(', ')} }
     export default () => Object.entries(all).map(([name, f]) => name + ':' + f(0)).join() + typeof tn + \`\${f9(1)}\``,
