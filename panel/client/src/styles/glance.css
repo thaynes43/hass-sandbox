@@ -62,6 +62,12 @@
 /* Every word of a failed card is in on-error, its rows and its readings too, on every place and in every theme. A tag
  * on it ("Picked") swaps the two: error on on-error. */
 .home .place > .group.fail[data-slot] { --muted: var(--on-error); --primary: var(--on-error); --on-primary: var(--error); color: var(--on-error); }
+/* A lock on its way fills its card with --moving (app.css .busy), and every word on it takes the card's ink. */
+.home .place > .group.busy[data-slot] { --muted: var(--ink); --primary: var(--ink); }
+/* A card that stopped (shell/Lost.svelte) keeps its words and its key inside its place, in the type of the cards
+ * beside it, on every place. Where a place is too short for all of it, the rest scrolls into view. */
+.home .place > .stack.fail { gap: 4px; padding: clamp(8px, 1.5vh, 16px); overflow: auto; font: 400 clamp(13px, min(1.02vw, 1.7vh), 18px)/1.24 var(--font); }
+.home .place > .stack.fail > h2 { font: 500 1.15em/1.2 var(--font); }
 .home .place > .group:not([aria-disabled], [data-arr]):active {
   box-shadow: 0 0 0 2px var(--primary);
 }

@@ -45,11 +45,12 @@
     color: #fff;
     font: 620 calc(var(--flap) * 1.46) / 1 var(--font);
   }
+  /* The note keeps one line where it fits and wraps inside the board where it does not, as on a half-width place. */
   :global(.vb > .say) {
     position: absolute;
     top: 50%;
     left: 50%;
-    width: auto;
+    width: max-content;
     height: auto;
     max-width: 90%;
     margin: 0;
@@ -60,7 +61,6 @@
     color: #e8eaf0;
     font: 500 clamp(14px, 1.7vh, 20px) / 1.2 var(--font);
     text-align: center;
-    white-space: nowrap;
   }
   /* The colours of the real flaps. */
   :global(.vb > [data-color='a']) { background-color: #da291c; }
@@ -75,4 +75,6 @@
   /* On Home the card is the board's own frame. */
   :global(.home .group[data-slot='home.board']:has(> .vb)) { background: #101112; }
   :global(.home .group[data-slot='home.board']:has(> .vb):not([data-arr]) > .head) { display: none; }
+  /* While arranging, its name, icon and outline are drawn on that black in the colors of the dark mode, in every theme. */
+  :global(.home .group[data-slot='home.board']:has(> .vb)[data-arr]) { color-scheme: dark; }
 </style>

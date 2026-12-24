@@ -39,8 +39,10 @@
 }
 
 /* The other cards carry a faint diagonal shine of pine, as before the lights came. It is one size on every card,
- * so a short card shows as much of it as a tall one. The message board keeps its black. */
+ * so a short card shows as much of it as a tall one. The message board keeps its black. A door's or a floor's cell
+ * is a pane of pine and snow over the shine, so the warm and cool of a thermostat read on it at 4.5:1 and more. */
 [data-palette='christmas'] .home .group:not(:has(.vb), .tint, .warn, .fail) {
+  --cell: color-mix(in srgb, var(--high) 40%, var(--surface));
   background-image: linear-gradient(135deg, var(--high), transparent 75%);
   background-size: 60vh 60vh;
   background-repeat: no-repeat;
