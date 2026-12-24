@@ -225,9 +225,13 @@ test('Dismiss asks first, with Keep before it, and hidden titles open to Restore
 test('waiting and failing for details each say so', async () => {
   const entries = [sensor([row('Harbor', { details: FACTS })])]
   const waiting = await drawn(entries, open, { held: LISTS, loading: true })
-  assert.ok(waiting.includes('Loading details…') && !waiting.includes('times are not available'))
+  assert.ok(waiting.includes('Loading details…'))
+  // What may have to be said about the times has its place already, so that the shelves stay where they are.
+  assert.match(waiting, /<p class="[^"]*\bnone\b[^"]*">A local theater/)
+  assert.match(view, /\.none \{ visibility: hidden; \}/)
   const failed = await drawn(entries, open, { held: LISTS, missing: 'More details are not available right now.' })
   assert.ok(failed.includes('More details are not available right now.') && failed.includes('The times are not available'))
+  assert.doesNotMatch(failed, /class="[^"]*\bnone\b[^"]*">A local theater/)
 })
 
 test('an unconfirmed write still says so when the lists cannot be read after it', async () => {

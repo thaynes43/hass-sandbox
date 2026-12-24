@@ -249,9 +249,15 @@
           </div>
           {#if facts.tagline}<p class="muted tagline">“{facts.tagline}”</p>{/if}
           {#if interactive && more?.facts.summary}<p class="summary" data-testid="movie-summary">{more.facts.summary}</p>{/if}
-          {#if interactive && wanted && loading && !more}<p class="muted wait" role="status">Loading details…</p>
-          {:else if interactive && missing && !more}<p class="muted" role="status">{missing}</p>{/if}
-          {#if facts.showing && !more && !loading && (!requests || missing || held && !mine)}<p>A local theater lists showtimes. The times are not available on this display.</p>{/if}
+          {#if !more}
+            <!-- Both lines have their place before it is known whether they are needed. -->
+            {#if interactive && (requests || loading || missing)}
+              <p class="muted" class:wait={!missing} class:none={!missing && held && !loading} role="status">{missing || 'Loading details…'}</p>
+            {/if}
+            {#if facts.showing}
+              <p class:none={loading || requests && !missing && (!held || mine)}>A local theater lists showtimes. The times are not available on this display.</p>
+            {/if}
+          {/if}
           {#if interactive && more && (days.length || more.showtimes.note)}
             <div class="shows" data-testid="movie-showtimes">
               <h2>Showtimes</h2>

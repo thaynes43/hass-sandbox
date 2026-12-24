@@ -40,3 +40,10 @@
     {#if waiting === 'lost'}<button type="button" class="chip" onclick={() => first.again()}>Try again</button>{/if}
   </div>
 {/if}
+
+<style>
+  /* The title keeps its words in one line, and these take two if they have to. */
+  :global(h1:has(+ [data-testid='first-read'])) { flex: 1 0 auto; }
+  div { min-width: 0; }
+  p { font-size: 17px; line-height: 1.2; }
+</style>
