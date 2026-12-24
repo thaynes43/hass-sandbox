@@ -9,8 +9,12 @@ const EVERY = 500
 const HOLD = 1500
 /** Seconds between two taps of somebody who hammers. */
 const PACES = [200, 450, 700, 1000]
-/** Where the finger is, in parts of the row: a key, or a button of the question that takes its place. */
-const STOP = 0.48, RIGHT = 5 / 6, LEFT = 1 / 6, CANCEL = 0.42
+/** How long Confirm takes no tap once "Open?" or "Close?" has come up, or once a finger has left it. */
+const GUARD = 400
+/** Where the finger is: a key, in parts of the row, or the spot above the row where a door's Confirm comes up. */
+const LEFT = 1 / 6, STOP = 0.48, RIGHT = 5 / 6, CONFIRM = 'Confirm'
+const aim = (box, part) => part === CONFIRM ? { x: box.x + box.width * 0.75, y: box.y - 36 }
+  : { x: box.x + box.width * part, y: box.y + box.height / 2 }
 /**
  * Late taps from the lab, half a second apart, on a door that arrived with its Stop question open. Before the
  * keys waited, all but the last two for a closed door and the last three for an open one started it again.
@@ -147,6 +151,7 @@ async function garageStop(wall, garage, lock, send, all) {
         await act(place, 'close_door').waitFor()
         await nothing({ commands: commands + 1, calls: [...calls, 'stop_cover'] }, label + ': after one Stop, a second')
       }
+      await ownPlace(place, label)
       if (width !== 1280) continue
 
       // Everything else about the question is as strict as before. The size changes nothing in it.
@@ -166,6 +171,9 @@ async function garageStop(wall, garage, lock, send, all) {
       await closes(place, 'stop_door', ['closing', 40], () => reading(place, 'unavailable', 40), label + ' Stop, reading lost')
     }
     await wholeWay(place)
+    await goesOn(place)
+    await guarded(place)
+    await inTurn(place)
     await hammerDoor(place)
   }
   await hammerLock()
@@ -218,7 +226,8 @@ async function garageStop(wall, garage, lock, send, all) {
     const box = await row(place).boundingBox()
     const tap = async part => {
       taps++
-      await page.touchscreen.tap(box.x + box.width * part, box.y + box.height / 2)
+      const { x, y } = aim(box, part)
+      await page.touchscreen.tap(x, y)
     }
     const from = await mark()
     for (const part of first) { await tap(part); await pass(pace) }
@@ -248,6 +257,195 @@ async function garageStop(wall, garage, lock, send, all) {
     await nothing({ commands: from.commands + calls.length, calls: [...from.calls, ...calls] }, label)
   }
 
+  /**
+   * Where a question comes up, whatever the door reports: Confirm always in one spot, where no key ever is, and
+   * Cancel over the whole row. Nothing moves for it, and at rest its line says how the door is.
+   */
+  async function ownPlace(place, label) {
+    const spot = locator => locator.evaluate(node => {
+      const { left, right, top, bottom } = node.getBoundingClientRect()
+      return { left, right, top, bottom, fits: node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight }
+    })
+    const line = place.sheet.locator('.entry-ask')
+    const from = await mark()
+    let keys, sure
+    for (const [state, position, op] of [
+      ['closed', 0, 'open_door'], ['open', 100, 'close_door'], ['open', 40, 'close_door'], ['opening', 40, 'stop_door'], ['closing', 40, 'stop_door'],
+    ]) {
+      const name = `${label}, ${state} at ${position}`
+      await reading(place, state, position)
+      await pass(HOLD + 100)
+      const seen = { line: await spot(line), row: await spot(row(place)) }
+      for (const key of await place.sheet.locator('button[data-op]').all()) seen[await key.getAttribute('data-op')] = await spot(key)
+      keys ??= seen
+      assert.deepEqual(seen, keys, name + ': nothing moves')
+      assert.ok((await line.innerText()).trim(), name + ': the line says how the door is')
+      assert.ok(await line.locator('p').first().evaluate(node => {
+        // The longest it says of a door, or of a command that waits.
+        const text = document.createTreeWalker(node, NodeFilter.SHOW_TEXT).nextNode(), old = text.data
+        return ['for 23h 59m · 100% open', 'Close · Waiting for response…'].every(words => {
+          text.data = words
+          const fits = node.scrollHeight <= node.clientHeight
+          text.data = old
+          return fits
+        })
+      }), name + ': the longest text fits')
+      const { x, y } = aim(await row(place).boundingBox(), CONFIRM)
+      await page.touchscreen.tap(x, y)
+      assert.equal(await question(place).count(), 0, name + ': the spot is no key')
+      await act(place, op).tap()
+      sure ??= await spot(question(place))
+      assert.deepEqual(await spot(question(place)), sure, name + ': Confirm has one spot')
+      assert.ok(sure.bottom + 6 <= keys.row.top && sure.top >= keys.line.top && sure.left < x && x < sure.right, name + ': above every key')
+      assert.ok(sure.bottom - sure.top >= 48 && sure.right - sure.left >= (keys.row.right - keys.row.left) / 2 - 4, name + ': half the row wide, as before')
+      const { fits, ...cancel } = await spot(place.sheet.getByTestId('entry-cancel'))
+      const { fits: _, ...whole } = keys.row
+      assert.deepEqual(cancel, whole, name + ': every place in the row cancels')
+      assert.ok(fits && sure.fits && (await spot(place.sheet.getByRole('status'))).fits, name + ': the words fit')
+      assert.deepEqual([await spot(line), await spot(row(place))], [keys.line, keys.row], name + ': nothing moves for the question')
+      // A long name takes a second line, and one that needs more ends in dots. The verb comes first and stays.
+      for (const words of ['Close Northeastern Woodworking?', 'Close Northeastern Woodworking and Machinery Outbuilding?']) {
+        const shown = await place.sheet.getByRole('status').evaluate((node, words) => {
+          const text = document.createTreeWalker(node, NodeFilter.SHOW_TEXT).nextNode(), range = document.createRange(), old = text.data
+          text.data = words
+          range.setStart(text, 0)
+          range.setEnd(text, 5)
+          const verb = range.getBoundingClientRect(), box = node.getBoundingClientRect(), fits = node.scrollHeight <= node.clientHeight
+          return { fits, verb: verb.width > 0 && verb.left >= box.left && verb.right <= box.right && verb.top >= box.top && verb.bottom <= box.bottom, beside: box.right, old }
+        }, words)
+        assert.ok(shown.verb && shown.beside <= sure.left && shown.fits === words.length < 40, name + ': the verb and a name of 24 letters are readable')
+        assert.deepEqual([await spot(question(place)), await spot(line), await spot(row(place))], [sure, keys.line, keys.row], name + ': nothing moves for a long name')
+        await place.sheet.getByRole('status').evaluate((node, old) => { document.createTreeWalker(node, NodeFilter.SHOW_TEXT).nextNode().data = old }, shown.old)
+      }
+      await place.sheet.getByTestId('entry-cancel').tap()
+    }
+    await nothing(from, label + ': a question that is cancelled')
+  }
+
+  /**
+   * Any place after any other, hurried or not: on a door at rest, and on one that gets there while it asks for the
+   * Stop. Only the key that starts the door asks, and only Confirm right after it starts the door, once.
+   */
+  async function inTurn(place) {
+    await freeze()
+    const box = await row(place).boundingBox()
+    const tap = part => { taps++; const { x, y } = aim(box, part); return page.touchscreen.tap(x, y) }
+    for (const [state, position, way] of [['closed', 0, 'closing'], ['open', 100, 'opening'], ['closed', 0], ['open', 100], ['open', 40]]) {
+      const [key, off, service] = state === 'closed' ? [RIGHT, LEFT, 'open_cover'] : [LEFT, RIGHT, 'close_cover']
+      // Every step from one place to another, each way, and every place twice. The last one starts the door.
+      const steps = [CONFIRM, CONFIRM, key, key, off, off, CONFIRM, off, key, STOP, STOP, CONFIRM, STOP, off, STOP, key, CONFIRM]
+      const parts = [LEFT, STOP, RIGHT, CONFIRM]
+      for (const pace of way ? [200, 1000, HOLD, 2000] : [200, 1000]) {
+        const held = way && pace < HOLD, quick = pace < GUARD
+        // In the lab every pair also gets an arrival of its own.
+        for (const turn of [steps, ...all ? parts.flatMap(a => parts.map(b => [a, b, a, b])) : []]) {
+          const label = `${place.name}, ${way ? way + ' to ' : ''}${state} at ${position}, every ${pace / 1000} s`
+          if (way) {
+            await reading(place, way, 50)
+            await act(place, 'stop_door').waitFor()
+            await tap(STOP)
+            assert.equal(await question(place).count(), 1, label)
+            await pass(100)
+            await reading(place, state, position)
+            await pass(pace)
+          } else {
+            await reading(place, state, position)
+            await settles(place)
+            await pass(HOLD + 100)
+          }
+          await wall.observed.pace()
+          const from = await mark()
+          let asks = false, started = false, silent = 0
+          for (const [n, part] of turn.entries()) {
+            if (n) await pass(pace)
+            await tap(part)
+            const step = `${label}: tap ${n + 1} of ${turn.map(at => at.toFixed?.(2) ?? at).join(', ')}`
+            if (asks && part === CONFIRM && !quick) {
+              started = true
+              break
+            }
+            asks = !held && (part === key ? !asks : part === CONFIRM && asks)
+            assert.equal(await question(place).count(), Number(asks), step)
+            // The panel gives up a link that is silent for eight seconds. A report would take a question back.
+            if (!asks && (silent += pace) > 3000) {
+              await settles(place)
+              silent = 0
+            }
+          }
+          if (started) await send('controls wait ' + (from.calls.length + 1))
+          await nothing(started ? { commands: from.commands + 1, calls: [...from.calls, service] } : from, label)
+          if (started) await send('controls confirm')
+        }
+      }
+    }
+    await page.clock.resume()
+  }
+
+  /** Open, Confirm, and the finger goes on where Confirm was, all the way and after it. The same for Close. */
+  async function goesOn(place) {
+    for (const [op, service, from, way, by, end] of [
+      ['open_door', 'open_cover', ['closed', 0], 'opening', 1, ['open', 100]], ['close_door', 'close_cover', ['open', 100], 'closing', -1, ['closed', 0]],
+    ]) {
+      await reading(place, ...from)
+      await freeze()
+      await settles(place)
+      await pass(HOLD + 100)
+      const { x, y } = aim(await row(place).boundingBox(), CONFIRM)
+      const tap = () => { taps++; return page.touchscreen.tap(x, y) }
+      await wall.observed.pace()
+      const { commands, calls } = await mark()
+      await act(place, op).tap()
+      await pass(2000)
+      await tap()
+      await send('controls wait ' + (calls.length + 1))
+      let at = 50
+      for (let n = 0; n < 5; n++) {
+        at = await travel(place, way, at, by, 2000)
+        await tap()
+      }
+      await send('controls forget')
+      await reading(place, ...end)
+      for (let n = 0; n < 4; n++) {
+        await settles(place)
+        await pass(2000)
+        await tap()
+        assert.equal(await question(place).count(), 0)
+      }
+      await nothing({ commands: commands + 1, calls: [...calls, service] }, `${place.name}, ${way}: a finger that goes on where Confirm was`)
+      await page.clock.resume()
+    }
+  }
+
+  /** A finger that is already at Confirm's spot when "Open?" comes up, tapping or resting, confirms nothing. */
+  async function guarded(place) {
+    await reading(place, 'closed', 0)
+    await freeze()
+    await settles(place)
+    await pass(HOLD + 100)
+    const { x, y } = aim(await row(place).boundingBox(), CONFIRM), from = await mark()
+    const tap = () => { taps++; return page.touchscreen.tap(x, y) }
+    await act(place, 'open_door').tap()
+    for (let n = 0; n < 6; n++) {
+      await pass(200)
+      await tap()
+      assert.equal(await question(place).count(), 1, place.name + ': a finger that taps there already')
+    }
+    await hand.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x, y }] })
+    await pass(GUARD * 2)
+    await hand.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await pass(GUARD - 100)
+    await tap()
+    assert.equal(await question(place).count(), 1, place.name + ': a finger that rested counts from the moment it lifts')
+    await nothing(from, place.name + ': a finger already at the spot')
+    await pass(GUARD)
+    await wall.observed.pace()
+    await tap()
+    await send('controls wait ' + (from.calls.length + 1))
+    await nothing({ commands: from.commands + 1, calls: [...from.calls, 'open_cover'] }, place.name + ': the tap after it')
+    await send('controls confirm')
+    await page.clock.resume()
+  }
+
   /** One command all the way, for longer than Home Assistant knows whose it was. */
   async function wholeWay(place) {
     await reading(place, 'closed', 0)
@@ -258,6 +456,7 @@ async function garageStop(wall, garage, lock, send, all) {
       await wall.observed.pace()
       const { commands, calls } = await mark()
       await act(place, op).tap()
+      await pass(GUARD)
       await question(place).tap()
       await send('controls wait ' + (calls.length + 1))
       await reading(place, way, 50)
@@ -276,12 +475,13 @@ async function garageStop(wall, garage, lock, send, all) {
     await reading(place, 'closed', 0)
     await openPlace(wall, place)
     const box = await row(place).boundingBox()
-    const point = part => ({ id: 1, x: box.x + box.width * part, y: box.y + box.height / 2 })
+    const point = part => ({ id: 1, ...aim(box, part) })
     const tap = part => { taps++; return page.touchscreen.tap(point(part).x, point(part).y) }
     // Then Stop is there with the first report of a confirmed Open or Close, for a finger that has not stopped tapping.
     for (const [key, way, service, turn] of [[RIGHT, 'opening', 'open_cover', 3], [LEFT, 'closing', 'close_cover', 1]]) {
       await tap(key)
       assert.equal(await question(place).count(), 1, 'a door at rest answers the first tap')
+      await pass(GUARD)
       await wall.observed.pace()
       const { commands, calls } = await mark()
       await question(place).tap()
@@ -291,7 +491,7 @@ async function garageStop(wall, garage, lock, send, all) {
       await tap(STOP)
       assert.equal(await question(place).count(), 1, 'Stop never waits, not even after a confirmed move')
       await wall.observed.pace()
-      await tap(RIGHT)
+      await tap(CONFIRM)
       await send('controls wait ' + (calls.length + 2))
       await send('controls confirm')
       await act(place, 'close_door').waitFor()
@@ -309,18 +509,18 @@ async function garageStop(wall, garage, lock, send, all) {
         await place.sheet.locator(`button[data-op="${next}"]:enabled`).waitFor()
         return ['stop_cover']
       }
-      // The old Confirm, then the Confirm of the question that a tap there would have opened.
-      const through = end === 'closed' ? [RIGHT, CANCEL] : [LEFT, RIGHT]
-      for (const pace of all || place.view === 'home' ? PACES : [PACES[1]]) {
+      // The key that starts the door again, then the Confirm of the question that a tap there would have opened.
+      const through = [end === 'closed' ? RIGHT : LEFT, CONFIRM]
+      for (const pace of all ? PACES : place.view === 'home' ? [PACES[0], PACES[3]] : [PACES[1]]) {
         // A display may send two commands a second, so the cases that send one take turns with the others.
         for (const [name, first, then, rest] of [
-          ['on Stop', [STOP], [STOP], arrives],
-          ['on Confirm, sent', [STOP, RIGHT], [RIGHT], stopped],
-          ['on Confirm', [STOP], [RIGHT], arrives],
-          ['on both', [STOP], through, arrives],
-          // At one pace, unless it is to hammer them all.
+          ['on Confirm, sent', [STOP, CONFIRM], [CONFIRM], stopped],
+          // At one pace, unless it is to hammer them all. `inTurn` has the door that gets there by itself at each.
           ...all || pace === PACES[0] ? [
-            ['on both, sent', [STOP, RIGHT], through, stopped],
+            ['on Stop', [STOP], [STOP], arrives],
+            ['on Confirm', [STOP], [CONFIRM], arrives],
+            ['on both', [STOP], through, arrives],
+            ['on both, sent', [STOP, CONFIRM], through, stopped],
             ['on Stop, cancelled', [STOP, STOP], [STOP], arrives],
           ] : [],
         ]) {
@@ -331,7 +531,7 @@ async function garageStop(wall, garage, lock, send, all) {
           })
         }
       }
-      for (const late of LATE[end]) {
+      for (const late of all || place.view === 'home' ? LATE[end] : []) {
         await reading(place, way, 60)
         await freeze()
         const from = await mark()

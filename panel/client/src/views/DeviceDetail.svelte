@@ -56,6 +56,9 @@
     }
     return kind === 'fan' ? number('percentage', 0, 100) : null
   })
+  // A garage door's keys carry this line above them. A display without keys has it under the state.
+  const doorKeys = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && !adjustments && kind === 'cover' && entrance)
+  const opening = $derived(amount === null ? 'Position not reported' : `${percent(amount)} open`)
   // Every slide passes its value through here. One that sent nothing says why, as long as a
   // refused command does, and the next slide clears it.
   const RAISED = 'Close the shade to tilt'
@@ -134,7 +137,7 @@
           <span>{draft !== null ? 'Release to set' : isOn ? kind === 'light' ? 'Brightness' : 'Fan speed' : available && amount ? `Last at ${percent(amount)}` : ''}</span>
         {:else if kind === 'cover'}
           <strong>{place !== null ? `${place}%` : stateLabel}</strong>
-          <span>{place !== null ? 'Release to move' : amount === null ? 'Position not reported' : `${percent(amount)} open`}</span>
+          {#if !doorKeys}<span>{place !== null ? 'Release to move' : opening}</span>{/if}
         {:else if kind === 'climate'}
           <strong>{range ? `${degrees(low)} – ${degrees(high)}` : degrees(target)}</strong><span>{range ? 'Target range' : 'Target temperature'} · {stateLabel}</span>
         {:else if kind === 'media_player'}
@@ -168,8 +171,8 @@
       </div>
     {/if}
 
-    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !adjustments && (kind === 'lock' || (kind === 'cover' && entrance))}
-      <EntryControls {entry} />
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !adjustments && (kind === 'lock' || doorKeys)}
+      <EntryControls {entry} about={opening} />
     {:else if import.meta.env.VITE_PANEL_CONTROLS === '1' && kind === 'cover' && buttons.length}
       <div class="row">
         {#each buttons as button (button.id)}
