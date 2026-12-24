@@ -396,6 +396,11 @@ def test_lan_excludes_cookie_auth_and_rechecks_socket(config: Path, monkeypatch:
         assert page.status_code == 200 and "set-cookie" not in page.headers
         assert page.headers["cache-control"] == "no-store"
         assert client.get("/assets/index-AbCd_9-x.js", headers=allowed).status_code == 200
+        logo = client.get("/assets/rating/critics/58", headers=allowed)
+        assert logo.status_code == 200 and logo.headers["content-type"] == "image/png" and logo.content.startswith(b"\x89PNG")
+        assert logo.headers["cache-control"] == "private, max-age=86400"
+        assert client.get("/assets/rating/critics/60", headers=allowed).content != logo.content
+        assert client.get("/assets/rating/plex/60", headers=allowed).status_code == 404
         packed = client.get("/assets/index-AbCd_9-x.js", headers={**allowed, "Accept-Encoding": "gzip"})
         assert packed.headers["content-encoding"] == "gzip" and packed.headers["cache-control"].startswith("private,")
         with client.websocket_connect(SOCKET, headers={**allowed, "Origin": ORIGIN}):
@@ -420,6 +425,7 @@ def test_lan_excludes_cookie_auth_and_rechecks_socket(config: Path, monkeypatch:
         assert client.head("/", headers=headers).content == b""
         assert client.head("/session", headers=headers).status_code == 401
         assert client.get("/assets/index-AbCd_9-x.js", headers=headers).status_code == 403
+        assert client.get("/assets/rating/imdb/7.4", headers=headers).status_code == 403
         with (
             pytest.raises(WebSocketDisconnect),
             client.websocket_connect(SOCKET, headers={"Origin": ORIGIN, "X-Forwarded-For": ", ".join(forwarded)}),

@@ -5,6 +5,7 @@ const { once } = require('node:events')
 const { createInterface } = require('node:readline')
 const { chromium } = require('playwright')
 const { script } = require('../test-bundle.cjs')
+const { movingClock } = require('../page-clock.cjs')
 
 async function check(browser, bundle, transact) {
   const faults = []
@@ -98,7 +99,7 @@ async function deletions(browser, bundle) {
   const faults = []
   page.on('request', () => faults.push('network request'))
   page.on('pageerror', error => faults.push(error.message))
-  await page.clock.install()
+  await movingClock(page)
   await page.addStyleTag({ content: bundle.css })
   await page.addScriptTag({ content: bundle.js })
   const id = name => page.getByTestId(name)

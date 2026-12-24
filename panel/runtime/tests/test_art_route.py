@@ -182,7 +182,7 @@ def test_published_art_is_read_only_for_admitted_same_origin_home(
                 assert Image.open(io.BytesIO(ok.content)).size == (320, 480)
                 assert client.get(poster, headers=GOOD).content == ok.content
 
-                for url, size, most in ((notice, (480, 300), 48_000), (countdown, (880, 320), 64_000)):
+                for url, size, most in ((notice, (960, 600), 180_000), (countdown, (880, 320), 64_000)):
                     other = client.get(url, headers=GOOD)
                     assert other.status_code == 200 and other.headers["content-type"] == "image/jpeg"
                     im = Image.open(io.BytesIO(other.content))

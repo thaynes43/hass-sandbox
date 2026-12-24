@@ -96,6 +96,22 @@ def test_read_is_sanitized_and_revision_tracks_only_configuration(
     assert photos.read()["revision"] != first["revision"]
 
 
+@pytest.mark.parametrize(("reported", "expected"), [
+    ({"last_fetch": "2031-01-06T12:00:00-05:00", "last_fetch_filter": " Beach Days ", "last_fetch_count": 20},
+     {"at": "2031-01-06T17:00:00Z", "text": "“Beach Days” · 20 photos"}),
+    ({"last_fetch": "2031-01-06T12:00:00-05:00", "last_fetch_filter": "", "last_fetch_count": 1},
+     {"at": "2031-01-06T17:00:00Z", "text": "1 photo"}),
+    ({"last_fetch": "", "last_fetch_filter": "https://elsewhere.test", "last_fetch_count": True}, {"at": None, "text": ""}),
+    ({}, {"at": None, "text": ""}),
+])
+def test_read_says_what_the_last_fetch_used(
+    service: tuple[PhotoSettings, SyntheticGateway], reported: dict[str, Any], expected: dict[str, Any],
+) -> None:
+    photos, gateway = service
+    gateway.upstream.attributes[FETCHER].update(reported)
+    assert photos.read()["fetched"] == expected
+
+
 @pytest.mark.parametrize("condition", ["offline", "scope", "home", "fetcher", "viewer", "attributes"])
 def test_stale_or_incomplete_read_fails_closed(
     service: tuple[PhotoSettings, SyntheticGateway], condition: str,
@@ -359,6 +375,28 @@ async def test_show_refuses_photos_the_display_cannot_have(
     with pytest.raises(ValueError, match="^rejected$"):
         await photos.command({"op": "show", "photo": photo_revision(paths[2])}, lambda: False)
     assert not gateway.upstream.calls
+
+
+@async_test
+async def test_a_jump_goes_to_a_place_of_the_album_the_display_sees(
+    service: tuple[PhotoSettings, SyntheticGateway],
+) -> None:
+    photos, gateway = service
+    seen = photo_revision(_album(gateway, 1)[1])
+    _obey(gateway)
+    for place in (0, 21, True, "9", None, 9.0):
+        with pytest.raises(ValueError, match="^invalid$"):
+            await photos.command({"op": "jump", "photo": seen, "place": place}, lambda: True)
+    assert not gateway.upstream.calls
+    assert await photos.command({"op": "jump", "photo": seen, "place": 20}, lambda: True) == {}
+    assert gateway.upstream.calls == [("toggle_pause", {}, 1), ("select", {"image": "photo_0019.jpg"}, 1)]
+    await gateway.clock.advance(1)
+    # The photo it saw is far away now, or of an album that has gone. Then the place says nothing.
+    for gen in (1, 2):
+        _album(gateway, 19 if gen == 1 else 1, gen=gen, count=20)
+        with pytest.raises(ValueError, match="^conflict$"):
+            await photos.command({"op": "jump", "photo": photo_revision("/local/photo-frame/live/1/photo_0010.jpg"), "place": 3}, lambda: True)
+    assert len(gateway.upstream.calls) == 2
 
 
 @async_test

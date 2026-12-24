@@ -3,20 +3,23 @@
   import { sheet } from './sheet.ts'
   import { showsReadings } from '../core/status.ts'
   import { roomGlance } from '../core/room-glance.ts'
+  import { attributeRows } from '../core/attribute-rows.ts'
   import type { Entry } from '../core/view-model.ts'
   import { loadRoomPreference, roomSections, resetRoomPreference, saveRoomPreference,
     type RoomPreference, type RoomSection } from '../core/room-order.ts'
   import { fitRoom, type Bank } from '../core/room-plan.ts'
-  import { roomLayout, shadePresets } from '../core/room-sections.ts'
+  import { roomFacts, roomLayout, shadePresets } from '../core/room-sections.ts'
   import { tall } from '../core/device-keys.ts'
   import Icon from '../shell/Icon.svelte'
-  import { detail, route, session, theme, view, editingRoom, storage, DISPLAY_ID, noteFault, goHome } from '../shell/runtime.ts'
+  import { detail, now, route, session, theme, view, editingRoom, storage, DISPLAY_ID, noteFault, goHome } from '../shell/runtime.ts'
   import '../styles/room.css'
   import '../styles/yard.css'
   import RoomBank from './RoomBank.svelte'
   import RoomEdit from './RoomEdit.svelte'
   import YardMap from './YardMap.svelte'
   import DeviceDetail from './DeviceDetail.svelte'
+  import Facts from './Facts.svelte'
+  import History from './History.svelte'
   import Detail from './Detail.svelte'
   import StatePane from './StatePane.svelte'
 
@@ -53,10 +56,10 @@
   const visible = $derived(roomSections(sections, preference))
   const rows = $derived(visible.flatMap(section => section.entries))
   let windowHeight = $state.raw(0)
-  // A device with presets or a row of keys that this display may press needs a second row for them.
+  // A graph needs a second row, and so does a device with presets or a row of keys that this display may press.
   // A speaker gives its row up before the room has to scroll: play and volume stay on it, the rest is in the sheet.
   const plan = $derived(fitRoom($route.slug ?? '', visible, windowHeight,
-    entry => !!presets.get(entry.key)?.some(p => grants?.includes(p.entry.key + '.activate')) ||
+    entry => entry.power || !!presets.get(entry.key)?.some(p => grants?.includes(p.entry.key + '.activate')) ||
       (tall(entry) && !!grants?.some(id => id.startsWith(entry.key + '.key_'))),
     entry => entry.kind === 'media_player'))
   let more = $state.raw(false)
@@ -109,10 +112,8 @@
     }
     return filled
   })
-  // A summary-only reading can appear above the cards without a duplicate tile.
   const named = $derived($view.entries.some(entry => entry.glanceOrder && entry.glanceLabel))
-  const facts = $derived(curated && named ? $view.entries.filter(e =>
-    e.glanceOrder && e.glanceLabel && (e.roomOrder ? rows.includes(e) : !preference.muted?.includes(e.key))) : rows)
+  const facts = $derived(curated && named ? roomFacts($view.entries, preference.muted) : rows)
   const glance = $derived(shown ? roomGlance(facts) : [])
   // "Vacant" means nothing without its place, so the readings of one place stay together.
   const places = $derived(glance.reduce<(typeof glance)[]>((all, item) => {
@@ -142,7 +143,12 @@
     {#if $detail}
       <button type="button" class="scrim room-scrim" tabindex="-1" aria-label="Dismiss details" onclick={closeDetail}></button>
       <Detail {controls}>
-        {#snippet device(entry: Entry)}<DeviceDetail {entry} {controls} />{/snippet}
+        {#snippet device(entry: Entry)}
+          {@const rows = attributeRows(entry, $now)}
+          <DeviceDetail {entry} {controls} />
+          {#if entry.past}<History {entry} few />{/if}
+          {#if rows.length}<section class="card stack" data-testid="facts-{entry.key}"><p>Details</p><Facts {rows} /></section>{/if}
+        {/snippet}
       </Detail>
     {/if}
     <div class="line roomhead" inert={!!$detail}>

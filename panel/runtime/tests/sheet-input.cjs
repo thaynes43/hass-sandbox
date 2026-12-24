@@ -39,17 +39,37 @@ const answers = {
   calendar: () => ({ start: `${day(0).slice(0, 8)}01`, end: day(31).slice(0, 8) + '01', today: day(0), calendars: [{ source: 'family', label: 'Family', available: true, create: true, revision: hex('a', 32), events: [
     { title: 'Family picnic', location: 'North field', notes: 'Bring chairs', start: day(0), end: day(1), revision: hex('b', 32), recurring: false, edit: true, remove: true },
   ] }] }),
-  climate: () => ({ zones: [] }),
   lunch: ({ op }) => ({ revision: hex('a', 32), months: [{ title: 'North', month: day(0).slice(0, 7), previous: true, next: false }],
     ...(op === 'settings' && { choices: [{ title: 'North', selected: true }, { title: 'East', selected: false }] }) }),
   music: () => ({ launcher: 'https://music.test/', players: [{ home: Object.keys(model).find(key => model[key].group === 'music'), id: `item_${hex('a')}`, revision: hex('1', 32), label: 'Kitchen', state: 'playing',
     title: 'Paper Sails', artist: 'Test Artist', percent: 25, muted: false, actions: ['volume', 'pause', 'off'] }] }),
 }
 const photos = {
-  revision: 'r1', viewer: { paused: false, interval: 20, resume: 60 }, status: 'idle', active: 0, people: ['Ann', 'Ben'], albums: ['Lake'], empty: [],
+  revision: 'r1', viewer: { paused: false, interval: 20, resume: 60 }, status: 'idle', active: 0, people: ['Ann', 'Ben'], albums: ['Lake'], empty: [], fetched: { at: null, text: '' },
   config: { num_photos: 40, update_interval_minutes: 60, people_cutoff: 5, show_favorite_people_only: false, favorite_people: ['Ann'], download_quality: 'preview',
     location_aliases: { Home: { city: 'Springfield', state: 'MA', country: 'United States' } },
     filters: [{ name: 'Sea', selection: 'search', search_query: 'sea', search_pool_size: 200, people: ['Ann'], recurring_date_ranges: [{ start: '12-01', end: '12-31' }], favorites_only: true, rating: 4 }] },
+}
+
+// What a thermostat offers, as the gateway says it. The fixture's thermostats report none of it, and no display may set them.
+const thermostat = {
+  keys: [
+    { op: 'mode', name: 'Mode', now: null, all: [['off', 'Off'], ['heat', 'Heat'], ['heat_cool', 'Heat/Cool']] },
+    { op: 'fan', name: 'Fan', now: 'auto', all: [['auto', 'Auto'], ['on', 'On']] },
+  ],
+  target: { min: 45, max: 95, step: 0.5, one: true, two: true }, rows: [['Can be set to', '45° to 95°']],
+}
+function withThermostats(message) {
+  const found = Object.entries(message.model).filter(([, item]) => item.group === 'climate' && item.kind === 'climate')
+  assert.ok(found.length, 'Home shows a thermostat')
+  // Only a key of this form can be granted, and the fixture's own are plain words.
+  const keys = found.map(([key, item], n) => {
+    delete message.model[key]
+    message.model[`item_${hex(String(n))}`] = { ...item, details: thermostat }
+    return `item_${hex(String(n))}.temperature`
+  })
+  message.cards = [...message.cards ?? [], 'climate']
+  message.grants = [...message.grants ?? [], ...keys]
 }
 
 /** In the page: finds the handlers that Svelte keeps on the elements, and listens in their place. */
@@ -145,12 +165,19 @@ async function run() {
     page.setDefaultTimeout(6500)
     const faults = []
     page.on('pageerror', error => faults.push(error.message))
-    page.on('websocket', socket => {
-      socket.on('framereceived', ({ payload }) => {
-        const message = JSON.parse(String(payload))
-        if (message.type === 'snapshot' && message.available && message.viewId === 'home') model = message.model
+    await page.routeWebSocket(/\/ws$/, socket => {
+      const server = socket.connectToServer()
+      server.onMessage(text => {
+        const message = JSON.parse(String(text))
+        if (message.type !== 'snapshot' || !message.available || message.viewId !== 'home') return socket.send(text)
+        withThermostats(message)
+        model = message.model
+        socket.send(JSON.stringify(message))
       })
-      socket.on('framesent', ({ payload }) => { if (JSON.parse(String(payload)).type === 'command') faults.push('a gesture sent a command') })
+      socket.onMessage(text => {
+        if (JSON.parse(String(text)).type === 'command') faults.push('a gesture sent a command')
+        server.send(text)
+      })
     })
     await page.route('**/assets/card-actions', route => {
       const { name, body } = route.request().postDataJSON()
@@ -230,6 +257,7 @@ async function run() {
     if (covered.length) console.log('no control within reach:', covered.join(', '))
     assert.deepEqual(failed, [])
     assert.deepEqual(faults, [])
+    assert.ok(heard.get('input')?.includes('climate'), 'the slide of a thermostat is on show')
     assert.deepEqual([...heard.keys()].sort(), atRoot, 'each name at the root is one that a control needs')
     // A finger on Home moves often. The root may hear that once, and never through a listener that holds back scrolling.
     assert.deepEqual(atRoot.filter(name => /move|^touch|wheel|scroll/.test(name)), ['pointermove'])
