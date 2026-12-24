@@ -144,10 +144,25 @@ async function check({ page, id, detail, keys, exchange, quiet, touch, places, t
   // A long list is one line until it is opened, and every name in it can be reached.
   await open('tv')
   const list = detail.locator('section:has(> [aria-expanded])')
-  /** Opens it. It moves into view with its names. */
-  async function unfold() {
-    await list.locator('[aria-expanded]').tap()
-    await list.locator('div').waitFor()
+  /**
+   * Opens it, or closes it. Its line stays under the finger, also where the sheet was only as high as its keys. The clock
+   * stands still here, so a tap right after another one never counts. The keyboard always does.
+   */
+  async function unfold(open = true, keyboard = !open, end = false) {
+    const line = list.locator('[aria-expanded]')
+    if (end) await line.evaluate(line => { const sheet = line.closest('.device-sheet'); sheet.scrollTop = sheet.scrollHeight })
+    const { y } = await line.boundingBox()
+    if (keyboard) await line.press('Enter')
+    else await line.tap()
+    await list.locator('div').waitFor({ state: open ? 'visible' : 'detached' })
+    const moved = (await line.boundingBox()).y - y
+    assert.ok(Math.abs(moved) < 1, `the line of ${open ? 'an opened' : 'a closed'} list moved by ${moved}`)
+    // The sheet stays on the display: from --sheet-edge at its top to the same at its lower edge.
+    const { top, below, edge } = await line.evaluate(line => {
+      const { top, bottom } = line.closest('.detail').getBoundingClientRect()
+      return { top, below: innerHeight - bottom, edge: Math.min(36, Math.max(20, innerHeight * 0.03)) }
+    })
+    assert.ok(top > edge - 1 && below > edge - 1, `after its list was ${open ? 'opened' : 'closed'} the sheet stands ${top} from the top and ${below} from the lower edge`)
   }
   assert.match(await list.locator('[aria-expanded]').innerText(), /Source\s*Input 1/)
   assert.ok((await list.boundingBox()).y > (await detail.getByRole('status').boundingBox()).y, 'what happened is said above the list')
@@ -167,24 +182,58 @@ async function check({ page, id, detail, keys, exchange, quiet, touch, places, t
   const inputs = (await list.locator('div button').allInnerTexts()).map(name => name.trim())
   await changed('key_source-Input 3', says('tv', { source_list: ['Synthetic New One', ...inputs] }), ['key_source', { at: 2, mark: mark('Input 3') }])
   assert.equal(await list.locator('div button').first().innerText(), 'Synthetic New One')
+  // The sheet is short without its list, and was scrolled to its end with it.
+  await unfold(false, true, true)
+  await unfold(true, true)
+  await unfold(false)
   await back()
 
   // Home Assistant took it: more is not known of a light that never says what it shows.
   await open('lamp')
   const effects = ['blink', 'breathe', 'candle', 'channel_change', 'fireplace', 'none', 'sparkle', 'sunset']
-  // With its colors and a few more names, the sheet is full on the smaller display: the list opens below what can be seen.
+  // With its colors and a few more names there is more room above its line than below, and on the smaller display not
+  // enough there either: the list takes all of it, up to the note, and scrolls.
   const more = [...effects, 'cosmos', 'glisten', 'opal', 'prism', 'underwater']
   await quiet([says('lamp', { supported_color_modes: ['color_temp', 'hs'], color_mode: 'hs', hs_color: [220, 60], effect_list: more })])
   await unfold()
-  for (const name of ['blink', 'underwater']) {
-    const edge = await margins(id('key_effect-' + name))
-    assert.ok(edge.top >= -0.5 && edge.bottom >= -0.5, `an opened list shows its names: ${name} ${JSON.stringify(edge)}`)
-  }
+  const names = await list.locator('div').evaluate(names => {
+    const sheet = names.closest('.device-sheet').getBoundingClientRect(), { top, bottom } = names.getBoundingClientRect()
+    return { free: top - sheet.top, below: sheet.bottom - bottom, cut: names.scrollHeight - names.clientHeight }
+  })
+  assert.ok(names.free >= 0 && names.below >= 52 && (names.cut < 1 || names.free < 50), `an opened list shows its names: ${JSON.stringify(names)}`)
+  await inside(id('key_effect-underwater'))
+  await inside(id('key_effect-blink'))
   await inside(id('key_effect-candle'))
   await id('key_effect-candle').tap()
   const effect = await exchange()
   assert.deepEqual([effect.calls, effect.results], [[['turn_on', { effect: 'candle' }]], ['accepted', 'confirmed']])
   await changed('key_effect-breathe', says('lamp', { effect_list: more.toReversed() }), ['key_effect', { at: 1, mark: mark('breathe') }])
+  await unfold(false)
+
+  // The sheet is short, and stays as long as its content: a row that comes later makes it longer, with the list open or
+  // closed, and a list that the device takes away while it is open leaves nothing out of view.
+  const whole = async why => assert.equal(await page.locator('.device-sheet').evaluate(sheet => sheet.scrollHeight - sheet.clientHeight), 0, why)
+  const mode = name => quiet([says('lamp', { supported_color_modes: [name], color_mode: name, color_temp_kelvin: 2703, effect_list: effects })])
+  for (const opened of [true, false]) {
+    await mode('brightness')
+    await unfold(opened, true)
+    await mode('color_temp')
+    const [sheet, line] = [await page.locator('.device-sheet').boundingBox(), await list.locator('[aria-expanded]').boundingBox()]
+    assert.ok(line.y + line.height <= sheet.y + sheet.height, 'a new row leaves the line in view')
+    if (!opened) await whole('the sheet has room for a new row')
+  }
+  for (const end of [false, true]) {
+    await unfold(true, true, end)
+    await unfold(false, true, true)
+  }
+  await unfold(true, true)
+  await quiet([says('lamp', { effect_list: [] })])
+  await list.waitFor({ state: 'detached' })
+  await whole('the sheet is as long as what is left')
+  // The device brings it back, for example a lamp that was off for a moment. It has been closed since.
+  await quiet([says('lamp', { effect_list: effects })])
+  await list.locator('[aria-expanded="false"]').waitFor()
+  await whole('the sheet is as long as its content again')
   await back()
 }
 

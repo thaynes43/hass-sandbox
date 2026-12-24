@@ -487,7 +487,8 @@ buttons it was granted. A tap activates any other granted scene.
 The Front Yard map fills its sheet. A tap toggles a granted light and a hold
 opens its details. An unlit light is a pale symbol on a dark disc, a lit one a
 colored disc with a ring for its level, and a missing one a dashed ring with a
-slash. List shows the named tiles beside the map. While the picture loads the
+slash. List shows the named tiles beside the map, in its order. The gateway names no
+headings for this room, so it has one for each kind of device. While the picture loads the
 markers keep their places. After 2.5 seconds without one the list replaces them.
 The header shows up to twelve facts with fixed labels and order when
 the gateway matches the room's bindings. Values come from the same entries
@@ -552,7 +553,7 @@ a meaning belongs into that rule; `tests/home-return.test.ts` says so when it is
 | --- | --- |
 | `panel-home`, `panel-room` (with `data-room`), `panel-diagnostics` | The view on screen. |
 | `nav-home`, `nav-<slug>`, `nav-diagnostics`, `rail` | Navigation. The current one has `aria-current="page"`. |
-| `group-<group>` | A Home card or a room bank, with `data-count`. On Home its wrapper has `data-place` (`0` to `11`, or `fixed`). |
+| `group-<group>` | A Home card or a room bank (`overview`, `area0`, `area1`, …), with `data-count`. On Home its wrapper has `data-place` (`0` to `11`, or `fixed`). |
 | `entry-<key>` | One line, with `data-tone` (`on`, `idle`, `na`). On a device that can be switched this is the part that opens details, normally the icon. |
 | `entry-<key>-power` | The part of a device tile that switches it, normally the name. |
 | `entry-<key>-<control>` | A button on a tile: `shade_open`, `shade_stop`, `shade_close`, `key_tilt_open`, `key_tilt_close`, `tilt_open`, `open`, `privacy`, `close`, `playback` or `volume`. |

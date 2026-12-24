@@ -1506,7 +1506,7 @@ async function choicesAt(wall, id, page, first, other) {
     await track.waitFor({ state: 'detached' })
     assert.deepEqual(await buttons(), rest)
     assert.equal(page.frames().length, 1)
-    // With the whole house to choose from, the list opens under its name and scrolls there. The keys below it stay whole.
+    // With the whole house to choose from, the list opens above its line and scrolls there. The keys below it stay whole.
     house = true
     await id('key_shuffle').tap()
     await detail.locator('.rows [aria-expanded]').tap()
