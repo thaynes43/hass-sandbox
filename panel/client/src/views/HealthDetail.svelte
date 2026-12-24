@@ -8,6 +8,7 @@
   } from '../core/health-detail.ts'
   import { failingFor, type Entry } from '../core/view-model.ts'
   import Facts from './Facts.svelte'
+  import FirstRead from './FirstRead.svelte'
   import Icon from '../shell/Icon.svelte'
 
   // Only the shared clock and reported readings drive this board.
@@ -105,6 +106,7 @@
   {#if board.total === 0 && !selected}
     <p class="card muted none">This is no longer reported.</p>
   {:else}
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && $panel}<FirstRead what="health buttons" waiting={$panel.waiting} again={actions!.again} />{/if}
     <section class="pulse card" data-rank={beat?.rank ?? 'none'} aria-label="Heartbeat">
       <span class="mark"><Icon name="health" /></span>
       {#if beat}

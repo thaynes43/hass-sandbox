@@ -36,17 +36,18 @@ test('a display that cannot act gets no buttons and sends nothing', async () => 
   assert.deepEqual(viewer.sent, [])
 })
 
-test('a first read that is refused as busy is asked once more, any other is not', async (t) => {
+test('a first read that fails is said and asked again, a clear no is not, and a closed sheet asks nothing', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.mock.method(Math, 'random', () => 0)
   for (const [answers, asked, ready] of [
-    [['busy', ''], 2, true], [['busy', 'busy', ''], 2, false], [['unavailable', ''], 1, false], [['busy', '', 'left'], 1, false],
+    [[429, 0], 2, true], [[503, 504, 0], 3, true], [[403, 0], 1, false], [[422, 0], 1, false], [[503, 0, 'left'], 1, false],
   ] as const) {
     let reads = 0
     const actions = createHealthActions({
       link: writable(null), current: () => 7,
       request: async () => {
-        const refused = answers[reads++]
-        if (refused) throw new Error(refused)
+        const cause = answers[reads++]
+        if (cause) throw new Error('unavailable', { cause })
         return { actions: ['recheck'] }
       },
     })
@@ -55,15 +56,37 @@ test('a first read that is refused as busy is asked once more, any other is not'
     await settled()
     t.mock.timers.tick(1999)
     await settled()
-    assert.deepEqual([reads, view.ready], [1, false])
+    assert.deepEqual([reads, view.ready, view.waiting], [1, false, asked === 1 && answers[2] !== 'left' ? 'no' : 'lost'])
     // A sheet that was closed meanwhile asks nothing.
     if (answers[2] === 'left') actions.destroy()
-    t.mock.timers.tick(1)
-    await settled()
-    t.mock.timers.tick(60_000)
-    await settled()
+    for (const wait of [1, 4000, 60_000]) {
+      t.mock.timers.tick(wait)
+      await settled()
+    }
     assert.deepEqual([reads, view.ready], [asked, ready], answers.join())
+    if (ready) assert.equal(view.waiting, '')
   }
+})
+
+test('a new session is asked by itself, not in the same moment on every display, and never for the old one', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.mock.method(Math, 'random', () => 0.5)
+  const { live, view } = sheet([], false, { Printer: 'restart it' })
+  await settled()
+  assert.equal(view().ready, true)
+  live.epoch = 8
+  await settled()
+  assert.deepEqual([view().ready, view().repairs], [false, {}])
+  t.mock.timers.tick(1499)
+  await settled()
+  assert.equal(view().ready, false)
+  live.epoch = 9
+  t.mock.timers.tick(1)
+  await settled()
+  assert.equal(view().ready, false, 'the read for the session before is not sent')
+  t.mock.timers.tick(1499)
+  await settled()
+  assert.deepEqual([view().ready, view().repairs], [true, { Printer: 'restart it' }])
 })
 
 test('a tap is sent once, and only its own confirmation counts', async () => {
@@ -225,6 +248,7 @@ test('after a new connection the keys work again once the gateway has said so, a
   clock.at += 600
   await press(repair)
   assert.deepEqual([view().armed, sent], [null, []])
+  t.mock.timers.tick(2000)
   await settled()
   assert.deepEqual([view().ready, view().repairs], [true, cures])
   await press({ op: 'cancel', checker: 'Made-up printer' })
@@ -261,11 +285,13 @@ test('while the link is out every tap says so, and none is sent later', async (t
   assert.equal(view().ready, true)
 })
 
-test('a sheet that opens while the link is out gets its keys when it is back', async () => {
+test('a sheet that opens while the link is out gets its keys when it is back', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   const { view, live } = sheet([], true)
   await settled()
   assert.equal(view().ready, false)
   live.epoch = 7
+  t.mock.timers.tick(2000)
   await settled()
   assert.equal(view().ready, true)
 })

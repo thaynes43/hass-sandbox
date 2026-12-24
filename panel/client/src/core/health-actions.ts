@@ -1,3 +1,4 @@
+import { firstRead, type FirstRead, type Waiting } from './first-read.ts'
 import { writable, type Readable } from './store.ts'
 
 /**
@@ -17,6 +18,8 @@ export type HealthIntent =
 export interface HealthActionsView {
   /** False on a display that cannot act, and until the gateway has said so for the connection there is. */
   ready: boolean
+  /** Why it is not ready yet. */
+  waiting: Waiting
   /** The tap on its way, until the gateway answers. */
   sending: HealthIntent | null
   /** What each repair would do, by check, on a display that may repair. */
@@ -32,6 +35,8 @@ export interface HealthActionsView {
 export interface HealthActions {
   readonly view: Readable<HealthActionsView>
   press(intent: HealthIntent): Promise<void>
+  /** Asks the gateway once more whether this display may act. */
+  again(): void
   /** Another page of the sheet opens. A question and a note belong to the page they were on. */
   leave(): void
   destroy(): void
@@ -63,8 +68,10 @@ export function createHealthActions({ link, current, request, now = Date.now }: 
   request: (epoch: number, body: HealthIntent | { op: 'read' }) => Promise<unknown>
   now?: () => number
 }): HealthActions {
-  let state: HealthActionsView = { ready: false, sending: null, repairs: {}, armed: null, note: '', asked: '' }
+  let state: HealthActionsView = { ready: false, waiting: '', sending: null, repairs: {}, armed: null, note: '', asked: '' }
   let epoch: number | undefined
+  let first: FirstRead | undefined
+  let opening = true
   let armedAt = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   let done = false
@@ -79,9 +86,9 @@ export function createHealthActions({ link, current, request, now = Date.now }: 
     timer = setTimeout(() => set({ note: '' }), 8000)
   }
 
-  // The gateway says whether this display may act. Without an answer the sheet only shows readings.
+  // The gateway says whether this display may act. Until it has, the sheet only shows readings.
   // The readings are live, so a new connection needs no new sheet, only the gateway's word for it. A tap
-  // from before is never sent on it. A read that was only busy is asked once more.
+  // from before is never sent on it.
   const read = (at: number) => request(at, { op: 'read' }).then((reply) => {
     const { actions, repairs } = (reply ?? {}) as { actions?: unknown; repairs?: Record<string, string> }
     if (epoch === at) set({ ready: current() === at && Array.isArray(actions), repairs: repairs ?? {} })
@@ -91,11 +98,11 @@ export function createHealthActions({ link, current, request, now = Date.now }: 
     if (at === undefined || at === epoch) return
     epoch = at
     if (state.armed) disarm()
-    set({ ready: false, repairs: {}, armed: null })
-    void read(at).catch((error) => {
-      if (error?.message === 'busy') setTimeout(() => done || void read(at).catch(() => {}), 2000)
-    })
+    first?.close()
+    set({ ready: false, waiting: '', repairs: {}, armed: null })
+    first = firstRead(() => read(at), (waiting) => set({ waiting }), !opening)
   })
+  opening = false
 
   return {
     view: store,
@@ -131,12 +138,14 @@ export function createHealthActions({ link, current, request, now = Date.now }: 
         tell(NOTES[error instanceof Error ? error.message : ''] ?? UNCONFIRMED)
       }
     },
+    again: () => first?.again(),
     leave() {
       disarm()
       set({ armed: null, note: '' })
     },
     destroy() {
       stop()
+      first?.close()
       disarm()
       done = true
     },

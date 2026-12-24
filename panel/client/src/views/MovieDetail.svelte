@@ -2,10 +2,12 @@
   import { onMount, tick, untrack } from 'svelte'
   import { cardEpoch, cardRequest } from '../core/card-actions.ts'
   import { ago, daysLeft, failure, listMark, movieRequests, showDay, titleOf, withExtra, type MovieExtra, type MovieLists, type MovieTitle, type Write } from '../core/movie-actions.ts'
+  import { firstRead, type FirstRead as Reading, type Waiting } from '../core/first-read.ts'
   import { chosenTitle, isPicked, movieMeta, pickOf, titleFacts, type MoviePick } from '../core/movie-title.ts'
   import { movieShelves, type MovieEntry, type MovieRow } from '../core/movie-view.ts'
   import { posters } from '../core/posters.ts'
   import FactCard from './FactCard.svelte'
+  import FirstRead from './FirstRead.svelte'
   import Poster from './Poster.svelte'
   import Icon from '../shell/Icon.svelte'
 
@@ -53,7 +55,10 @@
       void mark
       untrack(() => void read())
     })
-    onMount(() => () => requests?.close())
+    onMount(() => () => {
+      first?.close()
+      requests?.close()
+    })
   }
 
   onMount(() => {
@@ -84,16 +89,27 @@
     sheet.querySelector<globalThis.HTMLButtonElement>('.back')?.focus({ preventScroll: true })
   }
 
-  async function read() {
-    if (!requests) return
-    try {
-      const next = await requests.read()
-      if (next) held = next
-    } catch (error) {
-      held = null
-      missing = failure(error, 'detail')
-    }
-  }
+  // Until the lists are here the sheet only shows titles, and says so.
+  let first: Reading | undefined
+  let waiting = $state.raw<Waiting>('')
+  /** Ends with the first answer, whatever it is. */
+  const read = () => new Promise<void>(answered => {
+    if (!requests) return answered()
+    first?.close()
+    waiting = ''
+    first = firstRead(async () => {
+      try {
+        const next = await requests.read()
+        if (next) held = next
+      } catch (error) {
+        held = null
+        missing = failure(error, 'detail')
+        throw error
+      } finally {
+        answered()
+      }
+    }, next => waiting = next)
+  })
 
   // The chosen title's own request, sent once its key is known.
   const wanted = $derived(can('detail') ? mine?.key : undefined)
@@ -335,6 +351,7 @@
   </div>
 
   <!-- A write result stays visible even when the lists cannot be read after it. -->
+  {#if interactive}<FirstRead what="movie buttons" {waiting} again={() => first?.again()} />{/if}
   {#if interactive && (held || note)}
     <div class="row footer" data-testid="movie-tools">
       <span class="grow muted" role="status">{pending ? 'Sending…' : note || ago(held?.updated, now)}</span>

@@ -59,7 +59,7 @@ test('every failure has plain words and an unknown one never shows its detail', 
 test('a failed or unreadable first read leaves the sheet read only', async () => {
   const d = desk()
   d.server.fail.read = 'unavailable'
-  await d.control.open()
+  await assert.rejects(d.control.open(), /unavailable/, 'the sheet asks again')
   assert.deepEqual(d.last(), OFF)
   await d.control.setPaused(true)
   await d.control.arm(A)
@@ -198,10 +198,11 @@ test('the action row compiles clean, keeps its styles and names no upstream serv
     /dashboard_notify|script\.|sensor\.|setTimeout|setInterval|fetch\(|https?:|localStorage|\{@html/)
 })
 
-test('the sheet takes its epoch once as it opens and shows controls beside one list only', () => {
+test('each session has actions of its own in the sheet, beside one list only', () => {
   const source = read('NoticeDetail')
-  assert.equal(source.match(/cardEpoch\(\)/g)?.length, 1)
-  assert.match(source, /const epoch = import\.meta\.env\.VITE_PANEL_CONTROLS === '1' \? cardEpoch\(\) : undefined/)
-  assert.match(source, /\{#if import\.meta\.env\.VITE_PANEL_CONTROLS === '1' && controlled && epoch !== undefined\}/)
+  assert.doesNotMatch(source, /[eE]poch/)
+  assert.match(source, /const keys = import\.meta\.env\.VITE_PANEL_CONTROLS === '1' \? sheetKeys\(link, 'notice'\) : undefined/)
+  assert.match(source, /\{#if import\.meta\.env\.VITE_PANEL_CONTROLS === '1' && controlled && \$keys\}\s*\{@const onDisplay = [^}]+\}\s*\{#key \$keys\}\s*<NoticeActions\s+keys=\{\$keys\}/)
+  assert.match(read('NoticeActions'), /const \{ epoch, back \} = untrack\(\(\) => keys\)/)
   assert.match(read('NoticeActions'), /if \(cardEpoch\(\) !== epoch\) throw new Error\('unavailable'\)/)
 })

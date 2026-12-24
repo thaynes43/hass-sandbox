@@ -92,14 +92,10 @@ export function noticeControl(send: Send, show: (view: ControlView) => void, dis
   }
 
   return {
-    /** One read. Without an answer the sheet stays as it was: read only. */
+    /** One read. It fails without an answer, and the sheet stays as it was: read only. */
     async open(): Promise<void> {
-      try {
-        await ask({ op: 'read' })
-        ready()
-      } catch {
-        set(OFF)
-      }
+      await ask({ op: 'read' })
+      ready()
     },
 
     async setPaused(paused: boolean): Promise<void> {
