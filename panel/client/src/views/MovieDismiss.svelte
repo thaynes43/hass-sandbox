@@ -60,5 +60,5 @@
   .ask > :global(.print) { grid-row: 1 / 3; height: 100%; border-radius: calc(var(--inner) - 4px); }
   p { grid-column: 2 / 4; align-self: center; max-height: 100%; overflow: auto; font: 600 clamp(14px, 1.9vh, 20px)/1.25 var(--font); }
   button { min-height: 0; border-radius: var(--control); background: color-mix(in srgb, currentColor 14%, transparent); text-align: center; font-weight: 600; }
-  .yes { background: #b3363e; color: #fff; }
+  .yes { background: var(--error); color: var(--on-error); }
 </style>

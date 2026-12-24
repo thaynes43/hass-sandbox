@@ -1,0 +1,190 @@
+/*
+ * Princess: a rose castle in the morning, and the same castle under the stars at bedtime.
+ * Its colors and its raspberry cards are in Home (app.css, glance.css). This file is the dress:
+ * the small colors that need not be right in the first frame, a castle between two hearts in
+ * the header, a gold crown on the clock, a scalloped valance on each card, a rainbow by the
+ * calendar, sparkles by the movies, hearts for knobs, gold warnings at bedtime and an amethyst
+ * dock with gold icons. It loads with the theme picker (views/Theme.svelte), and at startup when
+ * Princess is the saved palette (App.svelte), so Home carries none of it. Without it the page is
+ * Princess in flat colors. Every drawing is original and stands still. Nothing here touches a
+ * photo, a camera picture or a poster, and a card in a warning, fault or selected state keeps
+ * its own fill.
+ */
+
+[data-palette='princess'] {
+  /* Cues: rose house, lavender plans, orchid media; rose, gold and lavender calendars; mauve clouds and
+   * periwinkle rain; a scale from lavender ice and periwinkle through a lilac blush to gold, peach and rose;
+   * a rose rim, a plum shade and a plum scrim. */
+  --cue-house: light-dark(#a82a68, #ff9fcd);
+  --cue-plans: light-dark(#5a4fb8, #b9b4ff);
+  --cue-media: light-dark(#9c2f8f, #f2a7e6);
+  --cal-family: light-dark(#b8246a, #ff8fc4);
+  --cal-holiday: light-dark(#855a00, #f5c95a);
+  --cal-tub: light-dark(#5a4fb8, #b9b4ff);
+  --sky-cloud: light-dark(#6e5a7a, #eadcf2);
+  --sky-rain: light-dark(#4a5fc1, #a9b8ff);
+  --t10: #b8b5ff;
+  --t32: #8fb8f5;
+  --t52: #e6b3e0;
+  --t70: #f2c95a;
+  --t85: #f59a7a;
+  --t100: #e0506e;
+  --rim: light-dark(#c2508a47, #ff9fcd45);
+  --shade: light-dark(#5a1f4a1f, #00000077);
+  --scrim: #2a0a24a8;
+}
+
+[data-palette='princess'] body,
+.swatch[data-palette='princess'] {
+  background-image: radial-gradient(ellipse at top right, var(--high), transparent 50%),
+    radial-gradient(ellipse at bottom left, var(--selected), transparent 55%);
+}
+
+[data-palette='princess'] .clock {
+  color: var(--primary);
+}
+
+/* A small gold crown worn at an angle on the last digit. It takes its place from where the text ends,
+ * so the clock needs no positioning in Home. */
+[data-palette='princess'] .clock::after {
+  content: '';
+  position: absolute;
+  width: .44em;
+  height: .32em;
+  rotate: 18deg;
+  background: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='-2 0 36 24'><path d='M3 21 1 7l8 6 7-10 7 10 8-6-2 14z' fill='gold' stroke='darkgoldenrod' stroke-width='1.4'/><path d='M1 7h0m15-4h0m15 4h0' stroke='gold' stroke-width='4.4' stroke-linecap='round'/></svg>") 0 0 / 100% 100%;
+}
+
+/* The castle stands in the middle of the header, between two hearts. The spacer is only there
+ * while no banner or Arrange needs the room. The castle and its stars are placed on the page, not
+ * on the spacer, so Home needs no layout for them: the header's row is 62 px high from 7 px down at
+ * 1920x1080 and 50 px from 5 px at 1280x720. */
+[data-palette='princess'] header > span.grow::after {
+  content: '';
+  position: absolute;
+  top: calc(3px + .83vh);
+  left: 35%;
+  right: 35%;
+  height: calc(24px + 3.06vh);
+  background: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 -6 300 76'><path fill='plum' d='M54 70V38h16v12h39V30h18v8h14V22h18v16h14v-8h18v20h39V38h16v32z'/><path d='M73 48h34m86 0h34' stroke='plum' stroke-width='4' stroke-dasharray='5 5'/><path fill='hotpink' d='M51 39 62 18l11 21zm176 0 11-21 11 21zM106 31l12-21 12 21zm64 0 12-21 12 21zM138 23l12-20 12 20zM20 58 8 44a6 6 0 0 1 12-5 6 6 0 0 1 12 5zm260 0-12-14a6 6 0 0 1 12-5 6 6 0 0 1 12 5z'/><path d='M147 70v-5a3 3 0 0 1 6 0v5zm-29-29v3m32-12v3m32 6v3' fill='pink' stroke='pink' stroke-width='5' stroke-linecap='round'/><path d='M149 3V-5l9 3-7.5 3v2zM84 9v8m-4-4h8m128-9v6m-3-3h6M38 20v6m-3-3h6m222 0v6m-3-3h6' fill='gold' stroke='gold' stroke-width='1.6' stroke-linecap='round'/></svg>") 50% 100% / contain no-repeat;
+}
+
+/* At bedtime the sky over the castle holds small gold stars, clear of the clock, the date and the
+ * buttons. By day they are clear. The castle stays in front of them. */
+[data-palette='princess'] header > span.grow::before {
+  content: '';
+  position: absolute;
+  top: calc(1px + .55vh);
+  left: 25%;
+  right: 32%;
+  height: calc(26px + 3.33vh);
+  background: light-dark(#0000, #ffe8a8);
+  mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 60'><path d='M640 14h0M606 47h0M552 24h0M488 52h0M430 11h0M361 36h0M282 18h0M205 49h0M958 46h0M1003 13h0M1064 38h0M1131 20h0M1209 51h0M1288 30h0M1372 10h0' stroke='black' stroke-width='2.6' stroke-linecap='round'/><path d='M683 40h0M520 8h0M318 50h0M921 10h0M1102 52h0M1330 15h0' stroke='black' stroke-width='4' stroke-linecap='round'/></svg>") 50% 0 / auto 100% no-repeat;
+}
+
+/* Cards: a rose morning wash under a scalloped valance along the top edge, inside the padding, and
+ * a rose rim. The message board keeps its black, and a card held in place while arranging keeps its
+ * gray. One class more than Home's own card rule (glance.css), so this wins in any order. Its rim is
+ * the palette's --rim, in app.css. A card may add one small drawing, its --charm. */
+:root[data-palette='princess'] .frame .home .place > .group[data-slot]:not(:has(.vb), .tint, .warn, .fail):not([data-arr='fixed']) {
+  background:
+    var(--charm, none),
+    radial-gradient(54% 100% at 50% 0, var(--lace) 94%, #0000) 0 0 / 1.5vh var(--lace-depth, .8vh) repeat-x,
+    var(--wash, linear-gradient(160deg, color-mix(in srgb, var(--selected) 55%, var(--surface)), var(--surface) 50%, var(--high)));
+}
+
+[data-palette='princess'] .home .group { --lace: light-dark(#f4aacd, #70386a); }
+
+/* A short card (the garage, cameras, climate) has 6 px above its cells, so its valance is a flat 4 px edge. */
+[data-palette='princess'] .home .place > .brief { --lace-depth: 4px; }
+
+/* The raspberry cards are velvet with a gold valance: a little lighter where the light falls, deeper
+ * below, and never lighter than the color their words are measured on. */
+[data-palette='princess'] .home .group:is([data-slot='home.health'], [data-slot='home.weather'], [data-slot='home.movies']) {
+  --lace: #f5c75c;
+  --wash: linear-gradient(160deg, #a5135d, var(--surface) 45%, #76093f);
+}
+
+/* A pastel rainbow between two clouds, in the middle of the calendar's heading, between its title and its
+ * count, where nothing is written. (The schedule hides its heading once its days arrive.) */
+[data-palette='princess'] .home .group[data-slot='home.calendar'] {
+  --charm: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 3 64 36'><g fill='none' stroke-width='4.2'><path d='M6 34a26 26 0 0 1 52 0' stroke='%23ff8fbf'/><path d='M10 34a22 22 0 0 1 44 0' stroke='%23ffb27a'/><path d='M14 34a18 18 0 0 1 36 0' stroke='%23ffd84a'/><path d='M18 34a14 14 0 0 1 28 0' stroke='%237fdca8'/><path d='M22 34a10 10 0 0 1 20 0' stroke='%239aa8ff'/></g><g fill='white' stroke='%23e9c3da' stroke-width='.8'><path d='M3 38.5a4.5 4.5 0 0 1 3.4-8.2 6.2 6.2 0 0 1 12.1-.3 4.4 4.4 0 0 1 2.9 8.5z'/><path d='M41 38.5a4 4 0 0 1 3.4-7.3 5.4 5.4 0 0 1 10.4.3 4 4 0 0 1 2.6 7z'/></g></svg>") center top var(--pad) / auto var(--badge) no-repeat;
+}
+
+/* Three gold sparkles in the movies heading, between its title and its arrow. */
+[data-palette='princess'] .home .group[data-slot='home.movies'] {
+  --charm: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 24'><path fill='%23f2b736' d='M9 3Q9 11 17 11Q9 11 9 19Q9 11 1 11Q9 11 9 3zM20 2Q20 6 24 6Q20 6 20 10Q20 6 16 6Q20 6 20 2zM20 15Q20 18 23 18Q20 18 20 21Q20 18 17 18Q20 18 20 15z'/></svg>") right calc(var(--pad) + var(--badge) * 1.5) top var(--pad) / auto var(--badge) no-repeat;
+}
+
+/* A fault on the raspberry is a white plate, and its card is ringed in white (checkers.css). The plate
+ * grows sideways only, so it never covers the line above or below it. */
+[data-palette='princess'] .home .group:not(.tint, .warn, .fail) .checkers [data-state='critical'] {
+  border-radius: .35em;
+  background: var(--critical);
+  color: var(--surface);
+  box-shadow: .2em 0 0 var(--critical), -.2em 0 0 var(--critical);
+}
+[data-palette='princess'] .home .group:not(.tint, .warn, .fail) .checkers [data-state='critical'] [role='img'] {
+  background: var(--surface);
+  color: var(--critical);
+}
+
+/* Every warning keeps its daylight gold and dark words at bedtime too: a gold plate, never olive. That covers a
+ * ringing timer in its sheet, the key of an unlocked or open door, and the amber tiles of the Health sheet
+ * (a missing heartbeat, a check whose dependency faults, a warning or degraded state). Without specificity,
+ * so a warning that mixes or sets its own fill (a lock's card, a Health tile) keeps it, in the daylight colors. */
+[data-palette='princess'] :where(.warn, .slot[data-status='ringing'], button.current:not([data-op='close_door'], [data-op='lock']),
+  .board[data-state] :is(.pulse:is([data-rank='missing'], [data-rank='none']), .check[data-rank='fault'], .status:is([data-status='warning'], [data-status='degraded']))) {
+  color-scheme: light;
+  background: #ffd36b;
+  color: var(--ink);
+}
+
+/* Hearts for knobs: the volume and today's temperature. */
+:root[data-palette='princess'] .volume-fill::after {
+  border-radius: 0;
+  mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 22'><path d='M12 21C5 15.5 1 12 1 7a5.5 5.5 0 0 1 11-1.5A5.5 5.5 0 0 1 23 7c0 5-4 8.5-11 14z'/></svg>") 50% / contain no-repeat;
+}
+[data-palette='princess'] .range[data-at]::after {
+  border-color: #0000;
+  border-radius: 0;
+  background: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='-1 -1 26 24'><path d='M12 21C5 15.5 1 12 1 7a5.5 5.5 0 0 1 11-1.5A5.5 5.5 0 0 1 23 7c0 5-4 8.5-11 14z' fill='%23ffd66e' stroke='white' stroke-width='1.8'/></svg>") 50% / contain no-repeat;
+}
+
+/* The amethyst dock: gem tiles with gold icons. The open room keeps its own colors. */
+[data-palette='princess'] .rail a:not([aria-current]) {
+  color-scheme: dark;
+  background: #5b2a86;
+  border-color: #8f5cc2;
+  color: var(--ink);
+}
+[data-palette='princess'] .rail a:not([aria-current]) span:first-child { background: #46206a; color: #ffd66e; }
+[data-palette='princess'] .rail a:not([aria-current]):active { background: #7e45b6; border-color: #ffd66e; }
+
+[data-palette='princess'] .home .place > .group .badge { border-radius: 50%; }
+
+/* Rooms open under an amethyst head, as the dock they come from; sheets under a raspberry one, as the colored
+ * cards. White words, and lighter pill ends for the chips. The band is the row itself, edge to edge with the
+ * tiles. The calendar keeps its own toolbar, whose chips carry its filters' state. */
+[data-palette='princess'] .room .roomhead {
+  color-scheme: dark;
+  background: #4f2378;
+  color: var(--ink);
+  border-radius: var(--pill);
+}
+[data-palette='princess'] .detail:not(.theme, .cctv, :has(> .browser > .tools)) > .line {
+  color-scheme: dark;
+  background: #7a0d44;
+  color: var(--ink);
+  border-radius: var(--pill);
+}
+[data-palette='princess'] .room .roomhead .chip {
+  color-scheme: dark;
+  background: #64308f;
+  color: var(--ink);
+}
+[data-palette='princess'] .detail:not(.theme, .cctv, :has(> .browser > .tools)) > .line .chip {
+  color-scheme: dark;
+  background: #900f50;
+  color: var(--ink);
+}

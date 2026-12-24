@@ -167,7 +167,7 @@
     border-radius: var(--card);
     overflow: hidden;
     background: var(--canvas);
-    color: white;
+    color: var(--muted);
   }
   .access-sheets.watch {
     grid-template-columns: minmax(0, 1.9fr) minmax(320px, 1fr);
@@ -189,10 +189,16 @@
     color: var(--ink);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 45%, transparent);
   }
-  .access-card[data-status='locked'], .access-card[data-status='closed'] { --access-accent: var(--good); }
+  .access-card[data-status='locked'], .access-card[data-status='closed'] { --access-accent: var(--ok); }
   .access-card.moving { --access-accent: var(--ink); background: color-mix(in srgb, var(--moving) 45%, var(--surface)); }
   .access-card.warn { --access-accent: var(--on-attention); background: color-mix(in srgb, var(--attention) 42%, var(--surface)); }
   .access-card.fail { --access-accent: var(--on-error); background: color-mix(in srgb, var(--error) 50%, var(--surface)); }
+  /* A palette with solid faults fills a failed door with its error color, and every word on it is on-error. */
+  @container style(--faults: solid) {
+    .access-card.fail { background: var(--error); color: var(--on-error); box-shadow: none; }
+    .access-card.fail .muted { color: inherit; }
+    .access-card.fail .access-symbol { background: color-mix(in srgb, var(--on-error) 16%, transparent); }
+  }
   .access-heading { display: flex; gap: 0.9em; min-width: 0; }
   .access-heading > div { min-width: 0; }
   .access-heading h2 { font: 500 1.15em/1.2 var(--font); }

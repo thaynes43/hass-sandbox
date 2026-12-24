@@ -820,8 +820,9 @@ test('nothing under src is a fixture, demo or sample, and only the gated binding
     // calls the connected session's grant-checked sender.
     if (!path.endsWith(join('core', 'commands.ts'))) assert.doesNotMatch(text, /\.command\(/, path)
     grantedCalls.push(...Array.from(text.matchAll(/\.sendGranted\s*\(/g), () => path))
-    // Same origin only: no address is written into the client.
-    assert.doesNotMatch(text, /https?:\/\/|wss?:\/\//, path)
+    // Same origin only: no address is written into the client. An inline SVG names its XML
+    // namespace, which is a name and is never fetched.
+    assert.doesNotMatch(text.replaceAll("xmlns='http://www.w3.org/2000/svg'", ''), /https?:\/\/|wss?:\/\//, path)
   }
   assert.deepEqual(grantedCalls, [join(root, 'shell', 'control-store.ts')])
 })
