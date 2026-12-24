@@ -307,8 +307,9 @@ function browserRuntime(): Plugin {
 }
 
 /**
- * The names that Rolldown gives to exports, which no minifier may give to anything else. The 26 small
- * letters are not among them: they save more inside the functions. `$` stands in every `${`.
+ * The names that Rolldown gives to exports. No minifier may give them to anything else at the top of a file,
+ * and `sharedNames` none that the file uses in another place already. The 26 small letters are not among them:
+ * they save more inside the functions. `$` stands in every `${`.
  */
 const capitals = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ_']
 export const exportNames = [...capitals, ...[...capitals, ...'$abcdefghijklmnopqrstuvwxyz'].flatMap((first) => [...'tnri'].map((second) => first + second))]
