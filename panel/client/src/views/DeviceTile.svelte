@@ -279,8 +279,9 @@
   button:active:enabled { transform: none; box-shadow: none; }
   .body { flex: 1; padding: 0 8px 0 0; }
   .whole { flex: 1; display: grid; grid-template-columns: var(--icon-track) minmax(0, 1fr) auto; padding: 0 8px 0 0; }
-  /* Three buttons leave less room for the words. */
-  .sided .whole { padding-right: 0; }
+  /* Three buttons leave less room for the words. In a high row, with its large words, the buttons give way until
+     a word such as Bathroom or Unavailable fits whole. They are the same for every state, so none moves under a finger. */
+  .sided .whole { min-width: calc(var(--icon-track) + var(--name) * 4.6); padding-right: 0; }
   .lead { flex: 0 0 var(--icon-track); justify-content: center; }
   [data-pressed='lead']::after, [data-pressed='body']::after, [data-pressed='whole']::after {
     content: ''; position: absolute; inset: 0; border-radius: inherit; background: var(--ink); opacity: .12; pointer-events: none; }
@@ -323,10 +324,10 @@
   .level > span { display: block; height: 100%; background: var(--primary); opacity: .2; }
   .warm .level > span { background: var(--glow); opacity: .26; }
   /* The button is the full height of the tile. Only its face is inset. */
-  .control { flex: 0 0 clamp(48px, var(--snap-step) * .62, max(60px, var(--snap-step) * .32)); justify-content: center; gap: 6px; padding: 5px 2px; border-radius: 14px;
+  .control { flex: 0 1 clamp(48px, var(--snap-step) * .62, max(60px, var(--snap-step) * .32)); min-width: 48px; justify-content: center; gap: 6px; padding: 5px 2px; border-radius: 14px;
     background: color-mix(in srgb, var(--muted) 13%, transparent) content-box; font: 500 var(--value)/1.1 var(--font); }
-  /* Beside its icon, a narrow tile keeps the words whole with the smallest full target. */
-  @container (max-width: 320px) { .control { flex-basis: 48px; } }
+  /* Beside its icon, a narrow tile keeps the words whole with the smallest full target, and beside three with its smallest words. */
+  @container (max-width: 320px) { .control { flex-basis: 48px; } .sided { --name: 14px; --value: 13px; } }
   .control:last-child { margin-right: 3px; }
   .control :global(svg) { width: calc(var(--value) + 9px); height: calc(var(--value) + 9px); stroke-width: 2.2; }
   .control:disabled :global(svg) { opacity: .35; }
