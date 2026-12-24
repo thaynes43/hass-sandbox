@@ -648,12 +648,11 @@ async function inMiddle(page, message, above) {
   const over = above ? await above.boundingBox() : undefined
   const right = box.x + box.width / 2 - width / 2, low = box.y + box.height / 2 - ((over ? over.y + over.height : 0) + height) / 2
   assert.ok(Math.abs(right) < 2 && Math.abs(low) < (over ? 16 : 2) && box.x >= 0 && box.y >= 0, JSON.stringify([box, over]))
-  for (const key of await message.getByRole('button').all()) {
-    assert.ok(await key.evaluate(node => {
-      const { x, y, width, height } = node.getBoundingClientRect()
-      return width >= 48 && height >= 48 && node.contains(document.elementFromPoint(x + width / 2, y + height / 2))
-    }), await key.innerText())
-  }
+  // A sheet takes no press for its first 350 ms.
+  for (const key of await message.getByRole('button').elementHandles()) await page.waitForFunction(node => {
+    const { x, y, width, height } = node.getBoundingClientRect()
+    return width >= 48 && height >= 48 && node.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+  }, key)
 }
 const LOST = route => route.abort('internetdisconnected')
 
