@@ -250,7 +250,10 @@ async function tapsOnDock({ page, id, observed }) {
 /** "Close" twice: the sheet takes 280 ms to leave, and the second tap reaches nothing of Home, before that and after. */
 async function tapsOnClose({ page, id }) {
   const cdp = await page.context().newCDPSession(page)
-  for (const [open, sheet] of [[id('group-weather'), id('detail')], [id('nav-primary'), id('panel-room')]]) for (const second of [200, 280, 320, 400, 520]) {
+  const weather = [id('group-weather'), id('detail')], room = [id('nav-primary'), id('panel-room')], times = [200, 280, 320, 400, 520]
+  // With reduced motion the sheet is gone at once.
+  for (const [[open, sheet], seconds, reducedMotion] of [[weather, times, null], [room, times, null], [weather, [120, 300], 'reduce'], [room, [120, 300], 'reduce']]) for (const second of seconds) {
+    await page.emulateMedia({ reducedMotion })
     await gets(page, 'body')
     await delay(700) // the place of the tap before this one counts again
     await open.tap()
@@ -269,6 +272,7 @@ async function tapsOnClose({ page, id }) {
     await delay(100)
     assert.deepEqual(await page.evaluate(() => [window.__through, document.querySelectorAll('[role="dialog"]').length]), [[], 0], `Close twice, ${second} ms apart`)
   }
+  await page.emulateMedia({ reducedMotion: null })
   await cdp.detach()
 }
 

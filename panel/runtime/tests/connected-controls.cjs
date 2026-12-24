@@ -1135,7 +1135,6 @@ const PARTS = {
   home: beside([home]),
   // The gateway names a chime, and a speaker in its room, only with the Home card actions, which `rooms` and `home` leave off.
   cards: () => serve(cards, { PANEL_CARD_ACTIONS: '1' }),
-  again: beside([1].map(() => taps({ width: 1280, height: 720 }, 'dock')), { PANEL_CARD_ACTIONS: '1' }),
   taps: beside(['room', 'home', 'dock'].flatMap(where => [[1280, 720], [1920, 1080]].map(([width, height]) => taps({ width, height }, where))), { PANEL_CARD_ACTIONS: '1' }),
 }
 
