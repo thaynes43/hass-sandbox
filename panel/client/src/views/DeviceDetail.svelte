@@ -19,7 +19,7 @@
   import ThermostatKeys from './ThermostatKeys.svelte'
 
   // The viewer build has no controls: it keeps the readings and leaves the rest out.
-  let { entry, controls, adjustments }: { entry: Entry; controls?: DeviceControls; adjustments?: Snippet } = $props()
+  let { entry, controls }: { entry: Entry; controls?: DeviceControls } = $props()
 
   const glyphs = {
     minus: 'M5 12h14', plus: 'M5 12h14M12 5v14', up: 'M12 20V4m-7 7 7-7 7 7', stop: 'M6 6h12v12H6Z', down: 'M12 4v16m-7-7 7 7 7-7',
@@ -42,11 +42,11 @@
   const volume = $derived(controls?.volume(entry))
   const player = $derived(controls?.playback(entry))
   const more: Partial<ReturnType<typeof deviceDetails>> = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' ? deviceDetails(controls, entry) : deviceReadings(entry))
-  const buttons = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && !adjustments ? controls?.adjustments(entry) ?? [] : [])
+  const buttons = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' ? controls?.adjustments(entry) ?? [] : [])
   const of = $derived(entry.key)
   // The rows of keys that the gateway describes. Without its list a player still has Play or Pause.
   let picked: Record<string, string> = $state.raw({})
-  const described = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && !adjustments ? deviceKeys(controls, entry, picked) : undefined)
+  const described = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' ? deviceKeys(controls, entry, picked) : undefined)
   const rows: KeyRow[] = $derived(described?.rows.length || !player ? described?.rows ?? [] :
     [{ all: [[player.operation, words(player.operation), { off: !player.enabled }]] }])
 
@@ -55,7 +55,7 @@
   // The large reading: a light's brightness, a fan's speed, how far a shade is open.
   const amount = $derived(available ? levelOf(entry) : null)
   // A garage door's keys carry this line above them. A display without keys has it under the state.
-  const doorKeys = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && !adjustments && kind === 'cover' && entrance)
+  const doorKeys = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && kind === 'cover' && entrance)
   const opening = $derived(amount === null ? 'Position not reported' : `${percent(amount)} open`)
   // Every slide passes its value through here. One that sent nothing says why, as long as a
   // refused command does, and the next slide clears it.
@@ -157,13 +157,12 @@
     </div>
   {/snippet}
   <section aria-label="{label} controls">
-    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && kind === 'climate' && !adjustments}
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && kind === 'climate'}
       <ThermostatKeys {entry}>{@render summary()}</ThermostatKeys>
     {:else}
       {@render summary()}
     {/if}
 
-    {@render adjustments?.()}
 
     {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && power}
       <!-- One side is where the device is now. Only the other can be pressed. A state that is
@@ -176,7 +175,7 @@
       </div>
     {/if}
 
-    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !adjustments && (kind === 'lock' || doorKeys)}
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && (kind === 'lock' || doorKeys)}
       <EntryControls {entry} about={opening} />
     {:else if import.meta.env.VITE_PANEL_CONTROLS === '1' && kind === 'cover' && buttons.length}
       <div class="row">
@@ -192,7 +191,7 @@
           press={(row, value, more) => { if (row.op) picked = { ...picked, [row.op]: value }; described.press(row, value, more) }} />
       {/if}
     {/snippet}
-    {#if import.meta.env.VITE_PANEL_CONTROLS !== '1' || adjustments || kind !== 'media_player'}
+    {#if import.meta.env.VITE_PANEL_CONTROLS !== '1' || kind !== 'media_player'}
       <MusicTrack {entry} />
       {@render keyRows()}
     {:else}
