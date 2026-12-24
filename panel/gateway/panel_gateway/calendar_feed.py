@@ -550,8 +550,10 @@ class CalendarFeed:
 
     # -- projection ---------------------------------------------------------------------
 
-    def overlay(self, view_id: str, model: dict[str, Any]) -> dict[str, Any]:
-        """Replace each Home source with a valid current reading by its dated entries."""
+    def overlay(
+        self, view_id: str, model: dict[str, Any], sources: dict[str, list[dict[str, Any]]] | None = None,
+    ) -> dict[str, Any]:
+        """Replace each Home source with a valid current reading by its dated entries, in ``sources`` as well."""
         if view_id != "home" or not self._readings:
             return model
         now = self._wall()
@@ -573,9 +575,13 @@ class CalendarFeed:
             aliases = [(k, label) for k, label in source.features if k in home and k in model]
             if not aliases:
                 continue
+            sources = {} if sources is None else sources
             for alias, _ in aliases:
                 del model[alias]
+                sources.pop(alias, None)
             key, label = aliases[0]
             taken = {**self._policy.features, **model}
-            model.update(project_source(key, label, reading.events, now, self.limits.max_entries_per_source, taken))
+            dated = project_source(key, label, reading.events, now, self.limits.max_entries_per_source, taken)
+            sources[key] = list(dated.values())
+            model.update(dated)
         return model

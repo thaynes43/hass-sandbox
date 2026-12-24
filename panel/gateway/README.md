@@ -621,6 +621,13 @@ gateway = Gateway(config, transport=..., calendar_fetcher=fetcher)
   at once, and a failure of that read, after 10 s at most, drops it. The client keeps the last view under a stale
   warning during a disconnect. Logs carry a fixed reason only. `stop()` cancels a read in flight;
   a late result is discarded.
+- **The week that stands in.** The first calendar entry of Home also has `week`: the same entries as the
+  calendar's own answer would have them (`calendar_layout.stand_in`), seven days from today with their `hours`,
+  for a display that only looks. The calendar sheet shows it while the calendar cannot be read. A calendar
+  without a reading is `available: false`. An event that is on without a time, and `"N more this week"`, stand
+  under today as whole days. The line of the time now moves every quarter of an hour, so that it does not send the
+  entry anew each minute. A client from before it ignores the field; one after it says that the dates could not be
+  loaded when an older gateway sends none.
 
 ## Calendar browsing and editing
 
@@ -630,8 +637,8 @@ names a `view` (`month`, `week`, `list`, or `dates` with its `last` day), a day 
 `go` for the one before or after. It covers 1–42 local days within 730 days of today; other
 dates are answered in words, without asking Home Assistant. A read with `start` and an
 exclusive `end` still works, for a display with an earlier client. A source that fails or exceeds the response limits appears unavailable.
-If no source can answer the initial request, the client shows the seven-day
-Home feed. Browsing leaves that shared feed unchanged.
+If no source can answer the initial request, the client shows the seven days of the
+Home feed, by the hour or as a list. Browsing leaves that shared feed unchanged.
 
 Both routes require a same-origin POST from a current, connected Home
 session with a matching epoch. The gateway checks the session again before

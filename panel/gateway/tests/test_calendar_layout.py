@@ -1,13 +1,13 @@
 """Where the calendar sheet puts days and events. All events are made up."""
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
 
 from panel_gateway.calendar_feed import HOME_ZONE
-from panel_gateway.calendar_layout import MAX_DAYS, layout, window
+from panel_gateway.calendar_layout import MAX_DAYS, SOURCES, layout, stand_in, window
 from tests.test_calendar_actions import MONTH, ROW, Context
 
 NOON = datetime(2026, 3, 11, 12, 0, tzinfo=HOME_ZONE)
@@ -217,3 +217,86 @@ def test_other_words_are_refused(asked: dict[str, Any]) -> None:
     with pytest.raises(ValueError, match="^rejected$"):
         ctx.run(op="read", **asked)
     assert not ctx.calls
+
+
+# --- the week that stands in for the calendar -------------------------------------------
+
+FAMILY, TUB = SOURCES["family"][1], SOURCES["maintenance"][1]
+
+
+def entry(state: str | None = "off", label: str = "House", kind: str = "calendar", **attributes: Any) -> dict[str, Any]:
+    return {"label": label, "group": "calendar", "kind": kind, "state": state, "attributes": attributes}
+
+
+def dated(message: str, start: str, end: str, **more: Any) -> dict[str, Any]:
+    return entry(message=message, start_time=start, end_time=end, **more)
+
+
+def stood(**entries: list[dict[str, Any]]) -> dict[str, Any]:
+    page = stand_in(entries, NOON)
+    assert page is not None
+    return page
+
+
+def titles(page: dict[str, Any]) -> list[list[str]]:
+    return [[page["calendars"][source]["events"][index]["title"] for source, index, *_ in day["rows"]] for day in page["days"]]
+
+
+def test_the_stand_in_is_laid_out_as_the_calendar_itself() -> None:
+    chore, lunch, trip = ("Filter", "2026-03-11", "2026-03-12"), ("Lunch", at(11, "12:30"), at(11, "13:30")), ("Trip", "2026-03-13", "2026-03-16")
+    page = stood(**{FAMILY: [dated(*lunch), dated(*trip, recurring=True)], TUB: [dated(*chore)]})
+    # Seven days from today, not from Sunday. A chore comes last, and an event of several days stands on each.
+    assert (page["start"], page["today"], page["end"], page["label"]) == ("2026-03-11", "2026-03-11", "2026-03-18", "Mar 11 – 17, 2026")
+    assert titles(page) == [["Lunch", "Filter"], [], ["Trip"], ["Trip"], ["Trip"], [], []]
+    assert [(row["source"], row["label"], row["available"]) for row in page["calendars"]] == [("family", "Family", True), ("maintenance", "Hot tub", True)]
+    first, second = page["calendars"][0]["events"]
+    assert (first["day"], first["when"], first["recurring"]) == ("Wed, Mar 11, 2026", "12:30 PM – 1:30 PM", False)
+    assert (second["when"], second["recurring"]) == ("All day · Fri, Mar 13, 2026 – Sun, Mar 15, 2026", True)
+    # Nobody may change anything here, and what the feed never reads stays empty.
+    assert all((event["edit"], event["remove"], event["revision"], event["location"], event["notes"]) == (False, False, None, "", "")
+               for calendar in page["calendars"] for event in calendar["events"])
+    calendars = [{"source": row["source"], "events": row["events"]} for row in page["calendars"]]
+    assert {**page, **layout("week", (date(2026, 3, 11), date(2026, 3, 18)), calendars, NOON)} == page
+
+
+def test_an_entity_without_the_feed_still_gives_its_next_event() -> None:
+    # Home Assistant names these times by the clock of the house, without a zone.
+    timed = stood(school=[dated("Concert", "2026-03-12 19:00:00", "2026-03-12 20:30:00")])
+    assert timed["calendars"][0]["source"] == "school" and timed["calendars"][0]["label"] == "House"
+    assert timed["calendars"][0]["events"][0]["start"] == at(12, "19:00:00") and titles(timed)[1] == ["Concert"]
+    whole = stood(school=[dated("Fair", "2026-03-12 00:00:00", "2026-03-14 00:00:00")])
+    assert titles(whole)[:4] == [[], ["Fair"], ["Fair"], []] and whole["calendars"][0]["events"][0]["when"].startswith("All day")
+    # What is next only after these days is not in them.
+    assert not stood(school=[dated("Camp", "2026-07-01 00:00:00", "2026-07-08 00:00:00")])["calendars"][0]["events"]
+
+
+@pytest.mark.parametrize(("state", "attributes", "when"), [
+    ("on", {}, "Now"), ("on", {"message": "Party", "start_time": "soon"}, "Now"), ("off", {"message": "3 more this week"}, "Not listed here"),
+])
+def test_what_has_no_time_stands_under_today(state: str, attributes: dict[str, Any], when: str) -> None:
+    page = stood(school=[entry(state, **attributes)])
+    assert titles(page) == [[attributes.get("message", "")], *[[]] * 6]
+    assert page["calendars"][0]["events"][0]["when"] == when and "hours" in page
+
+
+@pytest.mark.parametrize("end", ["", "2026-03-11T08:00:00-04:00", "2026-03-12", "later"])
+def test_an_end_that_is_none_leaves_the_start(end: str) -> None:
+    page = stood(school=[dated("Call", at(11, "14:00"), end)])
+    assert titles(page) == [["Call"], *[[]] * 6] and page["calendars"][0]["events"][0]["when"] == "2:00 PM – 2:00 PM"
+
+
+def test_only_a_calendar_with_a_reading_is_available() -> None:
+    page = stood(school=[entry(None, message="Old", start_time="2026-03-12", end_time="2026-03-13")], work=[entry("off")], meter=[entry("20", kind="sensor")])
+    assert [(row["source"], row["available"], row["events"]) for row in page["calendars"]] == [("school", False, []), ("work", True, [])]
+    assert stand_in({"meter": [entry("20", kind="sensor")]}, NOON) is None and stand_in({}, NOON) is None
+
+
+def test_the_line_of_the_time_moves_every_quarter_of_an_hour() -> None:
+    pages = [stand_in({"school": [entry()]}, NOON + timedelta(minutes=n)) for n in (0, 14, 15)]
+    assert pages[0] == pages[1] != pages[2]
+
+
+def test_the_days_are_those_of_the_house() -> None:
+    late = datetime(2026, 3, 12, 3, 30, tzinfo=UTC)  # 11:30 PM of the day before in New York
+    page = stand_in({"school": [entry()]}, late)
+    assert page is not None and page["today"] == "2026-03-11"

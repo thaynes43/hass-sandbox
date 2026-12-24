@@ -3,6 +3,9 @@
 The display draws what it gets: days with their words, the rows of each day with the time of
 their cell, and for a week the place of every timed event over the hours. It sends back the
 view, a date in it, and whether to go one step on or back.
+
+While those dates cannot be read, the sheet shows the next seven days of the Home feed. `stand_in`
+lays them out the same way and sends them with Home, so that they are there without an answer.
 """
 from __future__ import annotations
 
@@ -13,6 +16,12 @@ from typing import Any
 
 from panel_gateway.calendar_feed import HOME_ZONE
 
+# The panel's name of a calendar, its label, and its item on Home.
+SOURCES = {
+    "family": ("Family", "item_26aa2d059f8c981c7b19be71"),
+    "holidays": ("Holidays", "item_ccc930ba3f8bb41eb76e0a33"),
+    "maintenance": ("Hot tub", "item_0601ffaadfd38f8322ad33ec"),
+}
 VIEWS = ("month", "week", "list", "dates")
 MAX_DAYS = 42
 _ONE = timedelta(days=1)
@@ -47,6 +56,47 @@ def _month(view: str, span: Window) -> date:
 
 def _words(day: date) -> str:
     return f"{day:%b} {day.day}"
+
+
+def date_words(at: datetime) -> str:
+    return f"{at:%a, %b} {at.day}, {at.year}"
+
+
+def _clock(at: datetime, *, short: bool = False) -> str:
+    half, hour = "AM" if at.hour < 12 else "PM", at.hour % 12 or 12
+    if short:
+        return f"{hour}{f':{at.minute:02}' if at.minute else ''}{half.lower()}"
+    return f"{hour}:{at.minute:02} {half}"
+
+
+def time_words(source: str, start_text: str, end_text: str) -> dict[str, object]:
+    """What the month, the day and the event say about its time, and its place in a day."""
+    whole = len(start_text) == 10
+    start, end = _moment(start_text), _moment(end_text)
+    if whole:
+        end -= _ONE
+    many = start.date() != end.date()
+    # The zone is named only when the clock changes during the event.
+    zones = ["" if start.utcoffset() == end.utcoffset() else f" {at.tzname()}" for at in (start, end)]
+    first, last = (
+        " · ".join([date_words(at)] * many + [_clock(at) + zone] * (not whole)) for at, zone in zip((start, end), zones, strict=True)
+    )
+    span = f"{first} – {last}"
+    return {
+        "day": "" if many else date_words(start),
+        "when": span if not whole else f"All day · {span}" if many else "All day",
+        "times": ("", "") if whole else (_clock(start, short=True), "until " + _clock(end, short=True)),
+        # As on Home: whole days first and household chores last.
+        "rank": 2 if source == "maintenance" else 0 if whole else 1,
+    }
+
+
+def shown_event(source: str, title: str, start: str, end: str, *, recurring: bool = False) -> dict[str, Any]:
+    """An event for a display that only looks: never its place or notes."""
+    return {
+        "title": title, "start": start, "end": end, **time_words(source, start, end),
+        "recurring": recurring, "repeat": "", "location": "", "notes": "", "revision": None, "edit": False, "remove": False,
+    }
 
 
 def _label(view: str, span: Window) -> str:
@@ -155,6 +205,67 @@ def layout(
         if here and first <= (hour := now.hour + now.minute / 60) <= last:
             page["now"] = f"{round((hour - first) / (last - first) * 100, 1):g}%"
     return page
+
+
+def _times(attributes: Mapping[str, Any]) -> tuple[str, str] | None:
+    """Start and end of an entry of the Home feed. An entity's own state names them by the house's clock and without a zone."""
+    texts, points = [], []
+    for name in ("start_time", "end_time"):
+        try:
+            at = datetime.fromisoformat(text := str(attributes.get(name)))
+        except ValueError:
+            break
+        if len(text) > 10 and at.tzinfo is None:
+            at = at.replace(tzinfo=HOME_ZONE)
+            text = at.isoformat()
+        texts.append(text)
+        points.append(_moment(text))
+    if not texts:
+        return None
+    if len(texts) == 1 or points[0] > points[1] or (len(texts[0]) == 10) != (len(texts[1]) == 10):
+        points[1:], texts[1:] = [points[0]], [texts[0]]
+    if all(at.time() == time() for at in points):
+        # An entity's own state gives a whole day from midnight to midnight.
+        first, last = (at.date() for at in points)
+        return str(first), str(max(last, first + _ONE))
+    return texts[0], texts[1]
+
+
+def stand_in(entries: Mapping[str, Iterable[Mapping[str, Any]]], now: datetime) -> dict[str, Any] | None:
+    """The next seven days from the entries of each Home calendar, by the item's key, or None without a calendar."""
+    now = now.astimezone(HOME_ZONE)
+    # The line of the time now would otherwise change what Home sends every minute.
+    now = now.replace(minute=now.minute // 15 * 15)
+    span = now.date(), now.date() + 7 * _ONE
+    names = {key: (source, label) for source, (label, key) in SOURCES.items()}
+    calendars = []
+    for key, items in entries.items():
+        rows = [row for row in items if row["kind"] == "calendar"]
+        if not rows:
+            continue
+        source, label = names.get(key, (key, rows[0]["label"]))
+        events = []
+        read = [row for row in rows if row["state"] in ("on", "off")]
+        for row in read:
+            attributes, on = row["attributes"], row["state"] == "on"
+            title = str(attributes.get("message") or "")
+            if times := _times(attributes):
+                event = shown_event(source, title, *times, recurring=bool(attributes.get("recurring")))
+            elif on or title:
+                # It is on without a time, or it says how many more there are.
+                event = {**shown_event(source, title, str(span[0]), str(span[0] + _ONE)), "when": "Now" if on else "Not listed here"}
+            else:
+                continue
+            if any(_on(day, _moment(event["start"]), _moment(event["end"])) for day in _dates(span)):
+                events.append(event)
+        calendars.append({
+            "source": source, "label": label, "available": bool(read), "create": False, "events": events, "revision": None,
+        })
+    if not calendars:
+        return None
+    return {
+        "start": str(span[0]), "end": str(span[1]), "today": str(span[0]), "calendars": calendars, **layout("week", span, calendars, now),
+    }
 
 
 def _dates(span: Window) -> Iterable[date]:
