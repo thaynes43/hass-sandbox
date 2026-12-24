@@ -52,6 +52,7 @@ class GeminiSimpleTextProvider(SimpleTextProvider):
         instructions: str,
         expected_keys: Optional[list[str]] = None,
         response_schema: Optional[Dict[str, Any]] = None,
+        strict: bool = True,
     ) -> Dict[str, Any]:
         if not str(instructions or "").strip():
             raise ExternalDataGenError("instructions is required")

@@ -585,6 +585,10 @@ art_generated_by_ai:
   ai_provider_conf:
     simple_text: openai-board-pictures
     multimodal: openai-board-pictures
+  # Used for a request when OpenAI refuses the model or the way it is asked (400, 403, 404).
+  ai_fallback_conf:
+    simple_text: openai-default
+    multimodal: openai-default
   art_prompt_bundles_path: /media/vestaboard/art-prompt-bundles.yaml
   # Saved ideas, what was drawn lately, and today's count.
   ai_state_path: /media/vestaboard/ai-pictures.json
@@ -602,6 +606,9 @@ message_generated_by_ai:
   disable: true
   ai_provider_conf:
     simple_text: openai-board-words
+  # Used for a request when OpenAI refuses the model or the way it is asked (400, 403, 404).
+  ai_fallback_conf:
+    simple_text: openai-default
   prompt_data_bundles_path: /media/vestaboard/prompt-data-bundles.yaml
   # Saved ideas, what was written lately, and today's count.
   ai_state_path: /media/vestaboard/ai-messages.json

@@ -17,7 +17,7 @@ The model writes a picture as six rows of 22 letters (`.ROYGBVW`), because it ca
 
 1. **A drawing from the library** (`art_from_library/art_library.json`), when it is all of what was asked for: "a cat" or "draw me a kitty", but not "a cat on a boat". Asking again within half an hour means another one, so the AI draws it. The schedule shows such a drawing once for each topic.
 2. **What is left** of an earlier answer about the same topic, on the same day. A paid answer brings up to three pictures, so "another one" is mostly free and immediate. Results made from readings of the home are never kept.
-3. **A paid request**, when today's limit allows it. The typed topic goes through OpenAI's moderation (free) before, and it reaches the model as data in its own role, never among the instructions. The answer has to follow a JSON schema. Each row must have 22 of the letters. When nothing in it can be used, the app asks once more and says what was wrong, if the rest of the 5 cents covers it.
+3. **A paid request**, when today's limit allows it. The typed topic goes through OpenAI's moderation (free) before, and it reaches the model as data in its own role, never among the instructions. The answer has to follow a JSON schema. The app takes a picture only when it has six rows of 22 of the letters, uses at least four rows, and is not one color or mere stripes (a flag may be). When nothing in it can be used, the app asks once more and says what was wrong, if the rest of the 5 cents covers it.
 
 Two requests for the same topic never pay at the same time: the second waits, and mostly finds something left of the first answer.
 
@@ -33,6 +33,10 @@ Nothing stands in for a result that did not come. The request ends with one of t
 | `busy` | Two other requests are under way |
 
 A request takes 70 seconds at most. AppDaemon goes on working meanwhile, because the calls run in a worker thread.
+
+### When OpenAI refuses the model
+
+If OpenAI answers 400, 403 or 404 (it does not know the model, or does not take the schema or another parameter), the same request goes on with `ai_fallback_conf`: the model from before, asked for plain JSON with the schema in words, both to draw and to look at the pictures. The log has one `ERROR` line for it, "The AI refuses ...". The refusal is free, and the 5 cents hold for the fallback too. The next request tries the chosen model again, so nothing has to be reset once the setting is right. Without `ai_fallback_conf`, such a request ends with `down`. A wrong key (401) and too many requests (429) end with `down` as well, because they would stop both models.
 
 ### Who can ask
 
@@ -99,6 +103,7 @@ None. The controller provisions all shared entities.
 | `module` | Yes | — | `vestaboard_apps.automations.ai_art_generator.ai_art_generator_app` |
 | `class` | Yes | — | `AiArtGeneratorApp` |
 | `ai_provider_conf` | Yes | — | AI provider capability bundle config. `simple_text` draws, `multimodal` looks at the pictures. Its OpenAI key also serves moderation |
+| `ai_fallback_conf` | No | — | The same two capabilities with a model that is known to work, for a request that OpenAI refuses. See [When OpenAI refuses the model](#when-openai-refuses-the-model) |
 | `art_prompt_bundles_path` | No | — | Absolute path to a YAML file containing art prompt bundles. The file is re-read on every fire (no caching). If omitted or the file is missing, only saved ideas are used, and without those the model chooses |
 | `ai_state_path` | No | — | JSON file for the saved ideas, the latest results for each topic, and today's count. Without it they are lost at a restart. A file that cannot be read is never written over |
 | `ai_spending_path` | No | — | JSON file for the dollars spent today. Name the same file in both AI apps. Without it each app counts alone and forgets at a restart. A damaged file ends the day for the AI |
@@ -158,6 +163,9 @@ art_generated_by_ai:
   ai_provider_conf:
     simple_text: openai-board-pictures
     multimodal: openai-board-pictures
+  ai_fallback_conf:
+    simple_text: openai-default
+    multimodal: openai-default
   art_prompt_bundles_path: /media/vestaboard/art-prompt-bundles.yaml
   ai_state_path: /media/vestaboard/ai-pictures.json
   ai_spending_path: /media/vestaboard/ai-spending.json
@@ -171,7 +179,7 @@ art_generated_by_ai:
 
 ## Choosing the model
 
-`appdaemon/tests/integration-tests/test_vestaboard_ai_comparison.py` asks several models for the same twelve messages and pictures, and writes one page with the results, cost and time side by side. It is paid, so it is off unless `RUN_VESTABOARD_AI_COMPARISON=1`, and it stops at a dollar limit. The bundles were chosen from published prices. The comparison has not been run yet.
+`appdaemon/tests/integration-tests/vestaboard_ai_comparison.py` asks several models for the same twelve messages and pictures, and writes one page with the results side by side, how many of them were usable, the cost and the time. It is paid, so it is off unless `RUN_VESTABOARD_AI_COMPARISON=1`, and it stops at a dollar limit. The bundles were chosen from published prices. The comparison has not been run yet.
 
 ## Upstream/downstream dependencies
 

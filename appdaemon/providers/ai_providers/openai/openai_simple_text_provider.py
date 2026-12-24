@@ -45,6 +45,7 @@ class OpenAISimpleTextProvider(SimpleTextProvider):
         instructions: str,
         expected_keys: Optional[list[str]] = None,
         response_schema: Optional[Dict[str, Any]] = None,
+        strict: bool = True,
     ) -> Dict[str, Any]:
         if not str(instructions or "").strip():
             raise ExternalDataGenError("instructions is required")
@@ -79,14 +80,17 @@ class OpenAISimpleTextProvider(SimpleTextProvider):
         }
         if response_schema:
             prompt = instructions.strip()
+            if not strict:
+                prompt += f"\n\nAnswer with one JSON object that follows this JSON schema:\n{json.dumps(response_schema)}"
             body["messages"] = [
                 {"role": "system", "content": prompt},
                 {"role": "user", "content": str(input_text or "")},
             ]
-            body["response_format"] = {
-                "type": "json_schema",
-                "json_schema": {"name": "answer", "strict": True, "schema": response_schema},
-            }
+            if strict:
+                body["response_format"] = {
+                    "type": "json_schema",
+                    "json_schema": {"name": "answer", "strict": True, "schema": response_schema},
+                }
         if self._config.reasoning_effort:
             body["reasoning_effort"] = self._config.reasoning_effort
         if self._config.user:

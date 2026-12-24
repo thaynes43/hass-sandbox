@@ -112,17 +112,29 @@ def instructions(drawings: list[dict]) -> str:
     return INSTRUCTIONS.format(**{name: rows[name] for name in ("duck", "rocket", "frog", "boat")})
 
 
-def _problem(rows: Any) -> str:
-    try:
-        grid = tiles_to_grid(rows)
-    except ValueError as exc:
-        return str(exc)
+def _striped(grid: list[list[int]]) -> bool:
+    """Whether the colored part is nothing but stripes, level, upright or slanting, or a checkerboard."""
+    rows = [row for row in grid if any(row)]
+    used = [column for column in zip(*rows) if any(column)]
+    if all(len(set(row)) == 1 for row in zip(*used)):
+        return True
+    pairs = list(zip(rows, rows[1:]))
+    return any(
+        all(upper[c] == lower[c + shift] for upper, lower in pairs for c in range(COLS) if 0 <= c + shift < COLS)
+        for shift in range(-3, 4)
+    )
+
+
+def problem_of(grid: list[list[int]], title: str = "") -> str:
+    """Why a grid of the right size and codes is no picture, or ""."""
     cells = [cell for row in grid for cell in row]
     colored = sum(1 for cell in cells if cell)
     if colored < 12 or sum(1 for row in grid if any(row)) < 4:
         return "too small: use at least 4 rows"
     if len(set(cells)) == 1:
         return "one color all over"
+    if _striped(grid) and "flag" not in title.lower():
+        return "only stripes or a pattern: draw the shape of the thing"
     return ""
 
 
@@ -134,14 +146,17 @@ def read_answer(answer: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]
     for number, picture in enumerate(pictures if isinstance(pictures, list) else [], 1):
         if not isinstance(picture, dict):
             continue
-        problem = _problem(picture.get("rows"))
+        title = " ".join(str(picture.get("title") or "").split())[:80]
+        try:
+            grid = tiles_to_grid(picture.get("rows"))
+            problem = problem_of(grid, title)
+        except ValueError as exc:
+            problem = str(exc)
         if problem:
             problems.append(f"Picture {number}: {problem}.")
             continue
-        grid = tiles_to_grid(picture["rows"])
         if any(grid == other["characters"] for other in good):
             continue
-        title = " ".join(str(picture.get("title") or "").split())[:80]
         good.append({"characters": grid, "title": title})
     return good, problems
 

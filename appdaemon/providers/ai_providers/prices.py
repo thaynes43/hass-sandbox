@@ -11,6 +11,7 @@ DOLLARS_PER_MILLION: dict[str, tuple[float, float]] = {
     "gpt-6.2-sol": (2.0, 10.0),
     "gpt-6.1-terra": (1.0, 5.0),
     "gpt-6-luna": (0.10, 0.50),
+    "gpt-5.2": (1.75, 14.0),
 }
 
 

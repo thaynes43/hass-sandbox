@@ -213,22 +213,27 @@ class AiArtGeneratorApp(hass.Hass, AiMaker):
 
     def dollars_after(self) -> float:
         try:
-            into, out = price(str(self._judge_config().model))
+            into, out = price(str(self._judge_config(self._settings).model))
         except ValueError:  # nobody is set up to look, so the first picture is used
             return 0.0
         return self._JUDGE_QUESTION_TOKENS * into + self._JUDGE_TOKENS * out
 
-    def _judge_config(self) -> Any:
+    @staticmethod
+    def _judge_config(settings: dict[str, Any]) -> Any:
         from providers.ai_providers.registry import multimodal_text_config_from_appdaemon_args
 
-        return multimodal_text_config_from_appdaemon_args(self._settings)
+        return multimodal_text_config_from_appdaemon_args(settings)
 
     async def best_first(self, topic: str, results: list[dict], left_s: float, bill: Bill) -> list[dict]:
         """The pictures as an AI ranks them that sees them the way the family will."""
         if len(results) < 2 or left_s < 3:
             return results
         try:
-            verdict = await self.run_in_executor(self._judge, topic, results, left_s, bill)
+            verdict = await self.run_in_executor(
+                self._or_the_old_way,
+                lambda settings, seconds, strict: self._judge(settings, topic, results, seconds, bill),
+                left_s, bill,
+            )
         except (ExternalDataGenError, ValueError) as exc:
             self.log(f"Nobody judged the pictures for {topic!r}, so the first one is used: {exc}", level="WARNING")
             return results
@@ -236,10 +241,14 @@ class AiArtGeneratorApp(hass.Hass, AiMaker):
         self.log(f"Pictures for {topic!r}, best first: {[picture['title'] for picture in ranked]}", level="INFO")
         return ranked
 
-    def _judge(self, topic: str, pictures: list[dict], left_s: float, bill: Bill) -> dict[str, Any]:
+    def _judge(
+        self, settings: dict[str, Any], topic: str, pictures: list[dict], left_s: float, bill: Bill
+    ) -> dict[str, Any]:
         from providers.ai_providers.registry import build_multimodal_text_provider
 
-        cfg = self._judge_config()
+        cfg = self._judge_config(settings)
+        if bill.room(str(cfg.model), self._JUDGE_QUESTION_TOKENS) < self._JUDGE_TOKENS:
+            raise ValueError(f"{cfg.model} can cost more than what is left of ${bill.most:.2f}")
         provider = build_multimodal_text_provider(
             replace(cfg, timeout_s=min(cfg.timeout_s or 60.0, left_s), max_output_tokens=self._JUDGE_TOKENS)
         )

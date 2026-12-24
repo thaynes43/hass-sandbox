@@ -477,6 +477,7 @@ class VestaboardConfigurationApp(hass.Hass):
             "ttl_minutes": payload.get("ttl_minutes"),
             "should_expire": payload.get("should_expire", False),
             "respect_ttl": False,
+            "own_time": payload.get("own_time") is True,
         }
         template = payload.get("template") or None
         if template is not None:
@@ -507,6 +508,7 @@ class VestaboardConfigurationApp(hass.Hass):
             "ttl_minutes": payload.get("ttl_minutes"),
             "respect_ttl": payload.get("respect_ttl", False),
             "should_expire": True,
+            "own_time": payload.get("own_time") is True,
         }
         if frame.template is not None:
             ctrl_payload["template"] = frame.template

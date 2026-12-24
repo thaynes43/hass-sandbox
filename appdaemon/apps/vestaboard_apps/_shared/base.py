@@ -84,7 +84,6 @@ class VestaboardAutomation:
         Call this from ``initialize()``.
         """
         self._event_handles = []
-        self._preview_overrides = None
 
         # Listen for controller→automation events (shared event names, filter by automation_id)
         handle = self.listen_event(self._on_config_event, "vb_auto_config")

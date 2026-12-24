@@ -58,6 +58,10 @@ class _NoRoom(Exception):
     """What is left of the request's money does not cover another answer."""
 
 
+#: Whoever asks for this wants no picture of a surprise. The AI may choose.
+_SURPRISES = {idea_id(words) for words in ("a surprise", "AI surprise", "surprise", "surprise me")}
+
+
 class AiMaker(VestaboardAutomation):
     #: "message" or "picture": how the controller and the panel call what this app makes.
     kind: str = ""
@@ -114,7 +118,7 @@ class AiMaker(VestaboardAutomation):
         """The topics of the app's own list, each with the entities it is about."""
         return []
 
-    #: The topic when nobody named one and there is no list.
+    #: The topic when nobody named one and there is no list, and for "AI surprise".
     any_topic: str = ""
 
     # -------------------------------------------------------------- lifecycle
@@ -332,6 +336,10 @@ class AiMaker(VestaboardAutomation):
         bill = Bill(self.REQUEST_DOLLARS)
         try:
             return await self._rounds(topic, data, by_itself, stopped, ends, bill)
+        except asyncio.CancelledError:
+            # AppDaemon restarts or reloads the app. A paid call goes on without it, so all of it stays spent.
+            bill.spent = self.REQUEST_DOLLARS
+            raise
         finally:
             self._spending.settle(day, self.REQUEST_DOLLARS, bill.spent)
             self.log(
@@ -345,6 +353,8 @@ class AiMaker(VestaboardAutomation):
     ) -> list[dict]:
         limit = self._limit(by_itself)
         recent = self._store.recent(topic)
+        if idea_id(topic) in _SURPRISES:
+            topic = self.any_topic
         good: list[dict] = []
         problems: list[str] = []
         for number in (1, 2):
@@ -394,13 +404,48 @@ class AiMaker(VestaboardAutomation):
 
     def _ask(self, question: str, left_s: float, bill: Bill) -> dict[str, Any]:
         """One paid answer. Runs in a worker thread, because it takes seconds."""
+        return self._or_the_old_way(
+            lambda settings, seconds, strict: self._ask_for_results(settings, question, seconds, bill, strict),
+            left_s, bill,
+        )
+
+    def _or_the_old_way(
+        self, ask: Callable[[dict[str, Any], float, bool], dict[str, Any]], left_s: float, bill: Bill
+    ) -> dict[str, Any]:
+        """``ask(settings, seconds, strict)``, and once more with ``ai_fallback_conf`` when the AI refuses that.
+
+        So a model or a parameter that OpenAI does not take leaves neither the schedules nor the
+        family without AI. A refusal costs nothing. After it the rest of the request goes the old
+        way at once. A wrong key (401) or too many requests (429) would stop the old model too.
+        """
+        ends = time.monotonic() + left_s
+        old = self._settings.get("ai_fallback_conf")
+        if not bill.refused:
+            try:
+                return ask(self._settings, left_s, True)
+            except ExternalDataGenError as exc:
+                if exc.status not in (400, 403, 404) or not old:
+                    raise
+                bill.refused = True
+                self.log(
+                    f"The AI refuses {self._settings['ai_provider_conf']}, so this {self.kind} is made with the "
+                    f"fallback {old}. Every request does this until the setting is right. {str(exc)[:300]}",
+                    level="ERROR",
+                )
+        return ask({**self._settings, "ai_provider_conf": old}, max(1.0, ends - time.monotonic()), False)
+
+    def _ask_for_results(
+        self, settings: dict[str, Any], question: str, left_s: float, bill: Bill, strict: bool
+    ) -> dict[str, Any]:
         from providers.ai_providers.registry import build_simple_text_provider, simple_text_config_from_appdaemon_args
 
-        cfg = simple_text_config_from_appdaemon_args(self._settings)
+        cfg = simple_text_config_from_appdaemon_args(settings)
         instructions = self.instructions()
         # A token has about four letters, so this is on the safe side.
         tokens = (len(instructions) + len(json.dumps(self.schema)) + len(question)) // 2
-        room = min(cfg.max_output_tokens or 8000, bill.room(str(cfg.model), tokens, self.dollars_after()))
+        # The fallback costs more, so nothing is set aside there, and what comes after has to see what is left.
+        aside = self.dollars_after() if strict else 0.0
+        room = min(cfg.max_output_tokens or 8000, bill.room(str(cfg.model), tokens, aside))
         if room < self._LEAST_TOKENS:
             raise _NoRoom(f"{cfg.model} can cost more than what is left of ${bill.most:.2f}")
         provider = build_simple_text_provider(
@@ -409,7 +454,7 @@ class AiMaker(VestaboardAutomation):
         return self._billed(
             bill, str(cfg.model), tokens, room,
             lambda: provider.generate_from_text(
-                input_text=question, instructions=instructions, response_schema=self.schema
+                input_text=question, instructions=instructions, response_schema=self.schema, strict=strict
             ),
         )
 

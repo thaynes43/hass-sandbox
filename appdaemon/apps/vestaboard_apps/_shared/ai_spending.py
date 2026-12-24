@@ -21,6 +21,7 @@ class Bill:
     def __init__(self, most: float) -> None:
         self.most = most
         self.spent = 0.0
+        self.refused = False  # the AI took the chosen model or the way it is asked for a mistake
 
     def room(self, model: str, question_tokens: int, aside: float = 0.0) -> int:
         """How many tokens an answer may have, so that its worst case still fits. *aside* is kept for later."""
