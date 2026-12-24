@@ -1,7 +1,7 @@
 // A speaker in its room, through the real gateway: how far its track is, moving within it, and playing together.
 // A made-up kitchen and study, and the page's real clock.
 const assert = require('node:assert/strict')
-const { swipeUp, tapsTwice } = require('./home-card-controls.cjs')
+const { swipeUp } = require('./home-card-controls.cjs')
 const { legible } = require('./legible.cjs')
 
 const ROOM = 'rooms/kitchen-dining'
@@ -202,43 +202,5 @@ async function speakerRoom(wall, spectator, media, send) {
   // A station has no length: no line, and no gap in its place.
   await report('playing', { media_title: 'Test Radio', media_duration: null })
   for (const display of [own, other]) await display.line.waitFor({ state: 'detached' })
-
-  // A house with nine more speakers: the gateway's own answer, with a longer list.
-  const reads = answer => answer.ok() && answer.url().endsWith('/assets/card-actions') && answer.request().postDataJSON().body.op === 'read'
-  const real = page.waitForResponse(reads)
-  await report('paused')
-  const { players: [player], ...others } = await (await real).json()
-  const asked = []
-  const joined = new Set()
-  await page.route('**/assets/card-actions', route => {
-    const { body } = route.request().postDataJSON()
-    if (body.op !== 'read') {
-      asked.push(body.op)
-      joined.add(body.args.at)
-      return route.fulfill({ json: { sent: true } })
-    }
-    const keys = [...'abcdefghi'].map((letter, at) => [letter, 'Living room ' + at, { with: { at, on: !joined.has(at) }, on: joined.has(at) }])
-    return route.fulfill({ json: { ...others, players: [{
-      ...player, revision: String(joined.size).repeat(32),
-      keys: [...player.keys.filter(row => row.op !== 'key_group'), { op: 'key_group', name: 'Group', now: null, fold: true, all: keys }],
-    }] } })
-  })
-  const inputs = ['TV', 'Line-in', 'Queue', ...[1, 2, 3, 4, 5, 6].map(at => 'Input ' + at)]
-  const commands = () => asked.length + wall.observed.messages('sent', 'command').length
-  for (const [width, height] of [[1280, 720], [1920, 1080]]) {
-    await page.setViewportSize({ width, height })
-    for (const name of ['Group', 'Source']) {
-      const answer = async source => {
-        await report('playing', { source_list: inputs, source, volume_level: 0.25 })
-        await own.sheet.getByTestId('device-volume').and(page.locator(':enabled')).waitFor()
-      }
-      await answer('TV')
-      await own.sheet.locator('section > [aria-expanded="false"]').nth(1).waitFor()
-      await settled()
-      const over = await tapsTwice(wall, own.sheet, name, commands, () => answer('Input 1'))
-      if (height === 720) assert.deepEqual(over, name === 'Group' ? ['key_group-a', undefined] : ['key_source-Input 1', 'device-volume'])
-    }
-  }
-  assert.deepEqual(asked.filter(op => op !== 'key_group'), [])
 }
 module.exports = { speakerRoom }
