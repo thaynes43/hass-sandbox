@@ -101,7 +101,16 @@ test('Theme, Diagnostics, Arrange, the chime and the Stop button may not need a 
     assert.throws(() => check(true), new RegExp(source.replace('.', '\\.') + ' needs the file "sheet"'))
     manifest[source].imports = imports
   }
-  // The timers' file may stand under the name of its group. It may need a sheet no more than before.
+  // A module may stand in the file of its group. That file may need a sheet no more than one of its own.
+  const [theme, ...grouped] = views
+  for (const source of grouped) delete manifest[source]
+  assert.deepEqual(check(true), [...views, ...ring])
+  manifest.common.imports.push('sheet')
+  assert.throws(() => check(false), /Theme\.svelte needs the file "sheet"/)
+  manifest[theme].imports = ['home']
+  assert.throws(() => check(false), /Diagnostics\.svelte needs the file "sheet"/)
+  manifest[theme].imports = ['home', 'common']
+  manifest.common.imports.pop()
   const { [ring[0]]: alarm } = manifest
   delete manifest[ring[0]]
   manifest.timers = { ...alarm, name: 'timers' }
@@ -110,6 +119,7 @@ test('Theme, Diagnostics, Arrange, the chime and the Stop button may not need a 
   assert.throws(() => check(true), /TimerAlarm\.svelte needs the file "sheet"/)
   manifest.timers.imports = ['common']
   // A sheet reached through a shared file stops them all the same.
+  for (const source of views) manifest[source] = { file: 'assets/view.js', name: 'View', imports: ['home', 'common'] }
   manifest.common.imports.push('sheet')
   assert.throws(() => check(false), /needs the file "sheet"/)
 })

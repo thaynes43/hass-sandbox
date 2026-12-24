@@ -190,7 +190,7 @@ export function templatesTogether(code: string, drawsHome: boolean): string {
 // Compress Home together, then the views that open over it. A file of its own
 // for every sheet costs each one a fresh gzip window, an import list and more
 // requests on its first tap, so what is used together shares a file. Rolldown keeps
-// everything not named here apart: rooms, Diagnostics, Theme and the countdown editor. A module goes to the
+// everything not named here apart, as it does the rooms. A module goes to the
 // first group that claims it, together with whatever it imports that no group before
 // it holds. So the parts that several groups use must stand first.
 const views = (names: string) => new RegExp(`/src/views/(${names})[^/]*\\.svelte$`)
@@ -201,16 +201,19 @@ const styles = (names: string) => new RegExp(`/src/views/(${names})\\w*\\.svelte
 const fields = /\/svelte\/src\/internal\/client\/dom\/elements\/bindings\/(input|select)\.js$/
 export const chunkGroups = [
   { name: 'panel-initial', priority: 4, tags: ['$initial' as const], test: (id: string) => !fields.test(id), includeDependenciesRecursively: false },
-  // Small parts that Theme and Diagnostics share with the sheets, and how cards change places, for
-  // the Arrange button and the reset in Diagnostics. Those must keep working when a sheet cannot
-  // load. This stands before every other group with a component: Svelte's index names the form
-  // fields too, so the first component would take them along.
-  { name: 'common', priority: 3, test: new RegExp(`${fields.source}|/src/(core/(theme-choices|layout-change)\\.ts|shell/arrange\\.ts|views/(Facts|ArrangeBar)\\.svelte)$`) },
+  // Theme and Diagnostics name the palettes. Theme itself is a file of its own, because a display with
+  // a dressed palette loads it, with the dresses' styles, as soon as it starts,
+  // and must not bring all that the first touch needs. So the names stand before that file.
+  { name: 'theme-names', priority: 3, test: /\/src\/core\/theme-choices\.ts$/ },
+  // What a display needs before any sheet, and with every one of them: what a press on Home does
+  // (it sends and follows the finger, and waits for the first touch), how cards change places,
+  // Diagnostics and the launch of Music Assistant. All of it must keep working when a sheet
+  // cannot load. This stands before every other group with a component: Svelte's index names the
+  // form fields too, so the first component would take them along.
+  { name: 'common', priority: 3, test: new RegExp(`${fields.source}|/src/(core/(layout-change|card-actions|timer-(send|actions)|notice-(share|tile)|music-(home|sheet|volume))\\.ts|shell/arrange\\.ts|views/(Facts|ArrangeBar|Diagnostics|MusicAssistant)\\.svelte)$`) },
   // What Home loads by itself once a timer runs, with the sound of a ring. It counts as Home.
   // The Timers sheet draws some of the same parts, so it takes this file along.
   { name: 'timers', priority: 3, test: /\/src\/(core\/timer-(facts|chime)\.ts|views\/(device-press\.ts|TimerAlarm.*\.svelte))$/ },
-  // What a press on Home does: it sends and follows the finger. It waits for the first touch.
-  { name: 'acts', priority: 3, test: /\/src\/core\/(card-actions|timer-(send|actions)|notice-(share|tile)|music-(home|sheet|volume))\.ts$/ },
   // The styles of the views in two files, because one tap may load 15,000 bytes of them: apart
   // they are many small ones, which compress worse. Those of Calendar, Schedule and Lunch are with
   // the rooms' and not in a third file, which would take 1,000 bytes more in the package.
@@ -221,9 +224,10 @@ export const chunkGroups = [
   // The sheet itself, and whatever else two or more views use.
   { name: 'sheet', priority: 2, minShareCount: 2 },
   { name: 'day', priority: 1, test: views('Calendar|School|Lunch') },
-  { name: 'status', priority: 1, test: views('(Weather|Climate|Health|Notice|Access|Timer|Countdown)Detail') },
+  { name: 'status', priority: 1, test: views('(Weather|Climate|Health|Notice|Access)Detail') },
   { name: 'media', priority: 1, test: views('NowPlaying|Movie|Camera|PhotoSettings') },
-  { name: 'board', priority: 1, test: views('Board(Detail|Studio)') },
+  // The Board, and the timers with their editor. The sheets of the status group leave the editor no room in one tap.
+  { name: 'board', priority: 1, test: views('Board(Detail|Studio)|(Timer|Countdown)(Detail|Editor)') },
 ]
 
 /** Specializes the production browser bundle for a mounted SPA that never hydrates server markup. */
@@ -334,9 +338,8 @@ export default defineConfig(({ mode, command }) => {
           minify: true,
           // Imports and the preload table repeat these URLs across the lazy
           // views. Keep the content hash and use the manifest for source names.
-          // The browser fault test intercepts Diagnostics by its public name.
           // The server only knows names that end in a hash of eight characters (`_ASSET` in serve.py).
-          chunkFileNames: chunk => chunk.name === 'Diagnostics' ? 'assets/[name]-[hash].js' : 'assets/c-[hash].js',
+          chunkFileNames: 'assets/c-[hash].js',
           assetFileNames: ({ names: [name = ''] }) => name.endsWith('.css') && name !== 'index.css' ? 'assets/c-[hash].css' : 'assets/[name]-[hash][extname]',
         },
       },

@@ -442,7 +442,7 @@ async function checkDress({ origin, page, id, home, faults }) {
 
 // A room sits above Home. Its items and Theme are separate layers.
 // Re-selecting a destination may leave the hash unchanged, so exercise real taps.
-async function checkDismissal({ page, id, home, slugs, snapshots, sockets, requests }) {
+async function checkDismissal({ ctx, origin, page, id, home, slugs, snapshots, sockets, requests }) {
   const top = id('nav-home')
   const detail = id('detail')
   const hidden = { state: 'hidden' }
@@ -555,47 +555,64 @@ async function checkDismissal({ page, id, home, slugs, snapshots, sockets, reque
   await escape()
   await home()
 
-  // Inject one render failure into the test response. Production has no fault
-  // drill or switch; the real lazy route still exercises its error boundary.
+  // The first touch has brought Diagnostics, so it opens even when nothing more can load.
   const scripts = () => requests.filter((url) => new URL(url).pathname.endsWith('.js')).length
   const loaded = scripts()
-  let injected = false
-  await page.route(/\/assets\/Diagnostics-[^/]+\.js(?:\?.*)?$/, async route => {
-    const response = await route.fetch()
-    const source = await response.text()
-    const exported = /export\s*\{\s*([\w$]+)\s+as\s+default\s*\}\s*;?\s*$/
-    assert.match(source, exported, 'Diagnostics has one default component export')
-    const body = source.replace(exported, (_, component) => `
-      let faultOnce = true;
-      function DiagnosticsBoundaryProbe(...args) {
-        if (faultOnce) { faultOnce = false; throw new Error('test-only render fault'); }
-        return ${component}(...args);
-      }
-      export { DiagnosticsBoundaryProbe as default };
-    `)
-    injected = true
-    await route.fulfill({ response, body })
-  }, { times: 1 })
   await id('nav-diagnostics').tap()
-  const fault = page.locator('[data-slot="diagnostics"][data-state="faulted"]')
-  await fault.waitFor()
-  assert.equal(injected, true)
-  assert.equal(await page.locator('.home-layer .group').count(), 0)
-  assert.equal(scripts(), loaded + 1)
-  assert.doesNotMatch(await fault.innerText(), /test-only render fault/)
-  assert.equal(await id('nav-home').isVisible(), true)
-  await fault.getByRole('button', { name: 'Try again' }).tap()
   await id('panel-diagnostics').waitFor()
   assert.equal(await id('seed-fault').count(), 0)
   assert.equal(await id('fault-drill').count(), 0)
-  const facts = id('panel-diagnostics').locator('dl')
-  assert.match(await facts.innerText(), /Commands\s+(?:None\. Read-only build\.|Display and view grants required\. None in Diagnostics\.)/)
-  assert.match(await facts.innerText(), /Module faults\s+1\b/)
+  await checkFault(ctx, origin)
   await id('reset-layout').waitFor()
   await top.tap()
   await home()
-  assert.equal(scripts(), loaded + 1)
+  assert.equal(scripts(), loaded)
   assert.equal(sockets.length, initial)
+}
+
+// Inject one render failure into the test response. Production has no fault
+// drill or switch; the real lazy route still exercises its error boundary. The page
+// is a fresh one, because the file that holds Diagnostics comes with the first touch.
+async function checkFault(ctx, origin) {
+  const page = await ctx.newPage()
+  page.setDefaultTimeout(8500)
+  const id = (name) => page.getByTestId(name)
+  let injected = 0
+  await page.route('**/assets/*.js', async route => {
+    const response = await route.fetch()
+    const source = await response.text()
+    // The markup of Diagnostics, which its component asks for first when it renders.
+    const markup = /([\w$]+)=([\w$]+\(`[^`]*data-testid="panel-diagnostics"[^`]*`(?:,\d+)?\))/
+    if (!source.includes('data-testid="panel-diagnostics"')) return route.fulfill({ response, body: source })
+    assert.match(source, markup, 'Diagnostics has one template of its own')
+    const body = source.replace(markup, (_, name, made) => `${name}=(build => {
+      let faultOnce = true;
+      return () => {
+        if (faultOnce) { faultOnce = false; throw new Error('test-only render fault'); }
+        return build();
+      };
+    })(${made})`)
+    injected += 1
+    await route.fulfill({ response, body })
+  })
+  await page.goto(origin + '/')
+  await id('group-weather').waitFor()
+  let asked = 0
+  await id('nav-diagnostics').tap()
+  const fault = page.locator('[data-slot="diagnostics"][data-state="faulted"]')
+  await fault.waitFor()
+  assert.equal(injected, 1)
+  assert.equal(await page.locator('.home-layer .group').count(), 0)
+  assert.doesNotMatch(await fault.innerText(), /test-only render fault/)
+  assert.equal(await id('nav-home').isVisible(), true)
+  page.on('request', request => { if (new URL(request.url()).pathname.endsWith('.js')) asked += 1 })
+  await fault.getByRole('button', { name: 'Try again' }).tap()
+  await id('panel-diagnostics').waitFor()
+  assert.equal(asked, 0, 'trying again needs no file')
+  const facts = id('panel-diagnostics').locator('dl')
+  assert.match(await facts.innerText(), /Commands\s+(?:None\. Read-only build\.|Display and view grants required\. None in Diagnostics\.)/)
+  assert.match(await facts.innerText(), /Module faults\s+1\b/)
+  await page.close()
 }
 
 // Mouse events in a touch context do not exercise fine-pointer hover rules.
