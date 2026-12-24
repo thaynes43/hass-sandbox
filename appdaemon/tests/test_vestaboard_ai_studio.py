@@ -59,7 +59,7 @@ class OpenAI:
         self.moderated: list[str] = []
         self.flag = flag
         self.gate: threading.Event | None = None
-        self.usage: dict | None = {"prompt_tokens": 1000, "completion_tokens": 1000}  # 0.6 cents with gpt-6.1-terra
+        self.usage: dict | None = {"prompt_tokens": 1000, "completion_tokens": 1000}  # 1.2 cents with gpt-6.2-sol
 
     def __call__(self, req, timeout=None):
         body = json.loads(req.data)
@@ -461,7 +461,7 @@ def spent(tmp_path: Path) -> float:
 def test_the_day_has_one_limit_in_money_for_both_apps_that_survives_a_restart(tmp_path):
     async def scenario(home: Home) -> None:
         with openai(words("One", "Two"), pictures(HERE)) as ai:
-            ai.usage = {"prompt_tokens": 1000, "completion_tokens": 1800}  # one cent
+            ai.usage = {"prompt_tokens": 1000, "completion_tokens": 800}  # one cent
             home.make("a joke", "r1")
             await home.done()
             home.make("a cat on a boat", "p1", "picture")
@@ -487,7 +487,7 @@ def test_the_day_has_one_limit_in_money_for_both_apps_that_survives_a_restart(tm
         with openai(words("Back again")):
             home.make("a poem", "r3")
             await home.done()
-        assert home.request("r3")["status"] == "ready" and spent(tmp_path) == pytest.approx(0.006)
+        assert home.request("r3")["status"] == "ready" and spent(tmp_path) == pytest.approx(0.012)
 
     play(tmp_path, scenario, daily_dollars=0.06)
     play(tmp_path, later, daily_dollars=0.06)
@@ -522,7 +522,7 @@ def test_what_is_left_of_an_answer_goes_on_working_when_the_money_is_spent(tmp_p
     play(tmp_path, scenario, daily_dollars=0.05)
 
 
-@pytest.mark.parametrize("first_answer, rounds", [(4000, 2), (6000, 1)])
+@pytest.mark.parametrize("first_answer, rounds", [(1000, 2), (1500, 1)])
 def test_a_second_round_runs_only_when_five_cents_cover_its_worst_case(tmp_path, first_answer, rounds):
     async def scenario(home: Home) -> None:
         with openai(pictures(["too short"] * 6), pictures(["too short"] * 6)) as ai:
@@ -533,7 +533,7 @@ def test_a_second_round_runs_only_when_five_cents_cover_its_worst_case(tmp_path,
         assert len(ai.asked) == rounds
         if rounds == 2:
             # Both questions, both answers and the look at the pictures, at their longest.
-            most = (2 * 1500 + first_answer * 5 + ai.asked[1]["max_completion_tokens"] * 5 + 3000 + 1000 * 5) / 1e6
+            most = (2 * 1500 * 2 + first_answer * 10 + ai.asked[1]["max_completion_tokens"] * 10 + 3000 + 1000 * 5) / 1e6
             assert 0.04 < most <= 0.05
             assert ai.asked[0]["max_completion_tokens"] > ai.asked[1]["max_completion_tokens"] >= 2500
 
@@ -576,13 +576,13 @@ def test_two_at_once_cannot_pass_the_limit_in_money(tmp_path):
             assert both() == ["failed", "working"] and spent(tmp_path) == 0.05
             ai.gate.set()
             await home.done()
-        assert len(ai.asked) == 1 and spent(tmp_path) == pytest.approx(0.006)
+        assert len(ai.asked) == 1 and spent(tmp_path) == pytest.approx(0.012)
 
     play(tmp_path, scenario, daily_dollars=0.09)
 
 
 @pytest.mark.parametrize("answer, dollars", [
-    (urllib.error.HTTPError("u", 429, "slow down", {}, io.BytesIO(b"")), 0), (TimeoutError(), 0.0118)])
+    (urllib.error.HTTPError("u", 429, "slow down", {}, io.BytesIO(b"")), 0), (TimeoutError(), 0.0231)])
 def test_a_timeout_counts_as_the_most_it_can_cost_and_a_refusal_as_nothing(tmp_path, answer, dollars):
     async def scenario(home: Home) -> None:
         with openai(answer):
@@ -661,7 +661,7 @@ def test_a_refused_model_falls_back_on_the_old_one_and_says_so_in_the_log(tmp_pa
             await home.done()
         assert home.request("r1")["text"] == "ONE"
         new, old = ai.asked
-        assert (new["model"], new["response_format"]["type"]) == ("gpt-6.1-terra", "json_schema")
+        assert (new["model"], new["response_format"]["type"]) == ("gpt-6.2-sol", "json_schema")
         # What the old model took all along: its name, plain JSON, and no word about thinking.
         assert (old["model"], old["response_format"]) == ("gpt-5.2", {"type": "json_object"})
         assert "reasoning_effort" not in old
@@ -693,7 +693,7 @@ def test_after_a_refusal_the_rest_of_the_request_goes_the_old_way_at_once(tmp_pa
         with openai(refused(), pictures(HERE, SIDE), {"order": [2, 1], "clear": [1, 2]}) as ai:
             home.make("a horse", "p1", "picture")
             await home.done()
-        assert [asked["model"] for asked in ai.asked] == ["gpt-6.1-terra", "gpt-5.2", "gpt-5.2"]
+        assert [asked["model"] for asked in ai.asked] == ["gpt-6.2-sol", "gpt-5.2", "gpt-5.2"]
         assert home.request("p1", "picture")["title"] == "design 2"
         assert home.warnings().count("The AI refuses") == 1
 
@@ -705,7 +705,7 @@ def test_a_refused_look_at_the_pictures_falls_back_too(tmp_path):
         with openai(pictures(HERE, SIDE), refused(), {"order": [2, 1], "clear": [1, 2]}) as ai:
             home.make("a horse", "p1", "picture")
             await home.done()
-        assert [asked["model"] for asked in ai.asked] == ["gpt-6.1-terra", "gpt-6.1-terra", "gpt-5.2"]
+        assert [asked["model"] for asked in ai.asked] == ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-5.2"]
         assert home.request("p1", "picture")["title"] == "design 2"
 
     play(tmp_path, scenario)
@@ -837,7 +837,7 @@ def test_nobody_lifts_a_limit_or_changes_the_model_from_the_card(tmp_path):
         with openai(words("One")) as ai:
             home.make("a joke", "r1")
             await home.done()
-        assert ai.asked[0]["model"] == "gpt-6.1-terra"
+        assert ai.asked[0]["model"] == "gpt-6.2-sol"
         assert home.studio()["left"] == 59 and home.words._daily_dollars() == 1.5
 
     play(tmp_path, scenario)

@@ -53,7 +53,7 @@ def test_openai_gets_the_schema_the_effort_and_two_roles():
     asked, result = _ask("openai-board-words", OPENAI, response_schema=SCHEMA)
     assert asked["messages"] == [{"role": "system", "content": "rules"}, {"role": "user", "content": "typed"}]
     assert asked["response_format"] == {"type": "json_schema", "json_schema": {"name": "answer", "strict": True, "schema": SCHEMA}}
-    assert (asked["model"], asked["reasoning_effort"], asked["max_completion_tokens"]) == ("gpt-6.1-terra", "low", 2000)
+    assert (asked["model"], asked["reasoning_effort"], asked["max_completion_tokens"]) == ("gpt-6.2-sol", "low", 2000)
     assert result["a"] == "b" and result["_meta"]["response"]["usage"] == {"total_tokens": 9}
 
 

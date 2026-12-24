@@ -20,7 +20,7 @@ The allowed model set is enforced in [../provider_settings.py](../provider_setti
 
 ## Implemented Capabilities
 
-- Text to structured JSON via `/api/chat`
+- Text to structured JSON via `/api/chat`, with a JSON schema when the app gives one (`response_schema`)
 - Image plus text to structured JSON via `/api/chat`
 
 ## One request at a time per endpoint

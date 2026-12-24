@@ -158,8 +158,14 @@ art_generated_by_ai:
   ai_provider_conf:
     simple_text: openai-board-pictures
     multimodal: openai-board-pictures
+  ai_fallback_conf:  # when OpenAI refuses the model
+    simple_text: openai-default
+    multimodal: openai-default
   ai_state_path: /media/vestaboard/ai-pictures.json
   ai_spending_path: /media/vestaboard/ai-spending.json
+  daily_dollars: 1.5  # for both AI apps together
+  daily_limit: 30  # paid requests a day
+  daily_limit_by_itself: 8  # of these for the schedule
 
 message_generated_by_ai:
   module: vestaboard_apps.automations.ai_message_generator.ai_message_generator_app
@@ -167,8 +173,13 @@ message_generated_by_ai:
   disable: true
   ai_provider_conf:
     simple_text: openai-board-words
+  ai_fallback_conf:
+    simple_text: openai-default
   ai_state_path: /media/vestaboard/ai-messages.json
   ai_spending_path: /media/vestaboard/ai-spending.json
+  daily_dollars: 1.5
+  daily_limit: 60
+  daily_limit_by_itself: 10
 
 calendar_summary_family:
   module: vestaboard_apps.automations.calendar_summary.calendar_summary_app

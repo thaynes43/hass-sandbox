@@ -71,21 +71,21 @@ def run(service: OpenAI, candidates=TEXTS, **limits: float) -> tuple[dict, float
 def test_every_result_is_in_the_output_and_the_page_is_made_from_it(capsys):
     results, spent = run(OpenAI(), INSTALLED)
     output = capsys.readouterr().out
-    # 1,000 tokens in at $1 and 2,000 out at $5, for a million. A picture is looked at as well.
-    assert spent == pytest.approx((5 + 5 * 2) * 0.011)
+    # 1,000 tokens in at $2 and 2,000 out at $10, for a million. A picture is looked at as well, by a model for half of that.
+    assert spent == pytest.approx(10 * 0.022 + 5 * 0.011)
     assert len(results) == 10 and all(result.works for result in results.values())
     assert from_output(f"2026-12-24T00:00:00Z {output}") == results, "also with the time that a log puts before a line"
     half = output[: output.index("RESULT", output.index("RESULT") + 1)]
     assert len(from_output(half)) == 1, "a run that was stopped keeps what it had"
     text = page(from_output(output), WISHES)
-    assert text.count("HELLO") == 5 and text.count("data:image/png") == 10 and "2.20 ct" in text
+    assert text.count("HELLO") == 5 and text.count("data:image/png") == 10 and "3.30 ct" in text
     assert "not asked" not in text and "not asked" in page(from_output(half), WISHES)
 
 
 def test_it_starts_with_the_two_installed_models_and_asks_for_nothing_twice():
     ai = OpenAI()
     results, _ = run(ai)
-    assert ai.asked[:3] == [("message", "gpt-6.1-terra", "low"), ("picture", "gpt-6.1-terra", "medium"), ("look", "gpt-6.1-terra", "low")]
+    assert ai.asked[:3] == [("message", "gpt-6.2-sol", "low"), ("picture", "gpt-6.2-sol", "low"), ("look", "gpt-6.1-terra", "low")]
     assert len([asked for asked in ai.asked if asked[0] != "look"]) == len(results) == len(TEXTS) * 5
 
 
@@ -103,7 +103,7 @@ def test_a_refused_model_is_not_asked_again_and_the_others_go_on():
     ai = OpenAI(lambda kind, model, effort: refused(404) if model == "gpt-6-luna" else None)
     results, _ = run(ai)
     assert sum(1 for asked in ai.asked if asked[1] == "gpt-6-luna") == 1
-    assert sum(1 for kind, name, wish in results if name == "gpt-6.2-sol low" and kind == "message") == 5
+    assert sum(1 for kind, name, wish in results if name == "gpt-6.1-terra low" and kind == "message") == 5
     text = page(results, WISHES)
     assert "404 No" in text and text.count("<td>not asked") == 4
 
@@ -155,6 +155,19 @@ def test_the_limits_in_money_and_time():
     assert ai.asked == [] and spent == 0
     asked = {"message": len(MESSAGES), "picture": len(PICTURES)}
     assert sum(c.worst * asked[c.kind] for c in TEXTS) < 4, "the whole run fits, so nothing is left out"
+
+
+def test_a_check_asks_the_installed_model_for_six_pictures(monkeypatch, capsys, tmp_path):
+    monkeypatch.setenv("RUN_VESTABOARD_AI_COMPARISON", "1")
+    monkeypatch.setenv("VESTABOARD_AI_CHECK", "1")
+    ai = OpenAI()
+    with patch("urllib.request.urlopen", ai):
+        assert comparison.main([]) == 0
+    assert [asked[:2] for asked in ai.asked] == [("picture", "gpt-6.2-sol"), ("look", "gpt-6.1-terra")] * 6
+    (tmp_path / "run.log").write_text(capsys.readouterr().out)
+    assert comparison.main(["--page", str(tmp_path / "run.log"), str(tmp_path / "page.html")]) == 0
+    text = (tmp_path / "page.html").read_text()
+    assert "<b>6 of 6</b>" in text and "a giraffe" in text and "not asked" not in text and "Messages" not in text
 
 
 def test_it_runs_without_pytest_from_any_folder_and_only_when_asked_to(tmp_path):

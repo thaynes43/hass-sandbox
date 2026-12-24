@@ -14,6 +14,9 @@ of them does not work. A model that OpenAI refuses, or that fails three times in
 A wish is not sent when the worst case of what it can cost would pass VESTABOARD_AI_MAX_DOLLARS (default 4),
 so a run never costs more. After VESTABOARD_AI_MAX_SECONDS (default 1050) nothing new is sent.
 
+After a change of the instructions, VESTABOARD_AI_CHECK=1 asks only the installed model for the six pictures in
+CHECK, for about 5 cents.
+
 It needs the network, that key and Pillow (only for the candidate that reduces a photo-like image; it is
 left out without Pillow). It touches neither Home Assistant nor the board. It runs without pytest, because
 the image of AppDaemon has none. ``test_vestaboard_ai_comparison.py`` runs the same code against a
@@ -66,6 +69,8 @@ PICTURES = [
     "a horse", "a monster truck", "a princess", "pizza", "a T-rex eating a pizza", "a cupcake with a cherry", "a bear",
     "a guitar", "an elefant", "a snail", "a fire truck", "a soccer player",
 ]
+# What was hardest in the first run: long legs, a trunk, a person, a ladder.
+CHECK = ["a horse", "an elefant", "a giraffe", "a cow", "a soccer player", "a fire truck"]
 
 # Low, 1536x1024, with the prompt. developers.openai.com/api/docs/pricing, read 24 December 2026.
 IMAGE_MODEL, IMAGE_DOLLARS = "gpt-image-2.6-flare", 0.021
@@ -100,18 +105,18 @@ class Candidate:
 
 #: The two that are installed. They go first.
 INSTALLED = [
-    Candidate("message", "gpt-6.1-terra", "low", 2000),
-    Candidate("picture", "gpt-6.1-terra", "medium", 8000),
+    Candidate("message", "gpt-6.2-sol", "low", 2000),
+    Candidate("picture", "gpt-6.2-sol", "low", 5000),
 ]
 #: The slow ones first, so that the last one to end is not one that started late.
 CANDIDATES = [
     Candidate("picture", "gpt-6.1-terra", "high", 8000),
     Candidate("picture", "gpt-6.2-sol", "medium", 5000),
+    Candidate("picture", "gpt-6.1-terra", "medium", 8000),
     INSTALLED[1],
-    Candidate("picture", "gpt-6.2-sol", "low", 5000),
     Candidate("picture", "gpt-6.1-terra", "low", 8000),
+    Candidate("message", "gpt-6.1-terra", "low", 2000),
     INSTALLED[0],
-    Candidate("message", "gpt-6.2-sol", "low", 2000),
     Candidate("message", "gpt-6-luna", "low", 2000),
     Candidate("picture", IMAGE_MODEL),
 ]
@@ -413,13 +418,17 @@ WISHES = {"message": MESSAGES, "picture": PICTURES}
 
 def main(args: list[str]) -> int:
     if len(args) == 3 and args[0] == "--page":
-        Path(args[2]).write_text(page(from_output(Path(args[1]).read_text(encoding="utf-8")), WISHES), encoding="utf-8")
+        results = from_output(Path(args[1]).read_text(encoding="utf-8"))
+        wishes = {kind: list(dict.fromkeys(wish for each, _, wish in results if each == kind)) for kind in WISHES}
+        Path(args[2]).write_text(page(results, wishes), encoding="utf-8")
         return 0
     if os.environ.get("RUN_VESTABOARD_AI_COMPARISON") != "1":
         print("This is paid. Set RUN_VESTABOARD_AI_COMPARISON=1 to run it.")
         return 2
+    check = os.environ.get("VESTABOARD_AI_CHECK") == "1"
+    candidates, wishes = (INSTALLED[1:], {"picture": CHECK}) if check else (_chosen(), WISHES)
     results, _ = asyncio.run(compare(
-        _chosen(), WISHES, float(os.environ.get("VESTABOARD_AI_MAX_DOLLARS", "4")),
+        candidates, wishes, float(os.environ.get("VESTABOARD_AI_MAX_DOLLARS", "4")),
         float(os.environ.get("VESTABOARD_AI_MAX_SECONDS", "1050")),
     ))
     return 0 if len(results) > len(INSTALLED) else 1
