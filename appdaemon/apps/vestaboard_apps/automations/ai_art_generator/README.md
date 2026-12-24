@@ -179,7 +179,20 @@ art_generated_by_ai:
 
 ## Choosing the model
 
-`appdaemon/tests/integration-tests/vestaboard_ai_comparison.py` asks several models for the same twelve messages and pictures, and writes one page with the results side by side, how many of them were usable, the cost and the time. It is paid, so it is off unless `RUN_VESTABOARD_AI_COMPARISON=1`, and it stops at a dollar limit. The bundles were chosen from published prices. The comparison has not been run yet.
+`appdaemon/tests/integration-tests/vestaboard_ai_comparison.py` asks several models for the same twelve messages and pictures, and writes one page with the results side by side, how many of them were usable, the cost and the time. It is paid, so it is off unless `RUN_VESTABOARD_AI_COMPARISON=1`, and it stops at a dollar limit.
+
+It ran once, on 24 December 2026, with six models for twelve wishes. Every model drew something usable for every wish. "Known at once" is what the second look said.
+
+| Model | Cost of one | Usual time | Known at once |
+|---|---|---|---|
+| gpt-6.1-terra high | 1.58 cents | 42 s | 12 of 12 |
+| gpt-6.2-sol medium | 1.29 cents | 16 s | 11 of 11 |
+| gpt-6.1-terra medium | 0.94 cents | 24 s | 10 of 12 |
+| **gpt-6.2-sol low** (chosen) | 0.74 cents | 10 s | 12 of 12 |
+| gpt-6.1-terra low | 0.56 cents | 13 s | 10 of 12 |
+| gpt-image-2.6-flare, its image reduced to flaps | 2.10 cents | 4 s | not asked; pizza, horse and soccer player were hard to recognize |
+
+Tall animals are the weak spot of all of them: a horse looks like a dachshund, and an elephant has no clear trunk.
 
 ## Upstream/downstream dependencies
 

@@ -16,6 +16,7 @@ import urllib.error
 from contextlib import contextmanager
 from datetime import date, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -809,7 +810,8 @@ def test_the_app_gives_up_before_the_desk_does(tmp_path, monkeypatch, answer_s):
     """Also when the first answer is slow and has to be asked again. Every wait is cut to the time that is left."""
     assert ai_maker.AiMaker.BUDGET_S < ai_desk.WAIT_S
     clock, waits = [0.0], []
-    monkeypatch.setattr(ai_maker.time, "monotonic", lambda: clock[0])
+    # Only the app gets this clock. On ``time`` itself it would stop asyncio's clock too, and the test could hang.
+    monkeypatch.setattr(ai_maker, "time", SimpleNamespace(monotonic=lambda: clock[0]))
 
     async def scenario(home: Home) -> None:
         long = "word " * 40
@@ -827,7 +829,6 @@ def test_the_app_gives_up_before_the_desk_does(tmp_path, monkeypatch, answer_s):
         assert clock[0] <= ai_maker.AiMaker.BUDGET_S
         assert home.request("r1")["status"] in ("ready", "failed")
 
-    # asyncio has its own reference to the real clock, so only the app sees this one
     play(tmp_path, scenario)
     assert waits and all(wait <= 60 for wait in waits)
 
