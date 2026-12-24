@@ -31,6 +31,7 @@ from panel.runtime.tests.week_fixture import (
     PHOTO_FRAME,
     ZONE,
     calendar_events,
+    countdown_titles,
     forecast_event,
     install_week,
     lunch_schools,
@@ -747,6 +748,11 @@ async def main() -> None:
                             record["s"] = "NOW"
                             record["a"]["active_countdown"] = record["a"]["countdowns"][2]
                             change = {"s": "NOW", "a": {"active_countdown": record["a"]["active_countdown"]}}
+                        elif cmd == "week" and args[0] == "countdowns":
+                            key = "sensor.test_countdown"
+                            update = countdown_titles()
+                            records[key]["a"] = update
+                            change = {"a": update}
                         elif cmd == "week" and args[0] == "lunch_long":
                             key = "sensor.test_menu"
                             update = {"schools": lunch_schools(datetime.now(ZONE).date(), long=True)}

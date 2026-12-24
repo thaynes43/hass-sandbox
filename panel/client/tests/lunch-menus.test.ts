@@ -168,6 +168,7 @@ test('a school tab draws its month, disables months it does not hold and reads o
   const north = await drawn(MENUS, 'North')
   assert.match(north, /data-testid="lunch-previous-menu"[^>]*disabled/)
   assert.doesNotMatch(north, /data-testid="lunch-next-menu"[^>]*disabled/)
+  assert.match(north, /lunch-previous-menu.*lunch-next-menu.*lunch-month-menu/s, 'the name of a month, long or short, moves no arrow')
   assert.match(north, /data-testid="school-day-menu-2031-10-30"[^>]*aria-pressed="true"/)
   assert.match(words(north), /Thursday, October 30 North 1\. Rice &amp; beans/)
   assert.match(words(await drawn(MENUS, 'South')), /South Stale 1\. Salad/)

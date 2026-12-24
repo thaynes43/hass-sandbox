@@ -199,7 +199,8 @@
   .stage :global(.deck-view) { aspect-ratio: 460 / 269; border-radius: var(--inner); }
   .stage :global(.deck-slide) { container-type: size; grid-template: 100% / 100%; }
   .stage :global(.deck-slide > *) { grid-area: 1 / 1; }
-  .stage :global(.deck-bar) { gap: 8px; min-height: 56px; }
+  /* The arrows stand under a finger that taps on through the list: only the words beside them grow, and only downwards. */
+  .stage :global(.deck-bar) { align-items: start; gap: 8px; min-height: 56px; }
   .stage .grow > span { display: block; }
 
   .thumb {

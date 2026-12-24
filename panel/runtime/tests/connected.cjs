@@ -2252,6 +2252,7 @@ async function checkArtwork(display) {
   // warm the cache. Fourteen of twenty covers fit. Eight remain in view.
   const beforeLast = requests.length
   const kept = await src(cinema.locator('.film').nth(9).locator('img.art'))
+  const arrow = await next.boundingBox()
   await next.tap()
   await loadedShelf(20)
   await decoded(lastFilm)
@@ -2260,10 +2261,17 @@ async function checkArtwork(display) {
   const lastPage = artSince(beforeLast)
   assert.equal(lastPage.length, 6)
   assert.equal(new Set(lastPage).size, 6)
+  // At the end of the row the arrow stays under a finger that taps on, which would open the film below it. It goes with the finger.
+  await page.touchscreen.tap(arrow.x + arrow.width / 2, arrow.y + arrow.height / 2)
+  await stable()
+  assert.equal(await id('movie-back').count(), 0, 'a tap past the end chooses no film')
+  assert.equal(await next.isVisible(), true)
   await previous.tap()
   assert.equal(await cinema.evaluate(el => el.scrollLeft), 0)
   await decoded(firstFilm)
   await stable()
+  await sheet.getByRole('heading', { name: 'In theaters' }).tap()
+  assert.equal(await previous.isVisible(), false)
   await lastFilm.scrollIntoViewIfNeeded()
   await decoded(lastFilm)
   await lastFilm.getByText('2020').waitFor()
