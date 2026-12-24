@@ -23,8 +23,13 @@ uses the cards of Home and their sheets. `cards` is described below. `taps` taps
 the line of a long list, which opens or closes. The line may not move by a pixel, and the
 list has to be in view. 80 ms apart the second tap does nothing, 520 ms apart it meets the
 same line again, and neither sends a command. It does so in a speaker's room, from the
-start and from the end of the sheet, and in Home's Music sheet, at 1280×720 and 1920×1080,
-all four side by side (`double-tap.cjs`). Without a name the script runs every part in turn.
+start and from the end of the sheet, and in Home's Music sheet. It also taps twice in two forms
+of Home, on every entry of the dock, on "Close", beside a device's sheet, on a lamp, and on the
+keys that somebody presses quickly on purpose: only those get both taps. In lists whose rows go with
+the tap, ringing timers and waiting repairs, the next row may not take the second one, and a film's
+"Dismiss" may not answer its own question. After a double tap that
+opens or closes something, the very next tap on another key has to count. All of it runs at
+1280×720 and 1920×1080, six displays side by side (`double-tap.cjs`). Without a name the script runs every part in turn.
 
 `TEST_PYTHON` can name another Python interpreter with the same dependencies.
 Docker is unnecessary. The test starts local TLS and fake Home Assistant servers

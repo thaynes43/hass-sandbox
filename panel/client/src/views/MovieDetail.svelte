@@ -245,7 +245,7 @@
                       <span>Dismiss this title?</span>
                       <!-- Keep comes first so a double tap cannot confirm Dismiss. -->
                       <button type="button" data-testid="movie-keep" onclick={() => asking = false}>Keep</button>
-                      <button type="button" class="fail" data-testid="movie-dismiss-yes" disabled={!!pending} onclick={() => write('dismiss', mine.key)}>Dismiss</button>
+                      <button type="button" class="fail" aria-label="Dismiss {mine.title}" data-testid="movie-dismiss-yes" disabled={!!pending} onclick={() => write('dismiss', mine.key)}>Dismiss</button>
                     {:else}
                       {@render actions(mine)}
                     {/if}

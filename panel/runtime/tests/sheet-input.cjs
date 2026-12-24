@@ -98,8 +98,12 @@ function installProbe() {
   const handlers = node => node[Object.getOwnPropertySymbols(node).find(symbol => symbol.description === 'events')]
   const fields = 'button, input, select, textarea, a[href], [tabindex]'
   let restore = () => {}
+  let tap
+  listen.call(window, 'click', event => { tap = event }, true)
   window.__probe = {
     root: () => [...heardAtRoot].sort(),
+    /** Each tap here is one of its own. Soon after the last one and close to it, it would be the second of a double tap (core/opening.ts). */
+    single: ({ x, y }) => !tap || Math.hypot(x - tap.clientX, y - tap.clientY) > 40 || performance.now() > tap.timeStamp + 350,
     names: scope => [...new Set([...document.querySelectorAll(`${scope}, ${scope} *`)].flatMap(node => Object.keys(handlers(node) ?? {})))].sort(),
     /** Puts recorders in the place of the handlers under one control that waits for this event. */
     take(scope, name) {
@@ -294,6 +298,7 @@ async function run(chosen) {
       for (const name of names) {
         const place = await page.evaluate(([scope, name]) => window.__probe.take(scope, name), [scope, name])
         if (!place) { covered.push(`${scene} ${name}`); continue }
+        await page.waitForFunction(place => window.__probe.single(place), place)
         await gesture(page, name, place)
         const events = await page.evaluate(() => window.__probe.done())
         if (events.includes(name)) heard.set(name, [...heard.get(name) ?? [], scene])
