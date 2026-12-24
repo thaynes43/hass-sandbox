@@ -157,3 +157,4 @@ async function tapsOnHome(wall) {
 }
 
 module.exports = { tapsInRoom, tapsOnHome }
+if (require.main === module) throw new Error('This file checks nothing by itself. Run: node panel/runtime/tests/connected-controls.cjs taps')

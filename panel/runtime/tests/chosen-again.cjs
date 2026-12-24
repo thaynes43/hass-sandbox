@@ -253,3 +253,4 @@ function chosenAgain(page, sent) {
 }
 
 module.exports = { chosenAgain, installKeys }
+if (require.main === module) throw new Error('This file checks nothing by itself. Run: node panel/runtime/tests/sheet-input.cjs chosen')

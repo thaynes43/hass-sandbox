@@ -25,3 +25,4 @@ const hours = (first, last) => Array.from({ length: last - first }, (_, index) =
 })
 
 module.exports = { calendarPage, hours }
+if (require.main === module) throw new Error('This file only helps other checks. It runs nothing by itself.')

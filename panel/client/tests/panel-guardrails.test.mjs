@@ -24,6 +24,14 @@ test('connected client source holds the Home and idle guardrails', (t) => {
   assert.deepEqual(violations, [])
 })
 
+test('a browser check that only another one can start says so, and does not end as if it had passed', () => {
+  for (const file of filesUnder('../runtime/tests').filter(file => file.endsWith('.cjs'))) {
+    const text = readFileSync(new URL(file, root), 'utf8')
+    // Either it says what happens when it is started, or it starts by itself on every way in.
+    if (/^module\.exports = /m.test(text)) assert.match(text, /^if \(require\.main === module\) /m, file)
+  }
+})
+
 const regressions = [
   ['a changed theme import', 'src/App.svelte', "void import('./views/Theme.svelte')", "void import('./Other.svelte')", /R11.*untraced component Theme/],
   ['a picker stylesheet that is not a dress', 'src/views/Theme.svelte', "import '../styles/glass.css'", "import '../styles/other.css'", /R11.*Theme\.svelte unsupported external, dynamic or asset import/],
