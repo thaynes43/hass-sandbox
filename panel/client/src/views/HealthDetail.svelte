@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte'
   import { cardEpoch, cardRequest, link } from '../core/card-actions.ts'
+  import { sheetKeys } from '../core/first-read.ts'
   import { createHealthActions } from '../core/health-actions.ts'
   import {
     alertCount, alertHistory, checkerReport, faultText, healthBoard, muteStatus, repairOf, repairText, roundProgress, wallLabel,
@@ -51,8 +52,9 @@
   let back = $state.raw<globalThis.HTMLButtonElement>()
   let ledger = $state.raw<globalThis.HTMLDivElement>()
 
-  const actions = import.meta.env.VITE_PANEL_CONTROLS === '1' ? createHealthActions({
-    link, current: cardEpoch, request: (epoch, body) => cardRequest<unknown>('health', epoch, { ...body }),
+  const keys = import.meta.env.VITE_PANEL_CONTROLS === '1' ? sheetKeys(link) : undefined
+  const actions = import.meta.env.VITE_PANEL_CONTROLS === '1' && keys ? createHealthActions({
+    keys, current: cardEpoch, request: (epoch, body) => cardRequest<unknown>('health', epoch, { ...body }),
   }) : null
   const panel = actions?.view
   const busy = $derived(!!$panel?.sending)
@@ -106,7 +108,11 @@
   {#if board.total === 0 && !selected}
     <p class="card muted none">This is no longer reported.</p>
   {:else}
-    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && $panel}<FirstRead what="health buttons" waiting={$panel.waiting} again={actions!.again} />{/if}
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && actions}
+      {#key $keys}
+        {#if $keys && !$panel?.ready}<FirstRead what="health buttons" read={actions.open} back={$keys.back} />{/if}
+      {/key}
+    {/if}
     <section class="pulse card" data-rank={beat?.rank ?? 'none'} aria-label="Heartbeat">
       <span class="mark"><Icon name="health" /></span>
       {#if beat}

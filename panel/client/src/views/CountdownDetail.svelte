@@ -43,7 +43,7 @@
   // countdown is featured on this display, and nothing is sent.
   const { entries, now }: Props = $props()
   let managing = $state.raw(false)
-  const keys = sheetKeys(link, 'countdown')
+  const keys = sheetKeys(link)
   let pins: Pins = $state.raw({})
   let root: { checkVisibility?: (options?: { visibilityProperty?: boolean }) => boolean } | undefined = $state.raw()
   const faces = $derived(countdownSheets(entries, now).map((sheet) =>

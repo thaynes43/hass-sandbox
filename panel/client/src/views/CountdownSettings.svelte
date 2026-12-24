@@ -3,7 +3,7 @@
   import { cardEpoch, cardRequest } from '../core/card-actions.ts'
   import { countdownChannel, type Settings } from '../core/countdown-editor.ts'
   import { targetText } from '../core/countdown-sheet.ts'
-  import { firstRead, type Keys, type Waiting } from '../core/first-read.ts'
+  import type { Keys } from '../core/first-read.ts'
   import { now, session } from '../shell/runtime.ts'
   import FirstRead from './FirstRead.svelte'
 
@@ -21,8 +21,7 @@
   // Until the read has said it, and while the connection is away, the button holds its place, grey: it would
   // push the sheet down later.
   let allowed = $state.raw(false)
-  let waiting = $state.raw<Waiting>('')
-  let first: ReturnType<typeof firstRead> | undefined
+  let refused = $state.raw(false)
   let failed = $state.raw(false)
   let opening = $state.raw(false)
   let initial = $state.raw<Settings>()
@@ -37,14 +36,10 @@
     }
   })
 
-  $effect(() => {
-    if (!active || allowed) return
-    const reading = first = firstRead(async () => {
-      await channel.read()
-      allowed = true
-    }, next => waiting = next, back)
-    return reading.close
-  })
+  async function read() {
+    await channel.read()
+    allowed = true
+  }
 
   $effect(() => {
     if (!active) manage(false)
@@ -71,13 +66,13 @@
     <CountdownEditor {initial} {channel} when={target => targetText(target, $now)} close={() => { manage(false); initial = undefined }} />
   {/if}
 {/if}
-{#if available && !managing && waiting !== 'no'}
+{#if available && !managing && !refused}
   <div class="row">
     <button type="button" class="chip manage" data-testid="countdown-manage" disabled={!active || !allowed || opening} onclick={open}>
       {opening ? 'Opening…' : 'Manage countdowns'}
     </button>
     {#if failed}<p class="muted" role="status">The editor did not open. Try again.</p>{/if}
-    {#if !allowed}<FirstRead what="countdown settings" {waiting} again={() => first?.again()} />{/if}
+    {#if active && !allowed}<FirstRead what="countdown settings" {read} {back} refused={() => refused = true} />{/if}
   </div>
 {/if}
 

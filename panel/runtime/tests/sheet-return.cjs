@@ -14,10 +14,14 @@ const film = { key: hex('e'), category: 'in_theaters', title: 'Paper Birds', yea
 const episode = hex('c', 32)
 let model = {}
 const answers = {
-  countdown: () => ({ revision: hex('a'), seconds: 30, canAdd: true, rows: [] }),
+  countdown: () => ({ revision: hex('a'), seconds: 30, canAdd: true, rows: [{ key: hex('b'), remaining: '160D 2H 3M', expired: false, generating: false, art: null, draft: {
+    title: 'Day trip', subtitle: '', target: `${Number(month.slice(0, 4)) + 1}-06-02T09:15`, prompt: '',
+    style: { size: 50, titleSize: 24, position: 70, titlePosition: 8, color: '#ffd24a', shadow: true },
+  } }] }),
   notice: () => ({ paused: false, notice: { text: 'Recycling day', token: hex('d', 32), dismissible: true } }),
-  lunch: () => ({ revision: hex('a', 32), months: [{ title: 'North', month, previous: true, next: false }] }),
-  health: () => ({ actions: ['recheck'], repairs: {} }),
+  lunch: ({ op }) => ({ revision: hex('a', 32), months: [{ title: 'North', month, previous: true, next: false }],
+    ...(op === 'settings' && { choices: [{ title: 'North', selected: true }, { title: 'East', selected: false }] }) }),
+  health: ({ op }) => op === 'read' ? { actions: ['recheck'], repairs: { Printer: 'power-cycle the printer' } } : { confirmed: true },
   movie: () => ({ titles: [film], hidden: [], updated: null, actions: ['detail', 'like', 'dismiss', 'restore', 'refresh'] }),
   timer: () => ({ slots: [
     { slot: 1, state: 'paused', episode, actions: ['add', 'cancel'] }, { slot: 2, state: 'idle', episode: null, actions: [] }, { slot: 3, state: 'idle', episode: null, actions: [] },
@@ -29,11 +33,14 @@ const answers = {
   music: () => ({ launcher: 'https://music.test/', players: [{ home: Object.keys(model).find(key => model[key].group === 'music'), id: `item_${hex('a')}`, revision: hex('1', 32), label: 'Kitchen', state: 'playing',
     title: 'Paper Sails', artist: 'Test Artist', percent: 25, muted: false, actions: ['volume', 'pause', 'off'] }] }),
 }
-/** The sheets whose keys wait for a read: the card, the group that opens it, one of its keys, and its name in the line. */
+/**
+ * The sheets whose keys wait for a read: the card, the group that opens it, one of its keys, and its name in the line.
+ * `goes`: while the link is down its keys are grey or gone. The others stay, and a tap says that it is not available.
+ */
 const sheets = [
-  ['countdown', 'timers', '[data-testid="countdown-manage"]', 'Countdown settings'],
+  ['countdown', 'timers', '[data-testid="countdown-manage"]', 'Countdown settings', 'goes'],
   ['notice', 'notifications', '[data-testid="notice-dismiss"]', 'Notice buttons'],
-  ['lunch', 'lunch', '[data-testid^="lunch-settings-"]', 'Lunch settings'],
+  ['lunch', 'lunch', '[data-testid^="lunch-settings-"]', 'Lunch settings', 'goes'],
   ['health', 'health', '[data-testid="health-recheck"]', 'Health buttons'],
   ['movie', 'movies', '[data-testid="movie-refresh"]', 'Movie buttons'],
 ]
@@ -53,6 +60,7 @@ async function run() {
   const send = command => { proc.stdin.write(command + '\n'); return read() }
   const { origin, controls } = await read()
   const browser = await chromium.launch({ args: ['--disable-background-networking', '--mute-audio'] })
+  let shown = async () => ({})
   try {
     /** A wall that may act. `asked` holds every request of a card, `fail` the answers that come before the good ones. */
     async function wall(prepare = () => {}) {
@@ -64,10 +72,11 @@ async function run() {
       const page = await context.newPage()
       page.setDefaultTimeout(12_000)
       const asked = [], fail = [], faults = []
-      let epoch = 0
+      let epoch = 0, frame = ''
       page.on('pageerror', error => faults.push(error.message))
       page.on('websocket', socket => socket.on('framereceived', ({ payload }) => {
-        const message = JSON.parse(String(payload))
+        frame = String(payload)
+        const message = JSON.parse(frame)
         if (message.type !== 'snapshot' || !message.available) return
         epoch = message.epoch
         if (message.viewId === 'home') model = message.model
@@ -109,13 +118,21 @@ async function run() {
           assert.notEqual(epoch, before, 'a new session')
         },
         still: () => page.locator('[data-testid="detail"][data-opened="once"]').count(),
+        /** Another outdoor temperature arrives, as readings do all day. */
+        async reading(degrees) {
+          await send('delta ' + degrees)
+          for (let n = 0; !frame.includes(`"${degrees}"`) && n < 60; n++) await page.waitForTimeout(100)
+          assert.ok(frame.includes(`"${degrees}"`), 'the reading reached the page')
+        },
       }
     }
 
     const display = await wall()
+    const report = wall => async () => ({ asked: wall.asked, left: wall.fail, faults: wall.faults, text: await wall.id('detail').innerText({ timeout: 500 }).catch(() => 'no sheet') })
+    shown = report(display)
     const { page, id, asked, fail } = display
     const reads = name => asked.map(call => [call.name, call.op]).filter(([card]) => card === name)
-    for (const [name, group, selector, words] of sheets) {
+    for (const [name, group, selector, words, goes] of sheets) {
       const key = page.locator(selector + ':enabled')
       const line = id('first-read')
       // The first read fails. The sheet says so and asks again by itself.
@@ -132,7 +149,11 @@ async function run() {
         await display.close()
         continue
       }
-      await display.restart(() => key.waitFor({ state: 'detached' }))
+      await display.restart(async () => {
+        if (goes) await key.waitFor({ state: 'detached' })
+        else assert.equal(await key.count(), 1)
+      })
+      for (let n = 0; asked.at(-1).epoch !== display.epoch() && n < 60; n++) await page.waitForTimeout(100)
       await key.waitFor()
       assert.equal(await display.still(), 1, `${name}: the sheet stayed open and was not touched`)
       assert.deepEqual(reads(name).length, 3, `${name}: one read for the new session`)
@@ -146,13 +167,6 @@ async function run() {
     await id('countdown-manage').waitFor({ state: 'detached' })
     await page.waitForTimeout(4000)
     assert.deepEqual([asked.length, await id('first-read').count(), await id('countdown-manage').count()], [1, 0, 0])
-    // "Try again" asks at once.
-    await display.close()
-    fail.push(503)
-    await display.open('timers')
-    await id('first-read').getByRole('button', { name: 'Try again' }).tap()
-    await page.locator('[data-testid="countdown-manage"]:enabled').waitFor()
-    assert.ok(asked[1].at - asked[0].at < 1900, 'nobody has to wait who does not want to')
     await display.close()
 
     // Something is on the stove. The keys of a running timer need no read, only the session.
@@ -176,6 +190,66 @@ async function run() {
     assert.deepEqual(asked.filter(call => call.op === 'cancel').map(call => call.epoch), [display.epoch()], 'a tap acts in the new session, once')
     assert.deepEqual(display.faults, [])
     await display.context.close()
+
+    // Here the page's clock stands still but for `pass`, so no question lapses and nothing asks again by itself.
+    const calm = await wall(page => page.clock.install())
+    shown = report(calm)
+    const at = calm.id, sheet = at('detail')
+    const pass = ms => calm.page.clock.runFor(ms)
+    await calm.page.clock.pauseAt(Date.now() + 5000)
+    // A reading of something else arrives between the first and the second tap. The question must still stand.
+    let degrees = 40
+    async function twice(group, op, first, question, second) {
+      if (!await sheet.count()) await calm.open(group)
+      await pass(500)
+      await first()
+      await question().waitFor()
+      await calm.reading(++degrees)
+      await pass(600)
+      assert.equal(await question().count(), 1, `${op}: the question stands after a reading of something else`)
+      await second()
+      for (let n = 0; calm.asked.filter(call => call.op === op).length < 1 && n < 60; n++) {
+        await pass(100)
+        await calm.page.waitForTimeout(50)
+      }
+      assert.equal(calm.asked.filter(call => call.op === op).length, 1, `${op}: sent once`)
+    }
+    const leave = async () => {
+      await at('back').tap()
+      for (let n = 0; await sheet.count() + await calm.page.locator('.sheet-exit').count() && n < 60; n++) {
+        await pass(100)
+        await calm.page.waitForTimeout(50)
+      }
+    }
+    const key = name => at(name).and(calm.page.locator(':enabled'))
+    await twice('timers', 'cancel', () => key('timer1-cancel').tap(),
+      () => at('timer1-note').filter({ hasText: 'Tap again to cancel' }), () => key('timer1-cancel').tap())
+    calm.asked.length = 0
+    calm.fail.push(503)
+    await sheet.getByRole('button', { name: 'Countdown', exact: true }).tap()
+    await at('first-read').getByRole('button', { name: 'Try again' }).tap()
+    await key('countdown-manage').waitFor()
+    assert.equal(calm.asked.length, 2, '"Try again" asks at once')
+    await twice('timers', 'delete', async () => {
+      await key('countdown-manage').tap()
+      await key('countdown-remove').tap()
+    }, () => at('countdown-confirm-delete'), () => key('countdown-confirm-delete').tap())
+    await leave()
+    await twice('notifications', 'dismiss', () => key('notice-dismiss').tap(),
+      () => at('notice-confirm'), () => key('notice-dismiss-confirm').tap())
+    await leave()
+    await twice('health', 'repair', async () => {
+      await sheet.getByRole('button', { name: 'Printer', exact: true }).tap()
+      await key('health-repair').tap()
+    }, () => at('health-repair').filter({ hasText: 'Tap again to power-cycle the printer' }), () => key('health-repair').tap())
+    await leave()
+    const east = () => sheet.getByRole('checkbox', { name: 'East', checked: true })
+    await twice('lunch', 'save', async () => {
+      await sheet.locator('[data-testid^="lunch-settings-"]:enabled').tap()
+      await sheet.getByRole('checkbox', { name: 'East' }).tap()
+    }, east, () => sheet.locator('[data-testid^="lunch-save-"]:enabled').tap())
+    assert.deepEqual(calm.faults, [])
+    await calm.context.close()
 
     // The page reloads itself for a new version after a quiet minute. The browser's clock jumps, so nobody waits.
     const minute = 60_000
@@ -225,7 +299,10 @@ async function run() {
       await quiet(minute)
       await arrives()
     })
-    console.log(`Open sheets: ${sheets.length} ask again after a failed first read, keys return after a gateway restart without a touch, and a half-typed form holds a new version for ten minutes.`)
+    console.log(`Open sheets: ${sheets.length} ask again after a failed first read, keys return after a gateway restart without a touch, a question outlasts other readings, and a half-typed form holds a new version for ten minutes.`)
+  } catch (error) {
+    console.error('At the failure:', JSON.stringify(await shown()).slice(0, 2000))
+    throw error
   } finally {
     await browser.close()
     proc.stdin.end('finish\n')

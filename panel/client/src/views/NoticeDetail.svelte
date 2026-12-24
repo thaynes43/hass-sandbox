@@ -14,7 +14,7 @@
   let { entries, now }: { entries: readonly Entry[]; now: number } = $props()
 
   // A viewer has none and keeps the read-only sheet.
-  const keys = import.meta.env.VITE_PANEL_CONTROLS === '1' ? sheetKeys(link, 'notice') : undefined
+  const keys = import.meta.env.VITE_PANEL_CONTROLS === '1' ? sheetKeys(link) : undefined
 
   // The reader's place per sensor. A sensor with no place follows the display.
   let pins: Readonly<Record<string, Pin | null>> = $state.raw({})

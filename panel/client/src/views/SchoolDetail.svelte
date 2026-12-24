@@ -15,7 +15,7 @@
   let { entries, now }: { entries: readonly SchoolEntry[]; now: number } = $props()
 
   // Each session has settings of its own. Between two of them the menus stay, read only.
-  const keys = import.meta.env.VITE_PANEL_CONTROLS === '1' ? sheetKeys(link, 'lunch') : undefined
+  const keys = import.meta.env.VITE_PANEL_CONTROLS === '1' ? sheetKeys(link) : undefined
   const live = session.state
   const granted = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && !!$keys && $live.epoch === $keys.epoch && cardEpoch() === $keys.epoch)
 

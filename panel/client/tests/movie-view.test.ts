@@ -167,11 +167,9 @@ test('the sheet uses only approved poster revisions, and its only requests are t
     'let moved = $state.raw<Record<string, number>>({})', "let showHidden = $state.raw('')", 'let expanded = $state.raw<string[]>([])',
     // Four effects: see which posters are in view, ask for them, read the lists when the titles change,
     // and the open title when its key is known.
-    // The line that stands in for the buttons while the lists do not come.
-    "let waiting = $state.raw<Waiting>('')",
     'let inView = $state.raw<readonly string[]>([])', '$effect(() => posters.want(me, [chosen?.row?.art ?? [], inView].flat()))',
     /\$effect\(\(\) => \{\s*void shelves\s*const here[^]*?watch\.observe\(tile\)\s*return \(\) => watch\.disconnect\(\)\s*\}\)/,
-    /\$effect\(\(\) => \{\s*void mark\s*untrack\(\(\) => void read\(\)\)\s*\}\)/,
+    /\$effect\(\(\) => \{\s*void mark\s*untrack\(\(\) => held && void read\(\)\.catch\(\(\) => \{\}\)\)\s*\}\)/,
     /\$effect\(\(\) => \{\s*const key = wanted\s*if \(key\) untrack\(\(\) => void look\(key\)\)\s*\}\)/,
     // The pause before a busy read is asked for its second and last time.
     'movieRequests(cardRequest, epoch, () => new Promise(resolve => setTimeout(resolve, 1500)))',
@@ -184,7 +182,7 @@ test('the sheet uses only approved poster revisions, and its only requests are t
     return rest
   }, source)
   for (const [text, allowedImports] of [
-    [markup, ['svelte', '../core/card-actions.ts', '../core/movie-actions.ts', '../core/first-read.ts', '../core/movie-title.ts', '../core/movie-view.ts', '../core/posters.ts', './FactCard.svelte', './FirstRead.svelte', './Poster.svelte', '../shell/Icon.svelte']],
+    [markup, ['svelte', '../core/card-actions.ts', '../core/movie-actions.ts', '../core/movie-title.ts', '../core/movie-view.ts', '../core/posters.ts', './FactCard.svelte', './FirstRead.svelte', './Poster.svelte', '../shell/Icon.svelte']],
     [factCard, ['./Facts.svelte', '../core/attribute-rows.ts', '../core/sheet-words.ts', '../core/view-model.ts']],
     [facts, []],
   ] as const) {

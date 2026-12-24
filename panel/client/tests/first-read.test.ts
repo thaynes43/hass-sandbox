@@ -163,12 +163,13 @@ const live = {
 } as unknown as SessionState
 const away = { phase: 'connecting', epoch: null, grants: undefined, cards: undefined } as const
 
-function follow(card: string, from: Partial<SessionState> = {}) {
+function follow(card?: string, from: Partial<SessionState> = {}) {
   const link = writable<SessionState>({ ...live, ...from })
   const seen: (Keys | undefined)[] = []
   sheetKeys(link, card).subscribe(keys => seen.push(keys))
   return {
     first: seen[0],
+    told: () => seen.length,
     then(change: Partial<SessionState>) {
       link.set({ ...live, ...change })
       return seen.at(-1)
@@ -188,6 +189,23 @@ test('the keys of a sheet stand while the connection is away, and a new session 
   assert.deepEqual(then({ epoch: 6 }), { epoch: 6, back: true }, 'also without a gap that was seen')
 })
 
+test('it tells of other keys only, and not of every message', () => {
+  // Svelte takes an object from a store as a new one each time. A sheet would build its buttons anew with
+  // every reading, and "Tap again to cancel" would be gone before the second tap.
+  for (const card of ['countdown', 'lunch', undefined]) {
+    const { told, then } = follow(card)
+    for (let seq = 1; seq < 5; seq++) then({ seq })
+    then(away)
+    assert.equal(told(), 1)
+    then({ epoch: 5 })
+    then({ epoch: 5, seq: 9 })
+    assert.equal(told(), card === 'lunch' ? 1 : 2)
+  }
+  const viewer = follow('countdown', { grants: [] })
+  viewer.then({ grants: [], seq: 2 })
+  assert.equal(viewer.told(), 1)
+})
+
 test('a restarted gateway that comes back with the same number is a new session', () => {
   const { first, then } = follow('countdown')
   then(away)
@@ -200,6 +218,7 @@ test('a display that may only look, and a gateway without the card, get no keys'
   assert.equal(follow('countdown', { grants: undefined }).first, undefined)
   assert.equal(follow('countdown', { grants: [] }).first, undefined)
   assert.equal(follow('lunch').first, undefined)
+  assert.deepEqual(follow().first, { epoch: 4, back: false }, 'a sheet that reads needs no name')
   const { then } = follow('countdown')
   assert.equal(then({ epoch: 5, grants: [], cards: undefined }), undefined, 'also when it was allowed before')
   assert.deepEqual(then({ epoch: 6 }), { epoch: 6, back: true })

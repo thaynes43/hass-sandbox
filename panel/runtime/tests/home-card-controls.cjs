@@ -594,8 +594,8 @@ async function lunch(wall, send) {
     await part('week').waitFor()
     assert.ok(await settings.isEnabled())
     await button(sheet, 'West').tap()
-    // Only a refused look takes the controls away.
-    sent.push(more(), read)
+    // Only a refused look takes the controls away. Without them the sheet asks for itself, and a second no ends it.
+    sent.push(more(), read, read)
     refused = true
     await newer.tap()
     await answer(504)

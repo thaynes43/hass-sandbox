@@ -2,7 +2,7 @@
   import { onDestroy, untrack } from 'svelte'
   import { devicePress } from './device-press.ts'
   import { cardEpoch, cardRequest } from '../core/card-actions.ts'
-  import { firstRead, type Keys, type Waiting } from '../core/first-read.ts'
+  import type { Keys } from '../core/first-read.ts'
   import { noticeControl, OFF, type Live } from '../core/notice-control.ts'
   import FirstRead from './FirstRead.svelte'
 
@@ -18,7 +18,6 @@
 
   const { epoch, back } = untrack(() => keys)
   let view = $state.raw(OFF)
-  let waiting = $state.raw<Waiting>('')
   const { press, move, cancel, keyPress, invoke } = devicePress()
   const control = noticeControl(
     async (body) => {
@@ -28,11 +27,7 @@
     (next) => (view = next),
     () => ondismissed(),
   )
-  const first = firstRead(control.open, next => waiting = next, back)
-  onDestroy(() => {
-    first.close()
-    void control.close()
-  })
+  onDestroy(() => void control.close())
 
   $effect(() => {
     const now = live
@@ -80,7 +75,7 @@
     {/if}
   </div>
 {:else}
-  <FirstRead what="notice buttons" {waiting} again={first.again} />
+  <FirstRead what="notice buttons" read={control.open} {back} />
 {/if}
 
 <style>

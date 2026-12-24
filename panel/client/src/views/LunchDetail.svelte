@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { onDestroy, untrack } from 'svelte'
-  import { firstRead, type FirstRead as Reading, type Keys, type Waiting } from '../core/first-read.ts'
+  import { untrack } from 'svelte'
+  import type { Keys } from '../core/first-read.ts'
   import {
     lunchChoice, lunchMonth, lunchMonthLabel, lunchWeek, STATUS_LABEL, type LunchAccess, type LunchIntent,
   } from '../core/school-view.ts'
@@ -50,57 +50,39 @@
   // A live replacement can carry another display's new month links, or end a
   // gap in the source. Read them without reopening an editor, overwriting a
   // draft or retrying a write.
-  let previousMenus: LunchMenus | undefined
-  let previousKeys: Keys | undefined
+  let previousMenus = untrack(() => menus)
+  let previousKeys = untrack(() => keys)
   $effect(() => {
     const fresh = keys !== previousKeys
     if (!fresh && menus === previousMenus) return
     previousMenus = menus
     previousKeys = keys
     untrack(() => {
-      // What was open belongs to the connection that is over. That a change was lost with it still has to be read.
-      const text = fresh ? unconfirmed(pending) || (feedback && told) : ''
       if (fresh) {
-        first?.close()
+        // What was open belongs to the connection that is over. That a change was lost with it still has to be read.
+        feedback = unconfirmed(pending) || feedback
         access = undefined
-        pending = feedback = waiting = ''
-      }
-      if (keys && !choices && !pending) begin(text, fresh && keys.back)
+        pending = ''
+      } else if (access && !choices) void run({ op: 'read' })
     })
   })
 
-  let first: Reading | undefined
-  let waiting = $state.raw<Waiting>('')
-  let told = ''
-  onDestroy(() => first?.close())
   const unconfirmed = (op: string) => op === 'save' ? 'Could not confirm your school selection.' :
     op === 'month' ? 'Could not confirm the new menu.' : ''
-  /** Reads until the gateway says what this display may change. `text` is what came of the last tap. */
-  function begin(text = '', back = false) {
-    first?.close()
-    waiting = ''
-    feedback = told = text
-    let asked = false
-    first = firstRead(async () => {
-      // A form that was opened between two tries is not closed by the second one.
-      if (asked && (choices || pending)) return
-      asked = true
-      if (!request) throw new Error('unavailable')
-      const lost = await run({ op: 'read' }, text)
-      if (lost) throw lost
-    }, next => {
-      waiting = next
-      if (next === 'no' && text) feedback = text + ' Reopen Lunch to check.'
-    }, back)
+  const REOPEN = ' Reopen Lunch to check.'
+  /** Without `access` FirstRead asks, until the gateway says what this display may change. */
+  async function read() {
+    const lost = await run({ op: 'read' }, feedback.replace(REOPEN, ''))
+    if (lost) throw lost
   }
 
   function published(from: LunchAccess | undefined, title?: string) {
     return from?.months.find(item => item.title === title)
   }
 
-  /** Ends with the reason when a read failed. */
+  /** Ends with the reason when a read failed or could not be sent. */
   async function run(intent: LunchIntent, text = ''): Promise<Error | undefined> {
-    if (import.meta.env.VITE_PANEL_CONTROLS !== '1' || !request || pending) return
+    if (import.meta.env.VITE_PANEL_CONTROLS !== '1' || !request || pending) return new Error('unavailable')
     const own = keys
     pending = intent.op
     feedback = text
@@ -141,8 +123,8 @@
       pending = ''
       // Only a refused read takes the controls away. A slow or lost answer does not.
       if (intent.op !== 'read') {
-        begin(unconfirmed(intent.op) || 'School settings are unavailable.')
-        return
+        feedback = unconfirmed(intent.op) || 'School settings are unavailable.'
+        return run({ op: 'read' }, feedback)
       }
       access = undefined
       return error as Error
@@ -217,7 +199,11 @@
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && (feedback || busy || pending === 'month')}
   <p role="status">{feedback || (pending === 'month' ? 'Loading menu…' : pending === 'save' ? 'Saving schools…' : 'Loading schools…')}</p>
 {/if}
-{#if import.meta.env.VITE_PANEL_CONTROLS === '1' && keys && !access}<FirstRead what="lunch settings" {waiting} again={() => first?.again()} />{/if}
+{#if import.meta.env.VITE_PANEL_CONTROLS === '1'}
+  {#key keys}
+    {#if keys && !access}<FirstRead what="lunch settings" {read} back={keys.back} refused={() => { if (feedback) feedback += REOPEN }} />{/if}
+  {/key}
+{/if}
 
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && controls && choices}
   <fieldset class="lunch-settings" disabled={!!pending || !current} data-unsaved={changed ? '' : undefined}>
