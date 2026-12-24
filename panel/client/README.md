@@ -422,13 +422,17 @@ popup was closed a key leads back to it. Another one asks again: the last one st
 is there, which is at once when AI has one left over and otherwise takes about ten seconds. Until then it cannot
 be sent, a second tap asks for nothing more, and Stop or a failure leaves it as it was. Save idea makes a tile of the idea, and
 Also by itself lets the automation use it too: that is off at first, and the line beside it says when the next one
-comes. A failure gives its reason and never a stand-in. An AppDaemon before 1.33.0 has no such desk. Then one
-sentence says so and the rest works.
+comes. A failure gives its reason and never a stand-in, for ten seconds. Then the preview shows the board again,
+unless somebody has begun something else. When today's requests of one kind are used up, its keys are closed and
+"AI is done for today" stands where an idea would be typed. The next reading after midnight opens them, which comes
+with the next tab at the latest. Another one stays open, because it often has a finished one that costs nothing.
+An AppDaemon before 1.33.0 has no such desk. Then one sentence says so and the rest works.
 
 Library, Automations and Queue stand back at the right and appear when the controller grants them. Open a
 copy from Library to edit a draft, or Edit to change the item itself. Library can be sorted and filtered by creator
 and rating, and moves an item between Messages and Artwork. Sending the draft or
-saving it is a separate step. Pictures, Words and Paint each keep a name, creator and
+saving it is a separate step. Save changes goes over the item only while its own text or drawing is
+open: what AI or a ready key brings is a new entry, and Undo has the item again. Pictures, Words and Paint each keep a name, creator and
 rating of their own to save with, and a save that ends closes only its own form. The small
 board preview leads back to Queue. Paint supports single taps and strokes.
 

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import struct
 import zlib
 from collections.abc import Callable, Mapping
@@ -24,9 +25,12 @@ from typing import Any
 from panel_gateway.board_frame import COLUMNS, ROWS, valid_frame
 from panel_gateway.calendar_feed import HOME_ZONE
 
+log = logging.getLogger("panel_gateway")
+
 KINDS = ("picture", "message")
 AUTOS = {"picture": "ai-art", "message": "ai-message"}
-MAX_IDEA = 120
+# What the AI apps save: so many letters in an idea, and so many ideas of a kind.
+MAX_IDEA, MAX_IDEAS = 120, 24
 _MAX_TEXT = 160
 # The colors of the flaps by their letter, then a flap without one and the board behind them. As in BoardFrame.svelte.
 _PALETTE = ["da291c", "fa7400", "fcb81b", "1f9a44", "2083d5", "702f8a", "ffffff", "000000", "26282a", "101112"]
@@ -52,6 +56,8 @@ _WHY: dict[str, dict[str, str]] = {
 }
 # After these no idea helps today.
 _TODAY = ("limit", "off")
+# Nobody did anything wrong. It stands over the reason, and where an idea would be typed.
+DONE = "AI is done for today"
 
 # Outlines on a 24 by 24 grid, drawn by the screen in the color of the words' border.
 _SUN = "M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10ZM12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4"
@@ -132,7 +138,8 @@ def _made(kind: str, raw: object, cells: Callable[[object], str | None]) -> dict
         reason = reason if reason in _WHY else "down"
         why = _WHY[reason][kind] + (f" {_TRY[kind]}" if reason in _TODAY else "")
         # `over`: the same idea ends the same way, so the display offers no other try.
-        return {**request, "why": why, "over": reason in _TODAY or reason == "unsuitable"}
+        failed = {**request, "why": why, "over": reason in _TODAY or reason == "unsuitable"}
+        return {**failed, "head": DONE} if reason == "limit" else failed
     request["frame"] = frame
     text, source = raw.get("text"), raw.get("from")
     if kind == "message" and isinstance(text, str) and len(text) <= _MAX_TEXT:
@@ -146,13 +153,36 @@ def by_itself(kind: str, name: str, on: bool, due: float | None, now: float) -> 
     if not on:
         after = f"It waits: {name} is off in Automations."
     elif due is None or due <= now:
-        after = f"AI picks one of these ideas soon and puts a {kind} on the board."
+        after = f"This idea is one of those AI picks from for its next {kind}."
     else:
         at, here = (datetime.fromtimestamp(seconds, HOME_ZONE) for seconds in (due, now))
         days = (at.date() - here.date()).days
         day = "" if not days else "tomorrow " if days == 1 else f"{at:%A} "
-        after = f"AI picks one of these ideas {day}at {at:%-I:%M %p} and puts a {kind} on the board."
+        after = f"The next {kind} of AI comes {day}at {at:%-I:%M %p}. This idea is one of those it picks from."
     return f"AI can also put a new {kind} like this on the board now and then.", after
+
+
+def same(idea: str) -> str:
+    """One idea however it is typed, as the AI apps compare them."""
+    return " ".join(idea.lower().split())
+
+
+@lru_cache
+def _left_out(kind: str, count: int) -> None:
+    """Said once and not with each reading, which an open popup asks for every few seconds."""
+    log.warning("board: %d saved ideas for a %s cannot be shown and are left out", count, kind)
+
+
+def _kept(ideas: list[Any]) -> dict[str, bool]:
+    """The saved ideas and whether AI uses each by itself. One that the app would not save today is left out, and so is a second one like it."""
+    kept, seen = {}, set()
+    for idea in ideas:
+        text = idea.get("text") if isinstance(idea, dict) else None
+        text = " ".join(text.split()) if isinstance(text, str) else ""
+        if 0 < len(text) <= MAX_IDEA and text.isprintable() and same(text) not in seen:
+            seen.add(same(text))
+            kept[text] = idea.get("by_itself") is True
+    return kept
 
 
 def studio(raw: object, cells: Callable[[object], str | None]) -> dict[str, Any] | None:
@@ -164,13 +194,15 @@ def studio(raw: object, cells: Callable[[object], str | None]) -> dict[str, Any]
         part = raw.get(kind)
         part = part if isinstance(part, dict) else {}
         requests, ideas = part.get("requests"), part.get("ideas")
+        ideas = ideas if isinstance(ideas, list) else []
+        kept = _kept(ideas)
+        if len(kept) < len(ideas):
+            _left_out(kind, len(ideas) - len(kept))
         desk[kind] = {
             "asked": [made for request in (requests if isinstance(requests, list) else []) if (made := _made(kind, request, cells))],
-            "kept": {
-                idea["text"]: idea.get("by_itself") is True
-                for idea in (ideas if isinstance(ideas, list) else [])
-                if isinstance(idea, dict) and isinstance(idea.get("text"), str)
-            },
+            "kept": kept,
+            # Nothing more can be asked for until midnight. AppDaemon counts anew then.
+            **({"out": DONE} if part.get("left") == 0 else {}),
         }
     return desk
 

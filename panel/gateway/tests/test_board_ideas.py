@@ -102,11 +102,13 @@ def test_every_reason_and_limit_of_the_ai_apps_is_known_here() -> None:
             assert row["over"] is (reason in ("limit", "off", "unsuitable")) and row["busy"] is False and "frame" not in row
             assert ("tomorrow" in row["why"]) is (reason == "limit") and row["why"].endswith(".")
             assert ("still work" in row["why"]) is (reason in ("limit", "off"))
+            assert row.get("head") == (ideas.DONE if reason == "limit" else None)
     published = {
         reason for source in APPS.rglob("*.py") for reason in re.findall(r'(?:AiFailed\(|reason=|"reason": )"(\w+)"', source.read_text())
     }
     assert published and published <= ideas._WHY.keys()
-    assert f"MAX_IDEA = {ideas.MAX_IDEA}" in "".join(source.read_text() for source in AI.glob("*.py"))
+    apps = "".join(source.read_text() for source in AI.glob("*.py"))
+    assert f"MAX_IDEA = {ideas.MAX_IDEA}\nMAX_IDEAS = {ideas.MAX_IDEAS}\n" in apps
 
 
 def test_a_result_is_shown_as_the_board_will_show_it() -> None:
@@ -138,16 +140,61 @@ def test_broken_parts_of_the_desk_leave_the_rest() -> None:
     assert ask(ctx, op="read")["ai"] == {kind: {"asked": [], "kept": {}} for kind in ideas.KINDS}
 
 
+def test_a_saved_idea_that_cannot_be_shown_is_left_out_and_the_board_goes_on(caplog: pytest.LogCaptureFixture) -> None:
+    ideas._left_out.cache_clear()
+    good = {"text": "A joke", "by_itself": True}
+    broken = [{"text": ""}, {"text": "  "}, {"text": "x" * 121}, {"text": "bell\a"}, {"text": 5}, {}, None, "A joke", {"text": "a  JOKE"}, good]
+    ctx = desk("message", READY, kept=[good, *broken, {"text": "x" * 120}, {"text": " two\n lines "}])
+    published = json.loads(ctx.published["ai_studio"])
+    ctx.published["ai_studio"] = json.dumps({**published, "song": {"ideas": [good], "left": 3, "requests": []}})
+    desks = [ask(ctx, op="read")["ai"] for _ in range(3)][-1]
+    assert desks.keys() == set(ideas.KINDS)
+    assert desks["message"]["kept"] == {"A joke": True, "x" * 120: False, "two lines": False} and desks["message"]["asked"][0]["frame"] == HELLO
+    assert [record.getMessage() for record in caplog.records] == [f"board: {len(broken)} saved ideas for a message cannot be shown and are left out"]
+    caplog.clear()
+    assert ask(desk("message", kept=[good]), op="read")["ai"]["message"]["kept"] == {"A joke": True} and not caplog.records
+
+
+def test_every_ready_idea_can_be_saved() -> None:
+    for kind, entries in ideas.suggestions(12)["ideas"].items():
+        for text, _ in entries:
+            ctx = desk(kind)
+            assert ask(ctx, op="keep", kind=kind, idea=text, on=True, auto=False) == {"status": "sent"}
+            assert list(ask(desk(kind, kept=[{"text": text}]), op="read")["ai"][kind]["kept"]) == [text]
+
+
+def test_one_idea_too_many_is_refused_before_it_is_sent() -> None:
+    full = [{"text": f"idea {number}"} for number in range(ideas.MAX_IDEAS)]
+    ctx = desk("picture", kept=full)
+    refused(ctx, "conflict", op="keep", kind="picture", idea="one more", on=True, auto=False)
+    # What is saved already can still be changed and taken away, and the other kind has room of its own.
+    for kind, idea, on in (("picture", "Idea 3", True), ("picture", "idea 3", False), ("message", "one more", True)):
+        assert ask(ctx, op="keep", kind=kind, idea=idea, on=on, auto=False) == {"status": "sent"}
+
+
+def test_only_the_kind_that_is_used_up_is_closed_until_the_count_is_new() -> None:
+    ctx = Context()
+
+    def closed(**left: object) -> dict[str, Any]:
+        ctx.published["ai_studio"] = json.dumps({kind: {"ideas": [], "left": count, "requests": []} for kind, count in left.items()})
+        return {kind: row["out"] for kind, row in ask(ctx, op="read")["ai"].items() if "out" in row}
+
+    assert closed(message=59, picture=0) == {"picture": "AI is done for today"}
+    assert closed(message=0, picture=30) == {"message": "AI is done for today"}
+    # Midnight, and a controller that has just started and does not know yet.
+    assert closed(message=60, picture=30) == closed(message=None, picture=None) == {}
+
+
 def test_a_saved_idea_says_when_the_automation_comes_to_it() -> None:
     noon = datetime(2031, 3, 5, 12, tzinfo=HOME_ZONE).timestamp()
 
     def after(on: bool = True, due: float | None = None) -> str:
         return ideas.by_itself("picture", "AI art", on, due, noon)[1]
     assert after(on=False, due=noon + 60) == "It waits: AI art is off in Automations."
-    assert "ideas soon" in after() and "ideas soon" in after(due=noon - 60)
-    assert "ideas at 12:01 PM" in after(due=noon + 60)
-    assert "ideas tomorrow at 12:30 AM" in after(due=noon + 12.5 * 3600)
-    assert "ideas Saturday at 9:00 AM" in after(due=noon + 69 * 3600)
+    assert "its next picture" in after() and after() == after(due=noon - 60)
+    assert "comes at 12:01 PM. This idea is one of those" in after(due=noon + 60)
+    assert "comes tomorrow at 12:30 AM" in after(due=noon + 12.5 * 3600)
+    assert "comes Saturday at 9:00 AM" in after(due=noon + 69 * 3600)
     # The automations are found by the names the screen has for them, and an app without one has nothing to say.
     ctx = desk("picture")
     ctx.now = noon

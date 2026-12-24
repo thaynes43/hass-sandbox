@@ -134,6 +134,8 @@
   /* A chosen one is ringed as well; an open fold or settings row is not a choice and keeps the tint alone. */
   .board :global([aria-pressed='true']), .board :global([aria-checked='true']) { box-shadow: inset 0 0 0 2px var(--primary); }
   .board :global(:disabled) { opacity: 0.55; }
+  /* What cannot be sent has no color that calls for a finger. */
+  .board :global(.primary:disabled) { background: var(--muted); }
   .board :global(:is(.warn, .tint, .fail):not(.chip)) { padding: 6px 12px; border-radius: var(--control); }
   .tabs { min-height: 56px; }
   .board .big { min-height: 56px; padding: 0 22px 0 16px; font-size: 19px; }

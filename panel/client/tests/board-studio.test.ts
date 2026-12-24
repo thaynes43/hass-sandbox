@@ -179,6 +179,42 @@ test('a ready idea that is saved too keeps its one tile and its picture', () => 
   assert.ok(button(html, 'Kind words'))
 })
 
+test('when one kind is used up its keys are closed, and the reason stands where an idea would be typed', () => {
+  const out = 'AI is done for today', none = { asked: [], kept: {} }
+  const of = (tab: string, state: Record<string, unknown>, gone: string) =>
+    tapped(tab, { list: LIST, ...state }, { ai: { picture: none, message: none, [gone]: { ...none, kept: { 'a duck': false }, out } } })
+  const closed = (html: string, name: string) => / disabled/.test(button(html, name) ?? '')
+  const pictures = of('pic', { subject: 'a typed idea' }, 'picture')
+  for (const name of ['Draw it', 'AI surprise', 'a duck']) assert.ok(closed(pictures, name), name)
+  assert.match(pictures, /<input[^>]*aria-label="Picture subject"[^>]*value="AI is done for today"/)
+  assert.ok(!closed(pictures, 'Boat'), 'a ready drawing needs no AI')
+  const message = of('message', { text: 'HELLO' }, 'message')
+  for (const name of ['AI, write this', 'A joke', 'a duck']) assert.ok(closed(message, name), name)
+  assert.match(message, /<h2[^>]*>AI is done for today</)
+  assert.match(message, /placeholder="Type your words"/)
+  for (const name of ['Good night', 'Send to board']) assert.ok(!closed(message, name), name)
+  // The other kind goes on.
+  assert.ok(!closed(of('message', { text: 'HELLO' }, 'picture'), 'AI, write this'))
+  const other = of('pic', { subject: 'a typed idea' }, 'message')
+  assert.ok(!closed(other, 'Draw it'))
+  assert.match(other, /value="a typed idea"/)
+  // What is left of an earlier answer costs nothing, so another one can still be asked for.
+  assert.ok(!closed(asked('pic', { made: { frame: BOAT } }, { ai: { picture: { ...none, out }, message: none } }), 'Another one'))
+  assert.match(words(asked('pic', { made: { why: 'AI has drawn enough for today.', head: out, over: true } })), /^[^.]*AI is done for today[^.]*AI has drawn enough for today\./)
+})
+
+test('what AI made goes over no saved item, and a failure is not offered as a result', () => {
+  const old = { item: { item: token('d'), name: 'Kite', by: 'Ada', rating: 4, note: '', frame: DUCK, words: null, live: null }, category: 'message', cells: DUCK }
+  const open = { forms: { message: { name: 'Kite', by: 'Ada', rating: 4, open: {}, old } }, text: 'HELLO' }
+  assert.ok(button(tapped('message', open), 'Save changes'))
+  const joke = asked('message', { made: { frame: BOAT, words: { text: 'HA', border: '' } } }, {}, open)
+  assert.equal(button(joke, 'Save changes'), undefined)
+  assert.doesNotMatch(joke, /Changes “Kite”/)
+  const other = (made: Record<string, unknown>) => words(asked('message', { on: false, made }, {}, {}))
+  assert.match(other({ frame: BOAT }), /See the AI message/)
+  assert.match(other({ why: 'AI did not answer. Try again.' }), /No AI message/)
+})
+
 test('without the AI desk the screen says so once, and everything else works', () => {
   const patch = { ai: { off: 'AI ideas come with the next update.' } }
   for (const [tab, name] of [['pic', 'Duck'], ['message', 'Good night']]) {
@@ -311,7 +347,7 @@ test('a new item is saved with its name, creator and rating', () => {
   assert.match(button(html, '3 ★') ?? '', /aria-pressed="true"/)
   assert.match(button(html, 'Save to library') ?? '', / disabled/)
   assert.doesNotMatch(button(tapped('message', { text: 'made up', ...form('message', 'Kite') }), 'Save to library') ?? 'disabled', /disabled/)
-  assert.doesNotMatch(html, /Change library item|Save as new/)
+  assert.doesNotMatch(html, /Save changes|Save as new/)
 })
 
 test('each tab has a form of its own, with the name that was typed there and the item it changes', () => {
@@ -331,14 +367,14 @@ test('a saved item that is being changed is named, and can become a new one inst
   const old = { item: saved, category: 'message', cells: FRAME }
   const html = tapped('message', { text: 'made up', ...form('message', 'Kite', old) })
   assert.match(words(html), /Changes “Kite” in the library Save as new/)
-  assert.doesNotMatch(button(html, 'Change library item') ?? 'disabled', /disabled/)
+  assert.doesNotMatch(button(html, 'Save changes') ?? 'disabled', /disabled/)
   // Without anything to draw there is nothing to save, and another tab still makes something new.
-  assert.match(button(tapped('message', form('message', 'Kite', old)), 'Change library item') ?? '', / disabled/)
+  assert.match(button(tapped('message', form('message', 'Kite', old)), 'Save changes') ?? '', / disabled/)
   assert.ok(button(tapped('art', { forms: { ...form('message', 'Kite', old).forms, ...form('art', 'Kite').forms } }), 'Save to library'))
   // Of an item that cannot be drawn only the name, creator and rating change, where it was chosen.
   const live = { ...saved, frame: null }
   const kept = tapped('library', { ...form('library', 'Kite', { item: live, category: 'message', cells: false }), picked: live })
-  assert.doesNotMatch(button(kept, 'Change library item') ?? 'disabled', /disabled/)
+  assert.doesNotMatch(button(kept, 'Save changes') ?? 'disabled', /disabled/)
   assert.doesNotMatch(kept, /Save as new/)
 })
 

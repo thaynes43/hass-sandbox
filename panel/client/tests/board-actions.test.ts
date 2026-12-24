@@ -166,6 +166,16 @@ test('a request to AI is followed until its own answer is there', async () => {
   assert.deepEqual([new Set(ops), ops.length, seen.length], [new Set(['read']), 5, 4], 'it only reads, and shows what it read')
 })
 
+test('a picture that is finished while the link is away is there when it is back', async () => {
+  let away = 100
+  const made = await answered(async () => {
+    away -= 1
+    if (away > 0) throw new Error('unavailable')
+    return desk([{ id: 'mine01', busy: false, frame: HELLO }])
+  }, 'picture', 'mine01', () => {}, alive, now)
+  assert.equal(made.frame, HELLO)
+})
+
 test('a request to AI that got lost, or never ends, is told as a failure', async () => {
   let count = 0
   const ask = (rows: unknown[]) => async () => { count += 1; return desk(rows) }
@@ -189,6 +199,13 @@ test('a saved idea is found whatever its capitals, and says whether AI also uses
   assert.deepEqual(keptIdea(saved, 'picture', 'a boat'), ['a boat', false])
   assert.equal(keptIdea(saved, 'message', 'a duck'), undefined)
   assert.equal(keptIdea(read({}, { ai: { off: 'Later.' } }), 'picture', 'a duck'), undefined)
+})
+
+test('a gateway from before the AI desk leaves everything else of the popup', () => {
+  const { ai, ...older } = raw({}, {}) as unknown as Record<string, unknown>
+  assert.ok(ai)
+  assert.deepEqual(readBoard(older).ai, { off: 'AI ideas come with the next update.' })
+  assert.ok(readBoard(older).can('send'))
 })
 
 test('a failed repeat send stays unconfirmed while the old manual message is visible', async () => {
@@ -235,6 +252,7 @@ test('a message with a live value that is refused says what else can be missing'
 test('a name or design already saved is not reported as a change made elsewhere', () => {
   assert.match(explain('conflict', 'save'), /already in the library/)
   assert.match(explain('conflict', 'edit'), /name is taken/)
+  assert.match(explain('conflict', 'keep'), /no room for another idea/)
   // Only those two can clash with a saved item, and only by conflict.
   for (const op of [undefined, 'send', 'delete', 'settings']) assert.equal(explain('conflict', op), explain('conflict'))
   assert.equal(explain('busy', 'save'), explain('busy'))

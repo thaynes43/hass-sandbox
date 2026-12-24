@@ -2,7 +2,7 @@
   import type { AiKind, BoardIdeas, BoardMade } from '../core/board-actions.ts'
 
   /** What was last asked of AI here. It outlives the popup, so a child can leave and find the answer later. `on`: it is what the preview shows. `old`: what it shows until another one is there. */
-  interface Wish { id: string; idea: string; on: boolean; made?: BoardMade; old?: BoardMade }
+  interface Wish { id: string; idea: string; on: boolean; made?: BoardMade; old?: BoardMade; sent?: boolean }
   let wishes = $state.raw<Partial<Record<AiKind, Wish>>>({})
   let had: BoardIdeas | undefined
   const SPARK = 'M10 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2ZM19 3v5m-2.5-2.5h5'
@@ -36,8 +36,8 @@
   let read = $derived(first)
   let busy = $state.raw('')
   let busyTab = $state.raw('')
-  let note = $state.raw<{ text: string; bad: boolean; tab: string } | undefined>()
-  const visibleNote = $derived(note?.tab === tab ? note : undefined)
+  // `of` is the draft that was sent: what is changed after that is not on the board.
+  let note = $state.raw<{ text: string; bad: boolean; tab: string; of?: string } | undefined>()
   const titles: Record<string, string> = { pic: 'Pictures', message: 'Words', art: 'Paint', library: 'Library', schedule: 'Automations' }
   let open = true
   $effect(() => () => { open = false })
@@ -77,6 +77,8 @@
   const made = $derived(ai?.made)
   const idea = $derived(ai && kind && keptIdea(read, kind, ai.idea))
   const mine = $derived(ai ? undefined : form.old)
+  // Its keys are closed then, and this stands where the ideas are asked for.
+  const out = $derived(kind && read.ai[kind]?.out)
   let undo = $state.raw<{ tab: string; art: string; text: string; border: string; every: number | null; form: Form } | undefined>()
 
   const minutes = $derived(minutesOf(time))
@@ -84,6 +86,7 @@
   // Sent with the cells of every tab: only a message can have live values.
   const live = $derived(tab === 'message' && !ai && layout.live ? { live: { text, every } } : undefined)
   const draft = $derived(ai ? made?.frame : tab === 'message' ? mine?.cells === layout.frame && !live ? mine.item.frame : layout.frame : tab === 'art' ? art : tab === 'pic' ? chosen : picked?.frame)
+  const visibleNote = $derived(note?.tab === tab && (note.of ?? draft) === draft ? note : undefined)
   const empty = $derived(tab === 'message' && !ai ? !text.trim() : !draft || draft === BLANK && !(tab === 'library' && picked?.live))
   const ready = $derived(!empty && !!minutes && !(tab === 'message' && !ai && layout.over))
   /** The preview shows what the board has. */
@@ -122,27 +125,32 @@
     busyTab = origin
     busy = what
     note = undefined
+    const of = /^send/.test(body.op as string) && draft || undefined
     const outcome = await settle(ask, body, seen, waits, () => open)
     if (!open) return false
     if (outcome.read) read = outcome.read
     busy = ''
-    note = outcome.done ? done ? { text: done, bad: false, tab: origin } : undefined : { text: explain(outcome.code, body.op, body.live), bad: true, tab: origin }
+    note = outcome.done ? done ? { text: done, bad: false, tab: origin, of } : undefined : { text: explain(outcome.code, body.op, body.live), bad: true, tab: origin }
     return outcome.done
   }
 
   const landed = $derived(read.board.sleeping ? 'Accepted. It shows when the board wakes, if its time has not ended.' : 'It is on the board now.')
 
-  function send() {
+  async function send() {
     const { rev } = read.board
+    const of = ai && kind
     if (tab === 'library' && picked?.live) {
       void run('Sending…', { op: 'send_saved', rev, item: picked.item, minutes }, showsSent(read), landed)
     } else if (draft) {
       // The board fills in live values itself, so what it shows can differ from the preview.
-      void run('Sending…', { op: 'send', rev, frame: draft, minutes, stay, ...live }, showsSent(read, live ? undefined : draft), landed)
+      const done = await run('Sending…', { op: 'send', rev, frame: draft, minutes, stay, ...live }, showsSent(read, live ? undefined : draft), landed)
+      if (done && of && wishes[of]) wishes = { ...wishes, [of]: { ...wishes[of], sent: true } }
     }
   }
   async function save() {
-    const { by, rating, open, old } = form
+    const { by, rating, open } = form
+    // Only what is a change of the item goes over it, and never what AI made meanwhile.
+    const old = mine
     const origin = tab
     const category = old?.category ?? (tab === 'message' ? 'message' : 'art')
     const wanted = { name: form.name.trim(), by, rating }
@@ -183,9 +191,16 @@
       text = ''
     }
   }
+  /** What AI or a key brings is no change of the saved item that was open for one. Undo has that again. */
+  function anew(of: string) {
+    if (!forms[of]?.old) return
+    keep(of)
+    fill({ name: '', open: undefined, old: undefined }, of)
+  }
   /** Words from a key instead of the keyboard: ready ones, or those of AI to change them. */
   function put(words: string, edge: string, own?: boolean) {
     keep('message')
+    anew('message')
     aside()
     note = undefined
     text = words
@@ -261,8 +276,10 @@
     void ask({ op: 'stop', kind, id: wish!.id }).catch(() => {})
     wishes = { ...wishes, [kind!]: wish!.old && { ...wish!, id: '', made: wish!.old } }
   }
-  async function make(idea: string) {
+  async function make(typed: string) {
     if (!kind || locked) return
+    const idea = typed.trim().replace(/\s+/g, ' ')
+    anew(tab)
     if (wish && !wish.made) {
       // It is under way already: a second request would only cost.
       if (wish.idea === idea) return set(kind, true)
@@ -293,6 +310,8 @@
   for (const of of ['picture', 'message'] as const) {
     const was = wishes[of]
     if (was && !was.made) void follow(of, was.id)
+    // It has been on the board. Whoever comes back sees what hangs there now.
+    else if (was?.sent) wishes = { ...wishes, [of]: undefined }
   }
   function keepIdea(on: boolean, auto: boolean) {
     // Whoever saves it may look at something else before it is saved.
@@ -313,10 +332,22 @@
       at = 0
     }
   })
+  // Once it is read why there is no picture, the preview shows the board again. That it was sent is no news later.
+  $effect(() => {
+    const over = made?.why ? aside : note?.of !== undefined ? () => note = undefined : undefined
+    if (!over) return
+    const timer = setTimeout(over, 10_000)
+    return () => clearTimeout(timer)
+  })
   // The lists are there at once from the last time, and each session brings them anew.
+  let again = 0
+  function lists() {
+    clearTimeout(again)
+    if (open) void ask({ op: 'ideas' }).then(answer => list = had = answer as BoardIdeas, () => { if (!list) again = window.setTimeout(lists, 3000) })
+  }
   $effect(() => {
     void first
-    void untrack(() => ask)({ op: 'ideas' }).then(answer => list = had = answer as BoardIdeas, () => {})
+    untrack(lists)
   })
 </script>
 
@@ -346,13 +377,13 @@
       {#if visibleNote.bad}<button type="button" class="chip" disabled={locked} onclick={refresh}>Check again</button>{/if}
     {:else if offline}<p class="warn">Offline. Changes are paused.</p>
     {:else if tab !== 'schedule'}
-      <p class="state" class:tint={draft && !hangs}>{works ? (kind === 'picture' ? 'AI is drawing' : 'AI is writing') + (ai!.old ? ' another one' : '') : made?.why ? 'That did not work' : hangs ? 'On the board now' : empty ? 'Paint with your finger' : 'Not on the board yet'}</p>
+      <p class="state" class:tint={draft && !hangs}>{works ? (kind === 'picture' ? 'AI is drawing' : 'AI is writing') + (ai!.old ? ' another one' : '') : made?.why ? made.head ?? 'That did not work' : hangs ? 'On the board now' : empty ? 'Paint with your finger' : 'Not on the board yet'}</p>
       <span class:muted={!made?.fault} class:warn={made?.fault}>{works ? ai!.old && soon : made?.fault ?? (made?.why ? '' : hangs ? source : made?.from)}</span>
     {/if}
     {#each ['picture', 'message'] as const as of (of)}
       {@const other = wishes[of]}
       {#if other && !(of === kind && other.on) && (!other.made || other.made.frame !== shown)}
-        <button type="button" class="chip" onclick={() => { set(of, true); go?.(of === 'picture' ? 'pic' : of) }}><Icon path={SPARK} />{other.made ? 'See the AI' : 'AI makes a'} {of}</button>
+        <button type="button" class="chip" onclick={() => { anew(of); set(of, true); go?.(of === 'picture' ? 'pic' : of) }}><Icon path={SPARK} />{!other.made ? 'AI makes a' : other.made.why ? 'No AI' : 'See the AI'} {of}</button>
       {/if}
     {/each}
   </div>
@@ -415,7 +446,7 @@
         <div class="choices" role="group" aria-label="Rating">
           {#each [0, 1, 2, 3, 4, 5] as star (star)}<button type="button" class="chip" aria-pressed={form.rating === star} onclick={() => fill({ rating: star })}>{star} ★</button>{/each}
         </div>
-        <BoardTap text={mine ? 'Change library item' : 'Save to library'} act={save} disabled={locked || !form.name.trim() || mine?.cells !== false && !ready} />
+        <BoardTap text={mine ? 'Save changes' : 'Save to library'} act={save} disabled={locked || !form.name.trim() || mine?.cells !== false && !ready} />
       </div>
     {/if}
     <div class="choices foot">
@@ -430,9 +461,9 @@
 
 {#snippet ideas(of: AiKind)}
   {@const own = list?.ideas[of] ?? []}
-  <!-- A ready idea that is saved too stays where it is, with its own picture. -->
-  {#each [...Object.keys(read.ai[of]?.kept ?? {}).filter(text => !own.some(([name]) => name.toLowerCase() === text.toLowerCase())).map(text => [text, SPARK]), ...own] as [text, path] (text)}
-    <button type="button" class="tile" aria-pressed={ai?.idea === text} disabled={locked} onclick={() => make(text)}><Icon {path} />{text}</button>
+  <!-- A ready idea that is saved too stays where it is, with its own picture. The key is the place: two that are alike stop nothing. -->
+  {#each [...Object.keys(read.ai[of]?.kept ?? {}).filter(text => !own.some(([name]) => name.toLowerCase() === text.toLowerCase())).map(text => [text, SPARK]), ...own] as [text, path], place (place)}
+    <button type="button" class="tile" aria-pressed={ai?.idea === text} disabled={locked || !!out} onclick={() => make(text)}><Icon {path} />{text}</button>
   {/each}
 {/snippet}
 
@@ -447,15 +478,15 @@
       {#if tab === 'message'}
         {@const wanted = text.trim().replace(/\s+/g, ' ')}
         <div class="ask">
-          <textarea rows="2" maxlength={MAX_TEXT} placeholder={read.ai.off ? 'Type your words' : 'Type your words, or an idea for AI'} aria-label="Message" data-testid="board-text" bind:this={field} bind:value={() => text, type}></textarea>
-          {#if !read.ai.off}<BoardTap path={SPARK} text="AI, write this" disabled={locked || !wanted || wanted.length > 120} act={() => make(wanted)} />{/if}
+          <textarea rows="2" maxlength={MAX_TEXT} placeholder={read.ai.off || out ? 'Type your words' : 'Type your words, or an idea for AI'} aria-label="Message" data-testid="board-text" bind:this={field} bind:value={() => text, type}></textarea>
+          {#if !read.ai.off}<BoardTap path={SPARK} text="AI, write this" disabled={locked || !!out || !wanted || wanted.length > 120} act={() => make(wanted)} />{/if}
         </div>
         <div class="choices">
           {@render folds('border', 'Border')}
           <button type="button" class="chip" aria-expanded={!!rows} onclick={() => rows ? rows = undefined : choose('')}>Live value</button>
           {@render undoes()}
         </div>
-        {#if fold === 'border'}{@render swatches(border, code => border = code, '')}{/if}
+        {#if fold === 'border'}{@render swatches(made?.words?.border ?? border, code => made?.words ? put(made.words.text, code, true) : border = code, '')}{/if}
         {#if layout.over && !ai}<p class="fail" role="status">Lines that do not fit: {layout.over}</p>{/if}
         {#if layout.missing.length && !ai}<p class="warn" role="status">Not on the board, left blank: {layout.missing.join(' ')}</p>{/if}
         {#if live}
@@ -473,7 +504,7 @@
         </div>
         {#if read.ai.off}<p class="muted">{read.ai.off}</p>
         {:else}
-          <h2>AI writes a new one each time</h2>
+          <h2>{out ?? 'AI writes a new one each time'}</h2>
           <div class="tiles">{@render ideas('message')}</div>
         {/if}
       {:else if tab === 'art'}
@@ -491,8 +522,8 @@
         {#if read.ai.off}<p class="muted">{read.ai.off}</p>
         {:else}
           <div class="ask">
-            <input type="text" maxlength="120" placeholder="What should AI draw?" aria-label="Picture subject" bind:value={subject} />
-            <BoardTap path={SPARK} text="Draw it" disabled={locked || !subject.trim()} act={() => make(subject.trim())} />
+            <input type="text" maxlength="120" placeholder="What should AI draw?" aria-label="Picture subject" disabled={!!out} bind:value={() => out ?? subject, idea => subject = idea} />
+            <BoardTap path={SPARK} text="Draw it" disabled={locked || !!out || !subject.trim()} act={() => make(subject)} />
           </div>
         {/if}
         <div class="tiles pics">

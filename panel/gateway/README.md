@@ -544,10 +544,12 @@ display asks for them once per session with `ideas`. A drawing belongs to all mo
 | `ideas {}` | `pictures`: name, cells and a small PNG. `words`: name, text, border and outline. `ideas` for AI by kind, `picture` and `message` |
 | `make {kind, idea, id}` | AI makes one. `id` is the display's own number, 6 to 32 letters and digits. `read` then shows it in `ai` |
 | `stop {kind, id}` | Nobody waits for it any more |
-| `keep {kind, idea, on, auto}` | Saves an idea or forgets it. `auto` lets the automation use it as well |
+| `keep {kind, idea, on, auto}` | Saves an idea or forgets it. `auto` lets the automation use it as well. The 25th of a kind is a `conflict`, because the app keeps 24 |
 
 `ai` in `read` has for each kind what was `asked`, busy or with its cells or with the reason why there are none, and the
-saved ideas in `kept`. `when` is there when the screen has that automation: what to say beside a saved idea that the
+saved ideas in `kept`. A saved idea that the app itself would not take (empty, too long, no text) or that is there twice is
+left out with a warning in the log, and the rest of the Board goes on. `over` says that the same idea ends the same way, and
+`head` stands over a reason that is nobody's fault. `out` is there while people have no request of that kind left today. `when` is there when the screen has that automation: what to say beside a saved idea that the
 automation may not use, and beside one that it may (when it writes next, or that it is off). Nothing goes from AI to the board: the display sends the cells it showed, like any others.
 Without the app's desk (AppDaemon before 1.33.0) `ai` is `{off}` with one sentence. `art`, `art_clear` and
 `message` are what the display asked for until then, and stay for a page that has not loaded anew. `warn` in `board` is

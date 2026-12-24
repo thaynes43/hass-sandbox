@@ -21,10 +21,10 @@ export interface BoardRead {
   can: (grant: string) => boolean
 }
 export type AiKind = 'picture' | 'message'
-/** `kept` are the saved ideas, and whether AI also uses each one by itself. `when` says what that means: before, and when it comes. */
-export interface BoardDesk { asked: (BoardMade & { id: string; busy: boolean })[]; kept: Record<string, boolean>; when?: string[] }
+/** `kept` are the saved ideas, and whether AI also uses each one by itself. `when` says what that means: before, and when it comes. `out` is there when no more can be asked for today. */
+export interface BoardDesk { asked: (BoardMade & { id: string; busy: boolean })[]; kept: Record<string, boolean>; when?: string[]; out?: string }
 /** What AI made: cells to look at, or `why` there are none. After an `over` the same idea ends the same way. `fault` is why another one did not come, beside the one that stays. */
-export interface BoardMade { frame?: string; words?: BoardWords; from?: string; why?: string; fault?: string; over?: boolean }
+export interface BoardMade { frame?: string; words?: BoardWords; from?: string; why?: string; head?: string; fault?: string; over?: boolean }
 /** The ready drawings, the ready words and the ideas for AI. The outlines and small pictures come drawn. */
 export interface BoardIdeas {
   pictures: [name: string, frame: string, image: string][]
@@ -73,9 +73,10 @@ export function serial(ask: Ask, tick = second): Ask {
 }
 
 /** The gateway's reading. It has checked every part. */
-export const readBoard = (raw: unknown): BoardRead => ({
-  ...raw as BoardRead, can: grant => (raw as { grants: string[] }).grants.includes(grant),
-})
+export const readBoard = (raw: unknown) => ({
+  // Only a gateway from before this page has no word about AI.
+  ai: { off: 'AI ideas come with the next update.' }, ...raw as object, can: (grant: string) => (raw as { grants: string[] }).grants.includes(grant),
+} as BoardRead)
 
 /** Why these edits cannot be saved, or an empty string. */
 export function settingsProblem(fields: readonly BoardField[], settings: Record<string, Setting>) {
@@ -158,14 +159,16 @@ export async function settle(ask: Ask, body: Model, seen: (read: BoardRead) => b
  */
 export async function answered(ask: Ask, kind: AiKind, id: string, look: (read: BoardRead) => void, alive: () => boolean,
   tick = second): Promise<BoardMade> {
-  for (const [at, wait] of SLOW.entries()) {
-    for (let left = wait; left > 0 && alive(); left -= 1) await tick()
+  for (let at = 0; at < SLOW.length; at += 1) {
+    for (let left = SLOW[at]; left > 0 && alive(); left -= 1) await tick()
     if (!alive()) break
     const read = await reading(ask)
-    if (!read) continue
-    look(read)
-    const made = read.ai[kind]?.asked.find(row => row.id === id)
-    if (made ? !made.busy : at > 4) return made ?? LOST
+    if (read) {
+      look(read)
+      const made = read.ai[kind]?.asked.find(row => row.id === id)
+      if (made ? !made.busy : at > 4) return made ?? LOST
+    // While the link is away nobody knows, and what is finished meanwhile is there when it is back.
+    } else if (at > 9) at -= 1
   }
   return LOST
 }
@@ -188,6 +191,7 @@ const PLAIN = new Map([
   // A new item names no earlier reading, so its only conflict is with what is already saved.
   ['conflict save', 'That name or design is already in the library.'],
   ['conflict edit', 'That name is taken, or the item changed.'],
+  ['conflict keep', 'There is no room for another idea.'],
   ['conflict', 'This changed since you opened it. Check it and try again.'],
   ['busy', 'Busy. Try again.'],
   ['rejected', 'The board did not accept that.'],

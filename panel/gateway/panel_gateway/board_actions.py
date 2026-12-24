@@ -752,7 +752,7 @@ def _ask_ai(op: str, published: Mapping[str, Any], body: Mapping[str, Any]) -> t
     kind = body["kind"]
     if kind not in board_ideas.KINDS:
         raise ValueError("rejected")
-    if _studio(published) is None:
+    if (desk := _studio(published)) is None:
         raise ValueError("unavailable")
     if op != "keep" and not (isinstance(body["id"], str) and _REQUEST.fullmatch(body["id"])):
         raise ValueError("rejected")
@@ -767,6 +767,9 @@ def _ask_ai(op: str, published: Mapping[str, Any], body: Mapping[str, Any]) -> t
         raise ValueError("rejected")
     if not on:
         return "ai_forget_idea", {"kind": kind, "idea": idea}
+    known = {board_ideas.same(text) for text in desk[kind]["kept"]}
+    if len(known) >= board_ideas.MAX_IDEAS and board_ideas.same(idea) not in known:
+        raise ValueError("conflict")
     return "ai_keep_idea", {"kind": kind, "idea": idea, "by_itself": auto}
 
 

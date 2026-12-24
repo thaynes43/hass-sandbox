@@ -85,7 +85,9 @@ The test leaves live Home card actions disabled, except in the part `cards`. Sep
 runtime tests cover the gateway policy. That part has the actions on, and a second
 speaker. In the kitchen's room the wall moves a track and lets the speakers play together,
 one command each, while the spectator sees the track run and has nothing to hold. Then the display whose tracker reports the wall's address sounds
-a ring by itself, and stops doing so when the tracker names another address.
+a ring by itself, and stops doing so when the tracker names another address. Beside it a display on a clock that is
+moved on asks AI for pictures on the Board: another one, a failure, the ten seconds its reason stays, a saved idea, and
+the keys that close when today's count is used up. The replies are made up.
 All command gestures, including deliberate denied probes, wait at least 550 ms
 after that display's last observed outbound command. The real gateway limits
 remain active. The fan reports six speed steps: Home selects 16%, End selects 100%.
