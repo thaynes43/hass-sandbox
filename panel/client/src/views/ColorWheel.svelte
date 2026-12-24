@@ -82,9 +82,9 @@
 </div>
 
 <style>
-  .wheel { position: relative; width: 100%; aspect-ratio: 1; border-radius: 50%; background: radial-gradient(closest-side, #fff 22%, #fff0), conic-gradient(red, #ff0, lime, cyan, blue, #f0f, red); touch-action: none; }
+  .wheel { position: relative; width: 100%; aspect-ratio: 1; border-radius: 50%; background: radial-gradient(closest-side, #fff 22%, #fff0), conic-gradient(red, #ff0, lime, cyan, blue, #f0f, red); box-shadow: 0 0 0 1px var(--line); touch-action: none; }
   i { position: absolute; inset: 0; }
-  i::after { content: ''; position: absolute; top: calc((1 - var(--far)) * 50%); left: 50%; width: 32px; height: 32px; margin: -16px; border: 4px solid #fff; border-radius: 50%; background: var(--tint); box-shadow: 0 0 0 2px #0006; }
+  i::after { content: ''; position: absolute; top: calc((1 - var(--far)) * 50%); left: 50%; width: 32px; height: 32px; margin: -16px; border: 4px solid var(--surface); border-radius: 50%; background: var(--tint); box-shadow: 0 0 0 2px var(--ink); }
   .still { opacity: .65; }
   .wheel:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
 </style>

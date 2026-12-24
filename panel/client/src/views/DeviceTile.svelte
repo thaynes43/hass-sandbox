@@ -69,6 +69,9 @@
       ...lower.length ? [] : button('playback', playback, playback?.operation),
     ]
   })
+  // A tile that fills two rows has a second row for its keys, also when the gateway describes none for it.
+  const row = $derived(lower.length || span! < 2 ? lower : side)
+  const beside = $derived(row === side ? [] : side)
   const dial = $derived<Dial | undefined>(loud && controls ? { level: controls.volume, power: () => undefined, zero: true } : controls)
   const reported = $derived(loud ? volume!.value : tileLevel(entry))
   const adjusting = $derived(dial?.level(entry))
@@ -222,18 +225,18 @@
 {/snippet}
 
 <div bind:this={tile} class="device-tile" class:sliding={draft !== null} class:active class:warm class:fault class:unavailable
-  class:metered={!!level || (shade && active)} class:tall={lower.length > 0} style:--span={span}
+  class:metered={!!level || (shade && active)} class:tall={row.length > 0} style:--span={span}
   data-pressed={pressed} data-tone={reading.tone} data-state={entry.state ?? 'unavailable'}>
   {#if level !== null && level > 0}
     <span class="level" data-testid="level-{entry.key}" aria-hidden="true"><span style:width="{level}%"></span></span>
   {/if}
-  <div class="main" class:sided={side.length > 2}>
+  <div class="main" class:sided={beside.length > 2}>
     {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && action && !activation}{@render part('lead')}{@render part('body')}{:else}{@render part('whole')}{/if}
-    {#if import.meta.env.VITE_PANEL_CONTROLS === '1'}{#each side as item (item.id)}{@render control(item)}{/each}{/if}
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1'}{#each beside as item (item.id)}{@render control(item)}{/each}{/if}
   </div>
-  {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && lower.length}
+  {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && row.length}
     <div class="presets">
-      {#each lower as item, at (at)}{@render control(item, scenes.length || lower.length < 3 ? item.look[1] : '')}{/each}
+      {#each row as item, at (at)}{@render control(item, row === lower && (scenes.length || row.length < 3) ? item.look[1] : '')}{/each}
     </div>
   {/if}
 </div>
@@ -264,7 +267,7 @@
   }
   .main { display: flex; flex: 1; align-items: stretch; min-width: 0; border-radius: inherit; }
   .tall .main { flex: 0 0 auto; min-height: var(--row); }
-  .warm { --device-accent: light-dark(#875005, #ffd08a); }
+  .warm { --device-accent: var(--lit); }
   .active {
     background: color-mix(in srgb, var(--device-accent) 13%, var(--surface));
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--device-accent) 17%, transparent);
@@ -301,6 +304,13 @@
   .aside b { display: block; color: var(--ink); font-size: 1.2em; font-weight: 500; }
   .fault :is(.symbol, .value) { color: var(--on-error); }
   .action-note { color: var(--on-error); font: 400 var(--value)/1.15 var(--font); overflow-wrap: anywhere; }
+  /* A palette with solid faults fills a faulted tile with its error color, and every word on it is on-error.
+   * Its on-error is light, so a note on an ordinary tile takes the error color in light mode. */
+  @container style(--faults: solid) {
+    .fault { background: var(--error); box-shadow: none; }
+    .fault :is(.name, .aside, .aside b, .action-note) { color: var(--on-error); }
+    .action-note { color: light-dark(var(--error), var(--on-error)); }
+  }
   /* Nothing to read or press here. Off keeps its white name and solid tile. */
   .unavailable { background: transparent; box-shadow: none; outline: 1px dashed color-mix(in srgb, var(--muted) 45%, transparent); outline-offset: -1px; }
   .unavailable .symbol { background: transparent; color: var(--muted); opacity: .7; }
@@ -312,7 +322,7 @@
   .metered .value { color: color-mix(in srgb, var(--device-accent) 72%, var(--ink)); }
   .level { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: none; }
   .level > span { display: block; height: 100%; background: var(--primary); opacity: .2; }
-  .warm .level > span { background: light-dark(#ffbd43, #ffab40); opacity: .26; }
+  .warm .level > span { background: var(--glow); opacity: .26; }
   /* The button is the full height of the tile. Only its face is inset. */
   .control { flex: 0 0 clamp(48px, var(--snap-step) * .62, max(60px, var(--snap-step) * .32)); justify-content: center; gap: 6px; padding: 5px 2px; border-radius: 14px;
     background: color-mix(in srgb, var(--muted) 13%, transparent) content-box; font: 500 var(--value)/1.1 var(--font); }

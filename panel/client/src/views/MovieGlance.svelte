@@ -224,7 +224,7 @@
     padding: 4px;
   }
   .hide :global(svg) { width: 24px; height: 24px; padding: 6px; border-radius: 50%; background: #000a; color: #fffd; stroke-width: 3; }
-  .hide:active :global(svg) { background: #b3363e; }
+  .hide:active :global(svg) { background: var(--critical); }
 
   .compact { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
   /* The question stands in for the row, which nobody can reach meanwhile. */

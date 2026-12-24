@@ -374,7 +374,12 @@ async function garageStop(wall, garage, lock, send, all) {
           }
           if (started) await send('controls wait ' + (from.calls.length + 1))
           await nothing(started ? { commands: from.commands + 1, calls: [...from.calls, service] } : from, label)
-          if (started) await send('controls confirm')
+          if (started) {
+            // The next step must not take this report for its own.
+            const seen = reports(place.key)
+            await send('controls confirm')
+            await delivered(place.key, seen)
+          }
         }
       }
     }
@@ -456,6 +461,7 @@ async function garageStop(wall, garage, lock, send, all) {
       await wall.observed.pace()
       const { commands, calls } = await mark()
       await act(place, op).tap()
+      await question(place).waitFor()
       await pass(GUARD)
       await question(place).tap()
       await send('controls wait ' + (calls.length + 1))

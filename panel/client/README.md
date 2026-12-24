@@ -403,7 +403,8 @@ and below them Tilt Open and Tilt Close when it reports both; its tile then take
 two rows. Pressed on a raised shade, the tile says "Coming down to tilt…". Down with its slats open, it says "Closed · Tilt 98%". A
 speaker says what it plays, with its cover on the tile and in its sheet, and has previous, play or pause, next and mute in a
 second row, and a volume button, which turns the tile into a volume slider until
-it is tapped again or left alone for 8 s. A room that would have to scroll for
+it is tapped again or left alone for 8 s. A tile that fills a gap below it has its
+keys in its second row, whatever they are. A room that would have to scroll for
 that leaves its speakers one row with play and volume. A display sees only the
 buttons it was granted. A tap activates any other granted scene.
 The Front Yard map fills its sheet. A tap toggles a granted light and a hold
@@ -732,11 +733,13 @@ allows 246,000 bytes for the whole package, including the editors for Photos,
 Board, calendars and other cards. Each detail loads on demand. `chunkGroups`
 in `vite.config.ts` puts related sheets in one file, because a file per sheet
 compresses worse and takes more requests. The first tap on a sheet loads the
-shared sheet file, that sheet's group and the one file that holds the styles of
-all sheets. What a press on a card does is in the file `acts`, which the first
-touch loads. Rooms, Diagnostics, Theme, the running timers, the ring and the
-countdown editor keep files of their own. The editors use the current wall session
-and fall back to readings on other browsers.
+shared sheet file, that sheet's group and one of the two files that hold the
+views' styles. Calendar, Schedule and Lunch share theirs with the rooms. No view
+may use styles from both, or one tap loads more than 15,000 bytes. What a press on
+a card does is in the file `acts`, which the first touch loads. Rooms, Diagnostics,
+Theme, the running timers, the ring and the countdown editor keep files of their
+own. The editors use the current wall session and fall back to readings on other
+browsers.
 The default package ceiling for other callers stays at 150,000 gzip bytes. The CLI accepts
 `--packaged-limit=BYTES` and the Node API accepts
 `checkBundle(directory, { packagedLimit: bytes })`. This setting applies

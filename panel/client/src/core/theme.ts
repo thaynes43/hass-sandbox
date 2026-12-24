@@ -7,10 +7,17 @@
 import type { StorageLike } from './layout.ts'
 
 // Only these IDs are needed to restore a saved choice at startup. `theme-choices.ts` names them.
-const colors = ['noctis', 'ha', 'graphite', 'everyday', 'glass', 'christmas'] as const
+const colors = ['noctis', 'ha', 'graphite', 'everyday', 'glass', 'christmas', 'princess'] as const
 const modes = ['auto', 'light', 'dark'] as const
 export type PaletteId = (typeof colors)[number]
 export type ModeId = (typeof modes)[number]
+
+/**
+ * The palettes from Liquid Glass on dress the page beyond their colors. Their dress
+ * travels with the theme picker, so App.svelte loads the picker's file at startup
+ * when one of them is saved. Their colors are in app.css, like every palette's.
+ */
+export const dressed = (palette: PaletteId): boolean => colors.indexOf(palette) > 3
 
 export interface ThemeChoice {
   palette: PaletteId
