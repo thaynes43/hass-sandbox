@@ -11,13 +11,17 @@ import config, { exportNames, sharedNames } from '../vite.config.ts'
 // Home, and two files that load later. They use the same words for other things wherever that is allowed.
 const count = 130
 const each = (text: (n: number) => string) => Array.from({ length: count }, (_, n) => text(n)).join('\n')
+// More variables than there are letters, so that some get a name of two. One function has nothing from Home, the other one has.
+const many = Array.from({ length: 200 }, (_, n) => `v${n}`).join(', ')
 const made: Record<string, string> = {
   '/made/main.js': `import { f1 } from '/made/home.js'
     globalThis.answers = () => Promise.all([import('/made/one.js'), import('/made/two.js')]).then((all) => [f1(0), ...all.map((file) => file.default())])`,
   '/made/home.js': each((n) => `export let f${n} = (value) => { globalThis.calls.push(${n}); return value + ${n} }`),
   '/made/one.js': `import * as home from '/made/home.js'
     const tn = Date.now() && 1000, props = { tn, f3: 3, $t: 4 }
-    export default () => { globalThis.props = props; const nn = (f5) => f5 + props.f3 + tn; let sum = nn(1) + nn(2); ${each((n) => `sum = home.f${n}(sum)`)}; return [sum, tn, 2].map((rn) => rn * 2 + nn(rn)) }`,
+    const own = (${many}) => [${many}].reverse(), both = (${many}) => [${many}].map((value, n) => n ? value : home.f7(value) + home.f8(value) + home.f9(value))
+    const values = Array.from({ length: 200 }, (empty, n) => n + Date.now() * 0)
+    export default () => { globalThis.props = props; globalThis.lists = [own(...values), both(...values)]; const nn = (f5) => f5 + props.f3 + tn; let sum = nn(1) + nn(2); ${each((n) => `sum = home.f${n}(sum)`)}; return [...[sum, tn, 2].map((rn) => rn * 2 + nn(rn)), globalThis.lists.join()] }`,
   '/made/two.js': `import { ${Array.from({ length: count }, (_, n) => `f${count - 1 - n}`).join(', ')} } from '/made/home.js'
     const all = { ${Array.from({ length: count }, (_, n) => `f${n}`).join(', ')} }
     export default () => Object.entries(all).map(([name, f]) => name + ':' + f(0)).join() + typeof tn + \`\${f9(1)}\``,
@@ -47,8 +51,12 @@ test('a lazy file calls what Home exports by its exported name, and does the sam
   const plain = await built([]), shared = await built([sharedNames()])
   assert.deepEqual(shared.answers, plain.answers)
   assert.deepEqual(shared.calls, plain.calls)
-  assert.equal(shared.calls.length, 2 * count + 2)
+  assert.equal(shared.calls.length, 2 * count + 5)
   assert.deepEqual(shared.warned, plain.warned)
+  // A function that has nothing from Home may give the names of exports to its own variables. The other one gives none that it calls.
+  const lists = [...[...shared.files].find(([file]) => file.startsWith('one'))![1].matchAll(/\(((?:[\w$]+,){199}[\w$]+)\)=>/g)].map(([, names]) => names.split(','))
+  assert.equal(lists.length, 2)
+  for (const list of lists) assert.ok(list.some((name) => exportNames.includes(name)))
   // A word that a file uses for something else keeps a letter of its own there.
   for (const [file, own] of [['one', ['$t', 'nn', 'rn', 'tn']], ['two', ['tn']]] as const) {
     assert.ok(imports(plain, file).filter(([, letter]) => letter).length > count / 2)
