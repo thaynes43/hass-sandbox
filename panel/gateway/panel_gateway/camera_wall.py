@@ -41,12 +41,13 @@ class _Tile:
     shift: float = 0  # from the camera's clock to ours
     tried: bool = False  # one attempt has ended
     still: bytes | None = None  # until the first live picture
+    live: bool = False  # it has come: a still that arrives later is older than what was shown
 
     def add(self, frames: list[tuple[float, bytes]], now: float, *, fresh: bool) -> None:
         """Pictures play at their own speed: the first of a piece follows the last of the one before."""
         if not frames:
             return
-        self.still = None
+        self.still, self.live = None, True
         if fresh:
             self.frames.clear()
         if fresh or not 0 <= frames[0][0] + self.shift - now <= _SPARE:
@@ -81,6 +82,13 @@ class _Show:
             else:
                 viewer.put_nowait(data)
 
+    def done(self, task: asyncio.Task[None]) -> None:
+        """A cancelled task keeps its frames, and with them nine decoders and the encoder. If the show kept the task in
+        turn, only the garbage collector could free the two, and it does not see the 100 MiB behind these few objects."""
+        if not task.cancelled():
+            task.exception()
+        self.task = None
+
     def end(self) -> None:
         self.over = True
         for viewer in list(self.viewers):
@@ -111,7 +119,7 @@ class CameraWall:
         try:
             async with asyncio.timeout(_OPENS):
                 still = await asyncio.get_running_loop().run_in_executor(_DECODE, still_tile, await self._still(entity))
-                if not tile.frames:
+                if not tile.live:
                     tile.still = still
                 await asyncio.Event().wait()
         except Exception:  # noqa: BLE001, S110 - without a still the tile keeps its mark
@@ -139,7 +147,7 @@ class CameraWall:
         loop = asyncio.get_running_loop()
         failures = 0
         while True:
-            stream = None
+            stream = decoder = None
             began = loop.time()
             try:
                 stream = self._source(entity)
@@ -155,6 +163,7 @@ class CameraWall:
             except Exception:  # noqa: BLE001, S110 - never expose a source error through the stream
                 pass
             finally:
+                decoder = None  # a retry can wait for half a minute, and a decoder holds many large pictures
                 close = getattr(stream, "aclose", None)
                 if close is not None:
                     await close()
@@ -172,6 +181,7 @@ class CameraWall:
         if show is None or show.over or show.entities != entities:
             show = self._show = _Show(entities)
             show.task = asyncio.create_task(self._run(show))
+            show.task.add_done_callback(show.done)
         viewer: asyncio.Queue[bytes | None] = asyncio.Queue(_BEHIND)
         show.viewers.add(viewer)
         try:
@@ -188,8 +198,6 @@ class CameraWall:
                 # A wall that ended by itself is already closing its cameras and encoder.
                 # wait() lets it finish even if this display's own cleanup is cut short.
                 await asyncio.wait({show.task})
-                if not show.task.cancelled():
-                    show.task.exception()
 
     async def _run(self, show: _Show) -> None:
         loop = asyncio.get_running_loop()
