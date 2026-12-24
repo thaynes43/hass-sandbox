@@ -111,15 +111,20 @@ async function run() {
           await id('detail').waitFor({ state: 'detached' })
           await page.locator('.sheet-exit').waitFor({ state: 'detached' })
         },
-        /** The gateway goes away under the open sheet and comes back. `away` looks at the sheet meanwhile. */
+        /**
+         * The gateway goes away under the open sheet and comes back. `away` looks at the sheet meanwhile. Without it
+         * the link is back at once, and a request that was under way can still be answered.
+         */
         async restart(away) {
           const before = epoch
           await id('detail').evaluate(sheet => { sheet.dataset.opened = 'once' })
-          await context.setOffline(true)
+          if (away) await context.setOffline(true)
           await send('disconnect')
-          await away()
-          assert.equal(epoch, before, 'the link is still down')
-          await context.setOffline(false)
+          if (away) {
+            await away()
+            assert.equal(epoch, before, 'the link is still down')
+            await context.setOffline(false)
+          }
           for (let n = 0; epoch === before && n < 120; n++) await page.waitForTimeout(100)
           assert.notEqual(epoch, before, 'a new session')
         },
@@ -145,6 +150,7 @@ async function run() {
       fail.push(503)
       await display.open(group)
       await line.filter({ hasText: `${words} are unavailable. The panel tries again by itself.` }).waitFor()
+      assert.ok(asked.length, `${name}: the gateway is asked at once, before the sheet says that it failed`)
       assert.equal(await key.count(), 0, `${name}: no key works before the answer`)
       await key.waitFor()
       assert.equal(await line.count(), 0, `${name}: the line goes with the answer`)
@@ -173,7 +179,7 @@ async function run() {
       await lunch.getByRole('checkbox', { name: 'East' }).tap()
       await lunch.locator('[data-testid^="lunch-save-"]:enabled').tap()
       await lunch.getByText('Saving schools…').waitFor()
-      await display.restart(async () => {})
+      await display.restart()
       await lunch.locator('[data-testid^="lunch-settings-"]:enabled').waitFor()
       const unknown = lunch.getByText('Could not confirm your school selection.', { exact: true })
       await unknown.waitFor()
@@ -239,12 +245,13 @@ async function run() {
     display.slow.like = new Promise(resolve => { late = resolve })
     await id('movie-like').tap()
     await id('movie-tools').getByText('Sending…').waitFor()
-    await display.restart(async () => {})
+    await display.restart()
     await page.locator('[data-testid="movie-like"]:enabled').waitFor()
     await cinema().waitFor()
     const known = asked.length
     late()
     await page.waitForTimeout(1000)
+    await id('movie-tools').getByText('Not confirmed. Check the list before trying again.').waitFor()
     assert.deepEqual([await id('movie-like').count(), asked.length], [1, known], 'an old answer changes nothing')
     await stays()
 
@@ -252,7 +259,7 @@ async function run() {
     const devtools = await display.context.newCDPSession(page)
     await display.restart(() => devtools.send('Emulation.setUserAgentOverride', { userAgent: controls.spectatorAgent }))
     await id('movie-like').waitFor({ state: 'detached' })
-    assert.deepEqual([await id('movie-hidden').count(), await id('movie-showtimes').count(), await id('movie-tools').count(), await id('first-read').count()], [0, 0, 0, 0],
+    assert.deepEqual([await id('movie-hidden').count(), await id('movie-showtimes').count(), await id('movie-refresh').count(), await id('first-read').count()], [0, 0, 0, 0],
       'a display that comes back as a viewer sees none of it')
     await stays()
     await page.waitForTimeout(3000)
@@ -299,6 +306,7 @@ async function run() {
     await sheet.getByRole('button', { name: 'Countdown', exact: true }).tap()
     await at('first-read').waitFor()
     await pass(500)
+    assert.equal(calm.asked.length, 1)
     await at('first-read').getByRole('button', { name: 'Try again' }).tap()
     await key('countdown-manage').waitFor()
     assert.equal(calm.asked.length, 2, '"Try again" asks at once')
@@ -310,6 +318,7 @@ async function run() {
     await twice('notifications', 'dismiss', () => key('notice-dismiss').tap(),
       () => at('notice-confirm'), () => key('notice-dismiss-confirm').tap())
     await leave()
+    await send('week beat')
     await twice('health', 'repair', async () => {
       await sheet.getByRole('button', { name: 'Printer', exact: true }).tap()
       await key('health-repair').tap()

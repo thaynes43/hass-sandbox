@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte'
+  import { onDestroy, untrack } from 'svelte'
   import { cardEpoch, cardRequest } from '../core/card-actions.ts'
   import { countdownChannel, type Settings } from '../core/countdown-editor.ts'
   import { targetText } from '../core/countdown-sheet.ts'
@@ -14,7 +14,8 @@
   // Capture once, before either the read or the optional editor import.
   const { epoch, back } = untrack(() => keys)
   const live = session.state
-  let mounted = false
+  // FirstRead reads before this is on the page.
+  let mounted = true
   const active = $derived(available && $live.epoch === epoch &&
     $live.phase === 'live' && $live.available && !$live.stale && cardEpoch() === epoch)
   const channel = countdownChannel(epoch, () => mounted && active ? cardEpoch() : undefined, cardRequest)
@@ -27,13 +28,10 @@
   let initial = $state.raw<Settings>()
   let CountdownEditor = $state.raw<typeof import('./CountdownEditor.svelte').default>()
 
-  onMount(() => {
-    mounted = true
-    return () => {
-      mounted = false
-      // A new session can replace this one in a single step. Its editor goes with it.
-      manage(false)
-    }
+  onDestroy(() => {
+    mounted = false
+    // A new session can replace this one in a single step. Its editor goes with it.
+    manage(false)
   })
 
   async function read() {
