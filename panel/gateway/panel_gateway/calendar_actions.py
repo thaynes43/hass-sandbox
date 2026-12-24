@@ -436,6 +436,15 @@ class _Draft:
         return self.day, self.day + _ONE
 
     @property
+    def sent(self) -> dict[str, str]:
+        """Home Assistant takes no event whose start and end have different offsets, as over the night of a clock
+        change. It reads UTC as the same moments."""
+        start, end = datetime.fromisoformat(self.data["dtstart"]), datetime.fromisoformat(self.data["dtend"])
+        if start.utcoffset() == end.utcoffset():
+            return self.data
+        return {**self.data, "dtstart": start.astimezone(UTC).isoformat(), "dtend": end.astimezone(UTC).isoformat()}
+
+    @property
     def content(self) -> tuple[str, ...]:
         return self.data["dtstart"], self.data["dtend"], *(_plain(self.data[name]) for name in _TEXT.values())
 
@@ -617,8 +626,9 @@ async def _steps(ctx: CardContext, fetcher: CalendarFetcher, target: str, chosen
     alone = [row for row in part if row not in ruled]
     if ruled and _short_day_before(ruled[0]):
         # Google's library ends a series 24 hours before this date. Over the change to summer time that
-        # takes the day before as well, so this one goes alone and the series ends at the next.
-        alone.append(ruled.pop(0))
+        # takes the day before as well, so this one goes alone and the series ends at the next. It is the first
+        # to go: the end of the series may have taken one of the others, and then nothing after that one goes.
+        alone.insert(0, ruled.pop(0))
     if not part:
         raise ValueError("conflict")
     if len(alone) > _MOST_ALONE:
@@ -668,8 +678,8 @@ async def _take_out(
     loose = {row.identity() for row in moved}
 
     def gone(after: list[_Event]) -> bool:
-        # Losing other dates is not success. One that was moved over the chosen one is told of. After "This and later" a few that were changed on their own may
-        # still be there. They are looked for below.
+        # Losing other dates is not success. One that was moved over the chosen one is told of. After "This and
+        # later" a few that were changed on their own may still be there. They are looked for below.
         rows = Counter(row.identity() for row in after if row.raw.get("uid") == uid)
         rest, late = rows - kept, {row.identity() for row in _part(after, chosen, scope)} if scope not in ("one", "all") else set()
         return (
@@ -862,11 +872,11 @@ async def _add(
         )
         try:
             if draft.rule and not again:
-                saved = await _acknowledged(ctx.add_calendar_series(target, draft.data, draft.rule))
+                saved = await _acknowledged(ctx.add_calendar_series(target, draft.sent, draft.rule))
             elif not again:
                 kind = "date" if len(draft.data["dtstart"]) == 10 else "date_time"
                 saved = await _acknowledged(ctx.call("calendar", "create_event", target, {
-                    f"start_{kind}": draft.data["dtstart"], f"end_{kind}": draft.data["dtend"],
+                    f"start_{kind}": draft.sent["dtstart"], f"end_{kind}": draft.sent["dtend"],
                     **{name: draft.data[name] for name in _TEXT.values()},
                 }))
         except ValueError:
@@ -989,7 +999,7 @@ async def _handle(
     if stays and features & 4 and not draft.rule and (scope == "one" or not chosen.recurring):
         identity = chosen.identity()
         assert identity is not None
-        await _acknowledged(ctx.change_calendar_event(target, "edit", *identity, draft.data))
+        await _acknowledged(ctx.change_calendar_event(target, "edit", *identity, draft.sent))
 
         def changed(after: list[_Event]) -> bool:
             current = [row for row in after if row.identity() == identity]
