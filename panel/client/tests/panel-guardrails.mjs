@@ -50,7 +50,7 @@ const OPENING = 'src/core/opening.ts'
 const SHEET = 'src/views/sheet.ts'
 const FIRST_READ = 'src/core/first-read.ts'
 const timeGroup = "homeGroup==='timers'||homeGroup==='countdown'"
-const photoEditors = new Set(['src/views/PhotoSettings.svelte', 'src/views/PhotoPreferences.svelte', 'src/views/PhotoFilter.svelte'])
+const photoEditors = new Set(['src/views/PhotoSettings.svelte', 'src/views/PhotoForm.svelte'])
 const lazyDetails = new Map([
   ['CalendarAgenda', { file: 'src/views/CalendarAgenda.svelte', condition: "homeGroup==='calendar'" }],
   ['NoticeDetail', { file: 'src/views/NoticeDetail.svelte', condition: "homeGroup==='notifications'" }],

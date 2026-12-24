@@ -12,6 +12,7 @@ import math
 import time
 from datetime import UTC, datetime
 
+from panel_gateway.photo_form import PHOTO_FORM
 from panel_gateway.room_power import item_key
 
 ROOM = "rooms/kitchen-dining"
@@ -133,6 +134,8 @@ class ControlsFixture:
                 "key": item_key(ROOM, LAMP), "otherKey": item_key(OTHER_ROOM, OTHER_LAMP),
                 "ungrantedKey": item_key(ROOM, UNGRANTED_LAMP),
                 "wallAgent": "panel-controls-wall", "spectatorAgent": "panel-controls-spectator",
+                # The scenes answer for Photo settings themselves, with the gateway's own form.
+                "photoForm": PHOTO_FORM,
                 "shade": {"key": item_key(ROOM, SHADE), "entity": SHADE},
                 "thermostat": {"key": item_key(ROOM, THERMOSTAT), "entity": THERMOSTAT},
                 "fan": {"view": FAN_ROOM, "key": item_key(FAN_ROOM, FAN), "entity": FAN},
