@@ -24,6 +24,7 @@ import {
 } from '../src/core/notice-view.ts'
 import { SWIPE_MIN_PX, swipeStep } from '../src/core/swipe.ts'
 import { formatClock, type Entry } from '../src/core/view-model.ts'
+import { said } from './said.ts'
 
 // Every value below is made up for the test. Nothing here is household data.
 
@@ -43,7 +44,7 @@ function sensor(notices?: unknown, patch: Partial<Entry> = {}): Entry {
     attributes: { message: 'Sample two' },
     ...patch,
   }
-  return notices === undefined ? entry : ({ ...entry, notices } as Entry)
+  return said(notices === undefined ? entry : ({ ...entry, notices } as Entry))
 }
 
 const THREE = [notice('Sample one'), notice('Sample two', true), notice('Sample three')]
@@ -356,7 +357,7 @@ test('a choice survives a filtered active row or an earlier sensor becoming acti
     assert.equal(noticeCard(entries, NOW, hold)?.entry.key, selected.key)
     assert.equal(text(entries, hold), 'Sample three')
   }
-  assert.equal(noticeCard([earlier, { ...filtered, state: null }], NOW, hold)?.entry.key, earlier.key)
+  assert.equal(noticeCard([earlier, { ...filtered, state: null, said: undefined }], NOW, hold)?.entry.key, earlier.key)
 })
 
 test('a chosen notice that is no longer listed gives way to the display', () => {

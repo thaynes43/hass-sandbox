@@ -6,6 +6,7 @@ import { attributeRows } from '../src/core/attribute-rows.ts'
 import { describe, parseEntry, readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
 import { assertFactCard, factCard, facts } from './fact-card-source.ts'
 import { sent } from './helpers.ts'
+import { said } from './said.ts'
 
 // The filter a photo frame has on display (OP1255). Every name, key and label below is made up for the test.
 // Which names may be shown, and that only a playing or paused photo frame has one, is the gateway's: its
@@ -24,6 +25,9 @@ function frame(patch: Record<string, unknown> = {}, key = 'frame_001'): Entry {
   return parsed
 }
 
+/** The same with the words that the gateway gives it. */
+const told = (patch?: Record<string, unknown>) => said(frame(patch))
+
 const named = (value: unknown, patch: Record<string, unknown> = {}): string | undefined => frame({ ...patch, photoFilter: value }).photoFilter
 
 test('the filter name is kept as sent', () => {
@@ -33,17 +37,17 @@ test('the filter name is kept as sent', () => {
 })
 
 test('the reading names the filter on display beside Playing or Paused, in the words sent', () => {
-  assert.deepEqual(describe(frame(), NOW), { title: NAME, value: 'Playing', detail: 'Filter on display', tone: 'on' })
-  assert.deepEqual(describe(frame({ state: 'paused' }), NOW), { title: NAME, value: 'Paused', detail: 'Filter on display', tone: 'idle' })
+  assert.deepEqual(describe(told(), NOW), { title: NAME, value: 'Playing', detail: 'Filter on display', tone: 'on' })
+  assert.deepEqual(describe(told({ state: 'paused' }), NOW), { title: NAME, value: 'Paused', detail: 'Filter on display', tone: 'idle' })
   // Nothing is trimmed, cut, cased or reworded.
   for (const name of ['made-up lower case', '  Padded  ', 'a'.repeat(80), 'PLAYING', '42']) {
-    const reading = describe(frame({ photoFilter: name }), NOW)
+    const reading = describe(told({ photoFilter: name }), NOW)
     assert.equal(reading.title, name)
     assert.equal(reading.value, 'Playing')
   }
   // The words say what is on display. They never say it was chosen, selected or can be changed here.
   for (const state of ['playing', 'paused']) {
-    const reading = describe(frame({ state }), NOW)
+    const reading = describe(told({ state }), NOW)
     const said = `${reading.title} ${reading.value} ${reading.detail} ${reading.glance ?? ''}`.replace(NAME, '')
     assert.doesNotMatch(said, /select|chos|pick|change|next|staged|pending|set /i)
     assert.match(said, /on display/)
@@ -51,34 +55,34 @@ test('the reading names the filter on display beside Playing or Paused, in the w
     assert.equal(reading.note, undefined)
   }
   // An allowlisted message is still shown, after the words for the name.
-  const noted = frame({ attributes: { message: 'Made-up note' } })
+  const noted = told({ attributes: { message: 'Made-up note' } })
   assert.equal(describe(noted, NOW).detail, 'Filter on display · Made-up note')
   // The name adds no attribute row, and no identifier is shown anywhere.
   assert.deepEqual(attributeRows(frame(), NOW), [])
-  assert.doesNotMatch(JSON.stringify(describe(frame(), NOW)), /frame_001/)
+  assert.doesNotMatch(JSON.stringify(describe(told(), NOW)), /frame_001/)
 })
 
 test('without a name the reading is the one shown before, in every state', () => {
   for (const [state, value, tone] of [['playing', 'Playing', 'on'], ['paused', 'Paused', 'idle'], ['idle', 'Idle', 'idle'], ['off', 'Off', 'idle'], ['made_up state', 'Made up state', 'on']] as const) {
-    assert.deepEqual(describe(frame({ state, photoFilter: undefined }), NOW), { title: 'Made-up frame', value, detail: '', tone }, state)
+    assert.deepEqual(describe(told({ state, photoFilter: undefined }), NOW), { title: 'Made-up frame', value, detail: '', tone }, state)
   }
   for (const state of [null, 'unavailable']) {
-    assert.deepEqual(describe(frame({ state, photoFilter: undefined }), NOW), { title: 'Made-up frame', value: 'Unavailable', detail: '', tone: 'na' })
+    assert.deepEqual(describe(told({ state, photoFilter: undefined }), NOW), { title: 'Made-up frame', value: 'Unavailable', detail: '', tone: 'na' })
   }
-  assert.deepEqual(describe(frame({ state: 'unknown', photoFilter: undefined }), NOW), { title: 'Made-up frame', value: 'Unknown', detail: '', tone: 'na' })
+  assert.deepEqual(describe(told({ state: 'unknown', photoFilter: undefined }), NOW), { title: 'Made-up frame', value: 'Unknown', detail: '', tone: 'na' })
   // A number with a unit and a message keep their readings.
-  const count = frame({ state: '12', photoFilter: undefined, attributes: { unit_of_measurement: 'photos', message: 'Made-up note' } })
+  const count = told({ state: '12', photoFilter: undefined, attributes: { unit_of_measurement: 'photos', message: 'Made-up note' } })
   assert.deepEqual(describe(count, NOW), { title: 'Made-up frame', value: '12 photos', detail: 'Made-up note', tone: 'idle' })
 })
 
 test('a name that is no longer sent is cleared from the view', () => {
   const cache: EntryCache = new WeakMap()
-  const other = raw({ label: 'Made-up counter', state: '12', photoFilter: undefined })
-  const before = readView('home', { frame_001: raw(), other_002: other }, cache)
+  const other = { ...told({ label: 'Made-up counter', state: '12', photoFilter: undefined }) }
+  const before = readView('home', { frame_001: told(), other_002: other }, cache)
   assert.equal(before.byGroup.photos[0].photoFilter, NAME)
   // A diff replaces the value of the key it names. The entry it did not touch is kept.
   for (const state of ['playing', 'idle', null]) {
-    const next = raw({ state, photoFilter: undefined })
+    const next = told({ state, photoFilter: undefined })
     const after = readView('home', { frame_001: next, other_002: other }, cache)
     assert.equal('photoFilter' in after.byGroup.photos[0], false)
     assert.equal(describe(after.byGroup.photos[0], NOW).title, 'Made-up frame')
@@ -87,7 +91,7 @@ test('a name that is no longer sent is cleared from the view', () => {
     assert.equal(after.skipped, 0)
   }
   // A new name replaces the old one, and a paused frame keeps it.
-  const renamed = readView('home', { frame_001: raw({ state: 'paused', photoFilter: 'Made-up Winter' }), other_002: other }, cache)
+  const renamed = readView('home', { frame_001: told({ state: 'paused', photoFilter: 'Made-up Winter' }), other_002: other }, cache)
   assert.deepEqual(describe(renamed.byGroup.photos[0], NOW), { title: 'Made-up Winter', value: 'Paused', detail: 'Filter on display', tone: 'idle' })
 })
 
@@ -98,7 +102,7 @@ test('the named frame is first on the photos card and stays inside every place',
   assert.equal(LINES.length, 12)
   assert.equal(Math.min(...LINES), 2)
   const plain = (key: string, state: string | null = '12'): Entry => frame({ label: `Made-up ${key}`, state, photoFilter: undefined }, key)
-  const source = frame({ state: 'paused' }, 'p05')
+  const source = said(frame({ state: 'paused' }, 'p05'))
   const group = [plain('p01'), plain('p02', 'idle'), plain('p03', null), plain('p04', 'playing'), source, plain('p06')]
   // Key order is kept for the rest, and the list handed in is not changed.
   assert.deepEqual(cardOrder(group).map((each) => each.key), ['p05', 'p01', 'p02', 'p03', 'p04', 'p06'])

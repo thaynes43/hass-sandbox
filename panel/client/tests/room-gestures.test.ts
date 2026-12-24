@@ -13,7 +13,7 @@ import { readView, type Entry, type EntryCache } from '../src/core/view-model.ts
 import { roomLayout, shadePresets } from '../src/core/room-sections.ts'
 import { devicePress } from '../src/views/device-press.ts'
 import { BOUNCE_MS, HOLD_MS, levelAt, levelSlide, notSent, REPEAT_MS, tileHold, tilePress } from '../src/views/room-gestures.ts'
-import { said } from './thermostat.ts'
+import { said } from './said.ts'
 
 // Every label and reading is made up. The runtime, photo and lock buttons are stand-ins, so rendering opens no session.
 registerHooks({

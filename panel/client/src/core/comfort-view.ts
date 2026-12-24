@@ -1,5 +1,5 @@
 import { climateGlance } from './climate-glance.ts'
-import { describe, words, type Entry, type Reading, type Tone } from './view-model.ts'
+import { words, type Entry, type Tone } from './view-model.ts'
 
 /**
  * The climate detail, read only. A thermostat is an entry whose kind is
@@ -72,17 +72,6 @@ export function sensorSections(others: readonly Entry[]): SensorSection[] {
   return ['Temperature', 'Humidity', 'Occupancy and motion', 'Other readings']
     .map((title) => ({ title, entries: others.filter((entry) => sensorTitle(entry) === title) }))
     .filter(({ entries }) => entries.length > 0)
-}
-
-/**
- * A sensor's words as every other view has them, with two exceptions: a state with no letter or digit
- * says it was not reported, and a word where a number belongs does not carry the unit.
- */
-export function sensorReading(entry: Entry, now: number): Reading {
-  const { state, kind, attributes } = entry
-  const unitless = kind === 'sensor' && state !== null && !/\d/.test(state)
-  const reading = describe(unitless ? { ...entry, attributes: { ...attributes, unit_of_measurement: '' } } : entry, now)
-  return state === null || /[\p{L}\p{N}]/u.test(state) ? reading : { ...reading, value: NOT_REPORTED, tone: 'na' }
 }
 
 /** The gateway names the sensors on the floor of each thermostat. Every other reading keeps its usual section. */

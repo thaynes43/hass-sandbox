@@ -21,6 +21,7 @@ import {
 } from '../src/core/weather-view.ts'
 import { factCard, facts } from './fact-card-source.ts'
 import { MockNet, read, snapshot } from './helpers.ts'
+import { said } from './said.ts'
 
 // Every value here is made up for the test: no real place, reading or forecast.
 const NOON = Date.parse('2031-03-10T16:00:00Z') // Monday, noon in New York
@@ -132,7 +133,7 @@ test('the Home weather projection keeps only its own reported scale, including w
     assert.deepEqual(attributeRows(weather, NOON), [['Temperature', expected]])
   }
   // A sensor beside it keeps the unit of its own measurement.
-  const [wind] = readView('home', { s: entry('s', { kind: 'sensor', state: '8', attributes: { unit_of_measurement: 'mph' } }) }).entries
+  const [wind] = readView('home', { s: said(entry('s', { kind: 'sensor', state: '8', attributes: { unit_of_measurement: 'mph' } })) }).entries
   assert.equal(describe(wind, NOON).value, '8 mph')
   assert.deepEqual(attributeRows(wind, NOON), [['Unit', 'mph']])
 })
@@ -189,7 +190,7 @@ test('current conditions read the temperature first and name the condition', () 
     assert.match(reading.value, /^(Unavailable|Unknown)$/)
   }
   const sensor = weatherReading(
-    entry('s', { kind: 'sensor', label: 'Test gauge', state: '12', attributes: { unit_of_measurement: 'mph' } }),
+    said(entry('s', { kind: 'sensor', label: 'Test gauge', state: '12', attributes: { unit_of_measurement: 'mph' } })),
     NOON,
   )
   assert.deepEqual([sensor.value, sensor.condition, sensor.tone], ['12 mph', null, 'idle'])

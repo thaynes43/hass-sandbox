@@ -4,6 +4,7 @@ import test from 'node:test'
 import { compile } from 'svelte/compiler'
 import { planCard } from '../src/core/card.ts'
 import { describe, readView, type Entry } from '../src/core/view-model.ts'
+import { said } from './said.ts'
 
 // Synthetic rows only. No school, class, note or date here is a real one. The gateway words the card itself;
 // gateway/tests/test_school_card.py covers the days, the reasons and the faults.
@@ -35,7 +36,7 @@ test('the sheet reads the dated rotations beside the week, whose reading and cla
 })
 
 test('without the dated rotations the card keeps its summary as a wrapped note and the same week behind it', () => {
-  const plain = entries(undefined)
+  const plain = entries(undefined).map(said)
   const [entry] = plain
   assert.equal(entry.scheduleGlance, undefined)
   assert.deepEqual([describe(entry, NOW).value, describe(entry, NOW).note], [SUMMARY, true])

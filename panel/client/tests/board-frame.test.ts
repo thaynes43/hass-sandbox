@@ -10,6 +10,7 @@ import { boardDetail, boardFact, boardTime } from '../src/core/board-detail.ts'
 import { attributeRows } from '../src/core/attribute-rows.ts'
 import { boardNote, describe, parseEntry, readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
 import { sent } from './helpers.ts'
+import { said } from './said.ts'
 
 // The Board's display as a grid of cells (OP1043 H12). Every frame, key and label below is made up for the test.
 // Which frames, states and publishers may carry a grid or a schedule is the gateway's: its test_board_frame.py and
@@ -162,12 +163,11 @@ test('a board with nothing to show says why, and never shows a raw reading', asy
 })
 
 test('More info names the board\'s connection in words, and never the publisher\'s own state', () => {
-  const board = parseEntry('board_001', raw())
-  assert.ok(board)
+  const board = said(parseEntry('board_001', raw())!)
   const shown = describe(boardFact(board), NOW)
   assert.deepEqual([shown.title, shown.value], ['Board connection', 'Working'])
   assert.equal(boardFact(board).boardFrame, board.boardFrame)
-  const lost = describe(boardFact({ ...board, state: null }), NOW)
+  const lost = describe(boardFact({ ...board, state: null, said: undefined }), NOW)
   assert.deepEqual([lost.title, lost.value, lost.tone], ['Board connection', 'Unavailable', 'na'])
   const image = parseEntry('board_002', raw({ kind: 'image', boardFrame: undefined }))
   assert.ok(image)

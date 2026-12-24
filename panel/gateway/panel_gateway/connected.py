@@ -126,6 +126,7 @@ from panel_gateway.room_main import ROOMS as _MAIN_ROOMS
 from panel_gateway.room_names import NAMES as ROOM_NAMES
 from panel_gateway.room_shades import SHADE_PRESETS
 from panel_gateway.room_upstairs import ROOMS as _UPSTAIRS_ROOMS
+from panel_gateway.row_words import add_row_words
 from panel_gateway.schedule_cycle import Rotation, schedule_cycle
 from panel_gateway.schedule_glance import GlanceRow, schedule_glance
 from panel_gateway.schedule_week import schedule_week, withhold
@@ -1000,4 +1001,5 @@ def project_view(
         overlay_home(model, checker_prefix(policy), states, clean, now=datetime.now(UTC))
     else:
         add_room_glance(model)
+    add_row_words(model)
     return model

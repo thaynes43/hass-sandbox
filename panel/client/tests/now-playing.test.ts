@@ -7,6 +7,7 @@ import { compile, parse } from 'svelte/compiler'
 import { nowPlaying, type NowPlaying } from '../src/core/now-playing.ts'
 import type { AttributeValue, Entry } from '../src/core/view-model.ts'
 import { hasThemeRole } from './theme-source.ts'
+import { said } from './said.ts'
 
 // Every key, label, state, title and number below is made up for the test. Nothing here is household data.
 
@@ -21,7 +22,7 @@ function player(state: string | null, attributes: Record<string, AttributeValue>
 }
 
 function read(state: string | null, attributes: Record<string, AttributeValue> = {}): NowPlaying {
-  return nowPlaying(player(state, attributes))
+  return nowPlaying(said(player(state, attributes)))
 }
 
 test('unknown, unavailable, idle, paused and playing each read as themselves', () => {

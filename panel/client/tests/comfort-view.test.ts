@@ -9,7 +9,7 @@ import { attributeRows } from '../src/core/attribute-rows.ts'
 import { describe, readView, type AttributeValue, type Entry, type EntryCache } from '../src/core/view-model.ts'
 import { assertFactCard, factCard, facts } from './fact-card-source.ts'
 import { hasThemeRole } from './theme-source.ts'
-import { said } from './thermostat.ts'
+import { said } from './said.ts'
 
 // Every key, label, state and number below is made up for the test. Nothing here is household data.
 
@@ -214,7 +214,7 @@ test('comfort readings stay independent of optional device controls, timers and 
   assert.equal(source.match(/<ThermostatKeys /g)?.length, 1)
   // Once in the list and once on its own. The two are never mounted together.
   assert.equal(source.match(/<article class="card fact" data-testid="detail-\{zone\.entry\.key\}"[^>]*>\s*(?:<div class="climate-head">\s*)?<h2>\{zone\.entry\.label\}<\/h2>/g)?.length, 2)
-  assertFactCard(source, /<FactCard entry=\{sensor\} \{now\} reading=\{sensorReading\(sensor, now\)\} \/>/)
+  assertFactCard(source, /<FactCard entry=\{sensor\} \{now\} \/>/)
   assert.match(source, /import Facts from '\.\/Facts\.svelte'/)
   assert.ok(source.includes("<Facts rows={[...(zone.gap ? [['Compared with target', zone.gap]] : []), ...offers(zone.entry).rows, ...zone.rows]} />"))
   assert.match(source, /let \{ entries, now, stale \}: \{ entries: readonly Entry\[\]; now: number; stale\?: boolean \} = \$props\(\)/)

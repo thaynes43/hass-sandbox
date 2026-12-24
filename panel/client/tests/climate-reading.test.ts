@@ -8,10 +8,10 @@ import { compile, parse } from 'svelte/compiler'
 import { render } from 'svelte/server'
 import ts from 'typescript'
 import { LATE, NOTHING, type Asked } from '../src/core/thermostat-control.ts'
-import { NOT_REPORTED, comfortView, groupReadings, sensorReading, sensorSections } from '../src/core/comfort-view.ts'
+import { NOT_REPORTED, comfortView, groupReadings, sensorSections } from '../src/core/comfort-view.ts'
 import { attributeRows } from '../src/core/attribute-rows.ts'
-import { readView, type AttributeValue, type Entry } from '../src/core/view-model.ts'
-import { said } from './thermostat.ts'
+import { describe, readView, type AttributeValue, type Entry } from '../src/core/view-model.ts'
+import { said } from './said.ts'
 
 // The climate detail's nested readings. The markup is rendered on the server with a reading already open, and the
 // component's own handlers run against a stand-in document. Real touch, focus and scrolling need a browser.
@@ -117,7 +117,7 @@ test('sensors are grouped by reported type, each once and in order, and never by
 
 test('a malformed or missing sensor state is said in words and never gains a unit or a number', () => {
   const say = (state: string | null, kind = 'sensor') => {
-    const { value, tone } = sensorReading(read({ s: raw(kind, 'S', state, { unit_of_measurement: '°F', device_class: 'temperature' }) })[0], NOW)
+    const { value, tone } = describe(read({ s: raw(kind, 'S', state, { unit_of_measurement: '°F', device_class: 'temperature' }) })[0], NOW)
     return [value, tone]
   }
   assert.deepEqual(say('67.46'), ['67.5°F', 'idle'])
@@ -231,7 +231,7 @@ test('an open thermostat or sensor shows its own live values, every attribute an
     const entry = entries.find((each) => each.key === key)!
     assert.deepEqual(ids(html, 'detail'), [key])
     assert.deepEqual(ids(html, 'history'), [key])
-    assert.ok(html.includes(sensorReading(entry, NOW).value))
+    assert.ok(html.includes(describe(entry, NOW).value))
     for (const [name, value] of attributeRows(entry, NOW)) assert.ok(html.includes(`>${name}</dt>`) && html.includes(`>${value}</dd>`), name)
   }
   // The next update shows in place, without reopening.
