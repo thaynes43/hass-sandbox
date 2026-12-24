@@ -106,7 +106,8 @@ test('while AI works the screen says so, for how long, and how to stop it, and t
     // It comes up where the key was that asked, so a slow second tap must not end that at once.
     assert.match(button(html, '>Stop<') ?? '', / disabled/)
     assert.doesNotMatch(button(asked(tab, {}, {}, { list: LIST, at: 1 }), '>Stop<') ?? 'disabled', /disabled/)
-    assert.doesNotMatch(html, /Another one|Save idea|Not on the board yet|On the board now/)
+    assert.doesNotMatch(html, /Another one|Not on the board yet|On the board now/)
+    assert.match(button(html, 'Save idea') ?? '', / disabled/, 'its place is kept')
     for (const name of tab === 'pic' ? ['Duck', 'AI surprise'] : ['Good night', 'A joke']) assert.doesNotMatch(button(html, name) ?? 'disabled', /disabled/, name)
   }
   // Elsewhere a key leads back to it, and says when it is ready.
@@ -122,17 +123,17 @@ test('while AI makes another one the first one stays, and cannot be sent by mist
     const html = asked(tab, { old: { frame: BOAT } })
     assert.equal(shown(html), BOAT, tab)
     assert.match(words(html), new RegExp(`${doing} About 10 seconds`))
-    assert.doesNotMatch(html, /class="say"|do something else|Not on the board yet|On the board now|Another one|Save idea/)
+    assert.doesNotMatch(html, /class="say"|do something else|Not on the board yet|On the board now|Another one/)
     assert.match(button(html, '>Stop<') ?? '', / disabled/)
     assert.doesNotMatch(button(asked(tab, { old: { frame: BOAT } }, {}, { at: 1 }), '>Stop<') ?? 'disabled', /disabled/)
     assert.match(button(html, 'Send to board') ?? '', / disabled/, 'the next one could come under the finger')
   }
-  // It did not come: the first one is as it was, the reason beside it, with no key for another where that would end the same way.
+  // It did not come: the first one is as it was, the reason beside it. The key for another stays, closed where that would end the same way.
   for (const over of [false, true]) {
-    const html = asked('pic', { made: { frame: BOAT, fault: 'Synthetic reason.', over } })
+    const html = asked('pic', { made: { frame: BOAT, fault: 'Synthetic reason.', over } }, {}, { at: 1 })
     assert.equal(shown(html), BOAT)
     assert.match(html, /Not on the board yet<\/p> *<span class="[^"]*\bwarn">Synthetic reason\.<\/span>/)
-    assert.equal(!!button(html, 'Another one'), !over)
+    assert.equal(/ disabled/.test(button(html, 'Another one') ?? ''), over)
     assert.doesNotMatch(button(html, 'Send to board') ?? 'disabled', / disabled/)
   }
 })
@@ -145,7 +146,30 @@ test('a failure is told with its reason, and nothing stands in for the result', 
   assert.ok(button(html, 'Try again'))
   assert.doesNotMatch(html, /Another one|Save idea|Paint on it|Not on the board yet|On the board now/)
   // Another try today would end the same way.
-  assert.equal(button(asked('pic', { made: { why: 'AI has drawn enough for today.', over: true } }), 'Try again'), undefined)
+  const over = (made: Record<string, unknown>) => button(asked('pic', { made }, {}, { at: 1 }), 'Try again') ?? ''
+  assert.match(over({ why: 'AI has drawn enough for today.', over: true }), / disabled/)
+  assert.doesNotMatch(over({ why: 'AI did not answer.' }), / disabled/)
+})
+
+test('after a failure or Stop the preview goes back, and no key comes up in the place of another', () => {
+  // What the timer and Stop leave behind. It is also marked as sent, so whoever opens the popup later does not find it.
+  const back = { id: '', on: false, made: {} }
+  const later = (tab: string, state: Record<string, unknown> = {}) => asked(tab, back, {}, { at: 1, ...state })
+  assert.equal(shown(later('pic')), FRAME)
+  assert.match(words(later('pic')), /On the board now Calendar clock/)
+  assert.match(button(later('pic'), 'Send to board') ?? '', / disabled/)
+  for (const html of [later('pic', { chosen: DUCK }), later('message', { text: 'a typed idea' })]) {
+    assert.match(words(html), /Not on the board yet/)
+    assert.doesNotMatch(button(html, 'Send to board') ?? 'disabled', / disabled/)
+    // The key that asked stands before Send to board, which has not moved to its place.
+    assert.match(html, /Try again<\/button>.*Send to board/)
+    assert.doesNotMatch(button(html, 'Try again') ?? 'disabled', / disabled/)
+    assert.doesNotMatch(html, /(See the|No) AI|AI makes/, 'nothing is left to look at')
+  }
+  // It says something else than a moment ago, so a tap that is on its way does not count.
+  assert.match(button(later('pic', { at: 0 }), 'Try again') ?? '', / disabled/)
+  // Somebody chose something else meanwhile: then it is gone.
+  assert.equal(button(asked('pic', { on: false, made: { frame: BOAT } }, {}, { at: 1, chosen: DUCK }), 'Another one'), undefined)
 })
 
 test('what AI made can be had anew, kept as an idea, and changed', () => {
@@ -202,7 +226,7 @@ test('when one kind is used up its keys are closed, and the reason stands where 
   assert.ok(!closed(other, 'Draw it'))
   assert.match(other, /value="a typed idea"/)
   // What is left of an earlier answer costs nothing, so another one can still be asked for.
-  assert.ok(!closed(asked('pic', { made: { frame: BOAT } }, { ai: { picture: { ...none, out }, message: none } }), 'Another one'))
+  assert.ok(!closed(asked('pic', { made: { frame: BOAT } }, { ai: { picture: { ...none, out }, message: none } }, { at: 1 }), 'Another one'))
   assert.match(words(asked('pic', { made: { why: 'AI has drawn enough for today.', head: out, over: true } })), /^[^.]*AI is done for today[^.]*AI has drawn enough for today\./)
 })
 

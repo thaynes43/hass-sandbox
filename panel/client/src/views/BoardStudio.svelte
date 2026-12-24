@@ -126,7 +126,8 @@
     note = undefined
     const of = /^send/.test(body.op as string) && draft || undefined
     const outcome = await settle(ask, body, seen, waits, () => open)
-    if (!open) return false
+    // Once the popup is closed only a refusal is certain.
+    if (!open) return outcome.done || outcome.code === 'unconfirmed' ? undefined : false
     if (outcome.read) read = outcome.read
     busy = ''
     note = outcome.done ? done ? { text: done, bad: false, tab: origin, of } : undefined : { text: explain(outcome.code, body.op, body.live), bad: true, tab: origin }
@@ -141,9 +142,12 @@
     if (tab === 'library' && picked?.live) {
       void run('Sending…', { op: 'send_saved', rev, item: picked.item, minutes }, showsSent(read), landed)
     } else if (draft) {
+      const cells = draft
+      const mark = (sent: boolean) => { if (of && wishes[of]?.made?.frame === cells) wishes = { ...wishes, [of]: { ...wishes[of]!, sent } } }
+      // Marked at once, for whoever closes the popup before the answer.
+      mark(true)
       // The board fills in live values itself, so what it shows can differ from the preview.
-      const done = await run('Sending…', { op: 'send', rev, frame: draft, minutes, stay, ...live }, showsSent(read, live ? undefined : draft), landed)
-      if (done && of && wishes[of]) wishes = { ...wishes, [of]: { ...wishes[of], sent: true } }
+      if (await run('Sending…', { op: 'send', rev, frame: cells, minutes, stay, ...live }, showsSent(read, live ? undefined : cells), landed) === false) mark(false)
     }
   }
   async function save() {
@@ -267,12 +271,15 @@
   function set(kind: AiKind, on: boolean) {
     const was = wishes[kind]
     // Why there was nothing is said once.
-    if (was) wishes = { ...wishes, [kind]: on || !was.made?.why ? { ...was, on } : undefined }
+    if (was) wishes = { ...wishes, [kind]: on || !was.made || was.made.frame ? { ...was, on } : undefined }
   }
   const aside = () => { if (kind) set(kind, false) }
+  /** The preview goes back to what was there before. The keys below it stay where they are until somebody does something. */
+  const back = (made: BoardMade) => wishes = { ...wishes, [kind!]: { ...wish!, id: '', on: false, sent: true, made } }
   function stop() {
     void ask({ op: 'stop', kind, id: wish!.id }).catch(() => {})
-    wishes = { ...wishes, [kind!]: wish!.old && { ...wish!, id: '', made: wish!.old } }
+    if (wish!.old) wishes = { ...wishes, [kind!]: { ...wish!, id: '', made: wish!.old } }
+    else back({})
   }
   async function make(typed: string) {
     if (!kind || locked) return
@@ -316,14 +323,17 @@
     const { idea } = ai!
     void run('Saving…', { op: 'keep', kind: of, idea, on, auto }, next => keptIdea(next, of, idea)?.[1] === (on ? auto : undefined), '')
   }
-  // A few colors run over the board while AI is at work, three flaps a second. Stop comes up where Another one was, so it
-  // counts only from the first second on: a slow second tap would end what the first one asked for.
+  // A few colors run over the board while AI is at work, three flaps a second. The key beside the time says Stop then, and
+  // something else before and after. So it counts only from the first second on: a finger may still mean what it said.
   const RUN = 'gfedcba'.padEnd(BLANK.length)
   let at = $state.raw(0)
   const works = $derived(ai && !made && ai.id)
+  /** What it offers again when AI is not at work. */
+  const last = $derived(ai || !wish?.made?.frame ? wish?.made : undefined)
+  const says = $derived(works || !!last)
   const soon = $derived(at > 20 ? 'A little longer' : 'About 10 seconds')
   $effect(() => {
-    if (!works) return
+    if (!says) return
     const timer = setInterval(() => at += 1, 1000)
     return () => {
       clearInterval(timer)
@@ -332,7 +342,7 @@
   })
   // Once it is read why there is no picture, the preview shows the board again. That it was sent is no news later.
   $effect(() => {
-    const over = made?.why ? aside : note?.of !== undefined ? () => note = undefined : undefined
+    const over = made?.why ? () => back({ over: made.over }) : note?.of !== undefined ? () => note = undefined : undefined
     if (!over) return
     const timer = setTimeout(over, 10_000)
     return () => clearTimeout(timer)
@@ -380,7 +390,7 @@
     {/if}
     {#each ['picture', 'message'] as const as of (of)}
       {@const other = wishes[of]}
-      {#if other && !(of === kind && other.on) && (!other.made || other.made.frame !== shown)}
+      {#if other && !(of === kind && other.on) && (!other.made || (other.made.why ?? other.made.frame ?? shown) !== shown)}
         <button type="button" class="chip" onclick={() => { anew(of); set(of, true); go?.(of === 'picture' ? 'pic' : of) }}><Icon path={SPARK} />{!other.made ? 'AI makes a' : other.made.why ? 'No AI' : 'See the AI'} {of}</button>
       {/if}
     {/each}
@@ -450,8 +460,8 @@
     <div class="choices foot">
       <button type="button" class="chip" aria-expanded={fold === 'time'} aria-label="Time on the board: {lasts(minutes)}" onclick={() => fold = fold === 'time' ? '' : 'time'}><Icon name="timers" />{lasts(minutes)}{stay && !saved ? ' +' : ''}</button>
       {#if works}<BoardTap text="Stop" act={stop} disabled={!at} />
-      {:else if made && !made.over}<BoardTap text={made.why ? 'Try again' : 'Another one'} disabled={locked} act={() => make(ai!.idea)} />{/if}
-      {#if made?.frame}<button type="button" class="chip" aria-pressed={!!idea} disabled={locked} onclick={() => keepIdea(!idea, false)}><Icon name="heart" />{idea ? 'Idea saved' : 'Save idea'}</button>{/if}
+      {:else if last}<BoardTap text={last.frame ? 'Another one' : 'Try again'} disabled={locked || !at || last.over} act={() => make(wish!.idea)} />{/if}
+      {#if ai && !made?.why}<button type="button" class="chip" aria-pressed={!!idea} disabled={locked || !made} onclick={() => keepIdea(!idea, false)}><Icon name="heart" />{idea ? 'Idea saved' : 'Save idea'}</button>{/if}
       <BoardTap text="Send to board" main act={send} disabled={locked || !ready} />
     </div>
   </section>
@@ -564,6 +574,9 @@
   .ask > :global(.chip) { flex: none; height: auto; background: var(--selected); color: var(--on-selected); }
   .foot > :global(.chip) { min-height: var(--send, 60px); }
   .foot > :global(.chip), .paints > .chip, .ask > :global(:is(input, textarea, .chip)) { font-size: var(--word, 16px); line-height: 1.35; }
+  /* The keys that change what they say are always as wide as their longest words. */
+  .foot > :global(:nth-child(2)) { min-width: 7.4em; }
+  .foot > [aria-pressed] { min-width: 9.1em; }
   .foot > :global(.primary) { flex: 1; font-size: calc(var(--word, 16px) * 1.4); }
   .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
   .tile { display: flex; align-items: center; gap: 9px; min-height: var(--tile, 60px); padding: 6px 8px; border-radius: var(--control); background: var(--high); text-align: left; font: 500 var(--name, 16px)/1.2 var(--font); }

@@ -8,7 +8,7 @@
 
   let { read, now, locked, run }: {
     read: BoardRead; now: number; locked: boolean
-    run: (what: string, body: Model, seen: (read: BoardRead) => boolean | Promise<boolean>, done: string) => Promise<boolean>
+    run: (what: string, body: Model, seen: (read: BoardRead) => boolean | Promise<boolean>, done: string) => Promise<boolean | undefined>
   } = $props()
   // The one automation whose settings are open, as it was when they were opened. A change made
   // elsewhere since then is refused by the gateway and reported here.

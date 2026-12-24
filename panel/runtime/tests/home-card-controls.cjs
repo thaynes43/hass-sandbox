@@ -274,6 +274,8 @@ async function board(wall) {
  */
 async function makers(wall, pass) {
   const { id, page } = wall
+  /** A finger on the place where a key was. */
+  const press = ({ x, y, width, height }) => page.touchscreen.tap(x + width / 2, y + height / 2)
   const board = { rev: 'a'.repeat(24), source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false }
   const picture = color => color.repeat(3).padEnd(132)
   let asked = [], kept = {}, saves, out, sent
@@ -299,6 +301,8 @@ async function makers(wall, pass) {
     const studio = id('board-studio'), subject = studio.getByLabel('Picture subject'), draw = button(studio, 'Draw it')
     const tab = name => button(id('board-tabs'), name)
     const paint = () => send.evaluate(key => getComputedStyle(key).backgroundColor), closed = await paint()
+    /** Where the keys below the preview stand. The second one says something else at times. */
+    const places = () => compose.locator('.foot > button').evaluateAll(keys => keys.map(key => { const { x, width } = key.getBoundingClientRect(); return [Math.round(x), Math.round(width)] }))
     // The lists come by themselves then.
     assert.equal(await studio.locator('.tile').count(), 0)
     await pass(3200)
@@ -308,16 +312,19 @@ async function makers(wall, pass) {
     await draw.tap()
     await note.getByText('AI is drawing', { exact: true }).waitFor()
     await id('board-preview').getByText('About 10 seconds. You can do something else meanwhile.').waitFor()
+    const row = await places()
     end({ frame: picture('c') })
     await shows('c')
     await note.getByText('Not on the board yet').waitFor()
+    assert.deepEqual(await places(), row, 'what arrives moves no key')
     assert.ok(await send.isEnabled())
     assert.notEqual(await paint(), closed, 'with nothing to send it has no color that calls for a finger')
 
     // Two quick taps ask for one, and the second does not stop it.
     const another = button(compose, 'Another one')
-    const { x, y, width, height } = await another.boundingBox()
-    for (let taps = 0; taps < 2; taps++) await page.touchscreen.tap(x + width / 2, y + height / 2)
+    await button(compose, 'Another one').and(page.locator(':enabled')).waitFor()
+    const place = await another.boundingBox()
+    for (let taps = 0; taps < 2; taps++) await press(place)
     await note.getByText('AI is drawing another one').waitFor()
     await note.getByText('About 10 seconds').waitFor()
     // Asked for once more in another way, it is still the same request.
@@ -330,12 +337,14 @@ async function makers(wall, pass) {
     end({ frame: picture('e') })
     await shows('e')
 
-    // Stopped, the last one is back, and what still comes changes nothing.
+    // Stopped, the last one is back, and what still comes changes nothing. A slow second tap asks for no other.
     await another.tap()
     await note.getByText('AI is drawing another one').waitFor()
     await page.waitForTimeout(400) // Stop is where the last tap was
     await button(compose, 'Stop').tap()
     await note.getByText('Not on the board yet').waitFor()
+    await page.waitForTimeout(500)
+    await press(place)
     assert.equal(told('stop')[0].id, told('make')[2].id)
     end({ frame: picture('d') })
     await page.waitForTimeout(2500)
@@ -349,7 +358,8 @@ async function makers(wall, pass) {
     await note.getByText('Synthetic reason.').waitFor()
     await note.getByText('Not on the board yet').waitFor()
     await shows('e')
-    assert.equal(await another.count(), 0, 'it would end the same way today')
+    assert.ok(await another.isDisabled(), 'it would end the same way today')
+    assert.deepEqual(await places(), row, 'nor does what does not arrive')
     assert.ok(await send.isEnabled())
 
     // The idea is saved, also for somebody who does not wait for it.
@@ -383,6 +393,31 @@ async function makers(wall, pass) {
     await pass(7000)
     await note.getByText('On the board now').waitFor()
     assert.deepEqual([await why.count(), await subject.inputValue()], [0, 'a cat'])
+
+    // Only the board goes back. "Try again" stays under the finger that is on its way, and nothing is sent.
+    await button(studio, 'Synthetic drawing').tap()
+    await fails('a fox')
+    const again = await button(compose, 'Try again').boundingBox(), keys = await places()
+    await pass(8000)
+    for (const end = Date.now() + 9000; await why.count() && Date.now() < end;) await page.clock.runFor(200)
+    await press(again)
+    await note.getByText('AI is drawing', { exact: true }).waitFor()
+    assert.deepEqual([told('send').length, told('make').at(-1).idea], [0, 'a fox'])
+    end({ why: 'Synthetic no.' })
+    await why.waitFor()
+    await pass(12_000)
+    await shows('b')
+    assert.deepEqual(await places(), keys)
+    assert.ok(await send.isEnabled())
+    // Nor does a slow second tap on Stop send what was there before.
+    await button(compose, 'Try again').tap()
+    await button(compose, 'Stop').and(page.locator(':enabled')).tap()
+    await shows('b')
+    await page.waitForTimeout(500)
+    const asks = told('make').length
+    await press(again)
+    await page.waitForTimeout(500)
+    assert.deepEqual([told('send').length, told('make').length], [0, asks])
 
     // It takes nothing away that was begun meanwhile: a drawing, words or a painted tile.
     const stays = async () => {
@@ -431,10 +466,23 @@ async function makers(wall, pass) {
     await shows('e')
   })
   // Whoever comes back later sees what hangs there now, and not that once more.
-  await checkCard(wall, 'board', 'board', reply, async () => {
+  const hangs = async () => {
     await id('board-note').getByText('On the board now').waitFor()
     assert.equal(await button(id('board-note'), 'See the AI picture').count(), 0)
+  }
+  await checkCard(wall, 'board', 'board', reply, async calls => {
+    await hangs()
+    // Also after closing the popup at once, before the board has answered.
+    await id('board-studio').getByLabel('Picture subject').fill('a pig')
+    await button(id('board-studio'), 'Draw it').tap()
+    await id('board-note').getByText('AI is drawing', { exact: true }).waitFor()
+    end({ frame: picture('f') })
+    await button(id('board-compose'), 'Send to board').and(page.locator(':enabled')).tap()
+    for (const end = Date.now() + 5000; calls().at(-1).op !== 'send' && Date.now() < end;) await page.waitForTimeout(5)
   })
+  assert.equal(sent, picture('f'))
+  sent = undefined
+  await checkCard(wall, 'board', 'board', reply, hangs)
 }
 
 /** What AI or a key brings is a new entry. It never goes over the item that was open for a change, and it is not on the board because something else is. */
