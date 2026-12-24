@@ -769,6 +769,13 @@ reads stays a word: add it to `KEPT`. `tests/css-names.test.ts` finds one that i
 A lazy file calls what Home exports by its exported name (`sharedNames` in
 `vite.config.ts`): `import{An}` in each of them, and not `An as n` in one and
 `An as r` in the next. Only names inside the files differ from a build without it.
+To prove that after an update, make a second build with `sharedNames()` taken out of
+the list of plugins, and compare the two. The script gives the first difference of each file:
+
+```sh
+npm run build:controls -- --outDir /tmp/without
+node scripts/compare-builds.mjs dist-controls /tmp/without
+```
 
 ### Keeping details out of Home
 
