@@ -41,7 +41,12 @@ const DAYS = [
 ]
 const SCIENCE = { period: '1', name: 'Science', icon: 'flask', who: 'Mx. Alder', course: 'Science of made-up things' }
 const LUNCH = { period: '2', name: 'Lunch', icon: 'food', quiet: true }
-const SHEET = { today: '2031-12-15', days: DAYS, shown: '2031-12-16', tags: ['Today', 'Wednesday', '', '', '', ''], legend: [{ icon: 'flask', name: 'Science', course: SCIENCE.course }] }
+const PLAIN = [['Sun', 'Sunday'], ['Mon', 'Monday'], ['Tue', 'Tuesday'], ['Wed', 'Wednesday']].map(([short, long], index) =>
+  ({ date: DAYS[index].date, name: `${short} · Dec ${14 + index}`, heading: `${long}, December ${14 + index}` }))
+const SHEET = {
+  today: '2031-12-15', days: DAYS, shown: '2031-12-16', tags: ['Today', 'Wednesday', '', '', '', ''],
+  legend: [{ icon: 'flask', name: 'Science', course: SCIENCE.course }], after: { days: PLAIN, tags: [] },
+}
 const CYCLE = { status: 'normal', periods: 2, days: [[SCIENCE], [LUNCH, LUNCH], [], [], [], []] }
 const ROWS = [row('2031-12-14', 'Day 5'), row('2031-12-16', 'Day 1', 'Science, Art'), row('2031-12-16', 'Club', 'Chess')]
 const schedule = (changes: object) => ({ key: 'plan', label: 'Schedule', group: 'schedule', kind: 'sensor', state: 'Summary', attributes: {}, ...changes }) as Entry
@@ -75,10 +80,10 @@ test('without a link over midnight no date is called today any more, and every c
   const plan = schedule({ schoolDays: ROWS, scheduleSheet: SHEET })
   const midnight = Date.UTC(2031, 11, 16, 5)
   assert.equal(page(plan, midnight - 1), page(plan))
-  assert.equal(drawn(plan, midnight), ' Schedule Dec 14 Day 5 Dec 15 Nothing listed Dec 16 Day 1 Dec 17 Nothing listed Tuesday, December 16 Day 1 Science, Art Club Chess ')
+  assert.equal(drawn(plan, midnight), ' Schedule Sun · Dec 14 Day 5 Mon · Dec 15 Nothing listed Tue · Dec 16 Day 1 Wed · Dec 17 Nothing listed Tuesday, December 16 Day 1 Science, Art Club Chess ')
   assert.doesNotMatch(page(plan, midnight), /today|tomorrow|earlier/i)
   // The marks over the rotation go with them, also without a dated row.
-  const cycle = schedule({ scheduleSheet: { ...SHEET, days: [] }, scheduleCycle: CYCLE })
+  const cycle = schedule({ scheduleSheet: { ...SHEET, days: [], after: { days: [], tags: [] } }, scheduleCycle: CYCLE })
   assert.match(drawn(cycle), /Day 1 Today Day 2 Wednesday Day 3/)
   assert.match(drawn(cycle, midnight), /Period Day 1 Day 2 Day 3 Day 4 Day 5 Day 6 1 Science/)
 })

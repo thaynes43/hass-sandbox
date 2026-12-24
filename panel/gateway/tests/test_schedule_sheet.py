@@ -51,6 +51,16 @@ def test_other_dates_are_there_only_with_a_row() -> None:
     assert (page["days"][0]["name"], page["days"][0]["heading"]) == ("Earlier · Dec 14", "Earlier · Sunday, December 14")
 
 
+def test_the_same_dates_come_without_a_mark_for_a_display_that_loses_its_link() -> None:
+    page = sheet(schoolDays=rows(d14="Day 5", d15="Day 1"), scheduleCycle=CYCLE)
+    assert page["after"]["days"][:3] == [
+        {"date": "2031-12-14", "name": "Sun · Dec 14", "heading": "Sunday, December 14"},
+        {"date": "2031-12-15", "name": "Mon · Dec 15", "heading": "Monday, December 15"},
+        {"date": "2031-12-16", "name": "Tue · Dec 16", "heading": "Tuesday, December 16"},
+    ]
+    assert page["after"]["tags"] == [] and len(page["after"]["days"]) == len(page["days"]) == 8
+
+
 def test_the_days_are_those_of_the_house() -> None:
     # 11:30 PM on New Year's Eve in New York. In UTC it is January 1 already.
     days = sheet(datetime(2032, 1, 1, 4, 30, tzinfo=UTC), schoolDays=rows(d31="Day 3"))["days"]

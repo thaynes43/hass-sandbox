@@ -103,6 +103,8 @@ export interface ScheduleSheet {
   tags: readonly string[]
   /** Each subject of the rotation once. */
   legend: readonly SchoolClass[]
+  /** What takes the place of the days and the tags once `today` has passed: the same dates, and no word for any. */
+  after: Pick<ScheduleSheet, 'days' | 'tags'>
 }
 
 export interface ScheduleCycle {

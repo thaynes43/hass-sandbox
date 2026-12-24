@@ -105,12 +105,6 @@ export function lunchMonth(
   }
 }
 
-/**
- * Today, Tomorrow and every other mark hold only on the day they were made for. A new day brings a new sheet.
- * Without a link the old one stays over midnight: then each date stands alone, and none is called today.
- */
+/** Today, Tomorrow and every other mark hold only on the day they were made for. Without a link the sheet outlives it. */
 export const dated = (sheet: ScheduleSheet | undefined, now: number): ScheduleSheet | undefined =>
-  !sheet || sheet.today === civilToday(now) ? sheet : {
-    ...sheet, tags: [],
-    days: sheet.days.map(({ date, name, heading }) => ({ date, name: name.replace(/^\w+ · /, ''), heading: heading.replace(/^\w+ · /, '') })),
-  }
+  sheet && (sheet.today === civilToday(now) ? sheet : { ...sheet, ...sheet.after })
