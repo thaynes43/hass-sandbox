@@ -490,7 +490,7 @@
   .week .entry::after { content: ''; position: absolute; z-index: -1; inset: min(0px, (100% - 48px) / 2) 0; }
   .week > .hours { background: none; color: var(--muted); font-size: .85em; text-align: right; }
   .hours > * { display: grid; grid-auto-rows: 1fr; }
-  .now { inset-inline: 0; z-index: 2; border-top: 3px solid var(--error); pointer-events: none; }
+  .now { inset-inline: 0; z-index: 2; border-top: 3px solid var(--critical); pointer-events: none; }
   .views { gap: 2px; }
 
   .list { flex: 1; min-height: 0; overflow-y: auto; touch-action: pan-y; }
