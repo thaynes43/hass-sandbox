@@ -1125,7 +1125,7 @@ test('a door or a floor keeps its warm and cool words on its cell, on a Christma
     assert.equal(found.length, 1, id)
     assert.match(found[0], /\.group(\[data-slot\])?:not\(:has\(\.vb\), \.tint, \.warn, \.fail\)/, id)
   }
-  // Under Christmas' shine (--high at its corner) the thermostat's "set 67.5°" was 4.32 to 4.46:1, and on the raspberry
+  // Under Christmas' shine (--high at its corner) a thermostat's set point was 4.32 to 4.46:1, and on the raspberry
   // velvet 4.08 to 4.17:1 (measured in light mode at 1280 and 1920). On the cell each holds, in both modes and on both
   // kinds of card.
   for (const id of ['christmas', 'princess'] as const) {
@@ -1167,7 +1167,7 @@ test('a failing check on a Christmas card is a plate whose words hold in both mo
   assert.match(christmas, /\[data-palette='christmas'\] \.home \.group \.checkers \[data-state='critical'\] \{[^}]*background: var\(--critical\);\s*color: var\(--surface\);/)
   const palette = palettes.get('christmas')
   assert.ok(palette)
-  // Cream on the vermilion was 4.19:1 in light mode (measured, Health on places 1, 3 and 8).
+  // Cream on the vermilion was 4.19:1 in light mode and the fir on it 4.22:1 in dark mode (measured, Health on three places).
   for (const scheme of SCHEMES) {
     const c = (role: string) => palette.color(role, scheme)
     assert.ok(contrast(c('surface'), c('critical')) >= 4.5, `${scheme}: a failing check is ${contrast(c('surface'), c('critical')).toFixed(2)}:1`)
@@ -1175,7 +1175,7 @@ test('a failing check on a Christmas card is a plate whose words hold in both mo
 })
 
 test('every word of a card with a lock on its way is in ink, on --moving, in every palette and mode', () => {
-  // In the dark mode the page's primary and muted were 2.77 to 4.4:1 on it (Locks, "Unlocking", "Front Door", "7 more", measured).
+  // In the dark mode the page's primary and muted were 2.77 to 4.4:1 on it (a lock's state and name, the count of more, measured).
   const glance = readFileSync(join(src, 'styles', 'glance.css'), 'utf8')
   assert.match(glance, /\.home \.place > \.group\.busy\[data-slot\] \{ --muted: var\(--ink\); --primary: var\(--ink\); \}/)
   assert.match(readFileSync(join(src, 'views', 'GroupCard.svelte'), 'utf8'), /status === 'moving' \? 'tint busy'/)
