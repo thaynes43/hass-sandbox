@@ -169,15 +169,17 @@ additional events. All test events are made up.
   reported position or lock state only changes with Home Assistant.
   A garage door asks on a line above its keys, which otherwise says how far it is open
   or since when. **Confirm** is always in the same spot there, where no key ever is, and
-  the whole row of keys becomes **Cancel**. So no tap that was meant for a key can start
-  a door. **Confirm** for **Open** and **Close** takes no tap for 0.4 seconds after the
-  question appears, nor until a finger that is there by then has left it that long.
+  the whole row of keys becomes **Cancel**, but for a **Stop** that is on offer: it stays
+  and asks at once. So no tap that was meant for a key can start a door. **Confirm** for
+  **Open** and **Close** takes no tap for 0.4 seconds after the question appears, nor
+  until a finger that is there by then has left it that long.
   Nothing moves when a question comes or goes.
   A new reading takes the question back. **Stop** is available with a separate
-  grant once the door reports motion. Its question stays open while that door
-  keeps moving, for the same ten seconds, and **Confirm** stops the door
-  wherever it is by then. It closes when the door comes to rest or the
-  connection changes.
+  grant once the door reports motion. With that grant a door that stands half open
+  offers both **Open** and **Close**, and a moving door the way back beside **Stop**:
+  the opener stops it and then sends it the other way. A question about a moving door
+  stays open while the door keeps moving that way, for the same ten seconds. It
+  closes when the door comes to rest or turns, or the connection changes.
   When a question ends by itself, or a report changes the keys, **Open**,
   **Close**, **Lock** and **Unlock** take no tap until that door or lock has had
   none for 1.5 seconds. A late tap can therefore not start it again. **Stop**
@@ -764,11 +766,14 @@ in `vite.config.ts` puts related sheets in one file, because a file per sheet
 compresses worse and takes more requests. The first tap on a sheet loads the
 shared sheet file, that sheet's group and one of the two files that hold the
 views' styles. Calendar, Schedule and Lunch share theirs with the rooms. No view
-may use styles from both, or one tap loads more than 15,000 bytes. What a press on
-a card does is in the file `acts`, which the first touch loads. Rooms, Diagnostics,
-Theme, the running timers, the ring and the countdown editor keep files of their
-own. The editors use the current wall session and fall back to readings on other
-browsers.
+may use styles from both, or one tap loads more than 15,000 bytes. The first touch
+loads the file `common`: what a press on a card does, and Arrange. No view with styles
+of its own may join it, or a press would wait for those styles and fail with them.
+`check:bundle` looks for that. Diagnostics and Music Assistant share the file `apart`,
+which needs no sheet either. Rooms, the running timers with the ring, and Theme with the
+dresses keep files of their own: a display with a dressed palette loads Theme as soon as
+it starts. The editors use the current wall
+session and fall back to readings on other browsers.
 The default package ceiling for other callers stays at 150,000 gzip bytes. The CLI accepts
 `--packaged-limit=BYTES` and the Node API accepts
 `checkBundle(directory, { packagedLimit: bytes })`. This setting applies

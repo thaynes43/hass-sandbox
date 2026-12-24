@@ -559,29 +559,34 @@ async function checkDismissal({ page, id, home, slugs, snapshots, sockets, reque
   // drill or switch; the real lazy route still exercises its error boundary.
   const scripts = () => requests.filter((url) => new URL(url).pathname.endsWith('.js')).length
   const loaded = scripts()
-  let injected = false
-  await page.route(/\/assets\/Diagnostics-[^/]+\.js(?:\?.*)?$/, async route => {
+  let injected = 0
+  const inject = async route => {
     const response = await route.fetch()
     const source = await response.text()
-    const exported = /export\s*\{\s*([\w$]+)\s+as\s+default\s*\}\s*;?\s*$/
-    assert.match(source, exported, 'Diagnostics has one default component export')
-    const body = source.replace(exported, (_, component) => `
+    if (!source.includes('data-testid="panel-diagnostics"')) return route.fulfill({ response, body: source })
+    // The markup of Diagnostics, which its component asks for first when it renders.
+    const markup = /([\w$]+)=([\w$]+\(`[^`]*data-testid="panel-diagnostics"[^`]*`(?:,\d+)?\))/
+    assert.match(source, markup, 'Diagnostics has one template of its own')
+    const body = source.replace(markup, (_, name, made) => `${name}=(build => {
       let faultOnce = true;
-      function DiagnosticsBoundaryProbe(...args) {
+      return () => {
         if (faultOnce) { faultOnce = false; throw new Error('test-only render fault'); }
-        return ${component}(...args);
-      }
-      export { DiagnosticsBoundaryProbe as default };
-    `)
-    injected = true
+        return build();
+      };
+    })(${made})`)
+    injected += 1
     await route.fulfill({ response, body })
-  }, { times: 1 })
+  }
+  await page.route('**/assets/*.js', inject)
   await id('nav-diagnostics').tap()
   const fault = page.locator('[data-slot="diagnostics"][data-state="faulted"]')
   await fault.waitFor()
-  assert.equal(injected, true)
+  await page.unroute('**/assets/*.js', inject)
+  assert.equal(injected, 1)
   assert.equal(await page.locator('.home-layer .group').count(), 0)
-  assert.equal(scripts(), loaded + 1)
+  // Its own file, and the names of the palettes where Theme has not brought them.
+  const brought = scripts()
+  assert.ok([1, 2].includes(brought - loaded), `${brought - loaded} scripts for Diagnostics`)
   assert.doesNotMatch(await fault.innerText(), /test-only render fault/)
   assert.equal(await id('nav-home').isVisible(), true)
   await fault.getByRole('button', { name: 'Try again' }).tap()
@@ -594,7 +599,7 @@ async function checkDismissal({ page, id, home, slugs, snapshots, sockets, reque
   await id('reset-layout').waitFor()
   await top.tap()
   await home()
-  assert.equal(scripts(), loaded + 1)
+  assert.equal(scripts(), brought, 'trying again needs no file')
   assert.equal(sockets.length, initial)
 }
 

@@ -285,6 +285,7 @@
   .photo-settings :global(button:disabled), .playback[inert] { opacity: .6; }
   .photo-settings button.accent { background: var(--primary); color: var(--on-primary); }
   .photo-settings :global(:is([aria-pressed='true'], .tint)) { background: var(--selected); color: var(--on-selected); }
+  .photo-settings :global([aria-pressed='true']) { box-shadow: inset 0 0 0 2px var(--primary); }
   .photo-settings :global(svg) { width: 1.25em; height: 1.25em; }
   .playback { display: grid; gap: 9px; }
   .playback input { width: 6em; text-align: center; }

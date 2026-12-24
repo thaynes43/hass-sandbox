@@ -151,6 +151,8 @@ export interface Entry {
   expectUnlocked?: true
   /** What this lock was asked to do and has not done yet, or that it failed. The gateway joins it. */
   pending?: 'locking' | 'unlocking' | 'error'
+  /** The second way that a garage door may be sent from where it is, as the gateway says. */
+  also?: string
   garageCamera?: true
   movieCategories?: readonly string[]
   movieRows?: readonly { category: string; title: string; year: string; runtime: string; art?: string; details?: Record<string, string> }[]
