@@ -19,6 +19,12 @@ Several facts about the deployed apps shape this:
   ``generate_art`` makes a preview.
 * A library send always leaves the board when its time ends.
 
+AI makes a message or a picture for an idea on the configuration app's desk (``board_ideas``). It
+never reaches the board from there: the screen shows it and sends the cells like any others.
+``make`` carries a number of the screen's own, under which the reading then shows how it goes, so
+a lost answer loses nothing. ``art``, ``art_clear`` and ``message`` are for a screen that has not
+loaded the new page yet.
+
 A message can hold live values (``board_readings``). ``for_home`` adds them for the readings of
 one policy. ``readings`` is their picker, a step for each request, and ``library`` tells what saved
 messages hold and draws them with their values now. A request names readings, and only this side
@@ -39,6 +45,7 @@ from datetime import datetime
 from types import ModuleType
 from typing import Any, Protocol
 
+from panel_gateway import board_ideas
 from panel_gateway.board_frame import (
     CELLS,
     CODE_TO_CHAR,
@@ -106,10 +113,10 @@ TARGETS: frozenset[str] = frozenset()
 # The configuration app mirrors the controller, so its one sensor, already mapped for the
 # Board's display, is enough.
 FIELDS: dict[str, frozenset[str]] = {
-    CONFIGURATION: frozenset({"library", "creators", "current_frame", "current_frame_id", "current_source", "sleeping", "automations", "ai_art_preview"}),
+    CONFIGURATION: frozenset({"library", "creators", "current_frame", "current_frame_id", "current_source", "sleeping", "automations", "ai_art_preview", "ai_studio"}),
 }
 # The largest raw value this module will read, in characters of JSON.
-FIELD_LIMITS: dict[str, int] = {"library": 524_288, "creators": 4096, "automations": 131_072, "ai_art_preview": 4096}
+FIELD_LIMITS: dict[str, int] = {"library": 524_288, "creators": 4096, "automations": 131_072, "ai_art_preview": 4096, "ai_studio": 65_536}
 
 PAGE = 8
 MAX_LIBRARY = 2000
@@ -130,9 +137,11 @@ _SORTS = {"new": "Newest", "old": "Oldest", "best": "Top rated", "by": "By creat
 _COMMANDS = frozenset({
     "push_frame", "push_library_frame", "save_frame", "update_frame", "move_frame", "delete_frame", "generate_art",
     "clear_art_preview", "generate_ai_message", "preview_automation", "toggle_automation", "set_automation_config",
+    "ai_make", "ai_stop", "ai_keep_idea", "ai_forget_idea",
 })
 _CODE = {char: code for code, char in {**CODE_TO_CHAR, **COLOR_TO_CHAR}.items()}
 _TOKEN = re.compile(r"[0-9a-f]{24}", re.ASCII)
+_REQUEST = re.compile(r"[0-9a-z]{6,32}", re.ASCII)
 _EXTERNAL = "external"  # the source and the ID of what another app put on the board
 _TIME = re.compile(r"((?:[01][0-9]|2[0-3]):[0-5][0-9])(?::[0-5][0-9])?", re.ASCII)
 
@@ -456,6 +465,7 @@ def _read(ctx: CardContext) -> dict[str, Any]:
         "library": counts,
         "creators": _creators(published),
         "art": art,
+        "ai": board_ideas.studio(_parsed("ai_studio", published.get("ai_studio")), _cells) or {"off": board_ideas.NO_DESK},
         "autos": [
             {
                 "auto": name, "name": auto.kind.name, "about": auto.about, "frame": auto.frame, "rev": auto.rev, "on": auto.on, "next": auto.next,
@@ -714,6 +724,10 @@ _KEYS: dict[str, frozenset[str]] = {
     "art": frozenset({"art", "subject"}),
     "art_clear": frozenset({"art"}),
     "message": frozenset({"rev"}),
+    "ideas": frozenset(),
+    "make": frozenset({"kind", "idea", "id"}),
+    "stop": frozenset({"kind", "id"}),
+    "keep": frozenset({"kind", "idea", "on", "auto"}),
     "show": frozenset({"auto", "rev", "board"}),
     "toggle": frozenset({"auto", "rev", "on"}),
     "settings": frozenset({"auto", "rev", "set"}),
@@ -721,7 +735,29 @@ _KEYS: dict[str, frozenset[str]] = {
 }
 # These can say what live values the cells were made from. Without it they have none.
 _WITH_LIVE = frozenset({"send", "save", "edit", "saved"})
-_SHARED = frozenset({"readings", "library"})  # these only read, so a second display does not wait
+_SHARED = frozenset({"readings", "library", "ideas"})  # these only read, so a second display does not wait
+
+
+def _ask_ai(op: str, published: Mapping[str, Any], body: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
+    kind = body["kind"]
+    if kind not in board_ideas.KINDS:
+        raise ValueError("rejected")
+    if published.get("ai_studio") is None:
+        raise ValueError("unavailable")
+    if op != "keep" and not (isinstance(body["id"], str) and _REQUEST.fullmatch(body["id"])):
+        raise ValueError("rejected")
+    if op == "stop":
+        return "ai_stop", {"kind": kind, "request_id": body["id"]}
+    if (idea := _text(body["idea"], board_ideas.MAX_IDEA)) is None:
+        raise ValueError("rejected")
+    if op == "make":
+        return "ai_make", {"kind": kind, "idea": idea, "request_id": body["id"]}
+    on, auto = body["on"], body["auto"]
+    if type(on) is not bool or type(auto) is not bool or auto and not on:
+        raise ValueError("rejected")
+    if not on:
+        return "ai_forget_idea", {"kind": kind, "idea": idea}
+    return "ai_keep_idea", {"kind": kind, "idea": idea, "by_itself": auto}
 
 
 def _write(ctx: CardContext, op: str, body: Mapping[str, Any], live: _Live | None) -> tuple[str, dict[str, Any]]:
@@ -793,6 +829,8 @@ def _write(ctx: CardContext, op: str, body: Mapping[str, Any], live: _Live | Non
             raise ValueError("unavailable")
         _expect(body["rev"], board.rev)
         return "generate_ai_message", {}
+    if op in ("make", "stop", "keep"):
+        return _ask_ai(op, published, body)
     auto = _auto(published, body)
     if op == "show":
         _expect(body["board"], board.rev)
@@ -811,6 +849,8 @@ async def handle(ctx: CardContext, body: dict[str, Any], house: tuple[Reading, .
         raise ValueError("rejected")
     if op == "read":
         return _read(ctx)
+    if op == "ideas":
+        return board_ideas.suggestions(datetime.fromtimestamp(ctx.now, HOME_ZONE).month)
     if op == "library":
         return await _page(ctx, body, house, forms)
     if op == "readings":
