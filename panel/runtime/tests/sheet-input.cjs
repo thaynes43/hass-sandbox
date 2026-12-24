@@ -9,10 +9,12 @@ const { once } = require('node:events')
 const { setTimeout: delay } = require('node:timers/promises')
 const { createInterface } = require('node:readline')
 const { chromium } = require('playwright')
+const { calendarPage, hours } = require('./calendar-page.cjs')
 const { chosenAgain, installKeys } = require('./chosen-again.cjs')
 
 const hex = (letter, length = 24) => letter.repeat(length)
 const day = n => new Date(Date.now() + n * 864e5).toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
+const weekday = new Date(day(0)).getUTCDay()
 const frame = Array.from({ length: 132 }, (_, i) => i % 3 ? 'A' : ' ').join('')
 const style = { size: 50, titleSize: 24, color: '#ffd24a', position: 70, titlePosition: 8, shadow: true }
 const film = { key: hex('e'), category: 'in_theaters', title: 'Paper Birds', year: '2026', liked: true }
@@ -21,7 +23,7 @@ let model = {}
 // What the gateway's card actions would answer: enough for every field and button to be on show.
 const answers = {
   board: ({ op, category, page }) => op === 'library'
-    ? { category, page, pages: 3, items: [0, 1, 2].map(n => ({ item: hex('abc'[n]), name: `Saved item ${n}`, rating: n, frame, live: n === 2 })) }
+    ? { category, page, pages: 3, items: [0, 1, 2].map(n => ({ item: hex('abc'[n]), name: `Saved item ${n}`, rating: n, frame, words: { text: 'SAVED', border: '' }, live: null })) }
     : {
         board: { rev: hex('a'), source: 'clock', frame, sleeping: false, manual: false }, library: { message: 14, art: 9 },
         art: { token: hex('b'), subject: 'Winter trees', frame }, grants: ['send', 'message', 'art', 'library', 'schedule'],
@@ -38,8 +40,9 @@ const answers = {
   movie: ({ op }) => op === 'detail'
     ? { key: film.key, facts: { summary: 'A test screening.' }, showtimes: { note: '', days: [{ date: day(1), theaters: [{ name: 'Local cinema', times: ['6:15 PM'] }] }] } }
     : { titles: [film], hidden: [{ ...film, key: hex('f'), title: 'The Jetty', liked: false }], updated: null, actions: ['detail', 'like', 'dismiss', 'restore', 'refresh'] },
-  calendar: () => ({
-    start: `${day(0).slice(0, 8)}01`, end: day(31).slice(0, 8) + '01', today: day(0), into: [['family', 'Family'], ['tub', 'Hot tub']],
+  calendar: ({ view = 'month' } = {}) => calendarPage({
+    view, ...(view === 'week' ? { start: day(-weekday), end: day(7 - weekday), hours: hours(8, 21), label: 'This week' }
+      : { start: `${day(0).slice(0, 8)}01`, end: day(31).slice(0, 8) + '01' }), today: day(0), fresh: day(0), into: [['family', 'Family'], ['tub', 'Hot tub']],
     scopes: [['one', 'Only this one', 'Deletes this date only.', 'Delete this one', 'Changes this date only.'], ['future', 'This and later', 'Deletes the rest.', 'Delete this and later', 'Changes the rest.']],
     repeats: [['', 'Never'], ['WEEKLY', 'Weekly', 'weeks']], weekdays: ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'].map(name => [name, name]), ends: [['', 'Never'], ['until', 'On a date'], ['count', 'After']],
     calendars: [
@@ -154,6 +157,56 @@ async function gesture(page, name, { x, y, kind }) {
   else if (['range', 'date', 'time', 'datetime-local', 'select-one'].includes(kind)) for (const key of ['ArrowDown', 'ArrowUp', 'ArrowUp']) await page.keyboard.press(key)
   else await page.keyboard.press('1')
   if (name === 'change') await page.evaluate(() => document.activeElement?.blur())
+}
+
+/**
+ * What a touch began on can leave the page before the finger does. The sheet still knows how the touch ended: the next
+ * tap works at once, and a pull neither stays halfway nor is forgotten. The touches are real ones.
+ */
+async function leftUnderTheFinger(page, id, button) {
+  const cdp = await page.context().newCDPSession(page)
+  const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x === undefined ? [] : [{ x, y }] })
+  const move = async (x, y, dx, dy) => { for (let part = 1; part <= 8; part += 1) await touch('touchMove', x + dx * part / 8, y + dy * part / 8) }
+  const card = id('calendar-list').locator('article'), back = page.locator('#calendar-return')
+  /** Opens today and puts the finger on the edge of its only card, which is free space of the sheet. */
+  async function press() {
+    await id(`calendar-day-${day(0)}`).tap()
+    await card.waitFor()
+    const box = await card.boundingBox(), at = [box.x + box.width - 8, box.y + 14]
+    await touch('touchStart', ...at)
+    return at
+  }
+  const shift = () => id('detail').evaluate(sheet => new DOMMatrixReadOnly(getComputedStyle(sheet).transform).m42)
+  try {
+    let at = await press()
+    // The last day of a month has no next one here.
+    await move(...at, await button('Next day').isEnabled() ? -260 : 260, 0)
+    // The finger rests before it lifts. Chromium takes a quick one for a fling, and the next tap for the end of that.
+    await page.waitForTimeout(150)
+    await touch('touchEnd')
+    await card.waitFor({ state: 'detached' })
+    await back.tap()
+    await back.waitFor({ state: 'detached' })
+
+    at = await press()
+    await move(...at, 0, 60)
+    assert.equal(await shift(), 60, 'the sheet follows the finger')
+    await card.evaluate(gone => gone.remove())
+    await move(at[0], at[1] + 60, 0, 40)
+    assert.equal(await shift(), 100, 'also without the card')
+    await touch('touchCancel')
+    assert.equal(await shift(), 0, 'a touch that is taken away puts the sheet back')
+    await back.tap()
+
+    at = await press()
+    await move(...at, 0, 60)
+    await card.evaluate(gone => gone.remove())
+    await move(at[0], at[1] + 60, 0, 200)
+    await touch('touchEnd')
+    await id('detail').waitFor({ state: 'detached' })
+  } finally {
+    await cdp.detach()
+  }
 }
 
 /**
@@ -335,6 +388,9 @@ async function run(chosen) {
       console.log(`${again.tapped()} taps on what was chosen already\n${again.found.join('\n')}`)
       return assert.deepEqual([...failed, ...again.failed, ...faults], [])
     }
+    await fresh()
+    await opens.calendar().tap()
+    await leftUnderTheFinger(page, id, button)
     for (const [name, scenes] of [...heard].sort()) console.log(name.padEnd(12), scenes.length, scenes.join(', '))
     console.log('at the root ', atRoot.join(', '))
     if (covered.length) console.log('no control within reach:', covered.join(', '))

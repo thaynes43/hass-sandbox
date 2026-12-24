@@ -13,7 +13,7 @@
     <span class="{kind}">
       {#each entries.filter((entry) => entry.kind === kind) as entry (entry.key)}
         {@const state = entry.state ?? 'unknown'}
-        {@const icon = (entry.healthReport as { icon?: string } | undefined)?.icon}
+        {@const icon = entry.healthReport?.icon}
         <span data-testid="entry-{entry.key}" data-state={state}>
           <span role="img" aria-label={state}>{#if state === 'ok' && icon}<Icon path={icon} />{/if}</span>{entry.label}<span class="failing">{failingFor(entry, now)}</span>
         </span>

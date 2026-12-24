@@ -25,6 +25,7 @@ class Node extends EventTarget {
   setAttribute() {}
   closest(selector: string): Node | null { return this.within ? this.within[selector] ?? null : this }
   within?: Record<string, Node>
+  contains(other: unknown) { return other === this }
   fields: string[] = []
   querySelector(selector: string) { return selector.split(/,(?![^(]*\))/).some(part => this.fields.includes(part)) || null }
   removeAttribute(name: string) { if (name === 'style') this.style = {} }
@@ -255,6 +256,32 @@ test('a sheet is a layer of its own only while a finger on it may move it', () =
   node.within = { '[data-sheet]': new Node(), '[data-sheet-close]': close }
   touch(node, 'touchstart')
   assert.ok(!node.style.willChange, 'a room never holds the detail in it')
+})
+
+test('a touch whose place leaves the page still ends for the sheet', async () => {
+  const send = (to: EventTarget, target: Node, type: string, y: number, time: number) => {
+    const finger = [{ identifier: 1, clientX: 600, clientY: 40 + y }]
+    const event = Object.assign(new Event(type, { cancelable: true }), { touches: /end|cancel/.test(type) ? [] : finger, changedTouches: finger })
+    Object.defineProperties(event, { timeStamp: { value: 1000 + time }, target: { value: target } })
+    to.dispatchEvent(event)
+  }
+  for (const [last, moved] of [['touchend', 1], ['touchcancel', 0]] as const) {
+    motions = []
+    const { node, sheet } = open()
+    mock.timers.tick(350)
+    const card = new Node()
+    Object.assign(card, { parentElement: node, within: { '[data-sheet]': node } })
+    send(node, card, 'touchstart', 0, 0)
+    send(node, card, 'touchmove', 60, 30)
+    assert.equal(node.style.transform, 'translateY(60px)')
+    // It has left the page. What follows of the touch is told to it alone.
+    send(card, card, 'touchmove', 160, 80)
+    assert.equal(node.style.transform, 'translateY(160px)', 'the sheet goes on with the finger')
+    send(card, card, last, 160, 90)
+    assert.equal(motions.length > 0, !!moved, last + ': only a finger that is lifted closes it')
+    if (!moved) assert.equal(node.style.transform, '', 'and nothing stays halfway')
+    sheet.destroy()
+  }
 })
 
 test('while there is something to type, a swipe starts at the handle alone', () => {

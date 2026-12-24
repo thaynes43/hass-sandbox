@@ -52,7 +52,6 @@ export function mayAct(state: ReadOnlySessionState | SessionState, before = fals
 export let lastPlayers: Player[] = []
 
 const empty: Sheet = { players: [], sending: false, confirming: false, note: '' }
-const key = /^item_[a-f0-9]{24}$/
 /** How long a player has to show a change before the panel says it saw none. */
 const WAIT_MS = 6000
 /** How old a press may be when it is sent. After that nobody expects it any more. */
@@ -64,19 +63,6 @@ const LATE = 'Not sent · try again'
 function launcherFor(raw: unknown, origin: string): string | undefined {
   if (typeof raw === 'string' && raw.length <= 262 && raw !== origin + '/' &&
       /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\/$/.test(raw)) return raw
-}
-
-function valid(player: Player) {
-  return player && typeof player.id === 'string' && key.test(player.id) &&
-    typeof player.home === 'string' && key.test(player.home) &&
-    typeof player.revision === 'string' && /^[a-f0-9]{32}$/.test(player.revision) &&
-    typeof player.label === 'string' && player.label.length > 0 && player.label.length <= 80 &&
-    ['playing', 'paused', 'idle', 'buffering', 'on', 'off', 'standby', 'unknown', 'unavailable'].includes(player.state) &&
-    (player.percent === null || (Number.isInteger(player.percent) && player.percent >= 0 && player.percent <= 100)) &&
-    (player.muted === null || typeof player.muted === 'boolean') &&
-    [player.title, player.artist].every(value => value === null || (typeof value === 'string' && value.length <= 240)) &&
-    Array.isArray(player.actions) && player.actions.every(op => typeof op === 'string' && Object.hasOwn(labels, op)) &&
-    new Set(player.actions).size === player.actions.length
 }
 
 export function playerEntry(player: Player): Entry {
@@ -160,10 +146,8 @@ export function musicSheet(
 
   function accept(reply: unknown) {
     const { players, launcher: raw } = reply as { players: Player[]; launcher?: unknown }
-    if (!Array.isArray(players) || players.length > 10 || !players.every(valid) ||
-        new Set(players.flatMap(p => [p.id, p.home])).size !== 2 * players.length) {
-      return close('Controls unavailable')
-    }
+    // The gateway answers with whole speakers, each of them once. This only tells such an answer from any other.
+    if (!Array.isArray(players) || !players.every(player => player?.actions)) return close('Controls unavailable')
     const before = model.get()
     const opening = players.find(p => p.id === openingKey || p.home === openingKey)
     const found = before.current ? players.find(p => p.id === before.current?.id) : opening

@@ -4,8 +4,10 @@ import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { type CompileOptions, VERSION as svelteVersion } from 'svelte/compiler'
+import { minify } from 'terser'
 import ts from 'typescript'
-import { defineConfig, loadEnv, type Plugin } from 'vite'
+import { defineConfig, type ESTree, loadEnv, type Plugin, Visitor } from 'vite'
+import { cssNames } from './css-names.ts'
 import { iconSprite } from './icon-sprite.ts'
 import { svelteRuntime } from './svelte-runtime.ts'
 
@@ -23,7 +25,7 @@ const clientRuntime = `${sveltePackage}src/internal/client/`
  * served client can.
  */
 function buildVersion(env: Record<string, string>): string {
-  const files = ['icon-sprite.ts', 'index.html', 'package-lock.json', 'svelte-runtime.ts', 'vite.config.ts']
+  const files = ['css-names.ts', 'icon-sprite.ts', 'index.html', 'package-lock.json', 'svelte-runtime.ts', 'vite.config.ts']
   for (const entry of readdirSync(join(root, 'src'), { recursive: true, withFileTypes: true })) {
     if (entry.isFile()) files.push(relative(root, join(entry.parentPath, entry.name)).replaceAll('\\', '/'))
   }
@@ -330,15 +332,67 @@ function browserRuntime(): Plugin {
   }
 }
 
-// Short, deterministic scope classes for the client. Assign in filename
-// order so parallel compilation cannot change output or create collisions.
+/**
+ * The names that Rolldown gives to exports. No minifier may give them to anything else at the top of a file,
+ * and `sharedNames` none that the file uses in another place already. The 26 small letters are not among them:
+ * they save more inside the functions. `$` stands in every `${`.
+ */
+const capitals = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ_']
+export const exportNames = [...capitals, ...[...capitals, ...'$abcdefghijklmnopqrstuvwxyz'].flatMap((first) => [...'tnri'].map((second) => first + second))]
+  .filter((name) => name !== 'in')
+
+/**
+ * A lazy file calls what it takes from Home by the name under which Home exports it: `import{An}`, where
+ * each file had a letter of its own (`import{An as n}`, `import{An as r}`). So the lists of imports are
+ * shorter, and the same call reads the same in every file.
+ *
+ * Only names inside a file change, and Terser changes them, which knows what each one stands for. The files
+ * still agree on exports and imports as Rolldown wrote them. Should a new Rolldown name exports in another
+ * way, the files are as large as before and as right.
+ */
+export function sharedNames(): Plugin {
+  return {
+    name: 'panel-shared-names',
+    apply: 'build',
+    renderChunk: {
+      // After Terser has compressed the file: it weighs the length of names, so before that it would write other code.
+      order: 'post',
+      async handler(code, { isEntry }, { sourcemap }, { chunks }) {
+        const home = `./${Object.values(chunks).find((chunk) => chunk.isEntry)?.fileName.split('/').at(-1)}`
+        const props: Record<string, string> = {}, uses = new Map<string, number>(), program = this.parse(code)
+        new Visitor({ Identifier: ({ name }) => { uses.set(name, (uses.get(name) ?? 0) + 1) } }).visit(program)
+        const share = (local: string, name: ESTree.ModuleExportName) => {
+          // Terser does not see that a file has this name for something else. Such a file keeps a letter of its own.
+          if ('name' in name && exportNames.includes(name.name) && uses.get(name.name) === 1) props[`$${local}`] = name.name
+        }
+        for (const node of program.body) {
+          if (node.type === 'ExportNamedDeclaration' && isEntry) {
+            for (const { local, exported } of node.specifiers) if ('name' in local) share(local.name, exported)
+          } else if (node.type === 'ImportDeclaration' && node.source.value === home) {
+            const names = node.specifiers.filter((name) => name.type === 'ImportSpecifier')
+            for (const { local, imported } of names) share(local.name, imported)
+            if (names.length && !names.some(({ imported }) => 'name' in imported && exportNames.includes(imported.name))) this.warn('Rolldown names exports in another way now, see `exportNames`')
+          }
+        }
+        // Terser keeps a shared name free wherever the file uses it. A function that does not may call something else so.
+        const { code: named = code, map } = await minify(code, { module: true, compress: false, mangle: true, nameCache: { vars: { props } }, sourceMap: Boolean(sourcemap) })
+        return { code: named, map: map as string | undefined }
+      },
+    },
+  }
+}
+
+// Short, deterministic scope classes for the client, `_a` to `_Z` and then `_aa`. They stand some 2,800
+// times in the build. Assign in filename order so parallel compilation cannot change output or create
+// collisions. Only a component with styles of its own needs one.
 export function componentScope(): NonNullable<CompileOptions['cssHash']> {
+  const letters = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'
   const components = readdirSync(join(root, 'src'), { recursive: true, encoding: 'utf8' })
-    .filter(file => file.endsWith('.svelte'))
+    .filter(file => file.endsWith('.svelte') && readFileSync(join(root, 'src', file), 'utf8').includes('<style'))
     .map(file => 'src/' + file.replaceAll('\\', '/')).sort()
   return ({ filename, hash, css }) => {
     const index = filename ? components.indexOf(filename) : -1
-    return index < 0 ? `svelte-${hash(filename ?? css)}` : `_s${index.toString(36)}`
+    return index < 0 ? `svelte-${hash(filename ?? css)}` : `_${letters[Math.floor(index / 52) - 1] ?? ''}${letters[index % 52]}`
   }
 }
 
@@ -353,10 +407,12 @@ export default defineConfig(({ mode, command }) => {
     // The icon sprite goes first: the Svelte compiler takes the icon component it builds.
     plugins: [
       iconSprite(),
+      cssNames(join(root, 'src')),
       svelte({ compilerOptions: command === 'build' ? { cssHash: componentScope() } : {} }),
       svelteRuntime(svelteVersion, env.VITE_PANEL_SVELTE_PROOF === '1'),
       browserRuntime(),
       versionFile(version, controls),
+      sharedNames(),
     ],
     build: {
       target: 'chrome134',
@@ -366,7 +422,7 @@ export default defineConfig(({ mode, command }) => {
       terserOptions: { ecma: 2022, compress: { passes: 3 }, mangle: false, maxWorkers: 1 },
       rolldownOptions: {
         output: {
-          minify: true,
+          minify: { compress: true, mangle: { reserved: exportNames }, codegen: true },
           // Imports and the preload table repeat these URLs across the lazy
           // views. Keep the content hash and use the manifest for source names.
           // The server only knows names that end in a hash of eight characters (`_ASSET` in serve.py).
