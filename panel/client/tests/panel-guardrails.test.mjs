@@ -93,7 +93,7 @@ const regressions = [
   ['an arbitrary volume width', 'src/views/VolumeSlider.svelte', 'style:width="{shown}%"', 'style:width={player.label}', /R11.*VolumeSlider.*StyleDirective/],
   ['an arbitrary style on a slider', 'src/views/Slider.svelte', 'style:--at={at}', 'style:background={name}', /R11.*Slider.*StyleDirective/],
   ['a text field in a slider', 'src/views/Slider.svelte', 'type="range"', 'type="text"', /R11.*Slider.*<input>/],
-  ['a text field among the keys', 'src/views/KeyRows.svelte', '<summary class="chip">', '<input type="text"><summary class="chip">', /R11.*KeyRows.*<input>/],
+  ['a text field among the keys', 'src/views/KeyRows.svelte', '<button type="button" class="chip" aria-expanded', '<input type="text"><button type="button" class="chip" aria-expanded', /R11.*KeyRows.*<input>/],
   ['an arbitrary style on a thermostat', 'src/views/ThermostatKeys.svelte', 'style:--now={share(entry.attributes.current_temperature)}', 'style:--now={entry.label}', /R11.*ThermostatKeys.*StyleDirective/],
   ['a thermostat that sends at every press', 'src/core/thermostat-control.ts', "send(zone, 'target') }, 1000)", "send(zone, 'target') }, 100)", /R12.*thermostat-control.*sub-second/],
   ['music controls in a viewer', 'src/views/NowPlaying.svelte', "import.meta.env.VITE_PANEL_CONTROLS === '1'", 'true', /R11.*MusicControls must mount/],

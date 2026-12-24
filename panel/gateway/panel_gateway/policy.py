@@ -121,6 +121,9 @@ class ActionSpec:
     # Opt-in for a command that several states permit but that was meant for the one it was
     # given on: it is refused when HA reports another state before it goes out.
     same_state: bool = False
+    # Opt-in for a command that must not come late: it is refused when it may have been held up on its
+    # way from the display for longer than ``Limits.command_age``.
+    timely: bool = False
     # Opt-in for a target that can take longer than HA keeps the call's context, which is 5 s.
     # ``arrived(args, state, attributes)`` says whether it stands where it was sent, with the
     # ``confirm_attributes`` as they were at that report. It confirms a report after those 5 s.

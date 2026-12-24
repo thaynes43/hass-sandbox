@@ -25,6 +25,8 @@ registerHooks({
     if (pathname.endsWith('/core/thermostat-connection.ts')) return module('export const connectThermostats = () => {}')
     if (!pathname.endsWith('.svelte')) return next(url, context)
     const source = /\/(Photo|EntryControls)\.svelte$/.test(pathname) ? '<i></i>'
+      // So have a speaker's track and group, which stand around its keys.
+      : pathname.endsWith('/SpeakerRows.svelte') ? '<script>let { children } = $props()</script>{@render children()}'
       : readFileSync(fileURLToPath(url), 'utf8').replaceAll('import.meta.env.VITE_PANEL_CONTROLS', url.endsWith('?viewer') ? "'0'" : "'1'")
     return module(compile(source, { filename: pathname, generate: 'server' }).js.code)
   },

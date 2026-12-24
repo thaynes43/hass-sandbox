@@ -11,6 +11,7 @@
   import { roomFacts, roomLayout, shadePresets } from '../core/room-sections.ts'
   import { tall } from '../core/device-keys.ts'
   import Icon from '../shell/Icon.svelte'
+  import { ending } from '../core/opening.ts'
   import { detail, now, route, session, theme, view, editingRoom, storage, DISPLAY_ID, noteFault, goHome } from '../shell/runtime.ts'
   import '../styles/room.css'
   import '../styles/yard.css'
@@ -86,6 +87,7 @@
     if ($editingRoom) returning = true
     else if (returning) {
       returning = false
+      ending() // a tile comes back under the finger
       arrangeButton?.focus({ preventScroll: true })
     }
   })

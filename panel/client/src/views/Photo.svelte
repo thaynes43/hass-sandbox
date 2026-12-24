@@ -4,18 +4,20 @@
   import { foreground, route, session, themeOpen } from '../shell/runtime.ts'
 
   // An illustration, from the pictures this display holds, or the yard background, which is let go
-  // with its room. `keep` leaves the previous picture up until the next one is here. Without it,
+  // with its room. `of` is the item of a room whose picture it is. `keep` leaves the previous picture up until the next one is here. Without it,
   // the previous artwork never shows under the next caption.
-  let { revision, yard, keep }: { revision: string; yard?: boolean; keep?: boolean } = $props()
+  let { revision, yard, keep, of }: { revision: string; yard?: boolean; keep?: boolean; of?: string } = $props()
   // svelte-ignore state_referenced_locally
   const store = yard ? pictures(275_000, './assets/yard/', 0, true) : posters
   const { held } = store
   const live = session.state
-  const active = $derived(yard ? $route.slug === 'front-yard' : $route.kind === 'home')
+  // The gateway has the picture only while its view is open: a room beside this one waits.
+  const view = $derived(yard ? 'rooms/front-yard' : of ? $route.viewId : 'home')
+  const active = $derived($route.viewId === view && (!of || of in ($live.model ?? {})))
   const current = $derived(!$live.denied && !$live.stale && $live.available &&
-    (!active || !staleNotice($live, yard ? 'rooms/front-yard' : 'home')))
+    (!active || !staleNotice($live, view)))
   const canLoad = $derived(active && $live.phase === 'live' &&
-    $live.viewId === (yard ? 'rooms/front-yard' : 'home') && $live.requestedViewId === $live.viewId)
+    $live.viewId === view && $live.requestedViewId === $live.viewId)
 
   let shown = ''
   const url = $derived.by(() => {
