@@ -93,10 +93,12 @@ async function board(wall) {
     words: { text: 'Load [Synthetic load]', border: '' }, live: { every: 5, values: [['Synthetic load', '42%']], note: 'Synthetic live values.' } }
   const drawn = { ...kept, item: 'd'.repeat(24), name: 'Synthetic sun', frame: 'a' + ' '.repeat(131), words: null, live: null }
   let sent = 0
+  let away = false
   let typed
   let seen = true
   await checkCard(wall, 'board', 'board', async body => {
     if (body.op === 'send') {
+      if (away) return 503
       sent++
       return { requested: true }
     }
@@ -148,6 +150,12 @@ async function board(wall) {
     await id('board-text').fill('Load')
     goOn()
     await wall.page.waitForFunction(() => document.querySelector('[data-testid=board-text]').value === 'Load[Synthetic load]')
+    // A value whose unit nobody knows now is not written. The sheet says what to do, and the message stays.
+    away = true
+    await submit.tap()
+    await id('board-note').getByText('The board or a live value is not reporting. Try again later, or take the value out.').waitFor()
+    away = false
+    assert.equal(await id('board-text').inputValue(), 'Load[Synthetic load]')
     const going = wall.page.waitForRequest(request => request.postDataJSON()?.body?.op === 'send')
     await submit.tap()
     const alive = (await going).postDataJSON().body
@@ -797,8 +805,11 @@ async function calendar(wall) {
     class_('Piano', '14:00', '16:00', '46.15% 50% 38.46% 0%', 0.154), class_('Chess', '15:00', '16:00', '53.85% 0% 38.46% 50%', 0.077),
     ...['Trip', 'Fair', 'Camp', 'Half term'].map(title => ({ ...event, title, start: '2028-03-02', end: '2028-03-03' })),
   ]
+  // A hidden calendar has no places over the hours.
+  const placed = hidden => hidden.includes('family') ? timed.map(({ place, ...rest }) => rest) : timed
   let saved = false
   let lost = false
+  let held
   // Held back until the row beside the month was measured while it loads.
   let first
   const measured = new Promise(resolve => first = resolve)
@@ -814,6 +825,7 @@ async function calendar(wall) {
       return 503
     }
     const week = body.view === 'week'
+    await held
     return calendarPage({
       ...(week ? { view: 'week', start: '2028-02-27', end: '2028-03-05', label: 'Feb 27 – Mar 4, 2028', hours: hours(8, 21) } : bounds),
       into: [['family', 'Family'], ['tub', 'Hot tub']],
@@ -824,7 +836,7 @@ async function calendar(wall) {
       repeats: [['', 'Never'], ['WEEKLY', 'Weekly', 'weeks']], weekdays: ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'].map(day => [day, day]),
       ends: [['', 'Never'], ['count', 'After a number']],
       calendars: [
-        { source: 'family', label: 'Family', available: true, create: true, revision, replaces, events: week ? timed : saved ? [event] : [] },
+        { source: 'family', label: 'Family', available: true, create: true, revision, replaces, events: week ? placed(body.hidden) : saved ? [event] : [] },
         { source: 'tub', label: 'Hot tub', available: true, create: true, revision, events: [] },
       ],
     })
@@ -923,6 +935,21 @@ async function calendar(wall) {
     assert.deepEqual(calls().slice(7), [{ ...february, go: 1 }])
     assert.equal(await browser.getByText(/Not saved/).count(), 0)
     await calendarWeek(wall)
+    // Off, on, off and on again before the first answer. One more read then lays the hours out for what is chosen.
+    const before = calls().length
+    let answer
+    held = new Promise(resolve => answer = resolve)
+    const reads = family => request => request.postDataJSON()?.body?.hidden?.includes('family') === !family
+    const hidden = page.waitForRequest(reads(false))
+    await button(browser, 'Family').tap()
+    await hidden
+    const shown = page.waitForResponse(response => reads(true)(response.request()))
+    for (let tap = 0; tap < 3; tap++) await button(browser, 'Family').tap()
+    answer()
+    await shown
+    await browser.locator('.slots').getByText('Swim').waitFor()
+    assert.equal(calls().length, before + 2)
+    assert.equal(await browser.getByText(/Calendar unavailable/).count(), 0, 'only the last tap asks')
     await button(browser, 'Month').tap()
     await id('calendar-day-2028-02-01').waitFor()
     // The handle still closes, with a field open too. Without one, free space does as well.

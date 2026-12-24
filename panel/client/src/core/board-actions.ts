@@ -157,9 +157,10 @@ const PLAIN = new Map([
   ['conflict', 'This changed since you opened it. Check it and try again.'],
   ['busy', 'Busy. Try again.'],
   ['rejected', 'The board did not accept that.'],
+  ['unavailable live', 'The board or a live value is not reporting. Try again later, or take the value out.'],
   ['unavailable', 'The board controller is unavailable.'],
 ])
-export const explain = (code = '', op?: unknown) => PLAIN.get(code + ' ' + op) ?? PLAIN.get(code) ?? 'No change seen yet. Check the board before trying again.'
+export const explain = (code = '', op?: unknown, live?: unknown) => PLAIN.get(code + ' ' + op) ?? PLAIN.get(code + (live ? ' live' : '')) ?? PLAIN.get(code) ?? 'No change seen yet. Check the board before trying again.'
 
 /** Why something could not be read. Nothing was changed, so there is nothing to check on the board. */
 export const unread = (error: unknown) => explain(failure(error) === 'unconfirmed' ? 'unavailable' : failure(error))

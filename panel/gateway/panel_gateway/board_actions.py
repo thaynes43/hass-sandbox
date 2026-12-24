@@ -23,6 +23,8 @@ A message can hold live values (``board_readings``). ``for_home`` adds them for 
 one policy. ``readings`` is their picker, a step for each request, and ``library`` tells what saved
 messages hold and draws them with their values now. A request names readings, and only this side
 turns a name into a placeholder. The cells the display laid out go with it, for the library's picture.
+The unit in a placeholder is saved for good, so it is the last one the entity told. A reading whose unit
+nobody has told since the gateway started is ``unavailable``, and nothing is written.
 """
 
 from __future__ import annotations
@@ -31,7 +33,7 @@ import contextlib
 import hashlib
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from types import ModuleType
@@ -52,6 +54,7 @@ from panel_gateway.board_readings import (
     OTHER,
     UNREAD,
     Reading,
+    Source,
     State,
     as_text,
     drawn,
@@ -63,6 +66,7 @@ from panel_gateway.board_readings import (
     put,
     readings,
     saved_places,
+    says_how,
     shortened,
     source_of,
     template,
@@ -281,6 +285,7 @@ class _Board:
 
 
 _Live = tuple[str, int | None]  # a template, and the minutes between two fillings
+_Forms = dict[Source, str]  # the placeholder of each reading, as its entity last said how to write it
 
 
 def _published(ctx: CardContext) -> tuple[Mapping[str, Any], _Board]:
@@ -472,7 +477,7 @@ def _note(item: _Item, now: float) -> str:
     return " · ".join(filter(None, (item.by, made, rated, "live values" if item.live else "")))
 
 
-async def _page(ctx: CardContext, body: Mapping[str, Any], house: tuple[Reading, ...]) -> dict[str, Any]:
+async def _page(ctx: CardContext, body: Mapping[str, Any], house: tuple[Reading, ...], forms: _Forms) -> dict[str, Any]:
     category, page, sort, stars = body["category"], _whole(body["page"], 0, MAX_LIBRARY), body["sort"], body["stars"]
     if category not in ("message", "art") or page is None or not isinstance(sort, str) or sort not in _SORTS:
         raise ValueError("rejected")
@@ -492,7 +497,7 @@ async def _page(ctx: CardContext, body: Mapping[str, Any], house: tuple[Reading,
     pages = max(1, -(-len(items) // PAGE))
     page = min(page, pages - 1)
     items = items[page * PAGE:(page + 1) * PAGE]
-    opened = await _opened(ctx, house, [item for item in items if item.live], found)
+    opened = await _opened(ctx, house, forms, [item for item in items if item.live], found)
     return {
         "category": category, "page": page, "pages": pages,
         "filters": [
@@ -568,7 +573,12 @@ def _saved(ctx: CardContext, body: Mapping[str, Any], live: _Live | None) -> boo
     )
 
 
-async def _pick(ctx: CardContext, house: tuple[Reading, ...], body: Mapping[str, Any]) -> dict[str, Any]:
+def _learn(forms: _Forms, rows: Iterable[Reading], states: Mapping[str, State]) -> None:
+    """Keep how each reading is written, for when its entity is away and a message with it is saved."""
+    forms.update({reading.source: value[0] for reading in rows if says_how(reading, states) and (value := told(reading, states))})
+
+
+async def _pick(ctx: CardContext, house: tuple[Reading, ...], forms: _Forms, body: Mapping[str, Any]) -> dict[str, Any]:
     """One step of the picker. The empty key lists the cards and rooms, the key of one its readings, and the key of a reading puts it in the text."""
     key, before, after = body["key"], body["before"], body["after"]
     if not all(isinstance(value, str) and len(value) <= MAX_TEXT for value in (key, before, after)):
@@ -580,6 +590,7 @@ async def _pick(ctx: CardContext, house: tuple[Reading, ...], body: Mapping[str,
     if not rows:
         raise ValueError("rejected")
     states = await ctx.peek(frozenset(reading.entity for reading in rows))
+    _learn(forms, rows, states)
     listed = [reading for reading in rows if key not in groups or offered(reading, states)]
     values = [(reading.name, value[1]) for reading in listed if (value := told(reading, states)) is not None]
     if key in groups:
@@ -592,7 +603,9 @@ async def _pick(ctx: CardContext, house: tuple[Reading, ...], body: Mapping[str,
     return {"before": before, "after": after, "values": [(name, tiles(value)) for name, value in values[:1]]}
 
 
-async def _opened(ctx: CardContext, house: tuple[Reading, ...], items: list[_Item], library: list[_Item]) -> dict[str, dict[str, Any]]:
+async def _opened(
+    ctx: CardContext, house: tuple[Reading, ...], forms: _Forms, items: list[_Item], library: list[_Item]
+) -> dict[str, dict[str, Any]]:
     """What stands in saved messages with live values, by their token: the text in names, its values now and the cells they make.
 
     A value that no display shows, or that cannot be read now, is None. The message is sent all the same.
@@ -604,6 +617,7 @@ async def _opened(ctx: CardContext, house: tuple[Reading, ...], items: list[_Ite
     if seen := frozenset(source_of(place)[0] for place in here if source_of(place) in known):
         with contextlib.suppress(ValueError):
             states = await ctx.peek(seen)
+    _learn(forms, (reading for reading in known.values() if reading.entity in states), states)
     values: dict[str, str | None] = {}
     for place in here:
         reading = known.get(source_of(place))
@@ -611,7 +625,7 @@ async def _opened(ctx: CardContext, house: tuple[Reading, ...], items: list[_Ite
         if reading and reading.entity in states:
             value = value_of(place, states)
             # Written as this gateway writes it, it is the reading of the picker.
-            if (now := told(reading, states)) and now[0] == place:
+            if forms.get(reading.source) == place:
                 places[place] = reading.name
         values[places[place]] = value
     opened = {}
@@ -634,7 +648,7 @@ async def _opened(ctx: CardContext, house: tuple[Reading, ...], items: list[_Ite
     return opened
 
 
-async def _live(ctx: CardContext, house: tuple[Reading, ...], live: object) -> _Live:
+async def _live(ctx: CardContext, house: tuple[Reading, ...], forms: _Forms, live: object) -> _Live:
     """The template for a text with names in it, and how often it is filled in again (never: only when it is sent)."""
     if not isinstance(live, dict) or live.keys() != {"text", "every"} or not isinstance(text := live["text"], str):
         raise ValueError("rejected")
@@ -649,7 +663,11 @@ async def _live(ctx: CardContext, house: tuple[Reading, ...], live: object) -> _
         raise ValueError("conflict")  # the message it was copied from is another one now
     if fresh := [reading for reading in house if reading.name in names]:
         states = await ctx.peek(frozenset(reading.entity for reading in fresh))
-        places.update({reading.name: value[0] for reading in fresh if (value := told(reading, states)) is not None})
+        _learn(forms, fresh, states)
+        # What is saved stays, so a value is never written without the unit that nobody has told here yet.
+        if any(reading.source not in forms for reading in fresh):
+            raise ValueError("unavailable")
+        places.update({reading.name: forms[reading.source] for reading in fresh})
     if not places:
         raise ValueError("rejected")
     return template(text, places), every
@@ -786,17 +804,18 @@ def _write(ctx: CardContext, op: str, body: Mapping[str, Any], live: _Live | Non
     return "set_automation_config", {"automation_id": auto.kind.id, "config": _changes(auto, body["set"])}
 
 
-async def handle(ctx: CardContext, body: dict[str, Any], house: tuple[Reading, ...] = ()) -> dict[str, Any]:
+async def handle(ctx: CardContext, body: dict[str, Any], house: tuple[Reading, ...] = (), forms: _Forms | None = None) -> dict[str, Any]:
+    forms = {} if forms is None else forms
     op = body.get("op") if isinstance(body, dict) else None
     if not isinstance(op, str) or op not in _KEYS or body.keys() - ({"live"} if op in _WITH_LIVE else ()) != _KEYS[op] | {"op"}:
         raise ValueError("rejected")
     if op == "read":
         return _read(ctx)
     if op == "library":
-        return await _page(ctx, body, house)
+        return await _page(ctx, body, house, forms)
     if op == "readings":
-        return await _pick(ctx, house, body)
-    live = await _live(ctx, house, body["live"]) if "live" in body else None
+        return await _pick(ctx, house, forms, body)
+    live = await _live(ctx, house, forms, body["live"]) if "live" in body else None
     if op == "saved":
         return {"saved": _saved(ctx, body, live)}
     # Everything the request names is compared with the readings after the last wait.
@@ -821,9 +840,10 @@ async def handle(ctx: CardContext, body: dict[str, Any], house: tuple[Reading, .
 def for_home(policy: Policy) -> ModuleType:
     """This module for the card endpoint, with the readings of ``policy`` for live values."""
     house = readings(policy)
+    forms: _Forms = {}
 
     async def answer(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
-        return await handle(ctx, body, house)
+        return await handle(ctx, body, house, forms)
 
     module = ModuleType(__name__)
     module.__dict__.update(handle=answer, SERVICES=SERVICES, TARGETS=TARGETS, FIELDS=FIELDS, SHARED=_SHARED)
