@@ -200,6 +200,15 @@ async function tapsOnHome(wall) {
   })
 }
 
+/** From now on `window.__through` names every press that gets through to anything but `own` and the shield. */
+const gets = (page, own) => page.evaluate(own => {
+  window.__own = own
+  if (!window.__through) for (const type of ['pointerdown', 'click']) document.body.addEventListener(type, ({ target }) => {
+    if (!target.closest(window.__own + ', .sheet-exit')) window.__through.push(`${type} on ${target.tagName} ${target.className}`)
+  }, true)
+  window.__through = []
+}, own)
+
 /**
  * Two quick taps on an entry of the dock open its room once. The room comes up above the dock, so the second one meets
  * something else: a tile, or the backdrop that closes the room again. The rooms here have few devices, so what counts is
@@ -211,12 +220,7 @@ async function tapsOnDock({ page, id, observed }) {
   assert.equal(all, 12)
   const sent = () => observed.messages('sent', 'command').length, before = sent()
   const state = () => page.evaluate(() => ({ hash: location.hash, way: history.length, sheets: document.querySelectorAll('[role="dialog"]').length }))
-  await page.evaluate(() => {
-    window.__through = []
-    for (const type of ['pointerdown', 'click']) document.body.addEventListener(type, ({ target }) => {
-      if (!target.closest('[data-testid="rail"], .sheet-exit')) window.__through.push(`${type} on ${target.tagName} ${target.className}`)
-    }, true)
-  })
+  await gets(page, '[data-testid="rail"]')
   // Soon after the first tap the entry still lies there, a little later the room does.
   for (const second of [120, 300]) for (let at = 0; at < all; at++) {
     const link = dock.nth(at), href = await link.getAttribute('href'), { way } = await state()
@@ -239,6 +243,31 @@ async function tapsOnDock({ page, id, observed }) {
     await page.keyboard.press('Escape')
     await id('panel-room').waitFor({ state: 'detached' })
     await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+  }
+  await cdp.detach()
+}
+
+/** "Close" twice: the sheet takes 280 ms to leave, and the second tap reaches nothing of Home, before that and after. */
+async function tapsOnClose({ page, id }) {
+  const cdp = await page.context().newCDPSession(page)
+  for (const [open, sheet] of [[id('group-weather'), id('detail')], [id('nav-primary'), id('panel-room')]]) for (const second of [200, 280, 320, 400, 520]) {
+    await gets(page, 'body')
+    await delay(700) // the place of the tap before this one counts again
+    await open.tap()
+    await sheet.evaluate(sheet => Promise.allSettled(sheet.getAnimations().map(each => each.finished)))
+    await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+    const { x, y, width, height } = await sheet.getByTestId('back').boundingBox()
+    await gets(page, '[data-testid="back"]')
+    const first = Date.now()
+    for (const gap of [0, second]) {
+      await delay(first + gap - Date.now())
+      for (const type of ['touchStart', 'touchEnd']) {
+        await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: x + width / 2, y: y + height / 2 }], timestamp: (first + gap) / 1000 })
+      }
+    }
+    await sheet.waitFor({ state: 'detached' })
+    await delay(100)
+    assert.deepEqual(await page.evaluate(() => [window.__through, document.querySelectorAll('[role="dialog"]').length]), [[], 0], `Close twice, ${second} ms apart`)
   }
   await cdp.detach()
 }
@@ -435,5 +464,5 @@ async function tapsAgain(wall, { key: lamp, room }, send) {
   await cdp.detach()
 }
 
-module.exports = { tapsAgain, tapsInForms, tapsInRoom, tapsOnDock, tapsOnHome }
+module.exports = { tapsAgain, tapsInForms, tapsInRoom, tapsOnClose, tapsOnDock, tapsOnHome }
 if (require.main === module) throw new Error('This file checks nothing by itself. Run: node panel/runtime/tests/connected-controls.cjs taps')

@@ -21,12 +21,19 @@ const changed = () => name() !== said || there() !== key && key?.isConnected
 export function opening(open: boolean): void {
   until = open ? performance.now() + OPENING_MS : 0
   here = false
+  look()
 }
 
 /** The same where something ends and another key comes back under the finger. A press at any other place counts, and ends it. */
 export function ending(): void {
   opening(true)
   here = true
+}
+
+/** The sheet that the last tap has closed is off the screen only now, and only now another key lies there. */
+export function left(): void {
+  const now = performance.now()
+  if (now < last + 500) last = now + OPENING_MS
 }
 
 /** While a press that does not count lasts, the finger finds no key, so none looks pressed (app.css). A list still scrolls. */
@@ -49,9 +56,9 @@ export function dropEarly(event: MouseEvent): void {
     early = press // its click goes with it
     look(press)
     if (press) {
-      // Its click may never come: a sheet has covered the place by then, or the finger slides or stays.
-      addEventListener('pointerup', () => setTimeout(look, 50), { once: true })
-      setTimeout(look, 500)
+      // Its click ends it. There is none after a scroll or a long press, nor under a sheet that has just opened.
+      addEventListener('pointercancel', () => look(), { once: true })
+      setTimeout(look, 1000)
     }
     event.preventDefault() // it takes no focus either, and a label passes no click on to its field
     return event.stopPropagation()

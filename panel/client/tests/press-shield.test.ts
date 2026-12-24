@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test } from 'node:test'
-import { dropEarly, ending, opening, OPENING_MS } from '../src/core/opening.ts'
+import { dropEarly, ending, left, opening, OPENING_MS } from '../src/core/opening.ts'
 import { cover, coverOpening } from '../src/views/press-shield.ts'
 import { sheet, sheetSpace } from '../src/views/sheet.ts'
 
@@ -48,9 +48,9 @@ let scrim: Node | null = null
 const shields = () => page.filter(node => node.className === 'sheet-exit').length
 /** The attributes of the body. */
 const marks = new Set<string>()
-/** What waits for the finger to leave the page. */
-const lifts: (() => void)[] = []
-Object.assign(globalThis, { addEventListener: (type: string, does: () => void) => { if (type === 'pointerup') lifts.push(does) } })
+/** What waits for the browser to take a finger for a scroll. */
+const scrolls: (() => void)[] = []
+Object.assign(globalThis, { addEventListener: (type: string, does: () => void) => { if (type === 'pointercancel') scrolls.push(does) } })
 const doc = Object.assign(new EventTarget(), {
   hidden: false,
   createElement: () => new Node(),
@@ -395,7 +395,8 @@ test('a press that comes too early is stopped with its click, for a bar starts w
 })
 
 test('a quick second tap counts only where the same key still lies under the finger', () => {
-  const clock = mock.method(performance, 'now', () => 1000)
+  let now = 1000
+  const clock = mock.method(performance, 'now', () => now)
   class Key {
     isConnected = true
     ariaLabel: string | null = null
@@ -485,6 +486,27 @@ test('a quick second tap counts only where the same key still lies under the fin
   assert.ok(counts(21120), 'the row of a door or a lock')
   row[0] = new Key('Confirm stop', 'entry-ask')
   assert.ok(counts(21240), 'and its question')
+
+  // A sheet takes 280 ms to leave after "Close", or longer on a busy display. Its place is guarded from then on.
+  const leaves = (at: number) => { now = at; left() }
+  put('Close')
+  assert.ok(counts(22000))
+  put('Weather')
+  leaves(22320)
+  assert.deepEqual([counts(22400), counts(22660), counts(22700)], [false, false, true], 'what lies under the sheet')
+  put('Close')
+  assert.ok(counts(23200))
+  put('Weather')
+  leaves(23240)
+  assert.ok(counts(23300, 300), 'any other place works at once')
+  put('Photos')
+  assert.ok(counts(24000))
+  leaves(24800)
+  assert.ok(counts(24850), 'the same card again, after a swipe')
+  assert.ok(counts(25400))
+  put('Lunch')
+  leaves(26400)
+  assert.ok(counts(26450), 'a sheet that no tap has closed')
   lies.mock.restore()
   clock.mock.restore()
 })
@@ -501,18 +523,18 @@ test('a press that does not count takes the keys away only while it lasts', () =
   press('click')
   assert.ok(gone(), 'its click ends it')
 
-  // A room has come up under the finger, so no click comes.
-  lifts.length = 0
+  // The other ways have no click.
+  scrolls.length = 0
   press()
-  mock.timers.tick(200)
-  assert.ok(!gone(), 'the finger is still down')
-  lifts.splice(0).forEach(lift => lift())
-  mock.timers.tick(50)
-  assert.ok(gone(), 'the next tap finds its key soon after the finger has left')
-
+  assert.ok(!gone())
+  scrolls.splice(0).forEach(scroll => scroll())
+  assert.ok(gone(), 'a scroll')
   press()
-  mock.timers.tick(500)
-  assert.ok(gone(), 'and in any case, whatever becomes of the finger')
+  opening(true)
+  assert.ok(gone(), 'a sheet comes up under the finger, and has a shield of its own')
+  press()
+  mock.timers.tick(1000)
+  assert.ok(gone(), 'a finger that stays')
   press('click')
   opening(false)
   clock.mock.restore()
