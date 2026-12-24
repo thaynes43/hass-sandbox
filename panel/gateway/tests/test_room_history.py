@@ -288,8 +288,8 @@ async def test_the_board_tells_what_its_flaps_showed() -> None:
         assert body["note"] == "3 messages · Changed 1 minute ago" and "bars" not in body and h.reader.asked == [(SHOWN, NOW - DAY, False)]
 
 
-def _feature(kind: str, entity: str, group: str) -> Any:
-    return SimpleNamespace(kind=kind, entity=f"{kind}.fixture_{entity}", group=group)
+def _feature(kind: str, entity: str, group: str, label: str = "Fixture") -> Any:
+    return SimpleNamespace(kind=kind, entity=f"{kind}.fixture_{entity}", group=group, label=label)
 
 
 @pytest.mark.parametrize(("expected", "feature", "attributes"), [
@@ -299,6 +299,10 @@ def _feature(kind: str, entity: str, group: str) -> Any:
     (True, _feature("cover", "bay", "garage"), {}),
     (True, _feature("cover", "bay", "covers"), {"device_class": "garage"}),
     (True, _feature("cover", "garage_left", "covers"), {}),
+    (True, _feature("cover", "frontdoor", "covers"), {}),
+    (True, _feature("cover", "5", "covers"), {}),
+    (True, _feature("cover", "shades", "covers"), {"device_class": "gate"}),
+    (False, _feature("cover", "5", "covers", "Shade 5"), {}),
     (False, _feature("cover", "study_shades", "covers"), {}),
     (False, _feature("cover", "study", "covers"), {"device_class": "shade"}),
     *((True, _feature("binary_sensor", "x", "sensors"), {"device_class": name})
