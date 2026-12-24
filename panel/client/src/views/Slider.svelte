@@ -37,6 +37,7 @@
     ondraft?.(value, lost)
   }
   let edit = $state.raw<{ of: string; pointer: number | null } | null>(null)
+  let first = 0, sideways = false
   const steps = $derived(level?.steps)
   const ready = $derived(!!level?.enabled && !level.pending)
   const value = $derived(draft ?? shown)
@@ -65,11 +66,12 @@
     read(input)
   }
   function commit(pointer: number | null) {
-    const next = draft
+    // Whoever shows it may take the control away with the end of the slide.
+    const next = draft, send = level?.invoke
     if (edit?.pointer !== pointer || edit.of !== of || !ready || next === null) return cut()
     drop()
     // By the device's own rule at this moment: a value it already has is no change.
-    level?.invoke(next)
+    send?.(next)
   }
 
   const KEYS = /^(Arrow(Up|Down|Left|Right)|Home|End|Page(Up|Down))$/
@@ -79,7 +81,12 @@
     if (edit) return cut() // a press without a release before it: never send what was half done
     start(event.currentTarget, event.pointerId)
     if (edit) event.currentTarget.setPointerCapture(event.pointerId)
+    first = event.clientX
+    sideways = false
   }
+  // A swipe up or down on a bar that lies flat scrolls the sheet, and the browser takes the finger away with it.
+  // That was no slide, so nothing is said. Only one that had gone along the bar was cut off.
+  const taken = () => { if (upright || sideways) cut(); else drop() }
   function up(event: On<globalThis.PointerEvent>) {
     if (!event.isTrusted || edit?.pointer !== event.pointerId) return
     read(event.currentTarget)
@@ -102,19 +109,27 @@
   {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && level}
     <input type="range" data-testid={testid} aria-label={name} aria-valuetext={text} disabled={!ready} step="1"
       min={steps ? 1 : min} max={steps ? steps.length : max} value={steps ? steps.indexOf(value ?? 0) + 1 : Math.max(min, value ?? (min + max) / 2)}
-      onpointerdown={down} oninput={event => { if (edit) read(event.currentTarget) }} onpointerup={up} onpointercancel={cut} onlostpointercapture={cut}
+      onpointerdown={down} oninput={event => { if (edit) read(event.currentTarget) }} onpointerup={up}
+      onpointermove={event => { sideways ||= Math.abs(event.clientX - first) > 24 }} onpointercancel={taken} onlostpointercapture={cut}
       onkeydown={key} onkeyup={keyUp} onblur={cut} />
   {/if}
 </div>
 
 <style>
-  /* The one lying down with a handle, which a sheet has too. What only a room draws, upright or filled, is in room.css. */
+  /* The one lying down, which a sheet has too. What only a room draws, upright, is in room.css. */
   .slide { position: relative; flex: 1 0 auto; height: 64px; overflow: hidden; border-radius: 18px; background: var(--track, var(--high)); }
   i { position: absolute; inset: 0 auto 0 0; width: calc(var(--at) * 100%); background: var(--fill, var(--primary)); }
   .mark > i { inset: 6px auto 6px calc(8px + var(--at) * (100% - 16px)); width: 10px; margin-left: -5px; border-radius: 5px; background: #fff; box-shadow: 0 0 0 3px #0006; }
+  /* The bright edge is where the finger goes. A reading without a control has none. On the theme's own color
+     it is that color's ink; a lamp's or a window's track gives its own (DeviceDetail). */
+  .slide:where(:not(.mark):has(input)) > i::after {
+    content: ''; position: absolute; background: var(--grip, color-mix(in srgb, var(--on-primary) 85%, transparent)); border-radius: 3px;
+    inset: 25% 7px 25% auto; width: 5px;
+  }
   .none > i { display: none; }
   .still { opacity: .65; }
-  input { position: absolute; z-index: 2; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; touch-action: none; }
+  input { position: absolute; z-index: 2; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; touch-action: pan-y; }
+  .upright > input { touch-action: none; }
   .slide:has(:focus-visible) { outline: 3px solid var(--primary); outline-offset: 3px; }
   @media (max-height: 780px) { .slide { height: 56px; } }
 </style>

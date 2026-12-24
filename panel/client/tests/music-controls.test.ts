@@ -62,12 +62,13 @@ async function sheet(state: SessionState, acts?: boolean) {
     // The places that the answer fills: the list, and a launch that no finger reaches yet.
     list: /<section[^>]*aria-label="Speakers" inert/.test(body),
     launch: /<div inert[^>]*><button[^>]*data-testid="music-launch"/.test(body),
+    choices: [.../<div class="rows[^"]*" inert[^>]*>([\s\S]*?)<div class="deck/.exec(body)?.[1].matchAll(/data-testid="key_source-([^"]+)"/g) ?? []].map(([, name]) => name),
     rows: [...body.matchAll(/<button[^>]*aria-pressed="(\w+)"[^>]*><span class="name[^"]*">([^<]*)/g)].map(([, pressed, name]) => [name, pressed]),
   }
 }
 
 test('a display without grants reads the Music sheet and is offered nothing to press', async () => {
-  const plain = { keys: [], slider: false, figure: true, buttons: 0, grey: 0, list: false, launch: false, rows: [] }
+  const plain = { keys: [], slider: false, figure: true, buttons: 0, grey: 0, list: false, launch: false, choices: [], rows: [] }
   assert.deepEqual(await sheet(live, false), plain)
   assert.deepEqual(await sheet({ ...live, grants: [] }, false), plain)
   assert.deepEqual(await sheet(live, true), plain, 'an answer without grants outweighs what the card knew')
@@ -98,6 +99,19 @@ test('the next Music sheet starts with the last list, grey, and only for a displ
   assert.deepEqual(next.rows, [['Made-up speaker', 'true'], ['Other speaker', 'false']])
   assert.deepEqual([next.list, next.launch, next.keys.length, next.grey], [true, true, 4, 4])
   assert.deepEqual((await sheet(live, false)).rows, [])
+})
+
+test('the rows of the last answer keep their place until the speaker answers again, and can not be pressed', async () => {
+  const keys = [{ op: 'key_source', name: 'Source', now: 'TV', all: [['TV', 'TV'], ['Line-in', 'Line-in']] }]
+  const player = {
+    id: 'item_' + 'b'.repeat(24), home: speaker.key, revision: 'b'.repeat(32), label: 'Made-up speaker', state: 'playing',
+    percent: 40, muted: false, title: null, artist: null, actions: ['pause'], keys,
+  }
+  const earlier = musicSheet(speaker.key, () => 1, async () => ({ players: [player] }), 'https://panel.test')
+  await earlier.read()
+  earlier.close()
+  assert.deepEqual((await sheet(wall, true)).choices, ['TV', 'Line-in'])
+  assert.deepEqual((await sheet(live, false)).choices, [])
 })
 
 test('the launch keeps its place beside a note of any length', () => {

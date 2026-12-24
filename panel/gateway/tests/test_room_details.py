@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,7 @@ from panel_gateway.room_picks import PickCall
 from panel_gateway.room_power import item_key
 from panel_gateway.upstream import upstream_value
 from tests.harness import async_test, of_type
+from tests.test_answer_wire import check_keys
 from tests.test_device_controls import (
     GARAGE,
     PLAYER,
@@ -34,8 +36,10 @@ from tests.test_device_controls import (
 )
 from tests.test_entry_commands import entries
 from tests.test_garage_stop import private as entry_approval
+from tests.test_home_wire import _NUMBERS, _House, _whole
 from tests.test_lan_controls import READER, SECOND, LanHarness, identities, statuses
-from tests.test_room_device_policy import LAMP, ROOM, grant, results
+from tests.test_room_device_policy import FAN, LAMP, ROOM, grant, results
+from tests.test_school_wire import _ODD
 
 NEW = {
     LAMP: ("warmth", "color", "key_effect"), SHADE: ("position", "tilt", "key_tilt_open", "key_tilt_close"),
@@ -137,7 +141,7 @@ def test_every_call_is_bounded_and_no_garage_call_is_well_formed() -> None:
         "media_player.media_play_pause", "media_player.shuffle_set", "media_player.repeat_set",
     }
     assert data["media_player.repeat_set"] == {f"{{'repeat': '{mode}'}}" for mode in ("off", "all", "one")}
-    assert len(data["light.turn_on"]) == 101 + 72 * 5
+    assert len(data["light.turn_on"]) == 101 + 72 * 11
     assert len(data["cover.set_cover_position"]) == 101
     assert data["media_player.volume_mute"] == {"{'is_volume_muted': True}", "{'is_volume_muted': False}"}
     for service in ("media_next_track", "media_previous_track", "media_play_pause", "turn_off", "volume_up", "volume_down"):
@@ -164,7 +168,7 @@ def test_every_call_is_bounded_and_no_garage_call_is_well_formed() -> None:
 
 @pytest.mark.parametrize(("entity", "name", "bad"), [
     (LAMP, "warmth", [{}, {"step": 101}, {"step": -1}, {"step": 1.0}, {"step": "1"}, {"step": True}, {"step": 1, "x": 1}, {"kelvin": 2000}]),
-    (LAMP, "color", [{"hue": 1}, {"hue": 72, "saturation": 100}, {"hue": 1, "saturation": 50}, {"hue": 1, "saturation": 0},
+    (LAMP, "color", [{"hue": 1}, {"hue": 72, "saturation": 100}, {"hue": 1, "saturation": 55}, {"hue": 1, "saturation": 110},
                      {"hue": [1], "saturation": 100}, {"hue": 1.5, "saturation": 100}, {"hue": None, "saturation": 100}]),
     (SHADE, "position", [{"percent": 101}, {"percent": -1}, {"percent": 0.5}, {"percent": "50"}, {"percent": False}, []]),
     (SHADE, "tilt", [{"percent": 101}, {"percent": None}, {}]),
@@ -185,6 +189,10 @@ def test_details_say_only_what_the_device_reports() -> None:
         "warmth": {"min": 2000, "max": 6535}, "color": {"hue": 220, "saturation": 50},
     }
     assert "details" not in reading(LAMP, "on", {"supported_color_modes": ["brightness"], "brightness": 128})
+    # A light that is only switched says so. One that dims, or says nothing of it, does not.
+    assert reading(LAMP, "off", {"supported_color_modes": ["onoff"], "color_mode": None})["details"] == {"plain": True}
+    assert "plain" not in reading(LAMP, "on", LIGHT)["details"]
+    assert "details" not in reading(LAMP, "on", {})
     assert "details" not in reading(LAMP, "unavailable", LIGHT)
     for broken in ("color_temp", [1], ["x" * 40], None):
         assert "details" not in reading(LAMP, "on", LIGHT | {"supported_color_modes": broken})
@@ -199,6 +207,66 @@ def test_details_say_only_what_the_device_reports() -> None:
     assert set(reading(LAMP, "on", LIGHT)["attributes"]) <= {"brightness"}
 
 
+def check_details(details: Any) -> None:
+    """What a display draws of a room device as it comes, checking nothing a second time."""
+    assert type(details) is dict and details
+    assert set(details) <= {"warmth", "color", "plain", "position", "tilt", "muted", "steps", "keys"}
+    if (warmth := details.get("warmth")) is not None:
+        assert {"min", "max"} <= set(warmth) <= {"min", "max", "value"}
+        # Its slider goes in steps of 50 from 2000, and has two ends.
+        assert -(-(warmth["min"] - 2000) // 50) < (warmth["max"] - 2000) // 50
+        _whole(warmth["min"], 2000, 7000)
+        _whole(warmth["max"], 2000, 7000)
+        _whole(warmth.get("value", 1000), 1000, 20000)
+    if (color := details.get("color")) is not None:
+        assert set(color) in (set(), {"hue", "saturation"})
+        _whole(color.get("hue", 0), 0, 360)
+        _whole(color.get("saturation", 0), 0, 100)
+    for name in ("position", "tilt"):
+        _whole(details.get(name, 0), 0, 100)
+    assert details.get("plain", True) is True and details.get("steps", True) is True
+    assert type(details.get("muted", True)) is bool
+    if "keys" in details:
+        check_keys(details["keys"])
+
+
+def test_every_detail_of_a_hostile_device_is_whole_and_bounded() -> None:
+    policy, seen = compiled(level_grants=[grant(LAMP), grant(FAN)]).policy, Counter[str]()
+    for seed in range(2000):
+        house = _House(seed)
+        pick, names = house.pick, [house.rows(house.word, 12) for _ in range(3)]
+        kelvin = [1000, 1500, 1990, 2000, 2010, 2040, 2203, 2703, 6535, 7000, 9000]
+        entity = (LAMP, SHADE, PLAYER, FAN)[seed % 4]
+        state = pick({
+            LAMP: ["on", "off"], FAN: ["on", "off"], SHADE: ["open", "closed", "opening", "closing"], PLAYER: ["on", "off", "playing", "paused", "idle", "buffering"],
+        }[entity], ("unavailable", "unknown", "", "odd"))
+        attributes = {
+            "supported_color_modes": pick([["color_temp", "xy"], ["color_temp"], ["hs"], ["onoff"], ["brightness"]]),
+            "color_mode": pick(["color_temp", "xy", "hs"]), "hs_color": pick([[28.4, 65.2], [359.9, 100], [0, 0], [400, 5], [1], None]),
+            **{key: pick(kelvin, _NUMBERS) for key in ("min_color_temp_kelvin", "max_color_temp_kelvin", "color_temp_kelvin")},
+            "supported_features": pick([255, 2**24 - 1, 1024 | 8, 4, 0], _NUMBERS), "device_class": pick(["shade", "tv", "speaker", None]),
+            "current_position": pick([0, 1, 40, 99.6, 100], (*_NUMBERS, 100.2)), "current_tilt_position": pick([0, 2, 50, 100], (*_NUMBERS, 100.2)),
+            "is_volume_muted": pick([True, False], (*_ODD, *_NUMBERS), 0.2), "volume_level": pick([0, 0.25, 1], _NUMBERS),
+            "effect": house.word(), "effect_list": names[0], "preset_modes": names[1], "source": house.word(), "source_list": names[2],
+            "shuffle": pick([True, False]), "repeat": pick(["off", "all", "one"]),
+            "preset_mode": house.word(), "direction": pick(["forward", "reverse"], (*_ODD, "odd")),
+        }
+        cached = {key: value for key, raw in attributes.items() if (value := upstream_value(key, raw)) is not None}
+        details = policy.features[item_key(ROOM, entity)].value({entity: str(state)}, {entity: cached}).get("details")
+        if details is None:
+            continue
+        try:
+            check_details(details)
+        except AssertionError as error:
+            raise AssertionError(f"house {seed}, {details}: {error}") from error
+        ops = [row["op"] for row in details.get("keys", ()) if "op" in row]
+        seen.update([*details, *details.get("warmth", ()), *details.get("color", ()), *ops])
+    assert not {
+        "warmth", "min", "max", "value", "color", "hue", "saturation", "plain", "position", "tilt", "muted", "steps", "keys",
+        "key_effect", "key_source", "key_mode", "key_direction",
+    } - set(seen)
+
+
 def test_a_command_needs_reported_support_a_real_change_and_the_reported_range() -> None:
     warmth, color = action(LAMP, "warmth"), action(LAMP, "color")
     lamp = reading(LAMP, "on", LIGHT)
@@ -211,6 +279,10 @@ def test_a_command_needs_reported_support_a_real_change_and_the_reported_range()
     shown = reading(LAMP, "on", LIGHT | {"color_mode": "hs", "hs_color": [359, 100]})
     assert not color.admits({"hue": 0, "saturation": 100}, shown)
     assert color.admits({"hue": 2, "saturation": 100}, shown)
+    # In the middle of the wheel it is white, whatever the hue.
+    assert color.admits({"hue": 30, "saturation": 0}, shown)
+    white = reading(LAMP, "on", LIGHT | {"color_mode": "hs", "hs_color": [0, 0]})
+    assert not color.admits({"hue": 30, "saturation": 0}, white) and color.admits({"hue": 30, "saturation": 10}, white)
 
     position, tilt = action(SHADE, "position"), action(SHADE, "tilt")
     shade = reading(SHADE, "open", COVER)
@@ -260,6 +332,9 @@ async def lower(h: Any, tilt: int = 0) -> None:
     (LAMP, "warmth", {"step": 40}, "turn_on", {"color_temp_kelvin": 4000}, {"a": {"brightness": 200}}, {"a": {"color_temp_kelvin": 4000}}),
     (LAMP, "color", {"hue": 44, "saturation": 60}, "turn_on", {"hs_color": [220, 60]}, {"a": {"hs_color": [28.0, 65]}},
      {"a": {"color_mode": "xy", "hs_color": [217.9, 57.3]}}),
+    # A white light may report any hue. It is there once it is pale.
+    (LAMP, "color", {"hue": 44, "saturation": 0}, "turn_on", {"hs_color": [220, 0]}, {"a": {"hs_color": [220, 65]}},
+     {"a": {"color_mode": "hs", "hs_color": [28.0, 3]}}),
     (SHADE, "position", {"percent": 75}, "set_cover_position", {"position": 75}, {"a": {"current_position": 41}}, {"s": "opening"}),
     (SHADE, "tilt", {"percent": 100}, "set_cover_tilt_position", {"tilt_position": 100}, {"a": {"current_position": 75}},
      {"a": {"current_tilt_position": 99}}),
