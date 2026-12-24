@@ -29,7 +29,7 @@ export function ending(): void {
   here = true
 }
 
-/** Until its click a press that does not count finds no key, so none looks pressed (app.css). A list still scrolls. */
+/** While a press that does not count lasts, the finger finds no key, so none looks pressed (app.css). A list still scrolls. */
 const look = (none = false) => document.body.toggleAttribute('data-early', none)
 
 /**
@@ -48,7 +48,11 @@ export function dropEarly(event: MouseEvent): void {
   if ((press || event.detail) && (soon || early)) {
     early = press // its click goes with it
     look(press)
-    if (press) setTimeout(look, 500) // a finger that slides or stays brings no click
+    if (press) {
+      // Its click may never come: a sheet has covered the place by then, or the finger slides or stays.
+      addEventListener('pointerup', () => setTimeout(look, 50), { once: true })
+      setTimeout(look, 500)
+    }
     event.preventDefault() // it takes no focus either, and a label passes no click on to its field
     return event.stopPropagation()
   }

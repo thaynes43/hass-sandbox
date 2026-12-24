@@ -352,5 +352,88 @@ async function tapsInForms(wall, send) {
   await tapsOnBoard(wall)
 }
 
-module.exports = { tapsInForms, tapsInRoom, tapsOnDock, tapsOnHome }
+/**
+ * Keys that somebody presses quickly on purpose get both of two quick taps. A key that means something else after the first
+ * one gets one, and does not look pressed for the second. `key` and `room` are a lamp and its room, on the real gateway.
+ */
+async function tapsAgain(wall, { key: lamp, room }, send) {
+  const { id, observed, page } = wall
+  await send('week pause') // a timer that stands
+  await send('week new_album')
+  const slots = [{ slot: 1, state: 'paused', episode: 'c'.repeat(32), actions: ['add', 'cancel'] }, ...[2, 3].map(slot => ({ slot, state: 'idle', episode: null, actions: [] }))]
+  const speaker = {
+    home: Object.keys(observed.current().model).find(key => observed.current().model[key].group === 'music'), id: 'item_' + 'a'.repeat(24), revision: '1'.repeat(32),
+    label: 'Speaker', state: 'playing', title: 'Paper Sails', artist: 'Test Artist', percent: 40, muted: false, actions: ['previous', 'pause', 'next', 'volume', 'mute'],
+  }
+  const answers = {
+    timer: () => ({ confirmed: true, slots }), music: ({ op }) => op === 'read' ? { launcher: musicRoot, players: [speaker] } : { sent: true },
+    notice: () => ({ paused: true, notice: { text: 'Recycling day', token: 'd'.repeat(32), dismissible: true } }),
+  }
+  await page.route('**/assets/card-actions', route => {
+    const { name, body } = route.request().postDataJSON()
+    return route.fulfill({ json: answers[name](body) })
+  })
+  await page.route('**/assets/photo-settings', route => route.fulfill({ json: {} }))
+  await page.evaluate(() => {
+    window.__reached = []
+    document.addEventListener('click', ({ target }) => { const key = target.closest('button'); if (key) window.__reached.push(key.ariaLabel || key.textContent.trim()) }, true)
+  })
+  /** How many of two quick taps reach the key. */
+  const reach = async (key, count) => {
+    await key.and(page.locator(':enabled')).waitFor()
+    await page.evaluate(() => { window.__reached = [] })
+    await twice(wall, key)
+    const reached = await page.evaluate(() => window.__reached)
+    assert.equal(reached.length, count, `two quick taps reach ${JSON.stringify(reached)}`)
+  }
+  const button = (scope, name) => scope.getByRole('button', { name, exact: true })
+  const closed = async () => {
+    await page.keyboard.press('Escape')
+    await id('detail').waitFor({ state: 'detached' })
+  }
+  const [music, notices, timers, photos] = ['music', 'notifications', 'timers', 'photos'].map(group => id('group-' + group))
+  for (const [card, ...names] of [
+    [music, 'Previous track, Speaker', 'Next track, Speaker', 'Mute Speaker', 'Pause Speaker'], [notices, 'Previous', 'Next'],
+    [timers, 'Add 1 minute to Bread'], [photos, 'Previous', 'Next'],
+  ]) for (const name of names) await reach(button(card, name), 2)
+  // Its name stays the same, so it takes care of that itself: a double tap does not answer its own question.
+  await reach(button(timers, 'Cancel Bread'), 1)
+
+  await id('timer-details').tap()
+  await reach(id('timer1-add'), 2)
+  await reach(id('timer1-cancel'), 1) // "Tap again to cancel"
+  await closed()
+
+  // A child taps the lamp twice, and it stays on. The house answers between the two taps.
+  await wall.visit(room)
+  const power = id('entry-' + lamp + '-power'), sent = () => observed.messages('sent', 'command').length
+  await power.and(page.locator('[aria-label^="Turn on"]:enabled')).waitFor()
+  await observed.pace()
+  const before = sent(), { x, y, width, height } = await power.boundingBox(), first = Date.now()
+  const cdp = await page.context().newCDPSession(page)
+  const tap = async at => {
+    for (const type of ['touchStart', 'touchEnd']) {
+      await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: x + width / 2, y: y + height / 2 }], timestamp: at / 1000 })
+    }
+  }
+  const lit = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(document.querySelectorAll('button:active, [data-pressed]').length)))))
+  await tap(first)
+  await send('controls wait 1')
+  await send('controls confirm')
+  await power.and(page.locator('[aria-label^="Turn off"]:enabled')).waitFor()
+  await page.waitForFunction(() => !document.querySelector('button:active'))
+  await delay(first + 300 - Date.now()) // not before its time
+  await tap(first + 300)
+  assert.equal(await lit(), 0, 'a tap that does not count makes no key look pressed')
+  await delay(400)
+  assert.equal(sent(), before + 1, 'a double tap switches a lamp once')
+  await tap(Date.now())
+  await send('controls wait 2')
+  assert.equal(sent(), before + 2, 'the next tap counts')
+  await send('controls confirm')
+  await power.and(page.locator('[aria-label^="Turn on"]:enabled')).waitFor()
+  await cdp.detach()
+}
+
+module.exports = { tapsAgain, tapsInForms, tapsInRoom, tapsOnDock, tapsOnHome }
 if (require.main === module) throw new Error('This file checks nothing by itself. Run: node panel/runtime/tests/connected-controls.cjs taps')
