@@ -203,10 +203,7 @@
 </script>
 
 {#if !fresh}
-  <FirstRead what="photo settings" {read} {keys} refused={() => {
-    model = draft = null
-    show(false)
-  }} />
+  <FirstRead what="photo settings" {read} {keys} />
 {/if}
 {#if visible && model && draft}
   {@const viewer = model.viewer}

@@ -73,7 +73,6 @@
 
   const unconfirmed = (op: string) => op === 'save' ? 'Could not confirm your school selection.' :
     op === 'month' ? 'Could not confirm the new menu.' : ''
-  const REOPEN = ' Reopen Lunch to check.'
   /** FirstRead asks, until the gateway says what this display may change. A choice that is being made goes on. */
   async function read() {
     const next = choices && await within(keys, request!({ op: 'settings' }))
@@ -88,7 +87,7 @@
       // Otherwise somebody else has changed the schools. The choice made here is not put on top of that: it keeps its
       // old revision, which the gateway refuses.
     } else {
-      const lost = await run({ op: 'read' }, feedback.replace(REOPEN, ''))
+      const lost = await run({ op: 'read' }, feedback)
       if (lost) throw lost
     }
     fresh = true
@@ -212,10 +211,7 @@
   <p role="status">{feedback || (pending === 'month' ? 'Loading menu…' : pending === 'save' ? 'Saving schools…' : 'Loading schools…')}</p>
 {/if}
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1'}
-  {#if !fresh}<FirstRead what="lunch settings" {read} {keys} refused={() => {
-    access = undefined
-    if (feedback) feedback += REOPEN
-  }} />{/if}
+  {#if !fresh}<FirstRead what="lunch settings" {read} {keys} />{/if}
 {/if}
 
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && access && choices}

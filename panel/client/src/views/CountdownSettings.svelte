@@ -60,7 +60,7 @@
   </div>
 {/if}
 {#snippet first()}
-  {#if active && !allowed}<FirstRead what="countdown settings" {read} {keys} refused={() => { refused = true; manage(false) }} />{/if}
+  {#if active && !allowed}<FirstRead what="countdown settings" {read} {keys} refused={() => refused = true} />{/if}
 {/snippet}
 
 <style>
