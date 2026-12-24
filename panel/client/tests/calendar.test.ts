@@ -21,8 +21,8 @@ const order = (model: Record<string, object>, now: number) => {
   const view = readView('home', model)
   assert.equal(view.skipped, 0)
   assert.deepEqual(view.entries.map(({ key }) => key), Object.keys(model))
-  const { events, empty, others } = readEvents(view.byGroup.calendar, now)
-  return { events: events.map(({ entry }) => entry.key), rest: [...empty, ...others].map(({ key }) => key) }
+  const { events, others } = readEvents(view.byGroup.calendar, now)
+  return { events: events.map(({ entry }) => entry.key), rest: others.map(({ key }) => key) }
 }
 
 test('calendar keeps current readings first and preserves every source and tie', () => {

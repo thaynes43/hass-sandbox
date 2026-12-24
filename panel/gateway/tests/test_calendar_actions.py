@@ -510,6 +510,7 @@ def test_exclusive_range_filters_the_extra_midnight_returned_by_holidays() -> No
     ("2026-03-10T09:00:00-04:00", "2026-03-10T10:30:00-04:00", "Tue, Mar 10, 2026", "9:00 AM – 10:30 AM", ("9am", "until 10:30am")),
     # The clock of the house counts, whatever zone the calendar answers in.
     ("2026-03-10T16:05:00Z", "2026-03-12T04:00:00Z", "", "Tue, Mar 10, 2026 · 12:05 PM – Thu, Mar 12, 2026 · 12:00 AM", ("12:05pm", "until 12am")),
+    ("2026-03-10T09:00:00-04:00", "2026-03-10T09:00:00-04:00", "Tue, Mar 10, 2026", "9:00 AM", ("9am", "until 9am")),
     # The clock changes in between, so the zones are named.
     ("2026-03-08T06:30:00Z", "2026-03-08T07:30:00Z", "Sun, Mar 8, 2026", "1:30 AM EST – 3:30 AM EDT", ("1:30am", "until 3:30am")),
 ])

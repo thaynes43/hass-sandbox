@@ -17,7 +17,7 @@ import unicodedata
 from collections import Counter
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, nullcontext
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from unittest.mock import patch
 
@@ -333,6 +333,33 @@ def _health(row: dict[str, Any]) -> None:
     _whole(report.get("alerts", 1), 1, 50)
 
 
+def _stand_in(page: dict[str, Any]) -> None:
+    """Seven days as the calendar's own answer has them, for a display that only looks."""
+    assert set(page) - {"now"} == {"start", "end", "today", "calendars", "view", "label", "days", "at", "fresh", "near", "hours"}
+    days = [date.fromisoformat(item["date"]) for item in page["days"]]
+    assert page["view"] == "week" and page["start"] == page["today"] == page["at"] == str(days[0])
+    assert [*days, date.fromisoformat(page["end"])] == [days[0] + timedelta(n) for n in range(8)]
+    assert len({calendar["source"] for calendar in page["calendars"]}) == len(page["calendars"]) > 0
+    for calendar in page["calendars"]:
+        assert set(calendar) == {"source", "label", "available", "create", "events", "revision"}
+        assert calendar["available"] or not calendar["events"]
+        assert calendar["create"] is False and calendar["revision"] is None
+        _text(calendar["label"], 120)
+        for event in calendar["events"]:
+            assert set(event) == {
+                "title", "start", "end", "day", "when", "times", "rank", "recurring", "location", "notes", "repeat", "edit", "remove", "revision"}
+            assert {event[name] for name in ("location", "notes", "repeat")} == {""}, "never read for Home"
+            assert (event["edit"], event["remove"], event["revision"]) == (False, False, None)
+            if event["title"]:
+                _plain(event["title"], 200)
+            _plain(event["when"], 120)
+    for item in page["days"]:
+        assert set(item) == {"date", "name", "head", "rows"}
+        for source, index, time, *place in item["rows"]:
+            assert page["calendars"][source]["events"][index] and type(time) is str
+            assert not place or (re.fullmatch(r"(-?\d+(\.\d+)?% ?){4}", place[0]) and 0 < place[1] <= 1)
+
+
 # Where a field may stand. A field that is not listed is unknown here, so a new one needs its rule first.
 _ANYWHERE = {"label", "group", "kind", "state", "attributes", "unknown"}
 _HOME_FIELDS: dict[str, set[str]] = {
@@ -351,8 +378,9 @@ _HOME_FIELDS: dict[str, set[str]] = {
     "photos": {"photoFilter", "photoRevision", "photoRail", "lastFetch", "nextFetch", "lastFetchCount"},
     "health": {"healthReport"},
     "climate": {"details", "members"},
+    "calendar": {"week"},
 }
-_PUBLISHERS = {"weather": "weather", "music": "media_player", "cameras": "camera", "locks": "lock", "climate": "climate"}  # All others are sensors.
+_PUBLISHERS = {"weather": "weather", "calendar": "calendar", "music": "media_player", "cameras": "camera", "locks": "lock", "climate": "climate"}  # All others are sensors.
 _ROOM_FIELDS = {
     "glance", "glanceLabel", "glanceOrder", "glanceText", "icon", "iconSwitch", "details", "roomSection", "roomOrder",
     "yard", "shade", "shadeOrder", "shadeAction", "pending", "past", "power", "members", "art", "track",
@@ -390,13 +418,15 @@ def check_row(view: str, key: str, row: Any) -> None:
     # A day off is the exception: the school listings stay, without a summary of their own. The rest names only a place.
     if own := (set(row) & _HOME_FIELDS.get(group, set())) - {"past"} if home and group not in ("timers", "health") else set():
         assert kind == _PUBLISHERS.get(group, "sensor")
-        assert state is not None or group in ("lunch", "schedule") or own <= {"expectUnlocked", "garageCamera", "cameraName", "members"}
+        assert state is not None or group in ("lunch", "schedule", "calendar") or own <= {"expectUnlocked", "garageCamera", "cameraName", "members"}
     if "forecast" in row:
         _forecast(row["forecast"])
     if "more" in row:
         _more(row["more"])
     if "old" in row:
         _plain(row["old"], 24)
+    if "week" in row:
+        _stand_in(row["week"])
     if "notices" in row:
         _notices(row["notices"])
     assert "idleArt" not in row or ("notices" not in row and _REVISION.fullmatch(row["idleArt"]))

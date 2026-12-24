@@ -53,7 +53,7 @@ const regressions = [
   ]),
   ['an eager calendar detail', 'src/views/Detail.svelte', "let CalendarAgenda = $state.raw<typeof import('./CalendarAgenda.svelte').default>()", "import CalendarAgenda from './CalendarAgenda.svelte'", /R11.*CalendarAgenda must load on demand/],
   ['a timer switch without Countdown', 'src/views/Detail.svelte', "homeGroup === 'timers' || homeGroup === 'countdown'", "homeGroup === 'timers'", /R11.*untraced component CountdownDetail/],
-  ['an embedded calendar event', 'src/views/CalendarEvent.svelte', '</article>', '<iframe></iframe></article>', /R11.*CalendarEvent.*<iframe>/],
+  ['an embedded calendar event', 'src/views/CalendarBrowser.svelte', '</article>', '<iframe></iframe></article>', /R11.*CalendarBrowser.*<iframe>/],
   ['a submission target in the calendar editor', 'src/views/CalendarEditor.svelte', 'type="date"', 'type="date" formaction="/submit"', /R11.*CalendarEditor.*<input>/],
   ['a file input in the calendar editor', 'src/views/CalendarEditor.svelte', 'type="date"', 'type="file"', /R11.*CalendarEditor.*<input>/],
   ['a dynamic calendar input type', 'src/views/CalendarBrowser.svelte', 'type="date"', 'type={kind}', /R11.*CalendarBrowser.*<input>/],

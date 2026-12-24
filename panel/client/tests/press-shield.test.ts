@@ -337,7 +337,7 @@ test('until the sheet is there, an early pointer click is stopped and the keyboa
   const clock = mock.method(performance, 'now', () => time)
   const stopped = (timeStamp: number, detail: number) => {
     let stops = 0
-    dropEarly({ timeStamp, detail, stopPropagation: () => { stops++ } } as unknown as MouseEvent)
+    dropEarly({ timeStamp, detail, stopPropagation: () => { stops++ }, preventDefault() {} } as unknown as MouseEvent)
     return stops === 1
   }
   opening(true)
@@ -366,8 +366,8 @@ test('a press that comes too early is stopped with its click, for a bar starts w
   const no = 'no focus,stopped'
   assert.deepEqual(tap(960), ['', ''], 'the tap that closes a list')
   ending()
-  assert.deepEqual(tap(1080), [no, 'stopped'], 'the volume bar stands there now')
-  assert.deepEqual(tap(1340, 620), [no, 'stopped'], 'the time of the press decides, also for a click after it')
+  assert.deepEqual(tap(1080), [no, no], 'the volume bar stands there now. A label there gives its field no click either')
+  assert.deepEqual(tap(1340, 620), [no, no], 'the time of the press decides, also for a click after it')
   assert.deepEqual(tap(1350), ['', ''], 'the next one counts')
   time = 2000
   ending()
@@ -383,7 +383,7 @@ test('a press that comes too early is stopped with its click, for a bar starts w
   assert.equal(does('click', 4050, 700), '', 'also when the finger came down before the end')
   time = 5000
   opening(true)
-  assert.deepEqual([tap(5100, 100), does('click', 5200, 0, 0)], [[no, 'stopped'], ''], 'what opens takes no press anywhere. The keyboard always counts')
+  assert.deepEqual([tap(5100, 100), does('click', 5200, 0, 0)], [[no, no], ''], 'what opens takes no press anywhere. The keyboard always counts')
   opening(false)
   clock.mock.restore()
 })
@@ -392,7 +392,7 @@ test('where something ends, only a second tap in the same place is stopped', () 
   const clock = mock.method(performance, 'now', () => 1000)
   const stopped = (timeStamp: number, clientX: number, clientY: number, detail = 1) => {
     let stops = 0
-    dropEarly({ timeStamp, clientX, clientY, detail, stopPropagation: () => { stops++ } } as unknown as MouseEvent)
+    dropEarly({ timeStamp, clientX, clientY, detail, stopPropagation: () => { stops++ }, preventDefault() {} } as unknown as MouseEvent)
     return stops === 1
   }
   // Done ends Arrange, and Theme stands there now.

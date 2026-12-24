@@ -1,3 +1,4 @@
+import type { Page } from './calendar-range.ts'
 import type { KeyRow } from './device-keys.ts'
 import { LABELS } from './layout.ts'
 import { populatedShelves } from './movie-view.ts'
@@ -252,6 +253,8 @@ export interface Entry {
   yard?: number
   /** This display may open the last 24 hours of the device. */
   past?: true
+  /** The next seven days of all calendars, laid out by the gateway, with the first event. The calendar's sheet draws them. */
+  week?: Page
   /** A power reading, whose tile in a room draws its last three hours. */
   power?: true
   schoolDays?: readonly SchoolDay[]
