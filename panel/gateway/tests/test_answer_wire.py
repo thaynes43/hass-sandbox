@@ -32,11 +32,11 @@ _HASH = re.compile(r"[a-f0-9]{32}", re.ASCII)
 # --- the contract ----------------------------------------------------------------------
 
 def check_keys(rows: Any) -> None:
-    """The rows of keys below a speaker, as ``room_keys`` words them. No list is ever empty."""
+    """The rows of keys of one device, as ``room_keys`` words them. No list is ever empty."""
     assert type(rows) is list and rows
     for row in rows:
-        assert {"all"} <= set(row) <= {"all", "op", "now", "name", "fold"} and ("op" in row) == ("now" in row)
-        assert "op" not in row or re.fullmatch("key_[a-z]+", row["op"])
+        assert {"all"} <= set(row) <= {"all", "op", "now", "name", "fold", "tile"} and ("op" in row) == ("now" in row)
+        assert "op" not in row or re.fullmatch("key_[a-z]+|position", row["op"])
         _plain(row.get("name", "-"), 400)
         assert type(row["all"]) is list and row["all"]
         for value, label, *more in row["all"]:

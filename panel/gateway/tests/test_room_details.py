@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,7 @@ from panel_gateway.room_picks import PickCall
 from panel_gateway.room_power import item_key
 from panel_gateway.upstream import upstream_value
 from tests.harness import async_test, of_type
+from tests.test_answer_wire import check_keys
 from tests.test_device_controls import (
     GARAGE,
     PLAYER,
@@ -34,8 +36,10 @@ from tests.test_device_controls import (
 )
 from tests.test_entry_commands import entries
 from tests.test_garage_stop import private as entry_approval
+from tests.test_home_wire import _NUMBERS, _House, _whole
 from tests.test_lan_controls import READER, SECOND, LanHarness, identities, statuses
 from tests.test_room_device_policy import LAMP, ROOM, grant, results
+from tests.test_school_wire import _ODD
 
 NEW = {
     LAMP: ("warmth", "color", "key_effect"), SHADE: ("position", "tilt", "key_tilt_open", "key_tilt_close"),
@@ -201,6 +205,63 @@ def test_details_say_only_what_the_device_reports() -> None:
     # Read for the commands only: the item's own attribute list does not grow.
     assert "current_tilt_position" not in reading(SHADE, "open", COVER)["attributes"]
     assert set(reading(LAMP, "on", LIGHT)["attributes"]) <= {"brightness"}
+
+
+def check_details(details: Any) -> None:
+    """What a display draws of a room device as it comes, checking nothing a second time."""
+    assert type(details) is dict and details
+    assert set(details) <= {"warmth", "color", "plain", "position", "tilt", "muted", "steps", "keys"}
+    if (warmth := details.get("warmth")) is not None:
+        assert {"min", "max"} <= set(warmth) <= {"min", "max", "value"}
+        # Its slider goes in steps of 50 from 2000, and has two ends.
+        assert -(-(warmth["min"] - 2000) // 50) < (warmth["max"] - 2000) // 50
+        _whole(warmth["min"], 2000, 7000)
+        _whole(warmth["max"], 2000, 7000)
+        _whole(warmth.get("value", 1000), 1000, 20000)
+    if (color := details.get("color")) is not None:
+        assert set(color) in (set(), {"hue", "saturation"})
+        _whole(color.get("hue", 0), 0, 360)
+        _whole(color.get("saturation", 0), 0, 100)
+    for name in ("position", "tilt"):
+        _whole(details.get(name, 0), 0, 100)
+    assert details.get("plain", True) is True and details.get("steps", True) is True
+    assert type(details.get("muted", True)) is bool
+    if "keys" in details:
+        check_keys(details["keys"])
+
+
+def test_every_detail_of_a_hostile_device_is_whole_and_bounded() -> None:
+    policy, seen = compiled().policy, Counter[str]()
+    for seed in range(1500):
+        house = _House(seed)
+        pick, names = house.pick, [house.rows(house.word, 12) for _ in range(3)]
+        kelvin = [1000, 1500, 1990, 2000, 2010, 2040, 2203, 2703, 6535, 7000, 9000]
+        entity = (LAMP, SHADE, PLAYER)[seed % 3]
+        state = pick({
+            LAMP: ["on", "off"], SHADE: ["open", "closed", "opening", "closing"], PLAYER: ["on", "off", "playing", "paused", "idle", "buffering"],
+        }[entity], ("unavailable", "unknown", "", "odd"))
+        attributes = {
+            "supported_color_modes": pick([["color_temp", "xy"], ["color_temp"], ["hs"], ["onoff"], ["brightness"]]),
+            "color_mode": pick(["color_temp", "xy", "hs"]), "hs_color": pick([[28.4, 65.2], [359.9, 100], [0, 0], [400, 5], [1], None]),
+            **{key: pick(kelvin, _NUMBERS) for key in ("min_color_temp_kelvin", "max_color_temp_kelvin", "color_temp_kelvin")},
+            "supported_features": pick([255, 2**24 - 1, 1024 | 8, 4, 0], _NUMBERS), "device_class": pick(["shade", "tv", "speaker", None]),
+            "current_position": pick([0, 1, 40, 99.6, 100], (*_NUMBERS, 100.2)), "current_tilt_position": pick([0, 2, 50, 100], (*_NUMBERS, 100.2)),
+            "is_volume_muted": pick([True, False], (*_ODD, *_NUMBERS), 0.2), "volume_level": pick([0, 0.25, 1], _NUMBERS),
+            "effect": house.word(), "effect_list": names[0], "preset_modes": names[1], "source": house.word(), "source_list": names[2],
+            "shuffle": pick([True, False]), "repeat": pick(["off", "all", "one"]),
+        }
+        cached = {key: value for key, raw in attributes.items() if (value := upstream_value(key, raw)) is not None}
+        details = policy.features[item_key(ROOM, entity)].value({entity: str(state)}, {entity: cached}).get("details")
+        if details is None:
+            continue
+        try:
+            check_details(details)
+        except AssertionError as error:
+            raise AssertionError(f"house {seed}, {details}: {error}") from error
+        seen.update([*details, *details.get("warmth", ()), *details.get("color", ())])
+    assert not {
+        "warmth", "min", "max", "value", "color", "hue", "saturation", "plain", "position", "tilt", "muted", "steps", "keys",
+    } - set(seen)
 
 
 def test_a_command_needs_reported_support_a_real_change_and_the_reported_range() -> None:

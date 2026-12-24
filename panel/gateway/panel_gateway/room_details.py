@@ -131,7 +131,8 @@ def light_details(reported: Reported) -> Details:
     modes = frozenset(str(reported.get("supported_color_modes", "")).split(","))
     found: Details = {}
     low, high = _whole(reported.get("min_color_temp_kelvin"), 1000, 20000), _whole(reported.get("max_color_temp_kelvin"), 1000, 20000)
-    if "color_temp" in modes and low is not None and high is not None and low < high:
+    # A display offers the steps in between, so a range with fewer than two of them has nothing to choose.
+    if "color_temp" in modes and low is not None and high is not None and sum(low <= step <= high for step in _KELVIN) > 1:
         found["warmth"] = {"min": max(low, _KELVIN[0]), "max": min(high, _KELVIN[-1])}
         kelvin = _whole(reported.get("color_temp_kelvin"), low, high)
         if kelvin is not None and reported.get("color_mode") == "color_temp":
