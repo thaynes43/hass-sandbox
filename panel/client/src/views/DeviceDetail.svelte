@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
-  import { brightnessPercent, describe, type Entry } from '../core/view-model.ts'
+  import { climateGlance } from '../core/climate-glance.ts'
+  import { describe, levelOf, words, type Entry } from '../core/view-model.ts'
   import type { DeviceControls } from '../core/device-controls.ts'
   import { deviceDetails, deviceReadings, FAVORITES, kelvin } from '../core/device-details.ts'
   import { deviceKeys, type KeyRow } from '../core/device-keys.ts'
@@ -29,10 +30,12 @@
 
   const { kind, label } = $derived(entry)
   const reading = $derived(describe(entry, $now))
+  const climate = $derived(climateGlance(entry))
   const available = $derived(reading.tone !== 'na')
+  const humidity = $derived(available && kind === 'climate' ? levelOf(entry, 'current_humidity') : null)
   const isOn = $derived(available && entry.state === 'on')
   const entrance = $derived(['garage', 'gate', 'door'].includes(String(entry.attributes.device_class)))
-  const stateLabel = $derived(kind !== 'scene' || (!available && entry.state !== 'unknown') ? kind === 'climate' && available ? words(entry.state) : reading.value
+  const stateLabel = $derived(kind !== 'scene' || (!available && entry.state !== 'unknown') ? kind === 'climate' && available ? climate.mode : reading.value
     : available ? 'Available' : 'Last activation unknown')
   const power = $derived(controls?.power(entry))
   const level = $derived(controls?.level(entry))
@@ -47,27 +50,10 @@
   const rows: KeyRow[] = $derived(described?.rows.length || !player ? described?.rows ?? [] :
     [{ all: [[player.operation, words(player.operation), { off: !player.enabled }]] }])
 
-  function words(value: unknown): string {
-    const text = typeof value === 'string' ? value.replaceAll('_', ' ') : ''
-    return text && text[0].toUpperCase() + text.slice(1)
-  }
-  function number(name: string, min = -76, max = 212): number | null {
-    const raw = available ? entry.attributes[name] : null
-    const value = typeof raw === 'string' && /^-?\d+(\.\d+)?$/.test(raw.trim()) ? Number(raw) : raw
-    return typeof value === 'number' && value >= min && value <= max ? value : null
-  }
   const percent = (value: number | null) => value === null ? 'Not reported' : `${Math.round(value)}%`
-  const degrees = (value: number | null) => value === null ? 'Not reported' : `${Number(value.toFixed(1))}°`
 
   // The large reading: a light's brightness, a fan's speed, how far a shade is open.
-  const amount = $derived.by(() => {
-    if (kind === 'cover') return number('current_position', 0, 100)
-    if (kind === 'light') {
-      const value = number('brightness', 0, 255)
-      return value === null ? null : brightnessPercent(value)
-    }
-    return kind === 'fan' ? number('percentage', 0, 100) : null
-  })
+  const amount = $derived(available ? levelOf(entry) : null)
   // A garage door's keys carry this line above them. A display without keys has it under the state.
   const doorKeys = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && !adjustments && kind === 'cover' && entrance)
   const opening = $derived(amount === null ? 'Position not reported' : `${percent(amount)} open`)
@@ -92,14 +78,9 @@
   const levelText = $derived(draft !== null ? percent(draft) : isOn && amount !== null ? percent(amount) : stateLabel)
   let place = $state.raw<number | null>(null)
   let loud = $state.raw<number | null>(null)
-  const sounding = $derived(loud ?? volume?.value ?? (number('volume_level', 0, 1) === null ? null : Math.round(Number(number('volume_level', 0, 1)) * 100)))
+  const sounding = $derived(loud ?? volume?.value ?? amount)
   let tilted = $state.raw<number | null>(null)
   let warm = $state.raw<number | null>(null)
-
-  const target = $derived(number('temperature'))
-  const low = $derived(number('target_temp_low'))
-  const high = $derived(number('target_temp_high'))
-  const range = $derived(target === null && low !== null && high !== null && low <= high && /^(auto|heat_cool)$/.test(entry.state ?? ''))
 
   const actions = $derived([power, level, volume, player, more.warmth, more.color, more.position, more.tilt, ...buttons])
   // What the rows say that only the speaker's own sheet has.
@@ -139,8 +120,8 @@
       <Slider level={more.position} {of} shown={amount} ondraft={(value, why) => place = held(value, why)} upright look="shade" min={0} testid="device-position" text={percent(place ?? amount)} name={`${label} position`} />
     </div>
   {:else if kind === 'climate'}
-    <div class="thermostat"><span>Now</span><strong class:missing={number('current_temperature') === null}>{degrees(number('current_temperature'))}</strong>
-      <span>{words(entry.attributes.hvac_action) || stateLabel}</span></div>
+    <div class="thermostat"><span>Now</span><strong class:missing={!climate.current}>{climate.current ? climate.current + climate.unit : 'Not reported'}</strong>
+      <span>{words(String(entry.attributes.hvac_action ?? '')) || stateLabel}</span></div>
   {:else if entry.art || rows.some(row => row.tile)}
     <!-- A speaker keeps the place while nothing plays, so that no key moves when a cover comes or goes. -->
     <div class="sleeve"><Icon name="speaker" />{#if entry.art}<Photo keep {of} revision={entry.art} />{/if}</div>
@@ -156,7 +137,7 @@
           <strong>{place !== null ? `${place}%` : stateLabel}</strong>
           {#if !doorKeys}<span>{place !== null ? 'Release to move' : opening}</span>{/if}
         {:else if kind === 'climate'}
-          <strong>{range ? `${degrees(low)} – ${degrees(high)}` : degrees(target)}</strong><span>{range ? 'Target range' : 'Target temperature'} · {stateLabel}</span>
+          <strong>{climate.target?.replace('–', climate.unit + ' – ') ?? 'Not reported'}</strong><span>Target {climate.target?.includes('–') ? 'range' : 'temperature'} · {stateLabel}</span>
         {:else if kind === 'media_player'}
           <strong class="track clamp2">{reading.title === label ? stateLabel : reading.title}</strong>
           <span>{reading.title === label ? '' : [entry.attributes.media_artist, stateLabel].filter(Boolean).join(' · ')}</span>
@@ -238,8 +219,8 @@
             {#each buttons.filter(button => button.id === 'volume-up') as button (button.id)}{@render key(button, `Volume ${button.label} ${label}`, '', 'plus', button.id)}{/each}
           </div></div>
       {/if}
-    {:else if kind === 'climate' && number('current_humidity', 0, 100) !== null}
-      <p class="told">Humidity {percent(number('current_humidity', 0, 100))}</p>
+    {:else if humidity !== null}
+      <p class="told">Humidity {percent(humidity)}</p>
     {/if}
 
     {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && kind !== 'lock' && !entrance && (note || rows.length || told.note || actions.some(Boolean))}
@@ -265,6 +246,8 @@
   section { display: flex; flex: 1; flex-direction: column; justify-content: center; gap: 16px; min-width: 0; }
   .reading, .row { display: flex; align-items: center; gap: 10px; }
   .reading > p { flex: 1; min-width: 0; }
+  /* A song has the place of two lines and its artist, so that no key moves when the next one has a longer name. */
+  .reading > p:has(.clamp2) { min-height: calc(2.4 * clamp(26px, 2vw, 34px) + 24px); }
   .reading strong { display: block; font: 500 clamp(36px, 3vw, 52px)/1.1 var(--font); letter-spacing: -.02em; overflow-wrap: anywhere; }
   .reading .track { font-size: clamp(26px, 2vw, 34px); line-height: 1.2; }
   .reading span, .thermostat > span { display: block; min-height: 24px; color: var(--muted); font: 400 18px/24px var(--font); }
@@ -311,9 +294,10 @@
   @media (max-height: 780px) {
     .device-focus { gap: 28px; padding: 0 6px 6px; }
     section { gap: 11px; }
+    section:has(.clamp2) { gap: 8px; } /* a speaker has up to eight rows */
     .key { min-height: 56px; }
     .thermostat { width: 180px; height: 180px; }
-    .told.fault { margin-block: -5px; padding-block: 5px; }
+    .told.fault { margin-block: -4px; padding-block: 4px; }
   }
   @media (max-width: 540px) { .device-focus { flex-direction: column; align-items: stretch; } .meter, .thermostat { align-self: center; } }
 </style>

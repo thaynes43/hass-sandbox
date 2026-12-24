@@ -9,6 +9,7 @@ import { attributeRows } from '../src/core/attribute-rows.ts'
 import { describe, readView, type AttributeValue, type Entry, type EntryCache } from '../src/core/view-model.ts'
 import { assertFactCard, factCard, facts } from './fact-card-source.ts'
 import { hasThemeRole } from './theme-source.ts'
+import { said } from './thermostat.ts'
 
 // Every key, label, state and number below is made up for the test. Nothing here is household data.
 
@@ -18,14 +19,7 @@ const VIEW = 'src/views/ClimateDetail.svelte'
 const DETAIL = 'src/views/Detail.svelte'
 
 function item(key: string, kind: string, state: string | null, attributes: Record<string, AttributeValue> = {}, label = `Sample ${key}`): Entry {
-  return { key, label, group: 'climate', kind, state, attributes }
-}
-
-function zoneOf(state: string | null, attributes: Record<string, AttributeValue> = {}): Zone {
-  const { zones, others } = comfortView([item('z01', 'climate', state, attributes)], NOW)
-  assert.equal(others.length, 0)
-  assert.equal(zones.length, 1)
-  return zones[0]
+  return said({ key, label, group: 'climate', kind, state, attributes })
 }
 
 /** Every word the detail shows for a zone, as one text. */
@@ -38,7 +32,7 @@ test('two zones keep their order and show current and target apart from mode, ac
     item('z01', 'climate', 'heat', { current_temperature: 68.44, temperature: 70, hvac_action: 'idle', current_humidity: 41.6 }),
     item('z02', 'climate', 'cool', { current_temperature: '74', temperature: '72.5', hvac_action: 'cooling', humidity: 50 }),
   ]
-  const { zones, others } = comfortView(entries, NOW)
+  const { zones, others } = comfortView(entries)
   assert.deepEqual(others, [])
   assert.deepEqual(zones.map((zone) => zone.entry), entries)
   assert.deepEqual(zones[0].temps, [['Current', '68.4°'], ['Target', '70°']])
@@ -53,96 +47,14 @@ test('two zones keep their order and show current and target apart from mode, ac
   }
 })
 
-test('the order in which attributes arrive never changes which one is current and which is the target', () => {
-  // The gateway sends them by the alphabet, with the current temperature before the target.
-  const sent = { current_temperature: 68.4, hvac_action: 'heating', temperature: 70 }
-  const turned = Object.fromEntries(Object.entries(sent).reverse())
-  for (const zone of [zoneOf('heat', sent), zoneOf('heat', turned)]) {
-    assert.deepEqual(zone.temps, [['Current', '68.4°'], ['Target', '70°']])
-    assert.equal(zone.gap, '1.6° below target')
-    assert.deepEqual(zone.status, [['Mode', 'Heat'], ['Activity', 'Heating']])
-  }
-})
-
-test('a value that was not sent is said to be not reported, never idle, off or a number', () => {
-  const bare = zoneOf('heat')
-  assert.deepEqual(bare.temps, [['Current', null], ['Target', null]])
-  assert.deepEqual(bare.status, [['Mode', 'Heat'], ['Activity', NOT_REPORTED]])
-  assert.doesNotMatch(shown(bare), /idle|off|\d/i)
-
-  const noTarget = zoneOf('heat_cool', { current_temperature: 66 })
-  assert.deepEqual(noTarget.temps, [['Current', '66°'], ['Target', null]])
-  assert.equal(noTarget.mode, 'Heat cool')
-
-  const noCurrent = zoneOf('heat', { temperature: 69, hvac_action: '' })
-  assert.deepEqual(noCurrent.temps, [['Current', null], ['Target', '69°']])
-  assert.deepEqual(noCurrent.status[1], ['Activity', NOT_REPORTED])
-
-  // A text that is not a number is never set large and stays a row in its own words.
-  const odd = zoneOf('heat', { current_temperature: 'n/a', temperature: '' })
-  assert.deepEqual(odd.temps, [['Current', null], ['Target', null]])
-  assert.deepEqual(odd.rows, [['Temperature', ''], ['Current temperature', 'n/a']])
-})
-
-test('off and active zones differ by reported mode, and the activity is never inferred from it', () => {
-  const off = zoneOf('off', { current_temperature: 68 })
-  assert.equal(off.mode, 'Off')
-  assert.equal(off.tone, 'idle')
-  assert.equal(off.live, true)
-  assert.deepEqual(off.temps, [['Current', '68°'], ['Target', null]])
-  assert.deepEqual(off.status, [['Mode', 'Off'], ['Activity', NOT_REPORTED]])
-
-  const active = zoneOf('heat', { current_temperature: 66, temperature: 70, hvac_action: 'heating' })
-  assert.equal(active.tone, 'on')
-  assert.deepEqual(active.status, [['Mode', 'Heat'], ['Activity', 'Heating']])
-
-  // An off mode with a running action is shown as sent, not smoothed into one word.
-  assert.deepEqual(zoneOf('off', { hvac_action: 'heating' }).status, [['Mode', 'Off'], ['Activity', 'Heating']])
-})
-
-test('a state that cannot be read sets no temperature large and keeps what was sent as rows', () => {
-  const sent = { current_temperature: 68, temperature: 70, hvac_action: 'heating', current_humidity: 40 }
-  for (const [state, word] of [[null, 'Unavailable'], ['unavailable', 'Unavailable'], ['unknown', 'Unknown'], ['', NOT_REPORTED], [' _ ', NOT_REPORTED]] as const) {
-    const zone = zoneOf(state, sent)
-    assert.equal(zone.live, false, String(state))
-    assert.equal(zone.tone, 'na')
-    assert.equal(zone.mode, word)
-    assert.deepEqual(zone.temps, [['Current', null], ['Target', null]])
-    assert.deepEqual(zone.status, [['Mode', word], ['Activity', 'Heating'], ['Current humidity', '40%']])
-    assert.deepEqual(zone.rows, [['Temperature', '70°'], ['Current temperature', '68°']])
-    assert.deepEqual(zoneOf(state).status, [['Mode', word], ['Activity', NOT_REPORTED]])
-    assert.doesNotMatch(shown(zoneOf(state)), /\b(?:off|idle|ok|clear)\b/i)
-  }
-})
-
-test('a fault or a mode this client has never seen is shown in its own words', () => {
-  const fault = zoneOf('heat', { current_temperature: 61, temperature: 70, hvac_action: 'made_up_fault' })
-  assert.deepEqual(fault.status, [['Mode', 'Heat'], ['Activity', 'Made up fault']])
-  assert.equal(fault.tone, 'on')
-  const strange = zoneOf('made_up_mode', { temperature: 70 })
-  assert.equal(strange.mode, 'Made up mode')
-  assert.equal(strange.tone, 'on')
-  assert.equal(strange.live, true)
-})
-
-test('temperatures carry a degree sign and no scale, and a sent unit stays its own row', () => {
-  for (const unit of ['°F', '°C', 'K', undefined]) {
-    const zone = zoneOf('heat', { current_temperature: 20.55, temperature: -3, ...(unit ? { unit_of_measurement: unit } : {}) })
-    assert.deepEqual(zone.temps, [['Current', '20.6°'], ['Target', '-3°']])
-    assert.deepEqual(zone.rows, unit ? [['Unit', unit]] : [])
-  }
-})
-
 test('more than two zones, long labels and every attribute sent are all kept', () => {
   const long = 'Made-up zone with a very long name '.repeat(3).trim()
   const all = {
-    unit_of_measurement: '°', temperature: 70, current_temperature: 68, current_humidity: 40, humidity: 45, brightness: 128,
-    percentage: 30, current_position: 10, media_title: 'Made-up title', media_artist: 'Made-up artist', volume_level: 0.5,
-    message: 'Made-up message', start_time: 'soon', end_time: 'later', remaining: '0:05:00', finishes_at: 'later',
-    duration: '0:10:00', device_class: 'made_up', hvac_action: 'fan',
+    unit_of_measurement: '°', temperature: 70, current_temperature: 68, target_temp_low: 66, target_temp_high: 72,
+    current_humidity: 40, humidity: 45, message: 'Made-up message', duration: '0:10:00', device_class: 'made_up', hvac_action: 'fan',
   }
   const entries = Array.from({ length: 5 }, (_, index) => item(`z0${index + 1}`, 'climate', index % 2 ? 'cool' : 'heat', all, `${long} ${index + 1}`))
-  const { zones } = comfortView(entries, NOW)
+  const { zones } = comfortView(entries)
   assert.equal(zones.length, 5)
   zones.forEach((zone, index) => {
     assert.equal(zone.entry.label, `${long} ${index + 1}`)
@@ -167,7 +79,7 @@ test('sensors and other kinds beside the thermostats are kept once each, in orde
     item('a06', 'sensor', 'unavailable'),
   ]
   const frozen = structuredClone(entries)
-  const { zones, others } = comfortView(entries, NOW)
+  const { zones, others } = comfortView(entries)
   assert.deepEqual(zones.map((zone) => zone.entry.key), ['a02', 'a05'])
   assert.deepEqual(others, [entries[0], entries[2], entries[3], entries[5]])
   assert.deepEqual([...zones.map((zone) => zone.entry.key), ...others.map((entry) => entry.key)].sort(), entries.map((entry) => entry.key))
@@ -181,28 +93,41 @@ test('a thermostat is picked by its kind alone, never by key, label, group or po
     { ...item('thermostat_01', 'sensor', '70', {}, 'Thermostat climate zone'), group: 'climate' },
     { ...item('q01', 'climate', 'heat', { temperature: 70 }, 'Made-up sensor'), group: 'sensors' },
   ]
-  const { zones, others } = comfortView(decoys, NOW)
+  const { zones, others } = comfortView(decoys)
   assert.deepEqual(zones.map((zone) => zone.entry.key), ['q01'])
   assert.deepEqual(others.map((entry) => entry.key), ['thermostat_01'])
 })
 
+test('a gateway from before the finished lines still gives a sheet with its mode, activity and temperature', () => {
+  // Without words: what such a gateway sends.
+  const old = (state: string | null, attributes: Record<string, AttributeValue> = {}): Entry => ({ key: 'z01', label: 'Sample', group: 'climate', kind: 'climate', state, attributes })
+  const [zone] = comfortView([old('heat_cool', { current_temperature: 68, target_temp_low: 66, target_temp_high: 72, hvac_action: 'heating' })]).zones
+  assert.deepEqual([zone.live, zone.mode, zone.temps, zone.gap, zone.rows], [true, 'Heat cool', [['Current', '68°'], ['Target', '66–72°']], null, []])
+  assert.deepEqual(zone.status, [['Mode', 'Heat cool'], ['Activity', 'Heating']])
+  const [lost] = comfortView([old(null)]).zones
+  assert.deepEqual([lost.live, lost.tone, lost.mode, lost.temps, lost.status], [false, 'na', 'Unavailable', [['Current', null], ['Target', null]], [['Mode', 'Unavailable'], ['Activity', NOT_REPORTED]]])
+  assert.equal(describe(old('heat', { current_temperature: 68, temperature: 70 }), NOW).value, 'Heat', 'its tile in a room')
+})
+
 test('a group of sensors alone, or of nothing, has no zones and loses nothing', () => {
   const sensors = [item('s01', 'sensor', '40', { unit_of_measurement: '%' }), item('s02', 'sensor', 'unknown'), item('s03', 'input_text', '')]
-  assert.deepEqual(comfortView(sensors, NOW), { zones: [], others: sensors })
-  assert.deepEqual(comfortView([], NOW), { zones: [], others: [] })
+  assert.deepEqual(comfortView(sensors), { zones: [], others: sensors })
+  assert.deepEqual(comfortView([]), { zones: [], others: [] })
 })
 
 test('mixed updates through the view model change only the zones and sensors they name', () => {
   const raw = (kind: string, state: string | null, attributes: Record<string, AttributeValue> = {}) =>
-    ({ label: `Sample ${kind}`, group: 'climate', kind, state, attributes })
+    said({ label: `Sample ${kind}`, group: 'climate', kind, state, attributes })
   const cache: EntryCache = new WeakMap()
+  const first = raw('climate', 'heat', { current_temperature: 66, temperature: 70, hvac_action: 'heating' })
+  first.attributes.future_field = 1
   const model: Record<string, unknown> = {
-    m01: raw('climate', 'heat', { current_temperature: 66, temperature: 70, hvac_action: 'heating', future_field: 1 }),
+    m01: first,
     m02: raw('climate', 'cool', { current_temperature: 75, temperature: 73, hvac_action: 'cooling' }),
     m03: raw('climate', 'off', { current_temperature: 68 }),
     m04: raw('sensor', '40', { unit_of_measurement: '%' }),
   }
-  const read = (next: Record<string, unknown>) => comfortView(readView('home', next, cache).byGroup.climate ?? [], NOW)
+  const read = (next: Record<string, unknown>) => comfortView(readView('home', next, cache).byGroup.climate ?? [])
   const before = read(model)
   assert.deepEqual(before.zones.map((zone) => zone.temps[1][1]), ['70°', '73°', null])
   // A field outside the contract is not read, shown or relied on.
@@ -234,63 +159,6 @@ test('mixed updates through the view model change only the zones and sensors the
   assert.deepEqual(later.zones[2].temps, [['Current', null], ['Target', null]])
   // The group emptied: nothing is left to show and nothing is made up.
   assert.deepEqual(read({}), { zones: [], others: [] })
-})
-
-test('a heat and cool pair with no single target is one Target range, in any order and any mode', () => {
-  const pair = zoneOf('heat_cool', { target_temp_high: '72.5', hvac_action: 'idle', current_temperature: 68, target_temp_low: 66.04 })
-  assert.deepEqual(pair.temps, [['Current', '68°'], ['Target', '66° – 72.5°']])
-  assert.deepEqual(pair.status, [['Mode', 'Heat cool'], ['Activity', 'Idle']])
-  assert.deepEqual(pair.rows, [])
-  assert.equal(pair.tone, 'on')
-  // The pair is read from what was sent, never from the mode's name. Nothing is put in order or corrected.
-  for (const mode of ['heat', 'cool', 'off', 'auto', 'made_up_mode']) {
-    assert.deepEqual(zoneOf(mode, { target_temp_low: -3, target_temp_high: -5 }).temps, [['Current', null], ['Target', '-3° – -5°']], mode)
-  }
-})
-
-test('a single target is shown as before, and a pair sent beside it stays as rows', () => {
-  for (const mode of ['heat', 'cool', 'heat_cool']) {
-    const zone = zoneOf(mode, { temperature: 70, target_temp_low: 66, target_temp_high: 'made_up', current_temperature: 69 })
-    assert.deepEqual(zone.temps, [['Current', '69°'], ['Target', '70°']], mode)
-    assert.deepEqual(zone.rows, [['Heat target', '66°'], ['Cool target', 'made_up']])
-  }
-  // A single target that is not a number gives way to the pair and stays a row.
-  const odd = zoneOf('heat_cool', { temperature: 'n/a', target_temp_low: 66, target_temp_high: 72 })
-  assert.deepEqual(odd.temps, [['Current', null], ['Target', '66° – 72°']])
-  assert.deepEqual(odd.rows, [['Temperature', 'n/a']])
-})
-
-test('half a pair names the target it has and says the other is not reported', () => {
-  assert.deepEqual(zoneOf('heat_cool', { target_temp_low: 66 }).temps, [['Current', null], ['Heat target', '66°'], ['Cool target', null]])
-  const high = zoneOf('heat_cool', { current_temperature: 70, target_temp_low: 'error', target_temp_high: 72 })
-  assert.deepEqual(high.temps, [['Current', '70°'], ['Heat target', null], ['Cool target', '72°']])
-  assert.deepEqual(high.rows, [['Heat target', 'error']])
-  // Neither is a number: the target is not reported and each stays a row in its own words.
-  const none = zoneOf('heat_cool', { target_temp_low: '', target_temp_high: 'error°' })
-  assert.deepEqual(none.temps, [['Current', null], ['Target', null]])
-  assert.deepEqual(none.rows, [['Heat target', ''], ['Cool target', 'error°']])
-})
-
-test('nothing but a number is ever set large, and every attribute sent is still shown once', () => {
-  const names = ['current_temperature', 'temperature', 'target_temp_low', 'target_temp_high']
-  for (const value of ['error°', 'error', '°', ' ', 'NaN', 'Infinity', '1e999', Infinity, NaN, 1e21, true]) {
-    const sent = Object.fromEntries(names.map((name) => [name, value]))
-    const zone = zoneOf('heat_cool', sent)
-    assert.deepEqual(zone.temps, [['Current', null], ['Target', null]], String(value))
-    assert.deepEqual(zone.rows, attributeRows(zone.entry, NOW))
-    // One good number among them is the only thing set large.
-    for (const name of names) {
-      const mixed = zoneOf('heat_cool', { ...sent, [name]: 71 })
-      const large = mixed.temps.flatMap(([, text]) => text ?? [])
-      assert.deepEqual(large, ['71°'], `${name} ${String(value)}`)
-      assert.equal(mixed.rows.length, names.length - 1)
-    }
-  }
-  for (const state of [null, 'unavailable', 'unknown', '']) {
-    const zone = zoneOf(state, { target_temp_low: 66, target_temp_high: 72 })
-    assert.deepEqual(zone.temps, [['Current', null], ['Target', null]])
-    assert.deepEqual(zone.rows, [['Heat target', '66°'], ['Cool target', '72°']])
-  }
 })
 
 // The component itself, read as source. Nothing is rendered and no browser runs.

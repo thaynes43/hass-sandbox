@@ -144,12 +144,18 @@ async function speakerRoom(wall, spectator, media, send) {
   box = await track.boundingBox()
   const name = 'Concerto for Two Paper Sails and a Very Small Orchestra in the Rain, Third Movement'
   const count = (await calls()).length
+  const places = () => own.sheet.locator('button, .slide').evaluateAll(all => all.map(el => {
+    const { x, y, width, height } = el.getBoundingClientRect()
+    return [x, y, width, height].map(Math.round)
+  }))
+  const stood = await places()
   await finger('touchStart', 0.3)
   await finger('touchMove', 0.5)
   const kept = await held()
   await report('playing', { media_title: name, media_position: 0, media_duration: 4000 })
   await own.sheet.getByText(name).waitFor()
   assert.equal(await held(), kept)
+  assert.deepEqual(await places(), stood, 'no key moves for a longer name')
   await finger('touchEnd')
   await note.filter({ hasText: 'Player changed · try again' }).waitFor()
   assert.equal((await calls()).length, count)
@@ -171,10 +177,6 @@ async function speakerRoom(wall, spectator, media, send) {
   // The other speaker of the house joins, and leaves again.
   const group = own.sheet.getByRole('group', { name: /^Group of / }).getByRole('button')
   await group.waitFor()
-  const places = () => own.sheet.locator('button, .slide').evaluateAll(all => all.map(el => {
-    const { x, y, width, height } = el.getBoundingClientRect()
-    return [x, y, width, height].map(Math.round)
-  }))
   const top = async part => (await part.boundingBox()).y
   assert.ok(await top(own.sheet.getByTestId('device-volume')) < await top(group), 'the volume is not pushed away by the speakers')
   // It is the last row, so a tap may first have to bring it into view.

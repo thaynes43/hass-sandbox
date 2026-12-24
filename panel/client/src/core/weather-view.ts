@@ -1,5 +1,5 @@
 import { civilTime, civilToday, shortWeekday } from './civil.ts'
-import { CONDITIONS, describe, numeric, percent, temperatureUnit, words, type Entry, type ForecastDay, type Tone } from './view-model.ts'
+import { CONDITIONS, describe, numeric, levelText, temperatureUnit, words, type Entry, type ForecastDay, type Tone } from './view-model.ts'
 
 export type { ForecastDay }
 
@@ -108,7 +108,7 @@ export function weatherReading(entry: Entry, now: number): WeatherReading {
     return { ...base, condition: reading.title !== entry.label ? reading.title : null, detail: reading.detail }
   }
   const condition = conditionName(skyCode(entry.state, entry.night))
-  const share = percent(entry.attributes.humidity)
+  const share = levelText(entry, 'humidity')
   const humidity = share ? `${share} humidity` : ''
   // With no temperature the condition is the reading itself, so it is said once.
   if (numeric(entry.attributes.temperature) === null) {

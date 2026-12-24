@@ -1,6 +1,8 @@
 import type { HomeAgenda } from './agenda.ts'
 import type { Page } from './calendar-range.ts'
 import type { KeyRow } from './device-keys.ts'
+import type { Glance } from './climate-glance.ts'
+import type { Sheet } from './comfort-view.ts'
 import { LABELS } from './layout.ts'
 import { populatedShelves } from './movie-view.ts'
 import { isModel, type Model } from './protocol.ts'
@@ -207,6 +209,10 @@ export interface DeviceDetails {
   /** Its volume goes one step at a time, and has no level. */
   steps?: true
   keys?: KeyRow[]
+  /** What a thermostat says in a room's tile, on Home and in the climate sheet, in finished words. */
+  tile?: Omit<Reading, 'title'>
+  glance?: Glance
+  sheet?: Sheet
 }
 
 export interface Entry {
@@ -498,19 +504,20 @@ export function degrees(value: AttributeValue | undefined, unit = '°'): string 
   return parsed === null ? null : withUnit(trim(parsed), unit)
 }
 
-/** An illuminated bulb must never be presented as off due to rounding. */
-export function brightnessPercent(raw: number): number {
-  return raw > 0 ? Math.max(1, Math.round(raw * 100 / 255)) : 0
+const LEVELS: Record<string, AttributeName> = { light: 'brightness', fan: 'percentage', cover: 'current_position', media_player: 'volume_level' }
+/** How bright, how fast, how far open or how loud it is, or another reported share, in whole percents. */
+export function levelOf({ kind, attributes }: Entry, name = LEVELS[kind]): number | null {
+  const value = numeric(attributes[name]) ?? -1
+  const whole = name === 'brightness' ? 255 : name === 'volume_level' ? 1 : 100
+  if (value < 0 || value > whole) return null
+  const level = Math.round(value * 100 / whole)
+  // An illuminated bulb must never be presented as off due to rounding.
+  return level || +(value > 0 && whole > 100)
 }
 
-export function brightnessText(raw: AttributeValue | undefined): string | null {
-  const parsed = numeric(raw)
-  return parsed === null || parsed < 0 || parsed > 255 ? null : `${brightnessPercent(parsed)}%`
-}
-
-export function percent(value: AttributeValue | undefined, scale = 1): string | null {
-  const parsed = numeric(value)
-  return parsed === null ? null : `${Math.round(parsed * scale)}%`
+export function levelText(entry: Entry, name?: AttributeName): string {
+  const level = levelOf(entry, name)
+  return level === null ? '' : level + '%'
 }
 
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
@@ -694,6 +701,7 @@ export function describe(entry: Entry, now: number): Reading {
   if (state === null || state === 'unavailable' || unknown) {
     return { title: label, value: unknown ? 'Unknown' : UNAVAILABLE, detail: '', tone: 'na' }
   }
+  if (entry.details?.tile) return { title: label, ...entry.details.tile }
   if (entry.healthHeartbeat) return describeHeartbeat(label, state, now)
   const tone: Tone = QUIET.has(state) ? 'idle' : 'on'
   const plain = words(state)
@@ -702,7 +710,7 @@ export function describe(entry: Entry, now: number): Reading {
     return {
       title: label,
       value: (entry.gone ? 'Last known: ' : '') + words(kind === 'binary_sensor' ? status : entry.pending ?? state),
-      detail: kind === 'cover' ? (percent(a.current_position) ?? '') : kind !== 'lock' ? ''
+      detail: kind === 'cover' ? levelText(entry) : kind !== 'lock' ? ''
         : entry.pending ? `Still ${state}` : (message ?? ''),
       tone: status === 'locked' || status === 'closed' ? 'idle' : 'on',
     }
@@ -727,39 +735,17 @@ export function describe(entry: Entry, now: number): Reading {
   }
   switch (kind) {
     case 'light':
-      return { title: label, value: plain, detail: state === 'on' ? (brightnessText(a.brightness) ?? '') : '', tone }
     case 'fan':
-      return { title: label, value: plain, detail: state === 'on' ? (percent(a.percentage) ?? '') : '', tone }
+      return { title: label, value: plain, detail: state === 'on' ? levelText(entry) : '', tone }
     case 'binary_sensor': {
       const device = String(a.device_class)
       const pair = Object.hasOwn(BINARY, device) ? BINARY[device] : ['On', 'Off']
       const value = state === 'on' ? pair[0] : state === 'off' ? pair[1] : plain
       return { title: label, value, detail: '', tone }
     }
-    case 'climate': {
-      // An automatic mode reports a low and a high target in place of the single one.
-      // The pair is shown only when both are real numbers in order.
-      const low = numeric(a.target_temp_low) ?? NaN
-      const high = numeric(a.target_temp_high) ?? NaN
-      const paired = (state === 'heat_cool' || state === 'auto') && low >= -76 && low <= high && high <= 212
-      const single = degrees(a.temperature)
-      const range = !single && paired ? `${trim(low)}°–${trim(high)}°` : null
-      const target = single ?? range
-      const action = typeof a.hvac_action === 'string' ? words(a.hvac_action) : plain
-      const humidity = percent(a.current_humidity ?? a.humidity)
-      const current = degrees(a.current_temperature)
-      return {
-        title: label,
-        value: current ?? plain,
-        // A reported range stands on its own when the current reading is missing.
-        ...(current && (target || state === 'off') ? { glance: state === 'off' ? `${current} · Off` : `${current} → ${target}` } : range ? { glance: range } : {}),
-        detail: join([target ? `${action} to ${target}` : action, humidity && `${humidity} humidity`]),
-        tone: state === 'off' ? 'idle' : 'on',
-      }
-    }
     case 'weather': {
       const temperature = degrees(a.temperature, temperatureUnit(a) ?? '°')
-      const humidity = percent(a.humidity)
+      const humidity = levelText(entry, 'humidity')
       return {
         title: label,
         value: temperature ?? plain,
@@ -769,7 +755,7 @@ export function describe(entry: Entry, now: number): Reading {
     }
     case 'media_player': {
       const title = typeof a.media_title === 'string' && a.media_title !== '' ? a.media_title : null
-      const volume = percent(a.volume_level, 100)
+      const volume = levelText(entry)
       return {
         title: title ?? label,
         value: plain,

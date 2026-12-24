@@ -88,7 +88,7 @@ def test_the_switch_off_is_exactly_todays_policy() -> None:
         for entity, attributes in ((LAMP, LIGHT), (SHADE, COVER), (PLAYER, SPEAKER)):
             value = feature.value({entity: "on"}, {entity: attributes})
             assert value == plain.policy.features[key].value({entity: "on"}, {entity: attributes})
-            assert "details" not in value
+            assert value is not None and value.get("details", {}).keys() <= {"tile", "glance", "sheet"}  # a thermostat's words
 
 
 def test_the_switch_adds_only_these_commands_to_the_granted_room_items() -> None:

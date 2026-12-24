@@ -25,6 +25,7 @@ import {
 import { sheetReading } from '../src/core/sheet-words.ts'
 import { MockNet, read } from './helpers.ts'
 import { HOME_GROUP_IDS } from './home-groups.ts'
+import { said } from './thermostat.ts'
 
 // Every value below is made up for the test. Nothing here is household data.
 
@@ -177,7 +178,7 @@ test('a scene outside the scenes group keeps its generic reading', () => {
 })
 
 test('readings use the entry state and attributes and nothing else', () => {
-  const read = (patch: Partial<Entry>) => describe(entry(patch), NOW)
+  const read = (patch: Partial<Entry>) => describe(said(entry(patch)), NOW)
   assert.deepEqual(read({ attributes: { brightness: 128 } }), { title: 'Test item', value: 'On', detail: '50%', tone: 'on' })
   assert.deepEqual(read({ state: 'off', attributes: { brightness: 128 } }), { title: 'Test item', value: 'Off', detail: '', tone: 'idle' })
   // No brightness sent: none is shown.
@@ -497,7 +498,7 @@ test('a card gives a text its spare rows, a roomy card two lines a reading, a fu
 
 const shown = (plan: ReturnType<typeof planCard>): string[] => plan.rows.map((row) => row.entry.key)
 const item = (key: string, group: string, kind: string, state: string | null = 'on', attributes: Entry['attributes'] = {}): Entry =>
-  entry({ key, label: `Made-up ${key}`, group, kind, state, attributes })
+  said(entry({ key, label: `Made-up ${key}`, group, kind, state, attributes }))
 // Rows under the heading where each of the three cards sits by default, and in the smallest place a card can be moved to.
 const PLACE = { climate: 3, locks: 4, timers: 6, compact: 2 }
 
@@ -673,80 +674,13 @@ test('a held Home model plans the same card, and the detail sheet keeps every en
 })
 
 test('climate shows current and target at a glance', () => {
-  const climate = describe(entry({ kind: 'climate', state: 'heat', attributes: { current_temperature: 68.4, temperature: 70, hvac_action: 'heating' } }), NOW)
+  const climate = describe(said(entry({ kind: 'climate', state: 'heat', attributes: { current_temperature: 68.4, temperature: 70, hvac_action: 'heating' } })), NOW)
   assert.equal(climate.value, '68.4°')
   assert.equal(climate.glance, '68.4° → 70°')
   assert.equal(climate.detail, 'Heating to 70°')
-  assert.equal(describe(entry({ kind: 'climate', state: 'off', attributes: { current_temperature: 68 } }), NOW).glance, '68° · Off')
-  assert.equal(describe(entry({ kind: 'climate', state: 'heat', attributes: { current_temperature: 68 } }), NOW).glance, undefined)
-  assert.equal(describe(entry({ kind: 'climate', state: 'unavailable' }), NOW).value, 'Unavailable')
-})
-
-// Automatic modes report a low and a high target (OP1218). Every number below is made up.
-test('climate in an automatic mode shows both reported targets, and never a made-up range', () => {
-  const climate = (state: string | null, attributes: Entry['attributes'] = {}) => describe(entry({ kind: 'climate', state, attributes }), NOW)
-  const pair = { current_temperature: 68, target_temp_low: 64, target_temp_high: 74 }
-  for (const state of ['heat_cool', 'auto']) {
-    assert.deepEqual(
-      climate(state, { ...pair, hvac_action: 'idle', current_humidity: 41 }),
-      { title: 'Test item', value: '68°', glance: '68° → 64°–74°', detail: 'Idle to 64°–74° · 41% humidity', tone: 'on' },
-      state,
-    )
-  }
-  // Text numbers and tenths read as they do for a single target, and equal targets are still in order.
-  const text = climate('auto', { current_temperature: '68.44', target_temp_low: '63.96', target_temp_high: ' 74.25 ' })
-  assert.deepEqual([text.glance, text.detail], ['68.4° → 64°–74.3°', 'Auto to 64°–74.3°'])
-  assert.equal(climate('heat_cool', { ...pair, target_temp_low: -2, target_temp_high: -2 }).glance, '68° → -2°–-2°')
-  // A missing current temperature leaves the reported pair visible.
-  const blind = climate('heat_cool', { target_temp_low: 64, target_temp_high: 74 })
-  assert.deepEqual([blind.value, blind.glance, blind.detail], ['Heat cool', '64°–74°', 'Heat cool to 64°–74°'])
-
-  // A valid single target is shown as before, with or without a pair beside it.
-  const single = climate('heat_cool', { ...pair, temperature: 70, hvac_action: 'cooling' })
-  assert.deepEqual([single.glance, single.detail], ['68° → 70°', 'Cooling to 70°'])
-  // A single target that is not a number does not hide the pair.
-  assert.equal(climate('auto', { ...pair, temperature: 'unknown' }).glance, '68° → 64°–74°')
-
-  // A pair that is inverted, partial, empty, a yes or no, or not a number is never shown as a range.
-  const bad: Entry['attributes'][] = [
-    { target_temp_low: 74, target_temp_high: 64 },
-    { target_temp_low: 64 },
-    { target_temp_high: 74 },
-    { target_temp_low: '', target_temp_high: 74 },
-    { target_temp_low: 64, target_temp_high: '  ' },
-    { target_temp_low: true, target_temp_high: 74 },
-    { target_temp_low: 64, target_temp_high: false },
-    ...['0x40', '0b1000000', '0o100'].map(target_temp_low => ({ target_temp_low, target_temp_high: 74 })),
-    { target_temp_low: 64, target_temp_high: '1e308' },
-    { target_temp_low: 'unknown', target_temp_high: 74 },
-    { target_temp_low: 64, target_temp_high: 'unavailable' },
-    { target_temp_low: 64, target_temp_high: '74°' },
-    { target_temp_low: null as unknown as number, target_temp_high: 74 },
-    { target_temp_low: NaN, target_temp_high: 74 },
-    { target_temp_low: -Infinity, target_temp_high: 74 },
-    { target_temp_low: 64, target_temp_high: Infinity },
-    { target_temp_low: [64] as unknown as number, target_temp_high: 74 },
-  ]
-  for (const targets of bad) {
-    for (const state of ['heat_cool', 'auto']) {
-      const reading = climate(state, { current_temperature: 68, hvac_action: 'idle', current_humidity: 41, ...targets })
-      const note = `${state} ${JSON.stringify(targets)}`
-      assert.equal(reading.value, '68°', note)
-      assert.equal(reading.glance, undefined, note)
-      assert.equal(reading.detail, 'Idle · 41% humidity', note)
-    }
-  }
-
-  // Only the automatic modes read the pair. Off, unavailable and unknown stay as they were.
-  for (const state of ['heat', 'cool', 'dry', 'fan_only', 'made_up']) {
-    const reading = climate(state, pair)
-    assert.equal(reading.glance, undefined, state)
-    assert.doesNotMatch(reading.detail, /64|74/, state)
-  }
-  assert.deepEqual(climate('off', { ...pair, current_humidity: 41 }), { title: 'Test item', value: '68°', glance: '68° · Off', detail: 'Off · 41% humidity', tone: 'idle' })
-  for (const [state, value] of [['unavailable', 'Unavailable'], ['unknown', 'Unknown'], [null, 'Unavailable']] as const) {
-    assert.deepEqual(climate(state, pair), { title: 'Test item', value, detail: '', tone: 'na' }, String(state))
-  }
+  assert.equal(describe(said(entry({ kind: 'climate', state: 'off', attributes: { current_temperature: 68 } })), NOW).glance, '68° · Off')
+  assert.equal(describe(said(entry({ kind: 'climate', state: 'heat', attributes: { current_temperature: 68 } })), NOW).glance, undefined)
+  assert.equal(describe(said(entry({ kind: 'climate', state: 'unavailable' })), NOW).value, 'Unavailable')
 })
 
 test('calendar shows its title and time in its sheet, media its title', () => {

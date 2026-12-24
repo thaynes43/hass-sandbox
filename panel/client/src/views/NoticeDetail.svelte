@@ -48,13 +48,13 @@
     current = key
   }
 
-  // A step past either end goes round, as on the deployed card. Turning never pauses the publisher.
   /** Hold here and Back to live stand in the same place, so a quick second tap would undo the first. */
   function follow(key: string, pin: Pin | null): void {
     ending()
     place(key, pin)
   }
 
+  // A step past either end goes round, as on the deployed card. Turning never pauses the publisher.
   function turn(sheet: NoticeSheet, delta: number): void {
     const pin = stepPin(sheet, delta)
     if (pin) place(sheet.entry.key, pin)
