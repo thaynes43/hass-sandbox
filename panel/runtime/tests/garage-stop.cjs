@@ -65,6 +65,13 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
   const act = (place, op) => place.sheet.locator(`button[data-op="${op}"]:enabled`)
   const question = place => place.sheet.getByTestId('entry-confirm')
   const row = place => place.sheet.locator('.entry-buttons')
+  /** A finger that slides over a long sheet scrolls it, and the keys go along. Brings them back and says where they stand. */
+  async function still(place) {
+    await row(place).evaluate(node => node.scrollIntoView({ block: 'center' }))
+    let was, box = await row(place).boundingBox()
+    do { was = box; await delay(100); box = await row(place).boundingBox() } while (box.y !== was.y)
+    return box
+  }
   const reports = key => wall.observed.messages('received', 'diff').filter(diff => diff.changes[key]).length
 
   /** One report, which the panel shows before this returns. */
@@ -568,7 +575,7 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
   async function slidOff(place) {
     await reading(place, 'closed', 0)
     await pass(HOLD + 100)
-    const box = await row(place).boundingBox(), { x, y } = aim(box, LEFT)
+    const { x, y } = aim(await row(place).boundingBox(), LEFT)
     await act(place, 'open_door').tap()
     await question(place).waitFor()
     const from = await mark()
@@ -591,8 +598,9 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
     await nothing(from, place.name + ': a finger that slid off the keys')
     await travel(place, 'opening', 3, 1, HOLD + 100)
     await wall.observed.pace()
+    const keys = await still(place)
     for (const part of [LEFT, CONFIRM]) {
-      const at = aim(box, part)
+      const at = aim(keys, part)
       taps++
       await page.touchscreen.tap(at.x, at.y)
       if (part === LEFT) assert.equal(await question(place).innerText(), 'Confirm close')

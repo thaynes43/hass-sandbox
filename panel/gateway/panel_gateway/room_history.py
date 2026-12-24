@@ -59,6 +59,7 @@ from panel_gateway.history_view import (
 )
 from panel_gateway.state_history import (
     DAY,
+    TOO_LONG,
     StateReader,
     averaged,
     changes,
@@ -139,8 +140,8 @@ def mount_room_history(app: FastAPI, gateway: Gateway, reader: StateReader, *, n
                 items[key] = (view_id, feature)
     upstream = gateway.upstream
     reads = TokenBucket(gateway.clock, 24, 2)
-    kept: dict[tuple[str, str], tuple[int, float, object, Day]] = {}
-    running: dict[tuple[str, str], asyncio.Task[Day]] = {}
+    kept: dict[tuple[str, str], tuple[int, float, object, Day | None]] = {}  # none for a day too long to read
+    running: dict[tuple[str, str], asyncio.Task[Day | None]] = {}
 
     def unit(feature: ConnectedFeature) -> str:
         if feature.kind in _LINES:
@@ -238,10 +239,15 @@ def mount_room_history(app: FastAPI, gateway: Gateway, reader: StateReader, *, n
         feature = items[key][1]
         return None if measured(feature) else (newest(told_by(key))[1], activity(feature.entity))
 
-    async def read(key: str, hours: str, generation: int) -> Day:
+    async def read(key: str, hours: str, generation: int) -> Day | None:
         feature = items[key][1]
         changed = standing(key)
-        day = await (numbers(feature.entity, hours, generation) if measured(feature) else states(feature, told_by(key)))
+        day: Day | None = None
+        try:
+            day = await (numbers(feature.entity, hours, generation) if measured(feature) else states(feature, told_by(key)))
+        except UpstreamError as exc:
+            if exc.args != (TOO_LONG,):
+                raise
         kept[key, hours] = (generation, gateway.clock.now() + KEEP, changed, day)
         return day
 
@@ -268,7 +274,9 @@ def mount_room_history(app: FastAPI, gateway: Gateway, reader: StateReader, *, n
                 and session.generation == generation == upstream.generation and upstream.scope_ready(frozenset({entity}))
             )
 
-        def reply(day: Day) -> Response:
+        def reply(day: Day | None) -> Response:
+            if day is None:
+                return JSONResponse({"note": "Too many changes to show"}, headers=_HEADERS)
             _, changed = newest(told_by(key))
             if feature.kind == "climate" and not session._may_act():
                 day, changed = _temperature(day), None
@@ -288,7 +296,8 @@ def mount_room_history(app: FastAPI, gateway: Gateway, reader: StateReader, *, n
         if hours not in RANGES or (hours != "24" and not measured(feature)):
             return _deny(404)
         saved = kept.get((key, hours))
-        if saved and saved[0] == generation and gateway.clock.now() < saved[1] and saved[2] == standing(key):
+        # One more change makes a day that is too long no shorter.
+        if saved and saved[0] == generation and gateway.clock.now() < saved[1] and (saved[3] is None or saved[2] == standing(key)):
             return reply(saved[3])
         task = running.get((key, hours))
         if task is None:
