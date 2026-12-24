@@ -16,12 +16,12 @@ Async HTTP client for the Vestaboard local API. Supports writing frames and read
 
 Utilities for converting between text and Vestaboard character codes (0-70).
 
-- `text_to_grid(text, justify, align)` — render a text string to a 6x22 character code grid
+- `text_to_grid(text, justify, align, border)` — render a text string to a 6x22 character code grid, inside a one-tile border when a color code is given
 - `decode_grid(grid)` — convert a 6x22 grid back to readable text (for logging)
 - `blank_grid()` — return an all-zeros 6x22 grid
 - `apply_border(grid, color)` — apply a colored border to rows 0 and 5
 - `detect_border_color(grid)` — detect the border color from an existing grid
-- `CHAR_TO_CODE` / `CODE_TO_CHAR` — character lookup dictionaries
+- `CHAR_TO_CODE` / `CODE_TO_CHAR` — character lookup dictionaries. Code 62 is the degree sign on the 6x22 board; a Vestaboard Note has a heart there
 - `COLOR_CODES` — named color code mapping (red, orange, yellow, green, blue, violet, white)
 
 ## Usage
