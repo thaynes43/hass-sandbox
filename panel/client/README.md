@@ -64,15 +64,33 @@ left out, not guessed.
   to hide or show its events, or tap a date to see every reported event
   for that day on the visible calendars, including those behind **+N more**.
   A long title takes a second line when its day has room.
-  Swipe sideways or use the arrows to move between months, or between days
-  while a day is open. Use **Today** to return to the current
-  month, or **Date range** to browse 1–42 days. **Refresh** reads the dates
-  again. Reopen the calendar after a disconnect.
-- **Week** uses the live Home feed for today and the next six days. It
-  opens automatically if the initial month request fails. Select a date
+- **Week** shows the hours from 8 AM to 9 PM, and more of them only when an event
+  lies outside. Events at the same time stand side by side. Whole days are on top:
+  up to three, or two and **+N more**, which opens the day. A line marks the time now.
+  Tap an event to open it. Tap an empty hour to add an event there. A display that
+  adds none opens the day, as a tap on the name of a day does everywhere.
+- **List** has a card for each event of a month with its place and notes. The
+  forecast stands above the events of its day. The list opens at today.
+- **All three** move with a sideways swipe or the arrows, by a month or a week, and
+  by a day while a day is open. **Today** returns to the current one. The calendar
+  icon is **Date range**: 1–42 days as a grid, with the two dates as its heading. Dates
+  older than a minute are read again by themselves, so **Refresh** appears only
+  after a read that failed. The gateway places the events and names the dates
+  (`calendar_layout.py`). `src/core/calendar-range.ts` only fits them to the screen.
+- **After a lost connection** the dates are read again by themselves. An open
+  form stays as it was typed. Its button waits until the new connection has
+  answered a read, and nothing goes out without a tap. If the display may no
+  longer change events by then, the form closes and its text is gone.
+- **The next seven days** of the live Home feed stand in while the calendar does not
+  answer. They open by themselves if the initial month request fails, and with **Week**
+  until the first answer. The month is then
+  asked for again after 2, 4, 8 and 16 seconds and every half minute, and it
+  comes back by itself unless someone has opened a day or an event. Select a date
   or use **Previous** and **Next** to move within the week. Multi-day events
   appear on each day they cover. Tap an event for its times, duration and
   recurrence indicator. **Back to calendar** returns to the same row.
+- **Texts** have no limit in the form. The gateway has one, and says so beside the
+  button with the text still in place.
 - **Access** depends on the current Home session. Viewers can browse dates
   and see event titles, times and recurrence. Only authorized controllers
   can receive locations, notes and editing options. Each calendar and
@@ -96,7 +114,7 @@ additional events. All test events are made up.
   Without a daily feed the current reading stands alone in the same large layout.
   Weather that has not been updated for three hours says since when, and loses
   the ring, because its reading is no longer the one now.
-- Calendar matches each forecast to its date in the week view. A day without a
+- Calendar matches each forecast to its date in the list and in the next seven days. A day without a
   forecast keeps its usual date heading. Multiple sources retain their labels.
 - Movies shows up to 20 distinct releases per category from theaters, the movie and show libraries
   and upcoming releases. Home pairs up to four titles with their posters.
@@ -764,10 +782,10 @@ value of them. "Try again" asks for the new page at once, whatever the count say
 "Back to Home", a pull down on the message and a tap beside it return Home.
 
 A rollout can take the file and the link at the same time. The message then stays
-until the new page comes, also on Calendar and Garage, whose sheets with content
-close with their session. The kept sheet opens with the first live session, once.
+until the new page comes, also on Garage, whose sheet with content closes with
+its session. The kept sheet opens with the first live session, once.
 Another reload before that keeps it. Another sheet, another view or a refused
-session ends the wait. A garage or calendar file that comes only after a new
+session ends the wait. A garage file that comes only after a new
 session closes the sheet, so an old camera never stands beside new door keys.
 
 A page that a reload opened carries the target and the count in its address. When

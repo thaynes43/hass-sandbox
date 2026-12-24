@@ -8,6 +8,7 @@ const { spawn } = require('node:child_process')
 const { once } = require('node:events')
 const { createInterface } = require('node:readline')
 const { chromium } = require('playwright')
+const { calendarPage } = require('./calendar-page.cjs')
 
 const hex = (letter, length = 24) => letter.repeat(length)
 const day = n => new Date(Date.now() + n * 864e5).toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
@@ -36,8 +37,8 @@ const answers = {
   movie: ({ op }) => op === 'detail'
     ? { key: film.key, facts: { summary: 'A test screening.' }, showtimes: { note: '', days: [{ date: day(1), theaters: [{ name: 'Local cinema', times: ['6:15 PM'] }] }] } }
     : { titles: [film], hidden: [{ ...film, key: hex('f'), title: 'The Jetty', liked: false }], updated: null, actions: ['detail', 'like', 'dismiss', 'restore', 'refresh'] },
-  calendar: () => ({
-    start: `${day(0).slice(0, 8)}01`, end: day(31).slice(0, 8) + '01', today: day(0), into: [['family', 'Family'], ['tub', 'Hot tub']],
+  calendar: () => calendarPage({
+    start: `${day(0).slice(0, 8)}01`, end: day(31).slice(0, 8) + '01', today: day(0), fresh: day(0), into: [['family', 'Family'], ['tub', 'Hot tub']],
     scopes: [['one', 'Only this one', 'Deletes this date only.', 'Delete this one', 'Changes this date only.'], ['future', 'This and later', 'Deletes the rest.', 'Delete this and later', 'Changes the rest.']],
     repeats: [['', 'Never'], ['WEEKLY', 'Weekly', 'weeks']], weekdays: ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'].map(name => [name, name]), ends: [['', 'Never'], ['until', 'On a date'], ['count', 'After']],
     calendars: [
