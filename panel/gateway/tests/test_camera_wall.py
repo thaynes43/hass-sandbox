@@ -96,7 +96,7 @@ async def test_only_nine_distinct_sources_can_open(entities: tuple[str, ...], en
     assert not feeds.opened and not encoder.outputs
 
 
-STEP = 1 / FPS
+STEP = 0.2  # between two pictures of a made-up piece, which has a second of them
 
 
 def piece(name: str, at: float, count: int = 5) -> list[tuple[float, bytes]]:
@@ -107,7 +107,7 @@ def test_tile_plays_at_its_own_speed_then_holds_the_last_picture_and_marks_a_los
     tile = camera_wall._Tile()
     assert tile.sample(10) is None
     tile.add(piece("a", 700, 2), 10, fresh=True)
-    expires = 10 + 2 * STEP + camera_wall._HOLD
+    expires = 10 + STEP + 1 / FPS + camera_wall._HOLD
     assert [tile.sample(10 + at) for at in (0, 0.9 * STEP, 1.1 * STEP, 1)] == [b"a0", b"a0", b"a1", b"a1"]
     assert tile.sample(expires - STEP / 2) == b"a1"
     assert tile.sample(expires + STEP / 2) is None and not tile.frames

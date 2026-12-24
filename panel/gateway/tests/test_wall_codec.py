@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from io import BytesIO
 
 import av
@@ -16,17 +17,21 @@ from panel_gateway.wall_codec import (
     WallEncoder,
 )
 
+RATE = 2 * FPS  # of the made-up camera
+LUMA = TILE_WIDTH * TILE_HEIGHT
+SIZE = LUMA * 3 // 2
 
-def _clip(width: int, height: int, count: int, step: int = 1, *, gop: int = 10, fragment: int = 0) -> tuple[bytes, bytes]:
-    """10 fps, a keyframe per second, grayscale with bright top and bottom bars. A fragment per keyframe or of so many frames."""
+
+def _clip(width: int, height: int, count: int, step: int = 1, *, gop: int = RATE, fragment: int = 0) -> tuple[bytes, bytes]:
+    """Twice the wall's pictures a second, a keyframe per second, grayscale with bright top and bottom bars. A fragment per keyframe or of so many frames."""
     sink = BytesIO()
-    cut = {"frag_duration": str(fragment * 100_000)} if fragment else {}
+    cut = {"frag_duration": str(fragment * 1_000_000 // RATE)} if fragment else {}
     with av.open(
         sink, "w", format="mp4",
         container_options={"movflags": "empty_moov+default_base_moof+skip_trailer" + "+frag_keyframe" * (not fragment), **cut},
     ) as out:
         stream = out.add_stream(
-            "libx264", rate=10, width=width, height=height, thread_count=1,
+            "libx264", rate=RATE, width=width, height=height, thread_count=1,
             gop_size=gop, pix_fmt="yuv420p",
             options={"preset": "ultrafast", "tune": "zerolatency",
                      "x264-params": "scenecut=0:repeat-headers=1"},
@@ -62,22 +67,22 @@ def _fragments(media: bytes) -> list[bytes]:
 
 
 def test_decode_samples_by_time_and_crops_center() -> None:
-    init, media = _clip(128, 128, 20)
+    init, media = _clip(128, 128, 2 * RATE)
     decoder = TileDecoder(init)
     for second, fragment in enumerate(_fragments(media)):
         tiles = decoder.decode(fragment)
         assert [at for at, _ in tiles] == pytest.approx([second + index / FPS for index in range(FPS)])
         for index, (_, tile) in enumerate(tiles):
-            assert len(tile) == TILE_WIDTH * TILE_HEIGHT * 3
-            # Cropping to 16:9 removes both bars. A 10 fps source advances two
-            # intensity steps between successive 5 fps samples.
-            expected = (32 + (10 * second + 2 * index) * 8 - 16) * 255 / 219
-            assert tile[0] == pytest.approx(expected, abs=6)
-            assert tile[-1] == pytest.approx(expected, abs=6)
+            assert len(tile) == SIZE
+            # Cropping to 16:9 removes both bars. The camera advances two steps of
+            # brightness between two pictures of the wall. The color stays gray.
+            expected = 32 + (RATE * second + 2 * index) % 20 * 8
+            assert (tile[0], tile[LUMA - 1]) == pytest.approx((expected, expected), abs=4)
+            assert (tile[LUMA], tile[-1]) == pytest.approx((128, 128), abs=1)
 
 
 def test_a_part_without_a_keyframe_needs_the_parts_before_it() -> None:
-    init, media = _clip(128, 128, 20, gop=20, fragment=5)
+    init, media = _clip(128, 128, 2 * RATE, gop=2 * RATE, fragment=RATE // 2)
     whole, parts = decode(init, media), _fragments(media)
     assert len(parts) == 4 and len(whole) == 2 * FPS
     decoder = TileDecoder(init)
@@ -85,24 +90,32 @@ def test_a_part_without_a_keyframe_needs_the_parts_before_it() -> None:
     assert TileDecoder(init).decode(parts[1]) == []
 
 
-def test_decode_caps_output_and_rejects_wrong_dimensions() -> None:
-    init, media = _clip(64, 64, 122)
-    tiles = TileDecoder(init).decode(media)
-    assert len(tiles) == 60 and tiles[-1][0] == pytest.approx(12)  # the newest ones
+@pytest.mark.parametrize("seconds", [2, 10, 30])
+def test_a_long_piece_plays_at_fewer_pictures_from_its_first_to_its_last(seconds: int) -> None:
+    init, media = _clip(64, 64, seconds * RATE)
+    decoder = TileDecoder(init)
+    tiles = decoder.decode(media)
+    assert min(32, seconds * FPS) <= len(tiles) <= 64
+    times = [at for at, _ in tiles]
+    gaps = {round((after - at) * FPS) for at, after in itertools.pairwise(times)}
+    assert len(gaps) == 1 and times[0] == 0 and times[-1] > seconds - (gaps.pop() + 1) / FPS
+
+
+def test_decode_rejects_wrong_dimensions() -> None:
     tile, = decode(*_clip(1600, 1200, 1))
-    assert len(tile) == TILE_WIDTH * TILE_HEIGHT * 3
-    assert tile[0] < 40 and tile[-1] < 40
+    assert len(tile) == SIZE
+    assert tile[0] < 40 and tile[LUMA - 1] < 40
     with pytest.raises(ValueError, match="camera format"):
         decode(*_clip(1936, 64, 1))
     with pytest.raises(ValueError, match="camera format"):
         decode(*_clip(64, 1216, 1))
-    first, segment = _clip(128, 128, 10)
-    _, changed = _clip(96, 96, 20)
+    first, segment = _clip(128, 128, RATE)
+    _, changed = _clip(96, 96, 2 * RATE)
     # A later in-band SPS changes the dimensions while the old init is active.
     with pytest.raises(ValueError, match="camera frame"):
         decode(first, segment + changed[changed.index(b"moof", 8) - 4 :])
     decoder = TileDecoder(first)
-    decoder.decode(_fragments(_clip(128, 128, 20)[1])[1])
+    decoder.decode(_fragments(_clip(128, 128, 2 * RATE)[1])[1])
     with pytest.raises(ValueError, match="clock"):
         decoder.decode(segment)
 
@@ -126,7 +139,8 @@ def test_invalid_inputs_and_closed_encoder() -> None:
 
 
 def test_wall_round_trip_preserves_order_timing_and_offline_mark() -> None:
-    colors = [bytes([20 + 24 * i]) * (TILE_WIDTH * TILE_HEIGHT * 3) for i in range(9)]
+    grays = [30 + 24 * i for i in range(9)]
+    colors = [bytes([gray]) * LUMA + bytes([128]) * (LUMA // 2) for gray in grays]
     wall = WallEncoder()
     try:
         first = wall.encode(colors)
@@ -158,12 +172,12 @@ def test_wall_round_trip_preserves_order_timing_and_offline_mark() -> None:
                 continue
             assert frame.key_frame
             image = frame.to_image(threads=1)
-            for i, color in enumerate(colors):
+            for i, gray in enumerate(grays):
                 left = i % 3 * TILE_WIDTH
                 top = i // 3 * TILE_HEIGHT
                 if index == 0:
                     center = (left + TILE_WIDTH // 2, top + TILE_HEIGHT // 2)
-                    assert image.getpixel(center) == pytest.approx(tuple(color[:3]), abs=6)
+                    assert image.getpixel(center) == pytest.approx(((gray - 16) * 255 / 219,) * 3, abs=6)
                 else:
                     assert image.getpixel((left + 8, top + 8)) == pytest.approx((0, 0, 0), abs=6)
                     center = (left + TILE_WIDTH // 2, top + TILE_HEIGHT // 2)
@@ -173,6 +187,6 @@ def test_wall_round_trip_preserves_order_timing_and_offline_mark() -> None:
 
 
 def test_sparse_frames_retain_their_timestamps() -> None:
-    frames = TileDecoder((clip := _clip(96, 54, 3, step=4))[0]).decode(clip[1])
-    assert [at for at, _ in frames] == pytest.approx([0, 0.4, 0.8])
+    frames = TileDecoder((clip := _clip(96, 54, 3, step=RATE // 5))[0]).decode(clip[1])
+    assert [at for at, _ in frames] == pytest.approx([0, 0.2, 0.4])
     assert len({tile for _, tile in frames}) == 3
