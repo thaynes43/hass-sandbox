@@ -188,8 +188,9 @@ async function run() {
   }
   /** The files take long as well, so one word takes the place of another. The time does not start again, and no frame between is without one. */
   async function files(wall, view, key, until, words = 'Opening') {
-    // A link this slow counts as lost after a while. A room is there before that.
-    Object.assign(wall.wait, { link: view === 'room' ? LATE_MS : SOON_MS, answers: LATE_MS, files: LATE_MS })
+    // A link this slow counts as lost after a while. A room is there before that. The calendar shows plain values
+    // while its own file comes, so its answer would be waited for in words of its own.
+    Object.assign(wall.wait, { link: view === 'room' ? LATE_MS : SOON_MS, answers: view === 'calendar' ? SOON_MS : LATE_MS, files: LATE_MS })
     // This is about the times that the page keeps, not about a slow display.
     await wall.slow(4)
     await isHome(wall)
@@ -228,7 +229,7 @@ async function run() {
       jobs.push([size, wall => files(wall, 'room', wall.id('nav-' + slugs[0]), wall.id('room-scroll'))])
       // The calendar's card has a shorter name than its sheet.
       const sheet = ['board', 'calendar'][index]
-      jobs.push([size, wall => files(wall, sheet, wall.id('group-' + sheet), wall.page.getByText(SAYS[sheet]))])
+      jobs.push([size, wall => files(wall, sheet, wall.id('group-' + sheet), sheet === 'board' ? wall.page.getByText(SAYS.board) : wall.id('calendar-browser'))])
       jobs.push([size, wall => files(wall, 'themes', wall.id('theme-open'), wall.id('theme'), 'Loading themes')])
     }
     // The gateway lets one address in four times.

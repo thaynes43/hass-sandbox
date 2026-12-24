@@ -30,9 +30,14 @@
     })
   })
 
-  // Its place is beside the title of the sheet, where nothing else moves when it comes or goes.
+  // Its place is beside the title of the sheet, where nothing else moves when it comes or goes. Whatever takes
+  // this component away does not find it there, so it leaves by itself.
   let line = $state.raw<globalThis.HTMLDivElement>()
-  $effect(() => { if (line) line.closest('.detail')?.querySelector('h1')?.after(line) })
+  $effect(() => {
+    const own = line
+    own?.closest('.detail')?.querySelector('h1')?.after(own)
+    return () => own?.remove()
+  })
 </script>
 
 {#if keys && waiting !== 'no'}
