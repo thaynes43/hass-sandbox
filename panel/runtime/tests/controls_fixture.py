@@ -31,6 +31,7 @@ DETAIL_ROOM = "rooms/primary"
 TILTING = "cover.1_5"
 TV = "media_player.primary_bedroom_lg_tv"
 WALL = "10.254.123.10"
+CHIME_TRACKER = "device_tracker.test_display"
 SPECTATOR = "10.254.123.12"
 CONTEXT_LIFE = 5.0  # HA forgets a call's context after this, however long the device still moves
 AGENTS = {b"panel-controls-wall": WALL.encode(), b"panel-controls-spectator": SPECTATOR.encode()}

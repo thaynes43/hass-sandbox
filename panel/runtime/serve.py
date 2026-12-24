@@ -7,8 +7,9 @@ import json
 import logging
 import os
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
+from ipaddress import IPv4Address
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -320,6 +321,37 @@ def _note_locks(policy: Policy) -> None:
     )
 
 
+def _chime_displays(identities: Mapping[str, DisplayIdentity]) -> frozenset[str]:
+    """The displays that sound a kitchen timer without anyone turning that on, by their address."""
+    raw = os.environ.get("PANEL_CHIME_ADDRESSES", "")
+    if not raw:
+        return frozenset()
+    addresses = raw.split(",")
+    try:
+        if len({IPv4Address(address) for address in addresses}) != len(addresses):
+            raise ValueError
+    except ValueError:
+        raise ConfigError("PANEL_CHIME_ADDRESSES must be exact IPv4 addresses with commas between them") from None
+    found = frozenset(
+        identity.display_id for address in addresses
+        if (identity := identities.get(address)) is not None and identity.profile_id == "lan-room-controls"
+    )
+    # Only a control display rings. A moved screen must not stop the panel from starting, but it must be seen.
+    logging.getLogger("uvicorn.error").log(
+        logging.INFO if len(found) == len(addresses) else logging.WARNING,
+        "Timer chime: on from the start on %d of %d displays", len(found), len(addresses),
+    )
+    return found
+
+
+def _chime_tracker() -> str | None:
+    """The device tracker of the kitchen display. Its address decides, so a new lease moves the chime with it."""
+    raw = os.environ.get("PANEL_CHIME_TRACKER", "")
+    if raw and re.fullmatch(r"device_tracker\.[a-z0-9_]{1,200}", raw) is None:
+        raise ConfigError("PANEL_CHIME_TRACKER must be one device_tracker entity")
+    return raw or None
+
+
 def _configured_gateway(dist: Path) -> tuple[Gateway, bool]:
     from panel_gateway.connected import load_policy
 
@@ -389,6 +421,8 @@ def _configured_gateway(dist: Path) -> tuple[Gateway, bool]:
         lan_controls=controls,
         photo_settings=_opt_in("PANEL_PHOTO_SETTINGS"),
         card_actions=_opt_in("PANEL_CARD_ACTIONS"),
+        chime_displays=_chime_displays(controls.lan_displays if controls else {}),
+        chime_tracker=_chime_tracker(),
         allowed_origins=frozenset({origin}),
         ha_url=ha_url,
         ha_token=env_token("PANEL_HA_TOKEN"),
