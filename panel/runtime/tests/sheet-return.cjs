@@ -289,12 +289,19 @@ async function run() {
     await display.context.close()
 
     // What is typed for the board outlives the gateway, nothing is sent by itself, and nothing twice. A restarted gateway
-    // counts from 1 again, so here every session has the same number.
+    // counts from 1 again, so here each connection does.
     const writer = await wall(page => page.addInitScript(() => {
       const { get } = Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'data')
+      const links = new WeakMap()
       Object.defineProperty(MessageEvent.prototype, 'data', { get() {
         const data = get.call(this)
-        return typeof data === 'string' ? data.replace(/"epoch":\d+/, '"epoch":1') : data
+        if (typeof data !== 'string') return data
+        const epochs = links.get(this.target) ?? []
+        links.set(this.target, epochs)
+        return data.replace(/"epoch":(\d+)/, (_, epoch) => {
+          if (!epochs.includes(epoch)) epochs.push(epoch)
+          return `"epoch":${epochs.indexOf(epoch) + 1}`
+        })
       } })
     }))
     shown = report(writer)
@@ -313,7 +320,7 @@ async function run() {
       await id('board-tabs').getByRole('button', { name: 'Message' }).tap()
       await words.fill('Half a')
       await able.waitFor()
-      let release, house
+      let release
       await writer.restart(async () => {
         await note.getByText('Offline. Changes are paused.').waitFor()
         assert.ok(await key.isDisabled())
@@ -321,14 +328,7 @@ async function run() {
         asked.length = 0
         asleep = true
         release = hold('read')
-        // The gateway is back before Home Assistant is, and has no reading to show.
-        await send('outage')
-        house = writer.hears('"available":false').then(() => page.waitForTimeout(500)).then(async () => {
-          assert.deepEqual([await words.inputValue(), await key.isDisabled(), asked.length], ['Half a message', true, 0])
-          await send('resume')
-        })
       })
-      await house
       await reads(1)
       await page.waitForTimeout(300)
       assert.deepEqual([await key.isDisabled(), await note.count()], [true, 0], 'the new session has not answered yet')
@@ -362,6 +362,21 @@ async function run() {
       release()
       await note.getByText('The controller is now showing it.').waitFor()
       assert.deepEqual([sends(), onBoard.trim()], [1, 'HALF A MESSAGE'], 'sent once')
+
+      // This time the gateway is back before Home Assistant is, and has no reading to show.
+      await words.fill('Another message')
+      let house
+      await writer.restart(async () => {
+        await send('outage')
+        house = writer.hears('"available":false').then(async () => {
+          await page.waitForTimeout(500)
+          assert.deepEqual([await words.inputValue(), await key.isDisabled()], ['Another message', true])
+          await send('resume')
+        })
+      })
+      await house
+      await able.waitFor()
+      assert.deepEqual([await words.inputValue(), sends()], ['Another message', 1])
 
       // What was typed does not stay on a display that may only look.
       const tools = await writer.context.newCDPSession(page)
