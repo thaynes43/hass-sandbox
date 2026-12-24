@@ -138,6 +138,13 @@ def test_four_at_once_and_a_quarter_of_an_hour_all_keep_a_place_of_their_own() -
     assert rows[4][4] == round(0.5 / 13, 3) and rows[0][4] == round(5 / 13, 3)
 
 
+def test_an_event_with_little_room_has_its_name_and_no_time() -> None:
+    page = week(*(event(name, at(9, f"1{n}:00"), at(9, "15:00")) for n, name in enumerate("ABC")))
+    assert not any(row[2] for row in page["days"][1]["rows"]), "three at once"
+    page = week(event("Swim", at(9, "17:00"), at(9, "18:00")), event("Call", at(9, "17:15"), at(9, "17:45")), event("Walk", at(9, "18:00"), at(9, "18:30")))
+    assert [(row[1], bool(row[2])) for row in sorted(page["days"][1]["rows"], key=lambda row: row[1])] == [(0, True), (1, False), (2, True)]
+
+
 def test_a_night_event_stays_whole_at_the_edge_of_the_week() -> None:
     page = week(event("Night shift", at(9, "22:00"), at(10, "06:00")), event("Early", at(12, "00:05"), at(12, "00:10")))
     assert (page["hours"][0][0], page["hours"][-1][0]) == ("00:00", "23:00")

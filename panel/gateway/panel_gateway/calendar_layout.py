@@ -86,6 +86,9 @@ def _place(rows: Sequence[tuple[list[Any], float, float]], hours: tuple[int, int
 
     def close() -> None:
         for row, top, end, lane in group:
+            # Where there is little room, it is for the name. The place tells the time.
+            if len(lanes) > 2 or (len(lanes) == 2 and end - top < 1):
+                row[2] = ""
             sides = (top - first) / (last - first), (len(lanes) - 1 - lane) / len(lanes), (last - end) / (last - first), lane / len(lanes)
             row += " ".join(f"{round(side * 100, 2):g}%" for side in sides), round((end - top) / (last - first), 3)
         group.clear()

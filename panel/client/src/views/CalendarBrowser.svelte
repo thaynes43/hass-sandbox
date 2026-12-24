@@ -82,7 +82,7 @@
   let height = $state.raw(0)
   const fit = $derived(cellFit(height, Math.ceil((blank + days.length) / 7)))
   // A line of text in the week. It is smaller where an hour has no room for two.
-  const line = $derived(page.hours && height / page.hours.length < 50 ? 18 : 22)
+  const line = $derived(page.hours && height / page.hours.length < 50 ? 16 : 22)
   /** Whole lines only: what an event over the hours has room for, and one above them. */
   const linesOf = ({ share = 0 }: Choice) => Math.max(1, Math.floor(share * height / line))
 
@@ -461,22 +461,28 @@
   .dates.compact button { padding: 2px 3px; font-size: 14px; line-height: 18px; }
   .dates.compact .entry { line-height: 16px; margin-top: 2px; }
 
-  /* Heading, whole days and hours share their rows over the seven days. The hours take what is left. */
+  /* Heading, whole days and hours share their rows over the seven days. The hours take what is left,
+   * and scroll below the headings where that is too little. */
   .week {
-    display: grid; flex: 1; gap: 0 4px; font: 500 clamp(15px, .91vw, 18px)/22px var(--font);
-    grid-template: auto auto minmax(calc(var(--hours) * 36px), 1fr) / auto repeat(7, minmax(0, 1fr));
+    display: grid; flex: 1; min-height: 0; overflow-y: auto; touch-action: pan-y; gap: 0 4px; font: 500 clamp(15px, .91vw, 18px)/22px var(--font);
+    grid-template: var(--tap) auto minmax(calc(var(--hours) * 36px), 1fr) / auto repeat(7, minmax(0, 1fr));
   }
-  .week.compact { font-size: 14px; line-height: 18px; }
+  .week.compact { font-size: 14px; line-height: 16px; }
   .week > * { display: grid; grid-row: 1 / -1; grid-template-rows: subgrid; border-radius: 9px; background: var(--surface); }
   .week > [aria-current] { background: color-mix(in srgb, var(--primary) 12%, var(--surface)); box-shadow: inset 0 0 0 2px var(--primary); }
-  .week .day { justify-content: center; gap: .2em; min-height: var(--tap); font-size: 1.1em; }
+  .week .day {
+    grid-area: 1 / 1 / -1; align-self: start; position: sticky; top: 0; z-index: 1; justify-content: center; gap: .2em;
+    padding: 2px; border-radius: 9px; background: inherit; background-clip: content-box; font-size: 1.1em;
+  }
+  .week > * > div { grid-area: 2 / 1; }
   .week .entry:not([data-calendar-color]) { --calendar-color: var(--muted); }
-  .week .entry { position: relative; width: calc(100% - 6px); min-height: 36px; margin: 0 3px 4px; padding-block: 0; line-height: inherit; text-align: left; }
-  .slots, .hours > * { grid-row: 3; }
+  .week .entry { position: relative; overflow: visible; width: calc(100% - 6px); min-height: 36px; margin: 0 3px 4px; padding-block: 0; line-height: inherit; text-align: left; }
+  .week .slots, .hours > div { grid-row: 3; }
   .slots { position: relative; background: repeating-linear-gradient(var(--line) 0 1px, #0000 1px calc(100% / var(--hours))); }
   .slots > * { position: absolute; }
   .slots > button:first-child { z-index: -2; inset: 0; width: 100%; }
-  .week .slots > .entry { display: flex; align-items: start; width: auto; min-height: 0; margin: 1px 2px 1px 1px; white-space: normal; }
+  .week .two { overflow: hidden; overflow-wrap: anywhere; }
+  .week .slots > .entry { position: absolute; display: flex; align-items: start; width: auto; min-width: 0; min-height: 0; margin: 1px 2px 1px 1px; }
   /* A short event is easy to hit: its free surroundings belong to it, but never the next event. */
   .week > * > div { isolation: isolate; }
   .week .entry::after { content: ''; position: absolute; z-index: -1; inset: min(0px, (100% - 48px) / 2) 0; }

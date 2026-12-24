@@ -788,13 +788,17 @@ async function calendarWeek({ id, page }) {
     const middle = rect => [rect.x + rect.width / 2, rect.y + rect.height / 2]
     const [swim, judo, piano, chess] = ['Swim', 'Judo', 'Piano', 'Chess'].map(event)
     const day = box(week.querySelectorAll('.slots')[3])
+    const hour = at => day.y + day.height * (at - 8) / 13
+    const at = (rect, from, to) => Math.abs(rect.top - hour(from)) < 4 && Math.abs(rect.bottom - hour(to)) < 4
     // A quarter past eleven, in an empty hour. The short class can also be hit a little above it.
     return {
       Swim: middle(swim), Judo: middle(judo), Chess: middle(chess), above: [swim.x + 20, swim.y - 8], eleven: [day.x + day.width / 2, day.y + day.height * 3.25 / 13],
-      apart: piano.right <= chess.x && swim.bottom <= judo.y + 1, free: judo.bottom < day.y + day.height * 3 / 13, target: box(week.querySelector('.day')).height,
+      // Each stands at its time and is as long as it lasts, a quarter of an hour as half an hour. Two at once share the day.
+      placed: at(swim, 9, 9.5) && at(judo, 9.5, 10) && at(piano, 14, 16) && at(chess, 15, 16) && swim.width > day.width * .9,
+      apart: piano.right <= chess.x && piano.width > day.width * .45 && chess.width > day.width * .45, target: box(week.querySelector('.day')).height,
     }
   })
-  assert.ok(spots.apart && spots.free && spots.target >= 47.5, JSON.stringify(spots))
+  assert.ok(spots.placed && spots.apart && spots.target >= 47.5, JSON.stringify(spots))
   for (const [spot, title] of [['Swim', 'Swim'], ['above', 'Swim'], ['Judo', 'Judo'], ['Chess', 'Chess']]) {
     await page.touchscreen.tap(...spots[spot])
     await editor.getByRole('heading', { name: title, exact: true }).waitFor()
