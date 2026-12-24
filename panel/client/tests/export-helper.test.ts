@@ -7,11 +7,12 @@ import { pathToFileURL } from 'node:url'
 import { build, type Plugin } from 'vite'
 import { ownExports, withoutExportHelper } from '../vite.config.ts'
 
-const from = 'import { t as __exportAll } from "./c-!~{001}~.js";\n'
+const helper = 'c-!~{001}~.js'
+const from = `import { t as __exportAll } from "./${helper}";\n`
 
 test('the exports of a view stand as an object where Rolldown calls its helper', () => {
   assert.equal(
-    ownExports(`import { a } from "./a.js";\n${from}var One_exports = /* @__PURE__ */ __exportAll({ default: () => One, undo: () => undo$1 });\nfunction One() {}`),
+    ownExports(`import { a } from "./a.js";\n${from}var One_exports = /* @__PURE__ */ __exportAll({ default: () => One, undo: () => undo$1 });\nfunction One() {}`, helper),
     'import { a } from "./a.js";\nvar One_exports = /* @__PURE__ */ { get default() { return One }, get undo() { return undo$1 } };\nfunction One() {}',
   )
   for (const same of [
@@ -21,8 +22,11 @@ test('the exports of a view stand as an object where Rolldown calls its helper',
     `${from}var one = __exportAll({ default: (a) => a });`,
     `${from}var one = __exportAll({ ...rest });`,
     `${from}var one = __exportAll({ default: () => One }), two = __exportAll;`,
-    `import { t as __exportAll, n as __toESM } from "./c-1.js";\nvar one = __exportAll({ default: () => One });`,
-  ]) assert.equal(ownExports(same), same)
+    `import { t as __exportAll, n as __toESM } from "./${helper}";\nvar one = __exportAll({ default: () => One });`,
+    `import all, { t as __exportAll } from "./${helper}";\nvar one = __exportAll({ default: () => One }), two = all();`,
+    // What it does not know may do more than give the helper.
+    'import { t as __exportAll } from "./c-other.js";\nvar one = __exportAll({ default: () => One });',
+  ]) assert.equal(ownExports(same, helper), same)
 })
 
 const made: Record<string, string> = {

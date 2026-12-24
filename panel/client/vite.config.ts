@@ -264,17 +264,19 @@ export function failuresOutside(code: string): string {
 /**
  * A file that holds several views gives out each one as an object of its exports. Rolldown makes these objects
  * with a helper, which gets a file of its own that every first touch has to load. This writes each object where
- * it stands: `{ get default() { return Detail } }`. Code that uses the helper in another way keeps it.
+ * it stands: `{ get default() { return Detail } }`. Code that uses the helper in another way keeps it, and so
+ * does code that takes it from another file than `helper`.
  */
-export function ownExports(code: string): string {
+export function ownExports(code: string, helper: string): string {
   const cuts: { from: number; to: number; text: string }[] = []
   let uses = 0, known = 0
   function visit(node: ts.Node): void {
     ts.forEachChild(node, visit)
     if (ts.isIdentifier(node) && node.text === '__exportAll') uses += 1
     if (ts.isImportDeclaration(node)) {
+      if (!ts.isStringLiteral(node.moduleSpecifier) || !node.moduleSpecifier.text.endsWith(`/${helper}`)) return
       const names = node.importClause?.namedBindings
-      if (!names || !ts.isNamedImports(names) || names.elements.length !== 1 || names.elements[0]!.name.text !== '__exportAll') return
+      if (node.importClause?.name || !names || !ts.isNamedImports(names) || names.elements.length !== 1 || names.elements[0]!.name.text !== '__exportAll') return
       known += 1
       cuts.push({ from: node.pos, to: node.end, text: '' })
     } else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === '__exportAll') {
@@ -300,7 +302,10 @@ export function withoutExportHelper(): Plugin {
     apply: 'build',
     enforce: 'post',
     // It gives no map of what it changes, so a build with source maps keeps the helper.
-    renderChunk: (code, _chunk, { sourcemap }) => sourcemap ? null : ownExports(code),
+    renderChunk(code, _chunk, { sourcemap }, { chunks }) {
+      const helper = Object.values(chunks).find(({ name }) => name === 'rolldown-runtime')?.fileName.split('/').at(-1)
+      return sourcemap || !helper ? null : ownExports(code, helper)
+    },
     generateBundle(_options, bundle) {
       const files = Object.values(bundle).filter((file) => file.type === 'chunk')
       const helper = files.find(({ name }) => name === 'rolldown-runtime')
