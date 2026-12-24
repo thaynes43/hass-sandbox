@@ -206,6 +206,39 @@ async function board(wall) {
   })
 }
 
+/** A tap on the list that is shown already never empties it: it goes back to the first page, and the filter stays. */
+async function shelves(wall) {
+  const { id } = wall
+  await checkCard(wall, 'board', 'board', body => body.op === 'library'
+    ? { page: body.page, pages: 2, items: [{ item: 'e'.repeat(24), name: `Synthetic ${body.category} ${body.page + 1} ${body.creator || 'Everyone'}`, by: 'Guest', rating: 3, note: '', frame: null, live: null }],
+      filters: [{ key: 'creator', label: 'Creator', value: body.creator, options: [['', 'Everyone'], ['Guest', 'Guest']] }] }
+    : { board: { rev: 'a'.repeat(24), source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false },
+      grants: ['library'], creators: ['Guest'], library: { message: 2, art: 2 }, autos: [] }, async calls => {
+    await button(id('board-tabs'), 'Library').tap()
+    const studio = id('board-studio'), items = id('board-library').getByRole('button')
+    for (const [name, category] of [['Artwork', 'art'], ['Messages', 'message']]) {
+      const chosen = studio.getByRole('group', { name: 'Library', exact: true }).getByRole('button', { name })
+      await chosen.tap()
+      for (const creator of ['', 'Guest']) {
+        await studio.getByLabel('Creator', { exact: true }).selectOption(creator)
+        const first = items.filter({ hasText: `Synthetic ${category} 1 ${creator || 'Everyone'}` })
+        await first.waitFor()
+        await chosen.tap()
+        assert.equal(await first.count(), 1, `${name} stays, with the filter “${creator}”`)
+        await button(studio, 'Next').tap()
+        await items.filter({ hasText: `Synthetic ${category} 2` }).waitFor()
+        await chosen.tap()
+        await first.waitFor()
+        const { page, creator: by } = calls().at(-1)
+        assert.deepEqual({ page, by }, { page: 0, by: creator })
+        assert.equal(await studio.getByLabel('Creator', { exact: true }).inputValue(), creator)
+      }
+      await studio.getByLabel('Creator', { exact: true }).selectOption('')
+      await items.filter({ hasText: `Synthetic ${category} 1 Everyone` }).waitFor()
+    }
+  })
+}
+
 /** An answer the sheet cannot draw, such as an automation without its fields, costs that sheet its content and nothing else. */
 async function faultyBoard(wall) {
   const { id, page } = wall
@@ -1212,6 +1245,7 @@ async function schedule({ id }) {
 
 async function homeCards(wall, spectator, send) {
   await board(wall)
+  await shelves(wall)
   await faultyBoard(wall)
   await countdown(wall)
   await timer(wall, spectator, send)
