@@ -86,6 +86,7 @@ test('the build writes the sprite into the page and compiles the built component
       iconSprite(),
       cssNames(join(root, 'src')),
       svelte({ compilerOptions: command === 'build' ? { cssHash: componentScope() } : {} }),
+      svelteRuntime(svelteVersion, env.VITE_PANEL_SVELTE_PROOF === '1'),
       browserRuntime(),
       versionFile(version, controls),
     ]`))

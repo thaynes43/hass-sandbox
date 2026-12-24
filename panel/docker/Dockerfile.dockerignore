@@ -10,6 +10,7 @@
 !panel/client/vite.config.ts
 !panel/client/icon-sprite.ts
 !panel/client/css-names.ts
+!panel/client/svelte-runtime.ts
 !panel/client/tsconfig.json
 !panel/client/src/**
 !panel/gateway/pyproject.toml

@@ -62,6 +62,15 @@ test('the CLI reports each load and the packaged total even when the package exc
   assert.equal(input.run('--packaged-limit=NaN').status, 1)
 })
 
+test('the CLI refuses a proof build of svelte-runtime.ts, however small', (t) => {
+  const input = fixture(t)
+  input.views()
+  input.write('dist/assets/main.js', 'globalThis.__PANEL_SVELTE_PROOF__ = new Map()')
+  const { status, stderr } = input.run()
+  assert.equal(status, 1)
+  assert.match(stderr, /This is a proof build/)
+})
+
 for (const [label, file, content, category] of [
   ['basic authorization', 'dist/assets/main.js', 'const x = "Basic dGVzdDp0ZXN0"', 'credential literals'],
   ['bearer literal', 'src/main.ts', 'const x = "Bearer SYNTHETIC_CANARY"', 'credential literals'],
