@@ -78,6 +78,8 @@ async function checkCard(wall, name, group, reply, exercise) {
       beside.push(payload)
       return route.fulfill({ json: { players: [] } })
     }
+    // The Board asks beside its readings for what it can suggest. That is the same for every home.
+    if (payload.body.op === 'ideas') return route.fulfill({ json: { pictures: [], words: [], ideas: { picture: [], message: [] } } })
     calls.push({ method: request.method(), epoch: request.headers()['x-panel-epoch'], payload })
     const result = await reply(payload.body)
     await route.fulfill(typeof result === 'number' ? { status: result, body: '' } : { json: result })
@@ -102,6 +104,9 @@ async function checkCard(wall, name, group, reply, exercise) {
     await page.unroute(endpoint, intercept)
   }
 }
+
+/** What AI was asked for on the Board: nothing yet. */
+const desk = { picture: { asked: [], kept: {} }, message: { asked: [], kept: {} } }
 
 async function board(wall) {
   const { id } = wall
@@ -131,7 +136,7 @@ async function board(wall) {
     return {
       board: { rev: 'abc'[sent].repeat(24), source: sent ? 'user' : 'clock',
         frame: sent ? frame : ' '.repeat(132), sleeping: false, manual: sent },
-      grants: ['send', 'schedule', 'library'], creators: ['Guest'], library: { message: 1, art: 0 },
+      grants: ['send', 'schedule', 'library'], ai: desk, creators: ['Guest'], library: { message: 1, art: 0 },
       autos: [{ auto: 'rotation', name: 'Synthetic rotation', about: 'Shows events in turn.', frame: null, rev, on: false, settings: { rotation_floor_minutes: 5 },
         fields: [{ key: 'rotation_floor_minutes', label: 'Least time per event', min: 1, max: 60, unit: 'min' }] }],
     }
@@ -264,9 +269,8 @@ async function makers(wall) {
       return { requested: true }
     }
     if (body.op === 'stop') return { requested: true }
-    if (body.op === 'ideas') return { pictures: [], words: [], ideas: { picture: [], message: [] } }
     return { board, grants: ['send', 'library'], creators: ['Guest'], library: { message: 0, art: 0 }, autos: [],
-      ai: { picture: { asked, kept: {} }, message: { asked: [], kept: {} } } }
+      ai: { ...desk, picture: { asked, kept: {} } } }
   }, async calls => {
     const note = id('board-note'), compose = id('board-compose'), send = button(compose, 'Send to board')
     const shows = color => page.waitForFunction(color => document.querySelectorAll(`[data-testid=board-preview] [data-color=${color}]`).length === 3, color)
@@ -327,7 +331,7 @@ async function shelves(wall) {
     ? { page: body.page, pages: 2, items: [{ item: 'e'.repeat(24), name: `Synthetic ${body.category} ${body.page + 1} ${body.creator || 'Everyone'}`, by: 'Guest', rating: 3, note: '', frame: null, live: null }],
       filters: [{ key: 'creator', label: 'Creator', value: body.creator, options: [['', 'Everyone'], ['Guest', 'Guest']] }] }
     : { board: { rev: 'a'.repeat(24), source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false },
-      grants: ['library'], creators: ['Guest'], library: { message: 2, art: 2 }, autos: [] }, async calls => {
+      grants: ['library'], ai: desk, creators: ['Guest'], library: { message: 2, art: 2 }, autos: [] }, async calls => {
     await button(id('board-tabs'), 'Library').tap()
     const studio = id('board-studio'), items = id('board-library').getByRole('button')
     for (const [name, category] of [['Artwork', 'art'], ['Messages', 'message']]) {
@@ -358,7 +362,7 @@ async function faultyBoard(wall) {
   const { id, page } = wall
   const rev = 'a'.repeat(24)
   await checkCard(wall, 'board', 'board', () => ({
-    board: { rev, source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false }, grants: ['schedule'],
+    board: { rev, source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false }, grants: ['schedule'], ai: desk,
     autos: [{ auto: 'rotation', name: 'Synthetic rotation', rev, on: false, settings: { rotation_floor_minutes: 5 } }],
   }), async () => {
     // The sheet is drawn beside the cards, inside the same layer.

@@ -334,7 +334,7 @@ async function run(chosen) {
       ['photos', ['filter', () => page.locator('[data-testid^="photo-edit-"]').first().tap()], ['settings', () => page.getByRole('button', { name: /Preferences|Settings/ }).first().tap()]],
       ['board', ['picture', () => button('Duck').tap()], ['idea', () => button('Winter trees').tap()],
         ['message', async () => { await id('board-tabs').getByRole('button', { name: 'Words' }).tap(); await id('board-text').fill('Hello') }],
-        ['time', async () => { await button('Extras').tap(); await button(/^Time on the board/).tap() }], ['art', () => id('board-tabs').getByRole('button', { name: 'Paint' }).tap()], ['letters', () => button('Letters and black').tap()],
+        ['time', () => button(/^Time on the board/).tap()], ['art', () => id('board-tabs').getByRole('button', { name: 'Paint' }).tap()], ['letters', () => button('Letters and black').tap()],
         ['library', async () => { await id('board-tabs').getByRole('button', { name: 'Library' }).tap(); await id('board-library').locator('button').first().tap() }],
         ['schedule', async () => { await id('board-tabs').getByRole('button', { name: 'Automations' }).tap(); await button('Weather settings').tap() }]],
       ['timers', ['manage', () => id('countdown-manage').tap()], ['edit', () => id('countdown-edit').first().tap()]],
