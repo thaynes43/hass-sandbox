@@ -816,6 +816,23 @@ because markup compresses best beside markup. The events that the views hear at 
 root are one list in Svelte's own file (`collectEvents`), not one per view. Both
 change where the code stands and not what it does.
 
+The build gives the panel's own CSS properties, such as `--device-accent`, names of one
+or two letters in styles and scripts alike (`css-names.ts`). Write the words in the
+sources, each in one piece. `node css-names.ts` prints the short names, to read a
+built file or an error from one. A name that the gateway sends or a browser test
+reads stays a word: add it to `KEPT`. `tests/css-names.test.ts` finds one that is missing.
+
+A lazy file calls what Home exports by its exported name (`sharedNames` in
+`vite.config.ts`): `import{An}` in each of them, and not `An as n` in one and
+`An as r` in the next. Only names inside the files differ from a build without it.
+To prove that after an update, make a second build with `sharedNames()` taken out of
+the list of plugins, and compare the two. The script gives the first difference of each file:
+
+```sh
+npm run build:controls -- --outDir /tmp/without
+node scripts/compare-builds.mjs dist-controls /tmp/without
+```
+
 ### Keeping details out of Home
 
 Home loads every module it can reach through a static import, whole: all the

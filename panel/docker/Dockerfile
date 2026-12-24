@@ -16,7 +16,7 @@ WORKDIR /src/panel/client
 COPY panel/VERSION /src/panel/VERSION
 COPY panel/client/package.json panel/client/package-lock.json ./
 RUN npm ci --no-audit --no-fund
-COPY panel/client/index.html panel/client/icon-sprite.ts panel/client/svelte-runtime.ts panel/client/vite.config.ts panel/client/tsconfig.json ./
+COPY panel/client/index.html panel/client/icon-sprite.ts panel/client/css-names.ts panel/client/svelte-runtime.ts panel/client/vite.config.ts panel/client/tsconfig.json ./
 COPY panel/client/src ./src
 RUN npm run build \
  && test -f dist/index.html && test -f dist/version.json && test -d dist/assets \
