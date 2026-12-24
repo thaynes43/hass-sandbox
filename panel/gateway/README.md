@@ -238,12 +238,22 @@ refused unless the request says that the display `asked` first.
     proves that the display had read the last heartbeat it answered and the snapshot whose
     epoch the command names. The age counts from when the gateway sent the newer of the
     two. That needs no clock of the display, and it holds on a link of any speed.
-  - *What it does not catch.* The heartbeats are 5 s apart, so a stall of 2 to 7 s is
-    noticed only when a heartbeat waits in it for more than 2 s. Otherwise the command
-    goes out late, but before the display gives up the link.
-  - *A slow display.* It loses no press as long as it answers a heartbeat within 2 s.
-    After that a press is refused until the answer comes, and the display says "Change
-    refused". The log has `deny reason=late_command`.
+  - *What the display adds.* The heartbeats are 5 s apart, so this alone notices a stall of
+    2 to 7 s only when a heartbeat waits in it for more than 2 s. A door or lock command
+    therefore says in `heard` how many ms before it the display had read the last heartbeat
+    or snapshot. Added to when the gateway sent that frame, it gives the time of Confirm,
+    or a little earlier, and the command is `rejected` 3 s after it (`Limits.press_age`).
+  - *`heard` can only shorten the time.* The rule of 7 s holds with it and without it. A
+    figure that is no number, negative, above 60,000 or longer than that frame is old
+    refuses the command. A client from before the field sends none and keeps the 7 s. The
+    client sends it only if the snapshot says `heard: true`: a gateway from before the
+    field, after a rollback, would refuse every command with it.
+  - *A Stop that waits here.* If Home Assistant has not answered the command before it, a
+    Stop that came in time still goes out after 3 s, but not after 7 s.
+  - *A slow display.* It loses no press as long as it reads and answers a heartbeat within
+    2 s. After that a press is refused until it has read the next one, and the display
+    says "Nothing was sent", as for every refused door or lock command. The log has
+    `deny reason=late_command`.
 - **What takes longer than 5 s.** HA drops a call's context after 5 s
   (`CONTEXT_RECENT_TIME_SECONDS`), so what a target reports later has a context of its
   own, and the rule above would never confirm it. `tests/fakes.py` does the same. Two
