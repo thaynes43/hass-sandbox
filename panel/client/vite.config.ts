@@ -522,8 +522,9 @@ export default defineConfig(({ mode, command }) => {
       manifest: true,
       // Use Terser's compression alongside Rolldown's Oxc minifier.
       minify: 'terser',
-      terserOptions: { ecma: 2022, compress: { passes: 3 }, mangle: false, maxWorkers: 1 },
+      terserOptions: { ecma: 2022, compress: { passes: 3, ...JSON.parse(process.env.T_OPT ?? '{}') }, mangle: false, maxWorkers: 1 },
       rolldownOptions: {
+        ...JSON.parse(process.env.R_OPT ?? '{}'),
         output: {
           minify: { compress: true, mangle: { reserved: exportNames }, codegen: true },
           // Imports and the lists of `viewNeeds` repeat these URLs across the lazy
