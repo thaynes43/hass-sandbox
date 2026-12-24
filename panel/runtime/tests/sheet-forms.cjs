@@ -48,6 +48,7 @@ const forms = {
     reload: 'Discard and reload',
     made: 'Countdown saved.',
     unsure: 'Change not confirmed. Check it, then try again.',
+    no: 'Change refused. Check the text and settings.',
     taken: 'Another change arrived. Reload before editing again.',
   },
   lunch: {
@@ -144,7 +145,7 @@ async function run() {
       page.setDefaultTimeout(12_000)
       // `held` keeps back the answers to reads, `stuck` those to a change. `makes`: whether that change is made.
       // `refuse` is the status that reads get instead of an answer.
-      const wall = { name, form, context, page, id: test => page.getByTestId(test), link: 0, asked: [], changes: [], faults: [], held: undefined, stuck: undefined, refuse: undefined, makes: true }
+      const wall = { name, form, context, page, id: test => page.getByTestId(test), link: 0, asked: [], changes: [], faults: [], held: undefined, stuck: undefined, refuse: undefined, no: false, makes: true }
       page.on('pageerror', error => wall.faults.push(error.message))
       page.on('websocket', socket => {
         let counted = false
@@ -184,6 +185,7 @@ async function run() {
           return route.fulfill({ json: form.answer(body, link) }).catch(() => {})
         }
         wall.changes.push(body.op)
+        if (wall.no) return route.fulfill({ status: 422, body: '' })
         if (!form.fits(body, link)) return route.fulfill({ status: 409, body: '' })
         if (wall.makes) {
           form.save(body)
@@ -411,8 +413,19 @@ async function run() {
     assert.equal(house.added.length, 1, 'and refused')
     await countdown.id('detail').getByRole('button', { name: forms.countdown.reload, exact: true }).tap()
     await countdown.id('countdown-edit').filter({ hasText: 'School play' }).waitFor()
-    // One that was made before the first read is seen there, and the form closes.
+    // A refusal is still one in the next session, with the draft. It is not made out to be open.
     await add()
+    countdown.no = true
+    await able(countdown).tap()
+    await says(countdown, forms.countdown.no)
+    sent.countdown.push('add')
+    countdown.no = false
+    await restart()
+    await able(countdown).waitFor()
+    await says(countdown, forms.countdown.no)
+    assert.equal(await forms.countdown.holds(countdown), 'School play')
+    quiet(countdown, 'a refused change is not sent again')
+    // One that was made before the first read is seen there, and the form closes.
     await lose(true, undefined, wall => wall === countdown ? able(wall) : undefined)
     await says(countdown, forms.countdown.made)
     assert.equal(await countdown.id('countdown-edit').filter({ hasText: 'School play' }).count(), 2, 'one more than before')

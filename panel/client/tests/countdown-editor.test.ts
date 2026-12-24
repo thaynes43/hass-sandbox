@@ -106,6 +106,35 @@ test('after a lost link the first reading tells whether a change was made', () =
   assert.equal(observed(at([{ ...one, draft }, two], 'a'), at([{ ...one, draft }, two]), add), undefined)
 })
 
+test('a reading that fails after an accepted change is tried again, and is never taken for a refusal', async () => {
+  // Another display has its turn (429), or the reading is refused (422): neither says anything about the change.
+  const after = async (...failures: string[]) => {
+    const asked: unknown[] = []
+    const channel = countdownChannel({ epoch: 1, back: false }, async (_, __, { op }) => {
+      asked.push(op)
+      if (op !== 'read') return { requested: true }
+      const failure = failures.shift()
+      if (failure) throw new Error(failure)
+      return { ...base, revision: 'c'.repeat(24), seconds: 10, rows: [] }
+    })
+    const told = await channel.submit({ ...base, rows: [] }, { op: 'interval', seconds: 10 }, async () => {})
+      .then(({ result }) => result, (error: Error) => error.message)
+    return [told, ...asked]
+  }
+  assert.deepEqual(await after('busy', 'rejected'), ['saved', 'interval', 'read', 'read', 'read'])
+  assert.deepEqual(await after('rejected', 'rejected', 'rejected'), ['unconfirmed', 'interval', 'read', 'read', 'read'])
+})
+
+test('a refused change is not followed by a reading', async () => {
+  const asked: unknown[] = []
+  const channel = countdownChannel({ epoch: 1, back: false }, async (_, __, { op }) => {
+    asked.push(op)
+    throw new Error('rejected')
+  })
+  await assert.rejects(channel.submit({ ...base, rows: [] }, { op: 'interval', seconds: 10 }, async () => {}), { message: 'rejected' })
+  assert.deepEqual(asked, ['interval'])
+})
+
 test('a change ends with its session, and a next one with the same number does not finish it', async () => {
   const keys: Keys = { epoch: 1, back: false }
   const sent: unknown[] = []

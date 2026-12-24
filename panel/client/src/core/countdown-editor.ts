@@ -145,10 +145,11 @@ export function countdownChannel(keys: Keys, request: Request) {
     pending = true
     try {
       await exchange({ ...change, revision: before.revision })
-      // Accepted means requested. Only a reading proves it, and only those may repeat. Never replay a write on timeout.
+      // Accepted means requested. Only a reading proves it, and only those may repeat. Never replay a write on
+      // timeout. A reading that fails, as when another display has its turn, says nothing about the change.
       for (let attempt = 0; attempt < 3; attempt++) {
         if (attempt) await pause()
-        const model = await read()
+        const model = await read().catch(() => before)
         const result = observed(before, model, change)
         if (result) return { model, result }
       }
@@ -160,10 +161,12 @@ export function countdownChannel(keys: Keys, request: Request) {
   return { read, submit }
 }
 
+export const REFUSED = 'Change refused. Check the text and settings.'
+
 /** Every failure of the channel is an Error with one word. */
 export function failure({ message: code }: Error): string {
   if (code === 'conflict') return 'Another change arrived. Reload before editing again.'
   if (code === 'busy') return 'A change is in progress. Reload to check it.'
-  if (code === 'rejected') return 'Change refused. Check the text and settings.'
+  if (code === 'rejected') return REFUSED
   return 'Change not confirmed. Reload to check before making another change.'
 }

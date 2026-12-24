@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import {
-    changed, cleanDraft, failure, LINE_LIMIT, newDraft, observed, previewText, PROMPT_LIMIT, sliders, validDraft,
+    changed, cleanDraft, failure, LINE_LIMIT, newDraft, observed, previewText, PROMPT_LIMIT, REFUSED, sliders, validDraft,
     type Change, type CountdownStyle, type Draft, type EditorChannel, type EditorRow, type Observation, type Settings,
   } from '../core/countdown-editor.ts'
   import Icon from '../shell/Icon.svelte'
@@ -82,7 +82,7 @@
       if (result) finish(change, { model: next, result })
       else {
         if (current?.locked) list()
-        if (take(next)) notice = current?.generating ? 'Generating image…' : change ? 'Change not confirmed. Check it, then try again.' : ''
+        if (take(next)) notice = current?.generating ? 'Generating image…' : change ? 'Change not confirmed. Check it, then try again.' : notice === REFUSED ? notice : ''
       }
     })
   })
@@ -167,8 +167,9 @@
       finish(change, await channel.submit(model, change, () => new Promise(resolve => setTimeout(resolve, 1050))))
     } catch (error) {
       notice = failure(error as Error)
-      // Preserve the draft, but require a fresh read after an ambiguous outcome.
-      blocked = (error as Error).message !== 'rejected'
+      // Preserve the draft, but require a fresh read after an ambiguous outcome. A refusal leaves nothing to find out.
+      blocked = notice !== REFUSED
+      if (!blocked) unsure = undefined
     }
     busy = false
   }

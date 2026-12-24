@@ -744,7 +744,8 @@ a viewer loses the draft with the form. The shared part is in `core/first-read.t
 - `within(keys, request)` gives an answer only for as long as its session is there. After that
   neither the answer nor a failure comes, so nothing old can touch the form.
 - `FirstRead` asks in each session. What it reads never replaces a draft. It tells what became
-  of a change whose answer was lost, and nothing is sent a second time without a tap:
+  of a change whose answer was lost, and nothing is sent a second time without a tap. A change
+  that was refused is not among those: its message stays with the draft.
   - A countdown keeps its key when the gateway starts again, so `observed` compares the rows.
     Its revision does not last, so a request that comes late from an old session is refused.
   - Lunch compares the list and the selection. A place in another list is another school.
