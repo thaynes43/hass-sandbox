@@ -166,6 +166,25 @@ async def test_cold_guest_and_spectator_never_gain_settings_or_commands() -> Non
 
 
 @async_test
+async def test_a_draft_is_checked_only_for_a_display_that_may_save_it() -> None:
+    async with PhotoRig() as rig:
+        _, epoch, _ = await rig.home()
+        original = json.loads((await call(rig, "GET", headers(epoch))).body)
+        ask = {"op": "check", "revision": original["revision"], "config": _config() | {"num_photos": 40}}
+        assert json.loads((await post(rig, epoch, ask)).body) == original
+        rig.ha.push_raw_event({"c": {FETCHER: {"+": {"a": {"num_photos": 40}}}}})
+        await rig.clock.advance(0)
+        reply = json.loads((await post(rig, epoch, ask)).body)
+        assert reply["draft"] == "made"
+        # The settings are in the answer, so nobody else gets one.
+        _, spectator_epoch, _ = await rig.home(READER)
+        refused(await post(rig, spectator_epoch, ask, READER), 403)
+        refused(await post(rig, epoch, ask, STRANGER), 403)
+        refused(await post(rig, epoch + 1, ask), 403)
+        assert rig.ha.service_calls == []
+
+
+@async_test
 async def test_good_read_is_complete_without_paths_upstream_ids_or_public_home_leakage() -> None:
     async with PhotoRig() as rig:
         client, epoch, snapshot = await rig.home()

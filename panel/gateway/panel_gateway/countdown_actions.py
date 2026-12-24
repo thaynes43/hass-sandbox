@@ -17,7 +17,7 @@ from typing import Any, Protocol
 from panel_gateway.art_reference import art_revision, countdown_art
 from panel_gateway.countdown_rows import published_target
 from panel_gateway.countdown_style import SLIDERS, countdown_style, integer
-from panel_gateway.photo_reference import REVISION, photo_revision
+from panel_gateway.photo_reference import REVISION, lasting_key, photo_revision
 from panel_gateway.summaries import family_text
 
 _SENSOR = "sensor.countdown_status"
@@ -175,7 +175,7 @@ def _snapshot(ctx: CardContext) -> _Snapshot:
         # A locked row stays visible. It can be deleted, which needs none of its text, and nothing else.
         draft, locked = _saved(item)
         art = art_revision(countdown_art(item)) if item.get("image_url") == f"/local/countdown/images/{uid}.png" else None
-        key = photo_revision("countdown-row:" + uid)
+        key = lasting_key("countdown-row:" + uid)
         ids[key] = uid
         rows.append({
             **({"locked": locked} if locked else {}),
@@ -183,7 +183,8 @@ def _snapshot(ctx: CardContext) -> _Snapshot:
             "expired": item.get("countdown_text") == "",
         })
     # Rotation and minute ticks do not invalidate a draft. Editing, deleting,
-    # reordering, expiration or image changes do.
+    # reordering, expiration or image changes do. So does a gateway that starts again:
+    # what was sent to the one before it is never carried out late.
     model: dict[str, Any] = {"seconds": seconds, "rows": rows, "canAdd": len(entries) < _MAX_ROWS}
     model["revision"] = photo_revision("countdown-edit:" + json.dumps(model, sort_keys=True))
     for row, text in zip(rows, remaining, strict=True):

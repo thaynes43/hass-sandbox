@@ -7,7 +7,7 @@ import type { Readable } from './store.ts'
  */
 export type Waiting = '' | 'late' | 'lost' | 'no'
 
-/** The gateway's answers to a display that may not, and for a card it does not have. Asking again changes neither. */
+/** The gateway's answers to a display that may not, and for a card it does not have. */
 const NO: readonly unknown[] = [403, 404, 422]
 
 /**
@@ -18,8 +18,10 @@ const NO: readonly unknown[] = [403, 404, 422]
  *
  * `read` fails with an Error. Its `cause` is the status of the gateway's answer, if there was one.
  * `back`: the connection has just returned, so nobody has touched anything and the read can wait a moment.
+ * `had`: an earlier session had its answer. A clear no ends the asking, but not then: the sheet still holds what it got,
+ * and maybe a draft, so that is said and asked again like any other failure.
  */
-export function firstRead(read: () => Promise<unknown>, tell: (waiting: Waiting) => void, back = false) {
+export function firstRead(read: () => Promise<unknown>, tell: (waiting: Waiting) => void, back = false, had = false) {
   let waiting: Waiting = ''
   let busy = false
   let done = false
@@ -42,7 +44,7 @@ export function firstRead(read: () => Promise<unknown>, tell: (waiting: Waiting)
     const error = await read().then(() => null, (cause: Error) => cause)
     clearTimeout(late)
     busy = false
-    if (error && !NO.includes(error.cause)) {
+    if (error && (had || !NO.includes(error.cause))) {
       say('lost')
       later(wait)
       wait = Math.min(wait * 2 + 1000, 29_000)
@@ -75,6 +77,23 @@ export interface Keys {
   readonly epoch: number
   /** The sheet was open before this session. */
   readonly back: boolean
+  /** The first read was answered, in this session or in one before it. A display that only looks forgets that. */
+  had?: boolean
+  /** The session has ended, or the sheet is closed. Read it together with the state of the link, which tells of it. */
+  over?: true
+}
+
+/**
+ * An answer, for as long as its session is there. After that nothing comes any more, neither the answer nor a failure,
+ * and what waited for it ends there: a session that is over is refused everything. The first read of the next one
+ * tells what became of a change.
+ */
+export async function within<T>(keys: Keys | undefined, answer: Promise<T>): Promise<T> {
+  try {
+    return await answer
+  } finally {
+    if (!keys || keys.over) await new Promise(() => {})
+  }
 }
 
 /**
@@ -92,22 +111,24 @@ export function sheetKeys(link: Readable<ReadOnlySessionState | SessionState>, c
   return {
     subscribe(run) {
       let keys: Keys | undefined
-      let away = true
       let opening = true
       const stop = link.subscribe(state => {
         const last = keys
         const { epoch } = state
-        if (state.phase !== 'live' || !state.available || state.stale || state.denied || epoch === null
-          || state.viewId !== 'home' || state.requestedViewId !== 'home') away = true
-        else {
+        const gone = state.phase !== 'live' || !state.available || state.stale || state.denied || epoch === null
+          || state.viewId !== 'home' || state.requestedViewId !== 'home'
+        if (!gone) {
           if (!('grants' in state && state.grants?.length && (!card || state.cards?.includes(card)))) keys = undefined
-          else if (away || keys?.epoch !== epoch) keys = { epoch, back: !opening }
-          away = false
+          else if (keys?.epoch !== epoch || keys.over) keys = { epoch, back: !opening, had: keys?.had }
         }
+        if (last && (gone || keys !== last)) last.over = true
         if (opening || keys !== last) run(keys)
       })
       opening = false
-      return stop
+      return () => {
+        if (keys) keys.over = true
+        stop()
+      }
     },
   }
 }

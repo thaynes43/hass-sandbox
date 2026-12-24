@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import type { Keys } from '../core/first-read.ts'
+  import { within, type Keys } from '../core/first-read.ts'
   import {
     lunchChoice, lunchMonth, lunchMonthLabel, lunchWeek, type LunchAccess, type LunchIntent,
   } from '../core/school-view.ts'
@@ -22,9 +22,12 @@
   let feedback = $state.raw('')
   let indices = $state.raw<number[]>([])
   // Only a display with controls is given a request. The viewer build leaves the settings out.
-  const controls = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' ? request && access : undefined)
-  const choices = $derived(controls?.choices)
+  // Between two connections they hold their place, and so do the schools that someone is choosing.
+  const choices = $derived(access?.choices)
   const busy = $derived(pending === 'save' || pending === 'settings')
+  // Whether the gateway has answered on this connection. Until then nothing can be sent.
+  let fresh = $derived((void keys, false))
+  const paused = $derived(!request || !fresh)
   const changed = $derived(choices?.some((choice, index) => choice.selected !== indices.includes(index)))
   const selected = $derived(menus.schools.filter((item) => !item.other))
   const current = $derived(choices?.filter(choice => choice.selected).length === selected.length &&
@@ -42,7 +45,7 @@
 
   const school = $derived(menus.schools.find((item) => item.title === tab))
   const week = $derived(lunchWeek(menus, now, page))
-  const publication = $derived(school?.status === 'normal' ? published(controls, school.title) : undefined)
+  const publication = $derived(school?.status === 'normal' ? published(access, school.title) : undefined)
   const month = $derived(school && lunchMonth(menus, school, now, pickedMonth, pickedDate, publication?.month))
   const stale = $derived(selected.filter((item) => item.status === 'stale').map((item) => item.title))
   const missing = $derived(selected.filter((item) => item.status === 'unavailable').map((item) => item.title))
@@ -53,28 +56,44 @@
   let previousMenus = untrack(() => menus)
   let previousKeys = untrack(() => keys)
   $effect(() => {
-    const fresh = keys !== previousKeys
-    if (!fresh && menus === previousMenus) return
+    const other = keys !== previousKeys
+    if (!other && menus === previousMenus) return
     previousMenus = menus
     previousKeys = keys
     untrack(() => {
-      if (fresh) {
-        // What was open belongs to the connection that is over. That a change was lost with it still has to be read.
+      if (other) {
+        // What was asked belongs to the connection that is over. That a change was lost with it still has to be read.
+        // A display that only looks now loses the choice, too.
         feedback = unconfirmed(pending) || feedback
-        access = undefined
+        if (!keys) access = undefined
         pending = ''
-      } else if (access && !choices) void run({ op: 'read' })
+      } else if (fresh && !choices) void run({ op: 'read' })
     })
   })
 
   const unconfirmed = (op: string) => op === 'save' ? 'Could not confirm your school selection.' :
     op === 'month' ? 'Could not confirm the new menu.' : ''
-  const REOPEN = ' Reopen Lunch to check.'
-  /** Without `access` FirstRead asks, until the gateway says what this display may change. */
+  /** FirstRead asks, until the gateway says what this display may change. A choice that is being made goes on. */
   async function read() {
-    const lost = await run({ op: 'read' }, feedback.replace(REOPEN, ''))
-    if (lost) throw lost
+    const next = choices && await within(keys, request!({ op: 'settings' }))
+    // Meanwhile somebody may have gone on to a menu.
+    if (next && choices) {
+      const told = JSON.stringify(next.choices)
+      if (!changed || told === JSON.stringify(choices.map((choice, index) => ({ ...choice, selected: indices.includes(index) })))) {
+        feedback = feedback && 'Schools saved.'
+        indices = chosen(next.choices)
+        access = next
+      } else if (told === JSON.stringify(choices)) access = next
+      // Otherwise somebody else has changed the schools. The choice made here is not put on top of that: it keeps its
+      // old revision, which the gateway refuses.
+    } else {
+      const lost = await run({ op: 'read' }, feedback)
+      if (lost) throw lost
+    }
+    fresh = true
   }
+
+  const chosen = (from: LunchAccess['choices']) => from!.flatMap((choice, index) => choice.selected ? [index] : [])
 
   function published(from: LunchAccess | undefined, title?: string) {
     return from?.months.find(item => item.title === title)
@@ -83,19 +102,17 @@
   /** Ends with the reason when a read failed or could not be sent. */
   async function run(intent: LunchIntent, text = ''): Promise<Error | undefined> {
     if (import.meta.env.VITE_PANEL_CONTROLS !== '1' || !request || pending) return new Error('unavailable')
-    const own = keys
     pending = intent.op
     feedback = text
     if (intent.op === 'month') sent = { school: intent.school, month: published(access, intent.school)?.month }
     try {
       for (let ask: LunchIntent | undefined = intent; ask;) {
-        const result: LunchAccess = await request(ask)
-        if (own !== keys) return
+        const result: LunchAccess = await within(keys, request(ask))
         const editor = busy
         // The gateway builds the answer from what it has checked, so only its shape is looked at.
         if (!result?.months || (editor && !result.choices)) throw new Error()
         if (editor) {
-          indices = result.choices!.flatMap((choice, index) => choice.selected ? [index] : [])
+          indices = chosen(result.choices)
           tab = ''
           if (intent.op === 'save') feedback = 'Schools saved.'
         } else {
@@ -113,7 +130,6 @@
       }
       pending = ''
     } catch (error) {
-      if (own !== keys) return
       pending = ''
       // Only a refused read takes the controls away. A slow or lost answer does not.
       if (intent.op !== 'read') {
@@ -121,6 +137,7 @@
         return run({ op: 'read' }, feedback)
       }
       access = undefined
+      fresh = false
       return error as Error
     }
   }
@@ -178,9 +195,9 @@
     <button type="button" class="chip" class:tint={school === item} aria-pressed={school === item}
       disabled={busy} onclick={() => open(item.title)}>{item.title}</button>
   {/each}
-  {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && controls}
+  {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && access}
     <button type="button" class="chip" class:tint={!!choices} aria-pressed={!!choices} data-testid="lunch-settings-{key}"
-      disabled={!!pending} onclick={() => { if (!choices || !current) void run({ op: 'settings' }) }}>Settings</button>
+      disabled={!!pending || paused} onclick={() => { if (!choices || !current) void run({ op: 'settings' }) }}>Settings</button>
   {/if}
   {#if !school && !choices}
     <div class="lunch-more">
@@ -194,12 +211,10 @@
   <p role="status">{feedback || (pending === 'month' ? 'Loading menu…' : pending === 'save' ? 'Saving schools…' : 'Loading schools…')}</p>
 {/if}
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1'}
-  {#key keys}
-    {#if keys && !access}<FirstRead what="lunch settings" {read} back={keys.back} refused={() => { if (feedback) feedback += REOPEN }} />{/if}
-  {/key}
+  {#if !fresh}<FirstRead what="lunch settings" {read} {keys} />{/if}
 {/if}
 
-{#if import.meta.env.VITE_PANEL_CONTROLS === '1' && controls && choices}
+{#if import.meta.env.VITE_PANEL_CONTROLS === '1' && access && choices}
   <fieldset class="lunch-settings" disabled={!!pending || !current} data-unsaved={changed ? '' : undefined}>
     <legend>Schools</legend>
     <p>Choose at least one school. Saving changes the lunch menus on all displays.</p>
@@ -211,10 +226,10 @@
         {choice.title}
       </label>
     {/each}
-    <button type="button" class="chip tint" disabled={!changed || !indices.length} data-testid="lunch-save-{key}"
-      onclick={() => run({ op: 'save', revision: controls.revision, indices })}>Save schools</button>
+    <button type="button" class="chip tint" disabled={paused || !changed || !indices.length} data-testid="lunch-save-{key}"
+      onclick={() => run({ op: 'save', revision: access!.revision, indices })}>Save schools</button>
   </fieldset>
-  {#if !current && !pending}<p role="status">The school list changed. Tap Settings to see the latest selection.</p>{/if}
+  {#if !current && !pending && !paused}<p role="status">The school list changed. Tap Settings to see the latest selection.</p>{/if}
 {:else if !school}
   <div class="lunch-week" role="table" aria-label="{label}, Monday to Friday" data-testid="lunch-week-{key}" data-target={week.target}>
     <div class="lunch-line lunch-head" role="row">
@@ -246,14 +261,14 @@
     <p class="school-heading" aria-live="polite" data-testid="lunch-month-{key}" data-month={month.month}>{month.label}</p>
     <button type="button" class="chip" data-testid="lunch-next-{key}" aria-label="Next month"
       disabled={!month.next || loading} onclick={() => browse(month.next)}>›</button>
-    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && controls && publication && (publication.previous || publication.next)}
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && access && publication && (publication.previous || publication.next)}
       <div class="lunch-more" role="group" aria-label="Load another published menu">
         <span>Load a menu for all displays</span>
         {#each ['previous', 'next'] as direction (direction)}
           {@const previous = direction === 'previous'}
           <button type="button" class="chip" data-testid="lunch-load-{direction}-{key}"
-            disabled={!!pending || !(previous ? publication.previous : publication.next)}
-            onclick={() => run({ op: 'month', revision: controls.revision, school: school.title, direction: previous ? 'previous' : 'next' })}>
+            disabled={!!pending || paused || !(previous ? publication.previous : publication.next)}
+            onclick={() => run({ op: 'month', revision: access!.revision, school: school.title, direction: previous ? 'previous' : 'next' })}>
             {previous ? 'Before' : 'After'} {lunchMonthLabel(publication.month)}
           </button>
         {/each}

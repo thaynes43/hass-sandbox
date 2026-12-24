@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte'
   import { cardRequest, link } from '../core/card-actions.ts'
-  import { sheetKeys } from '../core/first-read.ts'
+  import { sheetKeys, within } from '../core/first-read.ts'
   import { ago, daysLeft, failure, listMark, movieRequests, showDay, titleOf, withExtra, type MovieExtra, type MovieLists, type MovieTitle, type Write } from '../core/movie-actions.ts'
   import { chosenTitle, isPicked, movieMeta, pickOf, titleFacts, type MoviePick } from '../core/movie-title.ts'
   import { movieShelves, type MovieEntry, type MovieRow } from '../core/movie-view.ts'
@@ -91,15 +91,11 @@
 
   // Until the lists are here the sheet only shows titles, and FirstRead asks for them.
   async function read() {
-    const own = requests
     try {
-      const next = await own?.read()
-      if (next && own === requests) held = next
+      held = await within($keys, requests!.read()) ?? held
     } catch (error) {
-      if (own === requests) {
-        held = null
-        missing = failure(error, 'detail')
-      }
+      held = null
+      missing = failure(error, 'detail')
       throw error
     }
   }
@@ -359,11 +355,7 @@
   </div>
 
   <!-- A write result stays visible even when the lists cannot be read after it. -->
-  {#if interactive}
-    {#key $keys}
-      {#if $keys && !held}<FirstRead what="movie buttons" {read} back={$keys.back} />{/if}
-    {/key}
-  {/if}
+  {#if interactive && !held}<FirstRead what="movie buttons" {read} keys={$keys} />{/if}
   {#if interactive && (held || note)}
     <div class="row footer" data-testid="movie-tools">
       <span class="grow muted" role="status">{pending ? 'Sending…' : note || ago(held?.updated, now)}</span>

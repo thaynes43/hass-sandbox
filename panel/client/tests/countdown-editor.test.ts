@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { changed, cleanDraft, countdownChannel, newDraft, observed, previewText, validDraft } from '../src/core/countdown-editor.ts'
+import {
+  changed, cleanDraft, countdownChannel, newDraft, observed, previewText, validDraft, type Change, type EditorRow, type Settings,
+} from '../src/core/countdown-editor.ts'
+import type { Keys } from '../src/core/first-read.ts'
 
 function countdown(prompt: string) {
   return {
@@ -17,7 +20,7 @@ test('read and edit preserve all 16384 prompt units, including line breaks and o
   const initial = countdown(prompt)
   const next = { ...initial, draft: { ...initial.draft, title: 'Lunch' } }
   let sent: unknown
-  const channel = countdownChannel(1, () => 1, async (_, __, body) => {
+  const channel = countdownChannel({ epoch: 1, back: false }, async (_, __, body) => {
     if (body.op === 'read') return sent
       ? { ...base, revision: 'c'.repeat(24), rows: [next] }
       : { ...base, rows: [initial] }
@@ -58,7 +61,7 @@ test('a person may write anything up to what one request may carry', () => {
 
 test('a saved row without a date opens, and only saving it needs one', async () => {
   const saved = countdown('Meadow')
-  const [row] = (await countdownChannel(1, () => 1, async () => ({ ...base, rows: [{ ...saved, draft: { ...saved.draft, target: '' } }] })).read()).rows
+  const [row] = (await countdownChannel({ epoch: 1, back: false }, async () => ({ ...base, rows: [{ ...saved, draft: { ...saved.draft, target: '' } }] })).read()).rows
   assert.equal(row.draft.target, '')
   assert.ok(!validDraft(row.draft))
   assert.ok(validDraft({ ...row.draft, target: '2028-02-29T12:00' }))
@@ -68,7 +71,7 @@ test('a saved row without a date opens, and only saving it needs one', async () 
 test('a locked row says why, cannot confirm an edit to empty text, and its deletion is confirmed as any other', async () => {
   const locked = { ...countdown(''), locked: 'Too long to edit here' }
   const other = { ...countdown(prompt), key: 'd'.repeat(24) }
-  const channel = countdownChannel(1, () => 1, async () => ({ ...base, rows: [locked, other] }))
+  const channel = countdownChannel({ epoch: 1, back: false }, async () => ({ ...base, rows: [locked, other] }))
   const after = await channel.read()
   assert.deepEqual(after.rows.map(row => row.locked), ['Too long to edit here', undefined])
   const before = { ...base, revision: 'c'.repeat(24), rows: [countdown('Earlier'), other] }
@@ -76,4 +79,80 @@ test('a locked row says why, cannot confirm an edit to empty text, and its delet
   const gone = { ...after, revision: 'e'.repeat(24), rows: [other] }
   assert.equal(observed(after, gone, { op: 'delete', key: locked.key, confirm: true }), 'saved')
   assert.equal(observed(after, { ...gone, rows: [locked, other] }, { op: 'delete', key: locked.key, confirm: true }), undefined)
+})
+
+test('after a lost link the first reading tells whether a change was made', () => {
+  const some = (n: number): EditorRow => ({
+    key: String(n).repeat(24), remaining: '', expired: false, generating: false, art: null,
+    draft: { ...newDraft(), title: `Trip ${n}`, target: '2031-06-12T18:15' },
+  })
+  const [one, two] = [some(1), some(2)]
+  // The gateway may have started again meanwhile: the rows keep their keys, and the revision is another one.
+  const at = (rows: EditorRow[], revision = 'b', seconds = 30): Settings => ({ revision: revision.repeat(24), seconds, canAdd: true, rows })
+  const draft = { ...one.draft, title: 'Longer trip' }
+  const [edit, add, remove, interval]: Change[] = [
+    { op: 'edit', key: one.key, draft }, { op: 'add', draft, generate: false }, { op: 'delete', key: one.key, confirm: true }, { op: 'interval', seconds: 45 },
+  ]
+  for (const [change, next] of [
+    [edit, at([{ ...one, draft }, two])], [add, at([one, two, { ...some(3), draft }])], [remove, at([two])], [interval, at([one, two], 'b', 45)],
+  ] as const) {
+    assert.equal(observed(at([one, two], 'a'), next, change), 'saved', change.op)
+    assert.equal(observed(at([one, two], 'a'), at([one, two]), change), undefined, `${change.op}: nothing has changed`)
+  }
+  // Somebody else's change is not taken for it, and a twin that was there before does not prove an add.
+  const other = { ...one, draft: { ...one.draft, title: 'Not that' } }
+  assert.equal(observed(at([one, two], 'a'), at([one]), remove), undefined, 'another row was removed')
+  for (const change of [edit, remove]) assert.equal(observed(at([one, two], 'a'), at([other, two]), change), undefined, change.op)
+  assert.equal(observed(at([{ ...one, draft }, two], 'a'), at([{ ...one, draft }, two]), add), undefined)
+})
+
+test('a reading that fails after an accepted change is tried again, and is never taken for a refusal', async () => {
+  // Another display has its turn (429), or the reading is refused (422): neither says anything about the change.
+  const after = async (...failures: string[]) => {
+    const asked: unknown[] = []
+    const channel = countdownChannel({ epoch: 1, back: false }, async (_, __, { op }) => {
+      asked.push(op)
+      if (op !== 'read') return { requested: true }
+      const failure = failures.shift()
+      if (failure) throw new Error(failure)
+      return { ...base, revision: 'c'.repeat(24), seconds: 10, rows: [] }
+    })
+    const told = await channel.submit({ ...base, rows: [] }, { op: 'interval', seconds: 10 }, async () => {})
+      .then(({ result }) => result, (error: Error) => error.message)
+    return [told, ...asked]
+  }
+  assert.deepEqual(await after('busy', 'rejected'), ['saved', 'interval', 'read', 'read', 'read'])
+  assert.deepEqual(await after('rejected', 'rejected', 'rejected'), ['unconfirmed', 'interval', 'read', 'read', 'read'])
+})
+
+test('a refused change is not followed by a reading', async () => {
+  const asked: unknown[] = []
+  const channel = countdownChannel({ epoch: 1, back: false }, async (_, __, { op }) => {
+    asked.push(op)
+    throw new Error('rejected')
+  })
+  await assert.rejects(channel.submit({ ...base, rows: [] }, { op: 'interval', seconds: 10 }, async () => {}), { message: 'rejected' })
+  assert.deepEqual(asked, ['interval'])
+})
+
+test('a change ends with its session, and a next one with the same number does not finish it', async () => {
+  const keys: Keys = { epoch: 1, back: false }
+  const sent: unknown[] = []
+  const channel = countdownChannel(keys, async (_, epoch, { op }) => {
+    sent.push([epoch, op])
+    // As `cardRequest` does with the number of the session that is there now.
+    if (epoch !== 1) throw new Error('unavailable')
+    return op === 'read' ? { ...base, rows: [] } : { requested: true }
+  })
+  let heard: unknown = 'nothing'
+  let on: () => void = () => {}
+  void channel.submit({ ...base, rows: [] }, { op: 'interval', seconds: 10 }, () => new Promise(done => { on = done }))
+    .then(value => { heard = value }, (error: unknown) => { heard = error })
+  await new Promise(setImmediate)
+  assert.deepEqual(sent, [[1, 'interval'], [1, 'read']], 'it waits before it reads again')
+  keys.over = true
+  on()
+  await new Promise(setImmediate)
+  assert.deepEqual(sent.slice(2), [[NaN, 'read']], 'which no session accepts')
+  assert.equal(heard, 'nothing')
 })

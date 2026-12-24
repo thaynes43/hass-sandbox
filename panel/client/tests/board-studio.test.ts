@@ -9,7 +9,7 @@ import { layoutText } from '../src/core/board-text.ts'
 
 const TAPS = [
   ['BoardStudio.svelte', 'text', "''"], ['BoardStudio.svelte', 'forms', '{}'],
-  ['BoardStudio.svelte', 'picked', ''], ['BoardLibrary.svelte', 'list', ''],
+  ['BoardStudio.svelte', 'art', 'BLANK'], ['BoardStudio.svelte', 'picked', ''], ['BoardLibrary.svelte', 'list', ''],
   ['BoardStudio.svelte', 'values', 'new Map()'], ['BoardStudio.svelte', 'every', '5'], ['BoardStudio.svelte', 'rows', ''],
 ] as const
 const taps = globalThis as { boardTaps?: Record<string, unknown> }
@@ -54,6 +54,23 @@ test('nothing can be sent until there is something to preview', () => {
   assert.doesNotMatch(button(draw('ai', {}, { art }), 'Send to board') ?? 'disabled', /disabled/)
   assert.match(button(draw('ai', {}, { art }, true), 'Send to board') ?? '', / disabled/)
   assert.match(draw('ai', {}, { art: { ...art, frame: null } }), /could not be drawn/)
+})
+
+test('words, a drawing and an open form are marked as not saved, on every tab, and nothing else is', () => {
+  const marked = (tab: string) => / data-testid="board-studio"[^>]* data-unsaved=""/.test(draw(tab))
+  const form = { name: '', by: 'Ada', rating: 5 }
+  try {
+    for (const [state, expected] of [
+      [{}, false], [{ text: 'Copied from the library' }, true], [{ art: 'r'.padEnd(132) }, true], [{ art: ' '.repeat(132) }, false],
+      // Only a creator and stars were tapped, and then it was saved.
+      [{ forms: { art: { ...form, open: {} } } }, true], [{ forms: { art: { ...form, open: undefined } } }, false],
+    ] as const) {
+      taps.boardTaps = state
+      for (const tab of ['message', 'art', 'library', 'schedule', '']) assert.equal(marked(tab), expected, `${tab} ${JSON.stringify(state)}`)
+    }
+  } finally {
+    delete taps.boardTaps
+  }
 })
 
 test('until a new session has answered everything stays in its place and nothing can be sent', () => {

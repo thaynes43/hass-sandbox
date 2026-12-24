@@ -302,18 +302,19 @@ async function assertPhotoReadings(display) {
 
 async function readOnlyPhotos(display, status) {
   const pattern = '**/assets/photo-settings'
-  // The fixture has no editor opt-in (real 404). Simulate the spectator denial
-  // of an enabled gateway on the second browser only.
-  if (status === 403) {
-    await display.page.route(pattern, route => route.fulfill({ status, body: '' }), { times: 1 })
-  }
-  const [response] = await Promise.all([
-    display.page.waitForResponse(pattern),
-    display.id('group-photos').getByTitle('Photo settings').tap(),
-  ])
-  assert.equal(response.request().method(), 'GET')
-  assert.equal(response.status(), status)
+  const asked = []
+  const count = response => { if (response.url().endsWith('/assets/photo-settings')) asked.push([response.request().method(), response.status()]) }
+  // The fixture has no editor opt-in (real 404). Simulate the denial of an enabled gateway.
+  if (status === 403) await display.page.route(pattern, route => route.fulfill({ status, body: '' }))
+  display.page.on('response', count)
+  await display.id('group-photos').getByTitle('Photo settings').tap()
   await assertPhotoReadings(display)
+  // A clear no is not asked for again, which would come after two to three seconds.
+  if (status === 403) await display.page.waitForTimeout(3200)
+  assert.deepEqual(asked, status ? [['GET', status]] : [])
+  assert.equal(await display.id('first-read').count(), 0)
+  display.page.off('response', count)
+  await display.page.unroute(pattern)
   await closeDetail(display)
 }
 
@@ -331,12 +332,13 @@ async function photoEditor(wall) {
     },
   }
   const requests = [], posts = []
+  let down = true
   const intercept = async route => {
     const request = route.request()
     requests.push({ method: request.method(), epoch: request.headers()['x-panel-epoch'] })
     if (request.method() === 'GET') {
       if (posts.length) await new Promise(resolve => setTimeout(resolve, 300))
-      await route.fulfill(requests.length === 1
+      await route.fulfill(down
         ? { status: 503, headers: { 'Cache-Control': 'no-store' }, body: '' }
         : { status: 200, contentType: 'application/json', headers: { 'Cache-Control': 'no-store' }, body: JSON.stringify(synthetic) })
     } else if (request.method() === 'POST') {
@@ -352,10 +354,9 @@ async function photoEditor(wall) {
     await wall.id('group-photos').getByTitle('Photo settings').tap()
     const detail = wall.id('detail')
     const unavailable = 'Photo settings are unavailable.'
-    await detail.getByText(unavailable, { exact: true }).waitFor()
+    await detail.getByText(unavailable + ' The panel tries again by itself.', { exact: true }).waitFor()
     await assertPhotoReadings(wall)
-    assert.equal(requests.length, 1, 'the failed settings read waits for an explicit retry')
-    await detail.getByRole('button', { name: 'Reload', exact: true }).tap()
+    down = false
     const editor = wall.id('photo-settings')
     await editor.getByText('Last fetch: 12 photos', { exact: true }).waitFor()
     await editor.getByTestId('photo-edit-0').tap()
@@ -363,7 +364,7 @@ async function photoEditor(wall) {
     const name = editor.getByLabel('Filter name', { exact: true })
     await name.fill('Synthetic renamed')
     await editor.getByRole('button', { name: 'Save changes', exact: true }).tap()
-    await editor.getByText(unavailable, { exact: true }).waitFor()
+    await editor.getByText(unavailable + ' Reload to check the frame.', { exact: true }).waitFor()
     assert.equal(await name.inputValue(), 'Synthetic renamed', 'a failed save must retain the unsaved draft')
     await editor.getByRole('button', { name: 'Save changes', exact: true }).tap()
     await editor.getByText('Settings changed elsewhere. Reload before saving.', { exact: true }).waitFor()
@@ -373,7 +374,9 @@ async function photoEditor(wall) {
     const expected = { ...synthetic.config, filters: [{ ...synthetic.config.filters[0], name: 'Synthetic renamed' }] }
     assert.deepEqual(posts, [1, 2, 3].map(() => ({ op: 'save', revision: synthetic.revision, config: expected })))
     assert.ok(posts.every(body => body.config.download_quality === 'original' && body.config.filters[0].rating === 4), 'saving must preserve hidden quality and rating')
-    assert.deepEqual(requests, ['GET', 'GET', 'POST', 'POST', 'POST'].map(method => ({ method, epoch: String(wall.observed.current().epoch) })))
+    const epoch = String(wall.observed.current().epoch)
+    assert.ok(requests.length >= 5, 'the first read failed, and was repeated')
+    assert.deepEqual(requests, requests.map((_, at) => ({ method: at < requests.length - 3 ? 'GET' : 'POST', epoch })), 'changes are not')
     await wall.page.locator('main > .scrim').tap({ position: { x: 8, y: 8 } })
     await editor.waitFor({ state: 'detached' })
     await wall.id('detail').waitFor({ state: 'detached' })
@@ -549,7 +552,8 @@ async function home(browser, fixture, send) {
       await display.page.waitForFunction(() => [...document.querySelectorAll('[data-testid="cameras"] img')].some(image => image.complete && image.naturalWidth > 0))
       await closeDetail(display)
     }
-    await readOnlyPhotos(spectator, 403)
+    await readOnlyPhotos(spectator)
+    await readOnlyPhotos(wall, 403)
     await readOnlyPhotos(wall, 404)
     await photoEditor(wall)
     await photoPlayback(wall, spectator, send)

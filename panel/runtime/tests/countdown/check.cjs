@@ -187,7 +187,12 @@ async function words(browser, bundle) {
       }, [{ title, subtitle, text: '160D 2H 1M', style }, [width, height]])
       const label = JSON.stringify([width, title, titleSize, at, size, seen])
       // These are the boxes of the lines. Capitals and figures begin and end .2 em inside them, so nothing is cut here.
-      assert.ok(seen.title.out <= .05 * seen.title.font + 1.5, 'the title is whole: ' + label)
+      assert.ok(seen.title.out <= 1.5, 'the title is whole: ' + label)
+      // An accent on a capital reaches up to the top of its line.
+      assert.ok(seen.title.top > -.1, 'so are its accents: ' + label)
+      // The dots of Home are in the last 11 pixels.
+      const room = height - seen.title.top - seen.title.height
+      assert.ok(room > 11 || seen.title.top < .1, 'the title is clear of the dots, unless it fills the card: ' + label)
       assert.ok(seen.time.out <= .2 * seen.time.font, 'the time is whole: ' + label)
       const full = Math.max(13, titleSize * unit)
       if (seen.title.font < full - .1) {
@@ -196,7 +201,7 @@ async function words(browser, bundle) {
       } else if (at === undefined) assert.ok(Math.abs(seen.title.top - 14 * unit) < 1, 'without a saved place it is at the top: ' + label)
       // The wall card's own rule: the place is the middle of a block with 14 above the words and 10 below.
       const wanted = at === undefined ? 14 * unit : at / 100 * height - seen.title.height / 2 + 2 * unit
-      if (wanted > 0 && wanted + seen.title.height < height) {
+      if (wanted > 0 && wanted + seen.title.height < height - 12) {
         stayed++
         assert.ok(Math.abs(seen.title.top - wanted) < 1, 'where it fits it stays: ' + label)
       } else moved++
