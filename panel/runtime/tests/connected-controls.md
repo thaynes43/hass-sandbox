@@ -19,7 +19,9 @@ timeout 90 nice -n 19 node panel/runtime/tests/connected-controls.cjs taps
 CI runs each part as a step of its own: `rooms` on the runner of `views`, the others
 on the runner of `sheets`. Each has a server and displays of its own. `rooms` holds the
 lights, shades, thermostat, fan and media in their rooms, and the entries of Home. `home`
-uses the cards of Home and their sheets. `cards` is described below. `taps` taps twice on
+uses the cards of Home and their sheets, in two halves side by side (`HALVES`). Each half has displays
+and a server of its own, and says how long each of its scenes took. The script stops when a scene is in
+no half, or in both. `cards` is described below. `taps` taps twice on
 the line of a long list, which opens or closes. The line may not move by a pixel, and the
 list has to be in view. 80 ms apart the second tap does nothing, 520 ms apart it meets the
 same line again, and neither sends a command. It does so in a speaker's room, from the

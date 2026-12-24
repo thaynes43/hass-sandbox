@@ -1849,25 +1849,16 @@ async function schedule({ id }) {
   await id('school-detail').waitFor({ state: 'detached' })
 }
 
-async function homeCards(wall, spectator, send) {
-  await board(wall)
-  await shelves(wall)
-  await faultyBoard(wall)
-  await countdown(wall)
-  await timer(wall, spectator, send)
-  await alarm(wall, spectator, send)
-  await notices(wall)
-  await lateNotice(wall, send)
-  await movies(wall)
-  await calendar(wall)
-  const cuts = await calendarBreak(wall, spectator, send)
-  await lunch(wall, send)
-  await schedule(wall)
-  await music(wall)
-  await musicViewer(spectator)
-  await health(wall, send)
-  return cuts
+/** Everything that is done with a card of Home and its sheet. One that cuts the link of the displays says how often. */
+const homeScenes = {
+  board, shelves, faultyBoard, countdown, timer, alarm, notices,
+  lateNotice: (wall, spectator, send) => lateNotice(wall, send),
+  movies, calendar, calendarBreak,
+  lunch: (wall, spectator, send) => lunch(wall, send),
+  schedule, music,
+  musicViewer: (wall, spectator) => musicViewer(spectator),
+  health: (wall, spectator, send) => health(wall, send),
 }
 
-module.exports = { checkCard, chime, flickCloses, flickKeeps, homeCards, musicRoot, single, speaker, swipeUp }
+module.exports = { checkCard, chime, flickCloses, flickKeeps, homeScenes, musicRoot, single, speaker, swipeUp }
 if (require.main === module) throw new Error('This file checks nothing by itself. Run: node panel/runtime/tests/connected-controls.cjs home')
