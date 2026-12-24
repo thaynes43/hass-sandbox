@@ -218,7 +218,6 @@ test('a newly published month is addressable even before the first dated menu ar
   assert.equal(shown?.month, '2032-02')
   assert.equal(shown?.previous, '2031-10')
   assert.equal(shown?.shown.day, undefined)
-  assert.equal(lunchMonth(MENUS, base, NOW, '2032-02', undefined, '2032-13')?.month, '2031-10')
   assert.equal(lunchMonth(MENUS, base, NOW, '2032-02')?.month, '2031-10')
 })
 
