@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { compile } from 'svelte/compiler'
 import type { UserConfig } from 'vite'
-import config, { callsToLeaveOut, chunkGroups, componentScope, onlyHydrates, usesDeepState } from '../vite.config.ts'
+import config, { callsToLeaveOut, chunkGroups, componentScope, mountOnly, onlyHydrates, usesDeepState } from '../vite.config.ts'
 
 test('the build targets chrome134 and leaves out the modulepreload polyfill it does not need', () => {
   assert.equal(typeof config, 'function')
@@ -120,6 +120,23 @@ test('the build leaves out only calls that do nothing on a page that no server r
     ['if (!mounting) return', false],
   ] as const) assert.equal(onlyHydrates(`export function act(value) { ${body} }`, 'act'), idle, body)
   assert.equal(onlyHydrates('export function other() { if (!hydrating) return }', 'act'), false)
+})
+
+test('a view keeps what a mounted page needs of its templates and nodes', () => {
+  assert.equal(mountOnly('const a = $.from_html(`<p class="</b>">a\\`</i><b> </b></p>`), b = $.from_html(`<!> <br/>`, 1), c = $.from_html(`</p>` + rest)'),
+    'const a = $.from_html(`<p class="</b>">a\\`</i><b> `), b = $.from_html(`<!> <br/>`, 1), c = $.from_html(`</p>` + rest)')
+  assert.equal(mountOnly('$.sibling($.child(p, true), 2, true); $.only_child(q, true); $.only_child(q); $.first_child(f, true); $.child(p, more); child(p, true)'),
+    '$.sibling($.child(p), 2); $.child(q); $.child(q); $.first_child(f); $.child(p, more); child(p, true)')
+  // Every view, with nothing but these two gone.
+  const root = join(import.meta.dirname, '..', 'src')
+  let ends = 0
+  for (const file of readdirSync(root, { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.svelte'))) {
+    const { code } = compile(readFileSync(join(root, file), 'utf8'), { filename: file, generate: 'client' }).js
+    const plain = (text: string) => text.replace(/(?:<\/[\w-]+>)+`(?=[,)])/g, () => { ends += 1; return '`' })
+      .replaceAll('$.only_child(', '$.child(').replace(/(\$\.(?:child|first_child|sibling)\((?:[^()]|\([^()]*\))*), true\)/g, '$1)')
+    assert.equal(plain(mountOnly(code)), plain(code), file)
+  }
+  assert.ok(ends > 300)
 })
 
 // Svelte resolves class={value} with clsx, which any one view would put into Home for all. In quotes

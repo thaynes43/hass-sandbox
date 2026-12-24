@@ -117,6 +117,35 @@ export function callsToLeaveOut(read = (file: string) => readFileSync(join(root,
   })
 }
 
+/**
+ * Shortens what the compiler writes for each element of a view: the mark that a node holds text,
+ * which Svelte asks for only when it hydrates, and the end tags that a template ends with, which
+ * the HTML parser adds by itself.
+ */
+export function mountOnly(code: string): string {
+  const cuts: { from: number; to: number; text: string }[] = []
+  function visit(node: ts.Node): void {
+    ts.forEachChild(node, visit)
+    if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return
+    const { expression: { expression: owner, name }, arguments: args } = node
+    if (!ts.isIdentifier(owner) || owner.text !== '$') return
+    const [first] = args
+    const last = args.at(-1)
+    if (['child', 'only_child', 'first_child', 'sibling'].includes(name.text)) {
+      if (args.length > 1 && last?.kind === ts.SyntaxKind.TrueKeyword) cuts.push({ from: args[args.length - 2].end, to: last.end, text: '' })
+      // They differ only while hydrating.
+      if (name.text === 'only_child') cuts.push({ from: name.end - name.text.length, to: name.end, text: 'child' })
+    }
+    if (name.text === 'from_html' && first && ts.isNoSubstitutionTemplateLiteral(first)) {
+      const [closing] = /(?:<\/[\w-]+>)*`$/.exec(code.slice(0, first.end)) ?? ['`']
+      cuts.push({ from: first.end - closing.length, to: first.end, text: '`' })
+    }
+  }
+  visit(ts.createSourceFile('component.js', code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS))
+  for (const { from, to, text } of cuts.sort((a, b) => b.from - a.from)) code = code.slice(0, from) + text + code.slice(to)
+  return code
+}
+
 // Compress Home together, then the views that open over it. A file of its own
 // for every sheet costs each one a fresh gzip window, an import list and more
 // requests on its first tap, so what is used together shares a file. Rolldown keeps
@@ -188,6 +217,8 @@ function browserRuntime(): Plugin {
           "if (value) throw new Error('This Panel build uses client-side mounting')",
         )
       }
+      // Read for this Svelte. Another version keeps what its compiler wrote until someone has checked it.
+      if (svelteVersion === '5.61.0' && id.endsWith('.svelte')) return mountOnly(code)
       if (svelteVersion === '5.61.0' && id.endsWith(`${clientRuntime}reactivity/sources.js`)) {
         // The generic setter keeps the proxy implementation alive even when
         // every component assigns scalar or replacement state. Settle the
