@@ -155,6 +155,38 @@ async def test_one_ready_tile_starts_wall_despite_failed_and_stalled_sources(enc
     feeds.assert_stopped()
 
 
+@async_test
+async def test_a_camera_that_is_still_opening_shows_its_still_and_a_lost_one_its_mark(
+    encoder: Encoder, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    feeds, asked = Feeds(), []
+
+    async def still(entity: str) -> bytes:
+        asked.append(entity)
+        if entity == CAMERAS[2]:
+            raise OSError("no still")
+        return entity[-1].encode()
+
+    monkeypatch.setattr(camera_wall, "still_tile", lambda data: data)
+    monkeypatch.setattr(camera_wall, "_OPENS", 0.6)
+    feeds.segments[CAMERAS[1]].put_nowait(None)
+    wall = camera_wall.CameraWall(feeds.source, lambda entity: entity != CAMERAS[8], still)
+    async with asyncio.timeout(5), aclosing(wall.stream(CAMERAS)) as stream:
+        first = asyncio.create_task(anext(stream))
+        while len(asked) < 8 or CAMERAS[1] not in feeds.closed:
+            await asyncio.sleep(0.01)
+        assert not first.done()  # stills alone do not start the wall: the display has them already
+        feeds.segments[CAMERAS[6]].put_nowait(b"a")
+        assert await first == b"0--345a7-"
+        feeds.segments[CAMERAS[0]].put_nowait(b"b")
+        while (tiles := await anext(stream)) != b"b--345a7-":
+            assert tiles == b"0--345a7-"
+        while (tiles := await anext(stream)) != b"b-----a--":
+            assert tiles.startswith(b"b--") and tiles[6:7] == b"a"
+    assert sorted(asked) == sorted(set(CAMERAS) - {CAMERAS[8]})
+    assert feeds.closed == feeds.opened and asyncio.all_tasks() == {asyncio.current_task()}
+
+
 def viewer(wall: camera_wall.CameraWall) -> AsyncGenerator[bytes, None]:
     return wall.stream(CAMERAS)
 

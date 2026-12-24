@@ -7,6 +7,7 @@ from io import BytesIO
 
 import av
 import pytest
+from PIL import Image
 
 from panel_gateway.camera_video import _check_media, _init_codecs
 from panel_gateway.wall_codec import (
@@ -15,6 +16,7 @@ from panel_gateway.wall_codec import (
     TILE_WIDTH,
     TileDecoder,
     WallEncoder,
+    still_tile,
 )
 
 RATE = 2 * FPS  # of the made-up camera
@@ -79,6 +81,17 @@ def test_decode_samples_by_time_and_crops_center() -> None:
             expected = 32 + (RATE * second + 2 * index) % 20 * 8
             assert (tile[0], tile[LUMA - 1]) == pytest.approx((expected, expected), abs=4)
             assert (tile[LUMA], tile[-1]) == pytest.approx((128, 128), abs=1)
+
+
+@pytest.mark.parametrize("size", [(640, 360), (480, 360), (360, 480)])
+def test_a_still_fills_its_tile_like_the_live_picture(size: tuple[int, int]) -> None:
+    out = BytesIO()
+    Image.new("RGB", size, (200, 30, 30)).save(out, "JPEG", quality=90)
+    tile = still_tile(out.getvalue())
+    assert len(tile) == SIZE
+    # Red in the video's own color range, right up to the edges.
+    for plane, want in ((tile[:LUMA], 85), (tile[LUMA : LUMA * 5 // 4], 103), (tile[LUMA * 5 // 4 :], 203)):
+        assert max(abs(value - want) for value in plane) <= 3
 
 
 def test_a_part_without_a_keyframe_needs_the_parts_before_it() -> None:

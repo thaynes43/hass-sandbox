@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
-from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
-from panel_gateway.wall_codec import FPS, TileDecoder, WallEncoder
+from panel_gateway.wall_codec import FPS, TileDecoder, WallEncoder, still_tile
 
 # Do not run codec operations on the gateway event loop. Run at most one decode
 # and one encode, even across a quick disconnect and reopen. A cancelled worker
@@ -22,6 +22,9 @@ _HOLD = 2.0
 _SPARE = 1.0
 _SILENT = 5.0  # no picture from any camera for this long ends the wall
 _COUNT = 9
+# Home Assistant needs up to seven seconds for a camera that nobody has watched. For this long its tile
+# shows a still. After that, or once an attempt has failed, it gets the mark of a lost camera.
+_OPENS = 10.0
 # A wall stays open for as long as somebody leaves it on, so a camera that drops out
 # (its stream restarts, the recorder is updated) has to come back without a new wall.
 _RETRY = (5.0, 10.0, 20.0, 30.0)
@@ -37,11 +40,13 @@ class _Tile:
     frames: deque[tuple[float, bytes]] = field(default_factory=deque)
     shift: float = 0  # from the camera's clock to ours
     tried: bool = False  # one attempt has ended
+    still: bytes | None = None  # until the first live picture
 
     def add(self, frames: list[tuple[float, bytes]], now: float, *, fresh: bool) -> None:
         """Pictures play at their own speed: the first of a piece follows the last of the one before."""
         if not frames:
             return
+        self.still = None
         if fresh:
             self.frames.clear()
         if fresh or not 0 <= frames[0][0] + self.shift - now <= _SPARE:
@@ -55,7 +60,7 @@ class _Tile:
         # Briefly hold the last picture, then mark a lost signal.
         if len(self.frames) == 1 and now >= self.frames[0][0] + 1 / FPS + _HOLD:
             self.frames.clear()
-        return self.frames[0][1] if self.frames else None
+        return self.frames[0][1] if self.frames else None if self.tried else self.still
 
 
 @dataclass(slots=True, eq=False)
@@ -91,10 +96,28 @@ class _Show:
 class CameraWall:
     """Only the HTTP layer supplies identities, in the exact order of the Home grid."""
 
-    def __init__(self, source: Callable[[str], AsyncIterator[bytes]], online: Callable[[str], bool] = lambda _: True) -> None:
+    def __init__(
+        self, source: Callable[[str], AsyncIterator[bytes]], online: Callable[[str], bool] = lambda _: True,
+        still: Callable[[str], Awaitable[bytes]] | None = None,
+    ) -> None:
         self._source = source
         self._online = online
+        self._still = still
         self._show: _Show | None = None
+
+    async def _open(self, entity: str, tile: _Tile) -> None:
+        """A camera that is only still opening shows its last still, as it does on the display until the wall starts."""
+        assert self._still is not None
+        try:
+            async with asyncio.timeout(_OPENS):
+                still = await asyncio.get_running_loop().run_in_executor(_DECODE, still_tile, await self._still(entity))
+                if not tile.frames:
+                    tile.still = still
+                await asyncio.Event().wait()
+        except Exception:  # noqa: BLE001, S110 - without a still the tile keeps its mark
+            pass
+        finally:
+            tile.still = None
 
     async def _tend(self, entity: str, tile: _Tile, ready: asyncio.Event) -> None:
         """Read a camera only while it is reported. One that is back starts at once, without the wait of a retry."""
@@ -173,6 +196,9 @@ class CameraWall:
         tiles = [_Tile() for _ in show.entities]
         tasks = [asyncio.create_task(self._tend(entity, tile, ready))
                  for entity, tile in zip(show.entities, tiles, strict=True)]
+        if self._still is not None:
+            tasks += [asyncio.create_task(self._open(entity, tile))
+                      for entity, tile in zip(show.entities, tiles, strict=True) if self._online(entity)]
         encoder: WallEncoder | None = None
         try:
             async with asyncio.timeout(_FIRST_FRAME):

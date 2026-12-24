@@ -59,6 +59,12 @@ def _tile(frame: av.VideoFrame, scaler: VideoReformatter) -> bytes:
     ))
 
 
+def still_tile(data: bytes) -> bytes:
+    """A still that the gateway has already checked and scaled down."""
+    with Image.open(BytesIO(data)) as still:
+        return _tile(av.VideoFrame.from_image(still.convert("RGB")), VideoReformatter())
+
+
 def _packed(frame: av.VideoFrame) -> bytes:
     """The planes without the unused bytes that can stand at the end of a line."""
     rows = []
