@@ -74,6 +74,43 @@ export function usesDeepState(code: string): boolean {
   return ts.forEachChild(module, visit) ?? false
 }
 
+// Svelte calls these after every element it has filled, to keep its place in markup that a server
+// has rendered, or to clean up after such markup. The Panel mounts on an empty page, where each
+// returns at once, but a call to nothing still takes its bytes 700 times.
+const whileHydrating = {
+  'dom/hydration.js': ['reset', 'next'],
+  'dom/elements/attributes.js': ['remove_input_defaults'],
+  'dom/elements/events.js': ['replay_events'],
+  'dom/elements/misc.js': ['remove_textarea_child'],
+}
+
+/** Does this function of Svelte's do nothing at all unless it hydrates? */
+export function onlyHydrates(code: string, name: string): boolean {
+  const module = ts.createSourceFile('runtime.js', code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS)
+  const body = module.statements.filter(ts.isFunctionDeclaration).find(statement => statement.name?.text === name)?.body?.statements
+  const first = body?.[0]
+  if (!first || !ts.isIfStatement(first) || first.elseStatement) return false
+  const { expression, thenStatement } = first
+  // if (!hydrating) return
+  if (ts.isPrefixUnaryExpression(expression) && expression.operator === ts.SyntaxKind.ExclamationToken) {
+    return ts.isIdentifier(expression.operand) && expression.operand.text === 'hydrating' && ts.isReturnStatement(thenStatement) && !thenStatement.expression
+  }
+  // if (hydrating && …) { … }, and nothing after it
+  const flag = ts.isBinaryExpression(expression) && expression.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ? expression.left : expression
+  return body.length === 1 && ts.isIdentifier(flag) && flag.text === 'hydrating'
+}
+
+/** The calls the build leaves out, as the compiled components write them. */
+export function callsToLeaveOut(read = (file: string) => readFileSync(join(root, clientRuntime, file), 'utf8')): string[] {
+  return Object.entries(whileHydrating).flatMap(([file, names]) => {
+    const code = read(file)
+    for (const name of names) {
+      if (!onlyHydrates(code, name)) throw new Error(`Svelte's ${name} may do more than hydrate. Revalidate the calls the Panel leaves out after upgrading Svelte`)
+    }
+    return names.map(name => `$.${name}`)
+  })
+}
+
 // Compress Home together, then the views that open over it. A file of its own
 // for every sheet costs each one a fresh gzip window, an import list and more
 // requests on its first tap, so what is used together shares a file. Rolldown keeps
@@ -119,7 +156,10 @@ function browserRuntime(): Plugin {
     config(config) {
       // Keep Vite's single-file IIFE output for the browser test drivers.
       if (config.build?.lib) return
-      return { build: { rolldownOptions: { output: { codeSplitting: { groups: chunkGroups } } } } }
+      return { build: { rolldownOptions: {
+        treeshake: { manualPureFunctions: callsToLeaveOut() },
+        output: { codeSplitting: { groups: chunkGroups } },
+      } } }
     },
     transform(code, id) {
       if (id === '\0vite/preload-helper.js') {

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { compile } from 'svelte/compiler'
 import type { UserConfig } from 'vite'
-import config, { chunkGroups, componentScope, usesDeepState } from '../vite.config.ts'
+import config, { callsToLeaveOut, chunkGroups, componentScope, onlyHydrates, usesDeepState } from '../vite.config.ts'
 
 test('the build targets chrome134 and leaves out the modulepreload polyfill it does not need', () => {
   assert.equal(typeof config, 'function')
@@ -89,6 +89,27 @@ test('only replacement state can use the smaller Svelte setter', () => {
   assert.equal(usesDeepState(component('$state(null)')), true)
   assert.equal(usesDeepState(component('$state({ label: "Initial" })')), true)
   assert.equal(usesDeepState("import { set } from 'svelte/internal/client'; export { set };"), true)
+})
+
+test('the build leaves out only calls that do nothing on a page that no server rendered', () => {
+  // This reads the installed Svelte, so an update that gives one of them more to do fails here and in the build.
+  assert.deepEqual(callsToLeaveOut(), ['$.reset', '$.next', '$.remove_input_defaults', '$.replay_events', '$.remove_textarea_child'])
+  assert.throws(() => callsToLeaveOut(() => 'export function reset(node) { release(node) }'), /Svelte's reset may do more than hydrate/)
+  assert.throws(() => callsToLeaveOut(() => ''), /Svelte's reset may do more/)
+  for (const [body, idle] of [
+    ['if (!hydrating) return; node = value', true],
+    ['if (hydrating) { node = value }', true],
+    ['if (hydrating && node !== null) { node = value }', true],
+    ['node = value; if (!hydrating) return', false],
+    ['if (!hydrating) return value', false],
+    ['if (!hydrating) { node = value; return }', false],
+    ['if (hydrating) { node = value } release(node)', false],
+    ['if (hydrating) { node = value } else { release(node) }', false],
+    ['if (hydrating || node !== null) { node = value }', false],
+    ['if (node && hydrating) { node = value }', false],
+    ['if (!mounting) return', false],
+  ] as const) assert.equal(onlyHydrates(`export function act(value) { ${body} }`, 'act'), idle, body)
+  assert.equal(onlyHydrates('export function other() { if (!hydrating) return }', 'act'), false)
 })
 
 // Svelte resolves class={value} with clsx, which any one view would put into Home for all. In quotes
