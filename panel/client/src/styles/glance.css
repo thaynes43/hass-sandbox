@@ -43,9 +43,10 @@
 /* Colored cards. A palette that sets --islands: on puts three places on its --island-* colors, in
  * --island-scheme, so every role inside resolves against that card. The accent belongs to the place, as the fit
  * does: the first place, the lunch place and the last place touch nowhere (kitchen.css), whichever cards are
- * arranged into them. Here once, for every palette. */
+ * arranged into them. A warning keeps its amber and dark words there, as anywhere; a fault and a moving lock
+ * take the place's own colors, on which their words hold. Here once, for every palette. */
 @container style(--islands: on) {
-  .home .place:is([data-place='0'], [data-keep='lunch'], [data-place='11']) > .group {
+  .home .place:is([data-place='0'], [data-keep='lunch'], [data-place='11']) > .group:not(.warn) {
     color-scheme: var(--island-scheme);
     --surface: var(--island-surface);
     --high: var(--island-high);

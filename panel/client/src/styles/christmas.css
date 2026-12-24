@@ -48,7 +48,7 @@
 
 /* Snow rests on the cranberry cards' top edge, frosted where it ends, over a faint fall of snow. It stays
  * within the card's own top padding, clear of every word and key. It goes with the accent places (glance.css). */
-[data-palette='christmas'] .home .place:is([data-place='0'], [data-keep='lunch'], [data-place='11']) > .group {
+[data-palette='christmas'] .home .place:is([data-place='0'], [data-keep='lunch'], [data-place='11']) > .group:not(.warn) {
   --snow: #fffaf2;
   --frost: #dde4ec;
   background-image:

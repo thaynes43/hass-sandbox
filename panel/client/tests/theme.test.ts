@@ -652,7 +652,7 @@ function islandColor(values: Record<string, string>, scheme: Scheme) {
   return (role: string) => resolve(values, ISLAND.includes(role) ? `island-${role}` : role, scheme)
 }
 
-const ACCENT = ".home .place:is([data-place='0'], [data-keep='lunch'], [data-place='11']) > .group"
+const ACCENT = ".home .place:is([data-place='0'], [data-keep='lunch'], [data-place='11']) > .group:not(.warn)"
 
 test('the three accent places touch nowhere on the Home grid, beside, above or at a corner, at every height', () => {
   const kitchen = readFileSync(join(src, 'styles', 'kitchen.css'), 'utf8')
