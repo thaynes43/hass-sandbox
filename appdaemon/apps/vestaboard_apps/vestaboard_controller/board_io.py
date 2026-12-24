@@ -29,6 +29,8 @@ class BoardIO:
         self._sleep_end = sleep_end
         self._log = log_fn
         self.last_write_ok: bool | None = None
+        # The cells that the board took last. After a write that failed nobody knows what it shows.
+        self._shows: list[list[int]] | None = None
         # An outage lasts from the first write that failed to the next one that works, whatever was to be written.
         self._failed_since: float | None = None
         self._failed = 0
@@ -41,10 +43,15 @@ class BoardIO:
     # Failed writes
     # ------------------------------------------------------------------
 
-    def write_worked(self, now: float) -> str:
+    def write_state(self, characters: list[list[int]]) -> str:
+        """Whether these cells hang there: ``written``, ``asleep`` when they wait for the end of the sleep window,
+        else ``trying``."""
+        return "written" if self._shows == characters else "asleep" if self.is_sleeping() else "trying"
+
+    def write_worked(self, characters: list[list[int]], now: float) -> str:
         """Note a write that the board took. Returns what it has to say about the outage it ends, or ""."""
         since, failed = self._failed_since, self._failed
-        self.last_write_ok, self._failed_since, self._failed = True, None, 0
+        self.last_write_ok, self._shows, self._failed_since, self._failed = True, characters, None, 0
         self.stop_retry()
         return "" if since is None else f" after {failed} failed in {round(now - since)} s"
 
@@ -58,7 +65,7 @@ class BoardIO:
         if first:
             self._failed_since = now
         self._failed += 1
-        self.last_write_ok = False
+        self.last_write_ok, self._shows = False, None
         self._tries = self._tries + 1 if what == self.waits_for else 0
         self.waits_for = what
         self._again_at = None if what is None else now + RETRY_S[min(self._tries, len(RETRY_S) - 1)]

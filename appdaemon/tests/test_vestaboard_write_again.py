@@ -38,7 +38,8 @@ class Wall:
         app.get_state = AsyncMock(return_value="1")
         app._read_board_state = AsyncMock()
         app._board_io.is_sleeping = lambda: self.sleeps
-        self.published = lambda: app.set_state.call_args.kwargs["attributes"]["last_write_ok"]
+        self.told: list[dict[str, Any]] = []
+        app.set_state = lambda _entity, state, attributes: self.told.append(attributes)
 
     async def __aenter__(self) -> Wall:
         return self
@@ -56,6 +57,9 @@ class Wall:
             self.shown = text
         return not self.last_error
 
+    def published(self) -> tuple[bool | None, str | None]:
+        return self.told[-1]["last_write_ok"], self.told[-1]["displayed_write"]
+
     async def push(self, text: str, **more: Any) -> None:
         self.app._handle_push_frame({"frame": text_to_grid(text), "source": "user", "ttl_minutes": 30, "own_time": True, **more})
         await self.settle()
@@ -71,7 +75,7 @@ class Wall:
         for _ in range(10):
             await asyncio.sleep(0)
 
-    def told(self, part: str) -> list[str]:
+    def log(self, part: str) -> list[str]:
         """The lines that somebody reads."""
         return [text.split("\n")[0] for level, text in self.lines if level != "DEBUG" and part in text]
 
@@ -85,15 +89,15 @@ def test_a_frame_that_failed_is_on_the_board_with_the_next_tick(wall: Wall) -> N
     async def story() -> None:
         wall.away = "Cannot connect to host"
         await wall.push("HELLO")
-        assert (wall.shown, wall.published()) == ("", False)
+        assert (wall.shown, wall.published()) == ("", (False, "trying"))
         wall.away = ""
         await wall.wait(TICK)
-        assert (wall.shown, wall.published()) == ("HELLO", True)
+        assert (wall.shown, wall.published()) == ("HELLO", (True, "written"))
         await wall.wait(20 * 60)
         assert wall.tries == [(0, "HELLO"), (TICK, "HELLO")], "it hangs there, so nothing is written again"
 
     asyncio.run(story())
-    assert wall.told("Board write") == [
+    assert wall.log("Board write") == [
         "Board write failed (source='user'): Cannot connect to host. It is tried again while it should hang there.",
         "Board write successful (source='user') after 1 failed in 15 s:",
     ]
@@ -113,7 +117,7 @@ def test_a_long_outage_is_tried_ever_less_often_and_told_once(wall: Wall) -> Non
         assert wall.shown == "HELLO"
 
     asyncio.run(story())
-    failed, back = wall.told("Board write")
+    failed, back = wall.log("Board write")
     assert "HTTP 503" in failed and f"after {len(wall.tries) - 1} failed in" in back
 
 
@@ -139,7 +143,7 @@ def test_only_what_should_hang_there_now_is_written(wall: Wall) -> None:
         assert [text for _, text in wall.tries[-2:]] == ["THIRD", "FOURTH"]
 
     asyncio.run(story())
-    assert len(wall.told("Board write failed")) == 2, "one line for each outage"
+    assert len(wall.log("Board write failed")) == 2, "one line for each outage"
 
 
 def test_a_frame_whose_time_ended_is_not_tried_again(wall: Wall) -> None:
@@ -167,6 +171,38 @@ def test_a_board_that_sleeps_is_left_alone_and_has_it_when_it_wakes(wall: Wall) 
         assert (len(wall.tries), wall.shown) == (tries + 1, "HELLO 1")
         await wall.wait(10 * 60)
         assert len(wall.tries) == tries + 1
+
+    asyncio.run(story())
+
+
+def test_the_sensor_says_whether_the_frame_hangs_there_and_only_when_that_changes(wall: Wall) -> None:
+    async def story() -> None:
+        async def says(step: Any) -> list[tuple[str | None, str]]:
+            before = len(wall.told)
+            await step
+            return [(told["displayed_write"], told["displayed_source"]) for told in wall.told[before:]]
+
+        wall.app._handle_clear_board()
+        await wall.settle()
+        assert wall.published() == (True, None)
+        assert await says(wall.push("FIRST")) == [("trying", "user"), ("written", "user")]
+        assert await says(wall.wait(20 * 60)) == []
+        wall.away = "Cannot connect to host 192.0.2.1:7000"
+        assert await says(wall.push("SECOND")) == [("trying", "user"), ("trying", "user")], "the second for last_write_ok"
+        tries = len(wall.tries)
+        assert await says(wall.wait(20 * 60)) == [] and len(wall.tries) > tries + 5, "no try is told by itself"
+        assert "Cannot connect" not in str(wall.told) and "192.0.2.1" not in str(wall.told)
+        # A board that sleeps is no board that does not answer.
+        wall.sleeps = True
+        assert await says(wall.wait(TICK)) == [("asleep", "user")]
+        assert await says(wall.push("THIRD")) == [("asleep", "user")]
+        assert await says(wall.wait(60 * 60)) == []
+        wall.sleeps, wall.away = False, ""
+        told = await says(wall.wait(TICK))
+        assert wall.shown == "THIRD" and set(told) == {("written", "user")}
+        # What hangs there when it falls asleep goes on hanging there.
+        wall.sleeps = True
+        assert await says(wall.wait(TICK)) == [("written", "user")]
 
     asyncio.run(story())
 
@@ -203,7 +239,7 @@ def test_a_slow_write_does_not_put_the_older_frame_over_the_newer_one(wall: Wall
         await wall.push("FOURTH")
         slow.set()
         await wall.settle()
-        assert (wall.shown, wall.published()) == ("FOURTH", True)
+        assert (wall.shown, wall.published()) == ("FOURTH", (True, "written"))
 
     asyncio.run(story())
 

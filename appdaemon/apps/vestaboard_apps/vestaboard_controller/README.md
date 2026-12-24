@@ -261,8 +261,12 @@ shortest distance. A board that was cleared while it could not be reached is cle
 
 Writes go one after the other, so a slow one cannot put an older frame over a newer one, and each gives up after 20
 seconds. The log has one `WARNING` at the first failure (`Board write failed … It is tried again while it should hang
-there.`) and says in the line of the write that worked how long it lasted. The tries between are `DEBUG`. The status
-sensor has `last_write_ok`, and is published anew when that changes.
+there.`) and says in the line of the write that worked how long it lasted. The tries between are `DEBUG`.
+
+The status sensor says in `displayed_write` whether the displayed frame really hangs on the board: `written`, `trying`
+(also between two tries), or `asleep` when it waits for the end of the sleep window. It is null when the queue shows
+nothing. `last_write_ok` tells how the last write ended, whatever was written. The sensor is published anew when one of
+the two changes, and not with each try. Neither the reason nor the address of the board is in it.
 
 ## Architecture
 

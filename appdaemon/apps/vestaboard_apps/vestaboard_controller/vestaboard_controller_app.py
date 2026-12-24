@@ -128,6 +128,7 @@ class VestaboardControllerApp(hass.Hass):
         self._last_template_refresh: Optional[float] = None
         self._was_sleeping: bool = False
         self._board_lock = asyncio.Lock()
+        self._told: tuple = ()  # what the sensor last said about the writes
 
         self.log(
             f"VestaboardControllerApp initializing — ip={self._vb_ip!r} "
@@ -537,7 +538,6 @@ class VestaboardControllerApp(hass.Hass):
             return
         # One after the other: a slow write must not put an older frame over a newer one.
         async with self._board_lock:
-            before = self._board_io.last_write_ok
             try:
                 async with VestaboardClient(
                     ip=self._vb_ip, api_key=self._vb_api_key
@@ -547,7 +547,7 @@ class VestaboardControllerApp(hass.Hass):
             except Exception as exc:
                 ok, reason = False, repr(exc)
             if ok:
-                outage = self._board_io.write_worked(time.time())
+                outage = self._board_io.write_worked(characters, time.time())
                 self.log(
                     f"Board write successful (source={source!r}){outage}:\n{decode_grid(characters)}",
                     level="INFO",
@@ -562,8 +562,13 @@ class VestaboardControllerApp(hass.Hass):
                     + (". It is tried again while it should hang there." if wanted else ""),
                     level="WARNING" if first else "DEBUG",
                 )
-        if ok != before:
+        # Not with every try, only when something else is so.
+        if self._writes() != self._told:
             self._publish_status()
+
+    def _writes(self) -> tuple:
+        displayed = self._queue._displayed
+        return self._board_io.last_write_ok, self._board_io.write_state(displayed.characters) if displayed else None
 
     async def _read_board_state(self) -> None:
         """Read the current frame from the physical Vestaboard and cache it."""
@@ -620,6 +625,7 @@ class VestaboardControllerApp(hass.Hass):
         """Publish current queue state to the status sensor entity."""
         now = time.time()
         state = self._queue.get_state(now)
+        self._told = self._writes()
 
         sensor_state, attributes = StatusPublisher.build_attributes(
             queue_state=state,

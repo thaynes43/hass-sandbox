@@ -48,7 +48,7 @@ sensor.vestaboard_controller_status (state changes)
 |--------|------|---------|
 | `script.vestaboard_configuration_relay` | Script | Relay for card commands; fires `vestaboard_configuration_command` event |
 | `input_select.vestaboard_creator` | Helper | Dropdown of available creator names shown in the card |
-| `sensor.vestaboard_configuration_status` | Sensor (via `set_state`) | Merged status: library contents, queue state, automation list, AI art preview, and `ai_studio` (see the controller's README). `ai_studio` is null with a controller older than 1.33.0 |
+| `sensor.vestaboard_configuration_status` | Sensor (via `set_state`) | Merged status: library contents, queue state, automation list, AI art preview, and `ai_studio` (see the controller's README). `ai_studio` is null with a controller older than 1.33.0. `current_frame_write` is the controller's `displayed_write` (`written`, `trying` or `asleep`), null with one older than 1.33.1 |
 
 ## Supported commands (via relay script)
 
