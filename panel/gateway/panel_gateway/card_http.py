@@ -34,6 +34,7 @@ from panel_gateway.connected import PROFILE_ID, ConnectedFeature, kitchen_alarm_
 from panel_gateway.gateway import Gateway, TokenBucket
 from panel_gateway.lan_controls import CONTROL_PROFILE_ID
 from panel_gateway.room_power import item_key
+from panel_gateway.upstream import Upstream
 
 PATH = "/assets/card-actions"
 CALENDAR_VIEW_PATH = "/assets/calendar-view"
@@ -70,6 +71,19 @@ class _Handler:
         ):
             raise ValueError("invalid card declaration")
         return cls(module.handle, fields, services, targets, shared)
+
+
+class _Reports:
+    """Hands a card module every report as it comes, because the next request can be too late for it."""
+
+    def __init__(self, upstream: Upstream, take: Callable[..., None]) -> None:
+        self._upstream, self._take = upstream, take
+
+    def upstream_changed(self) -> None:
+        self._take(self._upstream.states, self._upstream.attributes)
+
+    def upstream_availability(self, available: bool) -> None:
+        """An outage reports nothing."""
 
 
 def _climate(gateway: Gateway, handler: _Handler, view_id: str) -> _Handler:
@@ -150,6 +164,9 @@ def mount_card_actions(
             fields[entity] = fields.get(entity, frozenset()) | keys
     upstream = gateway.upstream
     upstream.configure_card_fields(fields)
+    for source in handlers.values():
+        if callable(take := getattr(source, "on_report", None)):
+            upstream.add_listener(_Reports(upstream, take))
     home = gateway.config.policy.view_entities("home")
     # A card whose devices this Home does not have offers no buttons.
     absent: set[str] = {name for name in ("music", "climate") if name in modules and not modules[name].targets}

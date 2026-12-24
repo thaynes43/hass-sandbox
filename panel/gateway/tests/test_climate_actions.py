@@ -263,6 +263,30 @@ def test_an_end_that_was_not_taken_is_not_carried_along(error: ValueError, answe
     assert ctx.pair(low=66) == both(66, 76), "the end that was sent before still is"
 
 
+@pytest.mark.parametrize("reported", [
+    {"target_temp_high": 75}, {"target_temp_high": 74}, {"target_temp_low": 68}, {"target_temp_high": None}, "heat", "unavailable",
+])
+def test_any_other_reading_settles_a_pair_even_if_the_old_one_comes_back(reported: dict[str, Any] | str) -> None:
+    ctx = Context()
+    ctx.pair(high=75)
+    states, attributes = dict(ctx.states), dict(ctx.attributes)
+    if isinstance(reported, str):
+        states[FIRST] = reported
+    else:
+        attributes[FIRST] = {**attributes[FIRST], **reported}
+    climate.on_report(states, attributes)
+    climate.on_report(ctx.states, ctx.attributes)
+    assert ctx.pair(low=66) == both(66, 73)
+
+
+def test_a_reading_that_stays_or_is_not_followed_settles_nothing() -> None:
+    ctx = Context()
+    ctx.pair(high=75)
+    climate.on_report(ctx.states, {**ctx.attributes, FIRST: {**ctx.attributes[FIRST], "fan_mode": "on"}})
+    climate.on_report({SECOND: "cool"}, {})
+    assert ctx.pair(low=66) == both(66, 75)
+
+
 def test_presets_are_read_in_the_form_that_fans_and_thermostats_share() -> None:
     """One attribute name on two kinds of device can only be kept one way. The fan's side is in ``test_room_picks``."""
     def presets(raw: object) -> list[str]:

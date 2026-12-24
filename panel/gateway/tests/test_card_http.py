@@ -617,6 +617,51 @@ async def test_a_slow_change_on_one_wall_never_ends_climate_on_the_other() -> No
         assert len(r.ha.service_calls) == 3
 
 
+@pytest.mark.parametrize("early", [False, True])
+@async_test
+async def test_a_pair_is_forgotten_with_the_report_that_settles_it_not_with_the_next_command(early: bool) -> None:
+    climate_actions._sent.clear()
+    async with climate_cards(climate_actions.TARGETS) as r:
+        _, epoch = await r.display_epoch()
+
+        async def report(**changed: float) -> None:
+            r.ha.push_raw_event({"c": {_LOWER: {"+": {"a": changed}}}})
+            await settle()
+
+        await report(target_temp_low=66, target_temp_high=74)
+        r.ha.hold_acks = True
+        sent = asyncio.create_task(r.request(epoch, raw=ends("home", _LOWER, high=70)))
+        await settle()
+        # The thermostat can report the change before Home Assistant has answered the call.
+        if early:
+            await report(target_temp_high=70)
+        r.ha.hold_acks = False
+        r.ha.release_acks()
+        assert (await sent).json() == {"status": "sent"}
+        if not early:
+            await report(target_temp_high=70)
+        # Somebody sets it back in Home Assistant's own app. No display has sent anything in between.
+        await report(target_temp_high=74)
+        assert (await r.request(epoch, raw=ends("home", _LOWER, low=67))).json() == {"status": "sent"}
+        assert r.ha.service_calls[-1]["service_data"] == {"target_temp_low": 67, "target_temp_high": 74}
+
+
+@async_test
+async def test_two_quick_presses_keep_both_ends_until_the_thermostat_has_reported() -> None:
+    climate_actions._sent.clear()
+    async with climate_cards(climate_actions.TARGETS) as r:
+        _, epoch = await r.display_epoch()
+        r.ha.push_raw_event({"c": {_LOWER: {"+": {"a": {"target_temp_low": 66, "target_temp_high": 74}}}}})
+        await settle()
+        assert (await r.request(epoch, raw=ends("home", _LOWER, high=70))).json() == {"status": "sent"}
+        # Reports that say nothing about the target: its fan, the other thermostat, and the same ends again.
+        for entity, changed in ((_LOWER, {"fan_mode": "on"}), (_UPPER, {"target_temp_high": 75}), (_LOWER, {"target_temp_high": 74})):
+            r.ha.push_raw_event({"c": {entity: {"+": {"a": changed}}}})
+            await settle()
+        assert (await r.request(epoch, raw=ends("home", _LOWER, low=67))).json() == {"status": "sent"}
+        assert r.ha.service_calls[-1]["service_data"] == {"target_temp_low": 67, "target_temp_high": 70}
+
+
 @pytest.mark.parametrize("raw", [
     ends("home", _LOWER, low=66), climate_request("mode", key=item_key("home", _LOWER), value="heat"),
     climate_request("fan", key=item_key("home", _LOWER), value="on"),

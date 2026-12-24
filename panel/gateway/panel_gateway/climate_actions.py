@@ -55,6 +55,17 @@ _Pair = dict[str, float]
 _sent: dict[str, tuple[tuple[str, float, float], float, _Pair]] = {}
 
 
+def on_report(states: Mapping[str, str], attributes: Mapping[str, Mapping[str, Any]]) -> None:
+    """Takes every report that reaches the gateway. Any other reading than the one a pair was sent for settles that
+    pair. The next command would look too late: by then somebody can have set the old reading again."""
+    for entity, (asked, _, _) in list(_sent.items()):
+        # Without a state the gateway does not follow this thermostat now, and that is no report.
+        if entity in states:
+            ends = attributes.get(entity, {})
+            if asked != (states[entity], number(ends.get("target_temp_low")), number(ends.get("target_temp_high"))):
+                del _sent[entity]
+
+
 def _pair(ctx: CardContext, entity: str, reading: tuple[str, float, float]) -> _Pair:
     """Both ends as last asked for. HA takes only a whole pair, so a change to one end must carry a change
     to the other end that is not reported yet, or it would take that back."""
@@ -142,5 +153,7 @@ async def handle(ctx: CardContext, body: dict[str, Any], view: str = "home") -> 
     finally:
         if left and reading is not None:
             _sent[entity] = (reading, ctx.now, data)
+            # The thermostat's report can be here before the answer to the call.
+            on_report(ctx.states, ctx.attributes)
     # The service ACK alone says nothing about a subsequent thermostat report.
     return {"status": "sent"}
