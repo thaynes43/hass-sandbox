@@ -78,27 +78,33 @@ export interface Keys {
 }
 
 /**
- * The session for the keys of an open sheet, or undefined where this display has none for `card`. Keys do not
+ * The session for the keys of an open sheet, or undefined on a display that only looks. Keys do not
  * outlive a session, and a new session brings new ones into the sheet: nothing asked or typed in one is sent
  * in the next. While the connection is away the last ones stand. They send nothing, because their epoch is
  * over. A restarted gateway counts from 1 again, so the same number after a gap is a new session too.
+ *
+ * It tells only of other keys, not of every message. Svelte takes an object from a store as a new one each time, so
+ * a sheet would build its buttons anew with every reading of Home, and a question on them would be gone.
+ *
+ * A sheet that reads first learns there whether its card is installed. One without a read names the `card`.
  */
-export function sheetKeys(link: Readable<ReadOnlySessionState | SessionState>, card: string): Readable<Keys | undefined> {
+export function sheetKeys(link: Readable<ReadOnlySessionState | SessionState>, card?: string): Readable<Keys | undefined> {
   return {
     subscribe(run) {
       let keys: Keys | undefined
       let away = true
       let opening = true
       const stop = link.subscribe(state => {
+        const last = keys
         const { epoch } = state
         if (state.phase !== 'live' || !state.available || state.stale || state.denied || epoch === null
           || state.viewId !== 'home' || state.requestedViewId !== 'home') away = true
         else {
-          if (!('grants' in state && state.grants?.length && state.cards?.includes(card))) keys = undefined
+          if (!('grants' in state && state.grants?.length && (!card || state.cards?.includes(card)))) keys = undefined
           else if (away || keys?.epoch !== epoch) keys = { epoch, back: !opening }
           away = false
         }
-        run(keys)
+        if (opening || keys !== last) run(keys)
       })
       opening = false
       return stop
