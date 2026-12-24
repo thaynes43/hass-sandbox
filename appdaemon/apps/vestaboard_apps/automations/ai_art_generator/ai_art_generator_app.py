@@ -16,15 +16,27 @@ import yaml
 import hassapi as hass
 
 from providers.ai_providers.multimodal_text_provider import ExternalDataGenError
-from providers.vestaboard.character_encoding import blank_grid
+from providers.ai_providers.prices import price
+from providers.vestaboard.character_encoding import text_to_grid
 from providers.vestaboard.render import render_png
 
 from vestaboard_apps._shared import ai_pictures
 from vestaboard_apps._shared.ai_maker import AiFailed, AiMaker
+from vestaboard_apps._shared.ai_spending import Bill
 from vestaboard_apps._shared.drawings import drawing_for, load_drawings
 
 # What a caller sends that names no subject.
 _NO_SUBJECT = "abstract art"
+
+# What a preview says when there is no picture, by the reason of ``AiFailed``.
+_NO_PICTURE = {
+    "limit": "NO MORE AI TODAY\nIT IS BACK TOMORROW",
+    "unsuitable": "AI DOES NOT DRAW THAT\nTRY ANOTHER IDEA",
+    "unfit": "NO GOOD PICTURE CAME\nTRY AGAIN",
+    "down": "AI DID NOT ANSWER\nTRY AGAIN",
+    "off": "AI IS NOT SET UP",
+    "busy": "TWO PICTURES ARE\nBEING DRAWN\nTRY AGAIN SOON",
+}
 
 
 class AiArtGeneratorApp(hass.Hass, AiMaker):
@@ -39,6 +51,12 @@ class AiArtGeneratorApp(hass.Hass, AiMaker):
     DAILY_LIMIT_BY_ITSELF = 4
     schema = ai_pictures.SCHEMA
     any_topic = "your choice: one cheerful thing that fits the season"
+
+    # Three designs with some thought.
+    _LEAST_TOKENS = 2500
+    # The most that one look at the pictures takes: the image with the question, and the answer.
+    _JUDGE_QUESTION_TOKENS = 3000
+    _JUDGE_TOKENS = 1000
 
     automation_type = "ai_art_generator"
     display_name = "AI Art Generator"
@@ -190,12 +208,24 @@ class AiArtGeneratorApp(hass.Hass, AiMaker):
         drawing = drawing_for(topic, self._drawings)
         return drawing and {"characters": drawing["characters"], "title": f"{drawing['name']} from the library"}
 
-    async def best_first(self, topic: str, results: list[dict], left_s: float) -> list[dict]:
+    def dollars_after(self) -> float:
+        try:
+            into, out = price(str(self._judge_config().model))
+        except ValueError:  # nobody is set up to look, so the first picture is used
+            return 0.0
+        return self._JUDGE_QUESTION_TOKENS * into + self._JUDGE_TOKENS * out
+
+    def _judge_config(self) -> Any:
+        from providers.ai_providers.registry import multimodal_text_config_from_appdaemon_args
+
+        return multimodal_text_config_from_appdaemon_args(self.args)
+
+    async def best_first(self, topic: str, results: list[dict], left_s: float, bill: Bill) -> list[dict]:
         """The pictures as an AI ranks them that sees them the way the family will."""
         if len(results) < 2 or left_s < 3:
             return results
         try:
-            verdict = await self.run_in_executor(self._judge, topic, results, left_s)
+            verdict = await self.run_in_executor(self._judge, topic, results, left_s, bill)
         except (ExternalDataGenError, ValueError) as exc:
             self.log(f"Nobody judged the pictures for {topic!r}, so the first one is used: {exc}", level="WARNING")
             return results
@@ -203,34 +233,38 @@ class AiArtGeneratorApp(hass.Hass, AiMaker):
         self.log(f"Pictures for {topic!r}, best first: {[picture['title'] for picture in ranked]}", level="INFO")
         return ranked
 
-    def _judge(self, topic: str, pictures: list[dict], left_s: float) -> dict[str, Any]:
-        from providers.ai_providers.registry import build_multimodal_text_provider, multimodal_text_config_from_appdaemon_args
+    def _judge(self, topic: str, pictures: list[dict], left_s: float, bill: Bill) -> dict[str, Any]:
+        from providers.ai_providers.registry import build_multimodal_text_provider
 
-        cfg = multimodal_text_config_from_appdaemon_args(self.args)
-        provider = build_multimodal_text_provider(replace(cfg, timeout_s=min(cfg.timeout_s or 60.0, left_s)))
+        cfg = self._judge_config()
+        provider = build_multimodal_text_provider(
+            replace(cfg, timeout_s=min(cfg.timeout_s or 60.0, left_s), max_output_tokens=self._JUDGE_TOKENS)
+        )
         with tempfile.NamedTemporaryFile(suffix=".png") as image:
             image.write(render_png(*(picture["characters"] for picture in pictures)))
             image.flush()
-            verdict = provider.generate_from_image(
-                input_image_path=image.name,
-                instructions=ai_pictures.judge_question(topic, len(pictures)),
-                expected_keys=["order", "clear"],
+            return self._billed(
+                bill, str(cfg.model), self._JUDGE_QUESTION_TOKENS, self._JUDGE_TOKENS,
+                lambda: provider.generate_from_image(
+                    input_image_path=image.name,
+                    instructions=ai_pictures.judge_question(topic, len(pictures)),
+                    expected_keys=["order", "clear"],
+                ),
             )
-        self.log_cost(verdict)
-        return verdict
+
+    def failure_frame(self, exc: Exception) -> list[list[int]]:
+        """The Lovelace card can only show a frame, so the reason has to be one."""
+        reason = exc.reason if isinstance(exc, AiFailed) else ""
+        return text_to_grid(_NO_PICTURE.get(reason, "THAT DID NOT WORK\nTRY AGAIN"))
 
     def topics(self) -> list[tuple[str, list[dict]]]:
         return [(str(bundle["subject"]), bundle.get("entities") or []) for bundle in self._load_art_bundles()]
 
     async def generate_frame(self, subject: str = _NO_SUBJECT, by_itself: bool = False, **kwargs) -> list[list[int]]:
-        """A picture of *subject*, or of one of the topics. Blank, which nobody pushes, when there is none."""
+        """A picture of *subject*, or of one of the topics. ``AiFailed`` when there is none."""
         data = ""
         if not subject.strip() or subject == _NO_SUBJECT:
             subject, data = await self.pick_topic()
-        try:
-            made = await self.make(subject, data=data, by_itself=by_itself)
-        except AiFailed as exc:
-            self.log(f"No AI picture of {subject!r}: {exc}", level="WARNING")
-            return blank_grid()
+        made = await self.make(subject, data=data, by_itself=by_itself)
         self.log(f"AI picture of {subject!r}: {made['title']!r}", level="INFO")
         return made["characters"]

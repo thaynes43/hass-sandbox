@@ -34,8 +34,8 @@ bundles:
     simple_text_timeout_s: 40
 
   # What the Vestaboard draws: simple_text designs three pictures in one answer, and
-  # multimodal looks at them and picks. Estimated at 2 cents a request. The output limits
-  # below allow 5 cents, and 9.4 when nothing fit and the app has to ask a second time.
+  # multimodal looks at them and picks. Estimated at 2 cents a request. The app lowers
+  # these limits where it has to, so that no request can cost more than 5 cents.
   openai-board-pictures:
     simple_text_model: gpt-6.1-terra
     simple_text_reasoning_effort: medium

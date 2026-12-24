@@ -11,6 +11,7 @@ import pytest
 
 from providers.ai_providers.model_settings import loader
 from providers.ai_providers.multimodal_text_provider import ExternalDataGenError
+from providers.ai_providers.prices import cost_of
 from providers.ai_providers.registry import (
     build_multimodal_text_provider,
     build_simple_text_provider,
@@ -120,3 +121,14 @@ def test_moderation_never_passes_a_text_it_did_not_judge(body):
 
 def test_only_openai_has_a_moderation_here():
     assert moderation_from_appdaemon_args({"ai_provider_conf": {"simple_text": "gemini-default"}}) is None
+
+
+@pytest.mark.parametrize("model, usage, dollars", [
+    ("gpt-6.1-terra", {"prompt_tokens": 1000, "completion_tokens": 2000}, 0.011),
+    ("gpt-9-unheard-of", {"prompt_tokens": 1000, "completion_tokens": 2000}, 0.088),
+    ("gpt-6.1-terra", {"prompt_tokens": 1000}, None),
+    ("gpt-6.1-terra", None, None),
+])
+def test_what_an_answer_cost(model, usage, dollars):
+    answer = {"_meta": {"model": model, "response": {"usage": usage}}}
+    assert cost_of(answer) == (dollars and pytest.approx(dollars)), "a model without a price counts as the dearest"

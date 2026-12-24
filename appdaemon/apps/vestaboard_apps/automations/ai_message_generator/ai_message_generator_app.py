@@ -13,10 +13,10 @@ import yaml
 
 import hassapi as hass
 
-from providers.vestaboard.character_encoding import CHAR_TO_CODE, COLOR_CODES, COLS, blank_grid
+from providers.vestaboard.character_encoding import CHAR_TO_CODE, COLOR_CODES, COLS
 
 from vestaboard_apps._shared import ai_words
-from vestaboard_apps._shared.ai_maker import AiFailed, AiMaker
+from vestaboard_apps._shared.ai_maker import AiMaker
 
 
 class AiMessageGeneratorApp(hass.Hass, AiMaker):
@@ -135,13 +135,9 @@ class AiMessageGeneratorApp(hass.Hass, AiMaker):
         return [(str(bundle["description"]), bundle.get("entities") or []) for bundle in self._load_bundles()]
 
     async def generate_frame(self, by_itself: bool = False, **kwargs) -> list[list[int]]:
-        """A message about one of the topics. Blank, which nobody pushes, when there is none."""
+        """A message about one of the topics. ``AiFailed`` when there is none, and the board stays as it is."""
         topic, data = await self.pick_topic()
-        try:
-            made = await self.make(topic, data=data, by_itself=by_itself)
-        except AiFailed as exc:
-            self.log(f"No AI message about {topic!r}, so the board stays as it is: {exc}", level="WARNING")
-            return blank_grid()
+        made = await self.make(topic, data=data, by_itself=by_itself)
         self.log(f"AI message about {topic!r}: {made['text']!r} border={made['border']}", level="INFO")
         return made["characters"]
 

@@ -12,20 +12,23 @@ A result is a dict with ``characters`` (the grid) and ``title``, and for a messa
 from __future__ import annotations
 
 import json
+import math
 import random
 import time
 from dataclasses import replace
 from datetime import date
+from datetime import time as clock
 from typing import Any, Callable, Optional
 
 from providers.ai_providers.multimodal_text_provider import ExternalDataGenError
 
+from vestaboard_apps._shared.ai_spending import AiSpending, Bill
 from vestaboard_apps._shared.ai_store import AiStore, clean_idea, idea_id
 from vestaboard_apps._shared.base import VestaboardAutomation
 from vestaboard_apps._shared.template_resolver import resolve_entities
 
 REASONS = {
-    "limit": "today's limit is used up",
+    "limit": "today's limit is used up, and there is a new one at midnight",
     "unsuitable": "the topic or every result is not fit for the family",
     "unfit": "nothing the AI made fits the board",
     "down": "the AI did not answer",
@@ -35,6 +38,8 @@ REASONS = {
 
 
 class AiFailed(Exception):
+    log_level = "WARNING"  # it was foreseen, and somebody is told why
+
     def __init__(self, reason: str, detail: str = "") -> None:
         super().__init__(f"{REASONS[reason]}{': ' if detail else ''}{detail}")
         self.reason = reason
@@ -44,6 +49,10 @@ class AiStopped(Exception):
     """Somebody cancelled the request."""
 
 
+class _NoRoom(Exception):
+    """What is left of the request's money does not cover another answer."""
+
+
 class AiMaker(VestaboardAutomation):
     #: "message" or "picture": how the controller and the panel call what this app makes.
     kind: str = ""
@@ -51,6 +60,12 @@ class AiMaker(VestaboardAutomation):
     #: Paid requests in a day, for people and for the automation. YAML can change both.
     DAILY_LIMIT: int = 0
     DAILY_LIMIT_BY_ITSELF: int = 0
+
+    #: The most one request can cost, whatever happens, and what all AI apps together spend in a day.
+    REQUEST_DOLLARS = 0.05
+    DAILY_DOLLARS = 1.50
+    #: An answer with less room than this is not worth asking for.
+    _LEAST_TOKENS = 800
 
     #: The whole request in seconds. The panel waits a little longer than this.
     BUDGET_S = 70
@@ -76,7 +91,11 @@ class AiMaker(VestaboardAutomation):
         """Something that needs no AI because it is just what was asked for."""
         return None
 
-    async def best_first(self, topic: str, results: list[dict], left_s: float) -> list[dict]:
+    def dollars_after(self) -> float:
+        """What has to stay unspent for ``best_first``."""
+        return 0.0
+
+    async def best_first(self, topic: str, results: list[dict], left_s: float, bill: Bill) -> list[dict]:
         return results
 
     def words_of(self, result: dict) -> str:
@@ -94,16 +113,21 @@ class AiMaker(VestaboardAutomation):
 
     def register_with_controller(self) -> None:
         self._store = AiStore((self.args or {}).get("ai_state_path"), lambda text, level: self.log(text, level=level))
+        self._spending = AiSpending(
+            (self.args or {}).get("ai_spending_path"), lambda text, level: self.log(text, level=level)
+        )
         self._spares: dict[str, tuple[date, list[dict]]] = {}
         self._drawn: dict[str, float] = {}
         self._stopped: set[str] = set()
         self._at_work = 0
         super().register_with_controller()
         self._event_handles.append(self.listen_event(self._on_ai_event, "vb_auto_ai"))
+        self.run_daily(self._on_new_day, clock(0, 0, 5))
         self.log(
             f"AI {self.kind} ready: {self._limit(False)} requests a day for people "
             f"({self._store.used(False)} used), {self._limit(True)} for the automation "
-            f"({self._store.used(True)} used), {len(self._store.ideas)} saved ideas",
+            f"({self._store.used(True)} used), ${self._spending.today():.2f} of ${self._daily_dollars():.2f} "
+            f"spent by all AI apps today, {len(self._store.ideas)} saved ideas",
             level="INFO",
         )
 
@@ -117,6 +141,13 @@ class AiMaker(VestaboardAutomation):
         )
         value = (self.args or {}).get(name, default)
         return value if type(value) is int and value >= 0 else default
+
+    def _daily_dollars(self) -> float:
+        value = (self.args or {}).get("daily_dollars", self.DAILY_DOLLARS)
+        return float(value) if type(value) in (int, float) and 0 <= value < math.inf else self.DAILY_DOLLARS
+
+    def _on_new_day(self, kwargs: dict) -> None:
+        self._tell_desk()  # the panel would go on reading yesterday's limit
 
     # ------------------------------------------------ requests from the panel
 
@@ -173,6 +204,8 @@ class AiMaker(VestaboardAutomation):
     def _tell_desk(self) -> None:
         """The saved ideas, and how many requests are left for people today."""
         left = max(0, self._limit(False) - self._store.used(False))
+        if self._spending.today() + self.REQUEST_DOLLARS > self._daily_dollars():
+            left = 0
         self._tell("ai_desk", {"ideas": self._store.ideas, "left": left})
 
     # --------------------------------------------------- when nobody typed one
@@ -258,6 +291,27 @@ class AiMaker(VestaboardAutomation):
         ends = time.monotonic() + self.BUDGET_S
         if any(await self._flagged([topic])):
             raise AiFailed("unsuitable", "topic")
+        try:
+            day = self._spending.hold(self.REQUEST_DOLLARS, self._daily_dollars())
+        except OSError as exc:
+            raise AiFailed("off", f"cannot save what is spent: {exc!r}") from exc
+        if not day:
+            raise AiFailed("limit", f"${self._spending.today():.2f} of ${self._daily_dollars():.2f} spent today")
+        bill = Bill(self.REQUEST_DOLLARS)
+        try:
+            return await self._rounds(topic, data, by_itself, stopped, ends, bill)
+        finally:
+            self._spending.settle(day, self.REQUEST_DOLLARS, bill.spent)
+            self.log(
+                f"AI {self.kind} for {topic!r} cost ${bill.spent:.4f}, today all together "
+                f"${self._spending.today():.2f} of ${self._daily_dollars():.2f}",
+                level="INFO",
+            )
+
+    async def _rounds(
+        self, topic: str, data: str, by_itself: bool, stopped: Callable[[], bool], ends: float, bill: Bill
+    ) -> list[dict]:
+        limit = self._limit(by_itself)
         recent = self._store.recent(topic)
         good: list[dict] = []
         problems: list[str] = []
@@ -275,7 +329,13 @@ class AiMaker(VestaboardAutomation):
             asked = {"topic": topic, "today": f"{date.today():%A, %d %B %Y}"}
             asked.update({name: value for name, value in (("data", data), ("recent", recent), ("problems", problems)) if value})
             try:
-                answer = await self.run_in_executor(self._ask, json.dumps(asked, ensure_ascii=False), left)
+                answer = await self.run_in_executor(self._ask, json.dumps(asked, ensure_ascii=False), left, bill)
+            except _NoRoom as exc:
+                if number == 1:
+                    self._store.count(by_itself, -1)
+                    raise AiFailed("off", str(exc)) from exc
+                self.log(f"No second round for {topic!r}: {exc}", level="INFO")
+                break
             except ExternalDataGenError as exc:
                 if number == 1 and exc.status is not None:
                     self._store.count(by_itself, -1)  # refused, so it cost nothing
@@ -296,17 +356,42 @@ class AiMaker(VestaboardAutomation):
                 break
         if not good:
             raise AiFailed("unfit", " ".join(problems))
-        return await self.best_first(topic, good, ends - time.monotonic())
+        return await self.best_first(topic, good, ends - time.monotonic(), bill)
 
-    def _ask(self, question: str, left_s: float) -> dict[str, Any]:
+    def _ask(self, question: str, left_s: float, bill: Bill) -> dict[str, Any]:
         """One paid answer. Runs in a worker thread, because it takes seconds."""
         from providers.ai_providers.registry import build_simple_text_provider, simple_text_config_from_appdaemon_args
 
         cfg = simple_text_config_from_appdaemon_args(self.args)
-        provider = build_simple_text_provider(replace(cfg, timeout_s=min(cfg.timeout_s or 60.0, left_s)))
-        answer = provider.generate_from_text(
-            input_text=question, instructions=self.instructions(), response_schema=self.schema
+        instructions = self.instructions()
+        # A token has about four letters, so this is on the safe side.
+        tokens = (len(instructions) + len(json.dumps(self.schema)) + len(question)) // 2
+        room = min(cfg.max_output_tokens or 8000, bill.room(str(cfg.model), tokens, self.dollars_after()))
+        if room < self._LEAST_TOKENS:
+            raise _NoRoom(f"{cfg.model} can cost more than what is left of ${bill.most:.2f}")
+        provider = build_simple_text_provider(
+            replace(cfg, timeout_s=min(cfg.timeout_s or 60.0, left_s), max_output_tokens=room)
         )
+        return self._billed(
+            bill, str(cfg.model), tokens, room,
+            lambda: provider.generate_from_text(
+                input_text=question, instructions=instructions, response_schema=self.schema
+            ),
+        )
+
+    def _billed(
+        self, bill: Bill, model: str, question_tokens: int, output_tokens: int, call: Callable[[], dict[str, Any]]
+    ) -> dict[str, Any]:
+        """Make a paid call and put it on the bill."""
+        try:
+            answer = call()
+        except ValueError:  # not set up, so it was never sent
+            raise
+        except Exception as exc:
+            if getattr(exc, "status", None) is None:  # no refusal, so it may have been charged
+                bill.add(None, model, question_tokens, output_tokens)
+            raise
+        bill.add(answer, model, question_tokens, output_tokens)
         self.log_cost(answer)
         return answer
 

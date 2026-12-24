@@ -41,8 +41,9 @@ sys.modules["hassapi"] = mock_hass
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "apps"))
 
 from providers.ai_providers.registry import build_image_provider, provider_config_from_appdaemon_args
+from providers.ai_providers.prices import price
 from providers.vestaboard.render import TILE_COLORS, render_png
-from vestaboard_apps._shared.ai_maker import AiFailed
+from vestaboard_apps._shared.ai_maker import AiFailed, AiMaker
 from vestaboard_apps._shared.drawings import load_drawings
 from vestaboard_apps.automations.ai_art_generator.ai_art_generator_app import AiArtGeneratorApp
 from vestaboard_apps.automations.ai_message_generator.ai_message_generator_app import AiMessageGeneratorApp
@@ -58,10 +59,9 @@ PICTURES = [
     "a guitar", "an elefant", "a snail", "a fire truck", "a soccer player",
 ]
 
-# Dollars for a million tokens in and out, developers.openai.com/api/docs/pricing, read 24 December 2026.
-PRICES = {"gpt-6-luna": (0.10, 0.50), "gpt-6.1-terra": (1.0, 5.0), "gpt-6.2-sol": (2.0, 10.0)}
-IMAGE_MODEL, IMAGE_DOLLARS = "gpt-image-2.6-flare", 0.021  # low, 1536x1024, with the prompt
-QUESTION_TOKENS = 3000  # more than the longest instructions, schema and image come to
+# Low, 1536x1024, with the prompt. developers.openai.com/api/docs/pricing, read 24 December 2026.
+IMAGE_MODEL, IMAGE_DOLLARS = "gpt-image-2.6-flare", 0.021
+QUESTION_TOKENS = 3000  # more than the longest instructions and schema come to
 
 
 @dataclass
@@ -83,13 +83,11 @@ class Candidate:
 
     @property
     def worst(self) -> float:
-        """The most one wish can cost: two rounds up to the output limit, and one look at the pictures."""
+        """The most one wish can cost: two rounds up to the output limit, but never above the app's own cap."""
         if self.model == IMAGE_MODEL:
             return IMAGE_DOLLARS
-        into, out = PRICES[self.model]
-        rounds = 2 * (QUESTION_TOKENS * into + self.output * out) / 1e6
-        look = (QUESTION_TOKENS * PRICES["gpt-6.1-terra"][0] + 1000 * PRICES["gpt-6.1-terra"][1]) / 1e6
-        return rounds + (look if self.kind == "picture" else 0)
+        into, out = price(self.model)
+        return min(AiMaker.REQUEST_DOLLARS, 2 * (QUESTION_TOKENS * into + self.output * out))
 
 
 CANDIDATES = [
@@ -131,6 +129,22 @@ class Budget:
         self.spent += spent
 
 
+class Meter:
+    """In place of the count of the day: what the app puts on its bill goes to *result*."""
+
+    def __init__(self, result: Result) -> None:
+        self.result = result
+
+    def today(self) -> float:
+        return 0.0
+
+    def hold(self, dollars: float, most: float) -> str:
+        return "a day"
+
+    def settle(self, day: str, held: float, spent: float) -> None:
+        self.result.dollars += spent
+
+
 def _app(candidate: Candidate, result: Result) -> Any:
     """The real app with this candidate's models. What it costs is written into *result*."""
     cls = AiMessageGeneratorApp if candidate.kind == "message" else AiArtGeneratorApp
@@ -144,13 +158,13 @@ def _app(candidate: Candidate, result: Result) -> Any:
     def log_cost(answer: dict[str, Any]) -> None:
         meta = answer["_meta"]
         usage = meta["response"]["usage"] or {}
-        into, out = PRICES[meta["model"]]
-        result.dollars += (usage.get("prompt_tokens", 0) * into + usage.get("completion_tokens", 0) * out) / 1e6
         thought = (usage.get("completion_tokens_details") or {}).get("reasoning_tokens", 0)
         result.tokens.append(f"{usage.get('prompt_tokens', 0)} in, {usage.get('completion_tokens', 0)} out ({thought} thinking)")
 
     app.run_in_executor, app.log_cost = run_in_executor, log_cost
+    app.run_daily = MagicMock()
     app.initialize()
+    app._spending = Meter(result)
     return app
 
 

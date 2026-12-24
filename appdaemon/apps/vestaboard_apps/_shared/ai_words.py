@@ -124,17 +124,18 @@ def fitted(text: str, border: str) -> tuple[Optional[dict[str, Any]], str]:
         return None, f"{text!r} uses {' '.join(odd)}, which the board does not have."
     if _SWEARING.search(text):
         return None, f"{text!r} has a word that is not fit for the family."
-    needed = 0
+    problem = ""
     for edge, name in ((1, border), (0, "none")) if border in BORDERS else ((0, "none"),):
         width, rows = COLS - 2 * edge, ROWS - 2 * edge
         lines = [part for line in text.split("\n") for part in (_wrap_words(line.split(), width) or [""])]
         if any(len(word) > width for word in text.split()):
-            return None, f"{text!r} has a word that is longer than a row of {width}."
-        needed = len(lines)
-        if needed <= rows:
+            problem = f"{text!r} has a word that is longer than a row of {width}."
+        elif len(lines) > rows:
+            problem = f"{text!r} needs {len(lines)} rows without a border, and the board has {ROWS}."
+        else:
             grid = text_to_grid(text, border=COLOR_CODES.get(name))
             return {"text": "\n".join(lines), "border": name, "characters": grid}, ""
-    return None, f"{text!r} needs {needed} rows without a border, and the board has {ROWS}."
+    return None, problem
 
 
 def read_answer(answer: dict[str, Any], recent: list[str]) -> tuple[list[dict[str, Any]], list[str]]:

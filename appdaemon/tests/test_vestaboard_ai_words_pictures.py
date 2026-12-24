@@ -49,9 +49,14 @@ def test_text_is_written_with_what_the_board_has(text, border, shown):
     assert problem == "" and made["text"] == shown and made["border"] == border
 
 
+def test_a_word_that_is_as_long_as_the_board_loses_the_border():
+    made, _ = ai_words.fitted("x" * 22, "blue")
+    assert (made["text"], made["border"]) == ("X" * 22, "none")
+
+
 @pytest.mark.parametrize("text, problem", [
     ("I love you \u2764", "does not have"), ("", "empty"), ("!!!", "empty"), ("\u4f60\u597d", "empty"),
-    ("x" * 21, "longer than a row of 20"), ("word " * 27, "needs 7 rows"), ("What the fuck", "not fit"),
+    ("x" * 23, "longer than a row of 22"), ("word " * 27, "needs 7 rows"), ("What the fuck", "not fit"),
 ])
 def test_text_that_does_not_fit_is_refused_with_the_reason(text, problem):
     made, why = ai_words.fitted(text, "blue")

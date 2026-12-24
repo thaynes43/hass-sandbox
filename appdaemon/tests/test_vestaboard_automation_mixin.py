@@ -465,6 +465,31 @@ class TestOnGenerateEvent:
         error_calls = [c for c in auto.log.call_args_list if "ERROR" in str(c)]
         assert len(error_calls) >= 1
 
+    def test_a_frame_pushed_while_generating_gets_the_settings_of_the_request(self):
+        """calendar_summary pushes from inside generate_frame, and a task that it starts pushes later."""
+        auto = _make_automation("my_automation")
+        pushed = []
+        auto.fire_event = lambda event, **data: pushed.append(json.loads(data["payload"]))
+
+        async def run():
+            later = []
+
+            async def rotate():
+                await asyncio.sleep(0.01)
+                auto.push_frame(_test_grid(), ttl_s=300)
+
+            async def generate_frame(**kwargs):
+                auto.push_frame(_test_grid(), ttl_s=300)
+                later.append(asyncio.ensure_future(rotate()))
+                return _blank_grid()
+
+            auto.generate_frame = generate_frame
+            await auto._handle_generate_request({"_preview_short_ttl": True}, False)
+            await later[0]
+
+        asyncio.run(run())
+        assert [(p["ttl_s"], p["override_ttl"], p["should_expire"]) for p in pushed] == [(30, True, True), (300, False, False)]
+
     def test_on_generate_event_passes_kwargs_to_generate_frame(self):
         auto = _make_automation("my_automation")
         auto.generate_frame = AsyncMock(return_value=_test_grid())

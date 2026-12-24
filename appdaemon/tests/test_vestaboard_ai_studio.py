@@ -59,6 +59,7 @@ class OpenAI:
         self.moderated: list[str] = []
         self.flag = flag
         self.gate: threading.Event | None = None
+        self.usage: dict | None = {"prompt_tokens": 1000, "completion_tokens": 1000}  # 0.6 cents with gpt-6.1-terra
 
     def __call__(self, req, timeout=None):
         body = json.loads(req.data)
@@ -74,7 +75,8 @@ class OpenAI:
             assert self.gate.wait(5)
         if isinstance(answer, Exception):
             raise answer
-        return io.BytesIO(json.dumps({"choices": [{"message": {"content": json.dumps(answer)}}]}).encode())
+        return io.BytesIO(json.dumps(
+            {"choices": [{"message": {"content": json.dumps(answer)}}], "usage": self.usage}).encode())
 
     def question(self, number: int = -1) -> dict:
         return json.loads(self.asked[number]["messages"][1]["content"])
@@ -96,10 +98,12 @@ class Home:
             "frame_library_path": str(tmp_path / "library.json")})
         self.words = self._app(AiMessageGeneratorApp, "message_generated_by_ai", {
             "ai_provider_conf": {"simple_text": "openai-board-words"},
-            "ai_state_path": str(tmp_path / "words.json"), **args})
+            "ai_state_path": str(tmp_path / "words.json"),
+            "ai_spending_path": str(tmp_path / "spending.json"), **args})
         self.pictures = self._app(AiArtGeneratorApp, "art_generated_by_ai", {
             "ai_provider_conf": {"simple_text": "openai-board-pictures", "multimodal": "openai-board-pictures"},
-            "ai_state_path": str(tmp_path / "pictures.json"), **args})
+            "ai_state_path": str(tmp_path / "pictures.json"),
+            "ai_spending_path": str(tmp_path / "spending.json"), **args})
 
     async def _no_write(self, *a: Any, **kw: Any) -> bool:
         return True
@@ -112,7 +116,7 @@ class Home:
         app.cancel_listen_event = lambda handle: None
         app.fire_event = lambda event, **data: self.fire(event, data)
         app.create_task = asyncio.ensure_future
-        app.run_in = app.cancel_timer = app.listen_state = MagicMock()
+        app.run_in = app.run_daily = app.cancel_timer = app.listen_state = MagicMock()
         app.get_state = lambda entity, attribute=None: self.states.get(entity)
         app.set_state = lambda entity, state=None, attributes=None: self.states.update({entity: attributes})
 
@@ -374,6 +378,179 @@ def test_a_refused_request_costs_nothing_and_is_not_counted(tmp_path):
     play(tmp_path, scenario)
 
 
+def spent(tmp_path: Path) -> float:
+    return json.loads((tmp_path / "spending.json").read_text())["dollars"]
+
+
+def test_the_day_has_one_limit_in_money_for_both_apps_that_survives_a_restart(tmp_path):
+    async def scenario(home: Home) -> None:
+        with openai(words("One", "Two"), pictures(HERE)) as ai:
+            ai.usage = {"prompt_tokens": 1000, "completion_tokens": 1800}  # one cent
+            home.make("a joke", "r1")
+            await home.done()
+            home.make("a cat on a boat", "p1", "picture")
+            await home.done()
+        assert spent(tmp_path) == pytest.approx(0.02)
+        assert home.studio("picture")["left"] == 0, "the next request may cost five cents, and four are left"
+
+    async def later(home: Home) -> None:
+        with openai() as ai:
+            home.make("a poem", "r2")
+            home.make("a horse", "p2", "picture")
+            home.make("a cat", "p3", "picture")
+            home.words._on_random_fire({})
+            await home.done()
+        assert (home.request("r2")["reason"], home.request("p2", "picture")["reason"]) == ("limit", "limit")
+        assert home.request("p3", "picture")["status"] == "ready", "a drawing from the library costs nothing"
+        assert ai.asked == [] and home.pushed == [] and spent(tmp_path) == pytest.approx(0.02)
+
+    async def tomorrow(home: Home) -> None:
+        home.words._spending._today = lambda: date.today() + timedelta(days=1)
+        home.words._on_new_day({})
+        assert home.studio()["left"] == 59
+        with openai(words("Back again")):
+            home.make("a poem", "r3")
+            await home.done()
+        assert home.request("r3")["status"] == "ready" and spent(tmp_path) == pytest.approx(0.006)
+
+    play(tmp_path, scenario, daily_dollars=0.06)
+    play(tmp_path, later, daily_dollars=0.06)
+    play(tmp_path, tomorrow, daily_dollars=0.06)
+
+
+def test_what_is_left_of_an_answer_goes_on_working_when_the_money_is_spent(tmp_path):
+    async def scenario(home: Home) -> None:
+        with openai(words("One", "Two")):
+            for request in ("r1", "r2", "r3"):
+                home.make("a joke", request)
+                await home.done()
+        assert home.request("r2")["text"] == "TWO" and home.request("r3")["reason"] == "limit"
+
+    play(tmp_path, scenario, daily_dollars=0.05)
+
+
+@pytest.mark.parametrize("first_answer, rounds", [(4000, 2), (6000, 1)])
+def test_a_second_round_runs_only_when_five_cents_cover_its_worst_case(tmp_path, first_answer, rounds):
+    async def scenario(home: Home) -> None:
+        with openai(pictures(["too short"] * 6), pictures(["too short"] * 6)) as ai:
+            ai.usage = {"prompt_tokens": 1500, "completion_tokens": first_answer}
+            home.make("a horse", "p1", "picture")
+            await home.done()
+        assert home.request("p1", "picture")["reason"] == "unfit"
+        assert len(ai.asked) == rounds
+        if rounds == 2:
+            # Both questions, both answers and the look at the pictures, at their longest.
+            most = (2 * 1500 + first_answer * 5 + ai.asked[1]["max_completion_tokens"] * 5 + 3000 + 1000 * 5) / 1e6
+            assert 0.04 < most <= 0.05
+            assert ai.asked[0]["max_completion_tokens"] > ai.asked[1]["max_completion_tokens"] >= 2500
+
+    play(tmp_path, scenario)
+
+
+def test_no_request_ever_costs_more_than_five_cents(tmp_path):
+    async def scenario(home: Home) -> None:
+        with openai(pictures(HERE, SIDE), {"order": [1, 2], "clear": [1, 2]}) as ai:
+            ai.usage = None  # nobody says what it cost, so everything counts at its longest
+            home.make("a horse", "p1", "picture")
+            await home.done()
+        assert len(ai.asked) == 2 and 0.04 < spent(tmp_path) <= 0.05
+
+    play(tmp_path, scenario)
+
+
+def test_a_model_that_is_too_dear_is_not_asked(tmp_path):
+    conf = {"simple_text": {"bundle": "openai-board-pictures", "model": "gpt-6.3-astra"}, "multimodal": "openai-board-pictures"}
+
+    async def scenario(home: Home) -> None:
+        with openai() as ai:
+            home.make("a horse", "p1", "picture")
+            await home.done()
+        assert home.request("p1", "picture")["reason"] == "off" and ai.asked == []
+        assert "gpt-6.3-astra can cost more" in home.warnings()
+        assert home.studio("picture")["left"] == 30 and spent(tmp_path) == 0
+
+    play(tmp_path, scenario, ai_provider_conf=conf)
+
+
+def test_two_at_once_cannot_pass_the_limit_in_money(tmp_path):
+    async def scenario(home: Home) -> None:
+        with openai({**words("One"), **pictures(HERE)}) as ai:
+            ai.gate = threading.Event()
+            home.make("a joke", "r1")
+            home.make("a horse", "p1", "picture")
+            await asyncio.sleep(0.05)
+            both = lambda: sorted((home.request("r1")["status"], home.request("p1", "picture")["status"]))
+            assert both() == ["failed", "working"] and spent(tmp_path) == 0.05
+            ai.gate.set()
+            await home.done()
+        assert len(ai.asked) == 1 and spent(tmp_path) == pytest.approx(0.006)
+
+    play(tmp_path, scenario, daily_dollars=0.09)
+
+
+@pytest.mark.parametrize("answer, dollars", [
+    (urllib.error.HTTPError("u", 429, "slow down", {}, io.BytesIO(b"")), 0), (TimeoutError(), 0.0118)])
+def test_a_timeout_counts_as_the_most_it_can_cost_and_a_refusal_as_nothing(tmp_path, answer, dollars):
+    async def scenario(home: Home) -> None:
+        with openai(answer):
+            home.make("cats", "r1")
+            await home.done()
+        assert spent(tmp_path) == pytest.approx(dollars, abs=0.0005)
+
+    play(tmp_path, scenario)
+
+
+@pytest.mark.parametrize("text", ["{", "[]", '{"date": 1, "dollars": 0}', '{"date": "2026-12-24", "dollars": -5}',
+                                  '{"date": "2026-12-24", "dollars": NaN}', '{"date": "2026-12-24", "dollars": true}'])
+def test_a_damaged_count_ends_the_day_and_not_the_ai(tmp_path, text):
+    (tmp_path / "spending.json").write_text(text)
+
+    async def scenario(home: Home) -> None:
+        with openai(words("Back again")) as ai:
+            home.make("cats", "r1")
+            await home.done()
+            assert home.request("r1")["reason"] == "limit" and ai.asked == [] and "damaged" in home.warnings()
+            home.words._spending._today = lambda: date.today() + timedelta(days=1)
+            home.make("cats", "r2")
+            await home.done()
+        assert home.request("r2")["status"] == "ready"
+
+    play(tmp_path, scenario)
+
+
+def test_without_a_place_to_count_nothing_is_paid(tmp_path):
+    (tmp_path / "file").write_text("")
+
+    async def scenario(home: Home) -> None:
+        with openai() as ai:
+            home.make("cats", "r1")
+            await home.done()
+        assert home.request("r1")["reason"] == "off" and ai.asked == []
+
+    play(tmp_path, scenario, ai_spending_path=str(tmp_path / "file" / "spending.json"))
+
+
+def test_the_apps_as_they_are_installed_share_one_limit_and_every_model_has_a_price():
+    import yaml
+
+    from providers.ai_providers.model_settings import load_bundle
+    from providers.ai_providers.prices import DOLLARS_PER_MILLION
+
+    class Loader(yaml.SafeLoader):
+        pass
+
+    Loader.add_constructor("!secret", lambda loader, node: node.value)
+    apps = yaml.load((Path(ai_maker.__file__).parents[2] / "apps-prod.yaml").read_text(), Loader)
+    drawn, written = apps["art_generated_by_ai"], apps["message_generated_by_ai"]
+    for name in ("ai_spending_path", "daily_dollars"):
+        assert drawn[name] == written[name]
+    assert drawn["daily_dollars"] == ai_maker.AiMaker.DAILY_DOLLARS
+    for bundle in {*drawn["ai_provider_conf"].values(), *written["ai_provider_conf"].values()}:
+        settings = load_bundle(bundle)
+        for model in (settings.simple_text_model, settings.multimodal_model):
+            assert model is None or model in DOLLARS_PER_MILLION
+
+
 def test_cancel_ends_the_wait_and_keeps_what_was_paid_for(tmp_path):
     async def scenario(home: Home) -> None:
         with openai(words("One", "Two")) as ai:
@@ -567,20 +744,102 @@ def test_rows_of_another_length_are_no_picture(tmp_path):
     play(tmp_path, scenario)
 
 
+def preview(home: Home) -> dict | None:
+    """What the Lovelace card reads."""
+    home.studio()
+    text = home.states["sensor.vestaboard_configuration_status"]["ai_art_preview"]
+    return json.loads(text) if text else None
+
+
 def test_the_old_preview_command_still_answers_in_its_old_place(tmp_path):
     async def scenario(home: Home) -> None:
-        with openai(pictures(HERE), TimeoutError()):
+        with openai(pictures(HERE)):
             home.relay("generate_art", subject="a cat on a skateboard")
             await home.done()
-            home.studio()
-            preview = json.loads(home.states["sensor.vestaboard_configuration_status"]["ai_art_preview"])
-            assert preview["subject"] == "a cat on a skateboard"
-            assert json.loads(preview["characters"]) == tiles_to_grid(HERE)
-            home.relay("generate_art", subject="a dog on a skateboard")
-            await home.done()
-        preview = json.loads(home.controller._ai_art_preview["characters"])
-        assert preview == [[0] * 22] * 6, "a blank picture is how the old card is told about a failure"
+        assert preview(home)["subject"] == "a cat on a skateboard"
+        assert json.loads(preview(home)["characters"]) == tiles_to_grid(HERE)
         assert home.pushed == []
+
+    play(tmp_path, scenario)
+
+
+def test_the_old_card_never_shows_the_last_picture_as_the_new_one(tmp_path):
+    async def scenario(home: Home) -> None:
+        with openai(pictures(HERE), pictures(SIDE)) as ai:
+            home.relay("generate_art", subject="a cat on a skateboard")
+            await home.done()
+            ai.gate = threading.Event()
+            home.relay("generate_art", subject="a dog on a skateboard")
+            await asyncio.sleep(0.05)
+            assert preview(home) is None, "the card would take it for the answer"
+            ai.gate.set()
+            await home.done()
+        assert json.loads(preview(home)["characters"]) == tiles_to_grid(SIDE)
+
+    play(tmp_path, scenario)
+
+
+@pytest.mark.parametrize("trouble, told", [
+    (dict(answers=[TimeoutError()]), "AI DID NOT ANSWER\nTRY AGAIN"),
+    (dict(answers=[], args={"daily_limit": 0}), "NO MORE AI TODAY\nIT IS BACK TOMORROW"),
+    (dict(answers=[pictures(HERE, SIDE)], disk=OSError(28, "No space left on device")), "THAT DID NOT WORK\nTRY AGAIN"),
+])
+def test_the_old_card_always_gets_an_answer_that_says_why(tmp_path, trouble, told):
+    async def scenario(home: Home) -> None:
+        with openai(*trouble["answers"]), patch("tempfile.NamedTemporaryFile", side_effect=trouble.get("disk")):
+            home.relay("generate_art", subject="a cat on a skateboard")
+            await home.done()
+        assert " ".join(decode_grid(json.loads(preview(home)["characters"])).split()) == " ".join(told.split())
+        assert home.pushed == []
+
+    play(tmp_path, scenario, **trouble.get("args", {}))
+
+
+def test_every_reason_has_words_that_fit_the_old_card():
+    from vestaboard_apps.automations.ai_art_generator import ai_art_generator_app as app
+
+    assert set(app._NO_PICTURE) == set(ai_maker.REASONS)
+    for text in app._NO_PICTURE.values():
+        assert all(len(line) <= 22 for line in text.split("\n"))
+
+
+@pytest.mark.parametrize("command, payload", [
+    ("preview_automation", {"automation_id": "message_generated_by_ai"}), ("generate_ai_message", {})])
+def test_a_scheduled_message_keeps_its_own_settings_while_somebody_waits_for_one(tmp_path, command, payload):
+    def how(pushed: dict) -> tuple:
+        return pushed["ttl_s"], pushed["override_ttl"], pushed["should_expire"]
+
+    async def scenario(home: Home) -> None:
+        topics = iter(["asked for", "alone", "scheduled"])
+
+        async def pick_topic():
+            return next(topics), ""
+
+        with openai(words("Asked for"), words("Alone"), words("Scheduled")) as ai:
+            home.words.pick_topic = pick_topic
+            next(topics)
+            home.words._on_random_fire({})
+            await home.done()
+            alone = how(home.pushed.pop())
+
+            gate, first = threading.Event(), ai.__call__
+
+            def hold_the_first(req, timeout=None):
+                answer = first(req, timeout)
+                if b"scheduled" not in req.data and not req.full_url.endswith("moderations"):
+                    assert gate.wait(5)
+                return answer
+
+            topics = iter(["asked for", "scheduled"])
+            with patch("urllib.request.urlopen", hold_the_first):
+                home.relay(command, **payload)
+                await asyncio.sleep(0.05)
+                home.words._on_random_fire({})
+                await asyncio.sleep(0.1)
+                assert [how(pushed) for pushed in home.pushed] == [alone]
+                gate.set()
+                await home.done()
+        assert len(home.pushed) == 2 and how(home.pushed[1])[1] is True
 
     play(tmp_path, scenario)
 

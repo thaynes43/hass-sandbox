@@ -535,6 +535,9 @@ class CommandRouter:
             self._log("generate_ai_art_preview: ai art automation not registered", level="WARNING")
             return
         subject = str(payload.get("subject", "abstract art"))
+        # The card takes any preview it reads as the answer, so the last one has to go first.
+        self._set_ai_art_preview(None)
+        self._publish_status()
         self._fire_event(
             "vb_auto_generate",
             automation_id=auto_id,

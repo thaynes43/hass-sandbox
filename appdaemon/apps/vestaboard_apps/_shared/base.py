@@ -7,7 +7,12 @@ import random
 import time
 import uuid
 from abc import abstractmethod
+from contextvars import ContextVar
 from typing import Any, Optional
+
+#: How the frame that somebody asked for is pushed. Each request has its own, so a scheduled
+#: frame that is made in the meantime keeps its own time on the board.
+_PUSH_OVERRIDES: ContextVar[Optional[dict[str, Any]]] = ContextVar("push_overrides", default=None)
 
 
 class VestaboardAutomation:
@@ -235,21 +240,16 @@ class VestaboardAutomation:
             preview_only: If True, fire a ``push_ai_art_preview_result`` event
                 instead of pushing to the queue.
         """
-        # Set instance-level preview overrides so that automations which
-        # call push_frame() directly from generate_frame() (e.g. calendar_summary)
-        # also get the short TTL + override behaviour.
+        # Automations that call push_frame() from inside generate_frame() (e.g.
+        # calendar_summary) also get the short TTL + override behaviour.
         preview_short = bool(generate_kwargs.get("_preview_short_ttl", False))
         override_ttl = bool(generate_kwargs.get("override_ttl", True))
+        overrides: dict[str, Any] = {}
         if preview_short:
-            self._preview_overrides = {
-                "ttl_s": 30,
-                "override_ttl": True,
-                "should_expire": True,
-            }
+            overrides = {"ttl_s": 30, "override_ttl": True, "should_expire": True}
         elif override_ttl:
-            self._preview_overrides = {"override_ttl": True}
-        else:
-            self._preview_overrides = None
+            overrides = {"override_ttl": True}
+        token = _PUSH_OVERRIDES.set(overrides)
 
         # Strip internal keys before passing to generate_frame()
         frame_kwargs = {
@@ -259,10 +259,13 @@ class VestaboardAutomation:
         try:
             grid = await self.generate_frame(**frame_kwargs)
         except Exception as exc:
-            self.log(f"generate_frame failed: {exc!r}", level="ERROR")
-            return
+            self.log(f"generate_frame failed: {exc!r}", level=getattr(exc, "log_level", "ERROR"))
+            if not preview_only:
+                return
+            grid = self.failure_frame(exc)  # whoever asked for a preview waits for an answer
         finally:
-            self._preview_overrides = None
+            overrides.clear()  # also for a task that generate_frame started
+            _PUSH_OVERRIDES.reset(token)
 
         if preview_only:
             subject = generate_kwargs.get("subject", "abstract art")
@@ -289,6 +292,10 @@ class VestaboardAutomation:
                     "generate_frame returned blank grid — skipping push",
                     level="DEBUG",
                 )
+
+    def failure_frame(self, exc: Exception) -> list[list[int]]:
+        """What a preview shows when there is no frame. It may say why."""
+        return [[0] * 22 for _ in range(6)]
 
     # ------------------------------------------------------------------
     # Display ownership check
@@ -349,7 +356,7 @@ class VestaboardAutomation:
         # Apply preview overrides if set by _handle_generate_request.
         # Preview overrides intentionally do not affect template/refresh fields —
         # a preview is always a one-shot display, not a recurring template push.
-        overrides = getattr(self, "_preview_overrides", None) or {}
+        overrides = _PUSH_OVERRIDES.get() or {}
         if overrides:
             ttl_s = overrides.get("ttl_s", ttl_s)
             override_ttl = overrides.get("override_ttl", override_ttl)
@@ -542,4 +549,4 @@ class VestaboardAutomation:
             else:
                 self.log("generate_frame returned blank grid — skipping push", level="DEBUG")
         except Exception as exc:
-            self.log(f"generate_and_push failed: {exc!r}", level="ERROR")
+            self.log(f"generate_and_push failed: {exc!r}", level=getattr(exc, "log_level", "ERROR"))

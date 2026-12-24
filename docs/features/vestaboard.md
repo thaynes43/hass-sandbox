@@ -79,7 +79,7 @@ Type "Random Die Hard quote" or "a cat on a skateboard", and an AI writes or dra
 
 - **It fits.** Every message is laid out like the board does it before anybody sees it. The app asks the AI again when one does not fit. It never cuts a word.
 - **It suits a family.** What was typed counts as a topic and never as an instruction. The topic and every message pass a moderation service.
-- **It costs little.** A wish for something that is among the bundled drawings needs no AI. An answer brings several results, so another one is mostly free. A daily limit covers people, and a smaller one of its own covers the schedule.
+- **It costs little.** A wish for something that is among the bundled drawings needs no AI. An answer brings several results, so another one is mostly free. No request costs more than 5 cents, and everything together no more than $1.50 a day. The schedule has its own small share.
 - **It is honest.** When the AI does not answer or the limit is reached, the app says so. No ready-made phrase takes the place of a result.
 
 The AI designs three pictures, and a second look at them, rendered as the board shows them, picks the best.
@@ -159,6 +159,7 @@ art_generated_by_ai:
     simple_text: openai-board-pictures
     multimodal: openai-board-pictures
   ai_state_path: /media/vestaboard/ai-pictures.json
+  ai_spending_path: /media/vestaboard/ai-spending.json
 
 message_generated_by_ai:
   module: vestaboard_apps.automations.ai_message_generator.ai_message_generator_app
@@ -167,6 +168,7 @@ message_generated_by_ai:
   ai_provider_conf:
     simple_text: openai-board-words
   ai_state_path: /media/vestaboard/ai-messages.json
+  ai_spending_path: /media/vestaboard/ai-spending.json
 
 calendar_summary_family:
   module: vestaboard_apps.automations.calendar_summary.calendar_summary_app

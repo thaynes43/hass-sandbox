@@ -17,17 +17,17 @@ The model writes a picture as six rows of 22 letters (`.ROYGBVW`), because it ca
 
 1. **A drawing from the library** (`art_from_library/art_library.json`), when it is all of what was asked for: "a cat" or "draw me a kitty", but not "a cat on a boat". Asking again within half an hour means another one, so the AI draws it. The schedule shows such a drawing once for each topic.
 2. **What is left** of an earlier answer about the same topic, on the same day. A paid answer brings up to three pictures, so "another one" is mostly free and immediate. Results made from readings of the home are never kept.
-3. **A paid request**, when today's limit allows it. The typed topic goes through OpenAI's moderation (free) before, and it reaches the model as data in its own role, never among the instructions. The answer has to follow a JSON schema. Each row must have 22 of the letters. When nothing in it can be used, the app asks once more and says what was wrong.
+3. **A paid request**, when today's limit allows it. The typed topic goes through OpenAI's moderation (free) before, and it reaches the model as data in its own role, never among the instructions. The answer has to follow a JSON schema. Each row must have 22 of the letters. When nothing in it can be used, the app asks once more and says what was wrong, if the rest of the 5 cents covers it.
 
 Nothing stands in for a result that did not come. The request ends with one of these reasons, and the board stays as it is:
 
 | Reason | Meaning |
 |---|---|
-| `limit` | Today's limit is used up |
+| `limit` | Today's limit is used up, in requests or in money. There is a new one at midnight |
 | `unsuitable` | Moderation or the model refused the topic, or every result |
 | `unfit` | Two answers held nothing that fits the board |
 | `down` | No answer from the AI |
-| `off` | No AI is set up, or its key is missing |
+| `off` | No AI is set up, its key is missing, the model is too dear, or what is spent cannot be saved |
 | `busy` | Two other requests are under way |
 
 A request takes 70 seconds at most. AppDaemon goes on working meanwhile, because the calls run in a worker thread.
@@ -37,12 +37,19 @@ A request takes 70 seconds at most. AppDaemon goes on working meanwhile, because
 | From | Command | Result |
 |---|---|---|
 | The wall panel | `ai_make`, `ai_stop`, `ai_keep_idea`, `ai_forget_idea` | Waits in `ai_studio` until somebody sends it. See the controller's README |
-| The Lovelace card | `generate_art` | Waits in `ai_art_preview`. A blank picture means that there is none |
+| The Lovelace card | `generate_art` | Waits in `ai_art_preview`. When there is no picture, the preview says why in words |
 | The schedule | none | Goes to the board. Counts toward the automation's own share |
 
 ### Cost
 
-`daily_limit` and `daily_limit_by_itself` count paid requests of one day, for people and for the schedule. They are separate, so the schedule cannot use up what a child may ask for. A request that OpenAI refuses (an HTTP error) is not counted. A timeout is, because nobody knows whether it was billed. Every paid answer is logged with its model, seconds and tokens.
+`daily_limit` and `daily_limit_by_itself` count paid requests of one day, for people and for the schedule. They are separate, so the schedule cannot use up what a child may ask for. A request that OpenAI refuses (an HTTP error) is not counted. A timeout is, because nobody knows whether it was billed.
+
+Money has two limits of its own (`vestaboard_apps/_shared/ai_spending.py`). Both are worked out from the tokens that OpenAI reports and the prices in `providers/ai_providers/prices.py`:
+
+- **5 cents for one request**, whatever happens. The app limits the length of each answer so that the worst case still fits, and leaves out a second round that would not.
+- **`daily_dollars` for one day**, for both AI apps together. A request reserves its 5 cents in the file before it starts and gives back the rest. A restart or two requests at once cannot pass the limit.
+
+When the money for the day is spent, bundled drawings and what is left of earlier answers still work. The log says what each request cost and how much of the day is spent. A new model needs its price in `prices.py`. Until then it counts as the dearest one.
 
 ## Architecture
 
@@ -92,6 +99,8 @@ None. The controller provisions all shared entities.
 | `ai_provider_conf` | Yes | — | AI provider capability bundle config. `simple_text` draws, `multimodal` looks at the pictures. Its OpenAI key also serves moderation |
 | `art_prompt_bundles_path` | No | — | Absolute path to a YAML file containing art prompt bundles. The file is re-read on every fire (no caching). If omitted or the file is missing, only saved ideas are used, and without those the model chooses |
 | `ai_state_path` | No | — | JSON file for the saved ideas, the latest results for each topic, and today's count. Without it they are lost at a restart. A file that cannot be read is never written over |
+| `ai_spending_path` | No | — | JSON file for the dollars spent today. Name the same file in both AI apps. Without it each app counts alone and forgets at a restart. A damaged file ends the day for the AI |
+| `daily_dollars` | No | `1.50` | The most that both AI apps together may spend in a day |
 | `daily_limit` | No | `30` | Paid requests a day for people |
 | `daily_limit_by_itself` | No | `4` | Paid requests a day for the schedule |
 
@@ -149,6 +158,7 @@ art_generated_by_ai:
     multimodal: openai-board-pictures
   art_prompt_bundles_path: /media/vestaboard/art-prompt-bundles.yaml
   ai_state_path: /media/vestaboard/ai-pictures.json
+  ai_spending_path: /media/vestaboard/ai-spending.json
 ```
 
 ## Manual setup required
