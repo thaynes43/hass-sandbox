@@ -45,7 +45,8 @@
     color: #fff;
     font: 620 calc(var(--flap) * 1.46) / 1 var(--font);
   }
-  /* The note keeps one line where it fits and wraps inside the board where it does not, as on a half-width place. */
+  /* The note keeps one line where it fits and wraps inside the board where it does not, as on a half-width place,
+   * where its sides narrow to keep it to two lines. */
   :global(.vb > .say) {
     position: absolute;
     top: 50%;
@@ -54,7 +55,7 @@
     height: auto;
     max-width: 90%;
     margin: 0;
-    padding: 0.5em 1em;
+    padding: 0.5em min(1em, 5cqw);
     transform: translate(-50%, -50%);
     border-radius: 2em;
     background: #101112;

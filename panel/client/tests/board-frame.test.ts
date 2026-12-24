@@ -289,6 +289,9 @@ test('a note wraps inside a narrow board, and while arranging the card is drawn 
   assert.equal(say.width, 'max-content')
   assert.equal(say['max-width'], '90%')
   assert.equal(say['white-space'], undefined)
+  // Its sides are 1em on a full place and narrower on a half one, so the words take two lines there and the note stays
+  // inside the card: 47 px of 53 at 1280x720 and 62 of 64 at 1920x1080 (measured).
+  assert.equal(say.padding, '0.5em min(1em, 5cqw)')
   // Its heading shows only while arranging, on #101112: the page's light-mode words were 1.97 to 2.75:1 there and its
   // dashed outline 2.03 to 2.91:1 (measured). In the dark mode's colors they hold, in every theme.
   assert.equal(rules.get(".home .group[data-slot='home.board']:has(> .vb)")?.background, '#101112')
