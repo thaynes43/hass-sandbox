@@ -416,7 +416,7 @@ test('every mark of the chosen one is ringed in the primary as well as tinted, a
   const marks: [string, RegExp][] = [
     ['styles/app.css', /\.chip\.tint\[aria-pressed='true'\] \{\n {2}([^}]*)\}/],
     ['views/DeviceDetail.svelte', /\.pair \.key\.here \{([^}]*)\}/],
-    ['views/BoardDetail.svelte', /\.board :global\(\[aria-expanded='true'\]\) \{([^}]*)\}/],
+    ['views/BoardDetail.svelte', /\.board :global\(\[aria-checked='true'\]\) \{([^}]*)\}/],
     ['views/ClimateModes.svelte', /button\[aria-pressed='true'\] \{([^}]*)\}/],
     ['views/LunchDetail.svelte', /\.lunch-date\[aria-pressed='true'\] \{([^}]*)\}/],
     ['views/MusicControls.svelte', /\.speaker\[aria-pressed='true'\] \{([^}]*)\}/],
@@ -427,6 +427,11 @@ test('every mark of the chosen one is ringed in the primary as well as tinted, a
   for (const [file, rule] of marks) {
     const body = rule.exec(read(file))?.[1] ?? ''
     assert.ok(body.includes(ring), `${file}: the chosen one is not ringed`)
+  }
+  // Nothing that is only open is ringed: the Vestaboard queue's fold heading starts open, and nothing is chosen there.
+  const board = read('views/BoardDetail.svelte')
+  for (const rule of board.matchAll(/([^{}]*)\{([^}]*)\}/g)) {
+    if (rule[1].includes("aria-expanded='true'")) assert.ok(!rule[2].includes(ring), `BoardDetail rings an open fold: ${rule[1].trim()}`)
   }
   // Heat and Cool keep their own colors, which stand apart from a plain key without a ring.
   const modes = read('views/ClimateModes.svelte')
