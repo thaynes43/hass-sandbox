@@ -273,13 +273,15 @@ function loadsHomeDetail(tree, parents) {
 // readings, which the gateway checks again for each request. The garage sheet closes with its session.
 const liveEpochs = new Map([
   [HOME, ['const epoch = untrack(() => $live.epoch)']],
-  // A door or lock sheet opened while the link is down has no session yet and takes the first one.
+  // A door or lock sheet opened while the link is down has no session yet and follows the live one. Only the
+  // garage camera uses it, and that sheet closes with its session.
   [DETAIL, ['const epoch = $live.epoch\n',
     '<AccessDetail {entries} now={$now} group={homeGroup} epoch={epoch ?? $live.epoch} />',
     '<CameraDetail entries={cameras} epoch={$live.epoch} demand={cameraDemand(cameras, $live, $live.epoch, !$themeOpen)} />']],
-  // A tap on a door or lock notes its session. The question ends as soon as the live one differs.
+  // A tap on a door or lock notes its session. The question ends as soon as the live one differs, and Confirm
+  // sends only one that still stands.
   ['src/views/EntryControls.svelte', ['stands(request, entry, choice?.op, $live.epoch) ? request : null',
-    'request = { item: entry, op, epoch: $live.epoch, invoke: action.invoke,']],
+    'request = { item: entry, op, epoch: $live.epoch, invoke: action.invoke,', 'const armed = asked\n']],
   ['src/views/History.svelte', ['&& $live.requestedViewId === $live.viewId ? $live.epoch : null']],
   ['src/views/Diagnostics.svelte', ['${$live.epoch ?? ']],
 ])

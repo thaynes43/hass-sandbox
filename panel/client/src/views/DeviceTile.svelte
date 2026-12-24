@@ -1,20 +1,17 @@
 <script module lang="ts">
-  // The other symbols come from the panel's own set. Only a room uses these.
-  const DRAWN: Record<string, string> = {
-    volume: 'M4 9h4l5-4v14l-5-4H4ZM16.5 9a4.5 4.5 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11',
-    tilt_open: 'M4 4h16M4 9h16M4 14h16M4 19h16', privacy: 'M4 4h16v16H4ZM4 9h16M4 14h16',
-  }
-  /** Each button's symbol and word. */
+  /** Each button's symbol and word. A path is drawn as it is; the other symbols come from the panel's own set. */
   const LOOK: Record<string, [symbol: string, verb: string]> = {
     shade_open: ['entry-up', 'Open'], shade_stop: ['entry-stop', 'Stop'], shade_close: ['entry-down', 'Close'],
-    tilt_open: ['tilt_open', 'Tilt Open'], open: ['entry-up', 'Open'], privacy: ['privacy', 'Privacy'], close: ['entry-down', 'Close'],
-    volume: ['volume', 'Volume of'], play: ['play', 'Play'], pause: ['pause', 'Pause'],
+    tilt_open: ['M4 4h16M4 9h16M4 14h16M4 19h16', 'Tilt Open'], open: ['entry-up', 'Open'], privacy: ['M4 4h16v16H4ZM4 9h16M4 14h16', 'Privacy'], close: ['entry-down', 'Close'],
+    volume: ['M4 9h4l5-4v14l-5-4H4ZM16.5 9a4.5 4.5 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11', 'Volume of'], play: ['play', 'Play'], pause: ['pause', 'Pause'],
   }
 </script>
 
 <script lang="ts">
   import { describe, type Entry } from '../core/view-model.ts'
   import type { DeviceControls } from '../core/device-controls.ts'
+  import { isModel } from '../core/protocol.ts'
+  import { deviceKeys } from '../core/device-keys.ts'
   import type { Preset } from '../core/room-sections.ts'
   import Icon from '../shell/Icon.svelte'
   import { detail, now } from '../shell/runtime.ts'
@@ -46,8 +43,19 @@
 
   // The original's own buttons: presets on a grouped shade, up, stop and down on
   // a single one, play or pause and the volume on a speaker.
-  const button = (id: string, run?: Action, look = id) => run ? [{ id, run, look: LOOK[look] }] : []
+  const button = (id: string, run?: Action, look = id, on?: boolean) => run ? [{ id, run, on, look: LOOK[look] }] : []
   const scenes = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' ? (presets ?? []).flatMap(preset => button(preset.button, controls?.action(preset.entry, 'activate'))) : [])
+  // Or the keys that the gateway describes for the tile, such as the tilt of a single shade.
+  const described = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' ? deviceKeys(controls, entry) : undefined)
+  const lower = $derived(scenes.length || !described || span! < 2 ? scenes : described.rows.filter(row => row.tile).flatMap(row => row.all.map(([id, verb, more]) => ({
+    id, on: more!.on, look: [more!.draw!, verb] as [string, string], run: { enabled: !more!.off, pending: id in described.asked, note: '', invoke() {
+      told = more!.tell && { say: more!.tell, at: place }
+      described.press(row, id, more)
+    } },
+  }))))
+  // What the pressed key says of its way there, until the device reports another place.
+  let told = $state.raw<'' | { say: string; at: string }>()
+  const place = $derived(`${entry.state} ${entry.attributes.current_position}`)
   const volume = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' ? controls?.volume(entry) : undefined)
   let tuning = $state.raw(false)
   const loud = $derived(tuning && !!volume)
@@ -56,8 +64,8 @@
     const playback = controls?.playback(entry)
     return [
       ...(shade && !scenes.length ? (['shade_open', 'shade_stop', 'shade_close'] as const).flatMap(op => button(op, controls?.action(entry, op))) : []),
-      ...button('volume', volume && { ...volume, enabled: volume.enabled || loud, invoke: () => tuning = !loud }),
-      ...button('playback', playback, playback?.operation),
+      ...button('volume', volume && { ...volume, enabled: volume.enabled || loud, invoke: () => tuning = !loud }, 'volume', loud),
+      ...lower.length ? [] : button('playback', playback, playback?.operation),
     ]
   })
   const dial = $derived<Dial | undefined>(loud && controls ? { level: controls.volume, power: () => undefined, zero: true } : controls)
@@ -66,8 +74,8 @@
   // A lock also moves without a command from this display.
   const pending = $derived(!!action?.pending || !!adjusting?.pending || ['locking', 'unlocking'].includes(entry.pending ?? ''))
   let lost = $state.raw('') // why the last slide sent nothing
-  const note = $derived(lost || power?.note || adjusting?.note ||
-    [...scenes, ...side].find(({ run }) => run.note && run.note !== 'Scene activated')?.run.note)
+  const note = $derived(lost || power?.note || adjusting?.note || described?.note ||
+    [...lower, ...side].find(({ run }) => run.note && run.note !== 'Scene activated')?.run.note)
   let draft = $state.raw<number | null>(null)
   // What this tile asked for. It shows at once, worded as a request, until the
   // reading agrees or the command ends. A refusal brings the reading back.
@@ -76,11 +84,16 @@
   const active = $derived(waiting && !loud ? waiting.on : !unavailable && !fault && (entry.kind === 'scene' ? false :
     ['on', 'playing', 'open', 'opening', 'closing', 'heat', 'cool', 'heat_cool', 'auto', 'unlocked'].includes(entry.state ?? '')))
   const level = $derived(draft ?? waiting?.level ?? (unavailable || fault || (!loud && waiting?.on === false) ? null : reported))
-  const detailText = $derived(shade || level !== null ? (level === null ? '' : `${level}%`) :
+  // Down, a shade says how far its slats are open: no light comes in at 0, and most of it at 100.
+  const slats = $derived(shade && level === 0 && isModel(entry.raw?.details) ? Number(entry.raw.details.tilt) : 0)
+  const detailText = $derived(slats > 0 ? `Tilt ${slats}%` : shade || level !== null ? (level === null ? '' : `${level}%`) :
     entry.pending || ['light', 'fan', 'cover'].includes(entry.kind) ? reading.detail : '')
+  // A speaker with a track says which, as the original's card does.
+  const playing = $derived(entry.kind === 'media_player' && reading.title !== entry.label && /^(playing|paused|buffering)$/.test(entry.state ?? ''))
   const status = $derived(draft !== null ? (draft || loud ? `Release for ${draft}%` : 'Release to turn off') :
     waiting ? (waiting.level !== undefined ? `Setting ${waiting.level}%…` : waiting.on ? 'Turning on…' : 'Turning off…') :
-    loud ? `Volume ${reported}%` :
+    loud ? `Volume ${reported}%` : told && told.at === place && !note ? told.say :
+    playing ? [entry.state !== 'playing' && reading.value, reading.title, entry.attributes.media_artist].filter(Boolean).join(' · ') :
     (reading.glance || reading.value) + (detailText ? ` · ${detailText}` : ''))
   const humidity = $derived(entry.kind === 'climate' && !unavailable ? Number(entry.attributes.current_humidity ?? entry.attributes.humidity) : NaN)
 
@@ -108,6 +121,11 @@
     if (import.meta.env.VITE_PANEL_CONTROLS !== '1' || !lost) return
     if (pending) return void (lost = '') // a newer command was sent
     const timer = setTimeout(() => lost = '', 5000)
+    return () => clearTimeout(timer)
+  })
+  $effect(() => {
+    if (import.meta.env.VITE_PANEL_CONTROLS !== '1' || !told) return
+    const timer = setTimeout(() => told = '', 30_000)
     return () => clearTimeout(timer)
   })
   $effect(() => {
@@ -156,15 +174,17 @@
 {/snippet}
 
 {#snippet caption()}
+  <!-- A narrow speaker's note takes the place of its title: below it, the tile would grow and push the others down. -->
+  {@const brief = entry.kind === 'media_player'}
   <span class="caption">
     <span class="name">{entry.label}</span>
     {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && activation}
       <span class="value" role="status">{activation.pending ? 'Activating…' : activation.note || (entry.state === 'unknown' ? 'Ready' : status)}</span>
-    {:else}
-      <span class="value">{status}</span>
+    {:else if !note || !brief || draft !== null}
+      <span class="value" class:clamp2={playing}>{status}</span>
     {/if}
-    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !activation && note}
-      <span class="action-note" role="status">{note}</span>
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !activation && note && !(brief && draft !== null)}
+      <span class="action-note" class:clamp2={brief} role="status">{note}</span>
     {/if}
   </span>
 {/snippet}
@@ -185,19 +205,19 @@
   </button>
 {/snippet}
 
-{#snippet control({ id, run, look: [symbol, verb] }: ReturnType<typeof button>[number], words?: string)}
+{#snippet control({ id, run, on, look: [symbol, verb] }: ReturnType<typeof button>[number], words?: string)}
   <button type="button" class="control" class:pressed={pressed === id} data-testid="entry-{entry.key}-{id}"
-    aria-label="{verb} {entry.label}" aria-busy={run.pending} aria-pressed={id === 'volume' ? loud : undefined} disabled={!run.enabled}
-    onpointerdown={event => { press(event, run.invoke, id === 'playback'); pressed = id }}
+    aria-label="{verb} {entry.label}" aria-busy={run.pending} aria-pressed={on} disabled={!run.enabled}
+    onpointerdown={event => { press(event, run.invoke, /^p/.test(id) || id === 'key_mute'); pressed = id }}
     onpointermove={event => { if (move(event)) pressed = undefined }} onpointerup={() => pressed = undefined}
     onpointercancel={drop} onblur={drop} oncontextmenu={event => event.preventDefault()}
     onkeydown={event => keyPress(event, run.invoke)} onclick={event => invoke(event, run.invoke)}>
-    {#if DRAWN[symbol]}<svg viewBox="0 0 24 24" aria-hidden="true"><path d={DRAWN[symbol]} /></svg>{:else}<Icon name={symbol} />{/if}{words}
+    {#if symbol[0] === 'M'}<svg viewBox="0 0 24 24" aria-hidden="true"><path d={symbol} /></svg>{:else}<Icon name={symbol} />{/if}{words}
   </button>
 {/snippet}
 
 <div bind:this={tile} class="device-tile" class:sliding={draft !== null} class:active class:warm class:fault class:unavailable
-  class:metered={!!level || (shade && active)} class:tall={scenes.length > 0} style:--span={span}
+  class:metered={!!level || (shade && active)} class:tall={lower.length > 0} style:--span={span}
   data-pressed={pressed} data-tone={reading.tone} data-state={entry.state ?? 'unavailable'}>
   {#if level !== null && level > 0}
     <span class="level" data-testid="level-{entry.key}" aria-hidden="true"><span style:width="{level}%"></span></span>
@@ -206,9 +226,9 @@
     {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && action && !activation}{@render part('lead')}{@render part('body')}{:else}{@render part('whole')}{/if}
     {#if import.meta.env.VITE_PANEL_CONTROLS === '1'}{#each side as item (item.id)}{@render control(item)}{/each}{/if}
   </div>
-  {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && scenes.length}
+  {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && lower.length}
     <div class="presets">
-      {#each scenes as item (item.id)}{@render control(item, item.look[1])}{/each}
+      {#each lower as item, at (at)}{@render control(item, scenes.length || lower.length < 3 ? item.look[1] : '')}{/each}
     </div>
   {/if}
 </div>

@@ -613,8 +613,8 @@ test('a press on a shade survives the reports of its movement, and nothing else 
 test('a shade offers its Stop, and only its Stop, while a move is pending', () => {
   const key = 'item_' + 'c'.repeat(24)
   const model = { [key]: { label: 'Shade', group: 'covers', kind: 'cover', state: 'open', attributes: { current_position: 40 } } }
-  const ops = ['shade_open', 'shade_close', 'shade_stop', 'position', 'tilt'].map(op => `${key}.${op}`)
-  for (const move of ['shade_open', 'shade_close', 'position', 'tilt']) {
+  const ops = ['shade_open', 'shade_close', 'shade_stop', 'position', 'tilt', 'key_tilt_open'].map(op => `${key}.${op}`)
+  for (const move of ['shade_open', 'shade_close', 'position', 'tilt', 'key_tilt_open']) {
     const { update, calls } = setup(model)
     const enabled = (pending: string[]) => {
       const { controls, entries } = update(live(model, { pendingActions: pending.map(op => `${key}.${op}`) }), ops)

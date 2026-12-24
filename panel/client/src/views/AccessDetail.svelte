@@ -66,6 +66,7 @@
 {#snippet card(tile: AccessTile)}
   {@const contact = tile.entry.kind === 'binary_sensor' && tile.entry.attributes.device_class === 'door'}
   {@const position = tile.rows.find(([key]) => key === 'Position')?.[1]}
+  {@const about = [doorTime(tile, now), position && tile.status !== 'closed' && position + ' open'].filter(Boolean).join(' · ')}
   <article
     class="card fact access-card {surface(tile)}"
     data-testid="detail-{tile.entry.key}"
@@ -87,7 +88,8 @@
         {#if tile.note}<p class="muted">Reported note</p>{/if}
         <p class="{tile.note ? 'full' : 'big'}">{tile.value}</p>
         {#if doors}
-          <p>{[doorTime(tile, now), position && tile.status !== 'closed' && position + ' open'].filter(Boolean).join(' · ')}</p>
+          <!-- On a display with keys this line stands above them. -->
+          {#if import.meta.env.VITE_PANEL_CONTROLS !== '1'}<p>{about}</p>{/if}
         {:else}
           {#each contact ? [] : supporting(tile) as line (line)}
             <p class:muted={!tile.flag}>{line}</p>
@@ -101,7 +103,7 @@
       {@render adjustments?.(tile.entry)}
     {/if}
     {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !adjustments && (tile.entry.kind === 'lock' || tile.entry.kind === 'cover')}
-      <EntryControls entry={tile.entry} />
+      <EntryControls entry={tile.entry} about={about || tile.value} />
     {/if}
   </article>
 {/snippet}

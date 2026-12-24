@@ -6,6 +6,9 @@ const { createInterface } = require('node:readline')
 const { chromium } = require('playwright')
 const { script } = require('../test-bundle.cjs')
 const { main: moving } = require('./moving.cjs')
+const { main: picks } = require('./picks.cjs')
+const { main: players } = require('./players.cjs')
+const { main: shades } = require('./shades.cjs')
 
 async function bounded(promise, task) {
   let timer
@@ -273,4 +276,4 @@ async function run() {
     }
   }
 }
-run().then(moving).catch(error => { console.error(error); process.exitCode = 1 })
+run().then(moving).then(players).then(shades).then(picks).catch(error => { console.error(error); process.exitCode = 1 })
