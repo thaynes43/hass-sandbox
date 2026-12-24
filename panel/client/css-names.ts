@@ -20,7 +20,7 @@ export const KEPT = [
   // The gateway sends the colors of the bars in a history.
   'cool', 'high', 'ink', 'muted', 'primary', 'surface', 'warm',
   // The browser tests read or set these on the page.
-  'snap-step', 'span',
+  'far', 'snap-step', 'span',
 ]
 
 const STYLE = /(?<=<style[^>]*>)[\s\S]*?(?=<\/style>)/g
