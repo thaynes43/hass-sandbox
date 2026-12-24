@@ -268,7 +268,7 @@ test('a Health card on Home shows only whole rows, and its head counts those amo
   // A row the page leaves out is not counted, and a hidden summing line counts every check it stands for.
   assert.match(glance, /row\.style\.visibility && row\.getClientRects\(\)\.length\s+\? row\.dataset\.state \?\? rest\.map\(\(\{ state \}\) => state \?\? 'unknown'\) : \[\]/)
   // With a stale or lost heartbeat every check is unknown, and the head's age already says so.
-  assert.match(glance, /const known = \$derived\(entries\.some\(\(entry\) => isCheck\(entry\) && entry\.state\)\)/)
+  assert.match(glance, /const known = \$derived\(entries\.some\(\(entry\) => entry\.healthHeartbeat && describe\(entry, now\)\.tone === 'idle'\)\)/)
   assert.match(glance, /fitted\(known \? hiddenCue\(/)
   assert.match(glance, /return \(\) => watch\.disconnect\(\)/)
   // The count takes the room of the heartbeat's name, so the head keeps its width and the age stays. It is not in the

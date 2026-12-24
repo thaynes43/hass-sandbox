@@ -1,14 +1,15 @@
 <script lang="ts">
   import Icon from '../shell/Icon.svelte'
-  import { failingFor, hiddenCue, isCheck, type Entry } from '../core/view-model.ts'
+  import { describe, failingFor, hiddenCue, type Entry } from '../core/view-model.ts'
 
   let { entries, now, fitted }: { entries: readonly Entry[]; now: number; fitted: (cue: string) => void } = $props()
 
   // A short display keeps every fault and dependency, five checks, and the number it leaves out.
   const rest = $derived(entries.filter((entry) => entry.kind === 'checker').slice(5).filter(({ state }) => !state || state === 'ok'))
 
-  // Without one check that reports, the head already says why (Stale or Unknown), and a count of unknowns adds nothing.
-  const known = $derived(entries.some((entry) => isCheck(entry) && entry.state))
+  // While the heartbeat is not fresh, the head already says why (Stale or Unknown), and a count of unknowns adds nothing.
+  // A fresh one with checks that report nothing yet, as after a restart, still has its hidden unknowns counted.
+  const known = $derived(entries.some((entry) => entry.healthHeartbeat && describe(entry, now).tone === 'idle'))
   let list = $state.raw<globalThis.HTMLSpanElement>()
   // Only whole rows show, wherever the card is scrolled: the top of a row cut off by its edge said nothing. The
   // head counts those that need a look among the others, a line that sums up checks counting for all of them.
