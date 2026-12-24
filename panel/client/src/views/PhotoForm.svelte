@@ -99,7 +99,7 @@
   </div>
 {/snippet}
 
-<section class="form" aria-label={filter && 'Filter details'} data-testid={filter ? 'photo-filter-editor' : 'photo-preferences'}>
+<section class="form" class:filter aria-label={filter && 'Filter details'} data-testid={filter ? 'photo-filter-editor' : 'photo-preferences'}>
   {#each form[filter?.selection ?? 'preferences'] as f (f.key)}
     {#if f.key === 'people'}
       <div class="wide group">
@@ -225,6 +225,7 @@
   .ends button { flex-shrink: 0; }
   @media (max-width: 560px) {
     .form, .places { grid-template-columns: minmax(0, 1fr); }
+    .filter { gap: 16px; }
     .date-range { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .date-range button { grid-column: 1 / -1; justify-self: end; }
     .ends { align-items: start; flex-direction: column; }

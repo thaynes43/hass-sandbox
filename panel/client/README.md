@@ -445,6 +445,8 @@ Tap a filter to edit its source, people, dates, or place. Use Preferences for
 batch size, timing, favorite people, and location aliases. Playback changes
 and explicit fetches apply immediately. Filter and preference edits wait for
 Save changes. The editor loads on demand and stores no settings on the device.
+Its fields, limits and words come from the gateway (`photo_form.py`), whose tests
+hold them against what it accepts. `PhotoForm.svelte` draws both pages from them.
 Other browsers can view the frame without access to the private settings.
 The previous photo stays until the next one is loaded and decoded, also when a
 new album starts. Under an open sheet the Home card rests and loads nothing.
