@@ -327,25 +327,28 @@ export function sharedNames(): Plugin {
   return {
     name: 'panel-shared-names',
     apply: 'build',
-    enforce: 'post',
-    async renderChunk(code, { isEntry }, { sourcemap }, { chunks }) {
-      const home = `./${Object.values(chunks).find((chunk) => chunk.isEntry)?.fileName.split('/').at(-1)}`
-      const props: Record<string, string> = {}, uses = new Map<string, number>(), program = this.parse(code)
-      new Visitor({ Identifier: ({ name }) => { uses.set(name, (uses.get(name) ?? 0) + 1) } }).visit(program)
-      const share = (local: string, name: ESTree.ModuleExportName) => {
-        // Terser does not see that a file has this name for something else. Such a file keeps a letter of its own.
-        if ('name' in name && exportNames.includes(name.name) && uses.get(name.name) === 1) props[`$${local}`] = name.name
-      }
-      for (const node of program.body) {
-        if (node.type === 'ExportNamedDeclaration' && isEntry) {
-          for (const { local, exported } of node.specifiers) if ('name' in local) share(local.name, exported)
-        } else if (node.type === 'ImportDeclaration' && node.source.value === home) {
-          for (const name of node.specifiers) if (name.type === 'ImportSpecifier') share(name.local.name, name.imported)
-          if (!Object.keys(props).length) this.warn('Rolldown names exports in another way now, see `exportNames`')
+    renderChunk: {
+      // After Terser has compressed the file: it weighs the length of names, so before that it would write other code.
+      order: 'post',
+      async handler(code, { isEntry }, { sourcemap }, { chunks }) {
+        const home = `./${Object.values(chunks).find((chunk) => chunk.isEntry)?.fileName.split('/').at(-1)}`
+        const props: Record<string, string> = {}, uses = new Map<string, number>(), program = this.parse(code)
+        new Visitor({ Identifier: ({ name }) => { uses.set(name, (uses.get(name) ?? 0) + 1) } }).visit(program)
+        const share = (local: string, name: ESTree.ModuleExportName) => {
+          // Terser does not see that a file has this name for something else. Such a file keeps a letter of its own.
+          if ('name' in name && exportNames.includes(name.name) && uses.get(name.name) === 1) props[`$${local}`] = name.name
         }
-      }
-      const { code: named = code, map } = await minify(code, { module: true, compress: false, mangle: { reserved: exportNames }, nameCache: { vars: { props } }, sourceMap: Boolean(sourcemap) })
-      return { code: named, map: map as string | undefined }
+        for (const node of program.body) {
+          if (node.type === 'ExportNamedDeclaration' && isEntry) {
+            for (const { local, exported } of node.specifiers) if ('name' in local) share(local.name, exported)
+          } else if (node.type === 'ImportDeclaration' && node.source.value === home) {
+            for (const name of node.specifiers) if (name.type === 'ImportSpecifier') share(name.local.name, name.imported)
+            if (!Object.keys(props).length) this.warn('Rolldown names exports in another way now, see `exportNames`')
+          }
+        }
+        const { code: named = code, map } = await minify(code, { module: true, compress: false, mangle: { reserved: exportNames }, nameCache: { vars: { props } }, sourceMap: Boolean(sourcemap) })
+        return { code: named, map: map as string | undefined }
+      },
     },
   }
 }
