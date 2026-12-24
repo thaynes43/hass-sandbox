@@ -9,7 +9,7 @@ import '../src/styles/app.css'
 declare global {
   interface Window {
     startRoom: string
-    levels: string[]
+    levels?: string[]
   }
 }
 

@@ -30,7 +30,7 @@ function boot() {
 }
 
 test('snapshot parser preserves only bounded distinct device action lists', () => {
-  const maximum = Array.from({ length: 128 }, (_, i) => ['play', 'pause', 'volume', 'next', 'previous', 'mute']
+  const maximum = Array.from({ length: 128 }, (_, i) => ['play', 'pause', 'volume', 'key_next', 'key_previous', 'key_mute']
     .map(op => 'item_' + i.toString(16).padStart(24, '0') + '.' + op)).flat()
   for (const grants of [[GRANTS[0]], [GRANTS[1]], GRANTS, [...GRANTS].reverse(), [...GRANTS, OTHER + '.level'], maximum]) {
     const parsed = parseServerMessage(JSON.stringify(frame(1, { grants })))
@@ -350,11 +350,11 @@ test('only post-dispatch confirmation reports scene activation and the message e
 })
 
 test('the extra room commands are accepted beside the others and take only their own bounded values', () => {
-  const ops = ['set', 'level', 'warmth', 'color', 'shade_open', 'shade_close', 'shade_stop', 'position', 'tilt', 'play', 'pause', 'volume', 'next', 'previous', 'mute']
+  const ops = ['set', 'level', 'warmth', 'color', 'shade_open', 'shade_close', 'shade_stop', 'position', 'tilt', 'play', 'pause', 'volume', 'key_next', 'key_previous', 'key_mute']
   const grants = ops.map(op => `${KEY}.${op}`)
   assert.ok(parseServerMessage(JSON.stringify(frame(1, { grants }))))
   // A name that only looks like one of them is left out; a malformed one refuses the whole list.
-  for (const op of ['flash', 'open', 'shade_open_door', 'shade_tilt', 'position_door', 'unlock_door']) {
+  for (const op of ['flash', 'open', 'shade_open_door', 'shade_tilt', 'position_door', 'unlock_door', 'next', 'previous', 'mute', 'key_', 'monkey_next']) {
     const { net, state } = boot()
     net.last.push(frame(1, { grants: [...GRANTS, `${KEY}.${op}`] }))
     assert.deepEqual(state().grants, GRANTS, op)
@@ -364,15 +364,17 @@ test('the extra room commands are accepted beside the others and take only their
   assert.equal(state().grants, undefined)
   const send = (op: string, args: Model) => {
     const { net, session } = boot()
-    const [kind, group] = ['position', 'tilt'].includes(op) ? ['cover', 'covers'] : ['next', 'previous', 'mute'].includes(op) ? ['media_player', 'media'] : ['light', 'lights']
+    const [kind, group] = ['position', 'tilt'].includes(op) ? ['cover', 'covers'] : op.startsWith('key_') ? ['media_player', 'media'] : ['light', 'lights']
     net.last.push(frame(1, { model: { [KEY]: { ...LIGHT, kind, group } }, grants: [`${KEY}.${op}`] }))
     return session.sendGranted(`${KEY}.${op}`, args) !== null
   }
   for (const [op, args] of [['warmth', { step: 0 }], ['warmth', { step: 100 }], ['color', { hue: 0, saturation: 20 }], ['color', { hue: 71, saturation: 100 }],
-    ['position', { percent: 0 }], ['tilt', { percent: 100 }], ['mute', { on: true }], ['next', {}], ['previous', {}]] as const) assert.ok(send(op, args), op)
+    ['position', { percent: 0 }], ['tilt', { percent: 100 }], ['key_mute', { on: true }], ['key_next', {}], ['key_previous', {}]] as const) assert.ok(send(op, args), op)
   for (const [op, args] of [['warmth', { step: 101 }], ['warmth', { step: 2.5 }], ['warmth', { percent: 5 }], ['color', { hue: 72, saturation: 60 }], ['color', { hue: 5 }],
-    ['color', { hue: 5, saturation: 0 }], ['position', { percent: 101 }], ['position', { percent: -1 }], ['tilt', { percent: '5' }], ['tilt', {}], ['mute', {}], ['mute', { on: 1 }],
-    ['next', { on: true }], ['level', { percent: 0 }], ['set', { on: true, extra: 1 }]] as const) assert.ok(!send(op, args as Model), op)
+    ['color', { hue: 5, saturation: 0 }], ['position', { percent: 101 }], ['position', { percent: -1 }], ['tilt', { percent: '5' }], ['tilt', {}],
+    ['level', { percent: 0 }], ['set', { on: true, extra: 1 }]] as const) assert.ok(!send(op, args as Model), op)
+  // What a described key takes is the gateway's to say, and to check: `offered` in its room_keys.py.
+  assert.ok(send('key_mute', { on: 1 }))
 })
 
 test('connected command deadlines include service acknowledgement and the device observation window', () => {
