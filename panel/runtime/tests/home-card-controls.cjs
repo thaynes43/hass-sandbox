@@ -1201,6 +1201,9 @@ async function calendarBreak({ context, id, observed, page }, spectator, send) {
     await closed()
     await id('calendar-week').tap()
     await browser.locator('.entry').filter({ hasText: 'Night walk' }).tap()
+    // Whoever only looks has nothing to lose.
+    await editor.getByText('View only', { exact: true }).waitFor()
+    assert.equal(await editor.getByText(/Nothing is lost/).count(), 0)
     await button(editor, 'Back to dates').tap()
     assert.equal(await off.count(), 1, 'the reason stays after an event was open')
     await dates.first().tap()
@@ -1251,16 +1254,30 @@ async function calendarBreak({ context, id, observed, page }, spectator, send) {
     }
     // A calendar that becomes unavailable says so without a longer key: the keys after it keep their row and place.
     await button(browser, 'Back to month').tap()
-    const four = available => ({ ...month, calendars: ['Family', 'Holidays', 'Hot Tub Maintenance', 'School']
-      .map(label => ({ ...month.calendars[0], source: label.toLowerCase(), label, available: available || label !== 'Holidays' })) })
-    answer = () => ({ json: four(true) })
+    const names = ['Family', 'Holidays', 'Hot Tub Maintenance', 'School']
+    const four = (...down) => ({ ...month, calendars: names.map(label =>
+      ({ ...month.calendars[0], source: label.toLowerCase().replaceAll(' ', '-'), label, available: !down.includes(label) })) })
+    answer = () => ({ json: four() })
     await button(browser, 'Today').tap()
     await button(browser, 'Holidays').and(page.locator(':enabled')).waitFor()
     const all = await places(keys)
-    answer = () => ({ json: four(false) })
+    answer = () => ({ json: four('Holidays') })
     await button(browser, 'Today').tap()
     await button(browser, 'Holidays unavailable').and(page.locator(':disabled')).waitFor()
     assert.deepEqual(await places(keys), all, 'an unavailable calendar moves no key')
+    // An empty day does not look free then, in a day and in the list.
+    for (const [down, words] of [[['Holidays'], 'Nothing listed on the visible calendars. Holidays unavailable.'],
+      [names, 'Calendar unavailable. The panel tries again by itself.']]) {
+      answer = () => ({ json: four(...down) })
+      await button(browser, 'Month').tap()
+      await button(browser, `${down.at(-1)} unavailable`).waitFor()
+      await id('calendar-day-2028-02-02').tap()
+      await id('calendar-list').getByText(words, { exact: true }).waitFor()
+      await button(browser, 'Back to month').tap()
+      answer = () => ({ json: { ...four(...down), view: 'list' } })
+      await button(browser, 'List').tap()
+      await id('calendar-agenda').getByText(words, { exact: true }).waitFor()
+    }
     // The gateway may refuse this display. Then nothing that it has read stays on view, and the days from Home stand in.
     answer = () => ({ status: 403, body: '' })
     await button(browser, 'Today').tap()

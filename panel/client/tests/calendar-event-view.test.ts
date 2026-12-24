@@ -183,10 +183,20 @@ test('the list has a card for each event, today, and the forecast, but no empty 
   assert.equal(html.match(/<article/g)?.length, 2)
   assert.ok(html.includes('Fog') && html.includes('5:30 PM – 6:00 PM'))
   assert.match(await browse('month', filled([{ ...family, events: [] }], 'list')), /id="date-2026-12-14"[^]*Nothing listed/)
-  // A list of calendars that cannot be read does not look like a free day.
-  const none = await browse('month', filled([{ ...family, available: false, events: [] }], 'list'))
-  assert.match(none, /id="date-2026-12-14"[^]*Calendar unavailable\. The panel tries again by itself\./)
-  assert.doesNotMatch(none, /Nothing listed/)
+})
+
+test('an empty day does not look free while a calendar cannot be read', async () => {
+  const says = async (...down: string[]) => {
+    const html = await browse('month', filled(['Family', 'Holidays', 'School']
+      .map(label => ({ ...family, source: label.toLowerCase(), label, events: [], available: !down.includes(label) })), 'list'))
+    return /id="date-2026-12-14"[^]*?<p class="muted[^>]*>(?!Fog)([^<]*)/.exec(html.replaceAll(/<!--[^>]*-->/g, ''))?.[1]
+  }
+  assert.equal(await says(), 'Nothing listed on the visible calendars.')
+  assert.equal(await says('Holidays'), 'Nothing listed on the visible calendars. Holidays unavailable.')
+  assert.equal(await says('Holidays', 'School'), 'Nothing listed on the visible calendars. Holidays, School unavailable.')
+  assert.equal(await says('Family', 'Holidays', 'School'), 'Calendar unavailable. The panel tries again by itself.')
+  // The same in the days from Home. Today has no event there.
+  assert.match(await draw(entries(WEEK), 'list'), /id="date-2026-12-14"[^]*?Nothing listed on the visible calendars\. Holidays unavailable\./)
 })
 
 test('Close lies above the month row it shares, so a tap reaches it', () => {

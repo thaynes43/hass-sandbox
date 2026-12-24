@@ -77,9 +77,12 @@
   const days = $derived(daysOf(page, hidden))
   const day = $derived(days.find(item => item.date === picked))
   const shown = $derived(page.calendars.filter(source => source.available && !hidden.includes(source.source)))
-  /** What stands in place of the events. A day of calendars that cannot be read must not look free. */
-  const nothing = $derived(shown.length ? 'Nothing listed on the visible calendars.' : !page.calendars.length ? 'Loading calendar…'
-    : page.calendars.some(source => source.available) ? 'All available calendars are hidden.' : 'Calendar unavailable.' + AGAIN)
+  /** What stands in place of the events. While a calendar cannot be read, its days must not look free. */
+  const nothing = $derived.by(() => {
+    const missing = page.calendars.filter(source => !source.available).map(source => source.label)
+    return !page.calendars.length ? 'Loading calendar…' : missing.length === page.calendars.length ? 'Calendar unavailable.' + AGAIN
+      : (shown.length ? 'Nothing listed on the visible calendars.' : 'All available calendars are hidden.') + (missing.length ? ` ${missing.join(', ')} unavailable.` : '')
+  })
   const blank = $derived(new Date(page.start).getUTCDay())
 
   let height = $state.raw(0)
