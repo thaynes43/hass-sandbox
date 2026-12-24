@@ -112,12 +112,14 @@
               </div>
             {/each}
           </div>
-          <div class="legend" data-testid="school-legend-{entry.key}">
-            <span>Icons</span>
-            {#each sheet?.legend as item, at (at)}
-              {@render subject({ ...item, who: item.course })}
-            {/each}
-          </div>
+          {#if sheet}
+            <div class="legend" data-testid="school-legend-{entry.key}">
+              <span>Icons</span>
+              {#each sheet.legend as item, at (at)}
+                {@render subject({ ...item, who: item.course })}
+              {/each}
+            </div>
+          {/if}
         {/if}
         <Facts rows={attributeRows(entry, now)} />
       </article>

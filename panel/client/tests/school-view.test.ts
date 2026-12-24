@@ -72,7 +72,7 @@ test('the rotation opens first, marks its days and keeps every class in its peri
 })
 
 test('a gateway from before these words still gives the rotation, or else what it says of the schedule', () => {
-  assert.match(drawn(schedule({ schoolDays: ROWS, scheduleCycle: CYCLE })), /Period Day 1 Day 2 Day 3 Day 4 Day 5 Day 6 1 Science Mx\. Alder – – – – – 2 – Lunch Lunch/)
+  assert.match(drawn(schedule({ schoolDays: ROWS, scheduleCycle: CYCLE })), /Period Day 1 Day 2 Day 3 Day 4 Day 5 Day 6 1 Science Mx\. Alder – – – – – 2 – Lunch Lunch – – – – $/)
   assert.match(drawn(schedule({ schoolDays: ROWS })), /Schedule Summary/)
 })
 
