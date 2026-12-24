@@ -412,8 +412,14 @@ countdown and notifications, which wrap over lines; it is false for one that is 
 A row has no `said` where the display knows more than its state: a door, a lock or a cover,
 which may be moving or shown as last known, and a timer, the heartbeat or a moment in time,
 whose words run with the clock. Nor has a health check, which is one plain word, or a
-reading that is missing. `panel/client/tests/row-words.json` holds the cases
-that both sides are tested with.
+reading that is missing.
+
+The list below a reading in a sheet is `facts`, made at the same place but after the
+calendar's events, which have one too: every attribute that came along, in one order, as
+its name and its words, such as `["Brightness", "78%"]`. A third part, `time`, marks a value
+that the display turns into a time of day by its own clock. The runs of the photo fetcher
+stand at its end. A row without anything to list has no `facts`.
+`panel/client/tests/row-words.json` holds the cases that both sides are tested with.
 Attributes are only the item's bound keys with bounded scalar
 values (strings up to 255, finite numbers, booleans).
 

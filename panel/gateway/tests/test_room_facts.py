@@ -31,7 +31,7 @@ from panel_gateway.room_glance import GLANCE_KEY
 from panel_gateway.room_icons import ICON_KEY, room_icon
 from panel_gateway.room_main import ROOMS as MAIN_ROOMS
 from panel_gateway.room_upstairs import ROOMS as UPSTAIRS_ROOMS
-from panel_gateway.row_words import SAID, row_words
+from panel_gateway.row_words import FACTS, SAID, row_words
 from tests.fakes import settle
 from tests.harness import Harness, async_test, of_type
 from tests.test_connected import _item, binding
@@ -320,7 +320,7 @@ def test_existing_fields_of_a_matched_row_are_unchanged() -> None:
     assert before["row_a"] == {
         "label": "Synthetic lux", "group": "sensors", "kind": "sensor", "state": "12",
         "attributes": {"unit_of_measurement": "lx", "device_class": "illuminance"},
-        SAID: {"value": "12 lx", "detail": "", "tone": "idle"},
+        SAID: {"value": "12 lx", "detail": "", "tone": "idle"}, FACTS: [["Unit", "lx"], ["Type", "Illuminance"]],
     }
     assert after["row_a"] == before["row_a"] | {"label": "Kitchen light level", LABEL_KEY: "Kitchen light level", ORDER_KEY: 1} | {
         TEXT_KEY: "Kitchen: {}", GLANCE_KEY: {"group": "Kitchen", "text": "12 lx", "tone": "idle"},

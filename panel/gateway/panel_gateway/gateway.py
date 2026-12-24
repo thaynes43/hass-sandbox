@@ -38,7 +38,7 @@ from panel_gateway.policy import (
     ServiceCall,
 )
 from panel_gateway.room_glance import add_room_glance
-from panel_gateway.row_words import add_row_words
+from panel_gateway.row_words import add_row_facts, add_row_words
 from panel_gateway.school_card import hide_people
 from panel_gateway.transport import Transport
 from panel_gateway.upstream import Dispatch, Upstream, UpstreamError
@@ -313,6 +313,7 @@ class Gateway:
         add_row_words(model)
         if self.calendar is not None:
             model = self.calendar.overlay(view_id, model)
+        add_row_facts(model)
         return model
 
     @property

@@ -253,19 +253,18 @@ test('calendar and attribute times are shown in local time, and unreadable ones 
   assert.equal(clockText('not a time', NOW), 'not a time')
   assert.equal(clockText(undefined, NOW), null)
 
-  const rows = attributeRows(
-    entry({ attributes: { brightness: 255, volume_level: 0.5, current_temperature: 20, device_class: 'garage_door', message: 'Hi' } }),
-    NOW,
-  )
-  // In one fixed order, whatever the order they came in.
-  assert.deepEqual(rows, [
-    ['Current temperature', '20°'],
+  // The gateway makes the list, in its order. Only a time is read here: the same text without the mark stays as it is.
+  const at = start.toISOString()
+  const facts = [['Brightness', '100%'], ['Message', at], ['Starts', at, 'time'], ['Ends', 'later', 'time'], ['Finishes', '', 'time']] as const
+  assert.deepEqual(attributeRows(entry({ facts, attributes: { brightness: 3 } }), NOW), [
     ['Brightness', '100%'],
-    ['Volume', '50%'],
-    ['Message', 'Hi'],
-    ['Type', 'Garage door'],
+    ['Message', at],
+    ['Starts', reading.value],
+    ['Ends', 'later'],
+    ['Finishes', ''],
   ])
-  assert.deepEqual(attributeRows(entry(), NOW), [])
+  // An older gateway sends no list. Its readings are not guessed at.
+  assert.deepEqual(attributeRows(entry({ attributes: { brightness: 3 } }), NOW), [])
 })
 
 // Home order
