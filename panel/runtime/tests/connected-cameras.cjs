@@ -630,6 +630,39 @@ async function checkGarageFile({ page, id, send, origin, home }) {
   }
 }
 
+/**
+ * A sheet is tapped, and the session changes before its file is there. The tap still opens it, for the new session:
+ * once with the first sheet of a page, which fetches the frame of all sheets, and once with the sheet's own file.
+ */
+async function checkLateSheet({ page, id, send, origin, home, faults }) {
+  await page.addInitScript(installVideoDriver)
+  for (const own of [false, true]) {
+    const trace = observe(page, origin)
+    const first = await land({ page, origin, home, send: async () => ({ cameraAttempts: [] }) }, trace)
+    if (own) {
+      await id('group-climate').tap()
+      await id('climate-detail').waitFor()
+      await page.keyboard.press('Escape')
+      await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+    }
+    let release
+    const held = new Promise(resolve => { release = resolve })
+    const late = async route => { await held; await route.continue() }
+    await page.route('**/assets/*.js', late)
+    const asked = page.waitForRequest('**/assets/*.js')
+    await id('group-garage').tap()
+    await asked
+    await send('disconnect')
+    await until(() => trace.snapshots.some(msg => msg.viewId === 'home' && msg.epoch > first), 'no new session', 8000)
+    release()
+    await id('garage-camera').locator('video.playing').waitFor()
+    assert.ok(await id('access-detail').locator('.access-card').first().isVisible())
+    assert.equal(await page.locator('.fail').count(), 0)
+    await page.unroute('**/assets/*.js', late)
+  }
+  assert.deepEqual(faults, [])
+}
+
 /** The scenes of the cameras: what `withDisplay` takes after the browser. */
 const cameraScenes = {
   'camera pictures': ['lan', checkEnabled, false, 'on'],
@@ -638,6 +671,7 @@ const cameraScenes = {
   'cameras switched off': ['lan', checkDefaultOff, false, 'off'],
   'Garage picture after a lost link': ['lan', checkGarageReturn, false, 'video'],
   'the file of the Garage picture': ['lan', checkGarageFile, false, 'video'],
+  'a sheet tapped while the session changes': ['lan', checkLateSheet, false, 'video'],
 }
 
 module.exports = { cameraScenes }

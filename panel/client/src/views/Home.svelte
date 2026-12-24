@@ -25,9 +25,8 @@
   // whole visit and capture focus before the card becomes inert.
   const opening = $derived(shown && !!$detail && $route.kind === 'home' && ready)
   let Detail = $state.raw<typeof import('./Detail.svelte').default>()
+  /** Its file did not come. */
   let failed = $state(false)
-  /** Its file did not come. Otherwise another session replaced the one tapped. */
-  let lost = $state(false)
   let attempt = $state(0)
   const close = () => detail.set(null)
   $effect.pre(() => {
@@ -36,13 +35,13 @@
     const opener = document.activeElement as globalThis.HTMLElement
     const epoch = untrack(() => $live.epoch)
     let active = true
-    const lose = () => { if (active) { failed = true; lost = true } }
+    const lose = () => { if (active) failed = true }
     const late = setTimeout(lose, 10_000)
     void import('./Detail.svelte').then(module => {
       if (!active) return
       clearTimeout(late)
-      // Never open controls for a session that replaced the one tapped.
-      if (epoch !== $live.epoch) failed = true
+      // Never open controls for a session that replaced the one tapped: open the sheet anew for the live one.
+      if (epoch !== $live.epoch) attempt += 1
       else Detail = module.default
     }, lose)
     return () => {
@@ -50,7 +49,6 @@
       clearTimeout(late)
       Detail = undefined
       failed = false
-      lost = false
       void tick().then(() => {
         if (opener?.isConnected && !opener.closest('[inert]')) opener.focus({ preventScroll: true })
       })
@@ -74,7 +72,7 @@
       {#if Detail}
         <Detail />
       {:else if failed}
-        <Lost label={$detail?.title ?? ''} {lost} retry={() => { attempt += 1 }} to="Home" back={close} />
+        <Lost label={$detail?.title ?? ''} lost={true} retry={() => { attempt += 1 }} to="Home" back={close} />
       {:else}
         <div class="detail wait">
           <div class="line">

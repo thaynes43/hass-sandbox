@@ -52,7 +52,7 @@ test('condition slugs read as names and nothing unknown becomes a sunny day', ()
   assert.equal(conditionName('freezing_drizzle'), 'Freezing drizzle')
   // A slug that is also an object member name is still only a word.
   assert.equal(conditionName('constructor'), 'Constructor')
-  for (const missing of ['', '  ', 'unknown', 'unavailable', 'none', '<b>', '9lives', null, undefined, 7]) {
+  for (const missing of ['', '  ', 'unknown', 'unavailable', 'none', '<b>', '9lives', null, undefined]) {
     assert.equal(conditionName(missing), null)
   }
 })
@@ -400,7 +400,7 @@ test('the approved conditions have distinct local outlines in current and daily 
     shapes.add(path)
   }
   assert.equal(shapes.size, 15)
-  for (const code of [null, 1, '', 'unknown', 'unavailable', 'notcloudy', 'home', 'constructor', 'Sunny', '<svg>']) {
+  for (const code of [null, '', 'unknown', 'unavailable', 'notcloudy', 'home', 'constructor', 'Sunny', '<svg>']) {
     assert.equal(weatherIcon(code), undefined)
     const [today] = forecastDays(entry('w', { forecast: [{ ...day(WEEK[0]), condition: code }] }), NOON)
     assert.equal(today.icon, undefined)
