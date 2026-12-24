@@ -55,6 +55,9 @@ class BoardFrame:
         created_at: Unix timestamp when the frame was created (time.time()).
         displayed_at: Unix timestamp when the frame was first displayed.
             None until the frame is actually shown on the board.
+        own_time: If True, its time starts anew when it takes the place of a
+            frame of the same source.  An automation that updates its frame
+            leaves this off, so it cannot hold the board forever.
     """
 
     frame_id: str
@@ -70,6 +73,7 @@ class BoardFrame:
     template: Optional[str] = field(default=None)
     refresh_interval_minutes: Optional[int] = field(default=None)
     remaining_ttl_s: Optional[float] = field(default=None)
+    own_time: bool = field(default=False)
 
 
 @dataclass
@@ -233,7 +237,7 @@ class FrameQueue:
             # TTL counts from when this source first claimed the board.
             # This prevents automations with periodic updates (rotation,
             # countdown, weather refresh) from holding the board forever.
-            if same_source and self._displayed.displayed_at is not None:
+            if same_source and self._displayed.displayed_at is not None and not frame.own_time:
                 frame.displayed_at = self._displayed.displayed_at
             else:
                 frame.displayed_at = now

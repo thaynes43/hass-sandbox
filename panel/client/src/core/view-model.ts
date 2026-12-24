@@ -1,5 +1,8 @@
+import type { HomeAgenda } from './agenda.ts'
 import type { Page } from './calendar-range.ts'
 import type { KeyRow } from './device-keys.ts'
+import type { Glance } from './climate-glance.ts'
+import type { Sheet } from './comfort-view.ts'
 import { LABELS } from './layout.ts'
 import { populatedShelves } from './movie-view.ts'
 import { isModel, type Model } from './protocol.ts'
@@ -90,20 +93,62 @@ export interface SchoolClass {
   time?: string
 }
 
+/** What the Schedule sheet says around the classes, in finished words. */
+export interface ScheduleSheet {
+  /** The house's date these words were made for. */
+  today: string
+  /** Seven days from today, and any other date with rows. Empty while no date has any. */
+  days: readonly { date: string; when?: 'earlier' | 'today' | 'tomorrow' | 'later'; name: string; heading: string }[]
+  /** The day to show until one is chosen: the first from today on with rows. */
+  shown: string
+  /** For each day of the rotation: Today, a word for the next school day, or nothing. */
+  tags: readonly string[]
+  /** Each subject of the rotation once. */
+  legend: readonly SchoolClass[]
+  /** What takes their place once `today` has passed: the same dates, no word for any, and the next day with rows. */
+  after: Pick<ScheduleSheet, 'days' | 'shown' | 'tags'>
+}
+
 export interface ScheduleCycle {
   status: 'normal' | 'partial'
   periods: number
   days: readonly (readonly SchoolClass[])[]
 }
 
+/** One forecast day in the gateway's words. What the source did not report is left out. */
 export interface ForecastDay {
   date: string
-  condition: string
-  high: number | null
-  low: number | null
-  precipitation: number | null
-  /** An amount in words, such as 0.6 in, from a source that reports no chance. */
-  amount?: string
+  /** The weekday, short for Home. */
+  short: string
+  name: string
+  /** The month and day, such as Mar 12. */
+  monthDay: string
+  condition?: string
+  icon?: string
+  high?: string
+  low?: string
+  /** The day's low and high, when both are known and in order. */
+  range?: readonly [number, number]
+  /** The chance of rain, or its amount from a source that reports no chance. */
+  precipitation?: string
+  /** The day in one line, for the calendar. */
+  said: string
+  /** What differs while the day is today and it is dark: a clear sky has a moon. */
+  dark?: Partial<ForecastDay>
+  /** The reading now, on today's row only. */
+  at?: number
+}
+
+/** A weather entry of Home in the gateway's words. */
+export interface Sky {
+  value: string
+  /** The condition beside a temperature. Without one it is the value. */
+  condition?: string
+  detail: string
+  icon?: string
+  /** The temperature now, unless the reading is old. */
+  at?: number
+  days: readonly ForecastDay[]
 }
 
 export interface NoticeMeta {
@@ -206,6 +251,10 @@ export interface DeviceDetails {
   /** Its volume goes one step at a time, and has no level. */
   steps?: true
   keys?: KeyRow[]
+  /** What a thermostat says in a room's tile, on Home and in the climate sheet, in finished words. */
+  tile?: Omit<Reading, 'title'>
+  glance?: Glance
+  sheet?: Sheet
 }
 
 export interface Entry {
@@ -229,9 +278,8 @@ export interface Entry {
   movieCategories?: readonly string[]
   movieRows?: readonly { category: string; title: string; year: string; runtime: string; art?: string; details?: Record<string, string> }[]
   countdowns?: readonly Countdown[]
-  forecast?: readonly ForecastDay[]
-  /** The sun is down at the house, so a clear sky has a moon. */
-  night?: boolean
+  /** Home's weather: the reading and the days ahead. */
+  sky?: Sky
   /** When the source last answered, such as Updated 6 AM, once that is too long ago to be current. */
   old?: string
   /** The hours ahead, the wind and pressure, and the credit, checked by the weather sheet that shows them. */
@@ -255,6 +303,8 @@ export interface Entry {
   past?: true
   /** The next seven days of all calendars, laid out by the gateway, with the first event. The calendar's sheet draws them. */
   week?: Page
+  /** The calendar's card on Home, with the first event as well. */
+  agenda?: HomeAgenda
   /** A power reading, whose tile in a room draws its last three hours. */
   power?: true
   schoolDays?: readonly SchoolDay[]
@@ -263,6 +313,9 @@ export interface Entry {
   scheduleGlance?: readonly GlanceDay[]
   schoolCard?: SchoolCard
   scheduleCycle?: ScheduleCycle
+  scheduleSheet?: ScheduleSheet
+  /** What the row says, in finished words. The gateway leaves it out where the words change by themselves, and for a door. */
+  said?: Omit<Reading, 'title'> & { title?: string }
   /** How far a player's track is. Never on a stream. */
   track?: Track
   /** When the publisher of a school sheet last wrote, in words. */
@@ -294,26 +347,6 @@ export type AttributeName =
   'media_title' | 'media_artist' | 'volume_level' | 'message' | 'start_time' | 'end_time' | 'remaining' |
   'finishes_at' | 'last_changed' | 'duration' | 'device_class' | 'hvac_action'
 
-/** Home Assistant's weather conditions and their names. The gateway sends no other one in a forecast. */
-export const CONDITIONS: ReadonlyMap<string, string> = new Map([
-  ['clear-night', 'Clear night'],
-  ['cloudy', 'Cloudy'],
-  ['exceptional', 'Exceptional'],
-  ['fog', 'Fog'],
-  ['hail', 'Hail'],
-  ['lightning', 'Lightning'],
-  ['lightning-rainy', 'Lightning and rain'],
-  ['partlycloudy', 'Partly cloudy'],
-  ['partlycloudy-night', 'Partly cloudy'],
-  ['pouring', 'Pouring'],
-  ['rainy', 'Rainy'],
-  ['snowy', 'Snowy'],
-  ['snowy-rainy', 'Snow and rain'],
-  ['sunny', 'Sunny'],
-  ['windy', 'Windy'],
-  ['windy-variant', 'Windy and cloudy'],
-])
-
 /** Weather measurements share the scale supplied by their own source. Never convert or infer it. */
 export function temperatureUnit({ unit_of_measurement: unit }: Readonly<Record<string, unknown>>): string | null {
   return typeof unit === 'string' && /^(°[CF]|K)$/.test(unit) ? unit : null
@@ -327,14 +360,16 @@ const ROW = { label: '', group: '', kind: '', attributes: {} }
 
 /** The parts of a row that are drawn without a look of their own, by example: a text, a list of rows with their texts. */
 const PARTS: Model = {
-  forecast: [{ date: '' }],
+  sky: { value: '', days: [{ date: '', said: '' }] },
   notices: [{ text: '' }],
   countdowns: [{ title: '', text: '', target: '' }],
+  agenda: { days: [{ rows: [{ title: '' }] }] },
   schoolCard: { rows: [{ when: '', title: '', text: '', icons: [''] }] },
   boardFrame: '',
   boardStatus: {},
   details: {},
   healthReport: { results: [{ name: '' }] },
+  said: { value: '' },
 }
 
 const like = (value: unknown, part: unknown): boolean => Array.isArray(part)
@@ -438,15 +473,6 @@ export function readView(viewId: string | null, model: Model | null, cache: Entr
 
 export type Tone = 'on' | 'idle' | 'na'
 
-/** Home groups whose state is a short text written to be read, not a measurement. */
-export const NOTE_GROUPS: ReadonlySet<string> = new Set(['lunch', 'schedule', 'countdown', 'notifications'])
-const SHAPED_KINDS = new Set(['light', 'fan', 'binary_sensor', 'climate', 'weather', 'cover', 'lock', 'media_player', 'timer', 'calendar'])
-
-/** True when the entry's state is such a text: it is shown as wrapped lines, in its own words. */
-export function isNote(entry: Entry): boolean {
-  return NOTE_GROUPS.has(entry.group) && !SHAPED_KINDS.has(entry.kind) && entry.attributes.device_class !== 'timestamp'
-}
-
 /** The header clock: local hour and minute on a twelve-hour face, with no AM or PM. */
 export function clockFace(time: number): string {
   const at = new Date(time)
@@ -463,8 +489,8 @@ export interface Reading {
   tone: Tone
   /** A shorter value for a one-line row, when the value alone leaves out what matters at a glance. */
   glance?: string
-  /** The value is a text to wrap over lines, and the label adds nothing next to it. */
-  note?: true
+  /** The value is a text to wrap over lines, and the label adds nothing next to it. False for a text that is missing. */
+  note?: boolean
 }
 
 const UNAVAILABLE = 'Unavailable'
@@ -494,19 +520,20 @@ export function degrees(value: AttributeValue | undefined, unit = '°'): string 
   return parsed === null ? null : withUnit(trim(parsed), unit)
 }
 
-/** An illuminated bulb must never be presented as off due to rounding. */
-export function brightnessPercent(raw: number): number {
-  return raw > 0 ? Math.max(1, Math.round(raw * 100 / 255)) : 0
+const LEVELS: Record<string, AttributeName> = { light: 'brightness', fan: 'percentage', cover: 'current_position', media_player: 'volume_level' }
+/** How bright, how fast, how far open or how loud it is, or another reported share, in whole percents. */
+export function levelOf({ kind, attributes }: Entry, name = LEVELS[kind]): number | null {
+  const value = numeric(attributes[name]) ?? -1
+  const whole = name === 'brightness' ? 255 : name === 'volume_level' ? 1 : 100
+  if (value < 0 || value > whole) return null
+  const level = Math.round(value * 100 / whole)
+  // An illuminated bulb must never be presented as off due to rounding.
+  return level || +(value > 0 && whole > 100)
 }
 
-export function brightnessText(raw: AttributeValue | undefined): string | null {
-  const parsed = numeric(raw)
-  return parsed === null || parsed < 0 || parsed > 255 ? null : `${brightnessPercent(parsed)}%`
-}
-
-export function percent(value: AttributeValue | undefined, scale = 1): string | null {
-  const parsed = numeric(value)
-  return parsed === null ? null : `${Math.round(parsed * scale)}%`
+export function levelText(entry: Entry, name?: AttributeName): string {
+  const level = levelOf(entry, name)
+  return level === null ? '' : level + '%'
 }
 
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
@@ -640,20 +667,6 @@ export function accessState({ kind, state, attributes, pending }: Entry): { labe
   }
 }
 
-/** Words for other binary sensors by device class: [on, off]. */
-const BINARY: Readonly<Record<string, readonly [string, string]>> = {
-  motion: ['Motion', 'Clear'],
-  occupancy: ['Occupied', 'Clear'],
-  presence: ['Home', 'Away'],
-  moisture: ['Wet', 'Dry'],
-  smoke: ['Smoke', 'Clear'],
-  gas: ['Gas', 'Clear'],
-  problem: ['Problem', 'OK'],
-  battery: ['Low', 'Normal'],
-  connectivity: ['Connected', 'Disconnected'],
-  running: ['Running', 'Not running'],
-}
-
 const QUIET = new Set(['off', 'idle', 'closed', 'locked', 'standby', 'paused', 'clear', 'not_home'])
 
 export function join(parts: (string | null | false | undefined)[]): string {
@@ -685,11 +698,11 @@ export function describe(entry: Entry, now: number): Reading {
   const message = typeof a.message === 'string' && a.message !== '' ? a.message : null
   const access = accessState(entry)
   const unknown = state === 'unknown' || access?.status === 'unknown'
-  const note = entry.schoolCard?.note
-  if (note) return { title: label, value: note, detail: '', tone: 'na', note: true }
+  if (entry.said) return { title: label, ...entry.said }
   if (state === null || state === 'unavailable' || unknown) {
     return { title: label, value: unknown ? 'Unknown' : UNAVAILABLE, detail: '', tone: 'na' }
   }
+  if (entry.details?.tile) return { title: label, ...entry.details.tile }
   if (entry.healthHeartbeat) return describeHeartbeat(label, state, now)
   const tone: Tone = QUIET.has(state) ? 'idle' : 'on'
   const plain = words(state)
@@ -698,81 +711,12 @@ export function describe(entry: Entry, now: number): Reading {
     return {
       title: label,
       value: (entry.gone ? 'Last known: ' : '') + words(kind === 'binary_sensor' ? status : entry.pending ?? state),
-      detail: kind === 'cover' ? (percent(a.current_position) ?? '') : kind !== 'lock' ? ''
+      detail: kind === 'cover' ? levelText(entry) : kind !== 'lock' ? ''
         : entry.pending ? `Still ${state}` : (message ?? ''),
       tone: status === 'locked' || status === 'closed' ? 'idle' : 'on',
     }
   }
-  if (isNote(entry)) {
-    // The text is shown as written. A blank one says so instead of leaving a gap.
-    const status = state.trim()
-    const text = entry.group === 'notifications' && message && /^(on|active|ok|ready|)$/i.test(status)
-      ? message
-      : status
-    const number = numeric(text)
-    return {
-      title: label,
-      value: text === '' ? 'Nothing reported' : number !== null ? withUnit(trim(number), a.unit_of_measurement) : text,
-      detail: message !== null && message !== text ? message : '',
-      tone: 'idle',
-      note: true,
-    }
-  }
-  if (kind === 'scene' && entry.group === 'scenes') {
-    return { title: label, value: state, detail: 'Last activated', tone: 'idle' }
-  }
   switch (kind) {
-    case 'light':
-      return { title: label, value: plain, detail: state === 'on' ? (brightnessText(a.brightness) ?? '') : '', tone }
-    case 'fan':
-      return { title: label, value: plain, detail: state === 'on' ? (percent(a.percentage) ?? '') : '', tone }
-    case 'binary_sensor': {
-      const device = String(a.device_class)
-      const pair = Object.hasOwn(BINARY, device) ? BINARY[device] : ['On', 'Off']
-      const value = state === 'on' ? pair[0] : state === 'off' ? pair[1] : plain
-      return { title: label, value, detail: '', tone }
-    }
-    case 'climate': {
-      // An automatic mode reports a low and a high target in place of the single one.
-      // The pair is shown only when both are real numbers in order.
-      const low = numeric(a.target_temp_low) ?? NaN
-      const high = numeric(a.target_temp_high) ?? NaN
-      const paired = (state === 'heat_cool' || state === 'auto') && low >= -76 && low <= high && high <= 212
-      const single = degrees(a.temperature)
-      const range = !single && paired ? `${trim(low)}°–${trim(high)}°` : null
-      const target = single ?? range
-      const action = typeof a.hvac_action === 'string' ? words(a.hvac_action) : plain
-      const humidity = percent(a.current_humidity ?? a.humidity)
-      const current = degrees(a.current_temperature)
-      return {
-        title: label,
-        value: current ?? plain,
-        // A reported range stands on its own when the current reading is missing.
-        ...(current && (target || state === 'off') ? { glance: state === 'off' ? `${current} · Off` : `${current} → ${target}` } : range ? { glance: range } : {}),
-        detail: join([target ? `${action} to ${target}` : action, humidity && `${humidity} humidity`]),
-        tone: state === 'off' ? 'idle' : 'on',
-      }
-    }
-    case 'weather': {
-      const temperature = degrees(a.temperature, temperatureUnit(a) ?? '°')
-      const humidity = percent(a.humidity)
-      return {
-        title: label,
-        value: temperature ?? plain,
-        detail: join([temperature !== null && plain, humidity && `${humidity} humidity`]),
-        tone: 'idle',
-      }
-    }
-    case 'media_player': {
-      const title = typeof a.media_title === 'string' && a.media_title !== '' ? a.media_title : null
-      const volume = percent(a.volume_level, 100)
-      return {
-        title: title ?? label,
-        value: plain,
-        detail: join([typeof a.media_artist === 'string' && a.media_artist, title && label, volume && `Volume ${volume}`]),
-        tone: state === 'playing' ? 'on' : 'idle',
-      }
-    }
     case 'timer': {
       const ends = instant(a.finishes_at)
       const left = typeof a.remaining === 'string' ? a.remaining : null
@@ -788,24 +732,11 @@ export function describe(entry: Entry, now: number): Reading {
         tone: state === 'active' ? 'on' : 'idle',
       }
     }
-    default: {
+    default:
       // An image or a button reports the moment it changed, without saying that it is one.
-      const moment = a.device_class === 'timestamp' || /^\d{4}-\d\d-\d\dT\d/.test(state)
-      const parsed = moment ? null : numeric(state)
-      const value =
-        moment
-          ? (clockText(state, now) ?? plain)
-          : parsed !== null
-            ? withUnit(trim(parsed), a.unit_of_measurement)
-            : withUnit(plain, a.unit_of_measurement)
-      // The filter on display names the row, and the state stays the value. The words do not say it was chosen here.
-      const filter = entry.photoFilter
       return {
-        title: filter ?? label,
-        value,
-        detail: filter ? join(['Filter on display', message]) : (message ?? ''),
-        tone: parsed !== null ? 'idle' : tone,
+        title: label, detail: message ?? '', tone,
+        value: (a.device_class === 'timestamp' || /^\d{4}-\d\d-\d\dT\d/.test(state)) && clockText(state, now) || plain,
       }
-    }
   }
 }

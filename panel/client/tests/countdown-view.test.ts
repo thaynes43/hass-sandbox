@@ -15,6 +15,7 @@ import { countdownScenes, listedCountdowns, sceneAt } from '../src/core/countdow
 import { describe, parseEntry } from '../src/core/view-model.ts'
 import { assertFactCard, factCard, facts } from './fact-card-source.ts'
 import { stylesheet } from './theme-source.ts'
+import { said } from './said.ts'
 
 // Every value below is made up for the test. Nothing here is household data.
 
@@ -104,7 +105,7 @@ test('NOW is the publisher’s word: it is flagged and shown as sent', () => {
 
 test('without rows the page keeps the entry’s current summary', () => {
   for (const reported of [undefined, [], null]) {
-    const source = entry(reported)
+    const source = said(entry(reported))
     const [result] = countdownSheets([source], NOW)
     assert.deepEqual(result.rows, [])
     assert.equal(result.active, null)
@@ -177,7 +178,7 @@ test('the page follows changes while it is open', () => {
     ['Sample trip — 0D 0H 2M', [trip, party]],
   ]
   const seen = steps.map(([state, reported]) => {
-    const source = Object.freeze(entry(Object.freeze(reported), state))
+    const source = Object.freeze(said(entry(Object.freeze(reported), state)))
     const [result] = countdownSheets(Object.freeze([source]), NOW)
     return [result.active?.title ?? null, result.rows.map(({ title, text, now }) => `${title}=${text}${now ? '!' : ''}`), result.reading.value]
   })

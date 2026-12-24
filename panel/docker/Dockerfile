@@ -116,6 +116,7 @@ COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/room_icons.py \
      panel/gateway/panel_gateway/room_levels.py \
      panel/gateway/panel_gateway/room_power.py \
+     panel/gateway/panel_gateway/row_words.py \
      panel/gateway/panel_gateway/device_controls.py \
      panel/gateway/panel_gateway/access_commands.py \
      panel/gateway/panel_gateway/lan_controls.py \
@@ -128,6 +129,7 @@ COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/stills.py \
      panel/gateway/panel_gateway/summaries.py \
      panel/gateway/panel_gateway/weather_home.py \
+     panel/gateway/panel_gateway/weather_sky.py \
      panel/gateway/panel_gateway/transport.py \
      panel/gateway/panel_gateway/upstream.py \
      /app/panel/gateway/panel_gateway/

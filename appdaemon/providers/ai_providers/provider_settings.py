@@ -17,7 +17,11 @@ from typing import Any, Optional, Tuple
 # Recommended models for bundle defaults (documented for loader/registry consistency)
 GEMINI_DEFAULT_MULTIMODAL = "gemini-2.5-flash"
 GEMINI_DEFAULT_IMAGE = "gemini-2.5-flash-image"
-OPENAI_IMAGE_CANDIDATES = frozenset({"gpt-image-1.5", "gpt-image-2", "chatgpt-image-latest"})
+# Text and vision, structured outputs, reasoning effort (developers.openai.com, December 2026)
+OPENAI_GPT6_MODELS = frozenset({"gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"})
+OPENAI_IMAGE_CANDIDATES = frozenset(
+    {"gpt-image-1.5", "gpt-image-2", "chatgpt-image-latest", "gpt-image-2.6-sunburst", "gpt-image-2.6-flare"}
+)
 
 
 def validate_multimodal_model(provider: str, model: str) -> Tuple[bool, Optional[str]]:
@@ -29,8 +33,8 @@ def validate_multimodal_model(provider: str, model: str) -> Tuple[bool, Optional
     model_str = (model or "").strip()
 
     if provider_lower == "openai":
-        # gpt-5-mini does not support vision; gpt-5.2, gpt-5.4, gpt-5-nano do
-        vision_models = frozenset({
+        # gpt-5-mini does not support vision; the others here do
+        vision_models = OPENAI_GPT6_MODELS | frozenset({
             "gpt-5.2", "gpt-5.4", "gpt-5-nano",
             "gpt-4o", "gpt-4o-mini", "gpt-4-turbo", "gpt-4-vision",
         })
@@ -84,7 +88,7 @@ def validate_simple_text_model(provider: str, model: str) -> Tuple[bool, Optiona
     model_lower = (model or "").strip().lower()
 
     if provider_lower == "openai":
-        supported = frozenset(
+        supported = OPENAI_GPT6_MODELS | frozenset(
             {"gpt-5.4", "gpt-5.2", "gpt-5-nano", "gpt-5-mini", "gpt-4o", "gpt-4o-mini"}
         )
         if model_lower and model_lower not in supported:

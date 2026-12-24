@@ -24,6 +24,12 @@ Utilities for converting between text and Vestaboard character codes (0-70).
 - `CHAR_TO_CODE` / `CODE_TO_CHAR` — character lookup dictionaries. Code 62 is the degree sign on the 6x22 board; a Vestaboard Note has a heart there
 - `COLOR_CODES` — named color code mapping (red, orange, yellow, green, blue, violet, white)
 
+- `tiles_to_grid(rows)` — a picture written as six rows of 22 letters to a grid
+
+### `render.py`
+
+- `render_png(*grids)` — one or more grids as a PNG, in the proportions and colors of the board, for an AI that has to see a picture
+
 ## Usage
 
 This provider is used by:

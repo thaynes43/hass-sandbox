@@ -4,6 +4,7 @@ A climate item carries these as ``details``: the modes, presets and fan modes it
 the limits of a target, and what its more-info page says of the program, the equipment and the
 sensors in use, in finished words. The same reading admits a command (``climate_actions``), so that
 a display can only show and send what the device has. Only fixed, bounded words and numbers pass.
+``climate_reading`` adds what Home, a room's tile and the climate sheet say of its state.
 """
 
 from __future__ import annotations
@@ -145,3 +146,134 @@ def climate_details(reported: Mapping[str, object]) -> dict[str, Any]:
         rows.append(["Can be set to", f"{target['min']:g}° to {target['max']:g}°"])
     found = {"keys": keys, "target": target, "rows": rows}
     return {name: value for name, value in found.items() if value}
+
+
+# -- its reading ---------------------------------------------------------------------------
+
+_NONE = "Not reported"
+_FIGURE = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?", re.ASCII | re.IGNORECASE)
+_SHARES = ("current_humidity", "humidity")
+# The other attributes a row can name, in the order of the sheets. The rest has its own name for a label.
+_ROWS = {
+    "unit_of_measurement": "Unit", "temperature": "Temperature", "current_temperature": "Current temperature",
+    "target_temp_low": "Heat target", "target_temp_high": "Cool target", "current_humidity": "Current humidity",
+    "humidity": "Humidity", "device_class": "Type", "hvac_action": "Activity",
+}
+
+
+def _figure(value: object) -> float | None:
+    """A measurement, also one that came as text. No temperature and no share is near the bound."""
+    if isinstance(value, str) and _FIGURE.fullmatch(value.strip()):
+        value = float(value)
+    return value if not isinstance(value, bool) and isinstance(value, (int, float)) and abs(value) < 1e6 else None
+
+
+def _tenths(value: float) -> str:
+    """To one decimal and none for a whole number, with a half rounded up as a display rounds it."""
+    return f"{math.floor(value * 10 + 0.5) / 10:.1f}".removesuffix(".0")
+
+
+def _plain(value: str) -> str:
+    text = value.replace("_", " ").strip()
+    return text[:1].upper() + text[1:]
+
+
+def _line(name: str, value: object) -> str:
+    """One attribute in words. A value that is no measurement is said as it was sent."""
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    figure = _figure(value)
+    if name in _SHARES and figure is not None and 0 <= figure <= 100:
+        return f"{math.floor(figure + 0.5)}%"
+    if figure is not None and name in ("temperature", "current_temperature", "target_temp_low", "target_temp_high"):
+        return _tenths(figure) + "°"
+    if name in ("device_class", "hvac_action"):
+        return _plain(str(value))
+    if isinstance(value, (int, float)):
+        return f"{value:g}" if name in _SHARES else _tenths(value)
+    return str(value)
+
+
+def _gap(current: str | None, single: str | None, low: str | None, high: str | None) -> str | None:
+    """How the temperature stands to the target, from the numbers as they are shown, so that the words agree with them."""
+
+    def over(first: str, second: str) -> float:
+        return round(float(first[:-1]) - float(second[:-1]), 1)
+
+    if current is None:
+        return None
+    if single is not None:
+        gap = over(current, single)
+        return f"{_tenths(abs(gap))}° {'above' if gap > 0 else 'below'} target" if gap else "At target"
+    # A pair out of order is shown as sent but says nothing about the reading.
+    if low is None or high is None or over(high, low) < 0:
+        return None
+    if (under := over(low, current)) > 0:
+        return f"{_tenths(under)}° below heat target"
+    return f"{_tenths(above)}° above cool target" if (above := over(current, high)) > 0 else "Within target range"
+
+
+def _sheet(state: str, sent: Mapping[str, object]) -> dict[str, Any]:
+    """The climate sheet's lines. What was not sent is said to be not reported: never off, idle or a number."""
+    live = state not in ("unavailable", "unknown") and bool(_plain(state))
+    named = {name: _line(name, sent[name]) for name in (*_ROWS, *sorted(sent.keys() - _ROWS.keys())) if name in sent}
+    # Only a number is set large. Any other text stays a row, in its own words.
+    large = {name: text for name, text in named.items() if live and re.fullmatch(r"-?\d+(?:\.\d+)?°", text)}
+    current, single = large.get("current_temperature"), large.get("temperature")
+    # A pair sent beside a single target stays as rows.
+    low, high = (None, None) if single else (large.get("target_temp_low"), large.get("target_temp_high"))
+    temps = [["Current", current]]
+    if low and high:
+        temps.append(["Target", f"{low} – {high}"])
+    elif low or high:
+        temps += [["Heat target", low], ["Cool target", high]]
+    else:
+        temps.append(["Target", single])
+    shown = {"current_temperature": current, "temperature": single, "target_temp_low": low, "target_temp_high": high}
+    mode = _plain(state) or _NONE
+    return {
+        "live": live, "mode": mode, "temps": temps, "gap": None if state == "off" else _gap(current, single, low, high),
+        "status": [["Mode", mode], ["Activity", named.get("hvac_action") or _NONE], *([_ROWS[name], named[name]] for name in _SHARES if name in named)],
+        "rows": [[_ROWS.get(name) or _plain(name), text] for name, text in named.items() if name not in (*_SHARES, "hvac_action") and not shown.get(name)],
+    }
+
+
+def climate_reading(label: str, state: str, sent: Mapping[str, object]) -> dict[str, Any]:
+    """What a thermostat says, in words: its ``tile`` in a room, its ``glance`` on Home and its lines on the climate ``sheet``.
+
+    Its mode is the state, ``unavailable`` or ``unknown`` without a reading. ``sent`` are the attributes that leave with it.
+    """
+    sheet = _sheet(state, sent)
+    live, mode = sheet["live"], sheet["mode"]
+    tone = "na" if not live else "idle" if state == "off" else "on"
+    current, single = _figure(sent.get("current_temperature")), _figure(sent.get("temperature"))
+    low, high = _figure(sent.get("target_temp_low")), _figure(sent.get("target_temp_high"))
+    # An automatic mode reports two targets in place of the single one. The pair counts only when both are in order.
+    pair = (low, high) if state in ("auto", "heat_cool") and low is not None and high is not None and -76 <= low <= high <= 212 else None
+    now = None if current is None else _tenths(current)
+    # Home has the scale that the thermostat names. A tile and the sheet have a degree sign.
+    unit = sent.get("unit_of_measurement")
+    unit = unit if unit in ("°C", "°F", "K") else "°"
+    aim = _tenths(single) if single is not None else "–".join(map(_tenths, pair)) if pair else None
+    doing = sent.get("hvac_action")
+    # Heating or cooling right now, unless the mode rules it out.
+    active = doing if (doing == "heating" and (state == "heat" or pair)) or (doing == "cooling" and (state == "cool" or pair)) else ""
+    target = None if aim is None else aim.replace("–", "°–") + "°"
+    does = _plain(doing) if isinstance(doing, str) else mode
+    humid = next((_line(name, sent[name]) for name in _SHARES if (figure := _figure(sent.get(name))) is not None and 0 <= figure <= 100), "")
+    tile = {
+        "value": mode if not live or now is None else f"{now}°", "tone": tone,
+        "detail": " · ".join(part for part in (f"{does} to {target}" if target else does, humid and f"{humid} humidity") if part) if live else "",
+    }
+    if live and now is not None and (target or state == "off"):
+        tile["glance"] = f"{now}° · Off" if state == "off" else f"{now}° → {target}"
+    elif live and pair and single is None:
+        tile["glance"] = target
+    return {
+        "tile": tile, "sheet": {"tone": tone, **sheet},
+        "glance": {
+            "label": re.sub(r"\s+ecobee$", "", label, flags=re.IGNORECASE) or label, "mode": mode, "tone": tone, "unit": unit,
+            "current": now if live else None, "target": f"{aim}{unit}" if live and aim is not None else None,
+            "active": active, "doing": _plain(active) or mode,
+        },
+    }

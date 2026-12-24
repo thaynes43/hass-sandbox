@@ -4,6 +4,7 @@ import test from 'node:test'
 import postcss from 'postcss'
 import { describe, readView } from '../src/core/view-model.ts'
 import { hasThemeRole } from './theme-source.ts'
+import { said } from './said.ts'
 
 // Synthetic rows only. No school, menu or date here is a real one. The gateway chooses the date and writes
 // every word of the card; gateway/tests/test_school_card.py covers those.
@@ -24,7 +25,7 @@ test('a card reaches Home whole, and without one the summary shows', () => {
   // A long menu is never cut on the way.
   const long = 'Made-up dish with a made-up side, '.repeat(200)
   assert.equal(read({ ...CARD, rows: [{ ...ROW, text: long }] }).schoolCard?.rows[0].text, long)
-  const plain = read(undefined)
+  const plain = said(read(undefined))
   assert.deepEqual([describe(plain, 0).value, describe(plain, 0).note], [SUMMARY, true])
 })
 

@@ -4,8 +4,8 @@ import test from 'node:test'
 import type { Component } from 'svelte'
 import { compile } from 'svelte/compiler'
 import { render } from 'svelte/server'
-import { lunchChoice, lunchMonth, lunchWeek, type LunchAccess } from '../src/core/school-view.ts'
-import { readView, type LunchMenus } from '../src/core/view-model.ts'
+import { dayLabel, lunchChoice, lunchMonth, lunchOn, lunchWeek, weekday, type LunchAccess } from '../src/core/school-view.ts'
+import { readView, type LunchMenus, type LunchSchool } from '../src/core/view-model.ts'
 
 // Synthetic menus only. Wednesday 2031-10-29 10:00 in New York is 14:00 UTC.
 const NOW = Date.UTC(2031, 9, 29, 14)
@@ -33,15 +33,15 @@ function parsed(lunchMenus: unknown, changes = {}) {
 
 test('the week is Monday to Friday of the target week for every school, with blanks kept', () => {
   const week = lunchWeek(MENUS, NOW, 0)
-  assert.deepEqual(week.days.map((day) => `${day.weekday} ${day.monthDay}`), ['Mon Oct 27', 'Tue Oct 28', 'Wed Oct 29', 'Thu Oct 30', 'Fri Oct 31'])
-  assert.deepEqual(week.days.map((day) => [day.today, day.target]), [[false, false], [false, false], [true, false], [false, true], [false, false]])
-  assert.deepEqual(week.schools.map((school) => [school.title, school.status, school.cells.map((cell) => cell.day?.options?.[0] ?? null)]), [
+  assert.deepEqual(week.dates.map(dayLabel), ['Mon Oct 27', 'Tue Oct 28', 'Wed Oct 29', 'Thu Oct 30', 'Fri Oct 31'])
+  assert.equal(week.target, '2031-10-30')
+  assert.deepEqual(week.schools.map((school) => [school.title, school.status, week.dates.map((date) => lunchOn(school, date)?.options?.[0] ?? null)]), [
     ['North', 'normal', ['Pasta', null, null, 'Rice & beans', null]],
     ['South', 'stale', [null, null, null, 'Salad', null]],
     ['East', 'unavailable', [null, null, null, null, null]],
   ])
   // A week that spans two months or years, and a clock that cannot be read.
-  assert.deepEqual(lunchWeek({ schools: [], target: '2032-01-01' }, Number.NaN, 0).days.map((day) => day.date),
+  assert.deepEqual(lunchWeek({ schools: [], target: '2032-01-01' }, Number.NaN, 0).dates,
     ['2031-12-29', '2031-12-30', '2031-12-31', '2032-01-01', '2032-01-02'])
 })
 
@@ -49,8 +49,8 @@ test('a week with no menu left opens on the week of the next one, as on Home', (
   const schools = [{ title: 'North', status: 'normal' as const, days: [{ date: '2031-10-27', options: ['Pasta'] }, { date: '2031-11-10', options: ['Soup'] }] }]
   const at = (now: string, target: string) => lunchWeek({ target, schools }, Date.parse(now), 0)
   const after = at('2031-10-29T12:00:00-04:00', '2031-10-29')
-  assert.deepEqual([after.label, after.target, after.days[0].date], ['Week of Nov 10', '2031-11-10', '2031-11-10'])
-  assert.deepEqual(after.schools[0].cells.map((cell) => [cell.target, cell.day?.options?.[0] ?? null])[0], [true, 'Soup'])
+  assert.deepEqual([after.label, after.target, after.dates[0]], ['Week of Nov 10', '2031-11-10', '2031-11-10'])
+  assert.deepEqual(lunchOn(after.schools[0], after.dates[0])?.options, ['Soup'])
   assert.deepEqual([at('2031-10-27T08:00:00-04:00', '2031-10-27')].map((week) => [week.label, week.target]), [['This Week', '2031-10-27']])
   // Friday after lunch: the target is Monday, so this week is no longer the one shown.
   assert.equal(at('2031-11-07T13:00:00-05:00', '2031-11-10').label, 'Week of Nov 10')
@@ -62,7 +62,7 @@ test('the week can be turned to every week with a menu, and names only the schoo
   const other = { title: 'West', status: 'normal' as const, other: true as const, days: [{ date: '2031-12-01', options: ['Chili'] }] }
   const menus = { ...MENUS, schools: [...MENUS.schools, other] }
   const pages = [-4, -1, 0, 1, 10].map(page => lunchWeek(menus, NOW, page))
-  assert.deepEqual(pages.map(week => [week.days[0].date, week.label, week.previous, week.next]), [
+  assert.deepEqual(pages.map(week => [week.dates[0], week.label, week.previous, week.next]), [
     ['2031-09-29', 'Week of Sep 29', false, true],
     ['2031-10-20', 'Week of Oct 20', true, true],
     ['2031-10-27', 'This Week', true, true],
@@ -71,8 +71,11 @@ test('the week can be turned to every week with a menu, and names only the schoo
   ])
   assert.ok(pages.every(week => week.target === '2031-10-30' && !week.schools.some(school => school.title === 'West')))
   // Its own month is there all the same.
-  assert.equal(lunchMonth(menus, other, NOW)?.shown.day?.options?.[0], 'Chili')
+  assert.equal(chosen(other, undefined, undefined, menus)?.options?.[0], 'Chili')
 })
+
+/** The menu of the day a school's month shows. */
+const chosen = (school: LunchSchool, month?: string, date?: string, menus = MENUS) => lunchOn(school, lunchMonth(menus, school, NOW, month, date)!.shown)
 
 test('the month opens on the target and browses only reported months and their dates', () => {
   const october = lunchMonth(MENUS, NORTH, NOW)
@@ -80,20 +83,20 @@ test('the month opens on the target and browses only reported months and their d
   assert.deepEqual([october.month, october.label, october.previous, october.next], ['2031-10', 'October 2031', undefined, '2031-11'])
   assert.deepEqual(october.weekdays, ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'])
   // October 1, 2031 is a Wednesday.
-  assert.deepEqual(october.weeks[0].cells.map((cell) => cell?.number ?? null), [null, null, '1', '2', '3'])
-  assert.deepEqual(october.weeks.map((week) => week.current), [false, false, false, false, true])
-  assert.equal(october.shown.date, '2031-10-30')
-  assert.equal(lunchMonth(MENUS, NORTH, NOW, '2031-10', '2031-10-27')?.shown.day?.notice, 'Early release')
+  assert.deepEqual([weekday(october.dates[0]), ...october.dates.slice(0, 4)], [2, '2031-10-01', '2031-10-02', '2031-10-03', '2031-10-06'])
+  assert.deepEqual([october.dates.length, october.dates.at(-1), october.today], [23, '2031-10-31', '2031-10-29'])
+  assert.equal(october.shown, '2031-10-30')
+  assert.equal(chosen(NORTH, '2031-10', '2031-10-27')?.notice, 'Early release')
   // A blank date can be chosen, and a date of another month cannot.
-  assert.equal(lunchMonth(MENUS, NORTH, NOW, '2031-10', '2031-10-28')?.shown.day, undefined)
-  assert.equal(lunchMonth(MENUS, NORTH, NOW, '2031-10', '2031-11-03')?.shown.date, '2031-10-30')
+  assert.equal(chosen(NORTH, '2031-10', '2031-10-28'), undefined)
+  assert.equal(lunchMonth(MENUS, NORTH, NOW, '2031-10', '2031-11-03')?.shown, '2031-10-30')
 
   const november = lunchMonth(MENUS, NORTH, NOW, october.next)
-  assert.deepEqual([november?.previous, november?.next, november?.shown.date], ['2031-10', '2032-01', '2031-11-03'])
+  assert.deepEqual([november?.previous, november?.next, november?.shown], ['2031-10', '2032-01', '2031-11-03'])
   // November 2031 starts on a Saturday, so its first school week starts on the 3rd.
-  assert.equal(november?.weeks[0].cells[0]?.number, '3')
+  assert.equal(november?.dates[0], '2031-11-03')
   const january = lunchMonth(MENUS, NORTH, NOW, november?.next)
-  assert.deepEqual([january?.month, january?.next, january?.shown.day?.notice], ['2032-01', undefined, 'No school'])
+  assert.deepEqual([january?.month, january?.next, chosen(NORTH, january?.month)?.notice], ['2032-01', undefined, 'No school'])
   // A month that a refresh removed returns to the target's month.
   assert.equal(lunchMonth(MENUS, SOUTH, NOW, '2032-01')?.month, '2031-10')
   assert.equal(lunchMonth(MENUS, EAST, NOW), null)
@@ -105,11 +108,11 @@ test('the full publisher year range keeps a bounded month and an addressable tar
     assert.ok(menus)
     const month = lunchMonth(menus, menus.schools[0], NOW)
     assert.ok(month)
-    assert.ok(month.weeks.length >= 4 && month.weeks.length <= 6)
-    assert.equal(month.shown.date, date)
-    assert.deepEqual(month.shown.day?.options, ['Soup'])
+    assert.ok(month.dates.length >= 20 && month.dates.length <= 23 && month.dates.every(each => each.startsWith(date.slice(0, 7))))
+    assert.equal(month.shown, date)
+    assert.deepEqual(lunchOn(menus.schools[0], month.shown)?.options, ['Soup'])
     assert.equal(month.weekdays[0], 'Mon')
-    assert.equal(new Set(lunchWeek(menus, NOW, 0).days.map(day => day.date)).size, 5)
+    assert.equal(new Set(lunchWeek(menus, NOW, 0).dates).size, 5)
   }
 })
 
@@ -117,8 +120,7 @@ test('weekend columns appear only in a month that publishes a weekend', () => {
   const school = { ...SOUTH, days: [{ date: '2031-11-01', options: ['Fair'] }, { date: '2031-12-01', options: ['Soup'] }] }
   const november = lunchMonth(MENUS, school, NOW, '2031-11')
   assert.deepEqual(november?.weekdays, ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'])
-  assert.equal(november?.weeks[0].cells[5]?.day?.options?.[0], 'Fair')
-  assert.equal(november?.weeks.at(-1)?.cells[6]?.number, '30')
+  assert.deepEqual([november?.dates[0], weekday('2031-11-01'), november?.dates.at(-1), november?.dates.length], ['2031-11-01', 5, '2031-11-30', 30])
   assert.equal(lunchMonth(MENUS, school, NOW, '2031-12')?.weekdays.length, 5)
 })
 
@@ -171,6 +173,11 @@ test('a school tab draws its month, disables months it does not hold and reads o
   assert.match(north, /lunch-previous-menu.*lunch-next-menu.*lunch-month-menu/s, 'the name of a month, long or short, moves no arrow')
   assert.match(north, /data-testid="school-day-menu-2031-10-30"[^>]*aria-pressed="true"/)
   assert.match(words(north), /Thursday, October 30 North 1\. Rice &amp; beans/)
+  // October 1 stands under Wednesday, and the rest follow it. The days of this week are marked.
+  const cells = [...north.matchAll(/<button[^>]*data-testid="school-day-menu-([\d-]+)"[^>]*>/g)]
+  assert.match(north, /Fri<\/span> *<span[^>]*><\/span><span[^>]*><\/span> *<button[^>]*school-day-menu-2031-10-01"/)
+  assert.deepEqual(cells.filter(([tag]) => tag.includes('data-week="current"')).map(([, date]) => date.slice(8)), ['27', '28', '29', '30', '31'])
+  assert.deepEqual(cells.filter(([tag]) => tag.includes('aria-current="date"')).map(([, date]) => date), ['2031-10-29'])
   assert.match(words(await drawn(MENUS, 'South')), /South Stale 1\. Salad/)
   assert.match(words(await drawn(MENUS, 'East')), /No dated menus reported for East\./)
   // A school that is no longer selected returns to the week.
@@ -220,7 +227,7 @@ test('a newly published month is addressable even before the first dated menu ar
   const shown = lunchMonth(MENUS, base, NOW, '2032-02', undefined, '2032-02')
   assert.equal(shown?.month, '2032-02')
   assert.equal(shown?.previous, '2031-10')
-  assert.equal(shown?.shown.day, undefined)
+  assert.equal(lunchOn(base, shown!.shown), undefined)
   assert.equal(lunchMonth(MENUS, base, NOW, '2032-02')?.month, '2031-10')
 })
 

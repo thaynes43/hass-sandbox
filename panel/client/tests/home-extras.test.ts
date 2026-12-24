@@ -8,13 +8,14 @@ import { ringing } from '../src/core/timer-chime.ts'
 // test_home_wire.py and test_school_wire.py hold that contract, with every rule this client once checked
 // again. What is left here is the guard: one bad row costs itself at most, and never the rest of Home.
 
-const day = { date: '2026-12-14', condition: 'sunny', low: null, high: 32, precipitation: 0 }
+const day = { date: '2026-12-14', said: 'Sunny, high 32°', high: '32°' }
+const sky = { value: '30°', detail: '', days: [day] }
 const note = { text: 'Plain text', active: true }
 const row = { label: 'Test', group: 'health', kind: 'sensor', state: 'ok', attributes: {} }
 
 test('a reading keeps the fields it was sent, under the same names, and one without them has none', () => {
   const sent = {
-    a_weather: { ...row, group: 'weather', kind: 'weather', forecast: [day], night: true },
+    a_weather: { ...row, group: 'weather', kind: 'weather', sky, old: 'Updated 6 AM' },
     b_notices: { ...row, group: 'notifications', notices: [note], notificationPaused: true },
     c_ring: { ...row, group: 'timers', kind: 'input_boolean', timerSlot: 1 },
     d_plain: row,
@@ -60,16 +61,17 @@ test('a part of another shape is left out, and its reading stays', () => {
   const school = { when: 'Today', title: 'Made up', text: 'Soup', day: null, icons: ['music'] }
   const card = { today: '2031-01-06', when: '', title: '', flag: '', note: '', rows: [school] }
   const parts: Record<string, [good: unknown, ...bad: unknown[]]> = {
-    forecast: [[day], day, [day, null], [{ ...day, date: 5 }], [[day]], { length: 1 }],
+    sky: [sky, [sky], ...[undefined, day, [day, null], [{ ...day, date: 5 }], [{ date: day.date }], [[day]], { length: 1 }].map((days) => ({ ...sky, days })), { ...sky, value: 30 }],
     notices: [[note], note, [note, 'x'], [{ ...note, text: null }], [{}]],
     countdowns: [[countdown], countdown, [{ ...countdown, title: 5 }], [{ ...countdown, text: undefined }], [{ ...countdown, target: null }], [null]],
     schoolCard: [card, [card], { ...card, rows: school }, { ...card, rows: [null] }, { ...card, rows: [{ ...school, icons: 'music' }] }, { ...card, rows: [{ ...school, icons: [5] }] }],
     boardFrame: [' '.repeat(132), 5, [' '], {}],
     boardStatus: [{ source: 'Weather' }, null, [], 'x'],
     details: [{ tilt: 40 }, null, [], 'x', 5],
+    said: [{ value: 'Fine', detail: '', tone: 'on' }, null, [], 'x', {}, { value: 5 }, { detail: 'x' }],
   }
   for (const [part, [good, ...bad]] of Object.entries(parts)) {
-    assert.deepEqual(readView('home', { a: { ...row, [part]: good } }).entries[0][part as 'forecast'], good, part)
+    assert.deepEqual(readView('home', { a: { ...row, [part]: good } }).entries[0][part as 'sky'], good, part)
     for (const value of [...bad, undefined]) {
       const raw = { ...row, [part]: value }
       const { entries, skipped } = readView('home', { a: raw })
@@ -85,8 +87,8 @@ const KINDS: Record<string, string> = {
 }
 const GROUPS = [...Object.keys(KINDS), 'notifications', 'countdown', 'lunch', 'schedule', 'board', 'movies', 'photos', 'health']
 const FIELDS = [
-  'label', 'group', 'kind', 'state', 'attributes', 'unknown', 'forecast', 'more', 'old', 'notices', 'idleArt', 'countdowns', 'movieRows', 'movieCategories',
-  'boardFrame', 'boardStatus', 'photoFilter', 'photoRevision', 'photoRail', 'lastFetch', 'schoolCard', 'timerSlot', 'pending', 'cameraName', 'healthReport', 'details',
+  'label', 'group', 'kind', 'state', 'attributes', 'unknown', 'sky', 'more', 'old', 'notices', 'idleArt', 'countdowns', 'movieRows', 'movieCategories',
+  'boardFrame', 'boardStatus', 'photoFilter', 'photoRevision', 'photoRail', 'lastFetch', 'schoolCard', 'timerSlot', 'pending', 'cameraName', 'healthReport', 'details', 'said',
 ]
 const BROKEN = [undefined, null, 5, Number.NaN, true, 'x', '', {}, [], [null], [{}], { length: 3 }]
 

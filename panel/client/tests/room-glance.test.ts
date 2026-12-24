@@ -4,6 +4,7 @@ import test from 'node:test'
 import { staleNotice } from '../src/core/status.ts'
 import { roomGlance } from '../src/core/room-glance.ts'
 import { describe, readView, type EntryCache } from '../src/core/view-model.ts'
+import { said } from './said.ts'
 
 // Synthetic gateway entries. The gateway writes the words of a fact (gateway/tests/test_room_glance.py);
 // the display label deliberately says nothing useful.
@@ -23,7 +24,7 @@ test('a tile says of a state what the gateway says in the header', () => {
   for (const [kind, state, device_class, unit_of_measurement, value, tone] of words) {
     const attributes = { ...(device_class && { device_class }), ...(unit_of_measurement && { unit_of_measurement }) }
     const group = fact(1, '', '', '', String(kind)).group
-    const [entry] = readView('rooms/primary', { row: { kind, state, attributes, group, label: 'Made-up' } }).entries
+    const [entry] = readView('rooms/primary', { row: said({ kind: String(kind), state, attributes, group, label: 'Made-up' }) }).entries
     const reading = describe(entry, 0)
     assert.deepEqual([reading.value, reading.tone], [value, tone], `${kind} ${state} ${device_class}`)
   }

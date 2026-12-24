@@ -16,7 +16,7 @@ The broader supported model set is enforced in [../provider_settings.py](../prov
 
 ## Implemented Capabilities
 
-- Text to structured JSON via the simple-text provider
+- Text to structured JSON via the simple-text provider, with a JSON schema when the app gives one (`response_schema`)
 - Image plus text to structured JSON via the multimodal provider
 - Text-to-image and image-to-image via the image provider
 

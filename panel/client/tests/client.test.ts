@@ -16,7 +16,6 @@ import {
   clockText,
   describe,
   isCountingDown,
-  isNote,
   parseEntry,
   readView,
   type Entry,
@@ -25,6 +24,7 @@ import {
 import { sheetReading } from '../src/core/sheet-words.ts'
 import { MockNet, read } from './helpers.ts'
 import { HOME_GROUP_IDS } from './home-groups.ts'
+import { said } from './said.ts'
 
 // Every value below is made up for the test. Nothing here is household data.
 
@@ -155,7 +155,7 @@ test('room scenes show activation history and preserve unknown versus unavailabl
   const scene = (state: string | null, unknown = false) => {
     const item = parseEntry('item_001', raw({ kind: 'scene', group: 'scenes', state, unknown }))
     assert.ok(item)
-    return describe(item, NOW)
+    return describe(said(item), NOW)
   }
   assert.deepEqual(scene('Dec 30, 2026 · 11:10 PM'), {
     title: 'Test item', value: 'Dec 30, 2026 · 11:10 PM', detail: 'Last activated', tone: 'idle',
@@ -170,14 +170,14 @@ test('a scene outside the scenes group keeps its generic reading', () => {
   const read = (state: string | null) => {
     const item = parseEntry('item_001', raw({ kind: 'scene', group: 'sensors', state }))
     assert.ok(item)
-    return describe(item, NOW)
+    return describe(said(item), NOW)
   }
   assert.deepEqual(read('on'), { title: 'Test item', value: 'On', detail: '', tone: 'on' })
   assert.equal(read(null).value, 'Unavailable')
 })
 
 test('readings use the entry state and attributes and nothing else', () => {
-  const read = (patch: Partial<Entry>) => describe(entry(patch), NOW)
+  const read = (patch: Partial<Entry>) => describe(said(entry(patch)), NOW)
   assert.deepEqual(read({ attributes: { brightness: 128 } }), { title: 'Test item', value: 'On', detail: '50%', tone: 'on' })
   assert.deepEqual(read({ state: 'off', attributes: { brightness: 128 } }), { title: 'Test item', value: 'Off', detail: '', tone: 'idle' })
   // No brightness sent: none is shown.
@@ -216,8 +216,6 @@ test('readings use the entry state and attributes and nothing else', () => {
     { title: 'Test song', value: 'Playing', detail: 'Test band · Test item · Volume 30%', tone: 'on' },
   )
   assert.equal(read({ kind: 'media_player', state: 'idle' }).title, 'Test item')
-  assert.equal(read({ kind: 'weather', state: 'partlycloudy', attributes: { temperature: 12, humidity: 80 } }).value, '12°')
-  assert.equal(read({ kind: 'weather', state: 'sunny' }).value, 'Sunny')
   assert.equal(read({ kind: 'input_text', state: 'ok', attributes: { message: 'Test message' } }).detail, 'Test message')
 })
 
@@ -432,39 +430,39 @@ test('the header clock is local h:mm on a twelve-hour face with no AM or PM', ()
 })
 
 test('a notification with a status flag and message shows the message on Home', () => {
-  const notice = entry({ group: 'notifications', kind: 'sensor', state: 'on', attributes: { message: 'Delivery' } })
+  const notice = said(entry({ group: 'notifications', kind: 'sensor', state: 'on', attributes: { message: 'Delivery' } }))
   assert.equal(describe(notice, NOW).value, 'Delivery')
-  assert.equal(describe({ ...notice, state: null }, NOW).value, 'Unavailable')
+  assert.equal(describe({ ...notice, state: null, said: undefined }, NOW).value, 'Unavailable')
 })
 
 test('a text sensor in lunch, schedule, countdown or notifications reads in its own words', () => {
   const text = 'Made-up line one, then a second clause that runs on. '.repeat(4).trim()
   assert.ok(text.length > 150 && text.length <= 220)
   for (const group of ['lunch', 'schedule', 'countdown', 'notifications']) {
-    const note = entry({ group, kind: 'sensor', state: text })
-    assert.equal(isNote(note), true, group)
+    const note = said(entry({ group, kind: 'sensor', state: text }))
     // Nothing is cut in the reading itself: the card clamps lines, the detail sheet shows all of it.
     assert.deepEqual(describe(note, NOW), { title: 'Test item', value: text, detail: '', tone: 'idle', note: true })
   }
-  assert.equal(describe(entry({ group: 'lunch', kind: 'sensor', state: 'made_up_text here' }), NOW).value, 'made_up_text here')
-  assert.equal(describe(entry({ group: 'lunch', kind: 'sensor', state: '  ' }), NOW).value, 'Nothing reported')
-  assert.equal(describe(entry({ group: 'countdown', kind: 'sensor', state: '12', attributes: { unit_of_measurement: 'days' } }), NOW).value, '12 days')
+  assert.equal(describe(said(entry({ group: 'lunch', kind: 'sensor', state: 'made_up_text here' })), NOW).value, 'made_up_text here')
+  assert.equal(describe(said(entry({ group: 'lunch', kind: 'sensor', state: '  ' })), NOW).value, 'Nothing reported')
+  assert.equal(describe(said(entry({ group: 'countdown', kind: 'sensor', state: '12', attributes: { unit_of_measurement: 'days' } })), NOW).value, '12 days')
   // Unavailable is said outright, never left as a blank text. A school card brings its own words for it,
   // so that a fault never reads like a day off.
   const card = { today: '2031-01-06', when: '', title: '', flag: '', note: 'Made-up source is not updating', rows: [] }
   for (const state of [null, 'unavailable', 'error']) {
     const lost = entry({ group: 'lunch', kind: 'sensor', state })
     if (state !== 'error') assert.deepEqual(describe(lost, NOW), { title: 'Test item', value: 'Unavailable', detail: '', tone: 'na' })
-    assert.deepEqual(describe({ ...lost, schoolCard: card }, NOW), { title: 'Test item', value: card.note, detail: '', tone: 'na', note: true })
+    if (state !== 'unavailable') assert.deepEqual(describe(said({ ...lost, schoolCard: card }), NOW), { title: 'Test item', value: card.note, detail: '', tone: 'na', note: true })
   }
   // Other groups and shaped kinds keep their own readings.
-  assert.equal(isNote(entry({ group: 'weather', kind: 'sensor', state: text })), false)
-  assert.equal(isNote(entry({ group: 'schedule', kind: 'calendar', state: 'on' })), false)
-  assert.equal(isNote(entry({ group: 'countdown', kind: 'sensor', state: '2031-01-06T15:00:00', attributes: { device_class: 'timestamp' } })), false)
+  for (const other of [entry({ group: 'weather', kind: 'sensor', state: text }), entry({ group: 'schedule', kind: 'calendar', state: 'on' }),
+    entry({ group: 'countdown', kind: 'sensor', state: '2031-01-06T15:00:00', attributes: { device_class: 'timestamp' } })]) {
+    assert.equal(describe(said(other), NOW).note, undefined)
+  }
 })
 
 test('a card gives a text its spare rows, a roomy card two lines a reading, a full card a count', () => {
-  const note = (key: string, state: string | null = 'Made-up text') => entry({ key, group: 'lunch', kind: 'sensor', state })
+  const note = (key: string, state: string | null = 'Made-up text') => said(entry({ key, group: 'lunch', kind: 'sensor', state }))
   const plain = (key: string) => entry({ key, group: 'climate', kind: 'climate', state: 'heat' })
 
   // One text takes every row. A long one moves to the smaller type and gains lines.
@@ -481,8 +479,9 @@ test('a card gives a text its spare rows, a roomy card two lines a reading, a fu
   assert.equal(planCard([note('a')], 3, 32).rows[0].lines, 3)
   const packed = planCard([note('a'), note('b'), note('c'), note('d')], 3, 32)
   assert.deepEqual([packed.rows.length, packed.hidden], [2, 2])
-  // An unavailable text still has its row.
-  assert.equal(planCard([note('a', null)], 2, 36).rows.length, 1)
+  // An unavailable text still has its row, and the card the lines of a text.
+  const missing = planCard([note('a', null)], 2, 36)
+  assert.deepEqual([missing.rows.length, missing.tall], [1, false])
 
   // Readings: two lines each while rows allow, one line when they do not, and a count when they overflow.
   assert.equal(planCard([plain('a'), plain('b')], 4, 22).tall, true)
@@ -497,7 +496,7 @@ test('a card gives a text its spare rows, a roomy card two lines a reading, a fu
 
 const shown = (plan: ReturnType<typeof planCard>): string[] => plan.rows.map((row) => row.entry.key)
 const item = (key: string, group: string, kind: string, state: string | null = 'on', attributes: Entry['attributes'] = {}): Entry =>
-  entry({ key, label: `Made-up ${key}`, group, kind, state, attributes })
+  said(entry({ key, label: `Made-up ${key}`, group, kind, state, attributes }))
 // Rows under the heading where each of the three cards sits by default, and in the smallest place a card can be moved to.
 const PLACE = { climate: 3, locks: 4, timers: 6, compact: 2 }
 
@@ -673,87 +672,20 @@ test('a held Home model plans the same card, and the detail sheet keeps every en
 })
 
 test('climate shows current and target at a glance', () => {
-  const climate = describe(entry({ kind: 'climate', state: 'heat', attributes: { current_temperature: 68.4, temperature: 70, hvac_action: 'heating' } }), NOW)
+  const climate = describe(said(entry({ kind: 'climate', state: 'heat', attributes: { current_temperature: 68.4, temperature: 70, hvac_action: 'heating' } })), NOW)
   assert.equal(climate.value, '68.4°')
   assert.equal(climate.glance, '68.4° → 70°')
   assert.equal(climate.detail, 'Heating to 70°')
-  assert.equal(describe(entry({ kind: 'climate', state: 'off', attributes: { current_temperature: 68 } }), NOW).glance, '68° · Off')
-  assert.equal(describe(entry({ kind: 'climate', state: 'heat', attributes: { current_temperature: 68 } }), NOW).glance, undefined)
-  assert.equal(describe(entry({ kind: 'climate', state: 'unavailable' }), NOW).value, 'Unavailable')
-})
-
-// Automatic modes report a low and a high target (OP1218). Every number below is made up.
-test('climate in an automatic mode shows both reported targets, and never a made-up range', () => {
-  const climate = (state: string | null, attributes: Entry['attributes'] = {}) => describe(entry({ kind: 'climate', state, attributes }), NOW)
-  const pair = { current_temperature: 68, target_temp_low: 64, target_temp_high: 74 }
-  for (const state of ['heat_cool', 'auto']) {
-    assert.deepEqual(
-      climate(state, { ...pair, hvac_action: 'idle', current_humidity: 41 }),
-      { title: 'Test item', value: '68°', glance: '68° → 64°–74°', detail: 'Idle to 64°–74° · 41% humidity', tone: 'on' },
-      state,
-    )
-  }
-  // Text numbers and tenths read as they do for a single target, and equal targets are still in order.
-  const text = climate('auto', { current_temperature: '68.44', target_temp_low: '63.96', target_temp_high: ' 74.25 ' })
-  assert.deepEqual([text.glance, text.detail], ['68.4° → 64°–74.3°', 'Auto to 64°–74.3°'])
-  assert.equal(climate('heat_cool', { ...pair, target_temp_low: -2, target_temp_high: -2 }).glance, '68° → -2°–-2°')
-  // A missing current temperature leaves the reported pair visible.
-  const blind = climate('heat_cool', { target_temp_low: 64, target_temp_high: 74 })
-  assert.deepEqual([blind.value, blind.glance, blind.detail], ['Heat cool', '64°–74°', 'Heat cool to 64°–74°'])
-
-  // A valid single target is shown as before, with or without a pair beside it.
-  const single = climate('heat_cool', { ...pair, temperature: 70, hvac_action: 'cooling' })
-  assert.deepEqual([single.glance, single.detail], ['68° → 70°', 'Cooling to 70°'])
-  // A single target that is not a number does not hide the pair.
-  assert.equal(climate('auto', { ...pair, temperature: 'unknown' }).glance, '68° → 64°–74°')
-
-  // A pair that is inverted, partial, empty, a yes or no, or not a number is never shown as a range.
-  const bad: Entry['attributes'][] = [
-    { target_temp_low: 74, target_temp_high: 64 },
-    { target_temp_low: 64 },
-    { target_temp_high: 74 },
-    { target_temp_low: '', target_temp_high: 74 },
-    { target_temp_low: 64, target_temp_high: '  ' },
-    { target_temp_low: true, target_temp_high: 74 },
-    { target_temp_low: 64, target_temp_high: false },
-    ...['0x40', '0b1000000', '0o100'].map(target_temp_low => ({ target_temp_low, target_temp_high: 74 })),
-    { target_temp_low: 64, target_temp_high: '1e308' },
-    { target_temp_low: 'unknown', target_temp_high: 74 },
-    { target_temp_low: 64, target_temp_high: 'unavailable' },
-    { target_temp_low: 64, target_temp_high: '74°' },
-    { target_temp_low: null as unknown as number, target_temp_high: 74 },
-    { target_temp_low: NaN, target_temp_high: 74 },
-    { target_temp_low: -Infinity, target_temp_high: 74 },
-    { target_temp_low: 64, target_temp_high: Infinity },
-    { target_temp_low: [64] as unknown as number, target_temp_high: 74 },
-  ]
-  for (const targets of bad) {
-    for (const state of ['heat_cool', 'auto']) {
-      const reading = climate(state, { current_temperature: 68, hvac_action: 'idle', current_humidity: 41, ...targets })
-      const note = `${state} ${JSON.stringify(targets)}`
-      assert.equal(reading.value, '68°', note)
-      assert.equal(reading.glance, undefined, note)
-      assert.equal(reading.detail, 'Idle · 41% humidity', note)
-    }
-  }
-
-  // Only the automatic modes read the pair. Off, unavailable and unknown stay as they were.
-  for (const state of ['heat', 'cool', 'dry', 'fan_only', 'made_up']) {
-    const reading = climate(state, pair)
-    assert.equal(reading.glance, undefined, state)
-    assert.doesNotMatch(reading.detail, /64|74/, state)
-  }
-  assert.deepEqual(climate('off', { ...pair, current_humidity: 41 }), { title: 'Test item', value: '68°', glance: '68° · Off', detail: 'Off · 41% humidity', tone: 'idle' })
-  for (const [state, value] of [['unavailable', 'Unavailable'], ['unknown', 'Unknown'], [null, 'Unavailable']] as const) {
-    assert.deepEqual(climate(state, pair), { title: 'Test item', value, detail: '', tone: 'na' }, String(state))
-  }
+  assert.equal(describe(said(entry({ kind: 'climate', state: 'off', attributes: { current_temperature: 68 } })), NOW).glance, '68° · Off')
+  assert.equal(describe(said(entry({ kind: 'climate', state: 'heat', attributes: { current_temperature: 68 } })), NOW).glance, undefined)
+  assert.equal(describe(said(entry({ kind: 'climate', state: 'unavailable' })), NOW).value, 'Unavailable')
 })
 
 test('calendar shows its title and time in its sheet, media its title', () => {
   const event = sheetReading(entry({ kind: 'calendar', state: 'off', attributes: { message: 'Made-up event', start_time: '2031-01-06 15:30:00' } }), NOW)
   assert.equal(event.title, 'Made-up event')
   assert.match(event.value, /3:30/)
-  const playing = describe(entry({ kind: 'media_player', state: 'playing', attributes: { media_title: 'Made-up title' } }), NOW)
+  const playing = describe(said(entry({ kind: 'media_player', state: 'playing', attributes: { media_title: 'Made-up title' } })), NOW)
   assert.deepEqual([playing.title, playing.value], ['Made-up title', 'Playing'])
   assert.equal(describe(entry({ kind: 'media_player', state: null }), NOW).value, 'Unavailable')
 })
