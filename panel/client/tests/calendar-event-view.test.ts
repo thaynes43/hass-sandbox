@@ -94,7 +94,7 @@ const family: CalendarSource = {
 /** What the gateway sends for these calendars. Each event is on December 14, and in a week it has its place there. */
 function filled(calendars: CalendarSource[], view: Page['view'] = 'month'): Partial<Page> {
   const rows = calendars.flatMap(({ events }, from) => events.map((_, index) =>
-    [from, index, '5:30pm', ...view === 'week' ? ['73% 0% 23% 0%', 0.04] as const : []] as const))
+    view === 'week' ? [from, index, '5:30pm', '73% 0% 23% 0%', 0.04] as const : [from, index, '5:30pm'] as const))
   return {
     view, calendars, days: frame('2026-12-14', '2026-12-14').days.map(day => day.date === '2026-12-14' ? { ...day, rows } : day),
     ...(view === 'week' && { label: 'Dec 13 – 19, 2026', now: '15%', hours: [['08:00', '09:00', '8 AM'], ['09:00', '10:00', '9 AM']] }),

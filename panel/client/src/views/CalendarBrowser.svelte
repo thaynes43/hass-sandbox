@@ -367,9 +367,9 @@
               <button type="button" id="date-{item.date}" aria-current={today === item.date ? 'date' : undefined}
                 aria-label="{item.name}, {item.events.length} listed" onclick={() => select(item.date)}>
                 {item.head[0]} <span class="number">{item.head[1]}</span>
-                {#each forecast.get(item.date) as line (line)}<span class="muted">{line}</span>{/each}
               </button>
               <div class="listed">
+                {#each forecast.get(item.date) as line (line)}<p class="muted">{line}</p>{/each}
                 {#each item.events as choice (choice.event)}{@render card(choice)}{:else}<p class="muted">Nothing listed</p>{/each}
               </div>
             </section>
@@ -496,7 +496,6 @@
   .list { flex: 1; min-height: 0; overflow-y: auto; touch-action: pan-y; }
   .list > section { display: grid; grid-template-columns: 8em minmax(0, 1fr); gap: var(--gap); padding-block: 8px; border-top: 1px solid var(--line); }
   .list > section > button { display: block; align-self: start; min-height: var(--tap); padding: 4px 8px; font: 600 1.2em/1.3 var(--font); text-align: left; }
-  .list button > .muted { display: block; font: var(--detail); }
   /* The day has the notes whole. */
   .list p.muted { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
   .listed { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); align-items: start; gap: var(--gap); }
@@ -505,6 +504,7 @@
   /* The touch target reaches past the line, so titles stay level across cards. */
   button.agenda-title { margin-block: -10px; }
   .listed .muted { white-space: pre-line; }
+  .listed > .muted { grid-column: 1 / -1; padding-top: 6px; }
   @media (hover: hover) and (pointer: fine) {
     .dates button:hover:not(:active) { box-shadow: inset 0 0 0 2px var(--primary); }
   }
