@@ -206,6 +206,7 @@ _CARD_TEXTS = ("today", "when", "title", "flag", "note")
 def _school(row: dict[str, Any]) -> None:
     if "schoolDays" in row:
         _week(row["schoolDays"], row["group"])
+        assert row["group"] == "schedule" or "lunchMenus" in row  # The sheet draws a lunch from its menus only.
     for key, check in (("lunchMenus", _menus), ("scheduleGlance", _glance), ("scheduleCycle", _cycle)):
         if key in row:
             check(row[key])
