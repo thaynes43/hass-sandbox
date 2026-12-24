@@ -9,6 +9,7 @@ export const PALETTES = [
   { id: 'everyday', label: 'Everyday', note: 'Soft green' },
   { id: 'glass', label: 'Liquid Glass', note: 'Midnight blue' },
   { id: 'christmas', label: 'Christmas', note: 'Pine and gold' },
+  { id: 'princess', label: 'Princess', note: 'Rose and gold' },
 ] as const
 
 export const MODES = [

@@ -192,6 +192,7 @@ export function templatesTogether(code: string, drawsHome: boolean): string {
 // first group that claims it, together with whatever it imports that no group before
 // it holds. So the parts that several groups use must stand first.
 const views = (names: string) => new RegExp(`/src/views/(${names})[^/]*\\.svelte$`)
+const styles = (names: string) => new RegExp(`/src/views/(${names})\\w*\\.svelte\\?.*type=style`)
 // Svelte's index lists these for every page, but only a field one can type in or pick
 // from uses them, and Home has none. The tag already covers all that Home imports, so
 // its group need not follow the imports a second time and bring them back.
@@ -208,10 +209,13 @@ export const chunkGroups = [
   { name: 'timers', priority: 3, test: /\/src\/(core\/timer-(facts|chime)\.ts|views\/(device-press\.ts|TimerAlarm.*\.svelte))$/ },
   // What a press on Home does: it sends and follows the finger. It waits for the first touch.
   { name: 'acts', priority: 3, test: /\/src\/core\/(card-actions|timer-(send|actions)|notice-(share|tile)|music-(home|sheet|volume))\.ts$/ },
-  // The styles of all sheets, in one file: apart they are many small ones. A view that a
-  // room uses, or that two sheets share, stays out: its styles belong with the sheet file,
-  // which a room loads too.
-  { name: 'sheet-styles', priority: 3, test: /\/src\/views\/(Access|Board|Calendar|Camera|Climate|Countdown|Health|Lunch|Movie|MusicControls|Notice|NowPlaying|Photo|School|TimerDetail|Weather)\w*\.svelte\?.*type=style/ },
+  // The styles of the views in two files, because one tap may load 15,000 bytes of them: apart
+  // they are many small ones, which compress worse. Those of Calendar, Schedule and Lunch are with
+  // the rooms' and not in a third file, which would take 1,000 bytes more in the package.
+  // A view that a sheet and a room or two sheets share stays out: its styles belong with the
+  // sheet file, which both load too.
+  { name: 'room-styles', priority: 3, test: new RegExp(`/src/styles/(room|yard)\\.css$|${styles('Room|Device(Tile|Detail)|Slider|Calendar|School|Lunch').source}`) },
+  { name: 'sheet-styles', priority: 3, test: styles('Access|Board|Camera|Climate|Countdown|Health|Movie|MusicControls|Notice|NowPlaying|Photo|TimerDetail|Weather') },
   // The sheet itself, and whatever else two or more views use.
   { name: 'sheet', priority: 2, minShareCount: 2 },
   { name: 'day', priority: 1, test: views('Calendar|School|Lunch') },
