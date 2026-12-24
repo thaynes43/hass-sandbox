@@ -154,6 +154,30 @@ def _session_for(request: Request, gateway: Gateway, epoch: int) -> Session:
     return live[0]
 
 
+async def read_body(request: Request, limit: int) -> bytes:
+    """The whole declared body, refused as soon as it is larger than it says or than ``limit``."""
+    declared = _one(request, "content-length")
+    if declared is None or not (declared == "0" or _DECIMAL.fullmatch(declared)):
+        raise _Refused(411 if declared is None else 400)
+    size = int(declared)
+    if size > limit:
+        raise _Refused(413)
+    data = bytearray()
+    try:
+        async with asyncio.timeout(BODY_TIMEOUT):
+            async for chunk in request.stream():
+                if len(chunk) > size - len(data):
+                    raise _Refused(400)
+                data += chunk
+    except TimeoutError:
+        raise _Refused(408) from None
+    except ClientDisconnect:
+        raise _Refused(400) from None
+    if len(data) != size:
+        raise _Refused(400)
+    return bytes(data)
+
+
 def authorize_camera(
     request: Request,
     gateway: Gateway,
@@ -206,28 +230,6 @@ def mount_camera_http(app: FastAPI, gateway: Gateway, views: CameraViews, *, vid
     def session_for(request: Request, epoch: int) -> Session:
         return _session_for(request, gateway, epoch)
 
-    async def body(request: Request) -> bytes:
-        declared = _one(request, "content-length")
-        if declared is None or not (declared == "0" or _DECIMAL.fullmatch(declared)):
-            raise _Refused(411 if declared is None else 400)
-        size = int(declared)
-        if size > MAX_BODY:
-            raise _Refused(413)
-        data = bytearray()
-        try:
-            async with asyncio.timeout(BODY_TIMEOUT):
-                async for chunk in request.stream():
-                    if len(chunk) > size - len(data):
-                        raise _Refused(400)
-                    data += chunk
-        except TimeoutError:
-            raise _Refused(408) from None
-        except ClientDisconnect:
-            raise _Refused(400) from None
-        if len(data) != size:
-            raise _Refused(400)
-        return bytes(data)
-
     def parse_demand(raw: bytes) -> tuple[int, list[str]]:
         try:
             msg = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_dupes, parse_constant=_reject_constant)
@@ -252,7 +254,7 @@ def mount_camera_http(app: FastAPI, gateway: Gateway, views: CameraViews, *, vid
             ctype = _one(request, "content-type")
             if ctype is None or ctype.strip().lower() not in ("application/json", "application/json; charset=utf-8"):
                 raise _Refused(415)
-            epoch, keys = parse_demand(await body(request))
+            epoch, keys = parse_demand(await read_body(request, MAX_BODY))
             views.demand(session_for(request, epoch), epoch, keys)
         except _Refused as refused:
             return _deny(refused.status, "POST")

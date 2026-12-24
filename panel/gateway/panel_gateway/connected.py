@@ -146,6 +146,7 @@ from panel_gateway.upstream import (
 )
 
 PROFILE_ID = "everyday"
+GARAGE_CAMERA = "camera.garage_g5_dome_medium_resolution_channel"  # the one that the Connect garage popup shows
 
 ROOM_SLUGS: tuple[str, ...] = (
     "shed",
@@ -478,7 +479,7 @@ class ConnectedFeature(FeatureSpec):
             result["yard"] = self.yard_position
         # Reuse only the Home wall camera named by the Connect garage popup.
         # A display label is not evidence of location. Send no entity ID or URL.
-        if self.group == "cameras" and self.entity == "camera.garage_g5_dome_medium_resolution_channel":
+        if self.group == "cameras" and self.entity == GARAGE_CAMERA:
             result["garageCamera"] = True
         if self.camera_name is not None:
             result[_CAMERA_NAME_KEY] = self.camera_name

@@ -31,11 +31,12 @@ import math
 import re
 import ssl
 import zlib
-from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import asynccontextmanager
 from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
-from websockets.asyncio.client import connect
+from websockets.asyncio.client import ClientConnection, connect
 
 __all__ = ["MAX_SEGMENT_BYTES", "CameraStream", "CameraVideoReader", "VideoError"]
 
@@ -588,43 +589,48 @@ class CameraVideoReader:
             await self._get(f"{base}/playlist.m3u8{awaited}", _PLAYLIST_TYPE, _MAX_PLAYLIST_BYTES, timeout or self._timeout)
         )
 
+    @asynccontextmanager
+    async def signed_in(self) -> AsyncIterator[ClientConnection]:
+        """A WebSocket of its own to Home Assistant, ready for commands. The caller sets the deadline."""
+        options: dict[str, Any] = {} if self._ssl is None else {"ssl": self._ssl}
+        ws = await _Connect(
+            self._ws_url,
+            max_size=_MAX_WS_BYTES,
+            max_queue=2,
+            open_timeout=self._start_timeout,
+            close_timeout=1,
+            ping_interval=None,
+            compression=None,
+            proxy=None,
+            user_agent_header=None,
+            logger=_SILENT,
+            **options,
+        )
+        try:
+            if _message(await ws.recv()).get("type") != "auth_required":
+                raise _Failure
+            await ws.send(json.dumps({"type": "auth", "access_token": self._token}))
+            if _message(await ws.recv()).get("type") != "auth_ok":
+                raise _Failure
+            yield ws
+        finally:
+            # Never reused: drop the socket whether or not the close handshake ran.
+            ws.transport.abort()
+
     async def _start(self, entity: str) -> str:
         """Ask Home Assistant for the camera's HLS stream; return only its path token."""
-        options: dict[str, Any] = {} if self._ssl is None else {"ssl": self._ssl}
-        async with asyncio.timeout(self._start_timeout):
-            ws = await _Connect(
-                self._ws_url,
-                max_size=_MAX_WS_BYTES,
-                max_queue=2,
-                open_timeout=self._start_timeout,
-                close_timeout=1,
-                ping_interval=None,
-                compression=None,
-                proxy=None,
-                user_agent_header=None,
-                logger=_SILENT,
-                **options,
-            )
-            try:
-                if _message(await ws.recv()).get("type") != "auth_required":
-                    raise _Failure
-                await ws.send(json.dumps({"type": "auth", "access_token": self._token}))
-                if _message(await ws.recv()).get("type") != "auth_ok":
-                    raise _Failure
-                await ws.send(json.dumps({"id": 1, "type": "camera/stream", "entity_id": entity, "format": "hls"}))
-                reply = _message(await ws.recv())
-                if reply.get("id") != 1 or reply.get("type") != "result" or reply.get("success") is not True:
-                    raise _Failure
-                result = reply.get("result")
-                url = result.get("url") if isinstance(result, dict) else None
-                match = _MASTER_URL.fullmatch(url) if isinstance(url, str) else None
-                if match is None:
-                    raise _Failure
-                await ws.close()
-                return match[1]
-            finally:
-                # Never reused: drop the socket whether or not the close handshake ran.
-                ws.transport.abort()
+        async with asyncio.timeout(self._start_timeout), self.signed_in() as ws:
+            await ws.send(json.dumps({"id": 1, "type": "camera/stream", "entity_id": entity, "format": "hls"}))
+            reply = _message(await ws.recv())
+            if reply.get("id") != 1 or reply.get("type") != "result" or reply.get("success") is not True:
+                raise _Failure
+            result = reply.get("result")
+            url = result.get("url") if isinstance(result, dict) else None
+            match = _MASTER_URL.fullmatch(url) if isinstance(url, str) else None
+            if match is None:
+                raise _Failure
+            await ws.close()
+            return match[1]
 
     async def _get(self, path: str, content_type: bytes, limit: int, timeout: float) -> bytes:
         """One unauthenticated same-origin ``GET`` of a path this module built itself."""

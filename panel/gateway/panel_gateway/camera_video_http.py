@@ -162,7 +162,7 @@ def _still_valid(grants: _Grants) -> bool:
         return False
 
 
-async def _respond(send: Send, status: int, allow: bytes | None = None) -> None:
+async def respond(send: Send, status: int, allow: bytes | None = None) -> None:
     headers = list(_HEADERS)
     if allow is not None:
         headers.append((b"allow", allow))
@@ -189,13 +189,13 @@ class _Live:
         try:
             grants = await self._admit(scope, receive)
         except _Refused as refused:
-            await _respond(send, refused.status, b"GET" if refused.status == 405 else None)
+            await respond(send, refused.status, b"GET" if refused.status == 405 else None)
             return
         except Exception:  # noqa: BLE001 - an unexpected fault still answers no-store, no bytes
-            await _respond(send, 500)
+            await respond(send, 500)
             return
         if _STREAMS.open >= MAX_STREAMS:  # no await between this check and the claim below
-            await _respond(send, 503)
+            await respond(send, 503)
             return
         _STREAMS.open += 1
         try:
@@ -208,7 +208,7 @@ class _Live:
         with contextlib.suppress(Exception):
             async with asyncio.timeout(SEND_TIMEOUT):
                 if not started:
-                    await _respond(send, status)
+                    await respond(send, status)
                 else:
                     await send({"type": "http.response.body", "body": b"", "more_body": False})
 
