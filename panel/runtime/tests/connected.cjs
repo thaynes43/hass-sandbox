@@ -1,5 +1,5 @@
 const { measureHome } = require('./load-budget.cjs')
-const { checkConnectedCameras } = require('./connected-cameras.cjs')
+const { cameraScenes } = require('./connected-cameras.cjs')
 const { chromium } = require('playwright')
 const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
@@ -3740,28 +3740,39 @@ async function checkWeek(display) {
 }
 
 
-// What a missing file does is mostly waiting, so these run side by side, each with a gateway and a display of its own.
-// The longest come first.
-const FILES = {
-  'a file that failed': checkFailedLoad,
-  'a file without an answer': checkSilentFile,
-  'a lost sheet, 1920x1080': checkFailedSheet({ width: 1920, height: 1080 }),
-  'a lost sheet, 1280x720': checkFailedSheet({ width: 1280, height: 720 }),
-  'sheets that stay, 1 of 3': checkKeptSheets(0),
-  'sheets that stay, 2 of 3': checkKeptSheets(1),
-  'sheets that stay, 3 of 3': checkKeptSheets(2),
-  'a lost room': checkFailedRoom,
+// The scenes of a part: what `withDisplay` takes after the browser. Each has a gateway and a display of its own and
+// shares nothing with another, so they can run side by side. The longest come first: then the workers end together.
+const VIEWS = {
+  'Home week, forecast, board, photos, notices, timers, schools and health': ['lan', checkWeek, true],
+  'covers and posters': ['lan', checkArtwork, 'art'],
+  'a desktop without touch': ['lan', checkDesktopDock, false, null, false],
+  'activation, 13 routes, updates, unavailable data, recovery, layout and sign-out': ['token', checkToken],
+  ...cameraScenes,
+  'Christmas': ['lan', checkDress],
+  'the file of a sheet': ['lan', checkSheetFile],
 }
-async function checkFiles(browser, names = Object.keys(FILES)) {
-  const waiting = [...names], failed = []
-  await Promise.all(Array.from({ length: 4 }, async () => {
-    for (let name; (name = waiting.shift());) {
-      const start = now()
+const FILES = {
+  'a file that failed': ['lan', checkFailedLoad],
+  'a file without an answer': ['lan', checkSilentFile],
+  'a lost sheet, 1920x1080': ['lan', checkFailedSheet({ width: 1920, height: 1080 })],
+  'a lost sheet, 1280x720': ['lan', checkFailedSheet({ width: 1280, height: 720 })],
+  'sheets that stay, 1 of 3': ['lan', checkKeptSheets(0)],
+  'sheets that stay, 2 of 3': ['lan', checkKeptSheets(1)],
+  'sheets that stay, 3 of 3': ['lan', checkKeptSheets(2)],
+  'a lost room': ['lan', checkFailedRoom],
+}
+
+/** Each worker takes the next scene. A failed one does not stop the others, and in the end every one is named. */
+async function runScenes(browser, part, scenes, workers) {
+  const waiting = Object.entries(scenes), failed = []
+  await Promise.all(Array.from({ length: workers }, async () => {
+    for (let next; (next = waiting.shift());) {
+      const [name, scene] = next, start = now()
       try {
-        await withDisplay(browser, 'lan', FILES[name])
-        console.log(`Files: ${name} passed in ${Math.round((now() - start) / 1000)} s`)
+        await withDisplay(browser, ...scene)
+        console.log(`${part}: ${name} passed in ${Math.round((now() - start) / 1000)} s`)
       } catch (error) {
-        console.error(`Files: ${name} failed.`, error)
+        console.error(`${part}: ${name} failed.`, error)
         failed.push(name)
       }
     }
@@ -3769,30 +3780,18 @@ async function checkFiles(browser, names = Object.keys(FILES)) {
   assert.deepEqual(failed, [])
 }
 
-module.exports = { withDisplay, checkBoard, checkDoorTime, checkFiles, checkSheetFile }
+module.exports = { withDisplay, checkBoard, checkDoorTime }
 
 // CI runs `connected.cjs measured`, the timed LAN checks, and `connected.cjs views` on separate runners.
 // `connected.cjs files` follows the first, when nothing is measured any more. Without a name all of them run.
 const parts = {
-  views: async (browser) => {
-    await withDisplay(browser, 'token', checkToken)
-    console.log(
-      'Connected Panel passed activation, 13 routes, updates, unavailable data, recovery, layout and sign-out in Chromium',
-      browser.version(),
-    )
-    await withDisplay(browser, 'lan', checkDesktopDock, false, null, false)
-    await withDisplay(browser, 'lan', checkSheetFile)
-    await withDisplay(browser, 'lan', checkDress)
-    await withDisplay(browser, 'lan', checkArtwork, 'art')
-    await withDisplay(browser, 'lan', checkWeek, true)
-    await checkConnectedCameras(browser, withDisplay)
-    console.log('Home week, forecast, board preview, photo filter, notices, timers, schools and health passed')
-  },
+  views: browser => runScenes(browser, 'Views', VIEWS, 2),
   measured: async (browser) => {
     await withDisplay(browser, 'lan', checkLan)
     console.log('Connected Panel passed LAN admission, Home and room details, recovery and denial with simulated forwarding')
   },
-  files: browser => checkFiles(browser),
+  // What a missing file does is mostly waiting.
+  files: browser => runScenes(browser, 'Files', FILES, 4),
 }
 
 if (require.main === module) (async () => {
