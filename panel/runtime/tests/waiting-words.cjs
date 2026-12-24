@@ -14,6 +14,8 @@ const SLOWDOWN = 16
 const WORDS_MS = 2500
 /** By then the words are there. A display this slow needs a moment to draw them. */
 const SAID_MS = 3500
+/** By then the frame and the title of a late sheet are there. */
+const FRAME_MS = 1500
 const SOON_MS = 50
 const LATE_MS = 4000
 const SIZES = {
@@ -42,7 +44,7 @@ const SAYS = {
   timers: 'Loading countdown settings…',
 }
 
-/** In the page: what a person sees that says it waits, and where the title and Close of a room stand in its sheet. */
+/** In the page: what a person sees that says it waits, and where the title and Close stand in the front sheet. */
 function watch() {
   const says = /^(Connecting|Starting live|Loading\b.*|Opening\b.*…)…?$/
   const seen = element => {
@@ -61,11 +63,11 @@ function watch() {
       if (says.test(text) && seen(walk.currentNode.parentElement)) words.push(text)
     }
     if ([...document.querySelectorAll('[data-testid="panel-state"][data-state="connecting"], .home-layer ~ [aria-busy="true"]')].some(seen)) words.push('a card')
-    const room = document.querySelector('[data-testid="panel-room"]')
-    const from = room?.getBoundingClientRect()
-    const head = [...(room?.querySelectorAll(':scope > .line > :is(h1, .close)') ?? [])].filter(seen).map(element => {
-      const { x, y, width, height } = element.getBoundingClientRect()
-      return [element.textContent.trim(), ...[x - from.x, y - from.y, width, height].map(Math.round)].join(' ')
+    const sheet = [...document.querySelectorAll(':is(.room, .home > .detail):not(.sheet-exit)')].at(-1)
+    const from = sheet?.getBoundingClientRect()
+    const head = [...(sheet?.querySelectorAll(':scope > .line > :is(h1, .close)') ?? [])].filter(seen).map(element => {
+      const { x, y, height } = element.getBoundingClientRect()
+      return [element.textContent.trim(), ...[x - from.x, y - from.y, height].map(Math.round)].join(' ')
     })
     record.frames.push({ at, words, head: head.join(', ') })
     requestAnimationFrame(look)
@@ -178,10 +180,12 @@ async function run() {
     await tap(wall, `files ${view}`, key)
     await until.waitFor()
     const frames = await judge(wall, `files ${view}`, words)
+    const framed = frames.find(({ head }) => head)?.at
+    if (!(framed < FRAME_MS)) wrong.push(`${wall.size} files ${view}: its title came after ${framed} ms`)
     const said = frames.map(({ words }) => words[0])
     const from = said.findIndex(Boolean)
     const gap = said.findIndex((word, at) => at > from && !word)
-    told.push(`  ${[...new Set(said)].join(' > ')}`)
+    told.push(`  title after ${framed} ms, ${[...new Set(said)].join(' > ')}`)
     if (gap >= 0 && said.slice(gap).some(Boolean)) wrong.push(`${wall.size} files ${view}: the words went and came again`)
   }
 
