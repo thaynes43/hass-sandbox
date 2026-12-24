@@ -268,7 +268,7 @@
   {#if !live && !opened}
     <p role="status">Calendar disconnected. It comes back by itself.</p>
   {:else if notice && !opened}
-    <p role="status">{notice}</p>
+    <p role="status" class:long={notice.length > 140}>{notice}</p>
   {/if}
   {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && opened}
     <CalendarEditor {page} calendar={opened.calendar} event={opened.event} date={opened.date ?? (picked || page.fresh)} hour={opened.hour} {pending} live={live && !wanted} {notice}
@@ -424,6 +424,11 @@
   :global(.detail:has(> .browser > .tools) > .line > h1) { display: none; }
   :global(.detail:has(> .browser > .tools) > .line > .close) { min-height: 48px; }
   .browser > .tools:first-of-type { order: -1; padding-left: 116px; }
+  /* The link or a read goes and comes back while a finger is on its way to a day. So this line takes no room of
+   * its own: it stands left of the grip, where nothing else is. Only a text of three rows stays above the days. */
+  @media (min-width: 861px) {
+    .browser > p:not(.long) { position: absolute; z-index: 2; top: 10px; left: 24px; max-width: calc(50% - 56px); pointer-events: none; }
+  }
   [aria-busy='true'] > .dates { opacity: .5; }
   .tools { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px; }
   .chip:not(.icon), input { padding: 0 12px; font: inherit; }

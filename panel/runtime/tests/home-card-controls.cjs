@@ -1222,11 +1222,11 @@ async function calendarBreak({ context, id, observed, page }, spectator, send) {
     const day = id('agenda').locator('[data-testid^="agenda-pick-"]').first()
     const key = id('agenda-month')
     await day.tap()
-    const places = async () => {
+    const places = async (what = day) => {
       const at = []
       for (const [width, height] of [[1280, 720], [1920, 1080]]) {
         await page.setViewportSize({ width, height })
-        at.push(await day.boundingBox())
+        at.push(await what.boundingBox())
       }
       return at
     }
@@ -1249,7 +1249,20 @@ async function calendarBreak({ context, id, observed, page }, spectator, send) {
     assert.ok(await key.isEnabled())
     assert.deepEqual(await places(), before, 'and when the month can be read again')
     await key.tap()
-    await id('calendar-day-2028-02-01').waitFor()
+    const date = id('calendar-day-2028-02-01')
+    await date.waitFor()
+    // The same in the month, and in a day opened from it.
+    for (const what of [date, id('calendar-list')]) {
+      const stood = await places(what)
+      await cut()
+      const lost = id('calendar-browser').getByText('Calendar disconnected. It comes back by itself.', { exact: true })
+      await lost.waitFor()
+      assert.deepEqual(await places(what), stood, 'the dates stay where they are without the link')
+      await context.setOffline(false)
+      await lost.waitFor({ state: 'detached' })
+      assert.deepEqual(await places(what), stood, 'and as it returns')
+      if (what === date) await date.tap()
+    }
     await back({ id, page })
     return cuts
   } catch (error) {
