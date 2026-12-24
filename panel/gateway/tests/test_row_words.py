@@ -20,7 +20,7 @@ def row(state: str | None = "on", *, group: str = "sensors", kind: str = "sensor
 
 def said(state: str | None = "on", **given: Any) -> tuple[str, str, str] | None:
     words = row_words(row(state, **given))
-    return words and (words["value"], words["detail"], words["tone"])
+    return None if words is None else (words["value"], words["detail"], words["tone"])
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda case: json.dumps({key: case[key] for key in case if key != "words"})[:80])
@@ -105,7 +105,7 @@ def test_a_school_card_gives_the_reason_for_a_missing_text() -> None:
 
 def row_said(more: dict[str, Any], state: str | None = "on", **given: Any) -> tuple[str, str, str] | None:
     words = row_words({**row(state, **given), **more})
-    return words and (words["value"], words["detail"], words["tone"])
+    return None if words is None else (words["value"], words["detail"], words["tone"])
 
 
 def test_a_photo_frame_is_named_by_the_filter_it_shows() -> None:
@@ -125,6 +125,9 @@ def test_a_scene_and_the_board_say_what_their_state_means() -> None:
 def test_what_the_display_words_itself_is_left_to_it() -> None:
     for kind in ("lock", "cover", "timer", "weather", "calendar", "climate"):
         assert row_words(row("open", kind=kind)) is None, kind
+    # A health check is one plain word, and there are many.
+    for kind in ("appdaemon", "checker", "dependency"):
+        assert row_words(row("critical", group="health", kind=kind)) is None, kind
     for device in ("door", "garage_door", "window", "opening", "lock"):
         assert row_words(row("on", kind="binary_sensor", device_class=device)) is None, device
     # The words of a moment change with the clock, and the heartbeat's every few seconds.

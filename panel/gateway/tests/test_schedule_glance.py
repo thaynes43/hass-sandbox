@@ -510,7 +510,7 @@ def test_home_schedule_sensor_carries_the_glance_beside_existing_fields(glance_p
     assert rotation["schoolDays"] == schedule_week(_published(), now=NOW, source_state="ok", season=True)
     assert rotation["attributes"] == {}
     assert set(rotation) == {
-        "label", "group", "kind", "state", "attributes", "schoolDays", "scheduleGlance", "scheduleSheet", "schoolCard", "schoolUpdated",
+        "label", "group", "kind", "state", "attributes", "schoolDays", "scheduleGlance", "scheduleSheet", "schoolCard", "schoolUpdated", "said",
     }
     # Of a source that failed only the mark leaves, never its error.
     assert rotation["schoolUpdated"] == "Sample West · 6-day rotation · Updated Mar 10, 5:00 AM · PowerSchool ✗"

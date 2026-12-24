@@ -7,6 +7,7 @@ A row goes without them where the display has more to say than its state:
 * a door, a lock or a cover, which may be asked to move or be shown as last known,
 * a timer, the heartbeat and a moment in time, whose words change by themselves,
 * the weather, which has words of its own, and so has a thermostat (``climate_facts``),
+* a health check, which is one plain word: 26 of them would add a third to what they send,
 * any reading that is missing, except that of a text: ``note`` says that the row is one, and is false for a missing
   one, so that a card divides its lines as it does when the text is there.
 """
@@ -34,7 +35,7 @@ SAID = "said"
 # Groups whose state is a short text written to be read, not a measurement, and the kinds that never hold one.
 _NOTES = frozenset({"lunch", "schedule", "countdown", "notifications"})
 _SHAPED = frozenset({"light", "fan", "binary_sensor", "media_player"})
-_OWN = frozenset({"climate", "weather", "timer", "calendar", *_MOVES})
+_OWN = frozenset({"climate", "weather", "timer", "calendar", "appdaemon", "checker", "dependency", *_MOVES})
 _MOMENT = re.compile(r"\d{4}-\d\d-\d\dT\d", re.ASCII)
 # A switch in words: nothing to read beside it.
 _SWITCH = re.compile(r"(?:on|active|ok|ready|)", re.IGNORECASE)

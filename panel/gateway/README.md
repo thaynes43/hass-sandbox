@@ -404,6 +404,16 @@ A thermostat's `details` carry what the display says of it, also without a readi
 `climate_facts.py` rounds the numbers and chooses the words, and the display only
 draws them. `panel/client/tests/climate-words.json` holds the cases that both sides
 are tested with.
+
+Any other row carries `said`: its `value`, a line of `detail`, a `tone` (`on`, `idle` or
+`na`) and, where that is not its label, a `title`. `row_words.py` writes them last, when
+nothing about the row changes any more. `note` marks the short texts of lunch, schedule,
+countdown and notifications, which wrap over lines; it is false for one that is missing.
+A row has no `said` where the display knows more than its state: a door, a lock or a cover,
+which may be moving or shown as last known, and a timer, the heartbeat or a moment in time,
+whose words run with the clock. Nor has the weather, a health check, which is one plain
+word, or a reading that is missing. `panel/client/tests/row-words.json` holds the cases
+that both sides are tested with.
 Attributes are only the item's bound keys with bounded scalar
 values (strings up to 255, finite numbers, booleans).
 

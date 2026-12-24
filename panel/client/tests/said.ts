@@ -21,7 +21,7 @@ const row = ({ label, group, kind, state, attributes, photoFilter, schoolCard }:
 const THERMOSTATS = new Map(read<Thermostat[]>('climate-words.json').map(({ state, attributes, words }) => [name(state, attributes), words]))
 const ROWS = new Map(read<Case[]>('row-words.json').map((each) => [row(each), each.words]))
 // The display finds the words of these itself.
-const OWN = ['weather', 'timer', 'calendar', 'lock', 'cover']
+const OWN = ['weather', 'timer', 'calendar', 'lock', 'cover', 'appdaemon', 'checker', 'dependency']
 
 /** The row with the words for its state and attributes. */
 export function said<T extends Row>(entry: T): T {

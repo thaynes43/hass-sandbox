@@ -581,7 +581,7 @@ export function healthReadings(entries: readonly Entry[], now: number, offline: 
   const beat = entries.find((entry) => entry.healthHeartbeat)
   return !offline && beat && describe(beat, now).tone === 'idle'
     ? entries
-    : entries.map((row) => isCheck(row) ? { ...row, state: null, said: undefined, healthReport: undefined } : row)
+    : entries.map((row) => isCheck(row) ? { ...row, state: null, healthReport: undefined } : row)
 }
 
 /** The state on a half-width Health card. Nothing is well until every check says so, AppDaemon's own status too. */
