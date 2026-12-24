@@ -1,3 +1,4 @@
+import type { Keys } from './first-read.ts'
 import { writable, type Readable } from './store.ts'
 
 /**
@@ -31,6 +32,8 @@ export interface HealthActionsView {
 
 export interface HealthActions {
   readonly view: Readable<HealthActionsView>
+  /** Asks the gateway whether this display may act. Until it has said so the sheet only shows readings. */
+  open(): Promise<void>
   press(intent: HealthIntent): Promise<void>
   /** Another page of the sheet opens. A question and a note belong to the page they were on. */
   leave(): void
@@ -55,16 +58,16 @@ const READ_MS = 500
 const same = (held: HealthIntent, intent: HealthIntent) =>
   JSON.stringify({ ...held, last: null }) === JSON.stringify({ ...intent, last: null })
 
-export function createHealthActions({ link, current, request, now = Date.now }: {
-  /** Tells of every change of the connection. */
-  link: Readable<unknown>
+export function createHealthActions({ keys, current, request, now = Date.now }: {
+  /** One object for each session, see sheetKeys. */
+  keys: Readable<Keys | undefined>
   /** The epoch of the connection, as long as this display may act on it. */
   current: () => number | undefined
   request: (epoch: number, body: HealthIntent | { op: 'read' }) => Promise<unknown>
   now?: () => number
 }): HealthActions {
   let state: HealthActionsView = { ready: false, sending: null, repairs: {}, armed: null, note: '', asked: '' }
-  let epoch: number | undefined
+  let own: Keys | undefined
   let armedAt = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   let done = false
@@ -79,34 +82,32 @@ export function createHealthActions({ link, current, request, now = Date.now }: 
     timer = setTimeout(() => set({ note: '' }), 8000)
   }
 
-  // The gateway says whether this display may act. Without an answer the sheet only shows readings.
   // The readings are live, so a new connection needs no new sheet, only the gateway's word for it. A tap
-  // from before is never sent on it. A read that was only busy is asked once more.
-  const read = (at: number) => request(at, { op: 'read' }).then((reply) => {
-    const { actions, repairs } = (reply ?? {}) as { actions?: unknown; repairs?: Record<string, string> }
-    if (epoch === at) set({ ready: current() === at && Array.isArray(actions), repairs: repairs ?? {} })
-  })
-  const stop = link.subscribe(() => {
-    const at = current()
-    if (at === undefined || at === epoch) return
-    epoch = at
+  // from before is never sent on it.
+  const stop = keys.subscribe(next => {
+    own = next
     if (state.armed) disarm()
     set({ ready: false, repairs: {}, armed: null })
-    void read(at).catch((error) => {
-      if (error?.message === 'busy') setTimeout(() => done || void read(at).catch(() => {}), 2000)
-    })
   })
 
   return {
     view: store,
+    async open() {
+      const asked = own
+      if (!asked || current() !== asked.epoch) throw new Error('unavailable')
+      const { actions, repairs } = (await request(asked.epoch, { op: 'read' }) ?? {}) as { actions?: unknown; repairs?: Record<string, string> }
+      // Something covers the sheet, or the connection changed under the question.
+      if (own !== asked || current() !== asked.epoch) throw new Error('unavailable')
+      set({ ready: Array.isArray(actions), repairs: repairs ?? {} })
+    },
     async press(intent) {
-      if (epoch === undefined || !state.ready || state.sending) return
+      if (!own || !state.ready || state.sending) return
       const held = state.armed
       const asks = intent.op === 'clear' || intent.op === 'repair' || (intent.op === 'auto' && intent.asked)
       const again = asks && held !== null && same(held, intent)
       if (again && now() - armedAt < READ_MS) return
       disarm()
-      if (current() !== epoch) {
+      if (current() !== own.epoch) {
         set({ armed: null })
         return tell(NOTES.unavailable)
       }
@@ -122,7 +123,7 @@ export function createHealthActions({ link, current, request, now = Date.now }: 
       }
       set({ sending: intent, armed: null, note: '' })
       try {
-        const reply = await request(epoch, intent) as { confirmed?: unknown; asked?: unknown; started?: unknown } | null
+        const reply = await request(own.epoch, intent) as { confirmed?: unknown; asked?: unknown; started?: unknown } | null
         if (reply?.started === true) return tell(TOO_LATE)
         if (reply?.confirmed !== true) throw new Error()
         if (intent.op === 'cancel') return tell(PUT_OFF)

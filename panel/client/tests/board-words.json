@@ -1,0 +1,98 @@
+[
+ {
+  "text": "MADE UP",
+  "border": "",
+  "rows": [
+   "                      ",
+   "                      ",
+   "       MADE UP        ",
+   "                      ",
+   "                      ",
+   "                      "
+  ]
+ },
+ {
+  "text": "SHED 27°",
+  "border": "c",
+  "rows": [
+   "cccccccccccccccccccccc",
+   "c                    c",
+   "c      SHED 27°      c",
+   "c                    c",
+   "c                    c",
+   "cccccccccccccccccccccc"
+  ]
+ },
+ {
+  "text": "ONE\n\nTWO, THREE",
+  "border": "",
+  "rows": [
+   "                      ",
+   "         ONE          ",
+   "                      ",
+   "      TWO, THREE      ",
+   "                      ",
+   "                      "
+  ]
+ },
+ {
+  "text": "MADE UP",
+  "border": "c",
+  "rows": [
+   "cccccccccccccccccccccc",
+   "c                    c",
+   "c      MADE UP       c",
+   "c                    c",
+   "c                    c",
+   "cccccccccccccccccccccc"
+  ]
+ },
+ {
+  "text": "A\nB\nC\nD",
+  "border": "h",
+  "rows": [
+   "hhhhhhhhhhhhhhhhhhhhhh",
+   "h         A          h",
+   "h         B          h",
+   "h         C          h",
+   "h         D          h",
+   "hhhhhhhhhhhhhhhhhhhhhh"
+  ]
+ },
+ {
+  "text": "",
+  "border": "a",
+  "rows": [
+   "aaaaaaaaaaaaaaaaaaaaaa",
+   "a                    a",
+   "a                    a",
+   "a                    a",
+   "a                    a",
+   "aaaaaaaaaaaaaaaaaaaaaa"
+  ]
+ },
+ {
+  "text": "",
+  "border": "",
+  "rows": [
+   "                      ",
+   "                      ",
+   "                      ",
+   "                      ",
+   "                      ",
+   "                      "
+  ]
+ },
+ {
+  "text": "XXXXXXXXXXXXXXXXXXXXXX\nXXXXXXXXXXXXXXXXXXXXXX\nXXXXXXXXXXXXXXXXXXXXXX\nXXXXXXXXXXXXXXXXXXXXXX\nXXXXXXXXXXXXXXXXXXXXXX\nXXXXXXXXXXXXXXXXXXXXXX",
+  "border": "",
+  "rows": [
+   "XXXXXXXXXXXXXXXXXXXXXX",
+   "XXXXXXXXXXXXXXXXXXXXXX",
+   "XXXXXXXXXXXXXXXXXXXXXX",
+   "XXXXXXXXXXXXXXXXXXXXXX",
+   "XXXXXXXXXXXXXXXXXXXXXX",
+   "XXXXXXXXXXXXXXXXXXXXXX"
+  ]
+ }
+]

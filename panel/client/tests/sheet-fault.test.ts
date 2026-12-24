@@ -17,13 +17,14 @@ registerHooks({
       return module(`import { writable } from '${new URL('../src/core/store.ts', import.meta.url).href}'
         export const session = { state: writable({ phase: 'live', viewId: 'home', requestedViewId: 'home', epoch: 1, available: true }) }
         export const [detail, now, themeOpen, view] = [null, 0, false, null].map(writable)
-        export const route = writable({ kind: 'home', viewId: 'home' })
-        export const noteFault = () => {}`)
+        export const route = writable({ kind: 'home', viewId: 'home', label: 'Home' })
+        export const [noteFault, version] = [() => {}, {}]`)
     }
     if (!pathname.endsWith('.svelte')) return next(url, context)
     const source = pathname.endsWith('/FactCard.svelte')
       ? `<script>let { entry } = $props(); if (entry.label === 'Broken') throw new Error('made up')</script><p>{entry.label}</p>`
       : pathname.endsWith('/Detail.svelte') ? readFileSync(fileURLToPath(url), 'utf8').replaceAll('import.meta.env.VITE_PANEL_CONTROLS', "'1'")
+      : pathname.endsWith('/Lost.svelte') ? readFileSync(fileURLToPath(url), 'utf8')
       : '<i></i>'
     return module(compile(source, { filename: pathname, generate: 'server' }).js.code)
   },
@@ -45,7 +46,7 @@ test('a fault in an open sheet takes its content only: the sheet can be closed, 
 
   // Without a boundary of its own this would throw out of the sheet, into Home or the room behind it.
   const broken = await sheet('Broken')
-  assert.match(broken, /role="alert"[^]*Everything else keeps working\.[^]*>Try again<\/button>/)
+  assert.match(broken, /role="alert"[^]*Photos is unavailable[^]*Everything else keeps working\.[^]*>Try again<\/button>[^]*>Back to Home<\/button>/)
   assert.match(broken, /data-testid="back"[^]*Photos<\/h1>/)
   assert.doesNotMatch(broken, /made up/, 'the error stays in the console')
 })

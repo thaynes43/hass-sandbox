@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import type { Keys } from '../src/core/first-read.ts'
 import { createHealthActions, type HealthActionsView, type HealthIntent } from '../src/core/health-actions.ts'
 import { writable } from '../src/core/store.ts'
 
@@ -8,10 +9,19 @@ function sheet(replies: (string | Record<string, unknown>)[] = [], viewer = fals
   const clock = { at: 10_000 }
   const sent: unknown[] = []
   const on: number[] = []
-  const link = writable(viewer ? undefined : 7)
-  const live = { get epoch() { return link.get() }, set epoch(next) { link.set(next) } }
+  let epoch = viewer ? undefined : 7
+  const keys = writable<Keys | undefined>(epoch ? { epoch, back: false } : undefined)
+  const live = {
+    get epoch() { return epoch },
+    // Like sheetKeys: without a connection the last keys stand.
+    set epoch(next) {
+      epoch = next
+      if (next && next !== keys.get()?.epoch) this.renew()
+    },
+    renew() { keys.set(epoch ? { epoch, back: true } : undefined) },
+  }
   const actions = createHealthActions({
-    link, current: () => live.epoch, now: () => clock.at,
+    keys, current: () => live.epoch, now: () => clock.at,
     request: async (epoch, body) => {
       assert.equal(epoch, live.epoch)
       if (body.op === 'read') return { actions: ['recheck'], repairs }
@@ -24,6 +34,7 @@ function sheet(replies: (string | Record<string, unknown>)[] = [], viewer = fals
   })
   let view!: HealthActionsView
   actions.view.subscribe((next) => { view = next })
+  void actions.open().catch(() => {})
   return { actions, sent, on, live, clock, view: () => view, press: (intent: HealthIntent) => actions.press(intent) }
 }
 const settled = () => new Promise((resolve) => setImmediate(resolve))
@@ -36,34 +47,41 @@ test('a display that cannot act gets no buttons and sends nothing', async () => 
   assert.deepEqual(viewer.sent, [])
 })
 
-test('a first read that is refused as busy is asked once more, any other is not', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
-  for (const [answers, asked, ready] of [
-    [['busy', ''], 2, true], [['busy', 'busy', ''], 2, false], [['unavailable', ''], 1, false], [['busy', '', 'left'], 1, false],
-  ] as const) {
-    let reads = 0
-    const actions = createHealthActions({
-      link: writable(null), current: () => 7,
-      request: async () => {
-        const refused = answers[reads++]
-        if (refused) throw new Error(refused)
-        return { actions: ['recheck'] }
-      },
-    })
-    let view!: HealthActionsView
-    actions.view.subscribe((next) => { view = next })
-    await settled()
-    t.mock.timers.tick(1999)
-    await settled()
-    assert.deepEqual([reads, view.ready], [1, false])
-    // A sheet that was closed meanwhile asks nothing.
-    if (answers[2] === 'left') actions.destroy()
-    t.mock.timers.tick(1)
-    await settled()
-    t.mock.timers.tick(60_000)
-    await settled()
-    assert.deepEqual([reads, view.ready], [asked, ready], answers.join())
-  }
+test('a read without an answer fails, so that the sheet can ask again, and gives no buttons', async () => {
+  const answers: (string | undefined)[] = ['busy', undefined]
+  const live = { epoch: 7 as number | undefined }
+  const keys = writable<Keys | undefined>({ epoch: 7, back: false })
+  let during = () => {}
+  const actions = createHealthActions({
+    keys, current: () => live.epoch,
+    request: async () => {
+      const refused = answers.shift()
+      during()
+      if (refused) throw new Error(refused)
+      return { actions: ['recheck'] }
+    },
+  })
+  let view!: HealthActionsView
+  actions.view.subscribe((next) => { view = next })
+  await assert.rejects(actions.open(), /busy/)
+  assert.equal(view.ready, false)
+  // The answer belongs to a connection that is over by then, or something covers the sheet.
+  during = () => { live.epoch = undefined }
+  await assert.rejects(actions.open(), /unavailable/)
+  assert.equal(view.ready, false)
+  // Without a connection nothing is asked.
+  answers.push('asked')
+  await assert.rejects(actions.open(), /unavailable/)
+  assert.equal(answers.length, 1)
+  // A restarted gateway can give the same number again. The answer is still the old one's.
+  live.epoch = 7
+  during = () => keys.set({ epoch: 7, back: true })
+  answers.length = 0
+  await assert.rejects(actions.open(), /unavailable/)
+  assert.equal(view.ready, false)
+  during = () => {}
+  await actions.open()
+  assert.equal(view.ready, true)
 })
 
 test('a tap is sent once, and only its own confirmation counts', async () => {
@@ -225,7 +243,7 @@ test('after a new connection the keys work again once the gateway has said so, a
   clock.at += 600
   await press(repair)
   assert.deepEqual([view().armed, sent], [null, []])
-  await settled()
+  await actions.open()
   assert.deepEqual([view().ready, view().repairs], [true, cures])
   await press({ op: 'cancel', checker: 'Made-up printer' })
   assert.deepEqual([sent, on], [[{ op: 'cancel', checker: 'Made-up printer' }], [8]])
@@ -234,6 +252,22 @@ test('after a new connection the keys work again once the gateway has said so, a
   // The timer of the first question is gone with it.
   t.mock.timers.tick(3999)
   assert.deepEqual(view().armed, repair)
+  actions.destroy()
+})
+
+test('a restarted gateway with the same number is asked again too', async () => {
+  const { view, press, live, sent, actions } = sheet([], false, { 'Made-up printer': 'power-cycle the made-up printer' })
+  await settled()
+  await press({ op: 'clear' })
+  live.epoch = undefined
+  live.epoch = 7
+  assert.equal(view().ready, true)
+  live.renew()
+  assert.deepEqual([view().ready, view().repairs, view().armed], [false, {}, null])
+  await press({ op: 'clear' })
+  assert.deepEqual([view().armed, sent], [null, []])
+  await actions.open()
+  assert.equal(view().ready, true)
   actions.destroy()
 })
 
@@ -262,10 +296,10 @@ test('while the link is out every tap says so, and none is sent later', async (t
 })
 
 test('a sheet that opens while the link is out gets its keys when it is back', async () => {
-  const { view, live } = sheet([], true)
+  const { view, live, actions } = sheet([], true)
   await settled()
   assert.equal(view().ready, false)
   live.epoch = 7
-  await settled()
+  await actions.open()
   assert.equal(view().ready, true)
 })

@@ -8,6 +8,9 @@ on:
     paths:
       - "panel/**"
       - "appdaemon/apps/countdown_app/countdown_app.py"
+      # The Board's live values: the panel's tests run them through the controller's own code.
+      - "appdaemon/apps/vestaboard_apps/_shared/template_resolver.py"
+      - "appdaemon/providers/vestaboard/character_encoding.py"
       - ".github/workflows/panel-ci.yml"
   merge_group:
     types: [checks_requested]
@@ -37,7 +40,8 @@ jobs:
         run: |
           set -euo pipefail
           publisher=appdaemon/apps/countdown_app/countdown_app.py
-          paths=(panel/ .github/workflows/panel-ci.yml "$publisher")
+          board=(appdaemon/apps/vestaboard_apps/_shared/template_resolver.py appdaemon/providers/vestaboard/character_encoding.py)
+          paths=(panel/ .github/workflows/panel-ci.yml "$publisher" "${board[@]}")
           case "$EVENT_NAME" in
             pull_request)
               : "${BASE_REF:?Missing pull request base ref}"
@@ -152,8 +156,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     # Three independent parts on their own runners. "measured" holds the timed
-    # checks, so nothing else competes with them. "sheets" opens and closes every
-    # sheet. "views" holds all the others.
+    # checks, so nothing else competes with them, and after them what a missing
+    # file does. "sheets" opens and closes every sheet. "views" holds all the others.
     strategy:
       fail-fast: false
       matrix:
@@ -223,6 +227,13 @@ jobs:
           set -euo pipefail
           export NODE_PATH="$PWD/panel/tools/node_modules"
           timeout 110 nice -n 19 node panel/runtime/tests/sheet-input.cjs
+      - name: Bring the keys of an open sheet back after a failed read and a gateway restart
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'views' }}
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$PWD/panel/tools/node_modules"
+          timeout 110 nice -n 19 node panel/runtime/tests/sheet-return.cjs
       - name: Generate a feature and render both sources offline
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'views' }}
         timeout-minutes: 1
@@ -310,6 +321,14 @@ jobs:
             exit 1
           fi
           grep '^LAN R8 {' <<< "$report" >> "$GITHUB_STEP_SUMMARY"
+      - name: Lose files of the connected production build, bring them late, and leave every sheet open
+        # Several pages at once, so this comes after everything that is measured.
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'measured' }}
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$PWD/panel/tools/node_modules"
+          timeout 120 nice -n 19 node panel/runtime/tests/connected.cjs files
 
       - name: Check the disconnected camera grid using resized test images
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'views' }}

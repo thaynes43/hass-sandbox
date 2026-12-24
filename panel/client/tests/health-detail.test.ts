@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { posix as path } from 'node:path'
 import test from 'node:test'
 import {
-  HEALTH_RANKS, alertCount, alertHistory, checkerReport, faultText, healthBoard, muteStatus, repairOf, repairText, roundProgress, wallLabel, type HealthBoard, type HealthRank,
+  HEALTH_RANKS, alertCount, alertHistory, faultText, healthBoard, muteStatus, repairText, resultsOf, roundProgress, wallLabel, type HealthBoard, type HealthRank,
 } from '../src/core/health-detail.ts'
 import { attributeRows } from '../src/core/attribute-rows.ts'
 import { clockText, describe, healthFact, healthReadings, readView, type Entry } from '../src/core/view-model.ts'
@@ -288,57 +288,31 @@ function resultEntry(healthReport: unknown, kind = 'checker', group = 'health'):
   }).entries[0]
 }
 
-test('read selected results in name order, with status, values, counts and unshifted local times', () => {
-  for (const kind of ['checker', 'dependency']) {
-    const reading = checkerReport(resultEntry(report, kind))
-    assert.deepEqual(reading, {
-      checked: '2031-12-31 23:57:32', passing: 1, total: 2, clipped: false,
-      results: [report.results[1], { ...ping, changed: '2031-12-31 23:57:32' }],
-    })
-    assert.equal(report.results[0].name, 'Ping')
-  }
-  const summary = { checked: null, passing: 45, total: 45, clipped: false, results: [] }
-  assert.deepEqual(checkerReport(resultEntry(summary)), summary)
-  assert.equal(checkerReport(resultEntry(report, 'sensor')), null)
-  assert.equal(checkerReport(resultEntry(report, 'checker', 'weather')), null)
+test('the results of a check stand in the order of their names, and the report itself is not changed', () => {
+  for (const kind of ['checker', 'dependency']) assert.deepEqual(resultsOf(resultEntry(report, kind)), [report.results[1], ping])
+  assert.equal(report.results[0].name, 'Ping')
+  const named = ['Light 10', 'Light 2', 'light 1'].map(name => ({ ...ping, name }))
+  assert.deepEqual(resultsOf(resultEntry({ ...report, results: named }))?.map(({ name }) => name), ['light 1', 'Light 2', 'Light 10'])
+  assert.deepEqual(resultsOf(resultEntry({ ...report, results: [] })), [])
+  assert.equal(resultsOf(resultEntry(undefined)), undefined)
 })
 
-test('an invalid report never destroys the checker or shows unchecked fields', () => {
-  for (const bad of [undefined, null, {}, { ...report, clipped: 'false' }, { ...report, results: Array(21).fill(ping) },
-    ...[{}, null, { ...ping, state: 'success' }, { ...ping, name: '' }, { ...ping, name: 'x'.repeat(49) }, { ...ping, name: 7 }]
-      .map(item => ({ ...report, results: [item] })),
-  ]) {
+test('a report of another shape is left out and never destroys the checker', () => {
+  for (const bad of [null, {}, 'text', { ...report, results: 'text' }, { ...report, results: [null] }, { ...report, results: [{ ...ping, name: 7 }] }]) {
     const entry = resultEntry(bad)
-    assert.equal(checkerReport(entry), null)
-    assert.equal(entry.state, 'warning')
+    assert.deepEqual([entry.healthReport, entry.state], [undefined, 'warning'])
   }
-  const malformed = {
-    ...report, checked: '2031-02-29T02:03:04', passing: 2,
-    results: [{ ...ping, state: null, value: 'x'.repeat(161), changed: checked + 'Z' }],
-  }
-  assert.deepEqual(checkerReport(resultEntry(malformed)), {
-    checked: null, passing: null, total: null, clipped: false,
-    results: [{ name: 'Ping', state: null, value: null, changed: null }],
-  })
-})
-
-test('a result has the name and the reading its check gave it', () => {
-  const results = [
-    { name: 'Made-up side door', state: 'ok', value: '4 sensors online; newest event 27m ago (made up door)', changed: null },
-    { name: 'Voice', state: 'warning', value: 'toucan-0.6b-v2 · 18ms', changed: null },
-  ]
-  assert.deepEqual(checkerReport(resultEntry({ ...report, passing: 1, total: 2, results }))?.results, results)
 })
 
 test('a selected result loses its passing rows and summary on disconnect or heartbeat expiry', () => {
   const rows = [...health({ beat: { kind: 'input_datetime', state: stamp }, summary: { kind: 'appdaemon', state: 'ok' } }),
     resultEntry(report)]
-  const latest = (now: number, offline: boolean) => checkerReport(healthReadings(rows, now, offline).at(-1)!)
-  assert.equal(latest(at, false)?.passing, 1)
-  assert.equal(latest(at, true), null)
-  assert.equal(latest(at + 180_001, false), null)
-  assert.equal(checkerReport(healthReadings([resultEntry(report)], at, false)[0]), null)
-  assert.equal(latest(at, false)?.results[1].value, '12ms')
+  const latest = (now: number, offline: boolean) => healthReadings(rows, now, offline).at(-1)!
+  assert.equal(latest(at, false).healthReport?.passing, 1)
+  assert.equal(latest(at, true).healthReport, undefined)
+  assert.equal(latest(at + 180_001, false).healthReport, undefined)
+  assert.equal(healthReadings([resultEntry(report)], at, false)[0].healthReport, undefined)
+  assert.equal(resultsOf(latest(at, false))?.[1].value, '12ms')
 })
 
 test('the newest 20 public changes across checkers and dependencies keep their reported wall times', () => {
@@ -347,35 +321,28 @@ test('the newest 20 public changes across checkers and dependencies keep their r
   const mute = { ...event, name: 'Alerts', before: 'unmuted', after: 'muted', seconds: null }
   const repair = { ...event, name: 'Auto-repair', before: 'in_progress', after: 'success', seconds: null }
   const rows = [
-    resultEntry({ ...report, history: Array(20).fill(older) }),
+    resultEntry({ ...report, history: Array(17).fill(older) }),
     resultEntry({ ...report, history: [event, mute, repair] }, 'dependency'),
   ]
   const alerts = alertHistory(rows)
   assert.equal(alerts.length, 20)
   assert.deepEqual(alerts[0], {
-    name: 'Ping', label: 'Made-up monitor', time: '2031-12-31 23:57:32', sign: 'ok', words: 'critical for 2m → OK',
+    name: 'Ping', label: 'Made-up monitor', time: checked, sign: 'ok', words: 'critical for 2m → OK',
   })
   assert.deepEqual([alerts[1].sign, alerts[1].words], ['muted', 'unmuted → muted'])
   assert.deepEqual([alerts[2].sign, alerts[2].words], ['success', 'in progress → success'])
-  assert.equal(alerts[3].time, '2031-12-25 00:00:00')
-  assert.deepEqual(alertHistory([
-    resultEntry({ history: Array(21).fill(event) }),
-    resultEntry({ history: [event] }, 'sensor'),
-    resultEntry({ history: [
-      null, { ...event, name: '' }, { ...event, note: 'x'.repeat(281), before: 'agent', after: 'note' }, { ...event, after: 'https://synthetic.invalid' },
-      { ...event, time: '2031-02-29T00:00:00' }, { ...event, before: 'note' }, { ...event, after: 'muted' },
-    ] }),
-  ]), [])
+  assert.equal(alerts[3].time, older.time)
+  assert.deepEqual(alertHistory([resultEntry(report), resultEntry(undefined)]), [])
 })
 
 test('a note stands in the history with its author, and the history says how much there is', () => {
   const change = { name: 'Ping', time: checked, before: 'critical', after: 'ok', seconds: null }
   const rows = [
     resultEntry({ ...report, alerts: 31, history: [change, { name: 'Agent', time: '2032-01-01T08:00:00', note: 'Restarted the made-up plug.' }] }),
-    resultEntry({ ...report, alerts: 4 }, 'dependency'), resultEntry({ ...report, alerts: 'many' }), resultEntry(undefined),
+    resultEntry({ ...report, alerts: 4 }, 'dependency'), resultEntry(report), resultEntry(undefined),
   ]
   const [note, line] = alertHistory(rows)
-  assert.deepEqual(note, { name: 'Agent', label: 'Made-up monitor', time: '2032-01-01 08:00:00', sign: 'note', words: 'Restarted the made-up plug.' })
+  assert.deepEqual(note, { name: 'Agent', label: 'Made-up monitor', time: '2032-01-01T08:00:00', sign: 'note', words: 'Restarted the made-up plug.' })
   assert.equal(line.words, 'critical → OK')
   assert.equal(alertCount(rows), 35)
 })
@@ -384,9 +351,9 @@ test('alert history and paging status are live readings and disappear with an ex
   const event = { name: 'Alerts', time: checked, before: 'unmuted', after: 'muted' }
   const checker = resultEntry({ ...report, history: [event], muted: true, until: '2032-01-01T12:00:00' })
   assert.equal(muteStatus(checker, at), 'Alerts muted until Jan 1, 12:00 PM')
-  assert.equal(muteStatus(resultEntry({ muted: true, until: 'bad' }), at), 'Alerts muted')
-  assert.equal(muteStatus(resultEntry({ muted: 'true' }), at), null)
-  assert.equal(muteStatus(resultEntry({ muted: false, until: checked }), at), null)
+  assert.equal(muteStatus(resultEntry({ ...report, muted: true, until: null }), at), 'Alerts muted')
+  assert.equal(muteStatus(resultEntry({ ...report, muted: false, until: null }), at), null)
+  assert.equal(muteStatus(resultEntry(report), at), null)
   const entries = [...health({ beat: { kind: 'input_datetime', state: stamp } }), checker]
   assert.equal(alertHistory(healthReadings(entries, at, false)).length, 1)
   for (const readings of [healthReadings(entries, at, true), healthReadings(entries, at + 180_001, false)]) {
@@ -398,19 +365,19 @@ test('alert history and paging status are live readings and disappear with an ex
 test('a published time reads as a clock time today and with its date on any other day', () => {
   const noon = Date.UTC(2031, 11, 31, 17)
   for (const [raw, text] of [
-    ['2031-12-31 00:05:09', '12:05 AM'], ['2031-12-31 12:00:00', '12:00 PM'], ['2031-12-30 23:59:59', 'Dec 30, 11:59 PM'], ['2032-01-02 09:25:00', 'Jan 2, 9:25 AM'],
-    [null, ''], ['', ''], ['2031-02-30 10:00:00', ''], ['2031-12-31', ''],
+    ['2031-12-31T00:05:09', '12:05 AM'], ['2031-12-31T12:00:00', '12:00 PM'], ['2031-12-30T23:59:59', 'Dec 30, 11:59 PM'], ['2032-01-02T09:25:00', 'Jan 2, 9:25 AM'],
+    [null, ''], [undefined, ''],
   ] as const) assert.equal(wallLabel(raw, noon), text, String(raw))
 })
 
 test('a failing check names its first failing result and counts the others', () => {
   const result = (name: string, state: string, value: string | null) => ({ name, state, value, changed: null })
-  const why = (...results: unknown[]) => faultText(checkerReport(resultEntry({ ...report, passing: null, total: null, results })))
+  const why = (...results: unknown[]) => faultText(resultsOf(resultEntry({ ...report, passing: null, total: null, results })))
   assert.equal(why(result('Ping', 'critical', 'Timeout')), 'Ping: Timeout')
   assert.equal(why(result('Ping', 'critical', 'critical'), result('Ready', 'ok', '1')), 'Ping')
   assert.equal(why(result('Ping', 'critical', null), result('Battery', 'warning', '12%'), result('Web UI', 'degraded', null)), 'Battery: 12% and 2 more')
   assert.equal(why(result('Ping', 'ok', '12ms')), '')
-  assert.equal(faultText(null), '')
+  assert.equal(faultText(undefined), '')
 })
 
 test('a round of checks is counted from the times the controller reports', () => {
@@ -439,9 +406,8 @@ test('a note lies over the words of the heartbeat, and a key on a card has a col
 test('a pending repair counts down and its outcome stays in words', () => {
   const at = Date.UTC(2031, 11, 31, 17)
   const raw = { status: 'pending', due: at / 1000 + 250, last: '2031-12-30T09:25:00', auto: true, delay: 5, min: 1, max: 60, step: 1 }
-  const read = (change: Record<string, unknown> = {}) => repairOf(resultEntry({ ...report, repair: { ...raw, ...change } }))
+  const read = (change: Record<string, unknown> = {}) => resultEntry({ ...report, repair: { ...raw, ...change } }).healthReport?.repair
   const repair = read()!
-  assert.deepEqual([repair.last, repair.tried], ['2031-12-30T09:25:00', '2031-12-30 09:25:00'])
   assert.equal(repairText(repair, at), 'Auto-repair in 4m 10s')
   assert.equal(repairText(repair, at + 191_000), 'Auto-repair in 59s')
   assert.equal(repairText(repair, at + 250_000), 'Starting repair…')
@@ -452,11 +418,4 @@ test('a pending repair counts down and its outcome stays in words', () => {
   // The controller's own words say why, and when it cuts the power again by itself.
   assert.equal(repairText(read({ status: 'failed', due: null, says: 'Did not recover after 420s (attempt 2; retry at 9:40 PM)' })!, at),
     'Repair failed · Did not recover after 420s (attempt 2; retry at 9:40 PM)')
-  const devices = [{ name: 'Made-up fan', status: 'in_progress', says: 'Power cycling…' }]
-  assert.deepEqual([read()!.devices, read({ devices })!.devices], [[], devices])
-  for (const change of [
-    { status: 'repairing' }, { status: 'toString' }, { auto: 'true' }, { delay: 0 }, { delay: 2.5 }, { max: null }, { due: 'soon' }, { last: 'yesterday' },
-  ]) assert.equal(read(change), null, JSON.stringify(change))
-  assert.equal(repairOf(resultEntry(report)), null)
-  assert.equal(repairOf(resultEntry(undefined)), null)
 })

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { compile } from 'svelte/compiler'
-import { noticeControl, OFF, parseNoticeState, type ControlView, type Live } from '../src/core/notice-control.ts'
+import { noticeControl, OFF, type ControlView, type Live } from '../src/core/notice-control.ts'
 import { faultText } from '../src/core/notice-tile.ts'
 
 const TOKEN = 'a'.repeat(32)
@@ -39,13 +39,17 @@ async function opened(paused = false) {
   return d
 }
 
-test('only a well-formed answer is a state', () => {
-  const notice = { token: TOKEN, text: 'Sample one', dismissible: true }
-  assert.deepEqual(parseNoticeState({ paused: true, notice }), { paused: true, notice })
-  assert.deepEqual(parseNoticeState({ paused: false, notice: null }), { paused: false, notice: null })
-  for (const raw of [null, [], 'ok', {}, { paused: 'true', notice }, { paused: true }, { paused: true, notice: [] },
-    { paused: true, notice: { ...notice, token: 'id-1' } }, { paused: true, notice: { ...notice, text: '' } },
-    { paused: true, notice: { ...notice, dismissible: 1 } }]) assert.equal(parseNoticeState(raw), null, JSON.stringify(raw))
+test('an answer that is no state is not known to have worked', async () => {
+  for (const raw of [null, [], 'ok', {}, { paused: 'true', notice: null }, { notice: null }]) {
+    const views: ControlView[] = []
+    let answer: unknown = { paused: false, notice: null }
+    const control = noticeControl(async () => answer, (view) => views.push(view))
+    await control.open()
+    answer = raw
+    await control.setPaused(true)
+    assert.equal(views.at(-1)?.note, faultText(new Error('unconfirmed')), JSON.stringify(raw))
+    await assert.rejects(noticeControl(async () => raw, () => {}).open(), /unconfirmed/)
+  }
 })
 
 test('every failure has plain words and an unknown one never shows its detail', () => {
@@ -59,7 +63,7 @@ test('every failure has plain words and an unknown one never shows its detail', 
 test('a failed or unreadable first read leaves the sheet read only', async () => {
   const d = desk()
   d.server.fail.read = 'unavailable'
-  await d.control.open()
+  await assert.rejects(d.control.open(), /unavailable/, 'the sheet asks again')
   assert.deepEqual(d.last(), OFF)
   await d.control.setPaused(true)
   await d.control.arm(A)
@@ -198,10 +202,11 @@ test('the action row compiles clean, keeps its styles and names no upstream serv
     /dashboard_notify|script\.|sensor\.|setTimeout|setInterval|fetch\(|https?:|localStorage|\{@html/)
 })
 
-test('the sheet takes its epoch once as it opens and shows controls beside one list only', () => {
+test('each session has actions of its own in the sheet, beside one list only', () => {
   const source = read('NoticeDetail')
-  assert.equal(source.match(/cardEpoch\(\)/g)?.length, 1)
-  assert.match(source, /const epoch = import\.meta\.env\.VITE_PANEL_CONTROLS === '1' \? cardEpoch\(\) : undefined/)
-  assert.match(source, /\{#if import\.meta\.env\.VITE_PANEL_CONTROLS === '1' && controlled && epoch !== undefined\}/)
+  assert.doesNotMatch(source, /[eE]poch/)
+  assert.match(source, /const keys = import\.meta\.env\.VITE_PANEL_CONTROLS === '1' \? sheetKeys\(link\) : undefined/)
+  assert.match(source, /\{#if import\.meta\.env\.VITE_PANEL_CONTROLS === '1' && controlled && \$keys\}\s*\{@const onDisplay = [^}]+\}\s*\{#key \$keys\}\s*<NoticeActions\s+keys=\{\$keys\}/)
+  assert.match(read('NoticeActions'), /const \{ epoch, back \} = untrack\(\(\) => keys\)/)
   assert.match(read('NoticeActions'), /if \(cardEpoch\(\) !== epoch\) throw new Error\('unavailable'\)/)
 })

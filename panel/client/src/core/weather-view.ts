@@ -1,5 +1,5 @@
 import { civilTime, civilToday, shortWeekday } from './civil.ts'
-import { CONDITIONS, describe, numeric, temperatureUnit, words, type Entry, type ForecastDay, type Tone } from './view-model.ts'
+import { CONDITIONS, describe, numeric, percent, temperatureUnit, words, type Entry, type ForecastDay, type Tone } from './view-model.ts'
 
 export type { ForecastDay }
 
@@ -29,14 +29,14 @@ export interface DayRow {
 export const PLACE_ROWS: readonly number[] = [5, 4, 4, 2, 2, 2, 2, 3, 6, 4, 6, 4]
 
 /** After dark a clear or partly cloudy sky is named and drawn with the moon. */
-function skyCode(code: unknown, night?: boolean): unknown {
+function skyCode(code: string | null | undefined, night?: boolean) {
   return night ? code === 'sunny' ? 'clear-night' : code === 'partlycloudy' ? code + '-night' : code : code
 }
 
 /** Only exact HA codes select shapes. Never use an arbitrary state as a sprite name. */
-export function weatherIcon(code: unknown, night?: boolean): string | undefined {
+export function weatherIcon(code: string | null | undefined, night?: boolean): string | undefined {
   code = skyCode(code, night)
-  if (typeof code !== 'string' || !CONDITIONS.has(code)) return
+  if (!code || !CONDITIONS.has(code)) return
   if (code === 'sunny') return 'weather'
   if (code === 'clear-night') return 'moon'
   if (code === 'exceptional') return 'alert'
@@ -44,8 +44,8 @@ export function weatherIcon(code: unknown, night?: boolean): string | undefined 
 }
 
 /** The name of a condition slug, or null when there is no condition to name. */
-export function conditionName(slug: unknown): string | null {
-  const key = typeof slug === 'string' ? slug.trim().toLowerCase() : ''
+export function conditionName(slug: string | null | undefined): string | null {
+  const key = slug?.trim().toLowerCase() ?? ''
   // A slug this list does not know is shown in its own words, never as another condition.
   return CONDITIONS.get(key) ?? (/^(?!(unknown|unavailable|none)$)[a-z][a-z0-9 _-]{0,39}$/.test(key) ? words(key.replace(/[ _-]+/g, ' ')) : null)
 }
@@ -108,8 +108,8 @@ export function weatherReading(entry: Entry, now: number): WeatherReading {
     return { ...base, condition: reading.title !== entry.label ? reading.title : null, detail: reading.detail }
   }
   const condition = conditionName(skyCode(entry.state, entry.night))
-  const percent = numeric(entry.attributes.humidity)
-  const humidity = percent !== null && percent >= 0 && percent <= 100 ? `${Math.round(percent)}% humidity` : ''
+  const share = percent(entry.attributes.humidity)
+  const humidity = share ? `${share} humidity` : ''
   // With no temperature the condition is the reading itself, so it is said once.
   if (numeric(entry.attributes.temperature) === null) {
     return { ...base, value: condition ?? reading.value, condition: null, detail: humidity }
