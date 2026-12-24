@@ -885,6 +885,7 @@ async function musicChoices(wall, first, other) {
       [item('d'), 'Living room', { with: { at: 1, on: !on }, on, ...(!on && { says: 'Stops its own music' }) }],
       [item('e'), 'Study', { with: { at: 2, on: true }, on: false, says: 'Leaves its group' }],
       [item('f'), 'Porch', { with: { at: 3, on: false }, on: true }],
+      [item('b'), 'Den', { with: { at: 4, on: true }, on: false, off: true, says: 'Leads its group\'s music' }],
       ['others', 'Others', { with: { at: 10, on: false }, on: true, off: true, says: 'Not on this list' }],
     ] },
   ] })
@@ -902,12 +903,12 @@ async function musicChoices(wall, first, other) {
       const { width, height } = key.getBoundingClientRect()
       return [key.textContent.trim(), width >= 48 && height >= 48 && key.scrollWidth <= key.clientWidth, key.scrollHeight <= key.clientHeight]
     }))
-    assert.equal(keys.length, 9)
+    assert.equal(keys.length, 10)
     assert.deepEqual(keys.filter(([, wide, high]) => !wide || !high), [], 'full touch targets, with whole words')
     assert.deepEqual((await group.allInnerTexts()).map(text => text.split('\n').map(line => line.trim())),
-      [['Living room', 'Stops its own music'], ['Study', 'Leaves its group'], ['Porch'], ['Others', 'Not on this list']])
+      [['Living room', 'Stops its own music'], ['Study', 'Leaves its group'], ['Porch'], ['Den', 'Leads its group\'s music'], ['Others', 'Not on this list']])
     assert.deepEqual(await group.evaluateAll(all => all.map(key => [key.getAttribute('aria-pressed'), key.disabled])),
-      [['false', false], ['false', false], ['true', false], ['true', true]])
+      [['false', false], ['false', false], ['true', false], ['false', true], ['true', true]])
     const places = () => detail.locator('button, .slide').evaluateAll(all => all.map(el => {
       const { x, y, width, height } = el.getBoundingClientRect()
       return [x, y, width, height].map(Math.round)

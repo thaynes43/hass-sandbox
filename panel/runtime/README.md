@@ -125,8 +125,10 @@ shuffle, repeat, and Group, the other speakers that play along. A speaker joins
 the one that leads the other's group, never a member. If music plays there and
 not here, this speaker goes to it; otherwise the other one comes, and Music
 Assistant takes it out of its old group first, as after the original's dialog.
-Its key says so beforehand: "Stops its own music", "Leaves its group", "Ends its
-group". A speaker leaves by the same key. The one that leads stays, and pressed
+Its key says so beforehand: "Stops its own music", "Leaves its group". One that
+leads a group with music cannot be taken away, because Music Assistant would leave
+it where it is and report no error. Its key is grey and says "Leads its group's
+music". A speaker leaves by the same key. The one that leads stays, and pressed
 there, this one leaves. "Others" stands for members without a card.
 
 A command exists only while the device reports that it supports it, and only

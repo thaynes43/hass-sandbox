@@ -218,7 +218,8 @@ def test_a_speaker_shows_the_others_and_never_their_entities() -> None:
     ("playing playing idle", ((1, 0),), 0, 2, "join", 1, 2, ""),  # a member brings another to the one that leads
     # Music Assistant takes it out of its old group first, as after the original's dialog.
     ("playing playing playing", ((2, 1),), 0, 1, "join", 0, 1, "Leaves its group"),
-    ("playing playing playing", ((1, 2),), 0, 1, "join", 0, 1, "Ends its group"),
+    ("playing idle idle", ((1, 2),), 0, 1, "join", 0, 1, "Leaves its group"),
+    ("idle playing playing", ((1, 2),), 0, 1, "join", 1, 0, "Its music plays here"),
     ("playing playing idle", ((0, 1),), 0, 1, "unjoin", 1, None, ""),
     ("playing playing playing", ((2, 0, 1),), 0, 1, "unjoin", 1, None, ""),
     ("playing playing idle", ((1, 0),), 0, 1, "unjoin", 0, None, "Its music stops here"),  # this one leaves, not the one that leads
@@ -231,6 +232,17 @@ def test_grouping_goes_to_the_one_that_leads_and_says_beforehand_what_it_does(
     press(ctx, at, other)
     data = {} if joins is None else {"group_members": [HOUSE[joins]]}
     assert ctx.calls == [("media_player", service, HOUSE[target], data)]
+
+
+@pytest.mark.parametrize("state", ["playing", "paused"])
+def test_the_one_that_leads_a_group_with_music_cannot_be_taken_and_its_key_says_why(state: str) -> None:
+    ctx = house(f"playing {state} {state}", (1, 2))
+    study, living = (reading(ctx, at)["label"] for at in (1, 2))
+    assert members(ctx, 0) == {study: "alone waits", living: "alone"}
+    assert (says(ctx, 0, 1), says(ctx, 0, 2)) == ("Leads its group's music", "Leaves its group")
+    with pytest.raises(ValueError, match="^rejected$"):
+        press(ctx, 0, 1)
+    assert not ctx.calls
 
 
 def test_what_a_key_said_is_what_it_does_or_it_is_refused() -> None:

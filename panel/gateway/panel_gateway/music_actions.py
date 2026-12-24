@@ -84,27 +84,29 @@ def _group(every: Mapping[str, Mapping[str, Any]], entity: str) -> list[str]:
     return members if whole else [entity]
 
 
-def _together(ctx: CardContext, mine: str, other: str) -> tuple[str, str, dict[str, Any], str] | None:
-    """The call that lets two speakers play the same, or ends it, and what to say of it beforehand.
+def _together(ctx: CardContext, mine: str, other: str) -> tuple[tuple[str, str, dict[str, Any]] | None, str]:
+    """The call that lets two speakers play the same, or ends it, and what its key says beforehand. None: not now.
 
     As the household's own voice command does it: a speaker joins the one that leads, never a member, because
     joining a member takes a group apart. The one that leads never leaves, because the music is its own. As in
     the original, Music Assistant takes a speaker out of its old group first. The original does not say so.
+    One that leads a group with music stays there: Music Assistant leaves it out of a join and reports no error.
     """
     every, states = ctx.attributes, ctx.states
     ours, theirs = _group(every, mine), _group(every, other)
     if other in ours:
-        return (mine, "unjoin", {}, "Its music stops here") if other == ours[0] else (other, "unjoin", {}, "")
+        return ((mine, "unjoin", {}), "Its music stops here") if other == ours[0] else ((other, "unjoin", {}), "")
     playing = states.get(other) == "playing"
     # The music that plays is the one that is shared, also when it plays there and not here. A silent speaker
     # goes to a group, too: there is nothing here to lose.
     if len(ours) == 1 and states.get(mine) != "playing" and (playing or len(theirs) > 1):
         leads, joins, says = theirs[0], mine, "Its music plays here" if playing else "Joins its group"
     else:
-        leads, joins, says = ours[0], other, "Stops its own music" if playing else ""
-        if len(theirs) > 1:
-            says = "Ends its group" if other == theirs[0] else "Leaves its group"
-    return (leads, "join", {"group_members": [joins]}, says) if leads in ctx.entities & TARGETS else None
+        if len(theirs) > 1 and other == theirs[0] and states.get(other) in {"playing", "paused"}:
+            return None, "Leads its group's music"
+        leads, joins = ours[0], other
+        says = "Leaves its group" if len(theirs) > 1 else "Stops its own music" if playing else ""
+    return ((leads, "join", {"group_members": [joins]}), says) if leads in ctx.entities & TARGETS else (None, "")
 
 
 def _group_row(ctx: CardContext, mine: str) -> list[Row]:
@@ -126,9 +128,9 @@ def _group_row(ctx: CardContext, mine: str) -> list[Row]:
         on = entity in ours
         if on:
             names.append(label)
-        call = _together(ctx, mine, entity)
+        call, says = _together(ctx, mine, entity)
         ready = call is not None and "buffering" not in {states[mine], states[entity]}
-        keys.append(key(player, label, given={"at": at, "on": not on}, on=on, ready=ready, says=call[3] if call else ""))
+        keys.append(key(player, label, given={"at": at, "on": not on}, on=on, ready=ready, says=says))
     if not TARGETS.issuperset(ours):
         # Grouped elsewhere with a speaker that has no card here. This one can still leave.
         names.append("others")
@@ -198,8 +200,7 @@ def _choice(ctx: CardContext, entity: str, op: str, args: object) -> tuple[str, 
         return None
     if args["at"] == _OTHERS:
         return entity, "unjoin", {}
-    found = _together(ctx, entity, list(_PLAYERS.values())[args["at"]][0])
-    return found[:3] if found else None
+    return _together(ctx, entity, list(_PLAYERS.values())[args["at"]][0])[0]
 
 
 async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
