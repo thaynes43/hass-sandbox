@@ -58,6 +58,10 @@ class _NoRoom(Exception):
     """What is left of the request's money does not cover another answer."""
 
 
+#: Whoever asks for this wants no picture of a surprise. The AI may choose.
+_SURPRISES = {idea_id(words) for words in ("a surprise", "AI surprise", "surprise", "surprise me")}
+
+
 class AiMaker(VestaboardAutomation):
     #: "message" or "picture": how the controller and the panel call what this app makes.
     kind: str = ""
@@ -114,7 +118,7 @@ class AiMaker(VestaboardAutomation):
         """The topics of the app's own list, each with the entities it is about."""
         return []
 
-    #: The topic when nobody named one and there is no list.
+    #: The topic when nobody named one and there is no list, and for "AI surprise".
     any_topic: str = ""
 
     # -------------------------------------------------------------- lifecycle
@@ -332,6 +336,10 @@ class AiMaker(VestaboardAutomation):
         bill = Bill(self.REQUEST_DOLLARS)
         try:
             return await self._rounds(topic, data, by_itself, stopped, ends, bill)
+        except asyncio.CancelledError:
+            # AppDaemon restarts or reloads the app. A paid call goes on without it, so all of it stays spent.
+            bill.spent = self.REQUEST_DOLLARS
+            raise
         finally:
             self._spending.settle(day, self.REQUEST_DOLLARS, bill.spent)
             self.log(
@@ -345,6 +353,8 @@ class AiMaker(VestaboardAutomation):
     ) -> list[dict]:
         limit = self._limit(by_itself)
         recent = self._store.recent(topic)
+        if idea_id(topic) in _SURPRISES:
+            topic = self.any_topic
         good: list[dict] = []
         problems: list[str] = []
         for number in (1, 2):

@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parents[3]))  # adds appdaemon/
 
+from providers.vestaboard.character_encoding import text_to_grid
 from vestaboard_apps._shared.ai_store import clean_idea
 from vestaboard_apps._shared.frame_queue import BoardFrame, FrameQueue
 from vestaboard_apps._shared.live_frame import fill_template
@@ -388,6 +389,7 @@ class CommandRouter:
             created_at=now,
             template=template,
             refresh_interval_minutes=refresh_interval_minutes,
+            own_time=payload.get("own_time") is True,
         )
 
         self._log(
@@ -533,6 +535,9 @@ class CommandRouter:
         auto_id, automation = self._registry.find("art_generated_by_ai", "ai_art_generator")
         if automation is None:
             self._log("generate_ai_art_preview: ai art automation not registered", level="WARNING")
+            self._handle_push_ai_art_preview_result({
+                "characters": text_to_grid("AI IS NOT SET UP"), "subject": payload.get("subject", ""),
+            })
             return
         subject = str(payload.get("subject", "abstract art"))
         # The card takes any preview it reads as the answer, so the last one has to go first.

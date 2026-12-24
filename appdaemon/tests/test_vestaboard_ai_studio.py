@@ -27,7 +27,7 @@ sys.modules["hassapi"] = mock_hass
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "apps"))
 
-from providers.vestaboard.character_encoding import COLOR_CODES, decode_grid, tiles_to_grid
+from providers.vestaboard.character_encoding import COLOR_CODES, decode_grid, text_to_grid, tiles_to_grid
 from vestaboard_apps._shared import ai_maker, ai_store
 from vestaboard_apps._shared.drawings import load_drawings
 from vestaboard_apps.automations.ai_art_generator.ai_art_generator_app import AiArtGeneratorApp
@@ -490,6 +490,23 @@ def test_the_day_has_one_limit_in_money_for_both_apps_that_survives_a_restart(tm
     play(tmp_path, scenario, daily_dollars=0.06)
     play(tmp_path, later, daily_dollars=0.06)
     play(tmp_path, tomorrow, daily_dollars=0.06)
+
+
+def test_a_restart_in_the_middle_of_a_paid_call_does_not_give_its_money_back(tmp_path):
+    """AppDaemon cancels the tasks of an app it ends, and the call goes on in its thread."""
+    async def scenario(home: Home) -> None:
+        with openai(words("One")) as ai:
+            ai.gate = threading.Event()
+            request = asyncio.ensure_future(home.words.make("a joke"))
+            await asyncio.sleep(0.05)
+            assert spent(tmp_path) == pytest.approx(0.05)
+            request.cancel()
+            await asyncio.wait([request])
+            ai.gate.set()
+            await home.done()
+        assert request.cancelled() and spent(tmp_path) == pytest.approx(0.05)
+
+    play(tmp_path, scenario)
 
 
 def test_what_is_left_of_an_answer_goes_on_working_when_the_money_is_spent(tmp_path):
@@ -962,6 +979,50 @@ def test_the_old_card_always_gets_an_answer_that_says_why(tmp_path, trouble, tol
         assert home.pushed == []
 
     play(tmp_path, scenario, **trouble.get("args", {}))
+
+
+@pytest.mark.parametrize("saved", [False, True])
+def test_a_second_frame_by_hand_has_its_whole_time_when_it_asks_for_it(tmp_path, saved):
+    async def scenario(home: Home) -> None:
+        grid = text_to_grid("HELLO")
+        home.relay("save_frame", frame=grid, name="Hello", creator="Guest", category="message")
+        key = home.configuration._frame_library.list_frames()[0].frame_id
+        send = ("push_library_frame", {"frame_id": key}) if saved else ("push_frame", {"frame": grid, "should_expire": True})
+        for own, left in ((None, 60), (True, 1800)):
+            home.controller._queue.clear()
+            with patch("time.time", return_value=1000.0):
+                home.relay(send[0], **send[1], ttl_minutes=30)
+            with patch("time.time", return_value=1000.0 + 29 * 60):
+                home.relay(send[0], **send[1], ttl_minutes=30, **({} if own is None else {"own_time": own}))
+            state = home.controller._queue.get_state(1000.0 + 29 * 60)
+            assert state.displayed_ttl_remaining_s == left and not state.fallback_stack
+
+    play(tmp_path, scenario)
+
+
+def test_a_surprise_is_not_a_picture_of_a_surprise(tmp_path):
+    async def scenario(home: Home) -> None:
+        with openai(TimeoutError(), TimeoutError()) as ai:
+            home.make("AI surprise", "aaaaaa", "picture")
+            await home.done()
+            home.make("Surprise me", "bbbbbb")
+            await home.done()
+        topics = [json.loads(call["messages"][1]["content"])["topic"] for call in ai.asked]
+        assert topics == [home.pictures.any_topic, home.words.any_topic]
+        assert home.request("aaaaaa", "picture")["idea"] == "AI surprise"
+
+    play(tmp_path, scenario)
+
+
+def test_the_old_card_gets_an_answer_without_the_picture_app(tmp_path):
+    async def scenario(home: Home) -> None:
+        home.controller._registry.deregister("art_generated_by_ai")
+        home.relay("generate_art", subject="a boat")
+        await home.done()
+        shown = preview(home)
+        assert json.loads(shown["characters"]) == text_to_grid("AI IS NOT SET UP") and shown["subject"] == "a boat"
+
+    play(tmp_path, scenario)
 
 
 def test_the_words_of_a_failure_never_reach_the_board(tmp_path):

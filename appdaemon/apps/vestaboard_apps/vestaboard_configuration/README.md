@@ -60,8 +60,8 @@ sensor.vestaboard_controller_status (state changes)
 | `move_frame` | `frame_id`, `category` | Move a frame between categories (`message` / `art`) |
 | `quick_save_art` | `frame`, `name`, `creator` | Save AI-generated art with backend-generated defaults |
 | `save_art_to_library` | `frame`, `name`, `creator` | Save AI art as a named library frame |
-| `push_frame` | `frame`, `ttl_minutes`, `should_expire`, `template`, `refresh_interval_minutes` | Push a frame directly to the board (forwarded to controller, template resolved by controller) |
-| `push_library_frame` | `frame_id`, `ttl_minutes`, `respect_ttl` | Resolve frame by ID from the local library, then forward as `push_frame` to the controller |
+| `push_frame` | `frame`, `ttl_minutes`, `should_expire`, `template`, `refresh_interval_minutes`, `own_time` | Push a frame directly to the board (forwarded to controller, template resolved by controller). A frame that replaces another one sent by hand ends when that one would have ended. With `own_time: true` it has its whole time |
+| `push_library_frame` | `frame_id`, `ttl_minutes`, `respect_ttl`, `own_time` | Resolve frame by ID from the local library, then forward as `push_frame` to the controller |
 | `toggle_automation` | `automation_id`, `enabled` | Enable or disable a board automation; translated to `activate_automation` or `deactivate_automation` before forwarding to the controller |
 | `set_automation_config` | `automation_id`, `config` | Update an automation's UI config (forwarded to controller) |
 | `generate_art` | `subject` | Generate AI art preview without pushing to board (forwarded to controller as `generate_ai_art_preview`) |
