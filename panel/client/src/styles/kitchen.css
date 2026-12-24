@@ -72,6 +72,9 @@
 .frame header > .row:first-child { gap: 16px; }
 /* A notice or the Arrange bar is as tall as the header and no taller, so it never lies over the cards below. */
 .frame header .banner { align-self: stretch; min-height: 0; padding-block: 0; }
+/* Beside a connection notice in Arrange the date gives its room to the bar, whose words were cut to "Tap two…" at
+ * 1280 x 720. It comes back when the notice goes or Arrange ends. */
+.frame header:has(.beside) .date { display: none; }
 
 .home .group {
   overflow: auto;

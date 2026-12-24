@@ -16,9 +16,3 @@
   </button>
   <button type="button" class="chip" data-testid="arrange-reset" onclick={resetLayout}>Reset</button>
 </div>
-
-<style>
-  /* Beside a connection notice on a narrow display the date gives its room to these words, which would be cut to
-     "Tap two…". It comes back when the notice goes or Arrange ends. */
-  @media (max-width: 1600px) { :global(header:has(.beside) .date) { display: none; } }
-</style>

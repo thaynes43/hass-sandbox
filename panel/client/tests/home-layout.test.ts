@@ -144,6 +144,6 @@ test('a notice or the Arrange bar keeps to the header, whose keys fit it at ever
   // Two days do not fit under the heading and its "Stays here" at 720 or 1080 (38 and 65 px for both, measured).
   assert.match(read('../src/views/ScheduleGlance.svelte'), /:global\(\[data-arr\]\) \.rotation-row \+ \.rotation-row \{ display: none; \}/)
   // Beside a connection notice at 1280 the Arrange bar had 271 px and its words read "Tap two…" (measured); the date
-  // gives way there, from the bar's own file, so Home carries none of it.
-  assert.match(read('../src/views/ArrangeBar.svelte'), /@media \(max-width: 1600px\) \{ :global\(header:has\(\.beside\) \.date\) \{ display: none; \} \}/)
+  // gives way while both are there.
+  assert.match(css, /\.frame header:has\(\.beside\) \.date \{ display: none; \}/)
 })
