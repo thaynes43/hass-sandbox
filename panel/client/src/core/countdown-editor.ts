@@ -134,24 +134,13 @@ export function observed(before: Settings, after: Settings, change: Change): Obs
 type Request = (name: string, epoch: number, body: Record<string, unknown>) => Promise<unknown>
 export type EditorChannel = ReturnType<typeof countdownChannel>
 
-/** Bound once when the detail mounts. Each read, write and response must
- * still belong to that sheet. Closing it invalidates even delayed reads. */
-export function countdownChannel(keys: Keys, current: () => number | undefined, request: Request) {
-  const { epoch } = keys
+/** One for each session of the open sheet. Once that is over nothing more is sent, also not by a next one that has the
+ * same number, and no answer comes. */
+export function countdownChannel(keys: Keys, request: Request) {
   let pending = false
-  function check(): number {
-    if (current() !== epoch) throw new Error('unavailable')
-    return epoch
-  }
-  async function exchange(body: Record<string, unknown>) {
-    const raw = await request('countdown', check(), body)
-    check()
-    return raw
-  }
+  const exchange = (body: Record<string, unknown>) => within(keys, request('countdown', keys.over ? NaN : keys.epoch, body))
   /** The gateway sends the whole editor with every field checked, or refuses. */
-  async function read() {
-    return await exchange({ op: 'read' }) as Settings
-  }
+  const read = () => exchange({ op: 'read' }) as Promise<Settings>
   async function submit(before: Settings, change: Change, pause: () => Promise<void>) {
     if (pending) throw new Error('busy')
     pending = true
@@ -170,10 +159,7 @@ export function countdownChannel(keys: Keys, current: () => number | undefined, 
       pending = false
     }
   }
-  return {
-    read: () => within(keys, read()),
-    submit: (...asked: Parameters<typeof submit>) => within(keys, submit(...asked)),
-  }
+  return { read, submit }
 }
 
 export function failure(error: unknown): string {

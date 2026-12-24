@@ -289,8 +289,8 @@ async function readOnlyPhotos(display, status) {
   display.page.on('response', count)
   await display.id('group-photos').getByTitle('Photo settings').tap()
   await assertPhotoReadings(display)
-  // Neither answer is asked for again, which would come after two to three seconds.
-  await display.page.waitForTimeout(3200)
+  // A clear no is not asked for again, which would come after two to three seconds.
+  if (status === 403) await display.page.waitForTimeout(3200)
   assert.deepEqual(asked, status ? [['GET', status]] : [])
   assert.equal(await display.id('first-read').count(), 0)
   display.page.off('response', count)

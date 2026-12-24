@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
-  import { cardEpoch, cardRequest, link } from '../core/card-actions.ts'
+  import { cardRequest, link } from '../core/card-actions.ts'
   import { countdownChannel, type Settings } from '../core/countdown-editor.ts'
   import { targetText } from '../core/countdown-sheet.ts'
   import type { Keys } from '../core/first-read.ts'
@@ -12,10 +12,7 @@
     keys: Keys; available: boolean; managing: boolean; manage: (open: boolean) => void
   } = $props()
   const active = $derived((void $link, available && !keys.over))
-  const channel = $derived.by(() => {
-    const own = keys
-    return countdownChannel(own, () => available && !own.over ? cardEpoch() : undefined, cardRequest)
-  })
+  const channel = $derived(countdownChannel(keys, cardRequest))
   // Until the read has said it, and while the connection is away, the button holds its place, grey: it would
   // push the sheet down later.
   let allowed = $derived((void keys, false))

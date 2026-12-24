@@ -14,7 +14,7 @@ const SCHOOLS = ['West', 'Selected school 1', 'East']
 
 /** What the house has saved. A change counts up, as every reading then has another revision. */
 let house
-const reset = () => { house = { title: 'Day trip', schools: SCHOOLS.slice(0, 2), filter: 'Beach', changes: (house?.changes ?? 0) + 1 } }
+const reset = () => { house = { title: 'Day trip', added: [], schools: SCHOOLS.slice(0, 2), filter: 'Beach', fetches: 0, changes: (house?.changes ?? 0) + 1 } }
 reset()
 
 /**
@@ -30,9 +30,10 @@ const forms = {
         title: house.title, subtitle: '', target: `${Number(month.slice(0, 4)) + 1}-06-02T09:15`, prompt: '',
         style: { size: 50, titleSize: 24, position: 70, titlePosition: 8, color: '#ffd24a', shadow: true },
       } },
+      ...house.added.map((draft, at) => ({ key: hex(at + 1), remaining: '9D 1H 2M', expired: false, generating: false, art: null, draft })),
     ] } : { requested: true },
-    fits: (body, link) => body.revision === hex(`${link}${house.changes}`) && body.key === hex('a'),
-    save: body => { house.title = body.draft.title },
+    fits: (body, link) => body.revision === hex(`${link}${house.changes}`) && (body.op === 'add' || body.key === hex('a')),
+    save: body => { if (body.op === 'add') house.added.push(body.draft); else house.title = body.draft.title },
     other: () => { house.title = 'Road trip' },
     async open({ id }) {
       if (!await id('countdown-editor').count()) await id('countdown-manage').and(id('detail').locator(':enabled')).tap()
@@ -78,7 +79,7 @@ const forms = {
       },
     }),
     fits: body => body.revision === hex(house.changes, 64),
-    save: body => { house.filter = body.config.filters[0].name },
+    save: body => { if (body.op === 'fetch') house.fetches += 1; else house.filter = body.config.filters[0].name },
     other: () => { house.filter = 'Mountains' },
     async open({ id }) { if (await id('photo-edit-0').count()) await id('photo-edit-0').tap() },
     form: ({ id }) => id('photo-settings'),
@@ -206,6 +207,24 @@ async function run() {
       await each(({ context }) => context.setOffline(false))
       await until('a new session everywhere', () => walls.every((wall, at) => wall.link > before[at]))
     }
+    /** What each wall has sent up to now, in all. Nothing goes out by itself, and nothing twice. */
+    const sent = Object.fromEntries(walls.map(({ name }) => [name, []]))
+    const quiet = (wall, why) => assert.deepEqual(wall.changes, sent[wall.name], `${wall.name}: ${why}`)
+    /** Taps the key of each form, and keeps its answer back until the link has gone. `then` happens before the next session. */
+    async function lose(makes, then = () => {}, key = able) {
+      const answer = hold('stuck')
+      for (const wall of walls) wall.makes = makes
+      await each(async wall => {
+        const at = key(wall)
+        if (!at) return
+        await at.tap()
+        await until(wall.name + ': a change on its way', () => wall.changes.length > sent[wall.name].length)
+        sent[wall.name].push(wall.changes.at(-1))
+      })
+      then()
+      await restart()
+      answer()
+    }
     const kept = async (wall, stage, why) => {
       assert.equal(await wall.form.holds(wall), wall.form.typed[stage - 1], `${wall.name}: ${why}`)
       assert.equal(await wall.page.locator('[data-testid="detail"][data-opened="once"]').count(), 1, `${wall.name}: the same sheet`)
@@ -248,21 +267,16 @@ async function run() {
       await able(wall).waitFor()
       await kept(wall, 2, 'what was typed is there after it')
       assert.ok(await unsaved(wall), `${wall.name}: and still counts as not saved`)
-      assert.deepEqual(wall.changes, [], `${wall.name}: nothing went out by itself`)
+      quiet(wall, 'nothing went out by itself')
     })
 
     // The session ends while a change is on its way, and it was not made. The form can send it again, and does not do so itself.
-    let answer = hold('stuck')
-    for (const wall of walls) wall.makes = false
-    await each(wall => able(wall).tap())
-    await until('a change on its way', () => walls.every(wall => wall.changes.length))
-    await restart()
-    answer()
+    await lose(false)
     await each(async wall => {
       await says(wall, wall.form.unsure)
       await able(wall).waitFor()
       await kept(wall, 2, 'the draft is there after a change that was lost')
-      assert.deepEqual(wall.changes, [wall.form.op], `${wall.name}: sent once`)
+      quiet(wall, 'sent once')
     })
 
     // Somebody else changes the same thing meanwhile. The draft stays to be read, and is not put on top of that.
@@ -273,38 +287,93 @@ async function run() {
       await says(wall, wall.form.taken)
       await kept(wall, 2, 'the draft is there beside the other change')
       if (wall.name !== 'photos') assert.ok(await wall.form.key(wall).isDisabled(), `${wall.name}: it cannot replace the other change`)
-      assert.deepEqual(wall.changes, [wall.form.op])
+      quiet(wall, 'nothing went out on top of it')
     })
-    await each(async wall => {
+    const reload = () => each(async wall => {
       const { form, id } = wall
       await id('detail').getByRole('button', { name: form.reload, exact: true }).tap()
       if (form.discard) await id('detail').getByRole('button', { name: form.discard, exact: true }).tap()
       await until(wall.name + ' starts anew', async () => !await unsaved(wall))
     })
-    // A form without a draft just shows what the next session reads.
-    reset()
-    await restart()
-    await walls[0].page.waitForTimeout(500)
-
-    // This time the change was made, and only its answer got lost. The next session sees that.
-    await each(async wall => {
-      wall.makes = true
+    /** A form without a draft just shows what the next session reads. */
+    const anew = async () => {
+      reset()
+      for (const wall of walls) wall.asked.length = 0
+      await restart()
+      await until('a read in the new session', () => walls.every(wall => wall.asked.length))
+      await walls[0].page.waitForTimeout(500)
+    }
+    const retype = stage => each(async wall => {
       await wall.form.open(wall)
-      await wall.form.type(wall, 1)
+      await wall.form.type(wall, stage)
       await able(wall).waitFor()
     })
-    answer = hold('stuck')
-    await each(wall => able(wall).tap())
-    await until('a change on its way', () => walls.every(wall => wall.changes.length === 2))
-    await restart()
-    answer()
+    await reload()
+    await anew()
+
+    // The same, while a change is on its way that was not made. That one is not taken for it.
+    await retype(1)
+    await lose(false, () => {
+      for (const { other } of Object.values(forms)) other()
+      house.changes += 1
+    })
+    await each(async wall => {
+      await says(wall, wall.form.taken)
+      await kept(wall, 1, 'the draft is there beside the other change')
+      quiet(wall, 'nothing went out on top of it')
+    })
+    assert.deepEqual([house.title, house.schools.join(), house.filter], ['Road trip', 'West', 'Mountains'])
+    await reload()
+    await anew()
+
+    // This time the change was made, and only its answer got lost. The next session sees that.
+    await retype(1)
+    await lose(true)
     await each(async wall => {
       await says(wall, wall.form.made)
       assert.equal(await unsaved(wall), 0, `${wall.name}: nothing is left to save`)
     })
     assert.deepEqual([house.title, house.schools.join(), house.filter], ['Half a', SCHOOLS.join(), 'Half a'])
     await walls[0].page.waitForTimeout(1500)
-    for (const wall of walls) assert.deepEqual(wall.changes, [wall.form.op, wall.form.op], `${wall.name}: sent once`)
+    for (const wall of walls) quiet(wall, 'sent once')
+
+    // The old gateway passed a change on just before it ended, and the first read comes too early to show it. A new
+    // countdown and a fetch of photos must not happen twice for that.
+    const [countdown, , photos] = walls
+    const add = async () => {
+      await countdown.id('countdown-add').and(countdown.page.locator(':enabled')).tap()
+      await forms.countdown.form(countdown).getByLabel('Title', { exact: true }).fill('School play')
+      await forms.countdown.form(countdown).getByLabel(/^Date and time/).fill(`${Number(month.slice(0, 4)) + 1}-05-04T18:30`)
+    }
+    await add()
+    await photos.id('detail').getByRole('button', { name: /^Filters/ }).tap()
+    await lose(false, undefined, wall => wall === countdown ? able(wall)
+      : wall === photos ? wall.id('photo-settings').getByRole('button', { name: /^Fetch .* now$/ }).and(wall.page.locator(':enabled')) : undefined)
+    await says(countdown, forms.countdown.unsure)
+    await says(photos, 'Fetch not confirmed')
+    assert.equal(await forms.countdown.holds(countdown), 'School play')
+    await walls[0].page.waitForTimeout(2500)
+    for (const wall of walls) quiet(wall, 'the form does not ask for it again')
+    // Now it arrives. Whoever taps again after all does not add a second one.
+    const [draft] = [{ title: 'School play', subtitle: '', target: `${Number(month.slice(0, 4)) + 1}-05-04T18:30`, prompt: '',
+      style: { size: 50, titleSize: 24, position: 70, titlePosition: 8, color: '#ffd24a', shadow: true } }]
+    house.added.push(draft)
+    house.changes += 1
+    countdown.makes = true
+    await able(countdown).tap()
+    await says(countdown, forms.countdown.taken)
+    sent.countdown.push('add')
+    quiet(countdown, 'the second tap was sent')
+    assert.equal(house.added.length, 1, 'and refused')
+    await countdown.id('detail').getByRole('button', { name: forms.countdown.reload, exact: true }).tap()
+    await countdown.id('countdown-edit').filter({ hasText: 'School play' }).waitFor()
+    // One that was made before the first read is seen there, and the form closes.
+    await add()
+    await lose(true, undefined, wall => wall === countdown ? able(wall) : undefined)
+    await says(countdown, forms.countdown.made)
+    assert.equal(await countdown.id('countdown-edit').filter({ hasText: 'School play' }).count(), 2, 'one more than before')
+    assert.deepEqual([house.added.length, house.fetches], [2, 0])
+    for (const wall of walls) quiet(wall, 'sent once')
 
     // A display that comes back as a viewer loses the form and the draft, and asks for nothing.
     reset()
@@ -337,7 +406,8 @@ async function run() {
       await wall.form.open(wall)
       assert.equal(await unsaved(wall), 0, `${wall.name}: the draft does not come back with the rights`)
       assert.ok(!wall.form.typed.includes(await wall.form.holds(wall)), `${wall.name}: it shows what is saved`)
-      assert.deepEqual([wall.changes.length, wall.faults], [2, []])
+      quiet(wall, 'nothing after that')
+      assert.deepEqual(wall.faults, [])
     })
   } catch (error) {
     for (const { name, page, asked, changes, link, faults } of walls) {
