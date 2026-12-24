@@ -504,10 +504,16 @@ titles each. Filtering precedes caching. Hidden records, poster paths and raw me
 stay out of the model. A control display's Movies sheet asks for the hidden titles itself. Errors remove all listings.
 A row can also carry `details`, bounded text for the title a viewer opens: subtitle,
 certification, genres, director, tagline, release date, TMDb, IMDb and Rotten Tomatoes
-ratings, box office, and `showing` when a configured theater lists the film. Only
+ratings, box office, and `showing` when a configured theater lists the film. Beside them
+stand the finished words: `lines`, up to three lines as the display shows them, and
+`ratings`, each score with its name and the place of its logo (`critics/91`). The display
+only shows these two, the tagline, the subtitle and `showing`. A display from before them
+still words the single facts itself. Only
 facts already in that status list are sent. The synopsis and the showtimes themselves
 are published only on the publisher's detail sensor after a `get_detail` command, which
-can query TMDb. The gateway neither reads that sensor nor sends the command.
+can query TMDb. The rows never cause that command. The Movies sheet of a control display
+sends it for the one film that is opened, and its answer carries the `lines` anew, made of
+the row and the detail together (`movie_actions.py`).
 
 A speaker or TV whose track has a known length carries `track`, on Home and in its
 room: `of`, the length in seconds, and `from`, the second at which it would have begun

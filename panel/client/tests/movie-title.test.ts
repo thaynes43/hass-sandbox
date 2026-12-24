@@ -4,17 +4,16 @@ import { test } from 'node:test'
 import type { Component } from 'svelte'
 import { compile } from 'svelte/compiler'
 import { render } from 'svelte/server'
-import { chosenTitle, isPicked, pickOf, titleFacts, type MoviePick } from '../src/core/movie-title.ts'
+import { chosenTitle, isPicked, pickOf, type MoviePick } from '../src/core/movie-title.ts'
 import type { MovieExtra, MovieLists } from '../src/core/movie-actions.ts'
-import type { MovieEntry, MovieRow } from '../src/core/movie-view.ts'
+import type { MovieDetails, MovieEntry, MovieRow } from '../src/core/movie-view.ts'
 import { parseEntry } from '../src/core/view-model.ts'
 
 // Every value below is made up for the test. Nothing here is household data.
 
-const FACTS = {
-  subtitle: 'Opens Jan 9', certification: 'PG-13', genres: 'Drama, Mystery', director: 'A. B. Sample', tagline: 'Every tide turns.',
-  released: '2031-01-09', tmdb: '7.4', imdb: '10.0', critics: '91', audience: '58', revenue: '120400000', showing: 'yes',
-}
+// The gateway words a title. Its test_movie_rows.py holds that each of these cases leaves it so.
+const [{ facts, lines, ratings }] = JSON.parse(readFileSync(new URL('./movie-words.json', import.meta.url), 'utf8'))
+const FACTS: MovieDetails = { ...facts, lines, ratings }
 
 function row(title: string, patch: Partial<MovieRow> = {}): MovieRow {
   return { category: 'in_theaters', title, year: '2031', runtime: '118', ...patch }
@@ -53,7 +52,7 @@ test('a remake left alone on its shelf never replaces a removed selection', () =
 
 test('a refresh that reorders or updates the list keeps the choice and reads its new facts', () => {
   const pick = pickOf(row('Harbor'))
-  const next = [row('Tide'), row('Harbor', { runtime: '121', details: { director: 'C. Sample' } })]
+  const next = [row('Tide'), row('Harbor', { runtime: '121', details: { lines: ['Dir. C. Sample'] } })]
   assert.deepEqual(chosenTitle([sensor(next)], pick).row, next[1])
   // A year filled in later is the same title. Two candidates are not guessed between.
   const late = pickOf(row('Harbor', { year: '' }))
@@ -73,31 +72,6 @@ test('a title that left the list is told apart from a list that is not reported'
   assert.deepEqual(chosenTitle([], pick), silent)
   // It is found again when the list returns.
   assert.equal(chosenTitle([sensor([row('Harbor')])], pick).row?.title, 'Harbor')
-})
-
-test('the facts read as the Home Assistant card words them', () => {
-  assert.deepEqual(titleFacts(row('Harbor', { details: FACTS })), {
-    ratings: [
-      { label: 'TMDb', value: '7.4', logo: './assets/rating/tmdb/7.4' }, { label: 'IMDb', value: '10.0', logo: './assets/rating/imdb/10.0' },
-      { label: 'RT critics', value: '91%', logo: './assets/rating/critics/91' }, { label: 'RT audience', value: '58%', logo: './assets/rating/audience/58' },
-    ],
-    lines: ['PG-13 · 1h 58m · Drama, Mystery', 'Dir. A. B. Sample · Jan 9, 2031 · $120M box office', 'Opens Jan 9'],
-    tagline: 'Every tide turns.',
-    showing: true,
-  })
-  const lines = (patch: Partial<MovieRow>) => titleFacts(row('Harbor', { year: '', runtime: '', ...patch })).lines
-  assert.deepEqual([lines({ runtime: '45' }), lines({ runtime: '120' }), lines({ year: '2031' })], [['45m'], ['2h'], ['2031']])
-  const box = (revenue: string) => lines({ details: { revenue } })[0]
-  assert.deepEqual(['950', '999499999', '999500000', '2300000000'].map(box),
-    ['$950 box office', '$999M box office', '$1.0B box office', '$2.3B box office'])
-})
-
-// A malformed fact never leaves the gateway: its test_home_wire.py and test_movie_rows.py hold that contract.
-test('a missing fact is left out, and nothing is invented for it', () => {
-  const none = { ratings: [], lines: [], tagline: '', showing: false }
-  const bare = { year: '', runtime: '' }
-  assert.deepEqual(titleFacts(row('Harbor', bare)), none)
-  assert.deepEqual(titleFacts(row('Harbor', { ...bare, details: {} })), none)
 })
 
 const view = readFileSync(new URL('../src/views/MovieDetail.svelte', import.meta.url), 'utf8')
@@ -173,7 +147,7 @@ const LISTS: MovieLists = {
   updated: null, actions: ['detail', 'like', 'dismiss', 'restore', 'refresh'],
 }
 const EXTRA: MovieExtra = {
-  key: KEY, facts: { summary: 'A port town waits.', director: 'D. Sample' },
+  key: KEY, facts: { summary: 'A port town waits.', lines: ['PG-13 · 2h', 'Dir. D. Sample'] },
   showtimes: { note: '', days: [{ date: '2031-01-10', theaters: [{ name: 'Example Cinema', times: ['7:00pm', '9:30pm'] }] }] },
 }
 const noon = new Date(2031, 0, 10, 12).getTime()
@@ -252,7 +226,7 @@ test('an unconfirmed write still says so when the lists cannot be read after it'
 })
 
 test('the Home choice keeps its year and the catalog marks only the liked edition', async () => {
-  const remake = row('Harbor', { year: '2036', details: { certification: 'PG' } })
+  const remake = row('Harbor', { year: '2036', details: { lines: ['PG', '2036'] } })
   const html = await drawn([sensor([row('Harbor'), remake])], pickOf(remake), { held: LISTS })
   assert.match(pane(html) ?? '', /2036/)
   assert.equal(html.match(/aria-label="Liked"/g)?.length, 1)

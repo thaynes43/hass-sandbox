@@ -239,14 +239,14 @@ def _rows(model: Mapping[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str
     return model["movies"]["movieRows"], model["countdown"]["countdowns"], model["notices"]["notices"]
 
 
-def test_eligible_rows_gain_only_an_opaque_art_and_others_keep_their_exact_shape() -> None:
+def test_eligible_rows_gain_only_an_opaque_art_and_their_lines_and_others_keep_their_exact_shape() -> None:
     policy = _policy()
     model = project_view(policy, "home", STATES, _raw())
     movies, countdowns, notices = _rows(model)
 
     assert movies == [
         {"category": "in_theaters", "title": "Sample Harbor", "year": "2024", "runtime": "118",
-         "art": photo_revision(POSTER_A)},
+         "art": photo_revision(POSTER_A), "details": {"lines": ["1h 58m", "2024"]}},
         {"category": "in_theaters", "title": "No Poster", "year": "", "runtime": ""},
         {"category": "in_theaters", "title": "Odd Poster", "year": "", "runtime": ""},
         {"category": "plex_movies", "title": "Quiet Field", "year": "", "runtime": "", "art": photo_revision(POSTER_B)},

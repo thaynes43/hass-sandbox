@@ -4,7 +4,7 @@ import type { KeyRow } from './device-keys.ts'
 import type { Glance } from './climate-glance.ts'
 import type { Sheet } from './comfort-view.ts'
 import { LABELS } from './layout.ts'
-import { populatedShelves } from './movie-view.ts'
+import { populatedShelves, type MovieRow } from './movie-view.ts'
 import { isModel, type Model } from './protocol.ts'
 
 /**
@@ -279,7 +279,7 @@ export interface Entry {
   also?: string
   garageCamera?: true
   movieCategories?: readonly string[]
-  movieRows?: readonly { category: string; title: string; year: string; runtime: string; art?: string; details?: Record<string, string> }[]
+  movieRows?: readonly MovieRow[]
   countdowns?: readonly Countdown[]
   /** Home's weather: the reading and the days ahead. */
   sky?: Sky
