@@ -369,6 +369,8 @@ async function run(chosen) {
           await press(id(`nav-${room}`))
           await id('room-scroll').waitFor()
           if (device) {
+            // The room takes no press for a moment from when it is there, which on a slow machine is long after the tap.
+            await page.locator('.sheet-exit').waitFor({ state: 'detached' })
             await press(id(`entry-${device}`))
             await id('device-detail').waitFor().catch(async cause => {
               throw new Error(`${room}: ${device} stayed closed after two taps. They landed on: ${await page.evaluate(() => window.__chosen.report())}`, { cause })
@@ -379,8 +381,31 @@ async function run(chosen) {
       }
       // Where the first tap ends something, another key comes back under the finger.
       await fresh()
-      await id('arrange').tap()
+      // Reset comes up at the place of Arrange, and Theme comes back at the place of Done.
       await again.leave(id('arrange'))
+      await again.leave(id('arrange'))
+      await fresh()
+      await press(id('group-notifications'))
+      await again.leave(id('notice-hold'))
+      if (await id('notice-live').count()) await again.leave(id('notice-live')) // without it, the line above has failed
+      // The row goes on, and its neighbor comes under the finger with the same key.
+      await fresh()
+      await press(id('nav-primary'))
+      await id('room-arrange').tap()
+      const down = id('room-edit').getByRole('button', { name: /^Move .* down$/, disabled: false }).nth(1)
+      const moved = (await down.getAttribute('aria-label')).replace(/^Move (.*) down$/, '$1 moved down.')
+      await press(down)
+      assert.equal(await id('room-edit').getByRole('status').innerText(), moved, 'two taps on a row move that row only')
+      // A key that asks first does not take the second tap of a double tap for the answer. The timers: home-card-controls.cjs.
+      await fresh()
+      await press(id('group-board'))
+      await id('board-tabs').getByRole('button', { name: 'Automations' }).tap()
+      const before = sent
+      await press(page.getByRole('button', { name: /^Show .* for 30 seconds$/ }).first())
+      assert.deepEqual([sent - before, await button('Replace the board now?').count()], [0, 1], 'two taps on a key of the board that asks')
+      await button('Replace the board now?').tap()
+      for (let n = 0; sent === before && n < 60; n++) await page.waitForTimeout(50)
+      assert.equal(sent - before, 1, 'a tap after that answers')
       for (const end of ['room-edit-save', 'room-edit-cancel']) {
         await fresh()
         await press(id('nav-primary'))
