@@ -599,10 +599,12 @@ async def _opened(ctx: CardContext, house: tuple[Reading, ...], items: list[_Ite
     values: dict[str, str | None] = {}
     for place in here:
         reading = known.get(source_of(place))
-        value = value_of(place, states) if reading and reading.entity in states else None
-        # Written as this gateway writes it, it is the reading of the picker.
-        if reading and states and (now := told(reading, states)) and now[0] == place:
-            places[place] = reading.name
+        value = None
+        if reading and reading.entity in states:
+            value = value_of(place, states)
+            # Written as this gateway writes it, it is the reading of the picker.
+            if (now := told(reading, states)) and now[0] == place:
+                places[place] = reading.name
         values[places[place]] = value
     opened = {}
     for item in items:

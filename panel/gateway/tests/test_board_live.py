@@ -172,6 +172,7 @@ def test_what_is_typed_around_a_name_is_what_the_board_can_show_and_never_a_plac
     for text, wanted in (
         ("{sensor.made_up_shed} [Gate]", " SENSOR.MADE UP SHED  {cover.made_up_gate}"), ("{[Gate]}", " {cover.made_up_gate} "), ("abc [gate] [Gate]", "ABC  GATE  {cover.made_up_gate}"),
         ("Café “ok”… \U0001f389[Gate]\r\n\n", 'CAFE "OK"...  {cover.made_up_gate}'), ("{[Gate]|0}[Gate]", " {cover.made_up_gate} 0 {cover.made_up_gate}"),
+        ("[Gate]Gate", "{cover.made_up_gate}GATE"),
         ("\u00df\u200d[Gate]", "SS{cover.made_up_gate}"),
     ):
         assert sent(ctx, **SEND, rev=rev(ctx), live=live(text))[1]["template"] == wanted, text
@@ -188,6 +189,10 @@ def test_a_message_holds_twenty_readings_at_most() -> None:
         else:
             with pytest.raises(ValueError, match="rejected"):
                 asyncio.run(board.handle(ctx, body, many))
+
+
+def test_a_request_that_only_reads_makes_no_other_display_wait() -> None:
+    assert board.for_home(HOUSE).SHARED == {"readings", "library"}
 
 
 def test_only_these_requests_can_have_a_live_part() -> None:
@@ -255,6 +260,8 @@ def test_a_saved_message_is_told_in_names_and_drawn_with_the_values_the_displays
     # Home Assistant away: no value, and still the message.
     ctx.away = True
     away = items(ctx)[0]
+    # How a reading is written now is not known then, so none is taken for the picker's.
+    assert away["live"]["text"] == answer["live"]["text"].replace("title]", "title as saved]")
     assert {value for _, value in away["live"]["values"]} == {None} and "LOAD ???% AT ???°F," in away["frame"]
     # Every name it has then is known when it is saved again.
     for text in (away["live"]["text"], answer["live"]["text"]):
@@ -273,6 +280,8 @@ def test_a_message_from_the_panel_opens_with_the_names_of_the_picker() -> None:
         "text": "SHED [Shed temperature]", "border": "b", "every": None, "values": [("Shed temperature", "69°F")],
         "note": "Live values are filled in when it is sent.",
     }
+    ctx.library[0]["characters"] = grid("b" + "c" * 21 + " " * 110)
+    assert next(row for row in items(ctx) if row["name"] == "A")["live"]["border"] == ""  # colors, but no border
     assert first["frame"][:23] == "b" * 23 and "SHED 69°F" in first["frame"] and second["live"] is None and second["frame"] == HELLO
     # One that is made elsewhere in the library does not change what a name means here.
     before = board_readings.saved_places([SAVED], READINGS)

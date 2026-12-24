@@ -111,5 +111,21 @@
    "                      ",
    "                      "
   ]
+ },
+ {
+  "about": "a value with a sign that only a keyboard would mean",
+  "text": "[Song]",
+  "border": "",
+  "values": {
+   "Song": "Don’t"
+  },
+  "rows": [
+   "                      ",
+   "                      ",
+   "        DON T         ",
+   "                      ",
+   "                      ",
+   "                      "
+  ]
  }
 ]
