@@ -29,6 +29,7 @@
   let unfinished = $state.raw(false)
   /** The two numbers for the frame, as far as somebody has typed them. */
   let typed = $state.raw<{ interval?: number; resume?: number }>({})
+  const numbers = ['interval', 'resume'] as const
   // The place a reader chose, until the frame reports it or fails to.
   let goal = $state.raw(0)
   let missed = $state.raw(false)
@@ -71,7 +72,8 @@
     fresh = true
     if (!model) return take(next)
     const taken = next.draft === 'taken'
-    failed = taken && !!dirty
+    const { viewer } = model
+    failed = taken && !!dirty || numbers.some(key => typed[key] !== undefined && ![typed[key], viewer[key]].includes(next.viewer[key]))
     if (!failed) {
       if (taken) open('filters')
       if (next.draft && draft === asked) draft = next.config
@@ -227,7 +229,7 @@
         </div>
       {/if}
       <div inert={pending || !!dirty} class="playback">
-        {#each ['interval', 'resume'] as const as key (key)}
+        {#each numbers as key (key)}
           {@const interval = key === 'interval'}
           {@const value = typed[key] ?? viewer[key]}
           <div class="row">
@@ -235,7 +237,7 @@
             <input id="photo-{key}" type="number" min={interval ? 1 : 0} max={interval ? 120 : 86400} step="1" value={value}
               oninput={e => typed = { ...typed, [key]: e.currentTarget.valueAsNumber }} />
             {#if value !== viewer[key]}
-              <button type="button" class="accent" disabled={paused || !Number.isInteger(value) || value < (interval ? 1 : 0) || value > (interval ? 120 : 86400)}
+              <button type="button" class="accent" disabled={paused || notice === messages[409] || !Number.isInteger(value) || value < (interval ? 1 : 0) || value > (interval ? 120 : 86400)}
                 onclick={e => request({ op: key, seconds: value }, e)}>Set</button>
             {:else}<span class="unit muted">{!interval && !value ? 'Off' : 'sec'}</span>{/if}
           </div>

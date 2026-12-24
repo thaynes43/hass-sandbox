@@ -15,7 +15,7 @@ const SCHOOLS = ['West', 'Selected school 1', 'East']
 
 /** What the house has saved. A change counts up for its form, whose next reading then has another revision. */
 let house
-const reset = () => { house = { title: 'Day trip', added: [], schools: SCHOOLS.slice(0, 2), filter: 'Beach', fetches: 0, changes: Object.fromEntries(['countdown', 'lunch', 'photos'].map(name => [name, (house?.changes[name] ?? 0) + 1])) } }
+const reset = () => { house = { title: 'Day trip', added: [], schools: SCHOOLS.slice(0, 2), filter: 'Beach', seconds: 30, every: 30, after: 600, fetches: 0, changes: Object.fromEntries(['countdown', 'lunch', 'photos'].map(name => [name, (house?.changes[name] ?? 0) + 1])) } }
 reset()
 
 /**
@@ -26,7 +26,7 @@ reset()
 const forms = {
   countdown: {
     group: 'timers', read: ['read'], op: 'edit',
-    answer: (body, link) => body.op === 'read' ? { revision: hex(`${link}${house.changes.countdown}`), seconds: 30, canAdd: true, rows: [
+    answer: (body, link) => body.op === 'read' ? { revision: hex(`${link}${house.changes.countdown}`), seconds: house.seconds, canAdd: true, rows: [
       { key: hex('a'), remaining: '160D 2H 3M', expired: false, generating: false, art: null, draft: {
         title: house.title, subtitle: '', target: `${Number(month.slice(0, 4)) + 1}-06-02T09:15`, prompt: '',
         style: { size: 50, titleSize: 24, position: 70, titlePosition: 8, color: '#ffd24a', shadow: true },
@@ -73,7 +73,7 @@ const forms = {
     group: 'photos', read: [undefined, 'check'], op: 'save',
     answer: ({ op, revision, config }) => ({
       ...(op === 'check' && revision !== hex(house.changes.photos, 64) && { draft: config.filters[0].name === house.filter ? 'made' : 'taken' }),
-      revision: hex(house.changes.photos, 64), status: 'idle', active: 0, empty: [], viewer: { paused: false, interval: 30, resume: 600 },
+      revision: hex(house.changes.photos, 64), status: 'idle', active: 0, empty: [], viewer: { paused: false, interval: house.every, resume: house.after },
       people: [], albums: [], fetched: { at: null, text: '' },
       config: {
         filters: [{ name: house.filter, selection: 'all_photos', rating: 4 }], num_photos: 10, update_interval_minutes: 60, download_quality: 'original',
@@ -432,6 +432,47 @@ async function run() {
     assert.deepEqual([house.added.length, house.fetches], [2, 0])
     for (const wall of walls) quiet(wall, 'sent once')
 
+    // Three numbers have a key of their own beside the forms, and are drafts like the rest. What somebody else set
+    // meanwhile is said and not replaced. A photo revision does not count the frame's numbers.
+    await anew()
+    await photos.id('detail').getByRole('button', { name: /^Filters/ }).tap()
+    const words = { countdown: forms.countdown.taken, photos: forms.photos.taken }
+    const slider = countdown.id('detail').getByLabel(/^Slide interval/)
+    const number = label => photos.id('detail').getByLabel(label, { exact: true })
+    const [every, after] = [number('Change photo every'), number('Resume after pause')]
+    const keys = { countdown: countdown.id('detail').getByRole('button', { name: 'Save interval' }), photos: photos.id('detail').getByRole('button', { name: 'Set', exact: true }) }
+    /** The numbers that are typed here, those that the house has by the next session, and who is told of it. */
+    async function numbers(typed, others, told, why) {
+      const fields = [slider, every, after]
+      for (const [at, value] of typed.entries()) if (value) await fields[at].fill(String(value))
+      Object.assign(house, others)
+      house.changes.countdown += 1
+      for (const wall of walls) wall.asked.length = 0
+      await restart()
+      await until('a read in the new session', () => walls.every(wall => wall.asked.length))
+      for (const wall of [countdown, photos]) {
+        if (told.includes(wall.name)) {
+          await says(wall, words[wall.name])
+          assert.equal(await keys[wall.name].isDisabled(), true, `${wall.name}: ${why}, and it cannot replace that`)
+        } else await (wall === photos ? keys.photos : countdown.id('detail').getByRole('button', { name: 'Reload', exact: true })).and(wall.page.locator(':enabled')).waitFor()
+        assert.equal(await wall.id('detail').getByText(words[wall.name]).count(), told.includes(wall.name) ? 1 : 0, `${wall.name}: ${why}`)
+        quiet(wall, 'a number goes out only with its key')
+      }
+      for (const [at, value] of typed.entries()) if (value) assert.equal(await fields[at].inputValue(), String(value), `${why}: what was set here stays to be read`)
+    }
+    await numbers([50, 50], {}, [], 'nobody else')
+    assert.equal(await keys.countdown.isEnabled(), true, 'it can be saved in the next session')
+    await numbers([50, 50], { seconds: 40, every: 40 }, ['countdown', 'photos'], 'somebody else set another')
+    await countdown.id('detail').getByRole('button', { name: 'Reload', exact: true }).tap()
+    await photos.id('detail').getByRole('button', { name: 'Reload', exact: true }).tap()
+    await until('the numbers of the house', async () => await slider.inputValue() === '40' && await every.inputValue() === '40')
+    // The same number from both sides is no conflict. The frame's second number is looked at as well.
+    await numbers([60, , 900], { seconds: 60, after: 300 }, ['photos'], 'somebody else was there too')
+    assert.equal(await keys.countdown.isDisabled(), true, 'nothing is left to save')
+    assert.equal(await unsaved(countdown), 0)
+    await photos.id('detail').getByRole('button', { name: 'Reload', exact: true }).tap()
+    await until('the second number of the house', async () => await after.inputValue() === '300')
+
     // A display that comes back as a viewer loses the form and the draft, and asks for nothing.
     await anew()
     await each(async wall => {
@@ -471,20 +512,21 @@ async function run() {
     // A drawing, and a form for the library in which only a creator and stars were tapped, are drafts without a word typed.
     // They outlast a refusal as well, and hold back the page's own reload for a new version. The browser's clock jumps.
     walls.length = 0
-    await hang('board', board, async page => {
+    const released = async page => {
       await movingClock(page)
       await page.route('**/version.json*', route => route.fulfill({ json: { version: 'next-build' } }))
-    })
+    }
+    await hang('board', board, released)
     const [{ id, page, changes, faults }] = walls
     const minute = 60_000
     /** Lets the minutes pass, and then the few seconds after which a held reload looks again. */
-    const pass = async ms => {
+    const pass = async (ms, on = page) => {
       for (const step of [ms, 6000]) {
-        await page.clock.fastForward(step)
-        await page.waitForTimeout(250)
+        await on.clock.fastForward(step)
+        await on.waitForTimeout(250)
       }
     }
-    const reloaded = () => page.url().includes('panelVersion=')
+    const reloaded = (on = page) => on.url().includes('panelVersion=')
     await id('group-board').tap()
     await id('board-tabs').getByRole('button', { name: 'Artwork' }).tap()
     await id('board-draw').waitFor()
@@ -505,6 +547,34 @@ async function run() {
     await pass(8 * minute)
     await page.waitForURL(/panelVersion=/)
     assert.deepEqual([changes, faults], [[], []], 'ten minutes after the last touch the new version comes, and nothing was sent')
+
+    // It waits for the other forms in the same way, whether something was typed, ticked or moved, but not for one that
+    // is only open.
+    await walls[0].context.close()
+    walls.length = 0
+    reset()
+    const drafts = [
+      ['countdown', wall => wall.form.type(wall, 1)], ['lunch', wall => wall.form.type(wall, 1)], ['photos', wall => wall.form.type(wall, 1)],
+      ['countdown', ({ id }) => id('detail').getByLabel(/^Slide interval/).fill('50'), ({ id }) => id('countdown-manage').and(id('detail').locator(':enabled')).tap()],
+      ['lunch', null],
+    ]
+    for (const [name] of drafts) await hang(name, forms[name], released)
+    await each(async (wall, at) => {
+      const [name, change, open = wall.form.open] = drafts[at]
+      const what = `${name}, ${change ? 'draft' : 'only open'} (${at})`
+      await (name === 'photos' ? wall.id('group-photos').getByTitle('Photo settings') : wall.id('group-' + wall.form.group)).tap()
+      await wall.id('detail').waitFor()
+      if (name === 'photos') await wall.id('photo-settings').waitFor()
+      await open(wall)
+      await change?.(wall)
+      await pass(2 * minute, wall.page)
+      if (!change) return wall.page.waitForURL(/panelVersion=/)
+      assert.equal(reloaded(wall.page), false, what + ': a new version waits')
+      if (at < 3) assert.equal(await wall.form.holds(wall), wall.form.typed[0], what)
+      await pass(9 * minute, wall.page)
+      await wall.page.waitForURL(/panelVersion=/)
+      assert.deepEqual([wall.changes, wall.faults], [[], []], what + ': nothing was sent')
+    })
   } catch (error) {
     for (const { name, page, asked, changes, link, faults } of walls) {
       const text = await page.getByTestId('detail').innerText({ timeout: 500 }).catch(() => 'no sheet')
