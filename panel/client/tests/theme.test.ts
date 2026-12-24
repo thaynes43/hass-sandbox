@@ -414,7 +414,8 @@ test('the key of an open door or an unlocked lock keeps its shape on the amber c
 
 test('the drawing of a door or shade has an edge that holds on the sheet in every palette', () => {
   const detail = readFileSync(join(src, 'views', 'DeviceDetail.svelte'), 'utf8')
-  assert.match(detail, /\.window :global\(\.slide\) \{ box-shadow: 0 0 0 2px color-mix\(in srgb, var\(--muted\) 70%, var\(--surface\)\); \}/)
+  // Inside the drawing, as the sheet's scroll clips an outer shadow, and never in the way of a finger.
+  assert.match(detail, /\.window :global\(\.slide\)::after \{ content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 2px color-mix\(in srgb, var\(--muted\) 70%, var\(--surface\)\); pointer-events: none; \}/)
   for (const [id, { color }] of palettes) {
     for (const scheme of SCHEMES) {
       const c = (role: string) => color(role, scheme)
