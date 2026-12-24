@@ -1,6 +1,5 @@
 import { brightnessPercent, type Entry } from './view-model.ts'
 import type { SessionState } from './session.ts'
-import { isModel } from './protocol.ts'
 import { bindGrants, playerReady, type Handle, type Playback, type Send } from './device-grants.ts'
 
 interface Action {
@@ -78,7 +77,7 @@ export function entryButtons(controls: DeviceControls | undefined, entry: Entry)
 }
 
 function levelOf(entry: Entry): number | null {
-  if (isModel(entry.raw?.details) && entry.raw.details.plain) return null // a light that is only switched
+  if (entry.details?.plain) return null // a light that is only switched
   if (entry.state === 'off') return 0
   if (entry.state !== 'on') return null
   const lamp = entry.kind === 'light'
@@ -94,7 +93,7 @@ function levelOf(entry: Entry): number | null {
  */
 const SOUNDS = /^(playing|paused|idle|on|buffering)$/
 /** It takes one step at a time and no level: a TV that plays through a sound bar. */
-const stepped = ({ raw }: Entry) => isModel(raw?.details) && raw.details.steps === true
+const stepped = ({ details }: Entry) => !!details?.steps
 
 function volumeOf({ state, attributes }: Entry): number | null {
   const value = attributes.volume_level
