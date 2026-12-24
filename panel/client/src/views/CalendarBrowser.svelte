@@ -126,6 +126,13 @@
   // A sideways swipe moves like the arrows. The browser takes over a vertical move to scroll.
   let from: globalThis.PointerEvent | undefined
   let swiped = false
+  let browser: globalThis.HTMLElement
+  // Left alone, Chromium takes the end of a quick swipe for a fling and the next tap, on any button,
+  // for the finger that stops it: no click follows. It must not be passive, so it is not in the markup.
+  $effect(() => browser.addEventListener('touchmove', event => {
+    const { clientX, clientY } = event.touches[0]
+    if (from && !opened && Math.abs(clientX - from.clientX) > Math.abs(clientY - from.clientY)) event.preventDefault()
+  }, { passive: false }))
   function release(event: globalThis.PointerEvent): void {
     const direction = from?.pointerId === event.pointerId ? swipeStep(event.clientX - from.clientX, event.clientY - from.clientY) : 0
     from = undefined
@@ -255,7 +262,7 @@
   </button>
 {/snippet}
 
-<section class="agenda browser" aria-label="Calendar dates" aria-busy={pending} inert={pending && !empty} data-testid="calendar-browser"
+<section class="agenda browser" aria-label="Calendar dates" aria-busy={pending} inert={pending && !empty} data-testid="calendar-browser" bind:this={browser}
   onpointerdown={event => { from = event.isPrimary ? event : undefined; swiped = false }} onpointerup={release} onpointercancel={() => from = undefined}
   onclickcapture={event => { if (swiped && event.detail) event.stopPropagation() }}>
   {#if !live && !opened}

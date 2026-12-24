@@ -41,7 +41,7 @@ const answers = {
     ? { key: film.key, facts: { summary: 'A test screening.' }, showtimes: { note: '', days: [{ date: day(1), theaters: [{ name: 'Local cinema', times: ['6:15 PM'] }] }] } }
     : { titles: [film], hidden: [{ ...film, key: hex('f'), title: 'The Jetty', liked: false }], updated: null, actions: ['detail', 'like', 'dismiss', 'restore', 'refresh'] },
   calendar: ({ view = 'month' } = {}) => calendarPage({
-    view, ...(view === 'week' ? { start: day(-weekday), end: day(7 - weekday), hours: hours(8, 21), label: 'This week' }
+    view, ...(view === 'week' ? { start: day(-weekday), end: day(7 - weekday), hours: hours(5, 24), label: 'This week' }
       : { start: `${day(0).slice(0, 8)}01`, end: day(31).slice(0, 8) + '01' }), today: day(0), fresh: day(0), into: [['family', 'Family'], ['tub', 'Hot tub']],
     scopes: [['one', 'Only this one', 'Deletes this date only.', 'Delete this one', 'Changes this date only.'], ['future', 'This and later', 'Deletes the rest.', 'Delete this and later', 'Changes the rest.']],
     repeats: [['', 'Never'], ['WEEKLY', 'Weekly', 'weeks']], weekdays: ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'].map(name => [name, name]), ends: [['', 'Never'], ['until', 'On a date'], ['count', 'After']],
@@ -163,7 +163,7 @@ async function gesture(page, name, { x, y, kind }) {
  * What a touch began on can leave the page before the finger does. The sheet still knows how the touch ended: the next
  * tap works at once, and a pull neither stays halfway nor is forgotten. The touches are real ones.
  */
-async function leftUnderTheFinger(page, id, button) {
+async function leftUnderTheFinger(page, id, button, open) {
   const cdp = await page.context().newCDPSession(page)
   const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x === undefined ? [] : [{ x, y }] })
   const move = async (x, y, dx, dy) => { for (let part = 1; part <= 8; part += 1) await touch('touchMove', x + dx * part / 8, y + dy * part / 8) }
@@ -181,8 +181,6 @@ async function leftUnderTheFinger(page, id, button) {
     let at = await press()
     // The last day of a month has no next one here.
     await move(...at, await button('Next day').isEnabled() ? -260 : 260, 0)
-    // The finger rests before it lifts. Chromium takes a quick one for a fling, and the next tap for the end of that.
-    await page.waitForTimeout(150)
     await touch('touchEnd')
     await card.waitFor({ state: 'detached' })
     await back.tap()
@@ -204,6 +202,19 @@ async function leftUnderTheFinger(page, id, button) {
     await move(at[0], at[1] + 60, 0, 200)
     await touch('touchEnd')
     await id('detail').waitFor({ state: 'detached' })
+
+    // A swipe is held back from the browser, so that no fling takes the next tap. A finger that goes up still scrolls
+    // the hours, which are more than fit at this size.
+    await page.setViewportSize({ width: 1280, height: 720 })
+    await open()
+    await button('Week').tap()
+    const hours = page.locator('.week')
+    await hours.waitFor()
+    const { x, y, width, height } = await hours.boundingBox(), from = await hours.evaluate(week => week.scrollTop)
+    await touch('touchStart', x + width / 2, y + height * .8)
+    await move(x + width / 2, y + height * .8, 30, -height * .5)
+    await touch('touchEnd')
+    await page.waitForFunction(from => document.querySelector('.week').scrollTop > from + 60, from)
   } finally {
     await cdp.detach()
   }
@@ -388,9 +399,9 @@ async function run(chosen) {
       console.log(`${again.tapped()} taps on what was chosen already\n${again.found.join('\n')}`)
       return assert.deepEqual([...failed, ...again.failed, ...faults], [])
     }
-    await fresh()
-    await opens.calendar().tap()
-    await leftUnderTheFinger(page, id, button)
+    const month = async () => { await fresh(); await opens.calendar().tap() }
+    await month()
+    await leftUnderTheFinger(page, id, button, month)
     for (const [name, scenes] of [...heard].sort()) console.log(name.padEnd(12), scenes.length, scenes.join(', '))
     console.log('at the root ', atRoot.join(', '))
     if (covered.length) console.log('no control within reach:', covered.join(', '))
