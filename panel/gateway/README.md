@@ -472,7 +472,8 @@ number is put to it. Lists and pictures (Lunch, Schedule, Calendar, Photos, Movi
 the Board itself), scenes, dropdowns and moments in time have no reading.
 
 A light's effect, a fan's speed, mode and direction, a shade's tilt and a player's source are
-listed only for a device that reports them. A light's brightness and a player's volume are not
+listed only for a device that reports them. Most lights never say which effect they show, so
+an effect is listed only while there is one. A light's brightness and a player's volume are not
 in the list: Home Assistant reports them as 0 to 255 and 0 to 1, and a placeholder cannot turn
 those into the percent that a tile shows.
 

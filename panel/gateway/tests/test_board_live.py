@@ -192,6 +192,16 @@ def test_what_only_some_devices_have_is_listed_for_those_that_report_it(entity: 
         assert answer["before"] == f"[{name}]" and (name in always or answer["values"] == [(name, "N/A")])
 
 
+def test_an_effect_is_listed_only_while_the_light_says_which() -> None:
+    reading = board_readings.Reading("Lamp effect", "Shed", "light.made_up", "effect", "1")
+    for effect, listed in (("slow_glow", True), ("None", True), (None, False)):
+        states = {"light.made_up": ("on", {"effect_list": ["None", "slow_glow"], "effect": effect})}
+        assert board_readings.offered(reading, states) is listed
+    # A player that is off still has a source: it is chosen before there is one.
+    source = board_readings.Reading("Lamp source", "Shed", "media_player.made_up", "source", "1")
+    assert board_readings.offered(source, {"media_player.made_up": ("off", {"source_list": ["Made up 1"]})})
+
+
 # --- sending and saving ----------------------------------------------------------------
 
 

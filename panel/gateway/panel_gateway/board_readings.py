@@ -79,8 +79,9 @@ _MORE: dict[str, tuple[tuple[str, str, str], ...]] = {
     ),
 }
 # Not every light, fan, shade or player has these. One that has says so, here with its list of names.
+# Most lights never say which effect they show, so an effect is there only while one is reported.
 _OWN = {
-    "current_tilt_position": "current_tilt_position", "direction": "direction", "effect": "effect_list", "percentage": "percentage",
+    "current_tilt_position": "current_tilt_position", "direction": "direction", "effect": "effect", "percentage": "percentage",
     "preset_mode": "preset_modes", "source": "source_list",
 }
 _NUMBER_FORM = re.compile(r"([0-9])(.*)")
@@ -247,7 +248,7 @@ def told(reading: Reading, states: Mapping[str, State]) -> tuple[str, str] | Non
 
 
 def offered(reading: Reading, states: Mapping[str, State]) -> bool:
-    """Whether the list has it: not what this device never has. A message can hold it all the same, for a device that is away."""
+    """Whether the list has it: not what this device does not report. A message can hold it all the same, for a device that is away."""
     sign = _OWN.get(reading.attribute or "")
     return sign is None or states.get(reading.entity, ("", {}))[1].get(sign) not in (None, "", [])
 

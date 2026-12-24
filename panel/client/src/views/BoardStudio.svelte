@@ -327,7 +327,7 @@
   .studio > :global(.card) { overflow-y: auto; touch-action: pan-y; }
   .studio > :global(.card > *) { flex: none; }
   .studio :global(:is(input, select)), textarea { width: 100%; min-height: 48px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--control); background: var(--canvas); color: var(--ink); font: 400 17px/24px var(--font); }
-  .body { flex: 1 1 0; min-height: 120px; display: grid; place-items: center; container-type: size; }
+  .compose > .body { flex: 1 1 0; min-height: 120px; display: grid; place-items: center; container-type: size; }
   /* Fit the portrait tiles to the available preview height; controls keep their full touch size. */
   .body > :global(:is(.vb, .draw)) { width: min(100%, 100cqh * 2.1346); }
   input.time { width: 76px; }
@@ -342,5 +342,5 @@
   .swatch[aria-pressed='true'] { outline: 3px solid var(--primary); outline-offset: -3px; }
   textarea { resize: none; }
   .told { grid-column: 1 / -1; }
-  @media (max-width: 860px) { .studio { grid-template: auto / 1fr; overflow-y: auto; } .studio > :global(.card), .body { flex: none; overflow: visible; } .body { container-type: normal; } .body > :global(:is(.vb, .draw)) { width: 100%; } }
+  @media (max-width: 860px) { .studio { grid-template: auto / 1fr; overflow-y: auto; } .studio > :global(.card), .compose > .body { flex: none; overflow: visible; } .compose > .body { container-type: normal; } .body > :global(:is(.vb, .draw)) { width: 100%; } }
 </style>

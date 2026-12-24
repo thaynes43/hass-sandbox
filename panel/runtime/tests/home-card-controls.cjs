@@ -122,6 +122,8 @@ async function board(wall) {
     const submit = button(id('board-compose'), 'Send to board')
     assert.ok(await submit.isDisabled(), 'an empty frame cannot be sent')
     await id('board-text').fill('Test')
+    const [sheet, picture] = await Promise.all([id('board-compose'), id('board-preview').getByTestId('board-frame')].map(part => part.boundingBox()))
+    assert.ok(picture.width > sheet.width * .7, `the preview takes the room there is, not ${picture.width} of ${sheet.width}`)
     await button(id('board-compose'), '5 min').tap()
     await submit.tap()
     await id('board-note').getByText('The controller is now showing it.').waitFor()
