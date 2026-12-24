@@ -1,13 +1,15 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte'
   import { cardEpoch, cardRequest, link } from '../core/card-actions.ts'
+  import { sheetKeys } from '../core/first-read.ts'
   import { createHealthActions } from '../core/health-actions.ts'
   import {
-    alertCount, alertHistory, checkerReport, faultText, healthBoard, muteStatus, repairOf, repairText, roundProgress, wallLabel,
+    alertCount, alertHistory, faultText, healthBoard, muteStatus, repairText, resultsOf, roundProgress, wallLabel,
     type HealthCheck, type HealthLane,
   } from '../core/health-detail.ts'
   import { failingFor, type Entry } from '../core/view-model.ts'
   import Facts from './Facts.svelte'
+  import FirstRead from './FirstRead.svelte'
   import Icon from '../shell/Icon.svelte'
 
   // Only the shared clock and reported readings drive this board.
@@ -26,17 +28,17 @@
   let selected = $state.raw<string | null>(null)
   const current = $derived(entries.find(entry =>
     (entry.kind === 'checker' || entry.kind === 'dependency') && entry.label === selected))
-  const report = $derived(current && checkerReport(current))
+  const report = $derived(current?.healthReport)
+  const results = $derived(current && resultsOf(current))
   const mute = $derived(current && muteStatus(current, now))
-  const paging = $derived((current?.healthReport as { muted?: unknown } | undefined)?.muted)
-  const repair = $derived(current && repairOf(current))
+  const repair = $derived(report?.repair)
   /** The controller counts from the start of an outage, so on a failing check these can start a repair at once. */
   function auto(on: boolean, delay: number) {
     if (current && repair) void actions?.press({
       op: 'auto', checker: current.label, on, delay, asked: current.state !== 'ok' && on && (!repair.auto || delay < repair.delay),
     })
   }
-  const pending = $derived(entries.filter((entry) => repairOf(entry)?.status === 'pending'))
+  const pending = $derived(entries.filter(({ healthReport }) => healthReport?.repair?.status === 'pending'))
   // A new delay is only a draft until Save, and only for the check and the delay it was set on.
   let draft = $state.raw<{ label: string; was: number; delay: number } | null>(null)
   const delay = $derived(!repair ? 0 : draft?.label === selected && draft.was === repair.delay ? draft.delay : repair.delay)
@@ -50,8 +52,9 @@
   let back = $state.raw<globalThis.HTMLButtonElement>()
   let ledger = $state.raw<globalThis.HTMLDivElement>()
 
-  const actions = import.meta.env.VITE_PANEL_CONTROLS === '1' ? createHealthActions({
-    link, current: cardEpoch, request: (epoch, body) => cardRequest<unknown>('health', epoch, { ...body }),
+  const keys = import.meta.env.VITE_PANEL_CONTROLS === '1' ? sheetKeys(link) : undefined
+  const actions = import.meta.env.VITE_PANEL_CONTROLS === '1' && keys ? createHealthActions({
+    keys, current: cardEpoch, request: (epoch, body) => cardRequest<unknown>('health', epoch, { ...body }),
   }) : null
   const panel = actions?.view
   const busy = $derived(!!$panel?.sending)
@@ -65,7 +68,6 @@
     ok: 'check', success: 'check', critical: 'alert', warning: 'alert', degraded: 'alert', unknown: 'access-unknown',
     pending: 'countdown', unmuted: 'notifications',
   }
-  const signOf = (entry: Entry) => (entry.healthReport as { icon?: string } | undefined)?.icon
   const KINDS = [['dependency', 'Dependencies'], ['checker', 'Checkers'], ['', 'Other readings']]
   /** The healthy checks in the groups of the house's own page. The rest stay together, worst first. */
   function groups(lane: HealthLane): [title: string, checks: HealthCheck[]][] {
@@ -105,6 +107,11 @@
   {#if board.total === 0 && !selected}
     <p class="card muted none">This is no longer reported.</p>
   {:else}
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && actions}
+      {#key $keys}
+        {#if $keys && !$panel?.ready}<FirstRead what="health buttons" read={actions.open} back={$keys.back} />{/if}
+      {/key}
+    {/if}
     <section class="pulse card" data-rank={beat?.rank ?? 'none'} aria-label="Heartbeat">
       <span class="mark"><Icon name="health" /></span>
       {#if beat}
@@ -154,7 +161,7 @@
       <!-- On every page of the sheet, so that a repair on its way can always be stopped. -->
       <section class="card stack pending" data-testid="health-pending" aria-label="Pending repairs">
         {#each pending as entry (entry.label)}
-          {@const state = repairOf(entry)}
+          {@const state = entry.healthReport?.repair}
           <div class="row">
             {@render sign('pending')}
             <p class="grow">{entry.label} · {state && repairText(state, now)}</p>
@@ -211,7 +218,7 @@
           {#if report?.total}<p>{report.passing} of {report.total} passing</p>{/if}
           <span class="status" data-status={current?.state}>{current?.state === 'ok' ? 'OK' : current?.state ?? 'Unavailable'}{#if current}{@const time = failingFor(current, now)}{time && ` for ${time}`}{/if}</span>
         </div>
-        {#if mute || (paging === false && $panel?.ready)}
+        {#if mute || (report?.muted === false && $panel?.ready)}
           <div class="card row" role="group" aria-label="Paging">
             <p class="grow">{mute ?? 'Paging is on. A failure alerts your phones.'}</p>
             {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && $panel?.ready && current}
@@ -243,12 +250,12 @@
                 <p class="told">
                   {#if repair.status !== 'idle'}{@render sign(repair.status)}{/if}
                   <!-- A failed group names each device below. -->
-                  {repairText(repair.status === 'failed' && repair.devices.length ? { ...repair, says: '' } : repair, now) || `Auto-repair ${repair.auto ? `starts ${repair.delay} min after a failure` : 'is off'}`}
+                  {repairText(repair.status === 'failed' && repair.devices ? { ...repair, says: '' } : repair, now) || `Auto-repair ${repair.auto ? `starts ${repair.delay} min after a failure` : 'is off'}`}
                 </p>
-                {#each repair.devices as device (device.name)}
+                {#each repair.devices ?? [] as device (device.name)}
                   <p class="told">{@render sign(device.status)}{device.name}<span class="stamp">{device.says || device.status.replace('_', ' ')}</span></p>
                 {/each}
-                {#if repair.tried}<p class="stamp">Last repair {wallLabel(repair.tried, now)}</p>{/if}
+                {#if repair.last}<p class="stamp">Last repair {wallLabel(repair.last, now)}</p>{/if}
               {/if}
             </div>
             {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && cure}
@@ -275,7 +282,7 @@
             {/if}
           </div>
         {/if}
-        {#if report?.results.length}
+        {#if report && results?.length}
           <div class="card" role="table" aria-label={selected}>
             <div role="row" class="muted">
               <span role="columnheader">Check</span>
@@ -283,7 +290,7 @@
               <span role="columnheader">Reading</span>
               <span role="columnheader">Changed</span>
             </div>
-            {#each report.results as result, index (index)}
+            {#each results as result, index (index)}
               <div role="row">
                 <span role="rowheader">{result.name}</span>
                 <span role="cell" class="status" data-status={result.state}>{result.state === 'ok' ? 'OK' : result.state ?? 'Unknown'}</span>
@@ -292,8 +299,8 @@
               </div>
             {/each}
           </div>
-          {#if report.clipped || (report.total && report.total > report.results.length)}
-            <p class="muted">Showing {report.results.length} individual results.</p>
+          {#if report.clipped || (report.total && report.total > results.length)}
+            <p class="muted">Showing {results.length} individual results.</p>
           {/if}
         {:else}
           <p class="card muted">{current?.state || report ? 'No individual results reported.' : 'Current results are unavailable.'}</p>
@@ -311,22 +318,22 @@
               {#each checks as check (check.entry.key)}
                 {@const { entry, reading, rank } = check}
                 {@const tile = entry.kind === 'checker' || entry.kind === 'dependency'}
-                {@const report = checkerReport(entry)}
+                {@const report = entry.healthReport}
                 {@const muted = muteStatus(entry, now)}
                 {@const open = opened === entry.key}
                 <article class="check" class:tile class:closed={!tile && check.long && !open} data-testid="detail-{entry.key}"
                   data-tone={reading.tone} data-rank={rank} data-status={entry.state}>
                   {#if tile}
-                    {@const repair = repairOf(entry)}
+                    {@const repair = report?.repair}
                     {@const failed = repair?.status === 'failed'}
-                    <span class="tick" role="img" aria-label={failed ? 'Repair failed' : check.word}>{#if signOf(entry) && !failed}<Icon path={signOf(entry)} />{:else}<Icon name={failed ? 'sign-failed'
+                    <span class="tick" role="img" aria-label={failed ? 'Repair failed' : check.word}>{#if report?.icon && !failed}<Icon path={report.icon} />{:else}<Icon name={failed ? 'sign-failed'
                       : rank === 'ok' ? 'check' : rank === 'fault' ? 'alert' : 'access-unknown'} />{/if}</span>
                     <button class="drill" type="button" value={entry.label} onclick={() => show(entry.label)}>{entry.label}</button>
                     <span class="stamp">{failingFor(entry, now) || (rank !== 'ok' ? '' : muted ? 'Muted' : report?.total ? `${report.passing}/${report.total}` : '')}</span>
                     <Icon name="next" />
                     {#if repair && (repair.status === 'in_progress' || failed)}<p class="why">{repairText(repair, now)}</p>{/if}
                     {#if rank !== 'ok'}
-                      <p class="why"><span class="word">{reading.value}</span> {faultText(report)}</p>
+                      <p class="why"><span class="word">{reading.value}</span> {faultText(resultsOf(entry))}</p>
                       {#if muted}<p class="why">{muted}</p>{/if}
                     {/if}
                   {:else}

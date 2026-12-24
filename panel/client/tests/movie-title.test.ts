@@ -92,12 +92,12 @@ test('the facts read as the Home Assistant card words them', () => {
     ['$950 box office', '$999M box office', '$1.0B box office', '$2.3B box office'])
 })
 
-test('a missing or malformed fact is left out, and nothing is invented for it', () => {
+// A malformed fact never leaves the gateway: its test_home_wire.py and test_movie_rows.py hold that contract.
+test('a missing fact is left out, and nothing is invented for it', () => {
   const none = { ratings: [], lines: [], tagline: '', showing: false }
   const bare = { year: '', runtime: '' }
   assert.deepEqual(titleFacts(row('Harbor', bare)), none)
-  const bad = { released: '2031-02-30', tmdb: '74', imdb: 'high', critics: '101', audience: '0', revenue: '-5', showing: 'true' }
-  assert.deepEqual(titleFacts(row('Harbor', { ...bare, details: bad })), none)
+  assert.deepEqual(titleFacts(row('Harbor', { ...bare, details: {} })), none)
 })
 
 const view = readFileSync(new URL('../src/views/MovieDetail.svelte', import.meta.url), 'utf8')
@@ -109,14 +109,14 @@ interface Held { held?: MovieLists; extra?: MovieExtra; loading?: boolean; missi
 async function drawn(entries: readonly MovieEntry[], pick: MoviePick | null, state: Held = {}, now = 0, controls = true): Promise<string> {
   let source = view.replaceAll('import.meta.env.VITE_PANEL_CONTROLS', controls ? "'1'" : "'0'")
   for (const [name, value] of Object.entries(state)) {
-    const start = new RegExp(`(let ${name} = \\$state\\.raw(?:<[^>]*>)?)\\([^)]*\\)`)
+    const start = new RegExp(`(let ${name} = (?:\\$state\\.raw|\\$derived\\(anew)(?:<[^>]*>)?)\\([^)]*\\)`)
     assert.match(source, start)
     source = source.replace(start, (_, head: string) => `${head}(${JSON.stringify(value)})`)
   }
   const { js } = compile(source, { filename: 'MovieDetail.svelte', generate: 'server' })
   const code = js.code
     .replace(/import (\w+) from '[^']*\/(\w+)\.svelte'/g, (_, name: string, file: string) => `const ${name} = (out) => out.push('[${file}]')`)
-    .replace(/from '[^']*\/card-actions\.ts'/, () => "from 'data:text/javascript,export const cardEpoch = () => undefined; export const cardRequest = () => { throw new Error() }'")
+    .replace(/from '[^']*\/card-actions\.ts'/, () => "from 'data:text/javascript,export const link = { subscribe: run => { run({ epoch: null }); return () => {} } }; export const cardRequest = () => { throw new Error() }'")
     .replace(/from '(svelte[^']*)'/g, (_, name: string) => `from '${import.meta.resolve(name)}'`)
     .replace(/from '(\.\.\/core\/[^']*)'/g, (_, name: string) => `from '${new URL(name, new URL('../src/views/', import.meta.url)).href}'`)
   const module = await import(`data:text/javascript,${encodeURIComponent(code)}`) as { default: Component<{ entries: readonly MovieEntry[]; now: number; initial?: MoviePick }> }

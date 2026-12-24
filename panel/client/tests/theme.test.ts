@@ -494,7 +494,6 @@ test('every mark of the chosen one is ringed in the primary as well as tinted, a
     ['views/LunchDetail.svelte', /\.lunch-date\[aria-pressed='true'\] \{([^}]*)\}/],
     ['views/MusicControls.svelte', /\.speaker\[aria-pressed='true'\] \{([^}]*)\}/],
     ['views/PhotoSettings.svelte', /\.photo-settings :global\(\[aria-pressed='true'\]\) \{([^}]*)\}/],
-    ['views/SchoolDetail.svelte', /\.school-pick\[aria-pressed='true'\] \{([^}]*)\}/],
     ['views/CalendarAgenda.svelte', /\.agenda-day\.today \{([^}]*)\}/],
     ['views/EntryControls.svelte', /button\.current \{([^}]*)\}/],
   ]

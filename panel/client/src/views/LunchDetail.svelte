@@ -1,12 +1,16 @@
 <script lang="ts">
   import { untrack } from 'svelte'
+  import type { Keys } from '../core/first-read.ts'
   import {
-    lunchChoice, lunchMonth, lunchMonthLabel, lunchWeek, STATUS_LABEL, type LunchAccess, type LunchIntent,
+    lunchChoice, lunchMonth, lunchMonthLabel, lunchWeek, type LunchAccess, type LunchIntent,
   } from '../core/school-view.ts'
   import type { LunchDay, LunchMenus } from '../core/view-model.ts'
+  import FirstRead from './FirstRead.svelte'
 
-  let { menus, key, label, now, request }: {
+  let { menus, keys, key, label, now, request }: {
     menus: LunchMenus
+    /** The connection that `request` asks on. */
+    keys?: Keys
     key: string
     label: string
     now: number
@@ -46,27 +50,47 @@
   // A live replacement can carry another display's new month links, or end a
   // gap in the source. Read them without reopening an editor, overwriting a
   // draft or retrying a write.
-  let previousMenus: LunchMenus | undefined
+  let previousMenus = untrack(() => menus)
+  let previousKeys = untrack(() => keys)
   $effect(() => {
-    if (menus === previousMenus) return
+    const fresh = keys !== previousKeys
+    if (!fresh && menus === previousMenus) return
     previousMenus = menus
+    previousKeys = keys
     untrack(() => {
-      if (!choices) void run({ op: 'read' })
+      if (fresh) {
+        // What was open belongs to the connection that is over. That a change was lost with it still has to be read.
+        feedback = unconfirmed(pending) || feedback
+        access = undefined
+        pending = ''
+      } else if (access && !choices) void run({ op: 'read' })
     })
   })
+
+  const unconfirmed = (op: string) => op === 'save' ? 'Could not confirm your school selection.' :
+    op === 'month' ? 'Could not confirm the new menu.' : ''
+  const REOPEN = ' Reopen Lunch to check.'
+  /** Without `access` FirstRead asks, until the gateway says what this display may change. */
+  async function read() {
+    const lost = await run({ op: 'read' }, feedback.replace(REOPEN, ''))
+    if (lost) throw lost
+  }
 
   function published(from: LunchAccess | undefined, title?: string) {
     return from?.months.find(item => item.title === title)
   }
 
-  async function run(intent: LunchIntent, text = '') {
-    if (import.meta.env.VITE_PANEL_CONTROLS !== '1' || !request || pending) return
+  /** Ends with the reason when a read failed or could not be sent. */
+  async function run(intent: LunchIntent, text = ''): Promise<Error | undefined> {
+    if (import.meta.env.VITE_PANEL_CONTROLS !== '1' || !request || pending) return new Error('unavailable')
+    const own = keys
     pending = intent.op
     feedback = text
     if (intent.op === 'month') sent = { school: intent.school, month: published(access, intent.school)?.month }
     try {
       for (let ask: LunchIntent | undefined = intent; ask;) {
         const result: LunchAccess = await request(ask)
+        if (own !== keys) return
         const editor = busy
         if (typeof result?.revision !== 'string' || !result.revision || !Array.isArray(result.months) ||
           result.months.some(item => typeof item.previous !== 'boolean' || typeof item.next !== 'boolean' ||
@@ -94,15 +118,16 @@
         ask = result.waiting ? { op: 'read', wait: true } : undefined
       }
       pending = ''
-    } catch {
+    } catch (error) {
+      if (own !== keys) return
       pending = ''
       // Only a refused read takes the controls away. A slow or lost answer does not.
       if (intent.op !== 'read') {
-        return run({ op: 'read' }, intent.op === 'settings' ? 'School settings are unavailable.' :
-          `Could not confirm ${intent.op === 'save' ? 'your school selection' : 'the new menu'}.`)
+        feedback = unconfirmed(intent.op) || 'School settings are unavailable.'
+        return run({ op: 'read' }, feedback)
       }
       access = undefined
-      if (text) feedback = text + ' Reopen Lunch to check.'
+      return error as Error
     }
   }
 
@@ -174,6 +199,11 @@
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && (feedback || busy || pending === 'month')}
   <p role="status">{feedback || (pending === 'month' ? 'Loading menu…' : pending === 'save' ? 'Saving schools…' : 'Loading schools…')}</p>
 {/if}
+{#if import.meta.env.VITE_PANEL_CONTROLS === '1'}
+  {#key keys}
+    {#if keys && !access}<FirstRead what="lunch settings" {read} back={keys.back} refused={() => { if (feedback) feedback += REOPEN }} />{/if}
+  {/key}
+{/if}
 
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && controls && choices}
   <fieldset class="lunch-settings" disabled={!!pending || !current} data-unsaved={changed ? '' : undefined}>
@@ -203,7 +233,7 @@
       <div class="lunch-line" role="row" data-status={row.status}>
         <div role="rowheader">
           {row.title}
-          {#if row.status === 'stale'}<span class="school-flag" data-status="stale">{STATUS_LABEL.stale}</span>{/if}
+          {#if row.status === 'stale'}<span class="school-flag" data-status="stale">Stale</span>{/if}
         </div>
         {#each row.cells as cell (cell.date)}
           <div role="cell" data-date={cell.date} data-label="{cell.weekday} {cell.monthDay}" data-target={cell.target || undefined}>
@@ -265,7 +295,7 @@
     <div class="school-row" data-status={school.status}>
       <p class="school-title">
         <span>{school.title}</span>
-        {#if school.status === 'stale'}<span class="school-flag" data-status="stale">{STATUS_LABEL.stale}</span>{/if}
+        {#if school.status === 'stale'}<span class="school-flag" data-status="stale">Stale</span>{/if}
       </p>
       <div class="school-text">{@render menu(month.shown.day, school.status)}</div>
     </div>

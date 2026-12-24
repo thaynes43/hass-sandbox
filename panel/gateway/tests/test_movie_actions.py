@@ -461,3 +461,14 @@ def test_the_most_a_title_can_send_is_bounded() -> None:
     days = ask(ctx, op="detail", key=key(ctx, "Harbor"))["showtimes"]["days"]
     assert len(days) == 8 and all(len(day["theaters"]) == 12 for day in days)
     assert all(len(theater["times"]) == 40 for day in days for theater in day["theaters"])
+
+
+def test_a_looked_up_fact_has_the_shape_of_a_listed_one() -> None:
+    """The sheet words the two alike and looks at neither again."""
+    def facts(**after: object) -> dict[str, str]:
+        return movies._facts("tmdb-1", after, None, {})
+
+    # A score or a date is never taken from here.
+    assert facts(revenue=120_000_000, runtime_min=95, tmdb_score=99, release_date="soon") == {"revenue": "120000000", "runtime": "95"}
+    for odd in (0, -5, 1.5, True, "120", None, 10**12):
+        assert facts(revenue=odd, runtime_min=odd) == {}

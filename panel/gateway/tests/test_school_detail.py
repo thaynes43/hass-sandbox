@@ -1,6 +1,7 @@
 """School detail uses the same policy gates as the Home summary."""
 
 from datetime import UTC, datetime
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
@@ -77,3 +78,38 @@ def test_hidden_values_are_absent_even_from_the_compact_summary(monkeypatch: pyt
     model = project_view(policy, "home", states, attrs)
     assert "Hidden" not in str(model) and "sensor.school_02" not in str(model)
     assert [row["text"] for row in model["rotation"]["schoolDays"] if row["text"] != "No classes."] == ["Music"]
+
+
+@pytest.mark.parametrize("source", ["ok", "error", "stale", "failed", "unknown", "unavailable", "", None])
+def test_lunch_rows_never_come_without_the_menus(monkeypatch: pytest.MonkeyPatch, source: str | None) -> None:
+    """The sheet draws the menus alone. It has no view of its own for rows that would come without them."""
+    clock = Mock(wraps=datetime)
+    clock.now.return_value = datetime(2025, 6, 28, 12, tzinfo=UTC)
+    monkeypatch.setattr("panel_gateway.connected.datetime", clock)
+    policy = load_policy(_config(SEASON))
+    day = {"year": 2025, "month": 6, "day": 30, "items": [{"role": "option", "name": "Pasta"}]}
+    west = {"name": "Sample West", "days": [day]}
+    published: list[Any] = [
+        [west],
+        [{**west, "fetch_status": "error"}],  # A failed fetch keeps the last menus.
+        [{**west, "days": []}, {"name": "Sample East", "days": [day]}],  # One selected school without a menu.
+        [{"name": "Sample East", "days": [day]}],
+        [{**west, "days": [{**day, "items": []}]}],
+        [{**west, "days": [{**day, "items": [{"role": "secret", "name": "Pasta"}]}]}],  # Not to be read.
+        [{**west, "days": [{**day, "month": 7, "day": 30}]}],  # An empty week, and a menu in the next month.
+        [{**west, "days": None}], [{"name": "Sample West"}], [west, west], [{**west, "hidden": True}],
+        [{**west, "name": "Sample West " + "x" * 80}], [None, "Sample West", west], [], None, "Sample West",
+    ]
+    rows = 0
+    for schools in published:
+        for selection in (SELECTED, '["Sample West", "Sample East"]', '["Gone"]', "[]", "", "unknown", None):
+            for season in ("on", "off", "unknown", None):
+                # A state that has not arrived is what the gateway has right after a restart.
+                states = {entity: state for entity, state in ((MENU, source), (PICKER, selection), (SEASON, season)) if state is not None}
+                attributes = {} if schools is None else {MENU: {"schools": schools, "show_tomorrow_after": "15:30:00"}}
+                lunch = project_view(policy, "home", states, attributes)["lunch"]
+                if "schoolDays" in lunch:
+                    rows += 1
+                    assert any(school["days"] for school in lunch["lunchMenus"]["schools"])
+    # Rows exist only for a source that has published, so the check above has seen some.
+    assert bool(rows) is (source in ("ok", "error"))

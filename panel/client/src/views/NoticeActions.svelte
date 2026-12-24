@@ -2,11 +2,13 @@
   import { onDestroy, untrack } from 'svelte'
   import { devicePress } from './device-press.ts'
   import { cardEpoch, cardRequest } from '../core/card-actions.ts'
+  import type { Keys } from '../core/first-read.ts'
   import { noticeControl, OFF, type Live } from '../core/notice-control.ts'
+  import FirstRead from './FirstRead.svelte'
 
-  let { epoch, live, count, onDisplay, ondismissed }: {
-    /** The epoch the sheet opened with. A later one never sends from this sheet. */
-    epoch: number
+  let { keys, live, count, onDisplay, ondismissed }: {
+    /** There is one of these for each session, so a question asked in one is never answered in the next. */
+    keys: Keys
     live: Live
     count: number
     /** True while the notice being read is the one on every display. */
@@ -14,6 +16,7 @@
     ondismissed: () => void
   } = $props()
 
+  const { epoch, back } = untrack(() => keys)
   let view = $state.raw(OFF)
   const { press, move, cancel, keyPress, invoke } = devicePress()
   const control = noticeControl(
@@ -24,7 +27,6 @@
     (next) => (view = next),
     () => ondismissed(),
   )
-  void control.open()
   onDestroy(() => void control.close())
 
   $effect(() => {
@@ -72,6 +74,8 @@
       {/if}
     {/if}
   </div>
+{:else}
+  <FirstRead what="notice buttons" read={control.open} {back} />
 {/if}
 
 <style>

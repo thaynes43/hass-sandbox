@@ -191,7 +191,8 @@ async function countdown(wall) {
     assert.ok(await save.isDisabled())
     assert.deepEqual(calls(), [read, read, { op: 'interval', revision, seconds: 31 }, read])
   })
-  await checkCard(wall, 'countdown', 'timers', () => 503, async () => {
+  // Refused for good. A read that only fails is asked again: see sheet-return.cjs.
+  await checkCard(wall, 'countdown', 'timers', () => 403, async () => {
     await id('countdown-detail').waitFor()
     await id('countdown-manage').waitFor({ state: 'detached' })
   })
@@ -633,8 +634,8 @@ async function lunch(wall, send) {
     await part('week').waitFor()
     assert.ok(await settings.isEnabled())
     await button(sheet, 'West').tap()
-    // Only a refused look takes the controls away.
-    sent.push(more(), read)
+    // Only a refused look takes the controls away. Without them the sheet asks for itself, and a second no ends it.
+    sent.push(more(), read, read)
     refused = true
     await newer.tap()
     await answer(504)

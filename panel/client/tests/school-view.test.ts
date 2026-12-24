@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { registerHooks } from 'node:module'
 import test from 'node:test'
-import postcss from 'postcss'
+import { fileURLToPath } from 'node:url'
+import { compile } from 'svelte/compiler'
+import { render } from 'svelte/server'
 import {
-  boardNotices,
   civilToday,
-  lunchDetail,
   lunchHeading,
   pickDay,
   schoolBoard,
@@ -13,7 +14,23 @@ import {
   type SchoolDay,
   type SchoolEntry,
 } from '../src/core/school-view.ts'
-import { describe } from '../src/core/view-model.ts'
+
+// The sheet's own server render, on a display that may only look.
+registerHooks({
+  load(url, context, next) {
+    const module = (source: string) => ({ format: 'module' as const, shortCircuit: true, source })
+    if (url.endsWith('/shell/runtime.ts')) {
+      return module(`import { writable } from 'svelte/store'
+        export const session = { state: writable({}) }, [arrange, detail, route, themeOpen] = [{}, null, {}, false].map((value) => writable(value))`)
+    }
+    if (!url.endsWith('.svelte')) return next(url, context)
+    const source = readFileSync(fileURLToPath(url), 'utf8').replaceAll('import.meta.env.VITE_PANEL_CONTROLS', "'0'")
+    return module(compile(source, { filename: fileURLToPath(url), generate: 'server' }).js.code)
+  },
+})
+const { default: View } = await import('../src/views/SchoolDetail.svelte')
+const drawn = (entry: SchoolEntry) => render(View, { props: { entries: [entry], now: NOON } }).body
+  .replaceAll(/<!--[\s\S]*?-->/g, '').replaceAll(/<[^>]+>/g, ' ').replaceAll(/\s+/g, ' ')
 
 // Synthetic rows only. Monday 2031-12-15 12:00 in New York is 17:00 UTC.
 const NOON = Date.UTC(2031, 11, 15, 17)
@@ -64,9 +81,7 @@ test('the board lists seven dates from today, keeps sparse days and every school
     'Dec 15', 'Dec 16', 'Dec 17', 'Dec 18', 'Dec 19', 'Dec 20', 'Dec 21',
   ])
   assert.deepEqual(board.days[0].rows.map(({ title }) => title), ['North School', 'South School'])
-  assert.deepEqual(board.days.map(({ status }) => status), [
-    'normal', 'empty', 'normal', 'empty', 'empty', 'empty', 'normal',
-  ])
+  assert.deepEqual(board.days.map(({ rows }) => rows.length), [2, 0, 1, 0, 0, 0, 1])
   assert.equal(board.days[0].heading, 'Today · Monday, December 15')
   assert.equal(board.days[1].heading, 'Tomorrow · Tuesday, December 16')
   assert.equal(board.days[2].heading, 'Wednesday, December 17')
@@ -89,14 +104,12 @@ test('date labels do not shift with the clock, the zone of the host or a year en
   ])
 })
 
-test('no row is cut: text stays whole and rows outside the week or without a date still show', () => {
+test('no row is cut: text stays whole and rows outside the week still show', () => {
   const long = 'Entree '.repeat(200).trim() + '\nSides: fruit'
   const board = schoolBoard([
     row('2031-12-15', 'North School', long),
     row('2031-12-14', 'North School', 'Yesterday'),
     row('2031-12-25', 'North School', 'Far'),
-    row('2031-02-30', 'North School', 'Impossible'),
-    row('soon', 'South School', 'Undated'),
   ], NOON)
   assert.ok(board)
   assert.deepEqual(board.days.map(({ date, relation }) => [date, relation]), [
@@ -109,31 +122,16 @@ test('no row is cut: text stays whole and rows outside the week or without a dat
     ['2031-12-20', 'later'],
     ['2031-12-21', 'later'],
     ['2031-12-25', 'later'],
-    ['', 'undated'],
   ])
   assert.equal(board.days[1].rows[0].text, long)
   assert.equal(board.days[0].heading, 'Earlier · Sunday, December 14')
-  assert.equal(board.days.at(-1)?.heading, 'No date')
-  assert.deepEqual(board.days.at(-1)?.rows.map(({ text }) => text), ['Impossible', 'Undated'])
-  assert.equal(board.days.reduce((count, day) => count + day.rows.length, 0), 5)
+  assert.equal(board.days.reduce((count, day) => count + day.rows.length, 0), 3)
 })
 
-test('stale and partial rows mark their day and are counted for the notice', () => {
-  const board = schoolBoard([
-    row('2031-12-15', 'North School', 'Pizza', 'partial'),
-    row('2031-12-15', 'South School', 'Soup', 'stale'),
-    row('2031-12-16', 'North School', 'Pasta', 'partial'),
-    row('2031-12-17', 'North School', 'Tacos'),
-  ], NOON)
-  assert.ok(board)
-  assert.deepEqual(board.days.slice(0, 3).map(({ status }) => status), ['stale', 'partial', 'normal'])
-  assert.deepEqual(boardNotices(board), [
-    { status: 'stale', text: 'Stale: 1 listing may be out of date.' },
-    { status: 'partial', text: 'Partial: 2 listings may be incomplete.' },
-  ])
-  const clean = schoolBoard([row('2031-12-17', 'Day 3')], NOON)
-  assert.ok(clean)
-  assert.deepEqual(boardNotices(clean), [])
+test('one partial row marks the whole week', () => {
+  const rows = [row('2031-12-15', 'Day 1'), row('2031-12-16', 'Day 2', 'Text', 'partial')]
+  assert.equal(schoolBoard(rows, NOON)?.partial, true)
+  assert.equal(schoolBoard(rows.slice(0, 1), NOON)?.partial, false)
 })
 
 test('the first day shown is the next one with rows, and a tapped day wins while it exists', () => {
@@ -170,97 +168,14 @@ test('without rows or a usable clock nothing is invented', () => {
   assert.equal(pickDay(board, undefined).date, '2031-12-15')
 })
 
-test('an entry keeps its summary with or without a week', () => {
-  const base = { key: 'school_lunch', label: 'School lunch', group: 'lunch', kind: 'sensor', attributes: {} }
-  const live: SchoolEntry = { ...base, state: 'Pizza', schoolDays: [row('2031-12-15', 'North School', 'Pizza')] }
-  const down: SchoolEntry = { ...base, state: 'unavailable' }
-  assert.equal(describe(live, NOON).value, 'Pizza')
-  assert.equal(describe(down, NOON).value, 'Unavailable')
-  assert.equal(schoolBoard(down.schoolDays, NOON), null)
-  assert.equal(schoolBoard(live.schoolDays, NOON)?.days.length, 7)
-})
-
-const LUNCH: SchoolEntry = {
-  key: 'school_lunch', label: 'School lunch', group: 'lunch', kind: 'sensor', attributes: {},
-  state: '2031-12-16 · North School — Soup',
-  schoolDays: [
-    row('2031-12-15', 'North School', 'Pizza'),
-    row('2031-12-16', 'North School', 'Soup'),
-    row('2031-12-16', 'South School', 'No school'),
-    row('2031-12-18', 'South School', 'Pasta with vegetables'),
-  ],
-}
-
-test('lunch opens on the publisher date and browses only dates reported for the chosen school', () => {
-  const all = lunchDetail(LUNCH, NOON)
-  assert.ok(all)
-  assert.deepEqual(all.schools, ['North School', 'South School'])
-  assert.equal(all.school, undefined)
-  assert.deepEqual(all.board.days.map((day) => day.date), ['2031-12-15', '2031-12-16', '2031-12-18'])
-  assert.equal(all.shown.date, '2031-12-16')
-  assert.deepEqual(all.shown.rows.map((day) => day.text), ['Soup', 'No school'])
-
-  const south = lunchDetail(LUNCH, NOON, 'South School', '2031-12-15')
-  assert.ok(south)
-  assert.deepEqual(south.board.days.map((day) => day.date), ['2031-12-16', '2031-12-18'])
-  assert.deepEqual(south.shown.rows.map((day) => day.text), ['No school'])
-  assert.equal(lunchDetail(LUNCH, NOON, 'South School', '2031-12-18')?.shown.rows[0].text, 'Pasta with vegetables')
-})
-
-test('lunch retains valid school and date choices through reordered and changed readings', () => {
-  const long = 'A'.repeat(512)
-  const refreshed: SchoolEntry = {
-    ...LUNCH,
-    state: '2031-12-18 · South School — Pasta',
-    schoolDays: [row('2031-12-18', 'South School', 'Pasta'), row('2031-12-16', 'South School', long, 'stale')],
-  }
-  const held = lunchDetail(refreshed, NOON, 'South School', '2031-12-16')
-  assert.ok(held)
-  assert.equal(held.school, 'South School')
-  assert.equal(held.shown.date, '2031-12-16')
-  assert.equal(held.shown.rows[0].text, long)
-  assert.equal(held.shown.status, 'stale')
-  assert.deepEqual(boardNotices(held.board), [{ status: 'stale', text: 'Stale: 1 listing may be out of date.' }])
-
-  const removed = lunchDetail(refreshed, NOON, 'North School', '2031-12-15')
-  assert.ok(removed)
-  assert.equal(removed.school, undefined)
-  assert.equal(removed.shown.date, '2031-12-18')
-  assert.equal(lunchDetail(refreshed, NOON, 'South School', '2031-12-15')?.shown.date, '2031-12-18')
-})
-
-test('missing lunch menus provide no browsing controls and a missing summary can retain later dates', () => {
-  for (const schoolDays of [undefined, []]) {
-    assert.equal(lunchDetail({ ...LUNCH, schoolDays }, NOON), null)
-  }
-  for (const state of ['unknown', 'unavailable']) {
-    assert.equal(lunchDetail({ ...LUNCH, state }, NOON), null)
-  }
-  const future = { ...LUNCH, state: null, schoolDays: [row('2031-12-18', 'South School')] }
-  assert.equal(lunchDetail(future, NOON)?.shown.date, '2031-12-18')
-  const empty = { ...LUNCH, state: null, schoolDays: [row('2031-12-18', 'South School', '')] }
-  assert.equal(lunchDetail(empty, NOON)?.shown.rows[0].text, '')
-})
-
-test('lunch school choices and dates wrap on narrow displays and long menus retain their text', () => {
-  const detail = readFileSync(new URL('../src/views/SchoolDetail.svelte', import.meta.url), 'utf8')
-  const styles = detail.match(/<style>([\s\S]+)<\/style>/)?.[1]
-  assert.ok(styles)
-  assert.match(detail, /\{#if lunch && lunch\.schools\.length > 1\}/)
-  assert.match(detail, /class:lunch-dates=\{lunch !== null\}/)
-  const rules = new Map<string, Record<string, string>>()
-  postcss.parse(styles).walkRules((rule) => {
-    const declarations: Record<string, string> = {}
-    rule.walkDecls((declaration) => { declarations[declaration.prop] = declaration.value })
-    rules.set(rule.selector, declarations)
-  })
-  assert.equal(rules.get('.school-choices')?.['flex-wrap'], 'wrap')
-  assert.equal(rules.get('.school-choices .chip')?.['white-space'], 'normal')
-  assert.equal(rules.get('.school-choices .chip')?.['overflow-wrap'], 'anywhere')
-  assert.equal(rules.get('.lunch-dates')?.['grid-auto-flow'], 'row')
-  assert.equal(rules.get('.lunch-dates')?.['grid-template-columns'], 'repeat(auto-fit, minmax(min(100%, 9rem), 1fr))')
-  assert.equal(rules.get('.lunch-dates + .school-day .school-row')?.['grid-template-columns'], 'minmax(0, 1fr)')
-  assert.match(detail, /<p class="school-text">\{lunch && !row\.text\.trim\(\) \? 'No menu reported\.' : row\.text\}<\/p>/)
+test('a lunch entry without menus still says what it knows, and never leaves the sheet empty', () => {
+  const sheet = (changes: object) => drawn({
+    key: 'menu', label: 'Lunch', group: 'lunch', kind: 'sensor', state: '2031-12-16 · North School — Soup', attributes: {}, ...changes,
+  } as SchoolEntry)
+  assert.match(sheet({}), /Lunch .*North School — Soup .*No dated menus reported\./)
+  // The rows alone, which the gateway never sends without the menus, change nothing.
+  assert.equal(sheet({ schoolDays: [row('2031-12-16', 'North School', 'Soup')] }), sheet({}))
+  for (const state of [null, 'unavailable']) assert.match(sheet({ state }), /Lunch .*Unavailable/)
 })
 
 test('the lunch sheet has the heading of Home for as long as its day is today', () => {

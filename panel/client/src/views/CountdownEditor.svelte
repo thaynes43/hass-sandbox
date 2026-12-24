@@ -36,6 +36,8 @@
   const waiting = $derived(editing ? !!current?.generating : model.rows.some(row => row.generating))
   const disabled = $derived(busy || blocked || !!current?.generating)
   const saveable = $derived(validDraft(draft) && (!current || changed(current, draft)))
+  // A field that was typed in needs no mark, but the sliders do.
+  const unsaved = $derived(editing ? !!current && changed(current, draft) : seconds !== model.seconds)
   const canGenerate = $derived(!!draft.prompt.trim() && validDraft(draft))
 
   const change = (part: Partial<Draft>) => { draft = { ...draft, ...part } }
@@ -153,7 +155,8 @@
   }
 </script>
 
-<section class="editor" data-testid="countdown-editor" aria-label="Countdown settings" aria-busy={busy}>
+<section class="editor" data-testid="countdown-editor" aria-label="Countdown settings" aria-busy={busy}
+  data-unsaved={unsaved ? '' : undefined}>
   <div class="toolbar row">
     <h2 class="grow">{!editing ? 'Countdown settings' : asking ? 'Delete countdown' : current ? 'Edit countdown' : 'New countdown'}</h2>
     {#if blocked || checks >= 30 || !editing}

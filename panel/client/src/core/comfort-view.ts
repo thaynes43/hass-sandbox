@@ -146,7 +146,7 @@ export function groupReadings(comfort: ComfortView) {
     const { members } = zone.entry.raw ?? {}
     for (const key of Array.isArray(members) ? members : []) {
       const entry = remaining.get(key)
-      if (!entry || (entry.kind !== 'sensor' && entry.kind !== 'binary_sensor')) continue
+      if (!entry) continue
       tiles.push(entry)
       remaining.delete(key)
     }

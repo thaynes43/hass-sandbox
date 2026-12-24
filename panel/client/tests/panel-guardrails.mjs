@@ -312,6 +312,9 @@ const liveEpochs = new Map([
     'send(armed, entry, $live.epoch, choice?.action?.invoke)']],
   ['src/views/History.svelte', ['&& $live.requestedViewId === $live.viewId ? $live.epoch : null']],
   ['src/views/Diagnostics.svelte', ['${$live.epoch ?? ']],
+  // Keys of an open sheet (core/first-read.ts). They are replaced with the session, never moved to the next one.
+  ['src/views/SchoolDetail.svelte', ["return cardRequest<LunchAccess>('lunch', $keys.epoch, intent)"]],
+  ['src/views/MovieDetail.svelte', ['movieRequests(cardRequest, $keys.epoch, () =>']],
 ])
 function inspectEpochs(components, complain) {
   for (const [file, { source }] of components) {

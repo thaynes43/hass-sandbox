@@ -82,16 +82,15 @@ test('every reported countdown is kept in order and the active one is featured',
     '',
   ])
   assert.equal(result.count, '4 countdowns')
-  assert.equal(result.missed, '')
   assert.ok(result.rows.every((row) => !row.now))
 })
 
-test('no active countdown features none, and a second active claim is not believed', () => {
+test('no active countdown features none, and one that is active is featured', () => {
   const none = sheet([countdown('One'), countdown('Two')])
   assert.equal(none.active, null)
   assert.equal(none.rows.length, 2)
 
-  const two = sheet([countdown('One'), countdown('Two', 'NOW', '', true), countdown('Three', '1D 0H 0M', '', true)])
+  const two = sheet([countdown('One'), countdown('Two', 'NOW', '', true), countdown('Three', '1D 0H 0M')])
   assert.equal(two.active?.title, 'Two')
   assert.deepEqual(two.rows.map(({ active }) => active), [false, true, false])
   assert.equal(two.count, '3 countdowns')
@@ -99,7 +98,7 @@ test('no active countdown features none, and a second active claim is not believ
 })
 
 test('NOW is the publisher’s word: it is flagged and shown as sent', () => {
-  const result = sheet([countdown('Arrived', 'NOW'), countdown('Padded', ' now '), countdown('Not yet', 'NOW 1H'), countdown('Snow', 'SNOW')])
+  const result = sheet([countdown('Arrived', 'NOW'), countdown('Small', 'now'), countdown('Not yet', 'NOW 1H'), countdown('Snow', 'SNOW')])
   assert.deepEqual(result.rows.map(({ text, now }) => [text, now]), [['NOW', true], ['now', true], ['NOW 1H', false], ['SNOW', false]])
 })
 
@@ -109,7 +108,6 @@ test('without rows the page keeps the entry’s current summary', () => {
     const [result] = countdownSheets([source], NOW)
     assert.deepEqual(result.rows, [])
     assert.equal(result.active, null)
-    assert.equal(result.missed, '')
     assert.equal(result.entry, source)
     assert.deepEqual(result.reading, describe(source, NOW))
     assert.equal(result.reading.value, 'Sample trip — 3D 4H 5M')
@@ -123,23 +121,12 @@ test('an unavailable, unknown or missing entry shows no countdowns, whatever it 
     const result = sheet(reported, state)
     assert.deepEqual(result.rows, [])
     assert.equal(result.active, null)
-    assert.equal(result.missed, '')
     assert.equal(result.reading.value, value)
     assert.equal(result.reading.tone, 'na')
   }
 })
 
-// At most 32 whole and bounded countdowns leave the gateway: its test_home_wire.py holds that contract.
-test('a countdown whose date cannot be read is left out and counted', () => {
-  const bad = ['2031-02-30T08:00', '2031-03-01T24:00', '2031-03-01T08:60', '2031-03-01T08:00Z', '2031-03-01', '2031-03-01 08:00']
-  const good = countdown('T'.repeat(80), 'X'.repeat(40), '2031-12-31T23:59')
-  const result = sheet([...bad.slice(0, 4).map((target) => countdown('Sample', '1D', target)), good, ...bad.slice(4).map((target) => countdown('Sample', '1D', target))])
-  assert.deepEqual(result.rows.map(({ index, title, text }) => [index, title, text]), [[4, 'T'.repeat(80), 'X'.repeat(40)]])
-  assert.equal(result.rows[0].when, `${dayWords(2031, 12, 31)} · ${clockWords(23, 59)}`)
-  assert.equal(result.count, '1 countdown')
-  assert.equal(result.missed, `${bad.length} more could not be read`)
-})
-
+// At most 32 whole and bounded countdowns leave the gateway, one of them active: its test_home_wire.py holds that contract.
 test('the target reads as written: today, tomorrow, the date, and the year when it differs', () => {
   assert.equal(targetText('', NOW), '')
   assert.equal(targetText('2031-12-14T00:00', NOW), 'Today')
@@ -153,9 +140,8 @@ test('the target reads as written: today, tomorrow, the date, and the year when 
   assert.doesNotMatch(dayWords(2031, 12, 16), /2031/)
   // New Year's Eve: tomorrow is next year and still reads Tomorrow.
   assert.equal(targetText('2032-01-01T00:00', Date.UTC(2031, 11, 31, 17, 0)), 'Tomorrow')
-  for (const target of ['2031-02-29T00:00', '2031-13-01T00:00', '2031-00-10T00:00', '2031-12-14', 'tomorrow', '2031-12-14T7:00']) {
-    assert.equal(targetText(target, NOW), null)
-  }
+  // The gateway passes every year that a publisher can write.
+  for (const year of ['0001', '0050', '9999']) assert.match(targetText(`${year}-12-14T09:00`, NOW), / · /)
 })
 
 test('the display’s zone never moves a target, and spring-forward times stay as written', () => {
@@ -291,7 +277,7 @@ test('twins stay apart by place, and a list without an active countdown starts a
 })
 
 test('one countdown or none leaves nothing to turn', () => {
-  for (const reported of [[LIST[0]], [], undefined, [LIST[0], { ...LIST[1], target: '2031-02-30T08:00' }]]) {
+  for (const reported of [[LIST[0]], [], undefined]) {
     const face = countdownFace(sheet(reported))
     assert.equal(countdownTurns(face), false)
     assert.equal(countdownStep(face, 1)?.index ?? 0, 0)
@@ -332,6 +318,8 @@ function compiledSource(name: string): string {
   const code = compile(source, { filename: `${name}.svelte`, generate: 'server' }).js.code
     .replace(/from (['"])([^'"]+)\1/g, (_, quote: string, path: string) => {
       if (path === '../shell/runtime.ts') return `from ${quote}${inline('const still = value => ({ subscribe: run => (run(value), () => {}) }); export const session = null, storage = null, view = null, movieDeadline = null, detail = still(null), now = still(0)')}${quote}`
+      // No session yet, as before the first answer of the gateway.
+      if (path === '../core/card-actions.ts') return `from ${quote}${inline('export const link = { subscribe: run => (run({ epoch: null }), () => {}) }')}${quote}`
       const child = /(\w+)\.svelte$/.exec(path)?.[1]
       return `from ${quote}${child ? stub(child) : path.startsWith('.') ? new URL(path, file).href : import.meta.resolve(path)}${quote}`
     })
