@@ -1078,7 +1078,11 @@ class Session:
             if report.state == action.motion:
                 item.under_way = True
                 self._interrupt_motion(item, entity_id, dispatch.generation)
-            elif there and (item.under_way or not item.turns):
+            elif there and (
+                item.under_way or not item.turns or report.state != "open" or report.known.get("current_position") is not None
+            ):
+                # Only "open" without a position may also be the stop before the turn.
+                self._interrupt_motion(item, entity_id, dispatch.generation)
                 item.ended = "confirmed"
             elif item.under_way:
                 item.ended = "error"

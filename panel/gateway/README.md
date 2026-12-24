@@ -238,9 +238,9 @@ refused unless the request says that the display `asked` first.
     While a Stop waits for its own answer the motion waits too, and a confirmed Stop
     makes it `interrupted`.
     With `PANEL_GARAGE_STOP` a moving door also takes the way back, beside the command
-    that moves it. The first command is `interrupted` once the door reports the turn with
-    the second call's context. If it never turns, the second is an `error` after 30 s and
-    the first keeps its own answer.
+    that moves it. The first command is `interrupted` once the door reports the turn, or
+    that it is back, with the second call's context. If it never turns, the second is an
+    `error` after 30 s and the first keeps its own answer.
   - *A lock, and a shade that does not report its movement,* have no such report. After
     the 5 s a change that shows the target where it was sent ends the command as
     `confirmed`. Nobody can tell then who moved it, and no display claims that: it shows

@@ -209,6 +209,23 @@ async def test_a_door_can_be_turned_twice_but_never_sent_the_same_way_again() ->
         assert services(h) == ["open_cover", "close_cover", "open_cover"]
 
 
+@pytest.mark.parametrize(("moving", "turn", "back", "end"), TURNS)
+@async_test
+async def test_a_door_that_is_back_before_it_reports_the_turn_has_arrived(
+    moving: str, turn: str, back: str, end: tuple[str, int],
+) -> None:
+    async with harness("closed" if moving == "opening" else "open", 0 if moving == "opening" else 100) as h:
+        client, epoch = await seen(h)
+        await sends(h, client, epoch, "move", OTHER[turn])
+        says(h, moving, 1 if moving == "opening" else 99, "ctx-move")
+        await h.clock.advance(0)
+        assert await sends(h, client, epoch, "turn", turn) == [("turn", "accepted")]
+        says(h, *end, "ctx-turn")
+        await h.clock.advance(0)
+        assert sorted(results(client.drain())) == [("move", "interrupted"), ("turn", "confirmed")]
+        assert results(await h.tick(client, 40)) == []
+
+
 @async_test
 async def test_a_door_without_a_position_has_not_arrived_where_it_stops_to_turn() -> None:
     async with harness("closing") as h:
@@ -219,6 +236,13 @@ async def test_a_door_without_a_position_has_not_arrived_where_it_stops_to_turn(
         says(h, "opening", None, "ctx-turn")
         assert results(await h.tick(client, JOURNEY)) == []
         says(h, "open")
+        await h.clock.advance(0)
+        assert results(client.drain()) == [("turn", "confirmed")]
+    # "Closed" can only be the arrival.
+    async with harness("opening") as h:
+        client, epoch = await seen(h)
+        await sends(h, client, epoch, "turn", CLOSE)
+        says(h, "closed", None, "ctx-turn")
         await h.clock.advance(0)
         assert results(client.drain()) == [("turn", "confirmed")]
 
