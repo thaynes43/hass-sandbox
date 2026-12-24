@@ -134,8 +134,8 @@ async function run() {
     assert.fail('never: ' + what)
   }
   try {
-    /** A wall of its own, for one form. */
-    async function hang(name, form, prepare = () => {}) {
+    /** A wall of its own, for one form. Several can be hung at the same time, so each is told its place. */
+    async function hang(name, form, prepare = () => {}, at = 0) {
       const context = await browser.newContext({
         ignoreHTTPSErrors: true, hasTouch: true, reducedMotion: 'reduce', userAgent: controls.wallAgent,
         viewport: { width: 1920, height: 1080 }, timezoneId: 'America/New_York',
@@ -203,9 +203,9 @@ async function run() {
       await prepare(page)
       await page.goto(`${origin}/`)
       await wall.id('group-weather').waitFor()
-      walls.push(wall)
+      walls[at] = wall
     }
-    for (const [name, form] of Object.entries(forms)) await hang(name, form)
+    await Promise.all(Object.entries(forms).map(([name, form], at) => hang(name, form, undefined, at)))
     const able = wall => wall.form.key(wall).and(wall.page.locator(':enabled'))
     const says = (wall, words) => wall.id('detail').getByRole('status').filter({ hasText: words }).first().waitFor()
     const unsaved = wall => wall.id('detail').locator('[data-unsaved]').count()
@@ -558,7 +558,7 @@ async function run() {
       ['countdown', ({ id }) => id('detail').getByLabel(/^Slide interval/).fill('50'), ({ id }) => id('countdown-manage').and(id('detail').locator(':enabled')).tap()],
       ['lunch', null],
     ]
-    for (const [name] of drafts) await hang(name, forms[name], released)
+    await Promise.all(drafts.map(([name], at) => hang(name, forms[name], released, at)))
     await each(async (wall, at) => {
       const [name, change, open = wall.form.open] = drafts[at]
       const what = `${name}, ${change ? 'draft' : 'only open'} (${at})`
@@ -576,7 +576,7 @@ async function run() {
       assert.deepEqual([wall.changes, wall.faults], [[], []], what + ': nothing was sent')
     })
   } catch (error) {
-    for (const { name, page, asked, changes, link, faults } of walls) {
+    for (const { name, page, asked, changes, link, faults } of walls.filter(Boolean)) {
       const text = await page.getByTestId('detail').innerText({ timeout: 500 }).catch(() => 'no sheet')
       console.error(JSON.stringify({ name, link, asked: asked.slice(-12), changes, faults, text: text.slice(0, 700) }))
     }
