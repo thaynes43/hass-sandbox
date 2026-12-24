@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from panel_gateway.forecast import Row, number
+from panel_gateway.weather_sky import NIGHT, sky_icon
 
 SUN = "sun.sun"
 _SUN_FIELDS = ("next_rising", "next_setting")
@@ -29,7 +30,6 @@ _ZONE = ZoneInfo("America/New_York")
 _WIND_UNITS = frozenset({"mph", "km/h", "m/s", "kn", "ft/s"})
 _COMPASS = ("N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW")
 _PRESSURE = {"inHg": 2, "hPa": 0, "mbar": 0, "mmHg": 0}  # decimals
-_NIGHT = {"sunny": "clear-night", "partlycloudy": "partlycloudy-night"}
 # met.no is read about once an hour: every 57 minutes at the house, 55 to 64 by design. One
 # refresh without an answer is common and harmless. After three hours at least two are missing.
 OLD_AFTER = timedelta(hours=3)
@@ -129,7 +129,7 @@ def hour_rows(rows: list[Row], unit: object, sun: Mapping[str, object]) -> list[
             # Each of the two events ahead turns night into day or day into night.
             turns = (at / 1000 >= rising) + (at / 1000 >= setting)
             if (sun.get("state") == "below_horizon") != (turns == 1):
-                condition = _NIGHT.get(condition, condition)
+                condition = NIGHT.get(condition, condition)
         chance = row["precipitation"]
         words = (f"{round(chance)}%" if chance else None) if isinstance(chance, (int, float)) else amount_words(
             row.get("amount"), unit, condition, hourly=True)
@@ -139,6 +139,7 @@ def hour_rows(rows: list[Row], unit: object, sun: Mapping[str, object]) -> list[
             "hour": local.strftime("%-I %p" if local.hour else "%a %-I %p"),
             "condition": condition,
             "temperature": row["temperature"],
+            **({"icon": icon} if (icon := sky_icon(condition if isinstance(condition, str) else None)) else {}),
             **({"precipitation": words} if words else {}),
         })
     return hours

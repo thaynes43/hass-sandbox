@@ -1,21 +1,20 @@
 <script lang="ts">
   import Icon from '../shell/Icon.svelte'
-  import { forecastSections } from '../core/forecast-words.ts'
   import { type Entry } from '../core/view-model.ts'
   import { weatherMore } from '../core/weather-more.ts'
-  import { weatherIcon, weatherReading } from '../core/weather-view.ts'
+  import { forecastDays, weatherReading } from '../core/weather-view.ts'
   import History from './History.svelte'
 
   // Rendered inside the detail sheet, under its Back heading, in place of the sheets.
   let { entries, now }: { entries: readonly Entry[]; now: number } = $props()
 
-  const forecasts = $derived(forecastSections(entries, now))
+  const forecasts = $derived(entries.map(({ key, label }, i) => ({ key, label, days: forecastDays(entries[i], now) })).filter(({ days }) => days.length))
 </script>
 
 <div class="weather" data-testid="weather-detail">
   {#each entries as entry (entry.key)}
     {@const reading = weatherReading(entry, now)}
-    {@const icon = entry.kind === 'weather' && weatherIcon(entry.state, entry.night)}
+    {@const icon = entry.sky?.icon}
     {@const { hours, air, source } = weatherMore(entry, now)}
     <p class="card now" data-testid="detail-{entry.key}" data-tone={reading.tone}>
       {#if icon}<Icon name={icon} />{/if}
@@ -30,10 +29,9 @@
     {#if hours.length}
       <div class="card hours" role="list" aria-label="Next hours" data-testid="weather-hours">
         {#each hours as hour (hour.at)}
-          {@const sky = weatherIcon(hour.condition)}
           <p role="listitem">
             <span class="muted">{hour.at > now ? hour.hour : 'Now'}</span>
-            <span class="sky">{#if sky}<Icon name={sky} />{/if}</span>
+            <span class="sky">{#if hour.icon}<Icon name={hour.icon} />{/if}</span>
             <span class="hot">{Math.round(hour.temperature) + 0}°</span>
             <span class="rain">{hour.precipitation ?? ''}</span>
           </p>

@@ -146,6 +146,7 @@ from panel_gateway.upstream import (
     attribute_value,
     upstream_value,
 )
+from panel_gateway.weather_sky import add_sky
 
 PROFILE_ID = "everyday"
 
@@ -975,6 +976,7 @@ def overlay_home(
     """What Home gets on top of the policy, for the live gateway and for ``project_view`` alike."""
     overlay_checker_rows(model, prefix, states, attributes)
     add_school_cards(model, now=now)
+    add_sky(model, now)
 
 
 def project_view(

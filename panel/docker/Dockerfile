@@ -129,6 +129,7 @@ COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/stills.py \
      panel/gateway/panel_gateway/summaries.py \
      panel/gateway/panel_gateway/weather_home.py \
+     panel/gateway/panel_gateway/weather_sky.py \
      panel/gateway/panel_gateway/transport.py \
      panel/gateway/panel_gateway/upstream.py \
      /app/panel/gateway/panel_gateway/

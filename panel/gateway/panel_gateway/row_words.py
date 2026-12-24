@@ -6,7 +6,7 @@ A row goes without them where the display has more to say than its state:
 
 * a door, a lock or a cover, which may be asked to move or be shown as last known,
 * a timer, the heartbeat and a moment in time, whose words change by themselves,
-* the weather, which has words of its own, and so has a thermostat (``climate_facts``),
+* a thermostat, which has words of its own (``climate_facts``),
 * a health check, which is one plain word: 26 of them would add a third to what they send,
 * any reading that is missing, except that of a text: ``note`` says that the row is one, and is false for a missing
   one, so that a card divides its lines as it does when the text is there.
@@ -35,8 +35,9 @@ SAID = "said"
 # Groups whose state is a short text written to be read, not a measurement, and the kinds that never hold one.
 _NOTES = frozenset({"lunch", "schedule", "countdown", "notifications"})
 _SHAPED = frozenset({"light", "fan", "binary_sensor", "media_player"})
-_OWN = frozenset({"climate", "weather", "timer", "calendar", "appdaemon", "checker", "dependency", *_MOVES})
+_OWN = frozenset({"climate", "timer", "calendar", "appdaemon", "checker", "dependency", *_MOVES})
 _MOMENT = re.compile(r"\d{4}-\d\d-\d\dT\d", re.ASCII)
+_SCALE = re.compile(r"°[CF]|K")
 # A switch in words: nothing to read beside it.
 _SWITCH = re.compile(r"(?:on|active|ok|ready|)", re.IGNORECASE)
 
@@ -91,7 +92,13 @@ def row_words(row: Mapping[str, Any]) -> dict[str, Any] | None:
     if group == "scenes" and kind == "scene":
         return {"value": state, "detail": "Last activated", "tone": "idle"}
     value, detail, tone = _words(state), "", "idle" if state in _QUIET else "on"
-    if kind in ("light", "fan"):
+    if kind == "weather":
+        tone, humidity = "idle", _share(sent.get("humidity"), 100)
+        if (degrees := _figure(sent.get("temperature"))) is not None:
+            scale = unit if isinstance(unit, str) and _SCALE.fullmatch(unit) else "°"  # Never converted, and never guessed.
+            value, detail = _with_unit(_plain(degrees), scale), value
+        detail = " · ".join(filter(None, (detail, humidity and f"{humidity} humidity")))
+    elif kind in ("light", "fan"):
         if state == "on":
             detail = _share(sent.get("brightness"), 255) if kind == "light" else _share(sent.get("percentage"), 100)
     elif kind == "binary_sensor":

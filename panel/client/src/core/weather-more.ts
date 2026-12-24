@@ -5,7 +5,7 @@ import type { Entry } from './view-model.ts'
 export interface Hour {
   at: number
   hour: string
-  condition?: string | null
+  icon?: string
   temperature: number
   precipitation?: string
 }
