@@ -20,7 +20,7 @@ let model = {}
 // What the gateway's card actions would answer: enough for every field and button to be on show.
 const answers = {
   board: ({ op, category, page }) => op === 'library'
-    ? { category, page, pages: 3, items: [0, 1, 2].map(n => ({ item: hex('abc'[n]), name: `Saved item ${n}`, rating: n, frame, live: n === 2 })) }
+    ? { category, page, pages: 3, items: [0, 1, 2].map(n => ({ item: hex('abc'[n]), name: `Saved item ${n}`, rating: n, frame, words: { text: 'SAVED', border: '' }, live: null })) }
     : {
         board: { rev: hex('a'), source: 'clock', frame, sleeping: false, manual: false }, library: { message: 14, art: 9 },
         art: { token: hex('b'), subject: 'Winter trees', frame }, grants: ['send', 'message', 'art', 'library', 'schedule'],
