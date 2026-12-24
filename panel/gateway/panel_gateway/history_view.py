@@ -47,7 +47,9 @@ LOOKS = {
     look: (f"color-mix(in oklab, var(--{role}) {part}%, {_PAPER})", ink)
     for look, role, part, ink in (("s1", "primary", 40, _INK), ("s2", "primary", 72, _PAPER), ("s3", "primary", 24, _INK), ("na", "muted", 34, _INK))
 }
-WIDE = 12  # percent of the bar that has room for a word
+# The letters a whole bar has room for, at the smaller display: across a sheet, in a device's own sheet, and
+# where devices stand side by side. A word that does not fit its part of the bar is left out, never cut.
+ACROSS, ALONE, BESIDE = 100, 46, 33
 
 Say = Callable[[str], tuple[str, str]]
 
@@ -198,7 +200,9 @@ def messages(day: Day, now: float, *, changed: int | None) -> dict[str, Any]:
     return {"note": _note(note, changed, now), "rows": rows}
 
 
-def picture(day: Day, say: Say, unit: str, now: float, *, changed: int | None, from_zero: bool, plain: bool) -> dict[str, Any]:
+def picture(
+    day: Day, say: Say, unit: str, now: float, *, changed: int | None, from_zero: bool, plain: bool, letters: int = ALONE,
+) -> dict[str, Any]:
     """Everything one display shows of this day. ``plain`` is the line alone, for a tile that says the rest."""
     length = day.step * len(day.values)
     span = max(float(DAY), now - day.start) if day.runs else float(length)
@@ -228,7 +232,8 @@ def picture(day: Day, say: Say, unit: str, now: float, *, changed: int | None, f
             shade += looks[word].startswith("s")
 
     bars = [
-        (percent(begin), percent(end - begin), looks[word], told[word][0] if percent(end - begin) > WIDE else "")
+        (percent(begin), percent(end - begin), looks[word],
+         told[word][0] if (len(told[word][0]) + 1) * 100 < percent(end - begin) * letters else "")
         for begin, end, word in parts
     ]
     # Rests first: a short outage or change lies over them and stays visible.
