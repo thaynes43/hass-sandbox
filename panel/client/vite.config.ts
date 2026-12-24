@@ -342,8 +342,9 @@ export function sharedNames(): Plugin {
           if (node.type === 'ExportNamedDeclaration' && isEntry) {
             for (const { local, exported } of node.specifiers) if ('name' in local) share(local.name, exported)
           } else if (node.type === 'ImportDeclaration' && node.source.value === home) {
-            for (const name of node.specifiers) if (name.type === 'ImportSpecifier') share(name.local.name, name.imported)
-            if (!Object.keys(props).length) this.warn('Rolldown names exports in another way now, see `exportNames`')
+            const names = node.specifiers.filter((name) => name.type === 'ImportSpecifier')
+            for (const { local, imported } of names) share(local.name, imported)
+            if (names.length && !names.some(({ imported }) => 'name' in imported && exportNames.includes(imported.name))) this.warn('Rolldown names exports in another way now, see `exportNames`')
           }
         }
         const { code: named = code, map } = await minify(code, { module: true, compress: false, mangle: { reserved: exportNames }, nameCache: { vars: { props } }, sourceMap: Boolean(sourcemap) })

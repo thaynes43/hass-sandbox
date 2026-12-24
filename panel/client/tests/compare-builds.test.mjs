@@ -14,4 +14,9 @@ test('two scripts are the same program when only the names of their variables di
     ['import{An as n,Bn as r}from"./home.js";let t={n:1};export const x=(e)=>{let{a,b:i=2}=e;return n(q.n,a,i)+r(`${e}`)};export{t as y}', 'a name that nothing declares'],
     ['import{An as n,Bn as r}from"./home.js";let t={n:1};export const x=(e)=>{let{a,b:i=2}=e;return n(t.n,a,i)+r(` ${e}`)};export{t as y}', 'another text'],
   ]) assert.notEqual(file(changed), script, what)
+  const classes = 'class A{x(){return 1}}class B extends A{x(){return B}}new A;export{A as x,B as y}'
+  assert.equal(file(classes.replaceAll('A', 'C')), file(classes))
+  for (const [from, to] of [['new A', 'new B'], ['extends A', 'extends B'], ['A as x,B as y', 'B as x,A as y'], ['return B', 'return A']]) {
+    assert.notEqual(file(classes.replace(from, to)), file(classes), to)
+  }
 })

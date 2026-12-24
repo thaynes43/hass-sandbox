@@ -12,7 +12,8 @@ export function outline(code) {
   const program = parse(code, { ecmaVersion: 'latest', sourceType: 'module', range: true })
   const variables = new Map(), numbers = new Map(), list = []
   for (const scope of analyze(program, { ecmaVersion: 2022, sourceType: 'module' }).scopes) {
-    for (const variable of scope.variables) for (const name of variable.identifiers) variables.set(name, variable)
+    // A class has its name twice, outside and inside itself. The first one, outside, is what the others use.
+    for (const variable of scope.variables) for (const name of variable.identifiers) if (!variables.has(name)) variables.set(name, variable)
     for (const { identifier, resolved } of scope.references) if (resolved) variables.set(identifier, resolved)
   }
   const other = ({ imported, exported }) => (imported ?? exported)?.name ?? 'default'
