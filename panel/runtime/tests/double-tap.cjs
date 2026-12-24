@@ -355,6 +355,8 @@ async function tapsInPhotos(wall) {
   // The name of a room comes up where "Discard" closed the sheet.
   await id('photo-edit-0').tap()
   await delay(400) // the keys of the filter came up under this tap
+  await twice(wall, key('Move down'))
+  assert.equal(await key('Move down').isDisabled(), true, 'Move down twice moves the first of three to the end, also with the first change of all')
   await key('Pause filter').tap()
   await page.locator('#detail-back').tap()
   await twice(wall, key('Discard'))

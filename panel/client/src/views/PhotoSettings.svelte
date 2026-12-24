@@ -51,10 +51,6 @@
   const last = $derived(fetcher?.lastFetch)
   /** No fetch can be asked for. */
   const still = $derived(paused || !!dirty || fetcher?.state === 'fetching')
-  // The row with Save, or with a question, comes up where the finger that made the change may still be.
-  // The same when it goes away. `prompt` first: with a change already made `dirty` alone would hide it from the effect.
-  let shown = false
-  $effect(() => { if (prompt || dirty || shown) shown = (ending(), true) })
   // A fetch can end while the sheet is open. What it used is then read again, and nothing else changes.
   $effect(() => {
     if (!last || !fresh || untrack(() => model?.fetched.at) === last) return
