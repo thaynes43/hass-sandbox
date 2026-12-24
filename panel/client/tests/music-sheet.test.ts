@@ -295,6 +295,28 @@ test('a speaker that stays out of the group is named', async () => {
   assert.deepEqual([view(sheet).pending, view(sheet).note, writes().length], [undefined, 'Study did not join', 1])
 })
 
+test('a key tapped twice is sent once, and can be tried again when nothing came of it', async () => {
+  const { sheet, pass, writes, input } = setup()
+  const study = group(false)
+  input.players[0] = { ...first, keys: [study, { op: 'key_group', now: null, all: [['x', 'Den', { with: { at: 5, on: true }, on: false }]] }] }
+  await sheet.read()
+  const tap = async (row = study) => {
+    const [value, , more] = row.all[0]
+    void sheet.choose(view(sheet).current!, row, value, more)
+    await settled()
+  }
+  await tap()
+  assert.equal(view(sheet).sending, false, 'the gateway has it, the speaker has not said so')
+  await tap()
+  assert.deepEqual([writes().length, view(sheet).pending], [1, 'key'])
+  await tap(view(sheet).current!.keys![1])
+  assert.equal(writes().length, 2, 'another speaker is another request')
+  await pass(7000)
+  assert.equal(view(sheet).pending, undefined)
+  await tap()
+  assert.equal(writes().length, 3)
+})
+
 const at = (seconds: number) => ({ track: { at: seconds, of: 245, set: true as const } })
 
 test('a track is moved once, in whole seconds, and is there when the speaker plays from there', async () => {

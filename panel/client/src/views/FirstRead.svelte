@@ -11,7 +11,7 @@
     read: () => Promise<unknown>
     /** Of the session. Without one nothing is asked. */
     keys?: Keys
-    /** A clear no. Nothing is asked again. */
+    /** A clear no, before any answer. Nothing is asked again. */
     refused?: () => void
   } = $props()
   let waiting = $state.raw<Waiting>('')
@@ -20,10 +20,10 @@
     const own = keys
     return own && untrack(() => {
       waiting = ''
-      first = firstRead(read, next => {
+      first = firstRead(() => read().then(() => { own.had = true }), next => {
         waiting = next
         if (next === 'no') refused?.()
-      }, own.back)
+      }, own.back, own.had)
       return first.close
     })
   })

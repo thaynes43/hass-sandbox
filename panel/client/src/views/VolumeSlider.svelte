@@ -70,7 +70,7 @@
     height: var(--key);
     padding-inline: calc(var(--knob) / 2);
     cursor: pointer;
-    touch-action: none;
+    touch-action: pan-y;
     user-select: none;
   }
   .track { flex: 1; height: calc(var(--knob) / 3); border-radius: 8px; background: var(--line); pointer-events: none; }

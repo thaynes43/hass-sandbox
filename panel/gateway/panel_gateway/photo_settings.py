@@ -79,6 +79,31 @@ def _number(raw: object, minimum: int, maximum: int) -> int | float:
     return raw
 
 
+# What belongs to one source of photos. A form keeps it while somebody tries another source.
+_FOREIGN = {
+    "all_photos": {"search_query", "search_pool_size", "album_name", "randomize"},
+    "search": {"album_name"},
+    "album": {"search_query", "search_pool_size"},
+}
+
+
+def _of_source(config: object) -> object:
+    """A form's settings without what was typed for a source that a filter does not have.
+
+    Only these known fields go. Everything else stays as it came, for ``validate_config`` to accept or refuse.
+    """
+    if type(config) is not dict or type(config.get("filters")) is not list:
+        return config
+
+    def own(item: object) -> object:
+        if type(item) is not dict or type(item.get("selection")) is not str:
+            return item
+        foreign = _FOREIGN.get(item["selection"], set())
+        return {key: value for key, value in item.items() if key not in foreign}
+
+    return {**config, "filters": [own(item) for item in config["filters"]]}
+
+
 class PhotoSettings:
     def __init__(self, gateway: Gateway) -> None:
         self.gateway = gateway
@@ -161,7 +186,7 @@ class PhotoSettings:
         if body["revision"] == reading["revision"]:
             return reading
         try:
-            made = _revision(validate_config(body["config"], reading)) == reading["revision"]
+            made = _revision(validate_config(_of_source(body["config"]), reading)) == reading["revision"]
         except ValueError:
             made = False
         return {**reading, "draft": "made" if made else "taken"}
@@ -258,7 +283,7 @@ class PhotoSettings:
         timeout = 5.0
         if op == "save":
             try:
-                clean = validate_config(body["config"], current)
+                clean = validate_config(_of_source(body["config"]), current)
             except ValueError:
                 raise ValueError("invalid") from None
             request_id = secrets.token_hex(16)

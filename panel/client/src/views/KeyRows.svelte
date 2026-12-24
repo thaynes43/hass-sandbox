@@ -1,6 +1,7 @@
 <script lang="ts" generics="Row extends KeyRow">
   import { tick } from 'svelte'
   import type { Key, KeyRow } from '../core/device-keys.ts'
+  import { ending } from '../core/opening.ts'
   import Icon from '../shell/Icon.svelte'
   import { devicePress } from './device-press.ts'
 
@@ -21,6 +22,7 @@
   let open = $state.raw<string>()
   async function unfold({ currentTarget }: { currentTarget: globalThis.HTMLElement }, op?: string) {
     open = open === op ? '' : op
+    ending() // the rows move, and another key comes under the finger
     await tick()
     if (open) currentTarget.parentElement!.scrollIntoView({ block: 'nearest' })
   }

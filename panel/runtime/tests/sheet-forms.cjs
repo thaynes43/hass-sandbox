@@ -1,12 +1,13 @@
 // Production client -> HTTPS/LAN runtime -> gateway -> simulated HA WebSocket.
 // Whatever someone types in a form on a sheet must outlast the gateway: a rollout restarts it under every open sheet.
-// The three forms here keep it the same way, so they go through the same scenes at the same time, each on a wall of its
-// own. The answers of the gateway to them are played here. All data is made up.
+// Three forms keep it the same way, so they go through the same scenes at the same time, each on a wall of its own. The
+// Board has a part for its drawing at the end. The answers of the gateway to them are played here. All data is made up.
 const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
 const { once } = require('node:events')
 const { createInterface } = require('node:readline')
 const { chromium } = require('playwright')
+const { movingClock } = require('./page-clock.cjs')
 
 const hex = (value, length = 24) => String(value).repeat(length).slice(0, length)
 const month = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }).slice(0, 7)
@@ -94,6 +95,18 @@ const forms = {
   },
 }
 
+/** The Board has more than one draft. Only what it shares with the others is looked at here, sheet-return.cjs has the rest. */
+const board = {
+  group: 'board', read: ['read'],
+  answer: () => ({
+    board: { rev: hex('a'), source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false },
+    library: { message: 0, art: 0 }, creators: ['Ada', 'Guest'], art: null, grants: ['send', 'library'], autos: [],
+  }),
+  key: ({ id }) => id('board-compose').getByRole('button', { name: 'Send to board' }),
+  /** How many flaps have a color. */
+  holds: ({ id }) => id('board-draw').locator('[data-color]').count(),
+}
+
 async function run() {
   const proc = spawn(process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python', ['panel/runtime/tests/browser_server.py'], {
     env: {
@@ -120,7 +133,8 @@ async function run() {
     assert.fail('never: ' + what)
   }
   try {
-    for (const [name, form] of Object.entries(forms)) {
+    /** A wall of its own, for one form. */
+    async function hang(name, form, prepare = () => {}) {
       const context = await browser.newContext({
         ignoreHTTPSErrors: true, hasTouch: true, reducedMotion: 'reduce', userAgent: controls.wallAgent,
         viewport: { width: 1920, height: 1080 }, timezoneId: 'America/New_York',
@@ -129,7 +143,8 @@ async function run() {
       const page = await context.newPage()
       page.setDefaultTimeout(12_000)
       // `held` keeps back the answers to reads, `stuck` those to a change. `makes`: whether that change is made.
-      const wall = { name, form, context, page, id: test => page.getByTestId(test), link: 0, asked: [], changes: [], faults: [], held: undefined, stuck: undefined, makes: true }
+      // `refuse` is the status that reads get instead of an answer.
+      const wall = { name, form, context, page, id: test => page.getByTestId(test), link: 0, asked: [], changes: [], faults: [], held: undefined, stuck: undefined, refuse: undefined, makes: true }
       page.on('pageerror', error => wall.faults.push(error.message))
       page.on('websocket', socket => {
         let counted = false
@@ -165,6 +180,7 @@ async function run() {
         wall.asked.push(body.op)
         if (form.read.includes(body.op)) {
           await wall.held
+          if (wall.refuse) return route.fulfill({ status: wall.refuse, body: '' })
           return route.fulfill({ json: form.answer(body, link) }).catch(() => {})
         }
         wall.changes.push(body.op)
@@ -182,10 +198,12 @@ async function run() {
       })
       await page.route('**/assets/photo-settings', route => name === 'photos'
         ? answered(route, route.request().method() === 'GET' ? {} : route.request().postDataJSON()) : route.fulfill({ status: 403, body: '' }))
+      await prepare(page)
       await page.goto(`${origin}/`)
       await wall.id('group-weather').waitFor()
       walls.push(wall)
     }
+    for (const [name, form] of Object.entries(forms)) await hang(name, form)
     const able = wall => wall.form.key(wall).and(wall.page.locator(':enabled'))
     const says = (wall, words) => wall.id('detail').getByRole('status').filter({ hasText: words }).first().waitFor()
     const unsaved = wall => wall.id('detail').locator('[data-unsaved]').count()
@@ -271,6 +289,28 @@ async function run() {
       assert.ok(await unsaved(wall), `${wall.name}: and still counts as not saved`)
       quiet(wall, 'nothing went out by itself')
     })
+
+    /**
+     * The next session refuses the first read, each time in another way. What is typed stays, the sheet says what is
+     * wrong, and asks until there is an answer.
+     */
+    async function refused(then) {
+      const answers = [403, 404, 422]
+      for (const [at, wall] of walls.entries()) wall.refuse = answers[at]
+      await restart()
+      await each(async wall => {
+        await wall.id('first-read').filter({ hasText: 'are unavailable. The panel tries again by itself.' }).waitFor()
+        await then(wall, 'what was typed is there after a refusal')
+        assert.ok(await wall.form.key(wall).isDisabled(), `${wall.name}: it cannot be sent`)
+        wall.refuse = undefined
+        await able(wall).waitFor()
+        await then(wall, 'and after the answer')
+        assert.equal(await wall.id('first-read').count(), 0)
+        assert.ok(await unsaved(wall))
+      })
+    }
+    await refused((wall, why) => kept(wall, 2, why))
+    for (const wall of walls) quiet(wall, 'a refusal sends nothing')
 
     // The session ends while a change is on its way, and it was not made. The form can send it again, and does not do so itself.
     await lose(false)
@@ -412,7 +452,46 @@ async function run() {
       assert.ok(!wall.form.typed.includes(await wall.form.holds(wall)), `${wall.name}: it shows what is saved`)
       quiet(wall, 'nothing after that')
       assert.deepEqual(wall.faults, [])
+      await wall.context.close()
     })
+
+    // A drawing, and a form for the library in which only a creator and stars were tapped, are drafts without a word typed.
+    // They outlast a refusal as well, and hold back the page's own reload for a new version. The browser's clock jumps.
+    walls.length = 0
+    await hang('board', board, async page => {
+      await movingClock(page)
+      await page.route('**/version.json*', route => route.fulfill({ json: { version: 'next-build' } }))
+    })
+    const [{ id, page, changes, faults }] = walls
+    const minute = 60_000
+    /** Lets the minutes pass, and then the few seconds after which a held reload looks again. */
+    const pass = async ms => {
+      for (const step of [ms, 6000]) {
+        await page.clock.fastForward(step)
+        await page.waitForTimeout(250)
+      }
+    }
+    const reloaded = () => page.url().includes('panelVersion=')
+    await id('group-board').tap()
+    await id('board-tabs').getByRole('button', { name: 'Artwork' }).tap()
+    await id('board-draw').waitFor()
+    assert.equal(await unsaved(walls[0]), 0, 'an empty drawing is no draft')
+    await id('board-draw').tap()
+    await able(walls[0]).waitFor()
+    await refused(async (wall, why) => assert.equal(await wall.form.holds(wall), 1, 'a drawing: ' + why))
+    await pass(2 * minute)
+    assert.equal(reloaded(), false, 'a drawing holds a new version')
+    await id('board-compose').getByRole('button', { name: 'Save…' }).tap()
+    await id('board-compose').getByRole('button', { name: 'Ada' }).tap()
+    await id('board-compose').getByRole('button', { name: '5 ★' }).tap()
+    await id('detail').getByRole('button', { name: 'Clear', exact: true }).tap()
+    assert.equal(await board.holds(walls[0]), 0)
+    await pass(2 * minute)
+    assert.equal(reloaded(), false, 'so does a form for the library')
+    assert.equal(await id('board-compose').getByRole('button', { name: '5 ★' }).getAttribute('aria-pressed'), 'true')
+    await pass(8 * minute)
+    await page.waitForURL(/panelVersion=/)
+    assert.deepEqual([changes, faults], [[], []], 'ten minutes after the last touch the new version comes, and nothing was sent')
   } catch (error) {
     for (const { name, page, asked, changes, link, faults } of walls) {
       const text = await page.getByTestId('detail').innerText({ timeout: 500 }).catch(() => 'no sheet')
@@ -427,5 +506,5 @@ async function run() {
   }
 }
 
-run().then(() => console.log('Forms on a sheet: countdown, lunch and photos keep what is typed over a gateway restart, send nothing by themselves and nothing twice.'),
+run().then(() => console.log('Forms on a sheet: countdown, lunch, photos and the Board keep a draft over a gateway restart and a refused read, send nothing by themselves and nothing twice.'),
   error => { console.error(error); process.exitCode = 1 })

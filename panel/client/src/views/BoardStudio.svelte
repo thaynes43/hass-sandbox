@@ -280,7 +280,8 @@
   </section>
 {/snippet}
 
-<div class="studio" hidden={!tab} data-testid="board-studio">
+<!-- Words, a drawing and a form need no typing: they can be copied, put in by a button or tapped. -->
+<div class="studio" hidden={!tab} data-testid="board-studio" data-unsaved={text || art !== BLANK || Object.values(forms).some(form => form.open) ? '' : undefined}>
   {#if tab === 'schedule'}
     <BoardSchedule {read} {now} {locked} {run} />
     {@render feedback()}
