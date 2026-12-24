@@ -159,11 +159,11 @@ test('a camera is never asked for under an epoch that is on its way out', () => 
 test('a held health card keeps the ages it was left with', () => {
   const card = readFileSync(new URL('../src/views/GroupCard.svelte', import.meta.url), 'utf8')
   assert.match(card, /healthTime = \$derived\.by\(\(\) => \{\s+if \(!\$homeHeld\) sent = \$now\s+return sent/)
-  // The space stands before the span: Svelte drops one at the start of an element.
-  assert.ok(card.includes('healthReadings(source, healthTime,') && card.includes('{#if !hidden}AppDaemon{/if} <span>· {beat?.healthHeartbeat ? describe(beat, healthTime)'))
+  // The space after the name is in its words: Svelte drops one at the start of an element.
+  assert.ok(card.includes('healthReadings(source, healthTime,') && card.includes("{cue ? '' : 'AppDaemon '}<span>· {beat?.healthHeartbeat ? describe(beat, healthTime)"))
   const home = readFileSync(new URL('../src/views/Home.svelte', import.meta.url), 'utf8')
   assert.ok(home.includes('.held .beat > span { visibility: hidden; }'), 'no age is told from an old reading')
-  assert.ok(card.includes('<HealthGlance {entries} now={healthTime} fitted={(cue) => (hidden = cue)} />'))
+  assert.ok(card.includes('<HealthGlance {entries} now={healthTime} fitted={(text) => (cue = text)} />'))
 })
 
 test('Home and its controls are held through a room visit, and given up with the grant or the link', async () => {

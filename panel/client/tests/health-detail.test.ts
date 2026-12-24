@@ -260,20 +260,20 @@ test('a Health card on Home shows only whole rows, and its head counts those amo
   // Every row, and the line that sums up the checks a short display leaves out, is watched inside the card itself,
   // the scroll box, so a row shows only while all of it is inside, wherever the card is scrolled.
   assert.match(glance, /bind:this=\{list\}/)
-  assert.match(glance, /const box = list, card = box\?\.parentElement/)
+  assert.match(glance, /rows = \[\.\.\.\(box\?\.querySelectorAll<globalThis\.HTMLElement>\('\[data-state\], \.rest'\) \?\? \[\]\)\]/)
   assert.match(glance, /new globalThis\.IntersectionObserver\(/)
-  assert.match(glance, /\{ root: card, threshold: \[0, 0\.99\] \}/)
-  assert.match(glance, /for \(const row of box\.querySelectorAll\('\[data-state\], \.rest'\)\) watch\.observe\(row\)/)
+  assert.match(glance, /\{ root: box\.parentElement, threshold: \[0, 0\.99\] \}/)
+  assert.match(glance, /for \(const row of rows\) watch\.observe\(row\)/)
   assert.match(glance, /style\.visibility = intersectionRatio > 0\.99 \? '' : 'hidden'/)
   // A row the page leaves out is not counted, and a hidden summing line counts every check it stands for.
-  assert.match(glance, /shown \|\| !row\.getClientRects\(\)\.length \? \[\]\s+: row\.matches\('\.rest'\) \? rest\.map\(\(\{ state \}\) => state \?\? 'unknown'\)/)
+  assert.match(glance, /row\.style\.visibility && row\.getClientRects\(\)\.length\s+\? row\.dataset\.state \?\? rest\.map\(\(\{ state \}\) => state \?\? 'unknown'\) : \[\]/)
   assert.match(glance, /fitted\(hiddenCue\(/)
   assert.match(glance, /return \(\) => watch\.disconnect\(\)/)
   // The count takes the room of the heartbeat's name, so the head keeps its width and the age stays. It is not in the
   // age's span, which a held Home hides: the rows it counts still show.
   const card = read('../src/views/GroupCard.svelte')
-  assert.match(card, /\{#if hidden\}<span class="fact">\{hidden\}<\/span>\{\/if\}\s+<span class="beat">\{#if !hidden\}AppDaemon\{\/if\} <span>· /)
-  assert.match(card, /<HealthGlance \{entries\} now=\{healthTime\} fitted=\{\(cue\) => \(hidden = cue\)\} \/>/)
+  assert.match(card, /<span class="fact" hidden=\{!cue\}>\{cue\}<\/span>\s+<span class="beat">\{cue \? '' : 'AppDaemon '\}<span>· /)
+  assert.match(card, /<HealthGlance \{entries\} now=\{healthTime\} fitted=\{\(text\) => \(cue = text\)\} \/>/)
 })
 
 test('a lost source or missing, invalid or expired heartbeat clears the entire checker board', () => {

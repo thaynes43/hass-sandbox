@@ -11,21 +11,17 @@
   // Only whole rows show, wherever the card is scrolled: the top of a row cut off by its edge said nothing. The
   // head counts those that need a look among the others, a line that sums up checks counting for all of them.
   $effect(() => {
-    const box = list, card = box?.parentElement
-    if (!box || !card || !entries.length) return
-    const whole = new Map<globalThis.Element, boolean>()
+    const box = list, rows = [...(box?.querySelectorAll<globalThis.HTMLElement>('[data-state], .rest') ?? [])]
+    if (!box || !entries) return
     const watch = new globalThis.IntersectionObserver((seen) => {
-      for (const { target, intersectionRatio } of seen) {
-        whole.set(target, intersectionRatio > 0.99)
-        ;(target as globalThis.HTMLElement).style.visibility = intersectionRatio > 0.99 ? '' : 'hidden'
-      }
+      for (const { target, intersectionRatio } of seen) (target as globalThis.HTMLElement).style.visibility = intersectionRatio > 0.99 ? '' : 'hidden'
       // The line over the checks goes with their first row.
-      const first = box.querySelector('.checker > [data-state]'), line = first?.parentElement
-      if (line) line.style.borderTopColor = whole.get(first) === false ? 'transparent' : ''
-      fitted(hiddenCue([...whole].flatMap(([row, shown]) => shown || !row.getClientRects().length ? []
-        : row.matches('.rest') ? rest.map(({ state }) => state ?? 'unknown') : [(row as globalThis.HTMLElement).dataset.state ?? 'unknown'])))
-    }, { root: card, threshold: [0, 0.99] })
-    for (const row of box.querySelectorAll('[data-state], .rest')) watch.observe(row)
+      const line = box.lastElementChild as globalThis.HTMLElement
+      line.style.borderTopColor = (line.firstElementChild as globalThis.HTMLElement | null)?.style.visibility ? 'transparent' : ''
+      fitted(hiddenCue(rows.flatMap((row) => row.style.visibility && row.getClientRects().length
+        ? row.dataset.state ?? rest.map(({ state }) => state ?? 'unknown') : [])))
+    }, { root: box.parentElement, threshold: [0, 0.99] })
+    for (const row of rows) watch.observe(row)
     return () => watch.disconnect()
   })
 </script>

@@ -149,7 +149,7 @@
   /** Calendar rows that fit, for the count of the others. */
   let visible = $state.raw(0)
   /** What the Health rows that do not fit hold. */
-  let hidden = $state.raw('')
+  let cue = $state.raw('')
 
   // Chromium delivers a touch hold as a context menu. Pointer duration also
   // covers mouse presses and displays whose webview disables that menu.
@@ -226,8 +226,8 @@
     {:else if checks && !half}
       {@const beat = plan.rows[0]?.entry}
       <!-- What the rows that the card cannot show whole hold stands before the age, in the room of the heartbeat's name. -->
-      {#if hidden}<span class="fact">{hidden}</span>{/if}
-      <span class="beat">{#if !hidden}AppDaemon{/if} <span>· {beat?.healthHeartbeat ? describe(beat, healthTime).value : 'Unknown'}</span></span>
+      <span class="fact" hidden={!cue}>{cue}</span>
+      <span class="beat">{cue ? '' : 'AppDaemon '}<span>· {beat?.healthHeartbeat ? describe(beat, healthTime).value : 'Unknown'}</span></span>
     {:else if lunch}
       {#if lunch.flag}<span class="tag" data-testid="lunch-stale">{lunch.flag}</span>{/if}
       <span class="meal-date" data-testid="lunch-date">{fresh ? lunch.when : ''}{lunch.title}</span>
@@ -253,7 +253,7 @@
     <!-- In Arrange the whole card remains a single move target. -->
     <span class="reading muted">{music.label}</span>
   {:else if checks}
-    <HealthGlance {entries} now={healthTime} fitted={(cue) => (hidden = cue)} />
+    <HealthGlance {entries} now={healthTime} fitted={(text) => (cue = text)} />
   {:else if group === 'board'}
     <BoardFrame frame={board?.boardFrame} note={blank} />
   {:else if weather}

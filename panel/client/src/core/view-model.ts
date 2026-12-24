@@ -583,8 +583,7 @@ export function healthFact(entries: readonly Entry[]): string {
 /** What a Health card says of the rows it cannot show whole: how many of them fail, or else how many are unknown,
  * so nothing looks well because its row fell away. */
 export function hiddenCue(states: readonly string[]): string {
-  const bad = states.filter((state) => state !== 'ok' && state !== 'unknown').length
-  const unknown = states.filter((state) => state === 'unknown').length
+  const unknown = states.filter((state) => state === 'unknown').length, bad = states.filter((state) => state !== 'ok').length - unknown
   return bad ? `+${bad} failing` : unknown ? `+${unknown} unknown` : ''
 }
 
