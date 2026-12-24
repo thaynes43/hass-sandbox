@@ -1203,6 +1203,9 @@ async function calendarBreak({ context, id, observed, page }, spectator, send) {
     await browser.locator('.entry').filter({ hasText: 'Night walk' }).tap()
     await button(editor, 'Back to dates').tap()
     assert.equal(await off.count(), 1, 'the reason stays after an event was open')
+    await dates.first().tap()
+    assert.equal(await off.count(), 1, 'and with a day')
+    await browser.getByRole('button', { name: 'Back to week' }).tap()
     for (const what of ['week', 'day']) {
       answer = () => ({ status: 503, body: '' })
       if (what === 'day') await dates.first().tap()

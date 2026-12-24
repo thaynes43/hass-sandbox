@@ -98,10 +98,14 @@
     if (page.hours && !standing) wanted = { ...wanted ?? quietly() }
   }
 
+  /** Until the calendar answers, the sentence goes on saying why the days from Home are here. */
+  function hush(): void {
+    if (!empty) notice = ''
+  }
+
   function open(choice: NonNullable<typeof opened>): void {
     opened = choice
-    // Until the calendar answers, the sentence goes on saying why the days from Home are here.
-    if (!empty) notice = ''
+    hush()
   }
 
   const adds = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && !!own.into?.length)
@@ -115,7 +119,7 @@
     const id = date ? 'calendar-return' : 'date-' + picked
     seen = date || picked
     picked = date
-    notice = ''
+    hush()
     void tick().then(() => document.getElementById(id)?.focus({ preventScroll: true }))
   }
 
