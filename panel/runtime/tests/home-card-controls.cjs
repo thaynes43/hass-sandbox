@@ -63,11 +63,13 @@ async function flickKeeps(display, field, value, why) {
   assert.equal(await field.inputValue(), value, why)
 }
 
-// Keep the command assertions outside the route callback so failures surface
-// directly in the browser runner, even if the UI handles a failed fetch.
+/** What the Board can suggest. It asks for it beside its readings, and it is the same for every home. */
 const PIXEL = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=='
 const SUGGESTED = { pictures: [['Synthetic drawing', 'b'.repeat(3).padEnd(132), PIXEL]], words: [['Synthetic words', 'READY WORDS', '', 'M4 4h9v9z']],
   ideas: { picture: [['A duck', 'M4 4h9v9z']], message: [['A joke', 'M4 4h9v9z']] } }
+
+// Keep the command assertions outside the route callback so failures surface
+// directly in the browser runner, even if the UI handles a failed fetch.
 async function checkCard(wall, name, group, reply, exercise) {
   const { id, page, observed } = wall
   const epoch = String(observed.current().epoch)
@@ -81,7 +83,6 @@ async function checkCard(wall, name, group, reply, exercise) {
       beside.push(payload)
       return route.fulfill({ json: { players: [] } })
     }
-    // The Board asks beside its readings for what it can suggest. That is the same for every home.
     if (payload.body.op === 'ideas') return wall.withholds-- > 0 ? route.fulfill({ status: 429, body: '' }) : route.fulfill({ json: SUGGESTED })
     calls.push({ method: request.method(), epoch: request.headers()['x-panel-epoch'], payload })
     const result = await reply(payload.body)
