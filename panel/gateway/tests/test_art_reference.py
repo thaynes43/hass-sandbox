@@ -263,7 +263,8 @@ def test_eligible_rows_gain_only_an_opaque_art_and_others_keep_their_exact_shape
     ]
     for row in (*movies, *countdowns, *notices):
         assert "art" not in row or ART.fullmatch(row["art"])
-    blob = json.dumps(model)
+    # The names of pictures are 24 random hex characters, and one in a thousand runs has "1001" in one of them.
+    blob = re.sub(r'"art": "[0-9a-f]{24}"', "", json.dumps(model))
     for leaked in ("/local", "posters", "dashboard-notify", "countdown/images", ".png", ".jpg", "tmdb", "plex-",
                    "1001", "2002", UUID_A, "17657", "image", "poster", "school_bus", "detection", "no_notifications"):
         assert leaked not in blob
