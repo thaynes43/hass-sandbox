@@ -88,14 +88,14 @@ limit in characters and in UTF-8 bytes, up to 4096.
 | hello | `{type:"hello",version:1,viewId,requestId,build?}` (must be the first message, within 5 s). `build` is the version of the client, for the log only: `Panel connected: build 0.22.0+0a1b2c3d4e5f, control display` (or `viewer`), one line per connection, without an address or a name. A client that names none is `build not named` |
 | view | `{type:"view",viewId,requestId}` |
 | heartbeat | `{type:"heartbeat",id,available}` (echo of a gateway probe) |
-| command | `{type:"command",requestId,epoch,actionId,args}` |
+| command | `{type:"command",requestId,epoch,actionId,args,heard?}`. `heard` comes with door and lock commands only: how many ms ago the display read the last heartbeat or snapshot |
 | telemetry | `{type:"telemetry",metrics}` (fixed numeric allowlist below) |
 
 ### Gateway to client
 
 | Message | Shape |
 | --- | --- |
-| snapshot | `{type:"snapshot",requestId,viewId,epoch,seq:0,available,model,schemaVersion:1}` |
+| snapshot | `{type:"snapshot",requestId,viewId,epoch,seq:0,available,model,schemaVersion:1,grants?,heard?,cards?}`. `heard: true` comes with `grants` and says that a command may carry that field |
 | diff | `{type:"diff",epoch,seq,changes,removed}` (keys are top-level model keys) |
 | heartbeat | `{type:"heartbeat",id,available}` |
 | result | `{type:"result",requestId,status}` with status `accepted`, `confirmed`, `rejected` or `error` |
