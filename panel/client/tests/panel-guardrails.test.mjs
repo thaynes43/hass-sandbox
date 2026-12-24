@@ -26,6 +26,13 @@ test('connected client source holds the Home and idle guardrails', (t) => {
 
 const regressions = [
   ['a changed theme import', 'src/App.svelte', "void import('./views/Theme.svelte')", "void import('./Other.svelte')", /R11.*untraced component Theme/],
+  ['a picker stylesheet that is not a dress', 'src/views/Theme.svelte', "import '../styles/glass.css'", "import '../styles/other.css'", /R11.*Theme\.svelte unsupported external, dynamic or asset import/],
+  ['a dress bound to a name', 'src/views/Theme.svelte', "import '../styles/glass.css'", "import dress from '../styles/glass.css'", /R11.*Theme\.svelte unsupported external, dynamic or asset import/],
+  ['a remote picture in a dress', 'src/styles/princess.css', 'url("data:image/svg+xml,', 'url("https://pictures.example/castle.svg?', /R11.*princess\.css CSS asset in background/],
+  ['an inline picture on Home', 'src/styles/app.css', '* {\n  box-sizing: border-box;\n}', '* {\n  box-sizing: border-box;\n}\nbody { background: url("data:image/svg+xml,<svg/>") }', /R11.*app\.css CSS asset in background/],
+  ['a dress picture beside another image', 'src/styles/princess.css', 'url("data:image/svg+xml,', 'image-set("x.png" 1x), url("data:image/svg+xml,', /R11.*princess\.css CSS asset in background/],
+  ['a dress picture placed beside a second picture', 'src/styles/princess.css', '") center top var(--pad) / auto var(--badge) no-repeat;', '") center top var(--pad) / auto var(--badge) no-repeat, url(x.png);', /R11.*princess\.css CSS asset in --charm/],
+  ['a dress in another view', 'src/views/Dock.svelte', '<script lang="ts">', "<script lang=\"ts\">\n  import '../styles/glass.css'", /R11.*Dock\.svelte unsupported external, dynamic or asset import/],
   ['a changed Arrange import', 'src/App.svelte', "void import('./views/ArrangeBar.svelte')", "void import('./Other.svelte')", /R11.*untraced component ArrangeBar/],
   ['a changed alarm import', 'src/views/GroupCard.svelte', "void import('./TimerAlarm.svelte')", "void import('./Other.svelte')", /R11.*untraced component TimerAlarm/],
   ['a changed dismiss import', 'src/views/MovieGlance.svelte', "void import('./MovieDismiss.svelte')", "void import('./Other.svelte')", /R11.*untraced component Dismiss/],

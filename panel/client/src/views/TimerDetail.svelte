@@ -181,7 +181,7 @@
   .spent > span {
     display: block;
     height: 100%;
-    background: #f59e0b;
+    background: var(--cue-kitchen);
     transform-origin: 0 0;
   }
 

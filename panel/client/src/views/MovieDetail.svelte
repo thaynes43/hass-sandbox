@@ -356,7 +356,7 @@
   .body, .films {
     overflow: auto;
     scrollbar-width: thin;
-    scrollbar-color: #fff3 transparent;
+    scrollbar-color: color-mix(in srgb, var(--ink) 25%, transparent) transparent;
   }
   .body { flex: 1; padding: 4px; }
   button, h2, .actions, .ratings, .about, .quick { display: flex; align-items: center; gap: 6px; }
@@ -391,13 +391,13 @@
   .film .liked { position: absolute; left: 5px; top: 5px; color: #ff4d4f; }
   .film .liked :global(svg) { display: block; width: 22px; height: 22px; fill: currentColor; stroke: #0008; stroke-width: 1; }
   .film :global(.print) { border-radius: 0; }
-  .movies:not(.illustrated) .liked { left: auto; right: 6px; }
+  .movies:not(.illustrated) .liked { left: auto; right: 6px; color: var(--cue-media); }
   .movies:not(.illustrated) .film { padding-right: 26px; }
   .selected { outline: 2px solid var(--primary); outline-offset: -2px; }
   .quick { gap: 0; }
   .quick button { flex: 1; justify-content: center; border-top: 1px solid var(--line); }
   .love { display: flex; }
-  [aria-pressed='true'] > .love { color: #ff4d4f; }
+  [aria-pressed='true'] > .love { color: var(--cue-media); }
   [aria-pressed='true'] > .love :global(svg) { fill: currentColor; }
 
   /* Keep whole 2:3 prints between the arrows. A swipe and a page step
