@@ -9,7 +9,8 @@ interface Action {
   note: string
 }
 interface Button extends Action {
-  invoke(): void
+  /** Says whether the command left. */
+  invoke(): boolean
 }
 type Access = 'lock' | 'unlock' | 'open_door' | 'close_door' | 'stop_door'
 type Operation = Access | 'shade_open' | 'shade_close' | 'shade_stop' | 'play' | 'pause' | 'activate'

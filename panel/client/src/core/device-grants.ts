@@ -21,7 +21,8 @@ const messages: Record<FeedbackReason, string> = {
   disconnected: 'Connection lost', unavailable: 'No confirmation',
 }
 
-export type Handle = { enabled: boolean; pending: boolean; note: string; submit(args: Model): void }
+/** `submit` says whether the command left: a handle from before a change sends nothing. */
+export type Handle = { enabled: boolean; pending: boolean; note: string; submit(args: Model): boolean }
 
 export type Send = (id: string, args: Model) => string | null
 /** Whether this sends a garage door back that is on its way. */
@@ -90,8 +91,8 @@ export function bindGrants(viewId: string, send: Send) {
         enabled, pending, note,
         submit(args: Model) {
           const now = targets.get(entry.key)
-          if (enabled && now && (now === target || (STEADY.test(operation) && now.epoch === target.epoch &&
-            now.operations.includes(operation) && free(now, operation)))) send(id, args)
+          return enabled && !!now && (now === target || (STEADY.test(operation) && now.epoch === target.epoch &&
+            now.operations.includes(operation) && free(now, operation))) && !!send(id, args)
         },
       }
     }

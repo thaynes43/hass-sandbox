@@ -44,6 +44,7 @@ class Calendar(Context):
         self.reads: list[tuple[str, str]] = []
         self.ids = itertools.count(1)
         self.google = flags == GOOGLE
+        self.drops = False  # dates that were changed on their own, with the later ones of an ended series
 
     def add(self, uid: str, start: str, end: str, title: str = "Swim class", rule: str = "", target: str = TARGET, **more: str) -> None:
         self.kept[target][uid] = {"start": start, "end": end, "summary": title, "rrule": rule, "gone": set(), "own": {}, **more}
@@ -116,8 +117,12 @@ class Calendar(Context):
     async def _request(self, conn: object, message: dict[str, Any], timeout: float) -> dict[str, Any]:
         kind = message["type"]
         self.calls.append((kind, message))
+        failed = {"type": "result", "success": False, "error": {"code": "failed", "message": "private"}}
         if kind in self.refuse:
-            return {"type": "result", "success": False, "error": {"code": "failed", "message": "private"}}
+            return failed
+        if (asked := message.get("recurrence_id")) and asked not in {row.get("recurrence_id") for row in self.rows(message["entity_id"], date(2030, 1, 1))}:
+            return failed
+        self._local(message.get("event") or message.get("service_data") or {})
         if kind == "call_service":
             data, target = message["service_data"], message["target"]["entity_id"]
             start, end = (next(value for key, value in data.items() if key.startswith(edge)) for edge in ("start_", "end_"))
@@ -132,6 +137,13 @@ class Calendar(Context):
             self.hidden |= {uid for uid in self.kept[TARGET] if uid.startswith("new-")}
             raise UpstreamError("timeout")
         return {"type": "result", "success": True, "result": {"context": {"id": "ack"}} if kind == "call_service" else None}
+
+    @staticmethod
+    def _local(data: dict[str, Any]) -> None:
+        """Home Assistant wants one offset for both times, then turns them into its own."""
+        times = {key: datetime.fromisoformat(data[key]) for key in data if key in ("dtstart", "dtend", "start_date_time", "end_date_time") and "T" in data[key]}
+        assert len({at.utcoffset() for at in times.values()}) < 2, "Expected all values to have the same timezone"
+        data.update({key: at.astimezone(HOME_ZONE).isoformat() for key, at in times.items()})
 
     def _change(self, message: dict[str, Any]) -> None:
         events, uid = self.kept[message["entity_id"]], message["uid"]
@@ -165,6 +177,8 @@ class Calendar(Context):
                 # gcal_sync: 24 hours before this date, in UTC.
                 text = re.sub(r"UNTIL=\w+", f"UNTIL={self._at(event, day).astimezone(UTC) - ONE:%Y%m%dT%H%M%SZ}", text)
             event["rrule"] = text
+            if self.drops:
+                event["gone"] |= {name for name in event["own"] if name >= f"{day:%Y%m%d}"}
 
     def ask(self, op: str, day: str = "", *, of: str = "Swim class", scope: str = "one", into: list[str] | None = None, **changes: Any) -> dict[str, Any]:
         """What the display would send for the event on that day in this month."""
@@ -535,33 +549,106 @@ def test_an_earlier_date_that_was_moved_behind_them_does_not_bring_the_dates_bet
     assert calendar.dates("Swim class")[-3:] == ["2026-03-03", "2026-03-17", "2026-04-02"]
 
 
-@pytest.mark.parametrize("flags", [GOOGLE, LOCAL])
-@pytest.mark.parametrize(("day", "to", "said"), [
-    ("2026-03-10", "2026-03-19", "Thu, Mar 19, 2026"), ("2026-03-10", "2026-04-02", "Thu, Apr 2, 2026"),
-    ("2026-03-24", "2026-03-11", "Wed, Mar 11, 2026"), ("2026-03-24", "2026-02-19", "Thu, Feb 19, 2026"),
-    # On the day itself, before and after the chosen date.
-    ("2026-03-10", "2026-03-17T19", "Tue, Mar 17, 2026"), ("2026-03-24", "2026-03-17T09", "Tue, Mar 17, 2026"),
-])
-def test_a_date_that_was_moved_over_the_chosen_one_stays_when_the_later_ones_change(day: str, to: str, said: str, flags: int) -> None:
-    calendar = weekly(flags)
+def moved_alone(day: str, to: str, flags: int = GOOGLE, **event: str) -> Calendar:
+    """The weekly class, with one date that somebody moved and renamed."""
+    calendar = weekly(flags, **event)
     to, hour = to[:10], to[11:] or "17"
     zone = "-05:00" if to < "2026-03-08" else "-04:00"
     calendar.kept[TARGET]["class"]["own"] = {day.replace("-", ""): {
         "summary": "Swim gala", "start": f"{to}T{hour}:00:00{zone}", "end": f"{to}T{hour}:45:00{zone}", "rrule": None,
     }}
-    body = calendar.ask("edit", "2026-03-17", scope="future", title="Diving class")
-    assert calendar.run(**body) == {"confirmed": True}
-    assert calendar.said == f"Event saved. Dates that were moved on their own stay where they are: {said}."
-    assert calendar.dates("Swim gala") == [to]
-    assert calendar.dates("Swim class") == [date for date in TUESDAYS if date < "2026-03-17" and date != day]
+    return calendar
+
+
+@pytest.mark.parametrize("flags", [GOOGLE, LOCAL])
+@pytest.mark.parametrize(("to", "said"), [
+    # The last one is on the day itself, after the chosen date.
+    ("2026-03-19", "Thu, Mar 19, 2026"), ("2026-04-02", "Thu, Apr 2, 2026"), ("2026-03-17T19", "Tue, Mar 17, 2026"),
+])
+def test_a_date_that_was_moved_behind_the_chosen_one_stays_when_the_later_ones_change(to: str, said: str, flags: int) -> None:
+    calendar = moved_alone("2026-03-10", to, flags)
+    assert calendar.done("edit", "2026-03-17", scope="future", title="Diving class") == (
+        f"Event saved. Dates that were moved on their own stay where they are: {said}.")
+    assert calendar.dates("Swim gala") == [to[:10]]
+    assert calendar.dates("Swim class") == [date for date in TUESDAYS if date < "2026-03-10"]
     assert calendar.dates("Diving class") == [date for date in TUESDAYS if date >= "2026-03-17"]
-    # To delete this and later goes by what is on view, and says so.
-    calendar = weekly(flags)
-    calendar.kept[TARGET]["class"]["own"] = {day.replace("-", ""): {
-        "summary": "Swim gala", "start": f"{to}T{hour}:00:00{zone}", "end": f"{to}T{hour}:45:00{zone}", "rrule": None,
-    }}
+    # To delete this and later goes by what is on view.
+    calendar = moved_alone("2026-03-10", to, flags)
     assert calendar.done("delete", "2026-03-17", scope="future") == "Deleted."
-    assert calendar.dates("Swim gala") == ([] if f"{to}T{hour}" > "2026-03-17T17" else [to])
+    assert calendar.dates("Swim gala") == []
+
+
+@pytest.mark.parametrize("flags", [GOOGLE, LOCAL])
+@pytest.mark.parametrize("op", ["edit", "delete"])
+@pytest.mark.parametrize(("chosen", "to", "said"), [
+    # The second one is outside the month on view, the third on the day itself, before the chosen date.
+    ("2026-03-17", "2026-03-11", "Wed, Mar 11, 2026"), ("2026-03-17", "2026-02-19", "Thu, Feb 19, 2026"),
+    ("2026-03-17", "2026-03-17T09", "Tue, Mar 17, 2026"),
+    # The first date of all, whose end is the end of the whole series.
+    ("2026-03-03", "2026-03-02", "Mon, Mar 2, 2026"),
+])
+def test_a_date_that_was_moved_before_the_chosen_one_is_not_put_at_risk(chosen: str, to: str, said: str, op: str, flags: int) -> None:
+    """The end of a series counts by the rule, so a calendar may drop such a date with the later ones."""
+    calendar = moved_alone("2026-03-24", to, flags, **({"start": chosen} if chosen == "2026-03-03" else {}))
+    before = calendar.rows()
+    changes: dict[str, Any] = {"title": "Diving class"} if op == "edit" else {}
+    with pytest.raises(calendar_actions._Told, match="rejected") as info:
+        calendar.run(**calendar.ask(op, chosen, scope="future", **changes))
+    assert info.value.text == f"Not changed. Dates that were moved before this one could get lost: {said}. Use the calendar app for this."
+    assert not calendar.calls and calendar.rows() == before
+
+
+@pytest.mark.parametrize("op", ["edit", "delete"])
+def test_a_date_that_was_moved_before_the_chosen_one_stays_when_the_series_need_not_end(op: str) -> None:
+    calendar = moved_alone("2026-03-24", "2026-03-11", rule="FREQ=WEEKLY;UNTIL=20260408T035959Z;BYDAY=TU")
+    calendar.kept[TARGET]["class"]["beside"] = True  # so that its few later dates go one by one
+    changes: dict[str, Any] = {"title": "Diving class", "repeat": "WEEKLY", "days": ["TU"]} if op == "edit" else {}
+    assert calendar.done(op, "2026-03-17", scope="future", **changes) == (
+        f"{'Event saved' if op == 'edit' else 'Deleted'}. Dates that were moved on their own stay where they are: Wed, Mar 11, 2026.")
+    assert calendar.dates("Swim gala") == ["2026-03-11"]
+    assert calendar.dates("Swim class") == [date for date in TUESDAYS if date < "2026-03-17"]
+
+
+def test_a_date_that_goes_alone_goes_before_those_that_may_be_gone_already() -> None:
+    """The series ends a day later over the change to summer time, and the calendar drops the changed date with it."""
+    calendar = Calendar()
+    calendar.add("class", "2026-02-01T23:00:00-05:00", "2026-02-01T23:30:00-05:00", rule="FREQ=WEEKLY;BYDAY=SU")
+    calendar.kept[TARGET]["class"]["own"] = {"20260322": {"start": "2026-03-25T23:00:00-04:00", "end": "2026-03-25T23:30:00-04:00", "rrule": None}}
+    calendar.drops = True
+    assert calendar.done("delete", "2026-03-08", scope="future") == "Deleted."
+    assert calendar.dates("Swim class") == ["2026-02-01", "2026-02-08", "2026-02-15", "2026-02-22", "2026-03-01"]
+
+
+@pytest.mark.parametrize("flags", [GOOGLE, LOCAL])
+@pytest.mark.parametrize("repeat", ["", "WEEKLY"])
+def test_an_event_over_the_night_of_a_clock_change_is_saved(repeat: str, flags: int) -> None:
+    times = {"start": "2026-03-07", "end": "2026-03-08", "from": "20:00", "to": "03:30"}
+    calendar = Calendar(flags)
+    assert calendar.done("create", title="Night bus", **times, repeat=repeat, allDay=False) == "Event saved."
+    first = min(calendar.rows(), key=lambda row: str(row["start"]))
+    assert (first["start"], first["end"]) == ("2026-03-07T20:00:00-05:00", "2026-03-08T03:30:00-04:00")
+    # Also when an event is moved there, in place or not.
+    calendar = Calendar(flags)
+    calendar.add("bus", "2026-03-10T20:00:00-04:00", "2026-03-11T03:30:00-04:00", "Night bus")
+    assert calendar.done("edit", "2026-03-10", of="Night bus", **times, repeat=repeat) == "Event saved."
+    assert calendar.dates("Night bus")[0] == "2026-03-07"
+
+
+@pytest.mark.parametrize("to", ["2026-03-19", "2026-05-14"])
+def test_a_moved_date_that_the_calendar_drops_all_the_same_is_named(to: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    calendar, change = moved_alone("2026-03-10", to), Calendar._change
+
+    def drops(self: Calendar, message: dict[str, Any]) -> None:
+        change(self, message)
+        self.kept[TARGET]["class"]["gone"].add("20260310")
+    monkeypatch.setattr(Calendar, "_change", drops)
+    assert calendar.done("edit", "2026-03-17", scope="future", title="Diving class") == (
+        f"Event saved. Dates that were moved on their own are gone too: {date.fromisoformat(to):%a, %b} {int(to[8:])}, 2026.")
+    # Nobody moved this one, so without it the change has not worked.
+    calendar = moved_alone("2026-03-10", to)
+    calendar.kept[TARGET]["class"]["own"] = {}
+    calendar.run(**calendar.ask("edit", "2026-03-17", scope="future", title="Diving class"))
+    assert calendar.said.startswith("The changed event is saved, but")
 
 
 def test_a_date_that_was_moved_past_a_later_one_needs_a_rule_of_its_own() -> None:

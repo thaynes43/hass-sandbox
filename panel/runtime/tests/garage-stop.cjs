@@ -193,6 +193,7 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
     await thereAndBack(place)
     await goesOn(place)
     await guarded(place)
+    await unsent(place)
     await inTurn(place)
     await hammerDoor(place)
   }
@@ -565,6 +566,40 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
     await send('controls confirm')
     await act(place, 'close_door').waitFor()
     await slidOff(place)
+    await page.clock.resume()
+  }
+
+  /** The display stood still, so Confirm comes too late for the question. Whoever tapped it is told, and the next try counts. */
+  async function unsent(place) {
+    await reading(place, 'closed', 0)
+    await freeze()
+    await settles(place)
+    await pass(HOLD + 100)
+    const from = await mark(), says = place.sheet.getByRole('status').filter({ hasText: /^Not sent\. Try again\.$/ })
+    const ask = async () => {
+      await act(place, 'open_door').tap()
+      await place.sheet.getByRole('status').filter({ hasText: /^Open .+\?$/ }).waitFor()
+      await pass(GUARD)
+    }
+    await ask()
+    await page.evaluate(() => {
+      const { now } = performance, late = performance.now() + 10_000
+      performance.now = () => late
+      window.__catchUp = () => { performance.now = now }
+    })
+    await question(place).tap()
+    await says.waitFor()
+    await page.evaluate(() => window.__catchUp())
+    assert.equal(await question(place).count(), 0)
+    await nothing(from, place.name + ': a Confirm after the time')
+    await pass(HOLD)
+    await wall.observed.pace()
+    await ask()
+    assert.equal(await says.count(), 0, place.name + ': a new question takes the line back')
+    await question(place).tap()
+    await reached(from.calls.length + 1, place.name + ': the next try goes out')
+    await send('controls confirm')
+    await act(place, 'close_door').waitFor()
     await page.clock.resume()
   }
 

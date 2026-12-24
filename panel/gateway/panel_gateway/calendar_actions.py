@@ -458,6 +458,15 @@ class _Draft:
         return self.day, self.day + _ONE
 
     @property
+    def sent(self) -> dict[str, str]:
+        """Home Assistant takes no event whose start and end have different offsets, as over the night of a clock
+        change. It reads UTC as the same moments."""
+        start, end = datetime.fromisoformat(self.data["dtstart"]), datetime.fromisoformat(self.data["dtend"])
+        if start.utcoffset() == end.utcoffset():
+            return self.data
+        return {**self.data, "dtstart": start.astimezone(UTC).isoformat(), "dtend": end.astimezone(UTC).isoformat()}
+
+    @property
     def content(self) -> tuple[str, ...]:
         return self.data["dtstart"], self.data["dtend"], *(_plain(self.data[name]) for name in _TEXT.values())
 
@@ -609,11 +618,14 @@ def _short_day_before(row: _Event) -> bool:
     return not day and at.astimezone(UTC) - (at - _ONE).astimezone(UTC) < _ONE
 
 
-async def _steps(ctx: CardContext, fetcher: CalendarFetcher, target: str, chosen: _Event, scope: str) -> list[_Step]:
-    """The commands that delete that part, most of it with the first. What cannot be done as a whole is refused here."""
+async def _steps(ctx: CardContext, fetcher: CalendarFetcher, target: str, chosen: _Event, scope: str) -> tuple[list[_Step], list[_Event]]:
+    """The commands that delete that part, most of it with the first, and the moved dates that are to stay.
+
+    What cannot be done as a whole is refused here.
+    """
     uid, occurrence = chosen.identity() or ("", None)
     if scope in ("one", "all"):
-        return [(uid, None if scope == "all" else occurrence, False)]
+        return [(uid, None if scope == "all" else occurrence, False)], []
     known = _part(await _around(ctx, fetcher, target, chosen), chosen, "all")
     part = sorted(_part(known, chosen, scope), key=lambda row: row.fields["start"][:16])
     # Home Assistant ends a series only at a date that still follows its rule. One that was changed on its own
@@ -634,16 +646,35 @@ async def _steps(ctx: CardContext, fetcher: CalendarFetcher, target: str, chosen
     alone = [row for row in part if row not in ruled]
     if ruled and _short_day_before(ruled[0]):
         # Google's library ends a series 24 hours before this date. Over the change to summer time that
-        # takes the day before as well, so this one goes alone and the series ends at the next.
-        alone.append(ruled.pop(0))
+        # takes the day before as well, so this one goes alone and the series ends at the next. It is the first
+        # to go: the end of the series may have taken one of the others, and then nothing after that one goes.
+        alone.insert(0, ruled.pop(0))
     if not part:
         raise ValueError("conflict")
     if len(alone) > _MOST_ALONE:
         raise _Told("Not changed. Too many later dates of this series were changed on their own. Use the calendar app for this.")
+    moved = [row for row in known if row not in part and _crossed(row, chosen)]
+    if ruled:
+        # The end of a series counts by the rule. A calendar may drop a date that the rule put behind it, also
+        # when somebody moved that one to a day before.
+        cut = _point(ruled[0].raw["start"])[0]
+        if ahead := [row for row in moved if (at := _ruled(row)) and at >= cut]:
+            raise _Told(f"Not changed. Dates that were moved before this one could get lost: {_days(ahead)}. Use the calendar app for this.")
     return [
         (*identity, onward) for row, onward in [*((row, True) for row in ruled[:1]), *((row, False) for row in alone)]
         if (identity := row.identity())
-    ]
+    ], moved
+
+
+def _days(rows: Iterable[_Event]) -> str:
+    return "; ".join(_date_words(_midnight(day)) for day in sorted({row.day for row in rows}))
+
+
+def _told_of(moved: list[_Event], left: set[Identity | None]) -> str:
+    """What became of the dates that somebody had moved over the chosen one."""
+    stay, lost = [row for row in moved if row.identity() in left], [row for row in moved if row.identity() not in left]
+    return (f" Dates that were moved on their own stay where they are: {_days(stay)}." if stay else "") + (
+        f" Dates that were moved on their own are gone too: {_days(lost)}." if lost else "")
 
 
 async def _delete(ctx: CardContext, target: str, steps: list[_Step]) -> None:
@@ -659,19 +690,20 @@ async def _delete(ctx: CardContext, target: str, steps: list[_Step]) -> None:
 
 async def _take_out(
     ctx: CardContext, fetcher: CalendarFetcher, target: str, window: Window, before: list[_Event], chosen: _Event, scope: str,
-    steps: list[_Step], started: float,
-) -> list[_Event]:
-    """Deletes that part. After "This and later" it returns what is left of the series."""
+    steps: list[_Step], moved: list[_Event], started: float,
+) -> str:
+    """Deletes that part, and says what became of the dates that were moved over the chosen one."""
     uid, goes = chosen.raw["uid"], {row.identity() for row in _part(before, chosen, scope)}
     kept = Counter(row.identity() for row in before if row.raw.get("uid") == uid and row.identity() not in goes)
+    loose = {row.identity() for row in moved}
 
     def gone(after: list[_Event]) -> bool:
-        # Losing other dates is not success. After "This and later" a few that were changed on their own may
-        # still be there. They are looked for below.
+        # Losing other dates is not success. One that was moved over the chosen one is told of. After "This and
+        # later" a few that were changed on their own may still be there. They are looked for below.
         rows = Counter(row.identity() for row in after if row.raw.get("uid") == uid)
         rest, late = rows - kept, {row.identity() for row in _part(after, chosen, scope)} if scope not in ("one", "all") else set()
         return (
-            not kept - rows and all(row.identity() is not None for row in after)
+            (kept - rows).keys() <= loose and all(row.identity() is not None for row in after)
             and rest.keys() <= late and chosen.identity() not in rest and rest.total() <= _MOST_ALONE
         )
 
@@ -679,7 +711,7 @@ async def _take_out(
     if not await _confirm(ctx, fetcher, _Sent(ctx.now, target, window, gone), started + _LAST_READ):
         raise ValueError("unconfirmed")
     if scope in ("one", "all"):
-        return []
+        return ""
     try:
         # Only a date changed in a way that Home Assistant does not show can still be there.
         left = _part(rows := await _around(ctx, fetcher, target, chosen), chosen, scope)
@@ -692,7 +724,7 @@ async def _take_out(
     if left:
         first = min(left, key=lambda row: row.day).day
         raise _Told(f"Not finished. Later dates of this series are still there, the first on {_date_words(_midnight(first))}.")
-    return _part(rows, chosen, "all")
+    return _told_of(moved, {row.identity() for row in rows})
 
 
 async def _first_day(ctx: CardContext, fetcher: CalendarFetcher, target: str, member: _Event, series: str, started: float) -> date:
@@ -860,11 +892,11 @@ async def _add(
         )
         try:
             if draft.rule and not again:
-                saved = await _acknowledged(ctx.add_calendar_series(target, draft.data, draft.rule))
+                saved = await _acknowledged(ctx.add_calendar_series(target, draft.sent, draft.rule))
             elif not again:
                 kind = "date" if len(draft.data["dtstart"]) == 10 else "date_time"
                 saved = await _acknowledged(ctx.call("calendar", "create_event", target, {
-                    f"start_{kind}": draft.data["dtstart"], f"end_{kind}": draft.data["dtend"],
+                    f"start_{kind}": draft.sent["dtstart"], f"end_{kind}": draft.sent["dtend"],
                     **{name: draft.data[name] for name in _TEXT.values()},
                 }))
         except ValueError:
@@ -963,9 +995,9 @@ async def _handle(
 
     if op == "delete":
         assert chosen is not None
-        steps = await _steps(ctx, fetcher, target, chosen, scope)
-        await _take_out(ctx, fetcher, target, window, before, chosen, scope, steps, started)
-        return {"confirmed": True, "text": "Deleted."}
+        steps, moved = await _steps(ctx, fetcher, target, chosen, scope)
+        told = await _take_out(ctx, fetcher, target, window, before, chosen, scope, steps, moved, started)
+        return {"confirmed": True, "text": "Deleted." + told}
 
     labels = {name: sources[name] for name in into}
     if any(not _features(ctx, entity) & 1 for _, entity in labels.values()) and not (op == "edit" and into == [source] and features & 4):
@@ -988,7 +1020,7 @@ async def _handle(
     if stays and features & 4 and not draft.rule and (scope == "one" or not chosen.recurring):
         identity = chosen.identity()
         assert identity is not None
-        await _acknowledged(ctx.change_calendar_event(target, "edit", *identity, draft.data))
+        await _acknowledged(ctx.change_calendar_event(target, "edit", *identity, draft.sent))
 
         def changed(after: list[_Event]) -> bool:
             current = [row for row in after if row.identity() == identity]
@@ -1051,13 +1083,13 @@ async def _replace(
     """The changed event first. The old one goes when the new one is there, or Home Assistant said that it saved it."""
     scope = "rest" if scope == "future" else scope
     # Known before anything is sent: whether the old one can go as a whole.
-    steps = await _steps(ctx, fetcher, target, chosen, scope)
+    steps, moved = await _steps(ctx, fetcher, target, chosen, scope)
     for label, entity in into:
         there, saved = await _add(ctx, fetcher, sent, entity, label, draft, chosen, started + _LAST_READ / 2, again)
         if not there and not saved:
             return {"confirmed": False, "open": True, "text": "Not confirmed. The change was sent and may still appear. The old event stays until then. Trying again only checks."}
     try:
-        rest = await _take_out(ctx, fetcher, target, window, before, chosen, scope, steps, started)
+        told = await _take_out(ctx, fetcher, target, window, before, chosen, scope, steps, moved, started)
     except _Told as exc:
         return {"confirmed": False, "open": True, "text": f"The changed event is saved. {exc.text}"}
     except ValueError:
@@ -1065,5 +1097,4 @@ async def _replace(
     for _, entity in into:
         # Only this change. Another display may still have to remove its own old event.
         sent.pop(_sending(entity, draft, chosen), None)
-    stay = "; ".join(_date_words(_midnight(day)) for day in sorted({row.day for row in rest if _crossed(row, chosen)}))
-    return {"confirmed": True, "text": "Event saved." + (f" Dates that were moved on their own stay where they are: {stay}." if stay else "")}
+    return {"confirmed": True, "text": "Event saved." + told}

@@ -613,13 +613,18 @@ returning data and sends responses with `Cache-Control: no-store`.
   A changed series that keeps its rule goes on from the place the rule gave the chosen
   date, also when that date was moved on its own. A day that the rule does not have, and
   a date that was moved past a later one, need a new rule.
-  A date that somebody moved over the chosen one, either way, stays where it is when
-  this and later are changed, and the answer names it. The changed series also has a date
-  where the rule had put it. A deletion goes by what is on view: it takes a date that was
-  moved behind the chosen one, and leaves one that was moved before it.
+  A date that somebody moved from before the chosen one to behind it stays where it is
+  when this and later are changed, and the answer names it. To delete this and later
+  goes by what is on view and takes it too.
+  A date that was moved from behind the chosen one to before it would lie behind the new
+  end of its series, which counts by the rule. A calendar may drop it there, so "This and
+  later" is refused and names it, unless the few later dates can go one by one.
+  Should a calendar drop a moved date all the same, the answer names that one too.
 - **Known limits of a series.**
   - With seven or more later dates that were changed on their own, "This and later" is
     refused with a pointer to the calendar app.
+  - A date that was moved from behind the chosen one to more than three months before it
+    is not found, so it gets neither the refusal nor a word.
   - A date that was changed on its own more than two years ahead stays when "This and
     later" is changed or deleted.
   - A tap that never reached a gateway in its first 16 minutes cannot be told from one
