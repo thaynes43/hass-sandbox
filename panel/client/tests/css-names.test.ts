@@ -49,6 +49,7 @@ test('no name is left as a word, or put together from parts', () => {
   const [[word, short]] = names
   assert.equal(faultIn(`${built} a { color: var(--${word}) }`, names), `--${word} is left as a word`)
   assert.equal(faultIn(`${built} a { color: var(--zzz) }`, names), 'var(--zzz) asks for a property that nothing sets')
+  assert.equal(faultIn(`${built} a { color: var( --zzz, red) }`, names), 'var(--zzz) asks for a property that nothing sets')
   assert.equal(faultIn('', new Map([['one', 'a'], ['two', 'a']])), 'two words have the same short name')
   // The class of an element is no name, and a script or an inline style sets one like a stylesheet does.
   assert.equal(faultIn(`b--${word}{color:var(--${short})}f(e,{"--${short}":1})`, names), undefined)
