@@ -12,8 +12,10 @@ const { calendarPage } = require('./calendar-page.cjs')
 
 const SLOWDOWN = 16
 const WORDS_MS = 2500
-/** The title of a sheet whose file is late comes after this (kitchen.css), and after the time that this machine needs to draw it. */
+/** The title of a sheet whose file is late comes after this (kitchen.css), and after the time that this machine needs to draw it.
+    The first opening takes longer than the second one, which gives the measure. */
 const TITLE_MS = 300
+const TITLE_DRAWS = 6
 const SOON_MS = 50
 /** An answer or a file that takes this long is waited for in words. How long the page needs to draw them depends on the machine. */
 const LATE_MS = 4000
@@ -202,7 +204,7 @@ async function run() {
     await tap(wall, `files ${view}, again`, key)
     await until.waitFor()
     const own = (await judge(wall, `files ${view}, again`)).find(({ head }) => head.length === 2)?.at
-    if (!(framed < TITLE_MS + 3 * own)) wrong.push(`${wall.size} files ${view}: its title came after ${framed} ms, and with its file after ${own} ms`)
+    if (!(framed < Math.min(TITLE_MS + TITLE_DRAWS * own, frames[from]?.at))) wrong.push(`${wall.size} files ${view}: its title came after ${framed} ms, and with its file after ${own} ms`)
     const gap = said.findIndex((word, at) => at > from && !word)
     const turns = frames.filter(({ words }, at) => !at || words[0] !== said[at - 1])
     told.push(`  title after ${framed} ms, with its file after ${own} ms, ${turns.map(({ at, words }) => `${words[0] ?? 'nothing'} (${at})`).join(', ')}`)
