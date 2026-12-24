@@ -473,7 +473,7 @@
   .week .entry:not([data-calendar-color]) { --calendar-color: var(--muted); }
   .week .entry { position: relative; overflow: visible; width: calc(100% - 6px); min-height: 36px; margin: 0 3px 4px; padding-block: 0; line-height: inherit; text-align: left; }
   .week .slots, .hours > div { grid-row: 3; }
-  .slots { position: relative; background: repeating-linear-gradient(var(--line) 0 1px, #0000 1px calc(100% / var(--hours))); }
+  .slots { position: relative; background: repeating-linear-gradient(var(--line) 0 1px, transparent 1px calc(100% / var(--hours))); }
   .slots > * { position: absolute; }
   .slots > button:first-child { z-index: -2; inset: 0; width: 100%; }
   .week .two { overflow: hidden; overflow-wrap: anywhere; }
