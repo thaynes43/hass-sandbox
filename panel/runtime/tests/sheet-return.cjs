@@ -241,6 +241,21 @@ async function run() {
     assert.equal(await id('movie-dismiss-yes').count(), 0, 'an open question ends with its session')
     await stays()
 
+    // A change that still waits its turn behind another request is never sent, and the sheet does not call it done.
+    let details
+    display.slow.detail = new Promise(resolve => { details = resolve })
+    asked.length = 0
+    await display.restart(async () => {})
+    for (let n = 0; !asked.some(call => call.op === 'detail') && n < 60; n++) await page.waitForTimeout(100)
+    await id('movie-dismiss').tap()
+    await id('movie-dismiss-yes').tap()
+    await id('movie-tools').getByText('Sending…').waitFor()
+    await display.restart()
+    details()
+    await id('movie-tools').getByText('Not confirmed. Check the list before trying again.').waitFor()
+    await cinema().waitFor()
+    await stays()
+
     let late
     display.slow.like = new Promise(resolve => { late = resolve })
     await id('movie-like').tap()
@@ -344,6 +359,7 @@ async function run() {
         await page.clock.install()
         await page.route('**/version.json*', route => route.fulfill({ json: { version: 'next-build' } }))
       })
+      shown = report(old)
       const reloaded = () => old.page.url().includes('panelVersion=')
       /** Lets the minutes pass, and then the few seconds after which a held reload looks again. */
       const quiet = async ms => {

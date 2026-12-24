@@ -146,7 +146,9 @@
     note = ''
     try {
       const next = await own.write({ op, ...(key && { key }), ...(on !== undefined && { on }) })
-      if (next && own === requests) held = next
+      // It still waited its turn when the connection went, so it was never sent.
+      if (!next) throw new Error('unconfirmed')
+      if (own === requests) held = next
       if (op === 'dismiss') {
         note = 'Dismissed. Hidden titles can bring it back.'
         if (was && pick === was) void close()
