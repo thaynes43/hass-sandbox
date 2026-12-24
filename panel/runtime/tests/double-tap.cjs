@@ -94,6 +94,22 @@ async function bothOpen({ page }, sheet) {
   }
 }
 
+/** The next song has a title of two lines. The browser holds a scrolled sheet in place then, also right after a list was closed. */
+async function longTitle({ page }, sheet, next) {
+  const line = sheet.locator('section > [aria-expanded]', { hasText: 'Group' }), view = page.locator('.device-sheet')
+  const frames = () => page.evaluate(() => new Promise(done => { requestAnimationFrame(() => requestAnimationFrame(done)) }))
+  if (await line.getAttribute('aria-expanded') === 'false') await line.press('Enter')
+  await line.evaluate(line => line.scrollIntoView({ block: 'start' }))
+  await line.press('Enter')
+  await frames()
+  const place = () => line.evaluate(line => line.getBoundingClientRect().top), from = await place()
+  const height = await view.evaluate(view => view.scrollHeight)
+  await next()
+  await page.waitForFunction(height => document.querySelector('.device-sheet').scrollHeight > height + 10, height)
+  await frames()
+  assert.ok(Math.abs(await place() - from) < 1, `a longer title moves the keys below it from ${from} to ${await place()}`)
+}
+
 /** A speaker in its room, through the real gateway. Only who plays along is made longer here. */
 async function tapsInRoom(wall, media, send) {
   const { page, id } = wall
@@ -130,6 +146,8 @@ async function tapsInRoom(wall, media, send) {
   for (const name of ['Group', 'Source', 'Group']) await tapsTwice(wall, sheet, name, sent)
   await bothOpen(wall, sheet)
   assert.equal(sent(), 0)
+  // The large display has room for the whole sheet.
+  if (page.viewportSize().height === 720) await longTitle(wall, sheet, () => report({ media_title: 'A title that is long enough for two lines of the sheet on the small display' }))
 }
 
 /** Home's Music sheet, with made-up answers. */
