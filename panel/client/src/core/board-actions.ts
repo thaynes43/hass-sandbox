@@ -148,7 +148,7 @@ const PLAIN = new Map([
   ['conflict save', 'That name or design is already in the library.'],
   ['conflict edit', 'That name is taken, or the item changed.'],
   ['conflict', 'This changed since you opened it. Check it and try again.'],
-  ['busy', 'The board is handling another request. Try again.'],
+  ['busy', 'Busy. Try again.'],
   ['rejected', 'The board did not accept that.'],
   ['unavailable', 'The board controller is unavailable.'],
 ])
