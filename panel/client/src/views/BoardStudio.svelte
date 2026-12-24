@@ -1,12 +1,25 @@
+<script module lang="ts">
+  import type { AiKind, BoardIdeas, BoardMade } from '../core/board-actions.ts'
+
+  /** What was last asked of AI here. It outlives the popup, so a child can leave and find the answer later. `on`: it is what the preview shows. */
+  interface Wish { id: string; idea: string; on: boolean; made?: BoardMade }
+  let wishes = $state.raw<Partial<Record<AiKind, Wish>>>({})
+  let had: BoardIdeas | undefined
+  const SPARK = 'M10 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2ZM19 3v5m-2.5-2.5h5'
+</script>
+
 <script lang="ts">
-  /* global HTMLTextAreaElement, HTMLInputElement, Event */
+  /* global HTMLTextAreaElement, HTMLInputElement, Event, setInterval, clearInterval */
   import { tick, untrack } from 'svelte'
   import {
-    artCleared, explain, hasArt, inLibrary, QUICK, reading, settle, showsAuto, showsSent, SLOW, unread,
+    answered, explain, failure, inLibrary, keptIdea, QUICK, reading, settle, showsSent, unread,
     type Ask, type BoardItem, type BoardKind, type BoardPick, type BoardRead,
   } from '../core/board-actions.ts'
   import type { Model } from '../core/protocol.ts'
+  import { boardTime } from '../core/board-detail.ts'
   import { BLANK, CHARACTERS, layoutText, MAX_TEXT, minutesOf, SWATCHES } from '../core/board-text.ts'
+  import { ending } from '../core/opening.ts'
+  import Icon from '../shell/Icon.svelte'
   import BoardDraw from './BoardDraw.svelte'
   import BoardFrame from './BoardFrame.svelte'
   import BoardLibrary from './BoardLibrary.svelte'
@@ -16,18 +29,24 @@
   // Everything that writes to the board. It is mounted from the first reading on, also while the connection is away,
   // and each change is one request followed by readings. Every session brings another `first`,
   // and until then the changes are `paused`.
-  let { ask, first, tab, offline, paused, now, source, go }: { ask: Ask; first: BoardRead; tab: string; offline: boolean; paused?: boolean; now: number; source?: string; go?: (tab: string) => void } = $props()
+  let { ask, first, tab, offline, paused, now, source, shown, blank: why, go }: {
+    ask: Ask; first: BoardRead; tab: string; offline: boolean; paused?: boolean; now: number; go?: (tab: string) => void
+    /** What hangs on the wall: from whom, its cells, and why it has none. */
+    source?: string; shown?: string; blank?: string
+  } = $props()
   let read = $derived(first)
   let busy = $state.raw('')
   let busyTab = $state.raw('')
   let note = $state.raw<{ text: string; bad: boolean; tab: string } | undefined>()
   const visibleNote = $derived(note?.tab === tab ? note : undefined)
-  const titles: Record<string, string> = { message: 'Message', art: 'Artwork', ai: 'AI', library: 'Library', schedule: 'Automations' }
+  const titles: Record<string, string> = { pic: 'Pictures', message: 'Words', art: 'Paint', library: 'Library', schedule: 'Automations' }
   let open = true
   $effect(() => () => { open = false })
   const locked = $derived(offline || paused || !!busy)
 
   let text = $state.raw('')
+  // The ready words that were put there. They are no work of anybody's to lose.
+  let sample = $state.raw('')
   let border = $state.raw('')
   // The live values that were put in the message, by name, and the minutes between new ones. Without minutes they come once.
   let values = $state.raw<ReadonlyMap<string, string>>(new Map())
@@ -37,7 +56,12 @@
   let art = $state.raw(BLANK)
   let color = $state.raw('a')
   let picked = $state.raw<BoardItem | undefined>()
+  // The ready drawing, and what AI should draw.
+  let chosen = $state.raw('')
   let subject = $state.raw('')
+  let list = $state.raw(had)
+  // Which part is folded out: the time, the border or the letters.
+  let fold = $state.raw('')
   let time = $state.raw('30')
   let stay = $state.raw(false)
   // What each tab saves its draft as. `open` is another object each time the form is opened. `old` is the saved item
@@ -47,22 +71,31 @@
   const blank: Form = { name: '', by: 'Guest', rating: 3 }
   let forms = $state.raw<Record<string, Form>>({})
   const form = $derived(forms[tab] ?? blank)
-  const mine = $derived(form.old)
+  const kind = $derived<AiKind | undefined>(tab === 'pic' ? 'picture' : tab === 'message' ? 'message' : undefined)
+  const wish = $derived(kind && wishes[kind])
+  /** What AI makes or made, while the preview shows it. */
+  const ai = $derived(wish?.on ? wish : undefined)
+  const made = $derived(ai?.made)
+  const idea = $derived(ai && kind && keptIdea(read, kind, ai.idea))
+  const mine = $derived(ai ? undefined : form.old)
   let undo = $state.raw<{ tab: string; art: string; text: string; border: string; every: number | null; form: Form } | undefined>()
 
   const minutes = $derived(minutesOf(time))
   const layout = $derived(layoutText(text, border, values))
   // Sent with the cells of every tab: only a message can have live values.
-  const live = $derived(tab === 'message' && layout.live ? { live: { text, every } } : undefined)
-  const draft = $derived(tab === 'message' ? mine?.cells === layout.frame && !live ? mine.item.frame : layout.frame : tab === 'art' ? art : tab === 'ai' ? read.art?.frame : picked?.frame)
-  const empty = $derived(tab === 'message' ? !text.trim() : !draft || draft === BLANK && !(tab === 'library' && picked?.live))
-  const ready = $derived(!empty && !!minutes && !(tab === 'message' && layout.over))
+  const live = $derived(tab === 'message' && !ai && layout.live ? { live: { text, every } } : undefined)
+  const draft = $derived(ai ? made?.frame : tab === 'message' ? mine?.cells === layout.frame && !live ? mine.item.frame : layout.frame : tab === 'art' ? art : tab === 'pic' ? chosen : picked?.frame)
+  const empty = $derived(tab === 'message' && !ai ? !text.trim() : !draft || draft === BLANK && !(tab === 'library' && picked?.live))
+  const ready = $derived(!empty && !!minutes && !(tab === 'message' && !ai && layout.over))
+  /** The preview shows what the board has. */
+  const hangs = $derived(tab !== 'art' && empty && !picked || draft === shown)
   async function refresh() {
     const next = await reading(ask)
     // A change in progress brings its own later reading.
     if (open && next && !busy) read = next
   }
   const lengths = [5, 10, 30, 60, 240]
+  const lasts = (minutes: number) => !minutes ? '?' : minutes % 60 ? minutes + ' min' : minutes / 60 + ' h'
   function fill(what: Partial<Form>, of = tab) {
     forms = { ...forms, [of]: { ...forms[of] ?? blank, ...what } }
   }
@@ -92,11 +125,11 @@
     if (!open) return false
     if (outcome.read) read = outcome.read
     busy = ''
-    note = outcome.done ? { text: done, bad: false, tab: origin } : { text: explain(outcome.code, body.op, body.live), bad: true, tab: origin }
+    note = outcome.done ? done ? { text: done, bad: false, tab: origin } : undefined : { text: explain(outcome.code, body.op, body.live), bad: true, tab: origin }
     return outcome.done
   }
 
-  const landed = $derived(read.board.sleeping ? 'Accepted. It shows when the board wakes, if its time has not ended.' : 'The controller is now showing it.')
+  const landed = $derived(read.board.sleeping ? 'Accepted. It shows when the board wakes, if its time has not ended.' : 'It is on the board now.')
 
   function send() {
     const { rev } = read.board
@@ -136,12 +169,27 @@
     // Another item has another name. For the same one, what somebody typed there stays.
     if (was.form.old !== other) forms = { ...forms, [tab]: was.form }
     if (tab === 'art') art = was.art
-    else ({ text, border, every } = was)
+    else {
+      aside()
+      ;({ text, border, every } = was)
+    }
   }
   function wipe() {
     keep(tab)
     if (tab === 'art') art = BLANK
-    else text = ''
+    else {
+      aside()
+      text = ''
+    }
+  }
+  /** Words from a key instead of the keyboard: ready ones, or those of AI to change them. */
+  function put(words: string, edge: string, own?: boolean) {
+    keep('message')
+    aside()
+    note = undefined
+    text = words
+    border = edge
+    if (!own) sample = words
   }
   function write(before: string, after: string) {
     text = before + after
@@ -149,6 +197,7 @@
   }
   /** A live value is deleted whole: without its last bracket its name goes too. */
   function type(next: string) {
+    aside()
     const at = field!.selectionStart
     const name = next.length < text.length && /\[([^[\]\n]+)$/.exec(next.slice(0, at))
     if (name && values.has(name[1])) write(next.slice(0, name.index), next.slice(at))
@@ -191,62 +240,159 @@
     const old = item && change ? { item, category, cells: cells && (item.words ? layoutText(item.words.text, item.words.border, values).frame : frame) } : undefined
     fill({ ...item && { by: item.by, rating: item.rating }, name: old ? old.item.name : '', open: old && {}, old }, next)
     if (!cells) return
-    if (item?.words) ({ text, border } = item.words)
-    else art = frame
+    if (item?.words) {
+      set('message', false)
+      ;({ text, border } = item.words)
+    } else art = frame
     note = { text: item?.live?.note ?? `${change ? '' : 'Copied. '}Undo restores the earlier draft.`, bad: false, tab: next }
     go?.(next)
   }
-  const picture = () => run('Drawing… this can take a minute', { op: 'art', art: read.art?.token ?? null, subject: subject.trim() }, hasArt(read), 'The picture is ready to check.', SLOW)
-  const compose = () => run('Writing… this can take a minute', { op: 'message', rev: read.board.rev }, showsAuto(read, 'ai-message'), landed, SLOW)
+
+  // What AI makes. It never takes the screen away: whoever waits can pick something else, go away or stop it.
+  function set(kind: AiKind, on: boolean) {
+    const was = wishes[kind]
+    // Why there was nothing is said once.
+    if (was) wishes = { ...wishes, [kind]: on || !was.made?.why ? { ...was, on } : undefined }
+  }
+  const aside = () => { if (kind) set(kind, false) }
+  function stop() {
+    ending() // the next key must not take the second tap
+    void ask({ op: 'stop', kind, id: wish!.id }).catch(() => {})
+    wishes = { ...wishes, [kind!]: undefined }
+  }
+  async function make(idea: string) {
+    if (!kind || locked) return
+    if (wish && !wish.made) stop()
+    ending()
+    note = undefined
+    const of = kind
+    // The gateway takes 6 to 32 letters and digits.
+    const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
+    wishes = { ...wishes, [of]: { id, idea, on: true } }
+    try {
+      await ask({ op: 'make', kind: of, idea, id })
+    } catch (error) {
+      // A lost answer says nothing. The readings tell what became of it.
+      if (failure(error) !== 'unconfirmed') return end(of, id, { why: explain(failure(error), 'make') })
+    }
+    await follow(of, id)
+  }
+  const follow = async (of: AiKind, id: string) => end(of, id, await answered(ask, of, id, next => { if (!busy) read = next }, () => open && wishes[of]?.id === id))
+  function end(of: AiKind, id: string, made: BoardMade) {
+    const now = wishes[of]
+    if (open && now?.id === id) wishes = { ...wishes, [of]: { ...now, made } }
+  }
+  for (const of of ['picture', 'message'] as const) {
+    const was = wishes[of]
+    if (was && !was.made) void follow(of, was.id)
+  }
+  const keepIdea = (on: boolean, auto: boolean) => run('Saving…', { op: 'keep', kind, idea: ai!.idea, on, auto },
+    next => keptIdea(next, kind!, ai!.idea)?.[1] === (on ? auto : undefined), '')
+  // A few colors run over the board while AI is at work, two flaps at a time.
+  const RUN = 'gfedcba'.padEnd(BLANK.length)
+  let at = $state.raw(0)
+  const works = $derived(!!ai && !made)
+  $effect(() => {
+    if (!works) return
+    const timer = setInterval(() => at += 1, 500)
+    return () => {
+      clearInterval(timer)
+      at = 0
+    }
+  })
+  // The lists are there at once from the last time, and each session brings them anew.
+  $effect(() => {
+    void first
+    void untrack(() => ask)({ op: 'ideas' }).then(answer => list = had = answer as BoardIdeas, () => {})
+  })
 </script>
 
 {#snippet swatches(value: string, pick: (code: string) => void, blank: string)}
-  <div class="choices">
-    <button type="button" class="chip" aria-pressed={!value.trim()} onclick={() => pick(blank)}>{blank ? 'Erase' : 'None'}</button>
-    {#each SWATCHES as [code, title] (code)}
+  <!-- Nobody can see a black flap on this board, so in Paint it is with the letters. -->
+  <div class={blank ? 'paints' : 'choices'}>
+    {#each blank ? SWATCHES.slice(0, -1) : SWATCHES as [code, title] (code)}
       <button type="button" class="swatch vb" aria-label={title} aria-pressed={value === code} onclick={() => pick(code)}><span data-color={code}></span></button>
+    {/each}
+    <button type="button" class="chip" aria-pressed={!value.trim()} onclick={() => pick(blank)}>{blank ? 'Erase' : 'None'}</button>
+  </div>
+{/snippet}
+
+{#snippet folds(name: string, words: string)}
+  <button type="button" class="chip" aria-expanded={fold === name} onclick={() => fold = fold === name ? '' : name}>{words}</button>
+{/snippet}
+
+{#snippet undoes()}
+  <button type="button" class="chip" disabled={undo?.tab !== tab} onclick={restore}>Undo</button>
+  <button type="button" class="chip" disabled={tab === 'art' ? empty : !text} onclick={wipe}>Clear</button>
+{/snippet}
+
+{#snippet feedback()}
+  <div class="choices told" role="status" data-testid="board-note">
+    {#if busy}<p>{busyTab !== tab ? (titles[busyTab] ?? 'Board') + ': ' : ''}{busy}</p>
+    {:else if visibleNote}<p class:warn={visibleNote.bad} class:tint={!visibleNote.bad} class:state={!visibleNote.bad}>{visibleNote.text}</p>
+      {#if visibleNote.bad}<button type="button" class="chip" disabled={locked} onclick={refresh}>Check again</button>{/if}
+    {:else if offline}<p class="warn">Offline. Changes are paused.</p>
+    {:else if tab !== 'schedule'}
+      <p class="state" class:tint={draft && !hangs}>{works ? kind === 'picture' ? 'AI is drawing' : 'AI is writing' : made?.why ? 'That did not work' : hangs ? 'On the board now' : empty ? 'Paint with your finger' : 'Not on the board yet'}</p>
+      <span class="muted">{works || made?.why ? '' : hangs ? source : made?.from}</span>
+    {/if}
+    {#each ['picture', 'message'] as const as of (of)}
+      {@const other = wishes[of]}
+      {#if other && !(of === kind && other.on) && (!other.made || other.made.frame !== shown)}
+        <button type="button" class="chip" onclick={() => { set(of, true); go?.(of === 'picture' ? 'pic' : of) }}><Icon path={SPARK} />{other.made ? 'See the AI' : 'AI makes a'} {of}</button>
+      {/if}
     {/each}
   </div>
 {/snippet}
 
-{#snippet feedback()}
-  {#if busy || visibleNote || offline}
-    <div class="choices told" role="status" data-testid="board-note">
-      {#if busy}<p>{busyTab !== tab ? (titles[busyTab] ?? 'Board') + ': ' : ''}{busy}</p>
-      {:else if visibleNote}<p class:warn={visibleNote.bad} class:tint={!visibleNote.bad}>{visibleNote.text}</p>
-        {#if visibleNote.bad}<button type="button" class="chip" disabled={locked} onclick={refresh}>Check again</button>{/if}
-      {:else if offline}<p class="warn">Offline. Changes are paused.</p>{/if}
-    </div>
-  {/if}
-{/snippet}
-
 {#snippet composer()}
   {@const saved = tab === 'library' && picked?.live}
-  <section class="card stack compose" data-testid="board-compose">
-    <div class="stack body" data-testid="board-preview">
+  <section class="card stack compose" class:draft={draft && !hangs} data-testid="board-compose">
+    <div class="choices">
+      {@render feedback()}
+      {#if tab !== 'library' && read.can('library')}
+        {#if kind && !empty && made?.frame !== undefined || tab === 'pic' && chosen && !ai}
+          <button type="button" class="chip calm" onclick={() => made?.words ? put(made.words.text, made.words.border, true) : reuse({ frame: draft! }, 'art')}>{made?.words ? 'Change the words' : 'Paint on it'}</button>
+        {/if}
+        <button type="button" class="chip calm" disabled={!ready} aria-expanded={!!form.open} onclick={() => fill({ open: form.open ? undefined : {} })}>Save…</button>
+      {/if}
+    </div>
+    <div class="stack hung" data-testid="board-preview">
       {#if tab === 'art'}
         <BoardDraw frame={art} {color} change={(next, first) => { if (first) keep('art'); art = next }} />
-      {:else if draft}
-        <BoardFrame frame={draft} />
-      {:else if tab === 'library' && !picked}
-        <p class="muted">Choose a saved message or artwork</p>
+      {:else if works}
+        <BoardFrame frame={RUN.slice(-at * 2 % RUN.length) + RUN.slice(0, -at * 2 % RUN.length)}
+          note="{at > 100 ? 'A little longer' : kind === 'picture' ? 'About half a minute' : 'About 15 seconds'}. You can do something else meanwhile." />
+      {:else if made?.why || picked && !draft}
+        <BoardFrame note={made?.why ?? 'Nothing to preview'} />
       {:else}
-        <p class="muted">{tab === 'ai' && read.art ? 'That picture could not be drawn. Try other words.' : 'Nothing to preview'}</p>
+        <BoardFrame frame={empty ? shown : draft!} note={empty ? why : undefined} />
       {/if}
     </div>
     {#if saved}<p class="muted">{saved.note}</p>{/if}
-    <div class="choices" role="group" aria-label="Time on the board" data-testid="board-timing">
-      {#each lengths as value (value)}
-        <button type="button" class="chip" aria-pressed={minutes === value} onclick={() => time = value + ''}>{value < 60 ? value + ' min' : value / 60 + ' h'}</button>
-      {/each}
-      <p class="choices"><input class="time" type="text" inputmode="numeric" maxlength="4" aria-label="Minutes on the board" bind:value={time} /> min</p>
-      {#if !saved}
-        <button type="button" class="chip" role="switch" aria-checked={stay} onclick={() => stay = !stay}>Then stay until replaced</button>
-      {/if}
-    </div>
+    {#if idea}
+      {@const timer = read.autos.find(row => row.auto === (kind === 'picture' ? 'ai-art' : 'ai-message'))}
+      {@const next = (timer?.next ?? 0) * 1000}
+      <div class="choices">
+        <button type="button" class="chip" role="switch" aria-checked={idea[1]} disabled={locked} onclick={() => keepIdea(true, !idea[1])}>Also by itself</button>
+        <p class="muted grow">{!idea[1] ? 'Now and then AI makes a new one and puts it on the board.' : !timer?.on ? 'It waits: AI ' + kind + ' is off in Automations.' : next > now ? 'AI makes its next one ' + boardTime(next, now, offline) : 'AI makes one soon.'}</p>
+      </div>
+    {/if}
+    {#if fold === 'time'}
+      <div class="choices" role="group" aria-label="Time on the board" data-testid="board-timing">
+        {#each lengths as value (value)}
+          <button type="button" class="chip" aria-pressed={minutes === value} onclick={() => time = value + ''}>{lasts(value)}</button>
+        {/each}
+        <p class="choices"><input class="time" type="text" inputmode="numeric" maxlength="4" aria-label="Minutes on the board" bind:value={time} /> min</p>
+        {#if !saved}
+          <button type="button" class="chip" role="switch" aria-checked={stay} onclick={() => stay = !stay}>Then stay until replaced</button>
+        {/if}
+      </div>
+    {/if}
     {#if !minutes}<p class="fail" role="status">Use 1 to 1440 minutes</p>{/if}
     {#if read.board.sleeping}<p class="warn">The board is asleep. It will not change until it wakes.</p>{/if}
-    {#if read.board.manual}<p class="warn">A message sent by hand is showing. Yours keeps its start time, so it can end early.</p>{/if}
+    <!-- Since AppDaemon 1.33.0, which has the AI desk, each message has its whole time. -->
+    {#if read.board.manual && read.ai.off}<p class="warn">A message sent by hand is showing. Yours keeps its start time, so it can end early.</p>{/if}
     {#if form.open}
       <div class="choices">
         {#if mine}
@@ -263,42 +409,43 @@
         <BoardTap text={mine ? 'Change library item' : 'Save to library'} act={save} disabled={locked || !form.name.trim() || mine?.cells !== false && !ready} />
       </div>
     {/if}
-    <div class="stack foot">
-      {@render feedback()}
-      <div class="choices">
-        <BoardTap text="Send to board" main act={send} disabled={locked || !ready} />
-        {#if tab !== 'library' && read.can('library')}
-          <button type="button" class="chip" disabled={!ready} aria-expanded={!!form.open} onclick={() => fill({ open: form.open ? undefined : {} })}>Save…</button>
-        {/if}
-        {#if tab === 'ai' && read.art}
-          {@const { token, frame } = read.art}
-          {#if frame}<button type="button" class="chip" onclick={() => reuse({ frame }, 'art')}>Copy to Artwork</button>{/if}
-          <BoardTap text="Discard" confirm="Discard it?" disabled={locked || !read.can('art')} act={() => run('Discarding…', { op: 'art_clear', art: token }, artCleared, 'Discarded.')} />
-        {/if}
-      </div>
+    <div class="choices foot">
+      <button type="button" class="chip" aria-expanded={fold === 'time'} aria-label="Time on the board: {lasts(minutes)}" onclick={() => fold = fold === 'time' ? '' : 'time'}><Icon name="timers" />{lasts(minutes)}{stay && !saved ? ' +' : ''}</button>
+      {#if works}<BoardTap text="Stop" act={stop} />
+      {:else if made && !made.over}<BoardTap text={made.why ? 'Try again' : 'Another one'} disabled={locked} act={() => make(ai!.idea)} />{/if}
+      {#if made?.frame}<button type="button" class="chip" aria-pressed={!!idea} disabled={locked} onclick={() => keepIdea(!idea, false)}><Icon name="heart" />{idea ? 'Idea saved' : 'Save idea'}</button>{/if}
+      <BoardTap text="Send to board" main act={send} disabled={locked || !ready} />
     </div>
   </section>
 {/snippet}
 
+{#snippet ideas(of: AiKind)}
+  {#each [...Object.keys(read.ai[of]?.kept ?? {}).map(text => [text, SPARK]), ...list?.ideas[of] ?? []] as [text, path] (text)}
+    <button type="button" class="tile" aria-pressed={ai?.idea === text} disabled={locked} onclick={() => make(text)}><Icon {path} />{text}</button>
+  {/each}
+{/snippet}
+
 <!-- Words, a drawing and a form need no typing: they can be copied, put in by a button or tapped. -->
-<div class="studio" hidden={!tab} data-testid="board-studio" data-unsaved={text || art.trim() || Object.values(forms).some(form => form.open) ? '' : undefined}>
+<div class="studio" hidden={!tab} data-testid="board-studio" data-unsaved={text && text !== sample || art.trim() || Object.values(forms).some(form => form.open) ? '' : undefined}>
   {#if tab === 'schedule'}
     <BoardSchedule {read} {now} {locked} {run} />
     {@render feedback()}
   {:else}
     {@render composer()}
     <section class="card stack side">
-      {#if tab === 'message' || tab === 'art'}
-        <div class="choices">
-          <button type="button" class="chip" disabled={undo?.tab !== tab} onclick={restore}>Undo</button>
-          <button type="button" class="chip" disabled={empty} onclick={wipe}>Clear</button>
-          {#if tab === 'message'}<button type="button" class="chip" aria-expanded={!!rows} onclick={() => rows ? rows = undefined : choose('')}>Live value</button>{/if}
-        </div>
-      {/if}
       {#if tab === 'message'}
-        <textarea rows={rows ? 2 : 5} maxlength={MAX_TEXT} placeholder="Type a message" aria-label="Message" data-testid="board-text" bind:this={field} bind:value={() => text, type}></textarea>
-        {#if layout.over}<p class="fail" role="status">Lines that do not fit: {layout.over}</p>{/if}
-        {#if layout.missing.length}<p class="warn" role="status">Not on the board, left blank: {layout.missing.join(' ')}</p>{/if}
+        {@const wanted = text.trim().replace(/\s+/g, ' ')}
+        <div class="ask">
+          <textarea rows="2" maxlength={MAX_TEXT} placeholder={read.ai.off ? 'Type your words' : 'Type your words, or an idea for AI'} aria-label="Message" data-testid="board-text" bind:this={field} bind:value={() => text, type}></textarea>
+          {#if !read.ai.off}<BoardTap path={SPARK} text="AI, write this" disabled={locked || !wanted || wanted.length > 120} act={() => make(wanted)} />{/if}
+        </div>
+        <div class="choices calmer">
+          {@render folds('border', 'Border')}
+          <button type="button" class="chip" aria-expanded={!!rows} onclick={() => rows ? rows = undefined : choose('')}>Live value</button>
+          {@render undoes()}
+        </div>
+        {#if layout.over && !ai}<p class="fail" role="status">Lines that do not fit: {layout.over}</p>{/if}
+        {#if layout.missing.length && !ai}<p class="warn" role="status">Not on the board, left blank: {layout.missing.join(' ')}</p>{/if}
         {#if live}
           <p class="choices">New values every <input class="time" type="text" inputmode="numeric" maxlength="2" aria-label="Minutes between new values" value={every} onchange={pace} /> min <span class="muted">Empty: only when it is sent</span></p>
         {/if}
@@ -306,29 +453,42 @@
           <div class="keys rows" data-testid="board-readings">
             {#each rows as [key, name, value] (key)}<button type="button" onclick={() => choose(key)}>{name}<span>{value}</span></button>{/each}
           </div>
+        {/if}
+        {#if fold === 'border'}{@render swatches(border, code => border = code, '')}{/if}
+        <div class="tiles">
+          {#each list?.words as [name, words, edge, path] (name)}
+            <button type="button" class="tile" aria-pressed={!ai && text === words} onclick={() => put(words, edge)}><span class="vb" data-edge={edge}><Icon {path} /></span>{name}</button>
+          {/each}
+        </div>
+        {#if read.ai.off}<p class="muted">{read.ai.off}</p>
         {:else}
-          <p class="muted">Border</p>
-          {@render swatches(border, code => border = code, '')}
+          <h2>AI writes a new one each time</h2>
+          <div class="tiles">{@render ideas('message')}</div>
         {/if}
       {:else if tab === 'art'}
         {@render swatches(color, code => color = code, ' ')}
-        <div class="keys" role="group" aria-label="Characters">
-          {#each CHARACTERS as key (key)}
-            <button type="button" class="chip" aria-pressed={color === key} onclick={() => color = key}>{key}</button>
+        <div class="choices">{@render undoes()}{@render folds('keys', 'Letters and black')}</div>
+        {#if fold === 'keys'}
+          <div class="keys" role="group" aria-label="Characters">
+            {#each 'h' + CHARACTERS as key (key)}
+              <button type="button" class="chip" aria-pressed={color === key} aria-label={key === 'h' ? 'Black' : undefined} onclick={() => color = key}>{key === 'h' ? '■' : key}</button>
+            {/each}
+          </div>
+        {/if}
+      {:else if tab === 'pic'}
+        {#if read.ai.off}<p class="muted">{read.ai.off}</p>
+        {:else}
+          <div class="ask">
+            <input type="text" maxlength="120" placeholder="What should AI draw?" aria-label="Picture subject" bind:value={subject} />
+            <BoardTap path={SPARK} text="Draw it" disabled={locked || !subject.trim()} act={() => make(subject.trim())} />
+          </div>
+        {/if}
+        <div class="tiles pics">
+          {#if !read.ai.off}{@render ideas('picture')}{/if}
+          {#each list?.pictures as [name, frame, image] (name)}
+            <button type="button" class="tile" aria-pressed={!ai && chosen === frame} onclick={() => { aside(); note = undefined; chosen = frame }}><img src={image} alt="" />{name}</button>
           {/each}
         </div>
-      {:else if tab === 'ai'}
-        {#if read.can('art')}
-          <h2>Picture</h2>
-          <input type="text" maxlength="120" placeholder="What should it show?" aria-label="Picture subject" bind:value={subject} />
-          <BoardTap text={read.art ? 'Make another picture' : 'Make a picture'} disabled={locked || !subject.trim()} act={picture} />
-          <p class="muted">Nothing goes to the board until you send it.</p>
-        {/if}
-        {#if read.can('message')}
-          <h2>Message</h2>
-          <BoardTap text="Write and show a message" confirm="Replace the board now?" disabled={locked} act={compose} />
-          <p class="muted">There is no preview. It goes straight to the board.</p>
-        {/if}
       {:else if tab === 'library'}
         <BoardLibrary {ask} {read} {locked} {picked} {run} {pick} reuse={(item, category, change) => reuse(item, category, item, change)} />
       {/if}
@@ -337,15 +497,15 @@
 </div>
 
 <style>
-  /* Text, chips and notices are styled once for the whole popup, in BoardDetail. */
-  .studio { flex: 1; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1.45fr) minmax(340px, 1fr); gap: 8px var(--gap); min-height: 0; }
+  /* Text, chips, the frame of the board and notices are styled once for the whole popup, in BoardDetail. */
+  .studio { flex: 1; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1.3fr) minmax(340px, 1fr); gap: 8px var(--gap); min-height: 0; }
   .studio[hidden] { display: none; }
   .studio > :global(.card) { overflow-y: auto; touch-action: pan-y; }
   .studio > :global(.card > *) { flex: none; }
   .studio :global(:is(input, select)), textarea { width: 100%; min-height: 48px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--control); background: var(--canvas); color: var(--ink); font: 400 17px/24px var(--font); }
-  .compose > .body { flex: 1 1 0; min-height: 120px; display: grid; place-items: center; container-type: size; }
-  /* Fit the portrait tiles to the available preview height; controls keep their full touch size. */
-  .body > :global(:is(.vb, .draw)) { width: min(100%, 100cqh * 2.1346); }
+  .compose > .hung { flex: 1 1 0; min-height: 120px; }
+  /* What is not on the board yet has a mark of its own around it. */
+  .draft > .hung > :global(*) { outline: 3px dashed var(--primary); outline-offset: 12px; }
   input.time { width: 76px; }
   .choices > .grow { flex-basis: 200px; }
   .keys { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--key, 48px), 1fr)); gap: 4px; }
@@ -356,15 +516,32 @@
     border: 1px solid var(--line); border-radius: var(--control); background: var(--canvas); }
   .swatch > span { width: 100%; height: 100%; margin: 0; transform: none; border-radius: 6px; }
   .swatch[aria-pressed='true'] { outline: 3px solid var(--primary); outline-offset: -3px; }
+  .paints { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .paints > * { width: auto; height: var(--big, 120px); }
   textarea { resize: none; }
-  .told { grid-column: 1 / -1; }
-  .foot { gap: inherit; }
+  .told { flex: 1; }
+  .studio .state { font: 600 var(--say, 20px)/1.2 var(--font); }
+  .ask { display: flex; gap: 8px; }
+  .ask > :global(.chip) { flex: none; height: auto; background: var(--selected); color: var(--on-selected); }
+  .studio .calm, .calmer > :global(.chip:not([aria-expanded='true'])) { background: none; }
+  .foot > :global(.chip) { min-height: var(--send, 60px); }
+  .foot > :global(.primary) { flex: 1; font-size: 1.3em; }
+  .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .tile { display: flex; align-items: center; gap: 9px; min-height: var(--tile, 60px); padding: 6px 8px; border-radius: var(--control); background: var(--high); text-align: left; font: 500 var(--name, 16px)/1.2 var(--font); }
+  .tile :global(svg) { flex: none; width: var(--sign, 28px); height: var(--sign, 28px); }
+  .tile > span { display: contents; }
+  .pics > * { flex-direction: column; justify-content: center; gap: 5px; text-align: center; }
+  img { width: 100%; border-radius: 5px; }
+  @media (min-height: 900px) {
+    .studio { --big: 190px; --say: 34px; --send: 84px; --tile: 104px; --name: 23px; --sign: 46px; grid-template-columns: 1fr 1fr; }
+    .foot > :global(.chip), .ask > :global(.chip), .ask > * { font-size: 22px; line-height: 30px; }
+    .tiles, .paints { gap: 12px; }
+  }
   /* The form of a saved item just fits a low screen. What makes it taller scrolls, and the keys stay where they are. */
   @media (min-width: 861px) and (max-height: 800px) {
     .compose { scroll-padding-bottom: 90px; }
-    .compose > .body { min-height: 100px; }
-    .foot { flex-flow: row wrap-reverse; align-items: center; position: sticky; bottom: -14px; margin: -8px 0 -14px; padding: 8px 0 14px; background: var(--surface); }
-    .foot > .told { order: 1; flex: 1 1 300px; }
+    .compose > .hung { min-height: 100px; }
+    .foot { position: sticky; bottom: -14px; margin: -8px 0 -14px; padding: 8px 0 14px; background: var(--surface); }
   }
-  @media (max-width: 860px) { .studio { grid-template: auto / 1fr; overflow-y: auto; } .studio > :global(.card), .compose > .body { flex: none; overflow: visible; } .compose > .body { container-type: normal; } .body > :global(:is(.vb, .draw)) { width: 100%; } }
+  @media (max-width: 860px) { .studio { grid-template: auto / 1fr; overflow-y: auto; } .studio > :global(.card), .compose > .hung { flex: none; overflow: visible; } .compose > .hung { container-type: normal; } .hung > :global(*) { width: calc(100% - 20px); } }
 </style>

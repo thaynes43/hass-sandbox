@@ -77,7 +77,7 @@ _IDEAS = {
         ("A joke", _LAUGH), ("A riddle", _ASK), ("A fun fact", _BULB),
         ("A movie quote", _FILM), ("Kind words", _HUG), ("A tiny poem", _PEN),
     ],
-    "picture": [("A surprise", _GIFT)],
+    "picture": [("AI surprise", _GIFT)],
 }
 
 

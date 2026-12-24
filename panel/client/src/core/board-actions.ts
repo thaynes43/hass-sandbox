@@ -14,9 +14,21 @@ export interface BoardRead {
   board: { rev: string; source: string; frame: string | null; sleeping: boolean; manual: boolean }
   library: { message: number; art: number } | null
   creators: string[]
-  art: { token: string; subject: string; frame: string | null } | null
+  /** The AI desk by kind, or `off`: the sentence that says why there is none. */
+  ai: { picture?: BoardDesk; message?: BoardDesk; off?: string }
   autos: BoardAuto[]
   can: (grant: string) => boolean
+}
+export type AiKind = 'picture' | 'message'
+/** `kept` are the saved ideas, and whether AI also uses each one by itself. */
+export interface BoardDesk { asked: (BoardMade & { id: string; busy: boolean })[]; kept: Record<string, boolean> }
+/** What AI made: cells to look at, or `why` there are none. After an `over` another try today ends the same way. */
+export interface BoardMade { frame?: string; words?: BoardWords; from?: string; why?: string; over?: boolean }
+/** The ready drawings, the ready words and the ideas for AI. The outlines and small pictures come drawn. */
+export interface BoardIdeas {
+  pictures: [name: string, frame: string, image: string][]
+  words: [name: string, text: string, border: string, path: string][]
+  ideas: Record<AiKind, [idea: string, path: string][]>
 }
 export type BoardKind = 'message' | 'art'
 /** `note` is its creator, age and rating in words. */
@@ -95,8 +107,9 @@ export const showsSent = ({ board: before }: BoardRead, frame?: string): Seen =>
     && (!before.manual || board.rev !== before.rev && board.sleeping === before.sleeping)
 export const showsAuto = (before: BoardRead, auto: string): Seen =>
   ({ board }) => board.source === auto && (before.board.source !== auto || board.frame !== before.board.frame)
-export const hasArt = (before: BoardRead): Seen => ({ art }) => !!art && art.token !== before.art?.token
-export const artCleared: Seen = read => read.can('art') && !read.art
+/** A saved idea and whether it also runs by itself. The app does not look at capitals either. */
+export const keptIdea = ({ ai }: BoardRead, kind: AiKind, idea: string) =>
+  Object.entries(ai[kind]?.kept ?? {}).find(([text]) => text.toLowerCase() === idea.toLowerCase())
 export const isSet = (auto: string, settings: Record<string, Setting>, on?: boolean): Seen => ({ autos }) => {
   const now = autos.find(row => row.auto === auto)
   return !!now && (on === undefined || now.on === on) && Object.entries(settings).every(([key, value]) => key in now.settings && same(value, now.settings[key]))
@@ -108,6 +121,7 @@ export const inLibrary = (ask: Ask, { name, by, rating }: Pick<BoardItem, 'name'
 
 /** Seconds before each reading that follows a write. */
 export const QUICK = [1, 1, 2, 3, 4]
+/** The same for AI. The app gives up after 70 seconds and the controller after 80. */
 export const SLOW = [2, ...Array<number>(28).fill(3)]
 const second = () => new Promise<void>(resolve => setTimeout(resolve, 1000))
 
@@ -137,6 +151,25 @@ export async function settle(ask: Ask, body: Model, seen: (read: BoardRead) => b
   return { done: false, code: 'unconfirmed', read }
 }
 
+/**
+ * What became of request `id` to AI. Its state is in every reading, so this only reads, and whoever comes back goes on
+ * with it. A request that never appears was lost on its way.
+ */
+export async function answered(ask: Ask, kind: AiKind, id: string, look: (read: BoardRead) => void, alive: () => boolean,
+  tick = second): Promise<BoardMade> {
+  for (const [at, wait] of SLOW.entries()) {
+    for (let left = wait; left > 0 && alive(); left -= 1) await tick()
+    if (!alive()) break
+    const read = await reading(ask)
+    if (!read) continue
+    look(read)
+    const made = read.ai[kind]?.asked.find(row => row.id === id)
+    if (made ? !made.busy : at > 3) return made ?? LOST
+  }
+  return LOST
+}
+const LOST = { why: 'AI did not answer. Try again.' }
+
 export async function reading(ask: Ask) {
   try {
     return readBoard(await ask({ op: 'read' }))
@@ -157,6 +190,7 @@ const PLAIN = new Map([
   ['conflict', 'This changed since you opened it. Check it and try again.'],
   ['busy', 'Busy. Try again.'],
   ['rejected', 'The board did not accept that.'],
+  ['unavailable make', 'AI is not there right now. Try again later.'],
   ['unavailable live', 'The board or a live value is not reporting. Try again later, or take the value out.'],
   ['unavailable', 'The board controller is unavailable.'],
 ])

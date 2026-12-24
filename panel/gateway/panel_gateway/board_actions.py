@@ -13,7 +13,8 @@ reading it was decided on: the board (``rev``), a library item (``item``), an au
 Several facts about the deployed apps shape this:
 
 * The controller stamps every manual frame with one source, and a manual frame that
-  replaces another keeps the first one's start time. ``board.manual`` warns the screen.
+  replaces another keeps the first one's start time, unless it says ``own_time``. AppDaemon
+  before 1.33.0 does not know that word, so there ``board.manual`` warns the screen.
 * While the board sleeps the controller accepts frames but writes none of them.
 * ``preview_automation`` and ``generate_ai_message`` put a frame on the real board. Only
   ``generate_art`` makes a preview.
@@ -774,14 +775,14 @@ def _write(ctx: CardContext, op: str, body: Mapping[str, Any], live: _Live | Non
             raise ValueError("rejected")
         _expect(body["rev"], board.rev)
         # Without live values the board shows exactly the cells that were previewed.
-        return "push_frame", {"frame": _grid(frame), "ttl_minutes": minutes, "should_expire": not stay, **filled}
+        return "push_frame", {"frame": _grid(frame), "ttl_minutes": minutes, "should_expire": not stay, "own_time": True, **filled}
     if op == "send_saved":
         minutes = _minutes(body["minutes"])
         item = _find(_library(published), body["item"])
         _expect(body["rev"], board.rev)
         if item.frame in (None, BLANK) and not item.live:
             raise ValueError("rejected")
-        return "push_library_frame", {"frame_id": item.id, "ttl_minutes": minutes}
+        return "push_library_frame", {"frame_id": item.id, "ttl_minutes": minutes, "own_time": True}
     if op == "save":
         frame, category, rating = _frame(body["frame"]), body["category"], _whole(body["rating"], 0, 5)
         if category not in ("message", "art") or rating is None:
