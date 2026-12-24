@@ -4,12 +4,13 @@
   import RoomBank from '../src/views/RoomBank.svelte'
   import DeviceDetail from '../src/views/DeviceDetail.svelte'
   import { planRoom } from '../src/core/room-plan.ts'
+  import { tall } from '../src/core/device-keys.ts'
   import type { DeviceControls } from '../src/core/device-controls.ts'
   import type { Entry } from '../src/core/view-model.ts'
 
   let { entries, controls }: { entries: readonly Entry[]; controls: DeviceControls } = $props()
   const section = $derived({ id: 'overview', label: 'Lights and fans', entries })
-  const plan = $derived(planRoom('kitchen-dining', [section], 500, () => false))
+  const plan = $derived(planRoom('kitchen-dining', [section], 500, tall))
   const focused = $derived(entries.find(e => e.key === $detail?.key))
 </script>
 

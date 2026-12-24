@@ -74,6 +74,10 @@ class ServiceCall:
     def service_data(self) -> dict[str, float] | None:
         return None if self.volume_level is None else {"volume_level": self.volume_level}
 
+    def data_for(self, _reported: Mapping[str, object]) -> dict[str, Any] | None:
+        """The payload, given what HA reports of the target as the call goes out."""
+        return self.service_data()
+
 
 @dataclass(frozen=True)
 class ActionSpec:
