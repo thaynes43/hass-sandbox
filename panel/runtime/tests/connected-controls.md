@@ -81,3 +81,19 @@ deadlines, and no screenshot or full HTML is emitted.
 display admission. It clears an inherited `PANEL_CONTROLS_FILE` before making its
 own temporary opt-in, so a private file cannot alter the read-only regressions.
 The synthetic User-Agent identity selector exists only in this test ingress.
+
+## Every sheet, and what is chosen in it already
+
+`sheet-input.cjs` runs like the test above, with the same variables. It opens every
+sheet and its parts on a control display with made-up answers, in two passes side by
+side. A name runs one alone:
+
+- `events` makes each kind of event that the controls of a sheet wait for.
+- `chosen` (`chosen-again.cjs`) taps every key that is chosen already, once and then
+  twice in a row, and goes through the others of its choice with two quick taps. It
+  finds them by `aria-pressed`, `aria-selected`, `aria-checked` and `aria-current`, so
+  a new key needs no line there. Nothing may load for ever, change or be sent. A
+  switch may send one command. It then goes through Today, Previous and Next, opens
+  each sheet with two taps, and ends Arrange and the room editor with two.
+
+A new card on Home needs its line in `sheets`; without one the test fails.

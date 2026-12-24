@@ -253,6 +253,28 @@ test('a level set by someone else while waiting is not sent again', async () => 
   assert.deepEqual([view(sheet).pending, view(sheet).note], [undefined, ''])
 })
 
+test('the chosen speaker tapped again keeps what it was asked for, and still ends a question', async () => {
+  const { sheet, change, pass, writes } = setup()
+  await sheet.read()
+  await sheet.act(view(sheet).current!, 'volume', 29)
+  const waiting = view(sheet).current!
+  sheet.select(first.id)
+  sheet.select(first.id)
+  assert.deepEqual([view(sheet).pending, view(sheet).wanted], ['volume', 29], 'the slider does not jump back')
+  await sheet.act(waiting, 'next')
+  await sheet.act(view(sheet).current!, 'off')
+  assert.equal(view(sheet).confirming, true)
+  sheet.select(first.id)
+  assert.deepEqual([view(sheet).confirming, view(sheet).pending], [false, 'volume'])
+  change({ percent: 29 })
+  await pass(1000)
+  assert.deepEqual([view(sheet).pending, view(sheet).wanted, view(sheet).note], [undefined, undefined, ''], 'the report still ends the wait')
+  await sheet.act(view(sheet).current!, 'volume', 40)
+  sheet.select(second.id)
+  assert.deepEqual([view(sheet).current?.id, view(sheet).pending, view(sheet).wanted], [second.id, undefined, undefined], 'another speaker was asked for nothing')
+  assert.equal(writes().length, 2)
+})
+
 test('confirmation is limited to the same player and revision within ten seconds', async () => {
   const { sheet, input, writes } = setup()
   await sheet.read()

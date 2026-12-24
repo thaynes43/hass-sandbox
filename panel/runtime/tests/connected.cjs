@@ -195,6 +195,7 @@ async function checkToken({ origin, activation, slugs, ctx, page, id, home, audi
   assert.equal(sockets.length, 2)
   // Theme can now only open from outside a room. Keep denial visible
   // above the picker and verify data release before dismissing it.
+  await delay(350) // Theme comes back where Done was, and a second tap there counts for nothing for this long.
   await id('theme-open').tap()
   await id('theme-close').waitFor()
   await ctx.clearCookies()

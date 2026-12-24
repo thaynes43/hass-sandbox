@@ -203,8 +203,10 @@ export function musicSheet(
     const player = model.get().players.find(p => p.id === id)
     if (!live() || model.get().sending || !player) return
     confirmUntil = 0
-    // Even selecting the same player releases any older gesture.
-    settle({ current: { ...player }, confirming: false })
+    // Even selecting the same player releases any older gesture. What that one was asked for still stands.
+    const next = { current: { ...player }, confirming: false }
+    if (id === model.get().current?.id) model.set({ ...model.get(), ...next })
+    else settle(next)
   }
 
   /** Waits for a reading under way, but only while the press is young enough to be sent. */
