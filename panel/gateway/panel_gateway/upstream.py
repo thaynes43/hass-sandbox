@@ -12,6 +12,7 @@ from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from ipaddress import IPv4Address
 from typing import Any, NamedTuple, Protocol
 
 from panel_gateway.art_reference import COVER_KEYS, IDLE_URL_KEY, idle_art, player_cover
@@ -19,6 +20,8 @@ from panel_gateway.board_frame import board_frame
 from panel_gateway.board_status import BOARD_FIELDS, board_field
 from panel_gateway.checker_rows import ATTRIBUTE as _CHECKER_KEY
 from panel_gateway.checker_rows import compact_checkers
+from panel_gateway.climate_facts import LISTS as CLIMATE_LISTS
+from panel_gateway.climate_facts import words as climate_words
 from panel_gateway.clock import Clock, wait_for
 from panel_gateway.config import Limits
 from panel_gateway.countdown_rows import compact_countdown, compact_countdowns
@@ -107,6 +110,8 @@ def upstream_value(key: str, raw: object, updated: object = None) -> object:
         return ",".join(raw) if isinstance(raw, list) and all(isinstance(m, str) and len(m) < 16 for m in raw[:12]) and len(raw) <= 12 else None
     if key in NAME_LISTS:
         return name_list(raw)
+    if key in CLIMATE_LISTS:
+        return climate_words(raw)
     if key == "categories":
         # Cache only plain display rows and, server-only, each row's poster path in its
         # exact published shape. No artwork field ever enters the view model.
@@ -265,6 +270,7 @@ class Upstream:
         unknown_calls: frozenset[ServiceCall] = frozenset(),
         photo_settings: bool = False,
         optional_entities: frozenset[str] = frozenset(),
+        tracker: str | None = None,
     ) -> None:
         self._transport = transport
         self._url = url
@@ -350,6 +356,9 @@ class Upstream:
         self._optional_sub: tuple[int, frozenset[str]] | None = None
         self._optional_refused: frozenset[str] = frozenset()
         self.optional: dict[str, Reading] = {}
+        # The display that this device tracker follows. Its last known address stands until HA reports another.
+        self._tracker = tracker
+        self.address: str | None = None
 
     def configure_card_fields(self, fields: Mapping[str, frozenset[str]]) -> None:
         """Opt in only already mapped entities. This never changes subscription scope."""
@@ -401,6 +410,8 @@ class Upstream:
         Forecast demand may further restrict the configured forecast entities in scope.
         """
         self._optional_desired = optional & self._optional_entities
+        if self._tracker is not None and entities:
+            self._optional_desired |= {self._tracker}
         self.desired = entities & self.entity_ids
         forecasts = self._forecast_entities & self.desired
         if forecast_demand is not None:
@@ -1087,6 +1098,9 @@ class Upstream:
             for eid, data in rows.items() if isinstance(rows, dict) else ():
                 if part == "c" and isinstance(data, dict):
                     data = data.get("+")
+                if eid == self._tracker:
+                    self._locate(data)
+                    continue
                 if eid not in entities or not isinstance(data, dict) or "s" not in data:
                     continue
                 state, prior = data["s"], self.optional.get(eid)
@@ -1099,6 +1113,14 @@ class Upstream:
             if isinstance(eid, str):
                 self.optional.pop(eid, None)
         self._notify()
+
+    def _locate(self, data: object) -> None:
+        """Keep the tracked display's address, and nothing else that the tracker says."""
+        attributes = data.get("a") if isinstance(data, dict) else None
+        ip = attributes.get("ip") if isinstance(attributes, dict) else None
+        with contextlib.suppress(ValueError):
+            if isinstance(ip, str):
+                self.address = str(IPv4Address(ip))
 
     def _forecast_message(self, sub_id: int, msg: dict[str, Any]) -> None:
         """Apply a forecast subscription's result or event; never touches entity state."""

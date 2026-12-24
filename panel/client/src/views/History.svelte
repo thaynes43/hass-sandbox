@@ -49,6 +49,8 @@
     clearTimeout(rest)
     rest = setTimeout(() => { touched = -1 }, 8000)
   }
+  // Of a thermostat a display that only looks gets the temperature alone. An empty bar would say that it rested all day.
+  const barred = $derived(told && (entry.kind !== 'climate' || !!picture?.bars?.length || 'grants' in $live && !!$live.grants?.length))
   const reading = $derived(touched < 0 ? undefined : picture?.points?.find(([end]) => touched < end)?.[1])
 </script>
 
@@ -68,12 +70,12 @@
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="field" data-sheet-no-drag onpointerdown={touch} onpointermove={touch}>
           {#if picture?.line || few && (!told || entry.kind === 'climate')}{@render drawing()}{/if}
-          {#if told && (few || picture?.bars?.length)}<div class="bar">{#each picture?.bars as [left, width, fill, word, ink], at (at)}<span style:left="{left}%" style:width="{width}%" style:background="{fill}" style:color="{ink}">{word}</span>{/each}</div>{/if}
+          {#if barred && (few || picture?.bars?.length)}<div class="bar">{#each picture?.bars as [left, width, fill, word, ink], at (at)}<span style:left="{left}%" style:width="{width}%" style:background="{fill}" style:color="{ink}">{word}</span>{/each}</div>{/if}
           {#each picture?.marks as [place, hour] (place)}<span class="mark" style:left="{place}%">{hour}</span>{/each}
           {#if reading}<span class="finger" style:left="{touched}%"></span>{/if}
         </div>
       {/if}
-      {#if told}
+      {#if barred}
         <div class="log" class:few>
           {#each picture?.rows?.slice(0, count) as [fill, word, when], at (at)}
             <p class="row">{#if word[131]}<BoardFrame frame={word} />{:else}{#if fill}<span class="dot" style:background="{fill}"></span>{/if}<span class="grow">{word}</span>{/if}{when}</p>

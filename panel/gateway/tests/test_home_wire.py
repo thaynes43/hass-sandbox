@@ -19,6 +19,7 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 from panel_gateway.board_shown import SHOWN
+from panel_gateway.climate_facts import FLOORS
 from panel_gateway.connected import (
     _FRONT_YARD_POSITIONS,
     _ROOM_CARDS,
@@ -216,6 +217,36 @@ def _school(row: dict[str, Any]) -> None:
             assert all(type(icon) is str and len(icon) <= 24 for icon in line["icons"])
 
 
+_CHOICES = {"mode": "Mode", "preset": "Preset", "fan": "Fan"}
+
+
+def _climate(row: dict[str, Any]) -> None:
+    """What a thermostat offers, in the order and words its sheet shows, and the readings below it."""
+    details = row.get("details", {})
+    assert set(details) <= {"keys", "target", "rows"} and all(details.values()) and (row["state"] is not None or not details)
+    ops = [group["op"] for group in details.get("keys", ())]
+    assert ops == [op for op in _CHOICES if op in ops]
+    for group in details.get("keys", ()):
+        assert set(group) == {"op", "name", "now", "all"} and group["name"] == _CHOICES[group["op"]]
+        names = [name for name, _ in group["all"]]
+        assert 2 <= len(names) == len(set(names)) <= 24
+        assert all(re.fullmatch(r"[a-z][a-z0-9_]{0,31}", name, re.ASCII) for name in (*names, group["now"] or "none"))
+        for _, label in group["all"]:
+            _plain(label, 40)
+    if (target := details.get("target")) is not None:
+        assert set(target) == {"min", "max", "step", "one", "two"} and target["step"] in (0.5, 1)
+        assert -1000 <= target["min"] < target["max"] <= 1000
+        assert all(target[end] % target["step"] == 0 for end in ("min", "max"))
+        assert {type(target["one"]), type(target["two"])} == {bool} and (target["one"] or target["two"])
+    assert len(details.get("rows", ())) <= 7
+    for name, value in details.get("rows", ()):
+        _plain(name, 40)
+        _plain(value, 2000)
+    members = row.get("members", [])
+    assert len(set(members)) == len(members) <= 6
+    assert all(re.fullmatch(r"[a-z][a-z0-9_]{0,39}", key, re.ASCII) for key in members)
+
+
 # Where a field may stand. A field that is not listed is unknown here, so a new one needs its rule first.
 _ANYWHERE = {"label", "group", "kind", "state", "attributes", "unknown"}
 _HOME_FIELDS: dict[str, set[str]] = {
@@ -233,11 +264,12 @@ _HOME_FIELDS: dict[str, set[str]] = {
     "movies": {"movieRows", "movieCategories"},
     "photos": {"photoFilter", "photoRevision", "photoRail", "lastFetch", "nextFetch", "lastFetchCount"},
     "health": {"healthReport"},
+    "climate": {"details", "members"},
 }
-_PUBLISHERS = {"weather": "weather", "music": "media_player", "cameras": "camera", "locks": "lock"}  # All others are sensors.
+_PUBLISHERS = {"weather": "weather", "music": "media_player", "cameras": "camera", "locks": "lock", "climate": "climate"}  # All others are sensors.
 _ROOM_FIELDS = {
     "glance", "glanceLabel", "glanceOrder", "glanceText", "icon", "iconSwitch", "details", "roomSection", "roomOrder",
-    "yard", "shade", "shadeOrder", "shadeAction", "pending", "past", "power",
+    "yard", "shade", "shadeOrder", "shadeAction", "pending", "past", "power", "members",
 }
 _FLAGS = ("unknown", "night", "muted", "notificationPaused", "expectUnlocked", "garageCamera", "iconSwitch")
 
@@ -269,10 +301,10 @@ def check_row(view: str, key: str, row: Any) -> None:
         assert type(attributes["humidity"]) in (int, float) and 0 <= attributes["humidity"] <= 100
 
     # What a row carries besides its reading comes from its own publisher, and never stands beside a missing reading.
-    # A day off is the exception: the school listings stay, without a summary of their own.
+    # A day off is the exception: the school listings stay, without a summary of their own. The rest names only a place.
     if own := (set(row) & _HOME_FIELDS.get(group, set())) - {"past"} if home and group not in ("timers", "health") else set():
         assert kind == _PUBLISHERS.get(group, "sensor")
-        assert state is not None or group in ("lunch", "schedule") or own <= {"expectUnlocked", "garageCamera", "cameraName"}
+        assert state is not None or group in ("lunch", "schedule") or own <= {"expectUnlocked", "garageCamera", "cameraName", "members"}
     if "forecast" in row:
         _forecast(row["forecast"])
     if "more" in row:
@@ -298,6 +330,9 @@ def check_row(view: str, key: str, row: Any) -> None:
     assert "pending" not in row or (
         kind == "lock" and row["pending"] in ("locking", "unlocking", "error") and state in ("locked", "unlocked"))
     assert "timerSlot" not in row or (row["timerSlot"] in (1, 2, 3) and kind in ("timer", "input_boolean"))
+    if kind == "climate":
+        _climate(row)
+    assert "members" not in row or kind == "climate"
     assert "healthReport" not in row or (kind in ("checker", "dependency") and type(row["healthReport"]) is dict)
     # Whose past the display may ask for. This house's displays only look: they get measured values alone, and no power.
     if "past" in row:
@@ -320,6 +355,7 @@ def check_model(view: str, model: dict[str, Any]) -> None:
             assert view != "home" and len(set(row)) == len(row) and set(row) <= {1, 2, 3}
         else:
             check_row(view, key, row)
+            assert all(model[member]["kind"] in ("sensor", "binary_sensor") for member in row.get("members", ()))
 
 
 # --- hostile states and publications ----------------------------------------------------
@@ -332,6 +368,7 @@ _SPEAKER, _DOOR, _CAMERA = "media_player.synthetic", "cover.synthetic_garage", "
 _LOCKS = {f"lock.{name}": f"input_select.{helper}_lock_pending" for name, helper in (
     ("front_door_lock", "front_door"), ("side_door_lock", "side_door"), ("bulkhead_lock", "bulkhead"), ("mudroom_door_lock", "mudroom"))}
 _TIMERS = [(f"timer.kitchen_timer_{n}", f"input_text.kitchen_timer_{n}_name", f"input_boolean.kitchen_timer_{n}_ringing") for n in (1, 2, 3)]
+_CLIMATE = "climate.first_floor_ecobee"
 _ALL = sorted(ATTRIBUTE_KEYS)
 _DOMAINS = {
     "light": "lights", "switch": "switches", "climate": "climate", "sensor": "sensors", "binary_sensor": "sensors", "cover": "covers",
@@ -343,7 +380,7 @@ def _binding() -> dict[str, Any]:
     home = [
         ("weather", _WEATHER), ("weather", "sensor.synthetic_outside"), ("music", _SPEAKER), ("notifications", _NOTICE),
         ("garage", _DOOR), ("garage", "binary_sensor.synthetic_contact"), *(("locks", entity) for pair in _LOCKS.items() for entity in pair),
-        ("cameras", _CAMERA), ("climate", "climate.synthetic"), ("countdown", _COUNTDOWN), *(("timers", entity) for row in _TIMERS for entity in row),
+        ("cameras", _CAMERA), ("climate", "climate.synthetic"), *(("climate", entity) for entity in (_CLIMATE, *FLOORS[_CLIMATE])), ("countdown", _COUNTDOWN), *(("timers", entity) for row in _TIMERS for entity in row),
         ("lunch", "sensor.synthetic_lunch"), ("lunch", "binary_sensor.synthetic_season"), ("schedule", "sensor.synthetic_schedule"), ("board", _BOARD), ("calendar", "calendar.synthetic"),
         ("movies", _MOVIES), ("photos", _FRAME), ("photos", _PICKER), ("photos", _FETCHER),
         ("health", "sensor.health_check_status"), ("health", "input_datetime.synthetic_beat"), ("health", "binary_sensor.synthetic_problem"),
@@ -469,6 +506,15 @@ class _House:
                 "current_ttl_expires": self.pick(["2026-12-15T18:00:00Z", None]), "sleeping": self.pick([True, False]), "sleep_end": self.pick(["07:00", "23:59:00"]),
                 "queue_sequence": self.rows(lambda: {"seq": 1, "zone": "pending", "source": "user", "est_display_in_s": self.pick([60], _NUMBERS)}, 1),
                 "automations": self.rows(lambda: {"id": self.pick(["weather_schedule", "secret"]), "enabled": self.pick([True, False]), "next_fire_time": self.pick([1_765_900_000, None], _NUMBERS)}),
+            }
+        if entity.startswith("climate."):
+            return {
+                "supported_features": self.pick([1, 3, 27, 411], _NUMBERS), "hvac_modes": self.pick([["heat", "off", "cool", "heat_cool"], ["auto", "off"], ["heat"]]),
+                "preset_modes": self.pick([["away", "home", "sleep", "away_indefinitely"], [], ["home", "away", "away"]]), "fan_modes": self.pick([["auto", "on"]]),
+                "preset_mode": self.pick(["home", "temp", "ventilatorLow"]), "fan_mode": self.pick(["auto"]), "climate_mode": self.word(),
+                "min_temp": self.pick([44.6, 45], _NUMBERS), "max_temp": self.pick([95, 92.5], _NUMBERS), "target_temp_step": self.pick([0.5, 1], _NUMBERS),
+                "equipment_running": self.pick(["", "compCool1,fan", "auxHeat1"]), "fan_min_on_time": self.pick([0, 20], _NUMBERS),
+                "active_sensors": self.pick([[f"Room {n}" for n in range(rng.choice([1, 3, 24, 30]))]]),
             }
         if entity == _FRAME:
             return {"image_url": self.pick(["/local/photo-frame/live/7/photo_0002.jpg", None]), "displaying_filter_name": self.word()}

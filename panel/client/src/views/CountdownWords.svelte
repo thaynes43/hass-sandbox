@@ -7,14 +7,15 @@
   const { title, subtitle, text, style } = $derived(row)
 </script>
 
-<span class="words" style:--size={style?.size} style:--title={style?.titleSize} style:--y={style?.position}
-  style:--title-y={style?.titlePosition} style:--ink={style?.color}>
+<span class="words" style:--size={style?.size} style:--title-size={style?.titleSize} style:--y={style?.position}
+  style:--title-y={style?.titlePosition} style:--time={style?.color}>
   <span class="scene-title"><span>{title}</span>{#if subtitle}<span class="scene-more">{subtitle}</span>{/if}</span>
   <span class="scene-left" class:glow={style?.shadow ?? true} class:due={/^\s*now\s*$/i.test(text)}>{text}</span>
 </span>
 
 <style>
-  /* Sizes are set for a wall card of 440 by 247.5 pixels. --px is one of those here. */
+  /* Sizes are set for a wall card of 440 by 247.5 pixels. --px is one of those here. A countdown without a saved
+     style takes the values below, so no theme may have a property of the same name. */
   .words {
     --px: min(100cqw / 440, 100cqh / 247.5);
     position: relative;
@@ -28,7 +29,7 @@
     top: calc(var(--title-y) * 1%);
     translate: 0 calc(var(--title-y) * 0% - 50%);
     padding: calc(14 * var(--px)) calc(18 * var(--px)) calc(10 * var(--px));
-    font-size: max(13px, calc(var(--title, 24) * var(--px)));
+    font-size: max(13px, calc(var(--title-size, 24) * var(--px)));
     font-weight: 800;
     line-height: 1.2;
     letter-spacing: calc(2 * var(--px));
@@ -40,7 +41,7 @@
     /* A time saved low on the card stays clear of the dots under it. */
     top: calc(var(--y, 70) * (1% - .14px));
     translate: 0 -50%;
-    color: var(--ink, #ffd24a);
+    color: var(--time, #ffd24a);
     font-size: calc(var(--size, 50) * var(--px));
     font-weight: 1000;
     line-height: 1;

@@ -122,17 +122,23 @@ async def main() -> None:
                 "s": str(20 + i),
                 "a": {"unit_of_measurement": "°C", "unused": "do not forward"},
             }
+            attributes = ["unit_of_measurement"]
+            if group == "climate":
+                # A display that only looks sees the past of a sensor that says what it measures.
+                records[key]["a"] |= {"device_class": "temperature", "state_class": "measurement"}
+                attributes.append("device_class")
             entries.append(
                 {
                     "entity": key,
                     "id": f"row_{i}_{j}",
                     "label": f"Reading {i} group {j}",
                     "group": group,
-                    "attributes": ["unit_of_measurement"],
+                    "attributes": attributes,
                 }
             )
         views[name] = entries
     week = os.environ.get("PANEL_TEST_WEEK") == "1"
+    card_actions = os.environ.get("PANEL_CARD_ACTIONS") == "1"
     art = os.environ.get("PANEL_TEST_ART") == "1"
     camera_fixture = os.environ.get("PANEL_TEST_CAMERAS") == "1"
     camera_sources: dict[str, tuple[str, bytes]] = {}
@@ -259,7 +265,10 @@ async def main() -> None:
         assert lan and not (art or video_fixture)
         from panel.runtime.tests.controls_fixture import (
             AGENTS,
+            CHIME_TRACKER,
+            MEDIA,
             SPECTATOR,
+            WALL,
             ControlsFixture,
         )
 
@@ -362,6 +371,12 @@ async def main() -> None:
                     await send({"type": "result", "id": mid, "success": True, "result": past_means(msg, records)})
                     reads.append("means")
                     continue
+                if controls is not None and week and kind == "subscribe_entities" and CHIME_TRACKER in (msg.get("entity_ids") or ()):
+                    # Beside every view, with the locks' own helpers. A new address goes out like any change.
+                    ids = active[(ws, mid)] = msg["entity_ids"]
+                    await send({"type": "result", "id": mid, "success": True})
+                    await send({"type": "event", "id": mid, "event": {"a": {e: records[e] for e in ids if e in records}}})
+                    continue
                 if kind.startswith("subscribe_"):
                     ids = msg.get("entity_ids")
                     matching = []
@@ -372,6 +387,9 @@ async def main() -> None:
                         ]
                         if controls is not None:
                             matching = controls.match_scope(ids, views)
+                            # The Home card actions also read the kitchen speaker, which Home does not show here.
+                            if card_actions and set(ids) == {x["entity"] for x in views["home"]} | {MEDIA}:
+                                matching = ["home"]
                     result = {"type": "result", "id": mid, "success": len(matching) == 1}
                     await send(result)
                     frames.append({"type": kind, "entity_ids": ids, "accepted": result["success"]})
@@ -440,6 +458,9 @@ async def main() -> None:
             displays[SPECTATOR] = "spectator-display"
             (root / "controls.json").write_text(json.dumps(controls.config))
             os.environ["PANEL_CONTROLS_FILE"] = str(root / "controls.json")
+            if week:
+                os.environ["PANEL_CHIME_TRACKER"] = CHIME_TRACKER
+                records[CHIME_TRACKER] = {"s": "home", "a": {"ip": "10.254.123.99"}}
         (root / "displays.json").write_text(json.dumps(displays))
         async with serve(home_assistant, "127.0.0.1", 0, process_request=upstream_http) as ha:
             os.environ.update(
@@ -708,6 +729,11 @@ async def main() -> None:
                             countdown["image_version"] = 2
                             images[countdown["image_url"] + "?v=2"] = ("PNG", (480, 300))
                             change = {"a": {"active_countdown": countdown, "countdowns": attrs["countdowns"]}}
+                        elif cmd == "week" and args[0] in ("chime_here", "chime_away"):
+                            key = CHIME_TRACKER
+                            update = {"ip": WALL if args[0] == "chime_here" else "10.254.123.99"}
+                            records[key]["a"].update(update)
+                            change = {"a": update}
                         elif cmd == "week" and args[0] == "birthday":
                             key = "sensor.test_countdown"
                             record = records[key]

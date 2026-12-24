@@ -2,29 +2,27 @@
   import { onMount, tick } from 'svelte'
   import { NOT_REPORTED, comfortView, groupReadings, sensorReading, type Zone } from '../core/comfort-view.ts'
   import { type Entry } from '../core/view-model.ts'
-  import { connectClimate } from '../core/climate-connection.ts'
-  import { thermostatKeys, type ClimateState } from '../core/climate-range.ts'
-  import ClimateModes from './ClimateModes.svelte'
-  import ClimateRange from './ClimateRange.svelte'
+  import { connectThermostats, type Thermostats } from '../core/thermostat-connection.ts'
+  import { offers } from '../core/thermostat.ts'
+  import ThermostatKeys from './ThermostatKeys.svelte'
   import Icon from '../shell/Icon.svelte'
   import FactCard from './FactCard.svelte'
   import Facts from './Facts.svelte'
   import History from './History.svelte'
-  import DeviceActions from './DeviceActions.svelte'
 
   // Readings remain independent of the optional device controls. `stale` marks held values while the link is down.
   let { entries, now, stale }: { entries: readonly Entry[]; now: number; stale?: boolean } = $props()
 
   const comfort = $derived(comfortView(entries, now))
-  let climate = $state.raw<ClimateState>({ zones: [], ready: false })
-  let link = $state.raw<ReturnType<typeof connectClimate>>()
-  const floors = $derived(groupReadings(comfort, climate.zones))
-
-  onMount(() => {
-    if (import.meta.env.VITE_PANEL_CONTROLS !== '1' || stale) return
-    link = connectClimate(next => climate = next)
-    return link.close
-  })
+  const floors = $derived(groupReadings(comfort))
+  // One for both thermostats, in the list and on their own: a change on its way outlives a tap on Details.
+  let link = $state.raw<Thermostats>()
+  if (import.meta.env.VITE_PANEL_CONTROLS === '1') {
+    onMount(() => {
+      link = connectThermostats()
+      return link.close
+    })
+  }
 
   // The reading on view, with how far the list was scrolled. It is looked up live, so a change or a removal shows here too.
   let opened: { key: string; top: number } | null = $state.raw(null)
@@ -63,48 +61,39 @@
 
 <svelte:document {onkeydown} />
 
+{#snippet temps(rows: Zone['temps'])}
+  {#each rows as [name, value] (name)}
+    <p class="temp">
+      <span class="muted">{name}</span>
+      <span class="{value ? 'num' : 'none'}">{value ?? NOT_REPORTED}</span>
+    </p>
+  {/each}
+{/snippet}
+
+{#snippet status(zone: Zone)}
+  <dl class="facts status">
+    {#each zone.status as [name, value] (name)}
+      <div><dt class="muted">{name}</dt>
+        <dd class:warm={value === 'Heating'} class:cool={value === 'Cooling'}>{value}</dd></div>
+    {/each}
+  </dl>
+{/snippet}
+
 {#snippet readings(zone: Zone)}
-  {@const { entry } = zone}
-  <!-- The session says what it allows. That changes with its state, not with the link. -->
-  {@const allowed = climate && link?.allowed(entry)}
-  {@const { range, modes } = thermostatKeys(entry, climate, allowed)}
-  {@const adjusting = climate.adjusting?.[entry.key]}
-  {@const enabled = climate.ready && !adjusting}
-  {@const told = allowed && (adjusting || climate.pending === entry.key ? 'Waiting for thermostat…' :
-    climate.late?.[entry.key] && 'Not confirmed yet. That can take a few minutes.')}
   {#if zone.live}
     <div class="temps">
-      {#each zone.temps as [name, value] (name)}
-        <p class="temp">
-          <span class="muted">{name}</span>
-          <span class="{value ? 'num' : 'none'}">{value ?? NOT_REPORTED}</span>
-        </p>
-      {/each}
-      {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !stale}
-        {#if range}
-          <ClimateRange {entry} {range} {enabled} step={link!.press} />
-        {:else if allowed}
-          <!-- It has keys only in Heat and Cool. -->
-          <DeviceActions {entry} held={!climate.ready} />
-        {/if}
-      {/if}
+      {@render temps(zone.temps.slice(0, 1))}
+      {@render status(zone)}
     </div>
-    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !stale}
-      {#if modes}
-        <ClimateModes {entry} {modes} {enabled} setMode={link!.press} />
-      {/if}
-      {#if told}<p class="muted" role="status">{told}</p>{/if}
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && link && !stale}
+      <ThermostatKeys entry={zone.entry} {link}><div class="temps">{@render temps(zone.temps.slice(1))}</div></ThermostatKeys>
+    {:else}
+      <div class="temps">{@render temps(zone.temps.slice(1))}</div>
     {/if}
   {:else}
     <p class="big">{zone.mode}</p>
+    {@render status(zone)}
   {/if}
-  <dl class="facts status">
-    <!-- The pressed button already says the mode. -->
-    {#each modes && !stale ? zone.status.slice(1) : zone.status as [name, value] (name)}
-      <dt class="muted">{name}</dt>
-      <dd class:warm={value === 'Heating'} class:cool={value === 'Cooling'}>{value}</dd>
-    {/each}
-  </dl>
 {/snippet}
 
 {#snippet tiles(items: readonly Entry[], floor?: string)}
@@ -120,8 +109,6 @@
   </div>
 {/snippet}
 
-{#if climate.note && !stale}<p class="muted" role="status">{climate.note}</p>{/if}
-
 {#if opened}
   <div class="comfort" data-testid="climate-reading">
     <div class="line">
@@ -134,7 +121,7 @@
       <article class="card fact" data-testid="detail-{zone.entry.key}" data-tone={zone.tone} class:warm={zone.status[1][1] === 'Heating'} class:cool={zone.status[1][1] === 'Cooling'}>
         <h2>{zone.entry.label}</h2>
         {@render readings(zone)}
-        <Facts rows={zone.gap ? [['Compared with target', zone.gap], ...zone.rows] : zone.rows} />
+        <Facts rows={[...(zone.gap ? [['Compared with target', zone.gap]] : []), ...offers(zone.entry).rows, ...zone.rows]} />
       </article>
     {:else if sensor}
       <FactCard entry={sensor} {now} reading={sensorReading(sensor, now)} />
@@ -162,14 +149,12 @@
         {/each}
       </div>
     {/if}
-    {#if !climate.placing || stale}
-      {#each floors.sections as section (section.title)}
-        <section data-testid="climate-section">
-          <h2>{section.title}</h2>
-          {@render tiles(section.entries)}
-        </section>
-      {/each}
-    {/if}
+    {#each floors.sections as section (section.title)}
+      <section data-testid="climate-section">
+        <h2>{section.title}</h2>
+        {@render tiles(section.entries)}
+      </section>
+    {/each}
     {#if entries.length === 0}
       <p class="card muted">This is no longer reported.</p>
     {/if}
@@ -255,16 +240,6 @@
     gap: 8px 24px;
   }
 
-  /* The buttons that move the target stand beside it. Quiet, so that only the mode in use is filled. */
-  .temps > :global(.actions) { flex: 1 1 200px; }
-  .temps > :global(.steps) { flex: 1 1 460px; }
-  .temps > :global([role='status']) { flex-basis: 100%; }
-  .comfort .temps > :global(.actions > button) {
-    background: var(--high);
-    font-size: 24px;
-  }
-  .comfort .temps > :global(.actions > button:enabled) { color: var(--ink); }
-
   .temp {
     display: flex;
     flex-direction: column;
@@ -286,17 +261,19 @@
     font-style: italic;
   }
 
+  /* Beside the number, on as many lines as the room beside it needs. A name stays with its value. */
   .facts.status {
     display: flex;
+    flex: 1 1 240px;
     flex-wrap: wrap;
-    align-items: baseline;
-    gap: 4px 12px;
+    gap: 4px 24px;
+    margin: 0;
+    padding: 0;
+    border: 0;
   }
 
-  .status > dd {
-    margin-right: 16px;
-    font: var(--title);
-  }
+  .status > div { display: flex; align-items: baseline; gap: 10px; }
+  .status dd { font: var(--title); }
 
   /* What the system does now shows from across the room, in the colours Home uses. */
   dd.warm { color: var(--warm); }

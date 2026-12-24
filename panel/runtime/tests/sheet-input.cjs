@@ -1,0 +1,244 @@
+// Production client -> HTTPS/LAN runtime -> gateway -> simulated HA WebSocket.
+// Svelte hears most events at the root of the page, and only those it was told of. A name that is
+// missing there gives a control that does nothing. So every sheet is opened first after a fresh
+// load, and each kind of event that its controls wait for is made with a finger, a mouse or a key.
+// Recorders stand in for the handlers meanwhile, so no gesture sends anything.
+const assert = require('node:assert/strict')
+const { spawn } = require('node:child_process')
+const { once } = require('node:events')
+const { createInterface } = require('node:readline')
+const { chromium } = require('playwright')
+
+const hex = (letter, length = 24) => letter.repeat(length)
+const day = n => new Date(Date.now() + n * 864e5).toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
+const frame = Array.from({ length: 132 }, (_, i) => i % 3 ? 'A' : ' ').join('')
+const style = { size: 50, titleSize: 24, color: '#ffd24a', position: 70, titlePosition: 8, shadow: true }
+const film = { key: hex('e'), category: 'in_theaters', title: 'Paper Birds', year: '2026', liked: true }
+let model = {}
+
+// What the gateway's card actions would answer: enough for every field and button to be on show.
+const answers = {
+  board: ({ op, category, page }) => op === 'library'
+    ? { category, page, pages: 3, items: [0, 1, 2].map(n => ({ item: hex('abc'[n]), name: `Saved item ${n}`, rating: n, frame, live: n === 2 })) }
+    : {
+        board: { rev: hex('a'), source: 'clock', frame, sleeping: false, manual: false }, library: { message: 14, art: 9 },
+        art: { token: hex('b'), subject: 'Winter trees', frame }, grants: ['send', 'message', 'art', 'library', 'schedule'],
+        autos: [{ auto: 'weather', name: 'Weather', rev: hex('c'), on: true, next: 0, settings: { time_list: ['07:30', '12:00'], ttl_minutes: 15, should_expire: true },
+          fields: [{ key: 'time_list', label: 'Show at' }, { key: 'ttl_minutes', label: 'Time on the board', min: 1, max: 1440, unit: 'min' }, { key: 'should_expire', label: 'Leave the board when time ends' }] }],
+      },
+  countdown: () => ({ revision: hex('a'), seconds: 30, canAdd: true, rows: [
+    { key: hex('b'), draft: { title: 'Day trip', subtitle: 'Bring boots', target: `${+day(0).slice(0, 4) + 1}-06-02T09:15`, prompt: 'A lake at dawn', style }, remaining: '160D 2H 3M', expired: false, generating: false, art: null },
+  ] }),
+  timer: () => ({ slots: [
+    { slot: 1, state: 'paused', episode: hex('c', 32), actions: ['add', 'cancel'] }, { slot: 2, state: 'idle', episode: null, actions: [] }, { slot: 3, state: 'idle', episode: null, actions: [] },
+  ] }),
+  notice: () => ({ paused: false, notice: { text: 'Recycling day', token: hex('d', 32), dismissible: true } }),
+  movie: ({ op }) => op === 'detail'
+    ? { key: film.key, facts: { summary: 'A test screening.' }, showtimes: { note: '', days: [{ date: day(1), theaters: [{ name: 'Local cinema', times: ['6:15 PM'] }] }] } }
+    : { titles: [film], hidden: [{ ...film, key: hex('f'), title: 'The Jetty', liked: false }], updated: null, actions: ['detail', 'like', 'dismiss', 'restore', 'refresh'] },
+  calendar: () => ({ start: `${day(0).slice(0, 8)}01`, end: day(31).slice(0, 8) + '01', today: day(0), calendars: [{ source: 'family', label: 'Family', available: true, create: true, revision: hex('a', 32), events: [
+    { title: 'Family picnic', location: 'North field', notes: 'Bring chairs', start: day(0), end: day(1), revision: hex('b', 32), recurring: false, edit: true, remove: true },
+  ] }] }),
+  climate: () => ({ zones: [] }),
+  lunch: ({ op }) => ({ revision: hex('a', 32), months: [{ title: 'North', month: day(0).slice(0, 7), previous: true, next: false }],
+    ...(op === 'settings' && { choices: [{ title: 'North', selected: true }, { title: 'East', selected: false }] }) }),
+  music: () => ({ launcher: 'https://music.test/', players: [{ home: Object.keys(model).find(key => model[key].group === 'music'), id: `item_${hex('a')}`, revision: hex('1', 32), label: 'Kitchen', state: 'playing',
+    title: 'Paper Sails', artist: 'Test Artist', percent: 25, muted: false, actions: ['volume', 'pause', 'off'] }] }),
+}
+const photos = {
+  revision: 'r1', viewer: { paused: false, interval: 20, resume: 60 }, status: 'idle', active: 0, people: ['Ann', 'Ben'], albums: ['Lake'], empty: [], fetched: { at: null, text: '' },
+  config: { num_photos: 40, update_interval_minutes: 60, people_cutoff: 5, show_favorite_people_only: false, favorite_people: ['Ann'], download_quality: 'preview',
+    location_aliases: { Home: { city: 'Springfield', state: 'MA', country: 'United States' } },
+    filters: [{ name: 'Sea', selection: 'search', search_query: 'sea', search_pool_size: 200, people: ['Ann'], recurring_date_ranges: [{ start: '12-01', end: '12-31' }], favorites_only: true, rating: 4 }] },
+}
+
+/** In the page: finds the handlers that Svelte keeps on the elements, and listens in their place. */
+function installProbe() {
+  const heardAtRoot = new Set()
+  const listen = document.addEventListener
+  document.addEventListener = function (name, handler, options) {
+    // Svelte alone passes only the question whether a listener may hold back scrolling.
+    if (options && Object.keys(options).join() === 'passive') heardAtRoot.add(name)
+    return listen.call(this, name, handler, options)
+  }
+  const handlers = node => node[Object.getOwnPropertySymbols(node).find(symbol => symbol.description === 'events')]
+  const fields = 'button, input, select, textarea, a[href], [tabindex]'
+  let restore = () => {}
+  window.__probe = {
+    root: () => [...heardAtRoot].sort(),
+    names: scope => [...new Set([...document.querySelectorAll(`${scope}, ${scope} *`)].flatMap(node => Object.keys(handlers(node) ?? {})))].sort(),
+    /** Puts recorders in the place of the handlers under one control that waits for this event. */
+    take(scope, name) {
+      for (const node of document.querySelectorAll(`${scope}, ${scope} *`)) {
+        if (!handlers(node)?.[name] || node.closest(':disabled')) continue
+        const typed = ['input', 'change', 'keydown', 'keyup', 'focusin'].includes(name)
+        const target = typed && !node.matches(fields) ? node.querySelector(fields) : node
+        if (!target) continue
+        target.scrollIntoView({ block: 'center', inline: 'center' })
+        const box = target.getBoundingClientRect(), x = box.x + box.width / 2, y = box.y + box.height / 2
+        const hit = document.elementFromPoint(x, y)
+        // A check box can lie under the label that is tapped in its place.
+        if (!hit || !target.contains(hit) && !hit.closest('label')?.contains(target)) continue
+        const heard = this.heard = [], undo = [], under = new Set()
+        for (let at of [hit, target]) for (; at; at = at.parentElement) under.add(at)
+        for (const at of under) {
+          const own = handlers(at)
+          if (!own) continue
+          const kept = { ...own }
+          undo.push(() => Object.assign(own, kept))
+          for (const key of Object.keys(own)) own[key] = event => {
+            if (at !== node) return
+            heard.push(event.type)
+            event.stopPropagation()
+          }
+        }
+        const stay = event => { if (event.target.closest('a')) event.preventDefault() }
+        listen.call(document, 'click', stay, true)
+        restore = () => { document.removeEventListener('click', stay, true); undo.forEach(put => put()); target.blur() }
+        if (typed) { document.activeElement?.blur(); target.focus({ preventScroll: true }) }
+        return { x, y, kind: target.type ?? target.tagName.toLowerCase() }
+      }
+    },
+    done() { restore(); return this.heard },
+  }
+}
+
+async function gesture(page, name, { x, y, kind }) {
+  if (['click', 'pointerdown', 'pointerup'].includes(name)) return page.touchscreen.tap(x, y)
+  if (name === 'contextmenu') return page.mouse.click(x, y, { button: 'right' })
+  if (name === 'pointermove') {
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + 3, y)
+    return page.mouse.up()
+  }
+  if (name === 'focusin') return
+  if (name === 'keydown' || name === 'keyup') return page.keyboard.press('Shift')
+  assert.ok(['input', 'change'].includes(name), `no gesture for ${name}`)
+  if (kind === 'checkbox' || kind === 'radio') await page.keyboard.press('Space')
+  else if (['range', 'date', 'time', 'datetime-local', 'select-one'].includes(kind)) for (const key of ['ArrowDown', 'ArrowUp', 'ArrowUp']) await page.keyboard.press(key)
+  else await page.keyboard.press('1')
+  if (name === 'change') await page.evaluate(() => document.activeElement?.blur())
+}
+
+async function run() {
+  const proc = spawn(process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python', ['panel/runtime/tests/browser_server.py'], {
+    env: {
+      PATH: process.env.PATH, HOME: process.env.HOME, PYTHONPATH: '.:panel/gateway', PANEL_ADMISSION: 'lan',
+      PANEL_TEST_CONTROLS: '1', PANEL_TEST_WEEK: '1', PANEL_TEST_CAMERAS: '1', PANEL_CAMERA_STILLS: '1',
+      ...(process.env.PANEL_TEST_DIST_DIR && { PANEL_TEST_DIST_DIR: process.env.PANEL_TEST_DIST_DIR }),
+    },
+    stdio: ['pipe', 'pipe', 'inherit'],
+  })
+  const exited = once(proc, 'exit')
+  const { value } = await createInterface({ input: proc.stdout })[Symbol.asyncIterator]().next()
+  const { origin, controls } = JSON.parse(value)
+  const browser = await chromium.launch({ args: ['--disable-background-networking', '--mute-audio'] })
+  try {
+    const context = await browser.newContext({
+      ignoreHTTPSErrors: true, hasTouch: true, reducedMotion: 'reduce', userAgent: controls.wallAgent,
+      viewport: { width: 1920, height: 1080 }, timezoneId: 'America/New_York',
+    })
+    await context.route(url => /^https?:$/.test(url.protocol) && url.origin !== origin, route => route.abort())
+    await context.addInitScript(installProbe)
+    const page = await context.newPage()
+    page.setDefaultTimeout(6500)
+    const faults = []
+    page.on('pageerror', error => faults.push(error.message))
+    page.on('websocket', socket => {
+      socket.on('framereceived', ({ payload }) => {
+        const message = JSON.parse(String(payload))
+        if (message.type === 'snapshot' && message.available && message.viewId === 'home') model = message.model
+      })
+      socket.on('framesent', ({ payload }) => { if (JSON.parse(String(payload)).type === 'command') faults.push('a gesture sent a command') })
+    })
+    await page.route('**/assets/card-actions', route => {
+      const { name, body } = route.request().postDataJSON()
+      return route.fulfill(answers[name] ? { json: answers[name](body) } : { status: 403, body: '' })
+    })
+    await page.route('**/assets/photo-settings', route => route.fulfill({ json: photos }))
+    await page.route('**/assets/calendar-view', route => route.fulfill({ json: answers.calendar() }))
+
+    const id = name => page.getByTestId(name)
+    const button = name => page.getByRole('button', { name, exact: true })
+    const heard = new Map(), covered = [], failed = []
+    let atRoot
+    /** Makes every kind of event that the controls of this scope wait for. */
+    async function exercise(scene, scope) {
+      await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+      const names = await page.evaluate(scope => window.__probe.names(scope), scope)
+      for (const name of names) {
+        const place = await page.evaluate(([scope, name]) => window.__probe.take(scope, name), [scope, name])
+        if (!place) { covered.push(`${scene} ${name}`); continue }
+        await gesture(page, name, place)
+        const events = await page.evaluate(() => window.__probe.done())
+        if (events.includes(name)) heard.set(name, [...heard.get(name) ?? [], scene])
+        else failed.push(`${scene}: ${name} on a ${place.kind} arrived as ${events.join() || 'nothing'}`)
+      }
+      const added = (await page.evaluate(() => window.__probe.root())).filter(name => !atRoot.includes(name))
+      if (added.length) failed.push(`${scene}: only this sheet brings ${added.join()} to the root`)
+    }
+    async function fresh() {
+      await page.goto('about:blank')
+      await page.goto(`${origin}/`)
+      await id('group-weather').waitFor()
+      const names = await page.evaluate(() => window.__probe.root())
+      assert.deepEqual(names, atRoot ??= names)
+    }
+    const sheets = [
+      ['weather'], ['notifications', ['dismiss', () => id('notice-dismiss').tap()]], ['schedule'], ['health'], ['climate'], ['cameras'], ['garage'], ['locks'],
+      ['lunch', ['schools', () => page.locator('[data-testid^="lunch-settings-"]').first().tap()]],
+      ['calendar', ['range', () => button('Date range').tap()], ['add', async () => { await id('calendar-add').first().tap(); await id('calendar-editor').getByLabel('Title').fill('Concert') }]],
+      ['music'], ['movies', ['title', () => id('movie-shelf-in_theaters').getByText('Paper Birds', { exact: true }).tap()]],
+      ['photos', ['filter', () => page.locator('[data-testid^="photo-edit-"]').first().tap()], ['settings', () => page.getByRole('button', { name: /Preferences|Settings/ }).first().tap()]],
+      ['board', ['message', async () => { await id('board-tabs').getByRole('button', { name: 'Message' }).tap(); await id('board-text').fill('Hello') }], ['art', () => id('board-tabs').getByRole('button', { name: 'Artwork' }).tap()],
+        ['ai', () => id('board-tabs').getByRole('button', { name: 'AI' }).tap()],
+        ['library', async () => { await id('board-tabs').getByRole('button', { name: 'Library' }).tap(); await id('board-library').locator('button').first().tap() }],
+        ['schedule', async () => { await id('board-tabs').getByRole('button', { name: 'Automations' }).tap(); await button('Weather settings').tap() }]],
+      ['timers', ['manage', () => id('countdown-manage').tap()], ['edit', () => id('countdown-edit').first().tap()]],
+    ]
+    const opens = {
+      movies: () => id('group-movies').getByRole('button', { name: 'All movies and shows' }),
+      music: () => id('music-glance').locator('.track'),
+    }
+    await fresh()
+    await exercise('Home', '[data-testid="panel-home"]')
+    for (const [group, ...parts] of sheets) {
+      await fresh()
+      await (opens[group]?.() ?? id(`group-${group}`)).tap()
+      await id('detail').waitFor()
+      for (const [name, open] of [['', () => {}], ...parts]) {
+        const scene = `${group} ${name}`.trim()
+        try {
+          await open()
+          await page.waitForTimeout(300)
+          await exercise(scene, '[data-testid="detail"]')
+        } catch (error) {
+          failed.push(`${scene}: ${error.message.split('\n')[0]}`)
+          break
+        }
+      }
+    }
+    for (const room of ['kitchen-dining', 'front-yard']) {
+      await fresh()
+      await id(`nav-${room}`).tap()
+      await id('room-scroll').waitFor()
+      await exercise(room, '[data-testid="panel-room"]')
+    }
+    for (const [name, scenes] of [...heard].sort()) console.log(name.padEnd(12), scenes.length, scenes.join(', '))
+    console.log('at the root ', atRoot.join(', '))
+    if (covered.length) console.log('no control within reach:', covered.join(', '))
+    assert.deepEqual(failed, [])
+    assert.deepEqual(faults, [])
+    assert.deepEqual([...heard.keys()].sort(), atRoot, 'each name at the root is one that a control needs')
+    // A finger on Home moves often. The root may hear that once, and never through a listener that holds back scrolling.
+    assert.deepEqual(atRoot.filter(name => /move|^touch|wheel|scroll/.test(name)), ['pointermove'])
+  } finally {
+    await browser.close()
+    proc.stdin.end('finish\n')
+    const [code] = await exited
+    assert.equal(code, 0)
+  }
+}
+
+run().catch(error => { console.error(error); process.exitCode = 1 })
