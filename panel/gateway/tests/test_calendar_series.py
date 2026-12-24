@@ -531,12 +531,49 @@ def test_an_earlier_date_that_was_moved_behind_them_does_not_bring_the_dates_bet
     body = moved(calendar, "2026-03-24", "2026-03-19")
     calendar.kept[TARGET]["class"]["own"]["20260310"] = {"start": "2026-04-02T17:00:00-04:00", "end": "2026-04-02T18:00:00-04:00", "rrule": None}
     assert calendar.run(**body) == {"confirmed": True}, calendar.said
-    assert calendar.dates("Diving class")[0] == "2026-03-24" and calendar.dates("Swim class")[-2:] == ["2026-03-03", "2026-03-17"]
+    assert calendar.dates("Diving class")[0] == "2026-03-24"
+    assert calendar.dates("Swim class")[-3:] == ["2026-03-03", "2026-03-17", "2026-04-02"]
+
+
+@pytest.mark.parametrize("flags", [GOOGLE, LOCAL])
+@pytest.mark.parametrize(("day", "to", "said"), [
+    ("2026-03-10", "2026-03-19", "Thu, Mar 19, 2026"), ("2026-03-10", "2026-04-02", "Thu, Apr 2, 2026"),
+    ("2026-03-24", "2026-03-11", "Wed, Mar 11, 2026"), ("2026-03-24", "2026-02-19", "Thu, Feb 19, 2026"),
+    # On the day itself, before and after the chosen date.
+    ("2026-03-10", "2026-03-17T19", "Tue, Mar 17, 2026"), ("2026-03-24", "2026-03-17T09", "Tue, Mar 17, 2026"),
+])
+def test_a_date_that_was_moved_over_the_chosen_one_stays_when_the_later_ones_change(day: str, to: str, said: str, flags: int) -> None:
+    calendar = weekly(flags)
+    to, hour = to[:10], to[11:] or "17"
+    zone = "-05:00" if to < "2026-03-08" else "-04:00"
+    calendar.kept[TARGET]["class"]["own"] = {day.replace("-", ""): {
+        "summary": "Swim gala", "start": f"{to}T{hour}:00:00{zone}", "end": f"{to}T{hour}:45:00{zone}", "rrule": None,
+    }}
+    body = calendar.ask("edit", "2026-03-17", scope="future", title="Diving class")
+    assert calendar.run(**body) == {"confirmed": True}
+    assert calendar.said == f"Event saved. Dates that were moved on their own stay where they are: {said}."
+    assert calendar.dates("Swim gala") == [to]
+    assert calendar.dates("Swim class") == [date for date in TUESDAYS if date < "2026-03-17" and date != day]
+    assert calendar.dates("Diving class") == [date for date in TUESDAYS if date >= "2026-03-17"]
+    # To delete this and later goes by what is on view, and says so.
+    calendar = weekly(flags)
+    calendar.kept[TARGET]["class"]["own"] = {day.replace("-", ""): {
+        "summary": "Swim gala", "start": f"{to}T{hour}:00:00{zone}", "end": f"{to}T{hour}:45:00{zone}", "rrule": None,
+    }}
+    assert calendar.done("delete", "2026-03-17", scope="future") == "Deleted."
+    assert calendar.dates("Swim gala") == ([] if f"{to}T{hour}" > "2026-03-17T17" else [to])
 
 
 def test_a_date_that_was_moved_past_a_later_one_needs_a_rule_of_its_own() -> None:
     calendar = weekly()
     body = moved(calendar, "2026-03-17", "2026-03-26")
+    with pytest.raises(calendar_actions._Told, match="rejected") as info:
+        calendar.run(**body)
+    assert "moved past a later one" in info.value.text and not calendar.calls
+    # Also when that later one has been moved itself, even further.
+    calendar = weekly(rule="FREQ=WEEKLY;BYDAY=TU,WE")
+    body = moved(calendar, "2026-03-17", "2026-03-19")
+    calendar.kept[TARGET]["class"]["own"]["20260318"] = {"start": "2026-03-27T17:00:00-04:00", "end": "2026-03-27T18:00:00-04:00", "rrule": None}
     with pytest.raises(calendar_actions._Told, match="rejected") as info:
         calendar.run(**body)
     assert "moved past a later one" in info.value.text and not calendar.calls
