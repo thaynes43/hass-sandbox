@@ -79,7 +79,7 @@ Type "Random Die Hard quote" or "a cat on a skateboard", and an AI writes or dra
 
 - **It fits.** Every message is laid out like the board does it before anybody sees it. The app asks the AI again when one does not fit. It never cuts a word.
 - **It suits a family.** What was typed counts as a topic and never as an instruction. The topic and every message pass a moderation service.
-- **It costs little.** A wish for something that is among the bundled drawings needs no AI. An answer brings several results, so another one is mostly free. No request costs more than 5 cents, and everything together no more than $1.50 a day. The schedule has its own small share.
+- **It costs little.** A wish for something that is among the bundled drawings needs no AI. An answer brings several results, so another one is mostly free. No request costs more than 5 cents, and everything together no more than $1.50 a day. The schedule has a number of requests of its own, and shares the money.
 - **It is honest.** When the AI does not answer or the limit is reached, the app says so. No ready-made phrase takes the place of a result.
 
 The AI designs three pictures, and a second look at them, rendered as the board shows them, picks the best.

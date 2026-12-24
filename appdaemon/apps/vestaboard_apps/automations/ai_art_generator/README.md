@@ -48,7 +48,7 @@ If OpenAI answers 400, 403 or 404 (it does not know the model, or does not take 
 
 ### Cost
 
-`daily_limit` and `daily_limit_by_itself` count paid requests of one day, for people and for the schedule. They are separate, so the schedule cannot use up what a child may ask for. While the board sleeps, the schedule makes nothing. A request that OpenAI refuses (an HTTP error) is not counted. A timeout is, because nobody knows whether it was billed.
+`daily_limit` and `daily_limit_by_itself` count paid requests of one day, for people and for the schedule. They are separate in number: what the schedule makes takes nothing from the requests that people have. The money of the day is shared. On a normal day both schedules together spend about 20 cents of it. Only on a day when most requests end in a timeout, which counts at its longest, could they spend most of it. While the board sleeps, the schedule makes nothing. A request that OpenAI refuses (an HTTP error) is not counted. A timeout is, because nobody knows whether it was billed.
 
 Money has two limits of its own (`vestaboard_apps/_shared/ai_spending.py`). Both are worked out from the tokens that OpenAI reports and the prices in `providers/ai_providers/prices.py`:
 

@@ -596,8 +596,7 @@ art_generated_by_ai:
   ai_spending_path: /media/vestaboard/ai-spending.json
   daily_dollars: 1.5
   # Paid requests a day, each with up to three pictures, for about 1 cent. The automation has its
-  # own share, so it cannot use up what the family may ask for: enough for one an hour while the
-  # board is awake.
+  # own number, enough for one an hour while the board is awake. The money above is shared.
   daily_limit: 30
   daily_limit_by_itself: 20
 
