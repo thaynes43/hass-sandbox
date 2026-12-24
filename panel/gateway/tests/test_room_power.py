@@ -155,7 +155,7 @@ def test_projection_is_unchanged_in_every_view() -> None:
     model = project_view(policy, KITCHEN, states(), attrs)
     assert model[k(LAMP)] == {
         "label": "Synthetic Kitchen Lamp", "group": "lights", "kind": "light", "state": "off",
-        "attributes": {"brightness": 200},
+        "attributes": {"brightness": 200}, "said": {"value": "Off", "detail": "", "tone": "idle"}, "facts": [["Brightness", "78%"]],
     }
 
 

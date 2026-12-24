@@ -8,19 +8,20 @@
 </script>
 
 {#if plan.primary}
+  {@const { key, label, old } = plan.primary}
   {@const reading = weatherReading(plan.primary, now)}
   {#if plan.hero}
-    <span class="lead" data-testid="entry-{reading.key}" data-tone={reading.tone}>
+    <span class="lead" data-testid="entry-{key}" data-tone={reading.tone}>
       <span class="big ell">{reading.value}</span>
-      <span class="ell">{reading.condition ?? ''}</span>
-      {#if plan.primary.old || reading.detail}
-        <span class="muted ell" class:old={plan.primary.old}>{plan.primary.old || reading.detail}</span>
+      <span class="ell">{reading.condition}</span>
+      {#if old || reading.detail}
+        <span class="muted ell" class:old>{old || reading.detail}</span>
       {/if}
     </span>
   {:else}
-    <span class="reading" data-testid="entry-{reading.key}" data-tone={reading.tone}>
+    <span class="reading" data-testid="entry-{key}" data-tone={reading.tone}>
       <span class="val ell">{reading.value}</span>
-      <span class="grow ell">{reading.condition ?? reading.label}</span>
+      <span class="grow ell">{reading.condition ?? label}</span>
     </span>
   {/if}
 {/if}
@@ -32,7 +33,7 @@
           <span>{cell.day.short}</span>
           <span class="sky">
             {#if cell.day.icon}<Icon name={cell.day.icon} />{/if}
-            <span class="{cell.day.icon ? 'sr' : 'ell'}">{cell.day.condition ?? ''}</span>
+            <span class="{cell.day.icon ? 'sr' : 'ell'}">{cell.day.condition}</span>
           </span>
           <span class="rain">
             {#if cell.day.precipitation}

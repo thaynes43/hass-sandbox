@@ -400,6 +400,27 @@ and `attributes:{}`. An explicit unknown report in climate, garage or locks, or
 from a lock in a room, adds `unknown:true` to distinguish it from missing or unavailable. A thermostat
 binding may include `target_temp_low` and `target_temp_high` for dual setpoints.
 Older bindings continue to show their existing readings until updated.
+A thermostat's `details` carry what the display says of it, also without a reading:
+`glance` on Home, `tile` in a room and `sheet` on its sheet. `climate_reading` in
+`climate_facts.py` rounds the numbers and chooses the words, and the display only
+draws them. `panel/client/tests/climate-words.json` holds the cases that both sides
+are tested with.
+
+Any other row carries `said`: its `value`, a line of `detail`, a `tone` (`on`, `idle` or
+`na`) and, where that is not its label, a `title`. `row_words.py` writes them last, when
+nothing about the row changes any more. `note` marks the short texts of lunch, schedule,
+countdown and notifications, which wrap over lines; it is false for one that is missing.
+A row has no `said` where the display knows more than its state: a door, a lock or a cover,
+which may be moving or shown as last known, and a timer, the heartbeat or a moment in time,
+whose words run with the clock. Nor has a health check, which is one plain word, or a
+reading that is missing.
+
+The list below a reading in a sheet is `facts`, made at the same place but after the
+calendar's events, which have one too: every attribute that came along, in one order, as
+its name and its words, such as `["Brightness", "78%"]`. A third part, `time`, marks a value
+that the display turns into a time of day by its own clock. The runs of the photo fetcher
+stand at its end. A row without anything to list has no `facts`.
+`panel/client/tests/row-words.json` holds the cases that both sides are tested with.
 Attributes are only the item's bound keys with bounded scalar
 values (strings up to 255, finite numbers, booleans).
 
@@ -622,7 +643,7 @@ gateway = Gateway(config, transport=..., calendar_fetcher=fetcher)
 - **Scope and sharing.** A source is read only while some display has Home open and
   HA has sent a usable state for it on the current connection. One reader serves
   every display: a successful read is repeated every 5 minutes, a failed one after
-  1 minute, and at the New York day rollover. The first snapshot and readiness never
+  1 minute, and at midnight in New York. The first snapshot and readiness never
   wait for it; entries arrive as a diff.
 - **Projection.** A valid reading replaces the source's item with one entry per
   active (`on`) or future (`off`) event, keyed `cal_<24 hex>` (stable, collision
@@ -633,7 +654,9 @@ gateway = Gateway(config, transport=..., calendar_fetcher=fetcher)
   An event with an `rrule` or a `recurrence_id` also gets `recurring: true`; the
   values themselves are never sent. Other event fields are never read. An empty source keeps its own key, `off`, with
   no attributes. Repeated bindings expand once. Over 64 events per source show 63 plus one `off` entry `"N more this week"`.
-- **Failure.** A failed or malformed read, a reconnect, a rollover, an
+- **Midnight.** Yesterday's reading stands in on an open Home until the first read of the new day answers or
+  fails, 10 s at most for each source. It lacks only the last of the seven days, and shows nothing that is over.
+- **Failure.** A failed or malformed read, a reconnect, an
   `unavailable`/`unknown` entity, or a reading older than 15 minutes
   drops the dated entries, and the item shows its entity state again. Nothing old
   is replayed after recovery. Leaving Home stops the reads and keeps the last reading
@@ -641,6 +664,12 @@ gateway = Gateway(config, transport=..., calendar_fetcher=fetcher)
   at once, and a failure of that read, after 10 s at most, drops it. The client keeps the last view under a stale
   warning during a disconnect. Logs carry a fixed reason only. `stop()` cancels a read in flight;
   a late result is discarded.
+- **The card on Home.** The first calendar entry of Home also has `agenda` (`calendar_layout.home_card`): the days
+  and rows that the card lists, with every word on them, the number of all `events`, `down` with the names of the
+  calendars without a reading, and `partial` when the feed left events out. The words depend on the time, so the
+  feed has Home sent anew when an event begins or ends and at midnight, to every display at once. Without the
+  feed that happens within about a minute. A client from before it ignores the field and reads the entries
+  itself; one after it says "Tap to see the calendar" when an older gateway sends none.
 - **The week that stands in.** The first calendar entry of Home also has `week`: the same entries as the
   calendar's own answer would have them (`calendar_layout.stand_in`), seven days from today with their `hours`,
   for a display that only looks. The calendar sheet shows it while the calendar cannot be read. A calendar
@@ -839,6 +868,14 @@ supplies an entity ID, upstream URL or service name.
   about night. `more` holds up to 24 hours ahead, the wind, the air pressure and
   the forecast's credit, all in words, from a second forecast subscription and the entity's
   own attributes. Those attributes never enter the shared projection.
+- `sky` is the same weather in finished words, and what a display draws. `weather_sky.py`
+  makes it last. `value`, `condition` and `detail` are the reading and `icon` its drawing.
+  Each of `days` has its date and weekday, the condition with its drawing, high, low, rain
+  and one line for the calendar, which names the source when there are several. A value
+  that was not reported is left out. The display only adds which day is today: that day
+  then takes what stands in its `dark`, so that a clear sky has a moon, and `at`, the
+  temperature now. `panel/client/tests/weather-row.json` is the row both sides are tested
+  with. `forecast` and `night` stay for a display that was loaded before `sky` came.
 - The sun and the hours are extras with a subscription each. HA may refuse,
   omit or never answer either one: Home still goes live at once, and the
   gateway neither reconnects, asks again nor logs it. An extra never joins the entity
@@ -910,6 +947,12 @@ supplies an entity ID, upstream URL or service name.
   each, and `periods`, the number of rows. A hidden date suppresses this overview. A rejected schedule field
   suppresses the reading until replaced or removed, so a fallback cannot
   reintroduce a hidden class. Selection and season inputs stay off the wire.
+- `scheduleSheet` holds what the Schedule sheet says around those rows: the `days`
+  with their names, the one `shown` first, the `tags` over the rotation and the
+  `legend` of its icons. It is there with `schoolDays` or `scheduleCycle`. A display
+  that is without a link once `today` has passed takes the days and tags in
+  `after`: the same dates, none of them called today or tomorrow, and the next day
+  with rows first.
 
 A tap for another month of a menu waits up to 11 seconds in its own answer.
 AppDaemon fetches one menu at a time, behind a running refresh, and reports no

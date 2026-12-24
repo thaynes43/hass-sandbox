@@ -9,6 +9,7 @@ import pytest
 
 from panel_gateway.art_reference import COVER_KEYS
 from panel_gateway.climate_facts import READS as CLIMATE_READS
+from panel_gateway.climate_facts import climate_reading
 from panel_gateway.connected import _ROOM_CARDS, VIEW_IDS, load_policy, project_view
 from panel_gateway.device_controls import KNOWN_SHADE_SCENES, KNOWN_SHADES
 from panel_gateway.media_track import TRACK_KEYS
@@ -100,6 +101,8 @@ def test_exact_cards_keep_keys_order_scope_and_empty_sections(view_id: str) -> N
             expected["icon"] = icon
         if entity == "fan.primary_bedroom_fan_fan":
             expected["iconSwitch"] = True
+        if domain == "climate":
+            expected["details"] = climate_reading(label, "unavailable", {})  # It says that it has no reading.
         assert row == expected
         # A thermostat's modes, presets and limits are read for its details, a speaker's cover for its picture and
         # how far its track is for the line below the title. They are never attributes of the card.
@@ -167,6 +170,7 @@ def test_no_metadata_or_label_override_from_another_view_an_alias_or_a_repeat() 
     shed = project_view(policy, "rooms/shed", {_OLD_EBIKE: "on", _EBIKE: "off"}, {})
     assert shed["old_alias"] == {
         "label": "Old label", "group": "switches", "kind": "switch", "state": "on", "attributes": {},
+        "said": {"value": "On", "detail": "", "tone": "on"},
     }
     assert (shed["current"]["label"], shed["current"]["roomSection"], shed["current"]["roomOrder"]) == (
         "E-Bike", "", 2,
@@ -199,13 +203,16 @@ async def test_snapshot_and_diff_emit_curated_fields_without_identifiers_or_extr
             "bike_card": {
                 "label": "E-Bike", "group": "switches", "kind": "switch", "state": "off",
                 "attributes": {}, "roomSection": "", "roomOrder": 2,
+                "said": {"value": "Off", "detail": "", "tone": "idle"},
             },
         }
         h.ha.set_state(_EBIKE, "on")
         await settle()
         (diff,) = of_type(client.drain(), "diff")
         assert set(diff["changes"]) == {"bike_card"}
-        assert diff["changes"]["bike_card"] == {**snap["model"]["bike_card"], "state": "on"}
+        assert diff["changes"]["bike_card"] == {
+            **snap["model"]["bike_card"], "state": "on", "said": {"value": "On", "detail": "", "tone": "on"},
+        }
         assert _EBIKE not in repr(snap) + repr(diff)
         assert _EBIKE.partition(".")[2] not in repr(snap) + repr(diff)
         home = await h.client(view="home")

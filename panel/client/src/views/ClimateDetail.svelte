@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
-  import { NOT_REPORTED, comfortView, groupReadings, sensorReading, type Zone } from '../core/comfort-view.ts'
-  import { type Entry } from '../core/view-model.ts'
+  import { NOT_REPORTED, comfortView, groupReadings, type Zone } from '../core/comfort-view.ts'
+  import { describe, type Entry } from '../core/view-model.ts'
   import { connectThermostats, type Thermostats } from '../core/thermostat-connection.ts'
   import { offers } from '../core/thermostat.ts'
   import ThermostatKeys from './ThermostatKeys.svelte'
@@ -13,7 +13,7 @@
   // Readings remain independent of the optional device controls. `stale` marks held values while the link is down.
   let { entries, now, stale }: { entries: readonly Entry[]; now: number; stale?: boolean } = $props()
 
-  const comfort = $derived(comfortView(entries, now))
+  const comfort = $derived(comfortView(entries))
   const floors = $derived(groupReadings(comfort))
   // One for both thermostats, in the list and on their own: a change on its way outlives a tap on Details.
   let link = $state.raw<Thermostats>()
@@ -99,7 +99,7 @@
 {#snippet tiles(items: readonly Entry[], floor?: string)}
   <div class="tiles">
     {#each items as entry (entry.key)}
-      {@const reading = sensorReading(entry, now)}
+      {@const reading = describe(entry, now)}
       <button type="button" class="card tile" data-testid="open-{entry.key}" data-tone={reading.tone} onclick={() => open(entry.key)}>
         <!-- Below its floor a sensor needs no floor name, and "Occupied" needs no "Occupancy". -->
         <span class="muted">{floor ? entry.label.replace(floor + ' ', '').replace(/( Sensor)? Occupancy$/, '') : entry.label}</span>
@@ -121,7 +121,7 @@
         <Facts rows={[...(zone.gap ? [['Compared with target', zone.gap]] : []), ...offers(zone.entry).rows, ...zone.rows]} />
       </article>
     {:else if sensor}
-      <FactCard entry={sensor} {now} reading={sensorReading(sensor, now)} />
+      <FactCard entry={sensor} {now} />
     {:else}
       <p class="card muted" role="status">This reading is no longer reported.</p>
     {/if}

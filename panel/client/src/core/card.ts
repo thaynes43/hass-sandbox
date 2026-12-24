@@ -1,5 +1,5 @@
 import { accessFlag, accessRank, normallyUnlocked } from './access-view.ts'
-import { accessState, isNote, type Entry } from './view-model.ts'
+import { accessState, type Entry } from './view-model.ts'
 
 /**
  * How one Home card spends its fixed height. A place holds a set number of
@@ -26,6 +26,9 @@ export interface CardPlan {
 
 const ROW_PX = 30
 const DENSE_PX = 22
+
+/** A text to be read. It is one also while it is missing. */
+const isNote = ({ said }: Entry) => said?.note !== undefined
 
 function accessRow(entry: Entry, exception?: Entry): number {
   return accessRank(accessState(entry)?.status ?? null, entry === exception)

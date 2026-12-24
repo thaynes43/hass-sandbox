@@ -97,10 +97,11 @@
       : op === 'interval' ? 'Interval saved.' : op === 'delete' ? 'Countdown removed.' : 'Countdown saved.'
   }
 
-  /** Never silently rebases the user's retained draft onto someone else's edit. */
+  /** Never silently rebases the user's retained draft onto someone else's edit. In the list the slider is one. */
   function take(next: Settings): boolean {
     const row = next.rows.find(row => row.key === selected)
-    if (current && (!row || row.locked || changed(current, row.draft))) {
+    if (editing ? current && (!row || row.locked || changed(current, row.draft))
+      : unsaved && ![model.seconds, seconds].includes(next.seconds)) {
       blocked = true
       notice = failure(new Error('conflict'))
       return false

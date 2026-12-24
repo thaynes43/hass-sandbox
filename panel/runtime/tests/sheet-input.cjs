@@ -507,5 +507,6 @@ async function run(chosen) {
 
 // Each on its own, so they can run side by side. A name runs one alone.
 const passes = { events: false, chosen: true }
+assert.ok(!process.argv[2] || Object.hasOwn(passes, process.argv[2]), 'name a part: ' + Object.keys(passes).join(', '))
 void Promise.all(Object.entries(passes).filter(([name]) => (process.argv[2] ?? name) === name)
   .map(([name, chosen]) => run(chosen).catch(error => { console.error(name, error); process.exitCode = 1 })))

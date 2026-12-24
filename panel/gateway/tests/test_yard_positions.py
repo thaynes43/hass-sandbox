@@ -62,7 +62,7 @@ def test_a_bound_position_survives_missing_or_unavailable_state(yard_entities: l
         "attributes": {"brightness": 20} if state == "off" else {},
         "yard": 12,
         "icon": _PATHS["flower"],  # The list beside the map draws it on the light's tile.
-    }}
+    } | ({"said": {"value": "Off", "detail": "", "tone": "idle"}, "facts": [["Brightness", "8%"]]} if state == "off" else {})}
 
 
 def test_yard_positions_require_exact_entity_view_and_group_in_binding(yard_entities: list[str]) -> None:
