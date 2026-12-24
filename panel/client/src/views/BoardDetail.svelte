@@ -1,11 +1,11 @@
 <script module lang="ts">
   /** What this display may open. The first three are for everybody, children too, and have a drawing. */
   export const boardTabs = (can: (grant: string) => boolean) => ([
-    ['pic', 'Pictures', can('send'), 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM3 16l5-5 5 5 3-3 5 5M15 9h.1'],
-    ['message', 'Words', can('send'), 'M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM7 9h10M7 13h6'],
-    ['art', 'Paint', can('send'), 'M4 20l1-5L16 4l4 4L9 19ZM13 7l4 4'],
+    ['pic', 'Pictures', can('send'), 'photos'],
+    ['message', 'Words', can('send'), 'words', 'M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM7 9h10M7 13h6'],
+    ['art', 'Paint', can('send'), 'palette'],
     ['library', 'Library', can('library')], ['schedule', 'Automations', can('schedule')], ['', 'Queue', true],
-  ] as [string, string, boolean, string?][]).filter(row => row[2])
+  ] as [string, string, boolean, string?, string?][]).filter(row => row[2])
 </script>
 
 <script lang="ts">
@@ -54,13 +54,16 @@
 </script>
 
 <div class="board">
-{#if import.meta.env.VITE_PANEL_CONTROLS === '1' && tabs.length}
+{#if import.meta.env.VITE_PANEL_CONTROLS === '1' && ask && first !== null}
+  <!-- It has its place from the start, so nothing moves when the tabs come. -->
   <div class="choices tabs">
-    <div class="choices grow" role="group" aria-label="Board" data-testid="board-tabs">
-      {#each tabs as [id, label, , path] (id)}
-        <button type="button" class="chip {path ? 'big' : 'calm'}" aria-pressed={tab === id} onclick={() => choose(id)}>{#if path}<Icon {path} />{/if}{label}</button>
-      {/each}
-    </div>
+    {#if tabs.length}
+      <div class="choices grow" role="group" aria-label="Board" data-testid="board-tabs">
+        {#each tabs as [id, label, , icon, path] (id)}
+          <button type="button" class="chip {icon ? 'big' : 'calm'}" aria-pressed={tab === id} onclick={() => choose(id)}>{#if icon}<Icon name={icon} {path} />{/if}{label}</button>
+        {/each}
+      </div>
+    {/if}
     {#if tab && tab !== 'pic' && tab !== 'message'}
       <button type="button" class="live" data-testid="board-live" onclick={() => choose('')}>
         <span class="grow"><span>{offline ? 'Last reported' : report.sleep || 'On the board now'}</span><span>{report.source ?? 'Unavailable'}</span></span>
@@ -119,7 +122,7 @@
 
 <style>
   /* Shared with the editors, which only ever show in here: compact text, 48px touch targets, one look for each control. */
-  .board, .board-panel { flex: 1; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+  .board { flex: 1; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
   .board :global(.card) { padding: 14px; gap: 10px; }
   .board :global(h2) { font: 600 17px/22px var(--font); }
   .board :global(p), .board :global(label), .live { font: 400 16px/20px var(--font); }
@@ -132,13 +135,15 @@
   .board :global([aria-pressed='true']), .board :global([aria-checked='true']) { box-shadow: inset 0 0 0 2px var(--primary); }
   .board :global(:disabled) { opacity: 0.55; }
   .board :global(:is(.warn, .tint, .fail):not(.chip)) { padding: 6px 12px; border-radius: var(--control); }
+  .tabs { min-height: 56px; }
   .board .big { min-height: 56px; padding: 0 22px 0 16px; font-size: 19px; }
   .board .big + .calm { margin-left: auto; }
-  .board .calm:not([aria-pressed='true']) { background: none; }
+  .board :global(.calm:where(:not([aria-pressed='true'], [aria-expanded='true']))) { background: none; }
   .live { display: flex; align-items: center; gap: 10px; width: 290px; min-height: 52px; text-align: right; }
   .live > .grow { display: grid; }
   .live :global(.vb) { width: 118px; }
-  .board-panel { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1.7fr) minmax(320px, 1fr); gap: var(--gap); }
+  /* The same two columns for the queue and the editors, so the board stays where it is when they come. */
+  .board > :global(:is(.board-panel, .studio):where(:not([hidden]))) { flex: 1; display: grid; grid-template: minmax(0, 1fr) / minmax(0, var(--half, 1.3fr)) minmax(340px, 1fr); gap: 8px var(--gap); min-height: 0; }
   /* A board in its own dark frame in every theme. The large one is as large as the space allows in either direction,
    * and a point on it still maps to its cell by proportion. */
   .board :global(:is([role='img'], .hung > *)) { border-radius: 4px; background: #101112; box-shadow: 0 0 0 var(--frame, 4px) #101112; }
@@ -154,10 +159,13 @@
   .scroll { flex: 1; min-height: 0; }
   .scroll h2 { margin: 6px 0; color: var(--primary); }
   @media (min-height: 900px) {
+    .board { --half: 1fr; }
+    .tabs { min-height: 80px; }
     .board .big { min-height: 80px; padding: 0 34px 0 26px; font-size: 27px; }
     .big :global(svg) { width: 38px; height: 38px; }
   }
   @media (max-width: 860px) {
-    .board-panel { grid-template: 420px 380px / 1fr; overflow-y: auto; }
+    .board > .board-panel { grid-template: 420px 380px / 1fr; overflow-y: auto; }
+    .board > :global(.studio) { grid-template: auto / 1fr; overflow-y: auto; }
   }
 </style>

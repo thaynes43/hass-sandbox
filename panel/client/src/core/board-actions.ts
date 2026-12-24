@@ -11,7 +11,8 @@ export interface BoardField { key: string; label: string; min?: number; max?: nu
 /** `next` is in seconds. */
 export interface BoardAuto { auto: string; name: string; about: string; frame: string | null; rev: string; on: boolean; next: number | null; settings: Record<string, Setting>; fields: BoardField[] }
 export interface BoardRead {
-  board: { rev: string; source: string; frame: string | null; sleeping: boolean; manual: boolean }
+  /** `warn` says why a send will not behave as expected. */
+  board: { rev: string; source: string; frame: string | null; sleeping: boolean; manual: boolean; warn?: string }
   library: { message: number; art: number } | null
   creators: string[]
   /** The AI desk by kind, or `off`: the sentence that says why there is none. */
@@ -20,8 +21,8 @@ export interface BoardRead {
   can: (grant: string) => boolean
 }
 export type AiKind = 'picture' | 'message'
-/** `kept` are the saved ideas, and whether AI also uses each one by itself. */
-export interface BoardDesk { asked: (BoardMade & { id: string; busy: boolean })[]; kept: Record<string, boolean> }
+/** `kept` are the saved ideas, and whether AI also uses each one by itself. `when` says what that means: before, and when it comes. */
+export interface BoardDesk { asked: (BoardMade & { id: string; busy: boolean })[]; kept: Record<string, boolean>; when?: string[] }
 /** What AI made: cells to look at, or `why` there are none. After an `over` another try today ends the same way. */
 export interface BoardMade { frame?: string; words?: BoardWords; from?: string; why?: string; over?: boolean }
 /** The ready drawings, the ready words and the ideas for AI. The outlines and small pictures come drawn. */

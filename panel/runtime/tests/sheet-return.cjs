@@ -14,6 +14,7 @@ const day = ahead => new Date(Date.now() + ahead * 864e5).toLocaleDateString('en
 const month = day(0).slice(0, 7), tomorrow = day(1)
 const film = { key: hex('e'), category: 'in_theaters', title: 'Paper Birds', year: '2026', liked: true }
 const episode = hex('c', 32)
+const ASLEEP = 'Synthetic: the board is asleep.'
 let model = {}, onBoard, asleep = false
 const answers = {
   countdown: () => ({ revision: hex('a'), seconds: 30, canAdd: true, rows: [{ key: hex('b'), remaining: '160D 2H 3M', expired: false, generating: false, art: null, draft: {
@@ -33,8 +34,8 @@ const answers = {
     { slot: 1, state: 'paused', episode, actions: ['add', 'cancel'] }, { slot: 2, state: 'idle', episode: null, actions: [] }, { slot: 3, state: 'idle', episode: null, actions: [] },
   ] }),
   board: ({ op, frame }) => op === 'send' ? { requested: !!(onBoard = frame) } : {
-    board: { rev: hex('a'), source: onBoard ? 'user' : 'clock', frame: onBoard ?? ' '.repeat(132), sleeping: asleep, manual: !!onBoard },
-    grants: ['send', 'message'], autos: [],
+    board: { rev: hex('a'), source: onBoard ? 'user' : 'clock', frame: onBoard ?? ' '.repeat(132), sleeping: asleep, manual: !!onBoard, warn: asleep ? ASLEEP : '' },
+    grants: ['send'], autos: [], ai: { off: 'Synthetic: no AI here.' },
   },
   music: () => ({ launcher: 'https://music.test/', players: [{ home: Object.keys(model).find(key => model[key].group === 'music'), id: `item_${hex('a')}`, revision: hex('1', 32), label: 'Kitchen', state: 'playing',
     title: 'Paper Sails', artist: 'Test Artist', percent: 25, muted: false, actions: ['volume', 'pause', 'off'] }] }),
@@ -318,7 +319,7 @@ async function run() {
       }
       const reads = async more => { for (let n = 0; asked.length < more && n < 60; n++) await page.waitForTimeout(100) }
       await writer.open('board')
-      await id('board-tabs').getByRole('button', { name: 'Message' }).tap()
+      await id('board-tabs').getByRole('button', { name: 'Words' }).tap()
       await words.fill('Half a')
       await able.waitFor()
       let release
@@ -333,7 +334,7 @@ async function run() {
       await reads(1)
       const waits = async () => {
         await page.waitForTimeout(300)
-        assert.deepEqual([await key.isDisabled(), await note.count()], [true, 0], 'the new session has not answered yet')
+        assert.deepEqual([await key.isDisabled(), await note.innerText()], [true, ''], 'the new session has not answered yet')
       }
       await waits()
       // The editors read again by themselves. What frees the keys is the answer to the sheet's own read, a second later.
@@ -349,15 +350,15 @@ async function run() {
       await waits()
       release()
       await able.waitFor()
-      await id('board-compose').getByText('The board is asleep. It will not change until it wakes.').waitFor()
+      await id('board-compose').getByText(ASLEEP).waitFor()
       asleep = false
       assert.deepEqual([await words.inputValue(), await writer.still(), sends()], ['Half a message', 1, 0], 'the text is still there, and nothing went out by itself')
 
       // It still waits its turn behind a reading when its session ends. Then it is never sent.
       release = hold('read')
       asked.length = 0
-      await id('board-tabs').getByRole('button', { name: 'Artwork' }).tap()
-      await id('board-tabs').getByRole('button', { name: 'Message' }).tap()
+      await id('board-tabs').getByRole('button', { name: 'Paint' }).tap()
+      await id('board-tabs').getByRole('button', { name: 'Words' }).tap()
       await able.tap()
       await note.getByText('Sending…').waitFor()
       slow.read = undefined
@@ -375,7 +376,7 @@ async function run() {
       await note.getByText('Sending…').waitFor()
       await writer.restart()
       release()
-      await note.getByText('The controller is now showing it.').waitFor()
+      await note.getByText('It is on the board now.').waitFor()
       assert.deepEqual([sends(), onBoard.trim()], [1, 'HALF A MESSAGE'], 'sent once')
 
       // This time the gateway is back before Home Assistant is, and has no reading to show.
@@ -603,7 +604,7 @@ async function run() {
       await old.context.close()
     }
     const type = async ({ id }) => {
-      await id('board-tabs').getByRole('button', { name: 'Message' }).tap()
+      await id('board-tabs').getByRole('button', { name: 'Words' }).tap()
       await id('board-text').fill('Half a message')
     }
     await versioned('board', async (old, { quiet, reloaded, arrives }) => {

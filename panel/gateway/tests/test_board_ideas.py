@@ -7,15 +7,27 @@ import base64
 import json
 import re
 import zlib
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
-
 from panel_gateway import board_actions as board
 from panel_gateway import board_ideas as ideas
 from panel_gateway.board_frame import CELLS, valid_frame
-from tests.test_board_actions import APPS, HELLO, NOW, Context, ask, grid, refused, sent
+from panel_gateway.calendar_feed import HOME_ZONE
+
+from tests.test_board_actions import (
+    APPS,
+    HELLO,
+    NOW,
+    Context,
+    ask,
+    automation,
+    grid,
+    refused,
+    sent,
+)
 
 ID = "0a1b2c3d"
 ALIKE = {"request_id": ID, "idea": "a red kite", "asked_at": NOW}
@@ -121,7 +133,39 @@ def test_broken_parts_of_the_desk_leave_the_rest() -> None:
     row = ask(ctx, op="read")["ai"]["message"]
     assert [made["id"] for made in row["asked"]] == [ID] and row["kept"] == {"a joke": True, "a riddle": False}
     ctx.published["ai_studio"] = json.dumps({"message": 3})
+    ctx.published["automations"] = []
     assert ask(ctx, op="read")["ai"] == {kind: {"asked": [], "kept": {}} for kind in ideas.KINDS}
+
+
+def test_a_saved_idea_says_when_the_automation_comes_to_it() -> None:
+    noon = datetime(2031, 3, 5, 12, tzinfo=HOME_ZONE).timestamp()
+
+    def after(on: bool = True, due: float | None = None) -> str:
+        return ideas.by_itself("picture", "AI art", on, due, noon)[1]
+    assert after(on=False, due=noon + 60) == "It waits: AI art is off in Automations."
+    assert "ideas soon" in after() and "ideas soon" in after(due=noon - 60)
+    assert "ideas at 12:01 PM" in after(due=noon + 60)
+    assert "ideas tomorrow at 12:30 AM" in after(due=noon + 12.5 * 3600)
+    assert "ideas Saturday at 9:00 AM" in after(due=noon + 69 * 3600)
+    # The automations are found by the names the screen has for them, and an app without one has nothing to say.
+    ctx = desk("picture")
+    ctx.now = noon
+    desks = ask(ctx, op="read")["ai"]
+    assert all(len(desks[kind]["when"]) == 2 and kind in desks[kind]["when"][0] for kind in ideas.KINDS)
+    ctx.published["automations"] = [automation("message_generated_by_ai", on=False)]
+    desks = ask(ctx, op="read")["ai"]
+    assert "when" not in desks["picture"] and desks["message"]["when"][1] == "It waits: AI message is off in Automations."
+
+
+def test_a_send_that_will_not_behave_as_expected_is_told_before() -> None:
+    ctx, older = desk("picture"), Context()
+    for each in (ctx, older):
+        assert ask(each, op="read")["board"]["warn"] == ""
+        each.published["current_source"] = "user"
+    # Since the app has a desk each message has its whole time.
+    assert ask(ctx, op="read")["board"]["warn"] == "" and ask(older, op="read")["board"]["warn"] == ideas.SHORTER
+    ctx.published["sleeping"] = True
+    assert ask(ctx, op="read")["board"]["warn"] == ideas.ASLEEP
 
 
 @pytest.mark.parametrize("raw", [None, "", "{", "[]", "null", "x" * 65_537])

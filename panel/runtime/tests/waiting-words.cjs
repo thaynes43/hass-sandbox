@@ -27,7 +27,7 @@ const answers = {
   calendar: () => calendarPage({ start: '2028-01-30', end: '2028-03-05', calendars: [{ source: 'family', label: 'Family', available: true, events: [] }] }),
   board: () => ({
     board: { rev: hex('a'), source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false },
-    library: { message: 0, art: 0 }, creators: ['Ada', 'Guest'], art: null, grants: ['send', 'library'], autos: [],
+    library: { message: 0, art: 0 }, creators: ['Ada', 'Guest'], ai: { off: 'Synthetic: no AI here.' }, grants: ['send', 'library'], autos: [],
   }),
   lunch: () => ({ revision: hex('b', 32), months: [{ title: 'North', month, previous: true, next: false }] }),
   countdown: () => ({ revision: hex('c'), seconds: 30, canAdd: true, rows: [] }),

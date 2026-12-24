@@ -19,14 +19,21 @@ const frame = Array.from({ length: 132 }, (_, i) => i % 3 ? 'A' : ' ').join('')
 const style = { size: 50, titleSize: 24, color: '#ffd24a', position: 70, titlePosition: 8, shadow: true }
 const film = { key: hex('e'), category: 'in_theaters', title: 'Paper Birds', year: '2026', liked: true }
 let model = {}
+// Ready-made things for the board: two drawings, a message, and what AI can be asked for.
+const ideas = {
+  pictures: ['Duck', 'Boat'].map((name, at) => [name, frame, `data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 6'><path d='M${at} 0h9v6z'/></svg>`]),
+  words: [['Good night', 'GOOD NIGHT', 'f', 'M4 4h9v9z']], ideas: { picture: [['AI surprise', 'M4 4h9v9z']], message: [['A joke', 'M4 4h9v9z']] },
+}
 
 // What the gateway's card actions would answer: enough for every field and button to be on show.
 const answers = {
-  board: ({ op, category, page }) => op === 'library'
+  board: ({ op, category, page }) => op === 'ideas' ? ideas : op === 'library'
     ? { category, page, pages: 3, items: [0, 1, 2].map(n => ({ item: hex('abc'[n]), name: `Saved item ${n}`, rating: n, frame, words: { text: 'SAVED', border: '' }, live: null })) }
     : {
         board: { rev: hex('a'), source: 'clock', frame, sleeping: false, manual: false }, library: { message: 14, art: 9 },
-        art: { token: hex('b'), subject: 'Winter trees', frame }, grants: ['send', 'message', 'art', 'library', 'schedule'],
+        grants: ['send', 'library', 'schedule'], ai: {
+          picture: { asked: [{ id: 'synthetic1', idea: 'Winter trees', busy: false, frame }], kept: { 'Winter trees': true } }, message: { asked: [], kept: { 'A riddle': false } },
+        },
         autos: [{ auto: 'weather', name: 'Weather', rev: hex('c'), on: true, next: 0, settings: { time_list: ['07:30', '12:00'], ttl_minutes: 15, should_expire: true },
           fields: [{ key: 'time_list', label: 'Show at' }, { key: 'ttl_minutes', label: 'Time on the board', min: 1, max: 1440, unit: 'min' }, { key: 'should_expire', label: 'Leave the board when time ends' }] }],
       },
@@ -325,8 +332,9 @@ async function run(chosen) {
         }]],
       ['music'], ['movies', ['title', () => id('movie-shelf-in_theaters').getByText('Paper Birds', { exact: true }).tap()]],
       ['photos', ['filter', () => page.locator('[data-testid^="photo-edit-"]').first().tap()], ['settings', () => page.getByRole('button', { name: /Preferences|Settings/ }).first().tap()]],
-      ['board', ['message', async () => { await id('board-tabs').getByRole('button', { name: 'Message' }).tap(); await id('board-text').fill('Hello') }], ['art', () => id('board-tabs').getByRole('button', { name: 'Artwork' }).tap()],
-        ['ai', () => id('board-tabs').getByRole('button', { name: 'AI' }).tap()],
+      ['board', ['picture', () => button('Duck').tap()], ['idea', () => button('Winter trees').tap()],
+        ['message', async () => { await id('board-tabs').getByRole('button', { name: 'Words' }).tap(); await id('board-text').fill('Hello') }],
+        ['time', async () => { await button('Extras').tap(); await button(/^Time on the board/).tap() }], ['art', () => id('board-tabs').getByRole('button', { name: 'Paint' }).tap()], ['letters', () => button('Letters and black').tap()],
         ['library', async () => { await id('board-tabs').getByRole('button', { name: 'Library' }).tap(); await id('board-library').locator('button').first().tap() }],
         ['schedule', async () => { await id('board-tabs').getByRole('button', { name: 'Automations' }).tap(); await button('Weather settings').tap() }]],
       ['timers', ['manage', () => id('countdown-manage').tap()], ['edit', () => id('countdown-edit').first().tap()]],

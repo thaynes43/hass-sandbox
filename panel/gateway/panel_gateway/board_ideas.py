@@ -16,13 +16,16 @@ import json
 import struct
 import zlib
 from collections.abc import Callable, Mapping
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from panel_gateway.board_frame import COLUMNS, ROWS, valid_frame
+from panel_gateway.calendar_feed import HOME_ZONE
 
 KINDS = ("picture", "message")
+AUTOS = {"picture": "ai-art", "message": "ai-message"}
 MAX_IDEA = 120
 _MAX_TEXT = 160
 # The colors of the flaps by their letter, then a flap without one and the board behind them. As in BoardFrame.svelte.
@@ -31,6 +34,9 @@ _FLAP, _BOARD = 8, 9
 _BORDERS = {"red": "a", "orange": "b", "yellow": "c", "green": "d", "blue": "e", "violet": "f", "white": "g"}
 _TILES = str.maketrans(".ROYGBVWK", " abcdefgh")
 
+ASLEEP = "The board is asleep. It will not change until it wakes."
+# Only an AppDaemon without the desk still counts the time of a message from the one before it.
+SHORTER = "A message sent by hand is showing. Yours keeps its start time, so it can end early."
 NO_DESK = "AI ideas come with the next update of the board. Everything else works."
 _TRY = {"picture": "The pictures here still work.", "message": "The ready words still work."}
 _WHY: dict[str, dict[str, str]] = {
@@ -132,6 +138,20 @@ def _made(kind: str, raw: object, cells: Callable[[object], str | None]) -> dict
         request["words"] = {"text": text, "border": _BORDERS.get(str(raw.get("border")), "")}
     request["from"] = source if isinstance(source, str) and len(source) <= MAX_IDEA and source.isprintable() else ""
     return request
+
+
+def by_itself(kind: str, name: str, on: bool, due: float | None, now: float) -> tuple[str, str]:
+    """What the automation ``name`` does with a saved idea: before it may use the idea, and after."""
+    if not on:
+        after = f"It waits: {name} is off in Automations."
+    elif due is None or due <= now:
+        after = f"AI picks one of these ideas soon and puts a {kind} on the board."
+    else:
+        at, here = (datetime.fromtimestamp(seconds, HOME_ZONE) for seconds in (due, now))
+        days = (at.date() - here.date()).days
+        day = "" if not days else "tomorrow " if days == 1 else f"{at:%A} "
+        after = f"AI picks one of these ideas {day}at {at:%-I:%M %p} and puts a {kind} on the board."
+    return f"AI can also put a new {kind} like this on the board now and then.", after
 
 
 def studio(raw: object, cells: Callable[[object], str | None]) -> dict[str, Any] | None:

@@ -282,7 +282,7 @@ def test_send_carries_exactly_the_previewed_cells() -> None:
     ctx = Context()
     command, payload = sent(ctx, op="send", rev=rev(ctx), frame=HELLO, minutes=30, stay=False)
     assert command == "push_frame"
-    assert payload == {"frame": grid(HELLO), "ttl_minutes": 30, "should_expire": True}
+    assert payload == {"frame": grid(HELLO), "ttl_minutes": 30, "should_expire": True, "own_time": True}
     assert board_frame(json.dumps(payload["frame"])) == HELLO
     assert sent(ctx, op="send", rev=rev(ctx), frame=HELLO, minutes=30, stay=True)[1]["should_expire"] is False
 
@@ -332,7 +332,7 @@ def test_a_saved_item_is_sent_by_its_own_record() -> None:
     ctx = Context()
     chosen = item(ctx)
     assert sent(ctx, op="send_saved", rev=rev(ctx), item=chosen["item"], minutes=15) == (
-        "push_library_frame", {"frame_id": "id-one", "ttl_minutes": 15})
+        "push_library_frame", {"frame_id": "id-one", "ttl_minutes": 15, "own_time": True})
     ctx.library[0]["characters"] = grid("CHANGED".ljust(132))
     refused(ctx, "conflict", op="send_saved", rev=rev(ctx), item=chosen["item"], minutes=15)
     refused(ctx, "rejected", op="send_saved", rev=rev(ctx), item="id-one", minutes=15)

@@ -209,7 +209,7 @@ def test_names_go_to_the_controller_as_placeholders_beside_the_previewed_cells()
     ctx = Context()
     command, payload = sent(ctx, **SEND, rev=rev(ctx), live=live("SHED [Shed temperature]\nGATE [Gate]"))
     assert command == "push_frame" and payload == {
-        "frame": grid(HELLO), "ttl_minutes": 30, "should_expire": True,
+        "frame": grid(HELLO), "ttl_minutes": 30, "should_expire": True, "own_time": True,
         "template": "SHED {sensor.made_up_shed|0°F}\nGATE {cover.made_up_gate}", "refresh_interval_minutes": 5,
     }
     assert ctx.peeked == [frozenset({SHED, GATE})]
@@ -217,7 +217,7 @@ def test_names_go_to_the_controller_as_placeholders_beside_the_previewed_cells()
     # Without a time between, the values are filled in once, when it is sent.
     assert sent(ctx, **SEND, rev=rev(ctx), live=live(every=None))[1]["refresh_interval_minutes"] is None
     # A plain message is as before, whether or not the display knows of live values.
-    plain = {"frame": grid(HELLO), "ttl_minutes": 30, "should_expire": True}
+    plain = {"frame": grid(HELLO), "ttl_minutes": 30, "should_expire": True, "own_time": True}
     assert sent(ctx, **SEND, rev=rev(ctx)) == ("push_frame", plain)
 
 
@@ -387,7 +387,8 @@ def test_a_saved_message_is_sent_whatever_it_holds() -> None:
     ctx.away = True
     token = saved_live(ctx)
     ctx.peeked.clear()
-    assert sent(ctx, op="send_saved", rev=rev(ctx), item=token, minutes=5) == ("push_library_frame", {"frame_id": "id-live", "ttl_minutes": 5})
+    assert sent(ctx, op="send_saved", rev=rev(ctx), item=token, minutes=5) == (
+        "push_library_frame", {"frame_id": "id-live", "ttl_minutes": 5, "own_time": True})
     assert ctx.peeked == []
     # Also one whose saved picture cannot be drawn: the controller draws it from its text.
     unknown = grid(HELLO)

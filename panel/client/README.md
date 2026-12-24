@@ -396,21 +396,35 @@ shortcuts sit below all four columns.
 | 3 | Board, Calendar, Movies |
 | 4 | Photos, then Health with the AppDaemon checks at bottom right |
 
-Tap Board for the Vestaboard controller preview, source, remaining time
-and sleep schedule. Queue status switches between the next items and the
-full reported sequence. Fallback frames resume before pending frames.
-Upcoming automations appear in time order. Hold Board or choose More info
-for the underlying readings. The preview shows what the controller selected.
-The physical display can differ while it sleeps or after a failed write.
-Authorized displays show tabs for Message, Artwork, AI, Library and Automations
-when the controller grants those actions. Open a copy from Library to edit a
-draft, or Edit to change the item itself. Library can be sorted and filtered by creator
-and rating, and moves an item between Messages and Artwork. Sending the draft or
-saving it is a separate step. Message, Artwork and AI each keep a name, creator and
-rating of their own to save with, and a save that ends closes only its own form. The small
-board preview leads back to Now. Artwork supports single taps and strokes.
+Tap Board to put something on the Vestaboard. A display that may send opens on Pictures, one that may
+not shows Queue: the controller's preview, source, remaining time and sleep schedule. Queue status
+switches between the next items and the full reported sequence. Fallback frames resume before pending
+frames. Upcoming automations appear in time order. Hold Board or choose More info for the underlying
+readings. The preview shows what the controller selected. The physical display can differ while it sleeps
+or after a failed write.
 
-Live value, in Message, puts a reading of the house in the text. Choose the card or
+Three large keys are for everybody, small children too. **Pictures** has ready drawings, those of the
+season first, and a line for what AI should draw. **Words** has ready messages with a small drawing each,
+ideas for AI, and a line for one's own words. **Paint** has seven large colors; the letters and the black
+flap, which nobody can see on this board, are one tap away. The board stands on the left and shows what is
+there now, or what was chosen, in a dashed line with the words "Not on the board yet". Send to board
+is always in the same place. Its time is on the key beside it and opens there.
+
+AI draws or writes for an idea, such as `Random film quote`, and only shows it. A person sends it. While it
+works a few colors run over the board, everything else goes on working, and on another tab or after the
+popup was closed a key leads back to it. Another one asks again, Save idea makes a tile of the idea, and
+Also by itself lets the automation use it too: that is off at first, and the line beside it says when the next one
+comes. A failure gives its reason and never a stand-in. An AppDaemon before 1.33.0 has no such desk. Then one
+sentence says so and the rest works.
+
+Library, Automations and Queue stand back at the right and appear when the controller grants them. Open a
+copy from Library to edit a draft, or Edit to change the item itself. Library can be sorted and filtered by creator
+and rating, and moves an item between Messages and Artwork. Sending the draft or
+saving it is a separate step. Pictures, Words and Paint each keep a name, creator and
+rating of their own to save with, and a save that ends closes only its own form. The small
+board preview leads back to Queue. Paint supports single taps and strokes.
+
+Live value, in Words, puts a reading of the house in the text. Choose the card or
 room, then the reading; each shows its value now. The text holds its name, such as
 `Shed [Shed temperature]`, and the preview shows the line as it will hang. The board
 gets new values every 1 to 60 minutes, 5 at first. With no minutes they are filled in

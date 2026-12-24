@@ -136,7 +136,7 @@ async function board(wall) {
         fields: [{ key: 'rotation_floor_minutes', label: 'Least time per event', min: 1, max: 60, unit: 'min' }] }],
     }
   }, async calls => {
-    await button(id('board-tabs'), 'Artwork').tap()
+    await button(id('board-tabs'), 'Paint').tap()
     const drawing = id('board-draw')
     await button(id('board-studio'), 'Red').tap()
     const cell = drawing.locator('[data-testid="board-frame"] > span').first()
@@ -144,15 +144,16 @@ async function board(wall) {
     assert.equal(await cell.getAttribute('data-color'), 'a', 'a stationary tap must paint one tile')
     await button(id('board-studio'), 'Undo').tap()
     assert.equal(await cell.getAttribute('data-color'), null)
-    await button(id('board-tabs'), 'Message').tap()
+    await button(id('board-tabs'), 'Words').tap()
     const submit = button(id('board-compose'), 'Send to board')
     assert.ok(await submit.isDisabled(), 'an empty frame cannot be sent')
     await id('board-text').fill('Test')
     const [sheet, picture] = await Promise.all([id('board-compose'), id('board-preview').getByTestId('board-frame')].map(part => part.boundingBox()))
     assert.ok(picture.width > sheet.width * .7, `the preview takes the room there is, not ${picture.width} of ${sheet.width}`)
-    await button(id('board-compose'), '5 min').tap()
+    await button(id('board-compose'), 'Time on the board').tap()
+    await button(id('board-timing'), '5 min').tap()
     await submit.tap()
-    await id('board-note').getByText('The controller is now showing it.').waitFor()
+    await id('board-note').getByText('It is on the board now.').waitFor()
     assert.deepEqual(calls().filter(body => body.op !== 'read'), [{ op: 'send', rev, frame, minutes: 5, stay: false }])
     assert.deepEqual(calls().at(-1), read, 'the controller must report the new frame')
     // A live value goes in where the cursor is, and the message says what it is made of.
@@ -210,18 +211,18 @@ async function board(wall) {
     seen = true
     await id('board-note').getByText('Saved to the library.').waitFor()
     assert.equal(await naming.inputValue(), 'Synthetic change', 'the form that was opened during the save')
-    await button(id('board-tabs'), 'Artwork').tap()
+    await button(id('board-tabs'), 'Paint').tap()
     await drawing.tap({ position: { x: 8, y: 8 } })
     await button(compose, 'Save…').tap()
     assert.equal(await naming.inputValue(), '', 'a drawing does not start with the name of a message')
     await naming.fill('Synthetic art')
-    await button(id('board-tabs'), 'Message').tap()
+    await button(id('board-tabs'), 'Words').tap()
     assert.equal(await naming.inputValue(), 'Synthetic change', 'a name for a drawing never renames a message')
-    await button(id('board-tabs'), 'Artwork').tap()
+    await button(id('board-tabs'), 'Paint').tap()
     await button(compose, 'Save to library').tap()
     await id('board-note').getByText('Saved to the library.').waitFor()
     assert.equal(await naming.count(), 0, 'the saved form is closed')
-    await button(id('board-tabs'), 'Message').tap()
+    await button(id('board-tabs'), 'Words').tap()
     await compose.getByText('Changes “Synthetic load” in the library').waitFor()
     assert.equal(await naming.inputValue(), 'Synthetic change')
     // Another item can be changed on its own tab meanwhile. Then each is saved as what it is.
@@ -230,7 +231,7 @@ async function board(wall) {
     await id('board-library').getByRole('button', { name: drawn.name }).tap()
     await button(id('board-studio'), 'Edit').tap()
     await compose.getByText('Changes “Synthetic sun” in the library').waitFor()
-    for (const [tab, item, name] of [['Message', kept.item, 'Synthetic change'], ['Artwork', drawn.item, drawn.name]]) {
+    for (const [tab, item, name] of [['Words', kept.item, 'Synthetic change'], ['Paint', drawn.item, drawn.name]]) {
       await button(id('board-tabs'), tab).tap()
       const change = wall.page.waitForRequest(request => /^(edit|save)$/.test(request.postDataJSON()?.body?.op))
       await button(compose, 'Change library item').tap()

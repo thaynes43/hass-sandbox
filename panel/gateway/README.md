@@ -39,6 +39,7 @@ because the gateway checks message size only after receiving a frame.
 | --- | --- |
 | `policy.py` | Feature, view, profile and action declarations. Undeclared references are rejected. |
 | `checker_rows.py` | Projects Home Health statuses and read-only results from the existing checker subscription (OP1329, OP1393). |
+| `board_ideas.py` | What the Board suggests: ready drawings (`board_drawings.json`) with a small picture of each, ready words and ideas for AI. Also the AI desk of the Vestaboard app in the words of the screen. |
 | `board_readings.py` | The readings a message on the Board can hold, by name: the list, the wording and the placeholders the controller fills in. |
 | `board_shown.py` | Reads the flaps of the Vestaboard itself (`sensor.vestaboard_message`) beside Home, in place of the frame its controller chose. |
 | `board_status.py` | Restricts the Board preview to published display status, sleep times, queue and upcoming schedule. |
@@ -511,6 +512,23 @@ integration reads back from the board every 15 seconds: 6 lines of 22 characters
 that become `boardFrame` when they are exactly one board. This one fixed entity needs
 no binding. It belongs to a Home that binds the publisher, and Home never waits for it:
 while it is missing or unreadable, `boardFrame` is the controller's frame.
+
+**AI and suggestions on the Board** (`board_ideas.py`). The lists are the same for every home, so the
+display asks for them once per session with `ideas`. A drawing belongs to all months or to its season.
+`board_drawings.json` is a copy of the drawings in the Vestaboard app's library, and
+`tests/test_board_ideas.py` compares the two.
+
+| Request to the `board` card | Answer |
+| --- | --- |
+| `ideas {}` | `pictures`: name, cells and a small PNG. `words`: name, text, border and outline. `ideas` for AI by kind, `picture` and `message` |
+| `make {kind, idea, id}` | AI makes one. `id` is the display's own number, 6 to 32 letters and digits. `read` then shows it in `ai` |
+| `stop {kind, id}` | Nobody waits for it any more |
+| `keep {kind, idea, on, auto}` | Saves an idea or forgets it. `auto` lets the automation use it as well |
+
+`ai` in `read` has for each kind what was `asked`, busy or with its cells or with the reason why there are none, and the
+saved ideas in `kept`. Nothing goes from AI to the board: the display sends the cells it showed, like any others.
+Without the app's desk (AppDaemon before 1.33.0) `ai` is `{off}` with one sentence. `art`, `art_clear` and
+`message` are what the display asked for until then, and stay for a page that has not loaded anew.
 
 **Live values on the Board** (`board_readings.py`). A message from a control display can
 name readings: `SHED [Shed temperature]`. The list is made from the bindings, so it is what

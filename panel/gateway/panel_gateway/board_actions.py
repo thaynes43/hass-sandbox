@@ -457,16 +457,21 @@ def _read(ctx: CardContext) -> dict[str, Any]:
         grants.append("message")
     if autos:
         grants.append("schedule")
+    desk = _studio(published)
+    for kind, name in board_ideas.AUTOS.items():
+        if desk and (auto := autos.get(name)):
+            desk[kind]["when"] = board_ideas.by_itself(kind, auto.kind.name, auto.on, auto.next, ctx.now)
+    warn = board_ideas.ASLEEP if board.sleeping else board_ideas.SHORTER if board.manual and not desk else ""
     return {
         "board": {
             "rev": board.rev, "frame": board.frame, "sleeping": board.sleeping,
             "source": _SOURCES.get(board.source, "other"),
-            "manual": board.manual,
+            "manual": board.manual, "warn": warn,
         },
         "library": counts,
         "creators": _creators(published),
         "art": art,
-        "ai": _studio(published) or {"off": board_ideas.NO_DESK},
+        "ai": desk or {"off": board_ideas.NO_DESK},
         "autos": [
             {
                 "auto": name, "name": auto.kind.name, "about": auto.about, "frame": auto.frame, "rev": auto.rev, "on": auto.on, "next": auto.next,

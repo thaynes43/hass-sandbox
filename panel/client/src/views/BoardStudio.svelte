@@ -16,7 +16,6 @@
     type Ask, type BoardItem, type BoardKind, type BoardPick, type BoardRead,
   } from '../core/board-actions.ts'
   import type { Model } from '../core/protocol.ts'
-  import { boardTime } from '../core/board-detail.ts'
   import { BLANK, CHARACTERS, layoutText, MAX_TEXT, minutesOf, SWATCHES } from '../core/board-text.ts'
   import { ending } from '../core/opening.ts'
   import Icon from '../shell/Icon.svelte'
@@ -309,7 +308,7 @@
 
 {#snippet swatches(value: string, pick: (code: string) => void, blank: string)}
   <!-- Nobody can see a black flap on this board, so in Paint it is with the letters. -->
-  <div class={blank ? 'paints' : 'choices'}>
+  <div class:paints={blank} class:choices={!blank}>
     {#each blank ? SWATCHES.slice(0, -1) : SWATCHES as [code, title] (code)}
       <button type="button" class="swatch vb" aria-label={title} aria-pressed={value === code} onclick={() => pick(code)}><span data-color={code}></span></button>
     {/each}
@@ -362,7 +361,7 @@
         <BoardDraw frame={art} {color} change={(next, first) => { if (first) keep('art'); art = next }} />
       {:else if works}
         <BoardFrame frame={RUN.slice(-at * 2 % RUN.length) + RUN.slice(0, -at * 2 % RUN.length)}
-          note="{at > 100 ? 'A little longer' : kind === 'picture' ? 'About half a minute' : 'About 15 seconds'}. You can do something else meanwhile." />
+          note="{at > 100 ? 'A little longer' : 'About 15 seconds'}. You can do something else meanwhile." />
       {:else if made?.why || picked && !draft}
         <BoardFrame note={made?.why ?? 'Nothing to preview'} />
       {:else}
@@ -370,12 +369,10 @@
       {/if}
     </div>
     {#if saved}<p class="muted">{saved.note}</p>{/if}
-    {#if idea}
-      {@const timer = read.autos.find(row => row.auto === (kind === 'picture' ? 'ai-art' : 'ai-message'))}
-      {@const next = (timer?.next ?? 0) * 1000}
+    {#if idea && read.ai[kind!]!.when}
       <div class="choices">
         <button type="button" class="chip" role="switch" aria-checked={idea[1]} disabled={locked} onclick={() => keepIdea(true, !idea[1])}>Also by itself</button>
-        <p class="muted grow">{!idea[1] ? 'Now and then AI makes a new one and puts it on the board.' : !timer?.on ? 'It waits: AI ' + kind + ' is off in Automations.' : next > now ? 'AI makes its next one ' + boardTime(next, now, offline) : 'AI makes one soon.'}</p>
+        <p class="muted grow">{read.ai[kind!]!.when![+idea[1]]}</p>
       </div>
     {/if}
     {#if fold === 'time'}
@@ -390,9 +387,7 @@
       </div>
     {/if}
     {#if !minutes}<p class="fail" role="status">Use 1 to 1440 minutes</p>{/if}
-    {#if read.board.sleeping}<p class="warn">The board is asleep. It will not change until it wakes.</p>{/if}
-    <!-- Since AppDaemon 1.33.0, which has the AI desk, each message has its whole time. -->
-    {#if read.board.manual && read.ai.off}<p class="warn">A message sent by hand is showing. Yours keeps its start time, so it can end early.</p>{/if}
+    {#if read.board.warn}<p class="warn">{read.board.warn}</p>{/if}
     {#if form.open}
       <div class="choices">
         {#if mine}
@@ -439,11 +434,12 @@
           <textarea rows="2" maxlength={MAX_TEXT} placeholder={read.ai.off ? 'Type your words' : 'Type your words, or an idea for AI'} aria-label="Message" data-testid="board-text" bind:this={field} bind:value={() => text, type}></textarea>
           {#if !read.ai.off}<BoardTap path={SPARK} text="AI, write this" disabled={locked || !wanted || wanted.length > 120} act={() => make(wanted)} />{/if}
         </div>
-        <div class="choices calmer">
+        <div class="choices">
           {@render folds('border', 'Border')}
           <button type="button" class="chip" aria-expanded={!!rows} onclick={() => rows ? rows = undefined : choose('')}>Live value</button>
           {@render undoes()}
         </div>
+        {#if fold === 'border'}{@render swatches(border, code => border = code, '')}{/if}
         {#if layout.over && !ai}<p class="fail" role="status">Lines that do not fit: {layout.over}</p>{/if}
         {#if layout.missing.length && !ai}<p class="warn" role="status">Not on the board, left blank: {layout.missing.join(' ')}</p>{/if}
         {#if live}
@@ -454,7 +450,6 @@
             {#each rows as [key, name, value] (key)}<button type="button" onclick={() => choose(key)}>{name}<span>{value}</span></button>{/each}
           </div>
         {/if}
-        {#if fold === 'border'}{@render swatches(border, code => border = code, '')}{/if}
         <div class="tiles">
           {#each list?.words as [name, words, edge, path] (name)}
             <button type="button" class="tile" aria-pressed={!ai && text === words} onclick={() => put(words, edge)}><span class="vb" data-edge={edge}><Icon {path} /></span>{name}</button>
@@ -498,8 +493,6 @@
 
 <style>
   /* Text, chips, the frame of the board and notices are styled once for the whole popup, in BoardDetail. */
-  .studio { flex: 1; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1.3fr) minmax(340px, 1fr); gap: 8px var(--gap); min-height: 0; }
-  .studio[hidden] { display: none; }
   .studio > :global(.card) { overflow-y: auto; touch-action: pan-y; }
   .studio > :global(.card > *) { flex: none; }
   .studio :global(:is(input, select)), textarea { width: 100%; min-height: 48px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--control); background: var(--canvas); color: var(--ink); font: 400 17px/24px var(--font); }
@@ -517,15 +510,15 @@
   .swatch > span { width: 100%; height: 100%; margin: 0; transform: none; border-radius: 6px; }
   .swatch[aria-pressed='true'] { outline: 3px solid var(--primary); outline-offset: -3px; }
   .paints { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-  .paints > * { width: auto; height: var(--big, 120px); }
+  .paints > * { width: auto; height: var(--big, 120px); border-radius: var(--control); }
   textarea { resize: none; }
   .told { flex: 1; }
   .studio .state { font: 600 var(--say, 20px)/1.2 var(--font); }
   .ask { display: flex; gap: 8px; }
   .ask > :global(.chip) { flex: none; height: auto; background: var(--selected); color: var(--on-selected); }
-  .studio .calm, .calmer > :global(.chip:not([aria-expanded='true'])) { background: none; }
   .foot > :global(.chip) { min-height: var(--send, 60px); }
-  .foot > :global(.primary) { flex: 1; font-size: 1.3em; }
+  .foot > :global(.chip), .ask > :global(:is(input, textarea, .chip)) { font-size: var(--word, 16px); line-height: 1.35; }
+  .foot > :global(.primary) { flex: 1; font-size: calc(var(--word, 16px) * 1.4); }
   .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
   .tile { display: flex; align-items: center; gap: 9px; min-height: var(--tile, 60px); padding: 6px 8px; border-radius: var(--control); background: var(--high); text-align: left; font: 500 var(--name, 16px)/1.2 var(--font); }
   .tile :global(svg) { flex: none; width: var(--sign, 28px); height: var(--sign, 28px); }
@@ -533,8 +526,7 @@
   .pics > * { flex-direction: column; justify-content: center; gap: 5px; text-align: center; }
   img { width: 100%; border-radius: 5px; }
   @media (min-height: 900px) {
-    .studio { --big: 190px; --say: 34px; --send: 84px; --tile: 104px; --name: 23px; --sign: 46px; grid-template-columns: 1fr 1fr; }
-    .foot > :global(.chip), .ask > :global(.chip), .ask > * { font-size: 22px; line-height: 30px; }
+    .studio { --big: 190px; --say: 34px; --send: 84px; --tile: 104px; --name: 23px; --sign: 46px; --word: 22px; }
     .tiles, .paints { gap: 12px; }
   }
   /* The form of a saved item just fits a low screen. What makes it taller scrolls, and the keys stay where they are. */
@@ -543,5 +535,5 @@
     .compose > .hung { min-height: 100px; }
     .foot { position: sticky; bottom: -14px; margin: -8px 0 -14px; padding: 8px 0 14px; background: var(--surface); }
   }
-  @media (max-width: 860px) { .studio { grid-template: auto / 1fr; overflow-y: auto; } .studio > :global(.card), .compose > .hung { flex: none; overflow: visible; } .compose > .hung { container-type: normal; } .hung > :global(*) { width: calc(100% - 20px); } }
+  @media (max-width: 860px) { .studio > :global(.card), .compose > .hung { flex: none; overflow: visible; } .compose > .hung { container-type: normal; } .hung > :global(*) { width: calc(100% - 20px); } }
 </style>
