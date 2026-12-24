@@ -487,6 +487,7 @@ A saved message can hold a placeholder that no card or room shows (`[Other readi
 that is written in another way (`[Shed temperature as saved]`). Such a name stands for that
 placeholder for as long as a message in the library has it, so a changed copy keeps it. The
 first kind has no value here (`???`). Both are sent like any other.
+
 The values are read with `Upstream.peek`: one `subscribe_entities` for bound
 entities only, which ends with its first event.
 
