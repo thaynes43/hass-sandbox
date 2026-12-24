@@ -38,7 +38,10 @@ def example(categories: Fixture) -> dict[str, Any]:
     return {
         "reported": list(categories),
         "rows": [
-            {"title": row["title"], "category": shelf, "year": str(row["year"]), "runtime": str(row["runtime_min"])}
+            {
+                "title": row["title"], "category": shelf, "year": str(row["year"]), "runtime": str(row["runtime_min"]),
+                "details": {"lines": [f"{row['runtime_min'] // 60}h {row['runtime_min'] % 60}m", str(row["year"])]},
+            }
             for shelf, entries in categories.items()
             for row in entries if not row.get("hidden")
         ],

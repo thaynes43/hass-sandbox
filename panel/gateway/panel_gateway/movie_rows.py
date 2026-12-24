@@ -130,6 +130,36 @@ def _details(item: Mapping[str, object]) -> dict[str, str]:
     return {key: text for key, text in found.items() if text}
 
 
+def _length(minutes: int) -> str:
+    return " ".join(f"{part}{unit}" for part, unit in ((minutes // 60, "h"), (minutes % 60, "m")) if part)
+
+
+def _money(amount: int) -> str:
+    if amount >= 999_500_000:
+        tenths = (amount + 50_000_000) // 100_000_000
+        return f"${tenths // 10}.{tenths % 10}B"
+    return f"${(amount + 500_000) // 1_000_000}M" if amount >= 1_000_000 else f"${amount:,}"
+
+
+def title_lines(row: Mapping[str, str], facts: Mapping[str, str]) -> list[str]:
+    """The lines below a chosen title, in the order the Home Assistant card shows them. Empty ones are left out."""
+    released = facts.get("released")
+    made = f"{day:%b} {day.day}, {day.year}" if released and (day := date.fromisoformat(released)) else row["year"]
+    director, revenue = facts.get("director"), facts.get("revenue")
+    lines = (
+        (facts.get("certification"), _length(int(facts.get("runtime") or row["runtime"] or 0)), facts.get("genres")),
+        (director and f"Dir. {director}", made, revenue and f"{_money(int(revenue))} box office"),
+        (facts.get("subtitle"),),
+    )
+    return [" · ".join(filter(None, line)) for line in lines if any(line)]
+
+
+def _ratings(facts: Mapping[str, str]) -> list[list[str]]:
+    """Each score with its name and its logo. art_reference picks the logo, so it knows which score is fresh."""
+    names = (("TMDb", "tmdb", ""), ("IMDb", "imdb", ""), ("RT critics", "critics", "%"), ("RT audience", "audience", "%"))
+    return [[name, score + unit, f"{source}/{score}"] for name, source, unit in names if (score := facts.get(source))]
+
+
 def _category_rows(
     slug: str, raw: object
 ) -> tuple[list[dict[str, str]], list[str | None], list[dict[str, str]]]:
@@ -211,8 +241,9 @@ def art_rows(movies: MovieListing) -> list[dict[str, object]]:
         sent: dict[str, object] = {**row}
         if (revision := art_revision(path)) is not None:
             sent[ART_KEY] = revision
-        if facts:
-            sent[DETAILS_KEY] = facts
+        said = {**facts, "lines": title_lines(row, facts), "ratings": _ratings(facts)}
+        if said := {key: words for key, words in said.items() if words}:
+            sent[DETAILS_KEY] = said
         rows.append(sent)
     return rows
 

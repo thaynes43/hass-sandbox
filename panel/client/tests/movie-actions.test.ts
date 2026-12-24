@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  ago, daysLeft, failure, listMark, movieRequests, showDay, titleOf, withExtra, type MovieExtra, type MovieLists, type Send,
+  ago, daysLeft, failure, listMark, movieRequests, showDay, titleOf, type MovieExtra, type MovieLists, type Send,
 } from '../src/core/movie-actions.ts'
 import type { MovieRow } from '../src/core/movie-view.ts'
 
@@ -16,7 +16,7 @@ const lists: MovieLists = {
   ],
   hidden: [], updated: null, actions: [],
 }
-const extra = (days: string[]): MovieExtra => ({ key: 'b', facts: { runtime: '118', director: 'A. Sample' }, showtimes: { note: '', days: days.map(date => ({ date, theaters: [] })) } })
+const extra = (days: string[]): MovieExtra => ({ key: 'b', facts: { lines: ['Dir. A. Sample'] }, showtimes: { note: '', days: days.map(date => ({ date, theaters: [] })) } })
 const noPause = () => Promise.resolve()
 
 /** Requests held open until the test answers them, in the order they were sent. */
@@ -43,12 +43,6 @@ test('only a change to the titles or their order reads the lists again', () => {
   assert.equal(listMark(rows), listMark([row('Harbor', { runtime: '118' }), row('Tide')]))
   assert.notEqual(listMark(rows), listMark([rows[1], rows[0]]))
   assert.notEqual(listMark([]), listMark(undefined))
-})
-
-test('detail facts add to the row, which keeps what they leave out', () => {
-  const base = row('Harbor', { runtime: '90', details: { certification: 'PG', director: 'Old' } })
-  assert.deepEqual(withExtra(base, extra([])), { ...base, runtime: '118', details: { certification: 'PG', director: 'A. Sample', runtime: '118' } })
-  assert.equal(withExtra(base, null), base)
 })
 
 test('days are named from the display clock and past ones are dropped', () => {

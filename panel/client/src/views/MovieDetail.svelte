@@ -2,8 +2,8 @@
   import { onMount, tick, untrack } from 'svelte'
   import { cardRequest, link } from '../core/card-actions.ts'
   import { sheetKeys, within } from '../core/first-read.ts'
-  import { ago, daysLeft, failure, listMark, movieRequests, showDay, titleOf, withExtra, type MovieExtra, type MovieLists, type MovieTitle, type Write } from '../core/movie-actions.ts'
-  import { chosenTitle, isPicked, movieMeta, pickOf, titleFacts, type MoviePick } from '../core/movie-title.ts'
+  import { ago, daysLeft, failure, listMark, movieRequests, showDay, titleOf, type MovieExtra, type MovieLists, type MovieTitle, type Write } from '../core/movie-actions.ts'
+  import { chosenTitle, isPicked, movieMeta, pickOf, type MoviePick } from '../core/movie-title.ts'
   import { movieShelves, type MovieEntry, type MovieRow } from '../core/movie-view.ts'
   import { posters } from '../core/posters.ts'
   import FactCard from './FactCard.svelte'
@@ -47,7 +47,7 @@
   let expanded = $state.raw<string[]>([])
   const mine = $derived(interactive ? titleOf(held, chosen?.row) : undefined)
   const more = $derived(extra && extra.key === mine?.key ? extra : null)
-  const facts = $derived(chosen?.row ? titleFacts(interactive ? withExtra(chosen.row, more) : chosen.row) : null)
+  const facts = $derived(chosen?.row ? { ...chosen.row.details, ...(interactive && more?.facts) } : null)
   const days = $derived(interactive ? daysLeft(more, now) : [])
   const can = (action: string) => !!held?.actions.includes(action)
 
@@ -220,14 +220,14 @@
             {/if}
             <div class="words">
               <h2>{chosen.row.title}</h2>
-              {#if facts.ratings.length}
+              {#if facts.ratings}
                 <p class="ratings">
-                  {#each facts.ratings as rating (rating.label)}
-                    <span><img src={rating.logo} alt={rating.label} />{rating.value}</span>
+                  {#each facts.ratings as [label, value, logo] (label)}
+                    <span><img src="./assets/rating/{logo}" alt={label} />{value}</span>
                   {/each}
                 </p>
               {/if}
-              {#each facts.lines as line, index (index)}
+              {#each facts.lines ?? [] as line, index (index)}
                 <p class="muted">{line}</p>
               {/each}
               <!-- `interactive` stands alone, here and below: only then does the viewer's build leave out what it guards. -->
@@ -248,7 +248,7 @@
             </div>
           </div>
           {#if facts.tagline}<p class="muted tagline">“{facts.tagline}”</p>{/if}
-          {#if interactive && more?.facts.summary}<p class="summary" data-testid="movie-summary">{more.facts.summary}</p>{/if}
+          {#if interactive && facts.summary}<p class="summary" data-testid="movie-summary">{facts.summary}</p>{/if}
           {#if interactive && wanted && loading && !more}<p class="muted" role="status">Loading details…</p>
           {:else if interactive && missing && !more}<p class="muted" role="status">{missing}</p>{/if}
           {#if facts.showing && !more && !loading && (!requests || missing || held && !mine)}<p>A local theater lists showtimes. The times are not available on this display.</p>{/if}

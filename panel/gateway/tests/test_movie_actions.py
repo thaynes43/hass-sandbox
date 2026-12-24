@@ -352,7 +352,9 @@ def test_detail_sends_the_facts_and_only_the_times_still_to_come(ctx: Context) -
     assert ask(ctx, op="detail", key=held) == {
         "key": held,
         "facts": {"director": "A. Sample", "certification": "PG", "summary": "A port town waits.",
-                  "revenue": "1200000", "runtime": "118"},
+                  "revenue": "1200000", "runtime": "118",
+                  # Its row alone knows the year. The rest of these lines is this answer.
+                  "lines": ["PG · 1h 58m", "Dir. A. Sample · 2031 · $1M box office"]},
         "showtimes": {"note": "", "days": [
             {"date": TODAY, "theaters": [{"name": "Example Cinema", "times": ["7:00pm", "9:30pm"]}]},
         ]},
@@ -364,10 +366,10 @@ def test_a_fact_left_in_the_slot_by_another_film_is_not_shown(ctx: Context) -> N
     ask(ctx, op="detail", key=key(ctx, "Harbor"))
     tide = ask(ctx, op="detail", key=key(ctx, "Tide"))
     assert ctx.app.attributes[movies.DETAIL]["director"] == "A. Sample"  # the merge left it there
-    assert tide["facts"] == {"certification": "R", "summary": "The water rises."}
+    assert tide["facts"] == {"certification": "R", "summary": "The water rises.", "lines": ["R", "2031"]}
     assert tide["showtimes"] == {"note": "Not playing at Example Cinema this week", "days": []}
     # A title with no facts at all takes nothing from the film before it, not even the synopsis.
-    assert ask(ctx, op="detail", key=key(ctx, "Lantern", "coming_soon"))["facts"] == {}
+    assert ask(ctx, op="detail", key=key(ctx, "Lantern", "coming_soon"))["facts"] == {"lines": ["2031"]}
 
 
 def test_a_title_opened_again_costs_no_second_request(ctx: Context) -> None:
@@ -386,7 +388,7 @@ def test_an_answer_already_in_the_slot_is_used_without_asking(ctx: Context) -> N
     ctx.app.run("get_detail", {"id": "tmdb-1"})
     found = ask(ctx, op="detail", key=key(ctx, "Harbor"))
     # Only the synopsis is certain: the rest could be from a film opened before it.
-    assert found["facts"] == {"summary": "A port town waits."}
+    assert found["facts"] == {"summary": "A port town waits.", "lines": ["2031"]}
     assert found["showtimes"]["days"] and ctx.sent == []
 
 
@@ -403,7 +405,7 @@ def test_a_title_without_a_synopsis_is_asked_for_again_after_ten_minutes(ctx: Co
     held = key(ctx, "Lantern", "coming_soon")
     for later, sent in ((0, 1), (599, 1), (600, 2)):
         ctx.now = NOW + later
-        assert ask(ctx, op="detail", key=held)["facts"] == {}
+        assert ask(ctx, op="detail", key=held)["facts"] == {"lines": ["2031"]}
         assert len(ctx.sent) == sent
 
 
