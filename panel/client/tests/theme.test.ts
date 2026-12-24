@@ -546,7 +546,7 @@ test("a thermostat's track is warm while it heats, cool while it cools and quiet
   assert.match(keys, /class="target \{end !== 'high' && doing === 'heating' \? 'warm' : end !== 'low' && doing === 'cooling' \? 'cool' : 'idle'\}"/)
   assert.match(keys, /\.idle \{ --tone: var\(--high\); \}/)
   // Coral into Christmas's fir is khaki, so Christmas gives the warm track its own color in each mode.
-  const own = /\[data-palette='christmas'\] \.target\.warm \{ --toned: light-dark\((#[0-9a-f]{6}), (#[0-9a-f]{6})\); \}/.exec(readFileSync(join(src, 'styles', 'christmas.css'), 'utf8'))
+  const own = /\[data-palette='christmas'\] main:not\(\.lapsed\) \.target\.warm \{ --toned: light-dark\((#[0-9a-f]{6}), (#[0-9a-f]{6})\); \}/.exec(readFileSync(join(src, 'styles', 'christmas.css'), 'utf8'))
   assert.ok(own, 'Christmas has a warm track of its own')
   assert.equal(mixOklab('#ffffff', 0.5, '#000000'), '#636363', 'as a browser mixes it')
   for (const [id, { color }] of palettes) {
@@ -809,6 +809,7 @@ test('a warning in Christmas and Princess is a gold plate with dark words by nig
     const rule = dressOf(id).nodes.find((node): node is postcss.Rule => node.type === 'rule' && node.selector.startsWith(`[data-palette='${id}'] :where(.warn, .rotation-note,`))
     assert.ok(rule, id)
     assert.ok(rule.nodes.some((node) => node.type === 'decl' && node.prop === 'color-scheme' && node.value === 'light'), id)
+    assert.ok(rule.selector.endsWith(':not(:where(.lapsed :not(.banner), .gone, .gone *))'), `${id}: an old reading warns of nothing`)
   }
 })
 
@@ -984,7 +985,7 @@ test('the picker is one in-flow surface with the agreed hooks, and it adds no ro
   assert.match(picker, /<section[^>]*id="theme"/)
   assert.match(app, /aria-expanded=\{\$themeOpen\}/)
   // Inside main, beside the view that stays mounted underneath.
-  assert.match(app, /<main class:theming=\{\$themeOpen\}>[\s\S]*<ModuleSlot[\s\S]*<Theme [\s\S]*<\/main>/)
+  assert.match(app, /<main class:theming=\{\$themeOpen\} class:lapsed=\{\$lapsed\}>[\s\S]*<ModuleSlot[\s\S]*<Theme [\s\S]*<\/main>/)
   // Arrange and Theme are never offered together.
   assert.match(app, /\{#if !\$arrange\.on\}\s*<button[^>]*data-testid="theme-open"/)
 

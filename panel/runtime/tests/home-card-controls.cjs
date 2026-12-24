@@ -1055,6 +1055,14 @@ async function calendarBreak({ context, id, observed, page }, spectator, send) {
   const title = editor.getByLabel('Title', { exact: true })
   const save = id('calendar-submit')
   const waiting = editor.getByText('Waiting for the calendar. Nothing is lost.', { exact: true })
+  /** The notice of a lost link: how often it is seen, and the words or keys of the sheet that it covers. */
+  const notice = () => id('detail').evaluate(sheet => {
+    const seen = [...sheet.querySelectorAll('.banner')].map(node => node.getBoundingClientRect()).filter(rect => rect.width)
+    return [seen.length, seen.flatMap(rect => [...sheet.querySelectorAll('button, h1, h2')].filter(node => {
+      const other = node.getBoundingClientRect()
+      return other.width && rect.left < other.right && other.left < rect.right && rect.top < other.bottom && other.top < rect.bottom
+    }).map(node => node.textContent.trim() || node.ariaLabel))]
+  })
   /** Away and back. The form is there all the time, and its button only after the read of the new connection. */
   const interrupt = async (typed, reply) => {
     const { epoch } = observed.current()
@@ -1063,6 +1071,7 @@ async function calendarBreak({ context, id, observed, page }, spectator, send) {
     calls.length = 0
     await cut()
     await waiting.waitFor()
+    assert.deepEqual(await notice(), [1, []], 'the notice stands beside the title of the form')
     assert.ok(await save.isDisabled())
     await title.fill(typed)
     await context.setOffline(false)
@@ -1083,7 +1092,18 @@ async function calendarBreak({ context, id, observed, page }, spectator, send) {
     await id('calendar-day-2028-02-01').waitFor()
     assert.deepEqual(calls.map(([, body]) => body), [read, read, read])
 
-    await button(id('calendar-browser'), '+ Add event').tap()
+    // The keys of the month stand where the title of another sheet has its notice. The calendar says it below them.
+    const add = button(id('calendar-browser'), '+ Add event')
+    const lost = id('calendar-browser').getByText('Calendar disconnected. It comes back by itself.', { exact: true })
+    await cut()
+    await lost.waitFor()
+    assert.deepEqual(await notice(), [0, []])
+    const again = page.waitForResponse(endpoint, { timeout: 8000 })
+    await context.setOffline(false)
+    await again
+    await lost.waitFor({ state: 'detached' })
+
+    await add.tap()
     // A choice made by a key alone is something to lose as well.
     assert.equal(await editor.getAttribute('data-unsaved'), null)
     await button(editor, 'All day on').tap()

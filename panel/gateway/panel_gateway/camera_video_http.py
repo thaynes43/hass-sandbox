@@ -19,6 +19,8 @@ and the body is the reader's output unchanged and in order: one ASCII LF-termina
 codec list (at most 96 bytes, e.g. ``avc1.64001F,mp4a.40.2``), then the fMP4 init
 segment (it must begin with an ``ftyp`` box), then fMP4 media segments. There is no
 length framing. Nothing is buffered beyond the bytes needed to validate that prefix.
+A reader's stream can have a ``skip``: the seconds at its start that are already old.
+They come as ``X-Panel-Skip``, so that a display begins near the present.
 
 Bounds, all fail closed:
 
@@ -241,14 +243,15 @@ class _Live:
         keys = sorted(cameras)  # readView sorts ASCII keys independently of binding order
         if supplied != ",".join(keys).encode("ascii"):
             raise _Refused(400)
-        grants = [await self._grant(request, key) for key in keys]
+        # A camera that is off keeps its tile. It must not take the other eight along.
+        grants = [await self._grant(request, key, offline=True) for key in keys]
         if tuple(g.entity_id for g in grants) != tuple(cameras[key] for key in keys):
             raise _Refused(403)
         return tuple(grants)
 
-    async def _grant(self, request: Request, key: str) -> _Grant:
+    async def _grant(self, request: Request, key: str, **wall: bool) -> _Grant:
         try:
-            result = self._authorize(request, self._gateway, self._views, key)
+            result = self._authorize(request, self._gateway, self._views, key, **wall)
             grant = await result if inspect.isawaitable(result) else result
         except self._refused as refused:
             status = getattr(refused, "status", 403)
@@ -361,7 +364,9 @@ class _Live:
         if not _still_valid(grants):
             raise _Ended("revoked", 403)
         async with asyncio.timeout(SEND_TIMEOUT):
-            await send({"type": "http.response.start", "status": 200, "headers": list(_STREAM_HEADERS)})
+            skip = getattr(stream, "skip", 0)
+            fresh = [(b"x-panel-skip", b"%.1f" % skip)] if skip else []
+            await send({"type": "http.response.start", "status": 200, "headers": [*_STREAM_HEADERS, *fresh]})
         state["started"] = True
         await relay(bytes(head))
         del head

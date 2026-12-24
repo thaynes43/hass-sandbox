@@ -148,7 +148,7 @@ test('the card and the detail sheet show the reading with no new control', () =>
   assert.match(factCard, /\{shown\.value\}<\/p>[\s\S]*?\{#if shown\.title !== entry\.label\}\s*<p>\{shown\.title\}<\/p>/)
   // The camera-only exit replaces the standard sheet header. All exits
   // dismiss the detail without triggering a device command.
-  const cameraExit = /\{#if cctv\}\s*(<button\b[^]*?<\/button>)\s*\{:else\}/
+  const cameraExit = /\{#if cctv\}\s*(<button\b[^]*?<\/button>)\s*\{@render old\(\)\}\s*\{:else\}/
   const exit = sheet.match(cameraExit)?.[1] ?? ''
   assert.match(exit, /class="exit-cctv" id="detail-back" aria-label="Back to Home"/)
   assert.match(exit, /onclick=\{\(\) => detail\.set\(null\)\}/)

@@ -1,11 +1,13 @@
 """In-memory H.264 conversion for the 3x3 camera wall (OP1353).
 
-Each decode consumes one independent fragment sequence validated by CameraVideoReader.
-The caller owns scheduling, tile freshness and the lifetime of a single wall encoder.
+Each decoder takes one camera's media in order, in pieces validated by CameraVideoReader.
+The caller owns scheduling, tile freshness and the lifetime of the decoders and of the
+single wall encoder.
 """
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Sequence
 from io import BytesIO
 
@@ -21,7 +23,7 @@ TILE_HEIGHT = 216
 _ROW = TILE_WIDTH * 3
 _TILE_BYTES = _ROW * TILE_HEIGHT
 _MAX_SAMPLES = 60
-_MAX_PACKETS = 60 * _MAX_SAMPLES // FPS
+_MAX_PACKETS = 60 * 60  # one minute, the longest segment the reader takes
 _MAX_FRAGMENT = 4 * 1024 * 1024
 # Allow both the 1600x1200 4:3 camera and padded 1080p at one pixel budget.
 _MAX_PIXELS = 1920 * 1088
@@ -53,64 +55,74 @@ def _tile(frame: av.VideoFrame, scaler: VideoReformatter) -> bytes:
     return rgb.to_image().tobytes()
 
 
-def decode(init: bytes, segment: bytes) -> list[bytes]:
-    """Sample video at FPS relative to the segment's first presentation timestamp."""
-    if not 0 < len(init) <= 256 * 1024 or not 0 < len(segment) <= MAX_SEGMENT_BYTES:
-        raise ValueError("invalid clip size")
-    tiles: list[bytes] = []
-    scaler = VideoReformatter()
-    # Constrain probing too, before PyAV hands us the stream's decoder. Only
-    # this BytesIO may supply data, including when a MOV track contains a dref.
-    with av.open(
-        BytesIO(init + segment), "r", format="mov", io_open=_deny_open,
-        options={"threads": "1", "max_pixels": str(_MAX_PIXELS)},
-        container_options={
-            "protocol_whitelist": "none",
-            "enable_drefs": "0",
-            "use_absolute_path": "0",
-            "codec_whitelist": "h264,aac",
-            "max_streams": "2",
-        },
-    ) as source:
-        stream, = source.streams.video
-        codec = stream.cctx
-        width, height = codec.width, codec.height
+class TileDecoder:
+    """One camera's pictures for the wall. It stays open: a part of a segment needs the pictures before it."""
+
+    def __init__(self, init: bytes) -> None:
+        if not 0 < len(init) <= 256 * 1024:
+            raise ValueError("invalid clip size")
+        self._init = init
+        self._scaler = VideoReformatter()
+        self._codec: av.VideoCodecContext | None = None
+        self._slot = -1
+
+    def _open(self, stream: av.VideoStream) -> av.VideoCodecContext:
+        seen = stream.cctx
         if (
-            codec.name != "h264"
-            or not (16 <= width <= 1920 and 16 <= height <= 1200)
-            or width * height > _MAX_PIXELS
+            seen.name != "h264"
+            or not (16 <= seen.width <= 1920 and 16 <= seen.height <= 1200)
+            or seen.width * seen.height > _MAX_PIXELS
         ):
             raise ValueError("invalid camera format")
+        codec = av.VideoCodecContext.create("h264", "r")
+        codec.extradata = seen.extradata
+        codec.width, codec.height = seen.width, seen.height
         codec.thread_count = 1
         codec.options = {"max_pixels": str(_MAX_PIXELS)}
         codec.skip_frame = "NONREF"
-        first: int | None = None
-        last_slot = -1
-        for index, packet in enumerate(source.demux(stream)):
-            if index >= _MAX_PACKETS and packet.size:  # allow the final drain packet
-                raise ValueError("too many camera frames")
-            for frame in packet.decode():
-                if frame.is_corrupt or frame.pts is None or (frame.width, frame.height) != (width, height):
-                    raise ValueError("invalid camera frame")
-                if first is None:
-                    if not frame.key_frame:
+        return codec
+
+    def decode(self, media: bytes) -> list[tuple[float, bytes]]:
+        """At most FPS pictures a second, each with its time on the camera's own clock. The first piece opens on a keyframe."""
+        if not 0 < len(media) <= MAX_SEGMENT_BYTES:
+            raise ValueError("invalid clip size")
+        tiles: deque[tuple[float, bytes]] = deque(maxlen=_MAX_SAMPLES)
+        # Constrain probing too, before PyAV hands us the stream's decoder. Only
+        # this BytesIO may supply data, including when a MOV track contains a dref.
+        # The init segment describes the stream, so nothing else has to be probed.
+        with av.open(
+            BytesIO(self._init + media), "r", format="mov", io_open=_deny_open,
+            options={"threads": "1", "max_pixels": str(_MAX_PIXELS)},
+            container_options={
+                "protocol_whitelist": "none",
+                "enable_drefs": "0",
+                "use_absolute_path": "0",
+                "codec_whitelist": "h264,aac",
+                "max_streams": "2",
+                "probesize": "32",
+                "analyzeduration": "1",
+                "fpsprobesize": "0",
+            },
+        ) as source:
+            stream, = source.streams.video
+            codec = self._codec = self._codec or self._open(stream)
+            for index, packet in enumerate(source.demux(stream)):
+                if not packet.size:
+                    break  # the end of this piece, not of the camera
+                if index >= _MAX_PACKETS:
+                    raise ValueError("too many camera frames")
+                for frame in codec.decode(packet):
+                    if frame.is_corrupt or frame.time is None or (frame.width, frame.height) != (stream.cctx.width, stream.cctx.height):
+                        raise ValueError("invalid camera frame")
+                    slot = int(frame.time * FPS)
+                    if self._slot < 0 and not frame.key_frame:
                         raise ValueError("missing keyframe")
-                    first = frame.pts
-                slot = int((frame.pts - first) * stream.time_base * FPS)
-                if tiles and slot > last_slot + 1:
-                    # Non-reference frames may have been skipped. Preserve PTS
-                    # spacing with shared references, even at the clip boundary.
-                    tiles.extend([tiles[-1]] * (min(slot, _MAX_SAMPLES) - last_slot - 1))
-                if slot >= _MAX_SAMPLES:
-                    return tiles
-                if slot > last_slot:
-                    tiles.append(_tile(frame, scaler))
-                    last_slot = slot
-                    if len(tiles) == _MAX_SAMPLES:
-                        return tiles
-    if not tiles:
-        raise ValueError("empty camera clip")
-    return tiles
+                    if slot < self._slot:
+                        raise ValueError("camera clock went back")
+                    if slot > self._slot:
+                        tiles.append((frame.time, _tile(frame, self._scaler)))
+                        self._slot = slot
+        return list(tiles)
 
 
 def _offline() -> bytes:

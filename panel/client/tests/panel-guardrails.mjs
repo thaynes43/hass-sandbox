@@ -292,19 +292,18 @@ function loadsHomeDetail(tree, parents) {
     return guard && compact(guard.getText()) === 'if(!opening)return' && steps.some(step =>
       ts.isExpressionStatement(step) && compact(step.getText()).startsWith(
         "voidimport('./Detail.svelte').then(module=>{if(!active)return") &&
-      compact(step.getText()).includes('if(epoch!==$live.epoch)failed=trueelseDetail=module.default}'))
+      compact(step.getText()).includes('if(epoch!==$live.epoch)attempt+=1elseDetail=module.default}'))
   })
 }
 
 // Whatever acts belongs to the session it was opened in. A component may compare the live epoch
 // with that one, and only these uses hand it on: reads at opening, and the camera wall or past
-// readings, which the gateway checks again for each request. The garage sheet closes with its session.
+// readings, which the gateway checks again for each request.
 const liveEpochs = new Map([
   [HOME, ['const epoch = untrack(() => $live.epoch)']],
-  // A door or lock sheet opened while the link is down has no session yet and follows the live one. Only the
-  // garage camera uses it, and that sheet closes with its session.
+  // The cameras follow the live session, so that their pictures come back after a lost connection.
   [DETAIL, ['const epoch = $live.epoch\n',
-    '<AccessDetail {entries} now={$now} group={homeGroup} epoch={epoch ?? $live.epoch} />',
+    '<AccessDetail {entries} now={$now} group={homeGroup} epoch={$live.epoch} />',
     '<CameraDetail entries={cameras} epoch={$live.epoch} demand={cameraDemand(cameras, $live, $live.epoch, !$themeOpen)} />']],
   // A tap on a door or lock notes its session. The question ends as soon as the live one differs, and Confirm
   // sends only one that still stands, and on a new link only by a handle that is then refused.
@@ -367,11 +366,11 @@ function nestedView(file, node, parents, component) {
   if (file === APP && branches.at(-1) === '$assistant' && text(node) === '<View{url}/>' &&
       parents.some(parent => parent.type === 'Fragment' &&
         parent.nodes.some(item => item.type === 'ConstTag' && text(item) === '{@const{View,url}=$assistant}'))) return MUSIC_ASSISTANT
-  if (file === ACCESS && branches.slice(-2).join() === 'camera&&epoch,CameraDetail') {
+  if (file === ACCESS && branches.slice(-2).join() === 'camera,CameraDetail') {
     const source = component.scripts[0].statements
     if (compact(variable(component.scripts[0], 'watching')?.getText() ?? '') === '$derived(!!camera&&!!epoch)' &&
         source.some(step => ts.isExpressionStatement(step) && compact(step.getText()).startsWith(
-          "$effect(()=>{if(!watching)returnletactive=truevoidimport('./CameraDetail.svelte').then(module=>{if(active)CameraDetail=module.default}",
+          "$effect(()=>{if(!watching||untrack(()=>CameraDetail))returncameraFailed=falsevoidimport('./CameraDetail.svelte').then(module=>CameraDetail=module.default,",
         )) &&
         text(node) === '<CameraDetailinlineentries={[camera]}{epoch}demand={cameraDemand([camera],$live,epoch,!$themeOpen)}/>') return CAMERA
   }
@@ -684,7 +683,7 @@ function inspectHome(files, components, scripts, report) {
             const branch = parents.findLast((parent) => parent.type === 'IfBlock')
             if (file === CAMERA && wall && classes(wall).includes('camera-wall') && wall.fragment.nodes.includes(branch) &&
                 branch?.consequent.nodes.includes(node) &&
-                compact(component.source.slice(branch.test.start, branch.test.end)) === 'videoEnabled&&frames&&epoch&&(selected||wallKeys)' &&
+                compact(component.source.slice(branch.test.start, branch.test.end)) === 'videoEnabled&&frames&&epoch&&(selected?wanted(selected):wallKeys)' &&
                 compact(component.source.slice(node.start, node.end)) === '<CameraVideocameraKey={selected}{wallKeys}{wallEnabled}{inline}{epoch}{onphase}/>' &&
                 videoSlots === 0) videoSlots += 1
             else complain(file, 'CameraVideo must mount once on the camera wall with active demand and a live epoch')
@@ -912,7 +911,7 @@ function inspectTimers(scripts, components, report) {
       const value = variable(driver, key)
       return value && (value.parent.parent.flags & ts.NodeFlags.Const) ? compact(value.getText()) : ''
     }
-    if (name === 'watchPlayback' && call === 'timer=setTimeout(fail,playbackTimeout)' && constant('playbackTimeout') === '18_000') {
+    if (name === 'watchPlayback' && call === 'timer=setTimeout(fail,playbackTimeout)' && constant('playbackTimeout') === '8000') {
       const listener = block.parent.parent
       if (block === owner.body) exception(CAMERA_DRIVER, 'camera startup watchdog')
       else if (ts.isCallExpression(listener) && listener.expression.getText() === 'video.addEventListener' &&
@@ -921,8 +920,8 @@ function inspectTimers(scripts, components, report) {
       return true
     }
     if (name !== 'start' || owner.parent?.parent?.name?.getText() !== 'playCamera' ||
-        call !== 'timer=setTimeout(start,RETRY_MS[Math.min(tries++,4)])' ||
-        constant('RETRY_MS') !== '[2000,5000,15_000,30_000,60_000]' || constant('STEADY_MS') !== '60_000') return false
+        call !== 'timer=setTimeout(start,RETRY_MS[Math.min(tries++,Array.isArray(target)?3:2)])' ||
+        constant('RETRY_MS') !== '[2000,5000,10_000,30_000]' || constant('STEADY_MS') !== '60_000') return false
     const before = block.statements.slice(0, block.statements.indexOf(assignment.parent)).map(step => compact(step.getText()))
     if (before.slice(-2).join() !== 'attempt.abort(),if(performance.now()-since>=STEADY_MS)tries=0') return false
     exception(CAMERA_DRIVER, 'camera retry')

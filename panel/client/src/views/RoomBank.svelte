@@ -53,6 +53,7 @@
         <button
           type="button"
           class="unit"
+          class:gone={entry.gone}
           data-testid="entry-{entry.key}"
           data-tone={reading.tone}
           onpointerdown={event => hold.down(event, show)}
