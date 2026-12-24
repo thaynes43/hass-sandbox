@@ -4,6 +4,7 @@ import { registerHooks } from 'node:module'
 import { afterEach, beforeEach, mock, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { compile } from 'svelte/compiler'
+import { createRawSnippet } from 'svelte'
 import { render } from 'svelte/server'
 import { bindRoom } from '../src/core/device-controls.ts'
 import type { Model } from '../src/core/protocol.ts'
@@ -492,7 +493,7 @@ test('the sheet of a thermostat reads what it measures and one target or a pair,
   // With keys of its own in place of those that ask the gateway.
   const says = (state: string, attributes: Entry['attributes']) => {
     const now = room().update({ stat: { label: 'Made-up thermostat', group: 'climate', kind: 'climate', state, attributes } })
-    return render(DeviceDetail, { props: { entry: now.get('stat'), controls: now.controls, adjustments: () => {} } }).body
+    return render(DeviceDetail, { props: { entry: now.get('stat'), controls: now.controls, adjustments: createRawSnippet(() => ({ render: () => '<i></i>' })) } }).body
       .replace(/<!--.*?-->/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
   }
   assert.equal(says('heat', { current_temperature: 67.44, temperature: 70, hvac_action: 'heating', current_humidity: 45.4 }),
