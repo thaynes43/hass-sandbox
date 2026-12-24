@@ -964,6 +964,18 @@ def test_the_old_card_always_gets_an_answer_that_says_why(tmp_path, trouble, tol
     play(tmp_path, scenario, **trouble.get("args", {}))
 
 
+def test_the_words_of_a_failure_never_reach_the_board(tmp_path):
+    async def scenario(home: Home) -> None:
+        with openai(TimeoutError(), TimeoutError()):
+            home.relay("preview_automation", automation_id="art_generated_by_ai")
+            await home.done()
+            home.pictures._on_random_fire({})
+            await home.done()
+        assert home.pushed == [] and "the AI did not answer" in home.warnings()
+
+    play(tmp_path, scenario)
+
+
 def test_every_reason_has_words_that_fit_the_old_card():
     from vestaboard_apps.automations.ai_art_generator import ai_art_generator_app as app
 
