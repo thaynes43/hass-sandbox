@@ -394,7 +394,10 @@ test('an untinted key has a visible shape on a card and on a sheet in every pale
 
 test('the key of an open door or an unlocked lock keeps its shape on the amber card and on a plain one', () => {
   const controls = readFileSync(join(src, 'views', 'EntryControls.svelte'), 'utf8')
-  assert.match(controls, /button\.current \{ background: light-dark\(color-mix\(in srgb, var\(--attention\) 88%, var\(--on-attention\)\), var\(--attention\)\); color: var\(--ink\); \}/)
+  assert.match(controls, /button\.current \{ background: light-dark\(color-mix\(in srgb, var\(--attention\) 88%, var\(--on-attention\)\), var\(--attention\)\); color: var\(--ink\); box-shadow: inset 0 0 0 2px var\(--primary\); \}/)
+  // A closed door and a locked lock share the theme's ok color; no fixed blue marks a state.
+  assert.match(controls, /button\.current:is\(\[data-op='close_door'\], \[data-op='lock'\]\) \{ background: color-mix\(in srgb, var\(--ok\) 24%, var\(--surface\)\); \}/)
+  assert.doesNotMatch(controls, /\.current[^{]*\{[^}]*--moving/)
   for (const [id, { color }] of palettes) {
     for (const scheme of SCHEMES) {
       const c = (role: string) => color(role, scheme)
@@ -405,6 +408,21 @@ test('the key of an open door or an unlocked lock keeps its shape on the amber c
         assert.ok(ratio >= 1.38, `${id} ${scheme}: the key on ${card} is ${ratio.toFixed(2)}:1`)
       }
       assert.ok(contrast(c('ink'), key) >= 4.5, `${id} ${scheme}: words on the key`)
+    }
+  }
+})
+
+test('the drawing of a door or shade has an edge that holds on the sheet in every palette', () => {
+  const detail = readFileSync(join(src, 'views', 'DeviceDetail.svelte'), 'utf8')
+  assert.match(detail, /\.window :global\(\.slide\) \{ box-shadow: 0 0 0 2px color-mix\(in srgb, var\(--muted\) 70%, var\(--surface\)\); \}/)
+  for (const [id, { color }] of palettes) {
+    for (const scheme of SCHEMES) {
+      const c = (role: string) => color(role, scheme)
+      const edge = mix(c('muted'), 0.7, c('surface'))
+      const sheet = mix(c('canvas'), 0.6, c('surface'))
+      assert.ok(contrast(edge, sheet) >= 3, `${id} ${scheme}: the edge is ${contrast(edge, sheet).toFixed(2)}:1 on the sheet`)
+      // The slats are near white in light, so there the edge holds against them too.
+      if (scheme === 'light') assert.ok(contrast(edge, '#f4f1ea') >= 3, `${id}: the edge is ${contrast(edge, '#f4f1ea').toFixed(2)}:1 on the slats`)
     }
   }
 })
@@ -423,6 +441,7 @@ test('every mark of the chosen one is ringed in the primary as well as tinted, a
     ['views/PhotoSettings.svelte', /\.photo-settings button\[aria-pressed="true"\] \{([^}]*)\}/],
     ['views/SchoolDetail.svelte', /\.school-pick\[aria-pressed='true'\] \{([^}]*)\}/],
     ['views/CalendarAgenda.svelte', /\.agenda-day\.today \{([^}]*)\}/],
+    ['views/EntryControls.svelte', /button\.current \{([^}]*)\}/],
   ]
   for (const [file, rule] of marks) {
     const body = rule.exec(read(file))?.[1] ?? ''
@@ -444,6 +463,11 @@ test('every mark of the chosen one is ringed in the primary as well as tinted, a
       for (const [name, fill] of [['its tint', c('selected')], ['a plain key', c('high')]]) {
         const ratio = contrast(c('primary'), fill)
         assert.ok(ratio >= 3, `${id} ${scheme}: the ring on ${name} is ${ratio.toFixed(2)}:1`)
+      }
+      // The current key of a door or lock: open on amber, closed or locked on the ok tint.
+      const open = scheme === 'light' ? mix(c('attention'), 0.88, c('on-attention')) : c('attention')
+      for (const [name, fill] of [['an open door', open], ['a closed door', mix(c('ok'), 0.24, c('surface'))]]) {
+        assert.ok(contrast(c('primary'), fill) >= 2.7, `${id} ${scheme}: the ring on ${name}'s key is ${contrast(c('primary'), fill).toFixed(2)}:1`)
       }
       for (const role of ['warm', 'cool']) {
         const ratio = contrast(c(role), c('high'))
