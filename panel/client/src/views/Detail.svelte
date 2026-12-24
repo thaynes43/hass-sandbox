@@ -195,7 +195,7 @@
   {/if}
   {#if device && instrument}
     <div class="device-sheet" data-testid="detail-{entries[0].key}">
-      {@render device(entries[0])}
+      <div>{@render device(entries[0])}</div>
     </div>
   {:else if past && followable.length}
     <div class="sheets" data-testid="detail-history">
@@ -357,7 +357,8 @@
 
     /* KeyRows keeps a line in its place when its list opens. The browser would do so for the picture beside it. */
     .device-sheet { flex: auto; overflow-y: auto; min-height: 0; overflow-anchor: none; }
-    .device-sheet > .card { margin: 12px; font: var(--detail); }
+    .device-sheet > div { display: flow-root; }
+    .device-sheet > div > .card { margin: 12px; font: var(--detail); }
 
     .sheet-handle {
       display: flex;

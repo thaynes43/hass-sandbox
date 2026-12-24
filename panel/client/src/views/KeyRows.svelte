@@ -35,7 +35,7 @@
       if (list) list.style.maxHeight = list.offsetHeight - moved() + 'px'
       return
     }
-    const card = sheet.parentElement!
+    const card = sheet.parentElement!, inside = sheet.firstElementChild as globalThis.HTMLElement
     if (list) {
       // Below, or above where it does not fit and more of it can be seen. The word on what became of a press stands there.
       card.style.cssText = 'height: 100%'
@@ -43,19 +43,21 @@
       const up = list.offsetHeight > below && above > below
       list.style.cssText = `order: ${up ? -1 : 0}; max-height: ${up ? above : below}px; overflow-y: auto`
     }
-    // The sheet is as high up as it can be, and scrolls. By what is left it comes down, or its lower edge comes up.
+    // The sheet is as high up as it can be, and scrolls. By what is left it comes down, or its lower edge comes up. It is
+    // still as long as its content, so it grows with a row that comes later.
     const lay = (down: number) => {
       card.style.cssText = `margin-top: calc(var(--sheet-edge) + ${down}px); max-height: calc(100% - 2 * var(--sheet-edge) - ${down}px)`
     }
     lay(0)
-    sheet.style.paddingBottom = ''
+    inside.style.marginBottom = ''
     sheet.scrollTop += Math.ceil(moved()) // it scrolls by whole pixels
-    const rest = moved()
-    if (rest < 0) lay(-rest)
-    else if (list || sheet.scrollHeight === sheet.clientHeight) card.style.maxHeight = card.offsetHeight - rest + 'px'
-    // After a scroll in a full sheet, the closed list leaves its place empty until the next time.
-    else sheet.style.paddingBottom = rest + 'px'
-    sheet.scrollTop += moved()
+    const rest = Math.ceil(moved())
+    if (rest > 0) {
+      // After a scroll in a full sheet, the closed list leaves its place empty until the next time.
+      inside.style.marginBottom = (list || sheet.scrollHeight === sheet.clientHeight ? -sheet.scrollTop - rest : rest) + 'px'
+      sheet.scrollTop += rest
+    }
+    lay(-moved())
   }
 </script>
 

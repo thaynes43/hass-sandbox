@@ -177,6 +177,16 @@ async function check({ page, id, detail, keys, exchange, quiet, touch, places, t
   // Home Assistant took it: more is not known of a light that never says what it shows.
   await open('lamp')
   const effects = ['blink', 'breathe', 'candle', 'channel_change', 'fireplace', 'none', 'sparkle', 'sunset']
+  // The sheet is short, and stays as long as its content: a row that comes later makes it longer, with the list open or closed.
+  const mode = name => quiet([says('lamp', { supported_color_modes: [name], color_mode: name, color_temp_kelvin: 2703, effect_list: effects })])
+  for (const opened of [true, false]) {
+    await mode('brightness')
+    await unfold(opened)
+    await mode('color_temp')
+    const [sheet, line] = [await page.locator('.device-sheet').boundingBox(), await list.locator('[aria-expanded]').boundingBox()]
+    assert.ok(line.y + line.height <= sheet.y + sheet.height, 'a new row leaves the line in view')
+    if (!opened) assert.equal(await page.locator('.device-sheet').evaluate(sheet => sheet.scrollHeight - sheet.clientHeight), 0, 'the sheet has room for it')
+  }
   // With its colors and a few more names there is more room above its line than below, and on the smaller display not
   // enough there either: the list takes all of it, up to the note, and scrolls.
   const more = [...effects, 'cosmos', 'glisten', 'opal', 'prism', 'underwater']
