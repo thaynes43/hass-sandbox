@@ -74,14 +74,18 @@ const forms = {
     answer: ({ op, revision, config }) => ({
       ...(op === 'check' && revision !== hex(house.changes.photos, 64) && { draft: config.filters[0].name === house.filter ? 'made' : 'taken' }),
       revision: hex(house.changes.photos, 64), status: 'idle', active: 0, empty: [], viewer: { paused: false, interval: house.every, resume: house.after },
-      people: [], albums: [], fetched: { at: null, text: '' },
+      people: ['Bea', 'Cy'], albums: [], fetched: { at: null, text: '' },
       config: {
         filters: [{ name: house.filter, selection: 'all_photos', rating: 4 }], num_photos: 10, update_interval_minutes: 60, download_quality: 'original',
         location_aliases: {}, favorite_people: [], people_cutoff: 5, show_favorite_people_only: false,
       },
     }),
-    fits: body => body.revision === hex(house.changes.photos, 64),
-    save: body => { if (body.op === 'fetch') house.fetches += 1; else house.filter = body.config.filters[0].name },
+    fits: body => 'seconds' in body || body.revision === hex(house.changes.photos, 64),
+    save: body => {
+      if (body.op === 'fetch') house.fetches += 1
+      else if ('seconds' in body) house[body.op === 'interval' ? 'every' : 'after'] = body.seconds
+      else house.filter = body.config.filters[0].name
+    },
     other: () => { house.filter = 'Mountains' },
     async open({ id }) { if (await id('photo-edit-0').count()) await id('photo-edit-0').tap() },
     form: ({ id }) => id('photo-settings'),
@@ -472,6 +476,84 @@ async function run() {
     assert.equal(await unsaved(countdown), 0)
     await photos.id('detail').getByRole('button', { name: 'Reload', exact: true }).tap()
     await until('the second number of the house', async () => await after.inputValue() === '300')
+    // Revert gives up the filter only. What somebody else set is still said, and Set cannot replace it.
+    await every.fill('50')
+    await photos.form.open(photos)
+    await photos.form.type(photos, 1)
+    await numbers([], { every: 45 }, ['photos'], 'a filter is changed as well')
+    await photos.id('detail').getByRole('button', { name: 'Revert', exact: true }).tap()
+    await photos.form.key(photos).waitFor({ state: 'detached' })
+    assert.equal(await photos.id('detail').getByText(words.photos).count(), 1, 'Revert: the other change is still said')
+    assert.deepEqual([await every.inputValue(), await keys.photos.isDisabled()], ['50', true], 'Revert: the number stays and cannot be sent')
+    await photos.id('detail').getByRole('button', { name: 'Reload', exact: true }).tap()
+    await until('the number of the house', async () => await every.inputValue() === '45')
+    assert.equal(await photos.id('detail').getByText(words.photos).count(), 0)
+    // Set sends one of the two numbers. The other one stays as it was typed.
+    const frame = async () => [await every.inputValue(), await after.inputValue(), await keys.photos.count(), await keys.photos.last().isDisabled()]
+    await every.fill('50')
+    await after.fill('900')
+    await keys.photos.first().tap()
+    await until('one key less', async () => await keys.photos.count() === 1)
+    assert.deepEqual([await frame(), house.every, house.after], [['50', '900', 1, false], 50, 300], 'the second number waits for its own key')
+    // What somebody else has set by then is said, and not replaced.
+    house.after = 120
+    await every.fill('70')
+    await keys.photos.first().tap()
+    await says(photos, words.photos)
+    assert.deepEqual([await frame(), house.every, house.after], [['70', '900', 1, true], 70, 120], 'the other change is said')
+    sent.photos.push('interval', 'interval')
+    quiet(photos, 'each Set sends its own number')
+    await photos.id('detail').getByRole('button', { name: 'Reload', exact: true }).tap()
+    await until('both numbers of the house', async () => await after.inputValue() === '120')
+    assert.deepEqual(await every.inputValue(), '70')
+
+    // What is typed for a list and not added is not left behind unseen, whichever key somebody goes on with.
+    const sheet = photos.id('detail')
+    const line = sheet.locator('.left')
+    const key = name => sheet.getByRole('button', { name, exact: true })
+    /** The key sends nothing and leaves nothing. A line that is in view says what to do, and the text stays. */
+    async function stops(name, field, text) {
+      await key(name).tap()
+      await line.getByText(`Add or clear “${text}” first.`, { exact: true }).waitFor()
+      assert.equal(await line.count(), 1)
+      const box = await photos.id('photo-content').boundingBox()
+      for (const [what, at] of [['line', line], ['field', field]]) {
+        const { y, height } = await at.boundingBox()
+        assert.ok(y >= box.y - 1 && y + height <= box.y + box.height + 1, `${name}: the ${what} is in view`)
+      }
+      assert.equal(await field.inputValue(), text, `${name}: the text stays`)
+      quiet(photos, `${name}: a name that is not added`)
+    }
+    await photos.form.open(photos)
+    const person = sheet.getByLabel('People', { exact: true })
+    for (const name of ['Save changes', 'Filters · 1', 'Preferences', '+ Add filter']) {
+      await person.fill('Ada')
+      assert.equal(await line.count(), 0, 'nothing is said while somebody types')
+      await stops(name, person, 'Ada')
+      await key('Clear').tap()
+      await line.waitFor({ state: 'detached' })
+      assert.deepEqual([await person.inputValue(), await unsaved(photos)], ['', 0])
+    }
+    await person.fill('Ada')
+    await stops('Save changes', person, 'Ada')
+    await key('Add').tap()
+    await key('Remove Ada').waitFor()
+    assert.equal(await line.count(), 0)
+    await key('Revert').tap()
+    await key('Preferences').tap()
+    const favorite = sheet.getByLabel('Add a favorite person')
+    const city = sheet.getByRole('group', { name: 'Add a location alias', exact: true }).getByLabel('City', { exact: true })
+    await favorite.selectOption('Bea')
+    // The field is out of sight when somebody saves.
+    await city.scrollIntoViewIfNeeded()
+    await stops('Save changes', favorite, 'Bea')
+    await key('Clear').tap()
+    await city.fill('Example Town')
+    await stops('Filters · 1', city, 'Example Town')
+    await key('Clear').tap()
+    await line.waitFor({ state: 'detached' })
+    await key('Filters · 1').tap()
+    assert.equal(await unsaved(photos), 0)
 
     // A display that comes back as a viewer loses the form and the draft, and asks for nothing.
     await anew()

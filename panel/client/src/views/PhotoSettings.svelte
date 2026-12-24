@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import { within, type Keys } from '../core/first-read.ts'
   import { ending } from '../core/opening.ts'
   import { messages, photoSettings, type Settings, type Command, type Filter, type Config } from '../core/photo-settings.ts'
@@ -26,7 +26,10 @@
   let prompt = $derived<'remove' | 'close' | 'reload' | null>((void keys, null))
   let notice = $state.raw('')
   let failed = $state.raw(false)
+  /** Something is typed or chosen for a list, and not added to it. */
   let unfinished = $state.raw(false)
+  /** Somebody wanted to go on without it. The field then says so. */
+  let asked = $state.raw(false)
   /** The two numbers for the frame, as far as somebody has typed them. */
   let typed = $state.raw<{ interval?: number; resume?: number }>({})
   const numbers = ['interval', 'resume'] as const
@@ -74,11 +77,8 @@
     fresh = true
     if (!model) return take(next)
     const taken = next.draft === 'taken'
-    const { viewer } = model
-    // A number that was put back, or that both sides chose, is no draft any more.
-    const moved = numbers.filter(key => (typed[key] ?? viewer[key]) !== viewer[key])
-    typed = Object.fromEntries(moved.map(key => [key, typed[key]]))
-    failed = taken && !!dirty || moved.some(key => ![typed[key], viewer[key]].includes(next.viewer[key]))
+    const others = keep(model.viewer, next.viewer)
+    failed = taken && !!dirty || others.length > 0
     if (!failed) {
       if (taken) open('filters')
       if (next.draft && draft === asked) draft = next.config
@@ -88,11 +88,19 @@
     unsure = ''
   }
 
+  const pick = (from: typeof typed, some: typeof numbers[number][]) => Object.fromEntries(some.map(key => [key, from[key]]))
+  /** Keeps the numbers that are typed and not sent, and gives those that somebody else set meanwhile. */
+  function keep(was: Settings['viewer'], is: Settings['viewer'], sent?: string) {
+    // One that was put back, or that both sides chose, is no draft any more.
+    const moved = numbers.filter(key => key !== sent && (typed[key] ?? was[key]) !== was[key])
+    typed = pick(typed, moved)
+    return moved.filter(key => ![typed[key], was[key]].includes(is[key]))
+  }
+
   function take(next: Settings) {
     failed = unfinished = false
     model = next
     draft = next.config
-    typed = {}
     // Keep the live FactCards and their single frame mounted through admission.
     show(!abort.signal.aborted)
   }
@@ -143,7 +151,20 @@
     page = next
     index = at
     prompt = null
+    unfinished = asked = false
     if (!failed) notice = ''
+  }
+
+  /** Nothing typed goes away unseen, so its field comes into view with what to do. */
+  function waits() {
+    asked = unfinished
+    if (asked) void tick().then(() => document.querySelector('.left')?.scrollIntoView({ block: 'center' }))
+    return asked
+  }
+
+  function partial(value: boolean) {
+    unfinished = value
+    if (!value) asked = false
   }
 
   async function request(body?: Command, event?: globalThis.Event) {
@@ -154,9 +175,14 @@
     unsure = fetches ? 'Fetch not confirmed' : ''
     try {
       const result = await within(keys, photoSettings(keys.epoch, abort.signal, body))
-      take(result)
+      const { viewer } = model!
+      if (!body) typed = {}
+      const others = keep(viewer, result.viewer, body?.op)
+      // Until the reload the number from before counts, so nobody replaces the other one unseen.
+      take({ ...result, viewer: { ...result.viewer, ...pick(viewer, others) } })
       unsure = ''
-      notice = body?.op === 'save' ? 'Saved' : fetches ? 'Fetch requested' : ''
+      failed = others.length > 0
+      notice = failed ? messages[409] : body?.op === 'save' ? 'Saved' : fetches ? 'Fetch requested' : ''
       if (!body) open('filters')
     } catch (error) {
       failed = true
@@ -206,7 +232,7 @@
   }
 
   function save(event: globalThis.MouseEvent) {
-    if (!model || !draft) return
+    if (!model || !draft || waits()) return
     const invalid = document.querySelector<globalThis.HTMLInputElement>('.fetcher input:invalid')
     if (invalid) {
       invalid.reportValidity()
@@ -216,6 +242,14 @@
   }
 </script>
 
+{#snippet left(name: string, clear: () => void)}
+  {#if asked && name}
+    <div class="row left" role="alert">
+      <p class="grow">Add or clear “{name}” first.</p>
+      <button type="button" onclick={clear}>Clear</button>
+    </div>
+  {/if}
+{/snippet}
 {#if !fresh}
   <FirstRead what="photo settings" {read} {keys} />
 {/if}
@@ -272,13 +306,13 @@
         {/if}
         <button type="button" disabled={pending || still} onclick={e => request({ op: 'refresh' }, e)}>Refresh now</button>
       </header>
-      <nav aria-label="Immich settings" inert={pending || unfinished || !!prompt}>
-        <button type="button" aria-pressed={page === 'filters'} onclick={() => open('filters')}>
+      <nav aria-label="Immich settings" inert={pending || !!prompt}>
+        <button type="button" aria-pressed={page === 'filters'} onclick={() => waits() || open('filters')}>
           {#if page === 'edit'}<Icon name="back" />{/if}Filters · {draft.filters.length}
         </button>
-        <button type="button" aria-pressed={page === 'preferences'} onclick={() => open('preferences')}>Preferences</button>
+        <button type="button" aria-pressed={page === 'preferences'} onclick={() => waits() || open('preferences')}>Preferences</button>
         <span class="grow"></span>
-        <button type="button" class="add" disabled={draft.filters.length >= 64} onclick={add}>+ Add filter</button>
+        <button type="button" class="add" disabled={draft.filters.length >= 64} onclick={() => waits() || add()}>+ Add filter</button>
       </nav>
       {#key page}
         <div class="items" inert={pending || !!prompt} data-testid="photo-content">
@@ -299,7 +333,7 @@
               </div>
             {/each}
           {:else if page === 'preferences'}
-            <PhotoPreferences partial={value => unfinished = value} config={draft} people={saved.people} {change} />
+            <PhotoPreferences {partial} {left} config={draft} people={saved.people} {change} />
           {:else if current}
             {@const item = current}
             <div class="tools">
@@ -308,7 +342,7 @@
               <button type="button" onclick={() => edit({ ...item, paused: !item.paused })}>{item.paused ? 'Resume filter' : 'Pause filter'}</button>
               <button type="button" disabled={draft.filters.length < 2} onclick={() => prompt = 'remove'}>Remove</button>
             </div>
-            <PhotoFilter config={draft} filter={item} albums={saved.albums} people={saved.people} aliases={Object.keys(draft.location_aliases)} change={edit} />
+            <PhotoFilter {partial} {left} config={draft} filter={item} albums={saved.albums} people={saved.people} aliases={Object.keys(draft.location_aliases)} change={edit} />
           {/if}
         </div>
       {/key}
@@ -323,8 +357,8 @@
           <p class="grow" role="status">{pending ? 'Working…' : failed ? notice : unfinished ? 'Finish adding or clear the fields' : dirty ? 'Unsaved changes' : notice}</p>
           {#if failed}<button type="button" disabled={paused} onclick={() => dirty ? prompt = 'reload' : void request()}>Reload</button>{/if}
           {#if dirty}
-            <button type="button" onclick={() => { draft = saved.config; failed = unfinished = false; open('filters') }}>Revert</button>
-            <button type="button" class="accent" disabled={paused || unfinished} onclick={save}>Save changes</button>
+            <button type="button" onclick={() => { draft = saved.config; failed &&= notice === messages[409]; open('filters') }}>Revert</button>
+            <button type="button" class="accent" disabled={paused} onclick={save}>Save changes</button>
           {/if}
         </div>
       {/if}

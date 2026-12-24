@@ -1,7 +1,11 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte'
   import type { Config, Filter } from '../core/photo-settings.ts'
 
-  let { filter, config, people, albums, aliases, change }: {
+  let { filter, config, people, albums, aliases, change, partial, left }: {
+    partial: (value: boolean) => void
+    /** Says that a name is not added yet, if somebody wants to go on without it. */
+    left: Snippet<[string, () => void]>
     config: Config
     filter: Filter
     people: string[]
@@ -12,6 +16,7 @@
 
   const id = $props.id()
   let person = $state.raw('')
+  $effect(() => partial(!!person.trim()))
 
   const suggestions = $derived(people.filter(name => !filter.people?.includes(name) &&
     (!config.show_favorite_people_only || config.favorite_people.includes(name))).slice(0, config.people_cutoff))
@@ -123,6 +128,7 @@
       }} />
       <button type="button" disabled={!person.trim() || filter.people?.includes(person.trim())} onclick={addPerson}>Add</button>
     </div>
+    {@render left(person.trim(), () => person = '')}
     <datalist id="{id}-people">
       {#each people.filter(name => !filter.people?.includes(name)) as name (name)}<option value={name}></option>{/each}
     </datalist>

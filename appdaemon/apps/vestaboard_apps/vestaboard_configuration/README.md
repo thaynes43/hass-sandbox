@@ -21,7 +21,8 @@ Lovelace card
       │   → FrameLibrary (local JSON file)
       │   → _publish_status() → sensor.vestaboard_configuration_status
       └─ Forward commands (push_frame, push_library_frame, toggle_automation, set_automation_config,
-                           preview_automation, generate_art, generate_ai_message, clear_art_preview)
+                           preview_automation, generate_art, generate_ai_message, clear_art_preview,
+                           ai_make, ai_stop, ai_keep_idea, ai_forget_idea)
           → fire_event(vestaboard_controller_command)
           → VestaboardControllerApp
 
@@ -47,7 +48,7 @@ sensor.vestaboard_controller_status (state changes)
 |--------|------|---------|
 | `script.vestaboard_configuration_relay` | Script | Relay for card commands; fires `vestaboard_configuration_command` event |
 | `input_select.vestaboard_creator` | Helper | Dropdown of available creator names shown in the card |
-| `sensor.vestaboard_configuration_status` | Sensor (via `set_state`) | Merged status: library contents, queue state, automation list, AI art preview |
+| `sensor.vestaboard_configuration_status` | Sensor (via `set_state`) | Merged status: library contents, queue state, automation list, AI art preview, and `ai_studio` (see the controller's README). `ai_studio` is null with a controller older than 1.33.0 |
 
 ## Supported commands (via relay script)
 
@@ -59,13 +60,17 @@ sensor.vestaboard_controller_status (state changes)
 | `move_frame` | `frame_id`, `category` | Move a frame between categories (`message` / `art`) |
 | `quick_save_art` | `frame`, `name`, `creator` | Save AI-generated art with backend-generated defaults |
 | `save_art_to_library` | `frame`, `name`, `creator` | Save AI art as a named library frame |
-| `push_frame` | `frame`, `ttl_minutes`, `should_expire`, `template`, `refresh_interval_minutes` | Push a frame directly to the board (forwarded to controller, template resolved by controller) |
-| `push_library_frame` | `frame_id`, `ttl_minutes`, `respect_ttl` | Resolve frame by ID from the local library, then forward as `push_frame` to the controller |
+| `push_frame` | `frame`, `ttl_minutes`, `should_expire`, `template`, `refresh_interval_minutes`, `own_time` | Push a frame directly to the board (forwarded to controller, template resolved by controller). A frame that replaces another one sent by hand ends when that one would have ended. With `own_time: true` it has its whole time |
+| `push_library_frame` | `frame_id`, `ttl_minutes`, `respect_ttl`, `own_time` | Resolve frame by ID from the local library, then forward as `push_frame` to the controller |
 | `toggle_automation` | `automation_id`, `enabled` | Enable or disable a board automation; translated to `activate_automation` or `deactivate_automation` before forwarding to the controller |
 | `set_automation_config` | `automation_id`, `config` | Update an automation's UI config (forwarded to controller) |
 | `generate_art` | `subject` | Generate AI art preview without pushing to board (forwarded to controller as `generate_ai_art_preview`) |
-| `generate_ai_message` | — | Generate an AI message and push to board (forwarded to controller) |
+| `generate_ai_message` | — | Generate an AI message and push to board (forwarded to controller). When the AI fails, the board stays as it is |
 | `clear_art_preview` | — | Clear the AI art preview (forwarded to controller as `clear_ai_art_preview`) |
+| `ai_make` | `kind` (`message` or `picture`), `idea`, `request_id` | Have the AI make something for an idea. The result waits in `ai_studio` and is not sent (forwarded to controller) |
+| `ai_stop` | `kind`, `request_id` | Nobody waits for this request any more (forwarded to controller) |
+| `ai_keep_idea` | `kind`, `idea`, `by_itself` (optional) | Save an idea, or change whether the schedule uses it (forwarded to controller) |
+| `ai_forget_idea` | `kind`, `idea` | Remove a saved idea (forwarded to controller) |
 | `preview_automation` | `automation_id` | Instantly generate and push a frame from any automation (forwarded to controller) |
 | `add_creator` | `name` | Add a new name to the creators list and update `input_select.vestaboard_creator` |
 | `refresh_status` | — | Re-publish the configuration status sensor |
