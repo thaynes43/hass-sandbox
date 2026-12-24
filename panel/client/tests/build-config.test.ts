@@ -18,10 +18,10 @@ test('every built file has a name that the server serves', () => {
   const pattern = /^_ASSET = re\.compile\(r"(.+)"\)$/m.exec(server)?.[1]
   assert.ok(pattern)
   const { build } = (config as (env: { command: 'build'; mode: string }) => UserConfig)({ command: 'build', mode: 'production' })
-  const output = build?.rolldownOptions?.output as { chunkFileNames: string; assetFileNames(asset: { names: string[] }): string }
+  const output = build?.rolldownOptions?.output as { chunkFileNames(chunk: { name: string }): string; assetFileNames(asset: { names: string[] }): string }
   const named = (rule: string, name: string) => rule.replace('[name]', name.replace(/\.\w+$/, '')).replace('[hash]', 'aB3_-xY9').replace('[extname]', /\.\w+$/.exec(name)?.[0] ?? '')
   for (const file of [
-    ...['ConnectedRoom', 'sheet'].map(name => named(output.chunkFileNames, name)),
+    ...['Diagnostics', 'sheet'].map(name => named(output.chunkFileNames({ name }), name)),
     ...['index.css', 'room-styles.css', 'sheet-styles.css', 'Roboto.woff2'].map(name => named(output.assetFileNames({ names: [name] }), name)),
   ]) {
     assert.match(file, /^assets\//)
@@ -38,13 +38,10 @@ test('Home, the first touch, the timers and the sheets group apart, leaving Them
   assert.deepEqual(rule, { name: 'panel-initial', priority: 4, tags: ['$initial'], includeDependenciesRecursively: false })
   assert.ok(groups.every(group => group.priority < home.priority), 'no group takes a module from Home')
   const groupOf = (file: string) => groups.find(({ test }) => test?.test('/panel/client/src/' + file))?.name
-  // The rooms are too large to share a file with sheets.
-  for (const view of ['ConnectedRoom', 'Room']) assert.equal(groupOf(`views/${view}.svelte`), undefined, view)
   // These load without the sheets, so a sheet that fails to load cannot stop them.
-  for (const view of ['Diagnostics', 'MusicAssistant']) assert.equal(groupOf(`views/${view}.svelte`), 'common', view)
+  for (const view of ['Theme', 'Diagnostics', 'MusicAssistant', 'ConnectedRoom', 'Room']) assert.equal(groupOf(`views/${view}.svelte`), undefined, view)
   // A display with a dressed palette loads Theme at once. It must not bring what waits for the first touch,
-  // nor may the first touch bring the dresses. So Theme stays apart, and the names come before that file.
-  assert.equal(groupOf('views/Theme.svelte'), undefined)
+  // nor may the first touch bring the dresses. So the names come before that file.
   for (const dress of ['glass', 'christmas', 'princess']) assert.equal(groupOf(`styles/${dress}.css`), undefined, dress)
   assert.equal(groupOf('core/theme-choices.ts'), 'theme-names')
   assert.ok(groups.findIndex(group => group.name === 'theme-names') < groups.findIndex(group => group.name === 'common'))

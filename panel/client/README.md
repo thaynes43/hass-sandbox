@@ -733,10 +733,12 @@ compresses worse and takes more requests. The first tap on a sheet loads the
 shared sheet file, that sheet's group and one of the two files that hold the
 views' styles. Calendar, Schedule and Lunch share theirs with the rooms. No view
 may use styles from both, or one tap loads more than 15,000 bytes. The first touch
-loads the file `common`: what a press on a card does, Arrange, Diagnostics and Music
-Assistant. It needs no sheet, so all of these work when a sheet cannot load. Each room
-view, the running timers with the ring, and Theme with the dresses keep files of their
-own: a display with a dressed palette loads Theme as soon as it starts. The editors use the current wall session and fall back to readings on other browsers.
+loads the file `common`: what a press on a card does, and Arrange. No view with styles
+of its own may join it, or a press would wait for those styles and fail with them.
+`check:bundle` looks for that. Rooms, Diagnostics, Music Assistant, the running timers
+with the ring, and Theme with the dresses keep files of their own: a display with a
+dressed palette loads Theme as soon as it starts. The editors use the current wall
+session and fall back to readings on other browsers.
 The default package ceiling for other callers stays at 150,000 gzip bytes. The CLI accepts
 `--packaged-limit=BYTES` and the Node API accepts
 `checkBundle(directory, { packagedLimit: bytes })`. This setting applies

@@ -24,7 +24,7 @@ const startedBy = {
     'src/views/MusicAssistant.svelte', 'src/core/music-home.ts', 'src/core/music-volume.ts',
     'src/core/timer-send.ts',
   ].map((source) => [source, 'a tap on a card'])),
-  // What a press on Home does, Arrange, Diagnostics and Music Assistant. Home starts none of them by itself.
+  // What a press on Home does, and Arrange. Home starts none of it by itself.
   common: 'the first touch',
   'src/views/Theme.svelte': 'a tap on the theme button, or a saved palette with a dress',
   'src/views/Room.svelte': 'the address of a room',
@@ -364,10 +364,7 @@ const independent = {
   both: ['src/views/Theme.svelte', 'src/views/Diagnostics.svelte', 'src/shell/arrange.ts'],
   controls: ['src/views/TimerAlarm.svelte', 'src/core/timer-chime.ts'],
 }
-const groupOf = {
-  'src/views/Diagnostics.svelte': 'common', 'src/shell/arrange.ts': 'common',
-  'src/views/TimerAlarm.svelte': 'timers', 'src/core/timer-chime.ts': 'timers',
-}
+const groupOf = { 'src/shell/arrange.ts': 'common', 'src/views/TimerAlarm.svelte': 'timers', 'src/core/timer-chime.ts': 'timers' }
 const sharedFiles = ['index', 'rolldown-runtime', 'common', 'theme-names', 'timers']
 
 export function checkIndependent(directory, { controls = false } = {}) {
@@ -382,6 +379,11 @@ export function checkIndependent(directory, { controls = false } = {}) {
       if (!row) throw new Error('Missing bundle manifest entry')
       if (key !== own && !sharedFiles.includes(row.name)) {
         throw new BundleBudgetError(`${source} needs the file "${row.name}", so it fails when that file does`)
+      }
+      // `load-view.ts` waits for every style file and fails with it. These files hold what a press
+      // does, such as Stop on a ringing timer. A view with styles of its own must stay out of them.
+      if (groupOf[source] && row.name !== 'index' && row.css?.length) {
+        throw new BundleBudgetError(`${source} waits for the styles of the file "${row.name}", so a press fails when they do`)
       }
       for (const next of row.imports ?? []) needed.add(next)
     }
