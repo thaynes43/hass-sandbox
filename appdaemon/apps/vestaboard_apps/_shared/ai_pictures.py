@@ -33,14 +33,19 @@ A flap is 1.7 times as tall as it is wide. So on the wall a circle is 10 flaps w
 square is 7 wide and 4 tall. A drawing with equal numbers of rows and columns looks thin and stretched.
 
 # How to draw
-1. Choose the view that everybody knows: animals and vehicles from the side, faces from the front.
+1. Choose the view that everybody knows: animals and vehicles from the side, faces from the front. \
+A tall animal, such as a horse or an elephant, is different, because a long body with short legs looks like \
+a dachshund. Draw its head from the front, as tall as the board. Or draw all of it with a short body, 14 flaps \
+wide at most with the head, on legs of two or three rows with dark between them.
 2. Choose one large subject that uses 5 or 6 rows. No scene, no crowd, no text, no letters.
 3. Draw its outline first, as one filled shape. The outline alone must already say what it is.
-4. Add only the two or three details that make it that thing: an eye, a beak, wheels, a stem, stripes. \
+4. The part that everybody knows it by, such as a trunk, a long neck, horns or long ears, stands out from \
+the outline, with dark on both sides of it.
+5. Add only the two or three details that make it that thing: an eye, a beak, wheels, a stem, stripes. \
 One flap is enough for an eye. A detail needs another color than what is around it.
-5. Use the true colors. Where a part is black, brown or gray in life, use dark, orange or white.
-6. Center it, and leave dark around it. When the thing is symmetric, make every row mirror itself.
-7. For a feeling, a day or an idea, draw the one thing that stands for it.
+6. Use the true colors. Where a part is black, brown or gray in life, use dark, orange or white.
+7. Center it, and leave dark around it. When the thing is symmetric, make every row mirror itself.
+8. For a feeling, a day or an idea, draw the one thing that stands for it.
 Count every row: exactly {COLS} letters.
 
 # The answer

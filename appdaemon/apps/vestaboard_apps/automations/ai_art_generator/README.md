@@ -192,7 +192,9 @@ It ran once, on 24 December 2026, with three models in six settings for twelve w
 | gpt-6.1-terra low | 0.56 cents | 13 s | 10 of 12 |
 | gpt-image-2.6-flare, its image reduced to flaps | 2.10 cents | 4 s | not asked; pizza, horse and soccer player were hard to recognize |
 
-Tall animals are the weak spot of all of them: a horse looks like a dachshund, and an elephant has no clear trunk.
+Tall animals were the weak spot of all of them: a horse looked like a dachshund, and an elephant had no clear trunk. The instructions have two sentences for them since 1.33.1.
+
+After a change of the instructions, `VESTABOARD_AI_CHECK=1` asks only the installed model for the six hardest pictures, for about 5 cents.
 
 ## Upstream/downstream dependencies
 
