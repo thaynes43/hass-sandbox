@@ -131,7 +131,7 @@
     if (!open) return outcome.done || outcome.code === 'unconfirmed' ? undefined : false
     if (outcome.read) read = outcome.read
     busy = ''
-    note = outcome.done ? done ? { text: done, bad: false, tab: origin, of } : undefined : { text: explain(outcome.code, body.op, body.live), bad: true, tab: origin }
+    note = outcome.done ? done ? { text: done, bad: false, tab: origin, of } : undefined : { text: outcome.code === 'unconfirmed' && /^s(end|how)/.test(body.op as string) && read.board.waits || explain(outcome.code, body.op, body.live), bad: true, tab: origin }
     return outcome.done
   }
 

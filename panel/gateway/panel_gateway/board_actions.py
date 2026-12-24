@@ -114,7 +114,7 @@ TARGETS: frozenset[str] = frozenset()
 # The configuration app mirrors the controller, so its one sensor, already mapped for the
 # Board's display, is enough.
 FIELDS: dict[str, frozenset[str]] = {
-    CONFIGURATION: frozenset({"library", "creators", "current_frame", "current_frame_id", "current_source", "sleeping", "automations", "ai_art_preview", "ai_studio"}),
+    CONFIGURATION: frozenset({"library", "creators", "current_frame", "current_frame_id", "current_frame_write", "current_source", "sleeping", "automations", "ai_art_preview", "ai_studio"}),
 }
 # The largest raw value this module will read, in characters of JSON.
 FIELD_LIMITS: dict[str, int] = {"library": 524_288, "creators": 4096, "automations": 131_072, "ai_art_preview": 4096, "ai_studio": 65_536}
@@ -467,6 +467,8 @@ def _read(ctx: CardContext) -> dict[str, Any]:
             "rev": board.rev, "frame": board.frame, "sleeping": board.sleeping,
             "source": _SOURCES.get(board.source, "other"),
             "manual": board.manual, "warn": warn,
+            # Empty once the board has the frame, while it sleeps, and with an AppDaemon before 1.33.1, which does not tell.
+            "waits": board_ideas.WAITS if published.get("current_frame_write") == "trying" else "",
         },
         "library": counts,
         "creators": _creators(published),

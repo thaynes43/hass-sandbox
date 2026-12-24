@@ -216,6 +216,16 @@ def test_a_send_that_will_not_behave_as_expected_is_told_before() -> None:
     assert ask(ctx, op="read")["board"]["warn"] == ideas.ASLEEP
 
 
+def test_a_reading_says_when_the_board_has_not_taken_the_frame_yet() -> None:
+    ctx = Context()
+    before = ask(ctx, op="read")["board"]
+    assert before["waits"] == "", "an AppDaemon before 1.33.1 does not tell"
+    for told, waits in (("trying", ideas.WAITS), ("written", ""), ("asleep", ""), (None, ""), (["trying"], "")):
+        ctx.published["current_frame_write"] = told
+        # Nothing else changes, so a display that knows the message goes on as before and a send is not refused.
+        assert ask(ctx, op="read")["board"] == {**before, "waits": waits}
+
+
 @pytest.mark.parametrize("raw", [None, "", "{", "[]", "null", "x" * 65_537])
 def test_an_older_appdaemon_gets_an_honest_sentence_and_no_command(raw: str | None) -> None:
     ctx = Context()

@@ -559,7 +559,9 @@ left out with a warning in the log, and the rest of the Board goes on. `over` sa
 automation may not use, and beside one that it may (when it writes next, or that it is off). Nothing goes from AI to the board: the display sends the cells it showed, like any others.
 Without the app's desk (AppDaemon before 1.33.0) `ai` is `{off}` with one sentence. `art`, `art_clear` and
 `message` are what the display asked for until then, and stay for a page that has not loaded anew. `warn` in `board` is
-the one thing to know before sending: the board sleeps, or an older app gives a second frame less time.
+the one thing to know before sending: the board sleeps, or an older app gives a second frame less time. `waits` is there while
+the controller has chosen a frame that the board has not taken yet, with the sentence to say if that goes on. It is empty with an
+AppDaemon before 1.33.1, which does not tell.
 
 **Live values on the Board** (`board_readings.py`). A message from a control display can
 name readings: `SHED [Shed temperature]`. The list is made from the bindings, so it is what

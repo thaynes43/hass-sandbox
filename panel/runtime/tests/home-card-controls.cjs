@@ -532,7 +532,7 @@ async function newWords(wall, pass) {
   const item = 'e'.repeat(24), empty = ' '.repeat(132)
   const rule = { item, name: 'Synthetic rule', by: 'Guest', rating: 3, note: '', frame: 'OLD WORDS'.padEnd(132), words: { text: 'OLD WORDS', border: '' }, live: null }
   const joke = { frame: 'MADE UP JOKE'.padEnd(132), words: { text: 'MADE UP JOKE', border: '' }, from: '' }
-  let asked = [], kept = {}, sent, sends = 0
+  let asked = [], kept = {}, sent, sends = 0, waits
   await checkCard(wall, 'board', 'board', body => {
     if (body.op === 'make') asked = [{ id: body.id, busy: false, ...joke }]
     if (body.op === 'send') sent = body.frame, sends++
@@ -540,7 +540,7 @@ async function newWords(wall, pass) {
     if (['make', 'send', 'edit', 'save', 'keep'].includes(body.op)) return { requested: true }
     if (body.op === 'saved') return { saved: true }
     if (body.op === 'library') return { page: 0, pages: 1, items: [rule], filters: [] }
-    return { board: { rev: `${sends}`.repeat(24), source: 'clock', frame: sent ?? empty, sleeping: false, manual: !!sent }, grants: ['send', 'library'], creators: ['Guest'],
+    return { board: { rev: `${sends}`.repeat(24), source: 'clock', frame: sent ?? empty, sleeping: false, manual: !!sent, waits }, grants: ['send', 'library'], creators: ['Guest'],
       library: { message: 1, art: 0 }, autos: [], ai: { ...desk, message: { asked, kept } } }
   }, async calls => {
     const note = id('board-note'), compose = id('board-compose'), studio = id('board-studio'), naming = compose.getByPlaceholder('Name')
@@ -603,6 +603,15 @@ async function newWords(wall, pass) {
     await note.getByText('It is on the board now.').waitFor()
     await pass(12_000)
     assert.equal(await note.getByText('It is on the board now.').count(), 0)
+    // The controller has it and the board does not answer: then it hangs nowhere yet, and the reason is told.
+    waits = 'Synthetic: no answer.'
+    await id('board-text').fill('THIRD WORDS')
+    await button(compose, 'Send to board').tap()
+    for (let seconds = 0; seconds < 14 && !await note.getByText(waits).count(); seconds++) {
+      assert.equal(await note.getByText('It is on the board now.').count(), 0)
+      await pass(1000)
+    }
+    await note.getByText(waits).waitFor()
   })
 }
 

@@ -39,6 +39,8 @@ _BORDERS = {"red": "a", "orange": "b", "yellow": "c", "green": "d", "blue": "e",
 _TILES = str.maketrans(".ROYGBVWK", " abcdefgh")
 
 ASLEEP = "The board is asleep. It will not change until it wakes."
+# The controller has chosen the frame and the board has not taken it. It tries again after 5 seconds, and then ever later.
+WAITS = "The board does not answer. It is tried again by itself."
 # Only an AppDaemon without the desk still counts the time of a message from the one before it.
 SHORTER = "A message sent by hand is showing. Yours keeps its start time, so it can end early."
 NO_DESK = "AI ideas come with the next update of the board. Everything else works."

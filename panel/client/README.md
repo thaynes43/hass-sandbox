@@ -414,7 +414,8 @@ season first, and a line for what AI should draw. **Words** has ready messages w
 ideas for AI, and a line for one's own words. **Paint** has seven large colors; the letters and the black
 flap, which nobody can see on this board, are one tap away. The board stands on the left and shows what is
 there now, or what was chosen, in a dashed line with the words "Not on the board yet". Send to board
-is always in the same place. Its time is on the key beside it and opens there.
+is always in the same place. Its time is on the key beside it and opens there. "It is on the board now." is said once
+the board has taken the frame. If it does not answer, that is said instead, and the controller tries again by itself.
 
 AI draws or writes for an idea, such as `Random film quote`, and only shows it. A person sends it. While it
 works a few colors run over the board, everything else goes on working, and on another tab or after the

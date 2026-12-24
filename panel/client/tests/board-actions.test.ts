@@ -100,6 +100,11 @@ test('only a reading that shows the change is success', () => {
   assert.equal(showsAuto(before, 'clock')(read({ frame: HELLO })), true)
   assert.equal(showsAuto(before, 'weather')(read({ frame: HELLO })), false)
   assert.equal(showsAuto(before, 'weather')(read({ source: 'weather' })), true)
+  // The controller has chosen it and the board has not taken it yet. A gateway that does not say so changes nothing.
+  for (const [waits, there] of [['The board does not answer.', false], ['', true], [undefined, true]] as const) {
+    assert.equal(showsSent(before, HELLO)(read({ manual: true, frame: HELLO, waits })), there)
+    assert.equal(showsAuto(before, 'weather')(read({ source: 'weather', waits })), there)
+  }
   assert.equal(isSet('weather', { time_list: ['15:00', '07:30'], ttl_minutes: 60 }, true)(before), true)
   assert.equal(isSet('weather', {}, false)(before), false)
   assert.equal(isSet('clock', {})(before), false)
