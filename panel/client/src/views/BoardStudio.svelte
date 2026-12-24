@@ -97,13 +97,21 @@
   }
   async function save() {
     const old = mine
+    const was = editing
+    const form = naming
     const category = old?.category ?? (tab === 'message' ? 'message' : 'art')
     const wanted = { name: name.trim(), by, rating }
     const frame = old && (!old.cells || draft === old.item.frame) ? null : draft ?? null
     if (await run('Saving…', { ...old ? { op: 'edit', item: old.item.item } : { op: 'save', category }, frame, name: wanted.name, creator: wanted.by, rating },
       inLibrary(ask, wanted, category, frame), old ? 'Library item changed.' : 'Saved to the library.')) {
+      // The item has other cells now, so an earlier draft of it becomes one of its own.
+      if (was && undo?.editing === was) undo = { ...undo, editing: undefined }
+      // Only the form that was saved is closed. Another one may be open since.
+      if (editing !== was) return
+      editing = undefined
+      if (naming && naming !== form) return
       naming = name = ''
-      editing = picked = undefined
+      if (picked?.item === old?.item.item) picked = undefined
     }
   }
   /** Remember a draft before it is replaced. Undo swaps, so pressing it twice loses nothing. */
@@ -139,7 +147,7 @@
     if (!cells) return
     if (words) ({ text, border } = words)
     else art = frame
-    note = { text: 'Copied. Undo restores the earlier draft.', bad: false, tab: next }
+    note = { text: `${change ? '' : 'Copied. '}Undo restores the earlier draft.`, bad: false, tab: next }
     go?.(next)
   }
   const picture = () => run('Drawing… this can take a minute', { op: 'art', art: read.art?.token ?? null, subject: subject.trim() }, hasArt(read), 'The picture is ready to check.', SLOW)
@@ -214,17 +222,19 @@
         <BoardTap text={mine ? 'Change library item' : 'Save to library'} act={save} disabled={locked || !name.trim() || mine?.cells !== false && !ready} />
       </div>
     {/if}
-    {@render feedback()}
-    <div class="choices">
-      <BoardTap text="Send to board" main act={send} disabled={locked || !ready} />
-      {#if tab !== 'library' && read.can('library')}
-        <button type="button" class="chip" disabled={!ready} aria-expanded={naming === tab} onclick={() => naming = naming === tab ? '' : tab}>Save…</button>
-      {/if}
-      {#if tab === 'ai' && read.art}
-        {@const { token, frame } = read.art}
-        {#if frame}<button type="button" class="chip" onclick={() => reuse({ frame }, 'art')}>Copy to Artwork</button>{/if}
-        <BoardTap text="Discard" confirm="Discard it?" disabled={locked || !read.can('art')} act={() => run('Discarding…', { op: 'art_clear', art: token }, artCleared, 'Discarded.')} />
-      {/if}
+    <div class="stack foot">
+      {@render feedback()}
+      <div class="choices">
+        <BoardTap text="Send to board" main act={send} disabled={locked || !ready} />
+        {#if tab !== 'library' && read.can('library')}
+          <button type="button" class="chip" disabled={!ready} aria-expanded={naming === tab} onclick={() => naming = naming === tab ? '' : tab}>Save…</button>
+        {/if}
+        {#if tab === 'ai' && read.art}
+          {@const { token, frame } = read.art}
+          {#if frame}<button type="button" class="chip" onclick={() => reuse({ frame }, 'art')}>Copy to Artwork</button>{/if}
+          <BoardTap text="Discard" confirm="Discard it?" disabled={locked || !read.can('art')} act={() => run('Discarding…', { op: 'art_clear', art: token }, artCleared, 'Discarded.')} />
+        {/if}
+      </div>
     </div>
   </section>
 {/snippet}
@@ -297,5 +307,11 @@
   .swatch[aria-pressed='true'] { outline: 3px solid var(--primary); outline-offset: -3px; }
   textarea { resize: none; }
   .told { grid-column: 1 / -1; }
+  /* On a low screen the form of a saved item is taller than the card. The keys and what they answer stay in sight. */
+  .foot { gap: inherit; }
+  @media (min-width: 861px) and (max-height: 800px) {
+    .compose { scroll-padding-bottom: 90px; }
+    .foot { position: sticky; bottom: 0; margin: -8px 0 -14px; padding: 8px 0 14px; background: var(--surface); }
+  }
   @media (max-width: 860px) { .studio { grid-template: auto / 1fr; overflow-y: auto; } .studio > :global(.card), .compose > .body { flex: none; overflow: visible; } .compose > .body { container-type: normal; } .body > :global(.vb), .body > :global(.draw) { width: 100%; } }
 </style>
