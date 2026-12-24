@@ -377,6 +377,7 @@ async function timer(wall, spectator, send) {
 
   await checkCard(wall, 'timer', 'timers', body => body.op === 'read' ? { slots } : 409, async calls => {
     // The second tap of a double tap does not answer the question. One half a second later does.
+    await wall.page.locator('.sheet-exit').waitFor({ state: 'detached' })
     const { x, y, width, height } = await id('timer1-cancel').boundingBox()
     for (let taps = 0; taps < 2; taps++) await wall.page.touchscreen.tap(x + width / 2, y + height / 2)
     await id('timer1-note').filter({ hasText: 'Tap again to cancel' }).waitFor()
@@ -1563,8 +1564,11 @@ async function repairs({ id, page }, calls, answer, send) {
   answer({ confirmed: true })
   await key.filter({ hasText: /^Repair$/ }).waitFor()
   // Any delay in one choice. The switch takes the one on the screen with it.
+  const stood = await Promise.all([id('health-delay'), id('health-delay-save')].map(key => key.boundingBox()))
+  assert.ok(await id('health-delay-save').isDisabled(), 'there is nothing to save yet')
   await id('health-delay').selectOption('30')
-  await id('health-delay-save').waitFor()
+  await id('health-delay-save').and(page.locator(':enabled')).waitFor()
+  assert.deepEqual(await Promise.all([id('health-delay'), id('health-delay-save')].map(key => key.boundingBox())), stood, 'Save does not come under the finger that taps +')
   await flickKeeps({ id, page }, id('health-delay'), '30', 'a delay that is not saved is kept')
   await id('health-auto').tap()
   await page.waitForFunction(() => document.querySelector('[data-testid="health-auto"]')?.matches(':disabled'))

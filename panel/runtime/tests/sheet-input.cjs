@@ -396,6 +396,14 @@ async function run(chosen) {
       const moved = (await down.getAttribute('aria-label')).replace(/^Move (.*) down$/, '$1 moved down.')
       await press(down)
       assert.equal(await id('room-edit').getByRole('status').innerText(), moved, 'two taps on a row move that row only')
+      // The first change in the photo settings brings a row with Save, which may come under the finger.
+      await fresh()
+      await press(id('group-photos'))
+      await page.locator('[data-testid^="photo-edit-"]').first().tap()
+      const saved = sent
+      await press(button('Pause filter'))
+      await button('Save changes').waitFor()
+      assert.deepEqual([sent - saved, await button('Resume filter').count()], [0, 1], 'the second tap after the first change does nothing')
       // A key that asks first does not take the second tap of a double tap for the answer. The timers: home-card-controls.cjs.
       await fresh()
       await press(id('group-board'))
