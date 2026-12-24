@@ -89,6 +89,7 @@ test('the build writes the sprite into the page and compiles the built component
       svelteRuntime(svelteVersion, env.VITE_PANEL_SVELTE_PROOF === '1'),
       browserRuntime(),
       versionFile(version, controls),
+      sharedNames(),
     ]`))
   // The module is part of what the build is made from.
   assert.match(config, /const files = \[[^\]]*'icon-sprite\.ts'[^\]]*\]/)
