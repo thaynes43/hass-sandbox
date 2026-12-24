@@ -205,8 +205,7 @@ function updateClock(): void {
   const sheet = route.get().kind === 'home' && !themeOpen.get() && detail.get()?.group
   // Someone can only stop a pending repair in time if its countdown is true to the second.
   const counting = next.entries.some(isCountingDown) || sheet === 'board' ||
-    (sheet === 'health' && next.byGroup.health?.some(({ healthReport }) =>
-      (healthReport as { repair?: { due?: unknown } } | undefined)?.repair?.due)) || false
+    (sheet === 'health' && next.byGroup.health?.some(({ healthReport }) => healthReport?.repair?.due)) || false
   // The legacy health card checks for expiry every 15 seconds. Share the
   // movie boundary even on a quiet Home or while inspecting Health.
   const glance = route.get().kind === 'home' && !themeOpen.get() && (
