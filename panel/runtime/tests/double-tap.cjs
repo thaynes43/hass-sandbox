@@ -178,4 +178,47 @@ async function tapsOnHome(wall) {
   })
 }
 
-module.exports = { tapsInRoom, tapsOnHome }
+/**
+ * Two quick taps on an entry of the dock open its room once. The room comes up above the dock, so the second one meets
+ * something else: a tile, or the backdrop that closes the room again. The rooms here have few devices, so what counts is
+ * that no press gets through to anything but the entry and the shield.
+ */
+async function tapsOnDock({ page, id, observed }) {
+  const cdp = await page.context().newCDPSession(page)
+  const dock = id('rail').getByRole('link'), all = await dock.count()
+  assert.equal(all, 12)
+  const sent = () => observed.messages('sent', 'command').length, before = sent()
+  const state = () => page.evaluate(() => ({ hash: location.hash, way: history.length, sheets: document.querySelectorAll('[role="dialog"]').length }))
+  await page.evaluate(() => {
+    window.__through = []
+    for (const type of ['pointerdown', 'click']) document.body.addEventListener(type, ({ target }) => {
+      if (!target.closest('[data-testid="rail"], .sheet-exit')) window.__through.push(`${type} on ${target.tagName} ${target.className}`)
+    }, true)
+  })
+  // Soon after the first tap the entry still lies there, a little later the room does.
+  for (const second of [120, 300]) for (let at = 0; at < all; at++) {
+    const link = dock.nth(at), href = await link.getAttribute('href'), { way } = await state()
+    const { x, y } = await link.evaluate(link => {
+      const { left, top, width, height } = link.getBoundingClientRect()
+      return { x: left + width / 2, y: top + height / 2 }
+    })
+    const first = Date.now()
+    for (const gap of [0, second]) {
+      await delay(Math.max(0, first + gap - Date.now()))
+      for (const type of ['touchStart', 'touchEnd']) {
+        await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }], timestamp: (first + gap) / 1000 })
+      }
+    }
+    await page.locator(`[data-testid="panel-room"][data-room="${href.split('/').pop()}"]`).waitFor()
+    await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+    assert.deepEqual(await page.evaluate(() => window.__through), [], `two taps ${second} ms apart on ${href}`)
+    // The room is a dialog itself.
+    assert.deepEqual([await state(), sent()], [{ hash: href, way: way + 1, sheets: 1 }, before], `two taps ${second} ms apart on ${href}`)
+    await page.keyboard.press('Escape')
+    await id('panel-room').waitFor({ state: 'detached' })
+    await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+  }
+  await cdp.detach()
+}
+
+module.exports = { tapsInRoom, tapsOnHome, tapsOnDock }
