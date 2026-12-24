@@ -673,6 +673,10 @@ feedback shows for five seconds and the display returns to the last
 authoritative value. The feedback for a missing confirmation, a lost
 connection and an outage says "Change not confirmed": the command may have
 reached the device, so the client does not claim that nothing changed.
+A door or a lock has no row to read this on while the link is down. Its five
+seconds begin when the row is back, up to a minute after the link was lost. A
+refused door or lock says "Nothing was sent": the gateway answers `rejected`
+only before anything goes to Home Assistant.
 `confirmed` ends the command and removes the optimistic value: the display is
 the latest model again, and the next tap starts from it. The client does not
 depend on the order of a `diff` and the `confirmed` result. A confirmation

@@ -195,17 +195,19 @@ export class CommandDesk {
     if (reason === 'activated') this.#activated = actionId
     else this.#feedback = { id: ++this.#feedbackId, actionId, reason }
     // Without a link nobody can read it on the row of a door or a lock. Its time begins when that row is back.
-    this.#expire(ENTRY.test(actionId) && (reason === 'disconnected' || reason === 'unavailable') ? 60_000 : undefined)
+    if (ENTRY.test(actionId) && (reason === 'disconnected' || reason === 'unavailable')) this.#feedbackTimer = setTimeout(() => this.dismissFeedback(), 60_000)
+    else this.#fade()
   }
 
   /** The link is back, and the rows with it. */
   back(): void {
-    if (this.#feedback && ENTRY.test(this.#feedback.actionId)) this.#expire()
+    if (!this.#feedback || !ENTRY.test(this.#feedback.actionId)) return
+    this.stop()
+    this.#fade()
   }
 
-  #expire(ms = this.#host.timings.feedbackMs): void {
-    this.stop()
-    this.#feedbackTimer = setTimeout(() => this.dismissFeedback(), ms)
+  #fade(): void {
+    this.#feedbackTimer = setTimeout(() => this.dismissFeedback(), this.#host.timings.feedbackMs)
   }
 
   /** What the session's state says of the commands. */
