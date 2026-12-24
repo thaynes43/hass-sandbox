@@ -97,7 +97,7 @@ async def test_viewer_and_wall_get_the_same_minimal_page_only_on_the_read_route(
     async with calendars(monkeypatch, fetcher) as r:
         _, guest = await r.display_epoch(READER)
         _, wall = await r.display_epoch()
-        for ip, epoch, raw in ((READER, guest, request()), (FIRST, wall, request(**MONTH))):
+        for ip, epoch, raw in ((READER, guest, request()), (READER, guest, request(**MONTH)), (FIRST, wall, request(**MONTH))):
             reply = await r.request(epoch, address=ip, path=PATH, raw=raw)
             assert reply.json() == {**MONTH, "today": "2026-03-31", "calendars": [
                 {"source": key, "label": label, "available": True, "create": False, "revision": None, "events": [{
