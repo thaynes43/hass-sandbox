@@ -19,7 +19,7 @@ registerHooks({
   },
 })
 
-for (const group of ['calendar', 'garage', 'movies']) {
+for (const group of ['calendar', 'movies']) {
   test(group + ' stays open for live updates and closes before another session can inherit it', async () => {
     const { detail, session } = await import('../src/shell/runtime.ts')
     const state = session.state as Writable<SessionState>
@@ -44,16 +44,13 @@ for (const group of ['calendar', 'garage', 'movies']) {
       state.set(change)
       assert.equal(detail.get(), null)
     }
-    // While the link is down a sheet has neither a camera nor keys of an older session. The new one brings both
-    // to the garage sheet, so that one stays. A loss closes it as before.
-    state.set({ ...wall, epoch: null, phase: 'offline', stale: true, grants: undefined })
-    detail.set(sheet)
-    state.set({ ...wall, epoch: 3 })
-    assert.equal(detail.get(), group === 'garage' ? sheet : null)
-    state.set({ ...wall, epoch: null, phase: 'offline', stale: true, grants: undefined })
-    assert.equal(detail.get(), null)
-    detail.set({ title: 'Lunch', group: 'lunch' })
-    state.set(viewer)
-    assert.equal(detail.get()?.group, 'lunch')
+    // These bring back their own picture and keys, or have none.
+    for (const stays of ['garage', 'locks', 'cameras', 'lunch']) {
+      state.set(wall)
+      detail.set({ title: stays, group: stays })
+      state.set({ ...wall, epoch: null, phase: 'offline', stale: true, grants: undefined })
+      state.set(viewer)
+      assert.equal(detail.get()?.group, stays)
+    }
   })
 }

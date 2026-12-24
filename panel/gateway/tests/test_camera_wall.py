@@ -265,7 +265,7 @@ async def test_lost_feeds_wait_longer_each_time_and_start_over_after_a_steady_ru
         await real(0)
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
-    assert waits == [5, 10, 20, 40, 60, 60, 5, 10] and tile.tried and ready.is_set()
+    assert waits == [5, 10, 20, 30, 30, 30, 5, 10] and tile.tried and ready.is_set()
 
 
 @async_test

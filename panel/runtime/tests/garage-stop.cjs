@@ -194,8 +194,8 @@ async function garageStop(wall, garage, lock, send, all) {
   assert.ok(last > 8_500, 'the question stays for its usual time')
   assert.equal(sent(), before)
 
-  // A lost link takes the question with it, and here the sheet too. A sheet opened again before the link is back
-  // stays. It has no keys, and the new link brings those for what the door reports by then.
+  // A lost link takes the question with it, and never the sheet. It has no keys then, and the new link brings
+  // those for what the door reports by then.
   const { epoch } = wall.observed.current()
   await reading(home, 'opening', 40)
   await pass(HOLD + 100)
@@ -204,9 +204,6 @@ async function garageStop(wall, garage, lock, send, all) {
   await wall.context.setOffline(true)
   await send('disconnect')
   await question(home).waitFor({ state: 'detached' })
-  await page.locator('.sheet-exit').waitFor({ state: 'detached' })
-  assert.equal(await home.sheet.count(), 0)
-  await openPlace(wall, home)
   assert.equal(await home.sheet.locator('button:enabled').count(), 0, 'no key works while the link is down')
   await send('controls door open 100')
   assert.equal(wall.observed.current().epoch, epoch, 'the link is still down')
@@ -216,7 +213,29 @@ async function garageStop(wall, garage, lock, send, all) {
   assert.equal(await act(home, 'stop_door').count(), 0, 'the key goes by the new reading')
   assert.equal(await question(home).count(), 0, 'a new link does not bring the question back')
   assert.equal(sent(), before, 'nor send it')
+
+  // A command under way when the link goes says so, also once the link is back, and goes out only once.
+  const { length } = await services()
+  await pass(HOLD + 100)
+  await act(home, 'close_door').tap()
+  await pass(500)
+  await question(home).tap()
+  await send('controls wait ' + (length + 1))
+  await wall.context.setOffline(true)
+  await send('disconnect')
+  const lost = home.sheet.getByRole('status').filter({ hasText: 'Close · Connection lost' })
+  await lost.waitFor()
+  await wall.context.setOffline(false)
+  await act(home, 'close_door').waitFor()
+  await lost.waitFor()
+  assert.deepEqual((await services()).slice(length), ['close_cover'])
+
+  // On a display that comes back without its permission the sheet stays, and its keys go.
   await closes(home, 'stop_door', ['opening', 42], () => send('unlist'), 'Stop, permission lost')
+  for (let n = 0; (wall.observed.current().grants || !wall.observed.current().available) && n < 200; n++) await delay(25)
+  assert.equal(wall.observed.current().grants, undefined)
+  await home.sheet.locator('button').first().waitFor({ state: 'detached' })
+  await home.sheet.waitFor()
   console.log(`Door and lock keys: one Stop per confirmation on a door that reports every 0.5 s, on the garage card and in the room at both sizes; every other question closes as before; ${taps} hammered taps through an arrival start nothing.`)
 
   /** Somebody taps on while a door or a lock gets there, at the same spots of its row whatever they have become. */

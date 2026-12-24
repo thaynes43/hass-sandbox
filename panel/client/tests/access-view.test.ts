@@ -374,14 +374,14 @@ test('the component delegates entry commands only under the control gate and mar
   const styles = [...source.matchAll(/<style>([\s\S]*?)<\/style>/g)]
   assert.ok(styles.length <= 1)
   assert.doesNotMatch(styles[0]?.[1] ?? '', /:global|@import|url\(|@keyframes|animation:|#[0-9a-f]{3,8}\b/i)
-  // The shell scopes the preview to its Home epoch. A sheet opened while the link was down takes that of the new one.
+  // The preview follows the live session, so it comes back with a new link. Its place stays meanwhile.
   // Commands are delegated only on the controls build.
   const parent = readFileSync(new URL('../src/views/Detail.svelte', import.meta.url), 'utf8')
-  assert.match(parent, /<AccessDetail \{entries\} now=\{\$now\} group=\{homeGroup\} epoch=\{epoch \?\? \$live\.epoch\} \/>/)
+  assert.match(parent, /<AccessDetail \{entries\} now=\{\$now\} group=\{homeGroup\} epoch=\{\$live\.epoch\} \/>/)
   assert.ok(source.includes("{#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !adjustments && (tile.entry.kind === 'lock' || tile.entry.kind === 'cover')}"))
   assert.equal(source.match(/<EntryControls /g)?.length, 1)
   assert.match(source, /<EntryControls entry=\{tile.entry\} about=\{about \|\| tile.value\} \/>\s*\{\/if\}/)
-  assert.ok(source.includes("group === 'garage' && epoch && $view.viewId === 'home'"))
+  assert.ok(source.includes("group === 'garage' && $view.viewId === 'home'"))
   assert.ok(source.includes('demand={cameraDemand([camera], $live, epoch, !$themeOpen)}'))
   assert.equal(source.match(/runtime\.ts/g)?.length, 1)
   assert.ok(source.includes("import { session, themeOpen, view } from '../shell/runtime.ts'"))

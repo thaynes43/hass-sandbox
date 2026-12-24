@@ -503,7 +503,7 @@ async function checkVideo(display) {
     !privateSource.test(url)), 'all page resources must stay on the Panel origin')
 }
 
-/** A garage sheet opened while the link is down gets its picture with the new link: one stream, and none left over. */
+/** The garage sheet stays through a lost link, with its place for the picture, and plays again on the new one: one stream each, and none left over. */
 async function checkGarageReturn({ page, ctx, id, send, origin, home, faults }) {
   await page.addInitScript(installVideoDriver)
   const trace = observe(page, origin)
@@ -517,28 +517,44 @@ async function checkGarageReturn({ page, ctx, id, send, origin, home, faults }) 
       return seen[0] === opened && seen[1] === closed
     }, `${opened} streams opened and ${closed} closed`).catch(error => { throw new Error(`${error.message}, not ${seen}`) })
   }
-  await id('group-garage').tap()
-  await live.waitFor()
-  await streams(1, 0)
+  /** Away and back. Nobody touches the sheet, and what stands in it keeps its place. */
+  const interrupt = async (last, label) => {
+    const box = await garage.boundingBox()
+    await ctx.setOffline(true)
+    await send('disconnect')
+    await garage.getByText('Preview unavailable', { exact: true }).waitFor()
+    assert.deepEqual(await garage.boundingBox(), box, label + ': the picture keeps its place')
+    await streams(last, last)
+    const asked = trace.requests.length
+    await delay(1200)
+    assert.equal(trace.requests.length, asked, label + ': nobody asks without a link')
+    const [demand] = await Promise.all([page.waitForResponse(trace.demand), ctx.setOffline(false)])
+    const asks = demand.request().postDataJSON()
+    assert.deepEqual(asks.keys, [keys[8]])
+    assert.ok(asks.epoch > since, 'the picture belongs to the new link')
+    since = asks.epoch
+    await playing(garage).waitFor()
+    await streams(last + 1, last)
+  }
+  let since = epoch
+  // Opened without a link, the sheet has a place for the picture and nothing in it.
   await ctx.setOffline(true)
   await send('disconnect')
-  await id('detail').waitFor({ state: 'detached' })
-  await page.locator('.sheet-exit').waitFor({ state: 'detached' })
-  await streams(1, 1)
-  const asked = trace.requests.length
   await id('group-garage').tap()
-  await id('access-detail').waitFor()
-  assert.equal(await garage.count(), 0, 'no picture without a link')
-  assert.equal(trace.requests.length, asked, 'and nobody asks for one')
-  const [demand] = await Promise.all([page.waitForResponse(trace.demand), ctx.setOffline(false)])
-  const asks = demand.request().postDataJSON()
-  assert.deepEqual(asks.keys, [keys[8]])
-  assert.ok(asks.epoch > epoch, 'the picture belongs to the new link')
+  await garage.getByText('Preview unavailable', { exact: true }).waitFor()
+  await ctx.setOffline(false)
   await live.waitFor()
-  await streams(2, 1)
+  await streams(1, 0)
+  await interrupt(1, 'small')
+  await live.waitFor()
+  await garage.getByRole('button', { name: /^Enlarge / }).tap()
+  await id('camera-back').waitFor()
+  await interrupt(2, 'enlarged')
+  await id('camera-back').tap()
+  await live.waitFor()
   await page.keyboard.press('Escape')
   await id('detail').waitFor({ state: 'detached' })
-  await streams(2, 2)
+  await streams(3, 3)
   assert.deepEqual(faults, [])
 }
 

@@ -144,24 +144,25 @@ test('a frozen wall releases its stream, then reopens the same wall and plays', 
   r.stop()
 })
 
-test('a feed that keeps failing is asked for at growing waits, at most once a minute, and never twice at a time', async () => {
-  const r = await playing()
+for (const [what, longest] of [['a single camera', 10_000], ['the wall', 30_000]] as const) {
+test(`${what} that keeps failing is asked for at growing waits, never longer than ${longest / 1000} s, and never twice at a time`, async () => {
+  const r = await playing(longest === 30_000 ? [...wall] : undefined)
   r.input.error(new Error())
   await setImmediate()
   r.reply.status = 503
   let count = 1
-  for (const wait of [2000, 5000, 15_000, 30_000, 60_000, 60_000, 60_000]) {
+  for (const wait of [2000, 5000, 10_000, longest, longest, longest]) {
     assert.equal(r.states.at(-1), 'stalled')
     assert.ok(r.requests.every(({ options }) => options.signal?.aborted))
     await restarted(r, wait, ++count)
   }
   r.reply.status = 200
-  await restarted(r, 60_000, ++count)
+  await restarted(r, longest, ++count)
   await r.update()
   assert.equal(r.states.at(-1), 'playing')
   // One picture is not a recovery: the next failure keeps the long wait.
   mock.timers.tick(8000)
-  await restarted(r, 60_000, ++count)
+  await restarted(r, longest, ++count)
   await r.update()
   // A steady minute is.
   for (let i = 1; i <= 10; i++) {
@@ -172,6 +173,7 @@ test('a feed that keeps failing is asked for at growing waits, at most once a mi
   await restarted(r, 2000, count + 1)
   r.stop()
 })
+}
 
 for (const exit of ['Stop', 'visibility event', 'hidden before event']) {
   test(`${exit} during the wait prevents a late reopen`, async () => {

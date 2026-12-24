@@ -24,7 +24,7 @@ _SILENT = 5.0  # no picture from any camera for this long ends the wall
 _COUNT = 9
 # A wall stays open for as long as somebody leaves it on, so a camera that drops out
 # (its stream restarts, the recorder is updated) has to come back without a new wall.
-_RETRY = (5.0, 10.0, 20.0, 40.0, 60.0)
+_RETRY = (5.0, 10.0, 20.0, 30.0)
 _STEADY = 60.0  # a feed that ran this long starts over with the shortest wait
 _BEHIND = 15  # chunks, about a second each, that one display may lag before it is dropped
 

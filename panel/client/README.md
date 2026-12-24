@@ -162,8 +162,10 @@ additional events. All test events are made up.
   with the nine-camera wall disabled. **Enlarge** grows the running picture over the
   whole screen, and Back or Escape returns to the doors. **Pause video** leaves the door
   controls alone. The viewer labels stills separately from live video.
-  If the connection drops, the sheet closes. Reopened before the connection is
-  back, it stays, and the keys and a fresh viewing session come with the new one.
+  If the connection drops, the sheet stays, enlarged or not. An open question goes, and
+  the keys and the picture come back by themselves with the new connection.
+  While the sheet is open, a picture that ended is tried again after 10 seconds at most
+  (the wall: 30).
 - On a control display, confirm a door or lock action to start feedback
   on that button. Its pulse starts before the first sensor update. The
   reported position or lock state only changes with Home Assistant.

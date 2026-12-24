@@ -3,9 +3,9 @@ const validKey = (key: unknown) => typeof key === 'string' && /^[\w-]{1,64}$/.te
 const visible = () => !document.hidden && document.visibilityState === 'visible'
 // A picture that stands still for this long is said to have stalled, and the stills take over.
 const playbackTimeout = 8000
-// Cameras stay on screen for hours. A stream that ends is opened again after these waits,
-// so a camera or a decoder that keeps failing costs one attempt a minute at most.
-const RETRY_MS = [2000, 5000, 15_000, 30_000, 60_000]
+// Cameras stay on screen for hours, so a stream that ends is opened again after these waits. Somebody
+// stands in front of a single camera, which never waits longer than 10 seconds. The wall may wait 30.
+const RETRY_MS = [2000, 5000, 10_000, 30_000]
 const STEADY_MS = 60_000
 
 // One view owns one request, one SourceBuffer and one object URL at a time. The
@@ -44,7 +44,7 @@ export function playCamera(
       }
       attempt.abort()
       if (performance.now() - since >= STEADY_MS) tries = 0
-      timer = setTimeout(start, RETRY_MS[Math.min(tries++, 4)])
+      timer = setTimeout(start, RETRY_MS[Math.min(tries++, Array.isArray(target) ? 3 : 2)])
       show(seen ? 'stalled' : 'failed')
     })
   }

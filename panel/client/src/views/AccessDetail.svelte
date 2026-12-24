@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte'
+  import { untrack, type Snippet } from 'svelte'
   import { cameraDemand, garageCamera } from '../core/camera-demand.ts'
   import { session, themeOpen, view } from '../shell/runtime.ts'
   import EntryControls from './EntryControls.svelte'
@@ -10,25 +10,20 @@
   import type { Entry } from '../core/view-model.ts'
 
   // The status of each lock, garage door and door sensor, and every other entry as reported.
-  let { entries, now, group, epoch, adjustments }: { entries: readonly Entry[]; now: number; group: 'garage' | 'locks'; epoch?: number | null; adjustments?: Snippet<[Entry]> } = $props()
+  let { entries, now, group, epoch, adjustments }: { entries: readonly Entry[]; now: number; group: 'garage' | 'locks'; epoch: number | null; adjustments?: Snippet<[Entry]> } = $props()
 
   const live = session.state
-  const camera = $derived(group === 'garage' && epoch && $view.viewId === 'home'
+  // The picture keeps its place and its size while the connection is lost.
+  const camera = $derived(group === 'garage' && $view.viewId === 'home'
     ? garageCamera($view.byGroup.cameras ?? []) : undefined)
-  // Load the preview once for as long as it stays on screen, not again for each reading.
+  // Load the preview once, not again for each reading. A lost connection needs no second one.
   const watching = $derived(!!camera && !!epoch)
   let CameraDetail = $state.raw<typeof import('./CameraDetail.svelte').default>()
   let cameraFailed = $state.raw(false)
   $effect(() => {
-    if (!watching) return
-    let active = true
-    void import('./CameraDetail.svelte').then(module => { if (active) CameraDetail = module.default },
-      () => { if (active) cameraFailed = true })
-    return () => {
-      active = false
-      CameraDetail = undefined
-      cameraFailed = false
-    }
+    if (!watching || untrack(() => CameraDetail)) return
+    cameraFailed = false
+    void import('./CameraDetail.svelte').then(module => CameraDetail = module.default, () => cameraFailed = true)
   })
   const access = $derived(accessSheet(entries, now))
   const doors = $derived(group === 'garage' && !adjustments && entries.length > 0 && entries.length <= 2 && entries.every(e => e.kind === 'cover'))
@@ -127,12 +122,12 @@
       <p class="card muted">This is no longer reported.</p>
     {/each}
   {/if}
-  {#if camera && epoch}
+  {#if camera}
     <div class="garage-camera" data-testid="garage-camera">
       {#if CameraDetail}
         <CameraDetail inline entries={[camera]} {epoch} demand={cameraDemand([camera], $live, epoch, !$themeOpen)} />
       {:else}
-        <p role="status">{cameraFailed ? 'Preview unavailable' : 'Opening camera…'}</p>
+        <p role="status">{cameraFailed || !epoch ? 'Preview unavailable' : 'Opening camera…'}</p>
       {/if}
     </div>
   {/if}

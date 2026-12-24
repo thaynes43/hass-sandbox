@@ -108,8 +108,8 @@
   // Generic readings remain visible when a binding supplies status but no media source.
   const cameras = $derived(homeGroup === 'cameras' ? cameraEntries(entries) : [])
   const cctv = $derived(homeGroup === 'cameras' && cameras.length > 0)
-  // Bind to the opening epoch, even if a new snapshot arrives during import. Only the camera
-  // wall follows the live one, so it comes back by itself after a lost connection.
+  // Bind to the opening epoch, even if a new snapshot arrives during import. Only the camera wall
+  // and the garage follow the live one, so their picture comes back by itself after a lost connection.
   const epoch = $live.epoch
   // A sheet with a layout of its own stays empty while its file is on the way: the plain text cards would flash up
   // and be replaced. They come if the file fails or takes a second, and at once where that layout does not apply.
@@ -192,7 +192,7 @@
   {:else if homeGroup === 'movies' && !movieFailed}
     <p class="muted wait" role="status">Loading titles…</p>
   {:else if (homeGroup === 'garage' || homeGroup === 'locks') && AccessDetail}
-    <AccessDetail {entries} now={$now} group={homeGroup} epoch={epoch ?? $live.epoch} />
+    <AccessDetail {entries} now={$now} group={homeGroup} epoch={$live.epoch} />
   {:else if cctv}
     {#if CameraDetail}
       <CameraDetail entries={cameras} epoch={$live.epoch} demand={cameraDemand(cameras, $live, $live.epoch, !$themeOpen)} />
