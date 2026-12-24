@@ -2,7 +2,7 @@
 export const OPENING_MS = 350
 let until = 0
 let here = false
-let early = false
+let early: boolean | undefined = false
 /** The last whole tap: its place, until when a second one belongs to it, the key it met and the name of that key. */
 let x = 0
 let y = 0
