@@ -50,6 +50,12 @@
   const facts = $derived(chosen?.row ? titleFacts(interactive ? withExtra(chosen.row, more) : chosen.row) : null)
   const days = $derived(interactive ? daysLeft(more, now) : [])
   const can = (action: string) => !!held?.actions.includes(action)
+  /** A clear no: this session gets no keys. */
+  let refused = $derived(anew(false))
+  /** Until the first answer, what comes with it has its place already. */
+  const waiting = $derived(!!requests && !held && !refused)
+  /** This display may ask for the details of a title, or it is not known yet whether it may. */
+  const hoped = $derived(waiting || !!requests && can('detail'))
 
   // Home's titles changing is the sign that the keys, likes and hidden titles did too.
   if (interactive) {
@@ -232,7 +238,8 @@
               {/each}
               <!-- `interactive` stands alone, here and below: only then does the viewer's build leave out what it guards. -->
               {#if interactive}
-                {#if mine && (can('like') || can('dismiss'))}
+                {#if waiting}<div class="actions none"></div>
+                {:else if mine && (can('like') || can('dismiss'))}
                   <div class="actions">
                     {#if asking && can('dismiss')}
                       <span>Dismiss this title?</span>
@@ -249,9 +256,15 @@
           </div>
           {#if facts.tagline}<p class="muted tagline">“{facts.tagline}”</p>{/if}
           {#if interactive && more?.facts.summary}<p class="summary" data-testid="movie-summary">{more.facts.summary}</p>{/if}
-          {#if interactive && wanted && loading && !more}<p class="muted wait" role="status">Loading details…</p>
-          {:else if interactive && missing && !more}<p class="muted" role="status">{missing}</p>{/if}
-          {#if facts.showing && !more && !loading && (!requests || missing || held && !mine)}<p>A local theater lists showtimes. The times are not available on this display.</p>{/if}
+          {#if !more}
+            <!-- Both lines have their place before it is known whether they are needed, and none on a display without them. -->
+            {#if interactive && (hoped || loading || missing)}
+              <p class="muted" class:wait={!missing} class:none={!missing && held && !loading} role="status">{missing || 'Loading details…'}</p>
+            {/if}
+            {#if facts.showing && (hoped || loading || !requests || missing || held && !mine)}
+              <p class:none={loading || hoped && !missing && (!held || mine)}>A local theater lists showtimes. The times are not available on this display.</p>
+            {/if}
+          {/if}
           {#if interactive && more && (days.length || more.showtimes.note)}
             <div class="shows" data-testid="movie-showtimes">
               <h2>Showtimes</h2>
@@ -306,7 +319,8 @@
                     </span>
                     {#if interactive && item?.liked}<span class="liked" role="img" aria-label="Liked"><Icon name="heart" /></span>{/if}
                   </button>
-                  {#if interactive && item}
+                  {#if interactive && waiting}<div class="quick none"></div>
+                  {:else if interactive && item}
                     <div class="quick">{@render actions(item, row)}</div>
                   {/if}
                 </div>
@@ -355,9 +369,10 @@
   </div>
 
   <!-- A write result stays visible even when the lists cannot be read after it. -->
-  {#if interactive && !held}<FirstRead what="movie buttons" {read} keys={$keys} />{/if}
-  {#if interactive && (held || note)}
-    <div class="row footer" data-testid="movie-tools">
+  {#if interactive && !held}<FirstRead what="movie buttons" {read} keys={$keys} refused={() => refused = true} />{/if}
+  {#if interactive && (waiting || held || note)}
+    <!-- Its place is kept until the answer comes. -->
+    <div class="row footer" class:none={!held && !note} data-testid="movie-tools">
       <span class="grow muted" role="status">{pending ? 'Sending…' : note || ago(held?.updated, now)}</span>
       {#if can('refresh')}<button type="button" data-testid="movie-refresh" disabled={!!pending} onclick={() => write('refresh')}>↻ Refresh</button>{/if}
     </div>
@@ -514,6 +529,9 @@
   .tagline { font-style: italic; }
   .shows, .summary, .footer { border-top: 1px solid var(--line); margin-top: 8px; }
   .shows, .summary { line-height: 1.55; padding-top: 10px; }
+  .footer { min-height: calc(var(--tap) + 1px); }
+  .none { visibility: hidden; }
+  .none:empty { min-height: var(--tap); }
   .shows .ratings { color: var(--primary); margin: 4px 0 8px; }
   .dayhead { width: 100%; white-space: nowrap; border-bottom: 1px solid var(--line); }
   .dayhead .muted { font-weight: 400; }

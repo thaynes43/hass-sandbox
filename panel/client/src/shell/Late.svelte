@@ -5,8 +5,8 @@
   let { title, close, slotId }: { title: string; close: () => void; slotId?: string } = $props()
 </script>
 
-<div class="room detail late" data-slot={slotId} data-state="loading">
-  <div class="line">
+<div class="{slotId ? 'room' : 'detail'} late" data-slot={slotId} data-state="loading">
+  <div class="line" class:roomhead={slotId}>
     <button type="button" class="chip close" onclick={close}><Icon name="close" />Close</button>
     <h1 class="grow ell">{title}</h1>
   </div>
