@@ -366,6 +366,9 @@ button:active:enabled, a.chip:active {
   box-shadow: inset 0 0 0 50vmax color-mix(in srgb, currentColor 18%, transparent);
 }
 
+/* A press that does not count (opening.ts) lights nothing up. The keys of a door or a lock never wait for that. */
+[data-early] :is(a, button, .slider):not([class^='entry-'] *) { pointer-events: none !important; }
+
 button:disabled,
 [aria-disabled='true'] {
   cursor: default;

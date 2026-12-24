@@ -301,9 +301,8 @@ function loadsHomeDetail(tree, parents) {
 // readings, which the gateway checks again for each request.
 const liveEpochs = new Map([
   [HOME, ['const epoch = untrack(() => $live.epoch)']],
-  // The cameras follow the live session, so that their pictures come back after a lost connection.
-  [DETAIL, ['const epoch = $live.epoch\n',
-    '<AccessDetail {entries} now={$now} group={homeGroup} epoch={$live.epoch} />',
+  // The cameras and the garage follow the live session, so that their pictures come back after a lost connection.
+  [DETAIL, ['<AccessDetail {entries} now={$now} group={homeGroup} epoch={$live.epoch} />',
     '<CameraDetail entries={cameras} epoch={$live.epoch} demand={cameraDemand(cameras, $live, $live.epoch, !$themeOpen)} />']],
   // A tap on a door or lock notes its session. The question ends as soon as the live one differs, and Confirm
   // sends only one that still stands, and on a new link only by a handle that is then refused.
@@ -313,7 +312,7 @@ const liveEpochs = new Map([
   ['src/views/History.svelte', ['&& $live.requestedViewId === $live.viewId ? $live.epoch : null']],
   ['src/views/Diagnostics.svelte', ['${$live.epoch ?? ']],
   // Keys of an open sheet (core/first-read.ts). They are replaced with the session, never moved to the next one.
-  ['src/views/SchoolDetail.svelte', ["return cardRequest<LunchAccess>('lunch', $keys.epoch, intent)"]],
+  ['src/views/SchoolDetail.svelte', ["=> cardRequest<LunchAccess>('lunch', $keys!.epoch, intent)\n"]],
   ['src/views/MovieDetail.svelte', ['movieRequests(cardRequest, $keys.epoch, () =>']],
 ])
 function inspectEpochs(components, complain) {
@@ -323,7 +322,7 @@ function inspectEpochs(components, complain) {
       if (rest.split(use).length !== 2) complain(file, `the live epoch must be used once as ${use.trim()}`)
       rest = rest.replace(use, '')
     }
-    if (/(?<![!=]==\s*)\$\w+\.epoch\b(?!\s*[!=]==)/.test(rest)) complain(file, 'only the camera wall and History may follow the live epoch')
+    if (/(?<![!=]==\s*)\$\w+[!?]?\.epoch\b(?!\s*[!=]==)/.test(rest)) complain(file, 'only the camera wall and History may follow the live epoch')
   }
 }
 
@@ -379,8 +378,9 @@ function nestedView(file, node, parents, component) {
         compact(step.expression.getText()) === "import.meta.env.VITE_PANEL_CONTROLS==='1'&&next&&!Studio" &&
         compact(step.thenStatement.getText()).startsWith("voidimport('./BoardStudio.svelte').then(module=>Studio=module.default,"))) return STUDIO
   }
-  if (file === COUNTDOWN_SETTINGS &&
-      branches.at(-2) === 'active&&allowed' && branches.at(-1) === 'managing&&CountdownEditor&&initial') {
+  // The editor opens with a permission and an answer. It outlives its session, and is paused without them.
+  if (file === COUNTDOWN_SETTINGS && branches.at(-1) === 'managing&&CountdownEditor&&reading' &&
+      compact(component.source).includes('{channel}paused={!active||!allowed}when=')) {
     const steps = method('open')
     if (steps[0] && compact(steps[0].getText()) === "if(import.meta.env.VITE_PANEL_CONTROLS!=='1'||!active||!allowed||opening)return" &&
         steps.some(step => ts.isTryStatement(step) && step.tryBlock.statements.some(item =>

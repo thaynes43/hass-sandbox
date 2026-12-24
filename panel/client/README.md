@@ -725,16 +725,38 @@ ignored. While stale the last model stays on screen with controls disabled.
 do. When that read fails, `firstRead` in `core/first-read.ts` asks again after
 about 2, 4, 8 and 16 s and then every half minute, and `FirstRead.svelte` says
 so in place of the keys. Only reads are repeated, never a change, and a 403, 404
-or 422 ends it. `sheetKeys` gives the sheet new keys with each new session, so a
-gateway that restarts under an open sheet needs no touch. After such a gap each
-display waits a random second or so before it asks. What was asked or armed in
-one session is never sent in the next. A message within a session changes no key, so
+or 422 ends it. If an earlier session of the same sheet had an answer, those do not end
+it either: the sheet keeps what it holds, says that it is unavailable and goes on asking.
+`sheetKeys` gives the sheet new keys with each new session, so a gateway that restarts
+under an open sheet needs no touch. After such a gap each display waits a random second or
+so before it asks. What was asked or armed in one session is never sent in the next. A
+message within a session changes no key, so
 a "Tap again" stands while readings arrive. Movies keeps the open title and the place in
-its lists, and drops likes, hidden titles and showtimes until they are read again. The Board
-keeps whatever is typed, drawn or chosen in it. Its editors stay, and every change is paused until
-the new session has answered. Each session has a queue of its own there, so a change that still
-waited when its session ended is refused and not sent late. A display that comes back as a viewer
-loses the draft with the editors.
+its lists, and drops likes, hidden titles and showtimes until they are read again.
+
+**Forms that outlive a session.** The Board, countdowns, lunch and photo settings keep
+whatever is typed, drawn or chosen in them. The form stays, also while the link is away,
+and every change is paused until the new session has answered. A display that comes back as
+a viewer loses the draft with the form. The shared part is in `core/first-read.ts`:
+
+- `sheetKeys` marks the old keys as `over` when the link goes, another session comes or the
+  sheet closes. Whatever belongs to a session is derived from its keys, such as
+  `let fresh = $derived((void keys, false))`, so it starts anew with the next one.
+- `within(keys, request)` gives an answer only for as long as its session is there. After that
+  neither the answer nor a failure comes, so nothing old can touch the form.
+- `FirstRead` asks in each session. What it reads never replaces a draft. It tells what became
+  of a change whose answer was lost, and nothing is sent a second time without a tap. A change
+  that was refused is not among those: its message stays with the draft.
+  - A countdown keeps its key when the gateway starts again, so `observed` compares the rows.
+    Its revision does not last, so a request that comes late from an old session is refused.
+  - Lunch compares the list and the selection. A place in another list is another school.
+  - Photos send the draft along as `check`. The gateway writes nothing and says `made` or `taken`.
+- If somebody else has changed the same thing, the draft stays to be read and is not put on top of
+  that: the sheet says so, and the gateway refuses the old revision.
+
+The Board has a queue for each session as well, so a change that still waited when its session
+ended is refused and not sent late. A release loads the page anew only when nothing unsaved is
+open, or ten minutes after the last touch (`data-unsaved`, see Version reload).
 
 **Builds and permissions.** The default shell uses `ReadOnlyPanelSession`.
 The controls build uses `HomePanelSession`, which keeps the current view's

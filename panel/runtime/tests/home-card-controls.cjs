@@ -789,14 +789,20 @@ async function lunch(wall, send) {
     await part('week').waitFor()
     assert.ok(await settings.isEnabled())
     await button(sheet, 'West').tap()
-    // Only a refused look takes the controls away. Without them the sheet asks for itself, and a second no ends it.
+    // Only a refused look takes the controls away. Without them the sheet asks for itself, until it has an answer.
     sent.push(more(), read, read)
     refused = true
     await newer.tap()
     await answer(504)
-    await line.filter({ hasText: 'Reopen Lunch to check.' }).waitFor()
+    const asks = sheet.getByTestId('first-read')
+    await asks.filter({ hasText: 'Lunch settings are unavailable. The panel tries again by itself.' }).waitFor()
+    await line.filter({ hasText: 'Could not confirm the new menu.' }).waitFor()
     assert.equal(await newer.count() + await settings.count(), 0)
     assert.deepEqual(calls(), sent)
+    refused = false
+    await page.locator('[data-testid^="lunch-settings-"]:enabled').waitFor()
+    assert.equal(await asks.count(), 0)
+    assert.deepEqual([...new Set(calls().slice(sent.length).map(call => JSON.stringify(call)))], [JSON.stringify(read)], 'only the look is repeated')
   })
 }
 
@@ -1789,3 +1795,4 @@ async function homeCards(wall, spectator, send) {
 }
 
 module.exports = { checkCard, chime, flickCloses, flickKeeps, homeCards, musicRoot, speaker, swipeUp }
+if (require.main === module) throw new Error('This file checks nothing by itself. Run: node panel/runtime/tests/connected-controls.cjs home')

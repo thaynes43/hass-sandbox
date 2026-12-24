@@ -3,18 +3,19 @@ export const OPENING_MS = 350
 let until = 0
 let here = false
 let early = false
-/** The last whole tap: its place, until when a second one belongs to it, the key it met and the words on that key. */
+/** The last whole tap: its place, until when a second one belongs to it, the key it met and the name of that key. */
 let x = 0
 let y = 0
 let last = 0
 let key: Element | null | undefined
-let said: string | null | undefined
+let said: string | undefined
 
 /** The key at the place of the last tap. Not the key under the finger: two keys side by side may be tapped in turn. */
-const there = () => document.elementFromPoint(x, y)?.closest('a, button, input, select, label, [role]')
-const words = (of = there()) => of && (of.ariaLabel || of.textContent)
-/** Another key has come up at that place. One that was only drawn anew says the same as before. */
-const changed = () => there() !== key && (key?.isConnected || words() !== said)
+const there = () => document.elementFromPoint(x, y)?.closest('a, button, input, select, label')
+/** Its label, or its text without the numbers: those change by themselves, and "+1 min" becomes "+2 min" with each tap. */
+const name = (of = there()) => of?.ariaLabel || of?.textContent?.replace(/\d/g, '')
+/** Another key has come up at that place, or the same one means something else now. One drawn anew has the same name. */
+const changed = () => name() !== said || there() !== key && key?.isConnected
 
 /** Call it on every change: a sheet that closes early leaves nothing behind. */
 export function opening(open: boolean): void {
@@ -28,6 +29,9 @@ export function ending(): void {
   here = true
 }
 
+/** Until its click a press that does not count finds no key, so none looks pressed (app.css). A list still scrolls. */
+const look = (none = false) => document.body.toggleAttribute('data-early', none)
+
 /**
  * Stops a press that comes too early, and its click with it: a bar or a wheel already starts with the press.
  * While the code of a sheet still loads there is only the scrim, and a click there would close it again. The sheet
@@ -37,10 +41,14 @@ export function dropEarly(event: MouseEvent): void {
   const press = event.type === 'pointerdown'
   const far = Math.hypot(event.clientX - x, event.clientY - y) > 40
   // Without a call from anybody: a quick second tap at the same place counts only where the same key still lies there.
-  const soon = event.timeStamp < until && !(here && far) || press && !far && event.timeStamp < last && changed()
+  // The keys of a door or a lock have an order of their own for that, and Stop always counts.
+  const soon = event.timeStamp < until && !(here && far) ||
+    press && !far && event.timeStamp < last && !(event.target as Element).closest('[class^="entry-"]') && changed()
   if (press) early = soon
   if ((press || event.detail) && (soon || early)) {
     early = press // its click goes with it
+    look(press)
+    if (press) setTimeout(look, 500) // a finger that slides or stays brings no click
     event.preventDefault() // it takes no focus either, and a label passes no click on to its field
     return event.stopPropagation()
   }
@@ -50,5 +58,5 @@ export function dropEarly(event: MouseEvent): void {
   y = event.clientY
   last = event.timeStamp + OPENING_MS
   key = there()
-  said = words()
+  said = name()
 }

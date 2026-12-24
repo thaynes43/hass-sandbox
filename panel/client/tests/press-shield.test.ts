@@ -46,12 +46,14 @@ let page: Node[] = []
 let reduced = false
 let scrim: Node | null = null
 const shields = () => page.filter(node => node.className === 'sheet-exit').length
+/** The attributes of the body. */
+const marks = new Set<string>()
 const doc = Object.assign(new EventTarget(), {
   hidden: false,
   createElement: () => new Node(),
   querySelector: (): Node | null => scrim,
   elementFromPoint: (x: number): unknown => x < 0 || null,
-  body: { append: (node: Node) => { page.push(node) } },
+  body: { append: (node: Node) => { page.push(node) }, toggleAttribute: (name: string, on: boolean) => { marks[on ? 'add' : 'delete'](name) } },
 })
 const show = (hidden: boolean) => {
   doc.hidden = hidden
@@ -360,7 +362,7 @@ test('a press that comes too early is stopped with its click, for a bar starts w
   const clock = mock.method(performance, 'now', () => time)
   const does = (type: string, timeStamp: number, clientX = 600, detail = type === 'click' ? 1 : 0) => {
     const did: string[] = []
-    dropEarly({ type, timeStamp, clientX, clientY: 500, detail, stopPropagation: () => { did.push('stopped') }, preventDefault: () => { did.push('no focus') } } as unknown as MouseEvent)
+    dropEarly({ type, timeStamp, clientX, clientY: 500, detail, target: new Node(), stopPropagation: () => { did.push('stopped') }, preventDefault: () => { did.push('no focus') } } as unknown as MouseEvent)
     return did.join()
   }
   const tap = (at: number, x = 600) => [does('pointerdown', at, x), does('click', at + 40, x)]
@@ -391,16 +393,27 @@ test('a press that comes too early is stopped with its click, for a bar starts w
 
 test('a quick second tap counts only where the same key still lies under the finger', () => {
   const clock = mock.method(performance, 'now', () => 1000)
-  class Key { isConnected = true; ariaLabel: string | null = null; textContent; constructor(words: string) { this.textContent = words } closest() { return this } }
+  class Key {
+    isConnected = true
+    ariaLabel: string | null = null
+    textContent
+    within
+    constructor(words: string, within = '') { this.textContent = words; this.within = within }
+    closest(selector: string) { return selector.startsWith('[class') ? this.within.startsWith(selector.slice(9, -2)) || null : this }
+  }
   // What lies in the row at y 500: every key is 48 wide.
   const row: (Key | null)[] = [], lies = mock.method(doc, 'elementFromPoint', (x: number) => row[Math.floor(x / 48)] ?? null)
   const counts = (at: number, x = 24) => {
     let stops = 0
     const does = (type: string, timeStamp: number) => dropEarly({
-      type, timeStamp, clientX: x, clientY: 500, detail: type === 'click' ? 1 : 0, stopPropagation: () => { stops++ }, preventDefault() {},
+      type, timeStamp, clientX: x, clientY: 500, detail: type === 'click' ? 1 : 0, target: row[Math.floor(x / 48)] ?? new Key(''),
+      stopPropagation: () => { stops++ }, preventDefault() {},
     } as unknown as MouseEvent)
     does('pointerdown', at)
+    assert.equal(marks.has('data-early'), stops > 0, 'a press that does not count makes no key look pressed')
     does('click', at + 30)
+    assert.equal(marks.size, 0, 'and the next one finds its key')
+    assert.ok(stops === 0 || stops === 2, 'a press and its click go together')
     return stops === 0
   }
   /** Puts another key there. The one before is gone from the page. */
@@ -416,34 +429,59 @@ test('a quick second tap counts only where the same key still lies under the fin
 
   assert.ok(counts(13000))
   row[0]!.textContent = 'Saved'
-  assert.ok(counts(13120), 'the same key with new words. Whoever gives it a new meaning calls ending()')
+  assert.deepEqual([counts(13120), counts(13380)], [false, true], 'the same key means something else now')
+  row[0]!.ariaLabel = 'Turn on Lamp'
+  assert.ok(counts(13800))
+  row[0]!.ariaLabel = 'Turn off Lamp'
+  assert.ok(!counts(13920), 'a lamp that was switched on stays on')
+
+  put('+1 min')
+  assert.deepEqual([14400, 14510, 14620].map((at, n) => { const did = counts(at); row[0]!.textContent = `+${n + 2} min`; return did }), [true, true, true],
+    'a number in the text changes with each tap, or by itself')
+  put('70°').ariaLabel = 'Raise Target'
+  assert.ok(counts(15100))
+  row[0]!.textContent = 'Heating to 71°'
+  assert.ok(counts(15220), 'and what stands beside a label is not its name')
+  put('').ariaLabel = 'Cancel Timer 1'
+  assert.ok(counts(15700))
+  put('').ariaLabel = 'Cancel Timer 2'
+  assert.ok(!counts(15820), 'but a number in a label tells two keys apart')
 
   put('Next')
-  assert.deepEqual([14000, 14110, 14220].map(at => { const did = counts(at); put('Next'); return did }), [true, true, true], 'a key that is drawn anew')
+  assert.deepEqual([16200, 16310, 16420].map(at => { const did = counts(at); put('Next'); return did }), [true, true, true], 'a key that is drawn anew')
   const icon = put('')
   icon.ariaLabel = 'Next'
-  assert.ok(counts(15000))
+  assert.ok(counts(17000))
   put('').ariaLabel = 'Remove'
-  assert.ok(!counts(15120), 'a key with an icon is known by its label')
+  assert.ok(!counts(17120), 'a key with an icon is known by its label')
 
   put('Edit')
-  assert.ok(counts(15500))
+  assert.ok(counts(17500))
   put('Save')
-  assert.ok(counts(15620, 300), 'a key at any other place works at once')
+  assert.ok(counts(17620, 300), 'a key at any other place works at once')
 
   // The lists of a room move by a row, and the key that was there is still on the page.
   row[0] = new Key('Lamp')
-  assert.ok(counts(16000))
+  assert.ok(counts(18000))
   row[0] = new Key('Lamp')
-  assert.ok(!counts(16120), 'another lamp of the same name')
+  assert.ok(!counts(18120), 'another lamp of the same name')
 
   Object.assign(row, [new Key('-'), new Key('+')])
-  assert.deepEqual([[17000, 40], [17110, 60], [17220, 40], [17330, 60]].map(([at, x]) => counts(at, x)), Array(4).fill(true), 'two keys side by side, in turn')
+  assert.deepEqual([[19000, 40], [19110, 60], [19220, 40], [19330, 60]].map(([at, x]) => counts(at, x)), Array(4).fill(true), 'two keys side by side, in turn')
 
   row.length = 0
-  assert.ok(counts(18000), 'beside every key')
+  assert.ok(counts(20000), 'beside every key')
   put('Lamp')
-  assert.ok(!counts(18120), 'a key has come up where nothing was')
+  assert.ok(!counts(20120), 'a key has come up where nothing was')
+
+  // Open becomes Cancel, and Lock becomes Unlock. These rows say themselves which second tap counts, and Stop always does.
+  row[0] = new Key('Open', 'entry-buttons')
+  assert.ok(counts(21000))
+  row[0].isConnected = false
+  row[0] = new Key('Cancel', 'entry-buttons')
+  assert.ok(counts(21120), 'the row of a door or a lock')
+  row[0] = new Key('Confirm stop', 'entry-ask')
+  assert.ok(counts(21240), 'and its question')
   lies.mock.restore()
   clock.mock.restore()
 })

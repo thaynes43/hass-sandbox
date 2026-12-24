@@ -212,3 +212,4 @@ async function lockRetry(wall, lock, send) {
 }
 
 module.exports = { lockRetry }
+if (require.main === module) throw new Error('This file checks nothing by itself. Run: node panel/runtime/tests/connected-controls.cjs rooms')
