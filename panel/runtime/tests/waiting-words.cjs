@@ -12,6 +12,10 @@ const { calendarPage } = require('./calendar-page.cjs')
 
 const SLOWDOWN = 16
 const WORDS_MS = 2500
+/** The title of a sheet whose file is late comes after this (kitchen.css), and after the time that this machine needs to draw it.
+    The first opening takes longer than the second one, which gives the measure. */
+const TITLE_MS = 300
+const TITLE_DRAWS = 6
 const SOON_MS = 50
 /** An answer or a file that takes this long is waited for in words. How long the page needs to draw them depends on the machine. */
 const LATE_MS = 4000
@@ -41,6 +45,9 @@ const SAYS = {
   timers: 'Loading countdown settings…',
 }
 
+/** In these nothing below the title moves up or down, neither with the words nor with the keys. */
+const STEADY = ['health', 'lunch', 'movies', 'notifications', 'timers']
+
 /** In the page: what a person sees that says it waits, and where the title and Close stand in the front sheet. */
 function watch() {
   const says = /^(Connecting|Starting live|Loading\b.*|Opening\b.*…)…?$/
@@ -66,7 +73,9 @@ function watch() {
       const { x, y, height } = element.getBoundingClientRect()
       return [element.textContent.trim(), ...[x - from.x, y - from.y, height].map(Math.round)]
     })
-    record.frames.push({ at, words, head })
+    const places = Object.fromEntries([...sheet?.querySelectorAll(':scope > :not(.line) [data-testid]') ?? []].filter(seen)
+      .map(element => [element.dataset.testid, Math.round(element.getBoundingClientRect().y - from.y)]))
+    record.frames.push({ at, words, head, places })
     requestAnimationFrame(look)
   })
 }
@@ -122,8 +131,9 @@ async function run() {
     await page.goto(`${origin}/`)
     await page.getByTestId('group-weather').waitFor()
     const cdp = await context.newCDPSession(page)
-    await cdp.send('Emulation.setCPUThrottlingRate', { rate: SLOWDOWN })
-    return { size, page, wait, faults, id: test => page.getByTestId(test) }
+    const slow = rate => cdp.send('Emulation.setCPUThrottlingRate', { rate })
+    await slow(SLOWDOWN)
+    return { size, page, slow, wait, faults, id: test => page.getByTestId(test) }
   }
 
   const tap = async (wall, name, key) => {
@@ -141,20 +151,23 @@ async function run() {
     const first = frames.find(({ words: said }) => said.length)
     // The calendar has a head of its own, which stands there with its first answer.
     const heads = frames.map(({ head }) => head).filter(({ length }) => length === 2)
-    // Its title may get its full name then, too, so only the places count.
-    const moved = heads.find(head => head.flat().some((value, at) => Math.abs(value - heads[0].flat()[at]) > 2))
+    const moved = heads.find(head => head.flat().some((value, at) => typeof value === 'string' ? value !== heads[0].flat()[at] : Math.abs(value - heads[0].flat()[at]) > 2))
     told.push(`${size} ${name}: ${frames.length} frames, ${first ? `${first.words.join(', ')} after ${first.at} ms` : 'no word'}`)
     if (!frames.length) wrong.push(`${size} ${name}: no frame`)
     if (early) wrong.push(`${size} ${name}: "${early.words[0]}" after ${early.at} ms`)
     if (moved) wrong.push(`${size} ${name}: the title or Close moved: ${heads[0].join(' ')} -> ${moved.join(' ')}`)
+    if (STEADY.includes(name.split(' ')[1])) for (const [key, y] of Object.entries(Object.assign({}, ...frames.map(({ places }) => places).reverse()))) {
+      const last = frames.findLast(({ places }) => key in places).places[key]
+      if (Math.abs(last - y) > 2) wrong.push(`${size} ${name}: ${key} moved from ${y} to ${last}`)
+    }
     if (words && !frames.some(({ at, words: said }) => at <= LATE_MS && said.some(word => word.startsWith(words)))) {
       wrong.push(`${size} ${name}: nothing said "${words}" within ${LATE_MS} ms`)
     }
     return frames
   }
   const isHome = ({ page }) => page.waitForFunction(() => !document.querySelector('[data-sheet], .home-layer[inert], .home > [inert]'))
-  async function back(wall, name) {
-    await tap(wall, `${name}, and back`, wall.id('back').last())
+  async function back(wall, name, close = 'back') {
+    await tap(wall, `${name}, and back`, wall.id(close).last())
     await isHome(wall)
     await wall.page.waitForTimeout(200)
     await judge(wall, `${name}, and back`)
@@ -177,6 +190,8 @@ async function run() {
   async function files(wall, view, key, until, words = 'Opening') {
     // A link this slow counts as lost after a while. A room is there before that.
     Object.assign(wall.wait, { link: view === 'room' ? LATE_MS : SOON_MS, answers: LATE_MS, files: LATE_MS })
+    // This is about the times that the page keeps, not about a slow display.
+    await wall.slow(4)
     await isHome(wall)
     await tap(wall, `files ${view}`, key)
     await until.waitFor()
@@ -184,11 +199,17 @@ async function run() {
     const framed = frames.find(({ head }) => head.length === 2)?.at
     const said = frames.map(({ words }) => words[0])
     const from = said.findIndex(Boolean)
-    if (!(framed < frames[from]?.at)) wrong.push(`${wall.size} files ${view}: its title came after ${framed} ms, not before the words`)
+    // The same sheet once more, with its file: this is how long the machine takes.
+    await back(wall, `files ${view}`, view === 'themes' ? 'theme-close' : 'back')
+    await tap(wall, `files ${view}, again`, key)
+    await until.waitFor()
+    const own = (await judge(wall, `files ${view}, again`)).find(({ head }) => head.length === 2)?.at
+    if (!(framed < Math.min(TITLE_MS + TITLE_DRAWS * own, frames[from]?.at))) wrong.push(`${wall.size} files ${view}: its title came after ${framed} ms, and with its file after ${own} ms`)
     const gap = said.findIndex((word, at) => at > from && !word)
     const turns = frames.filter(({ words }, at) => !at || words[0] !== said[at - 1])
-    told.push(`  title after ${framed} ms, ${turns.map(({ at, words }) => `${words[0] ?? 'nothing'} (${at})`).join(', ')}`)
-    if (gap >= 0 && said.slice(gap).some(Boolean)) wrong.push(`${wall.size} files ${view}: the words went and came again`)
+    told.push(`  title after ${framed} ms, with its file after ${own} ms, ${turns.map(({ at, words }) => `${words[0] ?? 'nothing'} (${at})`).join(', ')}`)
+    // The calendar shows its plain values in between, until its own file is there and asks.
+    if (view !== 'calendar' && gap >= 0 && said.slice(gap).some(Boolean)) wrong.push(`${wall.size} files ${view}: the words went and came again`)
   }
 
   const start = Date.now()
@@ -206,7 +227,9 @@ async function run() {
       for (const part of [0, 1]) jobs.push([size, wall => visit(wall, true, late.filter((_, at) => at % 2 === part))])
       if (process.env.WAITING_ONLY && !process.env.WAITING_ONLY.includes('files')) continue
       jobs.push([size, wall => files(wall, 'room', wall.id('nav-' + slugs[0]), wall.id('room-scroll'))])
-      jobs.push([size, wall => files(wall, 'sheet', wall.id('group-board'), wall.page.getByText(SAYS.board))])
+      // The calendar's card has a shorter name than its sheet.
+      const sheet = ['board', 'calendar'][index]
+      jobs.push([size, wall => files(wall, sheet, wall.id('group-' + sheet), wall.page.getByText(SAYS[sheet]))])
       jobs.push([size, wall => files(wall, 'themes', wall.id('theme-open'), wall.id('theme'), 'Loading themes')])
     }
     // The gateway lets one address in four times.
