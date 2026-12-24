@@ -11,7 +11,7 @@ export function calendarSession(epoch: () => number | undefined,
   }
 
   async function request<T>(body: Record<string, unknown>): Promise<T> {
-    if (opening === undefined || !live() || (!ready && (body.op !== 'read' || Object.keys(body).length !== 1))) {
+    if (opening === undefined || !live() || (!ready && body.op !== 'read')) {
       throw new Error('unavailable')
     }
     if (pending) throw new Error('busy')

@@ -70,7 +70,7 @@ const lazyDetails = new Map([
 // literal type (or the default text type), never a resource or file picker.
 const editorFields = new Map([
   ['src/views/CalendarBrowser.svelte', ['label', 'input:date']],
-  ['src/views/CalendarEditor.svelte', ['label', 'input:text', 'input:date', 'input:time']],
+  ['src/views/CalendarEditor.svelte', ['label', 'input:text', 'input:date', 'input:time', 'textarea']],
   ['src/views/LunchDetail.svelte', ['fieldset', 'legend', 'label', 'input:checkbox']],
   ['src/views/HealthDetail.svelte', ['select', 'option']],
   [STUDIO, ['input:text', 'textarea']],

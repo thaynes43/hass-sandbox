@@ -538,8 +538,8 @@ gateway = Gateway(config, transport=..., calendar_fetcher=fetcher)
   `unavailable`/`unknown` entity, or a reading older than 15 minutes
   drops the dated entries, and the item shows its entity state again. Nothing old
   is replayed after recovery. Leaving Home stops the reads and keeps the last reading
-  within those same limits: the next Home has it in its first answer, reads again at
-  once, and a failure of that read drops it. The client keeps the last view under a stale
+  of the day: the next Home has it in its first answer, whatever its age, reads again
+  at once, and a failure of that read, after 10 s at most, drops it. The client keeps the last view under a stale
   warning during a disconnect. Logs carry a fixed reason only. `stop()` cancels a read in flight;
   a late result is discarded.
 
@@ -562,18 +562,52 @@ returning data and sends responses with `Cache-Control: no-store`.
   title, start, end and recurrence flag. Locations and notes stay empty,
   revisions are null and all write permissions are false. This route has
   a separate request limit and cannot occupy the controller's edit slot.
+- **Words.** Every event carries what the display shows: `day`, `when`, the short
+  `times` for the cells of its first and last day, and `rank`, its order within a day.
 - **Controlling** uses `/assets/card-actions` and requires the LAN control
   profile. A read can include a location of up to 240 characters and notes of
   up to 1,000, with their line breaks. A line that holds a link, HTML, an
   entity ID or a hidden character is replaced by `[not shown]`. When a calendar's
-  answer would exceed 20,000 bytes, notes that cannot be edited are left out
-  first. A plain repeat rule is sent in words. What can be written is still one
-  line of up to 120 characters, and an event whose stored text differs from
-  that cannot be edited here. Create, edit
-  and delete depend on the source's supported operations. Updates and
-  deletions require an unambiguous event identity. The gateway checks
-  the revision against a fresh read before writing, requires explicit
-  confirmation for deletion and makes one attempt.
+  answer would exceed 40,000 bytes, its longest notes are left out first. The
+  answer also holds the form's choices with their labels: the calendars that take
+  a new event, the repeat units, weekdays and ends, and for a series what a
+  change or a deletion covers. Create, edit and delete depend on the source's
+  supported operations. Updates and deletions require an unambiguous event
+  identity. The gateway checks the revision against a fresh read before writing
+  and requires explicit confirmation for deletion.
+- **The form** goes back as it was typed: `title`, `location`, `notes`, `allDay`,
+  `start`, `end`, `from`, `to`, `repeat`, `every`, `days`, `ends` and `limit`. The
+  gateway checks it and answers in words, `{"confirmed": false, "text": "..."}`
+  when it cannot be saved. Text that was not changed is written back exactly as it
+  was stored, and a line that was not shown survives a change next to it. Notes
+  that were only partly shown can be kept or removed, not changed.
+- **A repeating event** is created with a daily, weekly, monthly or yearly rule that
+  never ends, ends on a date or ends after a number of times. A rule the form cannot
+  hold is `KEEP` and stays as it is. A change or a deletion names its `scope`:
+  `one` date, `future` for this and all later dates, or `all`. A
+  calendar without an update operation, such as Google's, is changed by adding the
+  new event and then removing the old one. So is every change of more than one date.
+  When a series no longer repeats, the date in the form stays and the others go.
+  A calendar that has to replace events says so in `replaces`, for the form.
+- **This and later** ends the series with one command and then deletes each later date
+  that was changed on its own. The gateway first reads the two years after the date.
+  With more than six such dates it sends nothing and refers to the calendar app. It
+  answers "Deleted." only when a second read finds nothing left. Home Assistant names no
+  rule for a series with a second line beside it, such as left-out dates. There most
+  dates are alike and lie where their own IDs say, and the first of them ends the
+  series. Up to six alike within 300 days are deleted one by one instead: they can be
+  all that is left of a series that has ended, and ending it there would bring back the
+  dates between. Changing such a series needs a new repeat rule and "This and later". Google's
+  library ends a series 24 hours before the chosen date. On the day after the clock goes
+  forward that would take the day before too, so the chosen date is deleted on its own
+  and the series ends at the next one.
+  A changed series that keeps its rule goes on from the place the rule gave the chosen
+  date, also when that date was moved on its own. A day that the rule does not have, and
+  a date that was moved past a later one, need a new rule.
+- **Several calendars and copies.** `into` lists the calendars for a new event, or the
+  one an edited event moves to. A new event with the `source`, `revision` and dates of
+  another is a copy of it, with its stored text. The new event is always added before
+  the old one is removed.
 - **Confirming a write.** Home Assistant syncs its copy of a Google calendar before
   it answers a write. If that sync fails or misses the change, the copy is next
   polled within 15 minutes. After the write the gateway reads the calendar until
@@ -583,10 +617,13 @@ returning data and sends responses with `Cache-Control: no-store`.
 - **An event that was not seen** is answered with `{"confirmed": false}` and
   remembered for 16 minutes. The same event from any display is then not sent
   again: the gateway only reads. Changed text is a new event. The gateway forgets an
-  event once it shows up, and all of them when it restarts. An edit or a deletion
-  that was not seen gets `504` and can be sent again at once, which does no harm.
-- **An error from Home Assistant** is answered with `503` and nothing is
-  remembered. Only `unknown_error`, or an error without a code, counts as no answer,
+  event once it shows up, and all of them when it restarts. So the answer also holds
+  `"open": true`, and a display that sends the same event again adds `"again": true`.
+  For its first 16 minutes a gateway that knows nothing of that event only looks for it.
+  A deletion that was not seen can be sent again at once, which does no harm.
+- **An error from Home Assistant** is answered in words. The gateway remembers that the
+  event never went out, so the next tap sends it, also next to one that is still awaited
+  in another calendar. Only `unknown_error`, or an error without a code, counts as no answer,
   because it can follow a finished write.
 
 ## Device history
@@ -655,7 +692,7 @@ supplies an entity ID, upstream URL or service name.
   `0.6 in`. Snow gets none: sources report melted water, not depth.
   Recovery requests a fresh forecast. Unsupported sources keep current state.
   Leaving Home ends every forecast subscription, but the gateway keeps the last
-  rows for up to 15 minutes. The first answer to the next Home has them, so the
+  rows for up to six hours. The first answer to the next Home has them, so the
   card is whole at once. HA's own answer, a refusal, an unusable state or a lost
   connection ends them.
   Today's high and low also cover the temperatures measured since midnight at
