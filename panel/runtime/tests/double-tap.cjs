@@ -226,8 +226,8 @@ async function tapsOnDock({ page, id, observed }) {
   assert.equal(all, 12)
   const sent = () => observed.messages('sent', 'command').length, before = sent()
   const state = () => page.evaluate(() => ({ hash: location.hash, way: history.length, sheets: document.querySelectorAll('[role="dialog"]').length }))
-  await gets(page, '[data-testid="rail"]')
   for (let at = 0; at < all; at++) {
+    await gets(page, '[data-testid="rail"]') // from here on, without the finger that closed the room before
     // Soon after the first tap the entry still lies there, a little later the room does.
     const second = at % 2 ? 300 : 120
     const link = dock.nth(at), href = await link.getAttribute('href'), { way } = await state()
