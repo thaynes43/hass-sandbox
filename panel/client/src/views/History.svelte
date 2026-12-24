@@ -50,7 +50,7 @@
     rest = setTimeout(() => { touched = -1 }, 8000)
   }
   // Of a thermostat a display that only looks gets the temperature alone. An empty bar would say that it rested all day.
-  const barred = $derived(told && (entry.kind !== 'climate' || !!picture?.bars?.length || 'grants' in $live && !!$live.grants?.length))
+  const barred = $derived(told && (entry.kind !== 'climate' || !!picture?.bars?.length || 'grants' in $live && Array.isArray($live.grants) && $live.grants.length > 0))
   const reading = $derived(touched < 0 ? undefined : picture?.points?.find(([end]) => touched < end)?.[1])
 </script>
 
