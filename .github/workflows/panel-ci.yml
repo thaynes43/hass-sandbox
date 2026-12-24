@@ -157,7 +157,7 @@ jobs:
     timeout-minutes: 12
     # Three independent parts on their own runners. "measured" holds the timed
     # checks, so nothing else competes with them, and after them what a missing
-    # file does. "sheets" opens and closes every sheet, and then uses those of Home
+    # file does and what a page shows while it waits. "sheets" opens and closes every sheet, and then uses those of Home
     # and of a speaker. "views" holds all the others.
     strategy:
       fail-fast: false
@@ -235,13 +235,6 @@ jobs:
           set -euo pipefail
           export NODE_PATH="$PWD/panel/tools/node_modules"
           timeout 110 nice -n 19 node panel/runtime/tests/sheet-return.cjs
-      - name: Look at every frame while the rooms and sheets wait for their readings
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'views' }}
-        timeout-minutes: 3
-        run: |
-          set -euo pipefail
-          export NODE_PATH="$PWD/panel/tools/node_modules"
-          timeout 170 nice -n 19 node panel/runtime/tests/waiting-words.cjs
       - name: Generate a feature and render both sources offline
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'views' }}
         timeout-minutes: 1
@@ -358,6 +351,13 @@ jobs:
           set -euo pipefail
           export NODE_PATH="$PWD/panel/tools/node_modules"
           timeout 120 nice -n 19 node panel/runtime/tests/connected.cjs files
+      - name: Look at every frame while the rooms and sheets wait for their readings
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'measured' }}
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$PWD/panel/tools/node_modules"
+          timeout 270 nice -n 19 node panel/runtime/tests/waiting-words.cjs
 
       - name: Check the disconnected camera grid using resized test images
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'views' }}

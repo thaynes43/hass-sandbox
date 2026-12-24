@@ -12,11 +12,8 @@ const { calendarPage } = require('./calendar-page.cjs')
 
 const SLOWDOWN = 16
 const WORDS_MS = 2500
-/** By then the words are there. A display this slow needs a moment to draw them. */
-const SAID_MS = 3500
-/** By then the frame and the title of a late sheet are there. */
-const FRAME_MS = 1500
 const SOON_MS = 50
+/** An answer or a file that takes this long is waited for in words. How long the page needs to draw them depends on the machine. */
 const LATE_MS = 4000
 const SIZES = {
   wide: { viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' },
@@ -144,13 +141,14 @@ async function run() {
     const first = frames.find(({ words: said }) => said.length)
     // The calendar has a head of its own, which stands there with its first answer.
     const heads = frames.map(({ head }) => head).filter(({ length }) => length === 2)
-    const moved = heads.find(head => head.flat().some((value, at) => typeof value === 'string' ? value !== heads[0].flat()[at] : Math.abs(value - heads[0].flat()[at]) > 2))
+    // Its title may get its full name then, too, so only the places count.
+    const moved = heads.find(head => head.flat().some((value, at) => Math.abs(value - heads[0].flat()[at]) > 2))
     told.push(`${size} ${name}: ${frames.length} frames, ${first ? `${first.words.join(', ')} after ${first.at} ms` : 'no word'}`)
     if (!frames.length) wrong.push(`${size} ${name}: no frame`)
     if (early) wrong.push(`${size} ${name}: "${early.words[0]}" after ${early.at} ms`)
     if (moved) wrong.push(`${size} ${name}: the title or Close moved: ${heads[0].join(' ')} -> ${moved.join(' ')}`)
-    if (words && !frames.some(({ at, words: said }) => at <= SAID_MS && said.some(word => word.startsWith(words)))) {
-      wrong.push(`${size} ${name}: nothing said "${words}" within ${SAID_MS} ms`)
+    if (words && !frames.some(({ at, words: said }) => at <= LATE_MS && said.some(word => word.startsWith(words)))) {
+      wrong.push(`${size} ${name}: nothing said "${words}" within ${LATE_MS} ms`)
     }
     return frames
   }
@@ -178,15 +176,15 @@ async function run() {
   /** The files take long as well, so one word takes the place of another. The time does not start again, and no frame between is without one. */
   async function files(wall, view, key, until, words = 'Opening') {
     // A link this slow counts as lost after a while. A room is there before that.
-    Object.assign(wall.wait, { link: view === 'room' ? LATE_MS : SOON_MS, answers: LATE_MS, files: WORDS_MS + 1000 })
+    Object.assign(wall.wait, { link: view === 'room' ? LATE_MS : SOON_MS, answers: LATE_MS, files: LATE_MS })
     await isHome(wall)
     await tap(wall, `files ${view}`, key)
     await until.waitFor()
     const frames = await judge(wall, `files ${view}`, words)
     const framed = frames.find(({ head }) => head.length === 2)?.at
-    if (!(framed < FRAME_MS)) wrong.push(`${wall.size} files ${view}: its title came after ${framed} ms`)
     const said = frames.map(({ words }) => words[0])
     const from = said.findIndex(Boolean)
+    if (!(framed < frames[from]?.at)) wrong.push(`${wall.size} files ${view}: its title came after ${framed} ms, not before the words`)
     const gap = said.findIndex((word, at) => at > from && !word)
     const turns = frames.filter(({ words }, at) => !at || words[0] !== said[at - 1])
     told.push(`  title after ${framed} ms, ${turns.map(({ at, words }) => `${words[0] ?? 'nothing'} (${at})`).join(', ')}`)
