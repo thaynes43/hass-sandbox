@@ -537,21 +537,35 @@ test("a slider's grip on the theme's own color, such as a speaker's volume, is s
   }
 })
 
-test("a thermostat's slide shows its handle and the temperature now on the warm and the cool track in every palette", () => {
+test("a thermostat's track is warm while it heats, cool while it cools and quiet while it waits, and shows its handle and the temperature now", () => {
   // Its track is no fill in the theme's own color, so its handle is not the grip above: it is white in a dark ring of its own.
   const slider = readFileSync(join(src, 'views', 'Slider.svelte'), 'utf8')
   assert.match(slider, /\.mark > i \{[^}]*background: #fff; box-shadow: 0 0 0 3px #0006; \}/)
   const keys = readFileSync(join(src, 'views', 'ThermostatKeys.svelte'), 'utf8')
-  assert.match(keys, /--track: linear-gradient\([^;]*var\(--ink\)[^;]*, color-mix\(in oklab, var\(--tone\) 38%, var\(--high\)\);/)
+  assert.match(keys, /--track: linear-gradient\([^;]*var\(--ink\)[^;]*, var\(--toned, color-mix\(in oklab, var\(--tone\) 38%, var\(--high\)\)\);/)
+  // What it does, not the mode it is in: a heater that waits is quiet.
+  assert.match(keys, /class="target \{end !== 'high' && doing === 'heating' \? 'warm' : end !== 'low' && doing === 'cooling' \? 'cool' : 'idle'\}"/)
+  assert.match(keys, /\.idle \{ --tone: var\(--high\); \}/)
+  // Coral into Christmas's fir is khaki, so Christmas gives the warm track its own color in each mode.
+  const own = /\[data-palette='christmas'\] \.target\.warm \{ --toned: light-dark\((#[0-9a-f]{6}), (#[0-9a-f]{6})\); \}/.exec(readFileSync(join(src, 'styles', 'christmas.css'), 'utf8'))
+  assert.ok(own, 'Christmas has a warm track of its own')
   assert.equal(mixOklab('#ffffff', 0.5, '#000000'), '#636363', 'as a browser mixes it')
   for (const [id, { color }] of palettes) {
     for (const scheme of SCHEMES) {
-      for (const tone of ['warm', 'cool']) {
-        const track = mixOklab(color(tone, scheme), 0.38, color('high', scheme))
+      const tracks = Object.fromEntries((['warm', 'cool', 'high'] as const).map((tone) => [tone,
+        id === 'christmas' && tone === 'warm' ? own[scheme === 'light' ? 1 : 2] : mixOklab(color(tone, scheme), 0.38, color('high', scheme))]))
+      for (const [tone, track] of Object.entries(tracks)) {
         for (const [part, ratio] of [
           ['handle in its ring', contrast('#ffffff', mix('#000000', 0.4, track))], ['temperature now', contrast(color('ink', scheme), track)],
         ] as const) assert.ok(ratio >= 3, `${id} ${scheme}: the ${part} on the ${tone} track is ${ratio.toFixed(2)}:1`)
       }
+      if (id !== 'christmas') continue
+      // Heating, cooling and waiting are three colors apart, and the warm one is no brown: a clear red-orange.
+      for (const [one, other] of [['warm', 'cool'], ['warm', 'high'], ['cool', 'high']]) {
+        assert.ok(difference(tracks[one], tracks[other]) >= 20, `${scheme}: the ${one} and ${other} tracks are ${difference(tracks[one], tracks[other]).toFixed(1)} apart`)
+      }
+      const [, a, b] = lab(tracks.warm)
+      assert.ok(a > 15 && Math.hypot(a, b) > 25 && a > b * 0.8, `${scheme}: the warm track is no khaki, tan or brown`)
     }
   }
 })
@@ -781,6 +795,22 @@ test('solid faults are one rule in each faulted tile, and every word on such a t
     assert.doesNotMatch(block, /var\(--(ink|muted)\)/, file)
   }
   assert.equal(palettes.get('christmas')?.own.faults, 'solid')
+  // A failed card on Home writes every word in on-error, also on an accent place, whose rule it follows and matches.
+  const glance = readFileSync(join(src, 'styles', 'glance.css'), 'utf8')
+  const failed = glance.indexOf("@container style(--faults: solid) {\n  .home .place > .group.fail[data-slot] { --muted: var(--on-error); --primary: var(--on-error); color: var(--on-error); }\n}")
+  assert.ok(failed > glance.indexOf('@container style(--islands: on)'), 'after the accent places')
+  for (const [id, { color }] of palettes) {
+    if (palettes.get(id)?.own.faults !== 'solid') continue
+    for (const scheme of SCHEMES) assert.ok(contrast(color('on-error', scheme), color('error', scheme)) >= 4.5, `${id} ${scheme}`)
+  }
+})
+
+test('a warning in Christmas and Princess is a gold plate with dark words by night too, the Schedule\'s clock as well', () => {
+  for (const id of ['christmas', 'princess']) {
+    const rule = dressOf(id).nodes.find((node): node is postcss.Rule => node.type === 'rule' && node.selector.startsWith(`[data-palette='${id}'] :where(.warn, .rotation-note,`))
+    assert.ok(rule, id)
+    assert.ok(rule.nodes.some((node) => node.type === 'decl' && node.prop === 'color-scheme' && node.value === 'light'), id)
+  }
 })
 
 test('a light level a dress paints is one flat color in each mode, and the words on it keep 4.5:1', () => {
