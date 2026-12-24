@@ -10,14 +10,12 @@ import { frame, type CalendarEvent, type CalendarSource, type Page } from '../sr
 import { calendarSession, type CalendarSession } from '../src/core/calendar-session.ts'
 import { readView, type Entry } from '../src/core/view-model.ts'
 
-// The agenda as rendered markup, with the day chosen or the event opened set in advance. Taps, focus and
+// The calendar as rendered markup, with the day chosen or the event opened set in advance. Taps, focus and
 // scrolling need a browser and are not covered here. Every event is made up.
-const PICKED = 'let picked: string | null = $state.raw(null)'
-const OPENED = 'let opened: { key: string; row: string; top: number } | null = $state.raw(null)'
 
 registerHooks({
   load(url, context, next) {
-    const { pathname, searchParams } = new URL(url)
+    const { pathname } = new URL(url)
     // Month demand starts only on mount. Server rendering never touches the network.
     if (pathname.endsWith('/core/card-actions.ts')) {
       return { format: 'module', shortCircuit: true, source:
@@ -35,52 +33,35 @@ registerHooks({
     for (const [line, filled] of pathname.endsWith('/CalendarBrowser.svelte') ? [
       ['return frame(start || today, today)', 'return { ...frame(start || today, today), ...globalThis.answer }'],
       ['hour?: readonly string[] }>()', 'hour?: readonly string[] } | undefined>(globalThis.chosen)'],
+      ["let standing = $state.raw<'' | 'week' | 'list'>('')", "let standing = $state.raw<'' | 'week' | 'list'>(globalThis.standing ?? '')"],
+      ["let lost = $state.raw<Waiting>('')", "let lost = $state.raw<Waiting>(globalThis.lost ?? '')"],
     ] : []) {
       assert.ok(source.includes(line), line)
       source = source.replace(line, filled)
-    }
-    if (searchParams.has('week')) source = source.replace('let week = $state(false)', 'let week = $state(true)')
-    for (const [name, line] of [['picked', PICKED], ['opened', OPENED]]) {
-      const seed = searchParams.get(name)
-      if (seed === null) continue
-      assert.ok(source.includes(line), name)
-      source = source.replace(line, line.replace('(null)', `(${seed})`))
     }
     return { format: 'module', shortCircuit: true, source: compile(source, { filename: pathname, generate: 'server' }).js.code }
   },
 })
 
 const NOW = Date.parse('2026-12-14T15:00:00Z')
-const event = (message: string, start_time: string, end_time: string, extra: object = {}, state = 'off') =>
-  ({ label: 'Test calendar', group: 'calendar', kind: 'calendar', state, attributes: { message, start_time, end_time, ...extra } })
 
-function entries(model: Record<string, ReturnType<typeof event>>): readonly Entry[] {
-  return readView('home', model).byGroup.calendar ?? []
+/** Home's entries of the calendar. The gateway puts the laid out days beside the first one. */
+function entries(week?: Page): readonly Entry[] {
+  const entry = (label: string) => ({ label, group: 'calendar', kind: 'calendar', state: 'off', attributes: {} })
+  return readView('home', { one: { ...entry('Family'), ...(week && { week }) }, two: entry('Holidays') }).byGroup.calendar ?? []
 }
 
-const WEEK = entries({
-  one: event('Practice', '2026-12-15T17:30:00-05:00', '2026-12-15T19:00:00-05:00', { recurring: true }),
-  two: event('Trip', '2026-12-16', '2026-12-18'),
-  gone: { ...event('Hidden', '', ''), state: 'unavailable' },
-  more: event('4 more this week', '', ''),
-})
-
-async function draw(list: readonly Entry[], seed: { picked?: string; opened?: string; initial?: boolean } = {}, now = NOW): Promise<string> {
-  const query = new URLSearchParams()
-  if (!seed.initial) query.set('week', '1')
-  if (seed.picked) query.set('picked', JSON.stringify(seed.picked))
-  if (seed.opened) query.set('opened', JSON.stringify({ key: seed.opened, row: `detail-${seed.opened}`, top: 0 }))
-  const module = await import(`../src/views/CalendarAgenda.svelte?${query}`) as { default: Component<{ entries: readonly Entry[]; now: number }> }
+async function draw(list: readonly Entry[], standing: '' | 'week' | 'list' = '', now = NOW): Promise<string> {
+  Object.assign(answers, { answer: undefined, chosen: undefined, standing })
+  const module = await import('../src/views/CalendarAgenda.svelte') as { default: Component<{ entries: readonly Entry[]; now: number }> }
   return render(module.default, { props: { entries: list, now } }).body
 }
 
-const days = (html: string) => [...html.matchAll(/data-testid="agenda-day-([^"]+)"/g)].map(([, day]) => day)
 const tag = (html: string, id: string) => new RegExp(`<(?:button|div)[^>]*data-testid="${id}"[^>]*>`).exec(html)?.[0] ?? ''
-const off = (html: string, id: string) => /\sdisabled(?:=|\s|>)/.test(tag(html, id))
 
 const answers = globalThis as {
   answer?: Partial<Page>; chosen?: { calendar?: CalendarSource; event?: CalendarEvent }
-  target?: { from: unknown }; kept?: { getItem: (key: string) => string | null }
+  target?: { from: unknown }; standing?: string; lost?: string; kept?: { getItem: (key: string) => string | null }
 }
 const first: CalendarEvent = {
   title: '<Practice>', start: '2026-12-14T17:30:00-05:00', end: '2026-12-14T18:00:00-05:00',
@@ -101,39 +82,59 @@ function filled(calendars: CalendarSource[], view: Page['view'] = 'month'): Part
   }
 }
 
+/** The next seven days as the gateway lays them out for Home, with a calendar that has no reading. */
+const WEEK: Page = {
+  view: 'week', label: 'Dec 14 – 20, 2026', start: '2026-12-14', end: '2026-12-21', today: '2026-12-14', at: '2026-12-14', fresh: '2026-12-14', near: '2026-12-14',
+  now: '15%', hours: [['08:00', '09:00', '8 AM'], ['09:00', '10:00', '9 AM']],
+  days: [14, 15, 16, 17, 18, 19, 20].map(day => ({
+    date: `2026-12-${day}`, name: `${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][day - 14]}, Dec ${day}, 2026`, head: ['Mon', String(day)],
+    rows: day === 15 ? [[0, 0, '5:30pm', '73% 0% 23% 0%', 0.04]] : day === 16 || day === 17 ? [[0, 1, '']] : [],
+  })),
+  calendars: [
+    { source: 'one', label: 'Family', available: true, create: false, revision: null, events: [
+      { ...first, start: '2026-12-15T17:30:00-05:00', end: '2026-12-15T19:00:00-05:00', when: '5:30 PM – 7:00 PM', repeat: '', edit: false, remove: false },
+      { ...first, title: 'Trip', start: '2026-12-16', end: '2026-12-18', when: 'All day · Wed, Dec 16, 2026 – Thu, Dec 17, 2026', recurring: false, repeat: '', edit: false, remove: false },
+    ] },
+    { source: 'two', label: 'Holidays', available: false, create: false, revision: null, events: [] },
+  ],
+}
+
 /** The month, or a day of it. A display with controls also gets the choices. */
 async function browse(query: string, answer?: Partial<Page>, chosen?: typeof answers.chosen, start = ''): Promise<string> {
   const session = calendarSession(() => 1, () => { throw new Error('unexpected request') })
   const module = await import(`../src/views/CalendarBrowser.svelte?${query}`) as {
-    default: Component<{ session: CalendarSession; now: number; start: string; forecast: ReadonlyMap<string, readonly string[]>; exit: () => void }>
+    default: Component<{ session: CalendarSession; now: number; start: string; forecast: ReadonlyMap<string, readonly string[]> }>
   }
-  Object.assign(answers, { answer, chosen })
-  return render(module.default, { props: { session, now: NOW, start, forecast: new Map([['2026-12-14', ['Fog']]]), exit: () => {} } }).body
+  Object.assign(answers, { answer, chosen, standing: '' })
+  return render(module.default, { props: { session, now: NOW, start, forecast: new Map([['2026-12-14', ['Fog']]]) } }).body
 }
 
-test('the viewer opens into the frame of this month, with only Week to tap while the first read is pending', async () => {
-  const html = await draw(WEEK, { initial: true })
+/** The buttons that can be tapped, without those of the days and their hours. */
+const keys = (html: string) => [...html.matchAll(/<button([^>]*)>(?:<!--[^>]*-->)*([^<]*)/g)]
+  .filter(([, given]) => !/ disabled/.test(given) && !/ class="(entry|day)|calendar-day-| id="date-|, open"/.test(given)).map(([, , name]) => name.trim())
+
+test('the viewer opens into the frame of this month, with only the days from Home to tap while the first read is pending', async () => {
+  const html = await draw(entries(WEEK))
   assert.match(html, /<span[^>]*role="status"[^>]*>Loading calendar…/)
   assert.equal(html.match(/data-testid="calendar-day-/g)?.length, 35, 'the days stand in their places')
   assert.match(html, /aria-label="Days" inert/)
   assert.doesNotMatch(tag(html, 'calendar-browser'), / inert/)
-  const open = [...html.matchAll(/<button([^>]*)>(?:<!--[^>]*-->)*([^<]*)/g)]
-    .filter(([, given]) => !/ disabled/.test(given) && !given.includes('calendar-day-')).map(([, , name]) => name.trim())
-  assert.deepEqual(open, ['Week'])
-  assert.deepEqual(days(html), [])
+  assert.deepEqual(keys(html), ['Week', 'List'])
+  // An older gateway sends no such days. Then nothing pretends that there are any.
+  assert.deepEqual(keys(await draw(entries())), [])
 })
 
 test('a row tapped on Home opens its day, also in another month, and never says that a day still loading is empty', async () => {
   for (const day of ['2026-12-16', '2027-01-04']) {
     answers.target = { from: { closest: (found: string) => found === '[data-day]' && { dataset: { day } } } }
-    const html = await draw(WEEK, { initial: true })
+    const html = await draw(entries(WEEK))
     assert.match(html, new RegExp(`Back to month[^]*>${day === '2026-12-16' ? 'Wed, Dec 16, 2026' : 'Mon, Jan 4, 2027'}<`))
     assert.match(html, /data-testid="calendar-list"[^]*Loading calendar…/)
     assert.doesNotMatch(html, /Nothing listed/)
   }
   for (const from of [null, undefined, { closest: () => null }]) {
     answers.target = { from }
-    assert.match(await draw(WEEK, { initial: true }), /December 2026/)
+    assert.match(await draw(entries(WEEK)), /December 2026/)
   }
   delete answers.target
 })
@@ -185,9 +186,18 @@ test('the list has a card for each event, today, and the forecast, but no empty 
   assert.match(await browse('month', filled([{ ...family, events: [] }], 'list')), /id="date-2026-12-14"[^]*Nothing listed/)
 })
 
-test('a week row is as tall as its longest day, so days never cover each other', () => {
-  const view = readFileSync(new URL('../src/views/CalendarAgenda.svelte', import.meta.url), 'utf8')
-  assert.match(view, /\n {2}\.agenda-days \{[^}]*grid-auto-rows: max-content/)
+test('an empty day does not look free while a calendar cannot be read', async () => {
+  const says = async (...down: string[]) => {
+    const html = await browse('month', filled(['Family', 'Holidays', 'School']
+      .map(label => ({ ...family, source: label.toLowerCase(), label, events: [], available: !down.includes(label) })), 'list'))
+    return /id="date-2026-12-14"[^]*?<p class="muted[^>]*>(?!Fog)([^<]*)/.exec(html.replaceAll(/<!--[^>]*-->/g, ''))?.[1]
+  }
+  assert.equal(await says(), 'Nothing listed on the visible calendars.')
+  assert.equal(await says('Holidays'), 'Nothing listed on the visible calendars. Holidays unavailable.')
+  assert.equal(await says('Holidays', 'School'), 'Nothing listed on the visible calendars. Holidays, School unavailable.')
+  assert.equal(await says('Family', 'Holidays', 'School'), 'Calendar unavailable. The panel tries again by itself.')
+  // The same in the days from Home. Today has no event there.
+  assert.match(await draw(entries(WEEK), 'list'), /id="date-2026-12-14"[^]*?Nothing listed on the visible calendars\. Holidays unavailable\./)
 })
 
 test('Close lies above the month row it shares, so a tap reaches it', () => {
@@ -197,51 +207,64 @@ test('Close lies above the month row it shares, so a tap reaches it', () => {
   assert.match(rule, /position: relative; z-index: 1/)
 })
 
-test('the week lists seven days, and each event is a button while other readings are not', async () => {
-  const html = await draw(WEEK)
-  assert.equal(days(html).length, 7)
-  assert.equal(off(html, 'agenda-month'), true, 'without a link Month is off and keeps its place')
-  assert.equal([...html.matchAll(/data-testid="agenda-pick-/g)].length, 7)
-  for (const id of ['detail-one', 'detail-two', 'agenda-repeat-two']) assert.match(tag(html, id), /^<button/, id)
-  for (const id of ['detail-gone', 'detail-more']) assert.match(tag(html, id), /^<div/, id)
-  assert.equal(html.match(/Repeats/g)?.length, 1)
-  assert.deepEqual([off(html, 'agenda-prev'), off(html, 'agenda-next')], [true, false])
+test('the days from Home stand in by the hour, with every key in its place and off where the calendar is needed', async () => {
+  const html = await draw(entries(WEEK), 'week')
+  assert.match(html, /<h2[^>]*>Dec 14 – 20, 2026</)
+  assert.deepEqual([...html.matchAll(/data-testid="calendar-day-([^"]+)"/g)].map(([, day]) => day), WEEK.days.map(({ date }) => date))
+  assert.equal(html.match(/class="entry[^>]*inset: 73% 0% 23% 0%/g)?.length, 1)
+  assert.equal(html.match(/class="entry[^>]*data-calendar-color="2"/g)?.length, 3, 'the trip on both of its days')
+  assert.match(tag(html, 'calendar-week'), /aria-pressed="true"/)
+  assert.match(tag(html, 'calendar-month'), / disabled/)
+  for (const name of ['Previous', 'Next', 'Date range']) assert.match(html, new RegExp(`aria-label="${name}"[^>]* disabled`), name)
+  assert.deepEqual(keys(html), ['Family', 'Week', 'List'])
+  assert.match(html, /<button[^>]* source[^>]* disabled[^>]*>(?:<!--[^>]*-->|\s)*Holidays/, 'a calendar without a reading')
+  assert.doesNotMatch(html, /Loading|<Practice>/)
 })
 
-test('one chosen day shows alone, stops at both edges and keeps the unavailable notice', async () => {
-  for (const [picked, edges] of [['2026-12-14', [true, false]], ['2026-12-17', [false, false]], ['2026-12-20', [false, true]]] as const) {
-    const html = await draw(WEEK, { picked })
-    assert.deepEqual(days(html), [picked])
-    assert.deepEqual([off(html, 'agenda-prev'), off(html, 'agenda-next')], edges, picked)
-    assert.match(tag(html, `agenda-pick-${picked}`), /aria-pressed="true"/)
-    assert.match(tag(html, 'agenda-week'), /aria-pressed="false"/)
-    assert.ok(html.includes('1 calendar is unavailable') && html.includes('4 more this week'), picked)
+test('the same days as a list have the weather, the full times and the repeat mark', async () => {
+  const html = await draw(entries(WEEK), 'list')
+  assert.match(html, /<h2[^>]*>Dec 14 – 20, 2026</)
+  assert.deepEqual([...html.matchAll(/id="date-([^"]+)"/g)].map(([, day]) => day), ['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17'])
+  for (const text of ['Nothing listed', '5:30 PM – 7:00 PM', 'Family · Repeats', 'All day · Wed, Dec 16, 2026 – Thu, Dec 17, 2026']) assert.ok(html.includes(text), text)
+  assert.doesNotMatch(html, /class="hours|Loading/)
+})
+
+test('without the days from Home the month stays in its place', async () => {
+  const html = await draw(entries(), 'week')
+  assert.match(html, /December 2026[^]*Loading calendar…/)
+  assert.equal(html.match(/data-testid="calendar-day-/g)?.length, 35)
+})
+
+test('the sentence follows what is there: the days from Home may go and come while the calendar cannot be read', async () => {
+  const says = async (lost: string, week?: Page, standing: '' | 'week' | 'list' = 'week') => {
+    answers.lost = lost
+    const html = await draw(entries(week), standing)
+    delete answers.lost
+    return [...html.replaceAll(/<!--[^>]*-->/g, '').matchAll(/role="status"[^>]*>([^<]*)/g)].map(([, text]) => text).filter(Boolean)
   }
+  // The test page has no link, which the first line says in place of the reason.
+  const away = 'Calendar disconnected. It comes back by itself.'
+  assert.deepEqual(await says('', undefined), [away, 'Loading calendar…'])
+  for (const lost of ['lost', 'no']) for (const week of [WEEK, undefined]) assert.deepEqual(await says(lost, week), [away], 'nothing loads any more')
+  const view = readFileSync(new URL('../src/views/CalendarBrowser.svelte', import.meta.url), 'utf8')
+  assert.match(view, /const said = \$derived\(notice \|\| \(!lost \|\| !empty \? '' : week \? 'Month unavailable\. Showing this week\.' : 'Could not load these dates\.' \+ again\)\)/)
+  assert.doesNotMatch(view, /notice = [^\n]*(Month unavailable|week \?)/)
 })
 
-test('a chosen day that has passed returns to the week', async () => {
-  const html = await draw(WEEK, { picked: '2026-12-14' }, NOW + 86_400_000)
-  assert.equal(days(html).length, 7)
-  assert.match(tag(html, 'agenda-week'), /aria-pressed="true"/)
+test('a day tapped on Home stands in alone, and one that has passed returns to the week', async () => {
+  answers.target = { from: { closest: () => ({ dataset: { day: '2026-12-16' } }) } }
+  const day = await draw(entries(WEEK), 'week')
+  assert.match(day, /Back to week[^]*>Wed, Dec 16, 2026</)
+  assert.ok(day.includes('Trip') && !day.includes('Practice'))
+  answers.target = { from: { closest: () => ({ dataset: { day: '2026-12-13' } }) } }
+  assert.match(await draw(entries(WEEK), 'week'), /Dec 14 – 20, 2026/)
+  delete answers.target
 })
 
-test('an open event replaces the agenda and offers Back', async () => {
-  const html = await draw(WEEK, { opened: 'one' })
-  assert.equal(days(html).length, 0)
-  assert.match(tag(html, 'event-back'), /^<button/)
-  for (const text of ['Practice', 'Upcoming', '5:30 PM', '7:00 PM', '1 h 30 min', 'Repeating event']) assert.ok(html.includes(text), text)
-})
-
-test('an open event that is removed or loses its calendar says so and shows nothing old', async () => {
-  const lost = entries({ one: { ...event('Practice', '2026-12-15', '2026-12-16'), state: 'unavailable' } })
-  for (const list of [[], lost]) {
-    const html = await draw(list, { opened: 'one' })
-    assert.ok(html.includes('This event is no longer reported.') && tag(html, 'event-back'))
-    assert.ok(!html.includes('Practice'))
+test('the calendar holds no markup from outside, no link and no command of its own', () => {
+  for (const name of ['CalendarAgenda', 'CalendarBrowser']) {
+    const source = readFileSync(new URL(`../src/views/${name}.svelte`, import.meta.url), 'utf8')
+    assert.deepEqual(compile(source, { filename: `${name}.svelte`, generate: 'client' }).warnings, [])
+    assert.doesNotMatch(source, /@html|<a\b|fetch\(|sendGranted|callService/)
   }
-})
-
-test('event text is escaped', async () => {
-  const html = await draw(entries({ one: event('<img src=x onerror=alert(1)>', '2026-12-15', '2026-12-16') }), { opened: 'one' })
-  assert.ok(html.includes('&lt;img') && !html.includes('<img'))
 })

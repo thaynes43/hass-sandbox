@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte'
   import { cardRequest, link } from '../core/card-actions.ts'
-  import { sheetKeys } from '../core/first-read.ts'
+  import { sheetKeys, within } from '../core/first-read.ts'
   import { ago, daysLeft, failure, listMark, movieRequests, showDay, titleOf, withExtra, type MovieExtra, type MovieLists, type MovieTitle, type Write } from '../core/movie-actions.ts'
   import { chosenTitle, isPicked, movieMeta, pickOf, titleFacts, type MoviePick } from '../core/movie-title.ts'
   import { movieShelves, type MovieEntry, type MovieRow } from '../core/movie-view.ts'
@@ -91,15 +91,11 @@
 
   // Until the lists are here the sheet only shows titles, and FirstRead asks for them.
   async function read() {
-    const own = requests
     try {
-      const next = await own?.read()
-      if (next && own === requests) held = next
+      held = await within($keys, requests!.read()) ?? held
     } catch (error) {
-      if (own === requests) {
-        held = null
-        missing = failure(error, 'detail')
-      }
+      held = null
+      missing = failure(error, 'detail')
       throw error
     }
   }
@@ -253,7 +249,7 @@
           </div>
           {#if facts.tagline}<p class="muted tagline">“{facts.tagline}”</p>{/if}
           {#if interactive && more?.facts.summary}<p class="summary" data-testid="movie-summary">{more.facts.summary}</p>{/if}
-          {#if interactive && wanted && loading && !more}<p class="muted" role="status">Loading details…</p>
+          {#if interactive && wanted && loading && !more}<p class="muted wait" role="status">Loading details…</p>
           {:else if interactive && missing && !more}<p class="muted" role="status">{missing}</p>{/if}
           {#if facts.showing && !more && !loading && (!requests || missing || held && !mine)}<p>A local theater lists showtimes. The times are not available on this display.</p>{/if}
           {#if interactive && more && (days.length || more.showtimes.note)}
@@ -359,11 +355,7 @@
   </div>
 
   <!-- A write result stays visible even when the lists cannot be read after it. -->
-  {#if interactive}
-    {#key $keys}
-      {#if $keys && !held}<FirstRead what="movie buttons" {read} back={$keys.back} />{/if}
-    {/key}
-  {/if}
+  {#if interactive && !held}<FirstRead what="movie buttons" {read} keys={$keys} />{/if}
   {#if interactive && (held || note)}
     <div class="row footer" data-testid="movie-tools">
       <span class="grow muted" role="status">{pending ? 'Sending…' : note || ago(held?.updated, now)}</span>

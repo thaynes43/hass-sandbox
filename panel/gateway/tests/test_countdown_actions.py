@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from panel_gateway import photo_reference
 from panel_gateway.countdown_actions import FIELDS, SERVICES, TARGETS, handle
 from panel_gateway.countdown_rows import compact_countdowns
 
@@ -159,6 +160,25 @@ def test_clock_does_not_stale_editor_but_rotation_setting_and_reorder_do() -> No
     ctx.attrs["rotation_interval_s"] = 1
     with pytest.raises(ValueError, match="^conflict$"):
         ctx.request(**body)
+    assert not ctx.calls
+
+
+@pytest.mark.parametrize("picture", [True, False])
+def test_a_restarted_gateway_knows_the_rows_again_and_refuses_what_was_sent_to_the_last_one(
+    picture: bool, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ctx = Context()
+    # The name of a picture is another in each process. That alone must not be what refuses.
+    if not picture:
+        del ctx.items[0]["image_url"]
+    before, late = ctx.read(), ctx.edit()
+    monkeypatch.setattr(photo_reference, "_KEY", b"another process")
+    after = ctx.read()
+    assert [row["key"] for row in after["rows"]] == [row["key"] for row in before["rows"]]
+    assert after["revision"] != before["revision"]
+    assert UID not in repr(after)
+    with pytest.raises(ValueError, match="^conflict$"):
+        ctx.request(**late)
     assert not ctx.calls
 
 

@@ -11,7 +11,7 @@
   import { readBoard, serial, type Ask, type BoardRead } from '../core/board-actions.ts'
   import { boardDetail, boardTime } from '../core/board-detail.ts'
   import { cardRequest, link } from '../core/card-actions.ts'
-  import { sheetKeys } from '../core/first-read.ts'
+  import { sheetKeys, within } from '../core/first-read.ts'
   import BoardFrame from './BoardFrame.svelte'
   import FirstRead from './FirstRead.svelte'
 
@@ -27,21 +27,19 @@
   const keys = import.meta.env.VITE_PANEL_CONTROLS === '1' ? sheetKeys(link) : undefined
   const ask: Ask | undefined = $derived.by(() => {
     const own = $keys
-    return import.meta.env.VITE_PANEL_CONTROLS === '1' && own ? serial(body => cardRequest('board', own === $keys ? own.epoch : NaN, body)) : undefined
+    return import.meta.env.VITE_PANEL_CONTROLS === '1' && own ? serial(body => cardRequest('board', own.over ? NaN : own.epoch, body)) : undefined
   })
   /** For the editors: each request goes out in the session of its tap. The readings after a change go on in the next one. */
   const lasting: Ask = async body => untrack(() => ask!(body))
-  let first = $state.raw<BoardRead | undefined>()
+  /** Null once the gateway has said no. */
+  let first = $state.raw<BoardRead | null>()
   // Whether this session has answered. Until then everything keeps its place, and nothing can be sent.
   let fresh = $derived((void ask, false))
   let Studio = $state.raw<typeof import('./BoardStudio.svelte').default>()
   let tab = $state.raw('')
   const tabs = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && ask && first ? boardTabs(first.can) : [])
   async function read() {
-    const own = ask
-    const next = readBoard(await lasting({ op: 'read' }))
-    if (own !== ask) return
-    first = next
+    first = readBoard(await within($keys, lasting({ op: 'read' })))
     fresh = true
   }
   function choose(next: string) {
@@ -67,12 +65,10 @@
   </div>
 {/if}
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1'}
-  {#key $keys}
-    {#if $keys && !fresh}
-      <!-- Another picture says that the board reports again, so nobody waits for the next try. -->
-      {#key frame}<FirstRead what="board controls" {read} back={$keys.back} refused={() => first = undefined} />{/key}
-    {/if}
-  {/key}
+  {#if !fresh}
+    <!-- Another picture says that the board reports again, so nobody waits for the next try. After a no it asks quietly. -->
+    {#key frame}<FirstRead what="board controls" {read} keys={$keys} back={first === null} refused={() => first = null} />{/key}
+  {/if}
 {/if}
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && ask && first && Studio}
   <Studio ask={lasting} {first} {tab} {offline} paused={!fresh} {now} source={report.source} go={choose} />

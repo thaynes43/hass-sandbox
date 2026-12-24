@@ -30,21 +30,24 @@ const fetcher = entry('fetcher', 'idle', { lastFetch: LAST, lastFetchCount: 20 }
 const frame = (rail?: unknown) => entry('frame', 'playing', { photoRevision: name(3), photoRail: rail })
 
 /** The sheet's own server render once its settings are here. The frame and the editors are stand-ins. */
-async function drawn(entries: readonly unknown[], state: Record<string, unknown> = {}): Promise<string> {
+async function drawn(entries: readonly unknown[], state: Record<string, unknown> = {}, fresh = true): Promise<string> {
   let source = readFileSync(new URL('../src/views/PhotoSettings.svelte', import.meta.url), 'utf8')
   for (const [of, value] of Object.entries({ model: MODEL, draft: MODEL.config, ...state })) {
     const start = new RegExp(`(let ${of} = \\$state\\.raw(?:<[^>]*>)?)\\([^)]*\\)`)
     assert.match(source, start)
     source = source.replace(start, (_, head: string) => `${head}(${JSON.stringify(value)})`)
   }
+  const answered = 'let fresh = $derived((void keys, false))'
+  assert.equal(source.split(answered).length, 2)
+  source = source.replace(answered, `let fresh = $derived((void keys, ${fresh}))`)
   const { js } = compile(source, { filename: 'PhotoSettings.svelte', generate: 'server' })
   const code = js.code
     .replace(/import (\w+) from '[^']*\/(\w+)\.svelte'/g, (_, of: string, file: string) => `const ${of} = (out) => out.push('[${file}]')`)
-    .replace(/from '[^']*\/runtime\.ts'/, () => `from 'data:text/javascript,const none = { subscribe: (run) => { run(null); return () => {} } }; export const detail = none; export const themeOpen = none'`)
+    .replace(/from '[^']*\/runtime\.ts'/, () => `from 'data:text/javascript,const none = { subscribe: (run) => { run(null); return () => {} } }; export const detail = none; export const themeOpen = none; const live = { epoch: 1, phase: "live", available: true, stale: false }; export const session = { state: { subscribe: (run) => { run(live); return () => {} } } }'`)
     .replace(/from '(svelte[^']*)'/g, (_, of: string) => `from '${import.meta.resolve(of)}'`)
     .replace(/from '(\.\.\/core\/[^']*)'/g, (_, of: string) => `from '${new URL(of, new URL('../src/views/', import.meta.url)).href}'`)
   const module = await import(`data:text/javascript,${encodeURIComponent(code)}`) as { default: Component<Record<string, unknown>> }
-  return render(module.default, { props: { entries, epoch: 1, visible: true, show: () => {} } }).body.replaceAll(/<!--[^>]*-->/g, '')
+  return render(module.default, { props: { entries, keys: { epoch: 1, back: false }, visible: true, show: () => {} } }).body.replaceAll(/<!--[^>]*-->/g, '')
 }
 
 const options = (html: string) => [...html.matchAll(/<option value="(\d+)"([^>]*)>([^<]*)</g)].map(([, value, more, text]) => [Number(value), more.includes('selected'), text])
@@ -67,5 +70,24 @@ test('the last fetch says what it used, but never beside the time of another fet
   assert.match(await drawn([frame(), fetcher]), /Last fetch: “Beach Days” · 20 photos/)
   for (const fetched of [{ at: '2031-01-06T16:30:00Z', text: '“Older” · 5 photos' }, { at: LAST, text: '' }]) {
     assert.doesNotMatch(await drawn([frame(), fetcher], { model: { ...MODEL, fetched } }), /Last fetch:|Older/)
+  }
+})
+
+const button = (html: string, name: string) => [...html.matchAll(/<button[^>]*>[^]*?<\/button>/g)].map(([tag]) => tag).find(tag => tag.includes(name)) ?? ''
+
+test('until a new session has answered the draft stays in its place and nothing can be sent', async () => {
+  const filters = [{ name: 'Beach Days', selection: 'all_photos' }, { name: 'Half a na', selection: 'all_photos' }]
+  for (const [state, keys] of [
+    [{ draft: { ...MODEL.config, filters }, page: 'edit', index: 1 }, ['Save changes']], [{ typed: { interval: 31, resume: 600 } }, ['>Set<', 'Refresh now', '>Fetch<']],
+  ] as const) {
+    const [free, waits] = [await drawn([frame({ photos: [1, 2, 3].map(name), place: 2, of: 3 }), fetcher], state), await drawn([frame({ photos: [1, 2, 3].map(name), place: 2, of: 3 }), fetcher], state, false)]
+    for (const key of keys) {
+      assert.doesNotMatch(button(free, key) || 'disabled', / disabled/, key)
+      assert.match(button(waits, key), / disabled/, key)
+    }
+    assert.match(waits, /<select id="photo-place"[^>]* disabled/)
+    assert.match(waits, /data-unsaved=""/)
+    // The line for a read that takes long is a stand-in here, and the only thing that is new.
+    assert.equal(waits.replace('[FirstRead]', '').replaceAll(' disabled=""', ''), free.replaceAll(' disabled=""', ''))
   }
 })

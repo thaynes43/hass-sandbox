@@ -266,10 +266,15 @@ The gateway opens one HLS reader per authorized tile on demand. It reads the par
 one second that Home Assistant publishes while a segment is still being filmed (`ll_hls`, on
 by default), and complete segments when there are none. A camera that nobody watched shows its
 first picture as soon as Home Assistant has the first part of it. The gateway decodes them in memory on one
-worker and emits a silent 1152×648 H.264 stream at five frames per second on another. Expect
+worker and emits a silent 1920×1080 H.264 stream at ten frames per second on another, 640×360
+for each camera. All displays share it. The pictures keep the color format of the cameras from
+the decoder to the encoder, so nothing converts them on the way. Expect
 the length of a part, or of a complete segment, plus output buffering. Each tile plays its
-pictures by the clock of its camera, keeps at most sixty of them, and skips ahead when it has
-fallen behind. A lost input gets an offline mark and is opened
+pictures by the clock of its camera, keeps at most sixty-four of them, and skips ahead when it has
+fallen behind. A camera without parts sends ten seconds at once, and then plays at five frames per
+second. A camera whose stream is still opening shows its last still for up to ten seconds, and the part of
+its stream that is already old when it opens is not shown. A lost input
+gets an offline mark and is opened
 again after 5, 10, 20 and then every 30 seconds. A display that falls behind loses
 its own stream only. When the stream fails, the display labels the fallback snapshots. Hiding or closing
 the view releases media. Set the wall flag to zero to retain the still grid

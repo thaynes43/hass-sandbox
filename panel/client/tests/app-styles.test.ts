@@ -26,12 +26,11 @@ test('the shared sheet rules are in the component the suites load for them', () 
   }
 })
 
-test('a sheet that is still loading says so after a moment, and has no hidden button until then', () => {
-  assert.match(read('src/views/Home.svelte'), /<div class="detail wait">\s*<div class="line">\s*<button /)
+test('what says that it waits is there at once and seen after 2.5 seconds, but a late sheet has its frame and title before', () => {
+  assert.match(read('src/shell/Late.svelte'), /<div class="room detail late"[^>]*>\s*<div class="line">\s*<button [^]*<\/h1>\s*<\/div>\s*<p class="muted wait" role="status">/)
   const css = read('src/styles/kitchen.css')
-  assert.ok(css.includes('.wait { transition: opacity 0s 0.3s; }'))
-  assert.ok(css.includes('.wait button { transition: transform 0s 0.3s; }'))
-  assert.ok(css.includes('@starting-style { .wait { opacity: 0; } .wait button { transform: scale(0); } }'))
+  assert.ok(css.includes('.early .wait { opacity: 0; }'))
+  assert.ok(css.includes('@starting-style { .late { opacity: 0; } }'))
 })
 
 for (const driver of ['device-driver', 'access-sheet-driver', 'instrument-driver']) {
@@ -68,7 +67,7 @@ test("a room's rules touch nothing outside it once the room has been opened", ()
   const loose = ['room', 'yard'].flatMap(file => [...read(`src/styles/${file}.css`).replace(/\/\*[^]*?\*\//g, '').matchAll(/([^{};]+)\{/g)]
     .flatMap(([, list]) => list.trim().startsWith('@') ? [] : list.split(/,(?![^(]*\))/).map(part => part.trim()))
     .filter(part => !/\.room|\.yard|data-yard|data-kind|\.shortcut/.test(part)))
-  assert.deepEqual([...new Set(loose)].sort(), ['.bank', ".glance > [data-tone='na']", ".glance > [data-tone='on']", '.unit + .unit'])
-  const views = readdirSync(join(CLIENT, 'src/views')).filter(file => /class="([^"]* )?(bank|glance)[ "]/.test(read('src/views/' + file)))
+  assert.deepEqual([...new Set(loose)].sort(), [".glance > [data-tone='na']", ".glance > [data-tone='on']"])
+  const views = readdirSync(join(CLIENT, 'src/views')).filter(file => /class="([^"]* )?glance[ "]/.test(read('src/views/' + file)))
   assert.ok(views.every(file => file.startsWith('Room')), views.join())
 })

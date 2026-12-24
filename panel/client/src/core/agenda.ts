@@ -11,11 +11,11 @@ import { calendarInstant, type AttributeValue, type Entry, type Tone } from './v
  * all-day event ending on the 10th last appears on the 9th.
  *
  * Nothing here knows whether the gateway sent every event of a calendar, so
- * nothing here says a day or a week is complete. `agenda-week.ts` builds the
- * detail's week from the same events.
+ * nothing here says a day or a week is complete. This is Home's card. The
+ * calendar's sheet gets its days from the gateway.
  */
 /** Today and the six days after it. */
-export const WEEK_DAYS = 7
+const WEEK_DAYS = 7
 /** A further day is listed while fewer events than this are. */
 export const HOME_LIMIT = 4
 
@@ -41,11 +41,6 @@ function floating(value: string): number | null {
   return off(at) ? null : at
 }
 
-/** The day as `YYYY-MM-DD`. */
-export function dayIso(day: number): string {
-  return isoDate(day * DAY_MS)
-}
-
 function stamp(value: AttributeValue | undefined): Stamp | null {
   const parsed = calendarInstant(value)
   if (typeof value !== 'string' || parsed === null) return null
@@ -55,7 +50,7 @@ function stamp(value: AttributeValue | undefined): Stamp | null {
 }
 
 /** A local time of day on a twelve-hour clock, such as `8:30 PM`. */
-export function timeLabel(at: number): string {
+function timeLabel(at: number): string {
   const date = new Date(wall(at))
   const hour = date.getUTCHours()
   return `${hour % 12 || 12}:${String(date.getUTCMinutes()).padStart(2, '0')} ${hour < 12 ? 'AM' : 'PM'}`
@@ -65,12 +60,12 @@ function unread(state: string | null): boolean {
   return state === null || state === 'unavailable' || state === 'unknown'
 }
 
-export function blank(value: AttributeValue | undefined): boolean {
+function blank(value: AttributeValue | undefined): boolean {
   return value === undefined || (typeof value === 'string' && value.trim() === '')
 }
 
 /** A calendar that reported no event: off, with no start. */
-export function isEmptySource(entry: Entry): boolean {
+function isEmptySource(entry: Entry): boolean {
   return entry.kind === 'calendar' && entry.state === 'off' && blank(entry.attributes.start_time) && blank(entry.attributes.message)
 }
 
@@ -78,8 +73,6 @@ export interface AgendaEvent {
   entry: Entry
   /** The event's own words, or the calendar's label when it sent none. */
   title: string
-  /** The calendar the event came from, when the title is not already that. */
-  source: string
   /** Null for a calendar that is on without a readable start. */
   start: number | null
   /** Exclusive, or null when no end later than the start was sent. */
@@ -92,8 +85,6 @@ export interface AgendaEvent {
   active: boolean
   /** Off and over. */
   ended: boolean
-  /** One of a repeating series. The gateway sends the mark only, never the rule. */
-  recurring: boolean
 }
 
 /** One reading as an event, or null when it is not a readable calendar event. */
@@ -101,7 +92,7 @@ export function readEvent(entry: Entry, now: number): AgendaEvent | null {
   const { state, attributes: a } = entry
   if (entry.kind !== 'calendar' || (state !== 'on' && state !== 'off')) return null
   const message = typeof a.message === 'string' && a.message.trim() !== '' ? a.message.trim() : null
-  const named = { entry, title: message ?? entry.label, source: message === null ? '' : entry.label, recurring: a.recurring === true }
+  const named = { entry, title: message ?? entry.label }
   const start = stamp(a.start_time)
   if (start === null) {
     // On without a start is happening now. Off without one is not an event.
@@ -123,20 +114,16 @@ export function orderEvents(events: readonly AgendaEvent[]): AgendaEvent[] {
   return [...events].sort((a, b) => Number(b.active) - Number(a.active) || at(a) - at(b) || on(b) - on(a))
 }
 
-/** Parse each reading once. In the week, past events stay in the list of sources. */
-export function readEvents(entries: readonly Entry[], now: number, pastBefore = -Infinity) {
+/** Parse each reading once: the events, and what is neither an event nor an empty calendar. */
+export function readEvents(entries: readonly Entry[], now: number) {
   const events: AgendaEvent[] = []
-  const empty: Entry[] = []
   const others: Entry[] = []
-  let unavailable = 0
   for (const entry of entries) {
     const event = readEvent(entry, now)
-    if (event && (event.active || (event.lastDay ?? pastBefore) >= pastBefore)) events.push(event)
-    else if (isEmptySource(entry)) empty.push(entry)
-    else others.push(entry)
-    if (entry.kind === 'calendar' && unread(entry.state)) unavailable++
+    if (event) events.push(event)
+    else if (!isEmptySource(entry)) others.push(entry)
   }
-  return { events: orderEvents(events), empty, others, unavailable }
+  return { events: orderEvents(events), others }
 }
 
 /** The day an event counts for from today on: today while it is happening, otherwise the day it starts. */
@@ -197,7 +184,7 @@ export interface HomeAgenda {
 }
 
 /** A household chore, listed after what people have to be at. */
-export function chore({ entry }: { entry: Entry }): boolean {
+function chore({ entry }: { entry: Entry }): boolean {
   return calendarColor(entry.label) === 6
 }
 

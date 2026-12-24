@@ -106,6 +106,7 @@
 .kt .kt-ring > .kt-name { font-size: max(15px, 2vh); }
 .kt .kt-hint { font-size: max(12px, 1.4vh); font-weight: 700; line-height: 1.2; }
 .kt .kt-rows:not(.kt-lone) > .kt-row:has(> .kt-sound) > .kt-ring { padding-right: 88px; }
+/* The sound key is a solid fill a step deeper than the ring under it, so its words hold in every palette. */
 .kt .kt-sound {
   position: absolute;
   right: 8px;
@@ -114,7 +115,7 @@
   min-height: 0;
   max-height: calc(100% - 8px);
   border-radius: 14px;
-  background: color-mix(in srgb, var(--on-alarm) 20%, transparent);
+  background: color-mix(in srgb, var(--on-alarm) 12%, var(--alarm-deep));
   color: var(--on-alarm);
   font-size: 13px;
   font-weight: 700;
@@ -145,7 +146,8 @@
 .kt .kt-lone .kt-ring > .kt-name { max-width: 100%; font-size: 3.7vh; }
 .kt .kt-lone .kt-hint { font-size: max(13px, 1.67vh); }
 .kt .kt-lone .kt-sound { top: -8px; right: -8px; }
-.kt .kt-say { font-size: max(12px, 1.4vh); opacity: 0.8; }
+/* The spoken way to stop it is smaller than the rest, at their full strength: see-through, it fell below 4.5:1. */
+.kt .kt-say { font-size: max(12px, 1.4vh); }
 
 @media (max-height: 850px) {
   /* The end time stays whole beside the buttons. */
