@@ -9,25 +9,28 @@ import { readView } from '../src/core/view-model.ts'
 // What a sheet shows before its own file has arrived (OP1451). Every reading here is made up.
 const source = readFileSync(new URL('../src/views/Detail.svelte', import.meta.url), 'utf8')
 const START = 'let coming = $state.raw(true)'
+const LOST = 'let lost = $state.raw(false)'
 const OWN = ['calendar', 'notifications', 'countdown', 'timers', 'weather', 'health', 'climate', 'music', 'garage', 'locks', 'lunch', 'schedule']
 
 let vite: ViteDevServer
 let Detail: Component
 let render: typeof import('svelte/server').render
 let stores: Record<'detail' | 'route' | 'view', { set: (value: unknown) => void }>
-const waits = globalThis as { sheetComing?: boolean }
+const waits = globalThis as { sheetComing?: boolean; sheetLost?: boolean }
 Object.assign(globalThis, { document: { baseURI: 'https://panel.example/', activeElement: null, getElementById: () => null } })
 
 before(async () => {
   const shell = { name: 'made-up-shell', enforce: 'pre' as const,
-    resolveId: (id: string) => id.endsWith('/shell/runtime.ts') ? '\0shell' : undefined,
+    resolveId: (id: string) => /\/runtime\.ts$/.test(id) ? '\0shell' : undefined,
     load: (id: string) => id !== '\0shell' ? undefined : `
       import { writable } from '/src/core/store.ts'
       export const detail = writable(null), route = writable({ kind: 'home', label: 'Home' }), view = writable(null)
       export const now = writable(${Date.UTC(2031, 0, 6, 17)}), themeOpen = writable(false), foreground = writable(true)
+      export const version = { fileFailed() {}, again() {} }
       export const session = { state: writable({ epoch: 1, phase: 'live', available: true, stale: false, denied: false, model: {} }) }`,
     // The wait ends in the browser. Here the test says whether it has.
-    transform: (code: string, id: string) => id.endsWith('/Detail.svelte') ? code.replace(START, 'let coming = $state.raw(globalThis.sheetComing)') : undefined }
+    transform: (code: string, id: string) => id.endsWith('/Detail.svelte') 
+      ? code.replace(START, 'let coming = $state.raw(globalThis.sheetComing)').replace(LOST, 'let lost = $state.raw(!!globalThis.sheetLost)') : undefined }
   // A plugin makes another configuration, and two of those side by side rebuild one cache under each other.
   vite = await createServer({ appType: 'custom', logLevel: 'error', cacheDir: 'node_modules/.vite-shell', plugins: [shell], server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
   render = (await vite.ssrLoadModule('svelte/server')).render
@@ -39,16 +42,19 @@ after(() => vite?.close())
 const raw = (group: string, kind: string, state = 'on', more = {}) => ({ label: 'Made up', group, kind, state, attributes: {}, ...more })
 const board = { a: raw('timers', 'timer', 'idle', { timerSlot: 1 }), b: raw('timers', 'input_boolean', 'off', { timerSlot: 1 }) }
 
-/** The names of the plain rows in the sheet of one group. */
-function rows(coming: boolean, group: string, model: Model, { viewId = 'home', key }: { viewId?: string; key?: string } = {}): string[] {
+/** The sheet of one group, as text. */
+function draw(coming: boolean, group: string, model: Model, { viewId = 'home', key }: { viewId?: string; key?: string } = {}): string {
   waits.sheetComing = coming
   stores.route.set({ kind: viewId === 'home' ? 'home' : 'room', label: 'Made up' })
   stores.view.set(readView(viewId, model))
   stores.detail.set({ title: 'Made up', group, ...key && { key } })
   const html = render(Detail).body
-  assert.match(html, /data-testid="back"[^]*<h1/, 'the header is there from the first frame')
-  return [...html.matchAll(/data-testid="detail-([^"]+)"/g)].map(([, name]) => name)
+  assert.match(html, /data-testid="back"/, 'the way back is there from the first frame')
+  return html
 }
+
+/** The names of the plain rows in it. */
+const rows = (...open: Parameters<typeof draw>): string[] => [...draw(...open).matchAll(/data-testid="detail-([^"]+)"/g)].map(([, name]) => name)
 
 const reading = (group: string) => group === 'timers' ? board
   : { a: raw(group, group === 'music' ? 'media_player' : group === 'weather' ? 'weather' : 'sensor') }
@@ -59,17 +65,39 @@ test('a sheet with its own layout shows only its header while its file is on the
   assert.deepEqual(rows(true, 'media', { a: raw('media', 'media_player') }, { viewId: 'rooms/shed', key: 'a' }), [])
 })
 
-test('the plain rows come when that file fails or is late', () => {
+test('the plain rows come when that file is late', () => {
   for (const group of OWN) assert.ok(rows(false, group, reading(group)).includes('a'), group)
-  // Every one of those files ends the wait when it fails, and one second ends it for all.
-  const files = [...source.matchAll(/void import\('\.\/(\w+)\.svelte'\)\.then\(module => \1 = module\.default, \(\) => (.+)\)$/gm)]
-  assert.deepEqual(files.filter(([, , failed]) => failed === 'coming = false').map(([, name]) => name).sort(), [
-    'AccessDetail', 'CalendarAgenda', 'ClimateDetail', 'CountdownDetail', 'HealthDetail', 'NoticeDetail', 'NowPlaying', 'SchoolDetail', 'TimerDetail', 'WeatherDetail',
-  ])
-  assert.deepEqual(files.filter(([, , failed]) => failed !== 'coming = false').map(([, , failed]) => failed).sort(),
-    ['boardFailed = true', 'cameraFailed = true', 'movieFailed = true', 'photoAsking = false'])
   assert.equal(source.split(START).length, 2)
   assert.match(source, /onMount\(\(\) => \{\s*setTimeout\(\(\) => \{ coming = false \}, 1000\)/)
+})
+
+test('a sheet whose file is lost says so, offers another try and a way back, and nothing in place of its layout', () => {
+  assert.equal(source.split(LOST).length, 2)
+  const picture = { a: raw('cameras', 'camera', 'idle', { cameraRevision: 'a'.repeat(16) }) }
+  const own: [string, Model][] = [...OWN, 'movies', 'board'].map(group => [group, reading(group)])
+  waits.sheetLost = true
+  try {
+    for (const coming of [true, false]) for (const [group, model] of [...own, ['cameras', picture] as [string, Model]]) {
+      const html = draw(coming, group, model)
+      assert.match(html, /class="[^"]*\blost\b[^"]*" role="alert"[^]*<h2>(Made up|Family Calendar|Media &amp; Movies) is unavailable<\/h2>[^]*It could not be loaded\.[^]*>Try again<[^]*>Back to Made up</, group)
+      assert.doesNotMatch(html, /Opening|Loading|data-testid="detail-/, group)
+    }
+    // A file that this sheet does not need takes nothing away.
+    assert.deepEqual(rows(false, 'timers', { a: raw('timers', 'timer', 'idle') }), ['a'])
+    assert.deepEqual(rows(false, 'photos', { a: raw('photos', 'sensor') }), ['a'])
+  } finally {
+    delete waits.sheetLost
+  }
+})
+
+test('every file that a sheet asks for ends the wait: it comes, it fails, or ten seconds pass', () => {
+  const files = [...source.matchAll(/void import\('\.\/(\w+)\.svelte'\)\.then\(module => \1 = module\.default, (.+)\)$/gm)].map(([, name, failed]) => [name, failed])
+  assert.equal(files.length, source.match(/^ +void import\(/gm)?.length)
+  assert.deepEqual(files.filter(([, failed]) => failed === 'lose').map(([name]) => name).sort(), ['AccessDetail', 'BoardDetail', 'CalendarAgenda', 'CameraDetail', 'ClimateDetail',
+    'CountdownDetail', 'HealthDetail', 'MovieDetail', 'NoticeDetail', 'NowPlaying', 'SchoolDetail', 'TimerDetail', 'WeatherDetail'])
+  // Without its settings the Photos sheet still shows the photo.
+  assert.deepEqual(files.filter(([, failed]) => failed !== 'lose'), [['PhotoSettings', '() => photoAsking = false']])
+  assert.match(source, /if \(own\) setTimeout\(lose, 10_000\)/)
 })
 
 test('where that layout does not apply the plain rows are there at once', () => {

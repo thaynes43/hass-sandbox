@@ -144,6 +144,23 @@ test('missing, unreadable or throwing storage loads the default layout', () => {
 
 // Module fault isolation
 
+test('a module that hangs says so after ten seconds and still opens when it comes after all', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let faults = 0
+  let arrive: (module: { name: string }) => void = () => {}
+  const slot = createModuleSlot(() => new Promise<{ name: string }>((resolve) => { arrive = resolve }), () => (faults += 1))
+  await flush()
+  t.mock.timers.tick(9999)
+  assert.deepEqual([read(slot.state).status, faults], ['loading', 0])
+  t.mock.timers.tick(1)
+  assert.deepEqual([read(slot.state).status, faults], ['faulted', 1])
+  arrive({ name: 'late' })
+  await flush()
+  assert.deepEqual(read(slot.state), { status: 'ready', module: { name: 'late' } })
+  t.mock.timers.tick(20_000)
+  assert.equal(read(slot.state).status, 'ready')
+})
+
 test('a module that fails to load faults only its own slot and can be retried', async () => {
   let faults = 0
   let attempts = 0
@@ -802,9 +819,6 @@ test('asking for a missing file again brings the new page at once, however many 
   const { watch, targets, attempts, calls } = watcher(['1', '1', null, '1'], { current: '1', reloadedFor: '1', reloadAttempts: 2, open })
   watch.start()
   await flush()
-  watch.again()
-  await flush()
-  assert.equal(calls(), 1, 'nothing is missing yet')
   watch.fileFailed()
   await flush()
   await idle(20_000)
@@ -815,6 +829,17 @@ test('asking for a missing file again brings the new page at once, however many 
   assert.deepEqual([calls(), targets], [3, []], 'no server, no reload')
   await idle(5000)
   assert.deepEqual([targets, attempts], [['1'], [1]])
+})
+
+test('asking again for a file that hangs, which nobody has reported as missing, brings the new page too', async () => {
+  const { watch, reloads } = watcher(['1'], { current: '1' })
+  watch.start()
+  await flush()
+  await idle(1000)
+  assert.equal(reloads(), 0)
+  watch.again()
+  await flush()
+  assert.equal(reloads(), 1)
 })
 
 test('asking for a missing file again leaves a sheet that opened meanwhile its idle minute', async () => {

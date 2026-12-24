@@ -19,18 +19,20 @@ export function createModuleSlot<T>(load: () => Promise<T>, onFault: () => void 
   function run(): void {
     const mine = ++attempt
     state.set({ status: 'loading' })
+    function fail(): void {
+      clearTimeout(late)
+      if (mine !== attempt || state.get().status !== 'loading') return
+      state.set({ status: 'faulted' })
+      onFault()
+    }
+    // Lost for the person who waits. It still opens if it comes after all.
+    const late = setTimeout(fail, 10_000)
     Promise.resolve()
       .then(load)
-      .then(
-        (module) => {
-          if (mine === attempt) state.set({ status: 'ready', module })
-        },
-        () => {
-          if (mine !== attempt) return
-          state.set({ status: 'faulted' })
-          onFault()
-        },
-      )
+      .then((module) => {
+        clearTimeout(late)
+        if (mine === attempt) state.set({ status: 'ready', module })
+      }, fail)
   }
 
   run()

@@ -80,6 +80,33 @@ export const homeHeld = writable(false)
 export const homeActs = writable(false)
 let retainedHome = EMPTY_VIEW
 let latestSession: ReadOnlySessionState | SessionState
+/**
+ * The sheet that a page could not load and that the next page opens, with its first readings. It is kept for
+ * that one reload only, and without a chosen title or a right to act: the new session decides on that.
+ */
+const SHEET_KEY = 'panel.sheet'
+let sheet = takeSheet()
+function takeSheet(): DetailTarget | null {
+  try {
+    const kept = window.sessionStorage.getItem(SHEET_KEY)
+    window.sessionStorage.removeItem(SHEET_KEY)
+    return kept ? JSON.parse(kept) as DetailTarget : null
+  } catch {
+    return null
+  }
+}
+/** Whether a sheet or a room stands there with its content, and not only with the words that it could not load. */
+const showsSheet = () => !!document.querySelector('[data-sheet]:not(:has(.lost))')
+function keepSheet(): void {
+  const target = detail.get()
+  if (!target || showsSheet()) return
+  const { title, group, key, keys } = target
+  try {
+    window.sessionStorage.setItem(SHEET_KEY, JSON.stringify({ title, group, key, keys }))
+  } catch {
+    // The new page then shows the view alone.
+  }
+}
 // Grants retain their identity across ordinary diffs and heartbeats.
 const grants = (state: ReadOnlySessionState | SessionState) => (state as SessionState).grants
 function updateHomeView(): void {
@@ -152,6 +179,10 @@ session.state.subscribe((state) => {
   if (state.denied) editingRoom.set(false)
   if (state.denied && detail.get() !== null) detail.set(null)
   if (state.denied) assistant.set(null)
+  if (sheet && state.phase === 'live') {
+    detail.set(sheet)
+    sheet = null
+  }
 })
 
 route.subscribe(updateHomeView)
@@ -165,6 +196,7 @@ export const version = new VersionWatcher({
     return response.ok ? parseVersion(await response.json()) : null
   },
   reload(target, attempt) {
+    keepSheet()
     const { location } = window
     const next = reloadUrl(location.href, target, attempt)
     // Going to the address that is already open only follows its hash, and loads nothing.
@@ -174,8 +206,8 @@ export const version = new VersionWatcher({
   // Touches inside Music Assistant never reach this page, so an open one is not idle. But a wall
   // left there must not miss every new version. The music plays on, as the server runs it.
   isBusy: () => assistantHolds() || ('pendingActions' in latestSession && latestSession.pendingActions.length > 0),
-  // A reload would close these. A sheet that opened without its own content counts too, and waits out the idle minute.
-  isOpen: () => themeOpen.get() || arrange.get().on || !!document.querySelector('[data-sheet]'),
+  // A reload would close these. A sheet that says it could not load has nothing to lose, and opens again after it.
+  isOpen: () => themeOpen.get() || arrange.get().on || showsSheet(),
 })
 
 export function noteFault(): void {

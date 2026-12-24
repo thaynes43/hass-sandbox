@@ -195,7 +195,6 @@ export class VersionWatcher {
 
   /** Call when someone asks for a missing file again. Only a new page has it, so that is due at once, as for a new fault. */
   again(): void {
-    if (!this.#broken) return
     const { brokenIdleMs, now } = this.options
     this.#startedAt = -Infinity
     this.#lastActivityAt = now() - brokenIdleMs

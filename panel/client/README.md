@@ -271,10 +271,11 @@ additional events. All test events are made up.
 
 A sheet with a layout of its own loads that layout when it opens. Until
 then it shows only its header, or for Board, Movies, Cameras and Photos a
-line that says it is opening. If the file fails, the ordinary live text
-readings take its place (Cameras says it is unavailable). They also come
-if a header stays alone for a second, and at once where the layout does
-not apply, such as timers without the board or a list in a room.
+line that says it is opening. If the header stays alone for a second, the
+ordinary live text readings stand there while the file is on its way. They
+come at once where the layout does not apply, such as timers without the
+board or a list in a room. If the file fails, the sheet says that it could
+not load (see Version reload).
 
 ### Compact readings
 
@@ -696,13 +697,17 @@ half an hour and starts the same series again, for as long as the file is
 missing and someone opens a card that needs it. A file that is cut off halfway
 is not seen, because the browser reports it as delivered.
 
-Until then the view says that it could not load. Rolldown moves the failure
+Until then the view says that it could not load, and so does one whose file
+gives no answer for ten seconds (`Lost.svelte`). Rolldown moves the failure
 handler of an `import()` to a place where a missing style file never reaches it;
 `failuresOutside` in `vite.config.ts` moves it back, for every view. A room says
 so in the middle of the dimmed Home, and "Opening …" there when its file takes
-longer than a second. The new page opens the same room, so the room comes back by
-itself. "Try again" asks for that page at once, whatever the count says. "Back to
-Home", a pull down on the message and a tap beside it return Home.
+longer than a second. A sheet from Home says it under its own header, or in the
+middle of the dimmed Home when the frame of all sheets is missing. The new page
+opens the same room or sheet, so it comes back by itself. For that the page keeps
+which card and which reading were open in `sessionStorage` (`panel.sheet`), and no
+value of them. "Try again" asks for the new page at once, whatever the count says.
+"Back to Home", a pull down on the message and a tap beside it return Home.
 
 A page that a reload opened carries the target and the count in its address. When
 the next reload would have the same address, the page is loaded again in place:
