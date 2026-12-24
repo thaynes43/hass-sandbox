@@ -89,6 +89,7 @@ async function board(wall) {
   const frame = ' '.repeat(53) + 'TEST' + ' '.repeat(75)
   const kept = { item: 'e'.repeat(24), name: 'Synthetic load', by: 'Guest', rating: 3, note: 'Synthetic', frame,
     words: { text: 'Load [Synthetic load]', border: '' }, live: { every: 5, values: [['Synthetic load', '42%']], note: 'Synthetic live values.' } }
+  const drawn = { ...kept, item: 'd'.repeat(24), name: 'Synthetic sun', frame: 'a' + ' '.repeat(131), words: null, live: null }
   let sent = 0
   let typed
   let seen = true
@@ -99,7 +100,7 @@ async function board(wall) {
     }
     if (body.op === 'edit' || body.op === 'save') return { requested: true }
     if (body.op === 'saved') return { saved: seen }
-    if (body.op === 'library') return { page: 0, pages: 1, items: [kept], filters: [] }
+    if (body.op === 'library') return { page: 0, pages: 1, items: [body.category === 'art' ? drawn : kept], filters: [] }
     if (body.op === 'readings') {
       if (body.key === '[Synthetic load]') await typed
       return body.key === '[Synthetic load]' ? { before: body.before + body.key, after: body.after, values: [['Synthetic load', '42%']] }
@@ -195,6 +196,20 @@ async function board(wall) {
     await button(id('board-tabs'), 'Message').tap()
     await compose.getByText('Changes “Synthetic load” in the library').waitFor()
     assert.equal(await naming.inputValue(), 'Synthetic change')
+    // Another item can be changed on its own tab meanwhile. Then each is saved as what it is.
+    await button(id('board-tabs'), 'Library').tap()
+    await id('board-studio').getByRole('group', { name: 'Library', exact: true }).getByRole('button', { name: 'Artwork' }).tap()
+    await id('board-library').getByRole('button', { name: drawn.name }).tap()
+    await button(id('board-studio'), 'Edit').tap()
+    await compose.getByText('Changes “Synthetic sun” in the library').waitFor()
+    for (const [tab, item, name] of [['Message', kept.item, 'Synthetic change'], ['Artwork', drawn.item, drawn.name]]) {
+      await button(id('board-tabs'), tab).tap()
+      const change = wall.page.waitForRequest(request => /^(edit|save)$/.test(request.postDataJSON()?.body?.op))
+      await button(compose, 'Change library item').tap()
+      const { op, item: which, name: called } = (await change).postDataJSON().body
+      assert.deepEqual({ op, which, called }, { op: 'edit', which: item, called: name })
+      await id('board-note').getByText('Library item changed.').waitFor()
+    }
     // The settings of an automation can be numbers alone. A changed one is not lost to a swipe either.
     await button(id('board-tabs'), 'Automations').tap()
     const automations = id('board-automations')

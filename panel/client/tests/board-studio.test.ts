@@ -9,7 +9,7 @@ import { layoutText } from '../src/core/board-text.ts'
 
 const TAPS = [
   ['BoardStudio.svelte', 'text', "''"], ['BoardStudio.svelte', 'forms', '{}'],
-  ['BoardStudio.svelte', 'editing', ''], ['BoardStudio.svelte', 'picked', ''], ['BoardLibrary.svelte', 'list', ''],
+  ['BoardStudio.svelte', 'picked', ''], ['BoardLibrary.svelte', 'list', ''],
   ['BoardStudio.svelte', 'values', 'new Map()'], ['BoardStudio.svelte', 'every', '5'], ['BoardStudio.svelte', 'rows', ''],
 ] as const
 const taps = globalThis as { boardTaps?: Record<string, unknown> }
@@ -120,8 +120,8 @@ function tapped(tab: string, given: Record<string, unknown>, patch: Record<strin
   try { return draw(tab, {}, patch) } finally { taps.boardTaps = undefined }
 }
 const saved = { item: token('e'), name: 'Kite', by: 'Ada', rating: 4, note: 'Ada · 2 days ago · 4 ★', frame: FRAME, words: { text: 'MADE UP', border: '' }, live: null }
-// The form that is open on a tab, and what is in it.
-const form = (tab: string, name = '') => ({ forms: { [tab]: { name, by: 'Guest', rating: 3, open: {} } } })
+// The form that is open on a tab, what is in it, and the saved item it changes.
+const form = (tab: string, name = '', old?: object) => ({ forms: { [tab]: { name, by: 'Guest', rating: 3, open: {}, old } } })
 const words = (html: string) => html.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
 
 test('a new item is saved with its name, creator and rating', () => {
@@ -134,26 +134,30 @@ test('a new item is saved with its name, creator and rating', () => {
   assert.doesNotMatch(html, /Change library item|Save as new/)
 })
 
-test('a name that was typed for a drawing is not in the form of a message', () => {
+test('each tab has a form of its own, with the name that was typed there and the item it changes', () => {
   const field = (html: string) => /<input[^>]*aria-label="Name in the library"[^>]*>/.exec(html)?.[0]
-  const editing = { tab: 'message', item: saved, category: 'message', cells: FRAME }
-  const forms = { ...form('art', 'Boat').forms, ...form('message', 'Kite').forms }
-  assert.match(field(tapped('message', { text: 'made up', forms, editing })) ?? '', /value="Kite"/)
-  assert.match(field(tapped('art', { forms, editing })) ?? '', /value="Boat"/)
-  assert.equal(field(tapped('message', { text: 'made up', ...form('art', 'Boat'), editing })), undefined, 'and does not open it')
+  const old = { item: saved, category: 'message', cells: FRAME }, drawn = { item: { ...saved, name: 'Boat', words: null }, category: 'art', cells: FRAME }
+  const forms = { ...form('art', 'Boat', drawn).forms, ...form('message', 'Kite', old).forms }
+  for (const [tab, name, other] of [['message', 'Kite', 'Boat'], ['art', 'Boat', 'Kite']] as const) {
+    const html = tapped(tab, { text: 'made up', forms })
+    assert.match(field(html) ?? '', new RegExp(`value="${name}"`))
+    assert.match(words(html), new RegExp(`Changes “${name}” in the library`))
+    assert.doesNotMatch(html, new RegExp(other))
+  }
+  assert.equal(field(tapped('message', { text: 'made up', ...form('art', 'Boat', drawn) })), undefined, 'and does not open another')
 })
 
 test('a saved item that is being changed is named, and can become a new one instead', () => {
-  const editing = { tab: 'message', item: saved, category: 'message', cells: FRAME }
-  const html = tapped('message', { text: 'made up', ...form('message', 'Kite'), editing })
+  const old = { item: saved, category: 'message', cells: FRAME }
+  const html = tapped('message', { text: 'made up', ...form('message', 'Kite', old) })
   assert.match(words(html), /Changes “Kite” in the library Save as new/)
   assert.doesNotMatch(button(html, 'Change library item') ?? 'disabled', /disabled/)
   // Without anything to draw there is nothing to save, and another tab still makes something new.
-  assert.match(button(tapped('message', { ...form('message', 'Kite'), editing }), 'Change library item') ?? '', / disabled/)
-  assert.ok(button(tapped('art', { ...form('art', 'Kite'), editing }), 'Save to library'))
+  assert.match(button(tapped('message', form('message', 'Kite', old)), 'Change library item') ?? '', / disabled/)
+  assert.ok(button(tapped('art', { forms: { ...form('message', 'Kite', old).forms, ...form('art', 'Kite').forms } }), 'Save to library'))
   // Of an item that cannot be drawn only the name, creator and rating change, where it was chosen.
   const live = { ...saved, frame: null }
-  const kept = tapped('library', { ...form('library', 'Kite'), picked: live, editing: { tab: 'library', item: live, category: 'message', cells: false } })
+  const kept = tapped('library', { ...form('library', 'Kite', { item: live, category: 'message', cells: false }), picked: live })
   assert.doesNotMatch(button(kept, 'Change library item') ?? 'disabled', /disabled/)
   assert.doesNotMatch(kept, /Save as new/)
 })
@@ -162,9 +166,9 @@ test('the cells of a saved message stay as they are until its words are changed'
   // Laid out anew, two words in columns would move together and into the middle.
   const columns = 'MON   72'.padEnd(132)
   const text = 'MON   72'
-  const editing = { tab: 'message', item: { ...saved, frame: columns, words: { text, border: '' } }, category: 'message', cells: layoutText(text).frame }
-  assert.notEqual(editing.cells, columns)
-  const preview = (typed: string) => shown(tapped('message', { text: typed, editing, values: new Map([['Shed', '72']]) }))
+  const old = { item: { ...saved, frame: columns, words: { text, border: '' } }, category: 'message', cells: layoutText(text).frame }
+  assert.notEqual(old.cells, columns)
+  const preview = (typed: string) => shown(tapped('message', { text: typed, ...form('message', 'Kite', old), values: new Map([['Shed', '72']]) }))
   assert.equal(preview(text), columns)
   assert.equal(preview('MON 73'), layoutText('MON 73').frame)
   // The board lays out live values itself, also when they are the same cells now.

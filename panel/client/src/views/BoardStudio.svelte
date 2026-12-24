@@ -40,16 +40,15 @@
   let subject = $state.raw('')
   let time = $state.raw('30')
   let stay = $state.raw(false)
-  // What each tab saves its draft as. `open` is another object each time the form is opened.
-  interface Form { name: string; by: string; rating: number; open?: object }
+  // What each tab saves its draft as. `open` is another object each time the form is opened. `old` is the saved item
+  // that a tab changes instead of making a new one, and the draft its cells became there, if it has any to change.
+  // Words are laid out anew, so until somebody changes them the item's own cells stand.
+  interface Form { name: string; by: string; rating: number; open?: object; old?: { item: BoardItem; category: BoardKind; cells: string | false } }
   const blank: Form = { name: '', by: 'Guest', rating: 3 }
   let forms = $state.raw<Record<string, Form>>({})
   const form = $derived(forms[tab] ?? blank)
-  // The saved item a tab changes instead of making a new one, and the draft its cells became there, if it has any
-  // to change. Words are laid out anew, so until somebody changes them the item's own cells stand.
-  let editing = $state.raw<{ tab: string; item: BoardItem; category: BoardKind; cells: string | false } | undefined>()
-  const mine = $derived(editing?.tab === tab ? editing : undefined)
-  let undo = $state.raw<{ tab: string; art: string; text: string; border: string; every: number | null; editing: typeof editing; form: Form } | undefined>()
+  const mine = $derived(form.old)
+  let undo = $state.raw<{ tab: string; art: string; text: string; border: string; every: number | null; form: Form } | undefined>()
 
   const minutes = $derived(minutesOf(time))
   const layout = $derived(layoutText(text, border, values))
@@ -109,8 +108,7 @@
     }
   }
   async function save() {
-    const old = mine
-    const { by, rating, open } = form
+    const { by, rating, open, old } = form
     const origin = tab
     const category = old?.category ?? (tab === 'message' ? 'message' : 'art')
     const wanted = { name: form.name.trim(), by, rating }
@@ -119,26 +117,24 @@
     if (await run('Saving…', { ...old ? { op: 'edit', item: old.item.item } : { op: 'save', category }, frame, name: wanted.name, creator: by, rating, ...live },
       inLibrary(ask, wanted, category, frame, true, live), old ? 'Library item changed.' : 'Saved to the library.')) {
       // The item has other cells now, so an earlier draft of it becomes one of its own.
-      if (old && undo?.editing === old) undo = { ...undo, editing: undefined, form: blank }
+      if (old && undo?.form.old === old) undo = { ...undo, form: blank }
       // Only the form that was saved is closed. Another one may have been opened there since.
-      if (old ? editing !== old : forms[origin].open !== open) return
-      if (old) editing = undefined
-      fill({ name: '', open: undefined }, origin)
+      if (old ? forms[origin].old !== old : forms[origin].open !== open) return
+      fill({ name: '', open: undefined, old: undefined }, origin)
       if (picked?.item === old?.item.item) picked = undefined
     }
   }
   /** Remember a draft before it is replaced. Undo swaps, so pressing it twice loses nothing. */
   function keep(of: string) {
-    undo = { tab: of, art, text, border, every, editing, form: forms[of] ?? blank }
+    undo = { tab: of, art, text, border, every, form: forms[of] ?? blank }
   }
   function restore() {
     const was = undo
     if (!was) return
     const other = mine
     keep(tab)
-    editing = was.editing
     // Another item has another name. For the same one, what somebody typed there stays.
-    if (mine !== other) fill(was.form)
+    if (was.form.old !== other) forms = { ...forms, [tab]: was.form }
     if (tab === 'art') art = was.art
     else ({ text, border, every } = was)
   }
@@ -192,8 +188,8 @@
       every = item.live.every
       values = new Map([...values, ...item.live.values])
     }
-    editing = item && change ? { tab: next, item, category, cells: cells && (item.words ? layoutText(item.words.text, item.words.border, values).frame : frame) } : undefined
-    fill({ ...item && { by: item.by, rating: item.rating }, name: change ? item!.name : '', open: change ? {} : undefined }, next)
+    const old = item && change ? { item, category, cells: cells && (item.words ? layoutText(item.words.text, item.words.border, values).frame : frame) } : undefined
+    fill({ ...item && { by: item.by, rating: item.rating }, name: old ? old.item.name : '', open: old && {}, old }, next)
     if (!cells) return
     if (item?.words) ({ text, border } = item.words)
     else art = frame
@@ -255,7 +251,7 @@
       <div class="choices">
         {#if mine}
           <p class="grow">Changes “{mine.item.name}” in the library</p>
-          {#if mine.cells}<button type="button" class="chip" onclick={() => { editing = undefined; fill({ name: '' }) }}>Save as new</button>{/if}
+          {#if mine.cells}<button type="button" class="chip" onclick={() => fill({ name: '', old: undefined })}>Save as new</button>{/if}
         {/if}
         <input class="grow" type="text" maxlength="100" placeholder="Name" aria-label="Name in the library" bind:value={() => form.name, name => fill({ name })} />
         <div class="choices" role="group" aria-label="Creator">
