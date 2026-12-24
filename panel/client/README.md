@@ -148,6 +148,9 @@ additional events. All test events are made up.
   countdowns. The single-publisher detail pairs the active countdown with
   its existing illustration. It uses the remaining time from AppDaemon and shows target
   dates in New York time when available.
+  Its editor takes any words for title, subtitle and picture. A saved row that
+  it cannot show or that is too long stays in the list with the reason: it can be
+  deleted there and nothing else. Without a title to show it is "Countdown 3", by its place.
 - With all four entry locks configured, Locks follows the wall display's
   expectations. Three normally lock and one normally stays unlocked.
   All OK means their readings match those expectations. Tap for actual
@@ -187,19 +190,17 @@ additional events. All test events are made up.
   Reduced motion keeps the progress indication without the pulse.
 - Climate groups readings by thermostat. It shows the current temperature,
   mode, activity, humidity and the reported target or heat and cool range.
-  On a display with a setpoint grant, a heat or cool target between 60 and
-  80 °F can move to the next half-degree in either direction. If the target
-  falls between steps, the buttons show the exact temperatures they will request.
-  The same display can choose a mode from the thermostat's reported list.
-  The selection changes when the thermostat reports the new mode.
-  A thermostat behind a cloud can report minutes later. After three seconds
-  its keys return with the values it last reported, and a line says that the
-  change is not confirmed yet. The line stays until the thermostat reports
-  another mode or target. Nothing is sent again.
-  The keys stand in their places as soon as the sheet opens and stay grey
-  until the gateway has said what they may do. The first sheet after a page
-  load also waits up to three seconds for the answer that says below which
-  thermostat a sensor belongs.
+  On a display with a setpoint grant, the target can be set over the thermostat's
+  whole range in its own steps, with − and + or by sliding. Heat/Cool has one
+  slide for each end, and they stay two degrees apart. Presses in a row are one
+  command, sent a second after the last. A slide is sent when the finger leaves.
+  Mode, preset and fan are rows of keys with what the thermostat offers.
+  A room that shows a thermostat has the same keys in the thermostat's sheet.
+  What was asked stands on the keys at once, marked as asked, and stays until the
+  thermostat reports it or somebody else changes it. A thermostat behind a cloud
+  can report minutes later. After three seconds a line says that the change is
+  not confirmed yet, and after five minutes the reported values return. Nothing
+  is sent again. A change that was refused or never left says so and goes back.
 - Lunch shows the selected schools together, whole and without a touch. It
   takes the largest type that fits. A crowded day runs its dishes together
   before the type gets small, and only a menu too long for the smallest
@@ -354,8 +355,10 @@ The previous photo stays until the next one is loaded and decoded, also when a
 new album starts. Under an open sheet the Home card rests and loads nothing.
 Timers and Countdown share a single card. Active timers take precedence.
 Both details remain accessible from the same sheet. While a timer rings,
-a wall can stop that alarm directly on Home. After sound has been enabled
-on the display, a room can chime without closing the room or adding a second
+a wall can stop that alarm directly on Home. The kitchen display, which the
+gateway names (`PANEL_CHIME_TRACKER`), chimes from the start, also after its
+storage was cleared. On another control display someone turns the sound on in
+the Timers sheet. A room can chime without closing the room or adding a second
 connection. Return Home to stop a ring.
 Each school's lunch menu scrolls independently when it needs more room.
 Tap the Lunch heading for details. After a swipe, Lunch and room lists settle on the

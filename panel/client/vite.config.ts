@@ -222,8 +222,8 @@ export const chunkGroups = [
   // the rooms' and not in a third file, which would take 1,000 bytes more in the package.
   // A view that a sheet and a room or two sheets share stays out: its styles belong with the
   // sheet file, which both load too.
-  { name: 'room-styles', priority: 3, test: new RegExp(`/src/styles/(room|yard)\\.css$|${styles('Room|Device(Tile|Detail)|Slider|Calendar|School|Lunch').source}`) },
-  { name: 'sheet-styles', priority: 3, test: styles('Access|Board|Camera|Climate|Countdown|Health|Movie|MusicControls|Notice|NowPlaying|Photo|TimerDetail|Weather') },
+  { name: 'room-styles', priority: 3, test: new RegExp(`/src/styles/(room|yard)\\.css$|${styles('Room|Device(Tile|Detail)|Calendar|School|Lunch').source}`) },
+  { name: 'sheet-styles', priority: 3, test: styles('Access|Board|Camera|Climate|Countdown|DeviceActions|Health|Movie|MusicControls|Notice|NowPlaying|Photo|TimerDetail|Weather') },
   // The sheet itself, and whatever else two or more views use.
   { name: 'sheet', priority: 2, minShareCount: 2 },
   { name: 'day', priority: 1, test: views('Calendar|School|Lunch') },

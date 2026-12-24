@@ -87,6 +87,10 @@ class GatewayConfig:
     lan_controls: LanControls | None = None
     photo_settings: bool = False
     card_actions: bool = False
+    # The displays that chime for a kitchen timer without anyone turning the sound on.
+    chime_displays: frozenset[str] = frozenset()
+    # And the device tracker that reports the address of one more, so a new lease moves the chime with it.
+    chime_tracker: str | None = None
 
     def via_ingress(self, forwarded: list[str]) -> DisplayIdentity | None:
         if len(forwarded) != 1:

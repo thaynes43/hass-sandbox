@@ -21,6 +21,8 @@ registerHooks({
     if (pathname.endsWith('/shell/runtime.ts')) {
       return module(`import { writable } from 'svelte/store'; export const detail = writable(null); export const now = writable(${Date.parse('2031-01-06T12:00:00Z')})`)
     }
+    // The keys of a thermostat have their own tests.
+    if (pathname.endsWith('/core/thermostat-connection.ts')) return module('export const connectThermostats = () => {}')
     if (!pathname.endsWith('.svelte')) return next(url, context)
     const source = /\/(Photo|EntryControls)\.svelte$/.test(pathname) ? '<i></i>'
       : readFileSync(fileURLToPath(url), 'utf8').replaceAll('import.meta.env.VITE_PANEL_CONTROLS', url.endsWith('?viewer') ? "'0'" : "'1'")
