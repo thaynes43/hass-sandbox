@@ -407,6 +407,10 @@ def test_save_edit_and_delete() -> None:
         refused(ctx, "rejected", **new | {"name": name})
     for creator in ("", "Anonymous", "Nobody", None, ["Ada"]):
         refused(ctx, "rejected", **new | {"creator": creator})
+    # Who made an item already is known, also when the app no longer offers the name: the AI's artwork, somebody who left.
+    refused(ctx, "rejected", **new | {"creator": "AI"})
+    ctx.library.append(saved("ai", "Drawn", frame="DRAWN".ljust(132), creator="AI", category="art"))
+    assert sent(ctx, **new | {"creator": "AI"})[1]["creator"] == "AI"
     chosen = item(ctx)["item"]
     change = {"op": "edit", "item": chosen, "frame": None, "name": "First", "creator": "Someone", "rating": 5}
     assert sent(ctx, **change) == ("update_frame", {"frame_id": "id-one", "name": "First", "rating": 5})

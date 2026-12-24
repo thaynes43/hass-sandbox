@@ -546,8 +546,9 @@ def _name(value: object, items: list[_Item], own: str = "") -> str:
     return name
 
 
-def _maker(value: object, published: Mapping[str, Any]) -> str:
-    if not isinstance(value, str) or value not in _creators(published):
+def _maker(value: object, published: Mapping[str, Any], items: list[_Item]) -> str:
+    """One of the people, or whoever made an item already: a copy of the AI's artwork is still the AI's."""
+    if not isinstance(value, str) or value not in [*_creators(published), *(item.by for item in items)]:
         raise ValueError("rejected")
     return value
 
@@ -723,7 +724,7 @@ def _write(ctx: CardContext, op: str, body: Mapping[str, Any], live: _Live | Non
         if category not in ("message", "art") or rating is None:
             raise ValueError("rejected")
         items = _library(published)
-        name, by = _name(body["name"], items), _maker(body["creator"], published)
+        name, by = _name(body["name"], items), _maker(body["creator"], published, items)
         # The app would rename the item that already holds these cells.
         if any(item.frame == frame for item in items):
             raise ValueError("conflict")
@@ -737,7 +738,7 @@ def _write(ctx: CardContext, op: str, body: Mapping[str, Any], live: _Live | Non
             raise ValueError("rejected")
         changes: dict[str, Any] = {"frame_id": item.id, "name": _name(body["name"], items, item.id), "rating": rating}
         if body["creator"] != item.by:
-            changes["creator"] = _maker(body["creator"], published)
+            changes["creator"] = _maker(body["creator"], published, items)
         if body["frame"] is not None:
             # Its live values are written into the text it was made from, which would win over these cells.
             if item.live and live is None:
