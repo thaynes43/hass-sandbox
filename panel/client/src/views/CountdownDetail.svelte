@@ -201,6 +201,7 @@
   .stage :global(.deck-slide > *) { grid-area: 1 / 1; }
   /* The arrows stand under a finger that taps on through the list: only the words beside them grow, and only downwards. */
   .stage :global(.deck-bar) { align-items: start; gap: 8px; min-height: 56px; }
+  .stage :global(.deck-step) { margin-top: 8px; }
   .stage .grow > span { display: block; }
 
   .thumb {
