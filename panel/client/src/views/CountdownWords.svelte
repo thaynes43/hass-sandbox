@@ -5,25 +5,13 @@
   // It fills a box that is a size container, on Home and in the sheet alike.
   let { row }: { row: Pick<Countdown, 'title' | 'subtitle' | 'text' | 'style'> } = $props()
   const { title, subtitle, text, style } = $derived(row)
-  let words = $state.raw<globalThis.HTMLElement>()
-
-  // Too many lines for the card get smaller letters, so that none is lost.
-  $effect(() => {
-    if (!words) return
-    const root = words, block = root.firstElementChild as globalThis.HTMLElement
-    const observer = new globalThis.ResizeObserver(() => {
-      let fit = 1
-      do root.style.setProperty('--fit', String(fit))
-      while (block.offsetTop + block.offsetHeight > root.clientHeight && (fit -= .05) > .3)
-    })
-    observer.observe(root)
-    observer.observe(block)
-    return () => observer.disconnect()
-  })
+  // Too many lines for the card get smaller letters. This is the largest size, in the units below, at which this many
+  // characters are whole, measured with everyday words. Up to 45 of them keep the largest size that can be saved, 40.
+  const most = $derived(((72e3 - 170 * (subtitle ?? '').length) / title.length) ** .5)
 </script>
 
-<span class="words" bind:this={words} style:--size={style?.size} style:--title-size={style?.titleSize} style:--y={style?.position}
-  style:--title-y={style?.titlePosition} style:--time={style?.color}>
+<span class="words" style:--size={style?.size} style:--title-size={style?.titleSize} style:--y={style?.position}
+  style:--title-y={style?.titlePosition} style:--time={style?.color} style:--most={most}>
   <span class="scene-title"><span>{title}</span><span class="scene-more">{subtitle}</span></span>
   <span class="scene-left" class:glow={style?.shadow ?? true} class:due={/^\s*now\s*$/i.test(text)}>{text}</span>
 </span>
@@ -46,14 +34,14 @@
     top: calc(14 * var(--px));
     translate: 0 clamp(-14 * var(--px) - .05em, var(--title-y) * 1cqh - 50% - 12 * var(--px), 100cqh - 100% - 14 * var(--px));
     padding-inline: calc(18 * var(--px));
-    font-size: calc(var(--fit, 1) * max(13px, var(--title-size, 24) * var(--px)));
+    font-size: min(max(13px, var(--title-size, 24) * var(--px)), var(--most) * var(--px));
     font-weight: 800;
     line-height: 1.2;
     letter-spacing: calc(2 * var(--px));
     text-shadow: 2px 2px 8px #000c;
   }
   .scene-title > span { display: block; }
-  .scene-title > .scene-more { margin-top: calc(4 * var(--px)); font-size: calc(var(--fit, 1) * max(12px, 16 * var(--px))); font-weight: 600; text-transform: none; letter-spacing: normal; opacity: .85; }
+  .scene-title > .scene-more { margin-top: calc(4 * var(--px)); font-size: max(12px, 16 * var(--px)); font-weight: 600; text-transform: none; letter-spacing: normal; opacity: .85; }
   .scene-left {
     /* The same for the time. Low on the card its figures stay clear of the dots. */
     translate: 0 clamp(0px, var(--y, 70) * 1cqh - 50%, 100cqh - 100% - 12px + .15em);

@@ -378,7 +378,7 @@ test('without a saved style the card keeps its own sizes and colour, whatever th
   }
   assert.ok(themes.has('--ink') && themes.has('--title'))
   const own = [...readFileSync(new URL('../src/views/CountdownWords.svelte', import.meta.url), 'utf8').matchAll(/style:(--[\w-]+)=/g)].map(([, name]) => name)
-  assert.equal(own.length, 5)
+  assert.equal(own.length, 6)
   assert.deepEqual(own.filter(name => themes.has(name)), [])
 })
 
@@ -395,7 +395,7 @@ test('the card sets each title and time where the household put them, at their s
   assert.match(plain, />Trip</)
   assert.match(plain, /class="scene-left[^"]*glow[^"]*">3D</)
   assert.match(styled, new RegExp(`data-src="./assets/art/${ART}"`))
-  assert.match(styled, /style="--size: 64; --title-size: 22; --y: 80; --title-y: 0; --time: #4dd0e1;"/)
+  assert.match(styled, /style="--size: 64; --title-size: 22; --y: 80; --title-y: 0; --time: #4dd0e1; --most: [\d.]+;"/)
   assert.match(styled, /class="scene-more[^"]*">\s*Bring cake\s*</)
   assert.doesNotMatch(styled, /glow/)
   assert.match(await card([{ ...LIST[0], text: 'NOW' }]), /class="scene-left[^"]*due[^"]*">NOW</)

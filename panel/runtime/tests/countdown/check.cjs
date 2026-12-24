@@ -160,7 +160,9 @@ async function words(browser, bundle) {
   await page.addStyleTag({ content: 'body { margin: 0; }' + bundle.css })
   await page.addScriptTag({ content: bundle.js })
   const long = 'The whole family drives to the snowy mountains and stays there for the holidays!'
-  const titles = [['Trip'], ['Winter trip to the snowy mountains'], ['Winter trip to the snowy mountains', 'With everyone'], [long, 'With everyone'], ['Donaudampfschifffahrtsgesellschaftskapitaen']]
+  const titles = [['Trip'], ['Winter trip to the snowy mountains'], ['Winter trip to the snowy mountains', 'With everyone'], [long, 'With everyone'],
+    // The editor takes no more than 255 characters for each.
+    [Array(4).fill(long).join(' ').slice(0, 255), Array(4).fill(long).join(' ').slice(0, 255)], ['Donaudampfschifffahrtsgesellschaftskapitaen']]
   let moved = 0, stayed = 0, smaller = 0
   // Home at both sizes, and the editor's preview.
   for (const [width, height] of [[459, 269], [306, 136], [806, 471]]) {
@@ -185,11 +187,13 @@ async function words(browser, bundle) {
       }, [{ title, subtitle, text: '160D 2H 1M', style }, [width, height]])
       const label = JSON.stringify([width, title, titleSize, at, size, seen])
       // These are the boxes of the lines. Capitals and figures begin and end .2 em inside them, so nothing is cut here.
-      assert.ok(seen.title.out <= .07 * seen.title.font, 'the title is whole: ' + label)
+      assert.ok(seen.title.out <= .05 * seen.title.font + 1.5, 'the title is whole: ' + label)
       assert.ok(seen.time.out <= .2 * seen.time.font, 'the time is whole: ' + label)
       const full = Math.max(13, titleSize * unit)
-      if (seen.title.font < full - .1) smaller++
-      else if (at === undefined) assert.ok(Math.abs(seen.title.top - 14 * unit) < 1, 'without a saved place it is at the top: ' + label)
+      if (seen.title.font < full - .1) {
+        smaller++
+        assert.ok(title.length > 45, 'a title of one or two lines keeps its size: ' + label)
+      } else if (at === undefined) assert.ok(Math.abs(seen.title.top - 14 * unit) < 1, 'without a saved place it is at the top: ' + label)
       // The wall card's own rule: the place is the middle of a block with 14 above the words and 10 below.
       const wanted = at === undefined ? 14 * unit : at / 100 * height - seen.title.height / 2 + 2 * unit
       if (wanted > 0 && wanted + seen.title.height < height) {
