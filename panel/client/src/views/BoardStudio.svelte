@@ -217,24 +217,19 @@
       {:else if draft}
         <BoardFrame frame={draft} />
       {:else if tab === 'library' && !picked}
-        <div class="empty-preview">
-          <h2>Choose a saved message or artwork</h2>
-          <p class="muted">Select an item in the library to preview it here, choose its time, and send it to the board.</p>
-        </div>
+        <p class="muted">Choose a saved message or artwork</p>
       {:else}
         <p class="muted">{tab === 'ai' && read.art ? 'That picture could not be drawn. Try other words.' : 'Nothing to preview'}</p>
       {/if}
     </div>
     {#if saved}<p class="muted">{saved.note}</p>{/if}
-    <div class="stack timing" data-testid="board-timing">
-      <div class="choices durations" role="group" aria-label="Time on the board">
-        {#each lengths as value (value)}
-          <button type="button" class="chip" aria-pressed={minutes === value} onclick={() => time = value + ''}>{value < 60 ? value + ' min' : value / 60 + ' h'}</button>
-        {/each}
-        <span class="custom-time"><input class="time" type="text" inputmode="numeric" maxlength="4" aria-label="Minutes on the board" bind:value={time} /> min</span>
-      </div>
+    <div class="choices" role="group" aria-label="Time on the board" data-testid="board-timing">
+      {#each lengths as value (value)}
+        <button type="button" class="chip" aria-pressed={minutes === value} onclick={() => time = value + ''}>{value < 60 ? value + ' min' : value / 60 + ' h'}</button>
+      {/each}
+      <label class="choices"><input class="time" type="text" inputmode="numeric" maxlength="4" aria-label="Minutes on the board" bind:value={time} /> min</label>
       {#if !saved}
-        <button type="button" class="chip stay" role="switch" aria-checked={stay} onclick={() => stay = !stay}>Then stay until replaced</button>
+        <button type="button" class="chip" role="switch" aria-checked={stay} onclick={() => stay = !stay}>Then stay until replaced</button>
       {/if}
     </div>
     {#if !minutes}<p class="fail" role="status">Use 1 to 1440 minutes</p>{/if}
@@ -290,7 +285,7 @@
         {#if layout.over}<p class="fail" role="status">Lines that do not fit: {layout.over}</p>{/if}
         {#if layout.missing.length}<p class="warn" role="status">Not on the board, left blank: {layout.missing.join(' ')}</p>{/if}
         {#if live}
-          <span class="custom-time">New values every <input class="time" type="text" inputmode="numeric" maxlength="2" aria-label="Minutes between new values" value={every} onchange={pace} /> min <span class="muted">Empty: only when it is sent</span></span>
+          <label class="choices">New values every <input class="time" type="text" inputmode="numeric" maxlength="2" aria-label="Minutes between new values" value={every} onchange={pace} /> min <span class="muted">Empty: only when it is sent</span></label>
         {/if}
         {#if rows}
           <div class="keys rows" data-testid="board-readings">
@@ -333,23 +328,19 @@
   .studio > :global(.card) { overflow-y: auto; touch-action: pan-y; }
   .studio > :global(.card > *) { flex: none; }
   .studio :global(:is(input, select)), textarea { width: 100%; min-height: 48px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--control); background: var(--canvas); color: var(--ink); font: 400 17px/24px var(--font); }
-  .compose > .body { flex: 1 1 0; min-height: 120px; display: grid; place-items: center; container-type: size; }
+  .body { flex: 1 1 0; min-height: 120px; display: grid; place-items: center; container-type: size; }
   /* Fit the portrait tiles to the available preview height; controls keep their full touch size. */
-  .body > :global(.vb), .body > :global(.draw) { width: min(100%, 100cqh * 2.1346); }
-  .timing { gap: 8px; }
-  .custom-time { display: flex; align-items: center; gap: 8px; }
-  .custom-time > .time { width: 76px; }
-  .stay { align-self: flex-start; }
-  .empty-preview { max-width: 380px; display: grid; gap: 10px; text-align: center; }
+  .body > :global(:is(.vb, .draw)) { width: min(100%, 100cqh * 2.1346); }
+  input.time { width: 76px; }
   .choices > .grow { flex-basis: 200px; }
   .keys { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--key, 48px), 1fr)); gap: 4px; }
   .rows { --key: 136px; }
-  .rows > button { min-height: 52px; padding: 6px 12px; border-radius: var(--control); background: var(--high); font: 400 16px/20px var(--font); text-align: left; }
+  .rows > button { min-height: 52px; padding: 6px 12px; border-radius: var(--control); background: var(--high); font: 400 16px/20px var(--font); }
   .rows span { display: block; font-weight: 600; }
   .swatch { display: grid; grid-template: 1fr / 1fr; place-content: stretch; width: 48px; min-height: 48px; padding: 5px; border-radius: var(--control); }
   .swatch > span { width: 100%; height: 100%; margin: 0; transform: none; border-radius: 6px; }
   .swatch[aria-pressed='true'] { outline: 3px solid var(--primary); outline-offset: -3px; }
   textarea { resize: none; }
   .told { grid-column: 1 / -1; }
-  @media (max-width: 860px) { .studio { grid-template: auto / 1fr; overflow-y: auto; } .studio > :global(.card), .compose > .body { flex: none; overflow: visible; } .compose > .body { container-type: normal; } .body > :global(.vb), .body > :global(.draw) { width: 100%; } }
+  @media (max-width: 860px) { .studio { grid-template: auto / 1fr; overflow-y: auto; } .studio > :global(.card), .body { flex: none; overflow: visible; } .body { container-type: normal; } .body > :global(:is(.vb, .draw)) { width: 100%; } }
 </style>

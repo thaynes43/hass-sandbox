@@ -102,7 +102,7 @@ def test_the_picker_shows_the_groups_and_then_one_with_its_values() -> None:
     shed = pick(ctx, "Shed")
     # Its first key leads back and says where this is.
     assert shed == {"rows": [
-        ("", "‹ All", "Shed"), ("[Shed temperature]", "Shed temperature", "69°F"), ("[Shed Night Light]", "Shed Night Light", "N/A"), ("[Gate]", "Gate", "open"),
+        ("", "‹ All", "Shed"), ("[Shed temperature]", "Shed temperature", "69°F"), ("[Shed Night Light]", "Shed Night Light", "N/A"), ("[Gate]", "Gate", "Open"),
     ]}
     # Only what is listed was read, and no answer names a device of Home Assistant.
     assert ctx.peeked == [{SHED, GATE, "light.made_up_night"}]
@@ -390,7 +390,7 @@ async def test_a_control_display_reads_a_room_and_sends_its_value_and_a_viewer_g
         names = {reading.entity: reading for reading in board_readings.readings(r.config.policy) if reading.attribute is None}
         assert {LAMP, FAN} <= names.keys()
         lamp = names[LAMP].name
-        assert [f"[{lamp}]", lamp, r.ha.states[LAMP]] in rows[names[LAMP].group]
+        assert [f"[{lamp}]", lamp, r.ha.states[LAMP].capitalize()] in rows[names[LAMP].group]
         put = await post(r, epochs[FIRST], FIRST, **step(f"[{lamp}]"))
         assert put.json() == {"before": f"[{lamp}]", "after": "", "values": [[lamp, r.ha.states[LAMP]]]}
         for body in (step(""), step(f"[{lamp}]"), {"op": "read"}):

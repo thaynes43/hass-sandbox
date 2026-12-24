@@ -576,7 +576,8 @@ async def _pick(ctx: CardContext, house: tuple[Reading, ...], body: Mapping[str,
     states = await ctx.peek(frozenset(reading.entity for reading in rows))
     values = [(reading.name, value[1]) for reading in rows if (value := told(reading, states)) is not None]
     if key in groups:
-        return {"rows": [("", "‹ All", key), *((f"[{name}]", name, value) for name, value in values)]}
+        # Read like the labels beside them. The board has capitals only.
+        return {"rows": [("", "‹ All", key), *((f"[{name}]", name, value[:1].upper() + value[1:]) for name, value in values)]}
     # A device on two cards is one reading.
     if not values:
         raise ValueError("unavailable")

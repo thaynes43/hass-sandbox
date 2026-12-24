@@ -95,7 +95,6 @@ test('feedback takes space only when there is something to report', () => {
 test('the empty library preview explains how to choose and send an item', () => {
   const html = draw('library')
   assert.match(html, /Choose a saved message or artwork/)
-  assert.match(html, /Select an item in the library to preview it here/)
   assert.match(button(html, 'Send to board') ?? '', / disabled/)
 })
 
