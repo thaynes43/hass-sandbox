@@ -97,7 +97,7 @@
 {/snippet}
 
 {#if !week}
-  <CalendarBrowser {session} {now} start={day} exit={showWeek} />
+  <CalendarBrowser {session} {now} start={day} {forecast} exit={showWeek} />
 {:else if opened}
   <CalendarEvent entry={entries.find((entry) => entry.key === opened?.key)} {now} {back} />
 {:else}
