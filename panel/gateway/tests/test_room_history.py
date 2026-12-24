@@ -219,6 +219,17 @@ async def test_home_answers_for_its_cards_of_devices_and_for_no_other() -> None:
 
 
 @async_test
+async def test_a_bar_has_words_where_its_sheet_has_room_for_them() -> None:
+    lock = PRIVATE[0]
+    async with Rooms(home={lock: "locks"}) as h:
+        # A sixth of the day is enough for "Locked" in the lock's own sheet, not where locks stand side by side.
+        h.reader.rows[lock] = [state(-900, "unlocked"), state(DAY * 5 // 6, "locked")]
+        for view, words in ((ROOM, ["Locked", "Unlocked"]), ("home", ["", "Unlocked"])):
+            body = (await h.ask(await h.open(view=view), item_key(view, lock), "24")).json()
+            assert sorted(word for _, _, _, word, _ in body["bars"]) == [word for word in words if view == ROOM or word]
+
+
+@async_test
 async def test_a_kept_timeline_ends_when_the_device_changes() -> None:
     async with Rooms() as h:
         h.reader.rows[WASHER] = [state(0, "running")]

@@ -11,6 +11,9 @@ from typing import Any
 import pytest
 
 from panel_gateway.history_view import (
+    ACROSS,
+    ALONE,
+    BESIDE,
     LOOKS,
     Day,
     ago,
@@ -135,6 +138,14 @@ def test_each_word_has_a_look_and_only_one_that_says_it_all_is_summed_up() -> No
     assert (still["note"], still["rows"]) == ("Changed 3 days ago", [])
     away = drawn(Day(START, runs=[(0, None)]), row("light"))
     assert away["bars"] == [(0, 100, LOOKS["na"][0], "Unavailable", "var(--ink)")]
+
+
+def test_a_word_that_does_not_fit_its_part_of_the_bar_is_left_out() -> None:
+    # "Partly cloudy" has 13 letters and needs one more: 15 % of a sheet, 31 % of a device's sheet, 43 % side by side.
+    for letters, begin, fits in ((ACROSS, 0.86, False), (ACROSS, 0.85, True), (ALONE, 0.7, False), (ALONE, 0.69, True), (BESIDE, 0.58, False), (BESIDE, 0.57, True)):
+        day = Day(START, runs=[(0, "sunny"), (begin * DAY, "partlycloudy")])
+        found = picture(day, lambda state: said(row("weather"), state), "", NOW, changed=None, from_zero=False, plain=False, letters=letters)
+        assert [bar[3] for bar in found["bars"]] == ["Sunny", "Partly cloudy" if fits else ""], (letters, begin)
 
 
 def test_an_older_reading_still_ends_now() -> None:
