@@ -786,18 +786,37 @@ async function checkFailedSheet({ origin, page, id, home }) {
     await forecast(loaded)
   }
 
-  // No answer at all, neither a file nor a fault. The words come after ten seconds. The question for the version
-  // hangs as well. It is given up after ten seconds and asked again five seconds later.
-  await startWithFrame()
+  // No answer at all, neither a file nor a fault. The words come after ten seconds.
+  let held = []
   const hang = () => {}
-  await page.route('**/version.json', hang)
-  await page.route(scripts, hang)
-  await id('group-weather').tap()
-  await delay(8000)
-  assert.equal(await page.locator('.lost').count(), 0)
-  await own.waitFor({ timeout: 4000 })
+  const hold = route => held ? void held.push(route) : route.continue()
+  const wait = async () => {
+    await startWithFrame()
+    held = []
+    await page.route('**/version.json', hang)
+    await page.route(scripts, hold)
+    await id('group-weather').tap()
+    await delay(8000)
+    assert.equal(await page.locator('.lost').count(), 0)
+    await own.waitFor({ timeout: 4000 })
+  }
+  // A file that comes after all opens the sheet, and nothing is wrong with the page.
+  let loads = 0
+  await wait()
+  page.on('load', () => { loads += 1 })
+  const late = held
+  held = null
+  await Promise.all(late.map(route => route.continue()))
+  await forecast()
+  await delay(3000)
+  assert.equal(loads, 0)
+  await Promise.all([page.unroute(scripts, hold), page.unroute('**/version.json', hang)])
+
+  // One that never comes needs a new page. The question for the version hangs as well. It is given up after ten
+  // seconds and asked again five seconds later.
+  await wait()
   await delay(1000)
-  await page.unroute(scripts, hang)
+  held = null
   await page.unroute('**/version.json', hang)
   await page.waitForEvent('load', { timeout: 18_000 })
   await forecast()
