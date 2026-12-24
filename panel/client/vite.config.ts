@@ -305,15 +305,17 @@ function browserRuntime(): Plugin {
   }
 }
 
-// Short, deterministic scope classes for the client. Assign in filename
-// order so parallel compilation cannot change output or create collisions.
+// Short, deterministic scope classes for the client, `_a` to `_Z` and then `_aa`. They stand some 2,800
+// times in the build. Assign in filename order so parallel compilation cannot change output or create
+// collisions. Only a component with styles of its own needs one.
 export function componentScope(): NonNullable<CompileOptions['cssHash']> {
+  const letters = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'
   const components = readdirSync(join(root, 'src'), { recursive: true, encoding: 'utf8' })
-    .filter(file => file.endsWith('.svelte'))
+    .filter(file => file.endsWith('.svelte') && readFileSync(join(root, 'src', file), 'utf8').includes('<style'))
     .map(file => 'src/' + file.replaceAll('\\', '/')).sort()
   return ({ filename, hash, css }) => {
     const index = filename ? components.indexOf(filename) : -1
-    return index < 0 ? `svelte-${hash(filename ?? css)}` : `_s${index.toString(36)}`
+    return index < 0 ? `svelte-${hash(filename ?? css)}` : `_${letters[Math.floor(index / 52) - 1] ?? ''}${letters[index % 52]}`
   }
 }
 

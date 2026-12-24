@@ -216,7 +216,7 @@ test('scoped styles match the compiled component and cannot collide across lazy 
   const cssHash = componentScope()
   const render = (filename: string) => {
     const { js, css } = compile(source, { filename, cssHash })
-    const name = css?.code.match(/p\.(_s[0-9a-z]+)\s*\{/)?.[1]
+    const name = css?.code.match(/p\.(_[a-zA-Z]{1,2})\s*\{/)?.[1]
     assert.ok(name)
     assert.ok(js.code.includes(name))
     return name
@@ -225,4 +225,11 @@ test('scoped styles match the compiled component and cannot collide across lazy 
   const school = render('src/views/SchoolDetail.svelte')
   assert.notEqual(room, school)
   assert.equal(render('src/views/Room.svelte'), room)
+  // Each component with styles has a name of its own, and nobody writes a class like it by hand.
+  const views = readdirSync(join(import.meta.dirname, '..', 'src'), { recursive: true, encoding: 'utf8' }).filter(file => /\.(svelte|css)$/.test(file))
+    .map(file => ({ file: `src/${file}`, code: readFileSync(join(import.meta.dirname, '..', 'src', file), 'utf8') }))
+  const styled = views.filter(({ file, code }) => file.endsWith('.svelte') && code.includes('<style'))
+  assert.ok(styled.length > 52)
+  assert.equal(new Set(styled.map(({ file }) => render(file))).size, styled.length)
+  for (const { file, code } of views) assert.doesNotMatch(code, /(?:\.|class:|class="(?:[^"]* )?)_[a-zA-Z]{1,2}(?![\w-])/, file)
 })
