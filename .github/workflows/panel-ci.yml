@@ -8,6 +8,9 @@ on:
     paths:
       - "panel/**"
       - "appdaemon/apps/countdown_app/countdown_app.py"
+      # The Board's live values: the panel's tests run them through the controller's own code.
+      - "appdaemon/apps/vestaboard_apps/_shared/template_resolver.py"
+      - "appdaemon/providers/vestaboard/character_encoding.py"
       - ".github/workflows/panel-ci.yml"
   merge_group:
     types: [checks_requested]
@@ -37,7 +40,8 @@ jobs:
         run: |
           set -euo pipefail
           publisher=appdaemon/apps/countdown_app/countdown_app.py
-          paths=(panel/ .github/workflows/panel-ci.yml "$publisher")
+          board=(appdaemon/apps/vestaboard_apps/_shared/template_resolver.py appdaemon/providers/vestaboard/character_encoding.py)
+          paths=(panel/ .github/workflows/panel-ci.yml "$publisher" "${board[@]}")
           case "$EVENT_NAME" in
             pull_request)
               : "${BASE_REF:?Missing pull request base ref}"

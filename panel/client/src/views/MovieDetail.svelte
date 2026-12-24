@@ -279,7 +279,7 @@
           {/if}
         {:else}
           <p class="muted" role="status">
-            {chosen.reported ? 'This title is no longer listed.' : 'This list is not reported right now.'}
+            {chosen.reported ? 'This is no longer reported.' : 'This list is not reported right now.'}
           </p>
         {/if}
       </section>

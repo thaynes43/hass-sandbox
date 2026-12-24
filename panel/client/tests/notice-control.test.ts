@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { compile } from 'svelte/compiler'
-import { noticeControl, OFF, parseNoticeState, type ControlView, type Live } from '../src/core/notice-control.ts'
+import { noticeControl, OFF, type ControlView, type Live } from '../src/core/notice-control.ts'
 import { faultText } from '../src/core/notice-tile.ts'
 
 const TOKEN = 'a'.repeat(32)
@@ -39,13 +39,17 @@ async function opened(paused = false) {
   return d
 }
 
-test('only a well-formed answer is a state', () => {
-  const notice = { token: TOKEN, text: 'Sample one', dismissible: true }
-  assert.deepEqual(parseNoticeState({ paused: true, notice }), { paused: true, notice })
-  assert.deepEqual(parseNoticeState({ paused: false, notice: null }), { paused: false, notice: null })
-  for (const raw of [null, [], 'ok', {}, { paused: 'true', notice }, { paused: true }, { paused: true, notice: [] },
-    { paused: true, notice: { ...notice, token: 'id-1' } }, { paused: true, notice: { ...notice, text: '' } },
-    { paused: true, notice: { ...notice, dismissible: 1 } }]) assert.equal(parseNoticeState(raw), null, JSON.stringify(raw))
+test('an answer that is no state is not known to have worked', async () => {
+  for (const raw of [null, [], 'ok', {}, { paused: 'true', notice: null }, { notice: null }]) {
+    const views: ControlView[] = []
+    let answer: unknown = { paused: false, notice: null }
+    const control = noticeControl(async () => answer, (view) => views.push(view))
+    await control.open()
+    answer = raw
+    await control.setPaused(true)
+    assert.equal(views.at(-1)?.note, faultText(new Error('unconfirmed')), JSON.stringify(raw))
+    await assert.rejects(noticeControl(async () => raw, () => {}).open(), /unconfirmed/)
+  }
 })
 
 test('every failure has plain words and an unknown one never shows its detail', () => {

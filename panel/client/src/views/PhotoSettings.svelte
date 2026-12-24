@@ -116,7 +116,7 @@
       if (!model) show(false)
       failed = true
       notice = error instanceof Error && !(error instanceof TypeError) && !(error instanceof SyntaxError)
-        ? error.message : 'Could not reach photo settings. Reload to check the frame.'
+        ? error.message : 'Photo settings are unavailable. Reload to check the frame.'
     } finally {
       pending = false
     }

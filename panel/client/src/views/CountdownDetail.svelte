@@ -87,7 +87,7 @@
 {#if !managing}
 <div class="page scroll" data-testid="countdown-detail" bind:this={root}>
   {#each faces as face (face.sheet.entry.key)}
-    {@const { entry, reading, rows, active, count, missed } = face.sheet}
+    {@const { entry, reading, rows, active, count } = face.sheet}
     {@const { shown, live } = face}
     {#if rows.length === 0}
       <FactCard {entry} {now} {reading} />
@@ -152,9 +152,6 @@
               <span class="left" class:warn={row.now}>{row.text}</span>
             </button>
           {/each}
-          {#if missed}
-            <p class="muted all">{missed}</p>
-          {/if}
         </div>
       </article>
     {/if}

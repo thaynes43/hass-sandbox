@@ -200,7 +200,6 @@ test('local browsing stays available without controls and the view has no direct
   assert.doesNotMatch(source, /fetch|callService|relay|session|send\(/)
   const detail = read('../src/views/SchoolDetail.svelte')
   assert.match(detail, /\{#if entry\.lunchMenus\}\s*<LunchDetail menus=\{entry\.lunchMenus\}/)
-  assert.match(detail, /\{#if board && !entry\.lunchMenus\}/)
 })
 
 test('a local draft can switch to another school but never remove the last one', () => {

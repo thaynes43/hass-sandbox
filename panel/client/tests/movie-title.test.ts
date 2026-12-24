@@ -92,12 +92,12 @@ test('the facts read as the Home Assistant card words them', () => {
     ['$950 box office', '$999M box office', '$1.0B box office', '$2.3B box office'])
 })
 
-test('a missing or malformed fact is left out, and nothing is invented for it', () => {
+// A malformed fact never leaves the gateway: its test_home_wire.py and test_movie_rows.py hold that contract.
+test('a missing fact is left out, and nothing is invented for it', () => {
   const none = { ratings: [], lines: [], tagline: '', showing: false }
   const bare = { year: '', runtime: '' }
   assert.deepEqual(titleFacts(row('Harbor', bare)), none)
-  const bad = { released: '2031-02-30', tmdb: '74', imdb: 'high', critics: '101', audience: '0', revenue: '-5', showing: 'true' }
-  assert.deepEqual(titleFacts(row('Harbor', { ...bare, details: bad })), none)
+  assert.deepEqual(titleFacts(row('Harbor', { ...bare, details: {} })), none)
 })
 
 const view = readFileSync(new URL('../src/views/MovieDetail.svelte', import.meta.url), 'utf8')
@@ -152,7 +152,7 @@ test('the open title shows its poster, facts and Back above the shelves, with on
 test('Back stays when the open title or its list goes away, and no old fact is left behind', async () => {
   const pick = pickOf(row('Harbor', { details: FACTS }))
   for (const [entries, said] of [
-    [[sensor([row('Tide')])], 'This title is no longer listed.'],
+    [[sensor([row('Tide')])], 'This is no longer reported.'],
     [[sensor([row('Harbor')], 'error')], 'This list is not reported right now.'],
     [[], 'This list is not reported right now.'],
   ] as const) {

@@ -167,7 +167,7 @@ test('fewer than four events are all listed, and an empty week or a lost calenda
     const week = weekAgenda(none, MONDAY)
     assert.equal(week.days.length, 7)
     assert.equal(week.events, 0)
-    assert.equal(week.summary, 'No events reported for these seven days')
+    assert.equal(week.summary, 'No events reported')
     assert.equal(week.caution, '1 calendar is unavailable, so its events are not shown')
     assert.deepEqual(week.empty.map(({ key }) => key), ['a'])
     assert.deepEqual(week.others.map(({ key }) => key), ['b'])

@@ -2,7 +2,7 @@
   import { untrack } from 'svelte'
   import type { Keys } from '../core/first-read.ts'
   import {
-    lunchChoice, lunchMonth, lunchMonthLabel, lunchWeek, STATUS_LABEL, type LunchAccess, type LunchIntent,
+    lunchChoice, lunchMonth, lunchMonthLabel, lunchWeek, type LunchAccess, type LunchIntent,
   } from '../core/school-view.ts'
   import type { LunchDay, LunchMenus } from '../core/view-model.ts'
   import FirstRead from './FirstRead.svelte'
@@ -233,7 +233,7 @@
       <div class="lunch-line" role="row" data-status={row.status}>
         <div role="rowheader">
           {row.title}
-          {#if row.status === 'stale'}<span class="school-flag" data-status="stale">{STATUS_LABEL.stale}</span>{/if}
+          {#if row.status === 'stale'}<span class="school-flag" data-status="stale">Stale</span>{/if}
         </div>
         {#each row.cells as cell (cell.date)}
           <div role="cell" data-date={cell.date} data-label="{cell.weekday} {cell.monthDay}" data-target={cell.target || undefined}>
@@ -295,7 +295,7 @@
     <div class="school-row" data-status={school.status}>
       <p class="school-title">
         <span>{school.title}</span>
-        {#if school.status === 'stale'}<span class="school-flag" data-status="stale">{STATUS_LABEL.stale}</span>{/if}
+        {#if school.status === 'stale'}<span class="school-flag" data-status="stale">Stale</span>{/if}
       </p>
       <div class="school-text">{@render menu(month.shown.day, school.status)}</div>
     </div>

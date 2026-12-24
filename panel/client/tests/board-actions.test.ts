@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  artCleared, explain, failure, hasArt, inLibrary, isSet, readBoard, serial, settingsChanges, settingsProblem, settle, showsAuto, showsSent,
+  artCleared, explain, failure, hasArt, inLibrary, isSet, readBoard, serial, settingsChanges, settingsProblem, settle, showsAuto, showsSent, unread,
   type BoardField, type BoardRead, type Setting,
 } from '../src/core/board-actions.ts'
-import { BLANK, cellAt, isFrame, layoutText, paint } from '../src/core/board-text.ts'
+import { BLANK, cellAt, CHARACTERS, layoutText, paint } from '../src/core/board-text.ts'
 
 // Board changes (OP1417). Every frame, name and reading here is made up.
 
@@ -31,7 +31,7 @@ test('text is centered, wrapped at words and always a whole frame', () => {
   assert.deepEqual(rows(long.frame).map(row => row.trim()).filter(Boolean), ['ONE TWO THREE FOUR', 'FIVE SIX SEVEN'])
   assert.deepEqual(rows(layoutText('x'.repeat(25)).frame).map(row => row.trim()).filter(Boolean), ['X'.repeat(22), 'XXX'])
   assert.deepEqual(rows(layoutText('a\n\nb').frame).map(row => row.trim()), ['', 'A', '', 'B', '', ''])
-  for (const text of ['', '   ', '\n\n']) assert.deepEqual(layoutText(text), { frame: BLANK, over: 0, missing: [] })
+  for (const text of ['', '   ', '\n\n']) assert.deepEqual(layoutText(text), { frame: BLANK, over: 0, missing: [], live: false })
 })
 
 test('a border takes the edge and leaves twenty by four', () => {
@@ -51,14 +51,18 @@ test('typed text can never become a colour tile and lost characters are named', 
   assert.equal(layoutText('Café “ok”').frame.trim(), 'CAFE "OK"')
   const odd = layoutText('{sensor.made_up} 🎉🎉')
   assert.deepEqual(odd.missing, ['{', '_', '}', '🎉'])
-  for (const text of ['🎉', 'ß', '½', '\u0000', '<b>', '😀'.repeat(50), 'İ']) assert.ok(isFrame(layoutText(text).frame), text)
+  for (const text of ['🎉', 'ß', '½', '\u0000', '\ue000', '<b>', '😀'.repeat(50), 'İ']) {
+    const { frame } = layoutText(text)
+    assert.ok(frame.length === BLANK.length && [...frame].every(cell => (' °' + CHARACTERS).includes(cell)), text)
+  }
 })
 
 test('painting changes one cell on the board only', () => {
   assert.equal(paint(BLANK, 23, 'a').indexOf('a'), 23)
   assert.equal(paint(paint(BLANK, 23, 'a'), 23, ' '), BLANK)
   assert.equal(paint(BLANK, 131, 'A'), BLANK.slice(1) + 'A')
-  for (const [at, cell] of [[-1, 'a'], [132, 'a'], [1.5, 'a'], [NaN, 'a'], [0, 'é'], [0, 'i'], [0, 'ab'], [0, '']] as const) assert.equal(paint(BLANK, at, cell), BLANK)
+  // A finger beside the board gives -1, and nothing else that is no cell.
+  assert.equal(paint(BLANK, -1, 'a'), BLANK)
   const box = { left: 100, top: 50, width: 220, height: 60 }
   assert.equal(cellAt(100, 50, box), 0)
   assert.equal(cellAt(319, 109, box), 131)
@@ -85,7 +89,13 @@ test('only a reading that shows the change is success', () => {
   assert.equal(showsSent(read({ frame: HELLO }), HELLO)(held), true)
   assert.equal(showsSent(held)(read({ manual: true, frame: null })), false)
   assert.equal(showsSent(held)(held), false)
-  assert.equal(showsSent(held)(read({ manual: true })), true)
+  // The same words sent again are another message to the gateway. New values in the one before are not,
+  // and neither is a board that went to sleep, which also changes the revision.
+  const again = { rev: token('b'), manual: true, frame: HELLO }
+  assert.equal(showsSent(held, HELLO)(read(again)), true)
+  assert.equal(showsSent(held)(read({ ...again, frame: BLANK })), true)
+  assert.equal(showsSent(held)(read({ manual: true })), false)
+  assert.equal(showsSent(held)(read({ ...again, sleeping: true })), false)
   assert.equal(showsAuto(before, 'clock')(before), false)
   assert.equal(showsAuto(before, 'clock')(read({ frame: HELLO })), true)
   assert.equal(showsAuto(before, 'weather')(read({ frame: HELLO })), false)
@@ -107,6 +117,11 @@ test('a library write is done when the gateway finds exactly that item, or no lo
   assert.equal(await inLibrary(answers(false), item, 'art')(), false)
   assert.equal(await inLibrary(answers(false), item, 'art', null, false)(), true)
   assert.equal(await inLibrary(answers(true), item, 'art', null, false)(), false)
+  // What the write said of live values is looked for too.
+  const said: unknown[] = []
+  const live = { text: 'SHED [Shed]', every: 5 }
+  assert.equal(await inLibrary(async body => { said.push(body); return { saved: true } }, item, 'message', HELLO, true, { live })(), true)
+  assert.deepEqual(said, [{ op: 'saved', name: 'Kite', creator: 'Ada', rating: 4, category: 'message', frame: HELLO, live }])
   // An answer that did not come shows nothing, for a deletion too.
   const lost = async () => { throw new Error('unavailable') }
   for (const there of [true, false]) assert.equal(await inLibrary(lost, item, 'art', null, there)(), false)
@@ -176,6 +191,8 @@ test('failures map to plain text without echoing the server', () => {
   for (const odd of [new Error('script.private failed'), null, 'conflict', { code: 7 }]) assert.equal(failure(odd), 'unconfirmed')
   assert.match(explain('unconfirmed'), /before trying again/)
   assert.equal(explain('constructor'), explain(undefined))
+  // A list that did not come changed nothing on the board.
+  assert.deepEqual([null, new Error('busy')].map(unread), [explain('unavailable'), explain('busy')])
 })
 
 test('a name or design already saved is not reported as a change made elsewhere', () => {

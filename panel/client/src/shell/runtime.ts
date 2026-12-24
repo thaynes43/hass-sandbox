@@ -181,8 +181,8 @@ session.state.subscribe((state) => {
   if (state.denied && detail.get() !== null) detail.set(null)
   if (state.denied) assistant.set(null)
   if (sheet && state.phase === 'live') {
-    // Whoever has opened another one meanwhile keeps that.
-    if (!detail.get()) detail.set(sheet)
+    // Whoever has opened the picker or Arrange meanwhile keeps that. So does who has gone elsewhere (dismissLayers).
+    if (!detail.get() && !themeOpen.get() && !arrange.get().on) detail.set(sheet)
     sheet = null
   }
 })
@@ -246,8 +246,7 @@ function updateClock(): void {
   const sheet = route.get().kind === 'home' && !themeOpen.get() && detail.get()?.group
   // Someone can only stop a pending repair in time if its countdown is true to the second.
   const counting = next.entries.some(isCountingDown) || sheet === 'board' ||
-    (sheet === 'health' && next.byGroup.health?.some(({ healthReport }) =>
-      (healthReport as { repair?: { due?: unknown } } | undefined)?.repair?.due)) || false
+    (sheet === 'health' && next.byGroup.health?.some(({ healthReport }) => healthReport?.repair?.due)) || false
   // The legacy health card checks for expiry every 15 seconds. Share the
   // movie boundary even on a quiet Home or while inspecting Health.
   const glance = route.get().kind === 'home' && !themeOpen.get() && (
