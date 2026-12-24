@@ -108,28 +108,13 @@
 </div>
 
 <style>
+  /* The one lying down with a handle, which a sheet has too. What only a room draws, upright or filled, is in room.css. */
   .slide { position: relative; flex: 1 0 auto; height: 64px; overflow: hidden; border-radius: 18px; background: var(--track, var(--high)); }
-  .upright { flex: none; width: 128px; height: auto; min-height: 320px; border-radius: 30px; }
   i { position: absolute; inset: 0 auto 0 0; width: calc(var(--at) * 100%); background: var(--fill, var(--primary)); }
-  .upright > i { inset: auto 0 0; width: auto; height: calc(var(--at) * 100%); }
-  /* The bright edge is where the finger goes. A reading without a control has none. On the theme's own color
-   * it is that color's ink; a lamp's or a window's track gives its own (DeviceDetail). */
-  .slide:where(:not(.mark):has(input)) > i::after {
-    content: ''; position: absolute; background: var(--grip, color-mix(in srgb, var(--on-primary) 85%, transparent)); border-radius: 3px;
-    inset: 25% 7px 25% auto; width: 5px;
-  }
-  .upright.fill > i::after { inset: 9px 34% auto; width: auto; height: 5px; }
-  .upright.shade > i { inset: 0 0 auto; height: calc((1 - var(--at)) * 100%); min-height: 12px; }
-  .upright.shade > i::after { inset: auto 34% 3px; width: auto; height: 5px; }
   .mark > i { inset: 6px auto 6px calc(8px + var(--at) * (100% - 16px)); width: 10px; margin-left: -5px; border-radius: 5px; background: #fff; box-shadow: 0 0 0 3px #0006; }
   .none > i { display: none; }
   .still { opacity: .65; }
-  .slide[style*='--steps']::before {
-    content: ''; position: absolute; z-index: 1; inset: 0; pointer-events: none;
-    background: repeating-linear-gradient(to top, transparent 0 calc(100% / var(--steps) - 2px), var(--canvas) 0 calc(100% / var(--steps)));
-  }
   input { position: absolute; z-index: 2; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; touch-action: none; }
-  .upright > input { writing-mode: vertical-lr; direction: rtl; }
   .slide:has(:focus-visible) { outline: 3px solid var(--primary); outline-offset: 3px; }
-  @media (max-height: 780px) { .slide { height: 56px; } .upright { width: 112px; height: auto; min-height: 250px; } }
+  @media (max-height: 780px) { .slide { height: 56px; } }
 </style>

@@ -171,11 +171,9 @@ def test_hidden_expired_and_private_entries_are_dropped() -> None:
 @pytest.mark.parametrize(
     "bad",
     [
-        {"title": "<b>Party</b>"},
-        {"title": "See https://example.test"},
-        {"title": "Party &amp; cake"},
-        {"title": "Read /media/countdown-app/x.png"},
-        {"title": "example.com launch"},
+        {"title": "token=sample"},
+        {"title": "Camera 192.0.2.1"},
+        {"title": "0123456789abcdef01234567"},
         {"title": "line\nbreak"},
         {"title": "   "},
         {"title": ""},
@@ -201,6 +199,16 @@ def test_malformed_or_unsafe_entries_are_dropped(bad: dict[str, Any]) -> None:
             "active": False,
         }
     ]
+
+
+@pytest.mark.parametrize("words", [
+    "Party at 7 p.m.", "Trip, e.g. beach", "example.com launch", "See https://example.test", "Mom & Dad <3", "👨‍👩‍👧 reunion",
+])
+def test_a_countdown_is_shown_whatever_a_person_wrote(words: str) -> None:
+    raw = _entry(1, title=words, subtitle=words)
+    for source in (raw, compact_countdown(raw)):
+        row, = countdown_rows({"countdowns": [source], "active_countdown": source})
+        assert (row["title"], row["subtitle"], row["active"]) == (words, words, True)
 
 
 def test_non_mapping_entries_are_dropped() -> None:
@@ -413,8 +421,7 @@ def test_plain_subtitle_is_kept_and_a_bad_one_never_costs_the_row() -> None:
     assert rows("s" * 200)[0]["subtitle"] == "s" * 120
     assert rows("s" * 119 + "\U0001f389")[0]["subtitle"] == "s" * 119
     for bad in (
-        None, "", "  ", 7, ["x"], "x" * 2000, "<b>x</b>", "a\nb", "https://example.test",
-        "/media/x.png", "sensor.sample_name", "0123456789abcdef01234567",
+        None, "", "  ", 7, ["x"], "x" * 2000, "a\nb", "secret=sample", "0123456789abcdef01234567",
     ):
         assert "subtitle" not in rows(bad)[0]
 

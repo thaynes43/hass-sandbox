@@ -21,7 +21,7 @@ const KEPT: readonly { file: string; where: RegExp; why: string }[] = [
   { file: 'views/Poster.svelte', where: /^img/, why: 'a poster is letterboxed in black, as in a cinema' },
   { file: 'views/DeviceDetail.svelte', where: /^\.(warmth|hue|swatches|window|lamp) |--tint/, why: "a lamp's color and warmth tracks, and the window and sky drawing, show real colors" },
   { file: 'core/device-details.ts', where: /hsl/, why: 'a lamp is shown in the color it is set to' },
-  { file: 'views/Slider.svelte', where: /^\.mark /, why: "a color slider's white marker sits on a lamp's color track" },
+  { file: 'views/Slider.svelte', where: /^\.mark /, why: "the white marker of a color slider and of a thermostat has a dark ring of its own, for any track" },
   { file: 'views/Dock.svelte', where: /\.rail a/, why: "the dock's icon tints are the owner's approved set, mixed into each palette's surface and ink" },
 ]
 

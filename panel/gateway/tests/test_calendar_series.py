@@ -320,6 +320,27 @@ def test_what_is_left_of_a_series_that_has_ended_goes_without_reviving_it(end: s
 
 
 @pytest.mark.parametrize("flags", [GOOGLE, LOCAL])
+@pytest.mark.parametrize(("end", "beside"), [("20260210", True), ("20251028", False)])
+def test_dates_changed_alike_do_not_revive_a_series_that_has_ended(end: str, beside: bool, flags: int) -> None:
+    """What Home Assistant's own "this and future" leaves of a series, with no date that names a rule."""
+    calendar = weekly(flags, start="2025-09-02", rule=f"FREQ=WEEKLY;BYDAY=TU;UNTIL={end}T230000Z")
+    left = [date(2026, 3, 24) + ONE * 7 * n for n in range(6)]
+    calendar.kept[TARGET]["class"] |= {"beside": beside, "own": {f"{day:%Y%m%d}": {"summary": "Swim gala", "rrule": None} for day in left}}
+    before = calendar.dates("Swim class")
+    calendar.done("delete", "2026-03-24", of="Swim gala", scope="future")
+    assert calendar.dates("Swim gala") == [] and calendar.dates("Swim class") == before
+    assert [call[1].get("recurrence_range") for call in calendar.calls] == [None] * 6
+
+
+def test_a_series_with_far_apart_dates_and_no_named_rule_is_ended_as_a_whole() -> None:
+    calendar = weekly(start="2025-03-18", rule="FREQ=WEEKLY;INTERVAL=52;BYDAY=TU")
+    calendar.kept[TARGET]["class"]["beside"] = True
+    assert calendar.dates("Swim class", last=date(2029, 1, 1)) == ["2025-03-18", "2026-03-17", "2027-03-16", "2028-03-14"]
+    calendar.done("delete", "2026-03-17", scope="future")
+    assert calendar.dates("Swim class", last=date(2029, 1, 1)) == ["2025-03-18"] and len(calendar.calls) == 1
+
+
+@pytest.mark.parametrize("flags", [GOOGLE, LOCAL])
 @pytest.mark.parametrize("op", ["delete", "edit"])
 def test_a_series_without_a_named_rule_is_ended_by_one_command(op: str, flags: int) -> None:
     """Home Assistant names no rule when a second line, such as left-out dates, stands beside it."""
@@ -473,6 +494,69 @@ def test_a_moved_date_does_not_move_the_first_date_of_the_series(name: str, to: 
     calendar.kept[TARGET]["class"]["own"] = {name: {"start": f"{to}T17:00:00-05:00", "end": f"{to}T18:00:00-05:00", "rrule": None}}
     calendar.done("edit", "2026-03-17", scope="all", to="19:00")
     assert calendar.dates("Swim class") == TUESDAYS
+
+
+def moved(calendar: Calendar, day: str, to: str) -> dict[str, Any]:
+    """One date was moved on its own. Then the title changes from there on, and nothing else."""
+    calendar.kept[TARGET]["class"]["own"] = {day.replace("-", ""): {"start": f"{to}T17:00:00-04:00", "end": f"{to}T18:00:00-04:00", "rrule": None}}
+    body = calendar.ask("edit", to, scope="future")
+    assert body["form"]["repeat"] == "KEEP"
+    body["form"]["title"] = "Diving class"
+    return body
+
+
+@pytest.mark.parametrize("flags", [GOOGLE, LOCAL])
+@pytest.mark.parametrize(("day", "to", "first"), [
+    ("2026-03-17", "2026-03-16", "2026-03-17"), ("2026-03-17", "2026-03-18", "2026-03-17"), ("2026-03-17", "2026-03-19", "2026-03-17"),
+    # Moved before an earlier one of its series, which then changes with it.
+    ("2026-03-24", "2026-03-16", "2026-03-17"), ("2026-03-24", "2026-03-19", "2026-03-24"), ("2026-03-24", "2026-03-25", "2026-03-24"),
+])
+def test_a_moved_date_follows_the_rule_again_when_it_changes_with_the_later_ones(day: str, to: str, first: str, flags: int) -> None:
+    calendar = weekly(flags)
+    body = moved(calendar, day, to)
+    assert calendar.run(**body) == {"confirmed": True}, calendar.said
+    assert calendar.dates("Diving class") == [day for day in TUESDAYS if day >= first]
+    assert calendar.dates("Swim class") == [day for day in TUESDAYS if day < first]
+
+
+def test_an_earlier_date_that_was_moved_behind_them_does_not_bring_the_dates_between_back() -> None:
+    calendar = weekly()
+    body = moved(calendar, "2026-03-24", "2026-03-19")
+    calendar.kept[TARGET]["class"]["own"]["20260310"] = {"start": "2026-04-02T17:00:00-04:00", "end": "2026-04-02T18:00:00-04:00", "rrule": None}
+    assert calendar.run(**body) == {"confirmed": True}, calendar.said
+    assert calendar.dates("Diving class")[0] == "2026-03-24" and calendar.dates("Swim class")[-2:] == ["2026-03-03", "2026-03-17"]
+
+
+def test_a_date_that_was_moved_past_a_later_one_needs_a_rule_of_its_own() -> None:
+    calendar = weekly()
+    body = moved(calendar, "2026-03-17", "2026-03-26")
+    with pytest.raises(calendar_actions._Told, match="rejected") as info:
+        calendar.run(**body)
+    assert "moved past a later one" in info.value.text and not calendar.calls
+
+
+@pytest.mark.parametrize(("start", "rule", "to", "dates"), [
+    ("2026-02-24", "FREQ=WEEKLY;BYDAY=TU;COUNT=8", "2026-03-19", ["2026-03-17", "2026-03-24", "2026-03-31", "2026-04-07", "2026-04-14"]),
+    ("2026-03-01", "FREQ=DAILY;INTERVAL=2;UNTIL=20260322T040000Z", "2026-03-18", ["2026-03-17", "2026-03-19", "2026-03-21"]),
+])
+def test_a_moved_date_changes_neither_the_number_nor_the_step_of_its_series(start: str, rule: str, to: str, dates: list[str]) -> None:
+    calendar = weekly(start=start, rule=rule)
+    before = [day for day in calendar.dates("Swim class") if day < "2026-03-17"]
+    assert calendar.run(**moved(calendar, "2026-03-17", to)) == {"confirmed": True}, calendar.said
+    assert (calendar.dates("Swim class"), calendar.dates("Diving class")) == (before, dates)
+
+
+@pytest.mark.parametrize(("day", "first"), [("2026-03-20", ""), ("2026-03-24", "2026-03-24")])
+def test_a_day_that_the_kept_rule_does_not_have_is_refused(day: str, first: str) -> None:
+    calendar = weekly()
+    body = moved(calendar, "2026-03-17", "2026-03-19")
+    body["form"] |= {"start": day, "end": day}
+    if first:
+        assert calendar.run(**body) == {"confirmed": True} and calendar.dates("Diving class")[0] == first
+        return
+    with pytest.raises(calendar_actions._Told, match="rejected") as info:
+        calendar.run(**body)
+    assert info.value.text == "Not saved. This day does not fit how the series repeats. Choose how it repeats." and not calendar.calls
 
 
 @pytest.mark.parametrize(("day", "to", "first"), [
@@ -688,6 +772,44 @@ def test_the_same_tap_after_a_restart_only_looks_for_the_event(rule: dict[str, A
     assert tap(again=True) == {"confirmed": True, "text": "Event saved."} and not calendar.calls
     # It has arrived, so another one like it is refused as always.
     assert tap()["text"] == "Not saved. This event is already in Family."
+
+
+@pytest.mark.parametrize("when", ["read", "sent"])
+def test_what_never_went_out_is_sent_by_the_next_tap(when: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One of two calendars takes the event and does not show it yet. The other one does not answer."""
+    for name, label, target in (("family", "Family", TARGET), ("maintenance", "Hot tub", OTHER)):
+        monkeypatch.setitem(calendar_actions._KEYS, name, (label, item_key("home", target)))
+    calendar = Calendar()
+    module, fetch, call = calendar_actions.for_home([TARGET, OTHER], calendar), calendar.fetch, calendar._request
+
+    async def reads(entity_id: str, start: str, end: str) -> bytes:
+        if when == "read" and entity_id == OTHER:
+            raise ValueError("unavailable")
+        return await fetch(entity_id, start, end)
+
+    async def sends(conn: object, message: dict[str, Any], timeout: float) -> dict[str, Any]:
+        calendar.refuse = {"call_service"} if message["target"]["entity_id"] == OTHER else set()
+        reply = await call(conn, message, timeout)
+        calendar.hidden = {uid for uid in calendar.kept[TARGET] if uid.startswith("new-")}
+        return reply
+
+    def tap(**more: Any) -> dict[str, Any]:
+        with asyncio.Runner(loop_factory=Skipping) as runner:
+            return runner.run(module.handle(calendar.card, {**body, **more}))
+
+    body = calendar.ask("create", title="Party", into=["family", "maintenance"])
+    with monkeypatch.context() as broken:
+        broken.setattr(calendar, "fetch", reads)
+        broken.setattr(calendar, "_request", sends)
+        said = tap()
+    assert said["open"] is True and said["text"].endswith("Hot tub: Not saved. The calendar does not answer. Try again.")
+    calendar.refuse = set()
+    # Meanwhile another display has read the calendar and seen the first one arrive.
+    calendar.hidden = set()
+    asyncio.run(module.handle(calendar.card, {"op": "read", **MONTH}))
+    calendar.calls.clear()
+    assert tap(again=True) == {"confirmed": True, "text": "Family: Event saved. Hot tub: Event saved."}
+    assert len(calendar.dates("Party")) == len(calendar.dates("Party", OTHER)) == len(calendar.calls) == 1
 
 
 def test_the_same_tap_is_sent_when_this_gateway_would_know_of_the_first(monkeypatch: pytest.MonkeyPatch) -> None:

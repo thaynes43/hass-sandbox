@@ -16,6 +16,7 @@ from fontTools.ttLib import TTFont
 from fontTools.ttLib.scaleUpem import scale_upem
 from fontTools.ttLib.tables.TupleVariation import TupleVariation
 from fontTools.varLib.instancer import instantiateVariableFont
+from fontTools.varLib.iup import iup_delta, iup_delta_optimize
 
 SOURCE = "1404ca348bd75ef836f4dd8b6f2cc719458642d1237c368296b2fc652dca47dc"
 
@@ -28,6 +29,23 @@ BESIDE = {"F": 10, "C": -1, "K": 4, " ": -4, "\u2212": -1}
 # wall is a Roboto as well. Letters with accents, fractions, °, ™, ® and © stay.
 # A letter with two accents, as in Vietnamese, has no form of its own here and comes from there too.
 UNUSED = "¡¿«»‚„¢£¤¥€§¶¦±¬⁄ªº¹¨¯´¸\u02bc\u02c6\u02da\u02dc\u0303\u0309\u0323"
+
+
+def leave_out_points(font: TTFont, steps: int) -> None:
+    """Between two points that move with the weight, a browser works out the points in between itself.
+
+    Leave out each point for which it comes within so many steps of the grid. The last four numbers of a
+    form hold its width and stay exactly as they are, so no letter, line or digit takes more or less room.
+    """
+    outlines, widths = font["glyf"], font["hmtx"].metrics
+    for name, deltas in font["gvar"].variations.items():
+        points, form = outlines._getCoordinatesAndControls(name, widths)
+        if outlines[name].numberOfContours <= 0:
+            continue
+        for delta in deltas:
+            whole = iup_delta(delta.coordinates, points, form.endPts)
+            fewer = iup_delta_optimize([(round(x), round(y)) for x, y in whole], points, form.endPts, tolerance=steps)
+            delta.coordinates = [*fewer[:-4], *whole[-4:]]
 
 
 def make(source: bytes) -> bytes:
@@ -59,6 +77,7 @@ def make(source: bytes) -> bytes:
 
     # Half the steps of the original grid: no outline moves by more than a thousandth of the text size.
     scale_upem(font, 1024)
+    leave_out_points(font, 2)
 
     font.flavor = "woff2"
     made = io.BytesIO()

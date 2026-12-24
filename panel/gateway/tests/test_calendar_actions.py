@@ -676,7 +676,7 @@ def test_a_change_ha_refused_is_not_awaited_and_may_be_sent_again(name: str) -> 
     ctx.reply = {"id": 1, "type": "result", "success": False, "error": {"code": "failed", "message": "private"}}
     with pytest.raises(ValueError, match="^unavailable$"):
         ctx.run(**request)
-    assert ctx.calls[-1][0] != "GET" and not ctx.sent and ctx.took < 0.2
+    assert ctx.calls[-1][0] != "GET" and all(change.unsent for change in ctx.sent.values()) and ctx.took < 0.2
     ctx.reply = None
     assert ctx.run(**request) == {"confirmed": True}
 
