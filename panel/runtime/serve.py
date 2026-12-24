@@ -423,6 +423,7 @@ def _configured_gateway(dist: Path) -> tuple[Gateway, bool]:
         lan_controls=controls,
         photo_settings=_opt_in("PANEL_PHOTO_SETTINGS"),
         card_actions=_opt_in("PANEL_CARD_ACTIONS"),
+        time_views=_opt_in("PANEL_TIME_VIEWS"),
         chime_displays=_chime_displays(controls.lan_displays if controls else {}),
         chime_tracker=_chime_tracker(),
         allowed_origins=frozenset({origin}),

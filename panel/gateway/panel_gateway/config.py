@@ -87,6 +87,8 @@ class GatewayConfig:
     lan_controls: LanControls | None = None
     photo_settings: bool = False
     card_actions: bool = False
+    # Log how long each view change took, in the house and on the display, and how a page left.
+    time_views: bool = False
     # The displays that chime for a kitchen timer without anyone turning the sound on.
     chime_displays: frozenset[str] = frozenset()
     # And the device tracker that reports the address of one more, so a new lease moves the chime with it.
