@@ -200,12 +200,12 @@ async function tapsOnHome(wall) {
   })
 }
 
-/** Two taps 120 ms apart in the middle of `key`. The second one has the time at which a finger comes, however busy the machine is. */
-async function twice({ page }, key) {
+/** Two taps 120 ms apart on `key`, `down` from its top. The second one has the time at which a finger comes, however busy the machine is. */
+async function twice({ page }, key, down = 0.5) {
   // Before and after it a tap at the same place counts again, and what moved stands still.
   const settled = () => delay(400)
   await page.locator('.sheet-exit').waitFor({ state: 'detached' })
-  await key.scrollIntoViewIfNeeded()
+  await key.evaluate(key => key.scrollIntoView({ block: 'nearest' }))
   await settled()
   const { x, y, width, height } = await key.boundingBox()
   const cdp = await page.context().newCDPSession(page)
@@ -214,7 +214,7 @@ async function twice({ page }, key) {
     for (const at of [first, first + 120]) {
       await delay(at - Date.now())
       for (const type of ['touchStart', 'touchEnd']) {
-        await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: x + width / 2, y: y + height / 2 }], timestamp: at / 1000 })
+        await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: x + width / 2, y: y + height * down }], timestamp: at / 1000 })
       }
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     }
@@ -273,8 +273,8 @@ async function tapsOnBoard(wall) {
   const rev = 'a'.repeat(24)
   await checkCard(wall, 'board', 'board', () => ({
     board: { rev, source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false }, library: null, creators: ['Guest'], art: null, grants: ['schedule'],
-    autos: ['Weather', 'Art library', 'Rotation', 'Lunch'].map(name => ({
-      auto: name.toLowerCase().replace(' ', '-'), name, about: 'Made-up words.', frame: null, rev, on: true, next: 0,
+    autos: ['Weather', 'Art library', 'Rotation', 'Lunch', 'Quotes', 'Birthdays'].map(name => ({
+      auto: name.toLowerCase().replace(' ', '-'), name, about: 'Made-up words.', frame: 'TEST'.padEnd(132), rev, on: true, next: 0,
       settings: { time_list: ['07:30', '12:00', '18:45'], ttl_minutes: 15 },
       fields: [{ key: 'time_list', label: 'Show at' }, { key: 'ttl_minutes', label: 'Time on the board', min: 1, max: 1440, unit: 'min' }],
     })),
@@ -283,13 +283,14 @@ async function tapsOnBoard(wall) {
     const key = name => autos.getByRole('button', { name, exact: true })
     await wall.id('board-tabs').getByRole('button', { name: 'Automations', exact: true }).tap()
     await autos.waitFor()
-    for (const name of ['Weather', 'Rotation']) {
+    // On the small display its own keys, in the last row, come up under the upper edge of its "Discard changes".
+    for (const name of ['Weather', 'Quotes']) {
       const before = await autos.getByRole('button').allInnerTexts()
       await twice(wall, key(name + ' settings'))
       assert.equal(await times.count(), 3, 'settings that open take no second tap')
       await twice(wall, key('Remove time 1'))
       assert.deepEqual(await times.evaluateAll(all => all.map(each => each.value)), ['12:00', '18:45'], 'only the time that was tapped is removed')
-      await twice(wall, key('Discard changes'))
+      await twice(wall, key('Discard changes'), 0.15)
       assert.deepEqual(await autos.getByRole('button').allInnerTexts(), before, 'Discard changes twice asks for nothing else')
     }
     assert.ok(calls().every(({ op }) => op === 'read'), 'nothing is sent')
