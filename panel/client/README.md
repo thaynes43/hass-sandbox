@@ -36,16 +36,14 @@ groups, in a room one of `lights`, `switches`, `climate`, `sensors`, `covers`,
 `media`, `doors`, `fans`, `scenes`. The parser keeps allowlisted scalar
 attributes and checks optional fields for their intended groups. An entry that fails a
 check is left out and counted (Diagnostics, "Entries shown and skipped"); it is
-never replaced by a default. Room banks and most details keep key order. The Home calendar
-and its Week view put active events first, then other dated readings by start
-time, then undated and unavailable sources. Dates without a time stay on
-their local day.
+never replaced by a default. Room banks and most details keep key order.
 
 ### Calendar agenda
 
-`src/core/agenda.ts` reads the Home `calendar` group as local days for the card. One
-reading of kind `calendar` with state `on` or `off` and a readable
-`start_time` is one event. Several readings may share a calendar's label. A
+The gateway lays out the card on Home and writes its words (`home_card` in `calendar_layout.py`,
+sent as `agenda` with the first entry). The client only fits the rows to the card and says how
+many do not fit. One entry of the Home `calendar` group with state `on` or `off` and a readable
+`start_time` is one event. Several entries may share a calendar's label. A
 reading that is `off` with no start or message is an empty calendar. A
 time with an offset goes on its New York local day, even on a PC set to UTC. A floating time and a date without a time keep the date as written. An
 end is exclusive. An end that is missing, unreadable or not after the start is
@@ -56,7 +54,9 @@ left out, not guessed.
   come after everything else. The rows grow when there are few events. When
   space is short, chore titles shorten first, and rows that do not fit are left
   out and counted in the heading. A calendar that cannot be read is named on
-  the card. Tap anywhere on the card to open Family Calendar.
+  the card. Tap anywhere on the card to open Family Calendar. What is on now comes
+  first in its day. The gateway sends the card anew when an event begins or ends
+  and at midnight; while the link is lost it stays as it was, like every other reading.
 - **Month** requests the current New York month from Home Assistant when
   the calendar opens. Whole weeks are shown, with the days of the months
   before and after it dimmed. The colors match the calendar filters. Tap a calendar
@@ -215,7 +215,9 @@ additional events. All test events are made up.
   the row, and looks quiet until then. A lock that Home Assistant cannot reach offers neither and says so.
   Reduced motion keeps the progress indication without the pulse.
 - Climate groups readings by thermostat. It shows the current temperature,
-  mode, activity, humidity and the reported target or heat and cool range.
+  mode, activity, humidity and the reported target or heat and cool range. The
+  gateway sends these words finished. With a gateway from before that, only the
+  mode, the activity and the temperatures are shown.
   On a display with a setpoint grant, the target can be set over the thermostat's
   whole range in its own steps, with − and + or by sliding. Heat/Cool has one
   slide for each end, and they stay two degrees apart. Presses in a row are one
@@ -364,8 +366,11 @@ timer. Health gives priority to its heartbeat when it has exactly one
 `input_datetime` reading. Other readings follow in key order. Equal
 priorities keep their original order. The count includes every entry in detail.
 
-`describe` turns an entry into words from its own `state` and `attributes`
-only, plus the local clock for times. `state: null`, `unavailable` and
+`describe` turns an entry into words. For an ordinary row these are the gateway's
+(`said`, see the gateway's README). A door, a lock, a cover, a timer and
+a moment in time get theirs here, from the entry's own `state` and `attributes`
+only, plus the local clock for times. A row that came without words shows its plain
+state. `state: null`, `unavailable` and
 `unknown` read "Unavailable" or "Unknown" for every kind, never "Off",
 "Closed" or "Clear". An attribute that was not sent is not shown. A running
 timer counts down from the `finishes_at` the gateway sent. The shared clock
@@ -779,6 +784,9 @@ a viewer loses the draft with the form. The shared part is in `core/first-read.t
   - Photos send the draft along as `check`. The gateway writes nothing and says `made` or `taken`.
 - If somebody else has changed the same thing, the draft stays to be read and is not put on top of
   that: the sheet says so, and the gateway refuses the old revision.
+- A number with a key of its own is a draft as well: the slide interval, and the two of the photo frame. Those two
+  are not in a revision, so the gateway has nothing to refuse. The sheet compares them itself, and Set waits for the
+  reload.
 
 The Board has a queue for each session as well, so a change that still waited when its session
 ended is refused and not sent late. A release loads the page anew only when nothing unsaved is

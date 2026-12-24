@@ -98,7 +98,8 @@ async function bothOpen({ page }, sheet) {
   }
 }
 
-/** The next song has a title of two lines. The browser holds a scrolled sheet in place then, also right after a list was closed. */
+/** After a station comes a song with a title of two lines and a length, so a slide appears above the keys. The browser holds a
+ *  scrolled sheet in place then, also right after a list was closed. */
 async function longTitle({ page }, sheet, next) {
   const line = sheet.locator('section > [aria-expanded]', { hasText: 'Group' }), view = page.locator('.device-sheet')
   const frames = () => page.evaluate(() => new Promise(done => { requestAnimationFrame(() => requestAnimationFrame(done)) }))
@@ -111,7 +112,7 @@ async function longTitle({ page }, sheet, next) {
   await next()
   await page.waitForFunction(height => document.querySelector('.device-sheet').scrollHeight > height + 10, height)
   await frames()
-  assert.ok(Math.abs(await place() - from) < 1, `a longer title moves the keys below it from ${from} to ${await place()}`)
+  assert.ok(Math.abs(await place() - from) < 1, `a longer title and a slide move the keys below it from ${from} to ${await place()}`)
 }
 
 /** A speaker in its room, through the real gateway. Only who plays along is made longer here. */
@@ -153,7 +154,10 @@ async function tapsInRoom(wall, media, send) {
   await bothOpen(wall, sheet)
   assert.equal(sent(), 0)
   // The large display has room for the whole sheet.
-  if (page.viewportSize().height === 720) await longTitle(wall, sheet, () => report({ media_title: 'A title that is long enough for two lines of the sheet on the small display' }))
+  if (page.viewportSize().height === 720) await longTitle(wall, sheet, () => report({
+    media_title: 'A title that is long enough for two lines of the sheet on the small display',
+    media_position: 3, media_duration: 245,
+  }))
   // A speaker that does nothing, and with no other one to join, has a sheet that the large display shows whole. Its last
   // 24 hours stand below the list, so with the list open there is something to scroll to.
   alone = true

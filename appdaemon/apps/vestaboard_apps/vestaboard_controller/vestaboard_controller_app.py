@@ -32,6 +32,7 @@ from vestaboard_apps._shared.live_frame import fill_template
 from vestaboard_apps._shared.template_resolver import find_template_readings, has_template
 
 # Re-export for backward compatibility (tests import from this module)
+from vestaboard_apps.vestaboard_controller.ai_desk import AiDesk
 from vestaboard_apps.vestaboard_controller.automation_registry import (
     RemoteAutomationProxy,
     AutomationRegistry,
@@ -119,6 +120,7 @@ class VestaboardControllerApp(hass.Hass):
 
         # Instance state
         self._ai_art_preview: Optional[dict[str, Any]] = None
+        self._ai_desk = AiDesk()
         self._external_board_frame: Optional[list[list[int]]] = None
         self._last_template_refresh: Optional[float] = None
         self._was_sleeping: bool = False
@@ -574,6 +576,9 @@ class VestaboardControllerApp(hass.Hass):
     # Status publishing
     # ------------------------------------------------------------------
 
+    def _on_ai_wait_over(self, kwargs: dict) -> None:
+        self._publish_status()  # this ends a request that got no answer
+
     def _publish_status(self) -> None:
         """Publish current queue state to the status sensor entity."""
         now = time.time()
@@ -584,6 +589,7 @@ class VestaboardControllerApp(hass.Hass):
             registry=self._registry,
             board_io=self._board_io,
             ai_art_preview=self._ai_art_preview,
+            ai_studio=self._ai_desk.published(),
             external_board_frame=self._external_board_frame,
             log_fn=self.log,
         )

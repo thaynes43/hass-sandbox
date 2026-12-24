@@ -4,6 +4,7 @@ import { registerHooks } from 'node:module'
 import { afterEach, beforeEach, mock, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { compile } from 'svelte/compiler'
+import { createRawSnippet } from 'svelte'
 import { render } from 'svelte/server'
 import { bindRoom } from '../src/core/device-controls.ts'
 import type { Model } from '../src/core/protocol.ts'
@@ -12,6 +13,7 @@ import { readView, type Entry, type EntryCache } from '../src/core/view-model.ts
 import { roomLayout, shadePresets } from '../src/core/room-sections.ts'
 import { devicePress } from '../src/views/device-press.ts'
 import { BOUNCE_MS, HOLD_MS, levelAt, levelSlide, notSent, REPEAT_MS, tileHold, tilePress } from '../src/views/room-gestures.ts'
+import { said } from './said.ts'
 
 // Every label and reading is made up. The runtime, photo and lock buttons are stand-ins, so rendering opens no session.
 registerHooks({
@@ -488,6 +490,21 @@ test('a lamp stands in its own color, and in none once its reading is old', asyn
   lapsed.set(false)
 })
 
+test('the sheet of a thermostat reads what it measures and one target or a pair, and says what is missing', () => {
+  // With keys of its own in place of those that ask the gateway.
+  const says = (state: string, attributes: Entry['attributes']) => {
+    const now = room().update({ stat: said({ label: 'Made-up thermostat', group: 'climate', kind: 'climate', state, attributes }) })
+    return render(DeviceDetail, { props: { entry: now.get('stat'), controls: now.controls, adjustments: createRawSnippet(() => ({ render: () => '<i></i>' })) } }).body
+      .replace(/<!--.*?-->/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+  }
+  assert.equal(says('heat', { current_temperature: 67.44, temperature: 70, hvac_action: 'heating', current_humidity: 45.4 }),
+    'Now 67.4° Heating 70° Target temperature · Heat Humidity 45%')
+  assert.equal(says('heat_cool', { current_temperature: 70, target_temp_low: 66, target_temp_high: 72.5 }), 'Now 70° Heat cool 66° – 72.5° Target range · Heat cool')
+  assert.equal(says('auto', { current_temperature: 20, target_temp_low: 19, target_temp_high: 22.5, unit_of_measurement: '°C' }), 'Now 20°C Auto 19°C – 22.5°C Target range · Auto')
+  assert.equal(says('heat', { target_temp_low: 66, target_temp_high: 72.5 }), 'Now Not reported Heat Not reported Target temperature · Heat')
+  assert.equal(says('unavailable', { current_temperature: 70, temperature: 68, current_humidity: 45 }), 'Now Not reported Unavailable Not reported Target temperature · Unavailable')
+})
+
 test('a grouped shade carries its own scene buttons in the original order, and the room lists them nowhere else', () => {
   const grants = [...MOVES, ...PRESETS.map(id => id + '.activate')]
   const { update } = room(grants, SHADES)
@@ -582,7 +599,7 @@ test('a button without its own grant is not shown at all', () => {
 
 test('the climate tile keeps the humidity the original shows', () => {
   const id = key('3')
-  const { update } = room([], { [id]: { label: 'Made-up stat', group: 'climate', kind: 'climate', state: 'heat', attributes: { current_temperature: 70, temperature: 68, current_humidity: 39 } } })
+  const { update } = room([], { [id]: said({ label: 'Made-up stat', group: 'climate', kind: 'climate', state: 'heat', attributes: { current_temperature: 70, temperature: 68, current_humidity: 39 } }) })
   assert.match(render(DeviceTile, { props: { entry: update().get(id) } }).body.replace(/<!--.*?-->/g, ''), /70° → 68°[\s\S]*<b[^>]*>39%<\/b> humidity/)
 })
 

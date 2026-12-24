@@ -31,5 +31,4 @@ export function boardTime(at: number, now: number, offline: boolean, estimate = 
 }
 
 /** The board's sources for More info, in words. A bare "ok" or a time under the board's name says nothing. */
-export const boardFact = (entry: Entry): Entry => entry.kind === 'image' ? { ...entry, label: 'Last changed' } : entry.kind !== 'sensor' ? entry
-  : { ...entry, label: 'Board connection', state: entry.state === 'ok' ? 'working' : entry.state }
+export const boardFact = (entry: Entry): Entry => ({ ...entry, label: entry.kind === 'image' ? 'Last changed' : entry.kind === 'sensor' ? 'Board connection' : entry.label })

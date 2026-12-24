@@ -135,6 +135,7 @@ def test_projection_keeps_every_item_and_only_allowlisted_scalar_attributes() ->
             "kind": "sensor",
             "state": "21.5",
             "attributes": {"temperature": 21.5, "unit_of_measurement": "°C"},
+            "said": {"value": "21.5°C", "detail": "", "tone": "idle"},
         },
         "item_002": {"label": "Missing one", "group": "health", "kind": "sensor", "state": None, "attributes": {}},
     }
@@ -322,7 +323,7 @@ async def test_home_timer_names_follow_their_slots_in_snapshots_and_diffs() -> N
         }
         assert model["bell_b"] == {
             "label": "Ringing · Toast", "group": "timers", "kind": "input_boolean", "state": "on", "attributes": {},
-            "timerSlot": 2,
+            "timerSlot": 2, "said": {"value": "On", "detail": "", "tone": "on"},
         }
         assert model["name_a"]["state"] == "  Steep tea  "
         assert model["reading_b"]["label"] == "Reading B"

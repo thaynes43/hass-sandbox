@@ -43,6 +43,11 @@ class BundleConfig:
     multimodal_max_output_tokens: Optional[int] = None
     simple_text_max_output_tokens: Optional[int] = None
 
+    # How long an OpenAI model may think first (none|low|medium|high|xhigh; the set
+    # differs by model). Thinking counts toward the output limit above.
+    multimodal_reasoning_effort: Optional[str] = None
+    simple_text_reasoning_effort: Optional[str] = None
+
     # Media resolution (provider-neutral: low/medium/high)
     # Adapters map: OpenAI -> image_detail; Gemini -> mediaResolution
     multimodal_media_resolution: Optional[str] = None

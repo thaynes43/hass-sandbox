@@ -29,6 +29,7 @@
   let unfinished = $state.raw(false)
   /** The two numbers for the frame, as far as somebody has typed them. */
   let typed = $state.raw<{ interval?: number; resume?: number }>({})
+  const numbers = ['interval', 'resume'] as const
   // The place a reader chose, until the frame reports it or fails to.
   let goal = $state.raw(0)
   let missed = $state.raw(false)
@@ -73,7 +74,8 @@
     fresh = true
     if (!model) return take(next)
     const taken = next.draft === 'taken'
-    failed = taken && !!dirty
+    const others = keep(model.viewer, next.viewer)
+    failed = taken && !!dirty || others.length > 0
     if (!failed) {
       if (taken) open('filters')
       if (next.draft && draft === asked) draft = next.config
@@ -83,11 +85,19 @@
     unsure = ''
   }
 
+  const pick = (from: typeof typed, some: typeof numbers[number][]) => Object.fromEntries(some.map(key => [key, from[key]]))
+  /** Keeps the numbers that are typed and not sent, and gives those that somebody else set meanwhile. */
+  function keep(was: Settings['viewer'], is: Settings['viewer'], sent?: string) {
+    // One that was put back, or that both sides chose, is no draft any more.
+    const moved = numbers.filter(key => key !== sent && (typed[key] ?? was[key]) !== was[key])
+    typed = pick(typed, moved)
+    return moved.filter(key => ![typed[key], was[key]].includes(is[key]))
+  }
+
   function take(next: Settings) {
     failed = unfinished = false
     model = next
     draft = next.config
-    typed = {}
     // Keep the live FactCards and their single frame mounted through admission.
     show(!abort.signal.aborted)
   }
@@ -149,9 +159,14 @@
     unsure = fetches ? 'Fetch not confirmed' : ''
     try {
       const result = await within(keys, photoSettings(keys.epoch, abort.signal, body))
-      take(result)
+      const { viewer } = model!
+      if (!body) typed = {}
+      const others = keep(viewer, result.viewer, body?.op)
+      // Until the reload the number from before counts, so nobody replaces the other one unseen.
+      take({ ...result, viewer: { ...result.viewer, ...pick(viewer, others) } })
       unsure = ''
-      notice = body?.op === 'save' ? 'Saved' : fetches ? 'Fetch requested' : ''
+      failed = others.length > 0
+      notice = failed ? messages[409] : body?.op === 'save' ? 'Saved' : fetches ? 'Fetch requested' : ''
       if (!body) open('filters')
     } catch (error) {
       failed = true
@@ -237,7 +252,7 @@
         </div>
       {/if}
       <div inert={pending || !!dirty} class="playback">
-        {#each ['interval', 'resume'] as const as key (key)}
+        {#each numbers as key (key)}
           {@const interval = key === 'interval'}
           {@const value = typed[key] ?? viewer[key]}
           <div class="row">
@@ -245,7 +260,7 @@
             <input id="photo-{key}" type="number" min={interval ? 1 : 0} max={interval ? 120 : 86400} step="1" value={value}
               oninput={e => typed = { ...typed, [key]: e.currentTarget.valueAsNumber }} />
             {#if value !== viewer[key]}
-              <button type="button" class="accent" disabled={paused || !Number.isInteger(value) || value < (interval ? 1 : 0) || value > (interval ? 120 : 86400)}
+              <button type="button" class="accent" disabled={paused || notice === messages[409] || !Number.isInteger(value) || value < (interval ? 1 : 0) || value > (interval ? 120 : 86400)}
                 onclick={e => request({ op: key, seconds: value }, e)}>Set</button>
             {:else}<span class="unit muted">{!interval && !value ? 'Off' : 'sec'}</span>{/if}
           </div>
@@ -318,7 +333,7 @@
           <p class="grow" role="status">{pending ? 'Working…' : failed ? notice : unfinished ? 'Finish adding or clear the fields' : dirty ? 'Unsaved changes' : notice}</p>
           {#if failed}<button type="button" disabled={paused} onclick={() => dirty ? prompt = 'reload' : void request()}>Reload</button>{/if}
           {#if dirty}
-            <button type="button" onclick={() => { draft = saved.config; failed = unfinished = false; open('filters') }}>Revert</button>
+            <button type="button" onclick={() => { draft = saved.config; unfinished = false; failed &&= notice === messages[409]; open('filters') }}>Revert</button>
             <button type="button" class="accent" disabled={paused || unfinished} onclick={save}>Save changes</button>
           {/if}
         </div>

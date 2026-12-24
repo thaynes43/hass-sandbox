@@ -37,8 +37,8 @@
     <span class="cal-day" data-day={day.iso} aria-hidden={day.rows[0].at >= visible}>
       <span class="cal-date" class:today={day.today}>{day.name}<span>{day.number}</span></span>
       {#each day.rows as row, index (index)}
-        <span class="cal-row" data-testid="entry-{row.entry.key}" data-tone={row.tone}
-          data-calendar-color={calendarColor(row.entry.label)} aria-hidden={row.at >= visible}>
+        <span class="cal-row" data-testid="entry-{row.key}" data-tone={row.tone}
+          data-calendar-color={calendarColor(row.label)} aria-hidden={row.at >= visible}>
           <span>{row.title}</span>
           <span class="cal-time"><span>{row.when}</span><span>{row.short}</span></span>
         </span>

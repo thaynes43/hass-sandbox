@@ -176,8 +176,47 @@ def _lunch(source: Mapping[str, Any], today: date, off: bool) -> dict[str, Any] 
     }
 
 
+def _sheet(source: Mapping[str, Any], today: date) -> dict[str, Any]:
+    """What the Schedule sheet says around the classes: its days, the marks over the rotation and its icons."""
+    rows: list[Mapping[str, Any]] = source.get("schoolDays", [])
+    listed = {row["date"] for row in rows}
+    # Seven days from today, blank ones as well, and every other date with a row.
+    week = {(today + timedelta(days=offset)).isoformat() for offset in range(7)} if rows else set()
+    days, plain = [], []
+    for day in map(date.fromisoformat, sorted(week | listed)):
+        when = "Earlier" if day < today else _when(day, today)
+        plain.append({"date": day.isoformat(), "name": f"{day:%a} · {day:%b} {day.day}", "heading": f"{day:%A, %B} {day.day}"})
+        days.append({
+            "date": day.isoformat(), "when": when.lower() or "later", "name": f"{when or day.strftime('%a')} · {day:%b} {day.day}",
+            "heading": f"{f'{when} · ' if when else ''}{day:%A, %B} {day.day}",
+        })
+    # The rotation is independent of substitutions and closures. The publisher's next date can lie beyond the week.
+    dated = {row["date"]: int(row["title"][4]) for row in rows if re.fullmatch("Day [1-6]", row["title"])}
+    dated |= {row["date"]: row["day"] for row in source.get("scheduleGlance", ()) if row["day"] is not None}
+    ahead = (date.fromisoformat(day) for day in sorted(dated))
+    tags = [""] * 6
+    if (following := next((day for day in ahead if today < day <= today + timedelta(days=14)), None)) is not None:
+        # From a week on, a weekday alone would name the wrong one.
+        near = following < today + timedelta(days=7)
+        tags[dated[following.isoformat()] - 1] = _when(following, today) or (f"{following:%A}" if near else f"{following:%a, %b} {following.day}")
+    if (now := dated.get(today.isoformat())) is not None:
+        tags[now - 1] = "Today"
+    legend: dict[tuple[str, str], dict[str, Any]] = {}
+    for item in (item for classes in source.get("scheduleCycle", {}).get("days", ()) for item in classes):
+        key = item["icon"], item["name"]
+        if "course" not in legend.get(key, {}):
+            legend[key] = {name: item[name] for name in ("icon", "name", "course", "quiet") if name in item}
+    start, later = (min((day for day in listed if day >= first), default=first) for first in (today.isoformat(), (today + timedelta(days=1)).isoformat()))
+    return {
+        "today": today.isoformat(), "days": days, "shown": start,
+        "tags": tags, "legend": list(legend.values()),
+        # A display that loses its link keeps this sheet over midnight. From then on it calls no date today.
+        "after": {"days": plain, "shown": later, "tags": []},
+    }
+
+
 def add_school_cards(model: dict[str, Any], *, now: datetime) -> None:
-    """Write the cards into Home's Lunch and Schedule sensors."""
+    """Write the cards into Home's Lunch and Schedule sensors, and the words of the Schedule sheet."""
     today = now.astimezone(_SCHOOL_ZONE).date()
     off = False
     # The class calendar gives the reason, so it goes first.
@@ -186,6 +225,8 @@ def add_school_cards(model: dict[str, Any], *, now: datetime) -> None:
             if source.get("group") != group or source.get("kind") != "sensor":
                 continue
             card: dict[str, Any] | None = None
+            if group == "schedule" and ("schoolDays" in source or "scheduleCycle" in source):
+                source["scheduleSheet"] = _sheet(source, today)
             if group == "schedule":
                 card, off = _schedule(source, today)
             else:

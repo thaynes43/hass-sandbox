@@ -177,6 +177,7 @@ def test_board_projects_the_frame_and_only_normalized_status() -> None:
         "label": "Board", "group": "board", "kind": "sensor", "state": "ok",
         "attributes": {}, "boardFrame": HI_CELLS,
         "boardStatus": {"source": "Other source", "expires": 1767225600, "sleeping": False},
+        "said": {"value": "Working", "detail": "", "tone": "on"},
     }
     text = repr(model)
     for private in ("synthetic_", "Synthetic", "q-0001", "[[", "2026-01-01", "prompt", "current_frame"):

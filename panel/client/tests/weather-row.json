@@ -1,0 +1,40 @@
+{
+  "now": "2031-03-10T16:00:00+00:00",
+  "sent": {
+    "label": "Test outdoors",
+    "group": "weather",
+    "kind": "weather",
+    "state": "partlycloudy",
+    "attributes": {"temperature": 61.4, "humidity": 48},
+    "night": true,
+    "forecast": [
+      {"date": "2031-03-10", "condition": "rainy", "high": 64, "low": 47, "precipitation": 40},
+      {"date": "2031-03-11", "condition": "sunny", "high": 70.4, "low": null, "precipitation": 0},
+      {"date": "2031-03-12", "condition": "rainy", "high": 64, "low": 47, "precipitation": 40},
+      {"date": "2031-03-13", "condition": null, "high": 64, "low": 47, "precipitation": null},
+      {"date": "2031-03-14", "condition": "snowy-rainy", "high": -0.4, "low": -12.6, "precipitation": 99.5},
+      {"date": "2031-03-15", "condition": "pouring", "high": 30, "low": 35, "precipitation": null, "amount": "0.6 in"},
+      {"date": "2031-03-16", "condition": null, "high": null, "low": null, "precipitation": null}
+    ]
+  },
+  "row": {
+    "said": {"value": "61.4°", "detail": "Partlycloudy · 48% humidity", "tone": "idle"},
+    "sky": {
+      "value": "61.4°",
+      "condition": "Partly cloudy",
+      "detail": "48% humidity",
+      "icon": "weather-partlycloudy-night",
+      "at": 61.4,
+      "days": [
+        {"date": "2031-03-10", "short": "Mon", "name": "Monday", "monthDay": "Mar 10", "high": "64°", "low": "47°", "range": [47, 64], "precipitation": "40%", "condition": "Rainy", "icon": "weather-rainy", "said": "Rainy, high 64°, low 47°, 40% chance of precipitation"},
+        {"date": "2031-03-11", "short": "Tue", "name": "Tuesday", "monthDay": "Mar 11", "high": "70°", "dark": {"condition": "Clear night", "icon": "moon", "said": "Clear night, high 70°, 0% chance of precipitation"}, "condition": "Sunny", "icon": "weather", "said": "Sunny, high 70°, 0% chance of precipitation"},
+        {"date": "2031-03-12", "short": "Wed", "name": "Wednesday", "monthDay": "Mar 12", "high": "64°", "low": "47°", "range": [47, 64], "precipitation": "40%", "condition": "Rainy", "icon": "weather-rainy", "said": "Rainy, high 64°, low 47°, 40% chance of precipitation"},
+        {"date": "2031-03-13", "short": "Thu", "name": "Thursday", "monthDay": "Mar 13", "high": "64°", "low": "47°", "range": [47, 64], "said": "High 64°, low 47°"},
+        {"date": "2031-03-14", "short": "Fri", "name": "Friday", "monthDay": "Mar 14", "high": "0°", "low": "-13°", "range": [-12.6, -0.4], "precipitation": "100%", "condition": "Snow and rain", "icon": "weather-snowy-rainy", "said": "Snow and rain, high 0°, low -13°, 100% chance of precipitation"},
+        {"date": "2031-03-15", "short": "Sat", "name": "Saturday", "monthDay": "Mar 15", "high": "30°", "low": "35°", "precipitation": "0.6 in", "condition": "Pouring", "icon": "weather-pouring", "said": "Pouring, high 30°, low 35°, 0.6 in precipitation"},
+        {"date": "2031-03-16", "short": "Sun", "name": "Sunday", "monthDay": "Mar 16", "said": "No forecast values reported"}
+      ]
+    }
+  },
+  "icons": {"clear-night": "moon", "cloudy": "weather-cloudy", "exceptional": "alert", "fog": "weather-fog", "hail": "weather-hail", "lightning": "weather-lightning", "lightning-rainy": "weather-lightning-rainy", "partlycloudy": "weather-partlycloudy", "partlycloudy-night": "weather-partlycloudy-night", "pouring": "weather-pouring", "rainy": "weather-rainy", "snowy": "weather-snowy", "snowy-rainy": "weather-snowy-rainy", "sunny": "weather", "windy": "weather-windy", "windy-variant": "weather-windy-variant"}
+}
