@@ -8,6 +8,7 @@
   import History from './History.svelte'
   import { useTimerBoard } from '../core/timer-view.ts'
   import Icon from '../shell/Icon.svelte'
+  import Lost from '../shell/Lost.svelte'
   import { cameraDemand, cameraEntries } from '../core/camera-demand.ts'
   import { detail, noteFault, route, session, now, themeOpen, view } from '../shell/runtime.ts'
   import { boardFact } from '../core/board-detail.ts'
@@ -32,40 +33,51 @@
   const opener = $route.kind === 'room' ? document.activeElement as globalThis.HTMLElement : null
   onMount(() => {
     setTimeout(() => { coming = false }, 1000)
+    const late = own ? setTimeout(lose, 10_000) : undefined
+    let due = 1
+    // After a fault there is no view.
+    const came = (view: unknown) => {
+      if (!view || (due -= 1)) return
+      clearTimeout(late)
+      lost = false
+      // These two belong to the session that opened them. What comes after it shows nothing.
+      if (sheetNode?.isConnected && epoch && epoch !== $live.epoch && (homeGroup === 'calendar' || homeGroup === 'garage')) detail.set(null)
+    }
     if (homeGroup === 'calendar') {
-      void import('./CalendarAgenda.svelte').then(module => CalendarAgenda = module.default, () => coming = false)
+      void import('./CalendarAgenda.svelte').then(module => CalendarAgenda = module.default, lose).then(came)
     }
     if (homeGroup === 'notifications') {
-      void import('./NoticeDetail.svelte').then(module => NoticeDetail = module.default, () => coming = false)
+      void import('./NoticeDetail.svelte').then(module => NoticeDetail = module.default, lose).then(came)
     }
     // The header switches between these two without remounting this sheet.
     if (homeGroup === 'timers' || homeGroup === 'countdown') {
-      void import('./TimerDetail.svelte').then(module => TimerDetail = module.default, () => coming = false)
-      void import('./CountdownDetail.svelte').then(module => CountdownDetail = module.default, () => coming = false)
+      due = 2
+      void import('./TimerDetail.svelte').then(module => TimerDetail = module.default, lose).then(came)
+      void import('./CountdownDetail.svelte').then(module => CountdownDetail = module.default, lose).then(came)
     }
     if (homeGroup === 'board') {
-      void import('./BoardDetail.svelte').then(module => BoardDetail = module.default, () => boardFailed = true)
+      void import('./BoardDetail.svelte').then(module => BoardDetail = module.default, lose).then(came)
     }
     if (homeGroup === 'weather') {
-      void import('./WeatherDetail.svelte').then(module => WeatherDetail = module.default, () => coming = false)
+      void import('./WeatherDetail.svelte').then(module => WeatherDetail = module.default, lose).then(came)
     }
     if (homeGroup === 'health') {
-      void import('./HealthDetail.svelte').then(module => HealthDetail = module.default, () => coming = false)
+      void import('./HealthDetail.svelte').then(module => HealthDetail = module.default, lose).then(came)
     }
     if (homeGroup === 'climate') {
-      void import('./ClimateDetail.svelte').then(module => ClimateDetail = module.default, () => coming = false)
+      void import('./ClimateDetail.svelte').then(module => ClimateDetail = module.default, lose).then(came)
     }
     if (homeGroup === 'music' || entries[0]?.kind === 'media_player') {
-      void import('./NowPlaying.svelte').then(module => NowPlaying = module.default, () => coming = false)
+      void import('./NowPlaying.svelte').then(module => NowPlaying = module.default, lose).then(came)
     }
     if (homeGroup === 'garage' || homeGroup === 'locks') {
-      void import('./AccessDetail.svelte').then(module => AccessDetail = module.default, () => coming = false)
+      void import('./AccessDetail.svelte').then(module => AccessDetail = module.default, lose).then(came)
     }
     if (homeGroup === 'cameras') {
-      void import('./CameraDetail.svelte').then(module => CameraDetail = module.default, () => cameraFailed = true)
+      void import('./CameraDetail.svelte').then(module => CameraDetail = module.default, lose).then(came)
     }
     if (homeGroup === 'lunch' || homeGroup === 'schedule') {
-      void import('./SchoolDetail.svelte').then(module => SchoolDetail = module.default, () => coming = false)
+      void import('./SchoolDetail.svelte').then(module => SchoolDetail = module.default, lose).then(came)
     }
     if (homeGroup === 'photos' && import.meta.env.VITE_PANEL_CONTROLS === '1') {
       photoAsking = 'grants' in $live && Array.isArray($live.grants) && $live.grants.length > 0
@@ -74,7 +86,7 @@
       void import('./PhotoSettings.svelte').then(module => PhotoSettings = module.default, () => photoAsking = false)
     }
     if (homeGroup === 'movies') {
-      void import('./MovieDetail.svelte').then(module => MovieDetail = module.default, () => movieFailed = true)
+      void import('./MovieDetail.svelte').then(module => MovieDetail = module.default, lose).then(came)
     }
     if (!$themeOpen) document.getElementById('detail-back')?.focus()
     if (!opener) return
@@ -113,11 +125,14 @@
   // wall follows the live one, so it comes back by itself after a lost connection.
   const epoch = $live.epoch
   // A sheet with a layout of its own stays empty while its file is on the way: the plain text cards would flash up
-  // and be replaced. They come if the file fails or takes a second, and at once where that layout does not apply.
+  // and be replaced. They come if the file takes a second, and at once where that layout does not apply.
   let coming = $state.raw(true)
+  // If the file fails or takes ten seconds, the sheet says so in place of them.
+  let lost = $state.raw(false)
+  const lose = () => { lost = true }
   const own = $derived(homeGroup === 'timers' ? useTimerBoard(entries) : homeGroup === 'weather' ? entries.length > 0
-    : ['calendar', 'notifications', 'countdown', 'health', 'climate', 'garage', 'locks', 'lunch', 'schedule'].includes(homeGroup ?? '')
-      || entries.length === 1 && entries[0].kind === 'media_player' && ($detail?.key || $detail?.group === 'music'))
+    : ['calendar', 'notifications', 'countdown', 'health', 'climate', 'garage', 'locks', 'lunch', 'schedule', 'movies'].includes(homeGroup ?? '')
+      || cctv || !!board && !$detail?.boardInfo || entries.length === 1 && entries[0].kind === 'media_player' && ($detail?.key || $detail?.group === 'music'))
   let CalendarAgenda = $state.raw<typeof import('./CalendarAgenda.svelte').default>()
   let NoticeDetail = $state.raw<typeof import('./NoticeDetail.svelte').default>()
   let TimerDetail = $state.raw<typeof import('./TimerDetail.svelte').default>()
@@ -125,7 +140,6 @@
   let HealthDetail = $state.raw<typeof import('./HealthDetail.svelte').default>()
   let BoardDetail = $state.raw<typeof import('./BoardDetail.svelte').default>()
   let WeatherDetail = $state.raw<typeof import('./WeatherDetail.svelte').default>()
-  let cameraFailed = $state.raw(false)
   let ClimateDetail = $state.raw<typeof import('./ClimateDetail.svelte').default>()
   let NowPlaying = $state.raw<typeof import('./NowPlaying.svelte').default>()
   let AccessDetail = $state.raw<typeof import('./AccessDetail.svelte').default>()
@@ -136,8 +150,6 @@
   let photoAsking = $state.raw(false)
   const photoLive = $derived(homeGroup === 'photos' && !!epoch && epoch === $live.epoch && $live.available && !$live.stale && !$live.denied && $live.phase === 'live')
   let PhotoSettings = $state.raw<typeof import('./PhotoSettings.svelte').default>()
-  let boardFailed = $state.raw(false)
-  let movieFailed = $state.raw(false)
   let MovieDetail = $state.raw<typeof import('./MovieDetail.svelte').default>()
   // What the room sheets have below a device: here it takes the place of a card that fills its sheet.
   const followable = $derived($view.viewId === 'home' ? entries.filter(entry => entry.past) : [])
@@ -196,20 +208,18 @@
   {:else if BoardDetail && board && !$detail?.boardInfo}
     <BoardDetail frame={board.boardFrame} note={boardNote(board)} now={$now} raw={$live.model?.[board.key]} offline={!!bannerText($live)}
       more={() => $detail && detail.set({ ...$detail, boardInfo: true })} />
-  {:else if board && !boardFailed && !$detail?.boardInfo}
+  {:else if board && !lost && !$detail?.boardInfo}
     <p class="muted wait" role="status">Opening the board…</p>
   {:else if homeGroup === 'movies' && MovieDetail}
     <MovieDetail {entries} now={$now} initial={$detail?.movie} />
-  {:else if homeGroup === 'movies' && !movieFailed}
+  {:else if homeGroup === 'movies' && !lost}
     <p class="muted wait" role="status">Loading titles…</p>
   {:else if (homeGroup === 'garage' || homeGroup === 'locks') && AccessDetail}
     <AccessDetail {entries} now={$now} group={homeGroup} epoch={epoch ?? $live.epoch} />
-  {:else if cctv}
-    {#if CameraDetail}
-      <CameraDetail entries={cameras} epoch={$live.epoch} demand={cameraDemand(cameras, $live, $live.epoch, !$themeOpen)} />
-    {:else}
-      <p role="status">{cameraFailed ? 'Cameras unavailable' : 'Opening cameras…'}</p>
-    {/if}
+  {:else if cctv && CameraDetail}
+    <CameraDetail entries={cameras} epoch={$live.epoch} demand={cameraDemand(cameras, $live, $live.epoch, !$themeOpen)} />
+  {:else if cctv && !lost}
+    <p role="status">Opening cameras…</p>
   {:else if homeGroup === 'climate' && ClimateDetail}
     <ClimateDetail {entries} now={$now} stale={!!bannerText($live)} />
   {:else if homeGroup === 'countdown' && CountdownDetail}
@@ -226,6 +236,8 @@
     <SchoolDetail {entries} now={$now} />
   {:else if photoAsking && photoLive}
     <p class="muted wait" role="status">Opening photos…</p>
+  {:else if lost && own}
+    <Lost label={title ?? ''} lost={true} to={$route.label} back={() => detail.set(null)} />
   {:else if !photoEditorVisible && !(coming && own)}
     <div class="sheets" class:single={entries.length < 2}>
       {#each entries as entry (entry.key)}
@@ -243,10 +255,7 @@
     </div>
   {/if}
   {#snippet failed(error, reset)}
-    <div class="card stack fail" role="alert">
-      <p>This part of the panel stopped. Everything else keeps working.</p>
-      <button type="button" class="chip" onclick={retryOf(error, reset)}>Try again</button>
-    </div>
+    <Lost label={title ?? ''} lost={false} retry={retryOf(error, reset)} to={$route.label} back={() => detail.set(null)} />
   {/snippet}
   </svelte:boundary>
   {/key}
@@ -280,6 +289,8 @@
     .empty {
       grid-column: 1 / -1;
     }
+
+    .detail > .fail { margin: auto; }
 
     .full {
       font: var(--title);

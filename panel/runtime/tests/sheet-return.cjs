@@ -284,6 +284,114 @@ async function run() {
     assert.deepEqual(display.faults, [])
     await display.context.close()
 
+    // Both at once, as in a rollout: the file of a sheet is gone, and the link drops too. The sheet that says so waits.
+    // The page loads anew before the link is back, and the first session after that opens this sheet, once.
+    const SCRIPTS = '**/assets/*.js', VERSION = '**/version.json*'
+    const gone = route => route.abort('internetdisconnected')
+    const walls = await Promise.all([
+      // A display, a card, its title, its content, and whether the frame that all sheets share has come. Without it the
+      // words stand over Home.
+      ['movies', 'Media & Movies', 'movie-shelf-in_theaters', true],
+      ['garage', 'Garage Doors', 'access-detail', true],
+      ['calendar', 'Family Calendar', 'agenda', false],
+    ].map(async ([group, title, content, framed]) => {
+      const both = await wall(async page => {
+        await page.addInitScript(() => {
+          // This link stays down over a new page, while files still come.
+          const Link = window.WebSocket
+          window.WebSocket = class extends Link {
+            constructor(url, ...rest) { super(window.sessionStorage.getItem('down') ? 'wss://127.0.0.1:9' : url, ...rest) }
+          }
+          window.sheets = 0
+          new MutationObserver(changes => {
+            for (const { addedNodes } of changes) for (const node of addedNodes) if (node.dataset?.testid === 'detail') window.sheets += 1
+          }).observe(document, { childList: true, subtree: true })
+        })
+      })
+      const lost = both.page.locator(framed ? '[data-testid="detail"] .lost' : '.home > .lost').filter({ hasText: `${title.split(' ').at(-1)} is unavailable` })
+      return { ...both, group, title, content, framed, lost, opened: () => both.page.evaluate(() => window.sheets) }
+    }))
+    const each = act => Promise.all(walls.map(act))
+    shown = async () => Promise.all(walls.map(wall => report(wall)()))
+    /** The gateway drops every display, and each comes back with a new session. */
+    const drop = async () => {
+      const before = walls.map(wall => wall.epoch())
+      await send('disconnect')
+      await each(async ({ page, epoch }, at) => {
+        for (let n = 0; epoch() === before[at] && n < 120; n++) await page.waitForTimeout(100)
+        assert.notEqual(epoch(), before[at], 'a new session')
+      })
+    }
+    await each(async ({ page, id, group, framed, lost, open, close }) => {
+      if (framed) {
+        await open('schedule')
+        await close()
+      }
+      await page.route(SCRIPTS, gone)
+      await page.route(VERSION, gone)
+      await (group === 'movies' ? id('group-movies').getByRole('button', { name: 'All movies and shows' }) : id('group-' + group)).tap()
+      await lost.waitFor()
+    })
+    await drop()
+    await each(async ({ page, group, lost }) => {
+      await page.waitForTimeout(500)
+      assert.equal(await lost.count(), 1, `${group}: the words outlast the session`)
+    })
+    await each(({ page }) => page.evaluate(() => window.sessionStorage.setItem('down', 'yes')))
+    await send('disconnect')
+    await each(async ({ page, group, opened }) => {
+      const loaded = page.waitForEvent('load', { timeout: 16_000 })
+      await page.unroute(SCRIPTS, gone)
+      await page.unroute(VERSION, gone)
+      await loaded
+      await page.waitForTimeout(1000)
+      assert.equal(await opened(), 0, `${group}: nothing opens without a session`)
+    })
+    await each(async ({ page, id, title, content }) => {
+      await page.evaluate(() => {
+        window.sessionStorage.removeItem('down')
+        window.dispatchEvent(new Event('online'))
+      })
+      await id('detail').getByTestId(content).first().waitFor()
+      assert.equal(await id('detail').getByRole('heading', { level: 1 }).innerText(), title)
+    })
+    // The next loss is an ordinary one. Movies stays, the two that belong to their session close, and none opens again.
+    await drop()
+    await each(async ({ context, page, id, group, opened, faults }) => {
+      await page.waitForTimeout(1000)
+      assert.deepEqual([await id('detail').count(), await opened()], [group === 'movies' ? 1 : 0, 1], `${group}: opened once`)
+      await page.reload()
+      await id('group-weather').waitFor()
+      await page.waitForTimeout(1000)
+      assert.equal(await opened(), 0, `${group}: a later page does not open it`)
+      assert.deepEqual(faults, [])
+      await context.close()
+    })
+
+    // The garage's file is only late, and comes to a sheet of the session before. Its camera would be the old one beside
+    // new door keys, so the sheet closes. The next tap opens it.
+    const waits = await wall(page => page.addInitScript(() => {
+      const set = window.setTimeout
+      window.setTimeout = (run, wait, ...rest) => set(run, wait === 10_000 ? 1500 : wait, ...rest)
+    }))
+    shown = report(waits)
+    await waits.open('schedule')
+    await waits.close()
+    const held = []
+    await waits.page.route(VERSION, gone)
+    await waits.page.route(SCRIPTS, route => void held.push(route))
+    await waits.open('garage')
+    await waits.id('detail').locator('.lost').waitFor()
+    await waits.restart()
+    assert.deepEqual([await waits.still(), held.length > 0], [1, true])
+    await waits.page.unroute(SCRIPTS)
+    await Promise.all(held.map(route => route.continue()))
+    await waits.id('detail').waitFor({ state: 'detached' })
+    await waits.open('garage')
+    await waits.id('access-detail').waitFor()
+    assert.deepEqual(waits.faults, [])
+    await waits.context.close()
+
     // Here the page's clock stands still but for `pass`, so no question lapses and nothing asks again by itself.
     const calm = await wall(movingClock)
     shown = report(calm)
@@ -355,10 +463,10 @@ async function run() {
 
     // The page reloads itself for a new version after a quiet minute. The browser's clock jumps, so nobody waits.
     const minute = 60_000
-    async function versioned(group, act) {
+    async function versioned(group, act, served = route => route.fulfill({ json: { version: 'next-build' } })) {
       const old = await wall(async page => {
         await movingClock(page)
-        await page.route('**/version.json*', route => route.fulfill({ json: { version: 'next-build' } }))
+        await page.route(VERSION, served)
       })
       shown = report(old)
       const reloaded = () => old.page.url().includes('panelVersion=')
@@ -370,7 +478,7 @@ async function run() {
         }
       }
       if (group) await old.open(group)
-      await act(old, { quiet, reloaded, arrives: () => old.page.waitForURL(/panelVersion=next-build/) })
+      await act(old, { quiet, reloaded, arrives: () => old.page.waitForURL(/panelVersion=/) })
       await old.context.close()
     }
     const type = async ({ id }) => {
@@ -396,6 +504,16 @@ async function run() {
       await quiet(minute)
       await arrives()
     })
+    // The same build, but a file of it is missing. That waits for what is typed too, and for no minute after it.
+    await versioned('board', async (old, { quiet, reloaded, arrives }) => {
+      await type(old)
+      await old.page.evaluate(() => import(new URL('assets/gone.js', document.baseURI).href).catch(() => {}))
+      await quiet(5 * minute)
+      assert.equal(reloaded(), false, 'typed, with a missing file')
+      await old.close()
+      await quiet(3000)
+      await arrives()
+    }, route => route.continue())
     // A light's slider acts at once, so there is nothing to lose. This light is made up too.
     await versioned('', async ({ page, id }, { quiet, arrives }) => {
       const level = shown => page.locator(`[data-testid="device-level"][aria-valuetext="${shown}"]:enabled`)
@@ -411,7 +529,7 @@ async function run() {
       await quiet(minute)
       await arrives()
     })
-    console.log(`Open sheets: ${sheets.length} ask again after a failed first read, keys return after a gateway restart without a touch, a question outlasts other readings, and a half-typed form holds a new version for ten minutes.`)
+    console.log(`Open sheets: ${sheets.length} ask again after a failed first read, keys return after a gateway restart without a touch, a sheet whose file was lost with the link opens once in the next page, a question outlasts other readings, and a half-typed form holds a new version for ten minutes.`)
   } catch (error) {
     console.error('At the failure:', JSON.stringify(await shown()).slice(0, 2000))
     throw error
