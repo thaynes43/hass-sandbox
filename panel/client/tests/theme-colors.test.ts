@@ -15,7 +15,6 @@ const KEPT: readonly { file: string; where: RegExp; why: string }[] = [
   { file: 'views/Detail.svelte', where: /cctv/, why: 'the full-screen camera sits on black' },
   { file: 'views/CountdownWords.svelte', where: /./, why: 'words and their glow sit on a photo, which no palette knows' },
   { file: 'views/CountdownGlance.svelte', where: /deck-dots/, why: 'the picture dots sit on a photo' },
-  { file: 'core/countdown-editor.ts', where: /^'#ffd24a'$/, why: "a new countdown's words start gold, on a photo" },
   { file: 'views/MovieDetail.svelte', where: /^\.film \.liked|^\.arrow/, why: 'a heart and the rail arrows sit on a poster' },
   { file: 'views/MovieGlance.svelte', where: /^\.heart|^\.hide/, why: 'a heart and the hide button sit on a poster' },
   { file: 'views/Poster.svelte', where: /^img/, why: 'a poster is letterboxed in black, as in a cinema' },
