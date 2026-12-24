@@ -177,8 +177,8 @@
 
 <style>
   .form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
-  label:not(.row), .group { display: grid; align-content: start; gap: 8px; min-width: 0; }
-  .wide { grid-column: 1 / -1; }
+  .form :global(label:not(.row)), .group { display: grid; align-content: start; gap: 8px; min-width: 0; }
+  .form :global(.wide) { grid-column: 1 / -1; }
   .group { gap: 10px; }
   section.group { padding-top: 20px; border-top: 1px solid var(--line); gap: 12px; }
   strong { font-size: 19px; font-weight: 550; }

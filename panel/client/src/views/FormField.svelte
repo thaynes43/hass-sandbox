@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Field, Value } from '../core/form-field.ts'
 
-  // One field of a form. The gateway says what it is; the form around it says how inputs look.
+  // One field of a form. The gateway says what it is, and the form around it how it looks: this has no styles.
   let { field: f, value, change, from, disabled }: {
     field: Field
     value: Value
@@ -43,8 +43,3 @@
     {#if timed || f.hint}<small>{timed ? f.timed : f.hint}</small>{/if}
   </label>
 {/if}
-
-<style>
-  label:not(.row) { display: grid; align-content: start; gap: 8px; min-width: 0; }
-  .wide { grid-column: 1 / -1; }
-</style>
