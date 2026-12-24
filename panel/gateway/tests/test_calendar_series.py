@@ -496,6 +496,69 @@ def test_a_moved_date_does_not_move_the_first_date_of_the_series(name: str, to: 
     assert calendar.dates("Swim class") == TUESDAYS
 
 
+def moved(calendar: Calendar, day: str, to: str) -> dict[str, Any]:
+    """One date was moved on its own. Then the title changes from there on, and nothing else."""
+    calendar.kept[TARGET]["class"]["own"] = {day.replace("-", ""): {"start": f"{to}T17:00:00-04:00", "end": f"{to}T18:00:00-04:00", "rrule": None}}
+    body = calendar.ask("edit", to, scope="future")
+    assert body["form"]["repeat"] == "KEEP"
+    body["form"]["title"] = "Diving class"
+    return body
+
+
+@pytest.mark.parametrize("flags", [GOOGLE, LOCAL])
+@pytest.mark.parametrize(("day", "to", "first"), [
+    ("2026-03-17", "2026-03-16", "2026-03-17"), ("2026-03-17", "2026-03-18", "2026-03-17"), ("2026-03-17", "2026-03-19", "2026-03-17"),
+    # Moved before an earlier one of its series, which then changes with it.
+    ("2026-03-24", "2026-03-16", "2026-03-17"), ("2026-03-24", "2026-03-19", "2026-03-24"), ("2026-03-24", "2026-03-25", "2026-03-24"),
+])
+def test_a_moved_date_follows_the_rule_again_when_it_changes_with_the_later_ones(day: str, to: str, first: str, flags: int) -> None:
+    calendar = weekly(flags)
+    body = moved(calendar, day, to)
+    assert calendar.run(**body) == {"confirmed": True}, calendar.said
+    assert calendar.dates("Diving class") == [day for day in TUESDAYS if day >= first]
+    assert calendar.dates("Swim class") == [day for day in TUESDAYS if day < first]
+
+
+def test_an_earlier_date_that_was_moved_behind_them_does_not_bring_the_dates_between_back() -> None:
+    calendar = weekly()
+    body = moved(calendar, "2026-03-24", "2026-03-19")
+    calendar.kept[TARGET]["class"]["own"]["20260310"] = {"start": "2026-04-02T17:00:00-04:00", "end": "2026-04-02T18:00:00-04:00", "rrule": None}
+    assert calendar.run(**body) == {"confirmed": True}, calendar.said
+    assert calendar.dates("Diving class")[0] == "2026-03-24" and calendar.dates("Swim class")[-2:] == ["2026-03-03", "2026-03-17"]
+
+
+def test_a_date_that_was_moved_past_a_later_one_needs_a_rule_of_its_own() -> None:
+    calendar = weekly()
+    body = moved(calendar, "2026-03-17", "2026-03-26")
+    with pytest.raises(calendar_actions._Told, match="rejected") as info:
+        calendar.run(**body)
+    assert "moved past a later one" in info.value.text and not calendar.calls
+
+
+@pytest.mark.parametrize(("start", "rule", "to", "dates"), [
+    ("2026-02-24", "FREQ=WEEKLY;BYDAY=TU;COUNT=8", "2026-03-19", ["2026-03-17", "2026-03-24", "2026-03-31", "2026-04-07", "2026-04-14"]),
+    ("2026-03-01", "FREQ=DAILY;INTERVAL=2;UNTIL=20260322T040000Z", "2026-03-18", ["2026-03-17", "2026-03-19", "2026-03-21"]),
+])
+def test_a_moved_date_changes_neither_the_number_nor_the_step_of_its_series(start: str, rule: str, to: str, dates: list[str]) -> None:
+    calendar = weekly(start=start, rule=rule)
+    before = [day for day in calendar.dates("Swim class") if day < "2026-03-17"]
+    assert calendar.run(**moved(calendar, "2026-03-17", to)) == {"confirmed": True}, calendar.said
+    assert (calendar.dates("Swim class"), calendar.dates("Diving class")) == (before, dates)
+
+
+@pytest.mark.parametrize(("day", "first"), [("2026-03-20", ""), ("2026-03-24", "2026-03-24")])
+def test_a_day_that_the_kept_rule_does_not_have_is_refused(day: str, first: str) -> None:
+    calendar = weekly()
+    body = moved(calendar, "2026-03-17", "2026-03-19")
+    body["form"] |= {"start": day, "end": day}
+    if first:
+        assert calendar.run(**body) == {"confirmed": True} and calendar.dates("Diving class")[0] == first
+        return
+    with pytest.raises(calendar_actions._Told, match="rejected") as info:
+        calendar.run(**body)
+    assert info.value.text == "Not saved. This day does not fit how the series repeats. Choose how it repeats." and not calendar.calls
+
+
 @pytest.mark.parametrize(("day", "to", "first"), [
     ("2026-03-17", "2026-03-19", "2025-11-06"), ("2026-03-17", "2026-03-16", "2025-11-03"), ("2026-03-17", "2026-03-24", "2025-11-11"),
 ])

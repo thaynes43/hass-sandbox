@@ -587,6 +587,9 @@ returning data and sends responses with `Cache-Control: no-store`.
   library ends a series 24 hours before the chosen date. On the day after the clock goes
   forward that would take the day before too, so the chosen date is deleted on its own
   and the series ends at the next one.
+  A changed series that keeps its rule goes on from the place the rule gave the chosen
+  date, also when that date was moved on its own. A day that the rule does not have, and
+  a date that was moved past a later one, need a new rule.
 - **Several calendars and copies.** `into` lists the calendars for a new event, or the
   one an edited event moves to. A new event with the `source`, `revision` and dates of
   another is a copy of it, with its stored text. The new event is always added before

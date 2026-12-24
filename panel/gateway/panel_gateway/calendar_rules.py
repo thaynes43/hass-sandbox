@@ -39,6 +39,10 @@ class Rule:
         """The same rule for a series that starts on this date, which a weekly rule must name."""
         return replace(self, days=self.days | {weekday(start)}) if self.unit == "WEEKLY" else self
 
+    def fits(self, start: date) -> bool:
+        """Whether a series with this rule that starts on this date has its first date there."""
+        return self.unit != "WEEKLY" or not self.days or weekday(start) in self.days
+
     def text(self, *, timed: bool) -> str:
         parts = [f"FREQ={self.unit}"]
         if self.every > 1:

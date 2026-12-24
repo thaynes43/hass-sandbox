@@ -698,6 +698,29 @@ async def _first_day(ctx: CardContext, fetcher: CalendarFetcher, target: str, me
         first = before
 
 
+def _from(draft: _Draft, start: date) -> _Draft:
+    """The same event on another first day, at the same time of day."""
+    data, shift = dict(draft.data), start - draft.day
+    for key in ("dtstart", "dtend"):
+        value = data[key]
+        day = date.fromisoformat(value[:10]) + shift
+        data[key] = str(day) if len(value) == 10 else _local(f"{day}T{value[11:16]}").isoformat()
+    return _Draft(data, draft.rule)
+
+
+async def _place(ctx: CardContext, fetcher: CalendarFetcher, target: str, chosen: _Event, place: date) -> date:
+    """Where a kept rule goes on from a date that was moved on its own: at the first of these dates by the rule.
+
+    From the day it was moved to, a weekly rule would begin a week later.
+    """
+    known = _part(await _around(ctx, fetcher, target, chosen), chosen, "all")
+    part = _part(known, chosen, "future")
+    days = {row.identity(): at.date() for row in known if (at := _ruled(row))}
+    if any(days.get(row.identity(), place) > place for row in known if row not in part):
+        raise _Told("Not saved. This date was moved past a later one of its series. Choose how it repeats, or change only this one.")
+    return min([place, *(day for row in part if (day := days.get(row.identity(), place)) >= chosen.day)])
+
+
 def _whole(draft: _Draft, chosen: _Event, first: date) -> _Draft:
     """The changed series from its own first date on, as far from there as this date was moved."""
     moved, rule = draft.day - chosen.day, rules.read(draft.rule)
@@ -707,13 +730,7 @@ def _whole(draft: _Draft, chosen: _Event, first: date) -> _Draft:
         weeks = _ONE * 7 * int(moved / (_ONE * 7))
         start = first + weeks + min(moved - weeks, timedelta(0))
         start = next(day for day in (start + _ONE * n for n in range(8)) if rules.weekday(day) in rule.days)
-    shift = start - draft.day
-    data = dict(draft.data)
-    for key in ("dtstart", "dtend"):
-        value = data[key]
-        day = date.fromisoformat(value[:10]) + shift
-        data[key] = str(day) if len(value) == 10 else _local(f"{day}T{value[11:16]}").isoformat()
-    return _Draft(data, draft.rule)
+    return _from(draft, start)
 
 
 # Seconds between the reads after a write, and when the last may start, counted from the
@@ -916,8 +933,9 @@ async def _handle(
     series = member.raw.get("rrule") or ""
     draft = _draft(body["form"], today, chosen, series, single=chosen.recurring and scope == "one")
     stays, known, rule = into == [source], rules.read(series), rules.read(draft.rule)
-    if known and rule == known.on(chosen.day):
-        draft = _Draft(draft.data, rules.kept(series, timed=len(draft.data["dtstart"]) > 10))
+    keeps, fits = body["form"]["repeat"] == "KEEP", known is not None and known.fits(draft.day)
+    if known and rule == known.on(chosen.day) and (fits or draft.day == chosen.day):
+        draft, keeps = _Draft(draft.data, rules.kept(series, timed=len(draft.data["dtstart"]) > 10)), True
     if stays and draft.content == chosen.content and (scope == "one" and not draft.rule or rules.same(series, draft.rule)):
         raise _Told("Nothing has changed.")
     # In place only for one event. A series that no longer repeats loses its other dates below.
@@ -934,13 +952,19 @@ async def _handle(
             raise ValueError("unconfirmed")
         return {"confirmed": True, "text": "Event saved."}
 
+    place = at.date() if (at := _ruled(chosen)) else chosen.day
+    if scope == "future" and keeps and draft.day != chosen.day and not fits:
+        raise _Told("Not saved. This day does not fit how the series repeats. Choose how it repeats.")
+    if scope == "future" and keeps and draft.day == chosen.day != place:
+        place = await _place(ctx, fetcher, target, chosen, place)
+        draft = _from(draft, place)
     if scope == "all" and draft.rule:
         draft = _whole(draft, chosen, await _first_day(ctx, fetcher, target, member, series, started))
     elif scope == "future" and "COUNT=" in draft.rule:
         # The number counts the whole series, so the dates that stay have used some of it.
         if known is None or rule is None or rule.count is None:
             raise _Told("Not saved. Choose another repeat rule for this one.")
-        left = rule.count - known.dates_before(await _first_day(ctx, fetcher, target, member, series, started), chosen.day)
+        left = rule.count - known.dates_before(await _first_day(ctx, fetcher, target, member, series, started), place)
         if left < 1:
             raise _Told("Not saved. This series already has that many earlier dates.")
         draft = _Draft(draft.data, replace(rule, count=left).text(timed=len(draft.data["dtstart"]) > 10))
