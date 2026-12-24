@@ -299,9 +299,10 @@ const liveEpochs = new Map([
     '<AccessDetail {entries} now={$now} group={homeGroup} epoch={epoch ?? $live.epoch} />',
     '<CameraDetail entries={cameras} epoch={$live.epoch} demand={cameraDemand(cameras, $live, $live.epoch, !$themeOpen)} />']],
   // A tap on a door or lock notes its session. The question ends as soon as the live one differs, and Confirm
-  // sends only one that still stands.
+  // sends only one that still stands, and on a new link only by a handle that is then refused.
   ['src/views/EntryControls.svelte', ['stands(request, entry, choice?.op, $live.epoch) ? request : null',
-    'request = { item: entry, op, epoch: $live.epoch, invoke: action.invoke,', 'const armed = asked\n']],
+    'request = { item: entry, op, epoch: $live.epoch, invoke: action.invoke,', 'const armed = asked\n',
+    'send(armed, entry, $live.epoch, choice?.action?.invoke)']],
   ['src/views/History.svelte', ['&& $live.requestedViewId === $live.viewId ? $live.epoch : null']],
   ['src/views/Diagnostics.svelte', ['${$live.epoch ?? ']],
 ])
