@@ -80,7 +80,9 @@ _PLAIN_KINDS = frozenset({"climate", "fan", "light", "media_player", "sensor", "
 _PLAIN_CLASSES = frozenset({
     "battery", "carbon_monoxide", "cold", "connectivity", "gas", "heat", "moisture", "plug", "power", "problem", "running", "smoke",
 })
-_DOORS = frozenset({"door", "garage", "gate"})
+_SHADES = frozenset({"awning", "blind", "curtain", "shade", "shutter"})
+# HA gives a group of shades no class, so its name has to say it.
+_SHADE_NAME = re.compile(r"shade|blind|curtain", re.ASCII | re.IGNORECASE)
 _TELLING = re.compile(r"(?:\.|_)(?:lock|door|garage|gate|ratgdo|contact|motion|occupan|presence|person|people)", re.ASCII)
 _HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 
@@ -104,8 +106,9 @@ def telling(feature: ConnectedFeature, attributes: Mapping[str, Any]) -> bool:
     device = attributes.get("device_class")
     if feature.group in ("garage", "locks"):
         return True
-    if feature.kind == "cover":  # a shade, by the rule of the client's isShade
-        return feature.group != "covers" or device in _DOORS or bool(_TELLING.search(feature.entity))
+    if feature.kind == "cover":  # a door or a gate, unless it is known as a shade
+        shade = device in _SHADES or (device is None and _SHADE_NAME.search(f"{feature.entity} {feature.label}") is not None)
+        return feature.group != "covers" or not shade
     if feature.kind == "binary_sensor":
         return device not in _PLAIN_CLASSES
     if feature.kind == "sensor":
