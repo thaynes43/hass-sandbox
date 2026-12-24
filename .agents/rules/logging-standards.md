@@ -8,8 +8,8 @@ Consistent logging is critical for debugging live systems where you cannot attac
 
 | Level | Use for | Examples |
 |-------|---------|---------|
-| `ERROR` | Failures that break expected behavior — the app cannot complete its task | Provider API returned 500, board write failed, file I/O error, uncaught exception in a handler |
-| `WARNING` | Unexpected conditions the app can recover from — something is wrong but not fatal | Unknown command received, entity not found, validation failure with fallback, config key missing (using default) |
+| `ERROR` | Failures that break expected behavior — the app cannot complete its task | Provider API returned 500, file I/O error, uncaught exception in a handler |
+| `WARNING` | Unexpected conditions the app can recover from — something is wrong but not fatal | Unknown command received, entity not found, validation failure with fallback, config key missing (using default), board write failed (it is tried again) |
 | `INFO` | Significant business events a human operator would want to see in normal operation | App initialized, config persisted, automation activated/deactivated, frame pushed to board, API call made, user action received, board write with frame content |
 | `DEBUG` | Verbose detail useful only when actively investigating a specific issue | Tick no-ops, cache hits, intermediate calculation values, full entity state dumps |
 
