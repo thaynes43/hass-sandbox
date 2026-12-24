@@ -399,6 +399,11 @@ and `attributes:{}`. An explicit unknown report in climate, garage or locks, or
 from a lock in a room, adds `unknown:true` to distinguish it from missing or unavailable. A thermostat
 binding may include `target_temp_low` and `target_temp_high` for dual setpoints.
 Older bindings continue to show their existing readings until updated.
+A thermostat's `details` carry what the display says of it, also without a reading:
+`glance` on Home, `tile` in a room and `sheet` on its sheet. `climate_reading` in
+`climate_facts.py` rounds the numbers and chooses the words, and the display only
+draws them. `panel/client/tests/climate-words.json` holds the cases that both sides
+are tested with.
 Attributes are only the item's bound keys with bounded scalar
 values (strings up to 255, finite numbers, booleans).
 

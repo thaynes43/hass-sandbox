@@ -13,7 +13,7 @@
   // Readings remain independent of the optional device controls. `stale` marks held values while the link is down.
   let { entries, now, stale }: { entries: readonly Entry[]; now: number; stale?: boolean } = $props()
 
-  const comfort = $derived(comfortView(entries, now))
+  const comfort = $derived(comfortView(entries))
   const floors = $derived(groupReadings(comfort))
   // One for both thermostats, in the list and on their own: a change on its way outlives a tap on Details.
   let link = $state.raw<Thermostats>()

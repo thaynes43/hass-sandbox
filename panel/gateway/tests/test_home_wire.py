@@ -25,7 +25,7 @@ import pytest
 
 from panel_gateway.board_shown import SHOWN
 from panel_gateway.checker_rows import _CHECKERS, _HIDDEN, PUBLISHER
-from panel_gateway.climate_facts import FLOORS
+from panel_gateway.climate_facts import FLOORS, climate_reading
 from panel_gateway.connected import (
     _FRONT_YARD_POSITIONS,
     _ROOM_CARDS,
@@ -241,10 +241,35 @@ def _school(row: dict[str, Any]) -> None:
 _CHOICES = {"mode": "Mode", "preset": "Preset", "fan": "Fan"}
 
 
+def _reading(tile: dict[str, Any], glance: dict[str, Any], sheet: dict[str, Any]) -> None:
+    """What a thermostat says in a room, on Home and on its sheet. The display draws every word as it comes."""
+    assert {"value", "tone", "detail"} <= set(tile) <= {"value", "tone", "detail", "glance"}
+    assert set(glance) == {"label", "mode", "tone", "current", "target", "unit", "active", "doing"}
+    assert set(sheet) == {"live", "tone", "mode", "temps", "gap", "status", "rows"} and type(sheet["live"]) is bool
+    assert tile["tone"] == glance["tone"] == sheet["tone"] in ("on", "idle", "na") and sheet["live"] == (sheet["tone"] != "na")
+    assert glance["unit"] in ("°", "°F", "°C", "K") and glance["active"] in ("", "heating", "cooling")
+    for text in (tile["value"], glance["label"], glance["mode"], glance["doing"], sheet["mode"]):
+        assert type(text) is str and text.strip() and _short(text)
+    for text in (tile["detail"], tile.get("glance", "-"), glance["current"] or "-", glance["target"] or "-", sheet["gap"] or "-"):
+        assert type(text) is str and _short(text)
+    assert [name for name, _ in sheet["temps"]] in (["Current", "Target"], ["Current", "Heat target", "Cool target"])
+    assert all(text is None or re.fullmatch(r"-?\d+(\.\d)?°( – -?\d+(\.\d)?°)?", text, re.ASCII) for _, text in sheet["temps"])
+    assert [name for name, _ in sheet["status"]][:2] == ["Mode", "Activity"]
+    names = [name for name, _ in (*sheet["status"], *sheet["rows"])]
+    assert len(set(names)) == len(names) <= 24  # the sheet knows its lines by their names
+    assert all(type(text) is str and _short(text) for line in (*sheet["status"], *sheet["rows"]) for text in line)
+
+
 def _climate(row: dict[str, Any]) -> None:
     """What a thermostat offers, in the order and words its sheet shows, and the readings below it."""
     details = row.get("details", {})
-    assert set(details) <= {"keys", "target", "rows"} and all(details.values()) and (row["state"] is not None or not details)
+    # Its words are there also without a reading. What it offers is not.
+    assert {"tile", "glance", "sheet"} <= set(details) <= {"tile", "glance", "sheet", "keys", "target", "rows"} and all(details.values())
+    _reading(details["tile"], details["glance"], details["sheet"])
+    if row["state"] is None:
+        word = "Unknown" if row.get("unknown") else "Unavailable"
+        assert details == {name: climate_reading(row["label"], word.lower(), {})[name] for name in ("tile", "glance", "sheet")}
+        assert details["tile"] == {"value": word, "tone": "na", "detail": ""}
     ops = [group["op"] for group in details.get("keys", ())]
     assert ops == [op for op in _CHOICES if op in ops]
     for group in details.get("keys", ()):
@@ -390,7 +415,7 @@ def check_row(view: str, key: str, row: Any) -> None:
     # A day off is the exception: the school listings stay, without a summary of their own. The rest names only a place.
     if own := (set(row) & _HOME_FIELDS.get(group, set())) - {"past"} if home and group not in ("timers", "health") else set():
         assert kind == _PUBLISHERS.get(group, "sensor")
-        assert state is not None or group in ("lunch", "schedule") or own <= {"expectUnlocked", "garageCamera", "cameraName", "members"}
+        assert state is not None or group in ("lunch", "schedule") or own <= {"expectUnlocked", "garageCamera", "cameraName", "members", *(["details"] if kind == "climate" else [])}
     if "forecast" in row:
         _forecast(row["forecast"])
     if "more" in row:

@@ -1,16 +1,17 @@
-import { attributeNames, attributeRows } from './attribute-rows.ts'
-import { describe, type Entry, type Reading, type Tone } from './view-model.ts'
+import { climateGlance } from './climate-glance.ts'
+import { describe, words, type Entry, type Reading, type Tone } from './view-model.ts'
 
 /**
  * The climate detail, read only. A thermostat is an entry whose kind is
- * climate, never one picked by its key, label, group or position. Every word
- * comes from that entry's own state and attributes. A value that was not sent
- * is said to be not reported: it is never shown as off, idle or a number.
+ * climate, never one picked by its key, label, group or position. The gateway
+ * finishes its lines from that entry's own state and attributes (`climate_reading`).
+ * A value that was not sent is said to be not reported: it is never shown as
+ * off, idle or a number.
  */
 export type Row = [name: string, value: string]
 
-export interface Zone {
-  entry: Entry
+/** The lines of one thermostat, as the gateway sends them. */
+export interface Sheet {
   tone: Tone
   /** False when the state is missing, unavailable, unknown or blank. No temperature is set large then. */
   live: boolean
@@ -29,6 +30,8 @@ export interface Zone {
   rows: Row[]
 }
 
+export interface Zone extends Sheet { entry: Entry }
+
 export interface ComfortView {
   zones: Zone[]
   /** Entries that are not thermostats, in the order given. They keep their generic reading. */
@@ -37,73 +40,18 @@ export interface ComfortView {
 
 export const NOT_REPORTED = 'Not reported'
 
-const NUMBER = /^-?\d+(?:\.\d+)?°$/
-
-const difference = (from: string, to: string): number => Math.round((parseFloat(from) - parseFloat(to)) * 10) / 10
-
-/** Compares the numbers as shown, so the words always agree with the temperatures beside them. */
-function gapText(current: string | null, single: string | null, low: string | null, high: string | null): string | null {
-  if (!current) return null
-  if (single) {
-    const gap = difference(current, single)
-    return gap === 0 ? 'At target' : `${Math.abs(gap)}° ${gap > 0 ? 'above' : 'below'} target`
-  }
-  // A pair out of order is shown as sent but says nothing about the reading.
-  if (!low || !high || difference(high, low) < 0) return null
-  const under = difference(low, current)
-  const over = difference(current, high)
-  if (under > 0) return `${under}° below heat target`
-  return over > 0 ? `${over}° above cool target` : 'Within target range'
-}
-
-function zone(entry: Entry, now: number): Zone {
-  // The state in the words every other view uses, read without the attributes.
-  const { value, tone } = describe({ ...entry, attributes: {} }, now)
-  const live = tone !== 'na' && value !== ''
-  const mode = value || NOT_REPORTED
-  const status: Row[] = [['Mode', mode], ['Activity', NOT_REPORTED]]
-  const rows: Row[] = []
-  // One formatted row per attribute, in the same order as their names.
-  const named = attributeRows(entry, now)
-  const names = attributeNames(entry)
-  // Only a number is set large. Any other text stays a row, in its own words.
-  const large = new Set<string>()
-  const number = (name: string): string | null => {
-    const text = live ? named[names.indexOf(name)]?.[1].trim() : undefined
-    if (text === undefined || !NUMBER.test(text)) return null
-    large.add(name)
-    return text
-  }
-  const current = number('current_temperature')
-  const single = number('temperature')
-  // A single target is shown as before and a pair sent beside it stays as rows.
-  const low = single ? null : number('target_temp_low')
-  const high = single ? null : number('target_temp_high')
-  const temps: Zone['temps'] = [['Current', current]]
-  if (low && high) temps.push(['Target', `${low} – ${high}`])
-  else if (low || high) temps.push(['Heat target', low], ['Cool target', high])
-  else temps.push(['Target', single])
-  const gap = entry.state === 'off' ? null : gapText(current, single, low, high)
-  names.forEach((name, index) => {
-    const row = named[index]
-    if (large.has(name)) return
-    if (name === 'hvac_action') status[1][1] = row[1].trim() || NOT_REPORTED
-    else if (name.endsWith('humidity')) status.push(row)
-    else rows.push(row)
-  })
-  return { entry, tone: live ? tone : 'na', live, mode, temps, gap, status, rows }
+/** A gateway from before these lines, as after a rollback: the mode, the activity and the temperature now. */
+function plain(entry: Entry): Sheet {
+  const { mode, tone, current } = climateGlance(entry)
+  const activity = words(`${entry.attributes.hvac_action ?? NOT_REPORTED}`)
+  return { tone, live: tone !== 'na', mode, temps: [['Current', current && current + '°']], gap: null, status: [['Mode', mode], ['Activity', activity]], rows: [] }
 }
 
 /** Splits a group's entries into thermostats and the rest. Each entry appears once and the list is not changed. */
-export function comfortView(entries: readonly Entry[], now: number): ComfortView {
-  const zones: Zone[] = []
-  const others: Entry[] = []
-  for (const entry of entries) {
-    if (entry.kind === 'climate') zones.push(zone(entry, now))
-    else others.push(entry)
-  }
-  return { zones, others }
-}
+export const comfortView = (entries: readonly Entry[]): ComfortView => ({
+  zones: entries.filter(({ kind }) => kind === 'climate').map((entry) => ({ entry, ...entry.details?.sheet ?? plain(entry) })),
+  others: entries.filter(({ kind }) => kind !== 'climate'),
+})
 
 export interface SensorSection {
   title: string

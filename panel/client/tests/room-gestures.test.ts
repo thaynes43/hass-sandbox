@@ -13,6 +13,7 @@ import { readView, type Entry, type EntryCache } from '../src/core/view-model.ts
 import { roomLayout, shadePresets } from '../src/core/room-sections.ts'
 import { devicePress } from '../src/views/device-press.ts'
 import { BOUNCE_MS, HOLD_MS, levelAt, levelSlide, notSent, REPEAT_MS, tileHold, tilePress } from '../src/views/room-gestures.ts'
+import { said } from './thermostat.ts'
 
 // Every label and reading is made up. The runtime, photo and lock buttons are stand-ins, so rendering opens no session.
 registerHooks({
@@ -492,7 +493,7 @@ test('a lamp stands in its own color, and in none once its reading is old', asyn
 test('the sheet of a thermostat reads what it measures and one target or a pair, and says what is missing', () => {
   // With keys of its own in place of those that ask the gateway.
   const says = (state: string, attributes: Entry['attributes']) => {
-    const now = room().update({ stat: { label: 'Made-up thermostat', group: 'climate', kind: 'climate', state, attributes } })
+    const now = room().update({ stat: said({ label: 'Made-up thermostat', group: 'climate', kind: 'climate', state, attributes }) })
     return render(DeviceDetail, { props: { entry: now.get('stat'), controls: now.controls, adjustments: createRawSnippet(() => ({ render: () => '<i></i>' })) } }).body
       .replace(/<!--.*?-->/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
   }
@@ -598,7 +599,7 @@ test('a button without its own grant is not shown at all', () => {
 
 test('the climate tile keeps the humidity the original shows', () => {
   const id = key('3')
-  const { update } = room([], { [id]: { label: 'Made-up stat', group: 'climate', kind: 'climate', state: 'heat', attributes: { current_temperature: 70, temperature: 68, current_humidity: 39 } } })
+  const { update } = room([], { [id]: said({ label: 'Made-up stat', group: 'climate', kind: 'climate', state: 'heat', attributes: { current_temperature: 70, temperature: 68, current_humidity: 39 } }) })
   assert.match(render(DeviceTile, { props: { entry: update().get(id) } }).body.replace(/<!--.*?-->/g, ''), /70° → 68°[\s\S]*<b[^>]*>39%<\/b> humidity/)
 })
 

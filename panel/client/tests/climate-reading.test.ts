@@ -11,6 +11,7 @@ import { LATE, NOTHING, type Asked } from '../src/core/thermostat-control.ts'
 import { NOT_REPORTED, comfortView, groupReadings, sensorReading, sensorSections } from '../src/core/comfort-view.ts'
 import { attributeRows } from '../src/core/attribute-rows.ts'
 import { readView, type AttributeValue, type Entry } from '../src/core/view-model.ts'
+import { said } from './thermostat.ts'
 
 // The climate detail's nested readings. The markup is rendered on the server with a reading already open, and the
 // component's own handlers run against a stand-in document. Real touch, focus and scrolling need a browser.
@@ -62,8 +63,8 @@ registerHooks({
   },
 })
 
-const raw = (kind: string, label: string, state: string | null, attributes: Record<string, AttributeValue> = {}) =>
-  ({ label, group: 'climate', kind, state, attributes })
+const raw = (kind: string, label: string, state: string | null, attributes: Record<string, AttributeValue> = {}, details?: object) =>
+  said({ label, group: 'climate', kind, state, attributes, details })
 const DETAILS = {
   keys: [
     { op: 'mode', name: 'Mode', now: null, all: [['off', 'Off'], ['heat', 'Heat'], ['cool', 'Cool'], ['heat_cool', 'Heat/Cool']] },
@@ -76,7 +77,7 @@ const DETAILS = {
 const read = (model: Record<string, unknown>): readonly Entry[] => readView('home', model).byGroup.climate ?? []
 
 const MODEL = {
-  a1: { ...raw('climate', 'Made-up lower', 'heat', { current_temperature: 67.5, temperature: 70, hvac_action: 'heating', current_humidity: 41 }), details: DETAILS },
+  a1: raw('climate', 'Made-up lower', 'heat', { current_temperature: 67.5, temperature: 70, hvac_action: 'heating', current_humidity: 41 }, DETAILS),
   a2: raw('climate', 'Made-up upper', 'unavailable'),
   b1: raw('binary_sensor', 'Den motion', 'on', { device_class: 'occupancy' }),
   b2: raw('binary_sensor', 'Loft motion', null, { device_class: 'motion' }),
@@ -98,7 +99,7 @@ async function drawKeys(entries: readonly Entry[], next: Partial<Link>, opened?:
 const ids = (html: string, prefix: string) => [...html.matchAll(new RegExp(`data-testid="${prefix}-([^"]+)"`, 'g'))].map(([, id]) => id)
 
 test('sensors are grouped by reported type, each once and in order, and never by name', () => {
-  const { others } = comfortView(read(MODEL), NOW)
+  const { others } = comfortView(read(MODEL))
   assert.deepEqual(sensorSections(others).map(({ title, entries }) => [title, entries.map(({ key }) => key)]), [
     ['Temperature', ['c2']], ['Humidity', ['c1']], ['Occupancy and motion', ['b1', 'b2']], ['Other readings', ['d1']],
   ])
@@ -112,24 +113,6 @@ test('sensors are grouped by reported type, each once and in order, and never by
   })
   assert.deepEqual(sensorSections(loose).map(({ title, entries }) => [title, entries.length]), [['Temperature', 1], ['Other readings', 4]])
   assert.deepEqual(sensorSections([]), [])
-})
-
-test('the comparison with the target uses the numbers shown and is left out when any is missing', () => {
-  const gap = (state: string | null, attributes: Record<string, AttributeValue>) =>
-    comfortView(read({ z: raw('climate', 'Zone', state, attributes) }), NOW).zones[0].gap
-  assert.equal(gap('heat', { current_temperature: 67.5, temperature: 70 }), '2.5° below target')
-  assert.equal(gap('cool', { current_temperature: '70.3', temperature: '70.1' }), '0.2° above target')
-  assert.equal(gap('heat', { current_temperature: 70.04, temperature: 70 }), 'At target')
-  const pair = { target_temp_low: 66, target_temp_high: 72 }
-  assert.equal(gap('heat_cool', { ...pair, current_temperature: 66 }), 'Within target range')
-  assert.equal(gap('auto', { ...pair, current_temperature: 65 }), '1° below heat target')
-  assert.equal(gap('auto', { ...pair, current_temperature: 73.5 }), '1.5° above cool target')
-  for (const [state, attributes] of [
-    ['heat', {}], ['heat', { temperature: 70 }], ['heat', { current_temperature: 70 }], ['heat', { current_temperature: 'error', temperature: 70 }],
-    ['off', { current_temperature: 60, temperature: 70 }], [null, { current_temperature: 60, temperature: 70 }],
-    ['unavailable', { current_temperature: 60, temperature: 70 }], ['auto', { current_temperature: 70, target_temp_low: 66 }],
-    ['auto', { current_temperature: 70, target_temp_low: 72, target_temp_high: 66 }],
-  ] as const) assert.equal(gap(state, attributes), null, `${state} ${JSON.stringify(attributes)}`)
 })
 
 test('a malformed or missing sensor state is said in words and never gains a unit or a number', () => {
@@ -160,7 +143,7 @@ test('the list opens every reading from a named button and the generic attribute
 
 const KEYS = /data-testid="(?:thermostat|mode|preset|fan|temperature|low|high)-/
 test('a viewer, a thermostat that may not be set and a stale sheet keep the readings and have no keys', async () => {
-  const entries = read({ ...MODEL, a2: { ...raw('climate', 'Made-up upper', 'heat_cool', { target_temp_low: 66, target_temp_high: 74 }), details: DETAILS } })
+  const entries = read({ ...MODEL, a2: raw('climate', 'Made-up upper', 'heat_cool', { target_temp_low: 66, target_temp_high: 74 }, DETAILS) })
   for (const html of [await draw(entries, undefined, false, true), await drawKeys(entries, {}), await drawKeys(entries, { open: ['a1', 'a2'] }, undefined, true)]) {
     assert.doesNotMatch(html, KEYS)
     assert.deepEqual(ids(html, 'open').sort(), Object.keys(MODEL))
@@ -170,7 +153,7 @@ test('a viewer, a thermostat that may not be set and a stale sheet keep the read
   const html = await drawKeys(entries, { open: ['a1'] })
   assert.deepEqual([ids(html, 'thermostat'), html.includes('66° – 74°')], [['a1'], true])
   // Off or without a reading there is no target to set, and one that is not reported has no keys at all.
-  assert.doesNotMatch(await drawKeys(read({ a1: { ...MODEL.a1, state: 'off' } }), { open: ['a1'] }), /data-testid="temperature-|class="wanted/)
+  assert.doesNotMatch(await drawKeys(read({ a1: said({ ...MODEL.a1, state: 'off' }) }), { open: ['a1'] }), /data-testid="temperature-|class="wanted/)
   assert.doesNotMatch(await drawKeys(read({ a1: raw('climate', 'Lost', 'unavailable') }), { open: ['a1'] }), KEYS)
 })
 
@@ -189,7 +172,7 @@ test('the target, every mode, preset and fan mode are keys, and only what is rep
   assert.deepEqual(['min', 'max', 'value', 'aria-valuetext'].map(name => attribute(html, 'temperature-slide', name)), ['90', '190', '140', '70°'])
   assert.doesNotMatch(html, / disabled/)
 
-  const pair = await drawKeys(read({ a1: { ...MODEL.a1, state: 'heat_cool', attributes: { target_temp_low: 70, target_temp_high: 72 } } }), { open: ['a1'] })
+  const pair = await drawKeys(read({ a1: said({ ...MODEL.a1, state: 'heat_cool', attributes: { target_temp_low: 70, target_temp_high: 72 } }) }), { open: ['a1'] })
   assert.deepEqual(ids(pair, 'target'), ['low', 'high'])
   // As close as they may come: neither can go nearer.
   assert.deepEqual([...pair.matchAll(/data-testid="([\w-]+)"[^>]*disabled/g)].map(([, id]) => id), ['low-up', 'high-down'])
@@ -221,11 +204,11 @@ test('what was asked stands on its keys at once, and one line says how it goes',
 
 test('each floor has its own sensors below it, as the gateway names them, and every other reading stands once', async () => {
   const entries = read({ ...MODEL, a1: { ...MODEL.a1, members: ['c2', 'b1', 'nobody', 'a2'] }, a2: { ...MODEL.a2, members: ['b2'] } })
-  const { grouped, sections } = groupReadings(comfortView(entries, NOW))
+  const { grouped, sections } = groupReadings(comfortView(entries))
   assert.deepEqual([...grouped].map(([key, tiles]) => [key, tiles.map(tile => tile.key)]), [['a1', ['c2', 'b1']], ['a2', ['b2']]], 'an unavailable floor too')
   assert.deepEqual(sections.flatMap(section => section.entries.map(({ key }) => key)).sort(), ['c1', 'd1'])
   for (const members of [undefined, null, 'c2', 7]) {
-    const plain = groupReadings(comfortView(read({ ...MODEL, a1: { ...MODEL.a1, members } }), NOW))
+    const plain = groupReadings(comfortView(read({ ...MODEL, a1: { ...MODEL.a1, members } })))
     assert.deepEqual([plain.grouped.size, plain.sections.flatMap(section => section.entries).length], [0, 5])
   }
   const html = await draw(entries)

@@ -28,15 +28,13 @@ const ATTRIBUTE_LABELS: Readonly<Record<AttributeName, string>> = {
 }
 const labels: Readonly<Record<string, string>> = ATTRIBUTE_LABELS
 
-/** The attributes sent for the entry, in the order of the list above. The gateway sends them by the alphabet. */
-export const attributeNames = ({ attributes }: Entry): string[] =>
-  [...Object.keys(labels), 'recurring'].filter((name) => attributes[name] !== undefined)
-
 /** Every attribute the gateway sent for the entry, in that order, named and formatted for reading. */
 export function attributeRows(entry: Entry, now: number): [name: string, value: string][] {
   const rows: [string, string][] = []
-  for (const name of attributeNames(entry)) {
-    const value = entry.attributes[name]!
+  // In the order of the list above. The gateway sends them by the alphabet.
+  for (const name of [...Object.keys(labels), 'recurring']) {
+    const value = entry.attributes[name]
+    if (value === undefined) continue
     if (entry.kind === 'weather') {
       if (name === 'unit_of_measurement') continue
       if (name === 'temperature') {

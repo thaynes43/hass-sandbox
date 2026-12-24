@@ -9,6 +9,7 @@ import pytest
 
 from panel_gateway.art_reference import COVER_KEYS
 from panel_gateway.climate_facts import READS as CLIMATE_READS
+from panel_gateway.climate_facts import climate_reading
 from panel_gateway.connected import _ROOM_CARDS, VIEW_IDS, load_policy, project_view
 from panel_gateway.device_controls import KNOWN_SHADE_SCENES, KNOWN_SHADES
 from panel_gateway.media_track import TRACK_KEYS
@@ -100,6 +101,8 @@ def test_exact_cards_keep_keys_order_scope_and_empty_sections(view_id: str) -> N
             expected["icon"] = icon
         if entity == "fan.primary_bedroom_fan_fan":
             expected["iconSwitch"] = True
+        if domain == "climate":
+            expected["details"] = climate_reading(label, "unavailable", {})  # It says that it has no reading.
         assert row == expected
         # A thermostat's modes, presets and limits are read for its details, a speaker's cover for its picture and
         # how far its track is for the line below the title. They are never attributes of the card.

@@ -1,4 +1,6 @@
 import type { KeyRow } from './device-keys.ts'
+import type { Glance } from './climate-glance.ts'
+import type { Sheet } from './comfort-view.ts'
 import { LABELS } from './layout.ts'
 import { populatedShelves } from './movie-view.ts'
 import { isModel, type Model } from './protocol.ts'
@@ -205,6 +207,10 @@ export interface DeviceDetails {
   /** Its volume goes one step at a time, and has no level. */
   steps?: true
   keys?: KeyRow[]
+  /** What a thermostat says in a room's tile, on Home and in the climate sheet, in finished words. */
+  tile?: Omit<Reading, 'title'>
+  glance?: Glance
+  sheet?: Sheet
 }
 
 export interface Entry {
@@ -688,6 +694,7 @@ export function describe(entry: Entry, now: number): Reading {
   if (state === null || state === 'unavailable' || unknown) {
     return { title: label, value: unknown ? 'Unknown' : UNAVAILABLE, detail: '', tone: 'na' }
   }
+  if (entry.details?.tile) return { title: label, ...entry.details.tile }
   if (entry.healthHeartbeat) return describeHeartbeat(label, state, now)
   const tone: Tone = QUIET.has(state) ? 'idle' : 'on'
   const plain = words(state)
@@ -728,27 +735,6 @@ export function describe(entry: Entry, now: number): Reading {
       const pair = Object.hasOwn(BINARY, device) ? BINARY[device] : ['On', 'Off']
       const value = state === 'on' ? pair[0] : state === 'off' ? pair[1] : plain
       return { title: label, value, detail: '', tone }
-    }
-    case 'climate': {
-      // An automatic mode reports a low and a high target in place of the single one.
-      // The pair is shown only when both are real numbers in order.
-      const low = numeric(a.target_temp_low) ?? NaN
-      const high = numeric(a.target_temp_high) ?? NaN
-      const paired = (state === 'heat_cool' || state === 'auto') && low >= -76 && low <= high && high <= 212
-      const single = degrees(a.temperature)
-      const range = !single && paired ? `${trim(low)}°–${trim(high)}°` : null
-      const target = single ?? range
-      const action = typeof a.hvac_action === 'string' ? words(a.hvac_action) : plain
-      const humidity = levelText(entry, 'current_humidity') || levelText(entry, 'humidity')
-      const current = degrees(a.current_temperature)
-      return {
-        title: label,
-        value: current ?? plain,
-        // A reported range stands on its own when the current reading is missing.
-        ...(current && (target || state === 'off') ? { glance: state === 'off' ? `${current} · Off` : `${current} → ${target}` } : range ? { glance: range } : {}),
-        detail: join([target ? `${action} to ${target}` : action, humidity && `${humidity} humidity`]),
-        tone: state === 'off' ? 'idle' : 'on',
-      }
     }
     case 'weather': {
       const temperature = degrees(a.temperature, temperatureUnit(a) ?? '°')

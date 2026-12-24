@@ -90,7 +90,7 @@ from panel_gateway.checker_rows import PUBLISHER as _CHECKER_PUBLISHER
 from panel_gateway.checker_rows import checker_rows, row_prefix
 from panel_gateway.climate_facts import FLOORS as _CLIMATE_FLOORS
 from panel_gateway.climate_facts import READS as _CLIMATE_READS
-from panel_gateway.climate_facts import climate_details
+from panel_gateway.climate_facts import climate_details, climate_reading
 from panel_gateway.countdown_rows import countdown_rows
 from panel_gateway.lunch_week import lunch_menus, lunch_week
 from panel_gateway.media_track import TRACK_KEYS, track_row
@@ -495,9 +495,11 @@ class ConnectedFeature(FeatureSpec):
                 result["state"] = self.glance_words.states.get(state, state)
         if self.icon is not None:
             result[_ICON_KEY] = self.icon
-        if self.details is not None and state is not None and (
-            found := self.details({**(attributes or {}).get(self.entity, {}), "state": state})
-        ):
+        found = self.details({**(attributes or {}).get(self.entity, {}), "state": state}) if self.details and state is not None else {}
+        if self.kind == "climate":
+            # Also without a reading: its sheet and its place on Home say so in the same words.
+            found |= climate_reading(label, state if state is not None else "unknown" if states.get(self.entity) == "unknown" else "unavailable", attrs)
+        if found:
             result["details"] = found
         if attrs.get("device_class") == "garage" and any(a.action_id == self.key + ".stop_door" for a in self.actions):
             # Where a door can be stopped, it can also be sent the other way from there.
