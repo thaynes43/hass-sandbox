@@ -76,7 +76,7 @@ const forms = {
       revision: hex(house.changes.photos, 64), status: 'idle', active: 0, empty: [], viewer: { paused: false, interval: house.every, resume: house.after },
       people: ['Bea', 'Cy'], albums: [], fetched: { at: null, text: '' },
       config: {
-        filters: [{ name: house.filter, selection: 'all_photos', rating: 4 }], num_photos: 10, update_interval_minutes: 60, download_quality: 'original',
+        filters: [{ name: house.filter, selection: 'all_photos', recurring_date_ranges: [{ start: '12-20', end: '01-05' }], rating: 4 }], num_photos: 10, update_interval_minutes: 60, download_quality: 'original',
         location_aliases: {}, favorite_people: [], people_cutoff: 5, show_favorite_people_only: false,
       },
     }),
