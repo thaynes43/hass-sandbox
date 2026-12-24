@@ -12,14 +12,9 @@ from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parents[3]))  # adds appdaemon/
 
-from providers.vestaboard.character_encoding import (
-    apply_border,
-    detect_border_color,
-    text_to_grid,
-)
-
 from vestaboard_apps._shared.frame_queue import BoardFrame, FrameQueue
-from vestaboard_apps._shared.template_resolver import has_template, resolve_template
+from vestaboard_apps._shared.live_frame import fill_template
+from vestaboard_apps._shared.template_resolver import has_template
 
 from vestaboard_apps.vestaboard_controller.automation_registry import AutomationRegistry
 
@@ -53,8 +48,9 @@ class CommandRouter:
     def _fire_event(self, *args, **kwargs) -> None:
         self._app.fire_event(*args, **kwargs)
 
-    def _get_state(self, entity_id: str) -> Any:
-        return self._app.get_state(entity_id)
+    def _get_state(self, *reading: str) -> Any:
+        """The state of an entity, or the attribute named after it."""
+        return self._app.get_state(*reading)
 
     def _create_task(self, coro) -> Any:
         return self._app.create_task(coro)
@@ -257,18 +253,8 @@ class CommandRouter:
 
         # Resolve template placeholders if present
         if template and has_template(template):
-            border_color = detect_border_color(grid) if grid else None
-            resolved_text, resolutions = resolve_template(
-                template, lambda eid: self._get_state(eid)
-            )
-            grid = text_to_grid(resolved_text, justify="center", align="center")
-            if border_color is not None:
-                apply_border(grid, border_color)
-            self._log(
-                f"Automation {automation_id!r} template resolved: "
-                f"resolutions={resolutions} resolved_text={resolved_text!r} "
-                f"border={'yes' if border_color else 'no'}"
-            )
+            grid, resolved = fill_template(template, self._get_state, grid)
+            self._log(f"Automation {automation_id!r} template resolved: {resolved}")
 
         now = time.time()
         frame = BoardFrame(
@@ -375,18 +361,8 @@ class CommandRouter:
 
         # Resolve template placeholders if present
         if template and has_template(template):
-            border_color = detect_border_color(characters) if characters else None
-            resolved_text, resolutions = resolve_template(
-                template, lambda eid: self._get_state(eid)
-            )
-            characters = text_to_grid(resolved_text, justify="center", align="center")
-            if border_color is not None:
-                apply_border(characters, border_color)
-            self._log(
-                f"push_frame: template resolved for source={source!r}: "
-                f"resolutions={resolutions} resolved_text={resolved_text!r} "
-                f"border={'yes' if border_color else 'no'}"
-            )
+            characters, resolved = fill_template(template, self._get_state, characters)
+            self._log(f"push_frame: template resolved for source={source!r}: {resolved}")
 
         now = time.time()
         frame = BoardFrame(

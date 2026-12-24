@@ -30,6 +30,7 @@ def exercise(path: Path) -> None:
     module = _load_app(NOW)
     app = module.CountdownApp([], 0)
     app._save_state = lambda: None
+    app.run_every = lambda *_args, **_kwargs: None  # no clock here: only the saved interval is compared
     app._publish_sensor()
     for line in sys.stdin:
         edit = json.loads(line)
