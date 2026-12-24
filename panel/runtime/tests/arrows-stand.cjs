@@ -140,3 +140,4 @@ async function arrowsStand(wall, send) {
 }
 
 module.exports = { arrowsStand }
+if (require.main === module) throw new Error('This file checks nothing by itself. Run: node panel/runtime/tests/connected-controls.cjs taps')

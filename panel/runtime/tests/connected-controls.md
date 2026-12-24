@@ -24,7 +24,10 @@ the line of a long list, which opens or closes. The line may not move by a pixel
 list has to be in view. 80 ms apart the second tap does nothing, 520 ms apart it meets the
 same line again, and neither sends a command. It does so in a speaker's room, from the
 start and from the end of the sheet, and in Home's Music sheet, at 1280×720 and 1920×1080,
-all four side by side (`double-tap.cjs`). Without a name the script runs every part in turn.
+all four side by side (`double-tap.cjs`). On Home it then taps the arrows of the countdowns,
+the calendar and the films again and again at one place, 500 and 200 ms apart. Each stays
+under the finger. A tap on the rim of a card opens its sheet (`arrows-stand.cjs`). Without
+a name the script runs every part in turn.
 
 `TEST_PYTHON` can name another Python interpreter with the same dependencies.
 Docker is unnecessary. The test starts local TLS and fake Home Assistant servers
