@@ -180,7 +180,7 @@ def reading(ctx: Context, at: int) -> dict[str, Any]:
 
 def members(ctx: Context, at: int) -> dict[str, str]:
     """What the group row of this speaker says of each other one."""
-    row = next((line for line in reading(ctx, at).get("keys", []) if line.get("op") == "key_group"), {"all": []})
+    row: dict[str, Any] = next((line for line in reading(ctx, at).get("keys", []) if line.get("op") == "key_group"), {"all": []})
     return {label: ("on" if more["on"] else "alone") + (" waits" if "off" in more else "") for _, label, more in row["all"]}
 
 

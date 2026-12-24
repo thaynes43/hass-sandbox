@@ -80,8 +80,9 @@ SERVICES: frozenset[tuple[str, str]] = frozenset(
 def _group(every: Mapping[str, Mapping[str, Any]], entity: str) -> list[str]:
     """Who plays together with ``entity``, the one that leads first. Alone it leads itself."""
     members = every.get(entity, {}).get("group_members")
-    whole = type(members) is list and len(members) > 1 and entity in members and all(type(each) is str for each in members)
-    return members if whole else [entity]
+    if type(members) is list and len(members) > 1 and entity in members and all(type(each) is str for each in members):
+        return members
+    return [entity]
 
 
 def _together(ctx: CardContext, mine: str, other: str) -> tuple[tuple[str, str, dict[str, Any]] | None, str]:
