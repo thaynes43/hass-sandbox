@@ -44,22 +44,29 @@
   color: var(--primary);
 }
 
-/* A small gold crown worn at an angle on the last digit. */
+/* A small gold crown worn at an angle on the last digit. It takes its place from where the text ends,
+ * so the clock needs no positioning in Home. */
 [data-palette='princess'] .clock::after {
   content: '';
   position: absolute;
-  top: -.06em;
-  right: -.34em;
-  width: .5em;
-  height: .36em;
+  width: .44em;
+  height: .32em;
   rotate: 18deg;
   background: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='-2 0 36 24'><path d='M3 21 1 7l8 6 7-10 7 10 8-6-2 14z' fill='gold' stroke='darkgoldenrod' stroke-width='1.4'/><path d='M1 7h0m15-4h0m15 4h0' stroke='gold' stroke-width='4.4' stroke-linecap='round'/></svg>") 0 0 / 100% 100%;
 }
 
 /* The castle stands in the middle of the header, between two hearts. The spacer is only there
- * while no banner or Arrange needs the room. */
-[data-palette='princess'] header > span.grow {
-  background: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 -6 300 76'><path fill='plum' d='M54 70V38h16v12h39V30h18v8h14V22h18v16h14v-8h18v20h39V38h16v32z'/><path d='M73 48h34m86 0h34' stroke='plum' stroke-width='4' stroke-dasharray='5 5'/><path fill='hotpink' d='M51 39 62 18l11 21zm176 0 11-21 11 21zM106 31l12-21 12 21zm64 0 12-21 12 21zM138 23l12-20 12 20zM20 58 8 44a6 6 0 0 1 12-5 6 6 0 0 1 12 5zm260 0-12-14a6 6 0 0 1 12-5 6 6 0 0 1 12 5z'/><path d='M147 70v-5a3 3 0 0 1 6 0v5zm-29-29v3m32-12v3m32 6v3' fill='pink' stroke='pink' stroke-width='5' stroke-linecap='round'/><path d='M149 3V-5l9 3-7.5 3v2zM84 9v8m-4-4h8m128-9v6m-3-3h6M38 20v6m-3-3h6m222 0v6m-3-3h6' fill='gold' stroke='gold' stroke-width='1.6' stroke-linecap='round'/></svg>") 50% 100% / auto 92% no-repeat;
+ * while no banner or Arrange needs the room. The castle and its stars are placed on the page, not
+ * on the spacer, so Home needs no layout for them: the header's row is 62 px high from 7 px down at
+ * 1920x1080 and 50 px from 5 px at 1280x720. */
+[data-palette='princess'] header > span.grow::after {
+  content: '';
+  position: absolute;
+  top: calc(3px + .83vh);
+  left: 35%;
+  right: 35%;
+  height: calc(24px + 3.06vh);
+  background: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 -6 300 76'><path fill='plum' d='M54 70V38h16v12h39V30h18v8h14V22h18v16h14v-8h18v20h39V38h16v32z'/><path d='M73 48h34m86 0h34' stroke='plum' stroke-width='4' stroke-dasharray='5 5'/><path fill='hotpink' d='M51 39 62 18l11 21zm176 0 11-21 11 21zM106 31l12-21 12 21zm64 0 12-21 12 21zM138 23l12-20 12 20zM20 58 8 44a6 6 0 0 1 12-5 6 6 0 0 1 12 5zm260 0-12-14a6 6 0 0 1 12-5 6 6 0 0 1 12 5z'/><path d='M147 70v-5a3 3 0 0 1 6 0v5zm-29-29v3m32-12v3m32 6v3' fill='pink' stroke='pink' stroke-width='5' stroke-linecap='round'/><path d='M149 3V-5l9 3-7.5 3v2zM84 9v8m-4-4h8m128-9v6m-3-3h6M38 20v6m-3-3h6m222 0v6m-3-3h6' fill='gold' stroke='gold' stroke-width='1.6' stroke-linecap='round'/></svg>") 50% 100% / contain no-repeat;
 }
 
 /* At bedtime the sky over the castle holds small gold stars, clear of the clock, the date and the
@@ -67,7 +74,10 @@
 [data-palette='princess'] header > span.grow::before {
   content: '';
   position: absolute;
-  inset: 0;
+  top: calc(1px + .55vh);
+  left: 25%;
+  right: 32%;
+  height: calc(26px + 3.33vh);
   background: light-dark(#0000, #ffe8a8);
   mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 60'><path d='M640 14h0M606 47h0M552 24h0M488 52h0M430 11h0M361 36h0M282 18h0M205 49h0M958 46h0M1003 13h0M1064 38h0M1131 20h0M1209 51h0M1288 30h0M1372 10h0' stroke='black' stroke-width='2.6' stroke-linecap='round'/><path d='M683 40h0M520 8h0M318 50h0M921 10h0M1102 52h0M1330 15h0' stroke='black' stroke-width='4' stroke-linecap='round'/></svg>") 50% 0 / auto 100% no-repeat;
 }

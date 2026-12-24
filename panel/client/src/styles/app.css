@@ -275,8 +275,6 @@
 /* The parts of a dress that take room or place, here so that the dress moves nothing when it arrives. */
 [data-palette='glass'] .rail { gap: 0.45vw; }
 [data-palette='glass'] .clock { font-weight: 400; }
-[data-palette='princess'] .clock { position: relative; }
-[data-palette='princess'] header > span.grow { align-self: stretch; position: relative; }
 /* A palette that sets --heads: band has its dress draw room and sheet heads as bands edge to edge with the
  * tiles. The band sits as close to what follows as the tiles of a room sit to each other, and words at its
  * end keep clear of its edge. This takes room, so it is here and not in a dress. */
