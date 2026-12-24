@@ -197,7 +197,7 @@
   {/if}
   {#if device && instrument}
     <div class="device-sheet" data-testid="detail-{entries[0].key}">
-      {@render device(entries[0])}
+      <div>{@render device(entries[0])}</div>
     </div>
   {:else if past && followable.length}
     <div class="sheets" data-testid="detail-history">
@@ -334,13 +334,16 @@
       display: none;
     }
 
-    /* One device: a centred card as tall as its controls, over the room it belongs to. */
+    /* One device: a centred card as tall as its controls, over the room it belongs to. With a long list opened or closed
+     * it stands where KeyRows says, so that the line under the finger stays there. The viewer has no such lists. */
     .frame main .room > .detail.compact:not(.cctv) {
+      --top: initial;
+      --end: 0px;
       inset: 0;
       width: min(720px, 100% - 2 * var(--inset));
       height: fit-content;
-      max-height: calc(100% - 2 * var(--sheet-edge));
-      margin: auto;
+      max-height: calc(100% - var(--sheet-edge) - var(--top, var(--sheet-edge)));
+      margin: var(--top, auto) auto auto;
       border-radius: calc(var(--card) + 4px);
     }
 
@@ -362,8 +365,11 @@
 
     .detail .clamp2 { overflow: visible; overflow-wrap: anywhere; -webkit-line-clamp: unset; line-clamp: unset; }
 
-    .device-sheet { overflow-y: auto; min-height: 0; }
-    .device-sheet > .card { margin: 12px; font: var(--detail); }
+    .device-sheet { flex: auto; overflow-y: auto; min-height: 0; }
+    /* Only an open list can make it shorter than its content. The device may take that list away. */
+    .device-sheet > div { display: flow-root; margin-bottom: max(0px, var(--end)); }
+    .device-sheet > div:has([aria-expanded='true']) { margin-bottom: var(--end); }
+    .device-sheet > div > .card { margin: 12px; font: var(--detail); }
 
     .sheet-handle {
       display: flex;

@@ -26,7 +26,7 @@
           <h1 class="grow ell">Kitchen &amp; Dining</h1>
           <button type="button" class="chip icon close" aria-label="Close" onclick={() => detail.set(null)}>×</button>
         </div>
-        <div class="device-sheet"><DeviceDetail entry={focused} {controls} /></div>
+        <div class="device-sheet"><div><DeviceDetail entry={focused} {controls} /></div></div>
       </div>
     {/if}
     <div class="banks" style:--snap-step="{plan.step}px" style:--head="{plan.head}px" inert={!!focused}>
