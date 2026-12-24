@@ -106,8 +106,7 @@
   }
   async function save() {
     const old = mine
-    const was = editing
-    const form = naming
+    const open = naming
     const category = old?.category ?? (tab === 'message' ? 'message' : 'art')
     const wanted = { name: name.trim(), by, rating }
     // Other live values can stand in the same cells.
@@ -115,14 +114,19 @@
     if (await run('Saving…', { ...old ? { op: 'edit', item: old.item.item } : { op: 'save', category }, frame, name: wanted.name, creator: wanted.by, rating, ...live },
       inLibrary(ask, wanted, category, frame, true, live), old ? 'Library item changed.' : 'Saved to the library.')) {
       // The item has other cells now, so an earlier draft of it becomes one of its own.
-      if (was && undo?.editing === was) undo = { ...undo, editing: undefined }
-      // Only the form that was saved is closed. Another one may be open since.
-      if (editing !== was) return
-      editing = undefined
-      if (naming && naming !== form) return
+      if (old && undo?.editing === old) undo = { ...undo, editing: undefined }
+      // Only the form that was saved is closed. Another one may be open since, or on another tab.
+      if (old && editing !== old) return
+      if (old) editing = undefined
+      if (naming && naming !== open) return
       naming = name = ''
       if (picked?.item === old?.item.item) picked = undefined
     }
+  }
+  /** The form to save with, or none. A save on another tab emptied it, so an item that is still being changed fills it again. */
+  function form() {
+    naming = naming === tab ? '' : tab
+    if (mine && !name) ({ name, by, rating } = mine.item)
   }
   /** Remember a draft before it is replaced. Undo swaps, so pressing it twice loses nothing. */
   function keep(of: string) {
@@ -268,7 +272,7 @@
       <div class="choices">
         <BoardTap text="Send to board" main act={send} disabled={locked || !ready} />
         {#if tab !== 'library' && read.can('library')}
-          <button type="button" class="chip" disabled={!ready} aria-expanded={naming === tab} onclick={() => naming = naming === tab ? '' : tab}>Save…</button>
+          <button type="button" class="chip" disabled={!ready} aria-expanded={naming === tab} onclick={form}>Save…</button>
         {/if}
         {#if tab === 'ai' && read.art}
           {@const { token, frame } = read.art}

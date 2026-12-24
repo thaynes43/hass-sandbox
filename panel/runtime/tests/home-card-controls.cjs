@@ -96,7 +96,7 @@ async function board(wall) {
       sent++
       return { requested: true }
     }
-    if (body.op === 'edit') return { requested: true }
+    if (body.op === 'edit' || body.op === 'save') return { requested: true }
     if (body.op === 'saved') return { saved: true }
     if (body.op === 'library') return { page: 0, pages: 1, items: [kept], filters: [] }
     if (body.op === 'readings') {
@@ -162,6 +162,20 @@ async function board(wall) {
       assert.equal(cells?.length, 132, 'without cells the change would keep the live values: ' + words)
       await id('board-note').getByText('Library item changed.').waitFor()
     }
+    // A new item from another tab leaves the change of a saved one open.
+    await button(id('board-tabs'), 'Library').tap()
+    await id('board-library').getByRole('button', { name: 'Synthetic load' }).tap()
+    await button(id('board-studio'), 'Edit').tap()
+    await button(id('board-tabs'), 'Artwork').tap()
+    await drawing.tap({ position: { x: 8, y: 8 } })
+    await button(id('board-compose'), 'Save…').tap()
+    await id('board-compose').getByPlaceholder('Name').fill('Synthetic art')
+    await button(id('board-compose'), 'Save to library').tap()
+    await id('board-note').getByText('Saved to the library.').waitFor()
+    await button(id('board-tabs'), 'Message').tap()
+    await button(id('board-compose'), 'Save…').tap()
+    await id('board-compose').getByText('Changes “Synthetic load” in the library').waitFor()
+    assert.equal(await id('board-compose').getByPlaceholder('Name').inputValue(), kept.name, 'with its own name, not the empty one after the other save')
     // The settings of an automation can be numbers alone. A changed one is not lost to a swipe either.
     await button(id('board-tabs'), 'Automations').tap()
     const automations = id('board-automations')
