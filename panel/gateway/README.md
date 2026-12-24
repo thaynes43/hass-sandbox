@@ -604,6 +604,20 @@ returning data and sends responses with `Cache-Control: no-store`.
   A changed series that keeps its rule goes on from the place the rule gave the chosen
   date, also when that date was moved on its own. A day that the rule does not have, and
   a date that was moved past a later one, need a new rule.
+  A date that somebody moved over the chosen one, either way, stays where it is when
+  this and later are changed, and the answer names it. The changed series also has a date
+  where the rule had put it. A deletion goes by what is on view: it takes a date that was
+  moved behind the chosen one, and leaves one that was moved before it.
+- **Known limits of a series.**
+  - With seven or more later dates that were changed on their own, "This and later" is
+    refused with a pointer to the calendar app.
+  - A date that was changed on its own more than two years ahead stays when "This and
+    later" is changed or deleted.
+  - A tap that never reached a gateway in its first 16 minutes cannot be told from one
+    that did. The same form is only sent again after those 16 minutes, and until then the
+    answer is "Trying again only checks."
+  - When only the interval changes, the series keeps its first date. The date in the form
+    may then no longer be one of its dates, as in Google's own calendar.
 - **Several calendars and copies.** `into` lists the calendars for a new event, or the
   one an edited event moves to. A new event with the `source`, `revision` and dates of
   another is a copy of it, with its stored text. The new event is always added before
