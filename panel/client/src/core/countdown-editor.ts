@@ -1,6 +1,5 @@
 import { civilTime, wall } from './civil.ts'
 import { within, type Keys } from './first-read.ts'
-import { isModel } from './protocol.ts'
 
 export interface CountdownStyle {
   size: number
@@ -145,9 +144,8 @@ export function countdownChannel(keys: Keys, request: Request) {
     if (pending) throw new Error('busy')
     pending = true
     try {
-      const receipt = await exchange({ ...change, revision: before.revision })
-      if (!isModel(receipt) || receipt.requested !== true) throw new Error('unconfirmed')
-      // Only subsequent reads may repeat. Never replay a write on timeout.
+      await exchange({ ...change, revision: before.revision })
+      // Accepted means requested. Only a reading proves it, and only those may repeat. Never replay a write on timeout.
       for (let attempt = 0; attempt < 3; attempt++) {
         if (attempt) await pause()
         const model = await read()
@@ -162,8 +160,8 @@ export function countdownChannel(keys: Keys, request: Request) {
   return { read, submit }
 }
 
-export function failure(error: unknown): string {
-  const code = error instanceof Error && 'code' in error ? error.code : error instanceof Error ? error.message : ''
+/** Every failure of the channel is an Error with one word. */
+export function failure({ message: code }: Error): string {
   if (code === 'conflict') return 'Another change arrived. Reload before editing again.'
   if (code === 'busy') return 'A change is in progress. Reload to check it.'
   if (code === 'rejected') return 'Change refused. Check the text and settings.'

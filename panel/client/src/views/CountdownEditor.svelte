@@ -166,9 +166,9 @@
     try {
       finish(change, await channel.submit(model, change, () => new Promise(resolve => setTimeout(resolve, 1050))))
     } catch (error) {
-      notice = failure(error)
+      notice = failure(error as Error)
       // Preserve the draft, but require a fresh read after an ambiguous outcome.
-      blocked = !(error instanceof Error && error.message === 'rejected')
+      blocked = (error as Error).message !== 'rejected'
     }
     busy = false
   }
