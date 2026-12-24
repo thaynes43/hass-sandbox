@@ -472,7 +472,8 @@ async function run() {
         window.dispatchEvent(new Event('online'))
       })
       await id('detail').getByTestId(content).first().waitFor()
-      assert.equal(await id('detail').getByRole('heading', { level: 1 }).innerText(), title)
+      // The keys of the calendar stand in the place of its title. The sheet keeps the name.
+      assert.equal(await id('detail').getAttribute('aria-label'), title)
     })
     // The next loss is an ordinary one. Every sheet stays, and none opens again.
     await drop()

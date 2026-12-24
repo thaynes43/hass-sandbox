@@ -17,6 +17,7 @@
     session: CalendarSession; now: number; start: string; forecast: ReadonlyMap<string, readonly string[]>; week?: Page
   } = $props()
   const HIDDEN = 'panel.calendar-hidden.v1'
+  const AGAIN = ' The panel tries again by itself.'
   const VIEWS = [['month', 'Month'], ['week', 'Week'], ['list', 'List']] as const
 
   // The month, or the day tapped on Home, stands in its place from the start. Its first answer fills it.
@@ -76,6 +77,9 @@
   const days = $derived(daysOf(page, hidden))
   const day = $derived(days.find(item => item.date === picked))
   const shown = $derived(page.calendars.filter(source => source.available && !hidden.includes(source.source)))
+  /** What stands in place of the events. A day of calendars that cannot be read must not look free. */
+  const nothing = $derived(shown.length ? 'Nothing listed on the visible calendars.' : !page.calendars.length ? 'Loading calendar…'
+    : page.calendars.some(source => source.available) ? 'All available calendars are hidden.' : 'Calendar unavailable.' + AGAIN)
   const blank = $derived(new Date(page.start).getUTCDay())
 
   let height = $state.raw(0)
@@ -96,7 +100,8 @@
 
   function open(choice: NonNullable<typeof opened>): void {
     opened = choice
-    notice = ''
+    // Until the calendar answers, the sentence goes on saying why the days from Home are here.
+    if (!empty) notice = ''
   }
 
   const adds = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && !!own.into?.length)
@@ -212,7 +217,6 @@
     }
   }
 
-  const AGAIN = ' The panel tries again by itself.'
   function unread(next: Wanted, waiting: Waiting): void {
     if (waiting !== 'lost' && waiting !== 'no') return
     if (waiting === 'no') {
@@ -315,7 +319,7 @@
       {#each day.events as choice (choice.event)}
         {@render card(choice)}
       {:else}
-        <p class="muted">{!page.calendars.length ? 'Loading calendar…' : shown.length ? 'Nothing listed on the visible calendars.' : 'All available calendars are hidden.'}</p>
+        <p class="muted">{nothing}</p>
       {/each}
     </section>
   {:else}
@@ -401,11 +405,11 @@
               </button>
               <div class="listed">
                 {#each forecast.get(item.date) as line (line)}<p class="muted">{line}</p>{/each}
-                {#each item.events as choice (choice.event)}{@render card(choice)}{:else}<p class="muted">Nothing listed</p>{/each}
+                {#each item.events as choice (choice.event)}{@render card(choice)}{:else}<p class="muted">{nothing}</p>{/each}
               </div>
             </section>
           {:else}
-            <p class="muted">Nothing listed on the visible calendars.</p>
+            <p class="muted">{nothing}</p>
           {/each}
         </div>
       {/key}
@@ -531,7 +535,7 @@
   .slots > button:first-child { z-index: -2; inset: 0; width: 100%; }
   .week .two { overflow: hidden; overflow-wrap: anywhere; }
   /* The line of the time now passes behind the words. */
-  .slots .two { position: relative; z-index: 3; background: inherit; }
+  [aria-current] > .slots .two { position: relative; z-index: 3; border-radius: inherit; background: inherit; }
   .week .slots > .entry { position: absolute; display: flex; align-items: start; width: auto; min-width: 0; min-height: 0; margin: 1px 2px 1px 1px; }
   /* A short event is easy to hit: its free surroundings belong to it, but never the next event. */
   .week > * > div { isolation: isolate; }

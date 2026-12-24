@@ -183,6 +183,10 @@ test('the list has a card for each event, today, and the forecast, but no empty 
   assert.equal(html.match(/<article/g)?.length, 2)
   assert.ok(html.includes('Fog') && html.includes('5:30 PM – 6:00 PM'))
   assert.match(await browse('month', filled([{ ...family, events: [] }], 'list')), /id="date-2026-12-14"[^]*Nothing listed/)
+  // A list of calendars that cannot be read does not look like a free day.
+  const none = await browse('month', filled([{ ...family, available: false, events: [] }], 'list'))
+  assert.match(none, /id="date-2026-12-14"[^]*Calendar unavailable\. The panel tries again by itself\./)
+  assert.doesNotMatch(none, /Nothing listed/)
 })
 
 test('Close lies above the month row it shares, so a tap reaches it', () => {

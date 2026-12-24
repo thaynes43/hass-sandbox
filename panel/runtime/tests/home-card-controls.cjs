@@ -1200,6 +1200,9 @@ async function calendarBreak({ context, id, observed, page }, spectator, send) {
     assert.equal(await dates.first().getAttribute('id'), day, 'the list has the same days')
     await closed()
     await id('calendar-week').tap()
+    await browser.locator('.entry').filter({ hasText: 'Night walk' }).tap()
+    await button(editor, 'Back to dates').tap()
+    assert.equal(await off.count(), 1, 'the reason stays after an event was open')
     for (const what of ['week', 'day']) {
       answer = () => ({ status: 503, body: '' })
       if (what === 'day') await dates.first().tap()
