@@ -26,6 +26,13 @@ test('connected client source holds the Home and idle guardrails', (t) => {
 
 const regressions = [
   ['a changed theme import', 'src/App.svelte', "void import('./views/Theme.svelte')", "void import('./Other.svelte')", /R11.*untraced component Theme/],
+  ['a picker stylesheet that is not a dress', 'src/views/Theme.svelte', "import '../styles/glass.css'", "import '../styles/other.css'", /R11.*Theme\.svelte unsupported external, dynamic or asset import/],
+  ['a dress bound to a name', 'src/views/Theme.svelte', "import '../styles/glass.css'", "import dress from '../styles/glass.css'", /R11.*Theme\.svelte unsupported external, dynamic or asset import/],
+  ['a remote picture in a dress', 'src/styles/princess.css', 'url("data:image/svg+xml,', 'url("https://pictures.example/castle.svg?', /R11.*princess\.css CSS asset in background/],
+  ['an inline picture on Home', 'src/styles/app.css', '* {\n  box-sizing: border-box;\n}', '* {\n  box-sizing: border-box;\n}\nbody { background: url("data:image/svg+xml,<svg/>") }', /R11.*app\.css CSS asset in background/],
+  ['a dress picture beside another image', 'src/styles/princess.css', 'url("data:image/svg+xml,', 'image-set("x.png" 1x), url("data:image/svg+xml,', /R11.*princess\.css CSS asset in background/],
+  ['a dress picture placed beside a second picture', 'src/styles/princess.css', '") center top var(--pad) / auto var(--badge) no-repeat;', '") center top var(--pad) / auto var(--badge) no-repeat, url(x.png);', /R11.*princess\.css CSS asset in --charm/],
+  ['a dress in another view', 'src/views/Dock.svelte', '<script lang="ts">', "<script lang=\"ts\">\n  import '../styles/glass.css'", /R11.*Dock\.svelte unsupported external, dynamic or asset import/],
   ['a changed Arrange import', 'src/App.svelte', "void import('./views/ArrangeBar.svelte')", "void import('./Other.svelte')", /R11.*untraced component ArrangeBar/],
   ['a changed alarm import', 'src/views/GroupCard.svelte', "void import('./TimerAlarm.svelte')", "void import('./Other.svelte')", /R11.*untraced component TimerAlarm/],
   ['a changed dismiss import', 'src/views/MovieGlance.svelte', "void import('./MovieDismiss.svelte')", "void import('./Other.svelte')", /R11.*untraced component Dismiss/],
@@ -72,6 +79,7 @@ const regressions = [
   ['an opening session that moves on', 'src/views/Detail.svelte', 'const epoch = $live.epoch\n', 'const epoch = $derived($live.epoch)\n', /R11.*Detail.*live epoch/],
   ['a card action under the live session', 'src/views/PhotoSettings.svelte', 'await photoSettings(epoch,', 'await photoSettings($live.epoch,', /R11.*PhotoSettings.*live epoch/],
   ['a door question under a later session', 'src/views/EntryControls.svelte', 'const armed = asked', 'const armed = request && { ...request, epoch: $live.epoch }', /R11.*EntryControls.*live epoch/],
+  ['a door question confirmed after it has ended', 'src/views/EntryControls.svelte', 'const armed = asked', 'const armed = request', /R11.*EntryControls.*live epoch.*armed = asked/],
   ['a door question that no session ends', 'src/views/EntryControls.svelte', 'stands(request, entry, choice?.op, $live.epoch)', 'stands(request, entry, choice?.op, request.epoch)', /R11.*EntryControls.*live epoch/],
   ['a garage camera that outlives its session', 'src/views/AccessDetail.svelte', '{epoch} demand=', 'epoch={$live.epoch} demand=', /R11.*AccessDetail.*live epoch/],
   ['a changed camera import', 'src/views/Detail.svelte', "void import('./CameraDetail.svelte')", "void import('./Other.svelte')", /R11.*untraced component CameraDetail/],

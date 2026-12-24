@@ -44,6 +44,7 @@ _PUNCT: dict[str, int] = {
     ".": 56,
     "/": 59,
     "?": 60,
+    "°": 62,  # the 6x22 board only: a Vestaboard Note has a heart there
 }
 
 CHAR_TO_CODE: dict[str, int] = {**_LETTERS, **_DIGITS, **_PUNCT}
@@ -192,6 +193,7 @@ def text_to_grid(
     message: str,
     justify: str = "center",
     align: str = "center",
+    border: int | None = None,
 ) -> list[list[int]]:
     """Word-wrap *message* into a 6x22 grid with alignment control.
 
@@ -205,11 +207,17 @@ def text_to_grid(
     align:
         Vertical placement of the text block: ``"top"``, ``"center"``, or
         ``"bottom"``.
+    border:
+        A color code for a one-tile border.  The text is then laid out in the
+        4x20 cells inside it, so the border never covers a letter.
 
-    Lines longer than 22 characters are hard-wrapped at column 22.
+    Lines wrap between words.  A word longer than a line is cut at its end.
     The block is vertically placed according to *align*; excess lines are
     dropped silently.
     """
+    edge = 0 if border is None else 1
+    rows, cols = ROWS - 2 * edge, COLS - 2 * edge
+
     # Split on newlines first, then word-wrap each paragraph
     raw_lines: list[str] = []
     for paragraph in message.split("\n"):
@@ -217,42 +225,37 @@ def text_to_grid(
         if not words:
             raw_lines.append("")
             continue
-        wrapped = _wrap_words(words, COLS)
+        wrapped = _wrap_words(words, cols)
         raw_lines.extend(wrapped)
 
     # Hard-clip lines that exceed column width (safety net)
-    clipped: list[str] = [line[:COLS] for line in raw_lines]
+    clipped: list[str] = [line[:cols] for line in raw_lines]
 
     # Limit to ROWS lines (drop overflow)
-    text_lines = clipped[:ROWS]
+    text_lines = clipped[:rows]
     n_lines = len(text_lines)
 
     # Vertical offset
     if align == "top":
-        start_row = 0
+        start_row = edge
     elif align == "bottom":
-        start_row = max(0, ROWS - n_lines)
+        start_row = edge + rows - n_lines
     else:  # center (default)
-        start_row = max(0, (ROWS - n_lines) // 2)
+        start_row = edge + (rows - n_lines) // 2
 
     grid = blank_grid()
 
     for i, line in enumerate(text_lines):
         row_idx = start_row + i
-        if row_idx >= ROWS:
-            break
-
         line_len = len(line)
         if justify == "left":
-            col_offset = 0
+            col_offset = edge
         elif justify == "right":
-            col_offset = COLS - line_len
+            col_offset = edge + cols - line_len
         else:  # center (default)
-            col_offset = (COLS - line_len) // 2
+            col_offset = edge + (cols - line_len) // 2
 
         for j, ch in enumerate(line):
-            col_idx = col_offset + j
-            if 0 <= col_idx < COLS:
-                grid[row_idx][col_idx] = encode_char(ch)
+            grid[row_idx][col_offset + j] = encode_char(ch)
 
-    return grid
+    return grid if border is None else apply_border(grid, border)

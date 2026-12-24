@@ -3,9 +3,11 @@
   import { brightnessPercent, describe, type Entry } from '../core/view-model.ts'
   import type { DeviceControls } from '../core/device-controls.ts'
   import { deviceDetails, deviceReadings, FAVORITES, kelvin } from '../core/device-details.ts'
+  import { deviceKeys, type KeyRow } from '../core/device-keys.ts'
   import { now } from '../shell/runtime.ts'
   import { devicePress } from './device-press.ts'
   import EntryControls from './EntryControls.svelte'
+  import KeyRows from './KeyRows.svelte'
   import { notSent, type Lost } from './room-gestures.ts'
   import Slider from './Slider.svelte'
 
@@ -13,11 +15,10 @@
   let { entry, controls, adjustments }: { entry: Entry; controls?: DeviceControls; adjustments?: Snippet } = $props()
 
   const glyphs = {
-    power: 'M12 3v9M7 6a8 8 0 1 0 10 0', minus: 'M5 12h14', plus: 'M5 12h14M12 5v14',
-    up: 'M12 20V4m-7 7 7-7 7 7', stop: 'M6 6h12v12H6Z', down: 'M12 4v16m-7-7 7 7 7-7',
-    play: 'M7 4l13 8-13 8Z', pause: 'M8 5v14M16 5v14', previous: 'M19 5 9 12l10 7ZM5 5v14', next: 'M5 5l10 7-10 7ZM19 5v14',
-    sound: 'M4 9h4l5-4v14l-5-4H4ZM16.5 9a4.5 4.5 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11', silent: 'M4 9h4l5-4v14l-5-4H4ZM16.5 9.5l5 5m0-5-5 5',
+    minus: 'M5 12h14', plus: 'M5 12h14M12 5v14', up: 'M12 20V4m-7 7 7-7 7 7', stop: 'M6 6h12v12H6Z', down: 'M12 4v16m-7-7 7 7 7-7',
+    play: 'M7 4l13 8-13 8Z',
   } as const
+  const SHADE: Record<string, keyof typeof glyphs> = { Open: 'up', Stop: 'stop', Close: 'down' }
   type Act = { enabled: boolean; pending: boolean; invoke(): void }
 
   const { kind, label } = $derived(entry)
@@ -34,6 +35,11 @@
   const more: Partial<ReturnType<typeof deviceDetails>> = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' ? deviceDetails(controls, entry) : deviceReadings(entry))
   const buttons = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && !adjustments ? controls?.adjustments(entry) ?? [] : [])
   const of = $derived(entry.key)
+  // The rows of keys that the gateway describes. Without its list a player still has Play or Pause.
+  let picked: Record<string, string> = $state.raw({})
+  const described = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && !adjustments ? deviceKeys(controls, entry, picked) : undefined)
+  const rows: KeyRow[] = $derived(described?.rows.length || !player ? described?.rows ?? [] :
+    [{ all: [[player.operation, words(player.operation), { off: !player.enabled }]] }])
 
   function words(value: unknown): string {
     const text = typeof value === 'string' ? value.replaceAll('_', ' ') : ''
@@ -56,6 +62,9 @@
     }
     return kind === 'fan' ? number('percentage', 0, 100) : null
   })
+  // A garage door's keys carry this line above them. A display without keys has it under the state.
+  const doorKeys = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && !adjustments && kind === 'cover' && entrance)
+  const opening = $derived(amount === null ? 'Position not reported' : `${percent(amount)} open`)
   // Every slide passes its value through here. One that sent nothing says why, as long as a
   // refused command does, and the next slide clears it.
   const RAISED = 'Close the shade to tilt'
@@ -86,9 +95,9 @@
   const high = $derived(number('target_temp_high'))
   const range = $derived(target === null && low !== null && high !== null && low <= high && /^(auto|heat_cool)$/.test(entry.state ?? ''))
 
-  const actions = $derived([power, level, volume, player, more.warmth, more.hue, more.position, more.tilt, more.next, more.previous, more.mute, ...buttons])
-  const note = $derived(lost || actions.find(action => action?.note)?.note)
-  const pending = $derived(actions.some(action => action?.pending))
+  const actions = $derived([power, level, volume, player, more.warmth, more.hue, more.position, more.tilt, ...buttons])
+  const note = $derived(lost || described?.note || actions.find(action => action?.note)?.note)
+  const pending = $derived(!!Object.keys(described?.asked ?? {}).length || actions.some(action => action?.pending))
 
   const { press, move, cancel, keyPress, invoke } = devicePress()
   function step(delta: number): Act | undefined {
@@ -97,9 +106,9 @@
     const next = steps ? steps[steps.indexOf(value) + Math.sign(delta)] : Math.max(1, Math.min(100, value + delta))
     return { ...level, enabled: enabled && !!next && next !== value && (delta > 0 || value > 1), invoke: () => { if (next) level.invoke(next) } }
   }
-  const go = (percent: number): Act | undefined => more.position &&
-    { ...more.position, enabled: more.position.enabled && (more.position.passing || percent !== more.position.value), invoke: () => more.position?.invoke(percent) }
 </script>
+
+{#snippet drawing(path: string)}<svg viewBox="0 0 24 24" aria-hidden="true"><path d={path} /></svg>{/snippet}
 
 {#snippet key(action: Act | undefined, name: string, text = '', icon?: keyof typeof glyphs, testid?: string, look = '', tint?: string)}
   {@const act = action?.enabled && !action.pending ? action.invoke : undefined}
@@ -107,14 +116,14 @@
   <button type="button" class="key {look}" data-testid={testid} disabled={!act} aria-label={name} aria-busy={!!action?.pending} style:--tint={tint}
     onpointerdown={event => press(event, act)} onpointermove={move} onpointercancel={cancel} onblur={cancel}
     onkeydown={event => keyPress(event, act)} onclick={event => invoke(event, act)}>
-    {#if icon}<svg viewBox="0 0 24 24" aria-hidden="true"><path d={glyphs[icon]} /></svg>{/if}{text}
+    {#if icon}{@render drawing(glyphs[icon])}{/if}{text}
   </button>
   {/if}
 {/snippet}
 
 <article class="device-focus" data-testid="device-detail" data-kind={kind} data-available={available}>
   {#if kind === 'light' || kind === 'fan'}
-    <div class="meter" style:--fill={kind === 'light' ? more.tint ?? 'light-dark(#f0a63a, #e9b25c)' : null}>
+    <div class="meter" class:lamp={kind === 'light'} style:--fill={kind === 'light' ? more.tint ?? 'var(--glow)' : null}>
       <Slider {level} {of} {shown} ondraft={(value, why) => draft = held(value, why)} upright testid="device-level" text={levelText} name={`${label} ${kind === 'light' ? 'brightness' : 'fan speed'}`} />
     </div>
   {:else if kind === 'cover'}
@@ -134,7 +143,7 @@
           <span>{draft !== null ? 'Release to set' : isOn ? kind === 'light' ? 'Brightness' : 'Fan speed' : available && amount ? `Last at ${percent(amount)}` : ''}</span>
         {:else if kind === 'cover'}
           <strong>{place !== null ? `${place}%` : stateLabel}</strong>
-          <span>{place !== null ? 'Release to move' : amount === null ? 'Position not reported' : `${percent(amount)} open`}</span>
+          {#if !doorKeys}<span>{place !== null ? 'Release to move' : opening}</span>{/if}
         {:else if kind === 'climate'}
           <strong>{range ? `${degrees(low)} – ${degrees(high)}` : degrees(target)}</strong><span>{range ? 'Target range' : 'Target temperature'} · {stateLabel}</span>
         {:else if kind === 'media_player'}
@@ -168,22 +177,19 @@
       </div>
     {/if}
 
-    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !adjustments && (kind === 'lock' || (kind === 'cover' && entrance))}
-      <EntryControls {entry} />
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !adjustments && (kind === 'lock' || doorKeys)}
+      <EntryControls {entry} about={opening} />
     {:else if import.meta.env.VITE_PANEL_CONTROLS === '1' && kind === 'cover' && buttons.length}
       <div class="row">
-        {#each buttons as button (button.id)}
-          {@render key(button, `${button.label} ${label}`, button.label, ({ Open: 'up', Stop: 'stop', Close: 'down' } as const)[button.label], button.id)}
-        {/each}
+        {#each buttons as button (button.id)}{@render key(button, `${button.label} ${label}`, button.label, SHADE[button.label], button.id)}{/each}
       </div>
     {:else if import.meta.env.VITE_PANEL_CONTROLS === '1' && kind === 'scene'}
       {#each buttons as button (button.id)}{@render key(button, `${button.label} ${label}`, button.label, 'play', button.id, 'main')}{/each}
     {/if}
 
-    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && more.position}
-      <div class="row" role="group" aria-label="Positions">
-        {#each [25, 50, 75] as percent (percent)}{@render key(go(percent), `Set ${label} to ${percent} percent open`, `${percent}%`)}{/each}
-      </div>
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && described}
+      <KeyRows {rows} of={label} asked={described.asked} {drawing}
+        press={(row, value, more) => { if (row.op) picked = { ...picked, [row.op]: value }; described.press(row, value, more) }} />
     {/if}
     {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && more.tilt}
       <div class="tune"><p>Tilt <span>{more.tilts ? `${tilted ?? more.tilt.value}%` : RAISED}</span></p>
@@ -209,17 +215,9 @@
     {/if}
 
     {#if kind === 'media_player'}
-      {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && player}
-        <div class="transport">
-          {#if more.previous}{@render key(more.previous, `Previous track ${label}`, '', 'previous', 'media-previous')}{/if}
-          {@render key(player, `${player.operation === 'play' ? 'Play' : 'Pause'} ${label}`, '', player.operation, `media-${player.operation}`, 'main')}
-          {#if more.next}{@render key(more.next, `Next track ${label}`, '', 'next', 'media-next')}{/if}
-        </div>
-      {/if}
-      {#if sounding !== null}
+      {#if sounding !== null && (volume || !rows.some(row => row.name))}
         <div class="tune"><p class="volume">Volume <span>{more.muted ? 'Muted' : `${sounding}%`}</span></p>
           <div class="row">
-            {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && more.mute}{@render key(more.mute, `${more.muted ? 'Unmute' : 'Mute'} ${label}`, '', more.muted ? 'silent' : 'sound', 'media-mute', more.muted ? 'here' : '')}{/if}
             {#each buttons.filter(button => button.id === 'volume-down') as button (button.id)}{@render key(button, `Volume ${button.label} ${label}`, '', 'minus', button.id)}{/each}
             <Slider level={volume} {of} shown={volume?.value ?? sounding} ondraft={(value, why) => loud = held(value, why)} min={0} testid="device-volume" text={`${sounding}%`} name={`${label} volume`} />
             {#each buttons.filter(button => button.id === 'volume-up') as button (button.id)}{@render key(button, `Volume ${button.label} ${label}`, '', 'plus', button.id)}{/each}
@@ -229,7 +227,10 @@
       <p class="told">Humidity {percent(number('current_humidity', 0, 100))}</p>
     {/if}
 
-    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && kind !== 'lock' && !entrance && (pending || note)}<p class="told" class:fault={!pending && note !== 'Scene activated'} role="status">{pending ? 'Updating…' : note}</p>{/if}
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && kind !== 'lock' && !entrance && (note || rows.length || actions.some(Boolean))}
+      <!-- Its line is always there, so nothing above it moves with a press. -->
+      <p class="told" class:fault={!pending && note && note !== 'Scene activated'} role="status">{pending ? 'Updating…' : note}</p>
+    {/if}
   </section>
 </article>
 
@@ -237,14 +238,14 @@
   .device-focus { display: flex; gap: 36px; padding: 4px 12px 12px; color: var(--ink); }
   .meter { display: flex; }
   section { display: flex; flex: 1; flex-direction: column; justify-content: center; gap: 16px; min-width: 0; }
-  .reading, .row, .transport { display: flex; align-items: center; gap: 10px; }
+  .reading, .row { display: flex; align-items: center; gap: 10px; }
   .reading > p { flex: 1; min-width: 0; }
   .reading strong { display: block; font: 500 clamp(36px, 3vw, 52px)/1.1 var(--font); letter-spacing: -.02em; overflow-wrap: anywhere; }
   .reading .track { font-size: clamp(26px, 2vw, 34px); line-height: 1.2; }
   .reading span, .thermostat > span { display: block; min-height: 24px; color: var(--muted); font: 400 18px/24px var(--font); }
   .key { flex: 1; display: flex; align-items: center; justify-content: center; gap: 10px; min-width: 64px; min-height: 64px; padding: 0 12px; border-radius: 18px; background: var(--high); color: var(--ink); font: 500 19px/1.2 var(--font); touch-action: pan-y; }
   .reading .key, .tune .key { flex: none; width: 64px; padding: 0; }
-  .key svg { width: 24px; height: 24px; }
+  svg { flex: none; width: 24px; height: 24px; }
   .key:disabled { opacity: .55; }
   .key:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
   .key.here, .key.main { background: var(--selected); color: var(--on-selected); }
@@ -254,30 +255,28 @@
   .pair .key.here { background: var(--selected); }
   .pair.warm .key.here:last-child { background: var(--attention); color: var(--ink); }
   .pair .key[aria-busy='true'] { opacity: 1; background: color-mix(in srgb, var(--selected) 50%, transparent); }
-  .transport { justify-content: center; gap: 20px; }
-  .transport .key { flex: none; width: 72px; height: 72px; padding: 0; border-radius: 50%; }
-  .transport .main { width: 88px; height: 88px; }
-  .key.swatch { flex: none; width: 56px; min-width: 56px; min-height: 56px; padding: 0; border-radius: 50%; background: var(--tint); }
+  .key.swatch { flex: none; width: 56px; min-width: 56px; min-height: 56px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--tint); }
   .tune { display: flex; flex-direction: column; gap: 6px; }
   .tune > p { display: flex; justify-content: space-between; font: 500 17px/22px var(--font); }
   .tune > p > span { color: var(--muted); }
   .warmth { --track: linear-gradient(to right, #ff9a3d, #ffd9a8 35%, #fff6ea 62%, #cfe0ff); }
   .hue { --track: linear-gradient(to right, red, #ff0 17%, lime 33%, cyan 50%, blue 67%, #f0f 83%, red); }
   .swatches { --track: linear-gradient(to right, #fff, var(--tint)); }
-  .window { --slat: 20px; --track: linear-gradient(light-dark(#b9dcf7, #41678a), light-dark(#e6f3fb, #6f94ad)); --fill: repeating-linear-gradient(light-dark(#f4f1ea, #56627a) 0 calc(var(--slat) - 3px), light-dark(#d8d3c7, #465169) 0 var(--slat)); }
+  /* A lamp's track is its real color and a window's its slats, so the grip on them stays white. */
+  .lamp { --grip: #ffffffd9; }
+  .window { --grip: #ffffffd9; --slat: 20px; --track: linear-gradient(light-dark(#b9dcf7, #41678a), light-dark(#e6f3fb, #6f94ad)); --fill: repeating-linear-gradient(light-dark(#f4f1ea, #56627a) 0 calc(var(--slat) - 3px), light-dark(#d8d3c7, #465169) 0 var(--slat)); }
   .window.entrance { --slat: 40px; }
   .thermostat { display: grid; flex: none; align-self: center; place-content: center; justify-items: center; gap: 4px; width: 210px; height: 210px; border: 3px solid var(--line); border-radius: 50%; }
   .thermostat strong { font: 500 54px/1.1 var(--font); }
   .thermostat strong.missing { font-size: 22px; }
-  .told { color: var(--muted); font: 400 17px/22px var(--font); }
-  .told.fault { padding: 10px 14px; border-radius: 14px; background: var(--error); color: var(--on-error); }
+  .told { min-height: 22px; color: var(--muted); font: 400 17px/22px var(--font); }
+  .told.fault { margin-block: -10px; padding: 10px 14px; border-radius: 14px; background: var(--error); color: var(--on-error); }
   @media (max-height: 780px) {
     .device-focus { gap: 28px; padding: 0 6px 6px; }
     section { gap: 11px; }
     .key { min-height: 56px; }
     .thermostat { width: 180px; height: 180px; }
-    .transport .key { width: 64px; height: 64px; }
-    .transport .main { width: 76px; height: 76px; }
+    .told.fault { margin-block: -5px; padding-block: 5px; }
   }
   @media (max-width: 540px) { .device-focus { flex-direction: column; align-items: stretch; } .meter, .thermostat { align-self: center; } }
 </style>

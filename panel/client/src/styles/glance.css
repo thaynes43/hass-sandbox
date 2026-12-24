@@ -29,7 +29,7 @@
 /* Tint identifies the subject; the existing status colours retain their meaning.
  * The Glass and Christmas palettes keep their own material treatments. */
 .home .group { --glance-tint: var(--primary); }
-.home .group[data-slot='home.music'] { --glance-tint: light-dark(#77609c, #c5b1e8); }
+.home .group[data-slot='home.music'] { --glance-tint: var(--cue-plans); }
 .home .group[data-slot='home.lunch'] { --glance-tint: var(--attention); }
 
 :root:not([data-palette='glass']):not([data-palette='christmas']) .home .place > .group[data-slot]:not(:has(.vb), .tint, .warn, .fail) {
@@ -38,11 +38,24 @@
 
 /* A fine rim and shallow shadow keep tappable surfaces separate. No filters. */
 .home .place > .group:not([aria-disabled], [data-arr]) {
-  box-shadow: inset 0 1px 0 light-dark(#fff, #ffffff14),
-              0 0 0 1px var(--rim, light-dark(#182d491a, #ffffff14)),
-              0 3px 7px light-dark(#17294117, #0004);
+  box-shadow: inset 0 1px 0 var(--sheen), 0 0 0 1px var(--rim), 0 3px 7px var(--shade);
 }
-[data-palette='christmas'] .home .group { --rim: light-dark(#905c223d, #ffdc934d); }
+/* Colored cards. A palette that sets --islands: on puts Weather, Movies and Health on its --island-* colors,
+ * in --island-scheme, so every role inside resolves against that card. Here once, for every palette. */
+@container style(--islands: on) {
+  .home .place > .group:is([data-slot='home.weather'], [data-slot='home.movies'], [data-slot='home.health']) {
+    color-scheme: var(--island-scheme);
+    --surface: var(--island-surface);
+    --high: var(--island-high);
+    --line: var(--island-line);
+    --muted: var(--island-muted);
+    --primary: var(--island-primary);
+    --selected: var(--island-selected);
+    --critical: var(--island-critical);
+    --unknown: var(--island-unknown);
+    color: var(--ink);
+  }
+}
 .home .place > .group:not([aria-disabled], [data-arr]):active {
   box-shadow: 0 0 0 2px var(--primary);
 }

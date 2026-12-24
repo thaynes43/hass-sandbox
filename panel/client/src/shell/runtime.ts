@@ -61,6 +61,7 @@ export const telemetry = new TelemetryCollector()
 const Session = import.meta.env.VITE_PANEL_CONTROLS === '1' ? HomePanelSession : ReadOnlyPanelSession
 export const session = new Session({
   connect: createWsConnect(),
+  build: __PANEL_VERSION__,
   initialViewId: route.get().viewId ?? undefined,
   onReconnect: (ms) => telemetry.recordReconnect(ms),
 })

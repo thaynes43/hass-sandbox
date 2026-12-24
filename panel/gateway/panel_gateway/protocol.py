@@ -22,6 +22,7 @@ CLOSE_TOO_BIG = 1009
 CLOSE_BUSY = 1013
 
 _ID = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
+_BUILD = re.compile(r"[A-Za-z0-9._+-]{1,64}")
 _VIEW = re.compile(r"^[a-z0-9][a-z0-9/_-]{0,63}$")
 
 TELEMETRY_FIELDS: dict[str, tuple[float, float]] = {
@@ -47,6 +48,7 @@ class Hello:
     version: int
     view_id: str
     request_id: str
+    build: str | None = None  # the client's own version, for the log only. A client from before this field has none.
 
 
 @dataclass(frozen=True)
@@ -113,12 +115,16 @@ def parse(text: str, max_bytes: int) -> ClientMessage:
         raise ProtocolError("not_object")
     kind = msg.get("type")
     if kind == "hello":
+        build = msg.pop("build", "")
         _keys(msg, {"type", "version", "viewId", "requestId"})
         if type(msg["version"]) is not int or not is_id(msg["requestId"]) or not isinstance(msg["viewId"], str):
             raise ProtocolError("hello_fields")
+        # It goes into a log line, so nothing but a version may be in it.
+        if build != "" and not (isinstance(build, str) and _BUILD.fullmatch(build)):
+            raise ProtocolError("hello_fields")
         if msg["version"] != PROTOCOL_VERSION:
             raise ProtocolError("version", CLOSE_UNSUPPORTED)
-        return Hello(msg["version"], msg["viewId"], msg["requestId"])
+        return Hello(msg["version"], msg["viewId"], msg["requestId"], build or None)
     if kind == "view":
         _keys(msg, {"type", "viewId", "requestId"})
         if not is_id(msg["requestId"]) or not isinstance(msg["viewId"], str):
