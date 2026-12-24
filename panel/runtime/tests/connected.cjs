@@ -1538,12 +1538,11 @@ async function checkRoomArrange({ page, id, home, slugs }) {
   }
 }
 
-async function checkLan(display) {
-  const { origin, groups, slugs, ctx, page, id, home, audit, send, sockets, snapshots, faults } = display
-  const checkLimits = await measureHome(display)
-  assert.deepEqual(await ctx.cookies(), [])
-  assert.equal((await send('audit')).reads, 0, 'Home by itself reads no history')
-
+/** Every sheet of Home and of the rooms, two more displays at the same address, and the ways to close a sheet. */
+async function checkSheets(display) {
+  const { origin, groups, slugs, page, id, home, audit, send, sockets } = display
+  assert.equal((await page.goto(origin + '/')).status(), 200)
+  await home()
   const detail = id('detail')
   const back = id('back')
   // A sheet takes no press for its first 350 ms and while it leaves, and there are some 90 sheets here. The page looks
@@ -1635,8 +1634,38 @@ async function checkLan(display) {
   await checkSharedAddress(display)
   await checkDismissal(display)
   await checkMargins(display)
+
+  // The page has kept its link all the way, and after some 90 sheets it still comes back from an outage.
+  assert.equal(sockets.length, 1)
+  const stale = id('stale-banner')
+  await stale.waitFor({ state: 'hidden' })
+  await send('outage')
+  await stale.waitFor()
+  await send('resume')
+  await stale.waitFor({ state: 'hidden' })
+  await id('group-weather').getByText('20°C', { exact: true }).waitFor()
+  assert.equal(sockets.length, 1)
+  await audit()
+}
+
+async function checkLan(display) {
+  const { origin, slugs, ctx, page, id, home, audit, send, sockets, snapshots, faults } = display
+  const checkLimits = await measureHome(display)
+  assert.deepEqual(await ctx.cookies(), [])
+  assert.equal((await send('audit')).reads, 0, 'Home by itself reads no history')
+
+  const detail = id('detail')
+  const back = id('back')
   const weather = id('group-weather')
   const stale = id('stale-banner')
+  // Every room has been open before R10 measures a tap on one, as on a display in use. The audit counts them too.
+  assert.equal(slugs.length, 12)
+  for (const [i, slug] of slugs.entries()) {
+    await id('nav-' + slug).tap()
+    await id(`entry-row_${i + 1}_0`).getByText(`${21 + i}°C`, { exact: true }).waitFor()
+    await back.tap()
+    await home()
+  }
   const oldReading = weather.getByText('20°C', { exact: true })
   await oldReading.waitFor()
   await stale.waitFor({ state: 'hidden' })
@@ -3791,13 +3820,18 @@ async function runScenes(browser, part, scenes, workers, alone = {}) {
 
 module.exports = { withDisplay, checkBoard, checkDoorTime }
 
-// CI runs `connected.cjs measured`, the timed LAN checks, and `connected.cjs views` on separate runners.
-// `connected.cjs files` follows the first, when nothing is measured any more. Without a name all of them run.
+// CI runs `connected.cjs measured`, the timed LAN checks, `connected.cjs sheets`, which opens and closes every sheet, and
+// `connected.cjs views`, everything else, on separate runners. `connected.cjs files` follows the first, when nothing is
+// measured any more. Without a name all of them run.
 const parts = {
   views: browser => runScenes(browser, 'Views', VIEWS, 2, VIEWS_ALONE),
   measured: async (browser) => {
     await withDisplay(browser, 'lan', checkLan)
-    console.log('Connected Panel passed LAN admission, Home and room details, recovery and denial with simulated forwarding')
+    console.log('Connected Panel passed LAN admission, recovery and denial with simulated forwarding')
+  },
+  sheets: async (browser) => {
+    await withDisplay(browser, 'lan', checkSheets)
+    console.log('Connected Panel passed Home and room details, a shared address and every way to close a sheet')
   },
   // What a missing file does is mostly waiting.
   files: browser => runScenes(browser, 'Files', FILES, 4),
