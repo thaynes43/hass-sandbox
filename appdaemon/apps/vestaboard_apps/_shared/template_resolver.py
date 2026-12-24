@@ -1,20 +1,32 @@
 """Template resolution for Vestaboard frames.
 
-Frames can contain ``{entity_id}`` placeholders (e.g. ``"UPS LOAD:
-{sensor.apc_2700w_load}W"``) that are substituted with live Home Assistant
-entity state values at display time.
+Frames can contain placeholders that are substituted with live Home Assistant
+values at display time:
+
+- ``{sensor.apc_2700w_load}``: the state as Home Assistant reports it.
+- ``{weather.home.temperature}``: one attribute instead of the state.
+- ``{sensor.temp|0°}``: a number with at most that many decimals (0 to 9),
+  followed by the rest of the text as its unit.
+- ``{binary_sensor.door|on=Open;off=Closed}``: a word for each state. A state
+  without a word is shown as reported, with spaces for its underscores.
+
+A missing value is ``N/A`` in every form, without its unit.
 
 This module is pure Python — no AppDaemon dependency.  The caller wraps
 ``self.get_state(entity_id)`` in a ``state_getter`` callable and passes it in.
+In a coroutine on AppDaemon's main thread ``get_state`` returns a task, so such
+a caller awaits the values of ``find_template_readings`` first.
 """
 
 from __future__ import annotations
 
+import math
 import re
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
-# Matches {domain.entity_name} patterns — e.g. {sensor.apc_2700w_load}
-_ENTITY_PATTERN = re.compile(r"\{([a-z_]+\.[a-z0-9_]+)\}")
+# {domain.entity}, then optionally .attribute, then optionally |format
+_PLACEHOLDER = re.compile(r"\{([a-z_]+\.[a-z0-9_]+)(?:\.([a-z0-9_]+))?(?:\|([^{}|]+))?\}")
+_NUMBER_FORMAT = re.compile(r"([0-9])(.*)")
 
 # Vestaboard dimensions: 6 rows × 22 columns
 _BOARD_ROWS = 6
@@ -24,123 +36,148 @@ _DEFAULT_MAX_TOTAL_CHARS = _BOARD_ROWS * _BOARD_COLS  # 132
 # Sentinel values from HA that mean "no real value available"
 _UNAVAILABLE_STATES = frozenset({"unavailable", "unknown"})
 
+# Called with the entity ID, and with the attribute as well when one is named.
+StateGetter = Callable[..., Any]
+
+
+# ---------------------------------------------------------------------------
+# Values
+# ---------------------------------------------------------------------------
+
+
+def _plain_words(state: str) -> str:
+    return state.replace("_", " ")
+
+
+def _rounded(number: float, places: int) -> str:
+    """At most *places* decimals, a half upward, and no zeros at the end."""
+    scaled = number * 10**places
+    whole = math.floor(scaled)
+    text = f"{(whole + (scaled - whole >= 0.5)) / 10**places:.{places}f}"
+    return text.rstrip("0").rstrip(".") if places else text
+
+
+def _worded(state: str, form: str) -> str:
+    """*state* in the words or the number format that a placeholder carries."""
+    if "=" in form:
+        words = dict(pair.split("=", 1) for pair in form.split(";") if "=" in pair)
+        return words[state] if state in words else _plain_words(state)
+    number_format = _NUMBER_FORMAT.fullmatch(form)
+    try:
+        number = float(state)
+    except ValueError:
+        number = math.nan
+    if number_format is None or not math.isfinite(number):
+        return _plain_words(state)
+    return _rounded(number, int(number_format[1])) + number_format[2]
+
 
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
 
 
+def find_template_readings(template: str) -> list[tuple[str, Optional[str]]]:
+    """Every ``(entity_id, attribute)`` that *template* needs, each once, in order.
+
+    The attribute is ``None`` for a placeholder that shows the state.
+    """
+    return list(dict.fromkeys(
+        (match[1], match[2]) for match in _PLACEHOLDER.finditer(template)
+    ))
+
+
 def find_template_entities(template: str) -> list[str]:
-    """Extract all ``{entity_id}`` placeholders from *template*.
+    """Extract the entity IDs of all placeholders from *template*.
 
     Only patterns matching ``{domain.entity}`` (lower-case letters, digits, and
-    underscores) are returned.  Duplicate entity IDs are deduplicated while
-    preserving first-seen order.
+    underscores), with or without an attribute and a format, are returned.
+    Duplicate entity IDs are deduplicated while preserving first-seen order.
 
     Args:
-        template: A free-form string that may contain ``{entity_id}`` tokens.
+        template: A free-form string that may contain placeholders.
 
     Returns:
         Ordered list of unique entity IDs found in the template.
 
     Examples::
 
-        find_template_entities("Load: {sensor.ups_load}W Temp: {sensor.temp}C")
+        find_template_entities("Load: {sensor.ups_load}W Temp: {sensor.temp|0°}")
         # → ["sensor.ups_load", "sensor.temp"]
     """
-    seen: set[str] = set()
-    result: list[str] = []
-    for match in _ENTITY_PATTERN.finditer(template):
-        entity_id = match.group(1)
-        if entity_id not in seen:
-            seen.add(entity_id)
-            result.append(entity_id)
-    return result
+    return list(dict.fromkeys(entity_id for entity_id, _ in find_template_readings(template)))
 
 
 def resolve_template(
     template: str,
-    state_getter: Callable[[str], Optional[str]],
+    state_getter: StateGetter,
     max_total_chars: int = _DEFAULT_MAX_TOTAL_CHARS,
 ) -> tuple[str, dict[str, str]]:
-    """Substitute ``{entity_id}`` placeholders with live HA state values.
+    """Substitute the placeholders of *template* with live HA values.
 
     Unavailable or None values are replaced with ``"N/A"``.
 
     Overflow protection: if the fully-resolved string would exceed
-    *max_total_chars*, entity values are truncated proportionally (each value
+    *max_total_chars*, the values are truncated proportionally (each value
     gets ``floor(budget * weight)`` characters, where weight is proportional to
     its share of the total excess).  The static parts of the template are never
     truncated.
 
     Args:
-        template: Template string with zero or more ``{entity_id}`` tokens.
+        template: Template string with zero or more placeholders.
         state_getter: Callable that accepts an entity_id and returns its current
-            state string, or ``None`` if not found.
+            state, or ``None`` if not found.  For a placeholder that names an
+            attribute it is called with ``(entity_id, attribute)``.
         max_total_chars: Maximum length of the resolved string.  Defaults to 132
             (6 rows × 22 columns).
 
     Returns:
         A 2-tuple of:
         - The fully-resolved string (possibly truncated to *max_total_chars*).
-        - A dict mapping each entity_id to the value it was resolved to
-          (useful for logging / debugging).
+        - A dict mapping each placeholder, without its braces, to the value it
+          was resolved to (useful for logging / debugging).  For a placeholder
+          that is only an entity ID, the key is that ID.
 
     Examples::
 
-        text, resolutions = resolve_template(
-            "UPS LOAD: {sensor.ups_load}W",
-            lambda eid: "85",
-        )
-        # text == "UPS LOAD: 85W"
-        # resolutions == {"sensor.ups_load": "85"}
+        resolve_template("UPS LOAD: {sensor.ups_load}W", lambda eid: "85")
+        # → ("UPS LOAD: 85W", {"sensor.ups_load": "85"})
+        resolve_template("DOOR {binary_sensor.door|on=Open;off=Closed}", lambda eid: "off")
+        # → ("DOOR Closed", {"binary_sensor.door|on=Open;off=Closed": "Closed"})
     """
-    entities = find_template_entities(template)
-    if not entities:
+    values: dict[str, str] = {}
+    for match in _PLACEHOLDER.finditer(template):
+        key = match[0][1:-1]
+        if key in values:
+            continue
+        entity_id, attribute, form = match.groups()
+        raw = state_getter(entity_id) if attribute is None else state_getter(entity_id, attribute)
+        if raw is None or str(raw) in _UNAVAILABLE_STATES:
+            values[key] = "N/A"
+        else:
+            values[key] = str(raw) if form is None else _worded(str(raw), form)
+    if not values:
         return template, {}
 
-    # Resolve raw values from state_getter
-    raw_values: dict[str, str] = {}
-    for entity_id in entities:
-        raw = state_getter(entity_id)
-        if raw is None or raw in _UNAVAILABLE_STATES:
-            raw_values[entity_id] = "N/A"
-        else:
-            raw_values[entity_id] = str(raw)
-
     # Build static frame length (template with all placeholders replaced by "")
-    static_text = _ENTITY_PATTERN.sub("", template)
-    static_len = len(static_text)
+    static_len = len(_PLACEHOLDER.sub("", template))
 
-    # Total characters consumed by entity values (before any truncation)
-    total_value_chars = sum(len(v) for v in raw_values.values())
-    resolved_len = static_len + total_value_chars
+    # Total characters consumed by the values (before any truncation)
+    total_value_chars = sum(len(value) for value in values.values())
 
     # Apply overflow truncation if necessary
-    if resolved_len > max_total_chars:
+    if static_len + total_value_chars > max_total_chars:
         budget = max(0, max_total_chars - static_len)
-        # Proportional truncation: each entity gets a share of the budget
-        # based on its fraction of total value chars.  We avoid zero-length
-        # values unless budget itself is 0.
-        truncated: dict[str, str] = {}
         if total_value_chars > 0 and budget > 0:
-            for entity_id, value in raw_values.items():
-                share = len(value) / total_value_chars
-                allotted = max(1, int(budget * share))
-                truncated[entity_id] = value[:allotted]
+            values = {
+                key: value[:max(1, int(budget * (len(value) / total_value_chars)))]
+                for key, value in values.items()
+            }
         else:
             # No budget at all — collapse every value to empty string
-            truncated = {eid: "" for eid in raw_values}
-        resolved_values = truncated
-    else:
-        resolved_values = raw_values
+            values = {key: "" for key in values}
 
-    # Substitute placeholders in order
-    def _replace(match: re.Match) -> str:
-        return resolved_values[match.group(1)]
-
-    resolved_text = _ENTITY_PATTERN.sub(_replace, template)
-    return resolved_text, resolved_values
+    return _PLACEHOLDER.sub(lambda match: values[match[0][1:-1]], template), values
 
 
 def resolve_entities(
@@ -193,13 +230,13 @@ def resolve_entities(
 
 
 def has_template(text: Optional[str]) -> bool:
-    """Return True if *text* contains at least one ``{entity_id}`` placeholder.
+    """Return True if *text* contains at least one placeholder.
 
     Args:
         text: Any string, or ``None``.
 
     Returns:
-        ``True`` if the text contains one or more ``{entity_id}`` tokens.
+        ``True`` if the text contains one or more placeholders, in any form.
 
     Examples::
 
@@ -210,4 +247,4 @@ def has_template(text: Optional[str]) -> bool:
     """
     if not text:
         return False
-    return bool(_ENTITY_PATTERN.search(text))
+    return bool(_PLACEHOLDER.search(text))
