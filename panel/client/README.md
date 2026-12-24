@@ -277,10 +277,11 @@ additional events. All test events are made up.
 
 A sheet with a layout of its own loads that layout when it opens. Until
 then it shows only its header, or for Board, Movies, Cameras and Photos a
-line that says it is opening. If the file fails, the ordinary live text
-readings take its place (Cameras says it is unavailable). They also come
-if a header stays alone for a second, and at once where the layout does
-not apply, such as timers without the board or a list in a room.
+line that says it is opening. If the header stays alone for a second, the
+ordinary live text readings stand there while the file is on its way. They
+come at once where the layout does not apply, such as timers without the
+board or a list in a room. If the file fails, the sheet says that it could
+not load (see Version reload).
 
 ### History
 
@@ -723,10 +724,11 @@ its life, so there is no loop. Nothing is stored for this, so it behaves the
 same with browser storage disabled. An address with a target and no count
 counts as one reload, and a count that cannot be read counts as used up.
 
-**A script that did not load.** Chromium keeps a failed script failed for as long
-as the page lives, also when only a file that it imports failed. A later tap
-cannot load it, so `runtime.ts` watches for a failed script of any view and
-hands it to the same watcher. The watcher reads `version.json` at once, and
+**A script or style file that did not load.** Chromium keeps a failed script
+failed for as long as the page lives, also when only a file that it imports
+failed. A later tap cannot load it. A style file can load on a later tap, but
+not after a rollout that removed it. So `runtime.ts` watches for a failed script
+or style file of any view and hands it to the same watcher. The watcher reads `version.json` at once, and
 every 5 seconds while the server does not answer. When it answers, the page
 reloads by the rules above, with one difference: it waits for 2 seconds without
 a touch or a key instead of 60 when no sheet, picker or arrangement is open. The
@@ -735,6 +737,23 @@ reloads come after about 2, 120, 240 and 480 seconds. The page then stays for
 half an hour and starts the same series again, for as long as the file is
 missing and someone opens a card that needs it. A file that is cut off halfway
 is not seen, because the browser reports it as delivered.
+
+Until then the view says that it could not load, and so does one whose file
+gives no answer for ten seconds (`Lost.svelte`). A read of `version.json` is given
+up after the same time, so the next one can find the server again. Rolldown moves the failure
+handler of an `import()` to a place where a missing style file never reaches it;
+`failuresOutside` in `vite.config.ts` moves it back, for every view. A room says
+so in the middle of the dimmed Home, and "Opening …" there when its file takes
+longer than a second. A sheet from Home says it under its own header, or in the
+middle of the dimmed Home when the frame of all sheets is missing. The new page
+opens the same room or sheet, so it comes back by itself. For that the page keeps
+which card and which reading were open in `sessionStorage` (`panel.sheet`), and no
+value of them. "Try again" asks for the new page at once, whatever the count says.
+"Back to Home", a pull down on the message and a tap beside it return Home.
+
+A page that a reload opened carries the target and the count in its address. When
+the next reload would have the same address, the page is loaded again in place:
+going to the address that is already open only follows its hash.
 
 ## Checks
 

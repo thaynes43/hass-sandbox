@@ -394,7 +394,7 @@ test('Cameras stay on screen: no view closes, pauses or watches for touches, onl
   assert.match(detail, /if \(homeGroup === 'cameras'\) \{\s*void import\('\.\/CameraDetail.svelte'\)/)
   assert.match(detail, /homeGroup === 'cameras' \? cameraEntries\(entries\) : \[\]/)
   assert.match(detail, /const cctv = \$derived\(homeGroup === 'cameras' && cameras\.length > 0\)/)
-  assert.match(detail, /\{:else if cctv\}\s*\{#if CameraDetail\}\s*<CameraDetail entries=\{cameras\}/)
+  assert.match(detail, /\{:else if cctv && CameraDetail\}\s*<CameraDetail entries=\{cameras\}/)
   assert.doesNotMatch(view, /setTimeout|setInterval|detail\.set|pointerdown|addEventListener/)
   assert.match(view, /onvisibilitychange=.*!document.hidden/)
   // The wall follows the session, so a restarted gateway brings it back. A camera on screen stays the same one.
