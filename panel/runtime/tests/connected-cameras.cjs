@@ -598,18 +598,49 @@ async function checkCameraOff({ page, id, send, origin, home, faults }) {
   assert.deepEqual(faults, [])
 }
 
-async function checkConnectedCameras(browser, withDisplay) {
-  assert.match(browser.version(), /^134[.]/)
-  await withDisplay(browser, 'lan', checkDefaultOff, false, 'off')
-  await withDisplay(browser, 'lan', checkEnabled, false, 'on')
-  await withDisplay(browser, 'lan', checkCameraOff, false, 'on')
-  console.log('Connected cameras passed default-off fallback, nine JPEGs, selected still, refresh limit and teardown')
-  await withDisplay(browser, 'lan', checkVideo, false, 'video')
-  await withDisplay(browser, 'lan', checkGarageReturn, false, 'video')
-  console.log('Connected camera video passed selected and automatic Garage playback, continuity, fallback and teardown')
+/**
+ * The file that draws the picture does not come. Its place says so beside doors that work on. Only a new page has the
+ * file (version.ts): it comes by itself or with "Try again", and opens the sheet again.
+ */
+async function checkGarageFile({ page, id, send, origin, home }) {
+  await page.addInitScript(installVideoDriver)
+  const garage = id('garage-camera'), lost = garage.locator('.lost')
+  const missing = route => route.abort('internetdisconnected')
+  for (const asked of [false, true]) {
+    await land({ page, origin, home, send: async () => ({ cameraAttempts: [] }) }, observe(page, origin))
+    // The locks bring everything else that this sheet needs.
+    await id('group-locks').tap()
+    await id('access-detail').waitFor()
+    await page.keyboard.press('Escape')
+    await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+    await page.route('**/version.json', missing)
+    await page.route('**/assets/*.js', missing)
+    await id('group-garage').tap()
+    await lost.getByRole('heading', { name: 'The picture is unavailable', exact: true }).waitFor()
+    assert.ok(await id('access-detail').locator('.access-card').first().isVisible(), 'the doors do not need it')
+    const [place, words] = [await garage.boundingBox(), await lost.boundingBox()]
+    assert.ok(words.x >= place.x && words.y >= place.y && words.width <= place.width && words.height <= place.height, 'the words fit in the place of the picture')
+    const loaded = page.waitForEvent('load', { timeout: 16_000 })
+    await page.unroute('**/assets/*.js', missing)
+    await page.unroute('**/version.json', missing)
+    await delay(400) // A sheet takes no press for its first 350 ms.
+    if (asked) await lost.getByRole('button', { name: 'Try again', exact: true }).tap()
+    await loaded
+    await garage.locator('video.playing').waitFor()
+  }
 }
 
-module.exports = { checkConnectedCameras }
+/** The scenes of the cameras: what `withDisplay` takes after the browser. */
+const cameraScenes = {
+  'camera pictures': ['lan', checkEnabled, false, 'on'],
+  'camera video': ['lan', checkVideo, false, 'video'],
+  'one camera switched off': ['lan', checkCameraOff, false, 'on'],
+  'cameras switched off': ['lan', checkDefaultOff, false, 'off'],
+  'Garage picture after a lost link': ['lan', checkGarageReturn, false, 'video'],
+  'the file of the Garage picture': ['lan', checkGarageFile, false, 'video'],
+}
+
+module.exports = { cameraScenes }
 
 
 async function checkWall(page, grid) {

@@ -193,3 +193,62 @@ test('Home and its controls are held through a room visit, and given up with the
     assert.equal(homeActs.get(), false, name + ' is not undone by a room')
   }
 })
+
+test('without a link a door is last known at once, and every other state steps back only when that lasts', async () => {
+  const { homeView, lapsed, notice, session, view } = await import('../src/shell/runtime.ts')
+  const store = session.state as Writable<SessionState>
+  const model = (state: string) => ({
+    a: { label: 'Made-up door', group: 'garage', kind: 'cover', state, attributes: { device_class: 'garage' } },
+    b: { label: 'Made-up lamp', group: 'lights', kind: 'light', state: 'on', attributes: {} },
+  })
+  const live: SessionState = {
+    ...store.get(), phase: 'live', available: true, stale: false, denied: false, asking: false, requestedViewId: 'home', viewId: 'home', model: model('closed'), epoch: 11,
+  }
+  const now = () => [!!notice.get(), ...view.get().entries.map(entry => !!entry.gone), lapsed.get()]
+  const down = { ...live, phase: 'offline' as const, stale: true, epoch: null }
+  const fresh = { ...live, epoch: 12, model: model('open') }
+  for (const [name, away, ...then] of [
+    ['a lost link', down, { ...down, phase: 'connecting' }, { ...down, phase: 'syncing' }],
+    // The gateway has Home Assistant again, but its first reading is still on the way.
+    ['Home Assistant', { ...live, available: false }, { ...live, phase: 'syncing' }],
+  ] as [string, ...SessionState[]][]) {
+    store.set(live)
+    assert.deepEqual(now(), [false, false, false, false], name)
+    store.set(away)
+    assert.deepEqual(now(), [true, true, false, false], name + ': the door at once')
+    assert.equal(homeView.get().entries[0]?.gone, undefined, name + ': Home warns in its header')
+    // A short break: nothing blinks.
+    mock.timers.tick(2999)
+    assert.equal(lapsed.get(), false, name)
+    store.set(fresh)
+    mock.timers.tick(10_000)
+    assert.deepEqual(now(), [false, false, false, false], name + ': over in time')
+
+    store.set(live)
+    store.set(away)
+    // The steps of another try do not start the wait again.
+    for (const step of then) {
+      mock.timers.tick(1000)
+      store.set(step)
+    }
+    mock.timers.tick(3000 - 1000 * then.length)
+    assert.deepEqual(now(), [true, true, false, true], name + ': all of it after three seconds')
+    // The socket is open. Only the first reading counts, and then all of it at once.
+    store.set({ ...then.at(-1)!, available: true })
+    assert.deepEqual(now(), [true, true, false, true], name)
+    store.set(fresh)
+    assert.deepEqual(now(), [false, false, false, false], name)
+    assert.equal(view.get().entries[0].state, 'open')
+  }
+})
+
+test('every color that tells a state steps back, and the notice keeps its own', () => {
+  const styles = readFileSync(new URL('../src/styles/app.css', import.meta.url), 'utf8')
+  const roles = styles.slice(styles.indexOf('--ok:'), styles.indexOf('--alarm:')).match(/--[a-z-]+(?=:)/g) ?? []
+  assert.ok(roles.length >= 12)
+  const [rule, body] = /\n([^\n]*\.gone,\n[^{]*)\{([^}]*)\}/.exec(styles)!.slice(1)
+  for (const role of [...roles.filter(role => role !== '--unknown'), '--primary', '--ink']) assert.match(body, new RegExp(role + ': var\\(--(?:muted|high)\\);'), role)
+  assert.equal(rule.replace(/\s+/g, ' ').trim(), '.gone, .lapsed :is(.home, .room, .detail) > :not(.line, .banner, .detail)')
+  const app = readFileSync(new URL('../src/App.svelte', import.meta.url), 'utf8')
+  assert.ok(app.includes('<main class:theming={$themeOpen} class:lapsed={$lapsed}>'), 'one mark for whatever is on view')
+})

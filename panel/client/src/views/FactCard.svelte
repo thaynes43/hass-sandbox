@@ -19,7 +19,7 @@
   const shown = $derived(reading ?? sheetReading(entry, now))
 </script>
 
-<article class="card fact" data-testid="detail-{entry.key}" data-tone={shown.tone}>
+<article class="card fact" class:gone={entry.gone} data-testid="detail-{entry.key}" data-tone={shown.tone}>
   <h2>{entry.label}</h2>
   <p class="{look ?? (shown.note ? 'full' : 'big')}">{shown.value}</p>
   {#if shown.title !== entry.label}

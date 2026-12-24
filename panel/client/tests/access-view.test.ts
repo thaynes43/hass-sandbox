@@ -380,7 +380,7 @@ test('the component delegates entry commands only under the control gate and mar
   assert.match(parent, /<AccessDetail \{entries\} now=\{\$now\} group=\{homeGroup\} epoch=\{\$live\.epoch\} \/>/)
   assert.ok(source.includes("{#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !adjustments && (tile.entry.kind === 'lock' || tile.entry.kind === 'cover')}"))
   assert.equal(source.match(/<EntryControls /g)?.length, 1)
-  assert.match(source, /<EntryControls entry=\{tile.entry\} about=\{about \|\| tile.value\} \/>\s*\{\/if\}/)
+  assert.match(source, /<EntryControls entry=\{tile.entry\} about=\{about \|\| \(tile.entry.gone \? '' : tile.value\)\} \/>\s*\{\/if\}/)
   assert.ok(source.includes("group === 'garage' && $view.viewId === 'home'"))
   assert.ok(source.includes('demand={cameraDemand([camera], $live, epoch, !$themeOpen)}'))
   assert.equal(source.match(/runtime\.ts/g)?.length, 1)

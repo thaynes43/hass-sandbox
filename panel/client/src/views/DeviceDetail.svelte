@@ -122,7 +122,7 @@
   {/if}
 {/snippet}
 
-<article class="device-focus" data-testid="device-detail" data-kind={kind} data-available={available}>
+<article class="device-focus" class:gone={entry.gone} data-testid="device-detail" data-kind={kind} data-available={available}>
   {#if kind === 'light' || kind === 'fan'}
     <div class="meter" class:lamp={kind === 'light'} style:--fill={kind === 'light' ? more.tint ?? 'var(--glow)' : null}>
       <Slider {level} {of} {shown} ondraft={(value, why) => draft = held(value, why)} upright testid="device-level" text={levelText} name={`${label} ${kind === 'light' ? 'brightness' : 'fan speed'}`} />

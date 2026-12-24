@@ -9,6 +9,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 const { chromium } = require('playwright')
 const { chime, flickCloses, flickKeeps, homeCards, musicRoot, speaker } = require('./home-card-controls.cjs')
 const { garageStop } = require('./garage-stop.cjs')
+const { linkLost, telling } = require('./link-lost.cjs')
 const { lockRetry } = require('./lock-retry.cjs')
 const { movingClock } = require('./page-clock.cjs')
 
@@ -916,7 +917,10 @@ const keys = card => async (browser, { origin, controls: { wallAgent, garage, en
   const wall = await display(browser, origin, wallAgent, false, true)
   try {
     const lock = entries.find(entry => entry.group === 'locks')
-    if (!card) await lockRetry(wall, lock, send)
+    if (!card) {
+      await linksLost(wall, garage, lock, send)
+      await lockRetry(wall, lock, send)
+    }
     const taps = await garageStop(wall, garage, lock, send, { card, all: process.argv[3] === 'all' })
     assert.deepEqual(wall.observed.diagnostics().errors, [])
     console.log(`Door keys ${card ? 'on the garage card' : 'in the room, and the lock\'s'}: one Stop per confirmation on a door that reports every 0.5 s, at both sizes; every other question closes as before; ${taps} hammered taps through an arrival start nothing.`)
@@ -930,6 +934,33 @@ const keys = card => async (browser, { origin, controls: { wallAgent, garage, en
     console.error('Door keys at the failure:', JSON.stringify({ page, ...wall.observed.diagnostics() }).slice(0, 12_000))
     throw error
   } finally { await wall.context.close() }
+}
+
+/** Everything that shows a door or a lock: the two sheets on Home, a room, and the sheet of its door. */
+async function linksLost(wall, garage, lock, send) {
+  const door = { from: 'Closed', to: 'Open', move: () => send('controls door open 100'), back: () => send('controls door closed 0') }
+  const sheet = wall.id('detail'), room = wall.id('panel-room')
+  const settled = () => sheet.evaluate(node => Promise.allSettled(node.getAnimations().map(each => each.finished)))
+  await wall.id('group-locks').tap()
+  await settled()
+  assert.ok((await telling(sheet)).includes('ok'), 'a locked door is told by its color while the link is there')
+  await linkLost(wall, sheet, {
+    name: 'the locks', from: 'Locked', to: 'Unlocked', move: () => send('controls lock unlocked'), back: () => send('controls lock locked'),
+  }, send)
+  await closeDetail(wall)
+  await wall.id('group-garage').tap()
+  await settled()
+  await linkLost(wall, sheet, { name: 'the garage', ...door }, send)
+  await closeDetail(wall)
+  await wall.visit(garage.room)
+  await linkLost(wall, room, { name: 'a room with a door', ...door }, send)
+  await wall.id('entry-' + garage.roomKey).tap()
+  await settled()
+  // This synthetic room has no order of its own, so a device without grants gets a plain card.
+  await linkLost(wall, sheet, { name: 'the door of a room', ...door, moves: true }, send)
+  await closeDetail(wall)
+  await wall.visit('home')
+  console.log('Lost link: a door or a lock that moves meanwhile is "Last known" from the cut to the first new reading, in the sheets of the locks, the garage and one door, and in its room.')
 }
 
 /** The kitchen display sounds a ring from the start, at whatever address its tracker names. */

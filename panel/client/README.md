@@ -495,6 +495,19 @@ answers again. The notice shows in Arrange too, beside the Arrange bar. A
 refusal is the exception: the session drops its model, so a signed-out display
 shows the pane and none of the earlier readings.
 
+**What may no longer hold.** An open sheet or room covers the header, so the same
+notice (`notice` in `shell/runtime.ts`) stands in the line of their title; in a room it
+takes the place of the short readings, and in the narrow sheet of a device that of the
+room's name. The state of a door, a lock or a door contact
+is then marked `gone` as the view is read: `describe()` says "Last known: Closed", the
+counts above the locks say "Last known" and never "All OK", and its card has no color
+of a state. Home warns in its header and dims the lock and garage cards. When that has
+lasted for three seconds, `main` takes the class `lapsed`, and one rule in `app.css`
+turns every color of a state into the muted ink, on Home and in whatever is open. A
+new session or a short break is over sooner and makes nothing blink. All of it ends
+with the first full model after the break, not with the open socket. A new color with
+a meaning belongs into that rule; `tests/home-return.test.ts` says so when it is missing.
+
 **Selectors for browser tests** (`data-testid`):
 
 | Selector | Element |

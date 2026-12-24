@@ -5,6 +5,7 @@
   import EntryControls from './EntryControls.svelte'
   import Facts from './Facts.svelte'
   import Icon from '../shell/Icon.svelte'
+  import Lost from '../shell/Lost.svelte'
   import { accessSheet, doorTime, surface, type AccessTile } from '../core/access-sheet.ts'
   import { garageName } from '../core/access-view.ts'
   import type { Entry } from '../core/view-model.ts'
@@ -16,7 +17,8 @@
   // The picture keeps its place and its size while the connection is lost.
   const camera = $derived(group === 'garage' && $view.viewId === 'home'
     ? garageCamera($view.byGroup.cameras ?? []) : undefined)
-  // Load the preview once, not again for each reading. A lost connection needs no second one.
+  // Load the preview once, not again for each reading. A lost connection needs no second one. If its file
+  // fails, its place says so and offers another try, as a sheet does.
   const watching = $derived(!!camera && !!epoch)
   let CameraDetail = $state.raw<typeof import('./CameraDetail.svelte').default>()
   let cameraFailed = $state.raw(false)
@@ -61,12 +63,13 @@
 {#snippet card(tile: AccessTile)}
   {@const contact = tile.entry.kind === 'binary_sensor' && tile.entry.attributes.device_class === 'door'}
   {@const position = tile.rows.find(([key]) => key === 'Position')?.[1]}
-  {@const about = [doorTime(tile, now), position && tile.status !== 'closed' && position + ' open'].filter(Boolean).join(' · ')}
+  {@const about = [doorTime(tile, now), position && tile.status !== 'closed' && !tile.entry.gone && position + ' open'].filter(Boolean).join(' · ')}
   <article
     class="card fact access-card {surface(tile)}"
     data-testid="detail-{tile.entry.key}"
     data-tone={tile.tone}
     data-status={tile.status}
+    class:gone={tile.entry.gone}
   >
     <div class="access-heading">
       <span class="access-symbol" class:busy={tile.status === 'moving'} aria-hidden="true">
@@ -98,7 +101,7 @@
       {@render adjustments?.(tile.entry)}
     {/if}
     {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !adjustments && (tile.entry.kind === 'lock' || tile.entry.kind === 'cover')}
-      <EntryControls entry={tile.entry} about={about || tile.value} />
+      <EntryControls entry={tile.entry} about={about || (tile.entry.gone ? '' : tile.value)} />
     {/if}
   </article>
 {/snippet}
@@ -126,8 +129,10 @@
     <div class="garage-camera" data-testid="garage-camera">
       {#if CameraDetail}
         <CameraDetail inline entries={[camera]} {epoch} demand={cameraDemand([camera], $live, epoch, !$themeOpen)} />
+      {:else if cameraFailed}
+        <Lost label="The picture" lost={true} />
       {:else}
-        <p role="status">{cameraFailed || !epoch ? 'Preview unavailable' : 'Opening camera…'}</p>
+        <p role="status">{epoch ? 'Opening camera…' : 'Preview unavailable'}</p>
       {/if}
     </div>
   {/if}
