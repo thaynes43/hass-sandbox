@@ -25,6 +25,10 @@
   let failed = $state.raw<Waiting>('')
   const live = $derived(!!$link && Number.isFinite(now) && session.live())
 
+  $effect(() => {
+    if (!live) session.lost()
+  })
+
   /** The month reads its dates as it opens. When that fails, the week says so and goes on asking. */
   function showWeek(failure: Waiting = ''): void {
     failed = failure

@@ -866,7 +866,7 @@ async function check(browser, fixture, send) {
     }
     assert.equal((await send('controls stats')).controlCalls.length, 18)
     wall.observed.audit(cuts)
-    spectator.observed.audit()
+    spectator.observed.audit(cuts)
   } catch (error) {
     const diagnostics = { displays: [], upstream: null }
     for (const display of [wall, spectator].filter(Boolean)) {

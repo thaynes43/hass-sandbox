@@ -795,7 +795,7 @@ async function calendar(wall) {
 }
 
 /** A lost connection, as at a rollout. The sheet and a form stay, and nothing goes out by itself. */
-async function calendarBreak({ context, id, observed, page }, send) {
+async function calendarBreak({ context, id, observed, page }, spectator, send) {
   const days = { start: '2028-01-30', end: '2028-03-05' }
   const month = {
     ...days, today: '2028-02-01', scopes: [], repeats: [['', 'Never']], weekdays: [], ends: [],
@@ -803,7 +803,11 @@ async function calendarBreak({ context, id, observed, page }, send) {
   }
   const calls = []
   let cuts = 0
+  let other = 0
+  /** The gateway lets go of every display. The other one is back before the next time, so both lose as many links. */
   const cut = async () => {
+    await spectator.observed.wait('received', ({ type, available, epoch }) => type === 'snapshot' && available && epoch > other, 'the other display is back')
+    other = spectator.observed.current().epoch
     cuts++
     await context.setOffline(true)
     await send('disconnect')
@@ -878,6 +882,23 @@ async function calendarBreak({ context, id, observed, page }, send) {
     await page.waitForFunction(() => !document.querySelector('[data-testid="calendar-submit"]').disabled, undefined, { timeout: 1500 })
     await editor.getByText('Not confirmed. Check the calendar, then try again.', { exact: true }).waitFor()
     assert.deepEqual(calls.map(([, body]) => body.op), ['create', 'read'])
+
+    // The link goes twice in a row, and the read of the first return never gets its answer. The second return does not
+    // wait for that one, which would keep the button off for up to 16 seconds.
+    let stuck
+    const hung = new Promise(resolve => { answer = () => { resolve(); return new Promise(done => { stuck = done }) } })
+    await cut()
+    await waiting.waitFor()
+    await context.setOffline(false)
+    await hung
+    calls.length = 0
+    await cut()
+    answer = () => ({ json: { ...month, into: [['family', 'Family']] } })
+    await context.setOffline(false)
+    await page.waitForFunction(() => !document.querySelector('[data-testid="calendar-submit"]').disabled, undefined, { timeout: 8000 })
+    assert.deepEqual(calls.map(([, body]) => body.op), ['read'])
+    stuck({ status: 504, body: '' })
+    assert.equal(await title.inputValue(), 'Family picnic')
 
     // The display may no longer write. What was typed must not stay on it.
     await interrupt('Family dinner', month)
@@ -1287,7 +1308,7 @@ async function homeCards(wall, spectator, send) {
   await lateNotice(wall, send)
   await movies(wall)
   await calendar(wall)
-  const cuts = await calendarBreak(wall, send)
+  const cuts = await calendarBreak(wall, spectator, send)
   await lunch(wall, send)
   await schedule(wall)
   await music(wall)
