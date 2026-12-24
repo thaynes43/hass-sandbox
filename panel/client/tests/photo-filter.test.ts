@@ -186,12 +186,12 @@ test('a playing or paused frame keeps the reference to its photo', () => {
 
 test('fetcher facts keep last and next runs separate from the filter on display', () => {
   const payload = {
+    label: '', group: 'photos', kind: 'sensor', attributes: {},
     state: 'idle', lastFetch: '2030-12-31T00:00:00Z', lastFetchCount: 0, nextFetch: '2031-01-06T22:45:00Z',
   }
-  const rows = (patch = {}) => attributeRows(frame({ ...payload, ...patch }), NOW)
-  assert.deepEqual(rows().map(([name]) => name), ['Last fetch', 'Photos fetched', 'Next fetch'])
-  assert.equal(rows()[1][1], '0')
-  assert.deepEqual(rows({ lastFetchCount: undefined }).map(([name]) => name), ['Last fetch', 'Next fetch'])
-  assert.deepEqual(rows({ lastFetch: undefined, lastFetchCount: undefined }).map(([name]) => name), ['Next fetch'])
+  const time = (at: string) => new Intl.DateTimeFormat(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(at))
+  assert.deepEqual(attributeRows(frame(said(payload)), Date.parse('2031-02-01T12:00:00Z')), [
+    ['Last fetch', time(payload.lastFetch)], ['Photos fetched', '0'], ['Next fetch', time(payload.nextFetch)],
+  ])
   assert.deepEqual(attributeRows(frame(), NOW), [])
 })

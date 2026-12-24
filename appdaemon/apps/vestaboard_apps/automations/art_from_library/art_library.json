@@ -1,74 +1,602 @@
 [
   {
-    "name": "Heart",
-    "description": "A red heart in the center of the board",
-    "characters": [
-      [0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0],
-      [0,  0,  63, 63, 63, 0,  0,  63, 63, 63, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0],
-      [0,  63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0],
-      [0,  63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0],
-      [0,  0,  63, 63, 63, 63, 63, 63, 63, 63, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0],
-      [0,  0,  0,  63, 63, 63, 63, 63, 63, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0]
+    "name": "Unicorn",
+    "rows": [
+      "..................Y...",
+      "...............VRWY...",
+      "..VR..........VRWWBWW.",
+      ".VR.WWWWWWWWWWVWWWWWW.",
+      "VR..WWWWWWWWWWWW......",
+      "....WW.WW...WW.WW....."
     ]
   },
   {
-    "name": "Smiley",
-    "description": "A yellow smiley face",
-    "characters": [
-      [0,  0,  0,  65, 65, 65, 65, 65, 65, 65, 65, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0],
-      [0,  0,  65, 65, 0,  65, 65, 65, 65, 0,  65, 65, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0],
-      [0,  0,  65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0],
-      [0,  0,  65, 0,  65, 65, 65, 65, 65, 65, 0,  65, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0],
-      [0,  0,  65, 65, 0,  0,  65, 65, 0,  0,  65, 65, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0],
-      [0,  0,  0,  65, 65, 65, 65, 65, 65, 65, 65, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0]
-    ]
-  },
-  {
-    "name": "House",
-    "description": "A simple house with a red roof and blue walls",
-    "characters": [
-      [0,  0,  0,  0,  0,  63, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0],
-      [0,  0,  0,  0,  63, 63, 63, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0],
-      [0,  0,  0,  63, 63, 63, 63, 63, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0],
-      [0,  0,  67, 67, 67, 67, 67, 67, 67, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0],
-      [0,  0,  67, 67, 0,  0,  67, 67, 67, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0],
-      [0,  0,  67, 67, 0,  0,  67, 67, 67, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0]
+    "name": "Dinosaur",
+    "words": ["dino", "long neck dinosaur"],
+    "rows": [
+      ".............GGGGGGG..",
+      "...........GGGWBGGGGG.",
+      "G....Y..Y..GGGGG......",
+      "GG..GGGGGGGGGG........",
+      ".GGGGGGGGGGGGG....W...",
+      "....GG....GG.....WWW.."
     ]
   },
   {
     "name": "Rocket",
-    "description": "A rocket launching upward",
-    "characters": [
-      [0,  0,  0,  0,  69, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0],
-      [0,  0,  0,  69, 69, 69, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0],
-      [0,  0,  67, 69, 69, 69, 67, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0],
-      [0,  0,  67, 69, 69, 69, 67, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0],
-      [0,  0,  63, 69, 69, 69, 63, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0],
-      [0,  0,  64, 0,  0,  0,  64, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0]
+    "words": ["rocket ship", "rocketship", "spaceship", "space ship", "space rocket"],
+    "rows": [
+      ".W......WWWW.......Y..",
+      ".......WWWWWW.....YYY.",
+      "......RRRBBRRR.....Y..",
+      ".Y....WWWBBWWW........",
+      "YYY..RRWWWWWWRR....W..",
+      ".Y...R..OYYO..R......."
     ]
   },
   {
     "name": "Rainbow",
-    "description": "A full-board rainbow stripe pattern",
-    "characters": [
-      [63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63],
-      [64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64],
-      [65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65],
-      [66, 66, 66, 66, 66, 66, 66, 66, 66, 66, 66, 66, 66, 66, 66, 66, 66, 66, 66, 66, 66, 66],
-      [67, 67, 67, 67, 67, 67, 67, 67, 67, 67, 67, 67, 67, 67, 67, 67, 67, 67, 67, 67, 67, 67],
-      [68, 68, 68, 68, 68, 68, 68, 68, 68, 68, 68, 68, 68, 68, 68, 68, 68, 68, 68, 68, 68, 68]
+    "rows": [
+      "......RRRRRRRRRR......",
+      "....RROOOOOOOOOORR....",
+      "...ROOYYYYYYYYYYOOR...",
+      "..ROYYGGGGGGGGGGYYOR..",
+      "..ROYGGBBBBBBBBGGYOR..",
+      ".WWWWWW........WWWWWW."
+    ]
+  },
+  {
+    "name": "Dragon",
+    "words": ["fire dragon", "fire breathing dragon"],
+    "rows": [
+      "......RRR.....GG......",
+      ".....RRRRR...GGYG.....",
+      "G...RRRRRRR..GGGGGOYR.",
+      "GG..GGGGGGGGGGGG..ROYO",
+      ".GGGGGGYYYYYGGG.......",
+      "....GG.....GG........."
+    ]
+  },
+  {
+    "name": "Puppy",
+    "words": ["dog", "doggy", "doggie", "puppy dog"],
+    "rows": [
+      ".......WWWWWWWW.......",
+      "...OOOWWWWWWWWWWOOO...",
+      "...OOOWBBWWWWBBWOOO...",
+      "...OOOWWWWBBWWWWOOO...",
+      "...OO.WWWWWWWWWW.OO...",
+      "........WWRRWW........"
+    ]
+  },
+  {
+    "name": "Cat",
+    "words": ["kitty", "kitten", "kitty cat"],
+    "rows": [
+      "...OO..........OO.....",
+      "...OOOO......OOOO.....",
+      "...OOOOOOOOOOOOOO..OO.",
+      "...OOGGOOOOOOGGOO...OO",
+      "...OOOOOORROOOOOO..OOO",
+      ".....OOOOOOOOOOOOOOOO."
+    ]
+  },
+  {
+    "name": "Ballerina",
+    "words": ["dancer", "ballet dancer"],
+    "rows": [
+      ".....O...YYYY...O.....",
+      "......O..OOOO..O......",
+      ".......OORRRROO.......",
+      ".........RRRR.........",
+      "....RRWRRWRRWRRWRR....",
+      ".........O..O........."
+    ]
+  },
+  {
+    "name": "Soccer ball",
+    "words": ["soccer"],
+    "rows": [
+      "........WWWWWW........",
+      "......WW..WW..WW......",
+      "......WWWW..WWWW......",
+      "......WWW....WWW......",
+      "......W.WWWWWW.W......",
+      "GGGGGGGGWW..WWGGGGGGGG"
+    ]
+  },
+  {
+    "name": "Heart",
+    "words": ["love", "love heart"],
+    "rows": [
+      "....RRRR......RRRR....",
+      "...RRRRRRR..RRRRRRR...",
+      "...RRWRRRRRRRRRRRRR...",
+      "....RRRRRRRRRRRRRR....",
+      "......RRRRRRRRRR......",
+      ".........RRRR........."
+    ]
+  },
+  {
+    "name": "Butterfly",
+    "rows": [
+      ".VVVVV....WW....VVVVV.",
+      ".VVBBVVV..WW..VVVBBVV.",
+      "..VVVVVVV.WW.VVVVVVV..",
+      "...OOOOOO.WW.OOOOOO...",
+      "..OOYYOOO.WW.OOOYYOO..",
+      "...OOOO...WW...OOOO..."
+    ]
+  },
+  {
+    "name": "Shark",
+    "rows": [
+      "...........BB.........",
+      "..B......BBBB.........",
+      "..BBB..BBBBBBBBBBBB...",
+      "...BBBBBBBBBBBBWBBBBB.",
+      "..BBB..WWWWWWWWWRRRR..",
+      "..B......WWWWWWWWW...."
+    ]
+  },
+  {
+    "name": "Castle",
+    "rows": [
+      ".YY.......RR..........",
+      ".YY.VV.VV.VV.VV.VV....",
+      "....VVVVVVVVVVVVVV....",
+      "....VVYYVVVVVVYYVV....",
+      "....VVVVVVOOVVVVVV....",
+      "GGGGVVVVVOOOOVVVVVGGGG"
+    ]
+  },
+  {
+    "name": "Truck",
+    "rows": [
+      "...............YYYY...",
+      "RRRRRRRRRRRRR..YYBBY..",
+      "RRRRRRRRRRRRR..YYBBYY.",
+      "RRRRRRRRRRRRRYYYYYYYY.",
+      "YYWWWYYYYYYYYYYYWWWYY.",
+      "..WWW...........WWW..."
+    ]
+  },
+  {
+    "name": "Smile",
+    "words": ["smiley", "smiley face", "happy face", "smiling face"],
+    "rows": [
+      "......YYYYYYYYYY......",
+      "....YYY..YYYY..YYY....",
+      "....YYY..YYYY..YYY....",
+      "....YYYYYYYYYYYYYY....",
+      "....YYYRRYYYYRRYYY....",
+      "......YYYRRRRYYY......"
+    ]
+  },
+  {
+    "name": "Basketball",
+    "words": ["basket ball"],
+    "rows": [
+      ".......OOO.OOO........",
+      ".....OO.OO.OO.OO......",
+      ".....OOO.O.O.OOO......",
+      ".....OOO.O.O.OOO......",
+      ".....OO.OO.OO.OO......",
+      ".......OOO.OOO........"
+    ]
+  },
+  {
+    "name": "Frog",
+    "rows": [
+      "....GGGG......GGGG....",
+      "...GGWBGGGGGGGGBWGG...",
+      "...GGGGGGGGGGGGGGGG...",
+      "..GGRRGGGGGGGGGGRRGG..",
+      "..GGGRRRRRRRRRRRRGGG..",
+      ".BBBBBBBBBBBBBBBBBBBB."
+    ]
+  },
+  {
+    "name": "Crown",
+    "rows": [
+      "...R......RR......R...",
+      "..YY.....YYYY.....YY..",
+      "..YYYY..YYYYYY..YYYY..",
+      "..YYYYYYYYYYYYYYYYYY..",
+      "..YYBBYYYYRRYYYYBBYY..",
+      "..YYYYYYYYYYYYYYYYYY.."
+    ]
+  },
+  {
+    "name": "Robot",
+    "rows": [
+      "..........RR..........",
+      ".....BBBBBBBBBBBB.....",
+      "...R.BBYYBBBBYYBB.R...",
+      "...RRBBBBBBBBBBBBRR...",
+      "...R.BBWWWWWWWWBB.R...",
+      "........BBBBBB........"
+    ]
+  },
+  {
+    "name": "Ice cream",
+    "words": ["icecream", "ice cream cone"],
+    "rows": [
+      ".........WWWW.........",
+      ".......WWWWWWWW.......",
+      "....RRRRRRRVVVVVVV....",
+      "....RRRRRRRVVVVVVV....",
+      "......OYOYOYOYOY......",
+      ".........OYOY........."
+    ]
+  },
+  {
+    "name": "Penguin",
+    "rows": [
+      ".W......BBBBBB.....W..",
+      "......BBWWBBWWBB......",
+      "......BBWWOOWWBB......",
+      ".W...BBBWWWWWWBBB.....",
+      ".....BBBWWWWWWBBB...W.",
+      "WWWWWWWOOOWWOOOWWWWWWW"
+    ]
+  },
+  {
+    "name": "Fish",
+    "words": ["goldfish"],
+    "rows": [
+      "B....B.......B......B.",
+      "......OOOOOO.......OO.",
+      "...OOOOOOYYOOOO..OOOO.",
+      "..OWBOOOOYYOOOOOOOOO..",
+      "...OOOOOOYYOOOO..OOOO.",
+      "G.....OOOOOO....G..OO."
+    ]
+  },
+  {
+    "name": "Owl",
+    "rows": [
+      "....VV..........VV....",
+      "....VVVVVVVVVVVVVV....",
+      "....VVYYYYVVYYYYVV....",
+      "....VVYBBYOOYBBYVV....",
+      "....VVVVVVOOVVVVVV....",
+      "......VVWWWWWWVV......"
+    ]
+  },
+  {
+    "name": "Car",
+    "words": ["red car"],
+    "rows": [
+      "YY.....RRRRRRRR.......",
+      "YY...RRBBBRRBBBRR.....",
+      "...RRRBBBBRRBBBBRRRR..",
+      "...RRRRRRRRRRRRRRRYY..",
+      "...RRWWWRRRRRRWWWRRR..",
+      "WWWWWWWWWWWWWWWWWWWWWW"
+    ]
+  },
+  {
+    "name": "Turtle",
+    "words": ["tortoise"],
+    "rows": [
+      ".......GGGGGGG........",
+      ".....GGYYGGGYYGG......",
+      "....GGGGGYYYGGGGG.GGG.",
+      "...GGYYGGGGGGGYYGGGWG.",
+      "..OOOOOOOOOOOOOOOOGGG.",
+      "....GGG.......GGG....."
+    ]
+  },
+  {
+    "name": "Football",
+    "words": ["american football"],
+    "rows": [
+      "...OOOOOOOOOOOOOO.....",
+      ".OOOOOOOOOOOOOOOOOO...",
+      "OOOOWWWWWWWWWWWWOOOO..",
+      "OOOOOOWOWOWOWOWOOOOO..",
+      ".OOOOOOOOOOOOOOOOOO...",
+      "...OOOOOOOOOOOOOO....."
+    ]
+  },
+  {
+    "name": "Whale",
+    "rows": [
+      ".............W..W.....",
+      "..............WW......",
+      "BB..B....BBBBBBBBB....",
+      ".BBBB..BBBBBBBBWBBB...",
+      "...BBBBBBBBBBBBBBBB...",
+      ".....WWWWWWWWWWWWW...."
+    ]
+  },
+  {
+    "name": "Duck",
+    "words": ["ducky", "duckling", "rubber duck"],
+    "rows": [
+      ".......YYYYY..........",
+      "......YYYBYYY.........",
+      "...OOOYYYYYYY....YY...",
+      "........YYYYYYYYYYY...",
+      ".......YYYYYYYYYYY....",
+      "BBBBBBBBBBBBBBBBBBBBBB"
+    ]
+  },
+  {
+    "name": "Star",
+    "rows": [
+      ".W........YY........W.",
+      ".........YYYY.........",
+      "..YYYYYYYYYYYYYYYYYY..",
+      ".....YYYYYYYYYYYY.....",
+      ".W...YYYYYYYYYYYY.....",
+      "....YYYY......YYYY..W."
+    ]
+  },
+  {
+    "name": "Sun",
+    "words": ["sunshine"],
+    "rows": [
+      "..Y.......YY.......Y..",
+      "....Y...YYYYYY...Y....",
+      "YY....YYYYYYYYYY....YY",
+      "YY....YYYYYYYYYY....YY",
+      "....Y...YYYYYY...Y....",
+      "..Y.......YY.......Y.."
+    ]
+  },
+  {
+    "name": "Night",
+    "words": ["night sky", "night time", "nighttime"],
+    "rows": [
+      "..YYYY.........W......",
+      ".YYY......W........W..",
+      ".YYY............W.....",
+      "..YYYY..W.......RR....",
+      "...........RRRRRRRR...",
+      "GGGGGGGGGGGOOYYYYOOGGG"
+    ]
+  },
+  {
+    "name": "Moon",
+    "rows": [
+      ".W....YYYYYY.......W..",
+      "....YYYYYY......W.....",
+      "...YYYYY..............",
+      "...YYYYY...........W..",
+      "....YYYYYY...W........",
+      ".W....YYYYYY......W..."
+    ]
+  },
+  {
+    "name": "Flower",
+    "rows": [
+      ".YY....RRRR.RRRR......",
+      ".YY...RRRRYYYRRRR.....",
+      "......RRRRYYYRRRR.....",
+      ".......RRRRGRRRR......",
+      "...GGGG....G....GGGG..",
+      ".....GGGGGGGGGGGGG...."
+    ]
+  },
+  {
+    "name": "Train",
+    "words": ["choo choo train"],
+    "rows": [
+      "..WW..WW..............",
+      ".......WW...RRRRRRRR..",
+      ".......BB...RRYYYYRR..",
+      "..BBBBBBBBBBRRYYYYRR..",
+      ".YBBBBBBBBBBRRRRRRRR..",
+      "...WWW..WWW..WWW.WWW.."
+    ]
+  },
+  {
+    "name": "Boat",
+    "words": ["sailboat", "sail boat", "sailing boat"],
+    "rows": [
+      ".YY.......WR..........",
+      ".YY......WW.RR........",
+      "........WWW.RRRR......",
+      "......WWWWW.RRRRRR....",
+      "...OOOOOOOOOOOOOOOOO..",
+      "BBBBBBBBBBBBBBBBBBBBBB"
+    ]
+  },
+  {
+    "name": "House",
+    "rows": [
+      "W.........RR......YY..",
+      ".......RRRRRRRR...YY..",
+      "....RRRRRRRRRRRRRR....",
+      ".....WWWWWWWWWWWW.....",
+      ".....WYYWWRRWWYYW.....",
+      "GGGGGGGGGGRRGGGGGGGGGG"
+    ]
+  },
+  {
+    "name": "Planet",
+    "words": ["saturn"],
+    "rows": [
+      "..W......OOOOOO.....W.",
+      ".......OOYYYYYYOO.....",
+      "..WWWWWWWWWWWWWWWWWW..",
+      ".......YYYYYYYYYY.....",
+      ".W.....OOYYYYYYOO...W.",
+      ".........OOOOOO......."
+    ]
+  },
+  {
+    "name": "Birthday cake",
+    "words": ["cake", "happy birthday"],
+    "rows": [
+      "......Y...YY...Y......",
+      "......W...WW...W......",
+      "....RRRRRRRRRRRRRR....",
+      "....WWRRWWRRWWRRWW....",
+      "....VVVVVVVVVVVVVV....",
+      "..BBBBBBBBBBBBBBBBBB.."
+    ]
+  },
+  {
+    "name": "Apple",
+    "rows": [
+      "..........O.GGG.......",
+      "......RRRRORRRR.......",
+      "....RRWRRRRRRRRRR.....",
+      "....RRWRRRRRRRRRR.....",
+      ".....RRRRRRRRRRR......",
+      ".......RRR.RRR........"
+    ]
+  },
+  {
+    "name": "Mushroom",
+    "words": ["toadstool"],
+    "rows": [
+      "......RRRRRRRRRR......",
+      "....RRRWWRRRRWWRRR....",
+      "...RRRRRRRWWRRRRRRR...",
+      "...RRWWRRRRRRRRWWRR...",
+      ".......WWWWWWWW.......",
+      "GGGGGGGWWWWWWWWGGGGGGG"
+    ]
+  },
+  {
+    "name": "Fireworks",
+    "words": ["firework"],
+    "months": [1, 7],
+    "rows": [
+      "...R.R........B...B...",
+      "..R.Y.R..W.W...B.B....",
+      "...RYR..W.Y.W..BWB....",
+      "..R.Y.R..W.W...B.B....",
+      "...R.R....Y...B...B...",
+      "....Y.....Y.....W....."
+    ]
+  },
+  {
+    "name": "Christmas tree",
+    "words": ["xmas tree"],
+    "months": [12],
+    "rows": [
+      "..........YY..........",
+      ".W......GGGGGG......W.",
+      "......GGRGGGGBGG......",
+      "....GGGGGGYYGGGGGG..W.",
+      "..GGBGGGGGGGGGGGRGGG..",
+      ".W........OO........W."
+    ]
+  },
+  {
+    "name": "Santa",
+    "words": ["santa claus", "father christmas"],
+    "months": [12],
+    "rows": [
+      ".....RRRRRRRRRR.......",
+      "....RRRRRRRRRRRR.WW...",
+      "...WWWWWWWWWWWWWW.....",
+      "....OOBBOOOOBBOO......",
+      "...WWWWWWRRWWWWWW.....",
+      ".....WWWWWWWWWW......."
+    ]
+  },
+  {
+    "name": "Snowman",
+    "months": [1, 2, 12],
+    "rows": [
+      ".W......BBBBBB......W.",
+      ".......W.WWWW.W.......",
+      "W......WWWOOWWW......W",
+      "..O...RRRRRRRRRR...O..",
+      "...OOWWWWWBBWWWWWOO...",
+      ".W..WWWWWWBBWWWWWWW..W"
+    ]
+  },
+  {
+    "name": "Gift",
+    "words": ["present", "christmas present", "birthday present"],
+    "rows": [
+      "......YYY....YYY......",
+      "......YYYYYYYYYY......",
+      "...RRRRRRRYYRRRRRRR...",
+      "...YYYYYYYYYYYYYYYY...",
+      "...RRRRRRRYYRRRRRRR...",
+      "...RRRRRRRYYRRRRRRR..."
+    ]
+  },
+  {
+    "name": "Bunny",
+    "words": ["rabbit", "bunny rabbit", "easter bunny"],
+    "months": [3, 4],
+    "rows": [
+      ".....WW.......WW......",
+      ".....WWW.....WWW......",
+      "......WWWWWWWWW.......",
+      ".....WWBWWWWWBWW......",
+      ".....WWWWWRWWWWW...WW.",
+      "......WWWWWWWWWWWWWWW."
+    ]
+  },
+  {
+    "name": "Easter egg",
+    "months": [3, 4],
+    "rows": [
+      "........VVVVVV........",
+      ".....BBBBBBBBBBBB.....",
+      "....YYBBYYBBYYBBYY....",
+      "....RRRRRRRRRRRRRR....",
+      ".....WWRRWWRRWWRR.....",
+      ".GG....VVVVVVVV....GG."
+    ]
+  },
+  {
+    "name": "Pumpkin",
+    "words": ["jack o lantern"],
+    "months": [10, 11],
+    "rows": [
+      "..........GG..........",
+      ".....OOOOOOOOOOOO.....",
+      "...OOO..OOOOOO..OOO...",
+      "...OOOOOOO..OOOOOOO...",
+      "...OOO.OO.OO.OO.OOO...",
+      ".....OOO......OOO....."
+    ]
+  },
+  {
+    "name": "Ghost",
+    "months": [10],
+    "rows": [
+      ".Y.....WWWWWWWW.......",
+      ".....WWWWWWWWWWWW...Y.",
+      ".....WWBBWWWWBBWW.....",
+      ".....WWWWWWWWWWWW.....",
+      "..Y..WWWWWBBWWWWW...Y.",
+      ".....WWW.WWWW.WWW....."
+    ]
+  },
+  {
+    "name": "Rainbow stripes",
+    "words": ["stripes"],
+    "rows": [
+      "RRRRRRRRRRRRRRRRRRRRRR",
+      "OOOOOOOOOOOOOOOOOOOOOO",
+      "YYYYYYYYYYYYYYYYYYYYYY",
+      "GGGGGGGGGGGGGGGGGGGGGG",
+      "BBBBBBBBBBBBBBBBBBBBBB",
+      "VVVVVVVVVVVVVVVVVVVVVV"
     ]
   },
   {
     "name": "Checkerboard",
-    "description": "An alternating black-and-white checkerboard",
-    "characters": [
-      [70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69],
-      [69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70],
-      [70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69],
-      [69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70],
-      [70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69],
-      [69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70, 69, 70]
+    "words": ["chess board", "chessboard", "checker board"],
+    "rows": [
+      "KWKWKWKWKWKWKWKWKWKWKW",
+      "WKWKWKWKWKWKWKWKWKWKWK",
+      "KWKWKWKWKWKWKWKWKWKWKW",
+      "WKWKWKWKWKWKWKWKWKWKWK",
+      "KWKWKWKWKWKWKWKWKWKWKW",
+      "WKWKWKWKWKWKWKWKWKWKWK"
     ]
   }
 ]

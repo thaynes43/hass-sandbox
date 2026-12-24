@@ -372,7 +372,8 @@ a moment in time get theirs here, from the entry's own `state` and `attributes`
 only, plus the local clock for times. A row that came without words shows its plain
 state. `state: null`, `unavailable` and
 `unknown` read "Unavailable" or "Unknown" for every kind, never "Off",
-"Closed" or "Clear". An attribute that was not sent is not shown. A running
+"Closed" or "Clear". The list below a reading in a sheet is the gateway's (`facts`);
+only its times become a time of day here. An attribute that was not sent is not shown. A running
 timer counts down from the `finishes_at` the gateway sent. The shared clock
 ticks every second during a countdown. Otherwise it ticks every 15 seconds
 when the Home preview can cycle through at least two populated shelves
@@ -757,7 +758,7 @@ ignored. While stale the last model stays on screen with controls disabled.
 **Keys of an open sheet.** A sheet asks the gateway once what this display may
 do. When that read fails, `firstRead` in `core/first-read.ts` asks again after
 about 2, 4, 8 and 16 s and then every half minute, and `FirstRead.svelte` says
-so in place of the keys. Only reads are repeated, never a change, and a 403, 404
+so beside the title of the sheet, where it moves nothing. Only reads are repeated, never a change, and a 403, 404
 or 422 ends it. If an earlier session of the same sheet had an answer, those do not end
 it either: the sheet keeps what it holds, says that it is unavailable and goes on asking.
 `sheetKeys` gives the sheet new keys with each new session, so a gateway that restarts

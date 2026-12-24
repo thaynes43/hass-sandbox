@@ -24,6 +24,7 @@ class OpenAIMultimodalConfig:
     max_output_tokens: int = 300
     image_detail: str = "low"  # low|high|auto
     user: Optional[str] = None
+    reasoning_effort: Optional[str] = None  # the model's own default when None
 
 
 class OpenAIMultimodalTextProvider(MultimodalTextProvider):
@@ -80,6 +81,8 @@ class OpenAIMultimodalTextProvider(MultimodalTextProvider):
             "response_format": {"type": "json_object"},
             "max_completion_tokens": int(self._config.max_output_tokens),
         }
+        if self._config.reasoning_effort:
+            body["reasoning_effort"] = self._config.reasoning_effort
         if self._config.user:
             body["user"] = self._config.user
 
@@ -105,7 +108,7 @@ class OpenAIMultimodalTextProvider(MultimodalTextProvider):
                 detail = e.read().decode("utf-8", errors="replace")
             except Exception:
                 pass
-            raise ExternalDataGenError(f"openai http error: {e.code} {e.reason}; {detail}") from e
+            raise ExternalDataGenError(f"openai http error: {e.code} {e.reason}; {detail}", status=e.code) from e
         except Exception as e:
             raise ExternalDataGenError(f"openai request failed: {e!r}") from e
 

@@ -80,7 +80,7 @@ async def test_home_forecast_uses_only_the_approved_feature_and_bounded_fields()
                 {"date": f"2026-12-{n:02d}", "condition": "rainy", "high": 12, "low": 3, "precipitation": 40}
                 for n in range(1, MAX_DAYS + 1)
             ],
-            "said": {"value": "21°", "detail": "Sunny", "tone": "idle"},
+            "said": {"value": "21°", "detail": "Sunny", "tone": "idle"}, "facts": [["Temperature", "21°"]],
             "sky": {
                 "value": "21°", "condition": "Sunny", "detail": "", "icon": "weather", "at": 21,
                 "days": [
@@ -113,7 +113,7 @@ async def test_missing_or_unsupported_forecast_keeps_current_weather(unsupported
         assert snapshot["model"]["item_001"] == {
             "label": "Reading", "group": "weather", "kind": "weather", "state": "sunny",
             "attributes": {"temperature": 21},
-            "said": {"value": "21°", "detail": "Sunny", "tone": "idle"},
+            "said": {"value": "21°", "detail": "Sunny", "tone": "idle"}, "facts": [["Temperature", "21°"]],
             "sky": {"value": "21°", "condition": "Sunny", "detail": "", "icon": "weather", "at": 21, "days": []},
         }
         assert h.gateway.upstream.forecasts == {}

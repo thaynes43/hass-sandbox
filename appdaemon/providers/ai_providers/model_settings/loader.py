@@ -51,6 +51,8 @@ def _parse_bundle(
         image_model=raw.get("image_model"),
         multimodal_max_output_tokens=raw.get("multimodal_max_output_tokens"),
         simple_text_max_output_tokens=raw.get("simple_text_max_output_tokens"),
+        multimodal_reasoning_effort=raw.get("multimodal_reasoning_effort"),
+        simple_text_reasoning_effort=raw.get("simple_text_reasoning_effort"),
         multimodal_media_resolution=raw.get("multimodal_media_resolution"),
         multimodal_image_detail=raw.get("multimodal_image_detail"),
         multimodal_timeout_s=(
@@ -318,10 +320,12 @@ def _bundle_to_flat_config(
         result["model"] = bundle.simple_text_model
         result["timeout_s"] = bundle.simple_text_timeout_s
         result["max_output_tokens"] = bundle.simple_text_max_output_tokens
+        result["reasoning_effort"] = bundle.simple_text_reasoning_effort
     elif capability == "multimodal":
         result["model"] = bundle.multimodal_model
         result["timeout_s"] = bundle.multimodal_timeout_s
         result["max_output_tokens"] = bundle.multimodal_max_output_tokens
+        result["reasoning_effort"] = bundle.multimodal_reasoning_effort
         # OpenAI uses image_detail; Gemini uses media_resolution (adapter maps)
         result["image_detail"] = bundle.multimodal_image_detail or bundle.multimodal_media_resolution
         result["media_resolution"] = bundle.multimodal_media_resolution
@@ -366,12 +370,14 @@ def _inline_to_flat_config(
         result["max_output_tokens"] = (
             conf.get("simple_text_max_output_tokens") or conf.get("data_max_output_tokens")
         )
+        result["reasoning_effort"] = conf.get("simple_text_reasoning_effort")
     elif capability == "multimodal":
         result["model"] = conf.get("multimodal_model") or conf.get("data_model")
         result["timeout_s"] = conf.get("multimodal_timeout_s") or conf.get("data_timeout_s")
         result["max_output_tokens"] = (
             conf.get("multimodal_max_output_tokens") or conf.get("data_max_output_tokens")
         )
+        result["reasoning_effort"] = conf.get("multimodal_reasoning_effort")
         result["image_detail"] = (
             conf.get("multimodal_image_detail") or conf.get("data_image_detail")
         )
@@ -402,11 +408,14 @@ def _merge_capability_overrides(
             merged[key] = overrides.get(key)
 
     if capability == "simple_text":
-        for key in ("model", "timeout_s", "max_output_tokens"):
+        for key in ("model", "timeout_s", "max_output_tokens", "reasoning_effort"):
             if overrides.get(key) is not None:
                 merged[key] = overrides.get(key)
     elif capability == "multimodal":
-        for key in ("model", "timeout_s", "max_output_tokens", "image_detail", "media_resolution"):
+        for key in (
+            "model", "timeout_s", "max_output_tokens", "reasoning_effort",
+            "image_detail", "media_resolution",
+        ):
             if overrides.get(key) is not None:
                 merged[key] = overrides.get(key)
     elif capability == "image":

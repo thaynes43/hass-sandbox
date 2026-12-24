@@ -326,6 +326,7 @@ def _apply(model: dict[str, Any], msgs: list[dict[str, Any]]) -> dict[str, Any]:
 ORIGINAL = {
     "label": "Family", "group": "calendar", "kind": "calendar", "state": "off",
     "attributes": {"message": "Old next", "start_time": "2026-12-15 08:00:00", "end_time": "2026-12-15 09:00:00"},
+    "facts": [["Message", "Old next"], ["Starts", "2026-12-15 08:00:00", "time"], ["Ends", "2026-12-15 09:00:00", "time"]],
 }
 
 
@@ -364,6 +365,8 @@ async def test_feed_replaces_the_source_without_blocking_the_first_snapshot() ->
         weeks = [v for v in model.values() if "week" in v]
         assert len(weeks) == 1 and sorted(_week_titles(weeks[0])) == sorted(v["attributes"]["message"] for v in model.values() if v["group"] == "calendar")
         assert all(set(v["attributes"]) <= {"message", "start_time", "end_time", "recurring"} for v in model.values() if v["group"] == "calendar")
+        # The events come after every other row, and each has its list for the sheet as well.
+        assert all(["Starts", model[key]["attributes"]["start_time"]] in [fact[:2] for fact in model[key]["facts"]] for key in _cal_keys(model))
 
 
 @async_test

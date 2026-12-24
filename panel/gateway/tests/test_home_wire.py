@@ -42,6 +42,7 @@ from panel_gateway.photo_reference import photo_revision
 from panel_gateway.room_facts import references
 from panel_gateway.room_history import mount_room_history
 from panel_gateway.room_shades import SHADE_PRESETS
+from panel_gateway.row_words import _FACTS as _LISTED
 from panel_gateway.server import create_app
 from tests.fakes import FakeClock, PanelClient
 from tests.harness import Harness, async_test, make_config
@@ -328,6 +329,18 @@ def _said(row: dict[str, Any]) -> None:
         assert said.get("note") is not False
 
 
+def _facts(row: dict[str, Any]) -> None:
+    """Every reading that came along is listed once, in words or as a time, and nothing else is."""
+    facts, sent = row.get("facts", []), row["attributes"]
+    assert "facts" not in row or facts
+    assert all(len(fact) in (2, 3) and all(type(part) is str for part in fact) and fact[2:] in ([], ["time"]) for fact in facts)
+    names = [name for name, *_ in facts]
+    assert len(set(names)) == len(names) and all(_short(words, 512) for _, words, *_ in facts)
+    listed = [_LISTED[name] for name in _LISTED if name in sent and (row["kind"] != "weather" or name not in ("temperature", "unit_of_measurement"))]
+    fetched = [name for name, key in (("Last fetch", "lastFetch"), ("Photos fetched", "lastFetchCount"), ("Next fetch", "nextFetch")) if key in row]
+    assert [name for name in names if row["kind"] != "weather" or name != "Temperature"] == listed + fetched
+
+
 def _climate(row: dict[str, Any]) -> None:
     """What a thermostat offers, in the order and words its sheet shows, and the readings below it."""
     details = row.get("details", {})
@@ -475,7 +488,7 @@ def _calendar_card(card: dict[str, Any]) -> None:
 
 
 # Where a field may stand. A field that is not listed is unknown here, so a new one needs its rule first.
-_ANYWHERE = {"label", "group", "kind", "state", "attributes", "unknown", "said"}
+_ANYWHERE = {"label", "group", "kind", "state", "attributes", "unknown", "said", "facts"}
 _HOME_FIELDS: dict[str, set[str]] = {
     "weather": {"forecast", "more", "night", "old", "sky"},
     "music": {"art", "muted", "past", "track"},
@@ -576,6 +589,7 @@ def check_row(view: str, key: str, row: Any) -> None:
     if kind == "climate":
         _climate(row)
     _said(row)
+    _facts(row)
     assert "members" not in row or kind == "climate"
     if "healthReport" in row:
         _health(row)
