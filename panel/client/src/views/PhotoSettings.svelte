@@ -328,7 +328,7 @@
   .playback { display: grid; gap: 9px; }
   .viewer select { width: auto; }
   .playback input { width: 6em; text-align: center; }
-  .playback .unit { width: 3em; font: inherit; }
+  .playback .unit { display: flex; align-items: center; width: 3em; min-height: var(--tap); font: inherit; }
   nav { border-bottom: 1px solid var(--line); padding-bottom: 12px; }
   nav button, .filter button { background: transparent; }
   button.add, button.fetch { color: var(--primary); }

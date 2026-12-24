@@ -128,8 +128,8 @@ def install_week(views, records):
         "entity": room_player, "id": "room_player", "label": "Kitchen speaker", "group": "media",
         "attributes": ["media_title", "volume_level"],
     })
-    # Mix single-line and wrapping rows in the fourth column, longer than a full screen.
-    for index in range(16):
+    # Mix single-line and wrapping names, more rows than a full screen holds.
+    for index in range(64):
         entity = f"scene.test_window_{index}"
         records[entity] = {"s": "2026-02-14T20:30:00Z" if index % 3 else "unknown", "a": {}}
         label = "Lower west-facing shades" if index % 2 else "Open"
