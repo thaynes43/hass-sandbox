@@ -91,10 +91,12 @@ async function board(wall) {
     words: { text: 'Load [Synthetic load]', border: '' }, live: { every: 5, values: [['Synthetic load', '42%']], note: 'Synthetic live values.' } }
   const drawn = { ...kept, item: 'd'.repeat(24), name: 'Synthetic sun', frame: 'a' + ' '.repeat(131), words: null, live: null }
   let sent = 0
+  let away = false
   let typed
   let seen = true
   await checkCard(wall, 'board', 'board', async body => {
     if (body.op === 'send') {
+      if (away) return 503
       sent++
       return { requested: true }
     }
@@ -146,6 +148,12 @@ async function board(wall) {
     await id('board-text').fill('Load')
     goOn()
     await wall.page.waitForFunction(() => document.querySelector('[data-testid=board-text]').value === 'Load[Synthetic load]')
+    // A value whose unit nobody knows now is not written. The sheet says what to do, and the message stays.
+    away = true
+    await submit.tap()
+    await id('board-note').getByText('The board or a live value is not reporting. Try again later, or take the value out.').waitFor()
+    away = false
+    assert.equal(await id('board-text').inputValue(), 'Load[Synthetic load]')
     const going = wall.page.waitForRequest(request => request.postDataJSON()?.body?.op === 'send')
     await submit.tap()
     const alive = (await going).postDataJSON().body

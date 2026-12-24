@@ -195,6 +195,12 @@ test('failures map to plain text without echoing the server', () => {
   assert.deepEqual([null, new Error('busy')].map(unread), [explain('unavailable'), explain('busy')])
 })
 
+test('a message with a live value that is refused says what else can be missing', () => {
+  assert.match(explain('unavailable', 'save', { text: '[Gate]' }), /live value is not reporting.*take the value out/)
+  assert.equal(explain('unavailable', 'save'), 'The board controller is unavailable.')
+  for (const [code, op] of [['conflict', 'save'], ['conflict', 'send'], ['busy', 'send'], ['unconfirmed', 'edit']]) assert.equal(explain(code, op, {}), explain(code, op))
+})
+
 test('a name or design already saved is not reported as a change made elsewhere', () => {
   assert.match(explain('conflict', 'save'), /already in the library/)
   assert.match(explain('conflict', 'edit'), /name is taken/)
