@@ -57,6 +57,7 @@ from panel_gateway.board_readings import (
     drawn,
     has_values,
     named_in,
+    offered,
     placeholders,
     put,
     readings,
@@ -575,7 +576,8 @@ async def _pick(ctx: CardContext, house: tuple[Reading, ...], body: Mapping[str,
     if not rows:
         raise ValueError("rejected")
     states = await ctx.peek(frozenset(reading.entity for reading in rows))
-    values = [(reading.name, value[1]) for reading in rows if (value := told(reading, states)) is not None]
+    listed = [reading for reading in rows if key not in groups or offered(reading, states)]
+    values = [(reading.name, value[1]) for reading in listed if (value := told(reading, states)) is not None]
     if key in groups:
         # Read like the labels beside them. The board has capitals only.
         return {"rows": [("", "‹ All", key), *((f"[{name}]", name, value[:1].upper() + value[1:]) for name, value in values)]}

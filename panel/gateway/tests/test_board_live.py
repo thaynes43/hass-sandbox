@@ -9,6 +9,7 @@ import random
 import re
 import sys
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,8 @@ from tests import test_board_actions as base
 from tests.harness import ORIGIN, async_test, of_type
 from tests.test_board_actions import HELLO, OTHER, grid, saved
 from tests.test_board_readings import HOUSE, RESOLVER, TEMPERATURE
+from tests.test_board_readings import policy as room
+from tests.test_connected import _item as item_of
 from tests.test_lan_controls import FIRST, READER, LanHarness
 from tests.test_room_device_policy import FAN, LAMP
 
@@ -134,6 +137,54 @@ def test_a_reading_that_cannot_be_put_into_words_is_not_put_in_a_text() -> None:
     ctx.house[SHED] = ("2031-01-06T12:00:00+00:00", {"device_class": "timestamp"})
     assert "[Shed temperature]" not in dict.fromkeys(row[0] for row in pick(ctx, "Shed")["rows"])
     refused(ctx, "unavailable", op="readings", key="[Shed temperature]", before="", after="")
+
+
+# What a room shows of a device beside its state: the attributes the room reads, and one that has them all.
+EXTRA: dict[str, tuple[str, dict[str, object], list[tuple[str, str]]]] = {
+    "light.made_up": ("on", {"effect": "slow_glow", "effect_list": "None\nslow_glow"}, [("Lamp effect", "Slow glow")]),
+    "fan.made_up": ("on", {"percentage": 0, "preset_mode": "Breeze", "preset_modes": "Breeze", "direction": "reverse"}, [
+        ("Lamp speed", "0%"), ("Lamp mode", "Breeze"), ("Lamp direction", "Reverse"),
+    ]),
+    "cover.made_up": ("open", {"current_position": 40, "current_tilt_position": 0}, [("Lamp position", "40%"), ("Lamp tilt", "0%")]),
+    "media_player.made_up": ("on", {"media_title": "A Song", "source": "Made_up 1", "source_list": "Made_up 1"}, [
+        ("Lamp title", "A Song"), ("Lamp source", "Made up 1"),
+    ]),
+    "media_player.made_up_7": ("on", {"source": "7", "source_list": "7"}, [("Lamp source", "7")]),
+}
+
+
+@pytest.mark.parametrize("entity", EXTRA)
+def test_what_only_some_devices_have_is_listed_for_those_that_report_it(entity: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    state, attributes, wanted = EXTRA[entity]
+    policy = room(shed=[item_of("lamp", entity, "lights", [], "Lamp")])
+    feature = next(feature for feature in policy.features.values() if getattr(feature, "entity", "") == entity)
+    policy = replace(policy, features={**policy.features, feature.key: replace(feature, attributes=frozenset(attributes))})
+    ctx, house = Context(), board_readings.readings(policy)
+
+    async def peek(_entities: frozenset[str]) -> Mapping[str, tuple[str, Mapping[str, object]]]:
+        return {entity: (state, attributes)}
+
+    monkeypatch.setattr(ctx, "peek", peek)
+    group = next(reading.group for reading in house if reading.entity == entity)
+
+    def rows() -> list[tuple[str, str]]:
+        listed = asyncio.run(board.handle(ctx, {"op": "readings", "key": group, "before": "", "after": ""}, house))["rows"]
+        return [(name, value) for _, name, value in listed[2:]]
+
+    assert rows() == wanted
+    # The board's controller writes the same.
+    for reading in house:
+        if reading.entity == entity:
+            place, value = board_readings.told(reading, {entity: (state, attributes)}) or ("", "")
+            written = RESOLVER.resolve_template(place, lambda _, name=None: state if name is None else attributes.get(name))[0]
+            assert written == value != "N/A"
+    # Without the attribute there is no row for it. A message that has it already keeps it, for a device that is away.
+    attributes = {key: value for key, value in attributes.items() if key in ("media_title", "current_position")}
+    always = [name for name, _ in wanted if name in ("Lamp title", "Lamp position")]
+    assert [name for name, _ in rows()] == always
+    for name, _ in wanted:
+        answer = asyncio.run(board.handle(ctx, {"op": "readings", "key": f"[{name}]", "before": "", "after": ""}, house))
+        assert answer["before"] == f"[{name}]" and (name in always or answer["values"] == [(name, "N/A")])
 
 
 # --- sending and saving ----------------------------------------------------------------

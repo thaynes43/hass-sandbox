@@ -471,6 +471,11 @@ for one reading. Where two devices have the same label, the part of the room, th
 number is put to it. Lists and pictures (Lunch, Schedule, Calendar, Photos, Movies, Cameras,
 the Board itself), scenes, dropdowns and moments in time have no reading.
 
+A light's effect, a fan's speed, mode and direction, a shade's tilt and a player's source are
+listed only for a device that reports them. A light's brightness and a player's volume are not
+in the list: Home Assistant reports them as 0 to 255 and 0 to 1, and a placeholder cannot turn
+those into the percent that a tile shows.
+
 | Request to the `board` card | Answer |
 | --- | --- |
 | `readings {key, before, after}` | One step of the picker. An empty key: the cards and rooms. The key of one: its readings with their values now. The key of a reading: the text on both sides of the cursor with its name in it, and its value |

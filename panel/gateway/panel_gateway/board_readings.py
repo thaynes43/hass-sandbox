@@ -69,12 +69,19 @@ _MORE: dict[str, tuple[tuple[str, str, str], ...]] = {
         ("heats to", "target_temp_low", "1°"), ("cools to", "target_temp_high", "1°"),
         ("humidity", "current_humidity", "0%"), ("action", "hvac_action", _WORDS),
     ),
-    "cover": (("position", "current_position", "0%"),),
-    "media_player": (("title", "media_title", ""), ("artist", "media_artist", "")),
+    "cover": (("position", "current_position", "0%"), ("tilt", "current_tilt_position", "0%")),
+    "fan": (("speed", "percentage", "0%"), ("mode", "preset_mode", _WORDS), ("direction", "direction", _WORDS)),
+    "light": (("effect", "effect", _WORDS),),
+    "media_player": (("title", "media_title", ""), ("artist", "media_artist", ""), ("source", "source", _WORDS)),
     "weather": (
         ("temperature", "temperature", "1<temperature_unit>"), ("humidity", "humidity", "0%"),
         ("wind", "wind_speed", "0 <wind_speed_unit>"), ("pressure", "pressure", "2 <pressure_unit>"),
     ),
+}
+# Not every light, fan, shade or player has these. One that has says so, here with its list of names.
+_OWN = {
+    "current_tilt_position": "current_tilt_position", "direction": "direction", "effect": "effect_list", "percentage": "percentage",
+    "preset_mode": "preset_modes", "source": "source_list",
 }
 _NUMBER_FORM = re.compile(r"([0-9])(.*)")
 _UNIT = re.compile(r"<(\w+)>")
@@ -234,6 +241,12 @@ def told(reading: Reading, states: Mapping[str, State]) -> tuple[str, str] | Non
     raw = state if reading.attribute is None else attributes.get(reading.attribute)
     place = ".".join(filter(None, reading.source))
     return "{" + place + (f"|{form}" if form else "") + "}", filled(raw, form)
+
+
+def offered(reading: Reading, states: Mapping[str, State]) -> bool:
+    """Whether the list has it: not what this device never has. A message can hold it all the same, for a device that is away."""
+    sign = _OWN.get(reading.attribute or "")
+    return sign is None or states.get(reading.entity, ("", {}))[1].get(sign) not in (None, "")
 
 
 def named_in(text: str) -> list[str]:
