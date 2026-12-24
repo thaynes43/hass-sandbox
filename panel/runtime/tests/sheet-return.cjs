@@ -335,20 +335,20 @@ async function run() {
         assert.deepEqual([await key.isDisabled(), await note.count()], [true, 0], 'the new session has not answered yet')
       }
       await waits()
-      // The answer comes when yet another session has begun, and says nothing about that one.
-      let early = release
+      // The editors read again by themselves. What frees the keys is the answer to the sheet's own read, a second later.
+      const next = hold('read')
+      release()
+      await reads(2)
+      await waits()
+      // That answer comes when yet another session has begun, and says nothing about that one.
       release = hold('read')
       await writer.restart()
-      await reads(2)
-      early()
+      await reads(3)
+      next()
       await waits()
-      // The editors read once more. What the session said first is there without that.
-      early = release
-      release = hold('read')
-      early()
+      release()
       await able.waitFor()
       await id('board-compose').getByText('The board is asleep. It will not change until it wakes.').waitFor()
-      release()
       asleep = false
       assert.deepEqual([await words.inputValue(), await writer.still(), sends()], ['Half a message', 1, 0], 'the text is still there, and nothing went out by itself')
 
