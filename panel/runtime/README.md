@@ -22,7 +22,7 @@ Set these values explicitly in the deployment environment.
 | `PANEL_ADMISSION` | `token` (default) or `lan` (read-only by default). |
 | `PANEL_DISPLAYS_FILE` | Absolute path to a private JSON object mapping each token digest or LAN address to a unique display ID. By default all displays use the read-only `everyday` profile. |
 | `PANEL_MUSIC_ORIGIN` | Optional separate HTTPS origin of the Music Assistant player. Requires card actions. Only control displays receive that frame permission and launcher. The player loads after a tap, keeps its own authentication and stays open until someone returns to the panel. If a new version of the panel is waiting, the page reloads two hours after the player was opened at the latest. Its sign-in is kept by the browser for this origin and is shared with a Home Assistant dashboard that frames the same player, when all three hosts are under one registrable domain. “Sign in with Home Assistant” cannot open inside the panel, because Home Assistant refuses to be framed by another origin: use a Music Assistant name and password. Omit to disable. |
-| `PANEL_CARD_ACTIONS` | Set to `1` for Home card actions. Requires LAN controls and the current display session on Home. |
+| `PANEL_CARD_ACTIONS` | Set to `1` for Home card actions. Requires LAN controls and the current display session on Home. A speaker and a thermostat of these cards may also be asked from the sheet in their own room: by a control display, while it shows that room, and only where the room itself may change that speaker's `volume` or that thermostat's `temperature`. |
 | `PANEL_TIME_VIEWS` | Set to `1` to log how long each view change took: waiting, in the house, and on the display. Also logs the close code when a page leaves, and once a minute the display's own figures (tap, long tasks, memory, reconnects). Numbers only: no room, name or address. |
 | `PANEL_CHIME_TRACKER` | The device tracker of the kitchen display, such as `device_tracker.kitchen_display`. The control display at the address in its `ip` attribute chimes for a kitchen timer without anyone turning the sound on. Requires `PANEL_CARD_ACTIONS`, and an entry for that address in `PANEL_DISPLAYS_FILE`: a display at an unknown address is not admitted at all. |
 | `PANEL_CHIME_ADDRESSES` | The LAN addresses, with commas between them, of control displays that chime as well, also while the tracker reports nothing. Requires `PANEL_CARD_ACTIONS`. The start of the log says how many of them are control displays. |
@@ -113,7 +113,8 @@ work at any height, and a shade that is up may come down first. The tile then
 says "Coming down to tilt…" until the shade reports another place.
 
 The gateway describes these keys itself, in `details.keys`: their words, order,
-drawings, arguments and what can be pressed now. A display draws the list and
+drawings, arguments, what can be pressed now and, where it matters, a second
+line that says what a press will do. A display draws the list and
 sends a pressed key back. A `key_` command is admitted only while the list offers
 exactly that key with those arguments, so a new key needs no new client code.
 A source, an effect and a fan's mode are names from the device's own list. The
@@ -121,6 +122,27 @@ key sends the place in that list and a mark of the name, and the gateway puts th
 name in as the call goes out. A list that changed in between is refused. Most
 lights never report their effect, so there "confirmed" means that Home Assistant
 accepted the call.
+
+Home's Music sheet draws the same kind of rows, under its own switch: source,
+shuffle, repeat, and Group, the other speakers that play along. A speaker joins
+the one that leads the other's group, never a member. If music plays there and
+not here, this speaker goes to it; otherwise the other one comes, and Music
+Assistant takes it out of its old group first, as after the original's dialog.
+Its key says so beforehand: "Stops its own music", "Leaves its group". One that
+leads a group with music cannot be taken away, because Music Assistant would
+leave it where it is and report no error. Its key is grey and says "Leads its
+group's music". A silent group ends when its leader goes: "Ends its group". A
+press goes out only while its key still says the same. A speaker leaves by the
+same key. The one that leads stays, and pressed there, this one leaves. "Others"
+stands for members without a card. If one of them leads, nobody can join from
+here, and the keys say "Another speaker leads". With the same switch the group
+row and the line below are also in the speaker's sheet in its room.
+
+A line shows how far a track is and how long it is, on every display. It runs on
+by itself between two reports. Where the speaker can do it, a control display
+moves it: one command when the finger lifts, meant for the song that was playing
+when it came down. Radio and other streams have no length and no line. A TV with
+a known length has one that nobody can move.
 
 A command exists only while the device reports that it supports it, and only
 inside the range it reports. Locks, garage doors, thermostats, scenes, switches
@@ -358,8 +380,9 @@ CI runs `measured`, `sheets` and `views` at the same time on separate runners.
 on the same runner: files that fail, come late or never come, and every sheet of Home
 left open past the ten seconds after which a missing file is told. It runs four pages at
 a time and shortens the ten seconds where they need not be real. `sheets` opens every
-sheet of Home and of the rooms and closes them in every way. `views` holds all other
-checks, two at a time. Without a part, the script runs all four in turn.
+sheet of Home and of the rooms and closes them in every way. The parts `home` and `cards`
+of the [controls test](tests/connected-controls.md) follow it on the same runner. `views`
+holds all other checks, two at a time. Without a part, the script runs all four in turn.
 
 A new check of `views` or `files` is an entry in `VIEWS` or `FILES`: each has a gateway
 and a display of its own, and a free worker takes the next one. The log has the seconds

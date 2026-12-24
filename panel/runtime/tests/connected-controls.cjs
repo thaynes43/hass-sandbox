@@ -12,6 +12,7 @@ const { garageStop } = require('./garage-stop.cjs')
 const { linkLost, telling } = require('./link-lost.cjs')
 const { lockRetry } = require('./lock-retry.cjs')
 const { movingClock } = require('./page-clock.cjs')
+const { speakerRoom } = require('./speaker-room.cjs')
 
 async function bounded(promise, label, timeout = 10_000) {
   let timer
@@ -468,8 +469,44 @@ async function photoPlayback(wall, spectator, send) {
   }
 }
 
-async function check(browser, fixture, send) {
-  const { origin, controls: { room, otherRoom, entity, key, otherKey, ungrantedKey, wallAgent, spectatorAgent, shade, thermostat, fan, media, detailed, entries } } = fixture
+/** One display that may act and one that only looks. When a check fails, this prints what both of them had. */
+async function both(browser, { origin, controls: { wallAgent, spectatorAgent } }, send, musicFixture, checks) {
+  const wall = await display(browser, origin, wallAgent, musicFixture)
+  let spectator
+  try {
+    spectator = await display(browser, origin, spectatorAgent)
+    await checks(wall, spectator)
+  } catch (error) {
+    const diagnostics = { displays: [], upstream: null }
+    for (const display of [wall, spectator].filter(Boolean)) {
+      let dom
+      try {
+        dom = await bounded(display.page.evaluate(() => ({
+          route: location.hash,
+          room: document.querySelector('[data-testid="panel-room"]')?.getAttribute('data-room'),
+          controls: [...document.querySelectorAll('[data-testid]')].filter(element =>
+            /^(entry-|device-|temperature-|media-|volume-|room-edit|room-arrange)/.test(element.getAttribute('data-testid')))
+            .slice(0, 64).map(element => ({
+              id: element.getAttribute('data-testid'), visible: !!element.getClientRects().length,
+              disabled: element.matches(':disabled'), text: element.textContent?.trim().slice(0, 80),
+            })),
+        })), 'failure DOM summary', 1200)
+      } catch (failure) { dom = { unavailable: String(failure).slice(0, 180) } }
+      diagnostics.displays.push({ ...display.observed.diagnostics(), dom })
+    }
+    try { diagnostics.upstream = await bounded(send('controls stats'), 'failure HA summary', 1200) }
+    catch (failure) { diagnostics.upstream = { unavailable: String(failure).slice(0, 180) } }
+    console.error('Synthetic controls diagnostics:', JSON.stringify(diagnostics).slice(0, 16_000))
+    throw error
+  } finally {
+    await spectator?.context.close()
+    await wall.context.close()
+  }
+}
+
+/** The cards of Home and their sheets. */
+async function home(browser, fixture, send) {
+  const { origin, controls: { wallAgent, room, key } } = fixture
   // The speaker card is untouched only on a page that has done nothing else yet.
   const untouched = await display(browser, origin, wallAgent, true)
   try {
@@ -478,14 +515,7 @@ async function check(browser, fixture, send) {
   } finally {
     await untouched.context.close()
   }
-  const wall = await display(browser, origin, wallAgent, true)
-  const onTile = { [shade.key]: ['shade_open', 'shade_stop', 'shade_close'] }
-  let spectator
-  try {
-    spectator = await display(browser, origin, spectatorAgent)
-    const homeGrants = entries.flatMap(entry => (entry.group === 'locks' ? ['lock', 'unlock'] : ['open_door', 'close_door', 'stop_door']).map(action => entry.key + '.' + action)).sort()
-    assert.deepEqual([...wall.observed.current().grants].sort(), homeGrants)
-    assert.equal(spectator.observed.current().grants, undefined)
+  await both(browser, fixture, send, true, async (wall, spectator) => {
     // The controls profile keeps the existing read-only Home media paths.
     await send('week new_album')
     for (const display of [wall, spectator]) {
@@ -505,6 +535,26 @@ async function check(browser, fixture, send) {
     await photoEditor(wall)
     await photoPlayback(wall, spectator, send)
     const cuts = await homeCards(wall, spectator, send)
+    // After all these sheets, and a link that was cut, both displays still open a room.
+    for (const each of [wall, spectator]) {
+      await each.visit(room)
+      await each.id('entry-' + key).waitFor()
+      assert.deepEqual(each.observed.messages('sent', 'command'), [])
+      each.observed.audit(cuts)
+    }
+    assert.deepEqual((await send('controls stats')).controlCalls, [], 'the cards of Home must never write here')
+  })
+  console.log('Intercepted Home sheets passed for Board, countdown, timer, notices, movies, calendar, lunch and music.')
+}
+
+/** Lights, shades, a thermostat, a fan and media in the rooms, then the entries of Home. */
+async function check(browser, fixture, send) {
+  const { controls: { room, otherRoom, entity, key, otherKey, ungrantedKey, shade, thermostat, fan, media, detailed, entries } } = fixture
+  const onTile = { [shade.key]: ['shade_open', 'shade_stop', 'shade_close'] }
+  await both(browser, fixture, send, false, async (wall, spectator) => {
+    const homeGrants = entries.flatMap(entry => (entry.group === 'locks' ? ['lock', 'unlock'] : ['open_door', 'close_door', 'stop_door']).map(action => entry.key + '.' + action)).sort()
+    assert.deepEqual([...wall.observed.current().grants].sort(), homeGrants)
+    assert.equal(spectator.observed.current().grants, undefined)
     await wall.visit(room) // Spectator still in Home: exercise the real shared scope union.
     await wall.id('entry-' + key + '-power').waitFor()
     await roomTileAlignment(wall, room, [key, shade.key], onTile)
@@ -880,34 +930,10 @@ async function check(browser, fixture, send) {
       await closeDetail(spectator)
     }
     assert.equal((await send('controls stats')).controlCalls.length, 18)
-    wall.observed.audit(cuts)
-    spectator.observed.audit(cuts)
-  } catch (error) {
-    const diagnostics = { displays: [], upstream: null }
-    for (const display of [wall, spectator].filter(Boolean)) {
-      let dom
-      try {
-        dom = await bounded(display.page.evaluate(() => ({
-          route: location.hash,
-          room: document.querySelector('[data-testid="panel-room"]')?.getAttribute('data-room'),
-          controls: [...document.querySelectorAll('[data-testid]')].filter(element =>
-            /^(entry-|device-|temperature-|media-|volume-|room-edit|room-arrange)/.test(element.getAttribute('data-testid')))
-            .slice(0, 64).map(element => ({
-              id: element.getAttribute('data-testid'), visible: !!element.getClientRects().length,
-              disabled: element.matches(':disabled'), text: element.textContent?.trim().slice(0, 80),
-            })),
-        })), 'failure DOM summary', 1200)
-      } catch (failure) { dom = { unavailable: String(failure).slice(0, 180) } }
-      diagnostics.displays.push({ ...display.observed.diagnostics(), dom })
-    }
-    try { diagnostics.upstream = await bounded(send('controls stats'), 'failure HA summary', 1200) }
-    catch (failure) { diagnostics.upstream = { unavailable: String(failure).slice(0, 180) } }
-    console.error('Synthetic controls diagnostics:', JSON.stringify(diagnostics).slice(0, 16_000))
-    throw error
-  } finally {
-    await spectator?.context.close()
-    await wall.context.close()
-  }
+    wall.observed.audit()
+    spectator.observed.audit()
+  })
+  console.log('LAN controls: privileged + spectator, exact light/shade/thermostat/fan/media calls, 720p/1080p fan level confirmation, other-room denial, lock/garage confirmation and cancellation.')
 }
 
 /**
@@ -967,9 +993,11 @@ async function linksLost(wall, garage, lock, send) {
 }
 
 /** The kitchen display sounds a ring from the start, at whatever address its tracker names. */
-async function bells(browser, { origin, controls: { wallAgent, spectatorAgent } }, send) {
+async function cards(browser, { origin, controls: { wallAgent, spectatorAgent, media } }, send) {
   const wall = await display(browser, origin, wallAgent)
   const spectator = await display(browser, origin, spectatorAgent)
+  await speakerRoom(wall, spectator, media, send)
+  for (const each of [wall, spectator]) await each.visit('home')
   await chime(wall, spectator, send)
   for (const { observed } of [wall, spectator]) assert.deepEqual(observed.diagnostics().errors, [])
 }
@@ -1013,19 +1041,24 @@ async function serve(part, env = {}) {
   }
 }
 
-async function run() {
-  // The gateway names a chime only with the Home card actions, which the other parts leave off.
-  const ring = () => serve(bells, { PANEL_CARD_ACTIONS: '1' })
-  if (process.argv[2] === 'chime') return ring()
-  // `door` runs the keys alone. The other part mostly waits, so they all run side by side.
-  const whole = process.argv[2] !== 'door'
-  const parts = await Promise.allSettled([...whole ? [check] : [], keys(true), keys(false)].map(part => serve(part)))
-  const failed = parts.filter(part => part.status === 'rejected').map(part => part.reason)
+const beside = parts => () => Promise.allSettled(parts.map(part => serve(part))).then(ended => {
+  const failed = ended.filter(part => part.status === 'rejected').map(part => part.reason)
   if (failed.length) throw failed.length > 1 ? new AggregateError(failed, 'more than one part failed') : failed[0]
-  if (!whole) return
-  await ring()
-  console.log('Intercepted Home sheets passed for Board, countdown, timer, notices, movies, calendar, lunch and music.')
-  console.log('LAN controls: privileged + spectator, exact light/shade/thermostat/fan/media calls, 720p/1080p fan level confirmation, other-room denial, lock/garage confirmation and cancellation.')
+})
+
+/** What CI runs, one step each. The checks of a part mostly wait, so they run side by side. */
+const PARTS = {
+  rooms: beside([check, keys(true), keys(false)]),
+  home: beside([home]),
+  // The gateway names a chime, and a speaker in its room, only with the Home card actions, which the other parts leave off.
+  cards: () => serve(cards, { PANEL_CARD_ACTIONS: '1' }),
+}
+
+/** Without a name: all of CI's parts in turn. `door` runs the keys of `rooms` alone. */
+async function run() {
+  const { [process.argv[2]]: named } = { ...PARTS, door: beside([keys(true), keys(false)]) }
+  assert.ok(named || !process.argv[2], 'no part ' + process.argv[2])
+  for (const part of named ? [named] : Object.values(PARTS)) await part()
 }
 
 run().catch(error => { console.error(error); process.exitCode = 1 })

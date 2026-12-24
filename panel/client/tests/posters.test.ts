@@ -70,6 +70,24 @@ test('a busy gateway is left alone for ten seconds and then asked again', async 
   assert.equal(has('p0'), 'blob:p0')
 })
 
+test('a refused picture that nobody looks at any more holds up no other, and is asked for when it is wanted again', async () => {
+  const { store, asked, waiting, has } = shelf()
+  const home = {}, room = {}
+  store.want(home, ['poster'])
+  // The room opens over Home, and the gateway sends Home's pictures no longer.
+  store.want(home, [])
+  store.want(room, ['cover'])
+  waiting.get('poster')?.reject(new Error('unavailable'))
+  await settle()
+  store.want(room, ['cover', 'next'])
+  assert.deepEqual(asked, ['poster', 'cover', 'next'])
+  store.want(room, [])
+  store.want(home, ['poster'])
+  waiting.get('poster')?.resolve({ src: 'blob:poster' })
+  await settle()
+  assert.deepEqual([asked.slice(3), has('poster')], [['poster'], 'blob:poster'])
+})
+
 test('a picture that is late is asked for soon, and one that stays away only every five minutes', async () => {
   const { store, asked, waiting } = shelf()
   store.want({}, ['p0'])
