@@ -11,7 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "apps"))
 
-from providers.vestaboard.character_encoding import COLOR_CODES, decode_grid, tiles_to_grid
+from providers.vestaboard.character_encoding import _TILE_CODES, COLOR_CODES, decode_grid, tiles_to_grid
 from providers.vestaboard.render import render_png
 from vestaboard_apps._shared import ai_pictures, ai_words
 from vestaboard_apps._shared.drawings import drawing_for, in_season, load_drawings
@@ -169,6 +169,80 @@ def test_a_drawing_with_a_season_stays_out_of_the_others():
     assert "Santa" in december - june and "Pumpkin" not in june | december and "Cat" in june & december
     santa = [d for d in DRAWINGS if d["name"] == "Santa"]
     assert in_season(santa, 6) == santa
+
+
+HOUSE = (
+    "..........RR..........",
+    ".......RRRRRRRR.......",
+    "....RRRRRRRRRRRRRR....",
+    ".....WBBWWWWBBW.......",
+    ".....WWWWOOWWWW.......",
+    ".....WWWWOOWWWW.......",
+)
+
+
+def _read(title: str, *rows: str) -> tuple[list[str], list[str]]:
+    good, problems = ai_pictures.read_answer({"pictures": [{"title": title, "rows": list(rows)}]})
+    letters = {code: letter for letter, code in _TILE_CODES.items()}
+    return ["".join(letters[cell] for cell in row) for row in good[0]["characters"]], problems
+
+
+TREE = (
+    "..........G...........",
+    ".........GGG..........",
+    "........GGGGG.........",
+    ".......GGGGGGG........",
+    "......GGGGGGGGG.......",
+    "..........O...........",
+)
+
+
+@pytest.mark.parametrize("picture, long", [
+    (HOUSE, {3: ".....WBBWWWWBBW.....GW"}),  # the first picture that hung on the board
+    (HOUSE, {4: ".....WWWWOOWWWW.....VV", 5: ".....WWWWOOWWWW.....VV"}),  # as beside a princess when the models were compared
+    (TREE, {4: "......GGGGGGGGG......W"}),
+    (TREE, {2: ".......GGGGG.......RRR"}),
+    (TREE, {2: ".......GGGGG.......RRR", 4: "......GGGGGGGGG......W"}),  # two pieces
+    (("............R.........", *TREE[1:]), {4: "......GGGGGGGGG......W"}),  # what touches at a corner is one thing
+])
+def test_flaps_that_only_fill_up_a_miscounted_row_are_left_out(picture, long):
+    drawn, problems = _read("x", *(long.get(at, row) for at, row in enumerate(picture)))
+    ends = {at: len(row) - len(row.rstrip("RGVW")) for at, row in long.items()}
+    assert drawn == [long[at][:-ends[at]] + "." * ends[at] if at in long else row for at, row in enumerate(picture)]
+    assert problems == [f"Picture 1: a row was longer than it should be, {sum(ends.values())} flap(s) at its end left out."]
+
+
+@pytest.mark.parametrize("name, rows", [
+    ("a ball beside a player", (
+        ".........OOO..........", "......ORRRRRRRO.......", "........RRRRR.........", "........BBBBBB........",
+        "........OO...OOOWW....", ".......WWW.........WBW")),
+    ("a ball farther away", (*HOUSE[:5], ".....WWWWOOWWWW....RBR")),
+    ("a ball over two rows", (*HOUSE[:4], ".....WWWWOOWWWW.....RR", "......WWWOOWWWW.....RR")),
+    ("a bubble close to a fish", (
+        "........BBBBBB........", "....BBBBBBBBBBBB......", "..BBBBBBBBBBBBBBBBB..W", "..BB.BBBBBBBBBBBB.....",
+        ".....BBBBBBBBBB.......", "........BBBB..........")),
+    ("a second thing", (*HOUSE[:4], "....WWWWOOWWWW....GGGG", "....WWWWOOWWWW....GGGG")),
+    ("a tail", (
+        ".....OO...OO..........", ".....OOOOOOO..........", ".....OGOOOGO..........", "...OOGGOOOOOOGGOO...OO",
+        "...OOOOOORROOOOOO..OOO", "....OOOOOOOOOOOOOOOO..")),
+    ("snow", (
+        "W.........WW.......W..", "........WWWWWW........", "...W...WWOOWWW.......W", ".....W.WWWWWWWW.....W.",
+        "......WWWWBBWWWWW.....", "...W..WWWWWWWWWW...W.W")),
+    ("one more star", (HOUSE[0][:-1] + "Y", "Y" + HOUSE[1][1:], HOUSE[2], HOUSE[3][:-2] + "YY", *HOUSE[4:])),
+    ("a thing that reaches the edge", (
+        "....BBBBBB............", "...BBBBBBBB...........", "...BBBB...BBBBBBBBBBBB", "...BBBB...BBB.........",
+        "...BBBB...BBB.........", "...BBBB...BBB.........")),
+    ("a flag over the whole board", ("RRRRRRRRRRRRRRRRRRRRRR", *["...RRR...WWWW...RRRRRR"] * 5)),
+])
+def test_flaps_that_mean_something_stay(name, rows):
+    drawn, problems = _read(name, *rows)
+    assert drawn == list(rows) and problems == [], name
+
+
+def test_no_drawing_of_ours_loses_a_flap():
+    assert len(DRAWINGS) > 40
+    for drawing in DRAWINGS:
+        assert ai_pictures.tidy([list(row) for row in drawing["characters"]]) == 0, drawing["name"]
 
 
 def test_only_mere_stripes_count_as_stripes_and_a_flag_may_be_that():
