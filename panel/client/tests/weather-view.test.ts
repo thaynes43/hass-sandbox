@@ -260,7 +260,7 @@ test('weather keeps one native tap and keyboard target, with Back and Close in d
   assert.equal(card.match(/<button\b/g)?.length, 1)
   assert.match(card, /<button\s+type="button"[^>]*onclick=\{tap\}/)
   assert.match(card, /if \(\$arrange.on\) pickGroup\(group\)\s+else open\(event.target, face\)/)
-  assert.match(card, /if \(entries.length > 0\) detail.set\(\{ title: label, group, from: target \}\)/)
+  assert.match(card, /if \(entries.length > 0\) detail.set\(\{ title, group, from: target \}\)/)
   // The card itself turns nothing. Swipes and arrow keys belong to the picture cards.
   assert.doesNotMatch(card, /onkeydown|swipeStep|keyStep/)
   const sheet = source('src/views/Detail.svelte')

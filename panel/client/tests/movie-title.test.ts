@@ -106,7 +106,7 @@ const view = readFileSync(new URL('../src/views/MovieDetail.svelte', import.meta
 interface Held { held?: MovieLists; extra?: MovieExtra; loading?: boolean; missing?: string; asking?: boolean; note?: string; showHidden?: string; expanded?: string[] }
 
 /** The view's own server render with a title already open. The image, icon, fact card and requests are stand-ins. */
-async function drawn(entries: readonly MovieEntry[], pick: MoviePick | null, state: Held = {}, now = 0, controls = true): Promise<string> {
+async function drawn(entries: readonly MovieEntry[], pick: MoviePick | null, state: Held = {}, now = 0, controls = true, link: object = { epoch: null }): Promise<string> {
   let source = view.replaceAll('import.meta.env.VITE_PANEL_CONTROLS', controls ? "'1'" : "'0'")
   for (const [name, value] of Object.entries(state)) {
     const start = new RegExp(`(let ${name} = (?:\\$state\\.raw|\\$derived\\(anew)(?:<[^>]*>)?)\\([^)]*\\)`)
@@ -116,7 +116,7 @@ async function drawn(entries: readonly MovieEntry[], pick: MoviePick | null, sta
   const { js } = compile(source, { filename: 'MovieDetail.svelte', generate: 'server' })
   const code = js.code
     .replace(/import (\w+) from '[^']*\/(\w+)\.svelte'/g, (_, name: string, file: string) => `const ${name} = (out) => out.push('[${file}]')`)
-    .replace(/from '[^']*\/card-actions\.ts'/, () => "from 'data:text/javascript,export const link = { subscribe: run => { run({ epoch: null }); return () => {} } }; export const cardRequest = () => { throw new Error() }'")
+    .replace(/from '[^']*\/card-actions\.ts'/, () => `from 'data:text/javascript,export const link = { subscribe: run => { run(${JSON.stringify(link)}); return () => {} } }; export const cardRequest = () => { throw new Error() }'`)
     .replace(/from '(svelte[^']*)'/g, (_, name: string) => `from '${import.meta.resolve(name)}'`)
     .replace(/from '(\.\.\/core\/[^']*)'/g, (_, name: string) => `from '${new URL(name, new URL('../src/views/', import.meta.url)).href}'`)
   const module = await import(`data:text/javascript,${encodeURIComponent(code)}`) as { default: Component<{ entries: readonly MovieEntry[]; now: number; initial?: MoviePick }> }
@@ -190,7 +190,7 @@ test('the viewer keeps title facts and has no commands even with prefilled list 
   assert.doesNotMatch(html, /movie-(?:tools|like|dismiss|refresh|hidden|showtimes|shelf-like|shelf-dismiss)|A port town waits/)
   // A condition with a call in it is worked out while the page runs, so the build cannot drop what it guards.
   // `interactive` alone is known to the build, and the viewer's sheet then holds no command at all.
-  assert.match(view, /\{#if interactive\}\s*\{#if mine && \(can\('like'\) \|\| can\('dismiss'\)\)\}/)
+  assert.match(view, /\{#if interactive\}\s*\{#if waiting\}<div class="actions none"><\/div>\s*\{:else if mine && \(can\('like'\) \|\| can\('dismiss'\)\)\}/)
   assert.match(view, /\{#if interactive\}\s*\{@const hidden = /)
   assert.doesNotMatch(view, /interactive && [^}\n]*(?:can|filter)\(/)
 })
@@ -225,9 +225,24 @@ test('Dismiss asks first, with Keep before it, and hidden titles open to Restore
 test('waiting and failing for details each say so', async () => {
   const entries = [sensor([row('Harbor', { details: FACTS })])]
   const waiting = await drawn(entries, open, { held: LISTS, loading: true })
-  assert.ok(waiting.includes('Loading details…') && !waiting.includes('times are not available'))
+  assert.ok(waiting.includes('Loading details…'))
+  // What may have to be said about the times has its place already, so that the shelves stay where they are.
+  assert.match(waiting, /<p class="[^"]*\bnone\b[^"]*">A local theater/)
+  assert.match(view, /\.none \{ visibility: hidden; \}/)
   const failed = await drawn(entries, open, { held: LISTS, missing: 'More details are not available right now.' })
   assert.ok(failed.includes('More details are not available right now.') && failed.includes('The times are not available'))
+  assert.doesNotMatch(failed, /class="[^"]*\bnone\b[^"]*">A local theater/)
+})
+
+test('only a display that may read details keeps a place for them', async () => {
+  const entries = [sensor([row('Harbor', { details: FACTS })])]
+  const link = { epoch: 1, phase: 'live', available: true, viewId: 'home', requestedViewId: 'home', grants: ['made-up'] }
+  const kept = (html: string) => [/<p class="[^"]*\bnone\b[^"]*"[^>]*>Loading details/.test(html), /<p class="[^"]*\bnone\b[^"]*">A local theater/.test(html)]
+  assert.deepEqual(kept(await drawn(entries, open, { held: LISTS }, 0, true, link)), [true, true])
+  const without = await drawn(entries, open, { held: { ...LISTS, actions: ['like'] } }, 0, true, link)
+  assert.doesNotMatch(without, /Loading details|A local theater/)
+  // Before the first answer nobody knows.
+  assert.match(await drawn(entries, open, {}, 0, true, link), /Loading details…/)
 })
 
 test('an unconfirmed write still says so when the lists cannot be read after it', async () => {

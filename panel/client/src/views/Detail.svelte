@@ -151,8 +151,7 @@
   // What the room sheets have below a device: here it takes the place of a card that fills its sheet.
   const followable = $derived($view.viewId === 'home' ? entries.filter(entry => entry.past) : [])
   let past = $state.raw(false)
-  const title = $derived(homeGroup === 'movies' ? 'Media & Movies'
-    : homeGroup === 'calendar' ? 'Family Calendar' : $detail?.title)
+  const title = $derived($detail?.title)
 
   // A fault takes the content of this sheet only. Its Close stays, and so do Home or the room behind it.
   function onContentFault(error: unknown): void {

@@ -29,11 +29,27 @@
       return first.close
     })
   })
+
+  // Its place is beside the title of the sheet, where nothing else moves when it comes or goes. Whatever takes
+  // this component away does not find it there, so it leaves by itself.
+  let line = $state.raw<globalThis.HTMLDivElement>()
+  $effect(() => {
+    const own = line
+    own?.closest('.detail')?.querySelector('h1')?.after(own)
+    return () => own?.remove()
+  })
 </script>
 
 {#if keys && waiting !== 'no'}
-  <div class="row" class:wait={!waiting} data-testid="first-read">
+  <div class="row" class:wait={!waiting} data-testid="first-read" bind:this={line}>
     <p class="muted" role="status">{waiting === 'lost' ? `${what[0].toUpperCase() + what.slice(1)} are unavailable. The panel tries again by itself.` : `Loading ${what}…`}</p>
     {#if waiting === 'lost'}<button type="button" class="chip" onclick={() => first.again()}>Try again</button>{/if}
   </div>
 {/if}
+
+<style>
+  /* The title keeps its words in one line, and these take two if they have to. */
+  :global(h1:has(+ [data-testid='first-read'])) { flex: 1 0 auto; }
+  div { min-width: 0; }
+  p { font-size: 17px; line-height: 1.2; }
+</style>
