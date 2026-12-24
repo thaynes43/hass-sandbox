@@ -246,9 +246,18 @@ test('a picture that opens on an old keyframe starts near its end', async () => 
   r.chunks.push(bytes('avc1.64001F\nx'))
   const stop = r.start()
   await setImmediate()
+  // A browser jumps only as far as it has the video, and a part of the start comes first.
   r.ranges.length = 1
+  r.ranges.end = () => 24
+  await r.update()
+  assert.equal(r.video.currentTime, 0)
+  assert.deepEqual(r.states, ['starting'])
+  r.input.enqueue(bytes('y'))
+  await setImmediate()
+  r.ranges.end = () => 28
   await r.update()
   assert.equal(r.video.currentTime, 27.3)
+  assert.deepEqual(r.states, ['starting', 'playing'])
   stop()
 })
 

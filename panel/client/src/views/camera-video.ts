@@ -187,10 +187,12 @@ function connect(
         const ranges = buffer.buffered
         if (!ranges.length) continue
         if (!started) {
-          started = true
           // HLS fragments need not start at timestamp zero. A camera's first picture can be ten
-          // seconds old. The gateway says how much of the start is.
-          video.currentTime = ranges.start(0) + Number(response.headers.get('x-panel-skip'))
+          // seconds old. The gateway says how much of the start is. A jump ends where the buffer does.
+          const from = ranges.start(0) + Number(response.headers.get('x-panel-skip'))
+          if (ranges.end(ranges.length - 1) < from) continue
+          started = true
+          video.currentTime = from
           void play().catch(fail)
         }
         while (ranges.end(ranges.length - 1) - video.currentTime > 8) {
