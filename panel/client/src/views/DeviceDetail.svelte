@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
-  import { brightnessPercent, describe, type Entry } from '../core/view-model.ts'
+  import { describe, levelOf, type Entry } from '../core/view-model.ts'
   import type { DeviceControls } from '../core/device-controls.ts'
   import { deviceDetails, deviceReadings, FAVORITES, kelvin } from '../core/device-details.ts'
   import { deviceKeys, type KeyRow } from '../core/device-keys.ts'
@@ -60,14 +60,7 @@
   const degrees = (value: number | null) => value === null ? 'Not reported' : `${Number(value.toFixed(1))}°`
 
   // The large reading: a light's brightness, a fan's speed, how far a shade is open.
-  const amount = $derived.by(() => {
-    if (kind === 'cover') return number('current_position', 0, 100)
-    if (kind === 'light') {
-      const value = number('brightness', 0, 255)
-      return value === null ? null : brightnessPercent(value)
-    }
-    return kind === 'fan' ? number('percentage', 0, 100) : null
-  })
+  const amount = $derived(available ? levelOf(entry) : null)
   // A garage door's keys carry this line above them. A display without keys has it under the state.
   const doorKeys = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && !adjustments && kind === 'cover' && entrance)
   const opening = $derived(amount === null ? 'Position not reported' : `${percent(amount)} open`)
@@ -92,7 +85,7 @@
   const levelText = $derived(draft !== null ? percent(draft) : isOn && amount !== null ? percent(amount) : stateLabel)
   let place = $state.raw<number | null>(null)
   let loud = $state.raw<number | null>(null)
-  const sounding = $derived(loud ?? volume?.value ?? (number('volume_level', 0, 1) === null ? null : Math.round(Number(number('volume_level', 0, 1)) * 100)))
+  const sounding = $derived(loud ?? volume?.value ?? amount)
   let tilted = $state.raw<number | null>(null)
   let warm = $state.raw<number | null>(null)
 

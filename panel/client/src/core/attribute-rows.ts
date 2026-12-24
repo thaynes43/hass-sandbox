@@ -1,5 +1,5 @@
 import { calendarClockText } from './sheet-words.ts'
-import { brightnessText, clockText, degrees, percent, temperatureUnit, trim, words, type AttributeName, type Entry } from './view-model.ts'
+import { clockText, degrees, levelText, temperatureUnit, trim, words, type AttributeName, type Entry } from './view-model.ts'
 
 const ATTRIBUTE_LABELS: Readonly<Record<AttributeName, string>> = {
   unit_of_measurement: 'Unit',
@@ -47,16 +47,14 @@ export function attributeRows(entry: Entry, now: number): [name: string, value: 
     }
     let text: string | null
     if (typeof value === 'boolean') text = value ? 'Yes' : 'No'
-    else if (name === 'brightness') text = brightnessText(value)
-    else if (name === 'volume_level') text = percent(value, 100)
-    else if (name === 'percentage' || name === 'current_position' || name.endsWith('humidity')) text = percent(value)
+    else if (/^(brightness|volume_level|percentage|current_position)$|humidity$/.test(name)) text = levelText(entry, name as AttributeName)
     else if (name.endsWith('temperature') || name === 'target_temp_low' || name === 'target_temp_high') text = degrees(value)
     else if (name === 'start_time' || name === 'end_time') {
       text = entry.kind === 'calendar' ? calendarClockText(value, now) : clockText(value, now)
     } else if (name === 'finishes_at' || name === 'last_changed') text = clockText(value, now)
     else if (name === 'device_class' || name === 'hvac_action') text = words(String(value))
     else text = typeof value === 'number' ? trim(value) : value
-    rows.push([labels[name] ?? words(name), text ?? String(value)])
+    rows.push([labels[name] ?? words(name), text || String(value)])
   }
   // The photo fetcher's runs are fields of their own.
   const { lastFetch, nextFetch, lastFetchCount } = entry
