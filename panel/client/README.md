@@ -641,7 +641,7 @@ unknown `type` or fails a field check is dropped and counted (Diagnostics,
 | --- | --- |
 | `{"type":"hello","version":1,"viewId":"home","requestId","build"}` | First frame on every connection. `viewId` is always `home`. `build` is the version of the running page, which the gateway writes to its log. After a close with 4400 it is left out, because a gateway from before this field refuses it. |
 | `{"type":"view","viewId","requestId"}` | On navigation to a route with a gateway view, on a diff gap, and straight after `hello` when the current route's view is not `home`. A new request ID every time. Navigating to the view already requested sends nothing. |
-| `{"type":"command","requestId","epoch","actionId","args"}` | At the tap, only while controls are enabled. `epoch` is the active epoch. Never queued, retried or replayed. |
+| `{"type":"command","requestId","epoch","actionId","args"}` | At the tap, only while controls are enabled. `epoch` is the active epoch. Never queued, retried or replayed. A door or lock command also has `heard`, how many ms ago the last heartbeat or snapshot was read, if the snapshot says `heard: true`. The gateway refuses such a command when it comes more than about 3 s after the tap. |
 | `{"type":"heartbeat","id","available"}` | Echo of each gateway heartbeat with the same `id` and `available`. |
 | `{"type":"telemetry","metrics"}` | At most once per 60 s, only on a live session, and only with the six gateway fields listed under Telemetry. |
 
@@ -688,6 +688,10 @@ feedback shows for five seconds and the display returns to the last
 authoritative value. The feedback for a missing confirmation, a lost
 connection and an outage says "Change not confirmed": the command may have
 reached the device, so the client does not claim that nothing changed.
+A door or a lock has no row to read this on while the link is down. Its five
+seconds begin when the row is back, up to a minute after the link was lost. A
+refused door or lock says "Nothing was sent": the gateway answers `rejected`
+only before anything goes to Home Assistant.
 `confirmed` ends the command and removes the optimistic value: the display is
 the latest model again, and the next tap starts from it. The client does not
 depend on the order of a `diff` and the `confirmed` result. A confirmation

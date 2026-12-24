@@ -1,6 +1,6 @@
 import { isModel, type Model, type ResultMessage, type SnapshotMessage } from './protocol.ts'
 import {
-  HomePanelSession, type CommandHost, type Feedback, type FeedbackReason, type ReadOnlySessionState, type SessionOptions, type SessionState,
+  ENTRY, HomePanelSession, type CommandHost, type Feedback, type FeedbackReason, type ReadOnlySessionState, type SessionOptions, type SessionState,
 } from './session.ts'
 
 interface PendingCommand {
@@ -194,6 +194,19 @@ export class CommandDesk {
     this.clear()
     if (reason === 'activated') this.#activated = actionId
     else this.#feedback = { id: ++this.#feedbackId, actionId, reason }
+    // Without a link nobody can read it on the row of a door or a lock. Its time begins when that row is back.
+    if (ENTRY.test(actionId) && (reason === 'disconnected' || reason === 'unavailable')) this.#feedbackTimer = setTimeout(() => this.dismissFeedback(), 60_000)
+    else this.#fade()
+  }
+
+  /** The link is back, and the rows with it. */
+  back(): void {
+    if (!this.#feedback || !ENTRY.test(this.#feedback.actionId)) return
+    this.stop()
+    this.#fade()
+  }
+
+  #fade(): void {
     this.#feedbackTimer = setTimeout(() => this.dismissFeedback(), this.#host.timings.feedbackMs)
   }
 

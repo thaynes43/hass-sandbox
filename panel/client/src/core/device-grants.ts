@@ -1,7 +1,7 @@
 import type { Entry } from './view-model.ts'
 import type { Model } from './protocol.ts'
 import { stops, supportsAction } from './commands.ts'
-import type { FeedbackReason, SessionState } from './session.ts'
+import { ENTRY, type FeedbackReason, type SessionState } from './session.ts'
 import { ROOMS } from './router.ts'
 
 export type Playback = {
@@ -84,8 +84,10 @@ export function bindGrants(viewId: string, send: Send) {
       const pending = state.pendingActions.includes(id)
       const open = free(target, operation)
       const enabled = open && valid
+      // A refused command never left for a door or a lock, and whoever pressed has to know that.
       const note = !open ? '' : state.feedback?.actionId === id ? state.feedback.reason === 'rejected' && OFFERED.test(operation) ?
-        'Changed meanwhile · Try again' : messages[state.feedback.reason] :
+        'Changed meanwhile · Try again' : state.feedback.reason === 'rejected' && ENTRY.test(operation) ?
+        'Nothing was sent' : messages[state.feedback.reason] :
         state.activated === id ? 'Scene activated' : ''
       return {
         enabled, pending, note,
