@@ -7,7 +7,14 @@ from typing import Any
 import pytest
 
 from panel_gateway.calendar_feed import HOME_ZONE
-from panel_gateway.calendar_layout import MAX_DAYS, SOURCES, layout, stand_in, window
+from panel_gateway.calendar_layout import (
+    MAX_DAYS,
+    SOURCES,
+    home_card,
+    layout,
+    stand_in,
+    window,
+)
 from tests.test_calendar_actions import MONTH, ROW, Context
 
 NOON = datetime(2026, 3, 11, 12, 0, tzinfo=HOME_ZONE)
@@ -338,3 +345,120 @@ def test_the_days_are_those_of_the_house() -> None:
     late = datetime(2026, 3, 12, 3, 30, tzinfo=UTC)  # 11:30 PM of the day before in New York
     page = stand_in({"school": [entry()]}, late)
     assert page is not None and page["today"] == "2026-03-11"
+
+
+# --- the calendar's card on Home ---------------------------------------------------------
+
+MONDAY = datetime(2026, 12, 7, 8, tzinfo=HOME_ZONE)
+
+
+def carded(entries: dict[str, dict[str, Any]] | list[dict[str, Any]], now: datetime = MONDAY) -> dict[str, Any]:
+    card = home_card(entries if isinstance(entries, dict) else {f"row_{index:02}": row for index, row in enumerate(entries)}, now)
+    assert card is not None
+    return card
+
+
+def lines(card: dict[str, Any]) -> list[str]:
+    """Each day of the card with its rows, as `Tue 8: Call 10 AM, Trip All day`."""
+    return [f"{day['name']} {day['number']}: {', '.join(f'{row["title"]} {row["when"]}' for row in day['rows'])}" for day in card["days"]]
+
+
+def local(day: int, clock: str, month: int = 12) -> str:
+    return datetime.fromisoformat(f"2026-{month:02}-{day:02}T{clock}").replace(tzinfo=HOME_ZONE).isoformat()
+
+
+def test_a_further_day_is_begun_while_fewer_than_four_events_are_listed() -> None:
+    today = [dated("A", local(7, "09:00"), local(7, "10:00")), dated("B", local(7, "15:00"), local(7, "16:00")), dated("C", local(7, "18:00"), local(7, "19:00"))]
+    card = carded([*today, dated("D", local(8, "10:00"), "")])
+    assert lines(card) == ["Mon 7: A 9 – 10 AM, B 3 – 4 PM, C 6 – 7 PM", "Tue 8: D 10 AM"]
+    assert [(day["iso"], day["today"]) for day in card["days"]] == [("2026-12-07", True), ("2026-12-08", False)]
+    assert [(row["key"], row["at"], row["short"]) for day in card["days"] for row in day["rows"]] == [
+        ("row_00", 0, "9 AM"), ("row_01", 1, "3 PM"), ("row_02", 2, "6 PM"), ("row_03", 3, "10 AM")]
+    # A day after four events is only counted, and one that has begun is listed to its end.
+    many = [dated(f"T{hour}", local(8, f"{hour}:00"), "") for hour in range(10, 18)]
+    card = carded([today[0], *many, dated("W", "2026-12-09", "2026-12-10")])
+    assert [day["number"] for day in card["days"]] == [7, 8] and (len(card["days"][1]["rows"]), card["events"]) == (8, 10)
+
+
+def test_what_is_on_comes_first_and_says_how_long_it_still_runs() -> None:
+    card = carded([
+        {**dated("Trip", "2026-12-06", "2026-12-09"), "state": "on"},
+        dated("Night", local(8, "22:00"), local(10, "00:00")),
+        {**dated("Meeting", local(7, "07:30"), local(7, "09:00")), "state": "on"},
+        entry("on", "School"),
+        dated("Over", local(7, "06:00"), local(7, "07:00")), dated("Last week", "2026-12-01", "2026-12-02"),
+    ])
+    assert lines(card) == ["Mon 7: Trip until Tue, Meeting until 9 AM, School Now", "Tue 8: Night 10 PM – Thu 12 AM"]
+    assert [row["tone"] for row in card["days"][0]["rows"]] == ["on"] * 3 and card["events"] == 4
+    # The day after a holiday that lasts weeks is named by its date.
+    assert lines(carded([dated("Break", "2026-12-24", "2027-01-04")])) == ["Thu 24: Break until Jan 3"]
+
+
+def test_events_of_one_day_stand_in_the_order_of_their_starts_whatever_the_zone_they_are_written_in() -> None:
+    card = carded([
+        dated("Floating", "2026-12-08 01:00:00", ""), dated("Zulu", "2026-12-08T08:30:00Z", ""), dated("Whole", "2026-12-08", ""),
+        dated("East", "2026-12-08T09:30:00+02:00", ""), dated("West", "2026-12-08T01:00:00-08:00", ""),
+    ])
+    assert [row["title"] for row in card["days"][0]["rows"]] == ["Whole", "Floating", "East", "Zulu", "West"]
+    # Of two at one time, the one its calendar reports as on goes first, and then the order of the keys holds.
+    same = [dated(name, local(8, "10:00"), local(8, "11:00")) for name in "abc"]
+    same[1]["state"] = "on"
+    assert [row["title"] for row in carded(same)["days"][0]["rows"]] == ["b", "a", "c"]
+
+
+def test_a_chore_follows_what_people_have_to_be_at_and_never_leads_the_day() -> None:
+    chore = {**dated("Filters", "2026-12-07", "2026-12-08"), "label": "Hot Tub Maintenance", "state": "on"}
+    card = carded([chore, dated("Class", local(7, "16:45"), local(7, "17:30")), {**dated("Day off", "2026-12-07", "2026-12-08"), "state": "on"}])
+    assert lines(card) == ["Mon 7: Day off All day, Class 4:45 – 5:30 PM, Filters All day"]
+
+
+@pytest.mark.parametrize(("start", "end", "when", "short"), [
+    ("11:00", "13:15", "11 AM – 1:15 PM", "11 AM"), ("12:00", "13:30", "12 – 1:30 PM", "12 PM"), ("20:00", "20:00", "8 PM", "8 PM"),
+    ("00:00", "00:30", "12 – 12:30 AM", "12 AM"), ("20:00", "soon", "8 PM", "8 PM"),
+])
+def test_a_range_names_each_half_of_the_day_once(start: str, end: str, when: str, short: str) -> None:
+    (row,) = carded([dated("Call", local(8, start), end if end == "soon" else local(8, end))])["days"][0]["rows"]
+    assert (row["when"], row["short"]) == (when, short)
+
+
+def test_an_entity_without_the_feed_gives_the_card_its_event_and_a_whole_day_is_one() -> None:
+    card = carded([dated("Concert", "2026-12-08 19:00:00", "2026-12-08 20:30:00"), dated("Fair", "2026-12-08 00:00:00", "2026-12-09 00:00:00")])
+    assert lines(card) == ["Tue 8: Fair All day, Concert 7 – 8:30 PM"]
+
+
+def test_the_card_names_what_cannot_be_read_and_does_not_count_an_empty_calendar() -> None:
+    quiet = carded([entry(), entry(label="Holidays")])
+    assert quiet == {"days": [], "events": 0, "down": "", "partial": False}
+    lost = carded([entry(), entry(None, "School", message="Old", start_time="2026-12-08"), entry("unavailable", "Work"), entry("on")])
+    assert (lines(lost), lost["down"], lost["partial"]) == (["Mon 7: House Now"], "School, Work", False)
+    # The feed left some out, or an event has no date that can be read: a count is then a minimum.
+    for more in (entry(message="4 more this week"), dated("Odd", "2026-02-30T08:00:00Z", ""), entry("20", kind="sensor")):
+        card = carded([dated("Call", local(8, "10:00"), ""), more])
+        assert (lines(card), card["events"], card["partial"]) == (["Tue 8: Call 10 AM"], 1, True)
+    # Only sensors: the group's plain rows are shown as in any other card.
+    assert home_card({"a": entry("20", kind="sensor")}, MONDAY) is None and home_card({}, MONDAY) is None
+
+
+@pytest.mark.parametrize("text", ["0001-01-01", "0001-01-01T00:00:00Z", "9999-12-30T00:00:00Z", LAST, "", "soon"])
+def test_no_date_at_all_stops_the_card(text: str) -> None:
+    for state in ("on", "off"):
+        for start, end in ((text, ""), ("", text), (text, text), (local(8, "14:00"), text), (text, local(8, "14:00")), ("2026-12-08", text)):
+            assert carded([entry(state, message="Camp", start_time=start, end_time=end)])["down"] == ""
+
+
+def test_the_card_holds_over_a_change_of_the_clock() -> None:
+    # On November 1, 2026 half past one comes twice. On March 14, 2027 half past two does not come at all.
+    autumn = datetime(2026, 10, 31, 11, tzinfo=HOME_ZONE)
+    card = carded([
+        dated("Second", "2026-11-01T06:30:00Z", ""), dated("First", "2026-11-01T05:30:00Z", ""), dated("Long day", "2026-11-01", "2026-11-02"),
+        dated("Last", "2026-11-02T04:59:00Z", ""), dated("Monday", "2026-11-02T05:00:00Z", ""),
+    ], autumn)
+    assert lines(card) == ["Sun 1: Long day All day, First 1:30 AM, Second 1:30 AM, Last 11:59 PM"] and card["events"] == 5
+    spring = carded([dated("Before", "2027-03-14T06:30:00Z", ""), dated("After", "2027-03-14T07:30:00Z", "")], datetime(2027, 3, 13, 10, tzinfo=HOME_ZONE))
+    assert lines(spring) == ["Sun 14: Before 1:30 AM, After 3:30 AM"]
+
+
+def test_the_card_and_the_week_that_stands_in_name_the_same_events_of_a_day() -> None:
+    entries = {TUB: {**dated("Filter", "2026-03-11", "2026-03-12"), "label": "Hot tub"}, FAMILY: dated("Lunch", at(11, "12:30"), at(11, "13:30"))}
+    page = stood(**{key: [row] for key, row in entries.items()})
+    assert [row["title"] for row in carded(entries, NOON)["days"][0]["rows"]] == titles(page)[0] == ["Lunch", "Filter"]

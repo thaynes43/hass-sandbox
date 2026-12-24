@@ -360,6 +360,27 @@ def _stand_in(page: dict[str, Any]) -> None:
             assert not place or (re.fullmatch(r"(-?\d+(\.\d+)?% ?){4}", place[0]) and 0 < place[1] <= 1)
 
 
+def _calendar_card(card: dict[str, Any]) -> None:
+    """The days and rows of the calendar's card, with every word on it."""
+    assert set(card) == {"days", "events", "down", "partial"} and type(card["partial"]) is bool
+    rows = [row for item in card["days"] for row in item["rows"]]
+    assert [row["at"] for row in rows] == list(range(len(rows))) and len(rows) <= card["events"]
+    days = [date.fromisoformat(item["iso"]) for item in card["days"]]
+    assert days == sorted(set(days))
+    for item, at in zip(card["days"], days, strict=True):
+        assert set(item) == {"iso", "name", "number", "today", "rows"} and item["rows"]
+        assert (item["name"], item["number"]) == (f"{at:%a}", at.day) and type(item["today"]) is bool
+    for row in rows:
+        assert set(row) == {"key", "label", "title", "when", "short", "tone", "at"} and row["tone"] in ("on", "idle")
+        assert re.fullmatch(r"[a-z][a-z0-9_]{0,39}", row["key"], re.ASCII)
+        _text(row["label"], 120)
+        _plain(row["title"], 200)
+        _plain(row["when"], 40)
+        _plain(row["short"], 40)
+    if card["down"]:
+        _text(card["down"], 2000)
+
+
 # Where a field may stand. A field that is not listed is unknown here, so a new one needs its rule first.
 _ANYWHERE = {"label", "group", "kind", "state", "attributes", "unknown"}
 _HOME_FIELDS: dict[str, set[str]] = {
@@ -378,7 +399,7 @@ _HOME_FIELDS: dict[str, set[str]] = {
     "photos": {"photoFilter", "photoRevision", "photoRail", "lastFetch", "nextFetch", "lastFetchCount"},
     "health": {"healthReport"},
     "climate": {"details", "members"},
-    "calendar": {"week"},
+    "calendar": {"agenda", "week"},
 }
 _PUBLISHERS = {"weather": "weather", "calendar": "calendar", "music": "media_player", "cameras": "camera", "locks": "lock", "climate": "climate"}  # All others are sensors.
 _ROOM_FIELDS = {
@@ -425,6 +446,8 @@ def check_row(view: str, key: str, row: Any) -> None:
         _more(row["more"])
     if "old" in row:
         _plain(row["old"], 24)
+    if "agenda" in row:
+        _calendar_card(row["agenda"])
     if "week" in row:
         _stand_in(row["week"])
     if "notices" in row:

@@ -6,6 +6,8 @@ view, a date in it, and whether to go one step on or back.
 
 While those dates cannot be read, the sheet shows the next seven days of the Home feed. `stand_in`
 lays them out the same way and sends them with Home, so that they are there without an answer.
+
+`home_card` lists the same events for the calendar's card on Home.
 """
 from __future__ import annotations
 
@@ -24,6 +26,8 @@ SOURCES = {
 }
 VIEWS = ("month", "week", "list", "dates")
 MAX_DAYS = 42
+# Home's card begins a further day while it lists fewer events than this.
+_CARD_ROWS = 4
 _ONE = timedelta(days=1)
 # A week is drawn over these hours, and over more when an event starts or ends outside them.
 _HOURS = (8, 21)
@@ -265,6 +269,81 @@ def stand_in(entries: Mapping[str, Iterable[Mapping[str, Any]]], now: datetime) 
     return {
         "start": str(span[0]), "end": str(span[1]), "today": str(span[0]), "calendars": calendars, **layout("week", span, calendars, now),
     }
+
+
+def _short_day(day: date, today: date) -> str:
+    return f"{day:%a}" if day - today < 7 * _ONE else _words(day)
+
+
+def _card_words(start: datetime, end: datetime | None, whole: bool, active: bool, day: date, today: date) -> tuple[str, str]:
+    """When an event is, in full and for a narrow card: its hours, what is left of it, or its last day."""
+    # An event that ends at midnight is not on the new day.
+    last = start.date() if end is None else max(start.date(), (end - timedelta(microseconds=1)).date())
+    from_, to = (_clock(at).replace(":00", "") for at in (start, end or start))
+    if last > day and (whole or active):
+        words = f"until {_short_day(last, today)}"
+    elif whole:
+        words = "All day"
+    elif active:
+        words = "Now" if end is None else f"until {to}"
+    elif end is None:
+        words = from_
+    elif last != day:
+        return f"{from_} – {_short_day(end.date(), today)} {to}", from_
+    else:
+        # A range within one half of the day names it once.
+        return f"{from_[:-3] if from_[-2:] == to[-2:] else from_} – {to}", from_
+    return words, words
+
+
+def home_card(entries: Mapping[str, Mapping[str, Any]], now: datetime) -> dict[str, Any] | None:
+    """What the calendar's card on Home lists of the entries of its group, or None when none of them is a calendar.
+
+    Whole days: a day is begun while fewer than four events are listed, and then listed to its end. The words
+    hold until the next event begins or ends, or the day does. `CalendarFeed` has the card sent anew then.
+    """
+    if not any(entry["kind"] == "calendar" for entry in entries.values()):
+        return None
+    now = now.astimezone(HOME_ZONE)
+    today = now.date()
+    found: list[tuple[tuple[Any, ...], date, dict[str, Any]]] = []
+    down = []
+    partial = False
+    for key, entry in sorted(entries.items()):
+        label, state, attributes = entry["label"], entry["state"], entry["attributes"]
+        if state in (None, "unavailable", "unknown"):
+            down.append(label)
+            continue
+        message = str(attributes.get("message") or "").strip()
+        times, on = _times(attributes), state == "on"
+        if entry["kind"] != "calendar" or state not in ("on", "off") or not (times or on):
+            # A line that says how many more there are, or something that is no event. An empty calendar is neither.
+            partial = partial or entry["kind"] != "calendar" or state != "off" or bool(message or attributes.get("start_time"))
+            continue
+        if times is None:
+            day, active, words, order = today, True, ("Now", "Now"), math.inf
+        else:
+            start, until = _moment(times[0]), _moment(times[1])
+            end = until if until > start else None
+            active = on if end is None else start <= now < end
+            if not active and (end <= now if end else start.date() < today):
+                continue
+            day, order = today if active else max(start.date(), today), start.timestamp()
+            words = _card_words(start, end, len(times[0]) == 10, active, day, today)
+        # What is on now comes first in its day, and a household chore after what people have to be at.
+        found.append(((day, label.lower().startswith("hot tub"), not active, order, not on), day, {
+            "key": key, "label": label, "title": message or label, "when": words[0], "short": words[1], "tone": "on" if active else "idle",
+        }))
+    found.sort(key=lambda item: item[0])
+    days: list[dict[str, Any]] = []
+    for at, (_, day, row) in enumerate(found):
+        if not days or days[-1]["iso"] != str(day):
+            if at >= _CARD_ROWS:
+                break
+            days.append({"iso": str(day), "name": f"{day:%a}", "number": day.day, "today": day == today, "rows": []})
+        days[-1]["rows"].append({**row, "at": at})
+    # `events` counts what is not listed too, and with `partial` there are more than that.
+    return {"days": days, "events": len(found), "down": ", ".join(down), "partial": partial}
 
 
 def _dates(span: Window) -> Iterable[date]:

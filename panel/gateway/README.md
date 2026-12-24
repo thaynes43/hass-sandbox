@@ -602,7 +602,7 @@ gateway = Gateway(config, transport=..., calendar_fetcher=fetcher)
 - **Scope and sharing.** A source is read only while some display has Home open and
   HA has sent a usable state for it on the current connection. One reader serves
   every display: a successful read is repeated every 5 minutes, a failed one after
-  1 minute, and at the New York day rollover. The first snapshot and readiness never
+  1 minute, and at midnight in New York. The first snapshot and readiness never
   wait for it; entries arrive as a diff.
 - **Projection.** A valid reading replaces the source's item with one entry per
   active (`on`) or future (`off`) event, keyed `cal_<24 hex>` (stable, collision
@@ -613,7 +613,9 @@ gateway = Gateway(config, transport=..., calendar_fetcher=fetcher)
   An event with an `rrule` or a `recurrence_id` also gets `recurring: true`; the
   values themselves are never sent. Other event fields are never read. An empty source keeps its own key, `off`, with
   no attributes. Repeated bindings expand once. Over 64 events per source show 63 plus one `off` entry `"N more this week"`.
-- **Failure.** A failed or malformed read, a reconnect, a rollover, an
+- **Midnight.** Yesterday's reading stands in on an open Home until the first read of the new day answers or
+  fails, 10 s at most for each source. It lacks only the last of the seven days, and shows nothing that is over.
+- **Failure.** A failed or malformed read, a reconnect, an
   `unavailable`/`unknown` entity, or a reading older than 15 minutes
   drops the dated entries, and the item shows its entity state again. Nothing old
   is replayed after recovery. Leaving Home stops the reads and keeps the last reading
@@ -621,6 +623,12 @@ gateway = Gateway(config, transport=..., calendar_fetcher=fetcher)
   at once, and a failure of that read, after 10 s at most, drops it. The client keeps the last view under a stale
   warning during a disconnect. Logs carry a fixed reason only. `stop()` cancels a read in flight;
   a late result is discarded.
+- **The card on Home.** The first calendar entry of Home also has `agenda` (`calendar_layout.home_card`): the days
+  and rows that the card lists, with every word on them, the number of all `events`, `down` with the names of the
+  calendars without a reading, and `partial` when the feed left events out. The words depend on the time, so the
+  feed has Home sent anew when an event begins or ends and at midnight, to every display at once. Without the
+  feed that happens within about a minute. A client from before it ignores the field and reads the entries
+  itself; one after it says "Tap to see the calendar" when an older gateway sends none.
 - **The week that stands in.** The first calendar entry of Home also has `week`: the same entries as the
   calendar's own answer would have them (`calendar_layout.stand_in`), seven days from today with their `hours`,
   for a display that only looks. The calendar sheet shows it while the calendar cannot be read. A calendar
