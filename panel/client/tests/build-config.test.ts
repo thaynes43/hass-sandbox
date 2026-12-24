@@ -75,10 +75,13 @@ test('Home, the timers and the sheets group apart, leaving rooms, the ring, Them
   // Home and what loads without the sheets keep their own.
   const styled = (view: string) => groupOf(`views/${view}.svelte?svelte&type=style&lang.css`)
   for (const file of sheets) assert.equal(styled(file.slice(0, -7)), groupOf('views/' + file) === 'day' ? 'room-styles' : 'sheet-styles', file)
-  for (const view of ['CalendarBrowser', 'CalendarEditor', 'CalendarEvent', 'Room', 'RoomBank', 'RoomEdit', 'DeviceTile', 'DeviceDetail', 'ColorWheel', 'Slider']) assert.equal(styled(view), 'room-styles', view)
-  for (const view of ['Detail', 'FactCard', 'EntryControls', 'DeviceActions', 'GraphTile', 'History', 'ConnectedRoom', 'TimerAlarm', 'Theme', 'Diagnostics']) {
+  for (const view of ['CalendarBrowser', 'CalendarEditor', 'CalendarEvent', 'Room', 'RoomBank', 'RoomEdit', 'DeviceTile', 'DeviceDetail', 'ColorWheel']) assert.equal(styled(view), 'room-styles', view)
+  for (const view of ['Detail', 'FactCard', 'EntryControls', 'Slider', 'GraphTile', 'History', 'ConnectedRoom', 'TimerAlarm', 'Theme', 'Diagnostics']) {
     assert.equal(styled(view), undefined, view)
   }
+  // Only the speaker's sheet still has these buttons. In a file of their own their styles took twice the bytes.
+  const users = readdirSync(join(root, 'views')).filter(file => /from '\.\/DeviceActions\.svelte'/.test(readFileSync(join(root, 'views', file), 'utf8')))
+  assert.deepEqual([users, styled('DeviceActions')], [['MusicControls.svelte'], 'sheet-styles'])
   assert.deepEqual(groups.filter(group => !group.test), [{ name: 'sheet', priority: 2, minShareCount: 2 }])
 })
 

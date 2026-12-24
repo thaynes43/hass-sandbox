@@ -28,6 +28,11 @@ def test_countdown_uses_only_active_title_and_remaining_text() -> None:
         "countdowns": [{"title": "Other event", "countdown_text": "14 days"}],
     }
     assert summary("countdown", attrs) == "Bake sale — 3 days"
+    for title, shown in (
+        ("Party at 7 p.m., see example.com", "Party at 7 p.m., see example.com — 3 days"), ("token=sample", None), ("  ", None),
+        ("x" * 1025, None),
+    ):
+        assert summary("countdown", {"active_countdown": {"title": title, "countdown_text": "3 days"}}) == shown
     assert summary("countdown", {"active_countdown": None}) is None
     assert summary("countdown", {"active_countdown": {"title": "Event"}}) is None
 

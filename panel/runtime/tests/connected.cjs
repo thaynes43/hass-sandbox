@@ -2979,12 +2979,15 @@ async function checkWeek(display) {
     for (const part of ['entry-dual', 'climate-current-dual', 'climate-target-dual', 'entry-zone_1', 'climate-current-zone_1', 'climate-target-zone_1']) {
       assert.ok(await id(part).evaluate(el => el.scrollWidth <= el.clientWidth + 1), part + ' is whole at ' + width)
     }
-    // A range takes two lines here. A cell grows with its text, so the row that holds the cells is the measure.
-    // The range is as wide as its longest part, so its line says whether that is cut at the side.
+    // Half degrees in a range are the longest reading. It stands on one line all the same, inside its cell and clear of
+    // the temperature. A cell grows with its text, so the row that holds the cells is the measure.
     assert.ok(await range.evaluate(cell => {
-      const [name, now, set, row] = [...cell.children, cell.querySelector('.set'), cell.parentElement].map(el => el.getBoundingClientRect())
-      return set.top >= name.bottom - 1 && set.bottom <= Math.min(now.bottom, row.bottom) + 1 && set.right <= now.right + 1
-    }), 'both lines of the range fit at ' + width)
+      const set = cell.querySelector('.set'), text = document.createRange()
+      text.selectNodeContents(set)
+      const [name, current, line, words, row] = [cell.children[0], cell.querySelector('.current'), set, text, cell.parentElement].map(el => el.getBoundingClientRect())
+      return line.height < 2 * parseFloat(getComputedStyle(set).fontSize) && line.top >= name.bottom - 1 && line.bottom <= row.bottom + 1
+        && words.left >= current.right + 1 && words.right <= cell.getBoundingClientRect().right
+    }), 'the range fits on one line at ' + width)
   }
   await send('week no_current')
   await reading('dual', '—', '62.5–78.5°')

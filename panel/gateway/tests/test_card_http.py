@@ -26,7 +26,7 @@ from tests.test_lan_controls import (
     approval,
     identities,
 )
-from tests.test_room_device_policy import FAN, LAMP, ROOM, binding, grant
+from tests.test_room_device_policy import FAN, LAMP, OTHER, ROOM, binding, grant
 
 PATH = "/assets/card-actions"
 Payload = dict[str, Any]
@@ -480,13 +480,18 @@ def climate_cards(home_grants: frozenset[str], *, lunch: bool = False) -> Cards:
         cards.ha.states[entity] = "heat_cool"
         cards.ha.attributes[entity] = {
             "hvac_modes": ["off", "heat", "cool", "heat_cool"], "target_temp_low": 67, "target_temp_high": 73,
-            "supported_features": 3, "min_temp": 45, "max_temp": 92,
+            "supported_features": 411, "min_temp": 45, "max_temp": 92,
+            "preset_modes": ["home", "away"], "preset_mode": "home", "fan_modes": ["auto", "on"], "fan_mode": "auto",
         }
     return cards
 
 
-def climate_request(op: str, **args: str) -> bytes:
+def climate_request(op: str, **args: object) -> bytes:
     return json.dumps({"name": "climate", "body": {"op": op, **args}}).encode()
+
+
+def ends(view: str, entity: str, **degrees: float) -> bytes:
+    return climate_request("target", key=item_key(view, entity), mode="heat_cool", **degrees)
 
 
 @pytest.mark.parametrize("authorized", [frozenset(), frozenset({_LOWER})])
@@ -496,12 +501,11 @@ async def test_room_temperature_grants_never_supply_home_climate_controls(author
         _, epoch = await r.display_epoch()
         await r.display_epoch(SECOND, ROOM)
         assert {_LOWER, _UPPER} <= r.gateway.upstream.subscribed
-        zones = (await r.request(epoch, raw=climate_request("read"))).json()["zones"]
-        assert [row["key"] for row in zones] == [item_key("home", entity) for entity in authorized]
+        for entity in authorized:
+            assert (await r.request(epoch, raw=ends("home", entity, low=66))).json() == {"status": "sent"}
+        r.ha.service_calls.clear()
         for entity in climate_actions.TARGETS - authorized:
-            assert entity not in r.gateway.upstream.card_attributes
-            for op, action in (("mode", "heat"), ("range", "lowUp")):
-                raw = climate_request(op, key=item_key("home", entity), revision="a" * 32, action=action)
+            for raw in (climate_request("mode", key=item_key("home", entity), value="heat"), ends("home", entity, low=66)):
                 assert (await r.request(epoch, raw=raw)).status_code == 422
         assert not r.ha.service_calls
 
@@ -512,19 +516,67 @@ async def test_home_temperature_grants_allow_both_floors_and_preserve_bound_read
         _, epoch = await r.display_epoch()
         _, other = await r.display_epoch(SECOND)
         _, viewer = await r.display_epoch(READER)
-        raw = climate_request("read")
-        assert (await r.request(viewer, raw=raw, address=READER)).status_code == 403
-        zones = (await r.request(epoch, raw=raw)).json()["zones"]
-        assert [row["key"] for row in zones] == [item_key("home", e) for e in (_LOWER, _UPPER)]
-        assert [row["members"] for row in zones] == [[item_key("home", e)] for e in (_LOWER_SENSOR, _UPPER_SENSOR)]
-        for row, entity, address, opened in ((zones[0], _LOWER, FIRST, epoch), (zones[1], _UPPER, SECOND, other)):
-            assert row["modes"]["choices"] == ["off", "heat", "cool", "heat_cool"]
-            for op, field, action in (("mode", "modes", "heat"), ("range", "range", "lowUp")):
-                revision = row[field]["revision"]
-                command = climate_request(op, key=row["key"], revision=revision, action=action)
-                assert (await r.request(opened, raw=command, address=address)).json() == {"status": "sent"}
+        assert (await r.request(viewer, raw=ends("home", _LOWER, low=66), address=READER)).status_code == 403
+        for entity, address, opened in ((_LOWER, FIRST, epoch), (_UPPER, SECOND, other)):
+            key = item_key("home", entity)
+            for command in (
+                climate_request("mode", key=key, value="heat"), ends("home", entity, low=62, high=90),
+                climate_request("preset", key=key, value="away"), climate_request("fan", key=key, value="on"),
+            ):
+                reply = await r.request(opened, raw=command, address=address)
+                assert reply.json() == {"status": "sent"}
                 assert r.ha.service_calls[-1]["target"] == {"entity_id": entity}
-        assert [call["service"] for call in r.ha.service_calls] == ["set_hvac_mode", "set_temperature"] * 2
+        assert [call["service"] for call in r.ha.service_calls] == [
+            "set_hvac_mode", "set_temperature", "set_preset_mode", "set_fan_mode",
+        ] * 2
+
+
+@async_test
+async def test_every_home_display_reads_which_sensors_stand_below_which_thermostat() -> None:
+    async with climate_cards(climate_actions.TARGETS) as r:
+        r.ha.states[_UPPER] = "unavailable"
+        for address, view in ((FIRST, "home"), (READER, "home"), (SECOND, ROOM)):
+            (snap,) = of_type((await r.display(address, view)).drain(), "snapshot")
+            below = {key: row["members"] for key, row in snap["model"].items() if "members" in row}
+            # Without a reading as well, so that no sensor moves when one is lost. This room has no sensors.
+            assert below == ({
+                item_key("home", _LOWER): [item_key("home", _LOWER_SENSOR)], item_key("home", _UPPER): [item_key("home", _UPPER_SENSOR)],
+            } if view == "home" else {})
+
+
+@async_test
+async def test_a_thermostat_acts_from_its_own_room_and_only_from_there() -> None:
+    climate_actions._sent.clear()
+    async with climate_cards(frozenset({_LOWER}), lunch=True) as r:
+        await r.display(SECOND, "home")
+        wall = await r.display(FIRST, ROOM)
+        (snap,) = of_type(wall.drain(), "snapshot")
+        epoch = snap["epoch"]
+        assert snap["cards"] == ["climate"]
+        # What it offers comes with the reading, so its keys need no question first.
+        details = snap["model"][item_key(ROOM, _UPPER)]["details"]
+        assert details["target"] == {"min": 45, "max": 92, "step": 1, "one": True, "two": True}
+        assert [(keys["op"], keys["now"], [value for value, _ in keys["all"]]) for keys in details["keys"][1:]] == [
+            ("preset", "home", ["home", "away"]), ("fan", "auto", ["auto", "on"]),
+        ]
+        for entity in (_LOWER, _UPPER):
+            assert (await r.request(epoch, raw=ends(ROOM, entity, low=66))).json() == {"status": "sent"}
+            assert r.ha.service_calls[-1]["target"] == {"entity_id": entity}
+        assert len(r.ha.service_calls) == 2
+        # A key of Home, another card, another room, a viewer in this room, and an old epoch.
+        for raw in (ends("home", _LOWER, low=66), lunch_request("read"), b'{"name":"timer","body":{"op":"read"}}'):
+            assert (await r.request(epoch, raw=raw)).status_code == 422
+        await wall.send({"type": "view", "viewId": OTHER, "requestId": "next"})
+        await settle()
+        assert (await r.request(epoch, raw=ends(ROOM, _LOWER, low=65))).status_code == 403
+        (there,) = of_type(wall.drain(), "snapshot")
+        assert "cards" not in there
+        assert (await r.request(there["epoch"], raw=ends(ROOM, _LOWER, low=65))).status_code == 403
+        reader = await r.display(READER, ROOM)
+        (seen,) = of_type(reader.drain(), "snapshot")
+        assert "cards" not in seen and seen["model"][item_key(ROOM, _UPPER)]["details"] == details
+        assert (await r.request(seen["epoch"], raw=ends(ROOM, _LOWER, low=65), address=READER)).status_code == 403
+        assert len(r.ha.service_calls) == 2
 
 
 @async_test
@@ -533,23 +585,17 @@ async def test_a_slow_change_on_one_wall_never_ends_climate_on_the_other() -> No
     async with climate_cards(climate_actions.TARGETS) as r:
         _, epoch = await r.display_epoch()
         _, other = await r.display_epoch(SECOND)
-        lower, upper = (await r.request(epoch, raw=climate_request("read"))).json()["zones"]
 
-        def change(row: Payload, action: str) -> bytes:
-            return climate_request("range", key=row["key"], revision=row["range"]["revision"], action=action)
-
-        async def first() -> asyncio.Task[Response]:
-            task = asyncio.create_task(r.request(epoch, raw=change(lower, "lowUp")))
+        async def first(low: float) -> asyncio.Task[Response]:
+            task = asyncio.create_task(r.request(epoch, raw=ends("home", _LOWER, low=low)))
             await settle()
             return task
 
         r.ha.hold_acks = True
-        slow = await first()
+        slow = await first(68)
         assert len(r.ha.service_calls) == 1
-        # The other wall opens Climate, and changes the other thermostat, while the first waits for its answer.
-        reply = await r.request(other, raw=climate_request("read"), address=SECOND)
-        assert (reply.status_code, len(reply.json()["zones"])) == (200, 2)
-        second = asyncio.create_task(r.request(other, raw=change(upper, "highDown"), address=SECOND))
+        # The other wall changes the other thermostat, while the first waits for its answer.
+        second = asyncio.create_task(r.request(other, raw=ends("home", _UPPER, high=72), address=SECOND))
         await settle()
         assert len(r.ha.service_calls) == 1, "one change at a time"
         r.ha.hold_acks = False
@@ -557,12 +603,12 @@ async def test_a_slow_change_on_one_wall_never_ends_climate_on_the_other() -> No
         assert (await slow).json() == (await second).json() == {"status": "sent"}
         assert [call["target"] for call in r.ha.service_calls] == [{"entity_id": _LOWER}, {"entity_id": _UPPER}]
 
-        # For the same thermostat it is judged after the wait, by what is reported then.
+        # For the same thermostat it is judged after the wait, by what is reported then: another mode is another target.
         r.ha.hold_acks = True
-        slow = await first()
-        second = asyncio.create_task(r.request(other, raw=change(lower, "highDown"), address=SECOND))
+        slow = await first(69)
+        second = asyncio.create_task(r.request(other, raw=ends("home", _LOWER, high=72), address=SECOND))
         await settle()
-        r.ha.push_raw_event({"c": {_LOWER: {"+": {"a": {"target_temp_low": 68}}}}})
+        r.ha.push_raw_event({"c": {_LOWER: {"+": {"s": "heat"}}}})
         await settle()
         r.ha.hold_acks = False
         r.ha.release_acks()
@@ -571,15 +617,60 @@ async def test_a_slow_change_on_one_wall_never_ends_climate_on_the_other() -> No
         assert len(r.ha.service_calls) == 3
 
 
-@pytest.mark.parametrize("op", ["range", "mode"])
+@pytest.mark.parametrize("early", [False, True])
 @async_test
-async def test_a_climate_change_that_home_assistant_refuses_is_refused_and_one_it_never_answers_is_not(op: str) -> None:
+async def test_a_pair_is_forgotten_with_the_report_that_settles_it_not_with_the_next_command(early: bool) -> None:
     climate_actions._sent.clear()
     async with climate_cards(climate_actions.TARGETS) as r:
         _, epoch = await r.display_epoch()
-        row = (await r.request(epoch, raw=climate_request("read"))).json()["zones"][0]
-        choice = "lowUp" if op == "range" else next(mode for mode in row["modes"]["choices"] if mode != row["modes"]["mode"])
-        raw = climate_request(op, key=row["key"], revision=row[op if op == "range" else "modes"]["revision"], action=choice)
+
+        async def report(**changed: float) -> None:
+            r.ha.push_raw_event({"c": {_LOWER: {"+": {"a": changed}}}})
+            await settle()
+
+        await report(target_temp_low=66, target_temp_high=74)
+        r.ha.hold_acks = True
+        sent = asyncio.create_task(r.request(epoch, raw=ends("home", _LOWER, high=70)))
+        await settle()
+        # The thermostat can report the change before Home Assistant has answered the call.
+        if early:
+            await report(target_temp_high=70)
+        r.ha.hold_acks = False
+        r.ha.release_acks()
+        assert (await sent).json() == {"status": "sent"}
+        if not early:
+            await report(target_temp_high=70)
+        # Somebody sets it back in Home Assistant's own app. No display has sent anything in between.
+        await report(target_temp_high=74)
+        assert (await r.request(epoch, raw=ends("home", _LOWER, low=67))).json() == {"status": "sent"}
+        assert r.ha.service_calls[-1]["service_data"] == {"target_temp_low": 67, "target_temp_high": 74}
+
+
+@async_test
+async def test_two_quick_presses_keep_both_ends_until_the_thermostat_has_reported() -> None:
+    climate_actions._sent.clear()
+    async with climate_cards(climate_actions.TARGETS) as r:
+        _, epoch = await r.display_epoch()
+        r.ha.push_raw_event({"c": {_LOWER: {"+": {"a": {"target_temp_low": 66, "target_temp_high": 74}}}}})
+        await settle()
+        assert (await r.request(epoch, raw=ends("home", _LOWER, high=70))).json() == {"status": "sent"}
+        # Reports that say nothing about the target: its fan, the other thermostat, and the same ends again.
+        for entity, changed in ((_LOWER, {"fan_mode": "on"}), (_UPPER, {"target_temp_high": 75}), (_LOWER, {"target_temp_high": 74})):
+            r.ha.push_raw_event({"c": {entity: {"+": {"a": changed}}}})
+            await settle()
+        assert (await r.request(epoch, raw=ends("home", _LOWER, low=67))).json() == {"status": "sent"}
+        assert r.ha.service_calls[-1]["service_data"] == {"target_temp_low": 67, "target_temp_high": 70}
+
+
+@pytest.mark.parametrize("raw", [
+    ends("home", _LOWER, low=66), climate_request("mode", key=item_key("home", _LOWER), value="heat"),
+    climate_request("fan", key=item_key("home", _LOWER), value="on"),
+])
+@async_test
+async def test_a_climate_change_that_home_assistant_refuses_is_refused_and_one_it_never_answers_is_not(raw: bytes) -> None:
+    climate_actions._sent.clear()
+    async with climate_cards(climate_actions.TARGETS) as r:
+        _, epoch = await r.display_epoch()
         r.ha.hold_acks = True
         for reply, status in (({"success": False, "error": {}}, 422), ({"success": True, "result": None}, 504)):
             pending = asyncio.create_task(r.request(epoch, raw=raw))
@@ -647,10 +738,7 @@ async def test_climate_reads_take_no_turn_and_changes_wait_for_theirs_beside_lun
         _, epoch = await r.display_epoch()
         _, other = await r.display_epoch(SECOND)
         waiting = await menu_on_its_way(r, epoch, monkeypatch)
-        rows = (await r.request(epoch, raw=climate_request("read"))).json()["zones"]
-        first, second = (
-            climate_request("range", key=row["key"], revision=row["range"]["revision"], action="lowUp") for row in rows
-        )
+        first, second = (ends("home", entity, low=70) for entity in (_LOWER, _UPPER))
         r.ha.hold_acks = True
         slow = asyncio.create_task(r.request(epoch, raw=first))
         await settle()
@@ -658,7 +746,7 @@ async def test_climate_reads_take_no_turn_and_changes_wait_for_theirs_beside_lun
         await settle()
         # One change is out, the other wall's waits for it, and neither holds back a look at either card.
         assert [call["domain"] for call in r.ha.service_calls] == ["script", "climate"]
-        for raw in (climate_request("read"), lunch_request("read"), lunch_request("settings")):
+        for raw in (lunch_request("read"), lunch_request("settings")):
             assert (await r.request(other, raw=raw, address=SECOND)).status_code == 200
         r.ha.hold_acks = False
         r.ha.release_acks()

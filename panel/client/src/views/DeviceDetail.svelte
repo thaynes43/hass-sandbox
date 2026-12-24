@@ -12,6 +12,7 @@
   import Photo from './Photo.svelte'
   import { notSent, type Lost } from './room-gestures.ts'
   import Slider from './Slider.svelte'
+  import ThermostatKeys from './ThermostatKeys.svelte'
 
   // The viewer build has no controls: it keeps the readings and leaves the rest out.
   let { entry, controls, adjustments }: { entry: Entry; controls?: DeviceControls; adjustments?: Snippet } = $props()
@@ -137,7 +138,7 @@
     <div class="sleeve"><Photo keep {of} revision={entry.art} /></div>
   {/if}
 
-  <section aria-label="{label} controls">
+  {#snippet summary()}
     <div class="reading">
       <p>
         {#if kind === 'light' || kind === 'fan'}
@@ -165,6 +166,13 @@
         {/each}
       {/if}
     </div>
+  {/snippet}
+  <section aria-label="{label} controls">
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && kind === 'climate' && !adjustments}
+      <ThermostatKeys {entry}>{@render summary()}</ThermostatKeys>
+    {:else}
+      {@render summary()}
+    {/if}
 
     {@render adjustments?.()}
 

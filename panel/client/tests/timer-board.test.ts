@@ -125,7 +125,8 @@ test('Home draws the buttons itself, and what sends loads with the first touch',
   assert.deepEqual(loaded, ['card-epoch.ts', 'timer-facts.ts', 'Icon.svelte', 'runtime.ts', 'device-press.ts'])
   assert.deepEqual([...source.matchAll(/import\('(.+?)'\)/g)].map(([, path]) => path), ['../core/timer-send.ts', '../core/timer-chime.ts'])
   // Where the sound is on, the bell is loaded while the timer still runs, and what Stop sends with the ring itself.
-  assert.ok(source.includes(`if (acts && (firstRing || storage()?.getItem('${CHIME_KEY}') === 'on')) {`))
+  // So it is where the gateway has it on from the start.
+  assert.ok(source.includes(`if (acts && (firstRing || $live.cards?.includes('chime') || storage()?.getItem('${CHIME_KEY}') === 'on')) {`))
   assert.ok(source.includes('if (acts && firstRing) code!.wake()'))
   const room = readFileSync(new URL('../src/views/ConnectedRoom.svelte', import.meta.url), 'utf8')
   assert.match(room, /\$effect\(\(\) => \{\n\s+void ringing\n\s+void import\('\.\.\/core\/timer-chime\.ts'\)/)

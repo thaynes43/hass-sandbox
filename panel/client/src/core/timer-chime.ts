@@ -6,13 +6,17 @@ import { timerBoard } from './timer-view.ts'
 import type { ViewData } from './view-model.ts'
 
 /**
- * The kitchen timer chime, for a screen where someone turned it on. The choice
- * is kept per browser. The browser decides whether sound may play: until it
- * does, the status says so and the next touch anywhere tries again.
+ * The kitchen timer chime. The kitchen's own display has it from the start: the
+ * gateway names that display, so it rings after its storage was cleared too. On
+ * any other screen someone turns it on. What is chosen here is kept per browser.
+ * The browser decides whether sound may play: until it does, the status says so
+ * and the next touch anywhere tries again.
  */
 export const CHIME_KEY = 'panel.timer-chime.v1'
 /** One ring sounds for at most this long, as on the kitchen card. */
 export const MAX_RING_MS = 600_000
+/** Silence chosen on a display that chimes from the start. A kept `off` may be older than that. */
+const MUTE = 'mute'
 const VOLUME = 0.6
 const NOTES = [1046.5, 1318.51, 1567.98]
 const PARTIALS = [[1, 0.6], [2, 0.18], [3.01, 0.07]]
@@ -25,6 +29,8 @@ export interface Chime {
   tap(): void
   /** A Stop tap cuts off the current sound. Only a live reading ends the alarm. */
   quiet(slot: number): void
+  /** Whether this display chimes until someone turns that off. */
+  byDefault(on: boolean): void
   /** The rings sounding now, or null while that is not known: then it is silent. */
   rings(keys: readonly string[] | null): void
 }
@@ -62,10 +68,12 @@ function bell(context: AudioContext): GainNode {
 }
 
 export function createChime({ audio, storage, touches, now = Date.now }: ChimeOptions): Chime {
-  let wanted = false
+  let kept: string | null = null
   try {
-    wanted = storage?.getItem(CHIME_KEY) === 'on'
+    kept = storage?.getItem(CHIME_KEY) ?? null
   } catch { /* Without storage the choice lasts until the page is loaded again. */ }
+  let preset = false
+  let wanted = kept === 'on'
   let context: AudioContext | null = null
   let missing = false
   let known: readonly string[] | null = null
@@ -144,9 +152,19 @@ export function createChime({ audio, storage, touches, now = Date.now }: ChimeOp
         wanted = true
         sample = !due()
       }
+      kept = wanted ? 'on' : preset ? MUTE : 'off'
       try {
-        storage?.setItem(CHIME_KEY, wanted ? 'on' : 'off')
+        storage?.setItem(CHIME_KEY, kept)
       } catch { /* As above. */ }
+      unlock()
+      settle()
+    },
+    byDefault(on) {
+      preset = on
+      const next = kept === 'on' || (on && kept !== MUTE)
+      if (next === wanted) return
+      wanted = next
+      if (!next) void context?.suspend().catch(() => {})
       unlock()
       settle()
     },
@@ -171,7 +189,7 @@ export function createChime({ audio, storage, touches, now = Date.now }: ChimeOp
   }
 }
 
-type Link = Parameters<typeof bannerText>[0] & Pick<SessionState, 'viewId' | 'requestedViewId' | 'epoch' | 'grants'>
+type Link = Parameters<typeof bannerText>[0] & Pick<SessionState, 'viewId' | 'requestedViewId' | 'epoch' | 'grants' | 'cards'>
 export interface ChimePage {
   view: { get(): ViewData }
   session: { state: Readable<Link> }
@@ -208,6 +226,10 @@ export function pageChime({ view, session, storage }: ChimePage): Chime {
   })
   // The shell sets view synchronously before this subscriber runs. Reading
   // both here avoids briefly pairing a new model with the previous admission.
-  session.state.subscribe(link => chime.rings(ringing(view.get(), link)))
+  session.state.subscribe(link => {
+    // Only a snapshot in force names this display. Between two of them the last word stands.
+    if (link.cards) chime.byDefault(link.cards.includes('chime'))
+    chime.rings(ringing(view.get(), link))
+  })
   return (page = chime)
 }
