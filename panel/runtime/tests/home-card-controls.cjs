@@ -249,7 +249,10 @@ async function board(wall) {
     await compose.getByText('Changes “Synthetic load” in the library').waitFor()
     assert.equal(await naming.inputValue(), 'Synthetic change')
     // Another item can be changed on its own tab meanwhile. Then each is saved as what it is.
-    await button(id('board-tabs'), 'Library').tap()
+    const library = button(id('board-tabs'), 'Library'), place = await library.boundingBox()
+    await library.tap()
+    await id('board-live').waitFor()
+    assert.deepEqual(await library.boundingBox(), place, 'the small board pushes no tab away')
     await id('board-studio').getByRole('group', { name: 'Library', exact: true }).getByRole('button', { name: 'Artwork' }).tap()
     await id('board-library').getByRole('button', { name: drawn.name }).tap()
     await button(id('board-studio'), 'Edit').tap()

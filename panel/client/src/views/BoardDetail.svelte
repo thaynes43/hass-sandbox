@@ -139,7 +139,8 @@
   .board :global(:is(.warn, .tint, .fail):not(.chip)) { padding: 6px 12px; border-radius: var(--control); }
   .tabs { min-height: 56px; }
   .board .big { min-height: 56px; padding: 0 22px 0 16px; font-size: 19px; }
-  .board .big + .calm { margin-left: auto; }
+  /* Not at the right edge: the small board that comes there would push them from under the finger. */
+  .board .big + .calm { margin-left: 14px; }
   .board :global(.calm:where(:not([aria-pressed='true'], [aria-expanded='true']))) { background: none; }
   .live { display: flex; align-items: center; gap: 10px; width: 290px; min-height: 52px; text-align: right; }
   .live > .grow { display: grid; }

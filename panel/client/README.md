@@ -431,7 +431,7 @@ the last tile until the popup is opened again, and the settings of an automation
 with the next tab at the latest. Another one stays open, because it often has a finished one that costs nothing.
 An AppDaemon before 1.33.0 has no such desk. Then one sentence says so and the rest works.
 
-Library, Automations and Queue stand back at the right and appear when the controller grants them. Open a
+Library, Automations and Queue stand back behind them and appear when the controller grants them. Open a
 copy from Library to edit a draft, or Edit to change the item itself. Library can be sorted and filtered by creator
 and rating, and moves an item between Messages and Artwork. Sending the draft or
 saving it is a separate step. Save changes goes over the item only while its own text or drawing is
