@@ -950,6 +950,8 @@ async function calendar(wall) {
     // so the arrows must load dates instead of moving that day.
     lost = true
     await button(editor, 'Cancel').tap()
+    // It comes up where Cancel was, and there the second tap of a double tap does nothing.
+    await wall.page.waitForTimeout(400)
     await button(editor, 'Back to dates').tap()
     await browser.getByText(/Could not load these dates/).waitFor()
     assert.deepEqual(calls().slice(6), [february])

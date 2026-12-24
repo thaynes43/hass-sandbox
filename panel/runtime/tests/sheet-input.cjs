@@ -318,7 +318,9 @@ async function run(chosen) {
         ['repeat', async () => { for (const name of ['This and later', 'On a date']) await button(name).tap() }],
         ['copy', async () => { await button('Cancel').tap(); await button('Copy…').tap() }], ['delete', async () => { await button('Cancel').tap(); await button('Delete…').tap() }],
         ['add', async () => {
-          for (const name of ['Cancel', 'Back to dates', '+ Add event', 'Hot tub', 'Weekly', 'All day on']) await button(name).tap()
+          await button('Cancel').tap()
+          await page.waitForTimeout(400) // the next key comes up in its place
+          for (const name of ['Back to dates', '+ Add event', 'Hot tub', 'Weekly', 'All day on']) await button(name).tap()
           await id('calendar-editor').getByLabel('Title').fill('Concert')
         }]],
       ['music'], ['movies', ['title', () => id('movie-shelf-in_theaters').getByText('Paper Birds', { exact: true }).tap()]],
