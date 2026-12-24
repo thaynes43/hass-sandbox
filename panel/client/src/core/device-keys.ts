@@ -2,8 +2,8 @@ import type { DeviceControls } from './device-controls.ts'
 import { isModel } from './protocol.ts'
 import type { Entry } from './view-model.ts'
 
-/** `more` is what few keys need: their arguments, a drawing, whether it is on, that it cannot be pressed, and what the tile says meanwhile. */
-export type Key = [value: string, label: string, more?: { with?: Record<string, number | boolean>; draw?: string; on?: boolean; off?: boolean; tell?: string }]
+/** `more` is what few keys need: their arguments, a drawing, whether it is on, that it cannot be pressed, a second line, and what the tile says meanwhile. */
+export type Key = [value: string, label: string, more?: { with?: Record<string, number | boolean>; draw?: string; on?: boolean; off?: boolean; says?: string; tell?: string }]
 /** With `op` the row is one choice, and `now` is where the device is. Without it each key is a command of its own. `fold` keeps a long row behind its name. */
 export interface KeyRow { op?: string; name?: string; now?: string | null; tile?: boolean; fold?: boolean; all: Key[] }
 

@@ -31,12 +31,16 @@
   $effect(() => { if (edit && (!ready || edit.of !== of)) cut() })
   $effect(() => () => drop('blocked'))
 
+  /** The part of the way to the edge that is white. */
+  const WHITE = .22
   type On<E> = E & { currentTarget: globalThis.HTMLElement }
   function read(event: On<globalThis.PointerEvent>) {
     const { x, y, width } = event.currentTarget.getBoundingClientRect()
     const right = event.clientX - x - width / 2, down = event.clientY - y - width / 2
     const turn = (Math.round(Math.atan2(right, -down) / Math.PI * 36) + 72) % 72
-    preview(turn * WHEEL + Math.min(10, Math.round(Math.hypot(right, down) / width * 20)) * 10)
+    // A finger that slides off the wheel goes on along its edge. The middle is white, and as wide as a key.
+    const far = (Math.hypot(right, down) / width * 2 - WHITE) / (1 - WHITE)
+    preview(turn * WHEEL + (far < 0 ? 0 : Math.max(1, Math.min(10, Math.round(far * 10))) * 10))
   }
   function commit() {
     const next = draft
@@ -74,11 +78,11 @@
   aria-valuenow={hue * 5} aria-valuemin="0" aria-valuemax="355" aria-valuetext={value < 0 ? 'White' : `Hue ${hue * 5} degrees, strength ${saturation}%`}
   onpointerdown={down} onpointermove={event => { if (edit?.pointer === event.pointerId) read(event) }} onpointerup={up} onpointercancel={cut} onlostpointercapture={cut}
   onkeydown={key} onkeyup={event => { if (event.isTrusted && KEYS[event.key] && edit && edit.pointer === undefined) commit() }} onblur={cut}>
-  {#if value >= 0}<i style:--far={saturation / 100} style:--tint="hsl({hue * 5} 100% {100 - saturation / 2}%)" style:rotate="{hue * 5}deg"></i>{/if}
+  {#if value >= 0}<i style:--far={saturation && WHITE + (1 - WHITE) * saturation / 100} style:--tint="hsl({hue * 5} 100% {100 - saturation / 2}%)" style:rotate="{hue * 5}deg"></i>{/if}
 </div>
 
 <style>
-  .wheel { position: relative; width: 100%; aspect-ratio: 1; border-radius: 50%; background: radial-gradient(closest-side, #fff, #fff0), conic-gradient(red, #ff0, lime, cyan, blue, #f0f, red); touch-action: none; }
+  .wheel { position: relative; width: 100%; aspect-ratio: 1; border-radius: 50%; background: radial-gradient(closest-side, #fff 22%, #fff0), conic-gradient(red, #ff0, lime, cyan, blue, #f0f, red); touch-action: none; }
   i { position: absolute; inset: 0; }
   i::after { content: ''; position: absolute; top: calc((1 - var(--far)) * 50%); left: 50%; width: 32px; height: 32px; margin: -16px; border: 4px solid #fff; border-radius: 50%; background: var(--tint); box-shadow: 0 0 0 2px #0006; }
   .still { opacity: .65; }

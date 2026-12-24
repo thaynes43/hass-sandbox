@@ -206,7 +206,7 @@ test('a source or shuffle goes out with its own arguments, and is done when its 
     change({ percent: 60 })
     await pass(1000)
     assert.equal(view(sheet).pending, 'key')
-    for (const keys of [undefined, [{ ...group(true), all: group(true).all.slice(1) }]]) {
+    for (const keys of [undefined, [{ ...group(true), all: group(true).all.slice(1) }], [{ ...group(true), op: 'key_other' }]]) {
       change({ keys })
       await pass(1000)
       assert.equal(view(sheet).pending, 'key')

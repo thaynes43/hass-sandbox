@@ -226,6 +226,14 @@ async def main() -> None:
         trip = "/local/countdown/images/11111111-2222-4333-8444-555555555555.png"
         records["sensor.test_countdown"]["a"]["active_countdown"].update(image_url=trip, image_version=1)
         images[notice] = images[trip + "?v=1"] = ("PNG", (480, 300))
+        # A speaker in a room, with the cover as HA names it. Only the gateway may see the token.
+        cover = "/api/media_player_proxy/media_player.fixture_jukebox"
+        views["rooms/cloffice"].append({"entity": "media_player.fixture_jukebox", "id": "jukebox", "label": "Jukebox",
+                                      "group": "media", "attributes": ["media_title", "media_artist"]})
+        records["media_player.fixture_jukebox"] = {"s": "playing", "a": {
+            "media_title": "Paper Sails", "media_artist": "Test Artist",
+            "entity_picture": cover + "?token=NeverShowCoverToken&cache=0123456789abcdef"}}
+        images[cover + "?cache=0123456789abcdef"] = ("PNG", (300, 300))
 
     controls = None
     if controls_fixture:
@@ -258,7 +266,7 @@ async def main() -> None:
             f"/local/photo-frame/live/{album}/photo_000{number}.jpg" for album in (5, 6) for number in (1, 2)
         }):
             # Exercise the real reader and thumbnailer, with distinct shapes to prove rotation.
-            assert "Authorization" not in request.headers
+            assert ("Authorization" in request.headers) == request.path.startswith("/api/media_player_proxy/")
             buffer = io.BytesIO()
             size = (720, 960) if request.path.endswith("1.jpg") else (960, 720)
             fmt, size = images.get(request.path, ("JPEG", size))

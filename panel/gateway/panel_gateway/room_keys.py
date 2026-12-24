@@ -3,8 +3,8 @@
 ``details["keys"]`` on a room item is a list of rows: ``{op?, name?, now?, tile?, all: [value, label, more?]}``.
 With ``op`` a row is one command and each key a choice, and ``now`` is where the device is. Without it
 each key's value is a command of its own. ``more`` has what few keys need: the arguments (``with``), a
-drawing (``draw``), whether it is on, that it cannot be pressed now (``off``), and what the tile says
-while the device gets there (``tell``). ``tile`` puts a row on the device's tile as well, and ``fold``
+drawing (``draw``), whether it is on, that it cannot be pressed now (``off``), a second line that says
+what a press will do (``says``), and what the tile says while the device gets there (``tell``). ``tile`` puts a row on the device's tile as well, and ``fold``
 keeps a long one behind its name.
 
 A display draws the rows and sends the pressed key back. It knows no device, no rule and no range, so
@@ -36,12 +36,13 @@ _DRAWN = {
 
 def key(
     value: str, label: str, *, draw: str = "", given: Mapping[str, int | bool] | None = None,
-    on: bool | None = None, ready: bool = True, tell: str = "",
+    on: bool | None = None, ready: bool = True, tell: str = "", says: str = "",
 ) -> Key:
     """One key. What it does not need stays off the wire."""
     more = {
         **({"with": dict(given)} if given else {}), **({"draw": _DRAWN[draw]} if draw else {}),
         **({} if on is None else {"on": on}), **({} if ready else {"off": True}), **({"tell": tell} if tell else {}),
+        **({"says": says} if says else {}),
     }
     return [value, label, more] if more else [value, label]
 

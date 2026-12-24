@@ -1878,6 +1878,7 @@ async function checkArtwork(display) {
   assert.equal(await timer.count(), 0)
   await checkLatePosters(display)
   await checkYard(display)
+  await checkCover(display)
   await checkCuratedSummary(display)
   assert.equal((await send('audit')).commands, 0)
   assert.deepEqual(faults, [])
@@ -1922,6 +1923,37 @@ async function checkLatePosters({ page, id, home, origin }) {
   await drawn([false, false, true, true])
   await page.unroute('**/assets/art/*', answer)
   await setPanelTime(page, null)
+}
+
+// A room's speaker shows the cover of what it plays, on its tile and in its sheet, from one request.
+async function checkCover({ page, id, home, origin, requests }) {
+  const reads = () => requests.filter(url => url.startsWith(origin + '/assets/art/')).length
+  const before = reads()
+  await id('nav-cloffice').tap()
+  const tile = page.locator('.device-tile').filter({ has: id('entry-jukebox') })
+  const cover = tile.locator('img.art')
+  await cover.waitFor()
+  await cover.evaluate(img => img.decode())
+  const src = await cover.getAttribute('src')
+  assert.ok(src.startsWith('blob:' + origin + '/'))
+  const [picture, symbol] = await cover.evaluate(img => [img, img.closest('.symbol')].map(el => {
+    const { x, y, width, height } = el.getBoundingClientRect()
+    return [x, y, width, height].map(Math.round)
+  }))
+  assert.deepEqual(picture, symbol, 'the cover fills the round sign of the tile')
+  assert.match(await tile.innerText(), /Paper Sails · Test Artist/)
+  await id('entry-jukebox').tap()
+  const large = page.locator('.sleeve img.art')
+  await large.waitFor()
+  assert.equal(await large.getAttribute('src'), src)
+  const box = await large.boundingBox()
+  assert.ok(box.width === box.height && box.width >= 200, JSON.stringify(box))
+  assert.equal(reads(), before + 1, 'one picture, one request')
+  await id('back').tap()
+  await id('device-detail').waitFor({ state: 'hidden' })
+  await page.locator('[data-testid="panel-room"]').getByRole('button', { name: 'Close room', exact: true }).tap()
+  await home()
+  assert.equal(reads(), before + 1, "Home's pictures were kept")
 }
 
 // Reuse the artwork session so the initial Home request budget is exercised first.

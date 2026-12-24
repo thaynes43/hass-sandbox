@@ -176,18 +176,21 @@
 {/snippet}
 
 {#snippet caption()}
-  <!-- A narrow speaker's note takes the place of its title: below it, the tile would grow and push the others down. -->
-  {@const brief = entry.kind === 'media_player'}
+  <!-- A note lies over the words, which keep their room: below them, a low tile would grow and push the others down.
+       Of a lock or a door both are said. -->
+  {@const both = !shade && /^(lock|cover)$/.test(entry.kind)}
+  {@const over = import.meta.env.VITE_PANEL_CONTROLS === '1' && !activation && !both && draft === null && note}
   <span class="caption">
-    <span class="name">{entry.label}</span>
-    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && activation}
-      <span class="value" role="status">{activation.pending ? 'Activating…' : activation.note || (entry.state === 'unknown' ? 'Ready' : status)}</span>
-    {:else if !note || !brief || draft !== null}
-      <span class="value" class:clamp2={playing}>{status}</span>
-    {/if}
-    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !activation && note && !(brief && draft !== null)}
-      <span class="action-note" class:clamp2={brief} role="status">{note}</span>
-    {/if}
+    <span class:under={over}>
+      <span class="name">{entry.label}</span>
+      {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && activation}
+        <span class="value" role="status">{activation.pending ? 'Activating…' : activation.note || (entry.state === 'unknown' ? 'Ready' : status)}</span>
+      {:else}
+        <span class="value" class:clamp2={playing}>{status}</span>
+      {/if}
+      {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && both && note}<span class="action-note" role="status">{note}</span>{/if}
+    </span>
+    {#if over}<span><span class="name">{entry.label}</span><span class="action-note clamp2" role="status">{over}</span></span>{/if}
   </span>
 {/snippet}
 
@@ -287,7 +290,10 @@
   .symbol :global(.art) { position: absolute; inset: 0; height: 100%; border-radius: 50%; }
   .symbol .filled { fill: currentColor; fill-rule: evenodd; stroke: none; }
   .active .symbol { color: var(--device-accent); background: color-mix(in srgb, var(--device-accent) 14%, transparent); }
-  .caption { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: clamp(0px, calc((var(--snap-step) - 62px) * .1), 4px); }
+  .caption { display: grid; flex: 1; align-items: center; min-width: 0; }
+  .caption > span { display: flex; flex-direction: column; grid-area: 1 / 1; min-width: 0; gap: clamp(0px, calc((var(--snap-step) - 62px) * .1), 4px); }
+  .under { visibility: hidden; }
+  .under + span .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .name { color: var(--ink); font: 500 var(--name)/1.15 var(--font); overflow-wrap: anywhere; }
   .value { color: var(--muted); font: 400 var(--value)/1.15 var(--font); overflow-wrap: anywhere; }
   .active .value { color: var(--device-accent); }

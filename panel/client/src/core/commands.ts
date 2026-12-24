@@ -85,12 +85,14 @@ export class CommandDesk {
     const epoch = this.#host.epoch()
     if (epoch === null) return null
     const grants = this.#host.grants()
+    const [item] = actionId.split('.')
     for (const entry of this.#pending.values()) {
       if (entry.actionId === actionId) return null
-      if (grants && entry.actionId.split('.')[0] === actionId.split('.')[0] &&
+      if (grants && entry.actionId.split('.')[0] === item &&
           !stops(grantedOperation ?? '', entry.actionId)) return null
     }
-    if (this.#feedback?.actionId === actionId || this.#activated === actionId) this.clear()
+    // What became of the last command to a device is no word on the new one.
+    if ([this.#feedback?.actionId, this.#activated].some(id => id?.split('.')[0] === item)) this.clear()
     const requestId = this.#host.newRequestId()
     // One deadline from dispatch. Allow 5s for service acceptance, then
     // 30s/25s/10s/3s for observation and 2s for delivery. ACK never restarts it.

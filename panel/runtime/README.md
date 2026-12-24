@@ -110,7 +110,8 @@ work at any height, and a shade that is up may come down first. The tile then
 says "Coming down to tilt…" until the shade reports another place.
 
 The gateway describes these keys itself, in `details.keys`: their words, order,
-drawings, arguments and what can be pressed now. A display draws the list and
+drawings, arguments, what can be pressed now and, where it matters, a second
+line that says what a press will do. A display draws the list and
 sends a pressed key back. A `key_` command is admitted only while the list offers
 exactly that key with those arguments, so a new key needs no new client code.
 A source, an effect and a fan's mode are names from the device's own list. The
@@ -118,6 +119,15 @@ key sends the place in that list and a mark of the name, and the gateway puts th
 name in as the call goes out. A list that changed in between is refused. Most
 lights never report their effect, so there "confirmed" means that Home Assistant
 accepted the call.
+
+Home's Music sheet draws the same kind of rows, under its own switch: source,
+shuffle, repeat, and Group, the other speakers that play along. A speaker joins
+the one that leads the other's group, never a member. If music plays there and
+not here, this speaker goes to it; otherwise the other one comes, and Music
+Assistant takes it out of its old group first, as after the original's dialog.
+Its key says so beforehand: "Stops its own music", "Leaves its group", "Ends its
+group". A speaker leaves by the same key. The one that leads stays, and pressed
+there, this one leaves. "Others" stands for members without a card.
 
 A command exists only while the device reports that it supports it, and only
 inside the range it reports. Locks, garage doors, thermostats, scenes, switches

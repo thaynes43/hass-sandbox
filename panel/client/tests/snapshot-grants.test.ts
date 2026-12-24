@@ -146,6 +146,18 @@ test('command code that loads late acts on the grants already here, once for eve
   assert.equal(commands().length, 1)
 })
 
+test('a new command to a device ends the word on its last one, and leaves that of another device', () => {
+  const { net, session, state } = boot()
+  const [set, level] = GRANTS, other = OTHER + '.set'
+  net.last.push(frame(1, { grants: [set, level, other], model: { [KEY]: LIGHT, [OTHER]: LIGHT } }))
+  net.last.push({ v: 1, type: 'result', requestId: session.sendGranted(set, { on: false }), status: 'rejected' })
+  assert.equal(state().feedback?.actionId, set)
+  assert.notEqual(session.sendGranted(other, { on: false }), null)
+  assert.equal(state().feedback?.actionId, set)
+  assert.notEqual(session.sendGranted(level, { percent: 40 }), null)
+  assert.equal(state().feedback, null)
+})
+
 test('command code that loads late withdraws a grant it does not accept before it can be used', async () => {
   const { net, commands, state, equip } = bootHome()
   net.last.push(frame(1, { model: { [KEY]: { ...LIGHT, kind: 'switch' } } }))

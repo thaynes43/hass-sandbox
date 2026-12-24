@@ -51,6 +51,12 @@ test('a row where several can be on says it of each, and what was asked does not
   assert.deepEqual(keys([group], { group: 'b2' }).buttons, [study, porch.replace('false | false | false', 'false | true | false'), attic])
 })
 
+test('a second line says what the press will do, and belongs to the name of the key', () => {
+  const { html } = keys([{ op: 'group', name: 'Group', now: null, all: [['a1', 'Study', { on: false, says: 'Stops its own <music>' }], ['b2', 'Porch', { on: false }]] }])
+  assert.match(html, /Study<span[^>]*>Stops its own &lt;music><\/span>\s*<\/button>/)
+  assert.equal(html.match(/&lt;music/g)?.length, 1)
+})
+
 test('a row is named for a screen reader with its device, and shows its own name only when it has one', () => {
   assert.match(keys([PRESET]).html, /role="group" aria-label="Preset of Hall"[\s\S]*<span[^>]*>Preset<\/span>/)
   const { html } = keys([{ all: [['louder', 'Louder']] }])

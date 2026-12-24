@@ -77,8 +77,37 @@ async function check({ page, id, detail, keys, exchange, quiet, touch, places, t
     await quiet()
   }
   assert.match(await tile.innerText(), /Synthetic Song With a Rather Long Name · Nobody/, 'and then the title is back')
+  await quiet([says('speaker', { is_volume_muted: false }, 'playing')])
+  // Another key of the same speaker works: the old note is no word on it, and the new title shows at once.
+  await changed(`entry-${keys.speaker}-key_mute`, says('speaker', { is_volume_muted: true }), ['key_mute', { on: true }], tile)
+  await page.clock.runFor(300)
+  await tap(key('key_next'), { command: ['key_next', {}], call: ['media_next_track', null], then: says('speaker', { media_title: 'Third' }) })
+  assert.match(await tile.innerText(), /Third · Nobody/)
+  assert.doesNotMatch(await tile.innerText(), /Changed meanwhile/)
   await tile.evaluate((el, style) => { el.style.cssText = style }, style)
   await quiet([says('speaker', { is_volume_muted: false })])
+
+  // The same for a light, a fan and a shade: one that does not do it says so, and the tile keeps its height.
+  // The TV reports meanwhile, as something always does in a room: without any news the connection would count as lost.
+  const second = async at => {
+    await page.clock.runFor(1000)
+    await quiet([says('tv', { volume_level: at % 2 ? 0.29 : 0.28 })])
+  }
+  for (const [device, part] of [['lamp', '-power'], ['fan', '-power'], ['shade', '-shade_open']]) {
+    const small = page.locator('.device-tile').filter({ has: id('entry-' + keys[device]) })
+    await small.evaluate(el => { el.style.cssText += '; align-self: start; width: 230px; --snap-step: 58px; --span: 1' })
+    await second(0)
+    const [calm, height, name] = [await places(), (await small.boundingBox()).height, await small.locator('.name').innerText()]
+    await id(`entry-${keys[device]}${part}`).tap()
+    assert.equal((await exchange()).calls.length, 1)
+    for (let at = 1; at < 12 && !await small.getByRole('status').count(); at++) await second(at)
+    assert.match(await small.getByRole('status').innerText(), /^No confirmation$/)
+    assert.equal(await small.innerText().then(text => text.split(name).length - 1), 1, 'its name is there once')
+    assert.deepEqual([await places(), (await small.boundingBox()).height], [calm, height], device + ' keeps its height')
+    for (let at = 0; at < 6; at++) await second(at)
+    assert.equal(await small.getByRole('status').count(), 0)
+    await small.evaluate(el => { el.style.cssText = '' })
+  }
 
   await open('speaker')
   await tap(id('key_shuffle'), { command: ['key_shuffle', { on: true }], call: ['shuffle_set', { shuffle: true }], then: says('speaker', { shuffle: true }) })
@@ -164,7 +193,6 @@ async function main() {
   const browser = await chromium.launch({ args: ['--disable-background-networking', '--mute-audio'] })
   try {
     for (const [width, height] of [[1920, 1080], [1280, 720]]) await stage(browser, bundle, { width, height }, check)
-    console.log('Every choice sent the name the device gave itself, and the speaker was played from its tile.')
   } finally { await browser.close() }
 }
 module.exports = { main }

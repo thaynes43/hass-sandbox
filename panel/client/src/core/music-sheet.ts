@@ -102,8 +102,12 @@ type Request = (name: string, epoch: number, body: Record<string, unknown>) => P
 /** Whether the reading now shows what was asked. An acknowledgement alone never does. */
 function seen(op: Operation, before: Player, now: Player, wanted?: number, choice?: Choice) {
   // A choice is where its row is now. A key that is on or off asks for the other once it was heard.
-  if (choice) return !!now.keys?.some(row => (row.op === choice.op && row.now === choice.value) || row.all.some(([value, , more]) =>
-    value === choice.value && (row.op ?? value) === choice.op && more?.on !== undefined && JSON.stringify(more.with) !== JSON.stringify(choice.args)))
+  // One that left the list is off, too.
+  if (choice) return !!now.keys?.some(row => {
+    const key = row.all.find(([value]) => value === choice.value && (row.op ?? value) === choice.op)?.[2]
+    return row.op === choice.op && (row.now === choice.value || (!key && choice.args?.on === false)) ||
+      key?.on !== undefined && JSON.stringify(key.with) !== JSON.stringify(choice.args)
+  })
   if (op === 'volume') return now.percent === wanted
   if (op === 'next' || op === 'previous') return now.revision !== before.revision
   return now.state !== 'unavailable' && !now.actions.includes(op)

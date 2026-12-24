@@ -870,6 +870,63 @@ async function speaker(wall) {
   }
 }
 
+// What it plays from, shuffle, repeat and who plays along, in the words of the gateway. The second line of a
+// speaker says what a press does to its own music.
+async function musicChoices(wall, first, other) {
+  const { id, page } = wall
+  const item = letter => 'item_' + letter.repeat(24)
+  let on = false
+  let revision = 1
+  let shuffle = false
+  const speaker = () => ({ ...first, revision: String(revision).repeat(32), keys: [
+    { op: 'key_source', name: 'Source', now: 'TV', all: ['TV', 'Line-in', 'Queue'].map((name, at) => [name, name, { with: { at, mark: 7 } }]) },
+    { all: [['key_shuffle', 'Shuffle', { with: { on: !shuffle }, on: shuffle }], ['key_repeat', 'Repeat', { with: { at: 1 }, on: false }]] },
+    { op: 'key_group', name: 'Group', now: null, all: [
+      [item('d'), 'Living room', { with: { at: 1, on: !on }, on, ...(!on && { says: 'Stops its own music' }) }],
+      [item('e'), 'Study', { with: { at: 2, on: true }, on: false, says: 'Leaves its group' }],
+      [item('f'), 'Porch', { with: { at: 3, on: false }, on: true }],
+      ['others', 'Others', { with: { at: 10, on: false }, on: true, off: true, says: 'Not on this list' }],
+    ] },
+  ] })
+  const detail = id('detail')
+  await checkCard(wall, 'music', 'music', body => {
+    if (body.op === 'read') return { launcher: musicRoot, players: [speaker(), other] }
+    revision++
+    if (body.op === 'key_group') on = body.args.on
+    if (body.op === 'key_shuffle') shuffle = body.args.on
+    return { sent: true }
+  }, async calls => {
+    const group = detail.getByRole('group', { name: 'Group of Kitchen' }).getByRole('button')
+    await group.first().waitFor()
+    const keys = await detail.locator('.rows button').evaluateAll(all => all.map(key => {
+      const { width, height } = key.getBoundingClientRect()
+      return [key.textContent.trim(), width >= 48 && height >= 48 && key.scrollWidth <= key.clientWidth, key.scrollHeight <= key.clientHeight]
+    }))
+    assert.equal(keys.length, 9)
+    assert.deepEqual(keys.filter(([, wide, high]) => !wide || !high), [], 'full touch targets, with whole words')
+    assert.deepEqual((await group.allInnerTexts()).map(text => text.split('\n').map(line => line.trim())),
+      [['Living room', 'Stops its own music'], ['Study', 'Leaves its group'], ['Porch'], ['Others', 'Not on this list']])
+    assert.deepEqual(await group.evaluateAll(all => all.map(key => [key.getAttribute('aria-pressed'), key.disabled])),
+      [['false', false], ['false', false], ['true', false], ['true', true]])
+    const places = () => detail.locator('button, .slide').evaluateAll(all => all.map(el => {
+      const { x, y, width, height } = el.getBoundingClientRect()
+      return [x, y, width, height].map(Math.round)
+    }))
+    const before = await places()
+    await group.first().tap()
+    await detail.locator(`[data-testid="key_group-${item('d')}"][aria-pressed="true"][aria-busy="false"]`).waitFor()
+    assert.deepEqual(await places(), before, 'nothing moves, also when the second line of a key goes')
+    await id('key_shuffle').tap()
+    await detail.locator('[data-testid="key_shuffle"][aria-pressed="true"][aria-busy="false"]').waitFor()
+    await group.first().tap()
+    await detail.locator(`[data-testid="key_group-${item('d')}"][aria-pressed="false"][aria-busy="false"]`).waitFor()
+    assert.equal(await id('music-note').innerText(), '')
+    assert.deepEqual(calls().filter(body => body.op !== 'read').map(({ op, args }) => [op, args]),
+      [['key_group', { at: 1, on: true }], ['key_shuffle', { on: true }], ['key_group', { at: 1, on: false }]], 'one tap, one command')
+    assert.equal(page.frames().length, 1)
+  })
+}
+
 async function music(wall) {
   const { id, page } = wall
   const model = wall.observed.current().model
@@ -959,6 +1016,7 @@ async function music(wall) {
     assert.deepEqual(await places(), before, 'the answer moves nothing the second time')
     assert.deepEqual(calls().filter(body => body.op !== 'read'), [])
   })
+  await musicChoices(wall, first, other)
   // An answer nobody can read ends the sheet. What waited for it goes, instead of staying grey for good.
   await checkCard(wall, 'music', 'music', () => ({ players: 'none' }), async calls => {
     await detail.locator('[aria-label="Speakers"]:not([inert])').waitFor()

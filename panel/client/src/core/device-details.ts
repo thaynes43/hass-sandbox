@@ -35,6 +35,9 @@ export function deviceReadings({ raw }: Entry) {
   }
 }
 
+/** A light that does not answer keeps its color and warmth controls, grey, so that nothing moves in its sheet. */
+const last = new Map<string, Record<string, unknown>>()
+
 /**
  * The controls a device reports beyond its tile. The gateway sends `details` only for what the
  * device supports, and a grant only for a control display. Without both there is no control.
@@ -42,6 +45,8 @@ export function deviceReadings({ raw }: Entry) {
 export function deviceDetails(controls: DeviceControls | undefined, entry: Entry) {
   const found = isModel(entry.raw?.details) ? entry.raw.details : {}
   const available = entry.state !== null && entry.state !== 'unavailable'
+  if (available) last.set(entry.key, found)
+  const paints = last.get(entry.key) ?? {}
   const handle = (op: string, reported: unknown, valid = true): Handle | undefined =>
     reported === undefined ? undefined : controls?.handle(entry, op, available && valid)
   // -1 stands for a reading the device does not give, so any choice is a change. So is any
@@ -59,7 +64,7 @@ export function deviceDetails(controls: DeviceControls | undefined, entry: Entry
     return value === null ? undefined : level(handle(op, value, valid), value, percent => ({ percent }), op === 'position' && moving)
   }
 
-  const range = isModel(found.warmth) ? found.warmth : {}
+  const range = isModel(paints.warmth) ? paints.warmth : {}
   const min = whole(range.min, 2000, 7000)
   const max = whole(range.max, 2000, 7000)
   const shown = whole(range.value, 1000, 20000)
@@ -67,7 +72,7 @@ export function deviceDetails(controls: DeviceControls | undefined, entry: Entry
     : level(handle('warmth', range), shown === null ? -1 : Math.round((shown - 2000) / 50), step => ({ step }))
   const warmth = warm && { ...warm, min: Math.ceil((Number(min) - 2000) / 50), max: Math.floor((Number(max) - 2000) / 50) }
 
-  const color = isModel(found.color) ? found.color : undefined
+  const color = isModel(paints.color) ? paints.color : undefined
   const hue = whole(color?.hue, 0, 360)
   const saturation = whole(color?.saturation, 0, 100)
   const paint = handle('color', color)
@@ -76,7 +81,7 @@ export function deviceDetails(controls: DeviceControls | undefined, entry: Entry
     warmth,
     color: level(paint, hue === null ? -1 : Math.round(hue / 5) % 72 * WHEEL + (saturation ?? 100), shadeOf),
     favorite: ({ hue, saturation }: Shade) => press(paint, { hue, saturation }),
-    tint: tintOf(hue, saturation),
+    tint: available ? tintOf(hue, saturation) : null,
     position: percent('position'),
     tilt: percent('tilt', tilts),
     tilts,

@@ -68,6 +68,20 @@ test('a place on the wheel is a color and how strong it is, and favorites are fi
   for (const { hue, saturation } of FAVORITES) assert.ok(hue >= 0 && hue < 72 && saturation % 20 === 0)
 })
 
+test('a light that does not answer keeps its color and warmth controls in place, and none can be used', () => {
+  const details = { warmth: { min: 2000, max: 6500, value: 2700 }, color: { hue: 120, saturation: 60 } }
+  const before = open('light', 'on', details, ['warmth', 'color']).more
+  const gone = open('light', 'unavailable', {}, ['warmth', 'color'])
+  assert.deepEqual([gone.more.warmth?.value, gone.more.color?.value], [before.warmth?.value, before.color?.value])
+  assert.deepEqual([gone.more.warmth?.enabled, gone.more.color?.enabled, gone.more.tint], [false, false, null])
+  gone.more.color?.invoke(5 * WHEEL + 100)
+  gone.more.favorite(FAVORITES[1])?.invoke()
+  assert.deepEqual(gone.calls, [])
+  // It answers again, without colors: they are gone.
+  const plain = open('light', 'on', {}, ['warmth', 'color'])
+  assert.deepEqual([plain.more.warmth, plain.more.color], [undefined, undefined])
+})
+
 test('shades and speakers send whole bounded values, and nothing while unavailable', () => {
   const shade = open('cover', 'open', { position: 40, tilt: 100 }, ['position', 'tilt'])
   shade.more.position?.invoke(75)

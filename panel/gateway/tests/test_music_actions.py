@@ -184,6 +184,13 @@ def members(ctx: Context, at: int) -> dict[str, str]:
     return {label: ("on" if more["on"] else "alone") + (" waits" if "off" in more else "") for _, label, more in row["all"]}
 
 
+def says(ctx: Context, at: int, other: int) -> str:
+    """The second line of the key for the other speaker: what a press will do."""
+    name = reading(ctx, other)["label"]
+    row = next(line for line in reading(ctx, at)["keys"] if line.get("op") == "key_group")
+    return str(next(more.get("says", "") for _, label, more in row["all"] if label == name))
+
+
 def press(ctx: Context, at: int, other: int) -> None:
     found = reading(ctx, at)
     label = reading(ctx, other)["label"]
@@ -200,47 +207,66 @@ def test_a_speaker_shows_the_others_and_never_their_entities() -> None:
     assert not ctx.calls
 
 
-@pytest.mark.parametrize(("states", "groups", "at", "other", "service", "target", "joins"), [
-    ("playing idle idle", (), 0, 1, "join", 0, 1),        # the other one comes along
-    ("playing playing idle", (), 0, 1, "join", 0, 1),
-    ("idle idle idle", (), 1, 0, "join", 1, 0),
-    ("playing off idle", (), 0, 1, "join", 0, 1),         # one that is off wakes up
-    ("idle playing idle", (), 0, 1, "join", 1, 0),        # the music plays there, so this one goes there
-    ("idle playing playing", ((2, 1),), 0, 1, "join", 2, 0),  # and there it joins the one that leads
-    ("idle idle idle", ((2, 1),), 0, 1, "join", 2, 0),    # a silent one goes to a silent group
-    ("playing playing idle", ((1, 0),), 0, 2, "join", 1, 2),  # a member brings another to the one that leads
-    ("playing playing idle", ((0, 1),), 0, 1, "unjoin", 1, None),
-    ("playing playing playing", ((2, 0, 1),), 0, 1, "unjoin", 1, None),
-    ("playing playing idle", ((1, 0),), 0, 1, "unjoin", 0, None),  # the one that leads keeps its music: this one leaves
+@pytest.mark.parametrize(("states", "groups", "at", "other", "service", "target", "joins", "word"), [
+    ("playing idle idle", (), 0, 1, "join", 0, 1, ""),        # the other one comes along
+    ("playing off idle", (), 0, 1, "join", 0, 1, ""),         # one that is off wakes up
+    ("idle idle idle", (), 1, 0, "join", 1, 0, ""),
+    ("playing playing idle", (), 0, 1, "join", 0, 1, "Stops its own music"),
+    ("idle playing idle", (), 0, 1, "join", 1, 0, "Its music plays here"),  # this one goes to the music
+    ("idle playing playing", ((2, 1),), 0, 1, "join", 2, 0, "Its music plays here"),  # and joins the one that leads
+    ("idle idle idle", ((2, 1),), 0, 1, "join", 2, 0, "Joins its group"),
+    ("playing playing idle", ((1, 0),), 0, 2, "join", 1, 2, ""),  # a member brings another to the one that leads
+    # Music Assistant takes it out of its old group first, as after the original's dialog.
+    ("playing playing playing", ((2, 1),), 0, 1, "join", 0, 1, "Leaves its group"),
+    ("playing playing playing", ((1, 2),), 0, 1, "join", 0, 1, "Ends its group"),
+    ("playing playing idle", ((0, 1),), 0, 1, "unjoin", 1, None, ""),
+    ("playing playing playing", ((2, 0, 1),), 0, 1, "unjoin", 1, None, ""),
+    ("playing playing idle", ((1, 0),), 0, 1, "unjoin", 0, None, "Its music stops here"),  # this one leaves, not the one that leads
 ])
-def test_grouping_never_tears_a_group_and_shares_what_plays(
-    states: str, groups: tuple[tuple[int, ...], ...], at: int, other: int, service: str, target: int, joins: int | None,
+def test_grouping_goes_to_the_one_that_leads_and_says_beforehand_what_it_does(
+    states: str, groups: tuple[tuple[int, ...], ...], at: int, other: int, service: str, target: int, joins: int | None, word: str,
 ) -> None:
     ctx = house(states, *groups)
+    assert says(ctx, at, other) == word
     press(ctx, at, other)
     data = {} if joins is None else {"group_members": [HOUSE[joins]]}
     assert ctx.calls == [("media_player", service, HOUSE[target], data)]
 
 
-def test_what_would_tear_another_group_waits() -> None:
-    ctx = house("playing playing playing", (1, 2))
-    assert set(members(ctx, 0).values()) == {"alone waits"}
-    # The one that leads is not on this display.
+def test_what_a_key_said_is_what_it_does_or_it_is_refused() -> None:
+    ctx = house("playing idle idle")
+    found = reading(ctx, 0)
+    row = next(line for line in found["keys"] if line.get("op") == "key_group")
+    ctx.states[HOUSE[1]] = "playing"  # now it would lose its own music, and the key did not say so
+    with pytest.raises(ValueError, match="^conflict$"):
+        ctx.send(op="key_group", player=found["id"], revision=found["revision"], args=row["all"][0][2]["with"])
+    assert not ctx.calls
+
+
+@pytest.mark.parametrize("leads", [True, False])
+def test_a_group_with_a_speaker_that_has_no_card_can_be_left_but_not_led_from_here(leads: bool) -> None:
+    ctx = house()
+    ctx.attributes[HOUSE[0]]["group_members"] = [NEAR, HOUSE[0]] if leads else [HOUSE[0], NEAR]
+    found = reading(ctx, 0)
+    row = next(line for line in found["keys"] if line.get("op") == "key_group")
+    *cards, others = row["all"]
+    assert NEAR not in json.dumps(found) and others[:2] == ["others", "Others"]
+    # Its own leader is out of reach, so nobody can be brought along. It can leave.
+    assert [("off" in more, more["on"]) for _, _, more in [*cards, others]] == [(leads, False), (leads, False), (not leads, True)]
+    body = {"op": "key_group", "player": found["id"], "revision": found["revision"], "args": others[2]["with"]}
+    if leads:
+        assert ctx.send(**body) == {"sent": True}
+        assert ctx.calls == [("media_player", "unjoin", HOUSE[0], {})]
+    else:
+        with pytest.raises(ValueError, match="^rejected$"):
+            ctx.send(**body)
+        assert not ctx.calls
+
+
+def test_a_leader_that_this_card_cannot_reach_makes_the_others_wait() -> None:
     ctx = house("playing playing idle", (1, 0))
     ctx.entities = frozenset({HOUSE[0], HOUSE[2]})
     assert members(ctx, 0) == {reading(ctx, 2)["label"]: "alone waits"}
-    # Or it is none of the card's speakers.
-    ctx = house()
-    ctx.entities |= {NEAR}
-    ctx.attributes[HOUSE[0]]["group_members"] = [NEAR, HOUSE[0]]
-    assert set(members(ctx, 0).values()) == {"alone waits"}
-    for at in (0, 1):
-        ctx = house("playing playing playing", (1, 2))
-        found = reading(ctx, 0)
-        waiting = next(line for line in found["keys"] if line.get("op") == "key_group")["all"][at][2]["with"]
-        with pytest.raises(ValueError, match="^rejected$"):
-            ctx.send(op="key_group", player=found["id"], revision=found["revision"], args=waiting)
-        assert not ctx.calls
 
 
 def test_only_speakers_that_can_group_and_answer_are_in_the_row() -> None:

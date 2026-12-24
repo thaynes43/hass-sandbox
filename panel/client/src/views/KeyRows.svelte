@@ -38,7 +38,7 @@
           aria-pressed={on} aria-busy={wanted === value} disabled={more?.off}
           onpointerdown={event => press(event, act)} onpointermove={move} onpointercancel={cancel} onblur={cancel}
           onkeydown={event => keyPress(event, act)} onclick={event => invoke(event, act)}>
-          {#if more?.draw}<Icon path={more.draw} />{/if}{label}
+          {#if more?.draw}<Icon path={more.draw} />{/if}{label}{#if more?.says}<span>{more.says}</span>{/if}
         </button>
       {/each}
     </div>
@@ -78,5 +78,6 @@
   button:not(.tint) { background: var(--high); }
   button[aria-busy='true'] { background: color-mix(in oklab, var(--selected) 55%, var(--high)); color: var(--ink); }
   button:disabled { opacity: .5; }
+  div > button > span { display: block; font: 400 15px/1.2 var(--font); }
   button:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
 </style>
