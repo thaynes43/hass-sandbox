@@ -83,7 +83,7 @@
   .help { min-height: 52px; padding-inline: 14px; color: var(--muted); font: var(--detail); }
   .help:active { color: var(--primary); }
   .why { display: flex; align-items: center; gap: 18px; padding: 4px 1.05vw 12px; font: var(--detail); }
-  .why p { flex: 1; }
+  .why p { flex: 1; text-wrap: balance; }
   .lead { display: block; margin-bottom: 4px; font: var(--title); }
   .why .chip { padding-inline: 22px; }
   iframe { flex: 1; width: 100%; min-height: 0; border: 0; }
