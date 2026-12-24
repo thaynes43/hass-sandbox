@@ -217,6 +217,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
   #lastInboundAt = 0
   /** When the last heartbeat or snapshot was read, on the clock that nobody sets. */
   #heardAt = 0
+  #tells = false
   #downSince: number | null
   #failedAttempts = 0
 
@@ -248,7 +249,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
     this.#store = writable(initialState(this.connectionState()))
     this.state = this.#store
     // The gateway knows when it sent that frame, so it can tell whether a door or lock command was held up on its way.
-    attachCommandSender?.((message) => this.#send(/(lock|_door)$/.test(message.actionId) ?
+    attachCommandSender?.((message) => this.#send(this.#tells && /(lock|_door)$/.test(message.actionId) ?
       { ...message, heard: Math.round(performance.now() - this.#heardAt) } : message))
   }
 
@@ -526,6 +527,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
     this.recovering = !message.available
     this.#epochFloor = message.epoch
     this.epoch = message.epoch
+    this.#tells = !!message.heard
     this.#seq = 0
     this.#viewId = message.viewId
     this.#model = message.model

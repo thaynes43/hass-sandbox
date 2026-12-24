@@ -335,6 +335,13 @@ async def test_a_figure_that_cannot_be_true_refuses(figure: object) -> None:
 
 
 @async_test
+async def test_the_gateway_says_that_it_takes_the_figure() -> None:
+    """The client sends it to no other: after a rollback an older gateway would refuse every door command with it."""
+    async with rig("open") as h:
+        assert of_type((await h.display(view="home")).drain(), "snapshot")[-1]["heard"] is True
+
+
+@async_test
 async def test_a_display_cannot_make_its_command_younger_than_the_gateway_knows() -> None:
     async with rig("open") as h:
         client = await h.display(view="home")

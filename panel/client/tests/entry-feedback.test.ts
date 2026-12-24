@@ -95,9 +95,7 @@ for (const [item, op, verb, moving, endpoint, opposite] of [
     assert.equal(failed.entry.state, endpoint)
     mock.timers.tick(DEFAULT_TIMINGS.feedbackMs)
     assert.equal(tile().feedback, undefined)
-    const [{ heard, ...command }, ...more] = commands()
-    assert.deepEqual([command, ...more], [{ type: 'command', requestId: 'r2', epoch: 1, actionId: key + '.' + op, args: {} }])
-    assert.ok(Number.isInteger(heard) && Number(heard) >= 0)
+    assert.deepEqual(commands(), [{ type: 'command', requestId: 'r2', epoch: 1, actionId: key + '.' + op, args: {} }])
   })
 }
 

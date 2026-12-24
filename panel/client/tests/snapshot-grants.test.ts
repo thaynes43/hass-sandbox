@@ -467,7 +467,9 @@ test('a door or lock command says how long ago the last heartbeat or snapshot wa
     const session = new ConnectedPanelSession({ connect: net.connect, newRequestId: () => `r${++id}`, random: () => 1 })
     session.start()
     net.last.open()
-    net.last.push({ ...snapshot('r1', 'home', 1), model: { [KEY]: { label: 'Made up', kind, group, state, attributes: {} } }, grants: [`${KEY}.${op}`] })
+    const view = (requestId: string, epoch: number, extra: object) => net.last.push({ ...snapshot(requestId, 'home', epoch),
+      model: { [KEY]: { label: 'Made up', kind, group, state, attributes: {} } }, grants: [`${KEY}.${op}`], ...extra })
+    view('r1', 1, { heard: true })
     const heard = () => {
       now += 1200
       assert.ok(session.sendGranted(`${KEY}.${op}`, op === 'temperature' ? { step: 1 } : {}))
@@ -484,6 +486,15 @@ test('a door or lock command says how long ago the last heartbeat or snapshot wa
     assert.equal(heard(), entry ? 2700 : 'nothing', op + ' after a reading')
     net.last.push({ type: 'heartbeat', id: 'hb-1', available: true })
     assert.equal(heard(), entry ? 1200 : 'nothing', op + ' after a heartbeat')
+    // After a rollback the gateway may be older than this page, and refuse a command with a field it does not know.
+    for (const [index, extra] of [{}, { heard: 1 }].entries()) {
+      const { length } = net.sockets
+      net.last.drop()
+      while (net.sockets.length === length) mock.timers.tick(100)
+      net.last.open()
+      view(String(net.last.sent.at(-1)?.requestId), index + 2, extra)
+      assert.equal(heard(), 'nothing', op + ' to an older gateway')
+    }
     session.stop()
   }
 })

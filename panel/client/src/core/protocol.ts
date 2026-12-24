@@ -73,6 +73,8 @@ export interface SnapshotMessage {
   readonly grants?: readonly string[]
   /** The card actions this display may use on Home. The gateway checks each request again. */
   readonly cards?: readonly string[]
+  /** This gateway takes `heard` in a command. */
+  readonly heard?: true
 }
 export interface DiffMessage {
   type: 'diff'
@@ -155,6 +157,7 @@ export function parseServerMessage(text: string): ServerMessage | null {
           model: raw.model,
           schemaVersion: SCHEMA_VERSION,
           ...(grants === undefined ? {} : { grants }),
+          ...(raw.heard === true ? { heard: true } : {}),
           ...(Array.isArray(cards) && cards.length < 33 && cards.every(name => typeof name === 'string' && /^[a-z]{1,16}$/.test(name)) ? { cards } : {}),
         }
       }

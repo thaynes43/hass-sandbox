@@ -201,6 +201,7 @@ def snapshot(
     }
     if grants is not None:
         message["grants"] = list(grants)
+        message["heard"] = True  # A door or lock command may carry it. After a rollback, an older gateway would refuse it.
     if cards:
         message["cards"] = list(cards)
     return message
