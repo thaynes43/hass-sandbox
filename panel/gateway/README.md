@@ -576,7 +576,9 @@ returning data and sends responses with `Cache-Control: no-store`.
   answers "Deleted." only when a second read finds nothing left. Home Assistant names no
   rule for a series with a second line beside it, such as left-out dates. There most
   dates are alike and lie where their own IDs say, and the first of them ends the
-  series. Changing such a series needs a new repeat rule and "This and later". Google's
+  series. Up to six alike within 300 days are deleted one by one instead: they can be
+  all that is left of a series that has ended, and ending it there would bring back the
+  dates between. Changing such a series needs a new repeat rule and "This and later". Google's
   library ends a series 24 hours before the chosen date. On the day after the clock goes
   forward that would take the day before too, so the chosen date is deleted on its own
   and the series ends at the next one.
@@ -597,7 +599,9 @@ returning data and sends responses with `Cache-Control: no-store`.
   `"open": true`, and a display that sends the same event again adds `"again": true`.
   For its first 16 minutes a gateway that knows nothing of that event only looks for it.
   A deletion that was not seen can be sent again at once, which does no harm.
-- **An error from Home Assistant** is answered in words and nothing is remembered. Only `unknown_error`, or an error without a code, counts as no answer,
+- **An error from Home Assistant** is answered in words. The gateway remembers that the
+  event never went out, so the next tap sends it, also next to one that is still awaited
+  in another calendar. Only `unknown_error`, or an error without a code, counts as no answer,
   because it can follow a finished write.
 
 ## Room sensor history

@@ -588,14 +588,16 @@ async def _steps(ctx: CardContext, fetcher: CalendarFetcher, target: str, chosen
     ruled = [row for row in part if row.raw.get("rrule")]
     if not any(row.raw.get("rrule") for row in known):
         # No date has one when the series has a second line beside its rule, such as left-out dates. Then most
-        # dates are alike and lie where their own IDs say. A single one can be all that is left of a series that
-        # has ended. To end it there would bring back the dates before.
+        # dates are alike and lie where their own IDs say. A few can be all that is left of a series that has
+        # ended, changed in the same way. To end it there would bring back the dates before. So no more than can
+        # go alone do so, unless they are too far apart for all to be known, as in a yearly series.
         def kind(row: _Event) -> tuple[str, ...]:
             return row.fields["end"][10:16], *row.content[2:]
 
         still = [row for row in part if _ruled(row) == _point(row.raw["start"])[0]]
         usual = Counter(map(kind, still)).most_common(1)
-        ruled = [row for row in still if kind(row) == usual[0][0]] if usual and usual[0][1] > 1 else []
+        alike = [row for row in still if kind(row) == usual[0][0]]
+        ruled = alike if len(alike) > _MOST_ALONE or alike and alike[-1].day - chosen.day > _ONE * 300 else []
     alone = [row for row in part if row not in ruled]
     if ruled and _short_day_before(ruled[0]):
         # Google's library ends a series 24 hours before this date. Over the change to summer time that
@@ -731,6 +733,8 @@ class _Sent:
     arrived: Callable[[list[_Event]], bool]
     # An event that replaces another one is asked for again until the old one is gone.
     replaces: bool = False
+    # It never went out: the calendar did not answer before, or refused it.
+    unsent: bool = False
 
 
 async def _confirm(ctx: CardContext, fetcher: CalendarFetcher, change: _Sent, last: float) -> bool:
@@ -775,8 +779,13 @@ async def _add(
     def new(row: _Event) -> bool:
         return uid is None or row.raw.get("uid") != uid
 
-    saved = False
-    if (change := sent.get(key)) is None:
+    saved, change = False, sent.get(key)
+    if change is None or change.unsent:
+        # Only what this gateway knows nothing of may have gone out before it started.
+        again = again and change is None
+        unsent = _Sent(ctx.now, target, draft.window, lambda rows: False, unsent=True)
+        if not again:
+            sent[key] = unsent
         there = await _fetch(ctx, fetcher, target, draft.window)
         _settle(sent, target, there)
         if not again and any(new(row) and draft.already(row) for row in there):
@@ -797,7 +806,7 @@ async def _add(
                     **{name: draft.data[name] for name in _TEXT.values()},
                 }))
         except ValueError:
-            del sent[key]
+            sent[key] = unsent
             raise
     arrived = await _confirm(ctx, fetcher, change, last)
     if arrived and old is None:
