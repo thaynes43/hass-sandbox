@@ -1,8 +1,8 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
-  import type { Config, Field, Filter, Form } from '../core/photo-settings.ts'
-
-  type Value = string | number | boolean | undefined
+  import type { Value } from '../core/form-field.ts'
+  import type { Config, Filter, Form } from '../core/photo-settings.ts'
+  import FormField from './FormField.svelte'
 
   // One form for both pages: a filter, or the preferences when there is none. The gateway says which fields there
   // are, with their words and limits. Save asks the inputs themselves, so what a source does not have is not drawn.
@@ -56,39 +56,6 @@
   }
 </script>
 
-{#snippet entry(f: Field, now: Value, to: (value: string | number | boolean) => void)}
-  {#if f.kind === 'checkbox'}
-    <label class="row">
-      <input type="checkbox" checked={!!(now ?? f.none)} disabled={f.off} onchange={e => to(e.currentTarget.checked)} />
-      <span>{f.label}</span>
-    </label>
-  {:else}
-    {@const number = f.kind === 'number'}
-    {@const long = f.kind === 'date' && String(now ?? '').length > 10}
-    {@const read = (e: { currentTarget: globalThis.HTMLInputElement }) => to(number ? e.currentTarget.valueAsNumber : e.currentTarget.value)}
-    <label class:wide={f.wide}>
-      <span>{f.label}</span>
-      {#if f.choices}
-        <select value={now} onchange={e => to(e.currentTarget.value)}>
-          {#each f.choices as [option, name] (option)}<option value={option}>{name}</option>{/each}
-        </select>
-      {:else}
-        {@const from = f.from === 'albums' ? albums : f.from && aliases.map(([name]) => name)}
-        <!-- A number with a value of its own is read when it is done, or that would come back while somebody types. -->
-        <input type={long ? 'text' : f.kind ?? 'text'} value={now ?? f.none ?? ''} required={f.required} placeholder={f.example}
-          min={number ? 1 : undefined} max={f.max} step={number ? 1 : undefined} maxlength={f.length} list={from && `${id}-${f.key}`}
-          oninput={e => f.none || read(e)} onchange={e => f.none && read(e)} />
-        {#if from}{@render list(f.key, from)}{/if}
-        {#if long || f.hint}<small>{long ? words.zone : f.hint}</small>{/if}
-      {/if}
-    </label>
-  {/if}
-{/snippet}
-
-{#snippet list(key: string, from: readonly string[])}
-  <datalist id="{id}-{key}">{#each from as item (item)}<option value={item}></option>{/each}</datalist>
-{/snippet}
-
 {#snippet chips()}
   <div class="row chips">
     {#each chosen as name, index (index)}
@@ -117,7 +84,7 @@
           <button type="button" disabled={!added || chosen.includes(added)} onclick={() => add(added)}>Add</button>
         </div>
         {@render left(added, () => person = '')}
-        {@render list(f.key, free)}
+        <datalist id="{id}-people">{#each free as name (name)}<option value={name}></option>{/each}</datalist>
       </div>
     {:else if f.key === 'recurring_date_ranges'}
       {@const ranges = filter?.recurring_date_ranges ?? []}
@@ -146,7 +113,7 @@
         {:else}<small>{words.anyday}</small>{/each}
       </div>
     {:else if !f.with || value[f.with] !== false}
-      {@render entry(f, value[f.key], to => set(f.key, to, f.none))}
+      <FormField field={f} value={value[f.key]} from={f.from ? f.from === 'albums' ? albums : aliases.map(([name]) => name) : undefined} change={to => set(f.key, to, f.none)} />
     {/if}
   {/each}
 
@@ -174,11 +141,11 @@
         <fieldset>
           <legend>{name}</legend>
           <div class="places">
-            {#each places as f (f.key)}{@render entry(f, at[f.key as 'city'], to => {
+            {#each places as f (f.key)}<FormField field={f} value={at[f.key as 'city']} change={to => {
               const next = { ...at, [f.key]: String(to) }
               if (!String(to).trim()) delete next[f.key as 'city']
               rename(name, next)
-            })}{/each}
+            }} />{/each}
           </div>
           <div class="row ends">
             <small class="grow">{used ? words.used : words.needed}</small>
@@ -196,7 +163,7 @@
           <input id="{id}-alias" maxlength="128" value={place.name ?? ''} oninput={e => place = { ...place, name: e.currentTarget.value }} placeholder={words.example} aria-invalid={!!wrong} aria-describedby="{id}-help" />
         </label>
         <div class="places">
-          {#each places as f (f.key)}{@render entry(f, place[f.key], to => place = { ...place, [f.key]: String(to) })}{/each}
+          {#each places as f (f.key)}<FormField field={f} value={place[f.key]} change={to => place = { ...place, [f.key]: String(to) }} />{/each}
         </div>
         <div class="row ends">
           <small class="grow" id="{id}-help" role="status">{wrong || (aliases.length >= most.aliases ? words.full : words.both)}</small>

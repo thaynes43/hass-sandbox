@@ -245,7 +245,7 @@
   {#if asked && name}
     <div class="row left" role="alert">
       <p class="grow">Add or clear “{name}” first.</p>
-      <button type="button" onclick={clear}>Clear</button>
+      <button type="button" onclick={() => { ending(); clear() }}>Clear</button>
     </div>
   {/if}
 {/snippet}

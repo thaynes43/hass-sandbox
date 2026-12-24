@@ -77,7 +77,7 @@ const forms = {
       form: photoForm, people: ['Bea', 'Cy'], albums: [], fetched: { at: null, text: '' },
       config: {
         filters: [{ name: house.filter, selection: 'all_photos', rating: 4 }], num_photos: 10, update_interval_minutes: 60, download_quality: 'original',
-        location_aliases: {}, favorite_people: [], people_cutoff: 5, show_favorite_people_only: false,
+        location_aliases: { Cabin: { city: 'Example Town' }, Lake: { country: 'Example Land' } }, favorite_people: [], people_cutoff: 5, show_favorite_people_only: false,
       },
     }),
     fits: body => 'seconds' in body || body.revision === hex(house.changes.photos, 64),
@@ -546,7 +546,7 @@ async function run() {
     const city = sheet.getByRole('group', { name: 'Add a location alias', exact: true }).getByLabel('City', { exact: true })
     await favorite.selectOption('Bea')
     // The field is out of sight when somebody saves.
-    await city.scrollIntoViewIfNeeded()
+    await photos.id('photo-content').evaluate(form => { form.scrollTop = form.scrollHeight })
     await stops('Save changes', favorite, 'Bea')
     await key('Clear').tap()
     await city.fill('Example Town')

@@ -9,11 +9,12 @@ from typing import Any
 
 from panel_gateway.photo_config import MAX_ALIASES, MAX_METADATA
 
+_TIMED = "Saved time and time zone are preserved. Clear to choose a date."
 _SOURCES = [["all_photos", "All photos"], ["search", "Search"], ["album", "Album"]]
 
 
 def _number(key: str, label: str, most: int) -> dict[str, Any]:
-    return {"key": key, "label": label, "kind": "number", "max": most}
+    return {"key": key, "label": label, "kind": "number", "min": 1, "max": most}
 
 
 def _filter(*own: dict[str, Any], always: bool = False) -> list[dict[str, Any]]:
@@ -24,8 +25,8 @@ def _filter(*own: dict[str, Any], always: bool = False) -> list[dict[str, Any]]:
         *own,
         {"key": "people", "label": "People"},
         {"key": "location", "label": "Location", "wide": True, "from": "aliases", "example": "Location alias or Immich city name"},
-        {"key": "taken_after", "label": "Taken after", "kind": "date"},
-        {"key": "taken_before", "label": "Taken before", "kind": "date"},
+        {"key": "taken_after", "label": "Taken after", "kind": "date", "timed": _TIMED},
+        {"key": "taken_before", "label": "Taken before", "kind": "date", "timed": _TIMED},
         {"key": "recurring_date_ranges", "label": "On these days, every year"},
         {"key": "favorites_only", "label": "Favorited photos only", "kind": "checkbox", "none": False},
         {"key": "randomize", "label": "Randomize" + " (always on)" * always, "kind": "checkbox", "none": True, "off": always},
@@ -56,7 +57,6 @@ PHOTO_FORM: dict[str, Any] = {
     "most": {"aliases": MAX_ALIASES, "people": MAX_METADATA},
     "words": {
         "person": "Choose or type a person’s name",
-        "zone": "Saved time and time zone are preserved. Clear to choose a date.",
         "days": "Use MM-DD. Leave the end empty for a single day. Dates include both ends and can cross New Year.",
         "anyday": "Any day of the year can match.",
         "favorites": "Favorite people",

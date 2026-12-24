@@ -62,10 +62,10 @@ def test_the_limits_of_a_number_are_those_of_the_validator(page: str, key: str) 
             return _config({**CONFIG, key: value})
         return _filter({"name": "Trips", "selection": page, **OWN[page], key: value})
 
-    most = _fields(page)[key]["max"]
-    take(1)  # what the form itself puts as the least
+    least, most = (_fields(page)[key][end] for end in ("min", "max"))
+    take(least)
     take(most)
-    for beyond in (0, most + 1):
+    for beyond in (least - 1, most + 1):
         with pytest.raises(ValueError, match="integer"):
             take(beyond)
 

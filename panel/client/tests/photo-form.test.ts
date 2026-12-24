@@ -8,10 +8,16 @@ import type { Config, Filter, Form } from '../src/core/photo-settings.ts'
 
 // The gateway's own tests hold its form against what it accepts. Here the form and every name are made up.
 
-const source = readFileSync(new URL('../src/views/PhotoForm.svelte', import.meta.url), 'utf8')
-const { js } = compile(source, { filename: 'PhotoForm.svelte', generate: 'server' })
-const { default: PhotoForm } = await import('data:text/javascript,' + encodeURIComponent(js.code
-  .replaceAll(/from '(svelte[^']*)'/g, (_, name: string) => `from '${import.meta.resolve(name)}'`))) as { default: Component<Record<string, unknown>> }
+type View = Component<Record<string, unknown>>
+/** The server render of a view, as a module that a page of another view can import. */
+const view = (name: string, inside: Record<string, string> = {}) => 'data:text/javascript,' + encodeURIComponent(
+  compile(readFileSync(new URL(`../src/views/${name}.svelte`, import.meta.url), 'utf8'), { filename: `${name}.svelte`, generate: 'server' }).js.code
+    .replaceAll(/from '(svelte[^']*)'/g, (_, module: string) => `from '${import.meta.resolve(module)}'`)
+    .replaceAll(/from '\.\/(\w+)\.svelte'/g, (_, module: string) => `from '${inside[module]}'`)).replaceAll("'", '%27')
+const field = view('FormField')
+const { default: FormField } = await import(field) as { default: View }
+const { default: PhotoForm } = await import(view('PhotoForm', { FormField: field })) as { default: View }
+const plain = (html: string) => html.replaceAll(/<!--[^>]*-->/g, '')
 
 const FORM = {
   all_photos: [
@@ -21,15 +27,15 @@ const FORM = {
   ],
   search: [
     { key: 'selection', label: 'Out of', choices: [['all_photos', 'All of them'], ['search', 'Some']] },
-    { key: 'search_pool_size', label: 'How many', kind: 'number', max: 70, none: 25, with: 'randomize', hint: 'As many as this.' },
-    { key: 'taken_after', label: 'Since', kind: 'date' },
+    { key: 'search_pool_size', label: 'How many', kind: 'number', min: 2, max: 70, none: 25, with: 'randomize', hint: 'As many as this.' },
+    { key: 'taken_after', label: 'Since', kind: 'date', timed: 'A saved time.' },
     { key: 'recurring_date_ranges', label: 'Days' },
   ],
   album: [{ key: 'album_name', label: 'Album', wide: true, required: true, from: 'albums', example: 'Any album' }],
   preferences: [{ key: 'num_photos', label: 'At once', kind: 'number', max: 30, required: true }],
   places: [{ key: 'city', label: 'Town', length: 9 }],
   most: { aliases: 2, people: 2 },
-  words: { zone: 'A saved time.', anyday: 'Any day.', used: 'In use.', needed: 'One is needed.', full: 'No more places.', both: 'Two are needed.' },
+  words: { anyday: 'Any day.', used: 'In use.', needed: 'One is needed.', full: 'No more places.', both: 'Two are needed.' },
 } as unknown as Form
 
 const CONFIG: Config = {
@@ -37,10 +43,10 @@ const CONFIG: Config = {
   favorite_people: ['Ada'], location_aliases: { Cabin: { city: 'Harbor' } }, download_quality: 'original',
 }
 
-const draw = (filter?: Partial<Filter>, config: Partial<Config> = {}) => render(PhotoForm, { props: {
+const draw = (filter?: Partial<Filter>, config: Partial<Config> = {}) => plain(render(PhotoForm, { props: {
   form: FORM, config: { ...CONFIG, ...config }, filter: filter && { name: 'Trips', ...filter },
   people: ['Ada', 'Bea', 'Cy'], albums: ['Lake'], change() {}, partial() {}, left() {},
-} }).body.replaceAll(/<!--[^>]*-->/g, '')
+} }).body)
 /** The input below this label. */
 const input = (body: string, label: string) => new RegExp(`<span>${label}</span>\\s*(<(?:input|select)[^>]*>)`).exec(body)?.[1] ?? ''
 
@@ -55,7 +61,7 @@ test('a source shows the fields that the gateway names for it, in that order', (
 
 test('Save asks the inputs, so they carry the limits', () => {
   const pool = input(draw({ selection: 'search' }), 'How many')
-  for (const part of ['type="number"', 'min="1"', 'max="70"', 'step="1"', 'value="25"']) assert.ok(pool.includes(part), `${part} in ${pool}`)
+  for (const part of ['type="number"', 'min="2"', 'max="70"', 'value="25"']) assert.ok(pool.includes(part), `${part} in ${pool}`)
   assert.ok(!pool.includes('required'), 'an emptied number falls back to what counts without it')
   assert.match(input(draw(), 'At once'), /max="30"/)
   assert.match(input(draw(), 'At once'), /required/)
@@ -89,4 +95,19 @@ test('people and places end at their number, and a place in use stays', () => {
   assert.match(draw(undefined, { location_aliases: { Cabin: {}, Lake: {} } }), /No more places\./)
   assert.match(draw(), /One is needed\./)
   assert.match(draw(undefined, { filters: [{ name: 'Trips', selection: 'all_photos', location: 'Cabin' }] }), /In use\..*disabled/s)
+})
+
+test('one field serves every form', () => {
+  const one = (part: Record<string, unknown>, rest: Record<string, unknown> = {}) =>
+    plain(render(FormField, { props: { field: { key: 'any', label: 'Name', ...part }, value: 'Harbor', change() {}, ...rest } }).body)
+  assert.match(one({}), /<input type="text" value="Harbor"[^>]*>/)
+  for (const kind of ['time', 'datetime-local', 'color', 'range']) assert.ok(one({ kind }).includes(`type="${kind}"`), kind)
+  assert.match(one({ rows: 3, length: 40, example: 'Anything' }), /<textarea rows="3" maxlength="40" placeholder="Anything">Harbor<\/textarea>/)
+  assert.match(one({}, { from: ['Lake', 'Cabin'] }), /<input[^>]* list="([^"]+)"[^>]*>\s*<datalist id="\1"><option value="Lake"[^>]*><\/option><option value="Cabin"/)
+  // The form can close all of its fields while something is on its way.
+  for (const part of [{}, { rows: 2 }, { kind: 'checkbox' }, { choices: [['a', 'A']] }]) {
+    assert.doesNotMatch(one(part), /disabled/)
+    assert.match(one(part, { disabled: true }), /<(?:input|textarea|select)[^>]* disabled/)
+    assert.match(one({ ...part, off: true }), /<(?:input|textarea|select)[^>]* disabled/)
+  }
 })

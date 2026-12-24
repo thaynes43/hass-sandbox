@@ -1,3 +1,5 @@
+import type { Field } from './form-field.ts'
+
 export interface Filter {
   name: string
   selection: 'search' | 'album' | 'all_photos'
@@ -24,28 +26,6 @@ export interface Config {
   favorite_people: string[]
   location_aliases: Record<string, { city?: string; state?: string; country?: string }>
   download_quality: string
-}
-
-/** A field of the form, as the gateway describes it. Without a `kind` it is one line of text. */
-export interface Field {
-  key: string
-  label: string
-  kind?: 'number' | 'date' | 'checkbox'
-  required?: boolean
-  off?: boolean
-  wide?: boolean
-  hint?: string
-  example?: string
-  max?: number
-  length?: number
-  /** What counts if the settings do not name it. */
-  none?: number | boolean
-  /** The field only counts while this one is on. */
-  with?: string
-  /** What may be chosen, and nothing else. */
-  choices?: [string, string][]
-  /** Where suggestions come from. */
-  from?: 'albums' | 'aliases'
 }
 
 /** The fields of a filter with each source, those of the preferences, and the words around them. */
