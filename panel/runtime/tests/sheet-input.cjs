@@ -407,6 +407,12 @@ async function run(chosen) {
       const moved = (await down.getAttribute('aria-label')).replace(/^Move (.*) down$/, '$1 moved down.')
       await press(down)
       assert.equal(await id('room-edit').getByRole('status').innerText(), moved, 'two taps on a row move that row only')
+      // How much of a series goes is chosen where Delete… was.
+      await fresh()
+      await press(id('calendar-open'))
+      await id(`calendar-day-${day(0)}`).tap()
+      await id('calendar-list').getByRole('button', { name: 'Family picnic' }).tap()
+      await again.leave(button('Delete…'))
       // The first change in the photo settings brings a row with Save, which may come under the finger.
       await fresh()
       await press(id('group-photos'))
