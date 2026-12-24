@@ -292,7 +292,7 @@ function loadsHomeDetail(tree, parents) {
     return guard && compact(guard.getText()) === 'if(!opening)return' && steps.some(step =>
       ts.isExpressionStatement(step) && compact(step.getText()).startsWith(
         "voidimport('./Detail.svelte').then(module=>{if(!active)return") &&
-      compact(step.getText()).includes('if(epoch!==$live.epoch)failed=trueelseDetail=module.default}'))
+      compact(step.getText()).includes('if(epoch!==$live.epoch)attempt+=1elseDetail=module.default}'))
   })
 }
 
