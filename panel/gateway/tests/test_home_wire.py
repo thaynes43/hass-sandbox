@@ -47,7 +47,16 @@ from tests.fakes import FakeClock, PanelClient
 from tests.harness import Harness, async_test, make_config
 from tests.test_connected import _item
 from tests.test_forecast import ForecastHA, day, hour
-from tests.test_school_wire import _GOOD, _ODD, _cycle, _glance, _menus, _units, _week
+from tests.test_school_wire import (
+    _GOOD,
+    _ODD,
+    _cycle,
+    _glance,
+    _menus,
+    _sheet,
+    _units,
+    _week,
+)
 
 _NOW = datetime(2026, 12, 15, 17, tzinfo=UTC)
 _REVISION = re.compile(r"[a-f0-9]{24}", re.ASCII)
@@ -230,6 +239,9 @@ def _school(row: dict[str, Any]) -> None:
     for key, check in (("lunchMenus", _menus), ("scheduleGlance", _glance), ("scheduleCycle", _cycle)):
         if key in row:
             check(row[key])
+    assert ("scheduleSheet" in row) is (row["group"] == "schedule" and bool({"schoolDays", "scheduleCycle"} & set(row)))
+    if "scheduleSheet" in row:
+        _sheet(row["scheduleSheet"], row)
     if (card := row.get("schoolCard")) is not None:
         assert all(type(card[name]) is str and len(card[name]) <= 65536 for name in _CARD_TEXTS)
         for line in card["rows"]:
@@ -418,7 +430,7 @@ _HOME_FIELDS: dict[str, set[str]] = {
     "countdown": {"countdowns"},
     "timers": {"timerSlot"},
     "lunch": {"schoolDays", "lunchMenus", "schoolCard"},
-    "schedule": {"schoolDays", "scheduleGlance", "scheduleCycle", "schoolCard"},
+    "schedule": {"schoolDays", "scheduleGlance", "scheduleCycle", "scheduleSheet", "schoolCard"},
     "board": {"boardFrame", "boardStatus"},
     "movies": {"movieRows", "movieCategories"},
     "photos": {"photoFilter", "photoRevision", "photoRail", "lastFetch", "nextFetch", "lastFetchCount"},
@@ -840,7 +852,7 @@ async def test_every_row_of_a_hostile_house_leaves_whole_and_bounded() -> None:
     # A contract that nothing reaches proves nothing, so every field must have left at least once.
     # The school fields and a room's levels have publications and tests of their own.
     # The mark for a reading of power leaves for a wall display only (test_room_history.py).
-    apart = {"schoolDays", "lunchMenus", "scheduleGlance", "scheduleCycle", "details", "power"}
+    apart = {"schoolDays", "lunchMenus", "scheduleGlance", "scheduleCycle", "scheduleSheet", "details", "power"}
     assert not {field for field in set().union(_ANYWHERE, _ROOM_FIELDS, {"°", "a note", *("health " + name for name in _REPORT), *("fact " + name for name in (*_FACTS, *_FACT_SHAPES))}, *_HOME_FIELDS.values()) - apart if not seen[field]}
 
 

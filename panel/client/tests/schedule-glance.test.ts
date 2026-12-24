@@ -3,7 +3,6 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { compile } from 'svelte/compiler'
 import { planCard } from '../src/core/card.ts'
-import { schoolBoard } from '../src/core/school-view.ts'
 import { describe, readView, type Entry } from '../src/core/view-model.ts'
 
 // Synthetic rows only. No school, class, note or date here is a real one. The gateway words the card itself;
@@ -30,7 +29,7 @@ test('the sheet reads the dated rotations beside the week, whose reading and cla
   for (const rows of [[TODAY, NEXT], [TODAY], [{ date: '2026-12-15', day: null, note: 'No school', icons: [] }, NEXT]]) assert.deepEqual(dates(rows), rows)
   const [entry] = entries([TODAY, NEXT])
   assert.deepEqual({ ...entry, scheduleGlance: undefined, raw: undefined }, { ...entries(undefined)[0], raw: undefined })
-  assert.deepEqual(schoolBoard(entry.schoolDays, NOW)?.days.slice(0, 2).map((day) => day.rows[0].text), ['Science, Art, Math', 'Club, Music — Early release'])
+  assert.deepEqual(entry.schoolDays, WEEK)
   // Out of season there is no reading, and the rotation stays for the sheet.
   assert.deepEqual(entries([TODAY, NEXT], { state: null })[0].scheduleGlance, [TODAY, NEXT])
 })
@@ -41,7 +40,7 @@ test('without the dated rotations the card keeps its summary as a wrapped note a
   assert.equal(entry.scheduleGlance, undefined)
   assert.deepEqual([describe(entry, NOW).value, describe(entry, NOW).note], [SUMMARY, true])
   assert.equal(planCard(plain, 2, 36).rows[0].entry, entry)
-  assert.equal(schoolBoard(entry.schoolDays, NOW)?.days[0].rows[0].text, 'Science, Art, Math')
+  assert.deepEqual(entry.schoolDays, WEEK)
 })
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')

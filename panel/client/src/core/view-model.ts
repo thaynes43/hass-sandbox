@@ -93,6 +93,22 @@ export interface SchoolClass {
   time?: string
 }
 
+/** What the Schedule sheet says around the classes, in finished words. */
+export interface ScheduleSheet {
+  /** The house's date these words were made for. */
+  today: string
+  /** Seven days from today, and any other date with rows. Empty while no date has any. */
+  days: readonly { date: string; when?: 'earlier' | 'today' | 'tomorrow' | 'later'; name: string; heading: string }[]
+  /** The day to show until one is chosen: the first from today on with rows. */
+  shown: string
+  /** For each day of the rotation: Today, a word for the next school day, or nothing. */
+  tags: readonly string[]
+  /** Each subject of the rotation once. */
+  legend: readonly SchoolClass[]
+  /** What takes their place once `today` has passed: the same dates, no word for any, and the next day with rows. */
+  after: Pick<ScheduleSheet, 'days' | 'shown' | 'tags'>
+}
+
 export interface ScheduleCycle {
   status: 'normal' | 'partial'
   periods: number
@@ -272,6 +288,7 @@ export interface Entry {
   scheduleGlance?: readonly GlanceDay[]
   schoolCard?: SchoolCard
   scheduleCycle?: ScheduleCycle
+  scheduleSheet?: ScheduleSheet
   /** How far a player's track is. Never on a stream. */
   track?: Track
   /** When the publisher of a school sheet last wrote, in words. */

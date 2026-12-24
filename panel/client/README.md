@@ -773,6 +773,9 @@ a viewer loses the draft with the form. The shared part is in `core/first-read.t
   - Photos send the draft along as `check`. The gateway writes nothing and says `made` or `taken`.
 - If somebody else has changed the same thing, the draft stays to be read and is not put on top of
   that: the sheet says so, and the gateway refuses the old revision.
+- A number with a key of its own is a draft as well: the slide interval, and the two of the photo frame. Those two
+  are not in a revision, so the gateway has nothing to refuse. The sheet compares them itself, and Set waits for the
+  reload.
 
 The Board has a queue for each session as well, so a change that still waited when its session
 ended is refused and not sent late. A release loads the page anew only when nothing unsaved is

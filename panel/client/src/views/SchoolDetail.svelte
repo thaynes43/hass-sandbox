@@ -4,12 +4,11 @@
   import Facts from './Facts.svelte'
   import LunchDetail from './LunchDetail.svelte'
   import Icon from '../shell/Icon.svelte'
-  import { rotationMatrix } from '../core/schedule-detail.ts'
-  import { lunchHeading, pickDay, RELATION_TAG, schoolBoard, type LunchAccess, type LunchIntent, type SchoolEntry } from '../core/school-view.ts'
+  import { dated, lunchHeading, type LunchAccess, type LunchIntent } from '../core/school-view.ts'
   import { attributeRows } from '../core/attribute-rows.ts'
-  import { describe, type SchoolClass } from '../core/view-model.ts'
+  import { describe, type Entry, type SchoolClass } from '../core/view-model.ts'
 
-  let { entries, now }: { entries: readonly SchoolEntry[]; now: number } = $props()
+  let { entries, now }: { entries: readonly Entry[]; now: number } = $props()
 
   // Each session has settings of its own. Between two of them the menus stay, read only.
   const keys = import.meta.env.VITE_PANEL_CONTROLS === '1' ? sheetKeys(link) : undefined
@@ -21,7 +20,7 @@
   let picked: Record<string, string> = $state.raw({})
 </script>
 
-{#snippet head(entry: SchoolEntry, day: string, partial?: boolean)}
+{#snippet head(entry: Entry, day: string, partial?: boolean)}
   <div class="schedule-head">
     <h2>{entry.label}</h2>
     {#if day}<p data-testid="lunch-heading-{entry.key}">{day}</p>{/if}
@@ -39,37 +38,39 @@
 <div class="school" data-testid="school-detail">
   {#each entries as entry (entry.key)}
     {@const reading = describe(entry, now)}
-    {@const board = entry.group === 'schedule' ? schoolBoard(entry.schoolDays, now) : null}
-    {@const matrix = entry.group === 'schedule' ? rotationMatrix(entry, now) : null}
-    {#if matrix || board}
+    {@const { schoolDays: listed = [], scheduleCycle: cycle } = entry}
+    {@const sheet = dated(entry.scheduleSheet, now)}
+    {#if cycle || sheet}
       {@const selected = picked[entry.key]}
-      {@const shown = board && (!matrix || (selected && selected !== 'rotation')) ? pickDay(board, selected) : null}
+      {@const dayOf = (wanted?: string) => sheet?.days.find(({ date }) => date === wanted)}
+      {@const day = !cycle || (selected && selected !== 'rotation') ? dayOf(selected) ?? dayOf(sheet?.shown) : null}
+      {@const rows = listed.filter(({ date }) => date === day?.date)}
       <article class="card school-entry timetable" data-testid="detail-{entry.key}">
-        {@render head(entry, '', matrix?.partial || board?.partial)}
-        {#if board}
+        {@render head(entry, '', [...listed, cycle].some(item => item?.status === 'partial'))}
+        {#if sheet?.days.length}
           <div class="schedule-dates" role="group" aria-label="Schedule views for {entry.label}">
-            {#if matrix}
-              <button type="button" aria-pressed={!shown} data-testid="school-rotation-{entry.key}"
+            {#if cycle}
+              <button type="button" aria-pressed={!day} data-testid="school-rotation-{entry.key}"
                 onclick={() => picked = { ...picked, [entry.key]: 'rotation' }}>
                 <span>Rotation</span><span>All 6 days</span>
               </button>
             {/if}
-            {#each board.days as day (day.date)}
-              {@const listed = day.rows[0]?.title ?? 'Nothing listed'}
-              <button type="button" data-testid="school-day-{entry.key}-{day.date}" data-when={day.relation}
-                aria-pressed={day === shown} aria-label="{day.heading} · {listed}"
-                onclick={() => picked = { ...picked, [entry.key]: day.date }}>
-                <span>{RELATION_TAG[day.relation] || day.weekday} · {day.monthDay}</span>
-                <span>{listed}</span>
+            {#each sheet.days as { date, when, name, heading } (date)}
+              {@const title = listed.find(row => row.date === date)?.title ?? 'Nothing listed'}
+              <button type="button" data-testid="school-day-{entry.key}-{date}" data-when={when}
+                aria-pressed={date === day?.date} aria-label="{heading} · {title}"
+                onclick={() => picked = { ...picked, [entry.key]: date }}>
+                <span>{name}</span>
+                <span>{title}</span>
               </button>
             {/each}
           </div>
         {/if}
-        {#if shown}
-          <section class="selected-date" data-testid="school-rows-{entry.key}" data-date={shown.date}
-            data-when={shown.relation} aria-label={shown.heading}>
-            <p class="schedule-heading">{shown.heading}</p>
-            {#each shown.rows as row, index (index)}
+        {#if day}
+          <section class="selected-date" data-testid="school-rows-{entry.key}" data-date={day.date}
+            data-when={day.when} aria-label={day.heading}>
+            <p class="schedule-heading">{day.heading}</p>
+            {#each rows as row, index (index)}
               <p class="day-label">{row.title}</p>
               {#if row.note}<p>{row.note}</p>{/if}
               {#if row.classes}
@@ -85,23 +86,24 @@
               <p class="muted">Nothing is listed for this day.</p>
             {/each}
           </section>
-        {:else if matrix}
+        {:else if cycle}
           <div class="cycle" role="table" aria-label="Six-day rotation" data-testid="school-matrix-{entry.key}">
             <div role="row">
               <span role="columnheader">Period</span>
-              {#each matrix.columns as column (column.day)}
-                <div role="columnheader" data-tag={column.tag}>
-                  Day {column.day}
-                  {#if column.tag}<span>{column.tag}</span>{/if}
+              {#each { length: cycle.days.length }, index}
+                {@const tag = sheet?.tags[index]}
+                <div role="columnheader" data-tag={tag}>
+                  Day {index + 1}
+                  {#if tag}<span>{tag}</span>{/if}
                 </div>
               {/each}
             </div>
-            {#each { length: entry.scheduleCycle!.periods }, row}
+            {#each { length: cycle.periods }, row}
               <div role="row">
                 <span role="rowheader">{row + 1}</span>
-                {#each matrix.columns as column (column.day)}
-                  <div role="cell" data-tag={column.tag}>
-                    {#each column.classes.filter(item => Number(item.period) === row + 1) as item, at (at)}
+                {#each cycle.days as classes, index (index)}
+                  <div role="cell" data-tag={sheet?.tags[index]}>
+                    {#each classes.filter(item => Number(item.period) === row + 1) as item, at (at)}
                       {@render subject(item)}
                     {:else}
                       <span class="muted">–</span>
@@ -111,12 +113,14 @@
               </div>
             {/each}
           </div>
-          <div class="legend" data-testid="school-legend-{entry.key}">
-            <span>Icons</span>
-            {#each matrix.legend as item, at (at)}
-              {@render subject({ ...item, who: item.course })}
-            {/each}
-          </div>
+          {#if sheet}
+            <div class="legend" data-testid="school-legend-{entry.key}">
+              <span>Icons</span>
+              {#each sheet.legend as item, at (at)}
+                {@render subject({ ...item, who: item.course })}
+              {/each}
+            </div>
+          {/if}
         {/if}
         <Facts rows={attributeRows(entry, now)} />
       </article>
