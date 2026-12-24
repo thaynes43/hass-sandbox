@@ -1039,3 +1039,60 @@ def test_one_date_does_not_stand_for_a_series() -> None:
 def test_only_a_calendar_that_replaces_events_says_so() -> None:
     family, other = Calendar().run(op="read", **MONTH)["calendars"]
     assert family["replaces"] == "Saving replaces the event. Guests and reminders are not kept." and "replaces" not in other
+
+
+@pytest.mark.parametrize(("scope", "left"), [("one", 60), ("future", 18), ("all", 0)])
+def test_the_tap_after_a_lost_link_knows_that_the_event_is_gone(scope: str, left: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(calendar_actions._KEYS, "family", ("Family", item_key("home", TARGET)))
+    calendar = weekly()
+    module, fetch, call = calendar_actions.for_home([TARGET], calendar), calendar.fetch, calendar._request
+
+    async def cut(*_: object) -> bytes:
+        raise ValueError("unavailable")
+
+    async def last(conn: object, message: dict[str, Any], timeout: float) -> dict[str, Any]:
+        reply = await call(conn, message, timeout)
+        monkeypatch.setattr(calendar, "fetch", cut)
+        return reply
+
+    def tap(on: Any = module, **more: Any) -> dict[str, Any]:
+        with asyncio.Runner(loop_factory=Skipping) as runner:
+            return runner.run(on.handle(calendar.card, {**body, **more}))
+
+    body = calendar.ask("delete", TUESDAYS[18], scope=scope)
+    monkeypatch.setattr(calendar, "_request", last)
+    assert tap() == {"confirmed": False, "text": "Not confirmed. Check the calendar, then try again."}
+    monkeypatch.setattr(calendar, "fetch", fetch)
+    calendar.calls.clear()
+    # A gateway that has started since does not know what it sent, and says no more than it can see.
+    assert tap(calendar_actions.for_home([TARGET], calendar), again=True)["text"].startswith("Not changed. This event has changed in the meantime, or it is gone.")
+    # This answer can be lost as well.
+    for _ in range(2):
+        assert tap(again=True) == {"confirmed": True, "text": "Deleted."}
+    assert not calendar.calls and len(calendar.dates("Swim class")) == left
+
+
+def test_a_deletion_that_did_not_arrive_is_not_claimed_when_the_event_has_changed(monkeypatch: pytest.MonkeyPatch) -> None:
+    calendar = weekly()
+    body = calendar.ask("delete", "2026-03-10", scope="all")
+
+    async def lost(*_: object) -> dict[str, Any]:
+        raise UpstreamError("timeout")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(calendar, "_request", lost)
+        with pytest.raises(ValueError, match="^unconfirmed$"):
+            calendar.run(**body)
+    calendar.kept[TARGET]["class"]["summary"] = "Swim meet"
+    with pytest.raises(ValueError, match="^conflict$"):
+        calendar.run(**body)
+    assert not calendar.calls and calendar.dates("Swim meet")
+
+
+def test_an_event_that_somebody_else_deleted_is_not_called_deleted_here() -> None:
+    calendar = weekly()
+    body = calendar.ask("delete", "2026-03-10")
+    del calendar.kept[TARGET]["class"]
+    with pytest.raises(ValueError, match="^conflict$"):
+        calendar.run(**body)
+    assert not calendar.calls

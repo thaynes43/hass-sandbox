@@ -648,6 +648,9 @@ returning data and sends responses with `Cache-Control: no-store`.
   event once it shows up, and all of them when it restarts. So the answer also holds
   `"open": true`, and a display that sends the same event again adds `"again": true`.
   For its first 16 minutes a gateway that knows nothing of that event only looks for it.
+  A deletion is remembered as long, only to recognize it: when the answer was lost with
+  the link, the next tap says "Deleted." and sends nothing. A gateway that has started
+  since cannot know that, and says that the event has changed or is gone.
   A deletion that was not seen can be sent again at once, which does no harm.
 - **An error from Home Assistant** is answered in words. The gateway remembers that the
   event never went out, so the next tap sends it, also next to one that is still awaited

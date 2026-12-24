@@ -619,7 +619,8 @@ def test_a_change_is_sent_once_and_awaited(name: str, delay: float, acks: bool) 
         assert 8 <= ctx.took <= 10.1
     else:
         assert ctx.run(**request) == {"confirmed": True}
-        assert not ctx.sent
+        # Only a deletion is still known, for a display that did not get the answer.
+        assert all(change.rest for change in ctx.sent.values())
         # The first read that can see it ends the wait. Without an answer that is the first one.
         assert ctx.took == pytest.approx(max(delay, 0 if acks else 3), abs=0.2)
         assert ctx.calls[-1][0] == "GET"
@@ -647,7 +648,8 @@ def test_an_unseen_edit_or_deletion_can_be_sent_again_at_once(name: str, reply: 
     if reply:
         ctx.reply = {"id": 1, "type": "result", "success": False, "error": {"code": reply, "message": "private"}}
     ctx.unseen(**request)
-    assert len(ctx.writes) == 1 and not ctx.sent
+    # A deletion is remembered, but only to know it again once it has arrived.
+    assert len(ctx.writes) == 1 and all(change.rest for change in ctx.sent.values())
     ctx.reply, ctx.delay = None, 0
     assert ctx.run(**request) == {"confirmed": True}
     assert len(ctx.writes) == 2

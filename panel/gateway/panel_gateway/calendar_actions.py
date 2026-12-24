@@ -132,7 +132,7 @@ _CHOICES = {
 }
 _FORM = frozenset({"title", "location", "notes", "allDay", "start", "end", "from", "to", "repeat", "every", "days", "ends", "limit"})
 _SAID = {
-    "conflict": "Not changed. This event has changed in the meantime. Go back and open it again.",
+    "conflict": "Not changed. This event has changed in the meantime, or it is gone. Go back and look at it again.",
     "rejected": "Not saved. The calendar does not allow this.",
     "unavailable": "Not saved. The calendar does not answer. Try again.",
     "refused": "Not saved. The calendar did not take it.",
@@ -688,11 +688,10 @@ async def _delete(ctx: CardContext, target: str, steps: list[_Step]) -> None:
             return  # Something is gone already. The next read tells how much.
 
 
-async def _take_out(
-    ctx: CardContext, fetcher: CalendarFetcher, target: str, window: Window, before: list[_Event], chosen: _Event, scope: str,
-    steps: list[_Step], moved: list[_Event], started: float,
-) -> str:
-    """Deletes that part, and says what became of the dates that were moved over the chosen one."""
+def _deletion(
+    at: float, fetcher: CalendarFetcher, target: str, window: Window, before: list[_Event], chosen: _Event, scope: str, moved: list[_Event],
+) -> _Sent:
+    """The deletion of that part of an event: how to see that it arrived, and what is left to do and to say then."""
     uid, goes = chosen.raw["uid"], {row.identity() for row in _part(before, chosen, scope)}
     kept = Counter(row.identity() for row in before if row.raw.get("uid") == uid and row.identity() not in goes)
     loose = {row.identity() for row in moved}
@@ -707,24 +706,33 @@ async def _take_out(
             and rest.keys() <= late and chosen.identity() not in rest and rest.total() <= _MOST_ALONE
         )
 
-    await _delete(ctx, target, steps)
-    if not await _confirm(ctx, fetcher, _Sent(ctx.now, target, window, gone), started + _LAST_READ):
-        raise ValueError("unconfirmed")
-    if scope in ("one", "all"):
-        return ""
-    try:
-        # Only a date changed in a way that Home Assistant does not show can still be there.
-        left = _part(rows := await _around(ctx, fetcher, target, chosen), chosen, scope)
-        if 0 < len(left) <= _MOST_ALONE and asyncio.get_running_loop().time() < started + _LAST_READ / 2:
-            with suppress(ValueError):
-                await _delete(ctx, target, [(*identity, False) for row in left if (identity := row.identity())])
+    async def rest(ctx: CardContext, started: float) -> str:
+        if scope in ("one", "all"):
+            return ""
+        try:
+            # Only a date changed in a way that Home Assistant does not show can still be there.
             left = _part(rows := await _around(ctx, fetcher, target, chosen), chosen, scope)
-    except ValueError:
-        raise ValueError("unconfirmed") from None
-    if left:
-        first = min(left, key=lambda row: row.day).day
-        raise _Told(f"Not finished. Later dates of this series are still there, the first on {_date_words(_midnight(first))}.")
-    return _told_of(moved, {row.identity() for row in rows})
+            if 0 < len(left) <= _MOST_ALONE and asyncio.get_running_loop().time() < started + _LAST_READ / 2:
+                with suppress(ValueError):
+                    await _delete(ctx, target, [(*identity, False) for row in left if (identity := row.identity())])
+                left = _part(rows := await _around(ctx, fetcher, target, chosen), chosen, scope)
+        except ValueError:
+            raise ValueError("unconfirmed") from None
+        if left:
+            first = min(left, key=lambda row: row.day).day
+            raise _Told(f"Not finished. Later dates of this series are still there, the first on {_date_words(_midnight(first))}.")
+        return _told_of(moved, {row.identity() for row in rows})
+
+    return _Sent(at, target, window, gone, rest=rest)
+
+
+async def _take_out(ctx: CardContext, fetcher: CalendarFetcher, deletion: _Sent, steps: list[_Step], started: float) -> str:
+    """Deletes that part, and says what became of the dates that were moved over the chosen one."""
+    await _delete(ctx, deletion.target, steps)
+    if not await _confirm(ctx, fetcher, deletion, started + _LAST_READ):
+        raise ValueError("unconfirmed")
+    assert deletion.rest is not None
+    return await deletion.rest(ctx, started)
 
 
 async def _first_day(ctx: CardContext, fetcher: CalendarFetcher, target: str, member: _Event, series: str, started: float) -> date:
@@ -829,6 +837,8 @@ class _Sent:
     replaces: bool = False
     # It never went out: the calendar did not answer before, or refused it.
     unsent: bool = False
+    # A deletion: what is left to do and to say when the next tap finds that it has arrived.
+    rest: Callable[[CardContext, float], Awaitable[str]] | None = None
 
 
 async def _confirm(ctx: CardContext, fetcher: CalendarFetcher, change: _Sent, last: float) -> bool:
@@ -852,7 +862,7 @@ async def _confirm(ctx: CardContext, fetcher: CalendarFetcher, change: _Sent, la
 
 def _settle(sent: dict[str, _Sent], target: str, rows: list[_Event]) -> None:
     """What has arrived is an ordinary event again. It may be deleted and then added once more."""
-    for key in [key for key, event in sent.items() if event.target == target and not event.replaces and event.arrived(rows)]:
+    for key in [key for key, event in sent.items() if event.target == target and not event.replaces and not event.rest and event.arrived(rows)]:
         del sent[key]
 
 
@@ -987,7 +997,11 @@ async def _handle(
         allowed = {"create": "revision", "edit": "edit", "delete": "remove"}[op]
         matches = [row for row, shown in zip(before, view["events"], strict=True)
                    if shown["revision"] == body["revision"] and shown[allowed]]
+        tap = f"{op} {scope} {body['revision']}"
         if len(matches) != 1 or (matches[0].identity() is None) or (scope != "one" and not matches[0].recurring):
+            if (deletion := sent.get(tap)) and deletion.rest and deletion.arrived(before):
+                # The display lost its link while the event was being deleted, and asks once more.
+                return {"confirmed": True, "text": "Deleted." + await deletion.rest(ctx, started)}
             raise ValueError("conflict")
         chosen = matches[0]
         if _features(ctx, target) != features:
@@ -996,7 +1010,13 @@ async def _handle(
     if op == "delete":
         assert chosen is not None
         steps, moved = await _steps(ctx, fetcher, target, chosen, scope)
-        told = await _take_out(ctx, fetcher, target, window, before, chosen, scope, steps, moved, started)
+        sent[tap] = _deletion(ctx.now, fetcher, target, window, before, chosen, scope, moved)
+        try:
+            told = await _take_out(ctx, fetcher, sent[tap], steps, started)
+        except ValueError as exc:
+            if str(exc) == "refused":
+                del sent[tap]  # It was not deleted.
+            raise
         return {"confirmed": True, "text": "Deleted." + told}
 
     labels = {name: sources[name] for name in into}
@@ -1089,7 +1109,7 @@ async def _replace(
         if not there and not saved:
             return {"confirmed": False, "open": True, "text": "Not confirmed. The change was sent and may still appear. The old event stays until then. Trying again only checks."}
     try:
-        told = await _take_out(ctx, fetcher, target, window, before, chosen, scope, steps, moved, started)
+        told = await _take_out(ctx, fetcher, _deletion(ctx.now, fetcher, target, window, before, chosen, scope, moved), steps, started)
     except _Told as exc:
         return {"confirmed": False, "open": True, "text": f"The changed event is saved. {exc.text}"}
     except ValueError:
