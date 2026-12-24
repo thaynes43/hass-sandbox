@@ -31,6 +31,7 @@ from panel_gateway.connected import (
 from panel_gateway.forecast import CONDITIONS
 from panel_gateway.gateway import Gateway
 from panel_gateway.room_facts import references
+from panel_gateway.room_history import mount_room_history
 from panel_gateway.room_shades import SHADE_PRESETS
 from panel_gateway.server import create_app
 from tests.fakes import FakeClock, PanelClient
@@ -219,9 +220,10 @@ def _school(row: dict[str, Any]) -> None:
 _ANYWHERE = {"label", "group", "kind", "state", "attributes", "unknown"}
 _HOME_FIELDS: dict[str, set[str]] = {
     "weather": {"forecast", "more", "night", "old"},
-    "music": {"art", "muted"},
+    "music": {"art", "muted", "past"},
+    "garage": {"past"},
     "notifications": {"notices", "notificationPaused", "idleArt"},
-    "locks": {"expectUnlocked", "pending"},
+    "locks": {"expectUnlocked", "pending", "past"},
     "cameras": {"garageCamera", "cameraName"},
     "countdown": {"countdowns"},
     "timers": {"timerSlot"},
@@ -235,7 +237,7 @@ _HOME_FIELDS: dict[str, set[str]] = {
 _PUBLISHERS = {"weather": "weather", "music": "media_player", "cameras": "camera", "locks": "lock"}  # All others are sensors.
 _ROOM_FIELDS = {
     "glance", "glanceLabel", "glanceOrder", "glanceText", "icon", "iconSwitch", "details", "roomSection", "roomOrder",
-    "yard", "shade", "shadeOrder", "shadeAction", "pending",
+    "yard", "shade", "shadeOrder", "shadeAction", "pending", "past", "power",
 }
 _FLAGS = ("unknown", "night", "muted", "notificationPaused", "expectUnlocked", "garageCamera", "iconSwitch")
 
@@ -268,7 +270,7 @@ def check_row(view: str, key: str, row: Any) -> None:
 
     # What a row carries besides its reading comes from its own publisher, and never stands beside a missing reading.
     # A day off is the exception: the school listings stay, without a summary of their own.
-    if own := set(row) & _HOME_FIELDS.get(group, set()) if home and group not in ("timers", "health") else set():
+    if own := (set(row) & _HOME_FIELDS.get(group, set())) - {"past"} if home and group not in ("timers", "health") else set():
         assert kind == _PUBLISHERS.get(group, "sensor")
         assert state is not None or group in ("lunch", "schedule") or own <= {"expectUnlocked", "garageCamera", "cameraName"}
     if "forecast" in row:
@@ -297,6 +299,11 @@ def check_row(view: str, key: str, row: Any) -> None:
         kind == "lock" and row["pending"] in ("locking", "unlocking", "error") and state in ("locked", "unlocked"))
     assert "timerSlot" not in row or (row["timerSlot"] in (1, 2, 3) and kind in ("timer", "input_boolean"))
     assert "healthReport" not in row or (kind in ("checker", "dependency") and type(row["healthReport"]) is dict)
+    # A device whose past the display may ask for, and a reading of power among them. This house's displays only look.
+    if "past" in row:
+        assert row["past"] is True and kind not in ("lock", "scene", "camera", "calendar", "input_select")
+        assert kind != "binary_sensor" or attributes.get("device_class") not in ("door", "garage_door", "lock", None)
+    assert "power" not in row or (row["power"] is row["past"] is True and kind == "sensor")
     if "yard" in row:
         _whole(row["yard"], 1, 19)
     if "roomOrder" in row:
@@ -404,9 +411,9 @@ class _House:
                 if key.endswith(("_time", "finishes_at")):
                     good = ["2026-12-15T17:05:00+00:00", "2026-12-16 08:00:00", "2026-12-16"]
                 elif key == "device_class":
-                    good = ["door", "garage_door", "temperature", "timestamp", "lock"]
+                    good = ["door", "garage_door", "temperature", "timestamp", "lock", "plug"]
                 elif key == "unit_of_measurement":
-                    good = ["°F", "%", "lx"]
+                    good = ["°F", "%", "lx", "W"]
                 elif key == "volume_level":
                     good = [0, 0.25, 1, 1.01]
                 elif key not in ("media_title", "media_artist", "message", "hvac_action", "remaining", "duration"):
@@ -483,6 +490,13 @@ class _House:
         return [self.pick([row]) for row in rows]
 
 
+class _NoHistory:
+    """Nobody asks for a past here. What the rows say of it is under test."""
+
+    async def read(self, entity: str, start: int, attributes: bool) -> bytes:
+        raise AssertionError(entity)
+
+
 class _WireHarness(Harness):
     def __init__(self, house: _House) -> None:
         self.clock = FakeClock()
@@ -499,6 +513,7 @@ class _WireHarness(Harness):
         self.config = make_config(load_policy(_binding()))
         self.gateway = Gateway(self.config, transport=self.ha, clock=self.clock, rng=random.Random(7), wall=lambda: _NOW)
         self.app = create_app(self.gateway)
+        mount_room_history(self.app, self.gateway, _NoHistory())
         self.clients: list[PanelClient] = []
 
 

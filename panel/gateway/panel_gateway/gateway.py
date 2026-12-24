@@ -188,6 +188,8 @@ class Gateway:
         self._alarm_pairs = kitchen_alarm_pairs(policy) if config.card_actions else ()
         self._alarm_entities = frozenset(entity for _, timer, indicator in self._alarm_pairs for entity in (timer, indicator))
         self._board = board_item(policy)
+        # Says in the rows of a view what this display may ask the past of. Set where the history is mounted.
+        self.mark_past: Callable[[str, dict[str, Any], bool], None] | None = None
         changed = config.policy.last_changed_entities
         if config.card_actions:
             from panel_gateway.music_actions import TARGETS
@@ -620,6 +622,8 @@ class Session:
         if self.view_id == "home" and not self._may_act():
             hide_notes(model)
             hide_people(model)
+        if self.gw.mark_past is not None:
+            self.gw.mark_past(self.view_id, model, self._may_act())
         return model
 
     def _may_act(self) -> bool:

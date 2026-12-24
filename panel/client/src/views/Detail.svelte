@@ -9,9 +9,8 @@
   import { useTimerBoard } from '../core/timer-view.ts'
   import Icon from '../shell/Icon.svelte'
   import { cameraDemand, cameraEntries } from '../core/camera-demand.ts'
-  import { detail, homeActs, noteFault, route, session, now, themeOpen, view } from '../shell/runtime.ts'
+  import { detail, noteFault, route, session, now, themeOpen, view } from '../shell/runtime.ts'
   import { boardFact } from '../core/board-detail.ts'
-  import { followed } from '../core/room-history.ts'
   import { bannerText } from '../core/status.ts'
   import { boardNote, healthReadings, type Entry } from '../core/view-model.ts'
 
@@ -141,8 +140,7 @@
   let movieFailed = $state.raw(false)
   let MovieDetail = $state.raw<typeof import('./MovieDetail.svelte').default>()
   // What the room sheets have below a device: here it takes the place of a card that fills its sheet.
-  // The helpers of a lock are no devices, and the past of a door is for the wall displays alone.
-  const followable = $derived($view.viewId === 'home' && ($homeActs ? /^(music|garage|locks)$/ : /^music$/).test(entries[0]?.group ?? '') ? entries.filter(entry => followed(entry) && !entry.kind.startsWith('input_')) : [])
+  const followable = $derived($view.viewId === 'home' ? entries.filter(entry => entry.past) : [])
   let past = $state.raw(false)
   const title = $derived(homeGroup === 'movies' ? 'Media & Movies'
     : homeGroup === 'calendar' ? 'Family Calendar' : $detail?.title)
