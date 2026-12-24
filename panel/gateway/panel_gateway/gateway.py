@@ -19,7 +19,7 @@ from starlette.websockets import WebSocket
 from panel_gateway import protocol as p
 from panel_gateway.board_shown import SHOWN, board_item, overlay_board
 from panel_gateway.calendar_feed import CalendarFeed, CalendarFetcher, CalendarLimits
-from panel_gateway.calendar_layout import stand_in
+from panel_gateway.calendar_layout import home_card, stand_in
 from panel_gateway.checker_rows import hide_notes
 from panel_gateway.clock import Clock, MonotonicClock, wait_for
 from panel_gateway.config import DisplayIdentity, GatewayConfig, token_digest
@@ -314,9 +314,13 @@ class Gateway:
         calendars = {key: [item] for key, item in model.items() if view_id == "home" and item.get("group") == "calendar"}
         if self.calendar is not None:
             model = self.calendar.overlay(view_id, model, calendars)
-        if calendars and (week := stand_in(calendars, self._calendar_wall())):
-            # Beside the first entry. The display shows it while the calendar itself cannot be read.
-            next(item for item in model.values() if item.get("group") == item["kind"] == "calendar")["week"] = week
+        listed = {key: item for key, item in model.items() if view_id == "home" and item.get("group") == "calendar"}
+        if card := home_card(listed, now := self._calendar_wall()):
+            # Beside the first entry: the card, and the week that the sheet shows while the calendar itself cannot be read.
+            first = next(item for item in listed.values() if item["kind"] == "calendar")
+            first["agenda"] = card
+            if week := stand_in(calendars, now):
+                first["week"] = week
         return model
 
     @property

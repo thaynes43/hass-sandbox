@@ -9,7 +9,7 @@
   import { planGlance, PLACE_ROWS, weatherIcon } from '../core/weather-view.ts'
   import { timerCard } from '../core/timer-view.ts'
   import { countdownScenes, listedCountdowns } from '../core/countdown-view.ts'
-  import { homeAgenda, previewCue } from '../core/agenda.ts'
+  import { previewCue } from '../core/agenda.ts'
   import { planCard } from '../core/card.ts'
   import { climateGlance } from '../core/climate-glance.ts'
   import { GLANCE_MS, movieGlance, turnShelf, type ShelfHold, type ShelfTurn } from '../core/movie-view.ts'
@@ -115,7 +115,7 @@
     ? weatherIcon(weather?.primary?.state, weather?.primary?.night)
     : doors.some((door) => door.state === 'open') ? 'garage-open'
     : group === 'locks' && counts[0]?.flag ? LOCK_ICONS[counts[0].status] ?? face : face)
-  const agenda = $derived(group === 'calendar' ? homeAgenda(entries, $now) : null)
+  const agenda = $derived(entries.find((entry) => entry.agenda)?.agenda)
   // Lunch and Schedule: the gateway's ready card. Its day words hold only while its today is still today.
   const school = $derived(entries.length === 1 ? entries[0].schoolCard : undefined)
   const fresh = $derived(school?.today === civilToday($now))
@@ -256,6 +256,9 @@
     <WeatherGlance now={$now} plan={weather} />
   {:else if agenda}
     <CalendarGlance {agenda} {visible} fitted={rows => visible = rows} />
+  {:else if entries.some(({ kind }) => kind === 'calendar')}
+    <!-- From a gateway of an earlier version, until this page is replaced as well. -->
+    <span class="reading muted">Tap to see the calendar</span>
   {:else if lunch}
     <LunchGlance card={lunch} />
   {:else if schedule}

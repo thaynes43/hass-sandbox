@@ -1,3 +1,4 @@
+import type { HomeAgenda } from './agenda.ts'
 import type { Page } from './calendar-range.ts'
 import type { KeyRow } from './device-keys.ts'
 import { LABELS } from './layout.ts'
@@ -255,6 +256,8 @@ export interface Entry {
   past?: true
   /** The next seven days of all calendars, laid out by the gateway, with the first event. The calendar's sheet draws them. */
   week?: Page
+  /** The calendar's card on Home, with the first event as well. */
+  agenda?: HomeAgenda
   /** A power reading, whose tile in a room draws its last three hours. */
   power?: true
   schoolDays?: readonly SchoolDay[]
@@ -330,6 +333,7 @@ const PARTS: Model = {
   forecast: [{ date: '' }],
   notices: [{ text: '' }],
   countdowns: [{ title: '', text: '', target: '' }],
+  agenda: { days: [{ rows: [{ title: '' }] }] },
   schoolCard: { rows: [{ when: '', title: '', text: '', icons: [''] }] },
   boardFrame: '',
   boardStatus: {},
