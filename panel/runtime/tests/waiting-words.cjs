@@ -1,0 +1,224 @@
+// Production client -> HTTPS/LAN runtime -> gateway -> simulated HA WebSocket.
+// While a view waits for its first readings it shows its frame and title. That it waits is said after 2.5 seconds, and
+// an answer that comes before leaves no word and no empty card, not for a single frame. Every room, every sheet of Home
+// and the way back, on a slow display. The page looks at itself in each frame. All data is made up.
+const assert = require('node:assert/strict')
+const { spawn } = require('node:child_process')
+const { once } = require('node:events')
+const { createInterface } = require('node:readline')
+const { setTimeout: delay } = require('node:timers/promises')
+const { chromium } = require('playwright')
+const { calendarPage } = require('./calendar-page.cjs')
+
+const SLOWDOWN = 16
+const WORDS_MS = 2500
+/** By then the words are there. A display this slow needs a moment to draw them. */
+const SAID_MS = 3500
+const SOON_MS = 50
+const LATE_MS = 4000
+const SIZES = {
+  wide: { viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' },
+  small: { viewport: { width: 1280, height: 720 }, reducedMotion: 'no-preference' },
+}
+
+const hex = (value, length = 24) => String(value).repeat(length).slice(0, length)
+const month = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }).slice(0, 7)
+/** What the gateway answers to the first read of a sheet. It refuses the others. */
+const answers = {
+  calendar: () => calendarPage({ start: '2028-01-30', end: '2028-03-05', calendars: [{ source: 'family', label: 'Family', available: true, events: [] }] }),
+  board: () => ({
+    board: { rev: hex('a'), source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false },
+    library: { message: 0, art: 0 }, creators: ['Ada', 'Guest'], art: null, grants: ['send', 'library'], autos: [],
+  }),
+  lunch: () => ({ revision: hex('b', 32), months: [{ title: 'North', month, previous: true, next: false }] }),
+  countdown: () => ({ revision: hex('c'), seconds: 30, canAdd: true, rows: [] }),
+  health: () => ({ actions: ['recheck'], repairs: {} }),
+  movie: () => ({ titles: [], hidden: [], updated: null, actions: ['refresh'] }),
+}
+/** What a sheet of Home says when its answer takes long. The others have all they show with Home's readings. */
+const SAYS = {
+  board: 'Loading board controls…', calendar: 'Loading calendar…', cameras: 'Loading…', garage: 'Loading…', health: 'Loading health buttons…',
+  lunch: 'Loading lunch settings…', movies: 'Loading movie buttons…', notifications: 'Loading notice buttons…',
+  photos: 'Opening ', timers: 'Loading countdown settings…',
+}
+
+/** In the page: what a person sees that says it waits, and where the title and Close of a room stand in its sheet. */
+function watch() {
+  const says = /^(Connecting|Starting live|Loading\b.*|Opening\b.*…)…?$/
+  const seen = element => {
+    const { width, height } = element.getBoundingClientRect()
+    return width > 0 && height > 0 && element.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+  }
+  const record = { frames: [], tapped: Infinity }
+  window.record = record
+  window.addEventListener('click', event => { record.tapped = event.timeStamp }, true)
+  requestAnimationFrame(function look() {
+    const at = performance.now()
+    const words = []
+    const walk = document.createTreeWalker(document, NodeFilter.SHOW_TEXT)
+    while (walk.nextNode()) {
+      const text = walk.currentNode.data.trim()
+      if (says.test(text) && seen(walk.currentNode.parentElement)) words.push(text)
+    }
+    if ([...document.querySelectorAll('[data-testid="panel-state"][data-state="connecting"], .home-layer ~ [aria-busy="true"]')].some(seen)) words.push('a card')
+    const room = document.querySelector('[data-testid="panel-room"]')
+    const from = room?.getBoundingClientRect()
+    const head = [...(room?.querySelectorAll(':scope > .line > :is(h1, .close)') ?? [])].filter(seen).map(element => {
+      const { x, y, width, height } = element.getBoundingClientRect()
+      return [element.textContent.trim(), ...[x - from.x, y - from.y, width, height].map(Math.round)].join(' ')
+    })
+    record.frames.push({ at, words, head: head.join(', ') })
+    requestAnimationFrame(look)
+  })
+}
+
+async function run() {
+  const proc = spawn(process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python', ['panel/runtime/tests/browser_server.py'], {
+    env: {
+      PATH: process.env.PATH, HOME: process.env.HOME, PYTHONPATH: '.:panel/gateway', PANEL_ADMISSION: 'lan',
+      PANEL_TEST_CONTROLS: '1', PANEL_TEST_WEEK: '1', PANEL_TEST_CAMERAS: '1', PANEL_CAMERA_STILLS: '1',
+      ...(process.env.PANEL_TEST_DIST_DIR && { PANEL_TEST_DIST_DIR: process.env.PANEL_TEST_DIST_DIR }),
+    },
+    stdio: ['pipe', 'pipe', 'inherit'],
+  })
+  const exited = once(proc, 'exit')
+  const lines = createInterface({ input: proc.stdout })[Symbol.asyncIterator]()
+  const read = async () => JSON.parse((await lines.next()).value)
+  const { origin, controls, slugs, groups } = await read()
+  // The card of photos comes with an album.
+  proc.stdin.write('week new_album\n')
+  await read()
+  const browser = await chromium.launch({ args: ['--disable-background-networking', '--mute-audio'] })
+  const wrong = []
+  const told = []
+
+  /** A display on Home. From here on its answers and its files take as long as `wait` says. */
+  async function hang(size) {
+    const context = await browser.newContext({ ignoreHTTPSErrors: true, hasTouch: true, userAgent: controls.wallAgent, timezoneId: 'America/New_York', ...SIZES[size] })
+    await context.route(url => /^https?:$/.test(url.protocol) && url.origin !== origin, route => route.abort())
+    await context.addInitScript(watch)
+    const page = await context.newPage()
+    page.setDefaultTimeout(20_000)
+    const wait = { answers: SOON_MS, files: 0 }
+    const faults = []
+    page.on('pageerror', error => faults.push(error.message))
+    // In their order, each as long after it came.
+    await page.routeWebSocket(/\/ws$/, socket => {
+      const server = socket.connectToServer()
+      let last = Promise.resolve()
+      socket.onMessage(text => server.send(text))
+      server.onMessage(text => {
+        const due = delay(wait.answers)
+        last = last.then(() => due).then(() => socket.send(text)).catch(() => {})
+      })
+    })
+    await page.route(url => url.origin === origin && /\/(assets|media)\//.test(url.pathname), async route => {
+      const request = route.request()
+      const path = new URL(request.url()).pathname
+      const card = path.endsWith('/card-actions') ? request.postDataJSON().name : undefined
+      await delay(/\.(js|css|woff2|svg)$/.test(path) ? wait.files : wait.answers)
+      const answer = !card ? route.fallback() : route.fulfill(answers[card] ? { json: answers[card]() } : { status: 403, body: '' })
+      return answer.catch(() => {})
+    })
+    await page.goto(`${origin}/`)
+    await page.getByTestId('group-weather').waitFor()
+    const cdp = await context.newCDPSession(page)
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: SLOWDOWN })
+    return { size, page, wait, faults, id: test => page.getByTestId(test) }
+  }
+
+  const tap = async (wall, key) => {
+    await wall.page.evaluate(() => { Object.assign(record, { frames: [], tapped: Infinity }) })
+    await key.tap()
+  }
+  /** Looks at every frame since the tap. `words`: what had to be said in time. */
+  async function judge({ page, size }, name, words) {
+    const frames = await page.evaluate(() => record.frames.flatMap(({ at, ...frame }) => at < record.tapped ? [] : [{ ...frame, at: Math.round(at - record.tapped) }]))
+    const early = frames.find(({ at, words: said }) => at < WORDS_MS && said.length)
+    const first = frames.find(({ words: said }) => said.length)
+    const heads = [...new Set(frames.map(({ head }) => head).filter(Boolean))]
+    told.push(`${size} ${name}: ${frames.length} frames, ${first ? `${first.words.join(', ')} after ${first.at} ms` : 'no word'}`)
+    if (!frames.length) wrong.push(`${size} ${name}: no frame`)
+    if (early) wrong.push(`${size} ${name}: "${early.words[0]}" after ${early.at} ms`)
+    if (heads.length > 1) wrong.push(`${size} ${name}: the title or Close moved: ${heads.join(' -> ')}`)
+    if (words && !frames.some(({ at, words: said }) => at <= SAID_MS && said.some(word => word.startsWith(words)))) {
+      wrong.push(`${size} ${name}: nothing said "${words}" within ${SAID_MS} ms`)
+    }
+    return frames
+  }
+  const isHome = ({ page }) => page.waitForFunction(() => !document.querySelector('[data-sheet], .home-layer[inert], .home > [inert]'))
+  async function back(wall, name) {
+    await tap(wall, wall.id('back').last())
+    await isHome(wall)
+    await wall.page.waitForTimeout(200)
+    await judge(wall, `${name}, and back`)
+  }
+  async function visit(wall, late, views) {
+    wall.wait.answers = late ? LATE_MS : SOON_MS
+    for (const view of views) {
+      const name = `${late ? 'late' : 'soon'} ${view}`
+      const room = slugs.includes(view)
+      await isHome(wall)
+      await tap(wall, room ? wall.id('nav-' + view) : view === 'photos' ? wall.id('group-photos').getByTitle('Photo settings') : wall.id('group-' + view))
+      if (room) await wall.id('room-scroll').waitFor()
+      else await wall.id('detail').waitFor()
+      await wall.page.waitForTimeout(room ? 200 : wall.wait.answers + 200)
+      await judge(wall, name, late && (room ? 'Connecting' : SAYS[view]))
+      await back(wall, name)
+    }
+  }
+  /** The files take long as well, so one word takes the place of another. The time does not start again, and no frame between is without one. */
+  async function files(wall, view, key, until, words = 'Opening') {
+    Object.assign(wall.wait, { answers: LATE_MS, files: WORDS_MS + 1000 })
+    await isHome(wall)
+    await tap(wall, key)
+    await until.waitFor()
+    const frames = await judge(wall, `files ${view}`, words)
+    const said = frames.map(({ words }) => words[0])
+    const from = said.findIndex(Boolean)
+    const gap = said.findIndex((word, at) => at > from && !word)
+    told.push(`  ${[...new Set(said)].join(' > ')}`)
+    if (gap >= 0 && said.slice(gap).some(Boolean)) wrong.push(`${wall.size} files ${view}: the words went and came again`)
+  }
+
+  const start = Date.now()
+  try {
+    // The countdown stands in for the timers.
+    const all = [...slugs, ...groups.filter(group => group !== 'countdown')]
+    const jobs = []
+    for (const [index, size] of Object.keys(SIZES).entries()) {
+      if (process.env.WAITING_SIZE && process.env.WAITING_SIZE !== size) continue
+      // The first ones once more: a second opening is like the first.
+      jobs.push([size, wall => visit(wall, false, [...all, ...all.slice(0, 2)])])
+      // A long answer takes its time, so each view has one in one of the sizes, and in both if someone asks for it.
+      const late = all.filter((_, at) => process.env.WAITING_SIZE || at % 2 === index)
+      for (const part of [0, 1]) jobs.push([size, wall => visit(wall, true, late.filter((_, at) => at % 2 === part))])
+      jobs.push([size, wall => files(wall, 'room', wall.id('nav-' + slugs[0]), wall.id('room-scroll'))])
+      jobs.push([size, wall => files(wall, 'sheet', wall.id('group-board'), wall.id('board-tabs'))])
+      jobs.push([size, wall => files(wall, 'themes', wall.id('theme-open'), wall.page.locator('#theme h1'), 'Loading themes')])
+    }
+    // The gateway lets one address in four times.
+    await Promise.all(Array.from({ length: 4 }, async () => {
+      for (let job = jobs.shift(); job; job = jobs.shift()) {
+        const [size, act] = job
+        const wall = await hang(size)
+        await act(wall)
+        assert.deepEqual(wall.faults, [])
+        await wall.page.context().close()
+      }
+    }))
+    assert.deepEqual(wrong, [])
+  } finally {
+    console.log(told.join('\n'))
+    console.log(`${Math.round((Date.now() - start) / 1000)} s`)
+    await browser.close()
+    proc.stdin.end('finish\n')
+    await exited
+  }
+  assert.equal(proc.exitCode, 0)
+}
+
+run().catch(error => {
+  console.error(error)
+  process.exitCode = 1
+})
