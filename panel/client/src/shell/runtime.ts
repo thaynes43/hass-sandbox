@@ -6,7 +6,7 @@ import { HomePanelSession, ReadOnlyPanelSession, type ReadOnlySessionState, type
 import { writable } from '../core/store.ts'
 import { TelemetryCollector, MIN_REPORT_INTERVAL_MS, type Metrics } from '../core/telemetry.ts'
 import { applyTheme, loadTheme, type ThemeChoice } from '../core/theme.ts'
-import { VersionWatcher, heldFor, parseVersion, reloadAttemptsFrom, reloadTargetFrom, reloadUrl, scriptMissing } from '../core/version.ts'
+import { VersionWatcher, draftHold, heldFor, parseVersion, reloadAttemptsFrom, reloadTargetFrom, reloadUrl, scriptMissing } from '../core/version.ts'
 import { EMPTY_VIEW, isCountingDown, readView, type EntryCache, type ViewData } from '../core/view-model.ts'
 import { createWsConnect } from '../core/ws-transport.ts'
 
@@ -167,7 +167,7 @@ export const version = new VersionWatcher({
   reload: (target, attempt) => window.location.replace(reloadUrl(window.location.href, target, attempt)),
   // Touches inside Music Assistant never reach this page, so an open one is not idle. But a wall
   // left there must not miss every new version. The music plays on, as the server runs it.
-  isBusy: () => assistantHolds() || ('pendingActions' in latestSession && latestSession.pendingActions.length > 0),
+  isBusy: () => assistantHolds() || draft.holds() || ('pendingActions' in latestSession && latestSession.pendingActions.length > 0),
   // A reload would close these. A sheet that opened without its own content counts too, and waits out the idle minute.
   isOpen: () => themeOpen.get() || arrange.get().on || !!document.querySelector('[data-sheet]'),
 })
@@ -188,6 +188,7 @@ export interface DetailTarget {
   keys?: readonly string[]
 }
 export const detail = writable<DetailTarget | null>(null)
+const draft = draftHold(detail, () => !!document.querySelector('[data-unsaved]'), 600_000)
 
 /**
  * Music Assistant over the whole page, with the view that frames it. It is kept apart
@@ -312,7 +313,11 @@ export function startRuntime(): void {
 
   // Typing counts as much as a touch: a reload must not take a draft away.
   for (const type of ['pointerdown', 'keydown', 'input']) {
-    window.addEventListener(type, () => version.noteActivity(), { capture: true, passive: true })
+    window.addEventListener(type, ({ target }) => {
+      version.noteActivity()
+      // A slider for a light or the sound acts at once and leaves nothing to lose.
+      draft.touch(type === 'input' && (target as HTMLInputElement).type !== 'range')
+    }, { capture: true, passive: true })
   }
 
   // Let the browser finish the gesture, then settle each lunch menu

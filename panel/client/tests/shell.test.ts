@@ -16,7 +16,7 @@ import { TelemetryCollector, toWireMetrics, type Metrics } from '../src/core/tel
 import { sanitizeMetrics } from '../src/core/telemetry-report.ts'
 import {
   VersionWatcher,
-  heldFor,
+  draftHold, heldFor,
   parseVersion,
   reloadAttemptsFrom,
   reloadTargetFrom,
@@ -708,6 +708,75 @@ test('closing Music Assistant lets a waiting version in at once', async () => {
   assert.equal(hold(), true)
   open.set(null)
   assert.equal(hold(), false)
+})
+
+/** A display with a new version waiting, and a sheet that can be typed in. */
+async function typist() {
+  const sheet = writable<object | null>(null)
+  const form = { unsaved: false }
+  const targets: string[] = []
+  const draft = draftHold(sheet, () => form.unsaved, 600_000)
+  const watch = new VersionWatcher({
+    current: '1', fetchVersion: async () => '2', reload: target => targets.push(target), isBusy: draft.holds,
+  })
+  watch.start()
+  await flush()
+  return { sheet, form, reloads: () => targets.length, touch: (typing = false) => {
+    watch.noteActivity()
+    draft.touch(typing)
+  } }
+}
+
+test('what was typed in an open sheet holds a new version, for ten minutes after the last touch', async () => {
+  const { sheet, reloads, touch } = await typist()
+  sheet.set({})
+  touch(true)
+  await idle(300_000)
+  assert.equal(reloads(), 0, 'five quiet minutes')
+  // Another touch, also one that types nothing, starts the ten minutes over.
+  touch()
+  await idle(595_000)
+  assert.equal(reloads(), 0)
+  await idle(10_000)
+  assert.equal(reloads(), 1, 'a forgotten form does not keep the old build')
+})
+
+test('without typing, or once the sheet is closed, a new version comes after the usual minute', async () => {
+  const quiet = await typist()
+  quiet.sheet.set({})
+  quiet.touch()
+  await idle(55_000)
+  assert.equal(quiet.reloads(), 0)
+  await idle(10_000)
+  assert.equal(quiet.reloads(), 1, 'nothing typed')
+
+  const left = await typist()
+  left.sheet.set({})
+  left.touch(true)
+  await idle(120_000)
+  assert.equal(left.reloads(), 0)
+  left.sheet.set(null)
+  await idle(5000)
+  assert.equal(left.reloads(), 1, 'the minute was over already when the sheet closed')
+
+  // Typing outside a sheet is not a draft, and it does not wait for the next sheet either.
+  const outside = await typist()
+  outside.touch(true)
+  outside.sheet.set({})
+  await idle(65_000)
+  assert.equal(outside.reloads(), 1)
+})
+
+test('a form that marks its changes holds a new version as typing does', async () => {
+  const { sheet, form, reloads, touch } = await typist()
+  sheet.set({})
+  form.unsaved = true
+  touch()
+  await idle(300_000)
+  assert.equal(reloads(), 0)
+  form.unsaved = false
+  await idle(5000)
+  assert.equal(reloads(), 1, 'saved')
 })
 
 test('a touch or a command that lands while the version is being read again holds the reload', async () => {
