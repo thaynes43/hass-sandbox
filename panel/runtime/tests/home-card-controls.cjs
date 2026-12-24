@@ -349,6 +349,43 @@ async function alarm(wall, spectator, send) {
   }
 }
 
+// The kitchen display, known by its address, sounds a ring that nobody asked it to. Another screen never does.
+async function chime(wall, spectator, send) {
+  const { id, page, observed } = wall
+  const listen = display => display.page.evaluate(() => {
+    window.testBells = 0
+    const start = window.OscillatorNode.prototype.start
+    window.OscillatorNode.prototype.start = function (...when) { window.testBells += 1; return start.apply(this, when) }
+  })
+  const moved = async (step, named) => {
+    const { epoch } = observed.current()
+    await send('week ' + step)
+    const snapshot = await observed.wait('received', message => message.type === 'snapshot' && message.epoch > epoch, step)
+    assert.equal(snapshot.cards.includes('chime'), named)
+  }
+  const kept = () => page.evaluate(() => localStorage.getItem('panel.timer-chime.v1'))
+  await listen(wall)
+  await listen(spectator)
+  assert.equal(await kept(), null)
+  assert.ok(!observed.current().cards.includes('chime'), 'the tracker names another address at first')
+  await moved('chime_here', true)
+  await send('week ring')
+  await page.waitForFunction(() => window.testBells > 0)
+  assert.deepEqual([await id('alarm-sound').count(), await kept()], [0, null], 'nobody had to turn it on')
+  await spectator.id('group-timers').locator('[data-status="ringing"]').waitFor()
+  await send('week silence')
+  await id('timer3-tile-stop').waitFor({ state: 'detached' })
+  // The display got another address, and this one is not the kitchen any more.
+  await moved('chime_away', false)
+  const before = await page.evaluate(() => window.testBells)
+  await send('week ring')
+  await id('alarm-sound').filter({ hasText: 'Turn on sound' }).waitFor()
+  assert.equal(await page.evaluate(() => window.testBells), before)
+  assert.equal(await spectator.page.evaluate(() => window.testBells), 0)
+  await send('week silence')
+  await id('timer3-tile-stop').waitFor({ state: 'detached' })
+}
+
 async function notices(wall) {
   const { id } = wall
   const notice = { text: 'Recycling day', token: 'd'.repeat(32), dismissible: true }
@@ -1155,4 +1192,4 @@ async function homeCards(wall, spectator, send) {
   await health(wall, send)
 }
 
-module.exports = { flickCloses, flickKeeps, homeCards, musicRoot, speaker }
+module.exports = { chime, flickCloses, flickKeeps, homeCards, musicRoot, speaker }

@@ -10,10 +10,10 @@ function countdown(prompt: string) {
 }
 
 const base = { revision: 'b'.repeat(24), seconds: 30, canAdd: true }
-const prompt = ' ' + 'Sky '.repeat(1023) + '🌞\n'
+const prompt = ' ' + 'Sky '.repeat(4095) + '🌞\n'
 
-test('read and edit preserve all 4096 prompt units, including line breaks and outer spaces', async () => {
-  assert.equal(prompt.length, 4096)
+test('read and edit preserve all 16384 prompt units, including line breaks and outer spaces', async () => {
+  assert.equal(prompt.length, 16384)
   const initial = countdown(prompt)
   const next = { ...initial, draft: { ...initial.draft, title: 'Lunch' } }
   let sent: unknown
@@ -44,22 +44,36 @@ test('the preview counts to the date in the form, by the clock at home', () => {
   assert.equal(previewText('', now), '15D 5H 23M')
 })
 
-test('the editor rejects oversized text, control characters and links on long lines', () => {
-  const draft = countdown('Sky '.repeat(258) + '\n' + 'Wind '.repeat(352) + '🌞').draft
+test('a person may write anything up to what one request may carry', () => {
+  const { draft } = countdown('Sky '.repeat(258) + '\n\t' + 'Wind '.repeat(352) + '🌞')
   assert.ok(validDraft(draft))
-  for (const suffix of ['https://example.invalid', 'sensor.sample', '<tag>', '\r', '\u0000', '\ud800']) {
-    assert.ok(!validDraft({ ...draft, prompt: draft.prompt + suffix }))
+  for (const words of ['Party at 7 p.m.', 'Trip, e.g. beach', 'https://example.invalid', 'Mom & Dad <3', '👨‍👩‍👧 reunion', 'x'.repeat(255)]) {
+    assert.ok(validDraft({ ...draft, title: words, subtitle: words, prompt: draft.prompt + words }), words)
   }
+  // What is no text at all is refused by the gateway, which has the test for it.
+  for (const long of [{ title: 'x'.repeat(256) }, { subtitle: 'x'.repeat(256) }]) assert.ok(!validDraft({ ...draft, ...long }))
+  assert.ok(!validDraft({ ...draft, title: '  ' }))
   assert.ok(!validDraft({ ...draft, prompt: prompt + '!' }))
 })
 
-test('a withheld prompt keeps its row read-only and cannot confirm an edit to empty text', async () => {
-  const locked = { ...countdown(''), promptTooLong: true }
+test('a saved row without a date opens, and only saving it needs one', async () => {
+  const saved = countdown('Meadow')
+  const [row] = (await countdownChannel(1, () => 1, async () => ({ ...base, rows: [{ ...saved, draft: { ...saved.draft, target: '' } }] })).read()).rows
+  assert.equal(row.draft.target, '')
+  assert.ok(!validDraft(row.draft))
+  assert.ok(validDraft({ ...row.draft, target: '2028-02-29T12:00' }))
+  for (const target of ['soon', '2027-02-29T12:00', '12028-02-29T12:00']) assert.ok(!validDraft({ ...row.draft, target }))
+})
+
+test('a locked row says why, cannot confirm an edit to empty text, and its deletion is confirmed as any other', async () => {
+  const locked = { ...countdown(''), locked: 'Too long to edit here' }
   const other = { ...countdown(prompt), key: 'd'.repeat(24) }
   const channel = countdownChannel(1, () => 1, async () => ({ ...base, rows: [locked, other] }))
   const after = await channel.read()
-  assert.ok(after.rows[0].promptTooLong)
-  assert.ok(!after.rows[1].promptTooLong)
+  assert.deepEqual(after.rows.map(row => row.locked), ['Too long to edit here', undefined])
   const before = { ...base, revision: 'c'.repeat(24), rows: [countdown('Earlier'), other] }
   assert.equal(observed(before, after, { op: 'edit', key: locked.key, draft: locked.draft }), undefined)
+  const gone = { ...after, revision: 'e'.repeat(24), rows: [other] }
+  assert.equal(observed(after, gone, { op: 'delete', key: locked.key, confirm: true }), 'saved')
+  assert.equal(observed(after, { ...gone, rows: [locked, other] }, { op: 'delete', key: locked.key, confirm: true }), undefined)
 })

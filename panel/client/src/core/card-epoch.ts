@@ -3,12 +3,13 @@
 // Home's cards read these before anyone acts, so this file stays free of the request code.
 import { session, route, detail, themeOpen, arrange } from '../shell/runtime.ts'
 
-export function homeEpoch(viewer = false): number | undefined {
-  if ((!viewer && import.meta.env.VITE_PANEL_CONTROLS !== '1') || route.get().kind !== 'home' || document.hidden) return
+/** The epoch of Home, or of the room that is open, while its readings are live. */
+export function homeEpoch(viewer = false, place = 'home'): number | undefined {
+  if ((!viewer && import.meta.env.VITE_PANEL_CONTROLS !== '1') || route.get().viewId !== place || document.hidden) return
   let epoch: number | undefined
   const unsubscribe = session.state.subscribe(state => {
     if ((viewer || ('grants' in state && Array.isArray(state.grants) && state.grants.length))
-      && state.viewId === 'home' && state.requestedViewId === 'home' && state.phase === 'live'
+      && state.viewId === place && state.requestedViewId === place && state.phase === 'live'
       && state.available && !state.denied && !state.stale && state.epoch !== null) epoch = state.epoch
   })
   unsubscribe()

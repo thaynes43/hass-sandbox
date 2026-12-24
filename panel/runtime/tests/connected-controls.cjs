@@ -7,7 +7,7 @@ const { EventEmitter, once } = require('node:events')
 const { createInterface } = require('node:readline')
 const { setTimeout: delay } = require('node:timers/promises')
 const { chromium } = require('playwright')
-const { flickCloses, flickKeeps, homeCards, musicRoot, speaker } = require('./home-card-controls.cjs')
+const { chime, flickCloses, flickKeeps, homeCards, musicRoot, speaker } = require('./home-card-controls.cjs')
 const { garageStop } = require('./garage-stop.cjs')
 const { lockRetry } = require('./lock-retry.cjs')
 
@@ -905,13 +905,21 @@ async function keys(browser, { origin, controls: { wallAgent, garage, entries } 
   } finally { await wall.context.close() }
 }
 
+/** The kitchen display sounds a ring from the start, at whatever address its tracker names. */
+async function bells(browser, { origin, controls: { wallAgent, spectatorAgent } }, send) {
+  const wall = await display(browser, origin, wallAgent)
+  const spectator = await display(browser, origin, spectatorAgent)
+  await chime(wall, spectator, send)
+  for (const { observed } of [wall, spectator]) assert.deepEqual(observed.diagnostics().errors, [])
+}
+
 /** Runs one part against a server and a browser of its own. */
-async function serve(part) {
+async function serve(part, env = {}) {
   const proc = spawn(process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python', ['panel/runtime/tests/browser_server.py'], {
     env: {
       PATH: process.env.PATH, HOME: process.env.HOME,
       PYTHONPATH: '.:panel/gateway', PANEL_ADMISSION: 'lan', PANEL_TEST_CONTROLS: '1', PANEL_ROOM_DETAILS: '1',
-      PANEL_GARAGE_STOP: '1', PANEL_TEST_WEEK: '1', PANEL_TEST_CAMERAS: '1', PANEL_CAMERA_STILLS: '1',
+      PANEL_GARAGE_STOP: '1', PANEL_TEST_WEEK: '1', PANEL_TEST_CAMERAS: '1', PANEL_CAMERA_STILLS: '1', ...env,
       ...(process.env.PANEL_TEST_DIST_DIR && { PANEL_TEST_DIST_DIR: process.env.PANEL_TEST_DIST_DIR }),
     },
     stdio: ['pipe', 'pipe', 'inherit'],
@@ -945,12 +953,16 @@ async function serve(part) {
 }
 
 async function run() {
+  // The gateway names a chime only with the Home card actions, which the other parts leave off.
+  const ring = () => serve(bells, { PANEL_CARD_ACTIONS: '1' })
+  if (process.argv[2] === 'chime') return ring()
   // `door` runs the keys alone. The other part mostly waits, so the two run side by side.
   const whole = process.argv[2] !== 'door'
-  const parts = await Promise.allSettled((whole ? [check, keys] : [keys]).map(serve))
+  const parts = await Promise.allSettled((whole ? [check, keys] : [keys]).map(part => serve(part)))
   const failed = parts.filter(part => part.status === 'rejected').map(part => part.reason)
   if (failed.length) throw failed.length > 1 ? new AggregateError(failed, 'both parts failed') : failed[0]
   if (!whole) return
+  await ring()
   console.log('Intercepted Home sheets passed for Board, countdown, timer, notices, movies, calendar, lunch and music.')
   console.log('LAN controls: privileged + spectator, exact light/shade/thermostat/fan/media calls, 720p/1080p fan level confirmation, other-room denial, lock/garage confirmation and cancellation.')
 }
