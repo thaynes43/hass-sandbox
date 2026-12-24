@@ -147,7 +147,7 @@
   }
 </script>
 
-<svelte:window {onkeydown} onclickcapture={dropEarly} />
+<svelte:window {onkeydown} onpointerdowncapture={dropEarly} onclickcapture={dropEarly} />
 
 <div class="frame">
   <header class="line" inert={popup}>
