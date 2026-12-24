@@ -389,7 +389,9 @@ test('the card sets each title and time where the household put them, at their s
   assert.match(html, /data-at="0" data-label="Countdown" data-icon="countdown"/)
   const [plain, styled] = html.split('<i ').slice(1)
   assert.match(plain, /data-src=""/)
-  assert.doesNotMatch(plain, /scene-more|--size|--title-y/)
+  assert.doesNotMatch(plain, /--size|--title-y/)
+  // The wall card keeps the second line's gap when there is none, and the title's place counts it.
+  assert.match(plain, /class="scene-more[^"]*"><\/span>/)
   assert.match(plain, />Trip</)
   assert.match(plain, /class="scene-left[^"]*glow[^"]*">3D</)
   assert.match(styled, new RegExp(`data-src="./assets/art/${ART}"`))
