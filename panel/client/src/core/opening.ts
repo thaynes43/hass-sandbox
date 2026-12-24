@@ -1,5 +1,7 @@
 /** For this long what has just opened takes no press: the second tap of a double tap belongs to the first. */
 export const OPENING_MS = 350
+/** Someone who taps on and on gets nothing, but no longer than this after the last tap that counted. */
+const TAPPING_MS = 1600
 let until = 0
 let here = false
 let early: boolean | undefined = false
@@ -7,6 +9,9 @@ let early: boolean | undefined = false
 let x = 0
 let y = 0
 let last = 0
+let end = 0
+/** A tap has been dropped there since. */
+let tapping = false
 let key: Element | null | undefined
 let said: string | undefined
 
@@ -47,7 +52,7 @@ export function ending(): void {
 /** The sheet that the last tap has closed is off the screen only now, and only now another key lies there. */
 export function left(): void {
   const now = performance.now()
-  if (now < last + 500) last = now + OPENING_MS
+  if (now < last + 500) last = Math.min(now + OPENING_MS, end)
 }
 
 /** While a press that does not count lasts, the finger finds no key, so none looks pressed (app.css). A list still scrolls. */
@@ -63,15 +68,20 @@ export function dropEarly(event: MouseEvent): void {
   const on = event.target as Element
   const far = Math.hypot(event.clientX - x, event.clientY - y) > 40
   // Without a call from anybody: a quick second tap at the same place counts only where the same key still lies there.
+  // Each tap that is dropped starts the time anew: a child taps "Close" three or four times.
   // The keys of a door or a lock have an order of their own for that, and Stop always counts.
   const soon = event.timeStamp < until && !(here && far) ||
-    press && !far && event.timeStamp < last && !on.closest('[class^="entry-"]') && changed()
+    press && !far && event.timeStamp < last && !on.closest('[class^="entry-"]') && (tapping || changed())
   if (press) early = soon
   if ((press || event.detail) && (soon || early)) {
     early = press // its click goes with it
     // The shield over a sheet that opens or closes (press-shield.ts) lets no click come, and nothing under it lights up.
     look(press && on.className !== 'sheet-exit')
     if (press) {
+      if (!far) {
+        tapping = true
+        last = Math.min(event.timeStamp + OPENING_MS, end)
+      }
       // Its click ends it. There is none after a scroll or a long press.
       addEventListener('pointercancel', () => look(), { once: true })
       setTimeout(look, 1000)
@@ -84,6 +94,8 @@ export function dropEarly(event: MouseEvent): void {
   x = event.clientX
   y = event.clientY
   last = event.timeStamp + OPENING_MS
+  end = event.timeStamp + TAPPING_MS
+  tapping = false
   key = there()
   said = name()
   // This key may ask for something. What is waited for already goes on counting.

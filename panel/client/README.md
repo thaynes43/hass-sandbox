@@ -532,8 +532,10 @@ The gateway serves one view at a time.
 
 **A quick second tap** counts only where the same key still lies under the finger. For 350 ms after a tap, and 40 px
 around it, a press on another key does nothing, and nor does one on the same key once it has another name ("Turn on"
-became "Turn off"). The time starts again when a sheet that the tap has closed is gone. A key's name is its `aria-label`,
-or its text without the numbers, so "+1 min", a step or "Next track" count however fast they are tapped.
+became "Turn off"). The time starts again when a sheet that the tap has closed is gone, and with each
+tap that is dropped, because a child taps on and on. From 1.6 seconds after the last tap that counted, one counts in any
+case. A key's name is its `aria-label`, or its text without the numbers, so "+1 min", a step or "Next track" count
+however fast they are tapped.
 A key drawn anew with the same name counts as the same key. So a key whose row goes with the tap needs the name of
 that row in its `aria-label` ("Cancel Printer"), or the next row's key takes the second tap.
 A key that folds something, or asks its own question, and keeps its name calls `ending()`. The rows of a

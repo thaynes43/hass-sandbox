@@ -29,7 +29,9 @@ start and from the end of the sheet, and in Home's Music sheet. It also taps twi
 of Home, on every entry of the dock, on "Close", beside a device's sheet, on a lamp, and on the
 keys that somebody presses quickly on purpose: only those get both taps. In lists whose rows go with
 the tap, ringing timers and waiting repairs, the next row may not take the second one, and a film's
-"Dismiss" may not answer its own question. After a double tap that
+"Dismiss" may not answer its own question. A child taps three, four or six times: on the dock, on
+"Close", on keys that ask first and on "Cancel" of such a question only the first tap counts,
+and then a slow one. After a double tap that
 opens or closes something, the very next tap on another key has to count (`double-tap.cjs`).
 Then it taps the arrows of the countdowns, the calendar and the films on Home again and again at
 one place, 500 and 200 ms apart. Each stays under the finger. A tap on the rim of a card opens
