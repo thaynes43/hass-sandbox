@@ -16,9 +16,9 @@ export function homeEpoch(viewer = false, place = 'home'): number | undefined {
   return epoch
 }
 
-/** A sheet's epoch, or that of Home with nothing over it. */
-export const openEpoch = (sheet: boolean, viewer = false) =>
-  !!detail.get() === sheet && !themeOpen.get() && !arrange.get().on ? homeEpoch(viewer) : undefined
+/** A sheet's epoch, on Home or in the room that is open, or that of Home with nothing over it. */
+export const openEpoch = (sheet: boolean, viewer = false, place?: string) =>
+  !!detail.get() === sheet && !themeOpen.get() && !arrange.get().on ? homeEpoch(viewer, place) : undefined
 export const cardEpoch = () => openEpoch(true)
 export const tileEpoch = () => openEpoch(false)
 /** The timers act from Home as well as from their sheet, and a press made there is sent whatever covers Home next. */

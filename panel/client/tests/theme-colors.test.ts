@@ -19,9 +19,10 @@ const KEPT: readonly { file: string; where: RegExp; why: string }[] = [
   { file: 'views/MovieDetail.svelte', where: /^\.film \.liked|^\.arrow/, why: 'a heart and the rail arrows sit on a poster' },
   { file: 'views/MovieGlance.svelte', where: /^\.heart|^\.hide/, why: 'a heart and the hide button sit on a poster' },
   { file: 'views/Poster.svelte', where: /^img/, why: 'a poster is letterboxed in black, as in a cinema' },
-  { file: 'views/DeviceDetail.svelte', where: /^\.(warmth|hue|swatches|window|lamp) |--tint/, why: "a lamp's color and warmth tracks, and the window and sky drawing, show real colors" },
+  { file: 'views/DeviceDetail.svelte', where: /^\.(warmth|window|lamp) |--tint/, why: "a lamp's warmth track and favorite colors, and the window and sky drawing, show real colors" },
   { file: 'core/device-details.ts', where: /hsl/, why: 'a lamp is shown in the color it is set to' },
   { file: 'views/Slider.svelte', where: /^\.mark /, why: "the white marker of a color slider and of a thermostat has a dark ring of its own, for any track" },
+  { file: 'views/ColorWheel.svelte', where: /^\.wheel \{ background|--tint/, why: 'the wheel shows the colors a lamp can shine in, and its mark the one under the finger' },
   { file: 'views/Dock.svelte', where: /\.rail a/, why: "the dock's icon tints are the owner's approved set, mixed into each palette's surface and ink" },
 ]
 

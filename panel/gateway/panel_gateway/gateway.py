@@ -202,7 +202,7 @@ class Gateway:
         self._home_players: frozenset[str] = frozenset()
         # The card actions installed for control displays, named to them with their Home snapshot.
         self.card_names: tuple[str, ...] = ()
-        # The same for the rooms whose own thermostat may act.
+        # The same for the rooms whose own thermostat or speaker may act.
         self.room_cards: dict[str, tuple[str, ...]] = {}
         self._alarm_pairs = kitchen_alarm_pairs(policy) if config.card_actions else ()
         self._alarm_entities = frozenset(entity for _, timer, indicator in self._alarm_pairs for entity in (timer, indicator))
@@ -314,8 +314,10 @@ class Gateway:
     def scope(self) -> frozenset[str]:
         """Entities the authorised, active views of connected displays need right now."""
         scope = frozenset(e for s in self._sessions if s.view_id is not None for e in s._view_scope())
+        # A speaker's sheet, on Home or in its room, tells and moves the others that it can play together with.
         if self._home_players and self.config.lan_controls is not None and any(
-            s.view_id == "home" and not s._closed and s.identity.profile_id == s.profile.profile_id == "lan-room-controls"
+            (s.view_id == "home" or "music" in self.room_cards.get(s.view_id or "", ()))
+            and not s._closed and s.identity.profile_id == s.profile.profile_id == "lan-room-controls"
             for s in self._sessions
         ):
             return scope | self._home_players
@@ -325,6 +327,11 @@ class Gateway:
     def home_active(self) -> bool:
         """Whether an admitted display currently has Home open."""
         return any(session.view_id == "home" for session in self._sessions)
+
+    @property
+    def open_views(self) -> frozenset[str]:
+        """Every view that an admitted display has open."""
+        return frozenset(session.view_id for session in self._sessions if session.view_id is not None)
 
     def view_active(self, view_id: str) -> bool:
         """Whether an admitted display has ``view_id`` open with a ready snapshot HA still backs."""
@@ -459,7 +466,10 @@ class Session:
         self._wake = asyncio.Event()
         self._availability_changed = False
         self._state_changed = asyncio.Event()
-        self._probes: OrderedDict[str, None] = OrderedDict()
+        self._probes: OrderedDict[str, float] = OrderedDict()  # unanswered, and when each was sent
+        # When the newest frame left that the display had read before its next command: a heartbeat it
+        # has answered, or the snapshot whose epoch the command names. No command is older than that.
+        self._read = gw.clock.now()
         # Probes that time a view (config.time_views): when its snapshot left, and when the display had read it.
         self._timed: dict[str, tuple[float, float | None]] = {}
         self._since = gw.clock.now()
@@ -600,7 +610,7 @@ class Session:
             self._open(msg.view_id, msg.request_id)
         elif isinstance(msg, p.HeartbeatEcho):
             if msg.probe_id in self._probes:
-                self._probes.pop(msg.probe_id)
+                self._read = max(self._read, self._probes.pop(msg.probe_id))
                 self._last_echo = self.gw.clock.now()
                 await self._time_echo(msg.probe_id)
         elif isinstance(msg, p.Command):
@@ -723,6 +733,7 @@ class Session:
         assert self.view_id is not None and self.request_id is not None
         upstream = self.gw.upstream
         self.epoch = self.gw.next_epoch()
+        self._read = self.gw.clock.now()
         self.generation = upstream.generation
         self.ready = self._scope_ready()
         self.chimes = self._chimes()
@@ -856,7 +867,7 @@ class Session:
 
     async def _probe(self, timed: tuple[float, float | None] | None = None) -> None:
         probe_id = f"hb-{next(self._probe_ids)}"
-        self._probes[probe_id] = None
+        self._probes[probe_id] = self.gw.clock.now()
         while len(self._probes) > 8:
             self._probes.popitem(last=False)
         if timed is not None:
@@ -931,6 +942,8 @@ class Session:
             call = action.service_call(cmd.args)
         except PolicyError as exc:
             return str(exc), "rejected", None
+        if self._late(action):
+            return "late_command", "rejected", None
         if not self.gw.upstream.available:
             return "upstream_unavailable", "error", None
         if self.generation != self.gw.upstream.generation:
@@ -948,6 +961,15 @@ class Session:
         if not self._admits(action, cmd.args):
             return "target_ineligible", "rejected", None  # the opted-in rule refuses HA's latest value
         return None, "accepted", call
+
+    def _late(self, action: ActionSpec) -> bool:
+        """Whether a door or lock command may have been held up on its way from the display.
+
+        Frames arrive in the order they were sent, so this needs no clock of the display and holds
+        however slow the link is. It counts from when a frame was sent, not from when its answer came:
+        an answer can be held up together with the command.
+        """
+        return action.timely and self.gw.clock.now() - self._read >= self.limits.command_age
 
     def _state(self, action: ActionSpec, call: ServiceCall) -> str | None:
         return self.gw.upstream.target_state(call.entity_id, allow_unknown=action.allow_unknown)
@@ -1026,6 +1048,9 @@ class Session:
             return await self._answer(item, "rejected")
         if item.action.action_id not in self.profile.actions:
             self.deny("action_not_allowed")
+            return await self._answer(item, "rejected")
+        if self._late(item.action):  # It waited for the command before it, and the display may be gone since.
+            self.deny("late_command_at_dispatch")
             return await self._answer(item, "rejected")
         if not self.gw.upstream.available:
             self.deny("upstream_unavailable")

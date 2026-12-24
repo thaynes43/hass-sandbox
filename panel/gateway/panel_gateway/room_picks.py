@@ -92,7 +92,8 @@ def _choices(reported: Reported, listed: str, ready: bool = True) -> list[Key]:
     ]
 
 
-def _choice_row(reported: Reported, op: str, name: str, keys: list[Key], now: object) -> list[Row]:
+def choice_row(reported: Reported, op: str, name: str, keys: list[Key], now: object) -> list[Row]:
+    keys = [key for key in keys if key[1].strip()]  # a key without a name says nothing
     found = row(keys, op=op, name=name, now=now if isinstance(now, str) else None)
     return [{**line, "fold": True} for line in found] if len(keys) > _LONG else found
 
@@ -126,7 +127,7 @@ def effect_details(reported: Reported) -> Details:
     found = light_details(reported)
     names = _choices(reported, "effect_list") if _features(reported) & _EFFECT else []
     names.sort(key=lambda each: each[0].lower() not in _PLAIN)  # the way back to normal light comes first
-    rows = _choice_row(reported, "key_effect", "Effect", names, reported.get("effect"))
+    rows = choice_row(reported, "key_effect", "Effect", names, reported.get("effect"))
     return {**found, "keys": rows} if rows else found
 
 
@@ -136,9 +137,9 @@ def effect_keys(feature: ConnectedFeature) -> list[ActionSpec]:
 
 def fan_details(reported: Reported) -> Details:
     bits, way = _features(reported), reported.get("direction")
-    rows = _choice_row(reported, "key_mode", "Mode", _choices(reported, "preset_modes") if bits & _MODE else [], reported.get("preset_mode"))
+    rows = choice_row(reported, "key_mode", "Mode", _choices(reported, "preset_modes") if bits & _MODE else [], reported.get("preset_mode"))
     if bits & _DIRECTION and way in _WAYS:
-        rows += _choice_row(reported, "key_direction", "Direction", [
+        rows += choice_row(reported, "key_direction", "Direction", [
             key(each, _words(each), given={"at": at}) for at, each in enumerate(_WAYS)
         ], way)
     return {"keys": rows} if rows else {}
@@ -158,7 +159,7 @@ def fan_keys(feature: ConnectedFeature) -> list[ActionSpec]:
 
 def source_row(reported: Reported, ready: bool) -> list[Row]:
     names = _choices(reported, "source_list", ready) if _features(reported) & _SOURCE else []
-    return _choice_row(reported, "key_source", "Source", names, reported.get("source"))
+    return choice_row(reported, "key_source", "Source", names, reported.get("source"))
 
 
 def order_keys(reported: Reported, ready: bool) -> tuple[list[Key], list[Key]]:
@@ -189,6 +190,22 @@ def order_actions(feature: ConnectedFeature) -> list[ActionSpec]:
             args={"at": "percent"}, reads=frozenset({"repeat"}),
         ),
     ]
+
+
+def picked(reported: Reported, op: str, args: object) -> tuple[str, dict[str, Any]] | None:
+    """The media player's service and data for one of these keys, for a card that has the same rows and no policy
+    of its own. The caller has compared ``args`` with the row (``offered``). Here only their kinds are left to check."""
+    if not isinstance(args, dict):
+        return None
+    at, on = args.get("at"), args.get("on")
+    if op == "key_shuffle" and type(on) is bool:
+        return "shuffle_set", {"shuffle": on}
+    if op == "key_repeat" and type(at) is int and 0 <= at < len(_REPEATS):
+        return "repeat_set", {"repeat": _REPEATS[at]}
+    names = _names(reported, "source_list")
+    if op == "key_source" and type(at) is int and type(args.get("mark")) is int and 0 <= at < len(names):
+        return "select_source", {"source": names[at]}
+    return None
 
 
 def source_action(feature: ConnectedFeature) -> ActionSpec:

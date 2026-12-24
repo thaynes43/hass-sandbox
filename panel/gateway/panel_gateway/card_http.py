@@ -1,4 +1,4 @@
-"""Card actions of Home, and of a thermostat in its room, for LAN controls, and a separate calendar read for Home displays."""
+"""Card actions of Home, and of a room's own thermostat and speaker, for LAN controls, and a calendar read for Home displays."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import json
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from types import ModuleType
 from typing import Any
@@ -86,24 +86,33 @@ class _Reports:
         """An outage reports nothing."""
 
 
-def _climate(gateway: Gateway, handler: _Handler, view_id: str) -> _Handler:
-    # A room grant can name the same thermostat as a read-only Home tile, and the other way round.
-    # Each view acts only by the exact temperature grant of its own item.
+def _granted(gateway: Gateway, handler: _Handler, view_id: str, kind: tuple[str, str], action: str) -> frozenset[str]:
+    """The devices of a card that control displays may act on from this view, by the exact grant of its own item."""
     policy = gateway.config.policy
     profile = policy.profiles.get(CONTROL_PROFILE_ID)
     view = policy.views.get(view_id)
-    targets: set[str] = set()
-    if profile is not None and view is not None and view_id in profile.views:
-        for key in view.features:
-            feature = policy.features[key]
-            if (
-                isinstance(feature, ConnectedFeature) and feature.group == feature.kind == "climate"
-                and feature.entity in handler.targets and key == item_key(view_id, feature.entity)
-                and key + ".temperature" in profile.actions
-            ):
-                targets.add(feature.entity)
+    if profile is None or view is None or view_id not in profile.views:
+        return frozenset()
+    return frozenset(
+        feature.entity for key in view.features
+        if isinstance(feature := policy.features[key], ConnectedFeature) and (feature.kind, feature.group) == kind
+        and feature.entity in handler.targets and key == item_key(view_id, feature.entity)
+        and f"{key}.{action}" in profile.actions
+    )
+
+
+def _climate(gateway: Gateway, handler: _Handler, view_id: str) -> _Handler:
+    # A room grant can name the same thermostat as a read-only Home tile, and the other way round.
+    targets = _granted(gateway, handler, view_id, ("climate", "climate"), "temperature")
     fields = {e: keys for e, keys in handler.fields.items() if e in targets}
-    return _Handler(partial(handler.handle, view=view_id), fields, handler.services, frozenset(targets))
+    return _Handler(partial(handler.handle, view=view_id), fields, handler.services, targets)
+
+
+def _speaker(gateway: Gateway, music: _Handler, view_id: str) -> _Handler | None:
+    """The room's own speaker, asked and told there as in Home's sheet. Whom it plays with is another one
+    of that sheet, so those are read and moved as well, but only as its partners."""
+    own = _granted(gateway, music, view_id, ("media_player", "media"), "volume")
+    return replace(music, handle=partial(music.handle, own=own)) if own else None
 
 
 async def _body(request: Request) -> tuple[str, dict[str, Any]]:
@@ -144,20 +153,23 @@ def mount_card_actions(
     if not handlers.keys() <= _NAMES:
         raise ValueError("unknown card")
     modules = {name: _Handler.compile(module) for name, module in handlers.items()}
-    # By view: Home's sheet has both thermostats, and a room has the one that hangs there.
-    climates: dict[str, _Handler] = {}
+    # The cards of each view that acts. Home has all of them, and a room those of its own devices.
+    acting: dict[str, dict[str, _Handler]] = {"home": modules}
+    rooms = [view_id for view_id in gateway.config.policy.views if view_id != "home"]
     if "climate" in modules:
-        climates = {view_id: _climate(gateway, modules["climate"], view_id) for view_id in gateway.config.policy.views}
-        modules["climate"] = climates["home"]
-        climates = {view_id: found for view_id, found in climates.items() if view_id == "home" or found.targets}
+        for view_id in rooms:
+            if (found := _climate(gateway, modules["climate"], view_id)).targets:
+                acting.setdefault(view_id, {})["climate"] = found
+        modules["climate"] = _climate(gateway, modules["climate"], "home")
     # Another wall browsing a room may have subscribed its speaker. Shared
     # subscriptions confer no rights on a Home music session.
     if "music" in modules:
         music = modules["music"]
         granted = music.targets & gateway._home_players
-        modules["music"] = _Handler(
-            music.handle, {e: keys for e, keys in music.fields.items() if e in granted}, music.services, granted,
-        )
+        modules["music"] = replace(music, fields={e: keys for e, keys in music.fields.items() if e in granted}, targets=granted)
+        for view_id in rooms:
+            if speaker := _speaker(gateway, modules["music"], view_id):
+                acting.setdefault(view_id, {})["music"] = speaker
     fields: dict[str, frozenset[str]] = {}
     for module in modules.values():
         for entity, keys in module.fields.items():
@@ -173,7 +185,7 @@ def mount_card_actions(
     if len(kitchen_alarm_pairs(gateway.config.policy)) < 3:
         absent.add("timer")
     gateway.card_names = tuple(sorted(modules.keys() - absent))
-    gateway.room_cards = {view_id: ("climate",) for view_id in climates if view_id != "home"}
+    gateway.room_cards = {view_id: tuple(sorted(cards)) for view_id, cards in acting.items() if view_id != "home"}
     busy: set[str] = set()
     climate_turn = asyncio.Lock()
     requests = TokenBucket(gateway.clock, 16, 4)
@@ -195,8 +207,8 @@ def mount_card_actions(
             session = _session_for(request, gateway, epoch)
             generation = upstream.generation
             active = True
-            # Every card stands on Home. Only a thermostat acts from its room as well.
-            place = "home" if calendar_view or session.view_id not in climates else session.view_id
+            # Every card stands on Home. Only a thermostat and a speaker act from their room as well.
+            place = "home" if calendar_view or session.view_id not in acting else session.view_id
             scope = gateway.config.policy.view_entities(place)
 
             def valid() -> bool:
@@ -223,9 +235,7 @@ def mount_card_actions(
             return _deny(403)
         if calendar_view and (name != "calendar" or body["op"] != "read"):
             return _deny(422)
-        if place != "home" and name != "climate":
-            return _deny(422)
-        handler = viewer if calendar_view else climates[place] if name == "climate" and climates else modules.get(name)
+        handler = viewer if calendar_view else acting[place].get(name)
         if handler is None:
             return _deny(422)
         # Browsing on another device must never displace a wall's pending edit.
@@ -259,7 +269,7 @@ def mount_card_actions(
                 return _deny(504 if ctx.dispatched else 403)
             if not isinstance(result, dict):
                 return _deny(503)
-            if music_origin and name == "music" and body == {"op": "read"} and handler.targets:
+            if music_origin and name == "music" and place == "home" and body == {"op": "read"} and handler.targets:
                 result = {**result, "launcher": music_origin + "/"}
             response = JSONResponse(result, headers=_HEADERS)
             return response if len(response.body) <= _MAX_RESPONSE else _deny(503)

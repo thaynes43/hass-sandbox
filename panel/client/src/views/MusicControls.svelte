@@ -1,40 +1,30 @@
 <script lang="ts">
   import { onMount, untrack, type Snippet } from 'svelte'
-  import { cardEpoch, cardRequest } from '../core/card-actions.ts'
-  import { doing, labels, lastPlayers, mayAct, musicSheet, playerEntry, type Operation, type Player } from '../core/music-sheet.ts'
+  import { connectMusic } from '../core/music-connection.ts'
+  import { doing, labels, lastPlayers, mayAct, playerEntry, type Operation, type Player } from '../core/music-sheet.ts'
   import { restingPlayer } from '../core/music-rest.ts'
   import { nowPlaying } from '../core/now-playing.ts'
   import type { Entry } from '../core/view-model.ts'
-  import { assistant, detail, foreground, route, session, themeOpen } from '../shell/runtime.ts'
+  import { detail, route, session } from '../shell/runtime.ts'
   import DeviceActions from './DeviceActions.svelte'
+  import KeyRows from './KeyRows.svelte'
   import MusicDeck from './MusicDeck.svelte'
   import MusicLaunch from './MusicLaunch.svelte'
+  import MusicTrack from './MusicTrack.svelte'
 
   let { entry, board }: { entry: Entry; board: Snippet<[Entry, Snippet?]> } = $props()
 
   const home = route.get().kind === 'home'
   const live = session.state
-  const layer = detail.get()
-  // Only this opening of the sheet may act, and only while it is the layer in front.
-  const sheet = musicSheet(untrack(() => entry.key),
-    () => home && detail.get() === layer && !assistant.get() ? cardEpoch() : undefined, cardRequest, window.location.origin)
+  const sheet = connectMusic(untrack(() => entry.key))
 
   // A display that only looks gets the board as the read-only build shows it. A control display
   // keeps its keys, grey, while the connection is away, also when the sheet is opened then.
-  const last = { acts: layer?.acts }
+  const last = { acts: detail.get()?.acts }
   const acts = $derived(last.acts = mayAct($live, last.acts))
 
-  onMount(() => {
-    const stops = [live, detail, themeOpen, foreground, assistant].map(each => each.subscribe(sheet.sync))
-    // Speakers outside this view are only reported on a card read.
-    const timer = window.setInterval(() => void sheet.read(), 3000)
-    return () => {
-      window.clearInterval(timer)
-      for (const stop of stops) stop()
-      sheet.close()
-    }
-  })
-  const reading = $derived(JSON.stringify([entry.state, entry.attributes, entry.muted]))
+  onMount(sheet.open)
+  const reading = $derived(JSON.stringify([entry.state, entry.attributes, entry.muted, entry.track]))
   $effect(() => {
     if (reading) void sheet.read()
   })
@@ -47,6 +37,8 @@
   // there they are grey and inert: the list as the last answer had it, and empty the first time.
   // A sheet that has ended waits for nothing any more.
   const asking = $derived(!$sheet.players.length && !sheet.ended())
+  // The same holds for the rows of keys: the last ones, until this speaker's own are there.
+  const rows = $derived((player ?? lastPlayers.find(each => each.home === entry.key))?.keys)
   let preview = $state.raw('')
   const note = $derived(preview || ($sheet.pending ? doing[$sheet.pending] : $sheet.note))
   const act = (target: Player, op: Operation, percent?: number, since?: number) => void sheet.act(target, op, percent, since)
@@ -65,7 +57,13 @@
         <button type="button" class="chip" data-testid="music-cancel" onclick={() => sheet.select(player.id)}>Cancel</button>
       </div>
     {:else}
-      {#key ready.id}<MusicDeck player={ready} view={$sheet} {act} preview={text => preview = text} />{/key}
+      <MusicTrack entry={shown} player={ready} view={$sheet} seek={sheet.seek} />
+      {#if rows}
+        <div class="rows" inert={asking}>
+          <KeyRows {rows} of={ready.label} asked={$sheet.choice && { [$sheet.choice.op]: $sheet.choice.value }}
+            press={(row, value, more) => void sheet.choose(ready, row, value, more)} />
+        </div>
+      {/if}
       <div class="foot">
         <p class="muted" role="status" data-testid="music-note">{note}</p>
         {#each ready.actions.filter(op => op === 'on' || op === 'off') as op (op)}
@@ -75,6 +73,7 @@
           <div inert={asking}><MusicLaunch address={() => $sheet.launcher} /></div>
         {/if}
       </div>
+      {#key ready.id}<MusicDeck player={ready} view={$sheet} {act} preview={text => preview = text} />{/key}
     {/if}
   </section>
 {/snippet}
@@ -101,8 +100,11 @@
 <style>
   .music-sheet { display: flex; flex: 1; gap: 14px; min-height: 0; }
   .controls { display: grid; flex: none; gap: 8px; }
-  /* One column: the keys' two, for the Home card, would let the note beside the launch push it about. */
-  .controls :global(.deck) { --key: 64px; --knob: 30px; grid-column: 1; gap: 10px; }
+  /* One column: the keys' two, for the Home card, would let the note beside the launch push it about.
+     Nor that card's third row, or its place would depend on how many rows stand above it here. */
+  .controls :global(.deck) { --key: 64px; --knob: 30px; grid-column: 1; grid-row: auto; gap: 10px; }
+  .rows { display: grid; gap: 8px; }
+  .rows :global(section > div) { max-height: min(200px, 22vh); overflow-y: auto; }
   .foot { display: flex; align-items: center; gap: 12px; min-height: 56px; }
   .foot p { flex: 1; min-width: 0; font: var(--detail); }
   .foot .chip { min-height: 56px; padding-inline: 22px; }
@@ -137,6 +139,8 @@
   .speaker:focus-visible { outline: 3px solid var(--primary); outline-offset: -3px; }
   @media (max-height: 850px) {
     .controls :global(.deck) { --key: 56px; }
+    /* All ten are in view. */
+    .speakers { grid-auto-rows: minmax(48px, 84px); }
     .foot, .foot .chip, .foot :global(.launch) { min-height: 50px; }
   }
 </style>
