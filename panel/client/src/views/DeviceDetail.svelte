@@ -6,10 +6,15 @@
   import { deviceKeys, type KeyRow } from '../core/device-keys.ts'
   import { lapsed, now } from '../shell/runtime.ts'
   import { devicePress } from './device-press.ts'
+  import Icon from '../shell/Icon.svelte'
+  import ColorWheel from './ColorWheel.svelte'
   import EntryControls from './EntryControls.svelte'
   import KeyRows from './KeyRows.svelte'
+  import MusicTrack from './MusicTrack.svelte'
+  import Photo from './Photo.svelte'
   import { notSent, type Lost } from './room-gestures.ts'
   import Slider from './Slider.svelte'
+  import SpeakerRows from './SpeakerRows.svelte'
   import ThermostatKeys from './ThermostatKeys.svelte'
 
   // The viewer build has no controls: it keeps the readings and leaves the rest out.
@@ -96,9 +101,11 @@
   const high = $derived(number('target_temp_high'))
   const range = $derived(target === null && low !== null && high !== null && low <= high && /^(auto|heat_cool)$/.test(entry.state ?? ''))
 
-  const actions = $derived([power, level, volume, player, more.warmth, more.hue, more.position, more.tilt, ...buttons])
-  const note = $derived(lost || described?.note || actions.find(action => action?.note)?.note)
-  const pending = $derived(!!Object.keys(described?.asked ?? {}).length || actions.some(action => action?.pending))
+  const actions = $derived([power, level, volume, player, more.warmth, more.color, more.position, more.tilt, ...buttons])
+  // What the rows say that only the speaker's own sheet has.
+  let told = $state.raw({ note: '', waits: false })
+  const note = $derived(lost || described?.note || told.note || actions.find(action => action?.note)?.note)
+  const pending = $derived(told.waits || !!Object.keys(described?.asked ?? {}).length || actions.some(action => action?.pending))
 
   const { press, move, cancel, keyPress, invoke } = devicePress()
   function step(delta: number): Act | undefined {
@@ -109,21 +116,21 @@
   }
 </script>
 
-{#snippet drawing(path: string)}<svg viewBox="0 0 24 24" aria-hidden="true"><path d={path} /></svg>{/snippet}
-
 {#snippet key(action: Act | undefined, name: string, text = '', icon?: keyof typeof glyphs, testid?: string, look = '', tint?: string)}
   {@const act = action?.enabled && !action.pending ? action.invoke : undefined}
   {#if import.meta.env.VITE_PANEL_CONTROLS === '1'}
   <button type="button" class="key {look}" data-testid={testid} disabled={!act} aria-label={name} aria-busy={!!action?.pending} style:--tint={tint}
     onpointerdown={event => press(event, act)} onpointermove={move} onpointercancel={cancel} onblur={cancel}
     onkeydown={event => keyPress(event, act)} onclick={event => invoke(event, act)}>
-    {#if icon}{@render drawing(glyphs[icon])}{/if}{text}
+    {#if icon}<svg viewBox="0 0 24 24" aria-hidden="true"><path d={glyphs[icon]} /></svg>{/if}{text}
   </button>
   {/if}
 {/snippet}
 
 <article class="device-focus" class:gone={entry.gone} data-testid="device-detail" data-kind={kind} data-available={available}>
-  {#if kind === 'light' || kind === 'fan'}
+  {#if more.plain}
+    <!-- Its keys are all there is. -->
+  {:else if kind === 'light' || kind === 'fan'}
     <div class="meter" class:lamp={kind === 'light'} style:--fill={kind === 'light' && !$lapsed ? more.tint ?? 'var(--glow)' : null}>
       <Slider {level} {of} {shown} ondraft={(value, why) => draft = held(value, why)} upright testid="device-level" text={levelText} name={`${label} ${kind === 'light' ? 'brightness' : 'fan speed'}`} />
     </div>
@@ -134,6 +141,9 @@
   {:else if kind === 'climate'}
     <div class="thermostat"><span>Now</span><strong class:missing={number('current_temperature') === null}>{degrees(number('current_temperature'))}</strong>
       <span>{words(entry.attributes.hvac_action) || stateLabel}</span></div>
+  {:else if entry.art || rows.some(row => row.tile)}
+    <!-- A speaker keeps the place while nothing plays, so that no key moves when a cover comes or goes. -->
+    <div class="sleeve"><Icon name="speaker" />{#if entry.art}<Photo keep {of} revision={entry.art} />{/if}</div>
   {/if}
 
   {#snippet summary()}
@@ -141,7 +151,7 @@
       <p>
         {#if kind === 'light' || kind === 'fan'}
           <strong>{levelText}</strong>
-          <span>{draft !== null ? 'Release to set' : isOn ? kind === 'light' ? 'Brightness' : 'Fan speed' : available && amount ? `Last at ${percent(amount)}` : ''}</span>
+          <span>{draft !== null ? 'Release to set' : more.plain ? '' : isOn ? kind === 'light' ? 'Brightness' : 'Fan speed' : available && amount ? `Last at ${percent(amount)}` : ''}</span>
         {:else if kind === 'cover'}
           <strong>{place !== null ? `${place}%` : stateLabel}</strong>
           {#if !doorKeys}<span>{place !== null ? 'Release to move' : opening}</span>{/if}
@@ -195,9 +205,17 @@
       {#each buttons as button (button.id)}{@render key(button, `${button.label} ${label}`, button.label, 'play', button.id, 'main')}{/each}
     {/if}
 
-    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && described}
-      <KeyRows {rows} of={label} asked={described.asked} {drawing}
-        press={(row, value, more) => { if (row.op) picked = { ...picked, [row.op]: value }; described.press(row, value, more) }} />
+    {#snippet keyRows()}
+      {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && described}
+        <KeyRows {rows} of={label} asked={described.asked}
+          press={(row, value, more) => { if (row.op) picked = { ...picked, [row.op]: value }; described.press(row, value, more) }} />
+      {/if}
+    {/snippet}
+    {#if import.meta.env.VITE_PANEL_CONTROLS !== '1' || adjustments || kind !== 'media_player'}
+      <MusicTrack {entry} />
+      {@render keyRows()}
+    {:else}
+      <SpeakerRows {entry} tell={(note, waits) => told = { note, waits }}>{@render keyRows()}</SpeakerRows>
     {/if}
     {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && more.tilt}
       <div class="tune"><p>Tilt <span>{more.tilts ? `${tilted ?? more.tilt.value}%` : RAISED}</span></p>
@@ -209,17 +227,6 @@
       <div class="tune warmth"><p>Color temperature <span>{value < 0 ? '' : `${kelvin(value)} K`}</span></p>
         <Slider level={more.warmth} {of} shown={more.warmth.value < 0 ? null : more.warmth.value} ondraft={(value, why) => warm = held(value, why)} look="mark" min={more.warmth.min} max={more.warmth.max}
           testid="device-warmth" text={value < 0 ? 'Not reported' : `${kelvin(value)} K`} name={`${label} color temperature`} /></div>
-    {/if}
-    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && more.hue}
-      <div class="tune hue"><p>Color</p>
-        <Slider level={more.hue} {of} shown={more.hue.value < 0 ? null : more.hue.value} ondraft={held} look="mark" min={0} max={71} testid="device-hue"
-          text={more.hue.value < 0 ? 'White' : `Hue ${more.hue.value * 5} degrees`} name={`${label} color`} /></div>
-      <div class="row swatches" role="group" aria-label="Favorite colors" style:--tint={`hsl(${more.hue.value * 5} 100% 60%)`}>
-        {#each FAVORITES as shade (shade.name)}{@render key(more.favorite?.(shade), `${shade.name} for ${label}`, '', undefined, undefined, 'swatch', `hsl(${shade.hue * 5} 100% ${100 - shade.saturation / 2}%)`)}{/each}
-        {#if more.vivid}
-          <Slider level={more.vivid} {of} shown={more.vivid.value} ondraft={held} look="mark" min={1} max={5} text={`${more.vivid.value * 20}%`} name={`${label} color strength`} />
-        {/if}
-      </div>
     {/if}
 
     {#if kind === 'media_player'}
@@ -235,16 +242,26 @@
       <p class="told">Humidity {percent(number('current_humidity', 0, 100))}</p>
     {/if}
 
-    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && kind !== 'lock' && !entrance && (note || rows.length || actions.some(Boolean))}
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && kind !== 'lock' && !entrance && (note || rows.length || told.note || actions.some(Boolean))}
       <!-- Its line is always there, so nothing above it moves with a press. -->
       <p class="told" class:fault={!pending && note && note !== 'Scene activated'} role="status">{pending ? 'Updating…' : note}</p>
     {/if}
   </section>
+  {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && more.color}
+    <div class="colors">
+      <ColorWheel level={more.color} {of} ondraft={held} name={`${label} color`} />
+      <div class="row swatches" role="group" aria-label="Favorite colors">
+        {#each FAVORITES as shade (shade.name)}{@render key(more.favorite?.(shade), `${shade.name} for ${label}`, '', undefined, undefined, 'swatch', `hsl(${shade.hue * 5} 100% ${100 - shade.saturation / 2}%)`)}{/each}
+      </div>
+    </div>
+  {/if}
 </article>
 
 <style>
   .device-focus { display: flex; gap: 36px; padding: 4px 12px 12px; color: var(--ink); }
-  .meter { display: flex; }
+  /* An opened list makes the sheet longer. What stands beside the keys stays as it is, and in view. */
+  .meter { display: flex; max-height: 480px; }
+  .meter, .colors { position: sticky; top: 0; }
   section { display: flex; flex: 1; flex-direction: column; justify-content: center; gap: 16px; min-width: 0; }
   .reading, .row { display: flex; align-items: center; gap: 10px; }
   .reading > p { flex: 1; min-width: 0; }
@@ -269,8 +286,8 @@
   .tune > p { display: flex; justify-content: space-between; font: 500 17px/22px var(--font); }
   .tune > p > span { color: var(--muted); }
   .warmth { --track: linear-gradient(to right, #ff9a3d, #ffd9a8 35%, #fff6ea 62%, #cfe0ff); }
-  .hue { --track: linear-gradient(to right, red, #ff0 17%, lime 33%, cyan 50%, blue 67%, #f0f 83%, red); }
-  .swatches { --track: linear-gradient(to right, #fff, var(--tint)); }
+  .colors { display: grid; flex: none; align-self: flex-start; gap: 16px; width: clamp(254px, 25vw, 320px); }
+  .swatches { justify-content: space-between; }
   /* A lamp's track is its real color and a window's its slats, so the grip on them stays white. */
   .lamp { --grip: #ffffffd9; }
   /* The sky behind a door or shade is blue, and by day its slats are near white, as real ones are. By night the sky is a
@@ -283,6 +300,9 @@
   .window :global(.slide)::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--muted) 70%, var(--surface)); pointer-events: none; }
   /* By night the leaf's lower edge, where a part-open door or shade meets the dark sky, is drawn in the same edge color. */
   .window :global(.slide > i) { box-shadow: inset 0 -2px 0 light-dark(transparent, color-mix(in srgb, var(--muted) 70%, var(--surface))); }
+  .sleeve { position: relative; display: grid; flex: none; align-self: center; place-items: center; width: 240px; height: 240px; border-radius: var(--inner); background: var(--high); color: var(--muted); }
+  .sleeve :global(svg) { width: 40%; height: 40%; }
+  .sleeve :global(.art) { position: absolute; inset: 0; height: 100%; }
   .thermostat { display: grid; flex: none; align-self: center; place-content: center; justify-items: center; gap: 4px; width: 210px; height: 210px; border: 3px solid var(--line); border-radius: 50%; }
   .thermostat strong { font: 500 54px/1.1 var(--font); }
   .thermostat strong.missing { font-size: 22px; }

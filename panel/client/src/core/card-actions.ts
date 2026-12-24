@@ -23,8 +23,8 @@ const errors: Record<number, string> = {
   422: 'rejected', 429: 'busy', 503: 'unavailable', 504: 'unconfirmed',
 }
 
-export async function cardRequest<T>(name: string, epoch: number, body: Record<string, unknown>): Promise<T> {
-  return post<T>(name, epoch, body, cardEpoch)
+export async function cardRequest<T>(name: string, epoch: number, body: Record<string, unknown>, place?: string): Promise<T> {
+  return post<T>(name, epoch, body, () => openEpoch(true, false, place))
 }
 
 /** The only card actions a Home tile may use outside an open sheet. */

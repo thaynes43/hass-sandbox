@@ -144,6 +144,8 @@ async def test_a_stop_on_the_panel_ends_the_motion_at_once(
             stopper = await h.display(SECOND, view="home")
             epoch = of_type(stopper.drain(), "snapshot")[-1]["epoch"]
         await travels(h, client, 7, rest[1], end[1])
+        for beat in of_type(stopper.drain(), "heartbeat"):  # The other display answers its own.
+            await stopper.send(beat)
         h.ha.ack_context = "ctx-stop"
         await stopper.send(command(epoch, "stop"))
         assert results(stopper.drain()) == [("stop", "accepted")]

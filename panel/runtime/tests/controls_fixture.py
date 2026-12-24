@@ -10,6 +10,7 @@ import asyncio
 import json
 import math
 import time
+from datetime import UTC, datetime
 
 from panel_gateway.room_power import item_key
 
@@ -26,6 +27,11 @@ GARAGE_ROOM = "rooms/driveway-garage"
 FAN_ROOM = "rooms/shed"
 FAN = "fan.fixture_room_fan"
 MEDIA = "media_player.kitchen"
+# With the Home card actions there is a second speaker that the kitchen's can play together with.
+STUDY = "media_player.study"
+STUDY_ROOM = "rooms/study-foyer"
+SPEAKERS = frozenset({MEDIA, STUDY})
+TIMERS = frozenset(name for n in (1, 2, 3) for name in (f"timer.kitchen_timer_{n}", f"input_boolean.kitchen_timer_{n}_ringing"))
 # A room as `PANEL_ROOM_DETAILS` serves it: a shade that is up and tilts, and a TV on a sound bar.
 DETAIL_ROOM = "rooms/primary"
 TILTING = "cover.1_5"
@@ -38,8 +44,9 @@ AGENTS = {b"panel-controls-wall": WALL.encode(), b"panel-controls-spectator": SP
 
 
 class ControlsFixture:
-    def __init__(self, views: dict, records: dict) -> None:
+    def __init__(self, views: dict, records: dict, card_actions: bool = False) -> None:
         self.records = records
+        self.card_actions = card_actions
         self.calls: list[dict] = []
         self.pending: list[dict] = []
         self.refuse = False
@@ -76,6 +83,11 @@ class ControlsFixture:
             views[DETAIL_ROOM].append({"id": item_key(DETAIL_ROOM, entity), "entity": entity,
                                        "label": label, "group": group, "attributes": list(bound)})
             records[entity] = {"s": state, "a": attrs}
+        if card_actions:
+            attrs = {"volume_level": 0.4, "supported_features": 1 << 19 | 1 | 4, "group_members": []}
+            views[STUDY_ROOM].append({"id": item_key(STUDY_ROOM, STUDY), "entity": STUDY, "label": "Study speaker",
+                                      "group": "media", "attributes": ["volume_level"]})
+            records[STUDY] = {"s": "idle", "a": attrs}
         home = views["home"]
         home[:] = [row for row in home if row["group"] not in {"locks", "garage"}]
         # The music sheet binds its opening player to the compiled Home key.
@@ -109,6 +121,8 @@ class ControlsFixture:
                      "actions": ["shade_open", "shade_close", "shade_stop"]},
                     {"view": DETAIL_ROOM, "key": item_key(DETAIL_ROOM, TV), "entity": TV,
                      "actions": ["play", "pause", "volume"]},
+                    *([{"view": STUDY_ROOM, "key": item_key(STUDY_ROOM, STUDY), "entity": STUDY,
+                        "actions": ["play", "pause", "volume"]}] if self.card_actions else []),
                 ],
                 "entry_grants": [{"view": view, "key": item_key(view, entity), "entity": entity}
                                  for view, entity in (("home", LOCK), ("home", GARAGE), (GARAGE_ROOM, GARAGE))]}
@@ -148,15 +162,16 @@ class ControlsFixture:
         self.own += 1
         return f"synthetic-own-{self.own}"
 
-    @staticmethod
-    def match_scope(ids: object, views: dict) -> list[str]:
+    def match_scope(self, ids: object, views: dict) -> list[str]:
         """Accept whole-view unions when two production clients show different views."""
         if not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids):
             return []
         requested = set(ids)
         matching = [view for view, rows in views.items() if {row["entity"] for row in rows} <= requested]
         union = {row["entity"] for view in matching for row in views[view]}
-        return ["+".join(matching)] if len(ids) == len(requested) and union == requested else []
+        # With the Home card actions the gateway reads the other speakers beside a speaker's room, and the timers beside each.
+        beside = SPEAKERS | TIMERS if self.card_actions else frozenset()
+        return ["+".join(matching)] if matching and len(ids) == len(requested) and requested - union <= beside else []
 
     async def acknowledge(self, ws, msg: dict) -> None:
         assert msg["type"] == "call_service"
@@ -169,7 +184,8 @@ class ControlsFixture:
             LOCK: ("lock", {"lock", "unlock"}),
             GARAGE: ("cover", {"open_cover", "close_cover", "stop_cover"}),
             FAN: ("fan", {"turn_off", "set_percentage"}),
-            MEDIA: ("media_player", {"media_play", "media_pause", "volume_set"}),
+            MEDIA: ("media_player", {"media_play", "media_pause", "volume_set", "media_seek", "join"}),
+            STUDY: ("media_player", {"unjoin"}),
             TILTING: ("cover", {"open_cover_tilt", "close_cover_tilt"}),
             TV: ("media_player", {"turn_off", "volume_mute", "volume_up"}),
         }
@@ -188,6 +204,12 @@ class ControlsFixture:
             elif entity == FAN:
                 assert msg["service"] == "set_percentage" and set(data) == {"percentage"}
                 assert type(data["percentage"]) is int and 1 <= data["percentage"] <= 100
+            elif msg["service"] == "media_seek":
+                assert set(data) == {"seek_position"} and type(data["seek_position"]) is int and data["seek_position"] >= 0
+            elif msg["service"] == "join":
+                assert data == {"group_members": [STUDY]}
+            elif msg["service"] == "unjoin":
+                assert data == {}
             elif entity == MEDIA:
                 assert msg["service"] == "volume_set" and set(data) == {"volume_level"}
                 assert type(data["volume_level"]) in (int, float) and 0 <= data["volume_level"] <= 1
@@ -195,7 +217,7 @@ class ControlsFixture:
                 assert msg["service"] == "volume_mute" and data == {"is_volume_muted": True}
             else:
                 raise AssertionError("unexpected service data")
-        elif msg["service"] in ("set_temperature", "set_percentage", "volume_set", "volume_mute"):
+        elif msg["service"] in ("set_temperature", "set_percentage", "volume_set", "volume_mute", "media_seek", "join"):
             raise AssertionError("service requires exact data")
         context = f"synthetic-controls-{len(self.calls) + 1}"
         self.calls.append(dict(msg))
@@ -213,7 +235,7 @@ class ControlsFixture:
         self.observed.set()
 
     async def command(self, args: list[str], active: dict) -> dict:
-        assert args and args[0] in ("stats", "wait", "confirm", "door", "lock", "refuse", "settled", "forget")
+        assert args and args[0] in ("stats", "wait", "confirm", "door", "lock", "speaker", "refuse", "settled", "forget")
         if args[0] == "forget":
             self.called.clear()  # as if every call were more than 5 s ago
         if args[0] == "refuse":
@@ -221,6 +243,10 @@ class ControlsFixture:
         if args[0] == "settled":
             # The lock was already there, so HA has nothing to report after its yes.
             assert self.pending.pop()["call"]["service"] == self.records[LOCK]["s"].removesuffix("ed")
+        if args[0] == "speaker":
+            # As a speaker reports: `speaker kitchen playing {"media_position": 61}`, with the position's own time.
+            entity = {"kitchen": MEDIA, "study": STUDY}[args[1]]
+            await self.report(active, entity, args[2], json.loads(" ".join(args[3:]) or "{}"))
         if args[0] in ("door", "lock"):
             # They report on their own: `door opening 35`, `lock unlocked`. HA sends only what changed.
             entity = GARAGE if args[0] == "door" else LOCK
@@ -253,6 +279,13 @@ class ControlsFixture:
             call = pending["call"]
             entity = call["target"]["entity_id"]
             record = self.records[entity]
+            if call["service"] in ("media_seek", "join", "unjoin"):
+                if call["service"] == "media_seek":
+                    await self.report(active, entity, record["s"], {"media_position": call["service_data"]["seek_position"]})
+                for speaker in SPEAKERS if call["service"] != "media_seek" else ():
+                    together = [MEDIA, STUDY] if call["service"] == "join" else []
+                    await self.report(active, speaker, self.records[speaker]["s"], {"group_members": together})
+                return self.stats()
             record["s"] = {
                 "turn_on": "on", "turn_off": "off", "open_cover": "open", "close_cover": "closed",
                 "stop_cover": "open", "set_temperature": "heat", "lock": "locked", "unlock": "unlocked",
@@ -272,6 +305,14 @@ class ControlsFixture:
             change = {"s": record["s"], "a": dict(record["a"]), "c": self.context(entity)}
             assert await self.deliver(active, entity, change) > 0
         return self.stats()
+
+    async def report(self, active: dict, entity: str, state: str, attributes: dict) -> None:
+        if "media_position" in attributes:
+            attributes["media_position_updated_at"] = datetime.now(UTC).isoformat()
+        record = self.records[entity]
+        record["s"] = state
+        record["a"].update(attributes)
+        await self.deliver(active, entity, {"s": state, "a": attributes, "c": self.context(entity)})
 
     @staticmethod
     async def deliver(active: dict, entity: str, change: dict) -> int:

@@ -3,6 +3,7 @@ const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
 const { once } = require('node:events')
 const { createInterface } = require('node:readline')
+const { legible } = require('../legible.cjs')
 
 /** Opens the room of `moving_peer.py` and hands the page to `check`. */
 async function stage(browser, bundle, { width, height }, check) {
@@ -48,6 +49,7 @@ async function stage(browser, bundle, { width, height }, check) {
       await id('entry-' + keys[name]).tap()
       await detail.waitFor()
       await quiet()
+      assert.deepEqual(await legible(page.locator('.detail')), [], name)
     }
     async function back() {
       await id('back').tap()

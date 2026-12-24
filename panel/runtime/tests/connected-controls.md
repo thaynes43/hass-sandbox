@@ -7,11 +7,19 @@ Playwright Chromium, and the gateway/runtime Python requirements:
 cd panel/client
 VITE_PANEL_CONTROLS=1 npm run build -- --outDir dist-controls
 cd ../..
-NODE_PATH="$PWD/panel/tools/node_modules" \
-TEST_PYTHON="$PWD/panel/gateway/.venv/bin/python" \
-PANEL_TEST_DIST_DIR="$PWD/panel/client/dist-controls" \
-timeout 140 nice -n 19 node panel/runtime/tests/connected-controls.cjs
+export NODE_PATH="$PWD/panel/tools/node_modules"
+export TEST_PYTHON="$PWD/panel/gateway/.venv/bin/python"
+export PANEL_TEST_DIST_DIR="$PWD/panel/client/dist-controls"
+timeout 140 nice -n 19 node panel/runtime/tests/connected-controls.cjs rooms
+timeout 140 nice -n 19 node panel/runtime/tests/connected-controls.cjs home
+timeout 60 nice -n 19 node panel/runtime/tests/connected-controls.cjs cards
 ```
+
+CI runs each part as a step of its own: `rooms` on the runner of `views`, the other two
+on the runner of `sheets`. Each has a server and displays of its own. `rooms` holds the
+lights, shades, thermostat, fan and media in their rooms, and the entries of Home. `home`
+uses the cards of Home and their sheets. `cards` is described below. Without a name the
+script runs all three in turn.
 
 `TEST_PYTHON` can name another Python interpreter with the same dependencies.
 Docker is unnecessary. The test starts local TLS and fake Home Assistant servers
@@ -29,7 +37,7 @@ only after a correlated HA state event; a second room with no grants; rejected
 commands against the first room from that room; and Home lock/garage confirmation.
 An entry's first press and cancellation both send no command. Its explicit
 confirmation sends one exact fixed-target command. No live camera stream is opened.
-Side by side with that, `garage-stop.cjs` moves the synthetic door in two parts, each
+Side by side with `rooms`, `garage-stop.cjs` moves the synthetic door in two parts, each
 on a server of its own: the Home sheet, and the room with the lock. The door reports a
 new position every 0.5 s. The check covers its Stop, a door that is sent back on its
 way, both keys of one that stands half open, and somebody who taps on while the door
@@ -65,11 +73,11 @@ and fulfills one frame request locally after a tap. The check verifies the
 sandbox, absence of a referrer, return to the player, and frame removal.
 The request audit expects exactly this one exception on the wall and none
 on the spectator. All other HTTP and blob URLs must carry the test origin.
-The test leaves live Home card actions disabled, except in its last part. Separate
-runtime tests cover the gateway policy. The last part has a server of its own with
-the actions on: the display whose tracker reports the wall's address sounds a ring by
-itself, and stops doing so when the tracker names another address. Run it alone with
-`connected-controls.cjs chime`.
+The test leaves live Home card actions disabled, except in the part `cards`. Separate
+runtime tests cover the gateway policy. That part has the actions on, and a second
+speaker. In the kitchen's room the wall moves a track and lets the speakers play together,
+one command each, while the spectator sees the track run and has nothing to hold. Then the display whose tracker reports the wall's address sounds
+a ring by itself, and stops doing so when the tracker names another address.
 All command gestures, including deliberate denied probes, wait at least 550 ms
 after that display's last observed outbound command. The real gateway limits
 remain active. The fan reports six speed steps: Home selects 16%, End selects 100%.
@@ -84,3 +92,19 @@ deadlines, and no screenshot or full HTML is emitted.
 display admission. It clears an inherited `PANEL_CONTROLS_FILE` before making its
 own temporary opt-in, so a private file cannot alter the read-only regressions.
 The synthetic User-Agent identity selector exists only in this test ingress.
+
+## Every sheet, and what is chosen in it already
+
+`sheet-input.cjs` runs like the test above, with the same variables. It opens every
+sheet and its parts on a control display with made-up answers, in two passes side by
+side. A name runs one alone:
+
+- `events` makes each kind of event that the controls of a sheet wait for.
+- `chosen` (`chosen-again.cjs`) taps every key that is chosen already, once and then
+  twice in a row, and goes through the others of its choice with two quick taps. It
+  finds them by `aria-pressed`, `aria-selected`, `aria-checked` and `aria-current`, so
+  a new key needs no line there. Nothing may load for ever, change or be sent. A
+  switch may send one command. It then goes through Today, Previous and Next, opens
+  each sheet with two taps, and ends Arrange and the room editor with two.
+
+A new card on Home needs its line in `sheets`; without one the test fails.

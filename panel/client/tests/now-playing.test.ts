@@ -130,7 +130,9 @@ test('the board shows one player and leaves every action to the gated controls',
     else if (node.type && node.type !== 'Attribute') tags.add(node.type)
   })
   assert.deepEqual([...elements].sort(), ['article', 'div', 'h2', 'p', 'span'])
-  assert.deepEqual(components, ['Icon', 'Photo', 'MusicControls'])
+  // A display that only looks sees how far the track is. No control comes with that.
+  assert.deepEqual(components, ['Icon', 'Photo', 'MusicTrack', 'MusicControls'])
+  assert.match(source, /\{#if controls\}\{@render controls\(\)\}\{:else\}<MusicTrack entry=\{shown\} \/>\{\/if\}/)
   assert.match(source, /\{#if import\.meta\.env\.VITE_PANEL_CONTROLS === '1'\}\s*<MusicControls \{entry\} \{board\} \/>\s*\{:else\}\s*\{@render board\(entry\)\}/)
   for (const type of ['OnDirective', 'BindDirective', 'UseDirective', 'HtmlTag', 'SvelteElement', 'StyleDirective', 'EachBlock']) {
     assert.ok(!tags.has(type), type)
@@ -181,20 +183,20 @@ test('once mounted from the detail, the view holds the Home and idle guardrails'
   const { violations, coverage } = inspectPanel(files)
   assert.deepEqual(violations, [])
   const without = detail.replace("void import('./NowPlaying.svelte')", 'void Promise.resolve()')
-  // The view itself, its controls and the volume keys in them.
-  assert.equal(coverage.homeTemplatesInspected, inspectPanel(new Map(files).set(DETAIL, without)).coverage.homeTemplatesInspected + 3)
+  // The view itself, its controls, the volume keys in them and the line of the track.
+  assert.equal(coverage.homeTemplatesInspected, inspectPanel(new Map(files).set(DETAIL, without)).coverage.homeTemplatesInspected + 4)
 })
 
 test('the music views compile without warnings and reach nothing but the card route', () => {
   const view = (name: string) => readFileSync(join(client, `src/views/${name}.svelte`), 'utf8')
-  for (const name of ['NowPlaying', 'MusicControls', 'MusicDeck', 'MusicTile', 'MusicLaunch', 'MusicAssistant', 'VolumeSlider']) {
+  for (const name of ['NowPlaying', 'MusicControls', 'MusicDeck', 'MusicTile', 'MusicTrack', 'SpeakerRows', 'MusicLaunch', 'MusicAssistant', 'VolumeSlider']) {
     const text = view(name)
     assert.deepEqual(compile(text, { filename: name + '.svelte', generate: 'client' }).warnings, [], name)
     assert.doesNotMatch(text, /media_player\.|fetch\(|callService|WebSocket|href=|https?:|window\.open/, name)
   }
-  assert.match(view('MusicControls'), /window\.clearInterval\(timer\)/)
-  // Each surface may act only while it is in front, and only in the session it was admitted to.
-  assert.match(view('MusicControls'), /home && detail\.get\(\) === layer && !assistant\.get\(\) \? cardEpoch\(\) : undefined/)
+  // Each surface may act only while it is in front, and only in the session it was admitted to: music-connection.test.ts.
+  for (const name of ['MusicControls', 'SpeakerRows']) assert.match(view(name), /onMount\(sheet\.open\)/, name)
+  assert.match(view('MusicTrack'), /window\.clearInterval\(timer\)/)
   assert.match(readFileSync(join(client, 'src/core/music-home.ts'), 'utf8'), /assistant\.get\(\) \? undefined : tileEpoch\(\)/)
   assert.match(view('VolumeSlider'), /onpointercancel=\{cancel\} onlostpointercapture=\{cancel\} onblur=\{cancel\}/)
   assert.match(view('VolumeSlider'), /const cancel = \(\) => step\(drag => drag\.cancel\(\)\)/)
