@@ -23,6 +23,7 @@ Set these values explicitly in the deployment environment.
 | `PANEL_DISPLAYS_FILE` | Absolute path to a private JSON object mapping each token digest or LAN address to a unique display ID. By default all displays use the read-only `everyday` profile. |
 | `PANEL_MUSIC_ORIGIN` | Optional separate HTTPS origin of the Music Assistant player. Requires card actions. Only control displays receive that frame permission and launcher. The player loads after a tap, keeps its own authentication and stays open until someone returns to the panel. If a new version of the panel is waiting, the page reloads two hours after the player was opened at the latest. Its sign-in is kept by the browser for this origin and is shared with a Home Assistant dashboard that frames the same player, when all three hosts are under one registrable domain. “Sign in with Home Assistant” cannot open inside the panel, because Home Assistant refuses to be framed by another origin: use a Music Assistant name and password. Omit to disable. |
 | `PANEL_CARD_ACTIONS` | Set to `1` for Home card actions. Requires LAN controls and the current display session on Home. |
+| `PANEL_TIME_VIEWS` | Set to `1` to log how long each view change took: waiting, in the house, and on the display. Also logs the close code when a page leaves, and once a minute the display's own figures (tap, long tasks, memory, reconnects). Numbers only: no room, name or address. |
 | `PANEL_CHIME_TRACKER` | The device tracker of the kitchen display, such as `device_tracker.kitchen_display`. The control display at the address in its `ip` attribute chimes for a kitchen timer without anyone turning the sound on. Requires `PANEL_CARD_ACTIONS`, and an entry for that address in `PANEL_DISPLAYS_FILE`: a display at an unknown address is not admitted at all. |
 | `PANEL_CHIME_ADDRESSES` | The LAN addresses, with commas between them, of control displays that chime as well, also while the tracker reports nothing. Requires `PANEL_CARD_ACTIONS`. The start of the log says how many of them are control displays. |
 | `PANEL_GARAGE_STOP` | Set to `1` to include confirmed Stop actions for the two mapped garage covers. Requires existing entry controls. |
@@ -349,12 +350,21 @@ nice -n 19 panel/tools/node_modules/.bin/playwright install --only-shell chromiu
 NODE_PATH="$PWD/panel/tools/node_modules" timeout 330 nice -n 19 node panel/runtime/tests/connected.cjs measured
 NODE_PATH="$PWD/panel/tools/node_modules" timeout 270 nice -n 19 node panel/runtime/tests/connected.cjs sheets
 NODE_PATH="$PWD/panel/tools/node_modules" timeout 270 nice -n 19 node panel/runtime/tests/connected.cjs views
+NODE_PATH="$PWD/panel/tools/node_modules" timeout 120 nice -n 19 node panel/runtime/tests/connected.cjs files
 ```
 
-CI runs the three parts at the same time on separate runners. `measured` holds the
-timed LAN checks, so nothing competes with them. `sheets` opens every sheet of Home and
-of the rooms and closes them in every way. `views` holds all other checks. Without a
-part, the script runs all three in turn.
+CI runs `measured`, `sheets` and `views` at the same time on separate runners.
+`measured` holds the timed LAN checks, so nothing competes with them. `files` follows it
+on the same runner: files that fail, come late or never come, and every sheet of Home
+left open past the ten seconds after which a missing file is told. It runs four pages at
+a time and shortens the ten seconds where they need not be real. `sheets` opens every
+sheet of Home and of the rooms and closes them in every way. `views` holds all other
+checks, two at a time. Without a part, the script runs all four in turn.
+
+A new check of `views` or `files` is an entry in `VIEWS` or `FILES`: each has a gateway
+and a display of its own, and a free worker takes the next one. The log has the seconds
+of each, so put a long one near the top. A check of `views` that compares times goes in
+`VIEWS_ALONE`: it runs after the others, with nothing beside it.
 
 ## R8 first usable tap
 

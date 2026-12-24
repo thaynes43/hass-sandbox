@@ -99,7 +99,11 @@ async def test_viewer_and_wall_get_the_same_minimal_page_only_on_the_read_route(
         _, wall = await r.display_epoch()
         for ip, epoch, raw in ((READER, guest, request()), (READER, guest, request(**MONTH)), (FIRST, wall, request(**MONTH))):
             reply = await r.request(epoch, address=ip, path=PATH, raw=raw)
-            assert reply.json() == {**MONTH, "today": "2026-03-31", "calendars": [
+            page = reply.json()
+            assert page["view"] == ("dates" if raw == request(**MONTH) else "month") and len(page.pop("days")) == 35
+            for key in ("view", "label", "at", "last", "fresh", "near"):
+                page.pop(key, None)
+            assert page == {**MONTH, "today": "2026-03-31", "calendars": [
                 {"source": key, "label": label, "available": True, "create": False, "revision": None, "events": [{
                     **SLOT, "title": "Lunch", "day": "Sun, Mar 8, 2026", "when": "All day", "times": ["", ""],
                         "rank": 2 if key == "maintenance" else 0, "recurring": True, "repeat": "", "location": "", "notes": "",

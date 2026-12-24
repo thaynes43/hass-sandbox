@@ -22,7 +22,8 @@ CLOSE_TOO_BIG = 1009
 CLOSE_BUSY = 1013
 
 _ID = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
-_BUILD = re.compile(r"[A-Za-z0-9._+-]{1,64}")
+# As ``buildVersion`` in the client's vite.config.ts makes it, in every kind of build. It goes to the log, so no other word may.
+_BUILD = re.compile(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(\+[0-9a-f]{12})?")
 _VIEW = re.compile(r"^[a-z0-9][a-z0-9/_-]{0,63}$")
 
 TELEMETRY_FIELDS: dict[str, tuple[float, float]] = {

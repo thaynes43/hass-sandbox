@@ -45,7 +45,7 @@ SERVICE_DISPLAY = "Panel › Zone › Service"
 UNSAFE_SERVICE_TITLES = (
     "Panel>Zone>Service", "Panel  > Zone", "Panel >  > Service", "Panel > Zone> Service", "Panel > Zone >Service", "Panel < Zone > Service",
     "Panel > Zone > <b>Service</b>", "Panel > Zone > https://example.invalid",
-    "Panel > Zone > calendar.synthetic_family", "Panel > Zone > A\u202eB", "Panel > Zone > " + "x" * 120,
+    "Panel > Zone > calendar.synthetic_family", "Panel > Zone > A\u202eB",
 )
 
 
@@ -206,11 +206,17 @@ def test_week_displays_spaced_title_separators_as_chevrons() -> None:
     assert value["attributes"]["message"] == SERVICE_DISPLAY
 
 
+def test_a_very_long_title_is_cut_and_not_hidden() -> None:
+    (value,) = _project([ev("2026-12-15", "2026-12-16", "Panel > Zone > " + "word" * 40)]).values()
+    shown = value["attributes"]["message"]
+    assert shown.startswith("Panel › Zone › word") and shown.endswith("…") and len(shown) == 120
+
+
 @pytest.mark.parametrize(
     "summary",
     [
         "mailto:private-inbox", "/api/private", "javascript:x", "<b>x</b>", "see https://x.invalid",
-        "www.example.test", "calendar.synthetic_family", "a" + chr(0x202E) + "b", "a\x00b", "x" * 121,
+        "www.example.test", "calendar.synthetic_family", "a" + chr(0x202E) + "b", "a\x00b", "x" * 121 + "https://example.invalid",
         7, None, "  ", *UNSAFE_SERVICE_TITLES,
     ],
 )

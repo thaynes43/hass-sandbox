@@ -1,0 +1,184 @@
+[
+ {
+  "about": "one line",
+  "text": "Shed [Shed temperature]",
+  "border": "",
+  "values": {
+   "Shed temperature": ["69°F", "69°F"]
+  },
+  "rows": [
+   "                      ",
+   "                      ",
+   "      SHED 69°F       ",
+   "                      ",
+   "                      ",
+   "                      "
+  ]
+ },
+ {
+  "about": "a border and words that wrap inside it",
+  "text": "Good morning, the gate is [Gate] and the shed has [Shed temperature]",
+  "border": "b",
+  "values": {
+   "Gate": ["open", "OPEN"],
+   "Shed temperature": ["69.4°F", "69.4°F"]
+  },
+  "rows": [
+   "bbbbbbbbbbbbbbbbbbbbbb",
+   "b GOOD MORNING, THE  b",
+   "bGATE IS OPEN AND THEb",
+   "b  SHED HAS 69.4°F   b",
+   "b                    b",
+   "bbbbbbbbbbbbbbbbbbbbbb"
+  ]
+ },
+ {
+  "about": "a value nobody can read here",
+  "text": "Load [Other reading]%",
+  "border": "",
+  "values": {
+   "Other reading": [null, "???"]
+  },
+  "rows": [
+   "                      ",
+   "                      ",
+   "      LOAD ???%       ",
+   "                      ",
+   "                      ",
+   "                      "
+  ]
+ },
+ {
+  "about": "a value with signs that have no tile",
+  "text": "[Song]\n\n[Song]",
+  "border": "",
+  "values": {
+   "Song": ["Made_Up Café | 2*2 = 4 more", "MADE\ue000UP CAF\ue000 \ue000 2\ue0002 = 4 MORE"]
+  },
+  "rows": [
+   "MADE UP CAF    2 2 = 4",
+   "         MORE         ",
+   "                      ",
+   "MADE UP CAF    2 2 = 4",
+   "         MORE         ",
+   "                      "
+  ]
+ },
+ {
+  "about": "a word longer than a line",
+  "text": "[Song] ends",
+  "border": "e",
+  "values": {
+   "Song": ["Antidisestablishmentarianism", "ANTIDISESTABLISHMENTARIANISM"]
+  },
+  "rows": [
+   "eeeeeeeeeeeeeeeeeeeeee",
+   "e                    e",
+   "eANTIDISESTABLISHMENTe",
+   "e        ENDS        e",
+   "e                    e",
+   "eeeeeeeeeeeeeeeeeeeeee"
+  ]
+ },
+ {
+  "about": "an empty value at the end",
+  "text": "Now\n[Song]",
+  "border": "",
+  "values": {
+   "Song": ["", ""]
+  },
+  "rows": [
+   "                      ",
+   "                      ",
+   "         NOW          ",
+   "                      ",
+   "                      ",
+   "                      "
+  ]
+ },
+ {
+  "about": "typed signs, spaces and blank lines",
+  "text": "\n It’s   [Gate] – “Made\tUp”\n\n",
+  "border": "",
+  "values": {
+   "Gate": ["closed", "CLOSED"]
+  },
+  "rows": [
+   "                      ",
+   "                      ",
+   " IT'S CLOSED - \"MADE  ",
+   "         UP\"          ",
+   "                      ",
+   "                      "
+  ]
+ },
+ {
+  "about": "a value with a sign that only a keyboard would mean",
+  "text": "[Song]",
+  "border": "",
+  "values": {
+   "Song": ["Don’t", "DON\ue000T"]
+  },
+  "rows": [
+   "                      ",
+   "                      ",
+   "        DON T         ",
+   "                      ",
+   "                      ",
+   "                      "
+  ]
+ },
+ {
+  "about": "a value with a hard space, and signs with two capitals",
+  "text": "[Song] now",
+  "border": "",
+  "values": {
+   "Song": ["ß\u00a0ﬆ", "\ue000 \ue000"]
+  },
+  "rows": [
+   "                      ",
+   "                      ",
+   "           NOW        ",
+   "                      ",
+   "                      ",
+   "                      "
+  ]
+ },
+ {
+  "about": "a value with two lines",
+  "text": "Now [Song] still",
+  "border": "",
+  "values": {
+   "Song": ["one\ntwo", "ONE\nTWO"]
+  },
+  "rows": [
+   "                      ",
+   "                      ",
+   "       NOW ONE        ",
+   "      TWO STILL       ",
+   "                      ",
+   "                      "
+  ]
+ },
+ {
+  "about": "columns made with spaces, together longer than the board",
+  "text": "Inside             [Inside now]\nOutside            [Outside now]\nGarage             [Garage now]\nGate               [Gate now]\nPorch              [Porch now]\nAttic              [Attic now]",
+  "border": "",
+  "values": {
+   "Inside now": ["70°F", "70°F"],
+   "Outside now": ["31°F", "31°F"],
+   "Garage now": ["closed", "CLOSED"],
+   "Gate now": ["closed", "CLOSED"],
+   "Porch now": ["locked", "LOCKED"],
+   "Attic now": ["66°F", "66°F"]
+  },
+  "rows": [
+   "     INSIDE 70°F      ",
+   "     OUTSIDE 31°F     ",
+   "    GARAGE CLOSED     ",
+   "     GATE CLOSED      ",
+   "     PORCH LOCKED     ",
+   "      ATTIC 66°F      "
+  ]
+ }
+]

@@ -1,5 +1,4 @@
 import { faultText } from './notice-tile.ts'
-import { isModel } from './protocol.ts'
 
 /**
  * Pause, resume and dismiss for the notice sheet. The server owns every rule: it compares
@@ -40,20 +39,10 @@ export interface ControlView {
 
 export const OFF: ControlView = { phase: 'off', target: null, note: '' }
 
-export function parseNoticeState(raw: unknown): NoticeState | null {
-  if (!isModel(raw) || typeof raw.paused !== 'boolean') return null
-  const { paused, notice } = raw
-  if (notice === null) return { paused, notice }
-  if (!isModel(notice) || typeof notice.token !== 'string' || !/^[0-9a-f]{32}$/.test(notice.token) ||
-      typeof notice.text !== 'string' || notice.text === '' || typeof notice.dismissible !== 'boolean') return null
-  const { token, text, dismissible, createdAt } = notice
-  return { paused, notice: { token, text, dismissible, ...(typeof createdAt === 'number' && { createdAt }) } }
-}
-
 const MOVED = 'The display changed first, so nothing was dismissed.'
 
 export function sameNotice(notice: DisplayNotice | null, live: Live): boolean {
-  return notice !== null && notice.text === live.text && notice.createdAt === live.createdAt
+  return !!notice && notice.text === live.text && notice.createdAt === live.createdAt
 }
 
 export type NoticeControl = ReturnType<typeof noticeControl>
@@ -73,9 +62,9 @@ export function noticeControl(send: Send, show: (view: ControlView) => void, dis
   const busy = (target: DisplayNotice | null = null): void => set({ phase: 'busy', target, note: '' })
 
   async function ask(body: Record<string, unknown>): Promise<NoticeState> {
-    const state = parseNoticeState(await send(body))
+    const state = await send(body) as NoticeState | null
     // The request was answered but its result cannot be read, so it is not known to have worked.
-    if (!state) throw new Error('unconfirmed')
+    if (typeof state?.paused !== 'boolean') throw new Error('unconfirmed')
     return state
   }
 
@@ -92,14 +81,10 @@ export function noticeControl(send: Send, show: (view: ControlView) => void, dis
   }
 
   return {
-    /** One read. Without an answer the sheet stays as it was: read only. */
+    /** One read. It fails without an answer, and the sheet stays as it was: read only. */
     async open(): Promise<void> {
-      try {
-        await ask({ op: 'read' })
-        ready()
-      } catch {
-        set(OFF)
-      }
+      await ask({ op: 'read' })
+      ready()
     },
 
     async setPaused(paused: boolean): Promise<void> {

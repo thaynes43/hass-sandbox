@@ -6,6 +6,7 @@ import ast
 import asyncio
 import copy
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -47,7 +48,7 @@ class Context:
         self.library: list[Any] = [saved("id-one", "First"), saved("id-two", "Picture", OTHER, category="art", created_at=NOW)]
         self.published: dict[str, Any] = {
             "creators": ["Ada", "Someone", "Anonymous"],
-            "current_frame": json.dumps(grid(OTHER)), "current_source": "calendar_clock", "sleeping": False, "ai_art_preview": None,
+            "current_frame": json.dumps(grid(OTHER)), "current_frame_id": None, "current_source": "calendar_clock", "sleeping": False, "ai_art_preview": None,
             "automations": [
                 automation("calendar_clock", ttl_minutes=None, update_interval_minutes=1),
                 automation("art_from_library", frequency_min_minutes=60, frequency_max_minutes=240, min_stars=2),
@@ -67,6 +68,9 @@ class Context:
 
     def valid(self) -> bool:
         return self.live
+
+    async def peek(self, entities: frozenset[str]) -> Mapping[str, Any]:
+        raise AssertionError("nothing here has live values")
 
     async def call(self, domain: str, service: str, target: str | None, data: dict[str, Any], *, response: bool = False) -> dict[str, Any]:
         self.calls.append((domain, service, target, data, response))
@@ -174,9 +178,9 @@ def test_every_part_of_a_reading_has_the_type_the_screen_relies_on() -> None:
     page = ask(ctx, op="library", category="message", page=0, **ALL)
     assert (page["category"], page["page"], page["pages"]) == ("message", 0, 1)
     odd = next(row for row in page["items"] if row["name"] == "Untitled")
-    assert (odd["rating"], odd["frame"], odd["live"]) == (0, None, False)
+    assert (odd["rating"], odd["frame"], odd["live"]) == (0, None, None)
     for row in page["items"]:
-        assert board._TOKEN.fullmatch(row["item"]) and row["name"] and type(row["live"]) is bool
+        assert board._TOKEN.fullmatch(row["item"]) and row["name"] and row["live"] is None
         assert type(row["rating"]) is int and (row["frame"] is None or valid_frame(row["frame"]))
 
 
@@ -334,6 +338,34 @@ def test_a_saved_item_is_sent_by_its_own_record() -> None:
     refused(ctx, "rejected", op="send_saved", rev=rev(ctx), item="id-one", minutes=15)
 
 
+def test_new_values_in_a_message_keep_the_revision_and_another_message_does_not() -> None:
+    ctx = Context()
+    ctx.published.update(current_source="user", current_frame_id="made-up-one")
+    writing = rev(ctx)
+    ctx.published["current_frame"] = json.dumps(grid("SHED 71".ljust(132)))
+    assert sent(ctx, op="send", rev=writing, frame=HELLO, minutes=5, stay=False)[0] == "push_frame"
+    # Somebody else's message is another one, also when it shows the same.
+    ctx.published["current_frame_id"] = "made-up-two"
+    refused(ctx, "conflict", op="send", rev=writing, frame=HELLO, minutes=5, stay=False)
+    # Without an ID it still counts by what it says.
+    for nothing in (None, "", 7, "external"):
+        ctx.published["current_frame_id"] = nothing
+        before = rev(ctx)
+        ctx.published["current_frame"] = json.dumps(grid(f"SHED {nothing}".upper().ljust(132)))
+        assert rev(ctx) != before
+    # What another app put on the board has one ID for all of it, so two after each other count by what they say.
+    ctx.published.update(current_source="external", current_frame_id="external", current_frame=json.dumps(grid(HELLO)))
+    writing = rev(ctx)
+    ctx.published["current_frame"] = json.dumps(grid(OTHER))
+    refused(ctx, "conflict", op="send", rev=writing, frame=HELLO, minutes=5, stay=False)
+    # An automation counts by its source alone, as before.
+    ctx.published.update(current_source="calendar_clock", current_frame_id="three")
+    before = rev(ctx)
+    ctx.published["current_frame_id"] = "four"
+    assert rev(ctx) == before
+    assert "made-up" not in json.dumps(ask(ctx, op="read"))
+
+
 def test_an_item_the_screen_cannot_preview_is_never_sent() -> None:
     ctx = Context()
     unknown = grid(HELLO)
@@ -345,7 +377,7 @@ def test_an_item_the_screen_cannot_preview_is_never_sent() -> None:
     ctx.library = [saved("id-blank", "Blank", " " * 132)]
     refused(ctx, "rejected", op="send_saved", rev=rev(ctx), item=item(ctx)["item"], minutes=5)
     ctx.library = [saved("id-live", "Live", " " * 132, template="LOAD {sensor.made_up}")]
-    assert item(ctx)["live"] is True
+    assert item(ctx)["words"]["text"].startswith("LOAD [")
     sent(ctx, op="send_saved", rev=rev(ctx), item=item(ctx)["item"], minutes=5)
 
 
@@ -384,7 +416,7 @@ def test_save_edit_and_delete() -> None:
     assert sent(ctx, **change) == ("update_frame", {"frame_id": "id-one", "name": "First", "rating": 5})
     # The cells and the creator go along only when they are changed.
     assert sent(ctx, **change | {"frame": fresh, "creator": "Guest"}) == (
-        "update_frame", {"frame_id": "id-one", "name": "First", "rating": 5, "creator": "Guest", "frame": grid(fresh), "template": None})
+        "update_frame", {"frame_id": "id-one", "name": "First", "rating": 5, "creator": "Guest", "frame": grid(fresh), "template": None, "refresh_interval_minutes": None})
     refused(ctx, "conflict", **change | {"name": "picture"})
     for wrong in ({"rating": 6}, {"creator": "Nobody"}, {"frame": " " * 132}, {"frame": "short"}):
         refused(ctx, "rejected", **change | wrong)
@@ -395,11 +427,14 @@ def test_save_edit_and_delete() -> None:
     refused(ctx, "conflict", op="delete", item=chosen)
 
 
-def test_new_cells_never_go_to_an_item_that_is_made_from_live_values() -> None:
+def test_new_cells_of_an_item_with_live_values_never_leave_the_old_text_beside_them() -> None:
     ctx = Context()
     ctx.library = [saved("id-live", "Live", template="LOAD {sensor.made_up}")]
     change = {"op": "edit", "item": item(ctx)["item"], "name": "Load", "creator": "Someone", "rating": 3}
-    refused(ctx, "rejected", **change, frame=OTHER)
+    # The board would fill in the old text and show that. Without a live part it is a plain message from now on.
+    assert sent(ctx, **change, frame=OTHER) == ("update_frame", {
+        "frame_id": "id-live", "name": "Load", "rating": 3, "frame": grid(OTHER), "template": None, "refresh_interval_minutes": None,
+    })
     assert sent(ctx, **change, frame=None) == ("update_frame", {"frame_id": "id-live", "name": "Load", "rating": 3})
 
 
