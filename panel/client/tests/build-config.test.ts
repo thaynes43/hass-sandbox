@@ -170,7 +170,7 @@ test('the templates of a file stand together, before Home is drawn', () => {
     'var two = from_html$1(`<b> `, 1);\nfunction Two() { two(); }\nvar other = from_html(text), third = from_html(`<i>`);\nmount(Two);\nexport { One };'
   const [one, two] = ['\nvar one = /* @__PURE__ */ from_html(`<p>var two = from_html(\\`</p>`);', '\nvar two = from_html$1(`<b> `, 1);']
   const without = code.replace(one, '').replace(two, '')
-  assert.equal(templatesTogether(code, false), without + one + two)
+  assert.equal(templatesTogether(code, false), without.replace('\nexport', one + two + '\nexport'))
   assert.equal(templatesTogether(code, true), without.replace('\nfunction Two', one + two + '\nfunction Two'))
   for (const plain of ['', 'mount(App);']) for (const home of [true, false]) assert.equal(templatesTogether(plain, home), plain)
 })

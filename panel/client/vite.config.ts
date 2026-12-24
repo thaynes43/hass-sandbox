@@ -163,19 +163,21 @@ export function collectEvents(code: string, heard: Set<string>): string {
 }
 
 /**
- * Puts the templates of all views in a file next to one another: at its end, or in the file that
+ * Puts the templates of all views in a file next to one another: after its code, or in the file that
  * draws Home where the last of them stands. They are the same markup again and again, and gzip
  * finds a repetition the cheaper the nearer it is. A template is only read when its component is
  * drawn, and nothing but main.ts draws one while a file loads.
  */
 export function templatesTogether(code: string, drawsHome: boolean): string {
-  const templates = ts.createSourceFile('chunk.js', code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS).statements.filter(statement => {
+  const { statements } = ts.createSourceFile('chunk.js', code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS)
+  const templates = statements.filter(statement => {
     if (!ts.isVariableStatement(statement) || statement.declarationList.declarations.length !== 1) return false
     const made = statement.declarationList.declarations[0]?.initializer
     return made && ts.isCallExpression(made) && ts.isIdentifier(made.expression) && /^from_html(\$\d+)?$/.test(made.expression.text) &&
       made.arguments[0] && ts.isNoSubstitutionTemplateLiteral(made.arguments[0]) && made.arguments.slice(1).every(ts.isNumericLiteral)
   })
-  const place = drawsHome ? templates.at(-1)?.end ?? 0 : code.length
+  const last = drawsHome ? templates.at(-1) : statements.findLast(statement => !ts.isExportDeclaration(statement))
+  const place = last?.end ?? 0
   let kept = '', moved = '', at = 0
   for (const { pos, end } of templates) {
     kept += code.slice(at, pos)
