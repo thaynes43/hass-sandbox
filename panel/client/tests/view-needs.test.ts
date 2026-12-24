@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { build, type BuildEnvironmentOptions, type Plugin } from 'vite'
-import config, { viewNeeds } from '../vite.config.ts'
+import config, { browserRuntime, viewNeeds } from '../vite.config.ts'
 
 // Home, a sheet with two views in it, a room that draws one of them and opens the sheet, and the bell, which has no styles.
 const style = (name: string) => `.${name} { color: ${name}; width: calc(1px * var(--${name})) }`
@@ -83,6 +83,19 @@ test('a view asks for the files that Vite names, in the same order, without thos
   // A script that comes alone is asked for by its import(), and a view in the same file is there.
   assert.deepEqual(lists.get('main.js bell.js'), [])
   assert.deepEqual(lists.get('views.js undefined'), [])
+})
+
+test('the lists leave out where they are when the loader is in the same folder, and only then', async () => {
+  const [loader] = [browserRuntime()].map(({ name, transform }): Plugin => ({ name, enforce: 'post', transform }))
+  const named = await built([viewNeeds()]), near = await built([loader!, viewNeeds()])
+  const calls = (files: Map<string, string>) => [...files.values()].join().match(/,import\.meta\.url\)/g)?.length ?? 0
+  assert.equal(calls(near), 0)
+  assert.ok(calls(named) > 5)
+  // Home's script in another folder brings the loader there.
+  const apart: Plugin = { name: 'apart', outputOptions: (options) => ({ ...options, entryFileNames: 'home/[name].js' }) }
+  assert.ok(calls(await built([loader!, apart, viewNeeds()])) > 5)
+  const without = (files: Map<string, string>) => asked(new Map([...files].map(([file, code]) => [file, code.replaceAll(/(\]),import\.meta\.url\)/g, '$1)').replaceAll('])', '],import.meta.url)')])))
+  assert.deepEqual(without(near).filter(([, view]) => view), asked(named).filter(([, view]) => view))
 })
 
 test('a file with an import() of something else stays as Vite writes it, and so does a build with source maps', async () => {

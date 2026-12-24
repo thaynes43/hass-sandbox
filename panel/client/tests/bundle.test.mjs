@@ -351,15 +351,18 @@ test('a Vite loader charges its preload table, including dependencies from anoth
 
 test('a list that stands beside the view charges its files, and each must be in the build', (t) => {
   const { directory, write, gzip } = navigationFixture(t)
-  const main = (needs) => write('assets/main.js', `export const detail = () => load(() => import("./view.js"), ${needs}, import.meta.url)`)
-  main('[`./view.js`, `./room.js`, `./room.css`]')
-  const { onDemand } = checkBundle(directory)
-  assert.equal(onDemand.get('assets/view.js').js, gzip('assets/view.js', 'assets/room.js', 'assets/child.js'))
-  assert.equal(onDemand.get('assets/view.js').css, gzip('assets/view.css', 'assets/room.css'))
-  main('[`./view.js`, `./gone.css`]')
-  assert.throws(() => checkBundle(directory), /Missing or invalid bundle asset/)
-  main('[`./view.js`, styles]')
-  assert.throws(() => checkBundle(directory), /Invalid bundle asset reference/)
+  // With the address the names are relative to, and without it. A list in another call names no files.
+  for (const rest of [', import.meta.url', '']) {
+    const main = (needs) => write('assets/main.js', `export const detail = () => load(() => import("./view.js"), ${needs}${rest})\nexport const rows = pick(() => detail, [1, name])`)
+    main('[`./view.js`, `./room.js`, `./room.css`]')
+    const { onDemand } = checkBundle(directory)
+    assert.equal(onDemand.get('assets/view.js').js, gzip('assets/view.js', 'assets/room.js', 'assets/child.js'))
+    assert.equal(onDemand.get('assets/view.js').css, gzip('assets/view.css', 'assets/room.css'))
+    main('[`./view.js`, `./gone.css`]')
+    assert.throws(() => checkBundle(directory), /Missing or invalid bundle asset/)
+    main('[`./view.js`, styles]')
+    assert.throws(() => checkBundle(directory), /Invalid bundle asset reference/)
+  }
 })
 
 test('a second HTML entry, top-level Vite imports and immediate imports stay on Home', (t) => {

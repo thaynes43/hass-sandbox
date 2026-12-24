@@ -316,8 +316,10 @@ export function withoutExportHelper(): Plugin {
   }
 }
 
+const viewLoader = join(root, 'src/shell/load-view.ts')
+
 /** Specializes the production browser bundle for a mounted SPA that never hydrates server markup. */
-function browserRuntime(): Plugin {
+export function browserRuntime(): Plugin {
   const events = new Set<string>()
   return {
     name: 'panel-browser-runtime',
@@ -336,7 +338,7 @@ function browserRuntime(): Plugin {
       if (id === '\0vite/preload-helper.js') {
         // Every import() calls this helper. The Panel has a smaller one for the browser it targets.
         if (!code.includes('export const __vitePreload = ')) this.error('Revalidate the Panel view loader after upgrading Vite')
-        return `import { loadView } from ${JSON.stringify(join(root, 'src/shell/load-view.ts'))}\nexport const __vitePreload = loadView`
+        return `import { loadView } from ${JSON.stringify(viewLoader)}\nexport const __vitePreload = loadView`
       }
       // They only declare functions. Rolldown would have Home load their file for the
       // sake of what they import in turn, and Home has all of that already.
@@ -460,6 +462,7 @@ export function viewNeeds(): Plugin {
         return [name, ...file.imports.flatMap((other) => collect(other, seen)), ...file.viteMetadata!.importedCss]
       }
       const files = Object.values(bundle).filter((file) => file.type === 'chunk')
+      const loader = files.find(({ moduleIds }) => moduleIds.includes(viewLoader))
       const home = new Set<string>()
       for (const { fileName, isEntry } of files) if (isEntry) collect(fileName, home)
       const imported = (node: ts.Node): ts.Node | undefined => ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
@@ -471,7 +474,7 @@ export function viewNeeds(): Plugin {
         const visit = (node: ts.Node): void => {
           ts.forEachChild(node, visit)
           if (!ts.isCallExpression(node)) return
-          const [view, mark] = node.arguments
+          const [view, mark, from] = node.arguments
           if (!view || !mark || !ts.isIdentifier(mark) || !mark.text.startsWith('__VITE_PRELOAD__')) return
           // Without an import() the view is in this file already.
           const target = imported(view)
@@ -479,7 +482,9 @@ export function viewNeeds(): Plugin {
           if (target && bundle[name]?.type !== 'chunk') known = false
           const needs = [...new Set(collect(name, new Set([file.fileName, ...home])))].map((need) => `\`./${posix.relative(folder, need)}\``)
           // The import() itself asks for a view's own script. It only needs a name when it has to wait for styles or brings other scripts.
-          lists.push({ from: mark.end - mark.text.length, to: mark.end, text: `[${needs.length > 1 ? needs.join() : ''}]` })
+          // The loader takes names from its own folder without being told where they are.
+          const near = from && loader && posix.dirname(loader.fileName) === folder
+          lists.push({ from: mark.end - mark.text.length, to: (near ? from : mark).end, text: `[${needs.length > 1 ? needs.join() : ''}]` })
         }
         visit(ts.createSourceFile('chunk.js', file.code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS))
         if (known) for (const { from, to, text } of lists.sort((a, b) => b.from - a.from)) file.code = file.code.slice(0, from) + text + file.code.slice(to)
