@@ -793,114 +793,116 @@ const checkFailedSheet = size => async display => {
   await forecast(display)
 }
 
-// No answer at all, neither a file nor a fault. The words come after ten seconds, which the page's clock is moved on by.
-async function checkSilentFile(display) {
-  const { page, id } = display
-  const lost = page.locator('.lost')
-  await movingClock(page)
-  let held
-  const hold = route => held ? void held.push(route) : route.continue()
-  const wait = async version => {
-    await withFrame(display)
-    held = []
-    await page.route(VERSION, version)
-    await page.route(SCRIPTS, hold)
-    await Promise.all([page.waitForRequest(SCRIPTS), id('group-weather').tap()])
-    await page.clock.runFor(8000)
-    assert.equal(await lost.count(), 0)
-    await page.clock.runFor(2500)
-    await id('detail').locator('.lost').waitFor()
-  }
-
-  // A file that comes after all opens the sheet. The page then reads the version once more and stays.
-  await wait(LOST)
-  let loads = 0
-  const count = () => { loads += 1 }
-  page.on('load', count)
-  const late = held
-  held = null
-  await Promise.all(late.map(route => route.continue()))
-  await forecast(display)
-  await page.unroute(VERSION, LOST)
-  await Promise.all([page.waitForResponse(VERSION), page.clock.runFor(6000)])
-  await page.clock.fastForward(70_000)
-  await delay(1000)
-  assert.equal(loads, 0, 'nothing is wrong with this page')
-  await forecast(display)
-  page.off('load', count)
-  await page.unroute(SCRIPTS, hold)
-
-  // One that never comes needs a new page. The question for the version hangs as well. It is given up after ten
-  // seconds, real ones, and asked again five seconds later.
-  await wait(HANG)
-  held = null
-  await page.unroute(VERSION, HANG)
-  await page.waitForEvent('load', { timeout: 18_000 })
-  await forecast(display)
-}
-
-// A sheet that has its file stays as it is, also past the ten seconds after which a missing one is told. The page
-// notes each such limit it sets, and which of them still run. This takes every third card of Home, from the given one.
-const checkKeptSheets = first => async display => {
-  const { origin, page, id, home } = display
-  let loads = 0
-  page.on('load', () => { loads += 1 })
-  await movingClock(page)
-  await page.addInitScript(() => {
+// A missing file is told after ten seconds. This gives the page another such limit, and notes how many it has set and
+// how many of them still run. The clock is not moved on for it: a link that is silent for eight seconds is given up.
+async function limitOf(page, ms) {
+  await page.addInitScript(ms => {
     const set = window.setTimeout, clear = window.clearTimeout, running = new Set()
     window.limits = { set: 0, running }
     window.setTimeout = (run, wait, ...rest) => {
       if (wait !== 10_000) return set(run, wait, ...rest)
-      const limit = set(() => { running.delete(limit); run(...rest) }, wait)
+      const limit = set(() => { running.delete(limit); run(...rest) }, ms)
       window.limits.set += 1
       running.add(limit)
       return limit
     }
     window.clearTimeout = limit => { running.delete(limit); clear(limit) }
-  })
-  const limits = () => page.evaluate(() => [window.limits.set, window.limits.running.size])
-  const lost = page.locator('.lost')
+  }, ms)
+  return () => page.evaluate(() => [window.limits.set, window.limits.running.size])
+}
 
-  if (first === 0) {
-    // One file takes nine of them.
-    await withFrame(display)
-    let held = []
-    const hold = route => held ? void held.push(route) : route.continue()
-    await page.route(SCRIPTS, hold)
-    await Promise.all([page.waitForRequest(SCRIPTS), id('group-weather').tap()])
-    await page.clock.runFor(9000)
-    assert.equal((await limits())[1], 1, 'the limit runs while the file is on its way')
+/** Opens the forecast and holds its file back. Gives back what lets the file come, and every one asked for after it. */
+async function holdForecast({ page, id }) {
+  let held = []
+  await page.route(SCRIPTS, route => held ? void held.push(route) : route.continue())
+  await Promise.all([page.waitForRequest(SCRIPTS), id('group-weather').tap()])
+  return (all = true) => {
     const late = held
     held = null
-    await Promise.all(late.map(route => route.continue()))
-    await forecast(display)
-    assert.equal((await limits())[1], 0, 'the file that came ends its limit')
-    await page.clock.runFor(4000)
-    await forecast(display)
-    await page.unroute(SCRIPTS, hold)
+    return all && Promise.all(late.map(route => route.continue()))
   }
+}
 
-  await page.goto('about:blank')
+// No answer at all, neither a file nor a fault. A file that comes after the words opens its sheet. The page then
+// reads the version once more and stays, also when the sheet is closed.
+async function checkLateFile(display) {
+  const { page, id, home } = display
+  await movingClock(page)
+  await limitOf(page, 2000)
+  await withFrame(display)
+  await page.route(VERSION, LOST)
+  const release = await holdForecast(display)
+  await delay(1200)
+  assert.equal(await page.locator('.lost').count(), 0)
+  await id('detail').locator('.lost').waitFor()
+  let loads = 0
+  page.on('load', () => { loads += 1 })
+  await release()
+  await forecast(display)
+  await page.unroute(VERSION, LOST)
+  await page.waitForResponse(VERSION)
+  await id('back').tap()
+  await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+  await page.clock.runFor(12_000)
+  await delay(1000)
+  assert.equal(loads, 0, 'nothing is wrong with this page')
+  await home()
+}
+
+// One that never comes needs a new page. The question for the version hangs as well. It is given up after ten seconds
+// and asked again five seconds later.
+async function checkSilentFile(display) {
+  const { page, id } = display
+  await limitOf(page, 2000)
+  await withFrame(display)
+  await page.route(VERSION, HANG)
+  const release = await holdForecast(display)
+  await id('detail').locator('.lost').waitFor()
+  await release(false)
+  await page.unroute(VERSION, HANG)
+  await page.waitForEvent('load', { timeout: 18_000 })
+  await forecast(display)
+}
+
+// A file that takes nine of the ten seconds, real ones, is not a missing one.
+async function checkSlowFile(display) {
+  const { page } = display
+  const limits = await limitOf(page, 10_000)
+  await withFrame(display)
+  const release = await holdForecast(display)
+  await delay(9000)
+  assert.deepEqual([(await limits())[1], await page.locator('.lost').count()], [1, 0])
+  await release()
+  await forecast(display)
+  assert.equal((await limits())[1], 0, 'the file that came ends its limit')
+  await delay(2000)
+  await forecast(display)
+}
+
+// A sheet that has its file stays as it is, also when the limit is over. This takes every third card of Home, from
+// the given one.
+const checkKeptSheets = first => async ({ origin, page, id, home }) => {
+  const limits = await limitOf(page, 2000)
   await page.goto(origin + '/')
   await home()
-  loads = 0
+  let loads = 0, before = 0
+  page.on('load', () => { loads += 1 })
   const content = page.locator('[data-testid="detail"] > :not(.line, .sheet-handle, .exit-cctv)')
-  let before = 0
+  const kept = async nodes => nodes.length > 0 && (await Promise.all(nodes.map(node => node.evaluate(it => it.isConnected)))).every(Boolean)
   const stays = async name => {
-    for (const end = Date.now() + 8000; (await limits())[1] > 0;) {
-      assert.ok(Date.now() < end, name + ' has ended its limit')
-      await delay(50)
-    }
-    const [set] = await limits()
+    // The calendar draws its days anew when its month has come.
+    let nodes
+    const end = Date.now() + 8000
+    do {
+      nodes = await content.elementHandles()
+      await delay(500)
+    } while (!(await kept(nodes)) && Date.now() < end)
+    const [set, running] = await limits()
     assert.ok(set > before || /More info|other sheet/.test(name), name + ' has a limit')
+    assert.equal(running, 0, name + ' has ended its limit')
     before = set
-    await delay(200)
-    const nodes = await content.elementHandles()
-    assert.ok(nodes.length, name + ' has its content')
-    await page.clock.runFor(11_000)
-    await delay(200)
-    for (const node of nodes) assert.ok(await node.evaluate(it => it.isConnected), name + ' keeps its content')
-    assert.deepEqual([await lost.count(), loads], [0, 0], name)
+    await delay(1800)
+    assert.deepEqual([await page.locator('.lost').count(), loads, await kept(nodes)], [0, 0, true], name + ' keeps its content')
   }
   const groups = await page.locator('[data-testid^="group-"]').evaluateAll(cards => cards.map(card => card.dataset.testid.slice(6)))
   assert.ok(groups.length > 12, groups.join())
@@ -3744,12 +3746,14 @@ async function checkWeek(display) {
 // The longest come first.
 const FILES = {
   'a file that failed': checkFailedLoad,
-  'a file without an answer': checkSilentFile,
+  'a file that never comes': checkSilentFile,
+  'a late file': checkLateFile,
   'a lost sheet, 1920x1080': checkFailedSheet({ width: 1920, height: 1080 }),
   'a lost sheet, 1280x720': checkFailedSheet({ width: 1280, height: 720 }),
   'sheets that stay, 1 of 3': checkKeptSheets(0),
   'sheets that stay, 2 of 3': checkKeptSheets(1),
   'sheets that stay, 3 of 3': checkKeptSheets(2),
+  'a slow file': checkSlowFile,
   'a lost room': checkFailedRoom,
 }
 async function checkFiles(browser, names = Object.keys(FILES)) {

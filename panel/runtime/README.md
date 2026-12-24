@@ -355,7 +355,7 @@ CI runs `measured` and `views` at the same time on separate runners. `measured` 
 the timed LAN checks, so nothing competes with them. `files` follows it on the same
 runner: files that fail, come late or never come, and every sheet of Home left open
 past the ten seconds after which a missing file is told. It runs four pages at a time
-and moves their clocks on instead of waiting. `views` holds all other checks. Without
+and shortens the ten seconds where they need not be real. `views` holds all other checks. Without
 a part, the script runs all three in turn.
 
 ## R8 first usable tap
