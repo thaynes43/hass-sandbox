@@ -268,6 +268,36 @@ async def test_a_wall_that_is_over_leaves_nothing_to_the_garbage_collector(left:
 
 
 @async_test
+async def test_a_failed_camera_frees_its_decoder_before_the_wait_for_the_next_attempt(
+    encoder: Encoder, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    made: list[weakref.ref[object]] = []
+
+    class Decoder:
+        def __init__(self, *_: object) -> None:
+            made.append(weakref.ref(self))
+
+        def decode(self, piece: bytes) -> list[tuple[float, bytes]]:
+            return [(100.0, piece)]
+
+    monkeypatch.setattr(camera_wall, "TileDecoder", Decoder)
+    monkeypatch.setattr(camera_wall, "_RETRY", (60.0,))
+    feeds = Feeds()
+    async with asyncio.timeout(5), aclosing(camera_wall.CameraWall(feeds.source).stream(CAMERAS)) as stream:
+        for queue in feeds.segments.values():
+            queue.put_nowait(b"a")
+        while await anext(stream) != b"a" * 9:
+            pass
+        assert len(made) == 9 and all(ref() is not None for ref in made)
+        feeds.segments[CAMERAS[0]].put_nowait(None)
+        while CAMERAS[0] not in feeds.closed:
+            await anext(stream)
+        await asyncio.get_running_loop().run_in_executor(camera_wall._DECODE, int)  # the worker lets go of its last job
+        # The failed camera waits a minute. Only the eight that still play have a decoder.
+        assert len(made) == 9 and sum(ref() is not None for ref in made) == 8
+
+
+@async_test
 async def test_the_old_start_of_a_stream_neither_starts_the_wall_nor_shows(encoder: Encoder, monkeypatch: pytest.MonkeyPatch) -> None:
     feeds, asked, told = Feeds(), [], asyncio.Event()
 

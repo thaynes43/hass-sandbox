@@ -1,0 +1,15 @@
+[
+  {"year": "2031", "runtime": "118", "facts": {"subtitle": "Opens Jan 9", "certification": "PG-13", "genres": "Drama, Mystery", "director": "A. B. Sample", "tagline": "Every tide turns.", "released": "2031-01-09", "tmdb": "7.4", "imdb": "10.0", "critics": "91", "audience": "58", "revenue": "120400000", "showing": "yes"}, "lines": ["PG-13 · 1h 58m · Drama, Mystery", "Dir. A. B. Sample · Jan 9, 2031 · $120M box office", "Opens Jan 9"], "ratings": [["TMDb", "7.4", "tmdb/7.4"], ["IMDb", "10.0", "imdb/10.0"], ["RT critics", "91%", "critics/91"], ["RT audience", "58%", "audience/58"]]},
+  {"year": "", "runtime": "45", "facts": {}, "lines": ["45m"], "ratings": []},
+  {"year": "", "runtime": "120", "facts": {}, "lines": ["2h"], "ratings": []},
+  {"year": "2031", "runtime": "", "facts": {}, "lines": ["2031"], "ratings": []},
+  {"year": "", "runtime": "", "facts": {}, "lines": [], "ratings": []},
+  {"year": "2031", "runtime": "", "facts": {"critics": "7"}, "lines": ["2031"], "ratings": [["RT critics", "7%", "critics/7"]]},
+  {"year": "", "runtime": "", "facts": {"revenue": "950"}, "lines": ["$950 box office"], "ratings": []},
+  {"year": "", "runtime": "", "facts": {"revenue": "120500"}, "lines": ["$120,500 box office"], "ratings": []},
+  {"year": "", "runtime": "", "facts": {"revenue": "1499999"}, "lines": ["$1M box office"], "ratings": []},
+  {"year": "", "runtime": "", "facts": {"revenue": "999499999"}, "lines": ["$999M box office"], "ratings": []},
+  {"year": "", "runtime": "", "facts": {"revenue": "999500000"}, "lines": ["$1.0B box office"], "ratings": []},
+  {"year": "", "runtime": "", "facts": {"revenue": "2300000000"}, "lines": ["$2.3B box office"], "ratings": []},
+  {"year": "", "runtime": "", "facts": {"revenue": "99999999999"}, "lines": ["$100.0B box office"], "ratings": []}
+]

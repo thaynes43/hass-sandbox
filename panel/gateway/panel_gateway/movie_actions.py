@@ -28,7 +28,7 @@ import json
 import math
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any, Protocol
 
@@ -41,6 +41,7 @@ from panel_gateway.movie_rows import (
     _count,
     _day,
     _runtime,
+    title_lines,
 )
 from panel_gateway.photo_reference import photo_revision
 from panel_gateway.summaries import _SCHOOL_ZONE, _InvalidField, _plain
@@ -109,7 +110,7 @@ class _Title:
     row: dict[str, str]
     liked: bool
     poster: str | None = None
-    subtitle: str = ""
+    details: Mapping[str, str] = field(default_factory=dict)
 
     def sent(self) -> dict[str, Any]:
         row = {name: self.row[name] for name in ("category", "title", "year")}
@@ -117,7 +118,7 @@ class _Title:
 
     def hidden(self) -> dict[str, Any]:
         """A hidden title is in no row of Home, so its picture and its line come with it."""
-        note = self.subtitle.replace("· Added", "·") or self.row["year"]
+        note = self.details.get("subtitle", "").replace("· Added", "·") or self.row["year"]
         return {**self.sent(), ART_KEY: art_revision(self.poster), "note": note}
 
 
@@ -175,8 +176,7 @@ def _titles(raw: object, *, hidden: bool = False) -> tuple[_Title, ...]:
             seen.add(name)
             identifier = item.get("id")
             if isinstance(identifier, str) and _ID.fullmatch(identifier):
-                subtitle = details[0].get("subtitle", "")
-                found.append(_Title(identifier, rows[0], item.get("liked") is True, art[0], subtitle))
+                found.append(_Title(identifier, rows[0], item.get("liked") is True, art[0], details[0]))
     return tuple(found)
 
 
@@ -283,11 +283,13 @@ def _today(ctx: CardContext) -> date:
     return datetime.fromtimestamp(ctx.now, _SCHOOL_ZONE).date()
 
 
-def _answer(ctx: CardContext, item: str, known: _Known) -> dict[str, Any]:
+def _answer(ctx: CardContext, title: _Title, known: _Known) -> dict[str, Any]:
     today = _today(ctx).isoformat()
     days = [day for day in known.showtimes["days"] if day["date"] >= today][:_MAX_DAYS]
     return {
-        "key": photo_revision(item), "facts": known.facts,
+        "key": photo_revision(title.id),
+        # The lines are those of the whole title: what this answer could not vouch for is as in its row.
+        "facts": {**known.facts, "lines": title_lines(title.row, {**title.details, **known.facts})},
         "showtimes": {"note": known.showtimes["note"], "days": days},
     }
 
@@ -311,15 +313,16 @@ async def _until(ctx: CardContext, done: Callable[[], bool]) -> bool:
         await asyncio.sleep(POLL)
 
 
-async def _detail(ctx: CardContext, lists: _Lists, item: str) -> dict[str, Any]:
+async def _detail(ctx: CardContext, lists: _Lists, title: _Title) -> dict[str, Any]:
     if DETAIL not in ctx.entities:
         raise ValueError("unavailable")
-    playing = any(title.id == item and title.row["category"] == "in_theaters" for title in lists.listed)
+    item = title.id
+    playing = any(each.id == item and each.row["category"] == "in_theaters" for each in lists.listed)
     basis = (_today(ctx).isoformat(), lists.showtimes_date, playing)
     known = _known.get(item)
     if known is not None and known.basis == basis and ctx.now < known.until:
         # Answered already: ask neither AppDaemon nor, through it, the movie service again.
-        return _answer(ctx, item, known)
+        return _answer(ctx, title, known)
 
     def answer() -> Mapping[str, Any] | None:
         """What the slot holds now, when that is this title with the current showtimes."""
@@ -347,7 +350,7 @@ async def _detail(ctx: CardContext, lists: _Lists, item: str) -> dict[str, Any]:
     while len(_known) >= _MAX_KNOWN:
         del _known[next(iter(_known))]
     _known[item] = known
-    return _answer(ctx, item, known)
+    return _answer(ctx, title, known)
 
 
 async def _write(
@@ -397,12 +400,13 @@ async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
         return await _refresh(ctx, lists)
 
     source = lists.hidden if op == "restore" else lists.listed
-    item = next((title.id for title in source if photo_revision(title.id) == key), None)
-    if item is None:
+    title = next((title for title in source if photo_revision(title.id) == key), None)
+    if title is None:
         # Not on that list any more: another display, or a newer list, got there first.
         raise ValueError("conflict")
     if op == "detail":
-        return await _detail(ctx, lists, item)
+        return await _detail(ctx, lists, title)
+    item = title.id
     if op == "like":
         on: bool = body["on"]
         if lists.liked(item) is on:
