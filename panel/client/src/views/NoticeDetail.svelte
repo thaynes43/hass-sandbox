@@ -299,8 +299,9 @@
     order: 1;
   }
 
+  /* The place dots keep one line: beside the actions' note and "Try again" at 1280x720 they stood on two rows. */
   .foot > :global(.deck-dots) {
-    flex: 0 1 auto;
+    flex: none;
     order: 2;
     margin-left: auto;
   }
