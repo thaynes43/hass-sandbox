@@ -786,17 +786,21 @@ async function checkFailedSheet({ origin, page, id, home }) {
     await forecast(loaded)
   }
 
-  // No answer at all, neither a file nor a fault. The words come after ten seconds.
+  // No answer at all, neither a file nor a fault. The words come after ten seconds. The question for the version
+  // hangs as well. It is given up after ten seconds and asked again five seconds later.
   await startWithFrame()
   const hang = () => {}
+  await page.route('**/version.json', hang)
   await page.route(scripts, hang)
   await id('group-weather').tap()
   await delay(8000)
   assert.equal(await page.locator('.lost').count(), 0)
   await own.waitFor({ timeout: 4000 })
-  const loaded = page.waitForEvent('load', { timeout: 16_000 })
+  await delay(1000)
   await page.unroute(scripts, hang)
-  await forecast(loaded)
+  await page.unroute('**/version.json', hang)
+  await page.waitForEvent('load', { timeout: 18_000 })
+  await forecast()
 }
 
 // A room comes with a file of its own. While that is on its way or lost, its words stand in the middle of the

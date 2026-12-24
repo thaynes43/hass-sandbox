@@ -701,7 +701,8 @@ missing and someone opens a card that needs it. A file that is cut off halfway
 is not seen, because the browser reports it as delivered.
 
 Until then the view says that it could not load, and so does one whose file
-gives no answer for ten seconds (`Lost.svelte`). Rolldown moves the failure
+gives no answer for ten seconds (`Lost.svelte`). A read of `version.json` is given
+up after the same time, so the next one can find the server again. Rolldown moves the failure
 handler of an `import()` to a place where a missing style file never reaches it;
 `failuresOutside` in `vite.config.ts` moves it back, for every view. A room says
 so in the middle of the dimmed Home, and "Opening …" there when its file takes

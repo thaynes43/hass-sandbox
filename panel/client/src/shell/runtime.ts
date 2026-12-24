@@ -192,7 +192,8 @@ export const version = new VersionWatcher({
   reloadedFor: reloadTargetFrom(window.location.search),
   reloadAttempts: reloadAttemptsFrom(window.location.search),
   async fetchVersion() {
-    const response = await fetch(new URL('version.json', document.baseURI), { cache: 'no-store' })
+    // A read that never ends would be the last one, and "Try again" would wait for it.
+    const response = await fetch(new URL('version.json', document.baseURI), { cache: 'no-store', signal: AbortSignal.timeout(10_000) })
     return response.ok ? parseVersion(await response.json()) : null
   },
   reload(target, attempt) {
