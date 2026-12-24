@@ -115,14 +115,40 @@ export interface ScheduleCycle {
   days: readonly (readonly SchoolClass[])[]
 }
 
+/** One forecast day in the gateway's words. What the source did not report is left out. */
 export interface ForecastDay {
   date: string
-  condition: string
-  high: number | null
-  low: number | null
-  precipitation: number | null
-  /** An amount in words, such as 0.6 in, from a source that reports no chance. */
-  amount?: string
+  /** The weekday, short for Home. */
+  short: string
+  name: string
+  /** The month and day, such as Mar 12. */
+  monthDay: string
+  condition?: string
+  icon?: string
+  high?: string
+  low?: string
+  /** The day's low and high, when both are known and in order. */
+  range?: readonly [number, number]
+  /** The chance of rain, or its amount from a source that reports no chance. */
+  precipitation?: string
+  /** The day in one line, for the calendar. */
+  said: string
+  /** What differs while the day is today and it is dark: a clear sky has a moon. */
+  dark?: Partial<ForecastDay>
+  /** The reading now, on today's row only. */
+  at?: number
+}
+
+/** A weather entry of Home in the gateway's words. */
+export interface Sky {
+  value: string
+  /** The condition beside a temperature. Without one it is the value. */
+  condition?: string
+  detail: string
+  icon?: string
+  /** The temperature now, unless the reading is old. */
+  at?: number
+  days: readonly ForecastDay[]
 }
 
 export interface NoticeMeta {
@@ -252,9 +278,8 @@ export interface Entry {
   movieCategories?: readonly string[]
   movieRows?: readonly { category: string; title: string; year: string; runtime: string; art?: string; details?: Record<string, string> }[]
   countdowns?: readonly Countdown[]
-  forecast?: readonly ForecastDay[]
-  /** The sun is down at the house, so a clear sky has a moon. */
-  night?: boolean
+  /** Home's weather: the reading and the days ahead. */
+  sky?: Sky
   /** When the source last answered, such as Updated 6 AM, once that is too long ago to be current. */
   old?: string
   /** The hours ahead, the wind and pressure, and the credit, checked by the weather sheet that shows them. */
@@ -322,26 +347,6 @@ export type AttributeName =
   'media_title' | 'media_artist' | 'volume_level' | 'message' | 'start_time' | 'end_time' | 'remaining' |
   'finishes_at' | 'last_changed' | 'duration' | 'device_class' | 'hvac_action'
 
-/** Home Assistant's weather conditions and their names. The gateway sends no other one in a forecast. */
-export const CONDITIONS: ReadonlyMap<string, string> = new Map([
-  ['clear-night', 'Clear night'],
-  ['cloudy', 'Cloudy'],
-  ['exceptional', 'Exceptional'],
-  ['fog', 'Fog'],
-  ['hail', 'Hail'],
-  ['lightning', 'Lightning'],
-  ['lightning-rainy', 'Lightning and rain'],
-  ['partlycloudy', 'Partly cloudy'],
-  ['partlycloudy-night', 'Partly cloudy'],
-  ['pouring', 'Pouring'],
-  ['rainy', 'Rainy'],
-  ['snowy', 'Snowy'],
-  ['snowy-rainy', 'Snow and rain'],
-  ['sunny', 'Sunny'],
-  ['windy', 'Windy'],
-  ['windy-variant', 'Windy and cloudy'],
-])
-
 /** Weather measurements share the scale supplied by their own source. Never convert or infer it. */
 export function temperatureUnit({ unit_of_measurement: unit }: Readonly<Record<string, unknown>>): string | null {
   return typeof unit === 'string' && /^(°[CF]|K)$/.test(unit) ? unit : null
@@ -355,7 +360,7 @@ const ROW = { label: '', group: '', kind: '', attributes: {} }
 
 /** The parts of a row that are drawn without a look of their own, by example: a text, a list of rows with their texts. */
 const PARTS: Model = {
-  forecast: [{ date: '' }],
+  sky: { value: '', days: [{ date: '', said: '' }] },
   notices: [{ text: '' }],
   countdowns: [{ title: '', text: '', target: '' }],
   agenda: { days: [{ rows: [{ title: '' }] }] },
@@ -712,16 +717,6 @@ export function describe(entry: Entry, now: number): Reading {
     }
   }
   switch (kind) {
-    case 'weather': {
-      const temperature = degrees(a.temperature, temperatureUnit(a) ?? '°')
-      const humidity = levelText(entry, 'humidity')
-      return {
-        title: label,
-        value: temperature ?? plain,
-        detail: join([temperature !== null && plain, humidity && `${humidity} humidity`]),
-        tone: 'idle',
-      }
-    }
     case 'timer': {
       const ends = instant(a.finishes_at)
       const left = typeof a.remaining === 'string' ? a.remaining : null

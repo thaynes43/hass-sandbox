@@ -216,8 +216,6 @@ test('readings use the entry state and attributes and nothing else', () => {
     { title: 'Test song', value: 'Playing', detail: 'Test band · Test item · Volume 30%', tone: 'on' },
   )
   assert.equal(read({ kind: 'media_player', state: 'idle' }).title, 'Test item')
-  assert.equal(read({ kind: 'weather', state: 'partlycloudy', attributes: { temperature: 12, humidity: 80 } }).value, '12°')
-  assert.equal(read({ kind: 'weather', state: 'sunny' }).value, 'Sunny')
   assert.equal(read({ kind: 'input_text', state: 'ok', attributes: { message: 'Test message' } }).detail, 'Test message')
 })
 

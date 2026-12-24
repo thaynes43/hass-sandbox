@@ -117,6 +117,31 @@ def _forecast(rows: Any) -> None:
         assert "amount" not in row or re.fullmatch(r"[\d.]{1,8} (?:in|mm)", row["amount"])
 
 
+_ICONS = {"moon", "alert", "weather", *(f"weather-{code}" for code in (CONDITIONS | {"partlycloudy-night"}) - {"sunny", "clear-night", "exceptional"})}
+
+
+def _sky(row: dict[str, Any]) -> None:
+    """The reading and the days in words. Whatever may be missing is left out, and never sent as nothing."""
+    sky, words = row["sky"], ("condition", "icon", "said")
+    assert {"value", "detail", "days"} <= set(sky) <= {"value", "condition", "detail", "icon", "at", "days"} and None not in sky.values()
+    # The state as it came, when it is no condition and there is no temperature.
+    assert _short(sky["value"]) and _short(sky["detail"], 20) and _short(sky.get("condition", "-"), 40)
+    assert sky.get("icon", "moon") in _ICONS and ("at" not in sky or ("old" not in row and math.isfinite(sky["at"])))
+    # The same days as the ones for a display of before, in the same order.
+    assert [one["date"] for one in sky["days"]] == [one["date"] for one in row.get("forecast", ())]
+    for one in sky["days"]:
+        assert {"date", "short", "name", "monthDay", "said"} <= set(one) and None not in one.values()
+        assert set(one) <= {"date", "short", "name", "monthDay", "high", "low", "range", "precipitation", "dark", *words}
+        for key, limit in (("short", 3), ("name", 9), ("monthDay", 6), ("high", 7), ("low", 7), ("precipitation", 12)):
+            _plain(one.get(key, "-"), limit)
+        assert "range" not in one or (len(one["range"]) == 2 and -1000 <= one["range"][0] <= one["range"][1] <= 1000)
+        for part in (one, one.get("dark", {"said": "-"})):
+            assert set(part) - set(one) == set() and part.get("icon", "moon") in _ICONS
+            _plain(part.get("condition", "-"), 40)
+            _plain(part["said"], 240)  # with the name of its source
+        assert "dark" not in one or (row.get("night") is True and set(one["dark"]) == set(words))
+
+
 def _more(more: dict[str, Any]) -> None:
     assert set(more) <= {"hours", "air", "source"}
     for key, limit in (("air", 60), ("source", 40)):
@@ -127,6 +152,7 @@ def _more(more: dict[str, Any]) -> None:
         _whole(row["at"], 1, _LAST * 1000)
         _plain(row["hour"], 9)
         assert row["condition"] is None or row["condition"] in CONDITIONS | {"partlycloudy-night"}
+        assert row.get("icon", "moon") in _ICONS and ("icon" in row) == (row["condition"] is not None)
         assert row["temperature"] is not None
         _number(row["temperature"], -1000, 1000)
         _text(row.get("precipitation", "0%"), 12)
@@ -273,7 +299,7 @@ def _reading(tile: dict[str, Any], glance: dict[str, Any], sheet: dict[str, Any]
 
 
 # The display words these itself: they move, run by the clock, or say one plain word.
-_UNSAID = {"climate", "weather", "timer", "calendar", "lock", "cover", "appdaemon", "checker", "dependency"}
+_UNSAID = {"climate", "timer", "calendar", "lock", "cover", "appdaemon", "checker", "dependency"}
 _TEXTS = {"lunch", "schedule", "countdown", "notifications"}
 
 
@@ -451,7 +477,7 @@ def _calendar_card(card: dict[str, Any]) -> None:
 # Where a field may stand. A field that is not listed is unknown here, so a new one needs its rule first.
 _ANYWHERE = {"label", "group", "kind", "state", "attributes", "unknown", "said"}
 _HOME_FIELDS: dict[str, set[str]] = {
-    "weather": {"forecast", "more", "night", "old"},
+    "weather": {"forecast", "more", "night", "old", "sky"},
     "music": {"art", "muted", "past", "track"},
     "garage": {"past"},
     "notifications": {"notices", "notificationPaused", "idleArt"},
@@ -509,6 +535,9 @@ def check_row(view: str, key: str, row: Any) -> None:
         assert state is not None or group in ("lunch", "schedule", "calendar") or own <= {"expectUnlocked", "garageCamera", "cameraName", "members", *(["details"] if kind == "climate" else [])}
     if "forecast" in row:
         _forecast(row["forecast"])
+    assert ("sky" in row) == (group == kind == "weather" and bool(state)) or not home
+    if "sky" in row:
+        _sky(row)
     if "more" in row:
         _more(row["more"])
     if "old" in row:

@@ -6,7 +6,7 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import { accessCounts, accessFlag, garageName, type AccessStatus } from '../core/access-view.ts'
-  import { planGlance, PLACE_ROWS, weatherIcon } from '../core/weather-view.ts'
+  import { planGlance, PLACE_ROWS } from '../core/weather-view.ts'
   import { timerCard } from '../core/timer-view.ts'
   import { countdownScenes, listedCountdowns } from '../core/countdown-view.ts'
   import { previewCue } from '../core/agenda.ts'
@@ -112,7 +112,7 @@
   // A small weather card has no other line for its age. The large one says it beside the temperature.
   const old = $derived(mode || weather?.hero ? undefined : weather?.primary?.old)
   const badge = $derived(group === 'weather'
-    ? weatherIcon(weather?.primary?.state, weather?.primary?.night)
+    ? weather?.primary?.sky?.icon
     : doors.some((door) => door.state === 'open') ? 'garage-open'
     : group === 'locks' && counts[0]?.flag ? LOCK_ICONS[counts[0].status] ?? face : face)
   const agenda = $derived(entries.find((entry) => entry.agenda)?.agenda)
