@@ -1,5 +1,5 @@
 import { localDay } from './agenda.ts'
-import { civilTime, DAY_MS } from './civil.ts'
+import { DAY_MS } from './civil.ts'
 import { sceneKey, type Scene } from './countdown-view.ts'
 import { describe, type Countdown, type Entry, type Reading } from './view-model.ts'
 
@@ -7,8 +7,8 @@ import { describe, type Countdown, type Entry, type Reading } from './view-model
  * The Family countdown page (OP1166): every countdown the publisher reports,
  * read-only. Nothing here counts down. The remaining time is the publisher's
  * own text, and the target is a civil date and time that is shown as written,
- * never moved to another time zone. A countdown that fails a check is left out
- * and counted, and an entry that is unavailable shows no countdowns at all.
+ * never moved to another time zone. The gateway sends only whole countdowns, one
+ * of them active at most, and an entry that is unavailable shows none at all.
  */
 export type { Countdown }
 export type CountdownEntry = Entry & { countdowns?: readonly Countdown[] }
@@ -32,31 +32,27 @@ export interface CountdownSheet {
   entry: Entry
   /** The entry's own summary: what the page shows when it has no rows. */
   reading: Reading
-  /** Every valid countdown in the reported order. Empty when none can be shown. */
+  /** Every countdown in the reported order. */
   rows: readonly CountdownRow[]
   /** The first row reported as active, or null. */
   active: CountdownRow | null
   /** How many rows there are, in words. */
   count: string
-  /** How many reported countdowns were left out, in words, or an empty string. */
-  missed: string
 }
 
 /**
  * The target in words: Today or Tomorrow by the New York date, else the
  * weekday and date, with the year when it is not this year. Midnight has no
- * time of day. Null when the target is not a real date and time as specified.
+ * time of day. Empty when there is no target.
  */
-export function targetText(target: string, now: number): string | null {
-  if (target === '') return ''
-  const at = civilTime(target.slice(0, 10))
-  const time = target.slice(10)
-  if (at === null || !/^T(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) return null
+export function targetText(target: string, now: number): string {
+  if (!target) return ''
+  const at = Date.parse(target.slice(0, 10))
   const here = new Date(localDay(now) * DAY_MS)
   const ahead = (at - here.getTime()) / DAY_MS
   const words =
     ahead === 0 ? 'Today' : ahead === 1 ? 'Tomorrow' : (new Date(at).getUTCFullYear() === here.getUTCFullYear() ? dayFormat : yearFormat).format(at)
-  return time === 'T00:00' ? words : `${words} · ${timeFormat.format(Date.parse(target + 'Z'))}`
+  return target.endsWith('T00:00') ? words : `${words} · ${timeFormat.format(Date.parse(target + 'Z'))}`
 }
 
 /** One sheet per entry, in the order given. Only `now` and the entries decide the result. */
@@ -64,29 +60,15 @@ export function countdownSheets(entries: readonly Entry[], now: number): Countdo
   return entries.map((entry) => {
     const reading = describe(entry, now)
     // An unavailable entry has no current countdowns, whatever it still carries.
-    const reported = reading.tone !== 'na' && entry.countdowns || []
-    const rows: CountdownRow[] = []
-    let active: CountdownRow | null = null
-    for (const [index, item] of reported.entries()) {
-      const when = targetText(item.target, now)
-      if (when === null) continue
-      // Only one countdown is on the Home card. Ignore later claims.
-      const text = item.text.trim()
-      const row: CountdownRow = {
-        ...item, index, when, title: item.title.trim(), text, now: text.toUpperCase() === 'NOW', active: !active && item.active,
-      }
-      if (item.subtitle) row.subtitle = item.subtitle.trim()
-      if (row.active) active = row
-      rows.push(row)
-    }
-    const skipped = reported.length - rows.length
+    const rows = (reading.tone !== 'na' && entry.countdowns || []).map((item, index): CountdownRow => ({
+      ...item, index, subtitle: item.subtitle?.trim(), when: targetText(item.target, now), now: item.text.toUpperCase() === 'NOW',
+    }))
     return {
       entry,
       reading,
       rows,
-      active,
+      active: rows.find((row) => row.active) ?? null,
       count: rows.length === 1 ? '1 countdown' : `${rows.length} countdowns`,
-      missed: skipped === 0 ? '' : `${skipped} more could not be read`,
     }
   })
 }

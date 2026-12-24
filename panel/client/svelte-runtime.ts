@@ -68,7 +68,7 @@ export const FACTS: [file: string, code: string | RegExp, value: string][] = [
   [each, 'done.length === length', 'true'],
   [each, /(?<=if \()group(?=\) \{)/g, 'false'],
   [each, 'state.outrogroups !== null', 'false'],
-  // No element has a `style:` directive beside a `style` attribute or a spread. A test looks for one.
+  // No element has a `style:` directive beside a `style` attribute or a spread. The build looks for one (`mixed`).
   ['shared/attributes.js', /(?<=if \()value(?=\) \{\n\t+\/\/ strip comments)/g, 'false'],
 ]
 
@@ -82,6 +82,8 @@ const files = new Set([...FACTS, ...FIXED].map(([file]) => file).concat(Object.k
 const doorMark = '__PANEL_SVELTE_DOOR__'
 /** Any way to reach such a method by its name: `.x`, `?.x` or `['x']`. */
 export const uncalled = new RegExp(`(?:\\.|\\[["'\`])(${Object.values(UNCALLED).flat().join('|')})(?![\\w$])`)
+/** What the compiler writes for a `style:` directive beside a `style` attribute or a spread. */
+const mixed = /\[\$\.STYLE\]|\bset_style\([\w$]+, (?!'', )[^;]+, (?:\{\}|styles\w*), \{/
 /** The text itself, and never the end or the start of a longer name. */
 const literal = (text: string) => `${/^\w/.test(text) ? '(?<![\\w$.#])' : ''}${text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}(?![\\w$])`
 
@@ -148,6 +150,7 @@ export function svelteRuntime(version: string, proof: boolean): Plugin {
     transform(code, id) {
       const file = id.split('/node_modules/svelte/src/internal/')[1]
       if (file && files.has(file)) return trimmed(file, code, proof)
+      if (id.endsWith('.svelte') && mixed.test(code)) this.error(`${id} has style: beside style="…" or a spread, and svelte-runtime.ts leaves that out. Use one of them for all`)
     },
     generateBundle(_, bundle) {
       for (const chunk of Object.values(bundle)) {

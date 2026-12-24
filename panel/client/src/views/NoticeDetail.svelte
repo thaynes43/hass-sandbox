@@ -3,7 +3,8 @@
   import Carousel from './Carousel.svelte'
   import Facts from './Facts.svelte'
   import NoticeActions from './NoticeActions.svelte'
-  import { cardEpoch } from '../core/card-actions.ts'
+  import { link } from '../core/card-actions.ts'
+  import { sheetKeys } from '../core/first-read.ts'
   import { holdPin, keyStep, noticeScale, noticeSheet, pinAt, priorityText, stepPin, type KeyPress, type NoticeSheet, type Pin } from '../core/notice-detail.ts'
   import { lifetimeText, noticePictures, noticeSlides } from '../core/notice-view.ts'
   import { attributeRows } from '../core/attribute-rows.ts'
@@ -12,8 +13,8 @@
 
   let { entries, now }: { entries: readonly Entry[]; now: number } = $props()
 
-  // Read once, as the sheet opens. A viewer has none and keeps the read-only sheet.
-  const epoch = import.meta.env.VITE_PANEL_CONTROLS === '1' ? cardEpoch() : undefined
+  // A viewer has none and keeps the read-only sheet.
+  const keys = import.meta.env.VITE_PANEL_CONTROLS === '1' ? sheetKeys(link) : undefined
 
   // The reader's place per sensor. A sensor with no place follows the display.
   let pins: Readonly<Record<string, Pin | null>> = $state.raw({})
@@ -95,15 +96,17 @@
         {/if}
         {#snippet foot(dots: Snippet)}
           <div class="foot">
-            {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && controlled && epoch !== undefined}
+            {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && controlled && $keys}
               {@const onDisplay = sheet.notices[sheet.activeIndex]}
-              <NoticeActions
-                {epoch}
-                {count}
-                live={{ paused: sheet.paused, text: onDisplay?.text, createdAt: onDisplay?.createdAt }}
-                onDisplay={shown.active}
-                ondismissed={() => place(entry.key, null)}
-              />
+              {#key $keys}
+                <NoticeActions
+                  keys={$keys}
+                  {count}
+                  live={{ paused: sheet.paused, text: onDisplay?.text, createdAt: onDisplay?.createdAt }}
+                  onDisplay={shown.active}
+                  ondismissed={() => place(entry.key, null)}
+                />
+              {/key}
             {:else if sheet.paused}
               <span class="tag" data-testid="notice-rotation-paused">Rotation paused</span>
             {/if}

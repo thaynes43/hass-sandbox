@@ -20,7 +20,14 @@ export interface BoardRead {
 }
 export type BoardKind = 'message' | 'art'
 /** `note` is its creator, age and rating in words. */
-export interface BoardItem { item: string; name: string; by: string; rating: number; note: string; frame: string | null; live: boolean }
+export interface BoardItem { item: string; name: string; by: string; rating: number; note: string; frame: string | null; words: BoardWords | null; live: BoardLive | null }
+/** What a saved item says and the color around it. An item without it opens in the drawing editor. */
+export interface BoardWords { text: string; border: string }
+type Values = [name: string, value: string][]
+/** The live values of a saved message. `note` says what the board does with them. The item's frame shows them as they are now. */
+export interface BoardLive { every: number | null; values: Values; note: string }
+/** A step of the picker: the keys to choose from, or the text on both sides of the cursor with the reading in it. */
+export type BoardPick = { rows: [key: string, name: string, value: string][] } | { rows?: undefined; before: string; after: string; values: Values }
 /** `filters` are the choices for the next page, by the name each has in the request. */
 export interface BoardPage {
   page: number; pages: number; items: BoardItem[]
@@ -40,7 +47,7 @@ export function serial(ask: Ask, tick = second): Ask {
       try {
         return await ask(body)
       } catch (error) {
-        if (!tries || failure(error) !== 'busy' || body.op !== 'read' && body.op !== 'library') throw error
+        if (!tries || failure(error) !== 'busy' || !/^(?:read|library)/.test(body.op as string)) throw error
         await tick()
       }
     }
@@ -82,10 +89,10 @@ export function settingsChanges(auto: BoardAuto, draft: Record<string, Setting>)
 
 // Whether a later reading shows the change. None of these accepts the relay's own answer.
 type Seen = (read: BoardRead) => boolean
-/** The feed has no frame IDs. An unchanged manual frame cannot prove a repeat send. */
-export const showsSent = (before: BoardRead, frame?: string): Seen =>
+/** After another message by hand only a new revision is proof: a live one gets new cells and stays the same message. */
+export const showsSent = ({ board: before }: BoardRead, frame?: string): Seen =>
   ({ board }) => board.manual && !!board.frame && (frame === undefined || board.frame === frame)
-    && (!before.board.manual || board.frame !== before.board.frame)
+    && (!before.manual || board.rev !== before.rev && board.sleeping === before.sleeping)
 export const showsAuto = (before: BoardRead, auto: string): Seen =>
   ({ board }) => board.source === auto && (before.board.source !== auto || board.frame !== before.board.frame)
 export const hasArt = (before: BoardRead): Seen => ({ art }) => !!art && art.token !== before.art?.token
@@ -95,9 +102,9 @@ export const isSet = (auto: string, settings: Record<string, Setting>, on?: bool
   return !!now && (on === undefined || now.on === on) && Object.entries(settings).every(([key, value]) => key in now.settings && same(value, now.settings[key]))
 }
 
-/** Whether the library has exactly this item. A write there is done when it has, or no longer has. */
-export const inLibrary = (ask: Ask, { name, by, rating }: Pick<BoardItem, 'name' | 'by' | 'rating'>, category: BoardKind, frame: string | null = null, there = true) =>
-  () => ask({ op: 'saved', name, creator: by, rating, category, frame }).then(answer => (answer as { saved: boolean }).saved === there, () => false)
+/** Whether the library has exactly this item. A write there is done when it has, or no longer has. `more` is what the write said of live values. */
+export const inLibrary = (ask: Ask, { name, by, rating }: Pick<BoardItem, 'name' | 'by' | 'rating'>, category: BoardKind, frame: string | null = null, there = true, more?: Model) =>
+  () => ask({ op: 'saved', name, creator: by, rating, category, frame, ...more }).then(answer => (answer as { saved: boolean }).saved === there, () => false)
 
 /** Seconds before each reading that follows a write. */
 export const QUICK = [1, 1, 2, 3, 4]
@@ -148,8 +155,12 @@ const PLAIN = new Map([
   ['conflict save', 'That name or design is already in the library.'],
   ['conflict edit', 'That name is taken, or the item changed.'],
   ['conflict', 'This changed since you opened it. Check it and try again.'],
-  ['busy', 'The board is handling another request. Try again.'],
+  ['busy', 'Busy. Try again.'],
   ['rejected', 'The board did not accept that.'],
+  ['unavailable live', 'The board or a live value is not reporting. Try again later, or take the value out.'],
   ['unavailable', 'The board controller is unavailable.'],
 ])
-export const explain = (code = '', op?: unknown) => PLAIN.get(code + ' ' + op) ?? PLAIN.get(code) ?? 'No change seen yet. Check the board before trying again.'
+export const explain = (code = '', op?: unknown, live?: unknown) => PLAIN.get(code + ' ' + op) ?? PLAIN.get(code + (live ? ' live' : '')) ?? PLAIN.get(code) ?? 'No change seen yet. Check the board before trying again.'
+
+/** Why something could not be read. Nothing was changed, so there is nothing to check on the board. */
+export const unread = (error: unknown) => explain(failure(error) === 'unconfirmed' ? 'unavailable' : failure(error))
