@@ -285,6 +285,27 @@ def test_an_end_that_is_none_leaves_the_start(end: str) -> None:
     assert titles(page) == [["Call"], *[[]] * 6] and page["calendars"][0]["events"][0]["when"] == "2:00 PM"
 
 
+LAST = "9999-12-31 23:59:59"
+
+
+@pytest.mark.parametrize(("state", "start", "end", "when"), [
+    ("off", "2026-03-11 14:00:00", LAST, "2:00 PM"), ("on", "2026-03-11 11:00:00", LAST, "11:00 AM"),
+    ("on", "2026-03-09 00:00:00", LAST, "Now"), ("on", LAST, LAST, "Now"), ("on", "0001-01-01", "0001-01-02", "Now"),
+    ("off", LAST, LAST, "Not listed here"), ("off", "9999-12-31", "9999-12-31", "Not listed here"),
+])
+def test_the_first_and_the_last_day_there_is_are_dates_that_cannot_be_read(state: str, start: str, end: str, when: str) -> None:
+    # An event without an end can come like this from the house. It must never take Home down.
+    page = stood(school=[entry(state, message="Camp", start_time=start, end_time=end)])
+    assert titles(page) == [["Camp"], *[[]] * 6] and page["calendars"][0]["events"][0]["when"] == when
+
+
+@pytest.mark.parametrize("text", ["0001-01-01T00:00:00Z", "0001-01-02", "9999-12-29", "9999-12-30T23:59:59-12:00", "9999-12-31T19:00:00-05:00"])
+def test_no_date_at_all_stops_the_layout(text: str) -> None:
+    for state in ("on", "off"):
+        for start, end in ((text, ""), ("", text), (text, text), (at(11, "14:00"), text), (text, at(11, "14:00")), ("2026-03-11", text)):
+            assert stood(school=[entry(state, message="Camp", start_time=start, end_time=end)])["calendars"][0]["available"]
+
+
 def test_the_days_and_their_events_hold_over_a_change_of_the_clock_and_of_the_year() -> None:
     # The clock goes forward on March 14, 2027. At 1:30 and 3:30 an hour has passed.
     before = datetime(2027, 3, 13, 10, tzinfo=HOME_ZONE)

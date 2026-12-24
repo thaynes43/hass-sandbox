@@ -213,13 +213,15 @@ def _times(attributes: Mapping[str, Any]) -> tuple[str, str] | None:
     for name in ("start_time", "end_time"):
         try:
             at = datetime.fromisoformat(text := str(attributes.get(name)))
-        except ValueError:
+            if len(text) > 10 and at.tzinfo is None:
+                text = at.replace(tzinfo=HOME_ZONE).isoformat()
+            # An event without an end may name the last day there is. Nothing can count with a day that has none beside it.
+            for days in (-2, 2):
+                (point := _moment(text)) + days * _ONE
+        except (ValueError, OverflowError):
             break
-        if len(text) > 10 and at.tzinfo is None:
-            at = at.replace(tzinfo=HOME_ZONE)
-            text = at.isoformat()
         texts.append(text)
-        points.append(_moment(text))
+        points.append(point)
     if not texts:
         return None
     if len(texts) == 1 or points[0] > points[1] or (len(texts[0]) == 10) != (len(texts[1]) == 10):
@@ -249,15 +251,12 @@ def stand_in(entries: Mapping[str, Iterable[Mapping[str, Any]]], now: datetime) 
         for row in read:
             attributes, on = row["attributes"], row["state"] == "on"
             title = str(attributes.get("message") or "")
-            if times := _times(attributes):
-                event = shown_event(source, title, *times, recurring=bool(attributes.get("recurring")))
-            elif on or title:
-                # It is on without a time, or it says how many more there are.
-                event = {**shown_event(source, title, str(span[0]), str(span[0] + _ONE)), "when": "Now" if on else "Not listed here"}
-            else:
-                continue
-            if any(_on(day, _moment(event["start"]), _moment(event["end"])) for day in _dates(span)):
-                events.append(event)
+            times = _times(attributes)
+            if times and any(_on(day, _moment(times[0]), _moment(times[1])) for day in _dates(span)):
+                events.append(shown_event(source, title, *times, recurring=bool(attributes.get("recurring"))))
+            elif on or (title and not times):
+                # It is on, and no time says until when. Or it says how many more there are.
+                events.append({**shown_event(source, title, str(span[0]), str(span[0] + _ONE)), "when": "Now" if on else "Not listed here"})
         calendars.append({
             "source": source, "label": label, "available": bool(read), "create": False, "events": events, "revision": None,
         })
