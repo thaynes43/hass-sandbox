@@ -2,6 +2,7 @@
   import { tick, untrack } from 'svelte'
   import { EVERYDAY_LAYOUT, LABELS, leadingPlaces } from '../core/layout.ts'
   import { showsReadings } from '../core/status.ts'
+  import Lost from '../shell/Lost.svelte'
   import ModuleSlot from '../shell/ModuleSlot.svelte'
   import { featureLoader } from '../shell/registry.ts'
   import { arrange, detail, homeHeld, homeView as view, route, session, slotOrder } from '../shell/runtime.ts'
@@ -25,21 +26,31 @@
   const opening = $derived(shown && !!$detail && $route.kind === 'home' && ready)
   let Detail = $state.raw<typeof import('./Detail.svelte').default>()
   let failed = $state(false)
+  /** Its file did not come. Otherwise another session replaced the one tapped. */
+  let lost = $state(false)
+  let attempt = $state(0)
+  const close = () => detail.set(null)
   $effect.pre(() => {
     if (!opening) return
+    void attempt
     const opener = document.activeElement as globalThis.HTMLElement
     const epoch = untrack(() => $live.epoch)
     let active = true
+    const lose = () => { if (active) { failed = true; lost = true } }
+    const late = setTimeout(lose, 10_000)
     void import('./Detail.svelte').then(module => {
       if (!active) return
+      clearTimeout(late)
       // Never open controls for a session that replaced the one tapped.
       if (epoch !== $live.epoch) failed = true
       else Detail = module.default
-    }, () => { if (active) failed = true })
+    }, lose)
     return () => {
       active = false
+      clearTimeout(late)
       Detail = undefined
       failed = false
+      lost = false
       void tick().then(() => {
         if (opener?.isConnected && !opener.closest('[inert]')) opener.focus({ preventScroll: true })
       })
@@ -62,11 +73,13 @@
     {#if opening}
       {#if Detail}
         <Detail />
+      {:else if failed}
+        <Lost label={$detail?.title ?? ''} {lost} retry={() => { attempt += 1 }} to="Home" back={close} />
       {:else}
         <div class="detail wait">
           <div class="line">
-            <button type="button" class="chip" onclick={() => detail.set(null)}>Back to Home</button>
-            <span role="status">{failed ? 'Could not open this card. Return Home and try again.' : 'Opening…'}</span>
+            <button type="button" class="chip" onclick={close}>Back to Home</button>
+            <span role="status">Opening…</span>
           </div>
         </div>
       {/if}

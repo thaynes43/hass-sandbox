@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { pathToFileURL } from 'node:url'
 import { compile } from 'svelte/compiler'
-import type { UserConfig } from 'vite'
-import config, { callsToLeaveOut, chunkGroups, collectEvents, componentScope, mountOnly, onlyHydrates, templatesTogether, usesDeepState } from '../vite.config.ts'
+import { build, type Plugin, type UserConfig } from 'vite'
+import config, { callsToLeaveOut, chunkGroups, collectEvents, componentScope, failuresOutside, mountOnly, onlyHydrates, templatesTogether, usesDeepState } from '../vite.config.ts'
 
 test('the build targets chrome134 and leaves out the modulepreload polyfill it does not need', () => {
   assert.equal(typeof config, 'function')
@@ -27,6 +29,53 @@ test('every built file has a name that the server serves', () => {
     assert.match(file, /^assets\//)
     assert.match(file.slice(7), new RegExp(`^(?:${pattern})$`), file)
   }
+})
+
+test('what a view does when it cannot load stands behind the loader, also inside another view', () => {
+  assert.equal(
+    failuresOutside('void load(() => import("./a.js").then((n) => n.t).then((m) => ok(m), () => fail()), __VITE_PRELOAD__047d, import.meta.url);'),
+    'void load(() => import("./a.js").then((n) => n.t), __VITE_PRELOAD__047d, import.meta.url).then((m) => ok(m), () => fail());',
+  )
+  assert.equal(
+    failuresOutside('load(() => import("./a.js").then(() => load(() => import("./b.js").then(b, c), __VITE_PRELOAD__047d), d), __VITE_PRELOAD__047d)'),
+    'load(() => import("./a.js"), __VITE_PRELOAD__047d).then(() => load(() => import("./b.js"), __VITE_PRELOAD__047d).then(b, c), d)',
+  )
+  for (const same of ['load(() => import("./a.js").then((m) => m.t), __VITE_PRELOAD__047d)', 'load(() => import("./a.js"), __VITE_PRELOAD__047d).then(a, b)', 'all(() => one().then(a, b), 2)']) {
+    assert.equal(failuresOutside(same), same)
+  }
+})
+
+// Builds a page of one lazy view with the Panel's own plugin, then opens the view as a browser would.
+test('in the built files a view hears that its styles are missing, and opens when they come', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'panel-view-'))
+  t.after(() => rmSync(root, { recursive: true }))
+  writeFileSync(join(root, 'view.css'), '.view { color: red }')
+  writeFileSync(join(root, 'view.js'), "import './view.css'\nexport default 'view'")
+  writeFileSync(join(root, 'page.js'), "export const open = () => new Promise(tell => { void import('./view.js').then(module => tell(module.default), () => tell('failed')) })")
+  const { plugins } = (config as (env: { command: 'build'; mode: string }) => UserConfig)({ command: 'build', mode: 'production' })
+  const runtime = (plugins?.flat() as Plugin[]).find(plugin => plugin.name === 'panel-browser-runtime')
+  assert.ok(runtime)
+  await build({
+    root, base: './', configFile: false, logLevel: 'error', plugins: [runtime],
+    build: { target: 'chrome134', minify: 'terser', modulePreload: { polyfill: false }, rolldownOptions: {
+      input: join(root, 'page.js'), preserveEntrySignatures: 'allow-extension', output: { entryFileNames: 'page.js', minify: true },
+    } },
+  })
+  const asked: string[] = []
+  let answer: 'onload' | 'onerror' = 'onerror'
+  const link = () => ({ rel: '', href: '', remove() {}, onload() {}, onerror() {} })
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: {
+    querySelectorAll: () => [], createElement: link, head: { append(file: ReturnType<typeof link>) {
+      if (file.rel !== 'stylesheet') return
+      asked.push(file.href.slice(file.href.lastIndexOf('.')))
+      queueMicrotask(() => file[answer]())
+    } },
+  } })
+  const { open } = await import(pathToFileURL(join(root, 'dist', 'page.js')).href) as { open: () => Promise<string> }
+  assert.equal(await open(), 'failed')
+  answer = 'onload'
+  assert.equal(await open(), 'view')
+  assert.deepEqual(asked, ['.css', '.css'])
 })
 
 // This reads the rules. `check:bundle` and `check:controls` prove the result on the built files.

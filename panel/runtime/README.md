@@ -363,11 +363,15 @@ npm --prefix panel/tools ci --ignore-scripts --no-audit --no-fund
 nice -n 19 panel/tools/node_modules/.bin/playwright install --only-shell chromium
 NODE_PATH="$PWD/panel/tools/node_modules" timeout 330 nice -n 19 node panel/runtime/tests/connected.cjs measured
 NODE_PATH="$PWD/panel/tools/node_modules" timeout 270 nice -n 19 node panel/runtime/tests/connected.cjs views
+NODE_PATH="$PWD/panel/tools/node_modules" timeout 120 nice -n 19 node panel/runtime/tests/connected.cjs files
 ```
 
-CI runs the two parts at the same time on separate runners. `measured` holds the
-timed LAN checks, so nothing competes with them. `views` holds all other checks.
-Without a part, the script runs both in turn.
+CI runs `measured` and `views` at the same time on separate runners. `measured` holds
+the timed LAN checks, so nothing competes with them. `files` follows it on the same
+runner: files that fail, come late or never come, and every sheet of Home left open
+past the ten seconds after which a missing file is told. It runs four pages at a time
+and shortens the ten seconds where they need not be real. `views` holds all other checks. Without
+a part, the script runs all three in turn.
 
 ## R8 first usable tap
 
