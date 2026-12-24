@@ -35,6 +35,23 @@ async function flick({ id, page }, handle = false) {
     await cdp.detach()
   }
 }
+/** A swipe straight up that begins on `target`, at `part` of its width. It stands still for a moment before it lifts: a sheet that glides on takes the next touch only to stop. */
+async function swipeUp({ page }, target, part) {
+  const box = await target.boundingBox()
+  const cdp = await page.context().newCDPSession(page)
+  try {
+    for (const up of [0, 15, 30, 45, 60, 75, 90, 105, 120, ...Array(8).fill(120)]) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: up ? 'touchMove' : 'touchStart', touchPoints: [{ x: box.x + box.width * part, y: box.y + box.height / 2 - up }],
+      })
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)))
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  } finally {
+    await cdp.detach()
+  }
+}
+
 async function flickCloses(display, handle) {
   await flick(display, handle)
   await display.id('detail').waitFor({ state: 'detached' })
@@ -1263,6 +1280,10 @@ async function speaker(wall) {
     await volumeFill(slider, 100)
     change({ percent: 100 })
     await card.locator('[data-testid="volume-slider"][aria-valuenow="100"][aria-busy="false"]').waitFor()
+    // A swipe up over the bar is no tap on it.
+    const given = writes.length
+    await swipeUp(wall, slider, 0.3)
+    assert.deepEqual([await slider.getAttribute('aria-valuenow'), writes.length], ['100', given], 'a swipe sets no volume on the card')
     await card.getByTestId('music-mute').tap()
     await card.getByText('Muting…').waitFor()
     change({ muted: true, actions: ['previous', 'pause', 'next', 'volume', 'unmute'] })
@@ -1450,7 +1471,9 @@ async function music(wall) {
     await volumeFill(slider, 1)
     await musicLauncher(wall, id('detail'), 'Back to Music')
     await volumeFill(slider, 1)
-    assert.deepEqual(writes(), [], 'preview, launch and return must stay local')
+    await swipeUp(wall, slider, 0.8)
+    await volumeFill(slider, 1)
+    assert.deepEqual(writes(), [], 'preview, a swipe up over the bar, launch and return must stay local')
     await id('music-player').filter({ hasText: other.label }).tap()
     await id('media-off').tap()
     await button(id('detail'), 'Turn off Dining room?').waitFor()
@@ -1642,4 +1665,4 @@ async function homeCards(wall, spectator, send) {
   return cuts
 }
 
-module.exports = { chime, flickCloses, flickKeeps, homeCards, musicRoot, speaker }
+module.exports = { checkCard, chime, flickCloses, flickKeeps, homeCards, musicRoot, speaker, swipeUp }

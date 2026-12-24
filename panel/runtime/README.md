@@ -380,7 +380,7 @@ CI runs `measured`, `sheets` and `views` at the same time on separate runners.
 on the same runner: files that fail, come late or never come, and every sheet of Home
 left open past the ten seconds after which a missing file is told. It runs four pages at
 a time and shortens the ten seconds where they need not be real. `sheets` opens every
-sheet of Home and of the rooms and closes them in every way. The parts `home` and `cards`
+sheet of Home and of the rooms and closes them in every way. The parts `home`, `cards` and `taps`
 of the [controls test](tests/connected-controls.md) follow it on the same runner. `views`
 holds all other checks, two at a time. Without a part, the script runs all four in turn.
 

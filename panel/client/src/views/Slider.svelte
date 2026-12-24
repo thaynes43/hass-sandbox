@@ -42,6 +42,8 @@
   const ready = $derived(!!level?.enabled && !level.pending)
   const value = $derived(draft ?? shown)
   const low = $derived(look === 'mark' ? min : 0)
+  /** Where the control itself stands. It moves by itself under any finger, also under one that does not count. */
+  const spot = $derived(steps ? steps.indexOf(value ?? 0) + 1 : Math.max(min, value ?? (min + max) / 2))
   const at = $derived(value === null ? 0 : steps ? (steps.indexOf(value) + 1) / steps.length : (value - low) / (max - low))
 
   function drop(lost?: Lost) {
@@ -108,8 +110,8 @@
   <i aria-hidden="true"></i>
   {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && level}
     <input type="range" data-testid={testid} aria-label={name} aria-valuetext={text} disabled={!ready} step="1"
-      min={steps ? 1 : min} max={steps ? steps.length : max} value={steps ? steps.indexOf(value ?? 0) + 1 : Math.max(min, value ?? (min + max) / 2)}
-      onpointerdown={down} oninput={event => { if (edit) read(event.currentTarget) }} onpointerup={up}
+      min={steps ? 1 : min} max={steps ? steps.length : max} value={spot}
+      onpointerdown={down} oninput={({ currentTarget }) => { if (edit) read(currentTarget); else currentTarget.value = '' + spot }} onpointerup={up}
       onpointermove={event => { sideways ||= Math.abs(event.clientX - first) > 24 }} onpointercancel={taken} onlostpointercapture={cut}
       onkeydown={key} onkeyup={keyUp} onblur={cut} />
   {/if}

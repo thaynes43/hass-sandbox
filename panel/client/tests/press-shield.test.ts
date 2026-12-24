@@ -354,6 +354,40 @@ test('until the sheet is there, an early pointer click is stopped and the keyboa
   clock.mock.restore()
 })
 
+test('a press that comes too early is stopped with its click, for a bar starts with the press', () => {
+  let time = 1000
+  const clock = mock.method(performance, 'now', () => time)
+  const does = (type: string, timeStamp: number, clientX = 600, detail = type === 'click' ? 1 : 0) => {
+    const did: string[] = []
+    dropEarly({ type, timeStamp, clientX, clientY: 500, detail, stopPropagation: () => { did.push('stopped') }, preventDefault: () => { did.push('no focus') } } as unknown as MouseEvent)
+    return did.join()
+  }
+  const tap = (at: number, x = 600) => [does('pointerdown', at, x), does('click', at + 40, x)]
+  const no = 'no focus,stopped'
+  assert.deepEqual(tap(960), ['', ''], 'the tap that closes a list')
+  ending()
+  assert.deepEqual(tap(1080), [no, 'stopped'], 'the volume bar stands there now')
+  assert.deepEqual(tap(1340, 620), [no, 'stopped'], 'the time of the press decides, also for a click after it')
+  assert.deepEqual(tap(1350), ['', ''], 'the next one counts')
+  time = 2000
+  ending()
+  assert.deepEqual([does('pointerdown', 2100), does('pointerdown', 2400), does('pointerdown', 2500)], [no, '', ''], 'a finger that scrolls has no click, and holds up nothing')
+  time = 3000
+  tap(2990)
+  ending()
+  assert.deepEqual([tap(3100, 700), tap(3200, 700), tap(3300)], [['', ''], ['', ''], ['', '']], 'a bar at another place works at once, and ends it')
+  time = 4000
+  tap(3990)
+  assert.equal(does('pointerdown', 3995, 700), '')
+  ending()
+  assert.equal(does('click', 4050, 700), '', 'also when the finger came down before the end')
+  time = 5000
+  opening(true)
+  assert.deepEqual([tap(5100, 100), does('click', 5200, 0, 0)], [[no, 'stopped'], ''], 'what opens takes no press anywhere. The keyboard always counts')
+  opening(false)
+  clock.mock.restore()
+})
+
 test('where something ends, only a second tap in the same place is stopped', () => {
   const clock = mock.method(performance, 'now', () => 1000)
   const stopped = (timeStamp: number, clientX: number, clientY: number, detail = 1) => {
@@ -364,10 +398,15 @@ test('where something ends, only a second tap in the same place is stopped', () 
   // Done ends Arrange, and Theme stands there now.
   assert.equal(stopped(1000, 1670, 40), false)
   ending()
-  assert.deepEqual([stopped(1100, 1672, 44), stopped(1200, 1660, 40)], [true, true], 'also a third one')
+  assert.deepEqual([stopped(1100, 1700, 40), stopped(1200, 1640, 40)], [true, true], 'also a third one')
+  assert.equal(stopped(1205, 1720, 40), false, 'the place is that of the first')
+  ending()
   assert.equal(stopped(1210, 1540, 40), false, 'the key beside it works at once')
+  // Arrange is that key, and Reset comes up in its place.
+  assert.equal(stopped(1220, 1540, 40), false, 'and so does the one that takes its place')
+  ending()
   assert.equal(stopped(1349, 1540, 40), true)
-  assert.equal(stopped(1350, 1540, 40), false, 'and every place does after that')
+  assert.equal(stopped(1350, 1540, 40), false, 'every place works after that')
   assert.equal(stopped(1100, 1540, 40, 0), false, 'the keyboard always counts')
   opening(true)
   assert.equal(stopped(1100, 300, 700), true, 'what has just opened takes no press anywhere')

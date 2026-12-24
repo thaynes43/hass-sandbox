@@ -184,7 +184,7 @@ class ControlsFixture:
             LOCK: ("lock", {"lock", "unlock"}),
             GARAGE: ("cover", {"open_cover", "close_cover", "stop_cover"}),
             FAN: ("fan", {"turn_off", "set_percentage"}),
-            MEDIA: ("media_player", {"media_play", "media_pause", "volume_set", "media_seek", "join"}),
+            MEDIA: ("media_player", {"media_play", "media_pause", "volume_set", "media_seek", "join", "select_source"}),
             STUDY: ("media_player", {"unjoin"}),
             TILTING: ("cover", {"open_cover_tilt", "close_cover_tilt"}),
             TV: ("media_player", {"turn_off", "volume_mute", "volume_up"}),
@@ -208,6 +208,8 @@ class ControlsFixture:
                 assert set(data) == {"seek_position"} and type(data["seek_position"]) is int and data["seek_position"] >= 0
             elif msg["service"] == "join":
                 assert data == {"group_members": [STUDY]}
+            elif msg["service"] == "select_source":
+                assert set(data) == {"source"} and data["source"] in self.records[MEDIA]["a"]["source_list"]
             elif msg["service"] == "unjoin":
                 assert data == {}
             elif entity == MEDIA:
@@ -217,7 +219,7 @@ class ControlsFixture:
                 assert msg["service"] == "volume_mute" and data == {"is_volume_muted": True}
             else:
                 raise AssertionError("unexpected service data")
-        elif msg["service"] in ("set_temperature", "set_percentage", "volume_set", "volume_mute", "media_seek", "join"):
+        elif msg["service"] in ("set_temperature", "set_percentage", "volume_set", "volume_mute", "media_seek", "join", "select_source"):
             raise AssertionError("service requires exact data")
         context = f"synthetic-controls-{len(self.calls) + 1}"
         self.calls.append(dict(msg))
