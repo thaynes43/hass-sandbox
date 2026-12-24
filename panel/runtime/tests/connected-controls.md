@@ -38,6 +38,10 @@ or a lock changes: no late tap may start it again. Before the lock's keys,
 and refused requests: both keys, another try each time, and no accidental Confirm. Run
 these parts with `connected-controls.cjs door`, or `door all` for every pattern at
 every pace.
+They move the page's clock on instead of waiting. `page-clock.cjs` puts that clock in
+and keeps it from going back, which Playwright's own does when it is busy: a tap that
+was due then comes too early for the page, and a key that works looks broken. When one
+of these parts fails, it prints the keys, the page's time and the last touches.
 Fan keyboard preview and release run at 1280×720 and 1920×1080. Media play, volume
 and pause each require their own correlated HA event. The browser measures
 the Home volume bar and the slider at low levels, through preview and cancel.
