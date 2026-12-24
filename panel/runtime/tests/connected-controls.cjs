@@ -288,7 +288,7 @@ async function photoEditor(wall) {
   const synthetic = {
     revision: 'a'.repeat(64), status: 'idle', active: 0, empty: [],
     viewer: { paused: false, interval: 30, resume: 600 },
-    people: ['Synthetic person'], albums: ['Synthetic album'],
+    people: ['Synthetic person'], albums: ['Synthetic album'], fetched: { at: null, text: null },
     config: {
       filters: [{ name: 'Synthetic filter', selection: 'all_photos', rating: 4 }],
       num_photos: 10, update_interval_minutes: 60, download_quality: 'original',
