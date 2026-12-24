@@ -115,7 +115,13 @@ async function display(browser, origin, agent, musicFixture = false, clock = fal
   if (clock) await page.clock.install()
   // Keep a handle solely for deliberate hostile wire probes on this same socket.
   // Normal navigation and writes still originate in the unmodified built client.
+  if (clock) await page.addInitScript(({ noise, guard }) => {
+    if (guard) { const c = globalThis.__pwClock.controller, advance = c._advanceNow; c._advanceNow = function (to) { if (to > this._now.ticks) advance.call(this, to) } }
+    if (noise) { const again = () => setTimeout(again, 600); again(); const e = globalThis.__pwClock.controller._embedder, late = e.setTimeout; e.setTimeout = (f, ms) => late.call(e, f, ms || 40) }
+  }, { noise: process.env.NOISE === '1', guard: process.env.GUARD === '1' })
   await page.addInitScript(() => {
+    const t0 = Date.now(); globalThis.__why = []; const push = Array.prototype.push; globalThis.__why.push = function (x) { return push.call(this, Math.round(performance.now()) + ' ' + x) }
+    addEventListener('scroll', e => globalThis.__why.push('scroll ' + (e.target.className || e.target.nodeName) + ' ' + Math.round(e.target.scrollTop)), true); for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'click', 'contextmenu', 'touchstart', 'touchend', 'touchcancel']) addEventListener(type, e => globalThis.__why.push(type + ' on ' + (e.target.dataset?.testid || e.target.dataset?.op || e.target.className || e.target.tagName)), true)
     const NativeWebSocket = window.WebSocket
     window.WebSocket = class extends NativeWebSocket {
       constructor(...args) { super(...args); window.__controlsTestSocket = this }

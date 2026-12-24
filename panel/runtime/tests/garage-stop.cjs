@@ -130,6 +130,29 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
   const [home, room] = places(wall, garage)
   for (const place of [card ? home : room]) {
     await openPlace(wall, place)
+    if (process.env.SLID) {
+      const end = performance.now() + Number(process.env.WHOLE) * 1000
+      await page.setViewportSize({ width: 1280, height: 720 })
+      await reading(place, 'closed', 0); await freeze(); await settles(place)
+      const size = await place.sheet.evaluate(node => { const out = []; for (let e = node; e; e = e.parentElement) if (e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY)) out.push(e.className + ' ' + e.scrollHeight + '/' + e.clientHeight); return out })
+      console.log(place.name, 'scrolls:', JSON.stringify(size))
+      let n = 0
+      for (; performance.now() < end; n++) {
+        await page.evaluate(() => { globalThis.__why.length = 0 })
+        try { await slidOff(place) } catch (error) {
+          console.log('LOST after', n, place.name, String(error).slice(0, 200), JSON.stringify(await page.evaluate(() => globalThis.__why.slice(-40)), null, 1)); throw new Error('lost')
+        }
+      }
+      console.log(place.name, 'slid off without a loss:', n)
+      return 0
+    }
+    if (process.env.WHOLE) {
+      const end = performance.now() + Number(process.env.WHOLE) * 1000
+      let n = 0
+      for (; performance.now() < end; n++) await wholeWay(place)
+      console.log('whole ways without a loss:', n)
+      return 0
+    }
     for (const [width, height] of [[1920, 1080], [1280, 720]]) {
       await page.setViewportSize({ width, height })
       const label = `${place.name} at ${width}x${height}`
@@ -591,6 +614,7 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
     await nothing(from, place.name + ': a finger that slid off the keys')
     await travel(place, 'opening', 3, 1, HOLD + 100)
     await wall.observed.pace()
+    const born = await page.evaluate(() => { globalThis.__why.push('--- before the tap'); return Date.now() })
     for (const part of [LEFT, CONFIRM]) {
       const at = aim(box, part)
       taps++
@@ -616,9 +640,16 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
       const { commands, calls } = await mark()
       await act(place, op).tap()
       await question(place).waitFor()
+      const before = await now()
       await pass(GUARD)
+      const passed = await now() - before
+      const frames = wall.observed.messages('received', 'diff').length, snaps = wall.observed.messages('received', 'snapshot').length
       await question(place).tap()
-      await send('controls wait ' + (calls.length + 1))
+      for (let n = 0; (await services()).length <= calls.length && n < 80; n++) await delay(25)
+      if ((await services()).length <= calls.length) {
+        console.log('LOST', op, place.name, 'runFor(400) gave', passed, 'sent', sent() - commands, 'diffs', wall.observed.messages('received', 'diff').length - frames, 'snapshots', wall.observed.messages('received', 'snapshot').length - snaps, 'row', await row(place).innerText(), JSON.stringify(await page.evaluate(() => globalThis.__why.slice(-24)), null, 1))
+        throw new Error('lost')
+      }
       await reading(place, way, 50)
       await send('controls forget')
       await travel(place, way, 50, by, 2 * EVERY)
