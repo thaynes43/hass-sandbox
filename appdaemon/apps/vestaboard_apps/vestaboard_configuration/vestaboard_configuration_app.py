@@ -19,6 +19,7 @@ import json
 import sys
 import time
 import uuid
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -248,6 +249,10 @@ class VestaboardConfigurationApp(hass.Hass):
             "generate_art": self._cmd_generate_art,
             "generate_ai_message": self._cmd_generate_ai_message,
             "save_art_to_library": self._cmd_save_art_to_library,
+            "ai_make": partial(self._forward_ai, "ai_make"),
+            "ai_stop": partial(self._forward_ai, "ai_stop"),
+            "ai_keep_idea": partial(self._forward_ai, "ai_keep_idea"),
+            "ai_forget_idea": partial(self._forward_ai, "ai_forget_idea"),
         }
         handler = handlers.get(command)
         if handler is None:
@@ -472,6 +477,7 @@ class VestaboardConfigurationApp(hass.Hass):
             "ttl_minutes": payload.get("ttl_minutes"),
             "should_expire": payload.get("should_expire", False),
             "respect_ttl": False,
+            "own_time": payload.get("own_time") is True,
         }
         template = payload.get("template") or None
         if template is not None:
@@ -502,6 +508,7 @@ class VestaboardConfigurationApp(hass.Hass):
             "ttl_minutes": payload.get("ttl_minutes"),
             "respect_ttl": payload.get("respect_ttl", False),
             "should_expire": True,
+            "own_time": payload.get("own_time") is True,
         }
         if frame.template is not None:
             ctrl_payload["template"] = frame.template
@@ -625,6 +632,15 @@ class VestaboardConfigurationApp(hass.Hass):
         self._forward_to_controller("generate_ai_message", {})
         self.log("generate_ai_message forwarded to controller")
 
+    def _forward_ai(self, command: str, payload: dict) -> None:
+        """Forward a request for the AI desk. The controller checks it.
+
+        Its answer comes back in ``ai_studio``. Nothing is put on the board: the panel shows the
+        result and sends it with ``push_frame`` when somebody wants it.
+        """
+        fields = ("kind", "request_id", "idea", "by_itself")
+        self._forward_to_controller(command, {name: payload[name] for name in fields if name in payload})
+
     def _cmd_save_art_to_library(self, payload: dict) -> None:
         """Save AI-generated art as a library frame."""
         frame = payload.get("frame")
@@ -740,6 +756,8 @@ class VestaboardConfigurationApp(hass.Hass):
             "creators": self._creators,
             "automations": ca.get("all_automations", []),
             "ai_art_preview": json.dumps(ca["ai_art_preview"]) if ca.get("ai_art_preview") else None,
+            # JSON text of the AI desk. A controller without one leaves it out, and the panel says so.
+            "ai_studio": ca.get("ai_studio"),
             "sleeping": ca.get("sleeping", False),
             "sleep_end": ca.get("sleep_end"),
             "status": "ok",

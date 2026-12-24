@@ -7,8 +7,15 @@ from typing import Any, Dict, Optional, Protocol
 
 
 class ExternalDataGenError(RuntimeError):
-    """Raised when structured data generation fails."""
-    pass
+    """Raised when structured data generation fails.
+
+    ``status`` is the HTTP status when the provider refused the request, which costs
+    nothing. It is None for everything else, such as a timeout.
+    """
+
+    def __init__(self, message: str, *, status: Optional[int] = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 class MultimodalProviderName(str, Enum):

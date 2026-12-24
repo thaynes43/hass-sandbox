@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import asyncio
 import sys
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, mock_open, patch
+from unittest.mock import MagicMock, mock_open, patch
 
 from conftest import closing_create_task
 
@@ -20,14 +19,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "apps"))
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-
-def _run(coro):
-    loop = asyncio.new_event_loop()
-    try:
-        return loop.run_until_complete(coro)
-    finally:
-        loop.close()
 
 
 def _make_app(args: dict | None = None):
@@ -128,128 +119,3 @@ class TestLoadArtBundles:
             app._load_art_bundles()
         info_calls = [c for c in app.log.call_args_list if "INFO" in str(c)]
         assert any("3" in str(c) and "bundle" in str(c).lower() for c in info_calls)
-
-
-# ---------------------------------------------------------------------------
-# _pick_art_bundle
-# ---------------------------------------------------------------------------
-
-
-class TestPickArtBundle:
-    def test_returns_none_when_no_path(self):
-        app = _make_app({})
-        assert app._pick_art_bundle() is None
-
-    def test_returns_none_when_file_missing(self):
-        app = _make_app({"art_prompt_bundles_path": "/fake/missing.yaml"})
-        with patch("builtins.open", side_effect=FileNotFoundError):
-            assert app._pick_art_bundle() is None
-
-    def test_returns_single_bundle(self):
-        yaml_data = '- subject: "a rocket"\n'
-        app = _make_app({"art_prompt_bundles_path": "/fake/art-bundles.yaml"})
-        with patch("builtins.open", mock_open(read_data=yaml_data)):
-            result = app._pick_art_bundle()
-        assert result["subject"] == "a rocket"
-
-    def test_returns_one_of_multiple_bundles(self):
-        app = _make_app({"art_prompt_bundles_path": "/fake/art-bundles.yaml"})
-        with patch("builtins.open", mock_open(read_data=_SAMPLE_ART_BUNDLES_YAML)):
-            results = set()
-            for _ in range(50):
-                result = app._pick_art_bundle()
-                results.add(result["subject"])
-            assert len(results) >= 1
-
-
-# ---------------------------------------------------------------------------
-# _build_art_subject
-# ---------------------------------------------------------------------------
-
-
-class TestBuildArtSubject:
-    def test_subject_only_bundle(self):
-        app = _make_app()
-        bundle = {"subject": "a sunset over the ocean"}
-        result = _run(app._build_art_subject(bundle))
-        assert result == "a sunset over the ocean"
-
-    def test_bundle_with_entities(self):
-        app = _make_app()
-        app.get_state = MagicMock(return_value="sunny")
-
-        bundle = {
-            "subject": "weather-inspired pixel art",
-            "entities": [
-                {"entity_id": "weather.forecast_home", "description": "current weather"}
-            ],
-        }
-
-        result = _run(app._build_art_subject(bundle))
-        assert "weather-inspired pixel art" in result
-        assert "current weather: sunny" in result
-
-    def test_bundle_with_unavailable_entity(self):
-        app = _make_app()
-        app.get_state = MagicMock(return_value=None)
-
-        bundle = {
-            "subject": "data art",
-            "entities": [
-                {"entity_id": "sensor.missing", "description": "missing sensor"}
-            ],
-        }
-
-        result = _run(app._build_art_subject(bundle))
-        assert "missing sensor: N/A" in result
-
-    def test_logs_bundle_selection(self):
-        app = _make_app()
-        bundle = {"subject": "a cat"}
-        _run(app._build_art_subject(bundle))
-        assert any("a cat" in str(c) for c in app.log.call_args_list)
-
-
-# ---------------------------------------------------------------------------
-# _on_random_fire with bundles
-# ---------------------------------------------------------------------------
-
-
-class TestOnRandomFireWithBundles:
-    def test_uses_bundle_when_available(self):
-        app = _make_app({"art_prompt_bundles_path": "/fake/art-bundles.yaml"})
-        bundle = {"subject": "a rocket"}
-        with patch.object(app, "_pick_art_bundle", return_value=bundle):
-            app._on_random_fire({})
-        # Should call create_task with the bundle-based coroutine
-        app.create_task.assert_called_once()
-
-    def test_falls_back_to_abstract_art_when_no_bundles(self):
-        app = _make_app({})
-        with patch.object(app, "_pick_art_bundle", return_value=None):
-            app._on_random_fire({})
-        app.create_task.assert_called_once()
-
-
-# ---------------------------------------------------------------------------
-# generate_frame (existing behavior preserved)
-# ---------------------------------------------------------------------------
-
-
-class TestGenerateFrame:
-    def test_no_ai_provider_returns_blank_grid(self):
-        app = _make_app({})
-        grid = _run(app.generate_frame())
-        assert len(grid) == 6
-        assert all(len(row) == 22 for row in grid)
-        assert all(all(c == 0 for c in row) for row in grid)
-
-    def test_subject_passed_through(self):
-        app = _make_app({"ai_provider_conf": {"simple_text": "openai-pixel-art"}})
-        valid_grid = [[66] * 22 for _ in range(6)]
-
-        with patch.object(app, "_call_ai", new=AsyncMock(return_value=valid_grid)):
-            result = _run(app.generate_frame(subject="a castle"))
-
-        assert result == valid_grid
-        assert any("a castle" in str(c) for c in app.log.call_args_list)

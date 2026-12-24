@@ -26,6 +26,7 @@ class OpenAISimpleTextConfig:
     timeout_s: float = 60.0
     max_output_tokens: int = 300
     user: Optional[str] = None
+    reasoning_effort: Optional[str] = None  # the model's own default when None
 
 
 class OpenAISimpleTextProvider(SimpleTextProvider):
@@ -43,6 +44,8 @@ class OpenAISimpleTextProvider(SimpleTextProvider):
         input_text: str,
         instructions: str,
         expected_keys: Optional[list[str]] = None,
+        response_schema: Optional[Dict[str, Any]] = None,
+        strict: bool = True,
     ) -> Dict[str, Any]:
         if not str(instructions or "").strip():
             raise ExternalDataGenError("instructions is required")
@@ -75,6 +78,21 @@ class OpenAISimpleTextProvider(SimpleTextProvider):
             "response_format": {"type": "json_object"},
             "max_completion_tokens": int(self._config.max_output_tokens),
         }
+        if response_schema:
+            prompt = instructions.strip()
+            if not strict:
+                prompt += f"\n\nAnswer with one JSON object that follows this JSON schema:\n{json.dumps(response_schema)}"
+            body["messages"] = [
+                {"role": "system", "content": prompt},
+                {"role": "user", "content": str(input_text or "")},
+            ]
+            if strict:
+                body["response_format"] = {
+                    "type": "json_schema",
+                    "json_schema": {"name": "answer", "strict": True, "schema": response_schema},
+                }
+        if self._config.reasoning_effort:
+            body["reasoning_effort"] = self._config.reasoning_effort
         if self._config.user:
             body["user"] = self._config.user
 
@@ -105,7 +123,7 @@ class OpenAISimpleTextProvider(SimpleTextProvider):
                 detail = e.read().decode("utf-8", errors="replace")
             except Exception:
                 pass
-            raise ExternalDataGenError(f"openai http error: {e.code} {e.reason}; {detail}") from e
+            raise ExternalDataGenError(f"openai http error: {e.code} {e.reason}; {detail}", status=e.code) from e
         except Exception as e:
             raise ExternalDataGenError(f"openai request failed: {e!r}") from e
 
@@ -149,7 +167,7 @@ class OpenAISimpleTextProvider(SimpleTextProvider):
             "elapsed_s": elapsed,
             "request": {
                 "max_completion_tokens": int(self._config.max_output_tokens),
-                "response_format": "json_object",
+                "response_format": body["response_format"]["type"],
                 "prompt_len": len(prompt),
                 "prompt": prompt,
                 "input_text": str(input_text or ""),
