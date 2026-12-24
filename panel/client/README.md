@@ -792,6 +792,11 @@ rendered: the branches for hydration, and about 700 calls in the views that do
 nothing without it (`whileHydrating` in `vite.config.ts`). It reads those
 functions in the installed Svelte and stops if one of them may do more.
 
+In each built file the templates of its views stand together (`templatesTogether`),
+because markup compresses best beside markup. The events that the views hear at the
+root are one list in Svelte's own file (`collectEvents`), not one per view. Both
+change where the code stands and not what it does.
+
 ### Keeping details out of Home
 
 Home loads every module it can reach through a static import, whole: all the

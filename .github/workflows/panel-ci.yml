@@ -219,6 +219,13 @@ jobs:
           export NODE_PATH="$PWD/panel/tools/node_modules"
           export TEST_PYTHON="$PWD/panel/gateway/.venv/bin/python"
           timeout 140 nice -n 19 node panel/runtime/tests/connected-controls.cjs
+      - name: Reach the controls of every sheet that is opened first
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'views' }}
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$PWD/panel/tools/node_modules"
+          timeout 110 nice -n 19 node panel/runtime/tests/sheet-input.cjs
       - name: Generate a feature and render both sources offline
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'views' }}
         timeout-minutes: 1
