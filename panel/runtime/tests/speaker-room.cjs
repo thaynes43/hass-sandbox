@@ -100,6 +100,32 @@ async function speakerRoom(wall, spectator, media, send) {
     await stands(other, wanted, wanted + 6)
   }
 
+  // A swipe up that begins on the bar scrolls the sheet. It moves nothing and says nothing.
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await settled()
+  box = await track.boundingBox()
+  const still = (await calls()).length
+  const scroller = await own.sheet.evaluateHandle(el => {
+    while (el.scrollHeight <= el.clientHeight + 1 || !/auto|scroll/.test(getComputedStyle(el).overflowY)) el = el.parentElement
+    return el
+  })
+  const swipe = (type, up) => hand.send('Input.dispatchTouchEvent', {
+    type, touchPoints: up === undefined ? [] : [{ id: 1, x: box.x + box.width * .6, y: box.y + box.height / 2 - up }],
+  })
+  await swipe('touchStart', 0)
+  // It stands still for a moment before it lifts: a sheet that glides on takes the next touch only to stop.
+  for (const up of [15, 30, 45, 60, 75, 90, 105, 120, ...Array(8).fill(120)]) {
+    await swipe('touchMove', up)
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)))
+  }
+  await page.waitForFunction(el => el.scrollTop > 40, scroller)
+  await swipe('touchEnd')
+  await scroller.evaluate(el => { el.scrollTop = 0 })
+  await settled()
+  assert.equal(await note.innerText(), '')
+  assert.equal((await calls()).length, still, 'a scroll is no slide')
+  box = await track.boundingBox()
+
   // The speaker loads as the finger lifts, as it may just after a move. It can be told nothing then, and the sheet says so.
   await finger('touchStart', 0.3)
   await finger('touchMove', 0.5)

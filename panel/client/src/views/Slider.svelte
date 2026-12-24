@@ -37,6 +37,7 @@
     ondraft?.(value, lost)
   }
   let edit = $state.raw<{ of: string; pointer: number | null } | null>(null)
+  let first = 0, sideways = false
   const steps = $derived(level?.steps)
   const ready = $derived(!!level?.enabled && !level.pending)
   const value = $derived(draft ?? shown)
@@ -80,7 +81,12 @@
     if (edit) return cut() // a press without a release before it: never send what was half done
     start(event.currentTarget, event.pointerId)
     if (edit) event.currentTarget.setPointerCapture(event.pointerId)
+    first = event.clientX
+    sideways = false
   }
+  // A swipe up or down on a bar that lies flat scrolls the sheet, and the browser takes the finger away with it.
+  // That was no slide, so nothing is said. Only one that had gone along the bar was cut off.
+  const taken = () => { if (upright || sideways) cut(); else drop() }
   function up(event: On<globalThis.PointerEvent>) {
     if (!event.isTrusted || edit?.pointer !== event.pointerId) return
     read(event.currentTarget)
@@ -103,7 +109,8 @@
   {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && level}
     <input type="range" data-testid={testid} aria-label={name} aria-valuetext={text} disabled={!ready} step="1"
       min={steps ? 1 : min} max={steps ? steps.length : max} value={steps ? steps.indexOf(value ?? 0) + 1 : Math.max(min, value ?? (min + max) / 2)}
-      onpointerdown={down} oninput={event => { if (edit) read(event.currentTarget) }} onpointerup={up} onpointercancel={cut} onlostpointercapture={cut}
+      onpointerdown={down} oninput={event => { if (edit) read(event.currentTarget) }} onpointerup={up}
+      onpointermove={event => { sideways ||= Math.abs(event.clientX - first) > 24 }} onpointercancel={taken} onlostpointercapture={cut}
       onkeydown={key} onkeyup={keyUp} onblur={cut} />
   {/if}
 </div>
@@ -121,7 +128,8 @@
   }
   .none > i { display: none; }
   .still { opacity: .65; }
-  input { position: absolute; z-index: 2; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; touch-action: none; }
+  input { position: absolute; z-index: 2; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; touch-action: pan-y; }
+  .upright > input { touch-action: none; }
   .slide:has(:focus-visible) { outline: 3px solid var(--primary); outline-offset: 3px; }
   @media (max-height: 780px) { .slide { height: 56px; } }
 </style>
