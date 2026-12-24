@@ -260,7 +260,7 @@ async function makers(wall) {
   const { id, page } = wall
   const board = { rev: 'a'.repeat(24), source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false }
   const picture = color => color.repeat(3).padEnd(132)
-  let asked = []
+  let asked = [], kept = {}, saves
   /** The end of the request that waits, as the app reports it. */
   const end = what => { asked = asked.map(request => request.busy ? { id: request.id, busy: false, ...what } : request) }
   await checkCard(wall, 'board', 'board', body => {
@@ -268,9 +268,10 @@ async function makers(wall) {
       asked = [...asked, { id: body.id, busy: true }]
       return { requested: true }
     }
-    if (body.op === 'stop') return { requested: true }
+    if (body.op === 'keep') saves = () => { kept = { [body.idea]: body.auto } }
+    if (body.op === 'stop' || body.op === 'keep') return { requested: true }
     return { board, grants: ['send', 'library'], creators: ['Guest'], library: { message: 0, art: 0 }, autos: [],
-      ai: { ...desk, picture: { asked, kept: {} } } }
+      ai: { ...desk, picture: { asked, kept } } }
   }, async calls => {
     const note = id('board-note'), compose = id('board-compose'), send = button(compose, 'Send to board')
     const shows = color => page.waitForFunction(color => document.querySelectorAll(`[data-testid=board-preview] [data-color=${color}]`).length === 3, color)
@@ -321,6 +322,19 @@ async function makers(wall) {
     await shows('e')
     assert.equal(await another.count(), 0, 'it would end the same way today')
     assert.ok(await send.isEnabled())
+
+    // The idea is saved, also for somebody who does not wait for it.
+    await button(compose, 'Save idea').tap()
+    await button(id('board-tabs'), 'Words').tap()
+    await note.getByText('Pictures: Saving…').waitFor()
+    await button(note, 'See the AI picture').tap()
+    await note.getByText('Saving…', { exact: true }).waitFor()
+    await button(id('board-tabs'), 'Words').tap()
+    saves()
+    await note.getByText('On the board now').waitFor()
+    assert.deepEqual(sent('keep'), [{ op: 'keep', kind: 'picture', idea: 'a duck', on: true, auto: false }])
+    await button(id('board-tabs'), 'Pictures').tap()
+    await button(id('board-studio'), 'a duck').waitFor()
   })
 }
 

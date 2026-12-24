@@ -294,8 +294,12 @@
     const was = wishes[of]
     if (was && !was.made) void follow(of, was.id)
   }
-  const keepIdea = (on: boolean, auto: boolean) => run('Saving…', { op: 'keep', kind, idea: ai!.idea, on, auto },
-    next => keptIdea(next, kind!, ai!.idea)?.[1] === (on ? auto : undefined), '')
+  function keepIdea(on: boolean, auto: boolean) {
+    // Whoever saves it may look at something else before it is saved.
+    const of = kind!
+    const { idea } = ai!
+    void run('Saving…', { op: 'keep', kind: of, idea, on, auto }, next => keptIdea(next, of, idea)?.[1] === (on ? auto : undefined), '')
+  }
   // A few colors run over the board while AI is at work, three flaps a second.
   const RUN = 'gfedcba'.padEnd(BLANK.length)
   let at = $state.raw(0)
