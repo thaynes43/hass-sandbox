@@ -73,7 +73,10 @@
     if (!model) return take(next)
     const taken = next.draft === 'taken'
     const { viewer } = model
-    failed = taken && !!dirty || numbers.some(key => typed[key] !== undefined && ![typed[key], viewer[key]].includes(next.viewer[key]))
+    // A number that was put back, or that both sides chose, is no draft any more.
+    const moved = numbers.filter(key => (typed[key] ?? viewer[key]) !== viewer[key])
+    typed = Object.fromEntries(moved.map(key => [key, typed[key]]))
+    failed = taken && !!dirty || moved.some(key => ![typed[key], viewer[key]].includes(next.viewer[key]))
     if (!failed) {
       if (taken) open('filters')
       if (next.draft && draft === asked) draft = next.config
