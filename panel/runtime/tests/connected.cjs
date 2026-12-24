@@ -803,6 +803,85 @@ async function checkFailedSheet({ origin, page, id, home }) {
   await forecast()
 }
 
+// A sheet that has its file stays as it is, also past the ten seconds after which a missing one is told.
+async function checkKeptSheets({ origin, page, id, home }) {
+  let loads = 0
+  page.on('load', () => { loads += 1 })
+  const lost = page.locator('.lost')
+  const open = async group => { await id('group-' + group).tap(); await id('detail').waitFor() }
+  const leave = async () => {
+    await id('back').tap()
+    await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+    await home()
+  }
+
+  // The page notes each limit it sets, and which of them still run.
+  await page.addInitScript(() => {
+    const set = window.setTimeout, clear = window.clearTimeout
+    window.limits = { ms: Number(sessionStorage.limitMs ?? 10_000), set: 0, running: new Set() }
+    window.setTimeout = (run, wait, ...rest) => {
+      if (wait !== 10_000) return set(run, wait, ...rest)
+      const id = set(() => { limits.running.delete(id); run(...rest) }, limits.ms)
+      limits.set += 1
+      limits.running.add(id)
+      return id
+    }
+    window.clearTimeout = id => { limits.running.delete(id); clear(id) }
+  })
+  const limits = () => page.evaluate(() => [window.limits.set, window.limits.running.size])
+
+  // One file takes nine of them.
+  await page.goto(origin + '/')
+  await home()
+  await open('schedule')
+  await leave()
+  const slow = async route => { await delay(9000); await route.continue() }
+  await page.route('**/assets/*.js', slow)
+  await open('weather')
+  await id('weather-detail').waitFor({ timeout: 14_000 })
+  assert.equal(await lost.count(), 0)
+  assert.equal((await limits())[1], 0, 'the file that came ends its limit')
+  await delay(4000)
+  assert.deepEqual([await id('weather-detail').count(), await lost.count(), loads], [1, 0, 1], 'a slow file is not a lost one')
+  await page.unroute('**/assets/*.js', slow)
+
+  // Then every sheet, with two seconds for the ten.
+  await page.evaluate(() => { sessionStorage.limitMs = 2000 })
+  await page.goto('about:blank')
+  await page.goto(origin + '/')
+  await home()
+  loads = 0
+  const content = page.locator('[data-testid="detail"] > :not(.line, .sheet-handle, .exit-cctv)')
+  let before = 0
+  const stays = async name => {
+    await delay(900)
+    const [set, running] = await limits()
+    assert.ok(set > before || /More info|other sheet/.test(name), name + ' has a limit')
+    assert.equal(running, 0, name + ' has ended its limit')
+    before = set
+    const nodes = await content.elementHandles()
+    assert.ok(nodes.length, name + ' has its content')
+    await delay(1800)
+    for (const node of nodes) assert.ok(await node.evaluate(it => it.isConnected), name + ' keeps its content')
+    assert.deepEqual([await lost.count(), loads], [0, 0], name)
+  }
+  const groups = await page.locator('[data-testid^="group-"]').evaluateAll(cards => cards.map(card => card.dataset.testid.slice(6)))
+  assert.ok(groups.length > 12, groups.join())
+  for (const group of groups) {
+    await open(group)
+    await stays(group)
+    if (group === 'board') {
+      await id('board-info').tap()
+      await stays('More info on the board')
+    }
+    if (await id('switch-time').count()) {
+      await id('switch-time').tap()
+      await stays('the other sheet of ' + group)
+    }
+    await leave()
+  }
+}
+
 // A room comes with a file of its own. While that is on its way or lost, its words stand in the middle of the
 // dimmed Home. The room then opens by itself when the network is back, and at once for a tap on "Try again".
 async function checkFailedRoom({ origin, page, id, home, slugs }) {
@@ -3603,7 +3682,7 @@ async function checkWeek(display) {
 }
 
 
-module.exports = { withDisplay, checkBoard, checkDoorTime, checkFailedLoad, checkFailedRoom, checkFailedSheet, checkSheetFile }
+module.exports = { withDisplay, checkBoard, checkDoorTime, checkFailedLoad, checkFailedRoom, checkFailedSheet, checkKeptSheets, checkSheetFile }
 
 // CI runs the two parts on separate runners: `connected.cjs measured` holds the
 // timed LAN checks, `connected.cjs views` everything else. Without a name both run.
@@ -3618,6 +3697,7 @@ const parts = {
     await withDisplay(browser, 'lan', checkFailedLoad)
     await withDisplay(browser, 'lan', checkFailedRoom)
     await withDisplay(browser, 'lan', checkFailedSheet)
+    await withDisplay(browser, 'lan', checkKeptSheets)
     await withDisplay(browser, 'lan', checkSheetFile)
     await withDisplay(browser, 'lan', checkDress)
     await withDisplay(browser, 'lan', checkArtwork, 'art')

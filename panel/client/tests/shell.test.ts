@@ -842,6 +842,38 @@ test('asking again for a file that hangs, which nobody has reported as missing, 
   assert.equal(reloads(), 1)
 })
 
+test('a file that is only late brings a new page while someone is told so, and not after it has come', async () => {
+  const { watch, reloads } = watcher(['1'], { current: '1' })
+  watch.start()
+  await flush()
+  watch.noteActivity()
+  const came = watch.fileLate()
+  await flush()
+  mock.timers.tick(1000)
+  await flush()
+  came()
+  await idle(300_000)
+  assert.equal(reloads(), 0, 'nothing is wrong with this page')
+  watch.noteActivity()
+  watch.fileLate()
+  await flush()
+  await idle(5000)
+  assert.equal(reloads(), 1)
+})
+
+test('a file that failed stays missing when its message is closed', async () => {
+  const { watch, reloads } = watcher(['1'], { current: '1' })
+  watch.start()
+  await flush()
+  watch.noteActivity()
+  const closed = watch.fileLate()
+  watch.fileFailed()
+  closed()
+  await flush()
+  await idle(5000)
+  assert.equal(reloads(), 1)
+})
+
 test('asking for a missing file again leaves a sheet that opened meanwhile its idle minute', async () => {
   const { watch, reloads } = watcher(['1'], { current: '1', open: { value: true } })
   watch.start()

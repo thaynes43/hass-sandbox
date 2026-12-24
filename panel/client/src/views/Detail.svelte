@@ -32,41 +32,49 @@
   const opener = $route.kind === 'room' ? document.activeElement as globalThis.HTMLElement : null
   onMount(() => {
     setTimeout(() => { coming = false }, 1000)
-    if (own) setTimeout(lose, 10_000)
+    const late = own ? setTimeout(lose, 10_000) : undefined
+    let due = 1
+    // After a fault there is no view.
+    const came = (view: unknown) => {
+      if (!view || (due -= 1)) return
+      clearTimeout(late)
+      lost = false
+    }
     if (homeGroup === 'calendar') {
-      void import('./CalendarAgenda.svelte').then(module => CalendarAgenda = module.default, lose)
+      void import('./CalendarAgenda.svelte').then(module => CalendarAgenda = module.default, lose).then(came)
     }
     if (homeGroup === 'notifications') {
-      void import('./NoticeDetail.svelte').then(module => NoticeDetail = module.default, lose)
+      void import('./NoticeDetail.svelte').then(module => NoticeDetail = module.default, lose).then(came)
     }
     // The header switches between these two without remounting this sheet.
     if (homeGroup === 'timers' || homeGroup === 'countdown') {
-      void import('./TimerDetail.svelte').then(module => TimerDetail = module.default, lose)
-      void import('./CountdownDetail.svelte').then(module => CountdownDetail = module.default, lose)
+      due = 2
+      void import('./TimerDetail.svelte').then(module => TimerDetail = module.default, lose).then(came)
+      void import('./CountdownDetail.svelte').then(module => CountdownDetail = module.default, lose).then(came)
     }
     if (homeGroup === 'board') {
-      void import('./BoardDetail.svelte').then(module => BoardDetail = module.default, lose)
+      void import('./BoardDetail.svelte').then(module => BoardDetail = module.default, lose).then(came)
     }
     if (homeGroup === 'weather') {
-      void import('./WeatherDetail.svelte').then(module => WeatherDetail = module.default, lose)
+      void import('./WeatherDetail.svelte').then(module => WeatherDetail = module.default, lose).then(came)
     }
     if (homeGroup === 'health') {
-      void import('./HealthDetail.svelte').then(module => HealthDetail = module.default, lose)
+      void import('./HealthDetail.svelte').then(module => HealthDetail = module.default, lose).then(came)
     }
     if (homeGroup === 'climate') {
-      void import('./ClimateDetail.svelte').then(module => ClimateDetail = module.default, lose)
+      void import('./ClimateDetail.svelte').then(module => ClimateDetail = module.default, lose).then(came)
     }
     if (homeGroup === 'music' || entries[0]?.kind === 'media_player') {
-      void import('./NowPlaying.svelte').then(module => NowPlaying = module.default, lose)
+      void import('./NowPlaying.svelte').then(module => NowPlaying = module.default, lose).then(came)
     }
     if (homeGroup === 'garage' || homeGroup === 'locks') {
-      void import('./AccessDetail.svelte').then(module => AccessDetail = module.default, lose)
+      void import('./AccessDetail.svelte').then(module => AccessDetail = module.default, lose).then(came)
     }
     if (homeGroup === 'cameras') {
-      void import('./CameraDetail.svelte').then(module => CameraDetail = module.default, lose)
+      void import('./CameraDetail.svelte').then(module => CameraDetail = module.default, lose).then(came)
     }
     if (homeGroup === 'lunch' || homeGroup === 'schedule') {
-      void import('./SchoolDetail.svelte').then(module => SchoolDetail = module.default, lose)
+      void import('./SchoolDetail.svelte').then(module => SchoolDetail = module.default, lose).then(came)
     }
     if (homeGroup === 'photos' && import.meta.env.VITE_PANEL_CONTROLS === '1') {
       photoAsking = 'grants' in $live && Array.isArray($live.grants) && $live.grants.length > 0
@@ -75,7 +83,7 @@
       void import('./PhotoSettings.svelte').then(module => PhotoSettings = module.default, () => photoAsking = false)
     }
     if (homeGroup === 'movies') {
-      void import('./MovieDetail.svelte').then(module => MovieDetail = module.default, lose)
+      void import('./MovieDetail.svelte').then(module => MovieDetail = module.default, lose).then(came)
     }
     if (!$themeOpen) document.getElementById('detail-back')?.focus()
     if (!opener) return
@@ -121,7 +129,7 @@
   const lose = () => { lost = true }
   const own = $derived(homeGroup === 'timers' ? useTimerBoard(entries) : homeGroup === 'weather' ? entries.length > 0
     : ['calendar', 'notifications', 'countdown', 'health', 'climate', 'garage', 'locks', 'lunch', 'schedule', 'movies'].includes(homeGroup ?? '')
-      || cctv || !!board || entries.length === 1 && entries[0].kind === 'media_player' && ($detail?.key || $detail?.group === 'music'))
+      || cctv || !!board && !$detail?.boardInfo || entries.length === 1 && entries[0].kind === 'media_player' && ($detail?.key || $detail?.group === 'music'))
   let CalendarAgenda = $state.raw<typeof import('./CalendarAgenda.svelte').default>()
   let NoticeDetail = $state.raw<typeof import('./NoticeDetail.svelte').default>()
   let TimerDetail = $state.raw<typeof import('./TimerDetail.svelte').default>()

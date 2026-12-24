@@ -25,7 +25,7 @@ export function createModuleSlot<T>(load: () => Promise<T>, onFault: () => void 
       state.set({ status: 'faulted' })
       onFault()
     }
-    // Lost for the person who waits. It still opens if it comes after all.
+    // Lost for the person who waits. It still opens if it comes before a new page does.
     const late = setTimeout(fail, 10_000)
     Promise.resolve()
       .then(load)

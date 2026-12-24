@@ -180,7 +180,8 @@ session.state.subscribe((state) => {
   if (state.denied && detail.get() !== null) detail.set(null)
   if (state.denied) assistant.set(null)
   if (sheet && state.phase === 'live') {
-    detail.set(sheet)
+    // Whoever has opened another one meanwhile keeps that.
+    if (!detail.get()) detail.set(sheet)
     sheet = null
   }
 })

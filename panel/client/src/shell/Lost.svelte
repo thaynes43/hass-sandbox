@@ -14,7 +14,7 @@
     back?: () => void
     slotId?: string
   } = $props()
-  onMount(() => { if (lost) version.fileFailed() })
+  onMount(() => lost ? version.fileLate() : undefined)
 
   // There is no sheet here that could follow the finger. A pull down still leads back.
   // A press that began before the message came is not a pull.

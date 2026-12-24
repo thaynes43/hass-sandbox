@@ -26,7 +26,7 @@ before(async () => {
       import { writable } from '/src/core/store.ts'
       export const detail = writable(null), route = writable({ kind: 'home', label: 'Home' }), view = writable(null)
       export const now = writable(${Date.UTC(2031, 0, 6, 17)}), themeOpen = writable(false), foreground = writable(true)
-      export const version = { fileFailed() {}, again() {} }
+      export const version = { fileLate() {}, again() {} }
       export const session = { state: writable({ epoch: 1, phase: 'live', available: true, stale: false, denied: false, model: {} }) }`,
     // The wait ends in the browser. Here the test says whether it has.
     transform: (code: string, id: string) => id.endsWith('/Detail.svelte') 
@@ -43,11 +43,11 @@ const raw = (group: string, kind: string, state = 'on', more = {}) => ({ label: 
 const board = { a: raw('timers', 'timer', 'idle', { timerSlot: 1 }), b: raw('timers', 'input_boolean', 'off', { timerSlot: 1 }) }
 
 /** The sheet of one group, as text. */
-function draw(coming: boolean, group: string, model: Model, { viewId = 'home', key }: { viewId?: string; key?: string } = {}): string {
+function draw(coming: boolean, group: string, model: Model, { viewId = 'home', ...target }: { viewId?: string; key?: string; boardInfo?: boolean } = {}): string {
   waits.sheetComing = coming
   stores.route.set({ kind: viewId === 'home' ? 'home' : 'room', label: 'Made up' })
   stores.view.set(readView(viewId, model))
-  stores.detail.set({ title: 'Made up', group, ...key && { key } })
+  stores.detail.set({ title: 'Made up', group, ...target })
   const html = render(Detail).body
   assert.match(html, /data-testid="back"/, 'the way back is there from the first frame')
   return html
@@ -85,6 +85,8 @@ test('a sheet whose file is lost says so, offers another try and a way back, and
     // A file that this sheet does not need takes nothing away.
     assert.deepEqual(rows(false, 'timers', { a: raw('timers', 'timer', 'idle') }), ['a'])
     assert.deepEqual(rows(false, 'photos', { a: raw('photos', 'sensor') }), ['a'])
+    // More info on the board is made of the plain rows.
+    assert.deepEqual(rows(false, 'board', reading('board'), { boardInfo: true }), ['a'])
   } finally {
     delete waits.sheetLost
   }
@@ -93,11 +95,11 @@ test('a sheet whose file is lost says so, offers another try and a way back, and
 test('every file that a sheet asks for ends the wait: it comes, it fails, or ten seconds pass', () => {
   const files = [...source.matchAll(/void import\('\.\/(\w+)\.svelte'\)\.then\(module => \1 = module\.default, (.+)\)$/gm)].map(([, name, failed]) => [name, failed])
   assert.equal(files.length, source.match(/^ +void import\(/gm)?.length)
-  assert.deepEqual(files.filter(([, failed]) => failed === 'lose').map(([name]) => name).sort(), ['AccessDetail', 'BoardDetail', 'CalendarAgenda', 'CameraDetail', 'ClimateDetail',
+  assert.deepEqual(files.filter(([, failed]) => failed === 'lose).then(came').map(([name]) => name).sort(), ['AccessDetail', 'BoardDetail', 'CalendarAgenda', 'CameraDetail', 'ClimateDetail',
     'CountdownDetail', 'HealthDetail', 'MovieDetail', 'NoticeDetail', 'NowPlaying', 'SchoolDetail', 'TimerDetail', 'WeatherDetail'])
   // Without its settings the Photos sheet still shows the photo.
-  assert.deepEqual(files.filter(([, failed]) => failed !== 'lose'), [['PhotoSettings', '() => photoAsking = false']])
-  assert.match(source, /if \(own\) setTimeout\(lose, 10_000\)/)
+  assert.deepEqual(files.filter(([, failed]) => failed !== 'lose).then(came'), [['PhotoSettings', '() => photoAsking = false']])
+  assert.match(source, /const late = own \? setTimeout\(lose, 10_000\) : undefined/)
 })
 
 test('where that layout does not apply the plain rows are there at once', () => {
@@ -105,6 +107,7 @@ test('where that layout does not apply the plain rows are there at once', () => 
   assert.deepEqual(rows(true, 'music', { a: raw('music', 'media_player'), b: raw('music', 'media_player') }), ['a', 'b'], 'two players')
   assert.deepEqual(rows(true, 'photos', { a: raw('photos', 'sensor') }), ['a'])
   assert.deepEqual(rows(true, 'cameras', { a: raw('cameras', 'sensor') }), ['a'], 'a camera without a picture')
+  assert.deepEqual(rows(true, 'board', reading('board'), { boardInfo: true }), ['a'], 'more info on the board')
   // A list in a room, and one reading opened from a sheet.
   assert.deepEqual(rows(true, 'media', { a: raw('media', 'media_player') }, { viewId: 'rooms/shed' }), ['a'])
   assert.deepEqual(rows(true, 'health', { a: raw('health', 'sensor') }, { key: 'a' }), ['a'])

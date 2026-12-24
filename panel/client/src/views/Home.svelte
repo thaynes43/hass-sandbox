@@ -40,6 +40,7 @@
     const late = setTimeout(lose, 10_000)
     void import('./Detail.svelte').then(module => {
       if (!active) return
+      clearTimeout(late)
       // Never open controls for a session that replaced the one tapped.
       if (epoch !== $live.epoch) failed = true
       else Detail = module.default

@@ -133,6 +133,7 @@ export class VersionWatcher {
   #running = false
   #reloaded = false
   #broken = false
+  #late = 0
 
   constructor(options: VersionOptions) {
     this.options = {
@@ -186,6 +187,24 @@ export class VersionWatcher {
   fileFailed(): void {
     if (this.#broken) return
     this.#broken = true
+    this.#look()
+  }
+
+  /**
+   * Call when someone is told that a file does not come. It counts like a failed one until the function that this
+   * returns is called: one that is only late may still come, and then nothing is wrong with the page.
+   */
+  fileLate(): () => void {
+    this.#late += 1
+    this.#look()
+    return () => { this.#late -= 1 }
+  }
+
+  get #missing(): boolean {
+    return this.#broken || this.#late > 0
+  }
+
+  #look(): void {
     // Without a timer the watcher is stopped, or a read is under way that will see this.
     if (this.timer === null) return
     clearTimeout(this.timer)
@@ -219,10 +238,10 @@ export class VersionWatcher {
     }
     if (!this.#running) return
     const { current, busyRecheckMs } = this.options
-    const pollMs = this.#broken && served === null ? busyRecheckMs : this.options.pollMs
+    const pollMs = this.#missing && served === null ? busyRecheckMs : this.options.pollMs
     if (served !== null) {
       this.#store.set({ current, served, updateAvailable: served !== current })
-      if (served !== current || this.#broken) {
+      if (served !== current || this.#missing) {
         const attempt = this.#nextAttempt(served)
         // The retries for this version are used up: keep polling and stay put.
         // A different version is new information and starts again at one.
@@ -246,7 +265,7 @@ export class VersionWatcher {
     const { reloadedFor, reloadAttempts, maxReloadAttempts, retryCapMs, now } = this.options
     if (served !== reloadedFor) return 1
     // A page that has run this long was loaded well. A file it misses now is a new fault.
-    if (this.#broken && now() - this.#startedAt >= retryCapMs) return 1
+    if (this.#missing && now() - this.#startedAt >= retryCapMs) return 1
     // A count that is not a positive integer cannot be trusted to bound anything.
     if (!Number.isSafeInteger(reloadAttempts) || reloadAttempts < 1) return null
     return reloadAttempts < maxReloadAttempts ? reloadAttempts + 1 : null
@@ -271,9 +290,9 @@ export class VersionWatcher {
     if (this.#reloaded) return
     const { idleMs, brokenIdleMs, busyRecheckMs, isOpen, now } = this.options
     const quiet = now() - this.#lastActivityAt
-    const wait = (this.#broken && !isOpen() ? brokenIdleMs : idleMs) - quiet
+    const wait = (this.#missing && !isOpen() ? brokenIdleMs : idleMs) - quiet
     // With a file missing, look again soon: the open sheet may close.
-    const remaining = this.#broken ? Math.min(wait, busyRecheckMs) : wait
+    const remaining = this.#missing ? Math.min(wait, busyRecheckMs) : wait
     if (remaining > 0) {
       this.schedule(() => this.#reloadWhenIdle(target, attempt, false), Math.max(remaining, 1000))
     } else if (this.options.isBusy()) {
