@@ -115,7 +115,7 @@
 
 /* A light that is on fills its share of the tile with a deep, clear amber in the dark, and keeps the pale gold
  * of day in light. One flat color in each mode, so the words on it keep their contrast. */
-[data-palette='christmas'] .device-tile.warm .level > span { background: light-dark(#fcedca, #855000); opacity: 1; }
+[data-palette='christmas'] .device-tile.warm .level > span { background: light-dark(#fcedca, #804c00); opacity: 1; }
 /* A shade's or fan's share is cranberry blush by day and fir by night, never the khaki of gold on charcoal. */
 [data-palette='christmas'] .device-tile:not(.warm) .level > span { background: light-dark(#ead0d0, #2f5243); opacity: 1; }
 
