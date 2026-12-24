@@ -524,6 +524,14 @@ behind a sheet. For its first 350 ms a sheet or room takes no press, so the
 second tap of a double tap neither closes it nor moves a control in it. Reduced motion skips the slide. CCTV keeps its full-screen wall.
 The gateway serves one view at a time.
 
+**A quick second tap** counts only where the same key still lies under the finger. For 350 ms after a tap, and 40 px
+around it, a press on another key does nothing, and nor does one on the same key once it has another name ("Turn on"
+became "Turn off"). The time starts again when a sheet that the tap has closed is gone. A key's name is its `aria-label`,
+or its text without the numbers, so "+1 min", a step or "Next track" count however fast they are tapped.
+A key that folds something, or asks its own question, and keeps its name calls `ending()`. The rows of a
+door or a lock (`entry-…` in `EntryControls.svelte`) have an order of their own, and the rule leaves them alone.
+All of it is in `core/opening.ts`.
+
 **Back to Home.** Home stays drawn behind a room with the readings it had when
 the room opened. Nothing updates them there, because the gateway releases what
 no display shows. The way back shows them at once: no notice, no other layout,

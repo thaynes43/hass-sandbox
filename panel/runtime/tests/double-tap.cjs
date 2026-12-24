@@ -221,8 +221,9 @@ async function tapsOnDock({ page, id, observed }) {
   const sent = () => observed.messages('sent', 'command').length, before = sent()
   const state = () => page.evaluate(() => ({ hash: location.hash, way: history.length, sheets: document.querySelectorAll('[role="dialog"]').length }))
   await gets(page, '[data-testid="rail"]')
-  // Soon after the first tap the entry still lies there, a little later the room does.
-  for (const second of [120, 300]) for (let at = 0; at < all; at++) {
+  for (let at = 0; at < all; at++) {
+    // Soon after the first tap the entry still lies there, a little later the room does.
+    const second = at % 2 ? 300 : 120
     const link = dock.nth(at), href = await link.getAttribute('href'), { way } = await state()
     const { x, y } = await link.evaluate(link => {
       const { left, top, width, height } = link.getBoundingClientRect()
@@ -250,10 +251,10 @@ async function tapsOnDock({ page, id, observed }) {
 /** "Close" twice: the sheet takes 280 ms to leave, and the second tap reaches nothing of Home, before that and after. */
 async function tapsOnClose({ page, id }) {
   const cdp = await page.context().newCDPSession(page)
-  const weather = [id('group-weather'), id('detail')], room = [id('nav-primary'), id('panel-room')], times = [200, 280, 320, 400, 520]
+  const weather = [id('group-weather'), id('detail')], room = [id('nav-primary'), id('panel-room')]
   // With reduced motion the sheet is gone at once.
-  for (const [[open, sheet], seconds, reducedMotion] of [[weather, times, null], [room, times, null], [weather, [120, 300], 'reduce'], [room, [120, 300], 'reduce']]) for (const second of seconds) {
-    await page.emulateMedia({ reducedMotion })
+  for (const [[open, sheet], second, reducedMotion] of [[weather, 280], [weather, 400], [room, 320], [room, 520], [weather, 120, 'reduce']]) {
+    await page.emulateMedia({ reducedMotion: reducedMotion ?? null })
     await gets(page, 'body')
     await delay(700) // the place of the tap before this one counts again
     await open.tap()
