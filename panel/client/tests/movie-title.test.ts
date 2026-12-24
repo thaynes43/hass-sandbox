@@ -77,7 +77,10 @@ test('a title that left the list is told apart from a list that is not reported'
 
 test('the facts read as the Home Assistant card words them', () => {
   assert.deepEqual(titleFacts(row('Harbor', { details: FACTS })), {
-    ratings: [{ label: 'TMDb', value: '7.4' }, { label: 'IMDb', value: '10.0' }, { label: 'RT critics', value: '91%' }, { label: 'RT audience', value: '58%' }],
+    ratings: [
+      { label: 'TMDb', value: '7.4', logo: './assets/rating/tmdb/7.4' }, { label: 'IMDb', value: '10.0', logo: './assets/rating/imdb/10.0' },
+      { label: 'RT critics', value: '91%', logo: './assets/rating/critics/91' }, { label: 'RT audience', value: '58%', logo: './assets/rating/audience/58' },
+    ],
     lines: ['PG-13 · 1h 58m · Drama, Mystery', 'Dir. A. B. Sample · Jan 9, 2031 · $120M box office', 'Opens Jan 9'],
     tagline: 'Every tide turns.',
     showing: true,
@@ -136,9 +139,10 @@ test('the open title shows its poster, facts and Back above the shelves, with on
   const open = pane(html)
   assert.ok(open)
   assert.deepEqual(pressed(html), ['Harbor'])
-  for (const text of ['Back to titles', '[Poster]', 'Harbor</h2>', 'In theaters</p>', 'IMDb 10.0', 'PG-13 · 1h 58m', 'Dir. A. B. Sample', '“Every tide turns.”', 'A local theater lists showtimes.']) {
+  for (const text of ['Back to titles', '[Poster]', 'Harbor</h2>', 'In theaters</p>', 'PG-13 · 1h 58m', 'Dir. A. B. Sample', '“Every tide turns.”', 'A local theater lists showtimes.']) {
     assert.ok(open.includes(text), text)
   }
+  assert.match(open, /<img src="\.\/assets\/rating\/imdb\/10\.0" alt="IMDb"[^>]*>10\.0<[^]*<img src="\.\/assets\/rating\/audience\/58" alt="RT audience"[^>]*>58%</)
   assert.ok(html.indexOf('movie-back') < html.indexOf('movie-shelf-in_theaters'))
   const plain = pane(await drawn([sensor([row('Harbor')])], pickOf(row('Harbor'))))
   assert.ok(plain)
@@ -165,7 +169,7 @@ test('Back stays when the open title or its list goes away, and no old fact is l
 const KEY = '0123456789abcdef01234567'
 const LISTS: MovieLists = {
   titles: [{ key: KEY, category: 'in_theaters', title: 'Harbor', year: '2031', liked: true }],
-  hidden: [{ key: 'f'.repeat(24), category: 'plex_shows', title: 'Ember', year: '', liked: false }],
+  hidden: [{ key: 'f'.repeat(24), category: 'plex_shows', title: 'Ember', year: '', liked: false, art: KEY, note: 'Added Jan 2' }],
   updated: null, actions: ['detail', 'like', 'dismiss', 'restore', 'refresh'],
 }
 const EXTRA: MovieExtra = {
@@ -211,6 +215,11 @@ test('Dismiss asks first, with Keep before it, and hidden titles open to Restore
   assert.ok(html.indexOf('movie-keep') < html.indexOf('movie-dismiss-yes'))
   assert.doesNotMatch(html, /data-testid="movie-(?:like|dismiss)"/)
   assert.ok(html.includes('aria-label="Restore Ember"'))
+  // A hidden title is a poster with its line too, once posters are shown at all, and it asks for its own picture.
+  const away = (page: string) => /<div class="tile[^"]*" data-art="0123456789abcdef01234567"><div class="film away[^]*?Restore Ember/.exec(page)?.[0] ?? ''
+  assert.ok(away(html).includes('Ember<') && away(html).includes('Added Jan 2') && !away(html).includes('[Poster]'))
+  const drawnToo = await drawn([sensor([row('Harbor', { art: KEY })])], null, { held: LISTS, showHidden: 'plex_shows' })
+  assert.ok(away(drawnToo).includes('[Poster]'))
 })
 
 test('waiting and failing for details each say so', async () => {

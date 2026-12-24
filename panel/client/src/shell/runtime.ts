@@ -180,6 +180,8 @@ export function noteFault(): void {
 export interface DetailTarget {
   title: string
   group?: string
+  /** What was tapped on the card. The calendar opens on the day of that row. */
+  from?: unknown
   /** Whether the speaker card that opened the Music sheet had its controls. */
   acts?: boolean
   boardInfo?: boolean

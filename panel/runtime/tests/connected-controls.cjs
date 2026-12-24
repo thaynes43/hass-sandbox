@@ -10,6 +10,7 @@ const { chromium } = require('playwright')
 const { chime, flickCloses, flickKeeps, homeCards, musicRoot, speaker } = require('./home-card-controls.cjs')
 const { garageStop } = require('./garage-stop.cjs')
 const { lockRetry } = require('./lock-retry.cjs')
+const { movingClock } = require('./page-clock.cjs')
 
 async function bounded(promise, label, timeout = 10_000) {
   let timer
@@ -112,13 +113,24 @@ async function display(browser, origin, agent, musicFixture = false, clock = fal
   }
   page.setDefaultTimeout(6500)
   // Time still passes on this clock, but a check can also move it on.
-  if (clock) await page.clock.install()
+  if (clock) await movingClock(page)
   // Keep a handle solely for deliberate hostile wire probes on this same socket.
   // Normal navigation and writes still originate in the unmodified built client.
   await page.addInitScript(() => {
     const NativeWebSocket = window.WebSocket
     window.WebSocket = class extends NativeWebSocket {
       constructor(...args) { super(...args); window.__controlsTestSocket = this }
+    }
+  })
+  // What became of the last touches, on the page's own clock. A key that takes none for a while is told by that.
+  if (clock) await page.addInitScript(() => {
+    const touches = window.__touches = []
+    for (const type of ['touchstart', 'touchend', 'touchcancel', 'pointercancel', 'contextmenu', 'click', 'scroll']) {
+      addEventListener(type, ({ target }) => {
+        const key = target.closest?.('button')
+        touches.push(`${Math.round(performance.now())} ${type} ${key ? key.innerText.trim() : target.className || target.nodeName} ${target.scrollTop || ''}`)
+        if (touches.length > 40) touches.shift()
+      }, { capture: true, passive: true })
     }
   })
   const observed = trace(page, origin, musicFixture)
@@ -289,6 +301,7 @@ async function photoEditor(wall) {
     revision: 'a'.repeat(64), status: 'idle', active: 0, empty: [],
     viewer: { paused: false, interval: 30, resume: 600 },
     people: ['Synthetic person'], albums: ['Synthetic album'],
+    fetched: { at: '2026-11-03T17:15:20Z', text: '12 photos' }, // the time Home reports, so it is not read again
     config: {
       filters: [{ name: 'Synthetic filter', selection: 'all_photos', rating: 4 }],
       num_photos: 10, update_interval_minutes: 60, download_quality: 'original',
@@ -322,6 +335,7 @@ async function photoEditor(wall) {
     assert.equal(requests.length, 1, 'the failed settings read waits for an explicit retry')
     await detail.getByRole('button', { name: 'Reload', exact: true }).tap()
     const editor = wall.id('photo-settings')
+    await editor.getByText('Last fetch: 12 photos', { exact: true }).waitFor()
     await editor.getByTestId('photo-edit-0').tap()
     assert.equal(await detail.getByTestId('detail-frame').count(), 0)
     const name = editor.getByLabel('Filter name', { exact: true })
@@ -906,6 +920,15 @@ const keys = card => async (browser, { origin, controls: { wallAgent, garage, en
     const taps = await garageStop(wall, garage, lock, send, { card, all: process.argv[3] === 'all' })
     assert.deepEqual(wall.observed.diagnostics().errors, [])
     console.log(`Door keys ${card ? 'on the garage card' : 'in the room, and the lock\'s'}: one Stop per confirmation on a door that reports every 0.5 s, at both sizes; every other question closes as before; ${taps} hammered taps through an arrival start nothing.`)
+  } catch (error) {
+    const page = await bounded(wall.page.evaluate(() => ({
+      time: Math.round(performance.now()), touches: window.__touches,
+      rows: [...document.querySelectorAll('.entry-ask, .entry-buttons')].map(row => row.innerText.replace(/\s+/g, ' ')),
+      off: [...document.querySelectorAll('.entry-ask button, .entry-buttons button')]
+        .filter(key => key.disabled || key.getAttribute('aria-disabled') === 'true').map(key => key.innerText.trim()),
+    })), 'the keys at the failure', 1200).catch(String)
+    console.error('Door keys at the failure:', JSON.stringify({ page, ...wall.observed.diagnostics() }).slice(0, 12_000))
+    throw error
   } finally { await wall.context.close() }
 }
 

@@ -2,7 +2,7 @@ import { beside, type Slide } from './carousel.ts'
 import type { Entry } from './view-model.ts'
 
 /** What the photo frame does for a hand on the picture. A photo is named, so a repeat never skips one. */
-export type Playback = { op: 'show'; photo: string } | { op: 'pause'; paused: boolean } | { op: 'next' | 'previous' }
+export type Playback = { op: 'show'; photo: string } | { op: 'jump'; photo: string; place: number } | { op: 'pause'; paused: boolean } | { op: 'next' | 'previous' }
 
 /** The most pixels the gateway draws for one photo: `_MAX_PIXELS` there. */
 export const MAX_PIXELS = 800_000

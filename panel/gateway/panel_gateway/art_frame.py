@@ -15,11 +15,14 @@ The upstream read is one GET of that path on the HA origin derived from the conf
 WebSocket URL: no cookies, no redirect (only 200), bounded size and time, JPEG, PNG or
 WebP only. It carries no credential, except for a media player's cover, which HA serves
 only to an authenticated caller. Whatever arrives is decoded within fixed byte and pixel
-limits and re-encoded as a JPEG of at most 48000 bytes with every metadata block dropped:
-480x300 for a notice, 320x480 for a 2:3 poster, 360x360 for a cover. A countdown picture is
-composed instead (``render_wide``), at most 64000 bytes: the whole picture in the middle of
+limits and re-encoded as a JPEG with every metadata block dropped: at most 48000 bytes and
+320x480 for a 2:3 poster or 360x360 for a cover, at most 180000 bytes and 960x600 for a
+notice, whose sheet draws it as large. A countdown picture is composed instead (``render_wide``), at most 64000 bytes: the whole picture in the middle of
 an 880x320 canvas that carries its own edges outward, so a card of any width can be covered
 without cutting the picture.
+
+A hidden film's poster can be read too, while the publisher lists it. It is on no card, so its
+revision, which nobody can guess, is told only by the Movies sheet's own answers.
 
 A path is treated as immutable: once rendered, a revision is not fetched again while it
 stays cached, and every display and tab shares it. Posters are many and paged through, so
@@ -46,6 +49,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import replace
 from functools import partial
+from itertools import islice
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
 
@@ -103,6 +107,9 @@ ART_LIMITS: Final = StillLimits(
 )
 POSTER_LIMITS: Final = replace(ART_LIMITS, max_width=320, max_height=480)
 COVER_LIMITS: Final = replace(ART_LIMITS, max_width=360, max_height=360)
+# A notice alone in its sheet is up to half of a 1920 pixel display wide. The client refuses more
+# bytes than this: change ``notice-view.ts`` with it.
+NOTICE_LIMITS: Final = replace(ART_LIMITS, max_width=960, max_height=600, max_output_bytes=180_000)
 # The widest card is a little under 2.75 times its height (1280x720). The client refuses more
 # bytes than this: change ``Photo.svelte`` with it.
 WIDE_LIMITS: Final = replace(
@@ -311,12 +318,14 @@ class ArtFrame:
         *,
         clock: Clock | None = None,
         render: Callable[[bytes, StillLimits], bytes] = render_art,
+        hidden: Callable[[], Mapping[str, str]] = dict,
     ) -> None:
         self._gw = gateway
         self._reader = reader
         self._render = render
+        self._hidden = hidden
         self._clock = clock or MonotonicClock()
-        # At most 96 x 48 kB and 48 x 64 kB: under 8 MB in all. A picture is read once and
+        # At most 96 x 48 kB and 48 x 180 kB: under 14 MB in all. A picture is read once and
         # kept, so a burst covers a gateway start: every poster of a full sheet, and for the
         # cards on Home the shown picture with both neighbors, before a finger asks for one.
         self._posters = _Lane(self._clock, cached=96, burst=96, per_second=4.0)
@@ -375,10 +384,12 @@ class ArtFrame:
             published = current_art(policy, states, attributes)
             if not isinstance(published, dict) or len(published) > _MAX_CURRENT:
                 return {}
+            # Hidden films are on no card. Only a display that may bring one back is told its revision.
+            room = _MAX_CURRENT - len(published)
             # A bad entry is never served, and never costs the other cards their pictures.
             return {
                 revision: path
-                for revision, path in published.items()
+                for revision, path in (*published.items(), *islice(self._hidden().items(), room))
                 if isinstance(revision, str) and REVISION.fullmatch(revision) and _approved(path) is not None
             }
         except Exception:  # noqa: BLE001 - a missing or failing reference policy publishes nothing
@@ -445,7 +456,7 @@ class ArtFrame:
             return render_wide, WIDE_LIMITS
         if poster_art(path):
             return self._render, POSTER_LIMITS
-        return self._render, COVER_LIMITS if player_art(path) else ART_LIMITS
+        return self._render, COVER_LIMITS if player_art(path) else NOTICE_LIMITS
 
     async def _load(self, lane: _Lane, revision: str, path: str) -> bytes:
         data: bytes | None = None

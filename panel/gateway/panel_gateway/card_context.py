@@ -37,6 +37,20 @@ def _refused(reply: dict[str, Any]) -> Refused:
     return Refused("unconfirmed", code if isinstance(code, str) else None)
 
 
+_RULE = re.compile(r"FREQ=(?:DAILY|WEEKLY|MONTHLY|YEARLY)(?:;[A-Z]{2,10}=[A-Z0-9,+-]{1,120}){0,8}")
+
+
+# What a person can type is limited in the form. A longer text of the calendar goes back unchanged.
+_MAX_TEXT = 65_536
+
+
+def _calendar_fields(event: object) -> bool:
+    return (
+        type(event) is dict and event.keys() == {"dtstart", "dtend", "summary", "description", "location"}
+        and all(type(value) is str and len(value) <= _MAX_TEXT for value in event.values())
+    )
+
+
 @dataclass(frozen=True)
 class CardContext:
     _upstream: Upstream
@@ -89,33 +103,41 @@ class CardContext:
 
     async def change_calendar_event(
         self, target: str, action: str, uid: str, recurrence_id: str | None, event: dict[str, str] | None,
+        *, onward: bool = False,
     ) -> None:
-        """The two calendar WS commands operate on one HA identity. No series ranges."""
+        """Change one HA identity. A deletion of a date may take every later one with it."""
         if (
-            type(target) is not str or target not in self._targets or not target.startswith("calendar.")
-            or "supported_features" not in self._fields.get(target, ())
-            or type(uid) is not str or not re.fullmatch(r"[!-~]{1,512}", uid)
+            type(uid) is not str or not re.fullmatch(r"[!-~]{1,512}", uid)
             or (recurrence_id is not None and (
                 type(recurrence_id) is not str or not re.fullmatch(r"[!-~]{1,512}", recurrence_id)
             ))
+            or (onward is not False and (onward is not True or action != "delete" or recurrence_id is None))
         ):
             raise ValueError("rejected")
-        message: dict[str, Any] = {"entity_id": target, "uid": uid}
+        message: dict[str, Any] = {"uid": uid}
         if recurrence_id is not None:
             message["recurrence_id"] = recurrence_id
+        if onward:
+            message["recurrence_range"] = "THISANDFUTURE"
         if action == "delete" and event is None:
-            bit = 2
-            message["type"] = "calendar/event/delete"
-        elif (
-            action == "edit" and type(event) is dict
-            and event.keys() == {"dtstart", "dtend", "summary", "description", "location"}
-            and all(type(value) is str and len(value) <= 120 for value in event.values())
-        ):
-            bit = 4
-            message.update(type="calendar/event/update", event=event)
+            await self._calendar_event(target, 2, "delete", message)
+        elif action == "edit" and _calendar_fields(event):
+            await self._calendar_event(target, 4, "update", {**message, "event": event})
         else:
             raise ValueError("rejected")
 
+    async def add_calendar_series(self, target: str, event: dict[str, str], rule: str) -> None:
+        """Create a repeating event, which the create_event service cannot do."""
+        if not _calendar_fields(event) or type(rule) is not str or not _RULE.fullmatch(rule):
+            raise ValueError("rejected")
+        await self._calendar_event(target, 1, "create", {"event": {**event, "rrule": rule}})
+
+    async def _calendar_event(self, target: str, bit: int, command: str, data: dict[str, Any]) -> None:
+        if (
+            type(target) is not str or target not in self._targets or not target.startswith("calendar.")
+            or "supported_features" not in self._fields.get(target, ())
+        ):
+            raise ValueError("rejected")
         upstream = self._upstream
         conn = upstream._conn
         if conn is None or target not in self._scope() or not upstream.controllable(target):
@@ -123,6 +145,7 @@ class CardContext:
         flags = self.attributes.get(target, {}).get("supported_features")
         if type(flags) is not int or flags < 0 or not flags & bit:
             raise ValueError("rejected")
+        message = {"type": f"calendar/event/{command}", "entity_id": target, **data}
         self._sent.set()
         try:
             reply = await upstream._request(conn, message, upstream._limits.service_timeout)

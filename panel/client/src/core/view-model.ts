@@ -179,6 +179,10 @@ export interface Entry {
   /** The photos around the current one, in order, and its place in the album. Only beside a revision. */
   photoRail?: { readonly photos: readonly string[]; readonly place: number; readonly of: number }
   yard?: number
+  /** This display may open the last 24 hours of the device. */
+  past?: true
+  /** A power reading, whose tile in a room draws its last three hours. */
+  power?: true
   schoolDays?: readonly SchoolDay[]
   lunchMenus?: LunchMenus
   /** Today and the next rotation, in that order. Only on a Schedule sensor that has a reading. */

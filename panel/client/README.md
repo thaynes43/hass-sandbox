@@ -78,7 +78,7 @@ left out, not guessed.
   can receive locations, notes and editing options. Each calendar and
   event determines which actions are available. When a change is refused or
   not seen in the calendar yet, the form stays open with everything typed and a
-  line says why. It promises that another try only checks when the gateway said
+  line beside its button says why. Both stay in view while a long form scrolls. It promises that another try only checks when the gateway said
   so. Leaving the form reads the dates again. See the
   [gateway rules](../gateway/README.md#calendar-browsing-and-editing).
 
@@ -103,7 +103,8 @@ additional events. All test events are made up.
   Select a category or page with the arrows or a horizontal swipe. Tap a
   poster for its details or Media & Movies for the catalog. On an authorized display,
   Like marks a favorite, Dismiss asks for confirmation and Hidden titles
-  offers Restore. The catalog uses compact horizontal shelves. Posters use the same artwork as Home and load only in view.
+  shows the dismissed posters with Restore. A rating carries its source's logo, and the
+  gateway picks the fresh or the rotten one. The catalog uses compact horizontal shelves. Posters use the same artwork as Home and load only in view.
   Titles, year and runtime remain readable when artwork is missing. A feed
   without artwork keeps the four text columns. Partial feeds show only reported listings.
   Tap a film to open its details above the shelves: ratings, certification, runtime,
@@ -279,6 +280,35 @@ readings take its place (Cameras says it is unavailable). They also come
 if a header stays alone for a second, and at once where the layout does
 not apply, such as timers without the board or a list in a room.
 
+### History
+
+`History.svelte` shows what one device did in the last 24 hours. The gateway's
+`/assets/room-history` route sends it drawn and worded: paths, places in percent and
+text. The client only shows it and finds the text for the place a finger touches.
+A number has a line with its lowest and highest reading. Any other device has a bar
+in the words of its tile and a list of its changes, the newest first. A thermostat
+has both, with its targets dashed. Each says when the device last changed.
+
+- The gateway puts `past` in the row of each device whose history this display may
+  open, and `power` in a room's power readings. The client asks for nothing else.
+- In a room it stands below the controls of every device sheet, before the reported
+  attributes. A power tile draws the last three hours in its lower half.
+- On Home it is at the end of the weather sheet, of an opened climate reading and of
+  the Board's information, which lists the frames of the day. The music, garage and
+  lock sheets have a **Last 24 hours** button.
+- A display that only looks has the history of measured values alone: temperature,
+  humidity, air quality and the weather. For every other device the gateway sends no
+  `past` and no `power`, and refuses the question. Its power tiles show no line then.
+  Of a thermostat it has the line of the temperature, with no bar and no list below.
+
+It loads with the sheets and asks when it is shown, when the device changes and once
+a minute. After a failed read the last picture stays, and says that it is not the latest.
+Its place is kept from the start, so a sheet keeps its size when the history comes in. A
+device sheet lists the last changes; **Earlier changes** shows the rest of the day.
+
+The words in a room's header stay when the tile of the same device is hidden.
+**Summary** in the room's Arrange leaves one out.
+
 ### Compact readings
 
 Home uses `cardOrder` in `src/core/card.ts` to prioritize readings in
@@ -333,7 +363,9 @@ for the underlying readings. The preview shows what the controller selected.
 The physical display can differ while it sleeps or after a failed write.
 Authorized displays show tabs for Message, Artwork, AI, Library and Automations
 when the controller grants those actions. Open a copy from Library to edit a
-draft. Sending the draft or saving a new item is a separate step. The small
+draft, or Edit to change the item itself. Library can be sorted and filtered by creator
+and rating, and moves an item between Messages and Artwork. Sending the draft or
+saving it is a separate step. The small
 board preview leads back to Now. Artwork supports single taps and strokes.
 
 Photos follows the published Immich frame. Every photo is shown whole. The
@@ -347,6 +379,8 @@ picture. A viewer gets the picture alone and never loads a neighbor.
 
 With photo settings enabled, tapping the photo or its name opens the frame and
 Immich Fetcher together on a control display.
+Any photo of the album can be chosen by its number, and the frame pauses on it. The
+fetcher names the filter of its last fetch and the photos it brought.
 The current filter stays at the top of the list with its saved position.
 Tap a filter to edit its source, people, dates, or place. Use Preferences for
 batch size, timing, favorite people, and location aliases. Playback changes
@@ -791,12 +825,40 @@ without adding to Home:
   exception puts 900 or more gzip bytes of Svelte's proxy code in Home, so
   `tests/build-config.test.ts` checks every component.
 - Load a nested view with raw state and an effect, as `AccessDetail.svelte`
-  does. An `{#await}` block adds its own runtime to Home.
+  does. The build stops on an `{#await}` block, see below.
 - Check fields that only a detail reads in that detail, as for health reports
   and the class rotation. Home passes the object on.
 
 Code in a separate file compresses less well, so moving it out of Home adds
 to the package. Check both limits.
+
+### What the build leaves out of Svelte
+
+`svelte-runtime.ts` lists values in Svelte's runtime that never change in the
+panel, because it uses no async components, `{#await}`, forks, `pending`
+snippets, `settled`, `getAbortSignal`, `$state.eager`, `$inspect`, transitions,
+`animate:` or custom renderers. The build writes them in, and the bundler drops
+the code behind them: about 2,000 gzip bytes of Home and of the package.
+Rules of Svelte that the panel does run are left as they are.
+
+- To use one of these features, take what belongs to it off the lists. Until
+  then the build stops and names the feature.
+- With another version of Svelte the build stops as well, and so does
+  `tests/svelte-runtime.test.ts`. Read each listed place in the new source and
+  correct the lists. Then make proof builds and run the browser suites on them:
+
+  ```sh
+  VITE_PANEL_SVELTE_PROOF=1 npm run build
+  VITE_PANEL_SVELTE_PROOF=1 npm run build:controls
+  ```
+
+  A proof build keeps all of Svelte's code and compares each value whenever it
+  is read or written. A wrong one empties the page and shows its name. When the
+  suites pass, write the version in `REVIEWED` and build again without the
+  variable. The image build never sets it, and both size checks refuse a proof
+  build.
+- The suites can also prove it on GitHub: set the variable for the `fixture` job
+  in one commit of the pull request, and take it out again in the next.
 
 Tests use a mock transport and Node's fake timers. No test opens a socket,
 starts a browser or reads the clock.

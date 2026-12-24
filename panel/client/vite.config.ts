@@ -7,6 +7,7 @@ import { type CompileOptions, VERSION as svelteVersion } from 'svelte/compiler'
 import ts from 'typescript'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
 import { iconSprite } from './icon-sprite.ts'
+import { svelteRuntime } from './svelte-runtime.ts'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
 const deepStateFlag = '__PANEL_SVELTE_DEEP_STATE__'
@@ -22,7 +23,7 @@ const clientRuntime = `${sveltePackage}src/internal/client/`
  * served client can.
  */
 function buildVersion(env: Record<string, string>): string {
-  const files = ['icon-sprite.ts', 'index.html', 'package-lock.json', 'vite.config.ts']
+  const files = ['icon-sprite.ts', 'index.html', 'package-lock.json', 'svelte-runtime.ts', 'vite.config.ts']
   for (const entry of readdirSync(join(root, 'src'), { recursive: true, withFileTypes: true })) {
     if (entry.isFile()) files.push(relative(root, join(entry.parentPath, entry.name)).replaceAll('\\', '/'))
   }
@@ -327,6 +328,7 @@ export default defineConfig(({ mode, command }) => {
     plugins: [
       iconSprite(),
       svelte({ compilerOptions: command === 'build' ? { cssHash: componentScope() } : {} }),
+      svelteRuntime(svelteVersion, env.VITE_PANEL_SVELTE_PROOF === '1'),
       browserRuntime(),
       versionFile(version, controls),
     ],

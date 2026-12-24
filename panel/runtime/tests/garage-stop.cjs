@@ -65,6 +65,13 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
   const act = (place, op) => place.sheet.locator(`button[data-op="${op}"]:enabled`)
   const question = place => place.sheet.getByTestId('entry-confirm')
   const row = place => place.sheet.locator('.entry-buttons')
+  /** A finger that slides over a long sheet scrolls it, and the keys go along. Brings them back and says where they stand. */
+  async function still(place) {
+    await row(place).evaluate(node => node.scrollIntoView({ block: 'center' }))
+    let was, box = await row(place).boundingBox()
+    do { was = box; await delay(100); box = await row(place).boundingBox() } while (box.y !== was.y)
+    return box
+  }
   const reports = key => wall.observed.messages('received', 'diff').filter(diff => diff.changes[key]).length
 
   /** One report, which the panel shows before this returns. */
@@ -108,9 +115,9 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
     assert.equal(sent(), from.commands, label + ' must not send')
     assert.deepEqual(await services(), from.calls, label + ' must not reach the door')
   }
-  /** So many calls have reached the house. */
+  /** So many calls have reached the house. The server's own `controls wait` would end it, and with it what tells why. */
   async function reached(count, label) {
-    for (let n = 0; (await services()).length < count && n < 80; n++) await delay(25)
+    for (const end = performance.now() + 5000; (await services()).length < count && performance.now() < end;) await delay(25)
     assert.equal((await services()).length, count, label)
   }
   const mark = async () => ({ commands: sent(), calls: await services() })
@@ -186,6 +193,7 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
     await thereAndBack(place)
     await goesOn(place)
     await guarded(place)
+    await unsent(place)
     await inTurn(place)
     await hammerDoor(place)
   }
@@ -510,7 +518,7 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
       await act(place, op).tap()
       await pass(2000)
       await tap()
-      await send('controls wait ' + (calls.length + 1))
+      await reached(calls.length + 1, place.name + ': Confirm sends it')
       let at = 50
       for (let n = 0; n < 5; n++) {
         at = await travel(place, way, at, by, 2000)
@@ -553,11 +561,45 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
     await pass(GUARD)
     await wall.observed.pace()
     await tap()
-    await send('controls wait ' + (from.calls.length + 1))
+    await reached(from.calls.length + 1, place.name + ': the tap after it')
     await nothing({ commands: from.commands + 1, calls: [...from.calls, 'open_cover'] }, place.name + ': the tap after it')
     await send('controls confirm')
     await act(place, 'close_door').waitFor()
     await slidOff(place)
+    await page.clock.resume()
+  }
+
+  /** The display stood still, so Confirm comes too late for the question. Whoever tapped it is told, and the next try counts. */
+  async function unsent(place) {
+    await reading(place, 'closed', 0)
+    await freeze()
+    await settles(place)
+    await pass(HOLD + 100)
+    const from = await mark(), says = place.sheet.getByRole('status').filter({ hasText: /^Not sent\. Try again\.$/ })
+    const ask = async () => {
+      await act(place, 'open_door').tap()
+      await place.sheet.getByRole('status').filter({ hasText: /^Open .+\?$/ }).waitFor()
+      await pass(GUARD)
+    }
+    await ask()
+    await page.evaluate(() => {
+      const { now } = performance, late = performance.now() + 10_000
+      performance.now = () => late
+      window.__catchUp = () => { performance.now = now }
+    })
+    await question(place).tap()
+    await says.waitFor()
+    await page.evaluate(() => window.__catchUp())
+    assert.equal(await question(place).count(), 0)
+    await nothing(from, place.name + ': a Confirm after the time')
+    await pass(HOLD)
+    await wall.observed.pace()
+    await ask()
+    assert.equal(await says.count(), 0, place.name + ': a new question takes the line back')
+    await question(place).tap()
+    await reached(from.calls.length + 1, place.name + ': the next try goes out')
+    await send('controls confirm')
+    await act(place, 'close_door').waitFor()
     await page.clock.resume()
   }
 
@@ -568,7 +610,7 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
   async function slidOff(place) {
     await reading(place, 'closed', 0)
     await pass(HOLD + 100)
-    const box = await row(place).boundingBox(), { x, y } = aim(box, LEFT)
+    const { x, y } = aim(await row(place).boundingBox(), LEFT)
     await act(place, 'open_door').tap()
     await question(place).waitFor()
     const from = await mark()
@@ -591,8 +633,9 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
     await nothing(from, place.name + ': a finger that slid off the keys')
     await travel(place, 'opening', 3, 1, HOLD + 100)
     await wall.observed.pace()
+    const keys = await still(place)
     for (const part of [LEFT, CONFIRM]) {
-      const at = aim(box, part)
+      const at = aim(keys, part)
       taps++
       await page.touchscreen.tap(at.x, at.y)
       if (part === LEFT) assert.equal(await question(place).innerText(), 'Confirm close')
@@ -618,7 +661,7 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
       await question(place).waitFor()
       await pass(GUARD)
       await question(place).tap()
-      await send('controls wait ' + (calls.length + 1))
+      await reached(calls.length + 1, `${place.name}, ${op}: Confirm sends it`)
       await reading(place, way, 50)
       await send('controls forget')
       await travel(place, way, 50, by, 2 * EVERY)
@@ -645,14 +688,14 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
       await wall.observed.pace()
       const { commands, calls } = await mark()
       await question(place).tap()
-      await send('controls wait ' + (calls.length + 1))
+      await reached(calls.length + 1, place.name + ': Confirm sends it')
       for (let n = 0; n < 3; n++) { await tap(STOP); await pass(200) }
       await reading(place, way, turn)
       await tap(STOP)
       assert.equal(await question(place).count(), 1, 'Stop never waits, not even after a confirmed move')
       await wall.observed.pace()
       await tap(CONFIRM)
-      await send('controls wait ' + (calls.length + 2))
+      await reached(calls.length + 2, place.name + ': Confirm sends it')
       await send('controls confirm')
       await act(place, 'close_door').waitFor()
       await nothing({ commands: commands + 2, calls: [...calls, service, 'stop_cover'] }, 'after a confirmed move and its Stop')
@@ -664,14 +707,14 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
       const arrives = async () => { await reading(place, end, position); return [] }
       // The door gets there first, and then its Stop is answered.
       const stopped = async from => {
-        await send('controls wait ' + (from.calls.length + 1))
+        await reached(from.calls.length + 1, place.name + ': Confirm sends it')
         await send('controls confirm ' + end)
         await place.sheet.locator(`button[data-op="${next}"]:enabled`).waitFor()
         return ['stop_cover']
       }
       // The Stop is answered on the way, so both keys come up at once.
       const halted = async from => {
-        await send('controls wait ' + (from.calls.length + 1))
+        await reached(from.calls.length + 1, place.name + ': Confirm sends it')
         await send('controls confirm')
         await act(place, 'open_door').waitFor()
         return ['stop_cover']
