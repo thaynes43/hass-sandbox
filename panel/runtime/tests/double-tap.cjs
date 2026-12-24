@@ -209,6 +209,12 @@ const gets = (page, own) => page.evaluate(own => {
   window.__through = []
 }, own)
 
+/** A finger on the middle of `key`, which has to count at once. Playwright's own tap would wait until the key can be pressed. */
+async function finger(page, key) {
+  const { x, y, width, height } = await key.boundingBox()
+  await page.touchscreen.tap(x + width / 2, y + height / 2)
+}
+
 /**
  * Two quick taps on an entry of the dock open its room once. The room comes up above the dock, so the second one meets
  * something else: a tile, or the backdrop that closes the room again. The rooms here have few devices, so what counts is
@@ -241,14 +247,18 @@ async function tapsOnDock({ page, id, observed }) {
     assert.deepEqual(await page.evaluate(() => window.__through), [], `two taps ${second} ms apart on ${href}`)
     // The room is a dialog itself.
     assert.deepEqual([await state(), sent()], [{ hash: href, way: way + 1, sheets: 1 }, before], `two taps ${second} ms apart on ${href}`)
-    await page.keyboard.press('Escape')
+    // The room takes a tap as soon as nothing lies over it any more.
+    await finger(page, id('panel-room').getByTestId('back'))
     await id('panel-room').waitFor({ state: 'detached' })
     await page.locator('.sheet-exit').waitFor({ state: 'detached' })
   }
   await cdp.detach()
 }
 
-/** "Close" twice: the sheet takes 280 ms to leave, and the second tap reaches nothing of Home, before that and after. */
+/**
+ * "Close" twice: the sheet takes 280 ms to leave, and the second tap reaches nothing of Home, before that and after. The
+ * next tap somewhere else counts at once: it opens the sheet of the next case.
+ */
 async function tapsOnClose({ page, id }) {
   const cdp = await page.context().newCDPSession(page)
   const weather = [id('group-weather'), id('detail')], room = [id('nav-primary'), id('panel-room')]
@@ -256,8 +266,7 @@ async function tapsOnClose({ page, id }) {
   for (const [[open, sheet], second, reducedMotion] of [[weather, 280], [weather, 400], [room, 320], [room, 520], [weather, 120, 'reduce']]) {
     await page.emulateMedia({ reducedMotion: reducedMotion ?? null })
     await gets(page, 'body')
-    await delay(700) // the place of the tap before this one counts again
-    await open.tap()
+    await finger(page, open)
     await sheet.evaluate(sheet => Promise.allSettled(sheet.getAnimations().map(each => each.finished)))
     await page.locator('.sheet-exit').waitFor({ state: 'detached' })
     const { x, y, width, height } = await sheet.getByTestId('back').boundingBox()
@@ -388,9 +397,10 @@ async function tapsInForms(wall, send) {
 
 /**
  * Keys that somebody presses quickly on purpose get both of two quick taps. A key that means something else after the first
- * one gets one, and does not look pressed for the second. `key` and `room` are a lamp and its room, on the real gateway.
+ * one gets one, and does not look pressed for the second. `key` and `room` are a lamp and its room, `shade` a shade there,
+ * all on the real gateway.
  */
-async function tapsAgain(wall, { key: lamp, room }, send) {
+async function tapsAgain(wall, { key: lamp, room, shade }, send) {
   const { id, observed, page } = wall
   await send('week pause') // a timer that stands
   await send('week new_album')
@@ -438,18 +448,36 @@ async function tapsAgain(wall, { key: lamp, room }, send) {
   await reach(id('timer1-cancel'), 1) // "Tap again to cancel"
   await closed()
 
-  // A child taps the lamp twice, and it stays on. The house answers between the two taps.
   await wall.visit(room)
   const power = id('entry-' + lamp + '-power'), sent = () => observed.messages('sent', 'command').length
   await power.and(page.locator('[aria-label^="Turn on"]:enabled')).waitFor()
   await observed.pace()
-  const before = sent(), { x, y, width, height } = await power.boundingBox(), first = Date.now()
+  const before = sent(), { x, y, width, height } = await power.boundingBox()
   const cdp = await page.context().newCDPSession(page)
+  // Near its left end, which no sheet of the room covers.
   const tap = async at => {
     for (const type of ['touchStart', 'touchEnd']) {
-      await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: x + width / 2, y: y + height / 2 }], timestamp: at / 1000 })
+      await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: x + width * 0.3, y: y + height / 2 }], timestamp: at / 1000 })
     }
   }
+
+  // A tap beside a device's sheet closes it, and then the lamp's key lies under the finger. The room stays open meanwhile.
+  await id('entry-' + shade.key).tap()
+  const sheet = id('detail')
+  await sheet.evaluate(sheet => Promise.allSettled(sheet.getAnimations().map(each => each.finished)))
+  await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+  assert.ok((await sheet.boundingBox()).x > x + width * 0.3 + 10, 'the tap goes beside the sheet')
+  await delay(400) // the place of the tap that opened it counts again
+  const closing = Date.now()
+  await tap(closing)
+  await sheet.waitFor({ state: 'detached' })
+  await delay(closing + 320 - Date.now())
+  await tap(closing + 320)
+  await delay(400)
+  assert.deepEqual([sent(), await id('panel-room').count(), await sheet.count()], [before, 1, 0], 'two taps beside a sheet close it and switch no lamp')
+
+  // A child taps the lamp twice, and it stays on. The house answers between the two taps.
+  const first = Date.now()
   const lit = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(document.querySelectorAll('button:active, [data-pressed]').length)))))
   await tap(first)
   await send('controls wait 1')

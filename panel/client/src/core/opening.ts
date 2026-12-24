@@ -60,17 +60,19 @@ const look = (none = false) => document.body.toggleAttribute('data-stopped', non
  */
 export function dropEarly(event: MouseEvent): void {
   const press = event.type === 'pointerdown'
+  const on = event.target as Element
   const far = Math.hypot(event.clientX - x, event.clientY - y) > 40
   // Without a call from anybody: a quick second tap at the same place counts only where the same key still lies there.
   // The keys of a door or a lock have an order of their own for that, and Stop always counts.
   const soon = event.timeStamp < until && !(here && far) ||
-    press && !far && event.timeStamp < last && !(event.target as Element).closest('[class^="entry-"]') && changed()
+    press && !far && event.timeStamp < last && !on.closest('[class^="entry-"]') && changed()
   if (press) early = soon
   if ((press || event.detail) && (soon || early)) {
     early = press // its click goes with it
-    look(press)
+    // The shield over a sheet that opens or closes (press-shield.ts) lets no click come, and nothing under it lights up.
+    look(press && on.className !== 'sheet-exit')
     if (press) {
-      // Its click ends it. There is none after a scroll or a long press, nor under a sheet that has just opened.
+      // Its click ends it. There is none after a scroll or a long press.
       addEventListener('pointercancel', () => look(), { once: true })
       setTimeout(look, 1000)
     }

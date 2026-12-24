@@ -543,8 +543,8 @@ test('a quick second tap counts only where the same key still lies under the fin
 
 test('a press that does not count takes the keys away only while it lasts', () => {
   const clock = mock.method(performance, 'now', () => 1000)
-  const press = (type = 'pointerdown') => dropEarly({
-    type, timeStamp: 1100, clientX: 600, clientY: 500, detail: 1, target: new Node(), stopPropagation() {}, preventDefault() {},
+  const press = (type = 'pointerdown', className = '') => dropEarly({
+    type, timeStamp: 1100, clientX: 600, clientY: 500, detail: 1, target: Object.assign(new Node(), { className }), stopPropagation() {}, preventDefault() {},
   } as unknown as MouseEvent)
   const gone = () => !marks.has('data-stopped')
   opening(true)
@@ -565,6 +565,10 @@ test('a press that does not count takes the keys away only while it lasts', () =
   press()
   mock.timers.tick(1000)
   assert.ok(gone(), 'a finger that stays')
+  // The shield of a sheet stops the touch itself, so no click follows. The keys of the sheet count as soon as it is gone.
+  coverOpening()
+  press('pointerdown', page.at(-1)!.className)
+  assert.ok(gone(), 'a press on the shield')
   press('click')
   opening(false)
   clock.mock.restore()
