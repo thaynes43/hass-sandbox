@@ -273,7 +273,9 @@
   .swatches { --track: linear-gradient(to right, #fff, var(--tint)); }
   /* A lamp's track is its real color and a window's its slats, so the grip on them stays white. */
   .lamp { --grip: #ffffffd9; }
-  .window { --grip: #ffffffd9; --slat: 20px; --track: linear-gradient(light-dark(#b9dcf7, #41678a), light-dark(#e6f3fb, #6f94ad)); --fill: repeating-linear-gradient(light-dark(#f4f1ea, #56627a) 0 calc(var(--slat) - 3px), light-dark(#d8d3c7, #465169) 0 var(--slat)); }
+  /* The sky behind a door or shade is blue, and by day its slats are near white, as real ones are. By night the leaf
+   * takes the theme's own tone, its muted ink mixed into the surface, so no palette shows a foreign blue-gray door. */
+  .window { --grip: #ffffffd9; --slat: 20px; --track: linear-gradient(light-dark(#b9dcf7, #41678a), light-dark(#e6f3fb, #6f94ad)); --fill: repeating-linear-gradient(light-dark(#f4f1ea, color-mix(in srgb, var(--muted) 30%, var(--surface))) 0 calc(var(--slat) - 3px), light-dark(#d8d3c7, color-mix(in srgb, var(--muted) 18%, var(--surface))) 0 var(--slat)); }
   .window.entrance { --slat: 40px; }
   /* The drawing's slats are near white, as a real door or shade is; an edge in the theme's muted ink holds it on every sheet.
    * It is drawn inside, over the slats, since the sheet's scroll clips anything outside, and it takes no touch from the slider. */
