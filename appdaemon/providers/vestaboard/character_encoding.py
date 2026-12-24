@@ -146,6 +146,23 @@ _COLOR_CODE_LABELS: dict[int, str] = {
 }
 
 
+_TILE_CODES: dict[str, int] = {".": 0, **{label: code for code, label in _COLOR_CODE_LABELS.items()}}
+
+
+def tiles_to_grid(rows: list[str]) -> list[list[int]]:
+    """A picture written as six rows of 22 letters, as a grid.
+
+    A letter is a color tile (``ROYGBVW``, ``K`` for black) and a dot is a blank flap.
+    Raises ``ValueError`` naming the row when one has another length or letter.
+    """
+    if not isinstance(rows, list) or len(rows) != ROWS:
+        raise ValueError(f"{len(rows) if isinstance(rows, list) else 0} rows instead of {ROWS}")
+    for number, row in enumerate(rows, 1):
+        if not isinstance(row, str) or len(row) != COLS or set(row) - set(_TILE_CODES):
+            raise ValueError(f"row {number} is not {COLS} letters of {''.join(_TILE_CODES)}: {row!r}")
+    return [[_TILE_CODES[letter] for letter in row] for row in rows]
+
+
 def decode_grid(grid: list[list[int]]) -> str:
     """Convert a 6x22 grid back to a human-readable 6-line string.
 
