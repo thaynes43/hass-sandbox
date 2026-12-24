@@ -303,7 +303,7 @@
     /* No taller than Close beside it, also in two lines. */
     :is(.detail, .detail > .line, .roomhead) > .banner { min-height: 0; padding: 4px 16px; font: 500 18px/20px var(--font); }
     /* In the narrow sheet of a device it stands where the room's name was, and leaves the title its width. */
-    .compact > .line > .banner { max-width: 45%; }
+    .compact > .line > .banner { max-width: 48%; }
     .cctv > .banner { position: absolute; z-index: 4; top: 16px; left: 50%; translate: -50%; }
 
     .portrait { display: flex; height: min(62vh, 650px); }

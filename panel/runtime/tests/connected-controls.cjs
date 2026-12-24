@@ -959,6 +959,8 @@ async function linksLost(wall, garage, lock, send) {
   // This synthetic room has no order of its own, so a device without grants gets a plain card.
   await linkLost(wall, sheet, { name: 'the door of a room', ...door, moves: true }, send)
   await closeDetail(wall)
+  await wall.visit('home')
+  console.log('Lost link: a door or a lock that moves meanwhile is "Last known" from the cut to the first new reading, in the sheets of the locks, the garage and one door, and in its room.')
 }
 
 /** The kitchen display sounds a ring from the start, at whatever address its tracker names. */
