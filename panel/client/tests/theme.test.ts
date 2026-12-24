@@ -231,6 +231,35 @@ function mix(first: string, share: number, second: string): string {
   return hexOf(a.map((channel, at) => channel * share + b[at] * (1 - share)))
 }
 
+/** color-mix(in oklab, first share%, second), as the stylesheet writes it. */
+function mixOklab(first: string, share: number, second: string): string {
+  const oklab = (hex: string) => {
+    const [r, g, b] = rgbOf(hex).map(linear)
+    const [l, m, s] = [
+      0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b,
+      0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b,
+      0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b,
+    ].map(Math.cbrt)
+    return [
+      0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+      1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+      0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+    ]
+  }
+  const other = oklab(second)
+  const [light, a, b] = oklab(first).map((value, at) => value * share + other[at] * (1 - share))
+  const [l, m, s] = [
+    light + 0.3963377774 * a + 0.2158037573 * b,
+    light - 0.1055613458 * a - 0.0638541728 * b,
+    light - 0.0894841775 * a - 1.291485548 * b,
+  ].map((value) => value ** 3)
+  return hexOf([
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ].map(gamma))
+}
+
 /** CIELAB, D65. */
 function lab(hex: string): [number, number, number] {
   const [r, g, b] = rgbOf(hex).map(linear)
@@ -436,7 +465,6 @@ test('every mark of the chosen one is ringed in the primary as well as tinted, a
     ['styles/app.css', /\.chip\.tint\[aria-pressed='true'\] \{\n {2}([^}]*)\}/],
     ['views/DeviceDetail.svelte', /\.pair \.key\.here \{([^}]*)\}/],
     ['views/BoardDetail.svelte', /\.board :global\(\[aria-checked='true'\]\) \{([^}]*)\}/],
-    ['views/ClimateModes.svelte', /button\[aria-pressed='true'\] \{([^}]*)\}/],
     ['views/LunchDetail.svelte', /\.lunch-date\[aria-pressed='true'\] \{([^}]*)\}/],
     ['views/MusicControls.svelte', /\.speaker\[aria-pressed='true'\] \{([^}]*)\}/],
     ['views/PhotoSettings.svelte', /\.photo-settings button\[aria-pressed="true"\] \{([^}]*)\}/],
@@ -453,11 +481,8 @@ test('every mark of the chosen one is ringed in the primary as well as tinted, a
   for (const rule of board.matchAll(/([^{}]*)\{([^}]*)\}/g)) {
     if (rule[1].includes("aria-expanded='true'")) assert.ok(!rule[2].includes(ring), `BoardDetail rings an open fold: ${rule[1].trim()}`)
   }
-  // Heat and Cool keep their own colors, which stand apart from a plain key without a ring.
-  const modes = read('views/ClimateModes.svelte')
-  for (const [mode, role] of [['heat', 'warm'], ['-cool', 'cool']]) {
-    assert.match(modes, new RegExp(`\\[data-testid\\$='${mode}'\\]\\[aria-pressed='true'\\] \\{ background: var\\(--${role}\\); color: var\\(--surface\\); box-shadow: none; \\}`))
-  }
+  // A thermostat's modes are rows of KeyRows chips, so the chosen mode takes the ring of every chosen chip.
+  assert.match(read('views/KeyRows.svelte'), /class="chip" class:tint=\{on\}[^>]*aria-pressed=\{on\}/)
   for (const [id, { color }] of palettes) {
     for (const scheme of SCHEMES) {
       const c = (role: string) => color(role, scheme)
@@ -470,22 +495,38 @@ test('every mark of the chosen one is ringed in the primary as well as tinted, a
       for (const [name, fill] of [['an open door', open], ['a closed door', mix(c('ok'), 0.24, c('surface'))]]) {
         assert.ok(contrast(c('primary'), fill) >= 2.7, `${id} ${scheme}: the ring on ${name}'s key is ${contrast(c('primary'), fill).toFixed(2)}:1`)
       }
-      for (const role of ['warm', 'cool']) {
-        const ratio = contrast(c(role), c('high'))
-        assert.ok(ratio >= 3, `${id} ${scheme}: chosen ${role} beside a plain key is ${ratio.toFixed(2)}:1`)
-      }
     }
   }
 })
 
 test("a slider's grip on the theme's own color, such as a speaker's volume, is seen in every palette", () => {
-  const slider = readFileSync(join(src, 'views', 'Slider.svelte'), 'utf8')
-  assert.match(slider, /background: var\(--grip, color-mix\(in srgb, var\(--on-primary\) 85%, transparent\)\);/)
+  // Only a room draws it (room.css).
+  const rooms = readFileSync(join(src, 'styles', 'room.css'), 'utf8')
+  assert.match(rooms, /> i::after \{[^}]*background: var\(--grip, color-mix\(in srgb, var\(--on-primary\) 85%, transparent\)\);/)
   for (const [id, { color }] of palettes) {
     for (const scheme of SCHEMES) {
       const c = (role: string) => color(role, scheme)
       const ratio = contrast(mix(c('on-primary'), 0.85, c('primary')), c('primary'))
       assert.ok(ratio >= 3, `${id} ${scheme}: the grip is ${ratio.toFixed(2)}:1 on its fill`)
+    }
+  }
+})
+
+test("a thermostat's slide shows its handle and the temperature now on the warm and the cool track in every palette", () => {
+  // Its track is no fill in the theme's own color, so its handle is not the grip above: it is white in a dark ring of its own.
+  const slider = readFileSync(join(src, 'views', 'Slider.svelte'), 'utf8')
+  assert.match(slider, /\.mark > i \{[^}]*background: #fff; box-shadow: 0 0 0 3px #0006; \}/)
+  const keys = readFileSync(join(src, 'views', 'ThermostatKeys.svelte'), 'utf8')
+  assert.match(keys, /--track: linear-gradient\([^;]*var\(--ink\)[^;]*, color-mix\(in oklab, var\(--tone\) 38%, var\(--high\)\);/)
+  assert.equal(mixOklab('#ffffff', 0.5, '#000000'), '#636363', 'as a browser mixes it')
+  for (const [id, { color }] of palettes) {
+    for (const scheme of SCHEMES) {
+      for (const tone of ['warm', 'cool']) {
+        const track = mixOklab(color(tone, scheme), 0.38, color('high', scheme))
+        for (const [part, ratio] of [
+          ['handle in its ring', contrast('#ffffff', mix('#000000', 0.4, track))], ['temperature now', contrast(color('ink', scheme), track)],
+        ] as const) assert.ok(ratio >= 3, `${id} ${scheme}: the ${part} on the ${tone} track is ${ratio.toFixed(2)}:1`)
+      }
     }
   }
 })
