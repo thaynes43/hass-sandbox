@@ -115,8 +115,8 @@ additional events. All test events are made up.
   Without a daily feed the current reading stands alone in the same large layout.
   Weather that has not been updated for three hours says since when, and loses
   the ring, because its reading is no longer the one now.
-- Calendar matches each forecast to its date in the list and in the next seven days. A day without a
-  forecast keeps its usual date heading. Multiple sources retain their labels.
+- Calendar matches each forecast to its date in the list, also while the next seven days stand in. A
+  day without a forecast keeps its usual date heading. Multiple sources retain their labels.
 - Movies shows up to 20 distinct releases per category from theaters, the movie and show libraries
   and upcoming releases. Home pairs up to four titles with their posters.
   Select a category or page with the arrows or a horizontal swipe. Tap a

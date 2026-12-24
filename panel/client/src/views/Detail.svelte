@@ -267,6 +267,7 @@
 <style>
   /* Shared by every card detail and room sheet. Home never matches these, so they load here. */
   :global {
+    .agenda-days,
     .banks,
     .sheets {
       display: grid;
