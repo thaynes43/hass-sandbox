@@ -318,12 +318,12 @@ async function readOnlyPhotos(display, status) {
   await closeDetail(display)
 }
 
-async function photoEditor(wall) {
+async function photoEditor(wall, form) {
   const pattern = '**/assets/photo-settings'
   const synthetic = {
     revision: 'a'.repeat(64), status: 'idle', active: 0, empty: [],
     viewer: { paused: false, interval: 30, resume: 600 },
-    people: ['Synthetic person'], albums: ['Synthetic album'],
+    form, people: ['Synthetic person'], albums: ['Synthetic album'],
     fetched: { at: '2026-11-03T17:15:20Z', text: '12 photos' }, // the time Home reports, so it is not read again
     config: {
       filters: [{ name: 'Synthetic filter', selection: 'all_photos', rating: 4 }],
@@ -555,7 +555,7 @@ async function home(browser, fixture, send) {
     await readOnlyPhotos(spectator)
     await readOnlyPhotos(wall, 403)
     await readOnlyPhotos(wall, 404)
-    await photoEditor(wall)
+    await photoEditor(wall, fixture.controls.photoForm)
     await photoPlayback(wall, spectator, send)
     const cuts = await homeCards(wall, spectator, send)
     // After all these sheets, and a link that was cut, both displays still open a room.
@@ -1076,11 +1076,11 @@ async function cards(browser, { origin, controls: { wallAgent, spectatorAgent, m
 }
 
 /** Two quick taps where a long list opens or closes, and in the forms of Home, at one size of display. */
-const taps = (size, where) => async (browser, { origin, controls: { wallAgent, media } }, send) => {
+const taps = (size, where) => async (browser, { origin, controls: { wallAgent, media, photoForm } }, send) => {
   const wall = await display(browser, origin, wallAgent)
   await wall.page.setViewportSize(size)
   if (where === 'room') await tapsInRoom(wall, media, send)
-  else await tapsOnHome(wall), await tapsInForms(wall, send)
+  else await tapsOnHome(wall), await tapsInForms(wall, send, photoForm)
   assert.deepEqual(wall.observed.diagnostics().errors, [])
 }
 

@@ -50,7 +50,7 @@ const OPENING = 'src/core/opening.ts'
 const SHEET = 'src/views/sheet.ts'
 const FIRST_READ = 'src/core/first-read.ts'
 const timeGroup = "homeGroup==='timers'||homeGroup==='countdown'"
-const photoEditors = new Set(['src/views/PhotoSettings.svelte', 'src/views/PhotoPreferences.svelte', 'src/views/PhotoFilter.svelte'])
+const photoEditors = new Set(['src/views/PhotoSettings.svelte', 'src/views/PhotoForm.svelte', 'src/views/FormField.svelte'])
 const lazyDetails = new Map([
   ['CalendarAgenda', { file: 'src/views/CalendarAgenda.svelte', condition: "homeGroup==='calendar'" }],
   ['NoticeDetail', { file: 'src/views/NoticeDetail.svelte', condition: "homeGroup==='notifications'" }],
@@ -79,6 +79,7 @@ const editorFields = new Map([
   // A long row of keys opens under its name.
   ['src/views/KeyRows.svelte', ['details', 'summary']],
   ['src/views/BoardLibrary.svelte', ['select', 'option']],
+  ['src/views/FormField.svelte', ['textarea']],
   ['src/views/BoardSchedule.svelte', ['label', 'input:time', 'input:number']],
   [COUNTDOWN_EDITOR, ['label', 'input:range', 'input:text', 'input:datetime-local', 'input:color', 'textarea']],
 ])

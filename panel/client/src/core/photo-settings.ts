@@ -1,3 +1,5 @@
+import type { Field } from './form-field.ts'
+
 export interface Filter {
   name: string
   selection: 'search' | 'album' | 'all_photos'
@@ -26,8 +28,14 @@ export interface Config {
   download_quality: string
 }
 
+/** The fields of a filter with each source, those of the preferences, and the words around them. */
+export type Form = Record<Filter['selection'] | 'preferences' | 'places', Field[]>
+  & { most: { aliases: number; people: number }; words: Record<string, string> }
+
 export interface Settings {
   config: Config
+  /** An older gateway sends none. */
+  form?: Form
   revision: string
   viewer: { paused: boolean; interval: number; resume: number }
   status: 'idle' | 'fetching' | 'error'
