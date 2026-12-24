@@ -1123,7 +1123,8 @@ async function calendarBreak({ context, id, observed, page }, spectator, send) {
     assert.equal(await id('calendar-browser').getByText(/Not saved/).count(), 0, 'its refusal goes with the form')
     await back({ id, page })
 
-    // Who has chosen a day of the week stays there, and no key moves: not as the link goes, not as the month comes back.
+    // Who has chosen a day of the week stays there, and no key moves: not as a calendar fails, not as the link goes,
+    // not as the month comes back.
     answer = () => ({ status: 503, body: '' })
     await id('calendar-open').tap()
     const off = id('agenda').getByText('Month unavailable. Showing this week.', { exact: true })
@@ -1131,16 +1132,32 @@ async function calendarBreak({ context, id, observed, page }, spectator, send) {
     const day = id('agenda').locator('[data-testid^="agenda-pick-"]').first()
     const key = id('agenda-month')
     await day.tap()
-    const place = await day.boundingBox()
+    const places = async () => {
+      const at = []
+      for (const [width, height] of [[1280, 720], [1920, 1080]]) {
+        await page.setViewportSize({ width, height })
+        at.push(await day.boundingBox())
+      }
+      return at
+    }
+    const before = await places()
     assert.ok(await key.isEnabled())
+    // The longest line there is. No calendar of this fixture fails, so its caution is put in by hand.
+    await off.evaluate(off => {
+      const caution = document.createElement('span')
+      caution.className = 'agenda-caution'
+      caution.textContent = '2 calendars are unavailable, so their events are not shown'
+      off.before(caution)
+    })
+    assert.deepEqual(await places(), before, 'the days stay where they are under a caution')
     await cut()
     await key.and(page.locator(':disabled')).waitFor()
-    assert.deepEqual(await day.boundingBox(), place, 'the days stay where they are without the link')
+    assert.deepEqual(await places(), before, 'and without the link')
     answer = () => ({ json: month })
     await context.setOffline(false)
     await off.waitFor({ state: 'detached' })
     assert.ok(await key.isEnabled())
-    assert.deepEqual(await day.boundingBox(), place, 'and when the month can be read again')
+    assert.deepEqual(await places(), before, 'and when the month can be read again')
     await key.tap()
     await id('calendar-day-2028-02-01').waitFor()
     await back({ id, page })

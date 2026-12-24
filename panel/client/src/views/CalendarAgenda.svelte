@@ -207,6 +207,8 @@
       flex-wrap: wrap;
       align-items: baseline;
       gap: 4px 24px;
+      /* Room for all it can say, which is two lines where it is narrow. The keys below never move. */
+      min-height: clamp(34px, (1740px - 100vw) * 9, 66px);
       font: var(--body);
     }
 
