@@ -207,6 +207,6 @@ test('each session has actions of its own in the sheet, beside one list only', (
   assert.doesNotMatch(source, /[eE]poch/)
   assert.match(source, /const keys = import\.meta\.env\.VITE_PANEL_CONTROLS === '1' \? sheetKeys\(link\) : undefined/)
   assert.match(source, /\{#if import\.meta\.env\.VITE_PANEL_CONTROLS === '1' && controlled && \$keys\}\s*\{@const onDisplay = [^}]+\}\s*\{#key \$keys\}\s*<NoticeActions\s+keys=\{\$keys\}/)
-  assert.match(read('NoticeActions'), /const \{ epoch, back \} = untrack\(\(\) => keys\)/)
+  assert.match(read('NoticeActions'), /const \{ epoch \} = untrack\(\(\) => keys\)/)
   assert.match(read('NoticeActions'), /if \(cardEpoch\(\) !== epoch\) throw new Error\('unavailable'\)/)
 })

@@ -18,7 +18,7 @@ const sent: Change[] = []
 let revision = 10
 const settings = () => ({ revision: String(revision).repeat(12), seconds: 30, canAdd: true, rows })
 
-const channel = countdownChannel(1, () => 1, async (_, __, body) => {
+const channel = countdownChannel({ epoch: 1, back: false }, async (_, __, body) => {
   if (body.op === 'read') return settings()
   const change = { ...body }
   delete change.revision
@@ -31,4 +31,4 @@ const channel = countdownChannel(1, () => 1, async (_, __, body) => {
   return { requested: true }
 })
 Object.assign(window, { sent: () => sent.splice(0) })
-mount(CountdownEditor, { target: document.body, props: { initial: settings(), channel, when: (target: string) => target && 'June 12', close() {} } })
+mount(CountdownEditor, { target: document.body, props: { reading: settings(), channel, when: (target: string) => target && 'June 12', close() {} } })

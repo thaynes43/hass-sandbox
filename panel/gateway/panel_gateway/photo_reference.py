@@ -44,6 +44,14 @@ def photo_revision(path: str) -> str:
     return hashlib.sha256(_KEY + path.encode("ascii")).hexdigest()[:24]
 
 
+def lasting_key(name: str) -> str:
+    """The same form for a row, the same in every process, so that an open form finds its row again.
+
+    Only for a name that nobody can guess, such as a random UUID. Never for an address or a revision.
+    """
+    return hashlib.sha256(name.encode()).hexdigest()[:24]
+
+
 def photo_names(value: object) -> tuple[str, ...] | None:
     """The picker's options when every one is a publisher file name, else ``None`` (fail closed)."""
     if not isinstance(value, list) or not 0 < len(value) <= _MAX_ALBUM:

@@ -126,14 +126,16 @@ const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf
 const source = read('../src/views/LunchDetail.svelte')
 
 /** The component's own server render. `tab` stands in for a tap on that school. */
-async function drawn(menus: LunchMenus, tab = '', access?: LunchAccess, indices: number[] = [], build = '1'): Promise<string> {
+async function drawn(menus: LunchMenus, tab = '', access?: LunchAccess, indices: number[] = [], build = '1', fresh = true): Promise<string> {
   const start = "let tab = $state.raw('')"
-  assert.ok(source.includes(start))
+  const answered = '$derived((void keys, false))'
+  assert.ok(source.includes(start) && source.includes(answered))
   // SSR cannot mount or request data. Seed the exact result of the granted read
   // to check presentation separately from the gateway tests.
   const seeded = source.replace(start, `let tab = $state.raw(${JSON.stringify(tab)})`)
     .replace('$state.raw<LunchAccess>()', `$state.raw<LunchAccess>(${JSON.stringify(access)})`)
     .replace('$state.raw<number[]>([])', `$state.raw<number[]>(${JSON.stringify(indices)})`)
+    .replace(answered, `$derived((void keys, ${fresh}))`)
     .replaceAll('import.meta.env.VITE_PANEL_CONTROLS', `'${build}'`)
   const { js, warnings } = compile(seeded, { filename: 'LunchDetail.svelte', generate: 'server' })
   assert.deepEqual(warnings, [])
@@ -252,6 +254,11 @@ test('only Settings lists other eligible schools and requires an explicit change
   assert.match(changed, /<fieldset class="lunch-settings[^"]*" data-unsaved="">/)
   assert.doesNotMatch(changed, /<button[^>]*disabled[^>]*data-testid="lunch-save-menu"/)
   assert.match(changed, /Save schools/)
+  // Until a new connection has answered, everything stays in its place and nothing can be sent.
+  const waits = await drawn(menus, '', editor, [0, 1], '1', false)
+  for (const key of ['settings', 'save']) assert.match(waits, new RegExp(`<button[^>]*disabled=""[^>]*data-testid="lunch-${key}-menu"|data-testid="lunch-${key}-menu"[^>]*disabled=""`))
+  assert.equal(waits.replaceAll(' disabled=""', ''), changed.replaceAll(' disabled=""', ''))
+  assert.match(waits, /<fieldset class="lunch-settings[^"]*" data-unsaved="">/)
   const stale = await drawn({ ...menus, schools: [SOUTH] }, '', editor, [0, 1])
   assert.match(stale, /<fieldset[^>]*disabled/)
   assert.match(stale, /The school list changed/)

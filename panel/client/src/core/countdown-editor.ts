@@ -1,5 +1,5 @@
 import { civilTime, wall } from './civil.ts'
-import { isModel } from './protocol.ts'
+import { within, type Keys } from './first-read.ts'
 
 export interface CountdownStyle {
   size: number
@@ -133,33 +133,23 @@ export function observed(before: Settings, after: Settings, change: Change): Obs
 type Request = (name: string, epoch: number, body: Record<string, unknown>) => Promise<unknown>
 export type EditorChannel = ReturnType<typeof countdownChannel>
 
-/** Bound once when the detail mounts. Each read, write and response must
- * still belong to that sheet. Closing it invalidates even delayed reads. */
-export function countdownChannel(epoch: number | undefined, current: () => number | undefined, request: Request) {
+/** One for each session of the open sheet. Once that is over nothing more is sent, also not by a next one that has the
+ * same number, and no answer comes. */
+export function countdownChannel(keys: Keys, request: Request) {
   let pending = false
-  function check(): number {
-    if (epoch === undefined || current() !== epoch) throw new Error('unavailable')
-    return epoch
-  }
-  async function exchange(body: Record<string, unknown>) {
-    const raw = await request('countdown', check(), body)
-    check()
-    return raw
-  }
+  const exchange = (body: Record<string, unknown>) => within(keys, request('countdown', keys.over ? NaN : keys.epoch, body))
   /** The gateway sends the whole editor with every field checked, or refuses. */
-  async function read() {
-    return await exchange({ op: 'read' }) as Settings
-  }
+  const read = () => exchange({ op: 'read' }) as Promise<Settings>
   async function submit(before: Settings, change: Change, pause: () => Promise<void>) {
     if (pending) throw new Error('busy')
     pending = true
     try {
-      const receipt = await exchange({ ...change, revision: before.revision })
-      if (!isModel(receipt) || receipt.requested !== true) throw new Error('unconfirmed')
-      // Only subsequent reads may repeat. Never replay a write on timeout.
+      await exchange({ ...change, revision: before.revision })
+      // Accepted means requested. Only a reading proves it, and only those may repeat. Never replay a write on
+      // timeout. A reading that fails, as when another display has its turn, says nothing about the change.
       for (let attempt = 0; attempt < 3; attempt++) {
         if (attempt) await pause()
-        const model = await read()
+        const model = await read().catch(() => before)
         const result = observed(before, model, change)
         if (result) return { model, result }
       }
@@ -171,10 +161,12 @@ export function countdownChannel(epoch: number | undefined, current: () => numbe
   return { read, submit }
 }
 
-export function failure(error: unknown): string {
-  const code = error instanceof Error && 'code' in error ? error.code : error instanceof Error ? error.message : ''
+export const REFUSED = 'Change refused. Check the text and settings.'
+
+/** Every failure of the channel is an Error with one word. */
+export function failure({ message: code }: Error): string {
   if (code === 'conflict') return 'Another change arrived. Reload before editing again.'
   if (code === 'busy') return 'A change is in progress. Reload to check it.'
-  if (code === 'rejected') return 'Change refused. Check the text and settings.'
+  if (code === 'rejected') return REFUSED
   return 'Change not confirmed. Reload to check before making another change.'
 }

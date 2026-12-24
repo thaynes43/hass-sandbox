@@ -29,10 +29,10 @@
   }
   .scene-title, .scene-left { position: absolute; inset-inline: 0; text-transform: uppercase; }
   /* A saved place is that of the middle, as on the wall card, whose block has 14 above it and 10 below. Lines that would
-     leave the card there move in just as far as they must. Without a saved place the shift is void: 14 from the top. */
+     leave the card there, or reach the dots, move in just as far as they must. Without a saved place the shift is void: 14 from the top. */
   .scene-title {
     top: calc(14 * var(--px));
-    translate: 0 clamp(-14 * var(--px) - .05em, var(--title-y) * 1cqh - 50% - 12 * var(--px), 100cqh - 100% - 14 * var(--px));
+    translate: 0 clamp(-14 * var(--px), var(--title-y) * 1cqh - 50% - 12 * var(--px), 100cqh - 100% - 14 * var(--px) - 12px);
     padding-inline: calc(18 * var(--px));
     font-size: min(max(13px, var(--title-size, 24) * var(--px)), var(--most) * var(--px));
     font-weight: 800;
@@ -43,7 +43,7 @@
   .scene-title > span { display: block; }
   .scene-title > .scene-more { margin-top: calc(4 * var(--px)); font-size: max(12px, 16 * var(--px)); font-weight: 600; text-transform: none; letter-spacing: normal; opacity: .85; }
   .scene-left {
-    /* The same for the time. Low on the card its figures stay clear of the dots. */
+    /* The same for the time, whose figures end .15em above its box. */
     translate: 0 clamp(0px, var(--y, 70) * 1cqh - 50%, 100cqh - 100% - 12px + .15em);
     color: var(--time, #ffd24a);
     font-size: calc(var(--size, 50) * var(--px));
