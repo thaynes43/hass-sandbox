@@ -92,7 +92,7 @@
     if (!open) return false
     if (outcome.read) read = outcome.read
     busy = ''
-    note = outcome.done ? { text: done, bad: false, tab: origin } : { text: explain(outcome.code, body.op), bad: true, tab: origin }
+    note = outcome.done ? { text: done, bad: false, tab: origin } : { text: explain(outcome.code, body.op, body.live), bad: true, tab: origin }
     return outcome.done
   }
 
