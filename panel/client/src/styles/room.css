@@ -45,7 +45,6 @@
 .room .banks {
   flex: none;
   height: max(round(down, 100cqh, var(--snap-step)), var(--room));
-  max-height: 100%;
   overflow-y: auto;
   touch-action: pan-y;
 }

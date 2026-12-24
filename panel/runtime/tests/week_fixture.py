@@ -128,7 +128,8 @@ def install_week(views, records):
         "entity": room_player, "id": "room_player", "label": "Kitchen speaker", "group": "media",
         "attributes": ["media_title", "volume_level"],
     })
-    # Mix single-line and wrapping names, more rows than a full screen holds.
+    # Mix single-line and wrapping names. checkRoomLines scrolls this room at every size up to 1920x1080, where
+    # 16 rows of four tiles fit, so it needs more than 64 devices with the others.
     for index in range(64):
         entity = f"scene.test_window_{index}"
         records[entity] = {"s": "2026-02-14T20:30:00Z" if index % 3 else "unknown", "a": {}}
