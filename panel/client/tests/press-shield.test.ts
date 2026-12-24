@@ -48,6 +48,9 @@ let scrim: Node | null = null
 const shields = () => page.filter(node => node.className === 'sheet-exit').length
 /** The attributes of the body. */
 const marks = new Set<string>()
+/** What waits for the finger to leave the page. */
+const lifts: (() => void)[] = []
+Object.assign(globalThis, { addEventListener: (type: string, does: () => void) => { if (type === 'pointerup') lifts.push(does) } })
 const doc = Object.assign(new EventTarget(), {
   hidden: false,
   createElement: () => new Node(),
@@ -410,7 +413,7 @@ test('a quick second tap counts only where the same key still lies under the fin
       stopPropagation: () => { stops++ }, preventDefault() {},
     } as unknown as MouseEvent)
     does('pointerdown', at)
-    assert.equal(marks.has('data-early'), stops > 0, 'a press that does not count makes no key look pressed')
+    assert.equal(marks.has('data-stopped'), stops > 0, 'a press that does not count makes no key look pressed')
     does('click', at + 30)
     assert.equal(marks.size, 0, 'and the next one finds its key')
     assert.ok(stops === 0 || stops === 2, 'a press and its click go together')
@@ -483,6 +486,35 @@ test('a quick second tap counts only where the same key still lies under the fin
   row[0] = new Key('Confirm stop', 'entry-ask')
   assert.ok(counts(21240), 'and its question')
   lies.mock.restore()
+  clock.mock.restore()
+})
+
+test('a press that does not count takes the keys away only while it lasts', () => {
+  const clock = mock.method(performance, 'now', () => 1000)
+  const press = (type = 'pointerdown') => dropEarly({
+    type, timeStamp: 1100, clientX: 600, clientY: 500, detail: 1, target: new Node(), stopPropagation() {}, preventDefault() {},
+  } as unknown as MouseEvent)
+  const gone = () => !marks.has('data-stopped')
+  opening(true)
+  press()
+  assert.ok(!gone())
+  press('click')
+  assert.ok(gone(), 'its click ends it')
+
+  // A room has come up under the finger, so no click comes.
+  lifts.length = 0
+  press()
+  mock.timers.tick(200)
+  assert.ok(!gone(), 'the finger is still down')
+  lifts.splice(0).forEach(lift => lift())
+  mock.timers.tick(50)
+  assert.ok(gone(), 'the next tap finds its key soon after the finger has left')
+
+  press()
+  mock.timers.tick(500)
+  assert.ok(gone(), 'and in any case, whatever becomes of the finger')
+  press('click')
+  opening(false)
   clock.mock.restore()
 })
 

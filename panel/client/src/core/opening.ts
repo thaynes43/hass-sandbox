@@ -30,7 +30,7 @@ export function ending(): void {
 }
 
 /** While a press that does not count lasts, the finger finds no key, so none looks pressed (app.css). A list still scrolls. */
-const look = (none = false) => document.body.toggleAttribute('data-early', none)
+const look = (none = false) => document.body.toggleAttribute('data-stopped', none)
 
 /**
  * Stops a press that comes too early, and its click with it: a bar or a wheel already starts with the press.

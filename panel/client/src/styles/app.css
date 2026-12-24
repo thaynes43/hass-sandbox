@@ -367,7 +367,7 @@ button:active:enabled, a.chip:active {
 }
 
 /* A press that does not count (opening.ts) lights nothing up. The keys of a door or a lock never wait for that. */
-[data-early] :is(a, button, .slider):not([class^='entry-'] *) { pointer-events: none !important; }
+[data-stopped] :is(a, button, .slider):not([class^='entry-'] *) { pointer-events: none !important; }
 
 button:disabled,
 [aria-disabled='true'] {
