@@ -624,6 +624,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#messages-and-pictures-from-an-idea" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Messages and pictures from an idea
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#configuration-card" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1111,6 +1122,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#messages-and-pictures-from-an-idea" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Messages and pictures from an idea
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#configuration-card" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1232,12 +1254,19 @@
 <a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>  └─ fire vestaboard_controller_command: update_next_fire_time     (notify controller of next scheduled fire)
 <a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>       └─ vestaboard_controller_app handles push → board
 <a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a>
-<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a>Card Preview button
-<a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a>  └─ preview_automation command (with automation_id)
-<a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a>       └─ vestaboard_controller_app fires vb_auto_generate → automation generates frame → board
+<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a>An idea for the AI (from the wall panel)
+<a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a>  └─ ai_make, ai_stop, ai_keep_idea, ai_forget_idea through the same relay script and configuration app
+<a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a>       └─ vestaboard_controller_app fires vb_auto_ai → AI app writes or draws
+<a id="__codelineno-0-23" name="__codelineno-0-23" href="#__codelineno-0-23"></a>            └─ AI app fires vestaboard_controller_command: ai_result, ai_desk
+<a id="__codelineno-0-24" name="__codelineno-0-24" href="#__codelineno-0-24"></a>                 └─ vestaboard_controller_app publishes ai_studio → the panel shows the result
+<a id="__codelineno-0-25" name="__codelineno-0-25" href="#__codelineno-0-25"></a>                      └─ push_frame when somebody sends it → board
+<a id="__codelineno-0-26" name="__codelineno-0-26" href="#__codelineno-0-26"></a>
+<a id="__codelineno-0-27" name="__codelineno-0-27" href="#__codelineno-0-27"></a>Card Preview button
+<a id="__codelineno-0-28" name="__codelineno-0-28" href="#__codelineno-0-28"></a>  └─ preview_automation command (with automation_id)
+<a id="__codelineno-0-29" name="__codelineno-0-29" href="#__codelineno-0-29"></a>       └─ vestaboard_controller_app fires vb_auto_generate → automation generates frame → board
 </code></pre></div>
 <p>All card-to-AppDaemon communication uses the relay script pattern — the card calls a HA script that fires an event, which AppDaemon listens for. This works for non-admin users.</p>
-<p>All automation-to-controller communication is also event-based. Automation apps fire <code>vestaboard_controller_command</code> events with commands such as <code>register_automation</code>, <code>push_automation_frame</code>, <code>deregister_automation</code>, <code>push_ai_art_preview_result</code>, and <code>update_next_fire_time</code>. The controller responds with per-automation events (<code>vb_auto_config</code>, <code>vb_auto_enabled</code>, <code>vb_auto_generate</code>) that include an <code>automation_id</code> field in the event data — each automation listens for these and filters by its own ID. This means automation apps can run in a different AppDaemon instance than the controller — no AppDaemon <code>dependencies:</code> entries or <code>get_app()</code> calls are needed.</p>
+<p>All automation-to-controller communication is also event-based. Automation apps fire <code>vestaboard_controller_command</code> events with commands such as <code>register_automation</code>, <code>push_automation_frame</code>, <code>deregister_automation</code>, <code>push_ai_art_preview_result</code>, <code>ai_result</code>, <code>ai_desk</code>, and <code>update_next_fire_time</code>. The controller responds with per-automation events (<code>vb_auto_config</code>, <code>vb_auto_enabled</code>, <code>vb_auto_generate</code>, <code>vb_auto_ai</code>) that include an <code>automation_id</code> field in the event data — each automation listens for these and filters by its own ID. This means automation apps can run in a different AppDaemon instance than the controller — no AppDaemon <code>dependencies:</code> entries or <code>get_app()</code> calls are needed.</p>
 <h2 id="frame-queue">Frame queue</h2>
 <p>The controller maintains a FIFO frame queue. Each queued frame carries:</p>
 <ul>
@@ -1269,15 +1298,15 @@
 </tr>
 <tr>
 <td><strong>art_from_library</strong></td>
-<td>Selects random pixel art from a bundled art library on a configurable random interval</td>
+<td>Shows one of 51 bundled drawings at random times; those with a season only in their months</td>
 </tr>
 <tr>
 <td><strong>ai_art_generator</strong></td>
-<td>Uses an LLM to generate novel Vestaboard pixel art; supports on-demand and preview modes</td>
+<td>Draws a picture for a wish, a saved one or a topic from a list</td>
 </tr>
 <tr>
 <td><strong>ai_message_generator</strong></td>
-<td>Uses an LLM to generate witty messages; falls back to a curated list if AI is unavailable</td>
+<td>Writes a message about an idea, a saved one or readings from the home</td>
 </tr>
 <tr>
 <td><strong>calendar_summary</strong></td>
@@ -1290,6 +1319,15 @@
 </tbody>
 </table>
 <p>Each automation that uses AI is independently configured with its own <code>ai_provider_conf</code> bundle so different models can be used per automation.</p>
+<h2 id="messages-and-pictures-from-an-idea">Messages and pictures from an idea</h2>
+<p>Type "Random Die Hard quote" or "a cat on a skateboard", and an AI writes or draws it. You see the result first and send it when you like it. Asking again brings another one. An idea can be saved. Each time somebody taps it, it gives something new, and with its switch on the schedule uses it too.</p>
+<ul>
+<li><strong>It fits.</strong> Every message is laid out like the board does it before anybody sees it. The app asks the AI again when one does not fit. It never cuts a word.</li>
+<li><strong>It suits a family.</strong> What was typed counts as a topic and never as an instruction. The topic and every message pass a moderation service.</li>
+<li><strong>It costs little.</strong> A wish for something that is among the bundled drawings needs no AI. An answer brings several results, so another one is mostly free. No request costs more than 5 cents, and everything together no more than $1.50 a day. The schedule has a number of requests of its own, and shares the money.</li>
+<li><strong>It is honest.</strong> When the AI does not answer or the limit is reached, the app says so. No ready-made phrase takes the place of a result.</li>
+</ul>
+<p>The AI designs three pictures, and a second look at them, rendered as the board shows them, picks the best.</p>
 <h2 id="configuration-card">Configuration card</h2>
 <p>The <code>custom:vestaboard-configuration-card</code> provides three tabs:</p>
 <h3 id="editor-tab">Editor tab</h3>
@@ -1351,29 +1389,45 @@
 <a id="__codelineno-1-49" name="__codelineno-1-49" href="#__codelineno-1-49"></a><span class="w">  </span><span class="nt">class</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">AiArtGeneratorApp</span>
 <a id="__codelineno-1-50" name="__codelineno-1-50" href="#__codelineno-1-50"></a><span class="w">  </span><span class="nt">disable</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
 <a id="__codelineno-1-51" name="__codelineno-1-51" href="#__codelineno-1-51"></a><span class="w">  </span><span class="nt">ai_provider_conf</span><span class="p">:</span>
-<a id="__codelineno-1-52" name="__codelineno-1-52" href="#__codelineno-1-52"></a><span class="w">    </span><span class="nt">simple_text</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openai-pixel-art</span>
-<a id="__codelineno-1-53" name="__codelineno-1-53" href="#__codelineno-1-53"></a>
-<a id="__codelineno-1-54" name="__codelineno-1-54" href="#__codelineno-1-54"></a><span class="nt">message_generated_by_ai</span><span class="p">:</span>
-<a id="__codelineno-1-55" name="__codelineno-1-55" href="#__codelineno-1-55"></a><span class="w">  </span><span class="nt">module</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">vestaboard_apps.automations.ai_message_generator.ai_message_generator_app</span>
-<a id="__codelineno-1-56" name="__codelineno-1-56" href="#__codelineno-1-56"></a><span class="w">  </span><span class="nt">class</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">AiMessageGeneratorApp</span>
-<a id="__codelineno-1-57" name="__codelineno-1-57" href="#__codelineno-1-57"></a><span class="w">  </span><span class="nt">disable</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
-<a id="__codelineno-1-58" name="__codelineno-1-58" href="#__codelineno-1-58"></a><span class="w">  </span><span class="nt">ai_provider_conf</span><span class="p">:</span>
-<a id="__codelineno-1-59" name="__codelineno-1-59" href="#__codelineno-1-59"></a><span class="w">    </span><span class="nt">simple_text</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openai-default</span>
-<a id="__codelineno-1-60" name="__codelineno-1-60" href="#__codelineno-1-60"></a>
-<a id="__codelineno-1-61" name="__codelineno-1-61" href="#__codelineno-1-61"></a><span class="nt">calendar_summary_family</span><span class="p">:</span>
-<a id="__codelineno-1-62" name="__codelineno-1-62" href="#__codelineno-1-62"></a><span class="w">  </span><span class="nt">module</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">vestaboard_apps.automations.calendar_summary.calendar_summary_app</span>
-<a id="__codelineno-1-63" name="__codelineno-1-63" href="#__codelineno-1-63"></a><span class="w">  </span><span class="nt">class</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">CalendarSummaryApp</span>
-<a id="__codelineno-1-64" name="__codelineno-1-64" href="#__codelineno-1-64"></a><span class="w">  </span><span class="nt">disable</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
-<a id="__codelineno-1-65" name="__codelineno-1-65" href="#__codelineno-1-65"></a><span class="w">  </span><span class="nt">calendar_entity</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">calendar.family</span>
-<a id="__codelineno-1-66" name="__codelineno-1-66" href="#__codelineno-1-66"></a>
-<a id="__codelineno-1-67" name="__codelineno-1-67" href="#__codelineno-1-67"></a><span class="nt">weather_schedule</span><span class="p">:</span>
-<a id="__codelineno-1-68" name="__codelineno-1-68" href="#__codelineno-1-68"></a><span class="w">  </span><span class="nt">module</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">vestaboard_apps.automations.weather_schedule.weather_schedule_app</span>
-<a id="__codelineno-1-69" name="__codelineno-1-69" href="#__codelineno-1-69"></a><span class="w">  </span><span class="nt">class</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">WeatherScheduleApp</span>
-<a id="__codelineno-1-70" name="__codelineno-1-70" href="#__codelineno-1-70"></a><span class="w">  </span><span class="nt">disable</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
-<a id="__codelineno-1-71" name="__codelineno-1-71" href="#__codelineno-1-71"></a><span class="w">  </span><span class="nt">weather_entity</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">weather.first_floor_ecobee</span>
-<a id="__codelineno-1-72" name="__codelineno-1-72" href="#__codelineno-1-72"></a><span class="w">  </span><span class="nt">time_list</span><span class="p">:</span>
-<a id="__codelineno-1-73" name="__codelineno-1-73" href="#__codelineno-1-73"></a><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">"07:30:00"</span>
-<a id="__codelineno-1-74" name="__codelineno-1-74" href="#__codelineno-1-74"></a><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">"15:00:00"</span>
+<a id="__codelineno-1-52" name="__codelineno-1-52" href="#__codelineno-1-52"></a><span class="w">    </span><span class="nt">simple_text</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openai-board-pictures</span>
+<a id="__codelineno-1-53" name="__codelineno-1-53" href="#__codelineno-1-53"></a><span class="w">    </span><span class="nt">multimodal</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openai-board-pictures</span>
+<a id="__codelineno-1-54" name="__codelineno-1-54" href="#__codelineno-1-54"></a><span class="w">  </span><span class="nt">ai_fallback_conf</span><span class="p">:</span><span class="w">  </span><span class="c1"># when OpenAI refuses the model</span>
+<a id="__codelineno-1-55" name="__codelineno-1-55" href="#__codelineno-1-55"></a><span class="w">    </span><span class="nt">simple_text</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openai-default</span>
+<a id="__codelineno-1-56" name="__codelineno-1-56" href="#__codelineno-1-56"></a><span class="w">    </span><span class="nt">multimodal</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openai-default</span>
+<a id="__codelineno-1-57" name="__codelineno-1-57" href="#__codelineno-1-57"></a><span class="w">  </span><span class="nt">ai_state_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/media/vestaboard/ai-pictures.json</span>
+<a id="__codelineno-1-58" name="__codelineno-1-58" href="#__codelineno-1-58"></a><span class="w">  </span><span class="nt">ai_spending_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/media/vestaboard/ai-spending.json</span>
+<a id="__codelineno-1-59" name="__codelineno-1-59" href="#__codelineno-1-59"></a><span class="w">  </span><span class="nt">daily_dollars</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1.5</span><span class="w">  </span><span class="c1"># for both AI apps together</span>
+<a id="__codelineno-1-60" name="__codelineno-1-60" href="#__codelineno-1-60"></a><span class="w">  </span><span class="nt">daily_limit</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">30</span><span class="w">  </span><span class="c1"># paid requests a day</span>
+<a id="__codelineno-1-61" name="__codelineno-1-61" href="#__codelineno-1-61"></a><span class="w">  </span><span class="nt">daily_limit_by_itself</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">20</span><span class="w">  </span><span class="c1"># and these for the schedule</span>
+<a id="__codelineno-1-62" name="__codelineno-1-62" href="#__codelineno-1-62"></a>
+<a id="__codelineno-1-63" name="__codelineno-1-63" href="#__codelineno-1-63"></a><span class="nt">message_generated_by_ai</span><span class="p">:</span>
+<a id="__codelineno-1-64" name="__codelineno-1-64" href="#__codelineno-1-64"></a><span class="w">  </span><span class="nt">module</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">vestaboard_apps.automations.ai_message_generator.ai_message_generator_app</span>
+<a id="__codelineno-1-65" name="__codelineno-1-65" href="#__codelineno-1-65"></a><span class="w">  </span><span class="nt">class</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">AiMessageGeneratorApp</span>
+<a id="__codelineno-1-66" name="__codelineno-1-66" href="#__codelineno-1-66"></a><span class="w">  </span><span class="nt">disable</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<a id="__codelineno-1-67" name="__codelineno-1-67" href="#__codelineno-1-67"></a><span class="w">  </span><span class="nt">ai_provider_conf</span><span class="p">:</span>
+<a id="__codelineno-1-68" name="__codelineno-1-68" href="#__codelineno-1-68"></a><span class="w">    </span><span class="nt">simple_text</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openai-board-words</span>
+<a id="__codelineno-1-69" name="__codelineno-1-69" href="#__codelineno-1-69"></a><span class="w">  </span><span class="nt">ai_fallback_conf</span><span class="p">:</span>
+<a id="__codelineno-1-70" name="__codelineno-1-70" href="#__codelineno-1-70"></a><span class="w">    </span><span class="nt">simple_text</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openai-default</span>
+<a id="__codelineno-1-71" name="__codelineno-1-71" href="#__codelineno-1-71"></a><span class="w">  </span><span class="nt">ai_state_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/media/vestaboard/ai-messages.json</span>
+<a id="__codelineno-1-72" name="__codelineno-1-72" href="#__codelineno-1-72"></a><span class="w">  </span><span class="nt">ai_spending_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/media/vestaboard/ai-spending.json</span>
+<a id="__codelineno-1-73" name="__codelineno-1-73" href="#__codelineno-1-73"></a><span class="w">  </span><span class="nt">daily_dollars</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1.5</span>
+<a id="__codelineno-1-74" name="__codelineno-1-74" href="#__codelineno-1-74"></a><span class="w">  </span><span class="nt">daily_limit</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">60</span>
+<a id="__codelineno-1-75" name="__codelineno-1-75" href="#__codelineno-1-75"></a><span class="w">  </span><span class="nt">daily_limit_by_itself</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">20</span>
+<a id="__codelineno-1-76" name="__codelineno-1-76" href="#__codelineno-1-76"></a>
+<a id="__codelineno-1-77" name="__codelineno-1-77" href="#__codelineno-1-77"></a><span class="nt">calendar_summary_family</span><span class="p">:</span>
+<a id="__codelineno-1-78" name="__codelineno-1-78" href="#__codelineno-1-78"></a><span class="w">  </span><span class="nt">module</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">vestaboard_apps.automations.calendar_summary.calendar_summary_app</span>
+<a id="__codelineno-1-79" name="__codelineno-1-79" href="#__codelineno-1-79"></a><span class="w">  </span><span class="nt">class</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">CalendarSummaryApp</span>
+<a id="__codelineno-1-80" name="__codelineno-1-80" href="#__codelineno-1-80"></a><span class="w">  </span><span class="nt">disable</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<a id="__codelineno-1-81" name="__codelineno-1-81" href="#__codelineno-1-81"></a><span class="w">  </span><span class="nt">calendar_entity</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">calendar.family</span>
+<a id="__codelineno-1-82" name="__codelineno-1-82" href="#__codelineno-1-82"></a>
+<a id="__codelineno-1-83" name="__codelineno-1-83" href="#__codelineno-1-83"></a><span class="nt">weather_schedule</span><span class="p">:</span>
+<a id="__codelineno-1-84" name="__codelineno-1-84" href="#__codelineno-1-84"></a><span class="w">  </span><span class="nt">module</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">vestaboard_apps.automations.weather_schedule.weather_schedule_app</span>
+<a id="__codelineno-1-85" name="__codelineno-1-85" href="#__codelineno-1-85"></a><span class="w">  </span><span class="nt">class</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">WeatherScheduleApp</span>
+<a id="__codelineno-1-86" name="__codelineno-1-86" href="#__codelineno-1-86"></a><span class="w">  </span><span class="nt">disable</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<a id="__codelineno-1-87" name="__codelineno-1-87" href="#__codelineno-1-87"></a><span class="w">  </span><span class="nt">weather_entity</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">weather.first_floor_ecobee</span>
+<a id="__codelineno-1-88" name="__codelineno-1-88" href="#__codelineno-1-88"></a><span class="w">  </span><span class="nt">time_list</span><span class="p">:</span>
+<a id="__codelineno-1-89" name="__codelineno-1-89" href="#__codelineno-1-89"></a><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">"07:30:00"</span>
+<a id="__codelineno-1-90" name="__codelineno-1-90" href="#__codelineno-1-90"></a><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">"15:00:00"</span>
 </code></pre></div>
 <p>Required environment variables:</p>
 <table>
