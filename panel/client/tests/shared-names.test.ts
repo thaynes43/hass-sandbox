@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
+import { SourceMap } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -62,4 +63,14 @@ test('with exports of other names the build only gets larger, and says so', asyn
   assert.deepEqual(other.answers, plain.answers)
   assert.deepEqual(other.calls, plain.calls)
   assert.match(other.warned.join(), /names exports in another way now/)
+})
+
+test('a source map still leads from a built file to its source', async () => {
+  const { files } = await built([sharedNames()], { sourcemap: true })
+  const [file, code] = [...files].find(([name]) => /^one.*\.mjs$/.test(name))!
+  const at = code.indexOf('Date.now()'), map = new SourceMap(JSON.parse(files.get(`${file}.map`)!))
+  const found = map.findEntry(code.slice(0, at).split('\n').length - 1, at - code.lastIndexOf('\n', at) - 1)
+  assert.ok('originalLine' in found)
+  assert.match(found.originalSource, /made\/one\.js$/)
+  assert.equal(made['/made/one.js'].split('\n')[found.originalLine].slice(found.originalColumn, found.originalColumn + 4), 'Date')
 })

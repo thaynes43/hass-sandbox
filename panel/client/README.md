@@ -766,6 +766,10 @@ sources, each in one piece. `node css-names.ts` prints the short names, to read 
 built file or an error from one. A name that the gateway sends or a browser test
 reads stays a word: add it to `KEPT`. `tests/css-names.test.ts` finds one that is missing.
 
+A lazy file calls what Home exports by its exported name (`sharedNames` in
+`vite.config.ts`): `import{An}` in each of them, and not `An as n` in one and
+`An as r` in the next. Only names inside the files differ from a build without it.
+
 ### Keeping details out of Home
 
 Home loads every module it can reach through a static import, whole: all the
