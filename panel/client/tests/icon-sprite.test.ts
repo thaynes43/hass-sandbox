@@ -84,6 +84,7 @@ test('the build writes the sprite into the page and compiles the built component
   assert.match(config, /const controls = env\.VITE_PANEL_CONTROLS === '1'/)
   assert.ok(config.includes(`plugins: [
       iconSprite(),
+      cssNames(join(root, 'src')),
       svelte({ compilerOptions: command === 'build' ? { cssHash: componentScope() } : {} }),
       browserRuntime(),
       versionFile(version, controls),

@@ -6,6 +6,7 @@ import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { type CompileOptions, VERSION as svelteVersion } from 'svelte/compiler'
 import ts from 'typescript'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
+import { cssNames } from './css-names.ts'
 import { iconSprite } from './icon-sprite.ts'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
@@ -22,7 +23,7 @@ const clientRuntime = `${sveltePackage}src/internal/client/`
  * served client can.
  */
 function buildVersion(env: Record<string, string>): string {
-  const files = ['icon-sprite.ts', 'index.html', 'package-lock.json', 'vite.config.ts']
+  const files = ['css-names.ts', 'icon-sprite.ts', 'index.html', 'package-lock.json', 'vite.config.ts']
   for (const entry of readdirSync(join(root, 'src'), { recursive: true, withFileTypes: true })) {
     if (entry.isFile()) files.push(relative(root, join(entry.parentPath, entry.name)).replaceAll('\\', '/'))
   }
@@ -319,6 +320,7 @@ export default defineConfig(({ mode, command }) => {
     // The icon sprite goes first: the Svelte compiler takes the icon component it builds.
     plugins: [
       iconSprite(),
+      cssNames(join(root, 'src')),
       svelte({ compilerOptions: command === 'build' ? { cssHash: componentScope() } : {} }),
       browserRuntime(),
       versionFile(version, controls),

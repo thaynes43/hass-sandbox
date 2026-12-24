@@ -9,6 +9,7 @@
 !panel/client/index.html
 !panel/client/vite.config.ts
 !panel/client/icon-sprite.ts
+!panel/client/css-names.ts
 !panel/client/tsconfig.json
 !panel/client/src/**
 !panel/gateway/pyproject.toml
