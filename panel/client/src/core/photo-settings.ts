@@ -63,6 +63,6 @@ export async function photoSettings(epoch: number, signal: AbortSignal, body?: C
     method: body ? 'POST' : 'GET', headers, body: body && JSON.stringify(body),
     mode: 'same-origin', redirect: 'error', cache: 'no-store', signal,
   })
-  if (!response.ok) throw new Error(messages[response.status] || 'Photo settings are unavailable.', { cause: response.status })
+  if (!response.ok) throw new Error('refused', { cause: response.status })
   return response.json()
 }

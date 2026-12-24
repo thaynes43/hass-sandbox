@@ -346,7 +346,7 @@ async function photoEditor(wall) {
     const name = editor.getByLabel('Filter name', { exact: true })
     await name.fill('Synthetic renamed')
     await editor.getByRole('button', { name: 'Save changes', exact: true }).tap()
-    await editor.getByText(unavailable, { exact: true }).waitFor()
+    await editor.getByText(unavailable + ' Reload to check the frame.', { exact: true }).waitFor()
     assert.equal(await name.inputValue(), 'Synthetic renamed', 'a failed save must retain the unsaved draft')
     await editor.getByRole('button', { name: 'Save changes', exact: true }).tap()
     await editor.getByText('Settings changed elsewhere. Reload before saving.', { exact: true }).waitFor()

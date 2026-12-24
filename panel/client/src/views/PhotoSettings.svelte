@@ -152,8 +152,7 @@
       if (!body) open('filters')
     } catch (error) {
       failed = true
-      const { cause, message } = error as Error
-      notice = cause ? message : 'Photo settings are unavailable. Reload to check the frame.'
+      notice = messages[(error as Error).cause as number] ?? 'Photo settings are unavailable. Reload to check the frame.'
     }
     pending = false
   }
