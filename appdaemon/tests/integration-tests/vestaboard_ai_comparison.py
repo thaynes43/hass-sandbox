@@ -44,7 +44,8 @@ mock_hass = MagicMock()
 mock_hass.Hass = type("_MockHass", (), {"__init__": lambda self, *a, **kw: None})
 sys.modules["hassapi"] = mock_hass
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "apps"))
+_ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(_ROOT), str(_ROOT / "apps")]
 
 from providers.ai_providers.registry import build_image_provider, provider_config_from_appdaemon_args
 from providers.ai_providers.prices import price

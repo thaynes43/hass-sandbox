@@ -157,7 +157,8 @@ def test_the_limits_in_money_and_time():
     assert sum(c.worst * asked[c.kind] for c in TEXTS) < 4, "the whole run fits, so nothing is left out"
 
 
-def test_it_runs_without_pytest_and_only_when_asked_to():
-    code = "import runpy, sys; sys.modules['pytest'] = None; runpy.run_path(sys.argv[1], run_name='__main__')"
-    done = subprocess.run([sys.executable, "-c", code, comparison.__file__], capture_output=True, text=True, env={}, timeout=60)
+def test_it_runs_without_pytest_from_any_folder_and_only_when_asked_to(tmp_path):
+    (tmp_path / "pytest.py").write_text("raise ImportError('the image of AppDaemon has none')")
+    done = subprocess.run(
+        [sys.executable, comparison.__file__], cwd=tmp_path, env={"PYTHONPATH": str(tmp_path)}, capture_output=True, text=True, timeout=60)
     assert done.returncode == 2 and "This is paid" in done.stdout
