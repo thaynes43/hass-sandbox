@@ -23,11 +23,13 @@
 }
 
 .home > .pane { grid-area: 1 / 1 / -1 / -1; }
-/* What says that something is on its way keeps its place, but nobody sees it at first (core/opening.ts). A sheet that
- * opens already takes the taps meant for Home then, and its button has no size. Keys that are asked for have no place yet. */
+/* What says that something is on its way keeps its place, but nobody sees it at first (core/opening.ts).
+ * Keys that are asked for have no place yet. */
 .early .wait { opacity: 0; }
-.early .wait button { transform: scale(0); }
 .early .row.wait { display: none; }
+/* The file of a sheet is nearly always here before its empty frame shows. The frame takes the taps meant for Home at once. */
+.late { transition: opacity 0s 0.3s; }
+@starting-style { .late { opacity: 0; } }
 
 /* The compact speaker leaves more height for the forecast and illustrated notice.
  * In column two the countdown has about the shape of its picture, above the school menus. */

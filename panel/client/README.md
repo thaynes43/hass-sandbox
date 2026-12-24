@@ -307,6 +307,10 @@ not start again when one word takes the place of another, or when someone taps
 while something waits. Words that tell of a fault, a refusal or the answer to a tap
 ("Saving…") do not have the class and come at once.
 
+The file of a room, and the one that all sheets of Home share, come with the
+first tap. If that takes longer than 0.3 seconds, `Late.svelte` shows the frame,
+the title and Close where they will be.
+
 A sheet with a layout of its own loads that layout when it opens. Until
 then it shows only its header, and for Board, Movies and Cameras such a line as
 well. If the header stays alone for 2.5 seconds, the
