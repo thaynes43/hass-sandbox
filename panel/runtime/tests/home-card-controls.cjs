@@ -91,13 +91,14 @@ async function board(wall) {
     words: { text: 'Load [Synthetic load]', border: '' }, live: { every: 5, values: [['Synthetic load', '42%']], note: 'Synthetic live values.' } }
   let sent = 0
   let typed
+  let seen = true
   await checkCard(wall, 'board', 'board', async body => {
     if (body.op === 'send') {
       sent++
       return { requested: true }
     }
     if (body.op === 'edit' || body.op === 'save') return { requested: true }
-    if (body.op === 'saved') return { saved: true }
+    if (body.op === 'saved') return { saved: seen }
     if (body.op === 'library') return { page: 0, pages: 1, items: [kept], filters: [] }
     if (body.op === 'readings') {
       if (body.key === '[Synthetic load]') await typed
@@ -162,20 +163,38 @@ async function board(wall) {
       assert.equal(cells?.length, 132, 'without cells the change would keep the live values: ' + words)
       await id('board-note').getByText('Library item changed.').waitFor()
     }
-    // A new item from another tab leaves the change of a saved one open.
+    // A save closes its own form when it ends, not one that was opened since, and each form has a name of its own.
+    const compose = id('board-compose')
+    const naming = compose.getByPlaceholder('Name')
+    seen = false
+    await button(compose, 'Save…').tap()
+    await naming.fill('Synthetic words')
+    // It is sent, and the library does not have it yet: meanwhile everything else can be used.
+    const slow = wall.page.waitForRequest(request => request.postDataJSON()?.body?.op === 'saved')
+    await button(compose, 'Save to library').tap()
+    await slow
     await button(id('board-tabs'), 'Library').tap()
     await id('board-library').getByRole('button', { name: 'Synthetic load' }).tap()
     await button(id('board-studio'), 'Edit').tap()
+    assert.equal(await naming.inputValue(), kept.name)
+    await naming.fill('Synthetic change')
+    seen = true
+    await id('board-note').getByText('Saved to the library.').waitFor()
+    assert.equal(await naming.inputValue(), 'Synthetic change', 'the form that was opened during the save')
     await button(id('board-tabs'), 'Artwork').tap()
     await drawing.tap({ position: { x: 8, y: 8 } })
-    await button(id('board-compose'), 'Save…').tap()
-    await id('board-compose').getByPlaceholder('Name').fill('Synthetic art')
-    await button(id('board-compose'), 'Save to library').tap()
-    await id('board-note').getByText('Saved to the library.').waitFor()
+    await button(compose, 'Save…').tap()
+    assert.equal(await naming.inputValue(), '', 'a drawing does not start with the name of a message')
+    await naming.fill('Synthetic art')
     await button(id('board-tabs'), 'Message').tap()
-    await button(id('board-compose'), 'Save…').tap()
-    await id('board-compose').getByText('Changes “Synthetic load” in the library').waitFor()
-    assert.equal(await id('board-compose').getByPlaceholder('Name').inputValue(), kept.name, 'with its own name, not the empty one after the other save')
+    assert.equal(await naming.inputValue(), 'Synthetic change', 'a name for a drawing never renames a message')
+    await button(id('board-tabs'), 'Artwork').tap()
+    await button(compose, 'Save to library').tap()
+    await id('board-note').getByText('Saved to the library.').waitFor()
+    assert.equal(await naming.count(), 0, 'the saved form is closed')
+    await button(id('board-tabs'), 'Message').tap()
+    await compose.getByText('Changes “Synthetic load” in the library').waitFor()
+    assert.equal(await naming.inputValue(), 'Synthetic change')
     // The settings of an automation can be numbers alone. A changed one is not lost to a swipe either.
     await button(id('board-tabs'), 'Automations').tap()
     const automations = id('board-automations')

@@ -40,15 +40,16 @@
   let subject = $state.raw('')
   let time = $state.raw('30')
   let stay = $state.raw(false)
-  let name = $state.raw('')
-  let by = $state.raw('Guest')
-  let rating = $state.raw(3)
-  let naming = $state.raw('')
+  // What each tab saves its draft as. `open` is another object each time the form is opened.
+  interface Form { name: string; by: string; rating: number; open?: object }
+  const blank: Form = { name: '', by: 'Guest', rating: 3 }
+  let forms = $state.raw<Record<string, Form>>({})
+  const form = $derived(forms[tab] ?? blank)
   // The saved item a tab changes instead of making a new one, and the draft its cells became there, if it has any
   // to change. Words are laid out anew, so until somebody changes them the item's own cells stand.
   let editing = $state.raw<{ tab: string; item: BoardItem; category: BoardKind; cells: string | false } | undefined>()
   const mine = $derived(editing?.tab === tab ? editing : undefined)
-  let undo = $state.raw<{ tab: string; art: string; text: string; border: string; every: number | null; editing: typeof editing } | undefined>()
+  let undo = $state.raw<{ tab: string; art: string; text: string; border: string; every: number | null; editing: typeof editing; form: Form } | undefined>()
 
   const minutes = $derived(minutesOf(time))
   const layout = $derived(layoutText(text, border, values))
@@ -63,9 +64,12 @@
     if (open && next && !busy) read = next
   }
   const lengths = [5, 10, 30, 60, 240]
+  function fill(what: Partial<Form>, of = tab) {
+    forms = { ...forms, [of]: { ...forms[of] ?? blank, ...what } }
+  }
   function pick(item: BoardItem | undefined) {
     picked = item
-    if (untrack(() => naming) === 'library') naming = ''
+    untrack(() => fill({ open: undefined }, 'library'))
   }
 
   // Keep feedback with its originating tab, including when a request finishes elsewhere.
@@ -106,37 +110,35 @@
   }
   async function save() {
     const old = mine
-    const open = naming
+    const { by, rating, open } = form
+    const origin = tab
     const category = old?.category ?? (tab === 'message' ? 'message' : 'art')
-    const wanted = { name: name.trim(), by, rating }
+    const wanted = { name: form.name.trim(), by, rating }
     // Other live values can stand in the same cells.
     const frame = old && (!old.cells || !live && !old.item.live && draft === old.item.frame) ? null : draft ?? null
-    if (await run('Saving…', { ...old ? { op: 'edit', item: old.item.item } : { op: 'save', category }, frame, name: wanted.name, creator: wanted.by, rating, ...live },
+    if (await run('Saving…', { ...old ? { op: 'edit', item: old.item.item } : { op: 'save', category }, frame, name: wanted.name, creator: by, rating, ...live },
       inLibrary(ask, wanted, category, frame, true, live), old ? 'Library item changed.' : 'Saved to the library.')) {
       // The item has other cells now, so an earlier draft of it becomes one of its own.
-      if (old && undo?.editing === old) undo = { ...undo, editing: undefined }
-      // Only the form that was saved is closed. Another one may be open since, or on another tab.
-      if (old && editing !== old) return
+      if (old && undo?.editing === old) undo = { ...undo, editing: undefined, form: blank }
+      // Only the form that was saved is closed. Another one may have been opened there since.
+      if (old ? editing !== old : forms[origin].open !== open) return
       if (old) editing = undefined
-      if (naming && naming !== open) return
-      naming = name = ''
+      fill({ name: '', open: undefined }, origin)
       if (picked?.item === old?.item.item) picked = undefined
     }
   }
-  /** The form to save with, or none. A save on another tab emptied it, so an item that is still being changed fills it again. */
-  function form() {
-    naming = naming === tab ? '' : tab
-    if (mine && !name) ({ name, by, rating } = mine.item)
-  }
   /** Remember a draft before it is replaced. Undo swaps, so pressing it twice loses nothing. */
   function keep(of: string) {
-    undo = { tab: of, art, text, border, every, editing }
+    undo = { tab: of, art, text, border, every, editing, form: forms[of] ?? blank }
   }
   function restore() {
     const was = undo
     if (!was) return
+    const other = mine
     keep(tab)
     editing = was.editing
+    // Another item has another name. For the same one, what somebody typed there stays.
+    if (mine !== other) fill(was.form)
     if (tab === 'art') art = was.art
     else ({ text, border, every } = was)
   }
@@ -186,14 +188,12 @@
     const cells = !!frame
     const next = !cells ? tab : item?.words ? 'message' : 'art'
     if (cells) keep(next)
-    if (item) ({ name, by, rating } = item)
     if (item?.live) {
       every = item.live.every
       values = new Map([...values, ...item.live.values])
     }
-    if (!change) name = ''
     editing = item && change ? { tab: next, item, category, cells: cells && (item.words ? layoutText(item.words.text, item.words.border, values).frame : frame) } : undefined
-    naming = change ? next : ''
+    fill({ ...item && { by: item.by, rating: item.rating }, name: change ? item!.name : '', open: change ? {} : undefined }, next)
     if (!cells) return
     if (item?.words) ({ text, border } = item.words)
     else art = frame
@@ -251,20 +251,20 @@
     {#if !minutes}<p class="fail" role="status">Use 1 to 1440 minutes</p>{/if}
     {#if read.board.sleeping}<p class="warn">The board is asleep. It will not change until it wakes.</p>{/if}
     {#if read.board.manual}<p class="warn">A message sent by hand is showing. Yours keeps its start time, so it can end early.</p>{/if}
-    {#if naming === tab}
+    {#if form.open}
       <div class="choices">
         {#if mine}
           <p class="grow">Changes “{mine.item.name}” in the library</p>
-          {#if mine.cells}<button type="button" class="chip" onclick={() => { editing = undefined; name = '' }}>Save as new</button>{/if}
+          {#if mine.cells}<button type="button" class="chip" onclick={() => { editing = undefined; fill({ name: '' }) }}>Save as new</button>{/if}
         {/if}
-        <input class="grow" type="text" maxlength="100" placeholder="Name" aria-label="Name in the library" bind:value={name} />
+        <input class="grow" type="text" maxlength="100" placeholder="Name" aria-label="Name in the library" bind:value={() => form.name, name => fill({ name })} />
         <div class="choices" role="group" aria-label="Creator">
-          {#each read.creators as who (who)}<button type="button" class="chip" aria-pressed={by === who} onclick={() => by = who}>{who}</button>{/each}
+          {#each read.creators as who (who)}<button type="button" class="chip" aria-pressed={form.by === who} onclick={() => fill({ by: who })}>{who}</button>{/each}
         </div>
         <div class="choices" role="group" aria-label="Rating">
-          {#each [0, 1, 2, 3, 4, 5] as star (star)}<button type="button" class="chip" aria-pressed={rating === star} onclick={() => rating = star}>{star} ★</button>{/each}
+          {#each [0, 1, 2, 3, 4, 5] as star (star)}<button type="button" class="chip" aria-pressed={form.rating === star} onclick={() => fill({ rating: star })}>{star} ★</button>{/each}
         </div>
-        <BoardTap text={mine ? 'Change library item' : 'Save to library'} act={save} disabled={locked || !name.trim() || mine?.cells !== false && !ready} />
+        <BoardTap text={mine ? 'Change library item' : 'Save to library'} act={save} disabled={locked || !form.name.trim() || mine?.cells !== false && !ready} />
       </div>
     {/if}
     <div class="stack foot">
@@ -272,7 +272,7 @@
       <div class="choices">
         <BoardTap text="Send to board" main act={send} disabled={locked || !ready} />
         {#if tab !== 'library' && read.can('library')}
-          <button type="button" class="chip" disabled={!ready} aria-expanded={naming === tab} onclick={form}>Save…</button>
+          <button type="button" class="chip" disabled={!ready} aria-expanded={!!form.open} onclick={() => fill({ open: form.open ? undefined : {} })}>Save…</button>
         {/if}
         {#if tab === 'ai' && read.art}
           {@const { token, frame } = read.art}

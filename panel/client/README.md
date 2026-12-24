@@ -365,7 +365,8 @@ Authorized displays show tabs for Message, Artwork, AI, Library and Automations
 when the controller grants those actions. Open a copy from Library to edit a
 draft, or Edit to change the item itself. Library can be sorted and filtered by creator
 and rating, and moves an item between Messages and Artwork. Sending the draft or
-saving it is a separate step. The small
+saving it is a separate step. Message, Artwork and AI each keep a name, creator and
+rating of their own to save with, and a save that ends closes only its own form. The small
 board preview leads back to Now. Artwork supports single taps and strokes.
 
 Live value, in Message, puts a reading of the house in the text. Choose the card or

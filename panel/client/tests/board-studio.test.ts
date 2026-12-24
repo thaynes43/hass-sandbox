@@ -8,7 +8,7 @@ import { layoutText } from '../src/core/board-text.ts'
 // The Board controls as first drawn (OP1417). Every reading here is made up.
 
 const TAPS = [
-  ['BoardStudio.svelte', 'text', "''"], ['BoardStudio.svelte', 'naming', "''"], ['BoardStudio.svelte', 'name', "''"],
+  ['BoardStudio.svelte', 'text', "''"], ['BoardStudio.svelte', 'forms', '{}'],
   ['BoardStudio.svelte', 'editing', ''], ['BoardStudio.svelte', 'picked', ''], ['BoardLibrary.svelte', 'list', ''],
   ['BoardStudio.svelte', 'values', 'new Map()'], ['BoardStudio.svelte', 'every', '5'], ['BoardStudio.svelte', 'rows', ''],
 ] as const
@@ -120,29 +120,40 @@ function tapped(tab: string, given: Record<string, unknown>, patch: Record<strin
   try { return draw(tab, {}, patch) } finally { taps.boardTaps = undefined }
 }
 const saved = { item: token('e'), name: 'Kite', by: 'Ada', rating: 4, note: 'Ada · 2 days ago · 4 ★', frame: FRAME, words: { text: 'MADE UP', border: '' }, live: null }
+// The form that is open on a tab, and what is in it.
+const form = (tab: string, name = '') => ({ forms: { [tab]: { name, by: 'Guest', rating: 3, open: {} } } })
 const words = (html: string) => html.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
 
 test('a new item is saved with its name, creator and rating', () => {
-  const html = tapped('message', { text: 'made up', naming: 'message' })
+  const html = tapped('message', { text: 'made up', ...form('message') })
   assert.match(button(html, 'Guest') ?? '', /aria-pressed="true"/)
   assert.match(button(html, 'Ada') ?? '', /aria-pressed="false"/)
   assert.match(button(html, '3 ★') ?? '', /aria-pressed="true"/)
   assert.match(button(html, 'Save to library') ?? '', / disabled/)
-  assert.doesNotMatch(button(tapped('message', { text: 'made up', naming: 'message', name: 'Kite' }), 'Save to library') ?? 'disabled', /disabled/)
+  assert.doesNotMatch(button(tapped('message', { text: 'made up', ...form('message', 'Kite') }), 'Save to library') ?? 'disabled', /disabled/)
   assert.doesNotMatch(html, /Change library item|Save as new/)
+})
+
+test('a name that was typed for a drawing is not in the form of a message', () => {
+  const field = (html: string) => /<input[^>]*aria-label="Name in the library"[^>]*>/.exec(html)?.[0]
+  const editing = { tab: 'message', item: saved, category: 'message', cells: FRAME }
+  const forms = { ...form('art', 'Boat').forms, ...form('message', 'Kite').forms }
+  assert.match(field(tapped('message', { text: 'made up', forms, editing })) ?? '', /value="Kite"/)
+  assert.match(field(tapped('art', { forms, editing })) ?? '', /value="Boat"/)
+  assert.equal(field(tapped('message', { text: 'made up', ...form('art', 'Boat'), editing })), undefined, 'and does not open it')
 })
 
 test('a saved item that is being changed is named, and can become a new one instead', () => {
   const editing = { tab: 'message', item: saved, category: 'message', cells: FRAME }
-  const html = tapped('message', { text: 'made up', naming: 'message', name: 'Kite', editing })
+  const html = tapped('message', { text: 'made up', ...form('message', 'Kite'), editing })
   assert.match(words(html), /Changes “Kite” in the library Save as new/)
   assert.doesNotMatch(button(html, 'Change library item') ?? 'disabled', /disabled/)
   // Without anything to draw there is nothing to save, and another tab still makes something new.
-  assert.match(button(tapped('message', { naming: 'message', name: 'Kite', editing }), 'Change library item') ?? '', / disabled/)
-  assert.ok(button(tapped('art', { naming: 'art', name: 'Kite', editing }), 'Save to library'))
+  assert.match(button(tapped('message', { ...form('message', 'Kite'), editing }), 'Change library item') ?? '', / disabled/)
+  assert.ok(button(tapped('art', { ...form('art', 'Kite'), editing }), 'Save to library'))
   // Of an item that cannot be drawn only the name, creator and rating change, where it was chosen.
   const live = { ...saved, frame: null }
-  const kept = tapped('library', { naming: 'library', name: 'Kite', picked: live, editing: { tab: 'library', item: live, category: 'message', cells: false } })
+  const kept = tapped('library', { ...form('library', 'Kite'), picked: live, editing: { tab: 'library', item: live, category: 'message', cells: false } })
   assert.doesNotMatch(button(kept, 'Change library item') ?? 'disabled', /disabled/)
   assert.doesNotMatch(kept, /Save as new/)
 })
