@@ -499,6 +499,7 @@ test('the sheet of a thermostat reads what it measures and one target or a pair,
   assert.equal(says('heat', { current_temperature: 67.44, temperature: 70, hvac_action: 'heating', current_humidity: 45.4 }),
     'Now 67.4° Heating 70° Target temperature · Heat Humidity 45%')
   assert.equal(says('heat_cool', { current_temperature: 70, target_temp_low: 66, target_temp_high: 72.5 }), 'Now 70° Heat cool 66° – 72.5° Target range · Heat cool')
+  assert.equal(says('auto', { current_temperature: 20, target_temp_low: 19, target_temp_high: 22.5, unit_of_measurement: '°C' }), 'Now 20°C Auto 19°C – 22.5°C Target range · Auto')
   assert.equal(says('heat', { target_temp_low: 66, target_temp_high: 72.5 }), 'Now Not reported Heat Not reported Target temperature · Heat')
   assert.equal(says('unavailable', { current_temperature: 70, temperature: 68, current_humidity: 45 }), 'Now Not reported Unavailable Not reported Target temperature · Unavailable')
 })
