@@ -193,16 +193,26 @@ test('a view keeps what a mounted page needs of its templates and nodes', () => 
     'const a = $.from_html(`<p class="</b>">a\\`</i><b> `), b = $.from_html(`<!> <br/>`, 1), c = $.from_html(`</p>` + rest)')
   assert.equal(mountOnly('$.sibling($.child(p, true), 2, true); $.only_child(q, true); $.only_child(q); $.first_child(f, true); $.child(p, more); child(p, true)'),
     '$.sibling($.child(p), 2); $.child(q); $.child(q); $.first_child(f); $.child(p, more); child(p, true)')
-  // Every view, with nothing but these two gone.
+  // The list of slots goes, wherever it stands. What a view passes stays, a snippet of that name in a text too.
+  assert.equal(mountOnly('Card(a, { title, children: ($$anchor) => b(), $$slots: { default: true } }); Row(a, { row, $$slots: { row: true }, $$legacy: true }); c("$$slots: {}")'),
+    'Card(a, { title, children: ($$anchor) => b() }); Row(a, { row, $$legacy: true }); c("$$slots: {}")')
+  for (const reads of ['<slot />', '{#if $$slots.head}<b></b>{/if}']) {
+    const { code } = compile(reads, { filename: 'Old.svelte', generate: 'client' }).js
+    assert.throws(() => mountOnly(code), /Pass a snippet instead/, reads)
+  }
+  // Every view, with nothing but these three gone.
   const root = join(import.meta.dirname, '..', 'src')
   let ends = 0
+  let lists = 0
   for (const file of readdirSync(root, { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.svelte'))) {
     const { code } = compile(readFileSync(join(root, file), 'utf8'), { filename: file, generate: 'client' }).js
     const plain = (text: string) => text.replace(/(?:<\/[\w-]+>)+`(?=[,)])/g, () => { ends += 1; return '`' })
       .replaceAll('$.only_child(', '$.child(').replace(/(\$\.(?:child|first_child|sibling)\((?:[^()]|\([^()]*\))*), true\)/g, '$1)')
+      .replace(/,\s*\$\$slots: \{[^{}]*\}/g, () => { lists += 1; return '' })
     assert.equal(plain(mountOnly(code)), plain(code), file)
   }
   assert.ok(ends > 300)
+  assert.ok(lists > 0)
 })
 
 test('one list names every event that a view hears at the root', () => {
