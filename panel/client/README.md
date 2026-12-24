@@ -801,9 +801,9 @@ sheet stays away. "Try again" asks for the new page at once, whatever the count 
 A rollout can take the file and the link at the same time. The message then stays
 until the new page comes, also on Garage, whose sheet with content closes with
 its session. The kept sheet opens with the first live session, once.
-Another reload before that keeps it. Another view or a refused session ends the
-wait. A garage file that comes only after a new session closes the sheet, so an
-old camera never stands beside new door keys.
+Another reload before that keeps it. Another sheet, another view or a refused
+session ends the wait. A garage file that comes only after a new
+session closes the sheet, so an old camera never stands beside new door keys.
 
 A page that a reload opened carries the target and the count in its address. When
 the next reload would have the same address, the page is loaded again in place:

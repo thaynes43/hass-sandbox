@@ -118,8 +118,9 @@ test('a sheet from before a reload opens once, with the first live session', asy
     kept.clear()
   }
 
-  // Another view and a refusal each end the wait.
+  // Another sheet, another view and a refusal each end the wait.
   for (const end of [
+    (now: Awaited<ReturnType<typeof page>>) => now.detail.set({ title: 'Lunch', group: 'lunch' }),
     (now: Awaited<ReturnType<typeof page>>) => now.dismissLayers(),
     (now: Awaited<ReturnType<typeof page>>) => now.set({ ...down, denied: true }),
   ]) {
