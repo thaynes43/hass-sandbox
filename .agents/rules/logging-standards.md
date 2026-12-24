@@ -112,9 +112,10 @@ self.log(
 
 The `decode_grid()` function converts the 6x22 integer grid to a human-readable 6-line string representation. This is the canonical way to log frame content — it's compact (6 lines) and immediately tells you what the board shows.
 
-Board write failures must be logged at `ERROR`:
+Board write failures must be logged at `WARNING`, once for an outage. The controller tries again by itself, and the tries
+that fail in between are `DEBUG`:
 ```python
-self.log(f"Board write failed: {exc!r}", level="ERROR")
+self.log(f"Board write failed (source={source!r}): {reason}", level="WARNING" if first else "DEBUG")
 ```
 
 ### 5. Provider / API Calls

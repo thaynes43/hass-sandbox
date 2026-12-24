@@ -251,6 +251,19 @@ Daily timer fires at configured times (default 07:30, 15:00)
 
 During the configured sleep window (default 01:00-07:00), board writes are suppressed. The queue continues to tick and manage state, but `_write_to_board()` returns early. On wake, the controller reconciles by writing the currently displayed frame (if any) back to the physical board.
 
+### When the board does not answer
+
+A write that fails is tried again with the ticks, after 5, 15, 30 and 60 seconds and then every 5 minutes
+(`RETRY_S` in `board_io.py`). What is written is always the frame that is displayed at that moment, a live frame with
+the values of that moment. It ends when a write works, when the time of the frame is over, or when the sleep window
+begins, because waking up writes the displayed frame anyway. Another frame writes itself at once and begins with the
+shortest distance. A board that was cleared while it could not be reached is cleared when it is back.
+
+Writes go one after the other, so a slow one cannot put an older frame over a newer one, and each gives up after 20
+seconds. The log has one `WARNING` at the first failure (`Board write failed … It is tried again while it should hang
+there.`) and says in the line of the write that worked how long it lasted. The tries between are `DEBUG`. The status
+sensor has `last_write_ok`, and is published anew when that changes.
+
 ## Architecture
 
 ### Card → Controller
@@ -293,7 +306,7 @@ VestaboardControllerApp
 ```
 run_every(tick_interval_s)
   → FrameQueue.tick()
-  → VestaboardClient.write_frame()  [if a frame is promoted]
+  → VestaboardClient.write_frame()  [if a frame is promoted, or the last write failed and its next try is due]
   → VestaboardControllerApp._publish_status()
   → sensor.vestaboard_controller_status
 ```

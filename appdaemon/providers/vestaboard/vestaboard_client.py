@@ -17,6 +17,8 @@ logger = logging.getLogger(__name__)
 
 _LOCAL_API_PORT = 7000
 _MESSAGE_PATH = "/local-api/message"
+# The board answers at once or not at all. Without a limit a write would wait for five minutes.
+_TIMEOUT = aiohttp.ClientTimeout(total=20)
 
 
 class VestaboardClient:
@@ -32,6 +34,8 @@ class VestaboardClient:
         self._api_key = api_key
         self._owns_session = session is None
         self._session = session
+        #: Why the last ``write_frame`` returned False.
+        self.last_error = ""
 
     # ------------------------------------------------------------------
     # Async context manager
@@ -39,7 +43,7 @@ class VestaboardClient:
 
     async def __aenter__(self) -> "VestaboardClient":
         if self._session is None:
-            self._session = aiohttp.ClientSession()
+            self._session = aiohttp.ClientSession(timeout=_TIMEOUT)
             self._owns_session = True
         return self
 
@@ -85,7 +89,8 @@ class VestaboardClient:
         -------
         bool
             ``True`` if the board accepted the frame (2xx response),
-            ``False`` on any error.
+            ``False`` on any error. ``last_error`` then says why. The caller logs it, because only
+            the caller knows whether that is news.
         """
         url = f"{self._base_url}{_MESSAGE_PATH}"
         logger.debug("write_frame POST %s", url)
@@ -94,10 +99,11 @@ class VestaboardClient:
                 url, json=characters, headers=self._headers()
             ) as resp:
                 logger.debug("write_frame -> %d", resp.status)
-                return resp.status < 300
+                self.last_error = "" if resp.status < 300 else f"HTTP {resp.status}"
         except Exception as exc:  # noqa: BLE001
-            logger.error("write_frame failed: %s", exc)
-            return False
+            logger.debug("write_frame failed: %r", exc)
+            self.last_error = str(exc) or repr(exc)
+        return not self.last_error
 
     async def read_current(self) -> list[list[int]] | None:
         """GET the current character grid from the board.

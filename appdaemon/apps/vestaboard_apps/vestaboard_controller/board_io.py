@@ -1,9 +1,13 @@
-"""Board I/O — sleep window logic and write-success tracking."""
+"""Board I/O — sleep window logic, write-success tracking and when a failed write is tried again."""
 
 from __future__ import annotations
 
 from datetime import datetime as dt, time as dtime
 from typing import Callable
+
+
+# Seconds from a failed write to the next one. The last distance stays.
+RETRY_S = (5, 15, 30, 60, 300)
 
 
 class BoardIO:
@@ -25,6 +29,46 @@ class BoardIO:
         self._sleep_end = sleep_end
         self._log = log_fn
         self.last_write_ok: bool | None = None
+        # An outage lasts from the first write that failed to the next one that works, whatever was to be written.
+        self._failed_since: float | None = None
+        self._failed = 0
+        # What waits to be written again, how often it was tried, and when its turn is.
+        self.waits_for: str | None = None
+        self._tries = 0
+        self._again_at: float | None = None
+
+    # ------------------------------------------------------------------
+    # Failed writes
+    # ------------------------------------------------------------------
+
+    def write_worked(self, now: float) -> str:
+        """Note a write that the board took. Returns what it has to say about the outage it ends, or ""."""
+        since, failed = self._failed_since, self._failed
+        self.last_write_ok, self._failed_since, self._failed = True, None, 0
+        self.stop_retry()
+        return "" if since is None else f" after {failed} failed in {round(now - since)} s"
+
+    def write_failed(self, what: str | None, now: float) -> bool:
+        """Note a write that did not reach the board. ``what`` is the frame that is wanted there now.
+
+        Returns whether it is the first of an outage. The distance to the next try grows, and begins anew with
+        another frame.
+        """
+        first = self._failed_since is None
+        if first:
+            self._failed_since = now
+        self._failed += 1
+        self.last_write_ok = False
+        self._tries = self._tries + 1 if what == self.waits_for else 0
+        self.waits_for = what
+        self._again_at = None if what is None else now + RETRY_S[min(self._tries, len(RETRY_S) - 1)]
+        return first
+
+    def retry_due(self, now: float) -> bool:
+        return self._again_at is not None and now >= self._again_at
+
+    def stop_retry(self) -> None:
+        self.waits_for, self._tries, self._again_at = None, 0, None
 
     # ------------------------------------------------------------------
     # Sleep window

@@ -9,7 +9,7 @@ Shared library for communicating with the Vestaboard local API and encoding/deco
 Async HTTP client for the Vestaboard local API. Supports writing frames and reading the current board state.
 
 - `VestaboardClient(ip, api_key)` — async context manager
-- `write_frame(characters)` — write a 6x22 grid to the board
+- `write_frame(characters)` — write a 6x22 grid to the board. False when it did not take it: `last_error` says why, and the caller logs it
 - `read_current()` — read the currently displayed grid
 
 ### `character_encoding.py`
