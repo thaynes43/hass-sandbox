@@ -319,7 +319,8 @@
     const { idea } = ai!
     void run('Saving…', { op: 'keep', kind: of, idea, on, auto }, next => keptIdea(next, of, idea)?.[1] === (on ? auto : undefined), '')
   }
-  // A few colors run over the board while AI is at work, three flaps a second.
+  // A few colors run over the board while AI is at work, three flaps a second. Stop comes up where Another one was, so it
+  // counts only from the first second on: a slow second tap would end what the first one asked for.
   const RUN = 'gfedcba'.padEnd(BLANK.length)
   let at = $state.raw(0)
   const works = $derived(ai && !made && ai.id)
@@ -451,7 +452,7 @@
     {/if}
     <div class="choices foot">
       <button type="button" class="chip" aria-expanded={fold === 'time'} aria-label="Time on the board: {lasts(minutes)}" onclick={() => fold = fold === 'time' ? '' : 'time'}><Icon name="timers" />{lasts(minutes)}{stay && !saved ? ' +' : ''}</button>
-      {#if works}<BoardTap text="Stop" act={stop} />
+      {#if works}<BoardTap text="Stop" act={stop} disabled={!at} />
       {:else if made && !made.over}<BoardTap text={made.why ? 'Try again' : 'Another one'} disabled={locked} act={() => make(ai!.idea)} />{/if}
       {#if made?.frame}<button type="button" class="chip" aria-pressed={!!idea} disabled={locked} onclick={() => keepIdea(!idea, false)}><Icon name="heart" />{idea ? 'Idea saved' : 'Save idea'}</button>{/if}
       <BoardTap text="Send to board" main act={send} disabled={locked || !ready} />

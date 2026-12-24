@@ -11,7 +11,7 @@ const TAPS = [
   ['BoardStudio.svelte', 'text', "''"], ['BoardStudio.svelte', 'forms', '{}'],
   ['BoardStudio.svelte', 'art', 'BLANK'], ['BoardStudio.svelte', 'picked', ''], ['BoardLibrary.svelte', 'list', ''],
   ['BoardStudio.svelte', 'chosen', "''"], ['BoardStudio.svelte', 'subject', "''"], ['BoardStudio.svelte', 'fold', "''"], ['BoardStudio.svelte', 'sample', "''"],
-  ['BoardStudio.svelte', 'list', 'had'], ['BoardStudio.svelte', 'values', 'new Map()'], ['BoardStudio.svelte', 'every', '5'], ['BoardStudio.svelte', 'rows', ''],
+  ['BoardStudio.svelte', 'list', 'had'], ['BoardStudio.svelte', 'values', 'new Map()'], ['BoardStudio.svelte', 'every', '5'], ['BoardStudio.svelte', 'rows', ''], ['BoardStudio.svelte', 'at', '0'],
 ] as const
 // The icons ask the page for its address.
 Object.assign(globalThis, { document: { baseURI: 'https://panel.example/', getElementById: () => null, body: { classList: { toggle() {} } } } })
@@ -103,7 +103,9 @@ test('while AI works the screen says so, for how long, and how to stop it, and t
     const html = asked(tab, {}, {}, { list: LIST })
     assert.match(words(html), new RegExp(doing))
     assert.match(words(html), /About 10 seconds\. You can do something else meanwhile\./)
-    assert.doesNotMatch(button(html, '>Stop<') ?? 'disabled', /disabled/)
+    // It comes up where the key was that asked, so a slow second tap must not end that at once.
+    assert.match(button(html, '>Stop<') ?? '', / disabled/)
+    assert.doesNotMatch(button(asked(tab, {}, {}, { list: LIST, at: 1 }), '>Stop<') ?? 'disabled', /disabled/)
     assert.doesNotMatch(html, /Another one|Save idea|Not on the board yet|On the board now/)
     for (const name of tab === 'pic' ? ['Duck', 'AI surprise'] : ['Good night', 'A joke']) assert.doesNotMatch(button(html, name) ?? 'disabled', /disabled/, name)
   }
@@ -121,7 +123,8 @@ test('while AI makes another one the first one stays, and cannot be sent by mist
     assert.equal(shown(html), BOAT, tab)
     assert.match(words(html), new RegExp(`${doing} About 10 seconds`))
     assert.doesNotMatch(html, /class="say"|do something else|Not on the board yet|On the board now|Another one|Save idea/)
-    assert.doesNotMatch(button(html, '>Stop<') ?? 'disabled', /disabled/)
+    assert.match(button(html, '>Stop<') ?? '', / disabled/)
+    assert.doesNotMatch(button(asked(tab, { old: { frame: BOAT } }, {}, { at: 1 }), '>Stop<') ?? 'disabled', /disabled/)
     assert.match(button(html, 'Send to board') ?? '', / disabled/, 'the next one could come under the finger')
   }
   // It did not come: the first one is as it was, the reason beside it, with no key for another where that would end the same way.
