@@ -200,7 +200,7 @@ test('Close lies above the month row it shares, so a tap reaches it', () => {
 test('the week lists seven days, and each event is a button while other readings are not', async () => {
   const html = await draw(WEEK)
   assert.equal(days(html).length, 7)
-  assert.doesNotMatch(html, /agenda-month/)
+  assert.equal(off(html, 'agenda-month'), true, 'without a link Month is off and keeps its place')
   assert.equal([...html.matchAll(/data-testid="agenda-pick-/g)].length, 7)
   for (const id of ['detail-one', 'detail-two', 'agenda-repeat-two']) assert.match(tag(html, id), /^<button/, id)
   for (const id of ['detail-gone', 'detail-more']) assert.match(tag(html, id), /^<div/, id)

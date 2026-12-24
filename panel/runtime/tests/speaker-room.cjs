@@ -1,6 +1,7 @@
 // A speaker in its room, through the real gateway: how far its track is, moving within it, and playing together.
 // A made-up kitchen and study, and the page's real clock.
 const assert = require('node:assert/strict')
+const { swipeUp } = require('./home-card-controls.cjs')
 const { legible } = require('./legible.cjs')
 
 const ROOM = 'rooms/kitchen-dining'
@@ -109,17 +110,8 @@ async function speakerRoom(wall, spectator, media, send) {
     while (el.scrollHeight <= el.clientHeight + 1 || !/auto|scroll/.test(getComputedStyle(el).overflowY)) el = el.parentElement
     return el
   })
-  const swipe = (type, up) => hand.send('Input.dispatchTouchEvent', {
-    type, touchPoints: up === undefined ? [] : [{ id: 1, x: box.x + box.width * .6, y: box.y + box.height / 2 - up }],
-  })
-  await swipe('touchStart', 0)
-  // It stands still for a moment before it lifts: a sheet that glides on takes the next touch only to stop.
-  for (const up of [15, 30, 45, 60, 75, 90, 105, 120, ...Array(8).fill(120)]) {
-    await swipe('touchMove', up)
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)))
-  }
+  await swipeUp(wall, track, .6)
   await page.waitForFunction(el => el.scrollTop > 40, scroller)
-  await swipe('touchEnd')
   await scroller.evaluate(el => { el.scrollTop = 0 })
   await settled()
   assert.equal(await note.innerText(), '')
@@ -190,12 +182,17 @@ async function speakerRoom(wall, spectator, media, send) {
   const rest = await places()
   for (const [service, target, data, on] of [['join', 'kitchen', { group_members: ['media_player.study'] }, true], ['unjoin', 'study', {}, false]]) {
     const before = (await calls()).length
+    const heard = page.waitForResponse(answer => answer.url().endsWith('/assets/card-actions') && answer.request().postDataJSON().body.op === 'key_group')
     await group.tap()
     assert.deepEqual((await next(before)).slice(before), [[service, target, data]], 'one tap, one command')
+    await heard
+    // Tapped again before the speaker says so: it is the same wish.
+    await group.tap()
     assert.equal(await group.getAttribute('aria-pressed'), String(!on), 'only the speaker itself says that it is so')
     await send('controls confirm')
     await own.sheet.locator(`.keys button[aria-pressed="${on}"][aria-busy="false"]`).filter({ hasText: 'Study' }).waitFor()
     assert.deepEqual(await places(), rest, 'no key moves')
+    assert.equal((await calls()).length, before + 1, 'a second tap sends nothing')
   }
   assert.equal(await other.sheet.getByRole('group', { name: /^Group of / }).count(), 0)
   // All that time it stood still: a paused track does not run on, on neither display.

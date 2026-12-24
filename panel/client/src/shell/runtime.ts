@@ -298,11 +298,9 @@ function arranging(act: (how: typeof import('./arrange.ts')) => void): void {
 
 export function toggleArrange(): void {
   detail.set(null)
+  ending() // Reset comes up right under the finger, and with Done Theme comes back there
   // Done works at once, also while the file is on its way. A tap that still waits for it then moves nothing.
-  if (arrange.get().on) {
-    ending() // Theme comes back right under the finger
-    return arrange.set(STILL)
-  }
+  if (arrange.get().on) return arrange.set(STILL)
   arrange.set({ ...STILL, on: true })
   arranging(() => {})
 }

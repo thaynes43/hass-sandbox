@@ -1002,6 +1002,8 @@ async def _handle(
             if (deletion := sent.get(tap)) and deletion.rest and deletion.arrived(before):
                 # The display lost its link while the event was being deleted, and asks once more.
                 return {"confirmed": True, "text": "Deleted." + await deletion.rest(ctx, started)}
+            if op == "delete":  # Perhaps by the same person's first tap. So nothing here says "not deleted".
+                raise _Told("This event is already gone, or it has changed in the meantime. Go back and look at it again.", "conflict")
             raise ValueError("conflict")
         chosen = matches[0]
         if _features(ctx, target) != features:

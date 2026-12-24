@@ -8,6 +8,7 @@ const { createInterface } = require('node:readline')
 const { setTimeout: delay } = require('node:timers/promises')
 const { chromium } = require('playwright')
 const { chime, flickCloses, flickKeeps, homeCards, musicRoot, speaker } = require('./home-card-controls.cjs')
+const { tapsInRoom, tapsOnHome } = require('./double-tap.cjs')
 const { garageStop } = require('./garage-stop.cjs')
 const { linkLost, telling } = require('./link-lost.cjs')
 const { lockRetry } = require('./lock-retry.cjs')
@@ -81,7 +82,7 @@ function trace(page, origin, musicFixture) {
       assert.deepEqual(errors, [])
       assert.deepEqual(sockets, Array(cuts + 1).fill(origin.replace('https:', 'wss:') + '/ws'))
       assert.deepEqual(requests.filter(url => !url.startsWith(origin + '/') && !url.startsWith('blob:' + origin + '/')),
-        musicFixture ? [musicRoot] : [], 'only the wall may request the single intercepted music frame')
+        musicFixture ? [musicRoot, musicRoot] : [], 'only the wall may request the intercepted music frame, once for each launch')
       assert.ok(frames.every(frame => !/light\.fixture_|light\.downstairs_|fan\.fixture_|media_player\.kitchen|synthetic-controls-|access_token/.test(JSON.stringify(frame.message))), 'HA target and contexts stay server-side')
     },
   }
@@ -1052,6 +1053,14 @@ async function cards(browser, { origin, controls: { wallAgent, spectatorAgent, m
   for (const { observed } of [wall, spectator]) assert.deepEqual(observed.diagnostics().errors, [])
 }
 
+/** Two quick taps where a long list opens or closes, at one size of display. */
+const taps = (size, where) => async (browser, { origin, controls: { wallAgent, media } }, send) => {
+  const wall = await display(browser, origin, wallAgent)
+  await wall.page.setViewportSize(size)
+  await (where === 'home' ? tapsOnHome(wall) : tapsInRoom(wall, media, send))
+  assert.deepEqual(wall.observed.diagnostics().errors, [])
+}
+
 /** Runs one part against a server and a browser of its own. */
 async function serve(part, env = {}) {
   const proc = spawn(process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python', ['panel/runtime/tests/browser_server.py'], {
@@ -1091,7 +1100,7 @@ async function serve(part, env = {}) {
   }
 }
 
-const beside = parts => () => Promise.allSettled(parts.map(part => serve(part))).then(ended => {
+const beside = (parts, env) => () => Promise.allSettled(parts.map(part => serve(part, env))).then(ended => {
   const failed = ended.filter(part => part.status === 'rejected').map(part => part.reason)
   if (failed.length) throw failed.length > 1 ? new AggregateError(failed, 'more than one part failed') : failed[0]
 })
@@ -1100,8 +1109,9 @@ const beside = parts => () => Promise.allSettled(parts.map(part => serve(part)))
 const PARTS = {
   rooms: beside([check, keys(true), keys(false), stalled]),
   home: beside([home]),
-  // The gateway names a chime, and a speaker in its room, only with the Home card actions, which the other parts leave off.
+  // The gateway names a chime, and a speaker in its room, only with the Home card actions, which `rooms` and `home` leave off.
   cards: () => serve(cards, { PANEL_CARD_ACTIONS: '1' }),
+  taps: beside(['room', 'home'].flatMap(where => [[1280, 720], [1920, 1080]].map(([width, height]) => taps({ width, height }, where))), { PANEL_CARD_ACTIONS: '1' }),
 }
 
 /** Without a name: all of CI's parts in turn. `door` runs the keys of `rooms` alone, and `stall` its commands that come late. */

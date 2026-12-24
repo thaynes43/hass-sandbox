@@ -794,12 +794,14 @@ test('solid faults are one rule in each faulted tile, and every word on such a t
     assert.doesNotMatch(block, /var\(--(ink|muted)\)/, file)
   }
   assert.equal(palettes.get('christmas')?.own.faults, 'solid')
-  // A failed card on Home writes every word in on-error, also on an accent place, whose rule it follows and matches.
+  // A failed card on Home writes every word in on-error in every theme, also on an accent place, whose rule it
+  // follows and matches. A jammed lock's names were 3.5 to 4.1:1 in ha and noctis by night without it.
   const glance = readFileSync(join(src, 'styles', 'glance.css'), 'utf8')
-  const failed = glance.indexOf("@container style(--faults: solid) {\n  .home .place > .group.fail[data-slot] { --muted: var(--on-error); --primary: var(--on-error); color: var(--on-error); }\n}")
+  // A tag on it ("Picked") writes on-primary on primary, so the two swap: error on on-error, which the loop below holds.
+  // Picked on a jammed lock was white on cream in Christmas and Princess by day (1.09:1).
+  const failed = glance.indexOf("\n.home .place > .group.fail[data-slot] { --muted: var(--on-error); --primary: var(--on-error); --on-primary: var(--error); color: var(--on-error); }\n")
   assert.ok(failed > glance.indexOf('@container style(--islands: on)'), 'after the accent places')
   for (const [id, { color }] of palettes) {
-    if (palettes.get(id)?.own.faults !== 'solid') continue
     for (const scheme of SCHEMES) assert.ok(contrast(color('on-error', scheme), color('error', scheme)) >= 4.5, `${id} ${scheme}`)
   }
 })
@@ -1096,4 +1098,15 @@ test('a dress draws only small inline pictures, and never on a photo, a camera p
     if (!rule.selector.includes('.group') || !rule.some((node) => node.type === 'decl' && node.prop.startsWith('background'))) return
     assert.ok(rule.selector.includes('.tint, .warn, .fail)'), rule.selector)
   })
+})
+
+test("Princess's drawings in the calendar and movies headings stay off places whose words fill that heading", () => {
+  // On a half-width place the rainbow lay on "Calendar" and the sparkles on a film's title; a short place writes
+  // the film's title, of any length, where the sparkles are (lab, 24 Dec, both sizes).
+  const princess = readFileSync(join(src, 'styles', 'princess.css'), 'utf8')
+  const charms = [...princess.matchAll(/^(.*) \{\n {2}--charm:/gm)].map(([, selector]) => selector)
+  assert.deepEqual(charms, [
+    "[data-palette='princess'] .home .place:not([data-fit='half']) > .group[data-slot='home.calendar']",
+    "[data-palette='princess'] .home .place:not([data-fit='half'], [data-fit='compact']) > .group[data-slot='home.movies']",
+  ])
 })

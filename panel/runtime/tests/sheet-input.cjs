@@ -41,7 +41,7 @@ const answers = {
     ? { key: film.key, facts: { summary: 'A test screening.' }, showtimes: { note: '', days: [{ date: day(1), theaters: [{ name: 'Local cinema', times: ['6:15 PM'] }] }] } }
     : { titles: [film], hidden: [{ ...film, key: hex('f'), title: 'The Jetty', liked: false }], updated: null, actions: ['detail', 'like', 'dismiss', 'restore', 'refresh'] },
   calendar: ({ view = 'month' } = {}) => calendarPage({
-    view, ...(view === 'week' ? { start: day(-weekday), end: day(7 - weekday), hours: hours(8, 21), label: 'This week' }
+    view, ...(view === 'week' ? { start: day(-weekday), end: day(7 - weekday), hours: hours(5, 24), label: 'This week' }
       : { start: `${day(0).slice(0, 8)}01`, end: day(31).slice(0, 8) + '01' }), today: day(0), fresh: day(0), into: [['family', 'Family'], ['tub', 'Hot tub']],
     scopes: [['one', 'Only this one', 'Deletes this date only.', 'Delete this one', 'Changes this date only.'], ['future', 'This and later', 'Deletes the rest.', 'Delete this and later', 'Changes the rest.']],
     repeats: [['', 'Never'], ['WEEKLY', 'Weekly', 'weeks']], weekdays: ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'].map(name => [name, name]), ends: [['', 'Never'], ['until', 'On a date'], ['count', 'After']],
@@ -163,7 +163,7 @@ async function gesture(page, name, { x, y, kind }) {
  * What a touch began on can leave the page before the finger does. The sheet still knows how the touch ended: the next
  * tap works at once, and a pull neither stays halfway nor is forgotten. The touches are real ones.
  */
-async function leftUnderTheFinger(page, id, button) {
+async function leftUnderTheFinger(page, id, button, open) {
   const cdp = await page.context().newCDPSession(page)
   const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x === undefined ? [] : [{ x, y }] })
   const move = async (x, y, dx, dy) => { for (let part = 1; part <= 8; part += 1) await touch('touchMove', x + dx * part / 8, y + dy * part / 8) }
@@ -181,8 +181,6 @@ async function leftUnderTheFinger(page, id, button) {
     let at = await press()
     // The last day of a month has no next one here.
     await move(...at, await button('Next day').isEnabled() ? -260 : 260, 0)
-    // The finger rests before it lifts. Chromium takes a quick one for a fling, and the next tap for the end of that.
-    await page.waitForTimeout(150)
     await touch('touchEnd')
     await card.waitFor({ state: 'detached' })
     await back.tap()
@@ -204,6 +202,19 @@ async function leftUnderTheFinger(page, id, button) {
     await move(at[0], at[1] + 60, 0, 200)
     await touch('touchEnd')
     await id('detail').waitFor({ state: 'detached' })
+
+    // A swipe is held back from the browser, so that no fling takes the next tap. A finger that goes up still scrolls
+    // the hours, which are more than fit at this size.
+    await page.setViewportSize({ width: 1280, height: 720 })
+    await open()
+    await button('Week').tap()
+    const hours = page.locator('.week')
+    await hours.waitFor()
+    const { x, y, width, height } = await hours.boundingBox(), from = await hours.evaluate(week => week.scrollTop)
+    await touch('touchStart', x + width / 2, y + height * .8)
+    await move(x + width / 2, y + height * .8, 30, -height * .5)
+    await touch('touchEnd')
+    await page.waitForFunction(from => document.querySelector('.week').scrollTop > from + 60, from)
   } finally {
     await cdp.detach()
   }
@@ -307,7 +318,9 @@ async function run(chosen) {
         ['repeat', async () => { for (const name of ['This and later', 'On a date']) await button(name).tap() }],
         ['copy', async () => { await button('Cancel').tap(); await button('Copy…').tap() }], ['delete', async () => { await button('Cancel').tap(); await button('Delete…').tap() }],
         ['add', async () => {
-          for (const name of ['Cancel', 'Back to dates', '+ Add event', 'Hot tub', 'Weekly', 'All day on']) await button(name).tap()
+          await button('Cancel').tap()
+          await page.waitForTimeout(400) // the next key comes up in its place
+          for (const name of ['Back to dates', '+ Add event', 'Hot tub', 'Weekly', 'All day on']) await button(name).tap()
           await id('calendar-editor').getByLabel('Title').fill('Concert')
         }]],
       ['music'], ['movies', ['title', () => id('movie-shelf-in_theaters').getByText('Paper Birds', { exact: true }).tap()]],
@@ -368,14 +381,58 @@ async function run(chosen) {
           await fresh()
           await press(id(`nav-${room}`))
           await id('room-scroll').waitFor()
-          if (device) await press(id(`entry-${device}`))
+          if (device) {
+            // The room takes no press for a moment from when it is there, which on a slow machine is long after the tap.
+            await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+            await press(id(`entry-${device}`))
+            await id('device-detail').waitFor().catch(async cause => {
+              throw new Error(`${room}: ${device} stayed closed after two taps. They landed on: ${await page.evaluate(() => window.__chosen.report())}`, { cause })
+            })
+          }
           await exercise(`${room} ${device && await id('device-detail').getAttribute('data-kind')}`.trim(), device ? '[data-testid="detail"]' : 'body')
         }
       }
       // Where the first tap ends something, another key comes back under the finger.
       await fresh()
-      await id('arrange').tap()
+      // Reset comes up at the place of Arrange, and Theme comes back at the place of Done.
       await again.leave(id('arrange'))
+      await again.leave(id('arrange'))
+      await fresh()
+      await press(id('group-notifications'))
+      await again.leave(id('notice-hold'))
+      if (await id('notice-live').count()) await again.leave(id('notice-live')) // without it, the line above has failed
+      // The row goes on, and its neighbor comes under the finger with the same key.
+      await fresh()
+      await press(id('nav-primary'))
+      await id('room-arrange').tap()
+      const down = id('room-edit').getByRole('button', { name: /^Move .* down$/, disabled: false }).nth(1)
+      const moved = (await down.getAttribute('aria-label')).replace(/^Move (.*) down$/, '$1 moved down.')
+      await press(down)
+      assert.equal(await id('room-edit').getByRole('status').innerText(), moved, 'two taps on a row move that row only')
+      // How much of a series goes is chosen where Delete… was.
+      await fresh()
+      await press(id('calendar-open'))
+      await id(`calendar-day-${day(0)}`).tap()
+      await id('calendar-list').getByRole('button', { name: 'Family picnic' }).tap()
+      await again.leave(button('Delete…'))
+      // The first change in the photo settings brings a row with Save, which may come under the finger.
+      await fresh()
+      await press(id('group-photos'))
+      await page.locator('[data-testid^="photo-edit-"]').first().tap()
+      const saved = sent
+      await press(button('Pause filter'))
+      await button('Save changes').waitFor()
+      assert.deepEqual([sent - saved, await button('Resume filter').count()], [0, 1], 'the second tap after the first change does nothing')
+      // A key that asks first does not take the second tap of a double tap for the answer. The timers: home-card-controls.cjs.
+      await fresh()
+      await press(id('group-board'))
+      await id('board-tabs').getByRole('button', { name: 'Automations' }).tap()
+      const before = sent
+      await press(page.getByRole('button', { name: /^Show .* for 30 seconds$/ }).first())
+      assert.deepEqual([sent - before, await button('Replace the board now?').count()], [0, 1], 'two taps on a key of the board that asks')
+      await button('Replace the board now?').tap()
+      for (let n = 0; sent === before && n < 60; n++) await page.waitForTimeout(50)
+      assert.equal(sent - before, 1, 'a tap after that answers')
       for (const end of ['room-edit-save', 'room-edit-cancel']) {
         await fresh()
         await press(id('nav-primary'))
@@ -388,9 +445,9 @@ async function run(chosen) {
       console.log(`${again.tapped()} taps on what was chosen already\n${again.found.join('\n')}`)
       return assert.deepEqual([...failed, ...again.failed, ...faults], [])
     }
-    await fresh()
-    await opens.calendar().tap()
-    await leftUnderTheFinger(page, id, button)
+    const month = async () => { await fresh(); await opens.calendar().tap() }
+    await month()
+    await leftUnderTheFinger(page, id, button, month)
     for (const [name, scenes] of [...heard].sort()) console.log(name.padEnd(12), scenes.length, scenes.join(', '))
     console.log('at the root ', atRoot.join(', '))
     if (covered.length) console.log('no control within reach:', covered.join(', '))

@@ -192,7 +192,7 @@ async function checkToken({ origin, activation, slugs, ctx, page, id, home, audi
   await updated()
   await leads('group-notifications')
   await id('arrange').tap()
-  await id('arrange-reset').tap()
+  await resetHome(page)
   await leads('group-weather')
   await id('arrange').tap()
   await audit()
@@ -338,7 +338,7 @@ async function checkAppearance({ page, id, home, sockets, snapshots }) {
   assert.equal(await canvas(), graphite)
   await page.locator('[data-place="0"] [data-testid="group-music"]').waitFor()
   await id('arrange').tap()
-  await id('arrange-reset').tap()
+  await resetHome(page)
   await arrangeMoved(page)
   await id('arrange').tap()
   assert.equal(await canvas(), graphite)
@@ -665,6 +665,12 @@ async function inMiddle(page, message, above) {
     const { x, y, width, height } = node.getBoundingClientRect()
     return width >= 48 && height >= 48 && node.contains(document.elementFromPoint(x + width / 2, y + height / 2))
   }, key)
+}
+// Reset comes up where Arrange was, and takes no press there for 350 ms: a second tap on Arrange must not reset Home.
+async function resetHome(page) {
+  await page.getByTestId('arrange-reset').waitFor()
+  await page.waitForTimeout(400)
+  await page.getByTestId('arrange-reset').tap()
 }
 const LOST = route => route.abort('internetdisconnected')
 
@@ -2796,7 +2802,7 @@ async function checkWeek(display) {
   await id('forecast-days').getByText('Fog', { exact: true }).waitFor()
   assert.ok(await within(weather), 'compact forecast must fit')
   await id('arrange').tap()
-  await id('arrange-reset').tap()
+  await resetHome(page)
   await id('arrange').tap()
 
   // H15: the frame's displayed filter may change even when playback does not.
@@ -3108,7 +3114,7 @@ async function checkWeek(display) {
   await id('arrange').tap()
   await page.locator('[data-fit="half"] [data-testid="movie-glance"] .reading:not(.muted)').first().waitFor()
   await id('arrange').tap()
-  await id('arrange-reset').tap()
+  await resetHome(page)
   await id('arrange').tap()
 
   // H14: the Home card rotates one published shelf every 15 s of the panel clock.

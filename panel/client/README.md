@@ -729,7 +729,11 @@ gateway that restarts under an open sheet needs no touch. After such a gap each
 display waits a random second or so before it asks. What was asked or armed in
 one session is never sent in the next. A message within a session changes no key, so
 a "Tap again" stands while readings arrive. Movies keeps the open title and the place in
-its lists, and drops likes, hidden titles and showtimes until they are read again.
+its lists, and drops likes, hidden titles and showtimes until they are read again. The Board
+keeps whatever is typed, drawn or chosen in it. Its editors stay, and every change is paused until
+the new session has answered. Each session has a queue of its own there, so a change that still
+waited when its session ended is refused and not sent late. A display that comes back as a viewer
+loses the draft with the editors.
 
 **Builds and permissions.** The default shell uses `ReadOnlyPanelSession`.
 The controls build uses `HomePanelSession`, which keeps the current view's
@@ -913,6 +917,10 @@ Beside each `import()` stands the list of files that the view needs (`viewNeeds`
 the view when its styles are there. The lists are those that Vite would write into a table
 in every file, in the same order, without Home's own script and styles, which are on the
 page already. A build with source maps keeps Vite's tables.
+
+A file with several views gives out each one as an object of its exports. Rolldown's helper
+for these objects would be a file of its own that every first touch loads. The build writes
+the objects out instead (`ownExports`) and leaves that file away.
 
 ### Keeping details out of Home
 

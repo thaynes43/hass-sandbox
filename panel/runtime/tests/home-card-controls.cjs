@@ -35,6 +35,23 @@ async function flick({ id, page }, handle = false) {
     await cdp.detach()
   }
 }
+/** A swipe straight up that begins on `target`, at `part` of its width. It stands still for a moment before it lifts: a sheet that glides on takes the next touch only to stop. */
+async function swipeUp({ page }, target, part) {
+  const box = await target.boundingBox()
+  const cdp = await page.context().newCDPSession(page)
+  try {
+    for (const up of [0, 15, 30, 45, 60, 75, 90, 105, 120, ...Array(8).fill(120)]) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: up ? 'touchMove' : 'touchStart', touchPoints: [{ x: box.x + box.width * part, y: box.y + box.height / 2 - up }],
+      })
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)))
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  } finally {
+    await cdp.detach()
+  }
+}
+
 async function flickCloses(display, handle) {
   await flick(display, handle)
   await display.id('detail').waitFor({ state: 'detached' })
@@ -359,8 +376,12 @@ async function timer(wall, spectator, send) {
   }
 
   await checkCard(wall, 'timer', 'timers', body => body.op === 'read' ? { slots } : 409, async calls => {
-    await id('timer1-cancel').tap()
+    // The second tap of a double tap does not answer the question. One half a second later does.
+    await wall.page.locator('.sheet-exit').waitFor({ state: 'detached' })
+    const { x, y, width, height } = await id('timer1-cancel').boundingBox()
+    for (let taps = 0; taps < 2; taps++) await wall.page.touchscreen.tap(x + width / 2, y + height / 2)
     await id('timer1-note').filter({ hasText: 'Tap again to cancel' }).waitFor()
+    await wall.page.waitForTimeout(500)
     assert.deepEqual(calls(), [], 'nothing is asked before a press is to be sent')
     await id('timer1-cancel').tap()
     await id('timer1-note').filter({ hasText: 'Timer changed. Check it and try again.' }).waitFor()
@@ -393,13 +414,14 @@ async function homeTimer({ id, page }, slots, start) {
     // The code that sends loads with the first of these.
     for (let taps = 0; taps < 3; taps += 1) await add.tap()
     await add.filter({ hasText: '+3 min' }).waitFor()
-    await id('timer1-tile-cancel').tap()
+    const { x, y, width, height } = await id('timer1-tile-cancel').boundingBox()
+    for (let taps = 0; taps < 2; taps++) await page.touchscreen.tap(x + width / 2, y + height / 2)
     assert.match(await id('timer1-tile-cancel').innerText(), /Tap again/)
     assert.equal(sent.length, 1, 'one request at a time')
     held()
     await add.filter({ hasText: '+1 min' }).waitFor()
     assert.equal(await id('detail').count(), 0, 'a button on Home does not open the sheet')
-    // Three seconds without the second tap, and nothing is ended.
+    // Three seconds without the second tap, and nothing is ended. The second tap of a double tap is none.
     await id('timer1-tile-cancel').filter({ hasNotText: 'Tap again' }).waitFor()
     assert.deepEqual(sent, [slots[0].episode, '1'.repeat(32), '2'.repeat(32)].map(episode => ({ op: 'add', slot: 1, episode })))
   } finally {
@@ -928,6 +950,8 @@ async function calendar(wall) {
     // so the arrows must load dates instead of moving that day.
     lost = true
     await button(editor, 'Cancel').tap()
+    // It comes up where Cancel was, and there the second tap of a double tap does nothing.
+    await wall.page.waitForTimeout(400)
     await button(editor, 'Back to dates').tap()
     await browser.getByText(/Could not load these dates/).waitFor()
     assert.deepEqual(calls().slice(6), [february])
@@ -1142,6 +1166,58 @@ async function calendarBreak({ context, id, observed, page }, spectator, send) {
     assert.equal(await button(id('calendar-browser'), '+ Add event').count(), 0)
     assert.equal(await id('calendar-browser').getByText(/Not saved/).count(), 0, 'its refusal goes with the form')
     await back({ id, page })
+
+    // Who has chosen a day of the week stays there, and no key moves: not as a calendar fails, not as the link goes,
+    // not as the month comes back.
+    answer = () => ({ status: 503, body: '' })
+    await id('calendar-open').tap()
+    const off = id('agenda').getByText('Month unavailable. Showing this week.', { exact: true })
+    await off.waitFor()
+    const day = id('agenda').locator('[data-testid^="agenda-pick-"]').first()
+    const key = id('agenda-month')
+    await day.tap()
+    const places = async (what = day) => {
+      const at = []
+      for (const [width, height] of [[1280, 720], [1920, 1080]]) {
+        await page.setViewportSize({ width, height })
+        at.push(await what.boundingBox())
+      }
+      return at
+    }
+    const before = await places()
+    assert.ok(await key.isEnabled())
+    // The longest line there is. No calendar of this fixture fails, so its caution is put in by hand.
+    await off.evaluate(off => {
+      const caution = document.createElement('span')
+      caution.className = 'agenda-caution'
+      caution.textContent = '2 calendars are unavailable, so their events are not shown'
+      off.before(caution)
+    })
+    assert.deepEqual(await places(), before, 'the days stay where they are under a caution')
+    await cut()
+    await key.and(page.locator(':disabled')).waitFor()
+    assert.deepEqual(await places(), before, 'and without the link')
+    answer = () => ({ json: month })
+    await context.setOffline(false)
+    await off.waitFor({ state: 'detached' })
+    assert.ok(await key.isEnabled())
+    assert.deepEqual(await places(), before, 'and when the month can be read again')
+    await key.tap()
+    const date = id('calendar-day-2028-02-01')
+    await date.waitFor()
+    // The same in the month, and in a day opened from it.
+    for (const what of [date, id('calendar-list')]) {
+      const stood = await places(what)
+      await cut()
+      const lost = id('calendar-browser').getByText('Calendar disconnected. It comes back by itself.', { exact: true })
+      await lost.waitFor()
+      assert.deepEqual(await places(what), stood, 'the dates stay where they are without the link')
+      await context.setOffline(false)
+      await lost.waitFor({ state: 'detached' })
+      assert.deepEqual(await places(what), stood, 'and as it returns')
+      if (what === date) await date.tap()
+    }
+    await back({ id, page })
     return cuts
   } catch (error) {
     console.error('Calendar break failed:', calls.map(([epoch, body]) => [epoch, body.op]).slice(-12))
@@ -1161,7 +1237,7 @@ async function volumeFill(scope, percent) {
   assert.ok(Math.abs(width - track * percent / 100) < 0.5, `volume fill ${width}px should be ${percent}% of ${track}px`)
 }
 
-async function musicLauncher({ id, page }, scope, name) {
+async function musicLauncher({ id, page }, scope, name, blocked = false) {
   const start = page.url()
   const launch = scope.getByTestId('music-launch')
   const frame = page.locator('iframe[title="Music Assistant"]')
@@ -1172,24 +1248,41 @@ async function musicLauncher({ id, page }, scope, name) {
     const request = route.request()
     intercepted.push([request.method(), request.resourceType(), request.headers().referer])
     return route.fulfill({ contentType: 'text/html', body: '<p>Mock music library</p>' })
-  }, { times: 1 })
-  await launch.tap()
-  await page.frameLocator('iframe[title="Music Assistant"]').getByText('Mock music library').waitFor()
+  }, { times: 2 })
+  // A browser that keeps nothing for a page refuses even the look.
+  if (blocked) await page.evaluate(() => Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('blocked', 'SecurityError') } }))
+  const open = async () => {
+    await launch.tap()
+    await page.frameLocator('iframe[title="Music Assistant"]').getByText('Mock music library').waitFor()
+  }
+  await open()
   assert.deepEqual(intercepted, [['GET', 'document', undefined]])
   assert.equal(await frame.getAttribute('sandbox'), 'allow-scripts allow-same-origin allow-forms')
   const layer = await page.locator('.assistant').boundingBox()
   assert.deepEqual([layer.x, layer.y, layer.width, layer.height], [0, 0, 1920, 1080], 'Music Assistant has the whole display')
   assert.equal(await scope.isVisible(), false, 'nothing behind it can be seen or focused')
-  // The advice about signing in stays out of the way until someone asks for it.
-  assert.equal(await id('music-why').count(), 0)
-  await id('music-help').tap()
-  await id('music-why').getByText('Music Assistant name and password').waitFor()
+  // How to sign in is there by itself until someone has read it, and after that whenever they ask.
+  const why = id('music-why'), help = id('music-help')
+  await why.getByText('Sign in here with a Music Assistant name and password.').waitFor()
+  assert.equal(await help.getAttribute('aria-expanded'), 'true')
+  const known = await id('music-known').boundingBox(), app = await frame.boundingBox()
+  assert.ok(known.height >= 48 && known.y + known.height <= app.y && app.height > 700, 'the words leave the player its room')
+  await id('music-known').tap()
+  await why.waitFor({ state: 'detached' })
+  await id('music-return').tap()
+  await open()
+  assert.deepEqual([await why.count(), await help.getAttribute('aria-expanded')], [0, 'false'], 'once is enough')
+  await help.tap()
+  await why.waitFor()
+  await help.tap()
+  await why.waitFor({ state: 'detached' })
+  assert.equal(await page.evaluate(() => { try { return localStorage.getItem('panel.music-sign-in') } catch { return 'blocked' } }), blocked ? 'blocked' : '1')
   const back = id('music-return')
   assert.equal((await back.innerText()).trim(), name)
   assert.ok((await back.boundingBox()).height >= 48, 'return remains a large touch target')
-  const app = page.frame({ url: musicRoot })
-  assert.ok(app && app.parentFrame() === page.mainFrame())
-  await Promise.all([page.waitForEvent('framedetached', detached => detached === app), back.tap()])
+  const inner = page.frame({ url: musicRoot })
+  assert.ok(inner && inner.parentFrame() === page.mainFrame())
+  await Promise.all([page.waitForEvent('framedetached', detached => detached === inner), back.tap()])
   await frame.waitFor({ state: 'detached' })
   await launch.waitFor()
   assert.equal(page.url(), start, 'the kiosk stays on the panel')
@@ -1283,6 +1376,10 @@ async function speaker(wall) {
     await volumeFill(slider, 100)
     change({ percent: 100 })
     await card.locator('[data-testid="volume-slider"][aria-valuenow="100"][aria-busy="false"]').waitFor()
+    // A swipe up over the bar is no tap on it.
+    const given = writes.length
+    await swipeUp(wall, slider, 0.3)
+    assert.deepEqual([await slider.getAttribute('aria-valuenow'), writes.length], ['100', given], 'a swipe sets no volume on the card')
     await card.getByTestId('music-mute').tap()
     await card.getByText('Muting…').waitFor()
     change({ muted: true, actions: ['previous', 'pause', 'next', 'volume', 'unmute'] })
@@ -1297,7 +1394,7 @@ async function speaker(wall) {
     assert.equal(await card.getByTestId('music-toggle').getAttribute('data-operation'), 'pause')
     assert.deepEqual(writes.slice(1).map(body => [body.op, body.percent]), [['volume', 100], ['mute', undefined], ['next', undefined], ['pause', undefined]])
     assert.equal(await id('detail').count(), 0, 'no key opens the sheet')
-    await musicLauncher(wall, card, 'Back to Home')
+    await musicLauncher(wall, card, 'Back to Home', true)
     assert.equal(await id('detail').count(), 0, 'Music Assistant returns to where it was opened')
     // Nothing playing is when it is needed most.
     change({ state: 'idle', title: null, artist: null, actions: ['play', 'volume', 'unmute'] })
@@ -1470,7 +1567,9 @@ async function music(wall) {
     await volumeFill(slider, 1)
     await musicLauncher(wall, id('detail'), 'Back to Music')
     await volumeFill(slider, 1)
-    assert.deepEqual(writes(), [], 'preview, launch and return must stay local')
+    await swipeUp(wall, slider, 0.8)
+    await volumeFill(slider, 1)
+    assert.deepEqual(writes(), [], 'preview, a swipe up over the bar, launch and return must stay local')
     await id('music-player').filter({ hasText: other.label }).tap()
     await id('media-off').tap()
     await button(id('detail'), 'Turn off Dining room?').waitFor()
@@ -1556,8 +1655,11 @@ async function repairs({ id, page }, calls, answer, send) {
   answer({ confirmed: true })
   await key.filter({ hasText: /^Repair$/ }).waitFor()
   // Any delay in one choice. The switch takes the one on the screen with it.
+  const stood = await Promise.all([id('health-delay'), id('health-delay-save')].map(key => key.boundingBox()))
+  assert.ok(await id('health-delay-save').isDisabled(), 'there is nothing to save yet')
   await id('health-delay').selectOption('30')
-  await id('health-delay-save').waitFor()
+  await id('health-delay-save').and(page.locator(':enabled')).waitFor()
+  assert.deepEqual(await Promise.all([id('health-delay'), id('health-delay-save')].map(key => key.boundingBox())), stood, 'Save does not come under the finger that taps +')
   await flickKeeps({ id, page }, id('health-delay'), '30', 'a delay that is not saved is kept')
   await id('health-auto').tap()
   await page.waitForFunction(() => document.querySelector('[data-testid="health-auto"]')?.matches(':disabled'))
@@ -1662,4 +1764,4 @@ async function homeCards(wall, spectator, send) {
   return cuts
 }
 
-module.exports = { chime, flickCloses, flickKeeps, homeCards, musicRoot, speaker }
+module.exports = { checkCard, chime, flickCloses, flickKeeps, homeCards, musicRoot, speaker, swipeUp }

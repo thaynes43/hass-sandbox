@@ -1065,7 +1065,7 @@ def test_the_tap_after_a_lost_link_knows_that_the_event_is_gone(scope: str, left
     monkeypatch.setattr(calendar, "fetch", fetch)
     calendar.calls.clear()
     # A gateway that has started since does not know what it sent, and says no more than it can see.
-    assert tap(calendar_actions.for_home([TARGET], calendar), again=True)["text"].startswith("Not changed. This event has changed in the meantime, or it is gone.")
+    assert tap(calendar_actions.for_home([TARGET], calendar), again=True)["text"].startswith("This event is already gone, or it has changed in the meantime.")
     # This answer can be lost as well.
     for _ in range(2):
         assert tap(again=True) == {"confirmed": True, "text": "Deleted."}
