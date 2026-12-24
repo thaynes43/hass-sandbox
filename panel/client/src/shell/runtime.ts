@@ -7,7 +7,7 @@ import { bannerText } from '../core/status.ts'
 import { writable } from '../core/store.ts'
 import { TelemetryCollector, MIN_REPORT_INTERVAL_MS, type Metrics } from '../core/telemetry.ts'
 import { applyTheme, loadTheme, type ThemeChoice } from '../core/theme.ts'
-import { VersionWatcher, heldFor, parseVersion, reloadAttemptsFrom, reloadTargetFrom, reloadUrl, fileMissing } from '../core/version.ts'
+import { VersionWatcher, draftHold, fileMissing, heldFor, parseVersion, reloadAttemptsFrom, reloadTargetFrom, reloadUrl } from '../core/version.ts'
 import { EMPTY_VIEW, isCountingDown, readView, type EntryCache, type ViewData } from '../core/view-model.ts'
 import { createWsConnect } from '../core/ws-transport.ts'
 
@@ -109,8 +109,9 @@ function takeSheet(): DetailTarget | null {
 /** Whether a sheet or a room stands there with its content, and not only with the words that it could not load. */
 const showsSheet = () => !!document.querySelector('[data-sheet]:not(:has(.lost))')
 function keepSheet(): void {
-  const target = detail.get()
-  if (!target || showsSheet()) return
+  // The next version can come before the link is back. The sheet of the last page then still waits for that.
+  const open = detail.get(), target = open ?? sheet
+  if (!target || (open && showsSheet())) return
   const { title, group, key, keys } = target
   try {
     window.sessionStorage.setItem(SHEET_KEY, JSON.stringify({ title, group, key, keys }))
@@ -161,16 +162,16 @@ function tick(): void {
 }
 
 session.state.subscribe((state) => {
-  // Calendar details, private movie actions and the garage camera belong to the opening session.
+  // The garage camera belongs to the opening session.
   // Drop the whole garage sheet before fresh door controls could appear
   // alongside an expired feed, even if a restarted gateway reuses the epoch.
-  // Opened while the link was down, it has no feed yet and stays.
+  // Opened while the link was down, it has no feed yet and stays. So does one that could not load and shows nothing.
   if (latestSession && (state.epoch !== latestSession.epoch || state.available !== latestSession.available ||
     grants(state) !== grants(latestSession))) {
-    const group = detail.get()?.group
-    if (group === 'calendar' || (group === 'garage' && latestSession.epoch) || group === 'movies') detail.set(null)
+    if (detail.get()?.group === 'garage' && latestSession.epoch && showsSheet()) detail.set(null)
   }
   latestSession = state
+  if (state.denied) sheet = null
   const told = bannerText(state)
   const turned = !told !== !notice.get()
   notice.set(told)
@@ -200,8 +201,8 @@ session.state.subscribe((state) => {
   if (state.denied && detail.get() !== null) detail.set(null)
   if (state.denied) assistant.set(null)
   if (sheet && state.phase === 'live') {
-    // Whoever has opened another one meanwhile keeps that.
-    if (!detail.get()) detail.set(sheet)
+    // Whoever has opened the picker or Arrange meanwhile keeps that. So does who has gone elsewhere (dismissLayers).
+    if (!detail.get() && !themeOpen.get() && !arrange.get().on) detail.set(sheet)
     sheet = null
   }
 })
@@ -227,7 +228,7 @@ export const version = new VersionWatcher({
   },
   // Touches inside Music Assistant never reach this page, so an open one is not idle. But a wall
   // left there must not miss every new version. The music plays on, as the server runs it.
-  isBusy: () => assistantHolds() || ('pendingActions' in latestSession && latestSession.pendingActions.length > 0),
+  isBusy: () => assistantHolds() || draft.holds() || ('pendingActions' in latestSession && latestSession.pendingActions.length > 0),
   // A reload would close these. A sheet that says it could not load has nothing to lose, and opens again after it.
   isOpen: () => themeOpen.get() || arrange.get().on || showsSheet(),
 })
@@ -250,6 +251,7 @@ export interface DetailTarget {
   keys?: readonly string[]
 }
 export const detail = writable<DetailTarget | null>(null)
+const draft = draftHold(detail, () => !!document.querySelector('[data-unsaved]'), 600_000)
 
 /**
  * Music Assistant over the whole page, with the view that frames it. It is kept apart
@@ -264,8 +266,7 @@ function updateClock(): void {
   const sheet = route.get().kind === 'home' && !themeOpen.get() && detail.get()?.group
   // Someone can only stop a pending repair in time if its countdown is true to the second.
   const counting = next.entries.some(isCountingDown) || sheet === 'board' ||
-    (sheet === 'health' && next.byGroup.health?.some(({ healthReport }) =>
-      (healthReport as { repair?: { due?: unknown } } | undefined)?.repair?.due)) || false
+    (sheet === 'health' && next.byGroup.health?.some(({ healthReport }) => healthReport?.repair?.due)) || false
   // The legacy health card checks for expiry every 15 seconds. Share the
   // movie boundary even on a quiet Home or while inspecting Health.
   const glance = route.get().kind === 'home' && !themeOpen.get() && (
@@ -312,6 +313,7 @@ export function toggleArrange(): void {
 
 /** Closes whatever lies over the view: the detail sheet, the picker and Arrange. A closed layer is left alone. */
 export function dismissLayers(): void {
+  sheet = null
   editingRoom.set(false)
   if (detail.get() !== null) detail.set(null)
   closeTheme()
@@ -374,7 +376,11 @@ export function startRuntime(): void {
 
   // Typing counts as much as a touch: a reload must not take a draft away.
   for (const type of ['pointerdown', 'keydown', 'input']) {
-    window.addEventListener(type, () => version.noteActivity(), { capture: true, passive: true })
+    window.addEventListener(type, ({ target }) => {
+      version.noteActivity()
+      // A slider for a light or the sound acts at once and leaves nothing to lose.
+      draft.touch(type === 'input' && (target as HTMLInputElement).type !== 'range')
+    }, { capture: true, passive: true })
   }
 
   // Let the browser finish the gesture, then settle each lunch menu

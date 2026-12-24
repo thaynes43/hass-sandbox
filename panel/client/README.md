@@ -64,15 +64,33 @@ left out, not guessed.
   to hide or show its events, or tap a date to see every reported event
   for that day on the visible calendars, including those behind **+N more**.
   A long title takes a second line when its day has room.
-  Swipe sideways or use the arrows to move between months, or between days
-  while a day is open. Use **Today** to return to the current
-  month, or **Date range** to browse 1–42 days. **Refresh** reads the dates
-  again. Reopen the calendar after a disconnect.
-- **Week** uses the live Home feed for today and the next six days. It
-  opens automatically if the initial month request fails. Select a date
+- **Week** shows the hours from 8 AM to 9 PM, and more of them only when an event
+  lies outside. Events at the same time stand side by side. Whole days are on top:
+  up to three, or two and **+N more**, which opens the day. A line marks the time now.
+  Tap an event to open it. Tap an empty hour to add an event there. A display that
+  adds none opens the day, as a tap on the name of a day does everywhere.
+- **List** has a card for each event of a month with its place and notes. The
+  forecast stands above the events of its day. The list opens at today.
+- **All three** move with a sideways swipe or the arrows, by a month or a week, and
+  by a day while a day is open. **Today** returns to the current one. The calendar
+  icon is **Date range**: 1–42 days as a grid, with the two dates as its heading. Dates
+  older than a minute are read again by themselves, so **Refresh** appears only
+  after a read that failed. The gateway places the events and names the dates
+  (`calendar_layout.py`). `src/core/calendar-range.ts` only fits them to the screen.
+- **After a lost connection** the dates are read again by themselves. An open
+  form stays as it was typed. Its button waits until the new connection has
+  answered a read, and nothing goes out without a tap. If the display may no
+  longer change events by then, the form closes and its text is gone.
+- **The next seven days** of the live Home feed stand in while the calendar does not
+  answer. They open by themselves if the initial month request fails, and with **Week**
+  until the first answer. The month is then
+  asked for again after 2, 4, 8 and 16 seconds and every half minute, and it
+  comes back by itself unless someone has opened a day or an event. Select a date
   or use **Previous** and **Next** to move within the week. Multi-day events
   appear on each day they cover. Tap an event for its times, duration and
   recurrence indicator. **Back to calendar** returns to the same row.
+- **Texts** have no limit in the form. The gateway has one, and says so beside the
+  button with the text still in place.
 - **Access** depends on the current Home session. Viewers can browse dates
   and see event titles, times and recurrence. Only authorized controllers
   can receive locations, notes and editing options. Each calendar and
@@ -96,7 +114,7 @@ additional events. All test events are made up.
   Without a daily feed the current reading stands alone in the same large layout.
   Weather that has not been updated for three hours says since when, and loses
   the ring, because its reading is no longer the one now.
-- Calendar matches each forecast to its date in the week view. A day without a
+- Calendar matches each forecast to its date in the list and in the next seven days. A day without a
   forecast keeps its usual date heading. Multiple sources retain their labels.
 - Movies shows up to 20 distinct releases per category from theaters, the movie and show libraries
   and upcoming releases. Home pairs up to four titles with their posters.
@@ -288,7 +306,9 @@ not load (see Version reload).
 text. The client only shows it and finds the text for the place a finger touches.
 A number has a line with its lowest and highest reading. Any other device has a bar
 in the words of its tile and a list of its changes, the newest first. A thermostat
-has both, with its targets dashed. Each says when the device last changed.
+has both, with its targets dashed. Each says when the device last changed. When the
+answer is only a sentence, such as "Too many changes to show", the place of the bar
+stays empty: an empty bar would say that nothing happened.
 
 - The gateway puts `past` in the row of each device whose history this display may
   open, and `power` in a room's power readings. The client asks for nothing else.
@@ -366,8 +386,21 @@ Authorized displays show tabs for Message, Artwork, AI, Library and Automations
 when the controller grants those actions. Open a copy from Library to edit a
 draft, or Edit to change the item itself. Library can be sorted and filtered by creator
 and rating, and moves an item between Messages and Artwork. Sending the draft or
-saving it is a separate step. The small
+saving it is a separate step. Message, Artwork and AI each keep a name, creator and
+rating of their own to save with, and a save that ends closes only its own form. The small
 board preview leads back to Now. Artwork supports single taps and strokes.
+
+Live value, in Message, puts a reading of the house in the text. Choose the card or
+room, then the reading; each shows its value now. The text holds its name, such as
+`Shed [Shed temperature]`, and the preview shows the line as it will hang. The board
+gets new values every 1 to 60 minutes, 5 at first. With no minutes they are filled in
+only when the message is sent. Only names from the list work: other brackets are left
+blank, like any sign the board does not have. A saved message with live values shows
+them in the library and opens as its text. A value that the panel cannot read is `???`,
+and the board fills it in all the same. The gateway makes the lists, puts a name in the
+text, draws the saved messages and tells what they say; the client draws only the line being typed.
+`tests/board-live.json` holds lines that it and the controller must draw alike, and the
+gateway's tests run the controller's own code on them.
 
 Photos follows the published Immich frame. Every photo is shown whole. The
 gateway draws one of another shape over a blurred copy of itself, at the exact
@@ -678,6 +711,17 @@ attempt opens a socket: Chromium would give the next request the same unanswered
 connection. One socket exists at a time and frames from an earlier socket are
 ignored. While stale the last model stays on screen with controls disabled.
 
+**Keys of an open sheet.** A sheet asks the gateway once what this display may
+do. When that read fails, `firstRead` in `core/first-read.ts` asks again after
+about 2, 4, 8 and 16 s and then every half minute, and `FirstRead.svelte` says
+so in place of the keys. Only reads are repeated, never a change, and a 403, 404
+or 422 ends it. `sheetKeys` gives the sheet new keys with each new session, so a
+gateway that restarts under an open sheet needs no touch. After such a gap each
+display waits a random second or so before it asks. What was asked or armed in
+one session is never sent in the next. A message within a session changes no key, so
+a "Tap again" stands while readings arrive. Movies keeps the open title and the place in
+its lists, and drops likes, hidden titles and showtimes until they are read again.
+
 **Builds and permissions.** The default shell uses `ReadOnlyPanelSession`.
 The controls build uses `HomePanelSession`, which keeps the current view's
 grants. `CommandDesk` in `core/commands.ts` checks them before it submits a device
@@ -717,7 +761,10 @@ baseline, so an old build that was cached or in flight during a deploy sees
 the new version on its first read. If the file cannot be read, nothing happens
 and it is read again at the next poll. A different served version shows
 "Update ready" and loads the new build once there has been no touch for 60 s
-and no command is pending. A reload that had to wait for that reads
+and no command is pending. What was typed or picked in an open sheet holds it
+too, until the sheet closes, but for at most 10 minutes after the last touch.
+Typing needs no mark. A form that is changed with buttons or a slider sets
+`data-unsaved`. A reload that had to wait for that reads
 `version.json` again at the moment the display is idle and acts on that read
 only: it reloads for the version served then, and not at all if the build is
 no longer behind or the file cannot be read. Touch and pending commands are
@@ -759,8 +806,17 @@ longer than a second. A sheet from Home says it under its own header, or in the
 middle of the dimmed Home when the frame of all sheets is missing. The new page
 opens the same room or sheet, so it comes back by itself. For that the page keeps
 which card and which reading were open in `sessionStorage` (`panel.sheet`), and no
-value of them. "Try again" asks for the new page at once, whatever the count says.
+value of them. The sheet waits for the first answer of the house. Whoever has gone
+to a room, pressed Home or opened the picker or Arrange by then keeps that, and the
+sheet stays away. "Try again" asks for the new page at once, whatever the count says.
 "Back to Home", a pull down on the message and a tap beside it return Home.
+
+A rollout can take the file and the link at the same time. The message then stays
+until the new page comes, also on Garage, whose sheet with content closes with
+its session. The kept sheet opens with the first live session, once.
+Another reload before that keeps it. Another sheet, another view or a refused
+session ends the wait. A garage file that comes only after a new
+session closes the sheet, so an old camera never stands beside new door keys.
 
 A page that a reload opened carries the target and the count in its address. When
 the next reload would have the same address, the page is loaded again in place:
@@ -825,6 +881,23 @@ In each built file the templates of its views stand together (`templatesTogether
 because markup compresses best beside markup. The events that the views hear at the
 root are one list in Svelte's own file (`collectEvents`), not one per view. Both
 change where the code stands and not what it does.
+
+The build gives the panel's own CSS properties, such as `--device-accent`, names of one
+or two letters in styles and scripts alike (`css-names.ts`). Write the words in the
+sources, each in one piece. `node css-names.ts` prints the short names, to read a
+built file or an error from one. A name that the gateway sends or a browser test
+reads stays a word: add it to `KEPT`. `tests/css-names.test.ts` finds one that is missing.
+
+A lazy file calls what Home exports by its exported name (`sharedNames` in
+`vite.config.ts`): `import{An}` in each of them, and not `An as n` in one and
+`An as r` in the next. Only names inside the files differ from a build without it.
+To prove that after an update, make a second build with `sharedNames()` taken out of
+the list of plugins, and compare the two. The script gives the first difference of each file:
+
+```sh
+npm run build:controls -- --outDir /tmp/without
+node scripts/compare-builds.mjs dist-controls /tmp/without
+```
 
 ### Keeping details out of Home
 

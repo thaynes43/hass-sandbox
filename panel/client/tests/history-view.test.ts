@@ -80,6 +80,15 @@ test('a sheet in the middle has every part it will need before the answer, and n
   assert.equal(shown(undefined, { few: true }).text, 'Last 24 hours Loading…')
 })
 
+test('only an answer with bars shows one, and the place of the others stays', () => {
+  const bar = (picture: object | undefined) => shown(picture, { few: true }).body.match(/<div class="bar[^>]*>/)?.[0]
+  for (const note of ['Too many changes to show', 'The history did not load.']) assert.match(bar({ note }) ?? '', / none"/, note)
+  // Before the answer it holds the place in sight, a day without a change is one, and a failed read keeps the last.
+  for (const picture of [undefined, { note: 'Changed 3 days ago', bars: [] }, { ...DAY, note: 'The history did not load.' }]) {
+    assert.doesNotMatch(bar(picture) ?? 'none', /none/)
+  }
+})
+
 test('a thermostat gives a display that only looks its temperature, and no empty bar that would say it rested', () => {
   const thermostat = { ...entry, kind: 'climate' } as Entry, cooled = { note: 'Low 66° · High 69°', line: DAY.line.slice(0, 2), marks: DAY.marks }
   const parts = (picture: object | undefined, few: boolean) => ['<svg', 'class="bar', 'class="log'].map(part => shown(picture, { few }, -1, thermostat).body.includes(part))

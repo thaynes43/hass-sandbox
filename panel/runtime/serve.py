@@ -423,6 +423,7 @@ def _configured_gateway(dist: Path) -> tuple[Gateway, bool]:
         lan_controls=controls,
         photo_settings=_opt_in("PANEL_PHOTO_SETTINGS"),
         card_actions=_opt_in("PANEL_CARD_ACTIONS"),
+        time_views=_opt_in("PANEL_TIME_VIEWS"),
         chime_displays=_chime_displays(controls.lan_displays if controls else {}),
         chime_tracker=_chime_tracker(),
         allowed_origins=frozenset({origin}),
@@ -607,7 +608,7 @@ def create_app() -> FastAPI:
         from panel_gateway.card_http import mount_card_actions
 
         mount_card_actions(app, gateway, {
-            "board": board_actions,
+            "board": board_actions.for_home(gateway.config.policy),
             "calendar": calendar_actions.for_home(
                 calendar_sources(gateway.config.policy), gateway.calendar._fetcher if gateway.calendar else None,
             ),

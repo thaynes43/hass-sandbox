@@ -1,5 +1,6 @@
 const { measureHome } = require('./load-budget.cjs')
 const { cameraScenes } = require('./connected-cameras.cjs')
+const { calendarPage, hours } = require('./calendar-page.cjs')
 const { chromium } = require('playwright')
 const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
@@ -794,21 +795,26 @@ const checkFailedSheet = size => async display => {
 }
 
 // A missing file is told after ten seconds. This gives the page another such limit, and notes how many it has set and
-// how many of them still run. The clock is not moved on for it: a link that is silent for eight seconds is given up.
+// how many of them still run. `at` looks at the page that long after it has set the last one, so a slow tap takes none
+// of that time. The clock is not moved on for it: a link that is silent for eight seconds is given up.
 async function limitOf(page, ms) {
   await page.addInitScript(ms => {
     const set = window.setTimeout, clear = window.clearTimeout, running = new Set()
-    window.limits = { set: 0, running }
+    window.limits = { set: 0, at: 0, running }
     window.setTimeout = (run, wait, ...rest) => {
       if (wait !== 10_000) return set(run, wait, ...rest)
       const limit = set(() => { running.delete(limit); run(...rest) }, ms)
       window.limits.set += 1
+      window.limits.at = performance.now()
       running.add(limit)
       return limit
     }
     window.clearTimeout = limit => { running.delete(limit); clear(limit) }
   }, ms)
-  return () => page.evaluate(() => [window.limits.set, window.limits.running.size])
+  const limits = () => page.evaluate(() => [window.limits.set, window.limits.running.size])
+  limits.at = async ms => (await page.waitForFunction(ms => performance.now() - window.limits.at >= ms &&
+    { running: window.limits.running.size, lost: document.querySelectorAll('.lost').length }, ms, { timeout: ms + 6000 })).jsonValue()
+  return limits
 }
 
 /** Opens the forecast and holds its file back. Gives back what lets the file come, and every one asked for after it. */
@@ -828,12 +834,11 @@ async function holdForecast({ page, id }) {
 async function checkLateFile(display) {
   const { page, id, home } = display
   await movingClock(page)
-  await limitOf(page, 2000)
+  const limits = await limitOf(page, 2000)
   await withFrame(display)
   await page.route(VERSION, LOST)
   const release = await holdForecast(display)
-  await delay(1200)
-  assert.equal(await page.locator('.lost').count(), 0)
+  assert.deepEqual(await limits.at(1200), { running: 1, lost: 0 })
   await id('detail').locator('.lost').waitFor()
   let loads = 0
   page.on('load', () => { loads += 1 })
@@ -870,13 +875,48 @@ async function checkSlowFile(display) {
   const limits = await limitOf(page, 10_000)
   await withFrame(display)
   const release = await holdForecast(display)
-  await delay(9000)
-  assert.deepEqual([(await limits())[1], await page.locator('.lost').count()], [1, 0])
+  assert.deepEqual(await limits.at(9000), { running: 1, lost: 0 })
   await release()
   await forecast(display)
   assert.equal((await limits())[1], 0, 'the file that came ends its limit')
   await delay(2000)
   await forecast(display)
+}
+
+// The sheet that a new page opens by itself waits for the first answer. Whoever has opened or closed something by then
+// keeps that alone: such a sheet would lie over it and take the header with it.
+async function checkWaitingSheet({ origin, page, id, home, slugs }) {
+  let held = null
+  await page.routeWebSocket(/\/ws$/, socket => {
+    const server = socket.connectToServer()
+    server.onMessage(text => held ? void held.push(() => socket.send(text)) : socket.send(text))
+  })
+  const room = page.locator(`[data-testid="panel-room"][data-room="${slugs[0]}"]`)
+  const arranged = page.locator('[data-testid="arrange"][aria-pressed="true"]')
+  await page.goto(origin + '/')
+  await home()
+  for (const [name, act, open] of [
+    ['nothing', async () => {}, id('weather-detail')],
+    ['a room', () => id('nav-' + slugs[0]).tap(), room],
+    ['the picker', () => id('theme-open').tap(), id('theme')],
+    ['Arrange', () => id('arrange').tap(), arranged],
+    ['Home', () => id('nav-home').tap(), id('group-weather')],
+  ]) {
+    await page.evaluate(() => sessionStorage.setItem('panel.sheet', JSON.stringify({ title: 'Weather', group: 'weather' })))
+    await page.goto('about:blank')
+    held = []
+    await page.goto(origin + '/')
+    await id('nav-' + slugs[0]).waitFor()
+    await act()
+    assert.deepEqual([await id('group-weather').count(), await id('detail').count()], [0, 0], name + ' is before the first answer')
+    const late = held
+    held = null
+    for (const send of late) send()
+    await id(name === 'a room' ? 'entry-row_1_0' : 'group-weather').waitFor({ state: 'attached' })
+    await open.waitFor()
+    await delay(500)
+    assert.deepEqual([await open.isVisible(), await id('detail').count()], [true, name === 'nothing' ? 1 : 0], name)
+  }
 }
 
 // A sheet that has its file stays as it is, also when the limit is over. This takes every third card of Home, from
@@ -2493,18 +2533,19 @@ async function checkViewerCalendar({ origin, page, id }, epoch) {
     })
   }
   const read = { url: endpoint, method: 'POST', epoch: String(epoch), payload: { name: 'calendar', body: { op: 'read' } } }
-  const bounds = ({ start, end }) => start && { start, end }
-  const month = route => route.fulfill({ json: {
-    start: '2028-02-01', end: '2028-03-01', today: '2028-02-01', ...bounds(route.request().postDataJSON().body),
+  const month = route => route.fulfill({ json: calendarPage({
+    ...(route.request().postDataJSON().body.view === 'week'
+      ? { view: 'week', start: '2028-02-27', end: '2028-03-05', label: 'Feb 27 – Mar 4, 2028', hours: hours(8, 21) }
+      : { start: '2028-02-01', end: '2028-03-01' }),
     calendars: [{
       source: 'family', label: 'Family', available: true, create: false, revision: null,
       events: [{
         title: 'Practice', start: '2028-02-29T17:30:00-05:00', end: '2028-02-29T18:30:00-05:00',
-        day: 'Tue, Feb 29, 2028', when: '5:30 PM – 6:30 PM', times: ['5:30pm', 'until 6:30pm'], rank: 1,
+        day: 'Tue, Feb 29, 2028', when: '5:30 PM – 6:30 PM', time: '5:30pm', place: ['73.08% 0% 19.23% 0%', 0.077], rank: 1,
         recurring: false, location: '', notes: '', edit: false, remove: false, revision: null,
       }],
     }],
-  } })
+  }) })
   page.on('request', record)
   await page.route(endpoint, month)
   try {
@@ -2529,24 +2570,27 @@ async function checkViewerCalendar({ origin, page, id }, epoch) {
     assert.equal(await writes.count(), 0)
     assert.equal(await id('calendar-editor').count(), 0)
     await browser.getByRole('button', { name: 'Back to month' }).tap()
+    assert.deepEqual(calls, [read], 'the details of a day use what is there')
+    // The week by the hour. A viewer has nothing to add, so an event and an empty hour both open the day.
     await id('calendar-week').tap()
-    await id('agenda').waitFor()
-    assert.equal(await page.locator('[data-testid^="agenda-day-"]').count(), 7)
-    assert.equal(await id('agenda-weather').count(), 7)
-    assert.match((await id('agenda-weather').allTextContents()).join(' '), /fog/i)
-    assert.equal(await id('agenda').getByText('Night walk', { exact: true }).count(), 1)
-    assert.equal(await id('agenda').getByText('Later in week', { exact: true }).count(), 2)
+    await browser.getByRole('heading', { name: 'Feb 27 – Mar 4, 2028' }).waitFor()
+    assert.equal(await browser.locator('[data-testid^="calendar-day-"]').count(), 7)
+    assert.equal(calls.pop().payload.body.view, 'week')
+    for (const target of ['5:30pm Practice', 'Tue, Feb 29, 2028, open']) {
+      await browser.getByRole('button', { name: target, exact: true }).tap()
+      await id('calendar-list').getByRole('heading', { name: 'Practice' }).waitFor()
+      assert.equal(await writes.count() + await id('calendar-editor').count(), 0)
+      await browser.getByRole('button', { name: 'Back to week' }).tap()
+    }
     await id('back').tap()
-    assert.deepEqual(calls, [read], 'day details and Week use local data')
+    assert.deepEqual(calls, [read])
     // A row on Home opens its own day, and asks for the month that has it.
     const row = id('group-calendar').locator('[data-day]').filter({ hasText: 'Late evening' })
     const day = await row.getAttribute('data-day')
     await row.tap()
     await id('calendar-list').waitFor()
     assert.equal(calls.length, 2)
-    const { start, end, ...rest } = calls.pop().payload.body
-    assert.deepEqual(rest, { op: 'read' })
-    assert.ok(start <= day.slice(0, 8) + '01' && day < end && (new Date(end) - new Date(start)) / 864e5 <= 42, 'the month of the tapped day')
+    assert.deepEqual(calls.pop().payload.body, { op: 'read', at: day }, 'the month of the tapped day')
     await id('back').tap()
   } finally {
     await page.unroute(endpoint, month)
@@ -2555,6 +2599,10 @@ async function checkViewerCalendar({ origin, page, id }, epoch) {
   await open()
   await id('agenda').getByText('Month unavailable. Showing this week.', { exact: true }).waitFor()
   assert.equal(await page.locator('[data-testid^="agenda-day-"]').count(), 7)
+  assert.equal(await id('agenda-weather').count(), 7)
+  assert.match((await id('agenda-weather').allTextContents()).join(' '), /fog/i)
+  assert.equal(await id('agenda').getByText('Night walk', { exact: true }).count(), 1)
+  assert.equal(await id('agenda').getByText('Later in week', { exact: true }).count(), 2)
   await id('back').tap()
   page.off('request', record)
   assert.deepEqual(calls, [read, read], 'each opening issues one viewer read and no card action')
@@ -3793,6 +3841,7 @@ const FILES = {
   'sheets that stay, 2 of 3': ['lan', checkKeptSheets(1)],
   'sheets that stay, 3 of 3': ['lan', checkKeptSheets(2)],
   'a slow file': ['lan', checkSlowFile],
+  'a sheet that waits': ['lan', checkWaitingSheet],
   'a lost room': ['lan', checkFailedRoom],
 }
 
