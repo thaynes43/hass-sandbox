@@ -89,14 +89,15 @@ export type ServerMessage = SnapshotMessage | DiffMessage | ResultMessage | Hear
 const MAX_ID_LENGTH = 128
 const RESULT_STATUSES: readonly string[] = ['accepted', 'confirmed', 'rejected', 'error', 'interrupted']
 const NAMED_ACTION = /^item_[0-9a-f]{24}\.[a-z][a-z_]{0,31}$/
-const KNOWN_ACTION = /\.(level|set|warmth|color|shade_(open|close|stop)|(open|close|stop)_door|position|tilt|activate|temperature|play|pause|volume|next|previous|mute|(un)?lock)$/
+// The gateway's tests compare this with every command it can grant. The gateway describes each `key_` itself.
+const KNOWN_ACTION = /\.(level|set|warmth|color|shade_(open|close|stop)|(open|close|stop)_door|position|tilt|activate|temperature|play|pause|volume|(un)?lock|key_[a-z_]+)$/
 
 /**
  * The actions this client can send. A newer gateway may name one that this client does not know:
  * that one is left out and the rest stay. A malformed, repeated or overlong list grants nothing.
  */
 function snapshotGrants(value: unknown): readonly string[] | undefined {
-  // The gateway accepts up to 128 items per view, with at most six intents each.
+  // Far above any room: the largest has 24 items, with at most thirteen intents each.
   if (!Array.isArray(value) || value.length > 768 || new Set(value).size < value.length ||
       !value.every(id => typeof id === 'string' && NAMED_ACTION.test(id))) return
   const grants: string[] = value.filter(id => KNOWN_ACTION.test(id))

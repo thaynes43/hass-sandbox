@@ -36,8 +36,9 @@ FLOORS = {
 # HA ClimateEntityFeature bits.
 _SINGLE, _RANGE, _FAN, _PRESET = 1, 2, 8, 16
 MODES = ("off", "heat", "cool", "auto", "heat_cool")
-LISTS = frozenset({"hvac_modes", "preset_modes", "fan_modes", "active_sensors"})
+LISTS = frozenset({"hvac_modes", "fan_modes", "active_sensors"})
 READS = LISTS | {
+    "preset_modes",  # A fan has these as well, so they are kept as every device's own names are.
     "supported_features", "min_temp", "max_temp", "target_temp_step",
     "preset_mode", "fan_mode", "climate_mode", "equipment_running", "fan_min_on_time",
 }
@@ -69,8 +70,11 @@ def number(value: object) -> float | None:
 
 
 def _names(value: object) -> list[str]:
-    """What can be chosen. One odd name leaves the whole list out: a choice may not be a guess."""
-    found = words(value)
+    """What can be chosen. One odd name leaves the whole list out: a choice may not be a guess.
+
+    The presets come as ``upstream.name_list`` keeps them: one text, a name on each line.
+    """
+    found = words(value.split("\n") if type(value) is str else value)
     return list(found) if found and all(_NAME.fullmatch(name) for name in found) else []
 
 

@@ -7,9 +7,10 @@ import pytest
 
 from panel_gateway import climate_actions as climate
 from panel_gateway.card_context import Refused
-from panel_gateway.climate_facts import READS, climate_details
+from panel_gateway.climate_facts import READS, climate_choices, climate_details
 from panel_gateway.connected import VIEW_IDS
 from panel_gateway.room_power import item_key
+from panel_gateway.upstream import upstream_value
 
 FIRST, SECOND = sorted(climate.TARGETS)
 KEY = item_key("home", FIRST)
@@ -260,6 +261,18 @@ def test_an_end_that_was_not_taken_is_not_carried_along(error: ValueError, answe
     ctx.error = None
     assert ctx.pair(high=76) == both(67, 76)
     assert ctx.pair(low=66) == both(66, 76), "the end that was sent before still is"
+
+
+def test_presets_are_read_in_the_form_that_fans_and_thermostats_share() -> None:
+    """One attribute name on two kinds of device can only be kept one way. The fan's side is in ``test_room_picks``."""
+    def presets(raw: object) -> list[str]:
+        return climate_choices({"supported_features": 16, "preset_modes": upstream_value("preset_modes", raw)}).get("preset", [])
+
+    assert presets(["away", "home", "sleep"]) == ["home", "away", "sleep"]
+    assert presets(["home", "away", "home"]) == ["home", "away"]
+    assert presets(["home", "Not a word", "away"]) == [], "no guess at what one could choose"
+    for raw in ("home", ["home"], [], None, 7, {"home": "away"}):
+        assert presets(raw) == []
 
 
 def test_the_details_say_what_the_original_says_and_nothing_malformed() -> None:

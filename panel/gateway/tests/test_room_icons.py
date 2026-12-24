@@ -69,6 +69,15 @@ def test_rows_name_only_devices_of_their_own_room() -> None:
     assert bare == {"cover", "media_player", "switch"}
 
 
+def test_every_tv_of_a_room_looks_like_one() -> None:
+    # Without a row it would be drawn as a speaker: the display is not told what kind of player it is.
+    tvs = {
+        (view, entity) for rooms in (EXTERIOR_ROOMS, MAIN_ROOMS, UPSTAIRS_ROOMS) for view, rows in rooms.items()
+        for entity, *_ in rows if entity.startswith("media_player.") and entity.endswith("_tv")
+    }
+    assert len(tvs) == 4 and {room_icon(*tv) for tv in tvs} == {"television"}
+
+
 def test_the_client_draws_every_icon_sent() -> None:
     source = _CLIENT_ICONS.read_text(encoding="utf-8")
     drawn = set(re.findall(r"^  ([a-zA-Z]+): '", source, re.MULTILINE))

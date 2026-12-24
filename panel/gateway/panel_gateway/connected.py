@@ -492,7 +492,9 @@ class ConnectedFeature(FeatureSpec):
                 result["state"] = self.glance_words.states.get(state, state)
         if self.icon is not None:
             result[_ICON_KEY] = self.icon
-        if self.details is not None and state is not None and (found := self.details((attributes or {}).get(self.entity, {}))):
+        if self.details is not None and state is not None and (
+            found := self.details({**(attributes or {}).get(self.entity, {}), "state": state})
+        ):
             result["details"] = found
         if self.members:
             result["members"] = list(self.members)

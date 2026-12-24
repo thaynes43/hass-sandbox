@@ -86,6 +86,15 @@ def color_text(value: object) -> str | None:
     return f"{round(hue)},{round(saturation)}" if 0 <= hue <= 360 and 0 <= saturation <= 100 else None
 
 
+NAME_LISTS = frozenset({"effect_list", "preset_modes", "source_list"})
+
+
+def name_list(raw: object) -> str | None:
+    """A device's own names, in its order and each once, one on a line: at most 64 of at most 60 characters."""
+    names = [name for name in raw if isinstance(name, str) and 0 < len(name) <= 60 and name.isprintable()] if isinstance(raw, list) else []
+    return "\n".join(list(dict.fromkeys(names))[:64]) or None
+
+
 def _json_size(value: object) -> int | None:
     try:
         return len(json.dumps(value, allow_nan=False, separators=(",", ":")))
@@ -99,6 +108,8 @@ def upstream_value(key: str, raw: object, updated: object = None) -> object:
         return color_text(raw)
     if key == "supported_color_modes":
         return ",".join(raw) if isinstance(raw, list) and all(isinstance(m, str) and len(m) < 16 for m in raw[:12]) and len(raw) <= 12 else None
+    if key in NAME_LISTS:
+        return name_list(raw)
     if key in CLIMATE_LISTS:
         return climate_words(raw)
     if key == "categories":
@@ -442,7 +453,7 @@ class Upstream:
             "service": call.service,
             "target": {"entity_id": call.entity_id},
         }
-        data = call.service_data()  # only a declared ``volume_set`` carries any
+        data = call.data_for(self.attributes.get(call.entity_id, _EMPTY))  # only a declared call carries any
         if data is not None:
             msg["service_data"] = data
         mark, at = self._obs_seq, self._clock.now()
