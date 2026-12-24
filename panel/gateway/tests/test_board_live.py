@@ -289,6 +289,15 @@ def test_a_message_from_the_panel_opens_with_the_names_of_the_picker() -> None:
     assert before.items() <= after.items() and len(set(after)) == len(before) + 2
 
 
+def test_an_attribute_that_no_card_shows_is_not_told_either() -> None:
+    ctx = Context()
+    ctx.house[SPEAKER] = ("playing", {"media_title": "A Song", "source": "secret"})
+    ctx.library = [saved("id-live", "Live", template=f"{{{SPEAKER}.media_title}} {{{SPEAKER}.source}}")]
+    row = items(ctx)[0]
+    assert re.fullmatch(r"\[Attic Speaker title\] \[Other reading \d{3}\]", row["live"]["text"])
+    assert [value for _, value in row["live"]["values"]] == ["A Song", None] and "secret" not in json.dumps(row).casefold()
+
+
 def test_two_ways_to_write_one_reading_have_two_names() -> None:
     names = board_readings.saved_places([f"{{{SHED}}} {{{SHED}|2}} {{{SHED}|1 F}}"], READINGS)
     assert len(names) == 3 and set(names.values()) == {f"{{{SHED}}}", f"{{{SHED}|2}}", f"{{{SHED}|1 F}}"}
