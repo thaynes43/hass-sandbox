@@ -99,7 +99,7 @@ test('the preview always says whether that is on the board', () => {
 })
 
 test('while AI works the screen says so, for how long, and how to stop it, and the other choices stay', () => {
-  for (const [tab, doing, time] of [['pic', 'AI is drawing', 'About half a minute'], ['message', 'AI is writing', 'About 15 seconds']]) {
+  for (const [tab, doing, time] of [['pic', 'AI is drawing', 'About 15 seconds'], ['message', 'AI is writing', 'About 15 seconds']]) {
     const html = asked(tab, {}, {}, { list: LIST })
     assert.match(words(html), new RegExp(doing))
     assert.match(words(html), new RegExp(`${time}\\. You can do something else meanwhile\\.`))
