@@ -5,6 +5,7 @@ import type { Component } from 'svelte'
 import { createServer, type ViteDevServer } from 'vite'
 import type { Model } from '../src/core/protocol.ts'
 import { readView } from '../src/core/view-model.ts'
+import { said } from './said.ts'
 
 // What a sheet shows before its own file has arrived (OP1451). Every reading here is made up.
 const source = readFileSync(new URL('../src/views/Detail.svelte', import.meta.url), 'utf8')
@@ -176,7 +177,7 @@ test('without a link an open sheet says so beside its title, and no door or lock
   assert.equal(old.match(/<article class="[^"]* gone"/g)?.length, 4)
   assert.equal(old.match(/<p class="big">Last known: (?:Locked|Unlocked)</g)?.length, 4)
 
-  const door = { a: raw('garage', 'cover', 'open', { attributes: { device_class: 'garage', current_position: 40, last_changed: '2031-01-06T16:00:00Z' } }) }
+  const door = { a: said(raw('garage', 'cover', 'open', { attributes: { device_class: 'garage', current_position: 40, last_changed: '2031-01-06T16:00:00Z' } })) }
   const doors = async (gone?: true) => show('AccessDetail.svelte', { group: 'garage', epoch: null, entries: read(door, gone) })
   assert.match(await doors(), /for 1h 0m · 40% open/)
   assert.doesNotMatch(await doors(true), /for 1h|40% open/, 'how long it has been so does not count on')
