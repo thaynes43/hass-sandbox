@@ -4,17 +4,22 @@
   import { devicePress } from './device-press.ts'
 
   // The choices, their words and every answer come from the gateway. The form goes back as it was typed.
-  let { page, calendar, event, date, pending, live, notice, save, back }: {
-    page: Page; calendar?: CalendarSource; event?: CalendarEvent; date: string
+  let { page, calendar, event, date, hour, pending, live, notice, save, back }: {
+    page: Page; calendar?: CalendarSource; event?: CalendarEvent; date: string; hour?: readonly string[]
     pending: boolean; live: boolean; notice: string; save: (body: Record<string, unknown>) => Promise<void>; back: () => void
   } = $props()
 
   /** The step, named as in the request. An event opens with its facts. */
   let op = $state.raw(untrack(() => event ? '' : 'create'))
-  let form = $state.raw(untrack(() => formFor(date, event)))
+  let form = $state.raw(untrack(() => formFor(date, event, hour)))
   let into = $state.raw(untrack(() => [calendar?.source ?? page.into![0][0]]))
   let scope = $state.raw('one')
-  const change = (part: Partial<Form>) => { form = { ...form, ...part } }
+  /** What was chosen by a key counts as much as what was typed. */
+  let unsaved = $state.raw(false)
+  const change = (part: Partial<Form>) => {
+    form = { ...form, ...part }
+    unsaved = true
+  }
   const series = $derived(op !== 'create' && event?.recurring)
   const choice = $derived(page.scopes?.find(([value]) => value === scope))
   const own = $derived(page.weekdays?.[new Date(form.start).getUTCDay()]?.[0] ?? '')
@@ -43,6 +48,7 @@
       into = (page.into!.filter(([source]) => source !== into[0])[0] ?? page.into![0]).slice(0, 1)
     }
     op = next
+    unsaved = false
   }
 
   const toggle = (list: string[], value: string) => list.includes(value) ? list.filter(item => item !== value) : [...list, value]
@@ -53,12 +59,12 @@
     <span class="muted">{label}</span>
     {#each items as [value, name] (value)}
       <button type="button" class="chip" class:tint={chosen.includes(value)} aria-pressed={chosen.includes(value)} disabled={pending}
-        onclick={() => choose(value)}>{name}</button>
+        onclick={() => { unsaved = true; choose(value) }}>{name}</button>
     {/each}
   </div>
 {/snippet}
 
-<div class="editor" data-testid="calendar-editor">
+<div class="editor" data-testid="calendar-editor" data-unsaved={unsaved ? '' : undefined}>
   <div class="tools">
     <button type="button" class="chip" disabled={pending} onclick={() => op && event ? step('') : back()}>
       {op ? 'Cancel' : 'Back to dates'}
@@ -72,7 +78,7 @@
         <p class="wide muted">{choice?.[4]}</p>
       {/if}
       {@render chips(event ? 'Calendar' : 'Calendars', page.into, into, value => into = op === 'edit' ? [value] : toggle(into, value))}
-      <label class="wide">Title <input maxlength="120" autocomplete="off" bind:value={() => form.title, title => change({ title })} disabled={pending} /></label>
+      <label class="wide">Title <input autocomplete="off" bind:value={() => form.title, title => change({ title })} disabled={pending} /></label>
       <label>Start date <input type="date" bind:value={() => form.start, start => change({ start, ...(form.end < start && { end: start }) })} disabled={pending} /></label>
       <label>{form.allDay ? 'Last day included' : 'End date'} <input type="date" bind:value={() => form.end, end => change({ end })} disabled={pending} /></label>
       <button type="button" class="chip" class:tint={form.allDay} aria-pressed={form.allDay} disabled={pending}
@@ -96,8 +102,8 @@
           {/if}
         {/if}
       {/if}
-      <label>Location <textarea rows="2" maxlength="240" bind:value={() => form.location, location => change({ location })} disabled={pending}></textarea></label>
-      <label>Notes <textarea rows="2" maxlength="1000" bind:value={() => form.notes, notes => change({ notes })} disabled={pending}></textarea></label>
+      <label>Location <textarea rows="2" bind:value={() => form.location, location => change({ location })} disabled={pending}></textarea></label>
+      <label>Notes <textarea rows="2" bind:value={() => form.notes, notes => change({ notes })} disabled={pending}></textarea></label>
     </div>
   {:else if event}
     <article class="card facts">
@@ -120,7 +126,7 @@
     {/if}
   {/if}
   <div class="tools commit">
-    <p class:muted={!notice} role="status">{pending ? 'Checking calendar…' : notice || op === 'edit' && calendar!.replaces || ''}</p>
+    <p class:muted={!notice} role="status">{pending ? 'Checking calendar…' : !live ? 'Waiting for the calendar. Nothing is lost.' : notice || op === 'edit' && calendar!.replaces || ''}</p>
     {#if op}
       <button type="button" class="chip" class:danger={op === 'delete'} class:primary={op !== 'delete'}
         data-testid="calendar-submit" disabled={!live || !body || pending}
@@ -158,7 +164,8 @@
     color: inherit; background: var(--canvas); border: 1px solid var(--line); border-radius: var(--control);
     font: var(--label);
   }
-  textarea { resize: vertical; }
+  /* The fields grow with their text, and the form scrolls. */
+  textarea { resize: none; field-sizing: content; }
   .chip { min-height: 52px; }
   .fields .chip:not(.tint) { background: var(--high); }
   .chip:disabled { opacity: .45; }

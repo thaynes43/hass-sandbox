@@ -110,6 +110,13 @@ function previewStyle(file, owner, directive) {
     return directive === "style:left='{cursor%COLUMNS/COLUMNS*100}%'" ||
       directive === "style:top='{Math.floor(cursor/COLUMNS)/6*100}%'"
   }
+  // The hours of a week, the place of an event among them with its lines of text, and the line of the time now.
+  if (file === 'src/views/CalendarBrowser.svelte') {
+    return (classes(owner).includes('week') && directive === 'style:--hours={page.hours.length}') ||
+      (classes(owner).includes('entry') && directive === 'style:inset={choice.inset}') ||
+      (classes(owner).includes('two') && directive === 'style:-webkit-line-clamp={linesOf(choice)}') ||
+      (classes(owner).includes('now') && directive === 'style:top={page.now}')
+  }
   // The carousel moves whole slides and their track, by transform and translate alone.
   if (file === CAROUSEL && owner.name === 'span') {
     return (classes(owner).includes('deck-track') && directive === "style:transform='translateX({x*100}%)'") ||

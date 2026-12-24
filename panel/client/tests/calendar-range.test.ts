@@ -1,23 +1,25 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  cellFit, cellRows, cellTime, customRange, daysOf, formFor, monthOf, moveRange, newDate, rangeLabel,
-  type CalendarEvent, type Page,
-} from '../src/core/calendar-range.ts'
+import { cellFit, cellRows, daysOf, formFor, frame, type CalendarEvent, type Page } from '../src/core/calendar-range.ts'
 import { calendarSession } from '../src/core/calendar-session.ts'
 import { calendarColor } from '../src/core/calendar-color.ts'
 
 const trip: CalendarEvent = {
   title: 'Trip', start: '2026-03-07', end: '2026-03-09', location: 'Park', notes: '',
-  day: '', when: 'All day · Sat, Mar 7, 2026 – Sun, Mar 8, 2026', times: ['', ''], rank: 0,
+  day: '', when: 'All day · Sat, Mar 7, 2026 – Sun, Mar 8, 2026', rank: 0,
   recurring: false, revision: 'first', edit: true, remove: true,
 }
 const timed: CalendarEvent = {
-  ...trip, title: 'Train', start: '2026-03-08T01:30:00-05:00', end: '2026-03-08T03:30:00-04:00', times: ['1:30am', 'until 3:30am'], rank: 1, revision: 'second',
+  ...trip, title: 'Train', start: '2026-03-08T01:30:00-05:00', end: '2026-03-08T03:30:00-04:00', rank: 1, revision: 'second',
 }
 const midnight = { ...timed, title: 'Late', end: '2026-03-09T00:00:00-04:00' }
 const source = { source: 'one', label: 'First', available: true, create: true, revision: 'month', events: [timed, trip, midnight] }
-const page: Page = { ...monthOf('2026-03-31'), today: '2026-03-31', calendars: [source] }
+const page: Page = {
+  ...frame('2026-03-31', '2026-03-31'), calendars: [source, { ...source, source: 'two', label: 'Second', events: [trip] }], days: [
+    { date: '2026-03-07', name: 'Sat, Mar 7, 2026', head: ['Sat', '7'], rows: [[0, 1, ''], [1, 0, '']] },
+    { date: '2026-03-08', name: 'Sun, Mar 8, 2026', head: ['Sun', '8'], rows: [[0, 1, ''], [0, 0, '1:30am', '5% 0% 85% 0%', 0.1]] },
+  ],
+}
 
 test('month previews fit complete rows and keep household times and source colors', () => {
   assert.deepEqual(cellFit(350, 6), { compact: true, limit: 1 })
@@ -26,17 +28,12 @@ test('month previews fit complete rows and keep household times and source color
   assert.deepEqual(cellFit(656, 6), { compact: true, limit: 4 })
   assert.deepEqual(cellFit(680, 5), { compact: false, limit: 4 })
   assert.deepEqual(cellFit(541, 5), { compact: true, limit: 4 })
-  assert.equal(cellTime(trip, '2026-03-07'), '')
-  assert.equal(cellTime(timed, '2026-03-08'), '1:30am')
-  // A night away names its end on the last day and nothing on a day it covers.
-  const camp = { ...timed, start: '2026-03-08T18:00:00-04:00', end: '2026-03-10T10:30:00-04:00', times: ['6pm', 'until 10:30am'] as const }
-  assert.deepEqual(['2026-03-08', '2026-03-09', '2026-03-10'].map(day => cellTime(camp, day)), ['6pm', '', 'until 10:30am'])
   assert.deepEqual(['Family', 'Holidays', 'Hot tub'].map(calendarColor), [2, 5, 6])
   assert.deepEqual(['Our FAMILY', '@account', 'Holiday dates', 'Hot Tub service'].map(calendarColor), [2, 2, 5, 6])
 })
 
 test('a long title takes only a line that its day leaves empty', () => {
-  const choice = (title: string) => ({ calendar: source, event: { ...trip, title } })
+  const choice = (title: string) => ({ calendar: source, event: { ...trip, title }, time: '' })
   const long = choice('A made-up title that needs room'), brief = choice('Brief')
   const lines = (events: typeof long[], limit: number) => cellRows(events.map(event => ({ ...event })), limit).map(([, count]) => count)
   assert.deepEqual(lines([long], 3), [2])
@@ -54,54 +51,37 @@ test('a long title takes only a line that its day leaves empty', () => {
   }
 })
 
-test('household chores are listed after what people have to be at', () => {
-  const chore = { ...trip, title: 'Made-up filters', start: '2026-03-07', end: '2026-03-08', rank: 2 }
-  const tub = { ...source, source: 'two', label: 'Hot tub', events: [chore] }
-  const evening = { ...timed, title: 'Class', start: '2026-03-07T18:00:00-05:00', end: '2026-03-07T19:00:00-05:00' }
-  const both = { ...page, calendars: [tub, { ...source, events: [evening, trip] }] }
-  assert.deepEqual(daysOf(both, []).find(day => day.date === '2026-03-07')?.events.map(row => row.event.title), ['Trip', 'Class', 'Made-up filters'])
-})
-
-test('month and arbitrary windows cross year, leap and DST boundaries by local date', () => {
-  assert.deepEqual(monthOf('2026-12-31', 1), { start: '2026-12-27', end: '2027-02-07' })
-  assert.equal(rangeLabel(monthOf('2026-01-01', -1), true), 'December 2025')
-  assert.deepEqual(moveRange(monthOf('2028-03-31'), -1, true), { start: '2028-01-30', end: '2028-03-05' })
-  // Whole weeks from Sunday, never over the gateway's 42 days, and the arrows never skip or repeat a month.
-  for (let at = monthOf('2026-01-01'), month = 0; month < 60; month++, at = moveRange(at, 1, true)) {
-    const days = daysOf({ ...page, ...at }, [])
-    assert.ok(days.length % 7 === 0 && days.length <= 42)
-    assert.equal(new Date(at.start).getUTCDay(), 0)
-    assert.deepEqual(moveRange(moveRange(at, 1, true), -1, true), at)
-    assert.equal(rangeLabel(at, true), new Date(Date.UTC(2026, month, 1)).toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' }))
+test('the frame before the first answer is that month in whole weeks, or has the tapped day', () => {
+  for (const [date, start, end, label] of [
+    ['2026-12-31', '2026-11-29', '2027-01-03', 'December 2026'], ['2026-02-10', '2026-02-01', '2026-03-01', 'February 2026'],
+    ['2026-08-01', '2026-07-26', '2026-09-06', 'August 2026'], ['2028-02-29', '2028-01-30', '2028-03-05', 'February 2028'],
+  ]) {
+    const month = frame(date, '2026-03-31')
+    assert.deepEqual([month.start, month.end, month.label, month.view, month.at], [start, end, label, 'month', date])
+    assert.ok(month.days.length % 7 === 0 && month.days.length <= 42)
+    assert.equal(new Date(month.days[0].date).getUTCDay(), 0)
+    assert.ok(month.days.every(day => day.out === (day.date.slice(0, 7) !== date.slice(0, 7)) && !day.rows.length))
+    const day = month.days.find(item => item.date === date)
+    assert.deepEqual(day?.head, ['', String(Number(date.slice(8)))])
   }
-  assert.deepEqual(customRange('2028-02-29', '2028-02-29'), { start: '2028-02-29', end: '2028-03-01' })
-  assert.deepEqual(moveRange(customRange('2026-10-29', '2026-11-04')!, 1, false), { start: '2026-11-05', end: '2026-11-12' })
-  assert.ok(customRange('2026-03-01', '2026-04-11'))
-  assert.equal(customRange('2026-03-01', '2026-04-12'), undefined)
-  assert.equal(customRange('2026-02-29', '2026-03-01'), undefined)
-  assert.equal(customRange('2026-03-02', '2026-03-01'), undefined)
+  assert.equal(frame('2026-03-08', '2026-03-31').days[7].name, 'Sun, Mar 8, 2026')
 })
 
-test('day membership includes earlier events, omits the exclusive end, and preserves separate rows', () => {
-  const days = daysOf(page, [])
-  assert.equal(days.length, 35)
-  assert.deepEqual(days[6].events.map(row => row.event.title), ['Trip'])
-  assert.deepEqual(days[7].events.map(row => row.event.title), ['Trip', 'Train', 'Late'])
-  assert.deepEqual(days[8].events, [])
-  assert.equal(daysOf(page, ['one'])[7].events.length, 0)
-})
-
-test('a new event starts on the open day, else today, else the first day on view', () => {
-  assert.equal(newDate(page, '2026-03-09', '2026-03-31', true), '2026-03-09')
-  assert.equal(newDate(page, '', '2026-03-31', true), '2026-03-31')
-  const may = { ...page, ...monthOf('2026-05-20') }
-  assert.equal(newDate(may, '', '2026-03-31', true), '2026-05-01')
-  assert.equal(newDate({ ...page, ...customRange('2026-06-09', '2026-06-12')! }, '', '2026-03-31', false), '2026-06-09')
+test('a day has the rows of the gateway in their order, without those of a hidden calendar', () => {
+  const named = (hidden: string[]) => daysOf(page, hidden).map(day => day.events.map(row => [row.calendar.label, row.event.title, row.time, row.inset]))
+  assert.deepEqual(named([]), [
+    [['First', 'Trip', '', undefined], ['Second', 'Trip', '', undefined]], [['First', 'Trip', '', undefined], ['First', 'Train', '1:30am', '5% 0% 85% 0%']],
+  ])
+  assert.deepEqual(named(['one']).map(rows => rows.map(([label]) => label)), [['Second'], []])
+  assert.equal(daysOf(page, [])[1].events[1].share, 0.1)
 })
 
 test('the form starts with an inclusive last day, the wall times and the repeat rule of the event', () => {
   const blank = { location: '', notes: '', repeat: '', every: '1', days: [], ends: '', limit: '' }
   assert.deepEqual(formFor('2026-03-31'), { ...blank, title: '', allDay: true, start: '2026-03-31', end: '2026-03-31', from: '09:00', to: '10:00' })
+  // An hour of the week that was tapped, and nothing of it once an event is given.
+  assert.deepEqual(formFor('2026-03-31', undefined, ['23:00', '23:59', '11 PM']), { ...formFor('2026-03-31'), allDay: false, from: '23:00', to: '23:59' })
+  assert.deepEqual(formFor('2026-03-31', timed, ['23:00', '23:59']), formFor('2026-03-31', timed))
   assert.equal(formFor(page.today, trip).end, '2026-03-08')
   assert.deepEqual(formFor(page.today, { ...timed, recurring: true, rule: 'WEEKLY 2 MO,WE until 2027-01-31' }), {
     ...blank, title: 'Train', location: 'Park', allDay: false, start: '2026-03-08', end: '2026-03-08', from: '01:30', to: '03:30',
@@ -111,25 +91,81 @@ test('the form starts with an inclusive last day, the wall times and the repeat 
   assert.equal(formFor(page.today, { ...timed, rule: 'KEEP' }).repeat, 'KEEP')
 })
 
-test('viewer, initial read failure, stale epoch and teardown all fail closed', async () => {
+test('a read that fails can be asked again, and each connection answers a read before it carries a change', async () => {
   let epoch: number | undefined
-  let calls = 0
-  const fail = () => { calls++; throw new Error('unavailable') }
-  const viewer = calendarSession(() => epoch, fail)
+  let fails = true
+  const sent: unknown[] = []
+  const sheet = calendarSession(() => epoch, async <T>(_: string, at: number, body: Record<string, unknown>) => {
+    sent.push([at, body.op])
+    if (fails) throw new Error('unavailable')
+    return page as T
+  })
+  const refused = async (op: string) => {
+    const before = sent.length
+    await assert.rejects(sheet.request({ op }), /unavailable/)
+    assert.equal(sent.length, before, op)
+  }
+  // Opened while the link was down.
+  assert.equal(sheet.live(), false)
+  await refused('read')
   epoch = 5
-  await assert.rejects(viewer.request({ op: 'read' }))
-  const sheet = calendarSession(() => epoch, fail)
-  await assert.rejects(sheet.request({ op: 'edit' }))
+  assert.equal(sheet.live(), true)
+  await refused('edit')
   await assert.rejects(sheet.request({ op: 'read' }))
-  await assert.rejects(sheet.request({ op: 'read' }))
-  assert.equal(calls, 1)
-  const ready = calendarSession(() => epoch, async <T>() => { calls++; return page as T })
-  await ready.request({ op: 'read' })
-  epoch++
-  await assert.rejects(ready.request({ op: 'edit' }))
-  ready.close()
-  assert.equal(ready.live(), false)
-  assert.equal(calls, 2)
+  await refused('edit')
+  fails = false
+  await sheet.request({ op: 'read' })
+  await sheet.request({ op: 'edit' })
+  // The next connection, also that of a restarted gateway, which can have the same number.
+  for (const next of [6, 6]) {
+    epoch = undefined
+    assert.equal(sheet.live(), false)
+    await refused('edit')
+    sheet.lost()
+    epoch = next
+    await refused('edit')
+    await sheet.request({ op: 'read' })
+    await sheet.request({ op: 'edit' })
+  }
+  assert.deepEqual(sent, [[5, 'read'], ...[5, 6, 6].flatMap(at => [[at, 'read'], [at, 'edit']])])
+  sheet.close()
+  assert.equal(sheet.live(), false)
+  await refused('read')
+})
+
+test('a read left over from before a break holds up nobody, and a change does until it has ended', async () => {
+  let epoch: number | undefined = 5
+  const answers: (() => void)[] = []
+  const sheet = calendarSession(() => epoch, <T>() => new Promise<T>(resolve => answers.push(() => resolve(page as T))))
+  const back = (at: number) => {
+    epoch = undefined
+    sheet.lost()
+    epoch = at
+  }
+  const old = assert.rejects(sheet.request({ op: 'read' }), /unavailable/)
+  // A restarted gateway counts from the same number again. The late answer still opens nothing.
+  back(5)
+  await sheet.idle()
+  const read = sheet.request({ op: 'read' })
+  answers[0]()
+  await old
+  await assert.rejects(sheet.request({ op: 'edit' }), /unavailable/)
+  await assert.rejects(sheet.request({ op: 'read' }), /busy/, 'its end must not let a second one in')
+  answers[1]()
+  await read
+
+  const change = assert.rejects(sheet.request({ op: 'edit' }), /unavailable/)
+  back(6)
+  await assert.rejects(sheet.request({ op: 'read' }), /busy/)
+  let settled = false
+  const wait = sheet.idle().then(() => { settled = true })
+  await new Promise(resolve => setTimeout(resolve))
+  assert.equal(settled, false)
+  answers[2]()
+  await Promise.all([change, wait])
+  const next = sheet.request({ op: 'read' })
+  answers[3]()
+  await next
 })
 
 test('rapid taps have one dispatch and an old reply cannot enable a new epoch', async () => {
@@ -147,4 +183,6 @@ test('rapid taps have one dispatch and an old reply cannot enable a new epoch', 
   epoch++
   await Promise.all([assert.rejects(first, /unavailable/), assert.rejects(second, /busy/)])
   assert.equal(calls, 2)
+  await assert.rejects(sheet.request({ op: 'create' }), /unavailable/)
+  assert.equal(calls, 2, 'an answer from before the break opens nothing')
 })

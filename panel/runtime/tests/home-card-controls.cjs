@@ -1,6 +1,7 @@
 // Exercise the built Home sheets against synthetic replies. The same-origin
 // session, snapshot, projected readings and touch gestures are real.
 const assert = require('node:assert/strict')
+const { calendarPage, hours } = require('./calendar-page.cjs')
 
 const endpoint = '**/assets/card-actions'
 const musicRoot = 'https://music.test/'
@@ -643,13 +644,16 @@ async function lunch(wall, send) {
   })
 }
 
+/** Close shares a row with the month, the week and the day. It must take a tap in every view. */
+const closeReachable = ({ id }) => id('detail').getByTestId('back').tap({ trial: true })
+
 async function calendar(wall) {
   const { id, page } = wall
   const bounds = { start: '2028-01-30', end: '2028-03-05' }
   const revision = 'b'.repeat(32)
   const event = {
     title: 'Family picnic', location: 'Park', notes: '', start: '2028-02-29', end: '2028-03-01', day: 'Tue, Feb 29, 2028', when: 'All day',
-    times: ['', ''], rank: 0, recurring: true, repeat: 'Every week', rule: 'WEEKLY 1   ', revision, edit: true, remove: true,
+    rank: 0, recurring: true, repeat: 'Every week', rule: 'WEEKLY 1   ', revision, edit: true, remove: true,
   }
   // The gateway answers in words, whether it was saved or not.
   const unseen = 'Not confirmed. It was sent and may still appear. Trying again only checks.'
@@ -658,6 +662,15 @@ async function calendar(wall) {
   const answers = [
     { confirmed: false, open: true, text: unseen }, { confirmed: false, text: refusal }, { confirmed: true, text: 'Event saved.' },
     { confirmed: false, text: 'Not saved. The calendar changed.' }, { confirmed: true, text: 'Deleted.' },
+  ]
+  // Two short classes one after the other, two at once, and more whole days than a day of the week has room for.
+  const class_ = (title, from, to, ...place) => ({
+    ...event, title, start: `2028-03-01T${from}:00-05:00`, end: `2028-03-01T${to}:00-05:00`, when: `${from} – ${to}`, time: from, recurring: false, place,
+  })
+  const timed = [
+    class_('Swim', '09:00', '09:15', '7.69% 0% 88.46% 0%', 0.038), class_('Judo', '09:30', '10:00', '11.54% 0% 84.62% 0%', 0.038),
+    class_('Piano', '14:00', '16:00', '46.15% 50% 38.46% 0%', 0.154), class_('Chess', '15:00', '16:00', '53.85% 0% 38.46% 50%', 0.077),
+    ...['Trip', 'Fair', 'Camp', 'Half term'].map(title => ({ ...event, title, start: '2028-03-02', end: '2028-03-03' })),
   ]
   let saved = false
   let lost = false
@@ -675,8 +688,10 @@ async function calendar(wall) {
       lost = false
       return 503
     }
-    return {
-      ...bounds, today: '2028-02-01', into: [['family', 'Family'], ['tub', 'Hot tub']],
+    const week = body.view === 'week'
+    return calendarPage({
+      ...(week ? { view: 'week', start: '2028-02-27', end: '2028-03-05', label: 'Feb 27 – Mar 4, 2028', hours: hours(8, 21) } : bounds),
+      into: [['family', 'Family'], ['tub', 'Hot tub']],
       scopes: [
         ['one', 'Only this date', 'Delete only this date?', 'Delete this date', 'Only this date changes.'],
         ['future', 'This and later', 'Delete this date and all later ones?', 'Delete this and later', 'Earlier dates stay.'],
@@ -684,10 +699,10 @@ async function calendar(wall) {
       repeats: [['', 'Never'], ['WEEKLY', 'Weekly', 'weeks']], weekdays: ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'].map(day => [day, day]),
       ends: [['', 'Never'], ['count', 'After a number']],
       calendars: [
-        { source: 'family', label: 'Family', available: true, create: true, revision, replaces, events: saved ? [event] : [] },
+        { source: 'family', label: 'Family', available: true, create: true, revision, replaces, events: week ? timed : saved ? [event] : [] },
         { source: 'tub', label: 'Hot tub', available: true, create: true, revision, events: [] },
       ],
-    }
+    })
   }, async calls => {
     const browser = id('calendar-browser')
     const editor = id('calendar-editor')
@@ -702,15 +717,13 @@ async function calendar(wall) {
     await button(browser, 'Hot tub').waitFor()
     assert.deepEqual(await row(), loading, 'the answer moves no button')
     assert.deepEqual(calls(), [read], 'opening the Home calendar loads the month directly')
-    // Close shares a row with the month and the day. It must take a tap in every view.
-    const closeReachable = () => id('detail').getByTestId('back').tap({ trial: true })
-    await closeReachable()
+    await closeReachable({ id })
     await button(browser, '+ Add event').tap()
     assert.equal(await editor.getByLabel('Start date', { exact: true }).inputValue(), '2028-02-01', 'an event can start from the month')
-    await closeReachable()
+    await closeReachable({ id })
     await button(editor, 'Cancel').tap()
     await id('calendar-day-2028-02-29').tap()
-    await closeReachable()
+    await closeReachable({ id })
     await button(browser, '+ Add event').tap()
     assert.equal(await editor.getByLabel('Start date', { exact: true }).inputValue(), '2028-02-29', 'an event starts on the open day')
     assert.ok(await id('calendar-submit').isDisabled(), 'an untitled event is incomplete')
@@ -750,7 +763,8 @@ async function calendar(wall) {
     }
     await id('calendar-submit').tap()
     await browser.getByText('Event saved.', { exact: true }).waitFor()
-    assert.deepEqual(calls().slice(3), [add, { ...read, ...bounds }])
+    const february = { ...read, view: 'month', at: '2028-02-01' }
+    assert.deepEqual(calls().slice(3), [add, february])
     await id('calendar-list').getByText('Family picnic', { exact: true }).tap()
     await button(editor, 'Delete…').tap()
     await editor.getByRole('alert').getByText('Delete only this date? This cannot be undone.').waitFor()
@@ -778,11 +792,14 @@ async function calendar(wall) {
     await button(editor, 'Cancel').tap()
     await button(editor, 'Back to dates').tap()
     await browser.getByText(/Could not load these dates/).waitFor()
-    assert.deepEqual(calls().slice(6), [{ ...read, ...bounds }])
+    assert.deepEqual(calls().slice(6), [february])
     await button(browser, 'Next').tap()
     await id('calendar-day-2028-02-29').waitFor()
-    assert.deepEqual(calls().slice(7), [{ ...read, start: '2028-02-27', end: '2028-04-02' }])
+    assert.deepEqual(calls().slice(7), [{ ...february, go: 1 }])
     assert.equal(await browser.getByText(/Not saved/).count(), 0)
+    await calendarWeek(wall)
+    await button(browser, 'Month').tap()
+    await id('calendar-day-2028-02-01').waitFor()
     // The handle still closes, with a field open too. Without one, free space does as well.
     await button(browser, '+ Add event').tap()
     await title.waitFor()
@@ -793,6 +810,173 @@ async function calendar(wall) {
       await page.locator('.sheet-exit').waitFor({ state: 'detached' })
     }
   })
+}
+
+/** The week by the hour, with taps on the glass where a finger lands. */
+async function calendarWeek({ id, page }) {
+  const browser = id('calendar-browser')
+  const editor = id('calendar-editor')
+  const field = name => editor.getByLabel(name).inputValue()
+  await button(browser, 'Week').tap()
+  await browser.getByRole('heading', { name: 'Feb 27 – Mar 4, 2028' }).waitFor()
+  await closeReachable({ id })
+  const spots = await browser.locator('.week').evaluate(week => {
+    const box = element => element.getBoundingClientRect()
+    const event = title => box([...week.querySelectorAll('.entry')].find(entry => entry.innerText.includes(title)))
+    const middle = rect => [rect.x + rect.width / 2, rect.y + rect.height / 2]
+    const [swim, judo, piano, chess] = ['Swim', 'Judo', 'Piano', 'Chess'].map(event)
+    const day = box(week.querySelectorAll('.slots')[3])
+    const hour = at => day.y + day.height * (at - 8) / 13
+    const at = (rect, from, to) => Math.abs(rect.top - hour(from)) < 4 && Math.abs(rect.bottom - hour(to)) < 4
+    // A quarter past eleven, in an empty hour. The short class can also be hit a little above it.
+    return {
+      Swim: middle(swim), Judo: middle(judo), Chess: middle(chess), above: [swim.x + 20, swim.y - 8], eleven: [day.x + day.width / 2, day.y + day.height * 3.25 / 13],
+      // Each stands at its time and is as long as it lasts, a quarter of an hour as half an hour. Two at once share the day.
+      placed: at(swim, 9, 9.5) && at(judo, 9.5, 10) && at(piano, 14, 16) && at(chess, 15, 16) && swim.width > day.width * .9,
+      apart: piano.right <= chess.x && piano.width > day.width * .45 && chess.width > day.width * .45, target: box(week.querySelector('.day')).height,
+    }
+  })
+  assert.ok(spots.placed && spots.apart && spots.target >= 47.5, JSON.stringify(spots))
+  for (const [spot, title] of [['Swim', 'Swim'], ['above', 'Swim'], ['Judo', 'Judo'], ['Chess', 'Chess']]) {
+    await page.touchscreen.tap(...spots[spot])
+    await editor.getByRole('heading', { name: title, exact: true }).waitFor()
+    await button(editor, 'Back to dates').tap()
+  }
+  await page.touchscreen.tap(...spots.eleven)
+  await editor.getByRole('heading', { name: 'Add event', exact: true }).waitFor()
+  assert.deepEqual([await field('Start date'), await field(/^Start time/), await field(/^End time/)], ['2028-03-01', '11:00', '12:00'], 'a new event starts in the tapped hour')
+  await button(editor, 'Cancel').tap()
+  // What does not fit is counted, and the count opens the day.
+  await button(browser, '+2 more').tap()
+  await id('calendar-list').getByText('Half term', { exact: true }).waitFor()
+  assert.equal(await id('calendar-list').getByRole('article').count(), 4)
+  await button(browser, 'Back to week').tap()
+  await id('calendar-day-2028-02-29').tap()
+  await browser.getByRole('heading', { name: 'Tue, Feb 29, 2028' }).waitFor()
+  await button(browser, 'Back to week').tap()
+}
+
+/** A lost connection, as at a rollout. The sheet and a form stay, and nothing goes out by itself. */
+async function calendarBreak({ context, id, observed, page }, spectator, send) {
+  const days = { view: 'month', at: '2028-02-01' }
+  const month = calendarPage({
+    start: '2028-01-30', end: '2028-03-05', scopes: [], repeats: [['', 'Never']], weekdays: [], ends: [],
+    calendars: [{ source: 'family', label: 'Family', available: true, create: true, revision: null, events: [] }],
+  })
+  const calls = []
+  let cuts = 0
+  let other = 0
+  /** The gateway lets go of every display. The other one is back before the next time, so both lose as many links. */
+  const cut = async () => {
+    await spectator.observed.wait('received', ({ type, available, epoch }) => type === 'snapshot' && available && epoch > other, 'the other display is back')
+    other = spectator.observed.current().epoch
+    cuts++
+    await context.setOffline(true)
+    await send('disconnect')
+  }
+  let answer = () => ({ status: 503, body: '' })
+  const intercept = async route => {
+    const { name, body } = route.request().postDataJSON()
+    if (name !== 'calendar') return route.fulfill({ json: { players: [] } })
+    calls.push([Number(route.request().headers()['x-panel-epoch']), body])
+    await route.fulfill(await answer())
+  }
+  const editor = id('calendar-editor')
+  const title = editor.getByLabel('Title', { exact: true })
+  const save = id('calendar-submit')
+  const waiting = editor.getByText('Waiting for the calendar. Nothing is lost.', { exact: true })
+  /** Away and back. The form is there all the time, and its button only after the read of the new connection. */
+  const interrupt = async (typed, reply) => {
+    const { epoch } = observed.current()
+    let release
+    const asked = new Promise(resolve => { answer = () => { resolve(); return new Promise(done => { release = done }) } })
+    calls.length = 0
+    await cut()
+    await waiting.waitFor()
+    assert.ok(await save.isDisabled())
+    await title.fill(typed)
+    await context.setOffline(false)
+    await asked
+    assert.ok(await save.isDisabled(), 'the new connection has not answered yet')
+    assert.equal(await title.inputValue(), typed)
+    release({ json: reply })
+    await waiting.waitFor({ state: 'detached' })
+    assert.ok(calls[0][0] > epoch)
+    assert.deepEqual(calls, [[calls[0][0], { ...read, ...days }]], 'nothing but the read goes out by itself')
+  }
+  await page.route(endpoint, intercept)
+  try {
+    // The first read fails. The week stands in until the month has come.
+    await id('calendar-open').tap()
+    await id('agenda').getByText('Month unavailable. Showing this week.', { exact: true }).waitFor()
+    answer = () => ({ json: { ...month, into: [['family', 'Family']] } })
+    await id('calendar-day-2028-02-01').waitFor()
+    assert.deepEqual(calls.map(([, body]) => body), [read, read, read])
+
+    await button(id('calendar-browser'), '+ Add event').tap()
+    // A choice made by a key alone is something to lose as well.
+    assert.equal(await editor.getAttribute('data-unsaved'), null)
+    await button(editor, 'All day on').tap()
+    assert.equal(await editor.getAttribute('data-unsaved'), '')
+    await title.fill('Fam')
+    await interrupt('Family picnic', { ...month, into: [['family', 'Family']] })
+    answer = () => ({ json: { confirmed: false, text: 'Not saved. Made-up reason.' } })
+    await save.tap()
+    await editor.getByText('Not saved. Made-up reason.', { exact: true }).waitFor()
+    assert.equal(await title.inputValue(), 'Family picnic')
+    assert.deepEqual(calls.slice(1).map(([epoch, body]) => [epoch, body.op, body.form.title]), [[calls[0][0], 'create', 'Family picnic']])
+
+    // The link goes while a change is on its way. The read of the new one waits for that and does not count as
+    // failed, or it would be asked again only after a longer and longer wait.
+    let release
+    answer = () => new Promise(done => { release = done })
+    calls.length = 0
+    await save.tap()
+    await page.waitForFunction(() => document.querySelector('[data-testid="calendar-submit"]')?.disabled)
+    await cut()
+    const { epoch } = observed.current()
+    await context.setOffline(false)
+    await observed.wait('received', message => message.type === 'snapshot' && message.available && message.epoch > epoch, 'the new connection')
+    await page.waitForTimeout(3000)
+    assert.deepEqual(calls.map(([, body]) => body.op), ['create'])
+    answer = () => ({ json: { ...month, into: [['family', 'Family']] } })
+    release({ status: 504, body: '' })
+    await page.waitForFunction(() => !document.querySelector('[data-testid="calendar-submit"]').disabled, undefined, { timeout: 1500 })
+    await editor.getByText('Not confirmed. Check the calendar, then try again.', { exact: true }).waitFor()
+    assert.deepEqual(calls.map(([, body]) => body.op), ['create', 'read'])
+
+    // The link goes twice in a row, and the read of the first return never gets its answer. The second return does not
+    // wait for that one, which would keep the button off for up to 16 seconds.
+    let stuck
+    const hung = new Promise(resolve => { answer = () => { resolve(); return new Promise(done => { stuck = done }) } })
+    await cut()
+    await waiting.waitFor()
+    await context.setOffline(false)
+    await hung
+    calls.length = 0
+    await cut()
+    answer = () => ({ json: { ...month, into: [['family', 'Family']] } })
+    await context.setOffline(false)
+    await page.waitForFunction(() => !document.querySelector('[data-testid="calendar-submit"]').disabled, undefined, { timeout: 8000 })
+    assert.deepEqual(calls.map(([, body]) => body.op), ['read'])
+    stuck({ status: 504, body: '' })
+    assert.equal(await title.inputValue(), 'Family picnic')
+
+    // The display may no longer write. What was typed must not stay on it.
+    await interrupt('Family dinner', month)
+    await id('calendar-day-2028-02-01').waitFor()
+    assert.equal(await editor.count(), 0)
+    assert.equal(await button(id('calendar-browser'), '+ Add event').count(), 0)
+    assert.equal(await id('calendar-browser').getByText(/Not saved/).count(), 0, 'its refusal goes with the form')
+    await back({ id, page })
+    return cuts
+  } catch (error) {
+    console.error('Calendar break failed:', calls.map(([epoch, body]) => [epoch, body.op]).slice(-12))
+    throw error
+  } finally {
+    await context.setOffline(false)
+    await page.unroute(endpoint, intercept)
+  }
 }
 
 async function volumeFill(scope, percent) {
@@ -1188,11 +1372,13 @@ async function homeCards(wall, spectator, send) {
   await lateNotice(wall, send)
   await movies(wall)
   await calendar(wall)
+  const cuts = await calendarBreak(wall, spectator, send)
   await lunch(wall, send)
   await schedule(wall)
   await music(wall)
   await musicViewer(spectator)
   await health(wall, send)
+  return cuts
 }
 
 module.exports = { chime, flickCloses, flickKeeps, homeCards, musicRoot, speaker }

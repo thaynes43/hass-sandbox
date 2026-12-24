@@ -9,8 +9,6 @@ export interface CalendarEvent extends EventFields {
   day: string
   /** Its time, with the dates when there are several. */
   when: string
-  /** The time in the cell of its first day and of its last. */
-  times: readonly [string, string]
   /** All-day events first and household chores last, as on Home. */
   rank: number
   recurring: boolean
@@ -34,7 +32,24 @@ export interface CalendarSource {
 }
 /** What a display with controls may choose from: the value, its words and more words for some. */
 type Choices = readonly (readonly string[])[]
+/** The calendar and the event by their places in the answer, and the time in the cell. For a week also the place
+ * over the hours, as `inset`, and the share of them. An event that takes the whole day has no place there. */
+type Row = readonly [number, number, string, string?, number?]
+/** A day with its name, the two parts of its heading and its rows. `out` is a day next to the month. */
+interface Day { date: string; name: string; head: readonly string[]; rows: readonly Row[]; out?: boolean }
+export type View = 'month' | 'week' | 'list' | 'dates'
+/** What to read: a view with a date in it, or the one before or after. Without a date it is today's. */
+export interface Ask { view?: View; at?: string; last?: string; go?: number }
+/** From, to and the name of an hour of the week. */
+type Hour = readonly string[]
 export interface Page extends Range {
+  view: View; label: string; at: string; last?: string
+  /** The day a new event starts on, and the one that another view opens on. */
+  fresh: string; near: string
+  days: readonly Day[]
+  hours?: readonly Hour[]
+  /** The place of the time now, in this week. */
+  now?: string
   today: string
   calendars: CalendarSource[]
   into?: Choices
@@ -43,7 +58,7 @@ export interface Page extends Range {
   weekdays?: Choices
   ends?: Choices
 }
-export interface Choice { calendar: CalendarSource; event: CalendarEvent }
+export interface Choice { calendar: CalendarSource; event: CalendarEvent; time: string; inset?: string; share?: number }
 export interface Form extends EventFields {
   allDay: boolean; from: string; to: string
   repeat: string; every: string; days: string[]; ends: string; limit: string
@@ -56,50 +71,17 @@ export function shift(date: string, days: number): string {
   return at === null ? '' : isoDate(at + DAY_MS * days)
 }
 
-/** A month in whole weeks from Sunday, so its first and last rows show the days next to it. */
-export function monthOf(date: string, offset = 0): Range {
+/** The month of a date in whole weeks from Sunday, or that date alone. It stands in the sheet until the answer has come. */
+export function frame(date: string, today: string): Page {
   const [year, month] = date.split('-').map(Number)
-  const first = Date.UTC(year, month - 1 + offset, 1), next = Date.UTC(year, month + offset, 1)
+  const first = Date.UTC(year, month - 1), next = Date.UTC(year, month)
   const weekday = (at: number) => new Date(at).getUTCDay()
-  return { start: isoDate(first - weekday(first) * DAY_MS), end: isoDate(next + (7 - weekday(next)) % 7 * DAY_MS) }
-}
-
-/** A date in the month of a page that `monthOf` or the gateway made. */
-export function inMonth(range: Range): string {
-  return shift(range.start, 7)
-}
-
-export function customRange(first: string, last: string): Range | undefined {
-  const start = civilTime(first)
-  const end = civilTime(last)
-  if (start === null || end === null || end < start || end - start >= 42 * DAY_MS) return
-  return { start: first, end: shift(last, 1) }
-}
-
-export function moveRange(range: Range, direction: -1 | 1, monthly: boolean): Range {
-  if (monthly) return monthOf(inMonth(range), direction)
-  const days = direction * (Date.parse(range.end) - Date.parse(range.start)) / DAY_MS
-  return { start: shift(range.start, days), end: shift(range.end, days) }
-}
-
-/** The day a new event starts on: the open day, else today, else the first day on view. */
-export function newDate(page: Page, picked: string, today: string, monthly: boolean): string {
-  if (picked) return picked
-  if (today >= page.start && today < page.end) return today
-  return monthly ? inMonth(page).slice(0, 8) + '01' : page.start
-}
-
-export function dateLabel(date: string): string {
-  return fullDay.format(Date.parse(date))
-}
-
-export function rangeLabel(range: Range, monthly: boolean): string {
-  return monthly ? monthName.format(Date.parse(inMonth(range))) : `${dateLabel(range.start)} – ${dateLabel(shift(range.end, -1))}`
-}
-
-/** The words of a day's cell for an event that starts or ends on it. */
-export function cellTime(event: CalendarEvent, date: string): string {
-  return event.start.startsWith(date) ? event.times[0] : event.end.startsWith(date) ? event.times[1] : ''
+  const start = isoDate(first - weekday(first) * DAY_MS), end = isoDate(next + (7 - weekday(next)) % 7 * DAY_MS)
+  const days = []
+  for (let at = start; at < end; at = shift(at, 1)) {
+    days.push({ date: at, name: fullDay.format(Date.parse(at)), head: ['', String(Number(at.slice(8)))], rows: [], out: at.slice(0, 7) !== date.slice(0, 7) })
+  }
+  return { view: 'month', label: monthName.format(first), start, end, at: date, fresh: date, near: date, today, days, calendars: [] }
 }
 
 /** Match CalendarBrowser's row gap, date header and event line heights. */
@@ -123,34 +105,26 @@ export function cellRows(events: readonly Choice[], limit: number): [Choice, num
   return events.slice(0, limit).map(choice => [choice, long.includes(choice) ? 2 : 1])
 }
 
-/** The gateway supplies New York offsets. A timed event ending at midnight
- * does not appear on the new day. Earlier events today remain browsable. */
+/** The days with their events, without those of the calendars that this display hides. */
 export function daysOf(page: Page, hidden: readonly string[]) {
-  const items = page.calendars.flatMap(calendar =>
-    calendar.available && !hidden.includes(calendar.source) ? calendar.events.map(event => ({ calendar, event })) : [],
-  ).sort((a, b) => a.event.rank - b.event.rank || Date.parse(a.event.start) - Date.parse(b.event.start))
-  const days = []
-  for (let date = page.start; date < page.end && days.length < 42; date = shift(date, 1)) {
-    const events = items.filter(({ event }) => {
-      if (event.start.slice(0, 10) > date) return false
-      if (event.start === event.end) return event.start.slice(0, 10) === date
-      return event.end.slice(0, 10) > date ||
-        (event.end.startsWith(date + 'T') && !/T00:00:00(?:\.0+)?[+-]/.test(event.end))
-    })
-    days.push({ date, events })
-  }
-  return days
+  return page.days.map(day => ({
+    ...day, events: day.rows.map(([from, index, time, inset, share]): Choice => {
+      const calendar = page.calendars[from]
+      return { calendar, event: calendar.events[index], time, inset, share }
+    }).filter(({ calendar }) => !hidden.includes(calendar.source)),
+  }))
 }
 
-export function formFor(date: string, event?: CalendarEvent): Form {
-  const allDay = !event || event.start.length === 10
+/** The form for an event, or for a new one on that day, in the hour that was tapped. */
+export function formFor(date: string, event?: CalendarEvent, hour?: Hour): Form {
+  const allDay = event ? event.start.length === 10 : !hour
   const [repeat, every = '1', days, ends = '', limit = ''] = (event?.rule ?? '').split(' ')
   return {
     title: event?.title ?? '', location: event?.location ?? '', notes: event?.notes ?? '', allDay,
     start: event?.start.slice(0, 10) ?? date,
     end: event ? (allDay ? shift(event.end, -1) : event.end.slice(0, 10)) : date,
-    from: allDay ? '09:00' : event!.start.slice(11, 16),
-    to: allDay ? '10:00' : event!.end.slice(11, 16),
+    from: event && !allDay ? event.start.slice(11, 16) : hour?.[0] ?? '09:00',
+    to: event && !allDay ? event.end.slice(11, 16) : hour?.[1] ?? '10:00',
     repeat, every, days: days ? days.split(',') : [], ends, limit,
   }
 }
