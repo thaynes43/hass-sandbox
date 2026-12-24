@@ -169,15 +169,17 @@ additional events. All test events are made up.
   reported position or lock state only changes with Home Assistant.
   A garage door asks on a line above its keys, which otherwise says how far it is open
   or since when. **Confirm** is always in the same spot there, where no key ever is, and
-  the whole row of keys becomes **Cancel**. So no tap that was meant for a key can start
-  a door. **Confirm** for **Open** and **Close** takes no tap for 0.4 seconds after the
-  question appears, nor until a finger that is there by then has left it that long.
+  the whole row of keys becomes **Cancel**, but for a **Stop** that is on offer: it stays
+  and asks at once. So no tap that was meant for a key can start a door. **Confirm** for
+  **Open** and **Close** takes no tap for 0.4 seconds after the question appears, nor
+  until a finger that is there by then has left it that long.
   Nothing moves when a question comes or goes.
   A new reading takes the question back. **Stop** is available with a separate
-  grant once the door reports motion. Its question stays open while that door
-  keeps moving, for the same ten seconds, and **Confirm** stops the door
-  wherever it is by then. It closes when the door comes to rest or the
-  connection changes.
+  grant once the door reports motion. With that grant a door that stands half open
+  offers both **Open** and **Close**, and a moving door the way back beside **Stop**:
+  the opener stops it and then sends it the other way. A question about a moving door
+  stays open while the door keeps moving that way, for the same ten seconds. It
+  closes when the door comes to rest or turns, or the connection changes.
   When a question ends by itself, or a report changes the keys, **Open**,
   **Close**, **Lock** and **Unlock** take no tap until that door or lock has had
   none for 1.5 seconds. A late tap can therefore not start it again. **Stop**
