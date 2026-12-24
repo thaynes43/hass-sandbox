@@ -521,7 +521,8 @@ async function newWords(wall, pass) {
 async function shelves(wall) {
   const { id } = wall
   await checkCard(wall, 'board', 'board', body => body.op === 'library'
-    ? { page: body.page, pages: 2, items: [{ item: 'e'.repeat(24), name: `Synthetic ${body.category} ${body.page + 1} ${body.creator || 'Everyone'}`, by: 'Guest', rating: 3, note: '', frame: null, live: null }],
+    ? { page: body.page, pages: 2, // The last page is the shorter one, as it mostly is.
+      items: (body.page ? 'e' : 'efab').split('').map((id, at) => ({ item: id.repeat(24), name: `Synthetic ${body.category} ${body.page + 1} ${at ? `more ${at}` : body.creator || 'Everyone'}`, by: 'Guest', rating: 3, note: '', frame: null, live: null })),
       filters: [{ key: 'creator', label: 'Creator', value: body.creator, options: [['', 'Everyone'], ['Guest', 'Guest']] }] }
     : { board: { rev: 'a'.repeat(24), source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false },
       grants: ['library'], ai: desk, creators: ['Guest'], library: { message: 2, art: 2 }, autos: [] }, async calls => {
@@ -536,8 +537,10 @@ async function shelves(wall) {
         await first.waitFor()
         await chosen.tap()
         assert.equal(await first.count(), 1, `${name} stays, with the filter “${creator}”`)
-        await button(studio, 'Next').tap()
+        const key = button(studio, 'Next'), { y } = await key.boundingBox()
+        await key.tap()
         await items.filter({ hasText: `Synthetic ${category} 2` }).waitFor()
+        assert.equal((await key.boundingBox()).y, y, '“Next” stays under the finger on a shorter page')
         await chosen.tap()
         await first.waitFor()
         const { page, creator: by } = calls().at(-1)

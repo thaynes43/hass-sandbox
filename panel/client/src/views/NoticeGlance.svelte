@@ -86,7 +86,8 @@
 {/snippet}
 
 {#if card}
-  <div class="card group notices" data-testid={hook} data-slot="home.notifications" data-count={entries.length}>
+  <div class="card group notices" data-testid={hook} data-slot="home.notifications" data-count={entries.length}
+    role="presentation" onclick={event => { if (!(event.target as globalThis.Element).closest('button')) open() }}>
     <Carousel slides={card.slides} at={card.at} label="Notifications" icon="notifications" store={noticePictures} tap={open}
       turn={(_, to) => choose(to)} {seen} paused={stopped} foot={slide?.notice && foot}
       pause={card.slides.length > 1 ? () => stopped ? play() : choose() : undefined}>

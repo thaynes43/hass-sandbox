@@ -58,7 +58,8 @@
     void lead
     if (!aim && !untrack(() => at)) row?.scrollTo(0, 0)
   })
-  function go(step: number) {
+  function go(step: number, key?: globalThis.HTMLElement) {
+    key?.focus({ preventScroll: true }) // Safari gives none to a button that is tapped
     hold(shelf.label)
     aim = Math.max(0, Math.min(rows.length - show, aim + step * show))
     // It comes to rest on the tile nearest to this.
@@ -108,8 +109,8 @@
           <span class="badge tint"><Icon name="movies" /></span><span class="title">Media &amp; Movies</span>
         </button>
         {#if rows.length > show}
-          <button type="button" class="page" aria-label="Previous titles" disabled={!at} onclick={() => go(-1)}><Icon name="back" /></button>
-          <button type="button" class="page" aria-label="Next titles" disabled={at + show >= rows.length} onclick={() => go(1)}><Icon name="next" /></button>
+          <button type="button" class="page" aria-label="Previous titles" aria-disabled={!at} onclick={event => go(-1, event.currentTarget)}><Icon name="back" /></button>
+          <button type="button" class="page" aria-label="Next titles" aria-disabled={at + show >= rows.length} onclick={event => go(1, event.currentTarget)}><Icon name="next" /></button>
         {/if}
       </div>
     {/if}
@@ -172,7 +173,9 @@
     background: color-mix(in srgb, currentColor 8%, transparent);
     border-radius: 50%;
   }
-  .page:disabled { visibility: hidden; }
+  /* At the end of the row the arrow just used stays, pale, until the finger goes elsewhere: gone at once, its next tap would open the card. */
+  .page[aria-disabled='true'] { opacity: .4; }
+  .page[aria-disabled='true']:not(:focus) { visibility: hidden; }
 
   .titles, .reel > :global(.ask) { grid-area: 2 / 1; }
   .titles {
