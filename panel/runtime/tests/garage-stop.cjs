@@ -115,9 +115,9 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
     assert.equal(sent(), from.commands, label + ' must not send')
     assert.deepEqual(await services(), from.calls, label + ' must not reach the door')
   }
-  /** So many calls have reached the house. */
+  /** So many calls have reached the house. The server's own `controls wait` would end it, and with it what tells why. */
   async function reached(count, label) {
-    for (let n = 0; (await services()).length < count && n < 80; n++) await delay(25)
+    for (const end = performance.now() + 5000; (await services()).length < count && performance.now() < end;) await delay(25)
     assert.equal((await services()).length, count, label)
   }
   const mark = async () => ({ commands: sent(), calls: await services() })
@@ -517,7 +517,7 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
       await act(place, op).tap()
       await pass(2000)
       await tap()
-      await send('controls wait ' + (calls.length + 1))
+      await reached(calls.length + 1, place.name + ': Confirm sends it')
       let at = 50
       for (let n = 0; n < 5; n++) {
         at = await travel(place, way, at, by, 2000)
@@ -560,7 +560,7 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
     await pass(GUARD)
     await wall.observed.pace()
     await tap()
-    await send('controls wait ' + (from.calls.length + 1))
+    await reached(from.calls.length + 1, place.name + ': the tap after it')
     await nothing({ commands: from.commands + 1, calls: [...from.calls, 'open_cover'] }, place.name + ': the tap after it')
     await send('controls confirm')
     await act(place, 'close_door').waitFor()
@@ -626,7 +626,7 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
       await question(place).waitFor()
       await pass(GUARD)
       await question(place).tap()
-      await send('controls wait ' + (calls.length + 1))
+      await reached(calls.length + 1, `${place.name}, ${op}: Confirm sends it`)
       await reading(place, way, 50)
       await send('controls forget')
       await travel(place, way, 50, by, 2 * EVERY)
@@ -653,14 +653,14 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
       await wall.observed.pace()
       const { commands, calls } = await mark()
       await question(place).tap()
-      await send('controls wait ' + (calls.length + 1))
+      await reached(calls.length + 1, place.name + ': Confirm sends it')
       for (let n = 0; n < 3; n++) { await tap(STOP); await pass(200) }
       await reading(place, way, turn)
       await tap(STOP)
       assert.equal(await question(place).count(), 1, 'Stop never waits, not even after a confirmed move')
       await wall.observed.pace()
       await tap(CONFIRM)
-      await send('controls wait ' + (calls.length + 2))
+      await reached(calls.length + 2, place.name + ': Confirm sends it')
       await send('controls confirm')
       await act(place, 'close_door').waitFor()
       await nothing({ commands: commands + 2, calls: [...calls, service, 'stop_cover'] }, 'after a confirmed move and its Stop')
@@ -672,14 +672,14 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
       const arrives = async () => { await reading(place, end, position); return [] }
       // The door gets there first, and then its Stop is answered.
       const stopped = async from => {
-        await send('controls wait ' + (from.calls.length + 1))
+        await reached(from.calls.length + 1, place.name + ': Confirm sends it')
         await send('controls confirm ' + end)
         await place.sheet.locator(`button[data-op="${next}"]:enabled`).waitFor()
         return ['stop_cover']
       }
       // The Stop is answered on the way, so both keys come up at once.
       const halted = async from => {
-        await send('controls wait ' + (from.calls.length + 1))
+        await reached(from.calls.length + 1, place.name + ': Confirm sends it')
         await send('controls confirm')
         await act(place, 'open_door').waitFor()
         return ['stop_cover']
