@@ -41,7 +41,7 @@
 {#each rows as row, at (row.op ?? at)}
   {#if row.fold}
     <!-- A long list opens under its name, which also says where the device is. -->
-    <details>
+    <details ontoggle={event => event.currentTarget.open && event.currentTarget.scrollIntoView({ block: 'nearest' })}>
       <summary class="chip">{row.name}<span class="muted">{row.all.find(([value]) => value === row.now)?.[1]}</span></summary>
       {@render keys(row)}
     </details>

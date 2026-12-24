@@ -274,6 +274,7 @@
     section { gap: 11px; }
     .key { min-height: 56px; }
     .thermostat { width: 180px; height: 180px; }
+    .told.fault { margin-block: -5px; padding-block: 5px; }
   }
   @media (max-width: 540px) { .device-focus { flex-direction: column; align-items: stretch; } .meter, .thermostat { align-self: center; } }
 </style>

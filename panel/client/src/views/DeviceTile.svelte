@@ -174,15 +174,17 @@
 {/snippet}
 
 {#snippet caption()}
+  <!-- A narrow speaker's note takes the place of its title: below it, the tile would grow and push the others down. -->
+  {@const brief = entry.kind === 'media_player'}
   <span class="caption">
     <span class="name">{entry.label}</span>
     {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && activation}
       <span class="value" role="status">{activation.pending ? 'Activating…' : activation.note || (entry.state === 'unknown' ? 'Ready' : status)}</span>
-    {:else}
+    {:else if !note || !brief || draft !== null}
       <span class="value" class:clamp2={playing}>{status}</span>
     {/if}
-    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !activation && note}
-      <span class="action-note" role="status">{note}</span>
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !activation && note && !(brief && draft !== null)}
+      <span class="action-note" class:clamp2={brief} role="status">{note}</span>
     {/if}
   </span>
 {/snippet}
