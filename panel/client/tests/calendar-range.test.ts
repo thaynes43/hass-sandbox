@@ -165,7 +165,7 @@ test('a read left over from before a break holds up nobody, and a change does un
   const old = assert.rejects(sheet.request({ op: 'read' }), /unavailable/)
   // A restarted gateway counts from the same number again. The late answer still opens nothing.
   back(5)
-  await sheet.settled()
+  await sheet.idle()
   const read = sheet.request({ op: 'read' })
   answers[0]()
   await old
@@ -178,7 +178,7 @@ test('a read left over from before a break holds up nobody, and a change does un
   back(6)
   await assert.rejects(sheet.request({ op: 'read' }), /busy/)
   let settled = false
-  const wait = sheet.settled().then(() => { settled = true })
+  const wait = sheet.idle().then(() => { settled = true })
   await new Promise(resolve => setTimeout(resolve))
   assert.equal(settled, false)
   answers[2]()
