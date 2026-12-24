@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { weekAgenda } from '../src/core/agenda-week.ts'
 import { weekWeather } from '../src/core/agenda-weather.ts'
+import { civilToday } from '../src/core/civil.ts'
+import { shift } from '../src/core/calendar-range.ts'
 import { readView, type Entry } from '../src/core/view-model.ts'
 import type { ForecastDay } from '../src/core/weather-view.ts'
 
@@ -25,22 +26,13 @@ function day(date: string, extra: Partial<ForecastDay> = {}): ForecastDay {
   return { date, condition: 'rainy', high: 64, low: 47, precipitation: 40, ...extra }
 }
 
-const event: Entry = {
-  key: 'family',
-  label: 'Test family',
-  group: 'calendar',
-  kind: 'calendar',
-  state: 'off',
-  attributes: { message: 'Test practice', start_time: '2031-03-12T18:00:00-04:00', end_time: '2031-03-12T19:00:00-04:00' },
-}
-
 /** The entry as the page's reader admits it. The calendar never sees another one. */
 const admitted = (raw: Entry): Entry => readView('home', { [raw.key]: raw }).entries[0]
 
 /** What the view shows in each day heading: the lines found under that day's own date. */
-function headings(weather: readonly Entry[], now: number, calendar: readonly Entry[] = []): [string, string[]][] {
+function headings(weather: readonly Entry[], now: number): [string, string[]][] {
   const forecast = weekWeather(weather, now)
-  return weekAgenda(calendar, now).days.map(({ iso }) => [iso, forecast.get(iso) ?? []])
+  return Array.from({ length: 7 }, (_, days) => shift(civilToday(now)!, days)).map(date => [date, forecast.get(date) ?? []])
 }
 
 function shown(weather: readonly Entry[], now: number): Record<string, string[]> {
@@ -185,12 +177,10 @@ test('a day reads the same after the view model, with zero and negative temperat
   })
 })
 
-test('the calendar week is the same with or without weather, and nothing handed in is changed', () => {
+test('nothing handed in is changed, and asked twice the answer is the same', () => {
   const forecast = Object.freeze([Object.freeze(day('2031-03-12')), Object.freeze(day('2031-03-10'))])
   const weather = Object.freeze([Object.freeze(source('w', forecast))])
-  const before = JSON.stringify(weekAgenda([event], NOON))
-  assert.deepEqual(headings(weather, NOON, [event]).filter(([, lines]) => lines.length > 0).map(([iso]) => iso), ['2031-03-10', '2031-03-12'])
-  assert.equal(JSON.stringify(weekAgenda([event], NOON)), before)
+  assert.deepEqual(headings(weather, NOON).filter(([, lines]) => lines.length > 0).map(([iso]) => iso), ['2031-03-10', '2031-03-12'])
   assert.deepEqual(forecast.map(({ date }) => date), ['2031-03-12', '2031-03-10'])
   // Asked twice, the answer is the same and the first answer is not added to.
   const first = weekWeather(weather, NOON)

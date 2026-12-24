@@ -132,7 +132,7 @@
       {:else if cameraFailed}
         <Lost label="The picture" lost={true} />
       {:else}
-        <p role="status">{epoch ? 'Opening camera…' : 'Preview unavailable'}</p>
+        <p class:wait={epoch} role="status">{epoch ? 'Opening camera…' : 'Preview unavailable'}</p>
       {/if}
     </div>
   {/if}

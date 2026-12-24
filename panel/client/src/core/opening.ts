@@ -17,6 +17,20 @@ const name = (of = there()) => of?.ariaLabel || of?.textContent?.replace(/\d/g, 
 /** Another key has come up at that place, or the same one means something else now. One drawn anew has the same name. */
 const changed = () => name() !== said || there() !== key && key?.isConnected
 
+let words: ReturnType<typeof setTimeout> | undefined
+
+/**
+ * For 2.5 seconds nothing says that it waits (kitchen.css). An answer usually comes long before that, and a word
+ * that comes and goes is all that anybody would notice. The time counts from what someone did, so whatever takes the
+ * place of such a word goes on with it.
+ */
+export function quiet(): void {
+  clearTimeout(words)
+  hush(true)
+  words = setTimeout(hush, 2500, false)
+}
+const hush = (on: boolean) => document.body.classList.toggle('early', on)
+
 /** Call it on every change: a sheet that closes early leaves nothing behind. */
 export function opening(open: boolean): void {
   until = open ? performance.now() + OPENING_MS : 0
@@ -70,4 +84,6 @@ export function dropEarly(event: MouseEvent): void {
   last = event.timeStamp + OPENING_MS
   key = there()
   said = name()
+  // This key may ask for something. What is waited for already goes on counting.
+  if (!document.querySelector('.wait')) quiet()
 }

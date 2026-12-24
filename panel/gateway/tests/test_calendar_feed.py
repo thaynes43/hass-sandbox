@@ -320,6 +320,15 @@ ORIGINAL = {
 }
 
 
+def _week_titles(entry: dict[str, Any]) -> list[str]:
+    return [event["title"] for calendar in entry["week"]["calendars"] for event in calendar["events"]]
+
+
+def _is_original(entry: dict[str, Any]) -> bool:
+    """The entity's own event is back. It is also the only one in the week that stands in for the calendar."""
+    return {**entry, "week": 0} == {**ORIGINAL, "week": 0} and _week_titles(entry) == ["Old next"]
+
+
 @async_test
 async def test_feed_replaces_the_source_without_blocking_the_first_snapshot() -> None:
     fetcher = FakeFetcher(body(SAMPLE))
@@ -328,7 +337,7 @@ async def test_feed_replaces_the_source_without_blocking_the_first_snapshot() ->
         c = await h.client()
         msgs = await h.tick(c, 1)
         (snap,) = of_type(msgs, "snapshot")
-        assert snap["available"] is True and snap["model"]["item_002"] == ORIGINAL
+        assert snap["available"] is True and _is_original(snap["model"]["item_002"])
         assert len(fetcher.calls) == 1
         entity, start, end = fetcher.calls[0]
         assert (entity, start, end) == (CAL, "2026-12-14T00:00:00-05:00", "2026-12-21T00:00:00-05:00")
@@ -336,6 +345,8 @@ async def test_feed_replaces_the_source_without_blocking_the_first_snapshot() ->
         model = _apply(snap["model"], await h.tick(c, 1))
         assert "item_002" not in model and len(_cal_keys(model)) == 3
         assert model["item_001"] == snap["model"]["item_001"]
+        weeks = [v for v in model.values() if "week" in v]
+        assert len(weeks) == 1 and sorted(_week_titles(weeks[0])) == sorted(v["attributes"]["message"] for v in model.values() if v["group"] == "calendar")
         assert all(set(v["attributes"]) <= {"message", "start_time", "end_time", "recurring"} for v in model.values() if v["group"] == "calendar")
 
 
@@ -373,7 +384,7 @@ async def test_repeated_polls_follow_the_refresh_interval_and_day_rollover() -> 
         model = _apply({}, [*of_type(out, "snapshot")]) if of_type(out, "snapshot") else None
         assert model is None  # no re-snapshot; the diff restores the entity reading
         diffs = of_type(out, "diff")
-        assert diffs and diffs[-1]["changes"].get("item_002") == ORIGINAL
+        assert diffs and _is_original(diffs[-1]["changes"]["item_002"])
         fetcher.gate.set()
         await h.tick(c, 5, step=5)
         assert len(fetcher.calls) == 3
@@ -390,7 +401,7 @@ async def test_failure_drops_old_events_and_restores_the_entity_reading(caplog: 
         fetcher.reply = CalendarFetchError("status")
         with caplog.at_level(logging.INFO, logger="panel_gateway.calendar"):
             model = _apply(model, await h.tick(c, 65, step=5))
-        assert _cal_keys(model) == ["item_002"] and model["item_002"] == ORIGINAL
+        assert _cal_keys(model) == ["item_002"] and _is_original(model["item_002"])
         logs = " ".join(r.getMessage() for r in caplog.records)
         assert "reason=status" in logs and CAL not in logs and "synthetic" not in logs
         fetcher.reply = b"not json"
@@ -422,7 +433,7 @@ async def test_timeout_is_bounded_and_falls_back() -> None:
     async with CalHarness(fetcher, limits=limits) as h:
         c = await h.client()
         model = _apply({}, await h.tick(c, 12))
-        assert fetcher.cancelled == 1 and model["item_002"] == ORIGINAL
+        assert fetcher.cancelled == 1 and _is_original(model["item_002"])
         assert h.gateway.calendar is not None and h.gateway.calendar.failures == 1
 
 
@@ -452,7 +463,7 @@ async def test_reconnect_needs_a_fresh_read() -> None:
         await h.tick(c, 1)
         h.ha.up = True
         model = _apply({}, await h.tick(c, 10))
-        assert model["item_002"] == ORIGINAL  # the old connection's reading is not recovered
+        assert _is_original(model["item_002"])  # the old connection's reading is not recovered
         fetcher.gate.set()
         model = _apply(model, await h.tick(c, 2))
         assert len(_cal_keys(model)) == 3 and len(fetcher.calls) == 2
@@ -523,7 +534,7 @@ async def test_reentry_reads_again_and_only_a_room_visit_keeps_the_previous_even
         msgs = await h.tick(c, 1)
         model = _apply({}, msgs) if leave_scope else h.gateway.project("home")
         assert (len(_cal_keys(model)) == 3) is leave_scope, "the first answer to Home already has the events"
-        assert leave_scope or model["item_002"] == ORIGINAL
+        assert leave_scope or _is_original(model["item_002"])
         assert [call[0] for call in fetcher.calls] == [CAL, CAL]
 
         # Whatever the new read says replaces them: a failure leaves the entity's own state.
@@ -533,7 +544,7 @@ async def test_reentry_reads_again_and_only_a_room_visit_keeps_the_previous_even
         await h.tick(c, 1)
         await c.send({"type": "view", "viewId": "home", "requestId": "r-return-2"})
         await h.tick(c, 1)
-        assert h.gateway.project("home")["item_002"] == ORIGINAL and CAL not in feed._readings
+        assert _is_original(h.gateway.project("home")["item_002"]) and CAL not in feed._readings
 
 
 @async_test
@@ -551,7 +562,7 @@ async def test_a_long_visit_to_a_room_comes_back_to_the_same_card_until_the_new_
         await h.tick(c, 1)
         assert _cal_keys(h.gateway.project("home")) == before and len(before) == 3
         await h.tick(c, limits.fetch_timeout)
-        assert h.gateway.project("home")["item_002"] == ORIGINAL, "a read without an answer ends them"
+        assert _is_original(h.gateway.project("home")["item_002"]), "a read without an answer ends them"
 
 
 @pytest.mark.parametrize("ends", ["unusable", "reconnect", "midnight"])
@@ -582,7 +593,7 @@ async def test_events_kept_behind_a_room_end_with_their_source_connection_and_da
         if ends == "unusable":  # nor once it is usable again
             h.ha.set_state(CAL, "off")
             await h.tick(c, 1)
-            assert h.gateway.project("home")["item_002"] == ORIGINAL
+            assert _is_original(h.gateway.project("home")["item_002"])
 
 
 @pytest.mark.parametrize("leave_scope", [True, False], ids=["scope", "usability"])
@@ -615,7 +626,7 @@ async def test_inflight_result_from_before_reentry_cannot_restore_events_or_back
         await h.tick(c, 1)
         feed = h.gateway.calendar
         assert feed is not None and CAL not in feed._attempts
-        assert h.gateway.project("home")["item_002"] == ORIGINAL
+        assert _is_original(h.gateway.project("home")["item_002"])
         assert [call[0] for call in fetcher.calls] == [CAL, CAL]
 
         fetcher.gate.set()
@@ -653,6 +664,8 @@ async def test_only_calendar_sources_are_fed_and_both_sources_are_read() -> None
         assert sorted(x[0] for x in fetcher.calls) == [CAL, CAL_B]
         labels = sorted(v["label"] for v in model.values() if v["group"] == "calendar")
         assert labels == ["Family", "School"] and len(set(_cal_keys(model))) == 2
+        (week,) = [v["week"] for v in model.values() if "week" in v]
+        assert [(row["label"], [event["title"] for event in row["events"]]) for row in week["calendars"]] == [("Family", ["Shared"]), ("School", ["Shared"])]
 
 
 # --- loopback HTTP transport ----------------------------------------------------------------

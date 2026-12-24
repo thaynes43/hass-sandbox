@@ -8,7 +8,7 @@ const { createInterface } = require('node:readline')
 const { setTimeout: delay } = require('node:timers/promises')
 const { chromium } = require('playwright')
 const { chime, flickCloses, flickKeeps, homeCards, musicRoot, speaker } = require('./home-card-controls.cjs')
-const { tapsAgain, tapsInForms, tapsInRoom, tapsOnDock, tapsOnHome } = require('./double-tap.cjs')
+const { tapsAgain, tapsInForms, tapsInRoom, tapsOnClose, tapsOnDock, tapsOnHome } = require('./double-tap.cjs')
 const { garageStop } = require('./garage-stop.cjs')
 const { linkLost, telling } = require('./link-lost.cjs')
 const { lockRetry } = require('./lock-retry.cjs')
@@ -183,7 +183,24 @@ async function roomTileAlignment(display, room, keys, extra = {}) {
       const frame = tile.getBoundingClientRect()
       const glyph = icon.getBoundingClientRect()
       const text = caption.getBoundingClientRect()
+      // A word on two lines, in the name or in any state. The states that are not there now are put in by hand.
+      const broken = []
+      const walk = document.createTreeWalker(caption, window.NodeFilter.SHOW_TEXT)
+      while (walk.nextNode()) {
+        const node = walk.currentNode, now = node.data
+        for (const words of node.parentElement.className.includes('value') ? [now, 'Opening', 'Unavailable'] : [now]) {
+          node.data = words
+          for (const { 0: word, index } of words.matchAll(/\S+/g)) {
+            const range = document.createRange()
+            range.setStart(node, index)
+            range.setEnd(node, index + word.length)
+            if (new Set([...range.getClientRects()].map(rect => rect.top)).size > 1) broken.push(word)
+          }
+        }
+        node.data = now
+      }
       return {
+        broken,
         split: !!tile.querySelector('.power'),
         controls: [...tile.querySelectorAll('.control')].map(control => control.dataset.testid),
         iconX: glyph.x + glyph.width / 2 - frame.x,
@@ -213,6 +230,7 @@ async function roomTileAlignment(display, room, keys, extra = {}) {
     assert.ok(Math.abs(tile.iconY) <= tolerance, label + ' vertically centers its icon')
     assert.ok(Math.abs(tile.captionX - reference.captionX) <= tolerance, label + ' shares the caption inset')
     assert.ok(Math.abs(tile.captionY) <= tolerance, label + ' vertically centers the label and status')
+    assert.deepEqual(tile.broken, [], label + ' breaks no word')
     const controls = (extra[keys[index]] ?? []).map(id => 'entry-' + keys[index] + '-' + id)
     assert.deepEqual(tile.controls, controls, label + ' offers exactly the controls the display may use, in order')
     assert.equal(tile.targets.length, (tile.split ? 2 : 1) + controls.length, label + ' keeps separate power and detail targets')
@@ -1062,7 +1080,7 @@ const taps = (size, where) => async (browser, { origin, controls }, send) => {
   const wall = await display(browser, origin, controls.wallAgent)
   await wall.page.setViewportSize(size)
   if (where === 'room') await tapsInRoom(wall, controls.media, send)
-  else if (where === 'dock') await tapsOnDock(wall), await tapsAgain(wall, controls, send)
+  else if (where === 'dock') await tapsOnDock(wall), await tapsOnClose(wall), await tapsAgain(wall, controls, send)
   else await tapsOnHome(wall), await tapsInForms(wall, send)
   assert.deepEqual(wall.observed.diagnostics().errors, [])
 }

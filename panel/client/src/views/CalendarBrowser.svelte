@@ -4,7 +4,7 @@
   import { calendarColor } from '../core/calendar-color.ts'
   import { civilToday } from '../core/civil.ts'
   import {
-    cellFit, cellRows, daysOf, frame, shift, type Ask, type CalendarEvent, type CalendarSource, type Choice, type Page,
+    cellFit, cellRows, daysOf, frame, known, shift, type Ask, type CalendarEvent, type CalendarSource, type Choice, type Page,
   } from '../core/calendar-range.ts'
   import type { CalendarSession } from '../core/calendar-session.ts'
   import { link } from '../core/card-actions.ts'
@@ -13,23 +13,34 @@
   import { storage } from '../shell/runtime.ts'
   import CalendarEditor from './CalendarEditor.svelte'
 
-  let { session, now, start, forecast, exit }: {
-    session: CalendarSession; now: number; start: string; forecast: ReadonlyMap<string, readonly string[]>; exit: (failure?: Waiting) => void
+  let { session, now, start, forecast, week }: {
+    session: CalendarSession; now: number; start: string; forecast: ReadonlyMap<string, readonly string[]>; week?: Page
   } = $props()
   const HIDDEN = 'panel.calendar-hidden.v1'
+  const AGAIN = ' The panel tries again by itself.'
   const VIEWS = [['month', 'Month'], ['week', 'Week'], ['list', 'List']] as const
 
   // The month, or the day tapped on Home, stands in its place from the start. Its first answer fills it.
-  let page = $state.raw<Page>(untrack(() => {
+  const unfilled = (): Page => {
     const today = civilToday(now) ?? '1970-01-01'
     return frame(start || today, today)
-  }))
-  const empty = $derived(!page.calendars.length)
+  }
+  let own = $state.raw(untrack(unfilled))
+  const empty = $derived(!own.calendars.length)
+  // While the dates cannot be read, the seven days that came with Home stand in for them, as a week or as a list.
+  let standing = $state.raw<'' | 'week' | 'list'>('')
+  /** A person chose them, or began to read them. They stay until a key asks for other dates. */
+  let kept = false
+  const page = $derived<Page>(standing && week ? { ...known(week, own), view: standing, hours: standing === 'week' ? week.hours : undefined } : own)
   let picked = $state.raw(untrack(() => start))
   let hidden = $state.raw((storage()?.getItem(HIDDEN) ?? '').split(','))
   let pending = $state.raw(false)
   let failed = $state.raw(false)
   let notice = $state.raw('')
+  /** Why nothing of the calendar's own is here: the first read failed, or this display may not. */
+  let lost = $state.raw<Waiting>('')
+  const again = $derived(lost === 'no' ? '' : AGAIN)
+  const said = $derived(notice || (!lost || !empty ? '' : week ? 'Month unavailable. Showing this week.' : 'Could not load these dates.' + again))
   let choosing = $state.raw(false)
   let first = $state.raw('')
   let last = $state.raw('')
@@ -43,7 +54,9 @@
   let wanted = $state.raw<Wanted | undefined>(untrack(() => ({ ask: start ? { at: start } : {}, focus: start, message: '' })))
   /** What is on view. */
   const same = (): Ask => ({ view: page.view, at: page.at, last: page.last })
-  const quietly = (): Wanted => ({ ask: same(), focus: picked, message: '', quiet: true })
+  /** The same dates without the hours. Those from Home begin today, so for them it is not a week from Sunday. */
+  const span = (): Ask => standing && week ? { view: 'dates', at: week.start, last: shift(week.end, -1) } : same()
+  const quietly = (): Wanted => ({ ask: span(), focus: picked, message: '', quiet: true })
   $effect(() => {
     if (!live) {
       untrack(() => {
@@ -61,8 +74,8 @@
   $effect(() => {
     if (now - read < 60_000 || !live || wanted || pending || opened) return
     read = now
-    void ask(same()).then(next => {
-      if (!pending && !next.text && JSON.stringify(next) !== JSON.stringify(page)) page = next
+    void ask(span()).then(next => {
+      if (!pending && !next.text && JSON.stringify(next) !== JSON.stringify(own)) own = next
     }, () => {})
   })
   /** The gateway answers in words instead when it does not show these dates. In a week it leaves no room for a hidden calendar. */
@@ -70,6 +83,12 @@
   const days = $derived(daysOf(page, hidden))
   const day = $derived(days.find(item => item.date === picked))
   const shown = $derived(page.calendars.filter(source => source.available && !hidden.includes(source.source)))
+  /** What stands in place of the events. While a calendar cannot be read, its days must not look free. */
+  const nothing = $derived.by(() => {
+    const missing = page.calendars.filter(source => !source.available).map(source => source.label)
+    return !page.calendars.length && !lost ? 'Loading calendar…' : missing.length === page.calendars.length ? 'Calendar unavailable.' + again
+      : (shown.length ? 'Nothing listed on the visible calendars.' : 'All available calendars are hidden.') + (missing.length ? ` ${missing.join(', ')} unavailable.` : '')
+  })
   const blank = $derived(new Date(page.start).getUTCDay())
 
   let height = $state.raw(0)
@@ -85,7 +104,7 @@
       storage()?.setItem(HIDDEN, hidden.join())
     } catch { /* This display only forgets it. */ }
     // Always a new one: what is on its way was laid out for the calendars before this tap.
-    if (page.hours) wanted = { ...wanted ?? quietly() }
+    if (page.hours && !standing) wanted = { ...wanted ?? quietly() }
   }
 
   function open(choice: NonNullable<typeof opened>): void {
@@ -93,7 +112,7 @@
     notice = ''
   }
 
-  const adds = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && !!page.into?.length)
+  const adds = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && !!own.into?.length)
   /** A new event in the hour of the week that was tapped, or that day where this display adds none. */
   function begin(date: string, part: number): void {
     if (adds && ready && !wanted) open({ date, hour: page.hours!.at(part * page.hours!.length) })
@@ -118,7 +137,7 @@
   /** The next or previous day, or the next dates when no day is drawn. A failure hides the open day. */
   function step(go: number): void {
     if (opened || !go) return
-    if (!day || failed) return load({ ...same(), go })
+    if (!day || failed) return ready ? load({ ...same(), go }) : undefined
     const next = days[days.indexOf(day) + go]
     if (next) select(next.date)
   }
@@ -158,28 +177,44 @@
     notice = ''
     choosing = false
     opened = undefined
+    kept = false
     wanted = { ask, focus, message }
+  }
+
+  /** The view of these dates, or the one of the days from Home as long as nothing else has come. */
+  function look(view: typeof VIEWS[number][0]): void {
+    if (ready) return load({ view, at: page.near })
+    standing = view === 'list' ? view : 'week'
+    kept = true
   }
 
   async function fetchDates(next: Wanted): Promise<void> {
     await session.idle()
     if (wanted !== next) return
     try {
-      const dates = await ask(opened ? same() : next.ask)
+      const dates = await ask(opened ? span() : next.ask)
       if (wanted !== next) return
       wanted = undefined
-      if (notice === AGAIN) notice = ''
+      lost = ''
+      if (notice.endsWith(AGAIN)) notice = ''
       if (dates.text) {
         notice = dates.text
         choosing = !!next.ask.last
         return
       }
+      const stays = standing && (opened || kept || picked !== next.focus)
       // Someone who fills in a form keeps it, and the read only opens the way for it. A display that may
       // no longer write gets no such choices, and what was typed must not stay on it.
-      if (opened && dates.into) return
-      opened = undefined
-      page = dates
+      if (opened && dates.into && !stays) return
+      if (!stays || !opened?.event) opened = dates.into && opened
+      own = dates
+      if (stays) {
+        // The days from Home stay, and are read next: this answer may lack some of them.
+        kept = true
+        return
+      }
       read = now
+      standing = ''
       // The dates are here, so a failure from before the break, or of a form that is gone, says nothing more.
       if (failed) notice = ''
       failed = false
@@ -191,14 +226,19 @@
     }
   }
 
-  const AGAIN = 'Calendar unavailable. The panel tries again by itself.'
   function unread(next: Wanted, waiting: Waiting): void {
     if (waiting !== 'lost' && waiting !== 'no') return
-    if (empty || waiting === 'no') return exit(waiting)
-    if (next.quiet) notice ||= AGAIN
+    lost = waiting
+    if (waiting === 'no') {
+      own = unfilled()
+      opened = undefined
+      failed = false
+    }
+    if (empty) standing ||= 'week'
+    else if (next.quiet) notice ||= 'Calendar unavailable.' + AGAIN
     else {
       failed = true
-      notice = next.message + ' Could not load these dates. The panel tries again by itself.'
+      notice = next.message + ' Could not load these dates.' + AGAIN
     }
   }
 
@@ -262,16 +302,16 @@
   </button>
 {/snippet}
 
-<section class="agenda browser" aria-label="Calendar dates" aria-busy={pending} inert={pending && !empty} data-testid="calendar-browser" bind:this={browser}
+<section class="browser" class:standing aria-label="Calendar dates" aria-busy={pending} inert={pending && !empty} data-testid="calendar-browser" bind:this={browser}
   onpointerdown={event => { from = event.isPrimary ? event : undefined; swiped = false }} onpointerup={release} onpointercancel={() => from = undefined}
   onclickcapture={event => { if (swiped && event.detail) event.stopPropagation() }}>
   {#if !live && !opened}
     <p role="status">Calendar disconnected. It comes back by itself.</p>
-  {:else if notice && !opened}
-    <p role="status" class:long={notice.length > 140}>{notice}</p>
+  {:else if said && !opened}
+    <p role="status" class:long={said.length > 140}>{said}</p>
   {/if}
   {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && opened}
-    <CalendarEditor {page} calendar={opened.calendar} event={opened.event} date={opened.date ?? (picked || page.fresh)} hour={opened.hour} {pending} live={live && !wanted} {notice}
+    <CalendarEditor page={own} calendar={opened.calendar} event={opened.event} date={opened.date ?? (picked || page.fresh)} hour={opened.hour} {pending} live={live && !wanted} notice={said}
       {save} back={() => failed && session.live() ? load(same(), picked, notice) : opened = undefined} />
   {:else if day && !failed}
     <div class="tools">
@@ -287,7 +327,7 @@
       {#each day.events as choice (choice.event)}
         {@render card(choice)}
       {:else}
-        <p class="muted">{empty ? 'Loading calendar…' : shown.length ? 'Nothing listed on the visible calendars.' : 'All available calendars are hidden.'}</p>
+        <p class="muted" class:wait={!page.calendars.length && !lost}>{nothing}</p>
       {/each}
     </section>
   {:else}
@@ -298,8 +338,8 @@
       <button class="chip icon" type="button" aria-label="Next" disabled={!ready}
         onclick={() => step(1)}><Icon name="next" /></button>
       <button class="chip tint" type="button" disabled={!ready} onclick={() => load({ view: page.view === 'dates' ? 'month' : page.view })}>Today</button>
-      {#if empty}
-        <span class="filters" role="status">Loading calendar…</span>
+      {#if !page.calendars.length}
+        <span class="filters" class:wait={!said} role="status">{said ? '' : 'Loading calendar…'}</span>
       {:else if !failed}
         <div class="tools filters" role="group" aria-label="Calendars to show">
           {#each page.calendars as calendar (calendar.source)}
@@ -314,9 +354,9 @@
       {/if}
       <div class="tools views" role="group" aria-label="View">
         {#each VIEWS as [view, name] (view)}
-          <!-- Until the calendar answers, Week is the week of the Home feed. -->
+          <!-- Until the calendar answers, Week and List show the days from Home. -->
           <button class="chip" class:tint={page.view === view} type="button" aria-pressed={page.view === view} data-testid="calendar-{view}"
-            disabled={!ready && view !== 'week'} onclick={() => ready ? load({ view, at: page.near }) : exit()}>{name}</button>
+            disabled={!ready && (view === 'month' || !week)} onclick={() => look(view)}>{name}</button>
         {/each}
       </div>
       <button class="chip icon" type="button" aria-label="Date range" disabled={!ready} aria-expanded={choosing}
@@ -373,11 +413,11 @@
               </button>
               <div class="listed">
                 {#each forecast.get(item.date) as line (line)}<p class="muted">{line}</p>{/each}
-                {#each item.events as choice (choice.event)}{@render card(choice)}{:else}<p class="muted">Nothing listed</p>{/each}
+                {#each item.events as choice (choice.event)}{@render card(choice)}{:else}<p class="muted">{nothing}</p>{/each}
               </div>
             </section>
           {:else}
-            <p class="muted">Nothing listed on the visible calendars.</p>
+            <p class="muted">{nothing}</p>
           {/each}
         </div>
       {/key}
@@ -414,6 +454,10 @@
   :global(.frame main .home > .detail:has(> .browser)) { inset: 1.2vh 2.5vw; gap: var(--gap); }
   .browser {
     --tap: 48px;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
     gap: clamp(4px, .65vh, 8px);
     overflow-y: auto;
     touch-action: pan-y;
@@ -437,6 +481,8 @@
   input { min-height: var(--tap); border: 1px solid var(--line); border-radius: var(--control); color: inherit; background: var(--surface); }
   h2 { font: 600 clamp(22px, 1.55vw, 30px)/1.15 var(--font); letter-spacing: -.02em; }
   .tools h2 { margin-inline: 6px; }
+  /* The days from Home can stand here for long, so what needs the calendar is clearly off. */
+  .standing .tools > :disabled:not(.source) { opacity: .4; }
   .filters { margin-inline: auto; }
   .add { margin-left: auto; }
   .filters ~ .add { margin-left: 0; }
@@ -496,6 +542,8 @@
   .slots > * { position: absolute; }
   .slots > button:first-child { z-index: -2; inset: 0; width: 100%; }
   .week .two { overflow: hidden; overflow-wrap: anywhere; }
+  /* The line of the time now passes behind the words. */
+  [aria-current] > .slots .two { position: relative; z-index: 3; border-radius: inherit; background: inherit; }
   .week .slots > .entry { position: absolute; display: flex; align-items: start; width: auto; min-width: 0; min-height: 0; margin: 1px 2px 1px 1px; }
   /* A short event is easy to hit: its free surroundings belong to it, but never the next event. */
   .week > * > div { isolation: isolate; }

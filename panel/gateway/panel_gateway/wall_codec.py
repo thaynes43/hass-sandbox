@@ -7,22 +7,31 @@ single wall encoder.
 
 from __future__ import annotations
 
-from collections import deque
 from collections.abc import Sequence
 from io import BytesIO
 
 import av
-from av.video.reformatter import Interpolation, VideoReformatter
+from av.video.reformatter import ColorRange, Colorspace, Interpolation, VideoReformatter
 from PIL import Image, ImageDraw
 
 from panel_gateway.camera_video import MAX_SEGMENT_BYTES
 
-FPS = 5
-TILE_WIDTH = 384
-TILE_HEIGHT = 216
-_ROW = TILE_WIDTH * 3
-_TILE_BYTES = _ROW * TILE_HEIGHT
-_MAX_SAMPLES = 60
+# Nine of these make a picture of 1920x1080, one pixel for each of the large display's.
+FPS = 10
+TILE_WIDTH = 640
+TILE_HEIGHT = 360
+# A tile holds its three planes one after another (width, height, where it begins), as the encoder takes them.
+_LUMA = TILE_WIDTH * TILE_HEIGHT
+_PLANES = (
+    (TILE_WIDTH, TILE_HEIGHT, 0),
+    (TILE_WIDTH // 2, TILE_HEIGHT // 2, _LUMA),
+    (TILE_WIDTH // 2, TILE_HEIGHT // 2, _LUMA * 5 // 4),
+)
+_TILE_BYTES = _LUMA * 3 // 2
+_BT601 = (5, 6)  # as H.264 numbers it, for 625 and for 525 lines
+# A camera without parts sends ten seconds at once. It then plays at fewer pictures, so that nine such
+# cameras hold less than 200 MiB.
+_MAX_SAMPLES = 64
 _MAX_PACKETS = 60 * 60  # one minute, the longest segment the reader takes
 _MAX_FRAGMENT = 4 * 1024 * 1024
 # Allow both the 1600x1200 4:3 camera and padded 1080p at one pixel budget.
@@ -45,26 +54,44 @@ def _tile(frame: av.VideoFrame, scaler: VideoReformatter) -> bytes:
         frame.crop_bottom = frame.height - height - frame.crop_top
         frame.apply_cropping(unaligned=True)
 
-    rgb = scaler.reformat(
-        frame, TILE_WIDTH, TILE_HEIGHT, "rgb24",
-        interpolation=Interpolation.FAST_BILINEAR, threads=1,
-    )
-    plane = rgb.planes[0]
-    if plane.line_size == _ROW and plane.buffer_size == _TILE_BYTES:
-        return bytes(plane)
-    return rgb.to_image().tobytes()
+    # A display reads a video of this size as BT.709 with black at 16 and white at 235. A camera can send 0 to
+    # 255 or say BT.601, and a still is RGB. A camera that names no matrix keeps its values.
+    other = frame.format.is_rgb or frame.colorspace in _BT601
+    return _packed(scaler.reformat(
+        frame, TILE_WIDTH, TILE_HEIGHT, "yuv420p",
+        interpolation=Interpolation.AREA, threads=1,
+        dst_color_range=ColorRange.MPEG, dst_colorspace=Colorspace.ITU709 if other else None,
+    ))
+
+
+def still_tile(data: bytes) -> bytes:
+    """A still that the gateway has already checked and scaled down."""
+    with Image.open(BytesIO(data)) as still:
+        return _tile(av.VideoFrame.from_image(still.convert("RGB")), VideoReformatter())
+
+
+def _packed(frame: av.VideoFrame) -> bytes:
+    """The planes without the unused bytes that can stand at the end of a line."""
+    rows = []
+    for plane, (width, height, _) in zip(frame.planes, _PLANES, strict=True):
+        data, line = memoryview(plane), plane.line_size
+        rows += [data[: width * height]] if line == width else [data[at : at + width] for at in range(0, line * height, line)]
+    return b"".join(rows)
 
 
 class TileDecoder:
     """One camera's pictures for the wall. It stays open: a part of a segment needs the pictures before it."""
 
-    def __init__(self, init: bytes) -> None:
+    def __init__(self, init: bytes, skip: float = 0.0) -> None:
+        """``skip``: how many seconds at the start are already old. They are decoded, but give no pictures."""
         if not 0 < len(init) <= 256 * 1024:
             raise ValueError("invalid clip size")
         self._init = init
         self._scaler = VideoReformatter()
         self._codec: av.VideoCodecContext | None = None
         self._slot = -1
+        self._skip = skip
+        self._from = 0.0
 
     def _open(self, stream: av.VideoStream) -> av.VideoCodecContext:
         seen = stream.cctx
@@ -86,7 +113,8 @@ class TileDecoder:
         """At most FPS pictures a second, each with its time on the camera's own clock. The first piece opens on a keyframe."""
         if not 0 < len(media) <= MAX_SEGMENT_BYTES:
             raise ValueError("invalid clip size")
-        tiles: deque[tuple[float, bytes]] = deque(maxlen=_MAX_SAMPLES)
+        tiles: list[tuple[float, bytes]] = []
+        every = 1
         # Constrain probing too, before PyAV hands us the stream's decoder. Only
         # this BytesIO may supply data, including when a MOV track contains a dref.
         # The init segment describes the stream, so nothing else has to be probed.
@@ -119,10 +147,18 @@ class TileDecoder:
                         raise ValueError("missing keyframe")
                     if slot < self._slot:
                         raise ValueError("camera clock went back")
-                    if slot > self._slot:
+                    if self._slot < 0:
+                        self._from = frame.time + self._skip
+                    if frame.time < self._from:
+                        self._slot = slot
+                        continue
+                    if self._slot < 0 or slot >= self._slot + every:
+                        if len(tiles) == _MAX_SAMPLES:
+                            del tiles[1::2]
+                            every *= 2
                         tiles.append((frame.time, _tile(frame, self._scaler)))
                         self._slot = slot
-        return list(tiles)
+        return tiles
 
 
 def _offline() -> bytes:
@@ -130,12 +166,12 @@ def _offline() -> bytes:
     draw = ImageDraw.Draw(tile)
     x, y = TILE_WIDTH // 2, TILE_HEIGHT // 2
     ink = (139, 151, 165)
-    draw.rounded_rectangle((x - 14, y - 8, x + 4, y + 8), 3, outline=ink, width=2)
-    draw.line(((x + 4, y - 3), (x + 12, y - 8), (x + 12, y + 8), (x + 4, y + 3)), ink, 2)
-    slash = (x - 13, y - 13, x + 13, y + 13)
-    draw.line(slash, "black", 6)
-    draw.line(slash, ink, 2)
-    return tile.tobytes()
+    draw.rounded_rectangle((x - 23, y - 13, x + 7, y + 13), 5, outline=ink, width=3)
+    draw.line(((x + 7, y - 5), (x + 20, y - 13), (x + 20, y + 13), (x + 7, y + 5)), ink, 3)
+    slash = (x - 22, y - 22, x + 22, y + 22)
+    draw.line(slash, "black", 10)
+    draw.line(slash, ink, 3)
+    return _packed(av.VideoFrame.from_image(tile).reformat(format="yuv420p"))
 
 
 _OFFLINE = _offline()
@@ -164,7 +200,6 @@ class WallEncoder:
 
     def __init__(self) -> None:
         self._sink = _Sink()
-        self._scaler = VideoReformatter()
         self._tick = 0
         self._out = av.open(
             self._sink, "w", format="mp4",
@@ -177,8 +212,10 @@ class WallEncoder:
             "libx264", rate=FPS, width=TILE_WIDTH * 3, height=TILE_HEIGHT * 3,
             pix_fmt="yuv420p", gop_size=FPS, thread_count=1,
             options={"preset": "ultrafast", "tune": "zerolatency", "crf": "24",
-                     "maxrate": "4M", "bufsize": "4M"},
+                     "maxrate": "8M", "bufsize": "8M"},
         )
+        self._stream.codec_context.color_range = ColorRange.MPEG
+        self._stream.codec_context.colorspace = Colorspace.ITU709
 
     def encode(self, tiles: Sequence[bytes | None]) -> bytes:
         """Encode one row-major frame. The first chunk includes the codec line."""
@@ -186,17 +223,15 @@ class WallEncoder:
             raise ValueError("closed wall")
         if len(tiles) != 9 or any(t is not None and len(t) != _TILE_BYTES for t in tiles):
             raise ValueError("invalid camera tiles")
-        rgb = av.VideoFrame(TILE_WIDTH * 3, TILE_HEIGHT * 3, "rgb24")
-        plane = rgb.planes[0]
-        pixels = memoryview(plane)
-        for index, tile in enumerate(tiles):
-            data = memoryview(_OFFLINE if tile is None else tile)
-            start = index // 3 * TILE_HEIGHT * plane.line_size + index % 3 * _ROW
-            for row in range(TILE_HEIGHT):
-                dst = start + row * plane.line_size
-                pixels[dst : dst + _ROW] = data[row * _ROW : (row + 1) * _ROW]
-
-        frame = self._scaler.reformat(rgb, format="yuv420p", threads=1)
+        frame = av.VideoFrame(TILE_WIDTH * 3, TILE_HEIGHT * 3, "yuv420p")
+        views = [memoryview(_OFFLINE if tile is None else tile) for tile in tiles]
+        for plane, (width, height, first) in zip(frame.planes, _PLANES, strict=True):
+            pixels, line = memoryview(plane), plane.line_size
+            for index, data in enumerate(views):
+                to = index // 3 * height * line + index % 3 * width
+                for at in range(first, first + width * height, width):
+                    pixels[to : to + width] = data[at : at + width]
+                    to += line
         frame.pts = self._tick
         self._out.mux(self._stream.encode(frame))
         self._tick += 1

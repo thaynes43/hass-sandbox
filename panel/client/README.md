@@ -43,8 +43,7 @@ their local day.
 
 ### Calendar agenda
 
-`src/core/agenda.ts` reads the Home `calendar` group as local days, and
-`src/core/agenda-week.ts` builds the calendar detail's week from them. One
+`src/core/agenda.ts` reads the Home `calendar` group as local days for the card. One
 reading of kind `calendar` with state `on` or `off` and a readable
 `start_time` is one event. Several readings may share a calendar's label. A
 reading that is `off` with no start or message is an empty calendar. A
@@ -66,7 +65,8 @@ left out, not guessed.
   A long title takes a second line when its day has room.
 - **Week** shows the hours from 8 AM to 9 PM, and more of them only when an event
   lies outside. Events at the same time stand side by side. Whole days are on top:
-  up to three, or two and **+N more**, which opens the day. A line marks the time now.
+  up to three, or two and **+N more**, which opens the day. A line marks the time now, behind the
+  words of an event.
   Tap an event to open it. Tap an empty hour to add an event there. A display that
   adds none opens the day, as a tap on the name of a day does everywhere.
 - **List** has a card for each event of a month with its place and notes. The
@@ -82,13 +82,16 @@ left out, not guessed.
   answered a read, and nothing goes out without a tap. If the display may no
   longer change events by then, the form closes and its text is gone.
 - **The next seven days** of the live Home feed stand in while the calendar does not
-  answer. They open by themselves if the initial month request fails, and with **Week**
-  until the first answer. The month is then
-  asked for again after 2, 4, 8 and 16 seconds and every half minute, and it
-  comes back by itself unless someone has opened a day or an event. Select a date
-  or use **Previous** and **Next** to move within the week. Multi-day events
-  appear on each day they cover. Tap an event for its times, duration and
-  recurrence indicator. **Back to calendar** returns to the same row.
+  answer. The gateway sends them with Home, laid out as its own week, so the same **Week** and
+  **List** draw them, with the colors of the calendars. They open by themselves if the initial
+  month request fails, and with **Week** or **List** until the first answer. The keys that need the
+  calendar keep their places and are off. The month is asked for again after 2, 4, 8 and
+  16 seconds and every half minute. It comes back by itself unless someone has chosen one of the
+  two, a day or an event: then only the keys come on, and the days that stay are read as well. The
+  feed has no places, no notes and nothing to change, so an event has these from the calendar's own
+  answer (`known` in `calendar-range.ts`, by its calendar, name and times). Without these days, as
+  from an older gateway or when no calendar has a reading, the sheet says that it could not load the
+  dates. That sentence follows the days as they come and go.
 - **Texts** have no limit in the form. The gateway has one, and says so beside the
   button with the text still in place.
 - **Access** depends on the current Home session. Viewers can browse dates
@@ -114,8 +117,8 @@ additional events. All test events are made up.
   Without a daily feed the current reading stands alone in the same large layout.
   Weather that has not been updated for three hours says since when, and loses
   the ring, because its reading is no longer the one now.
-- Calendar matches each forecast to its date in the list and in the next seven days. A day without a
-  forecast keeps its usual date heading. Multiple sources retain their labels.
+- Calendar matches each forecast to its date in the list, also while the next seven days stand in. A
+  day without a forecast keeps its usual date heading. Multiple sources retain their labels.
 - Movies shows up to 20 distinct releases per category from theaters, the movie and show libraries
   and upcoming releases. Home pairs up to four titles with their posters.
   Select a category or page with the arrows or a horizontal swipe. Tap a
@@ -293,9 +296,24 @@ additional events. All test events are made up.
   connection the sheet asks the gateway again what it may do. The buttons come
   back by themselves, and no tap from before is sent.
 
+A room or a sheet that waits for its first readings shows its frame and its
+title. It says that it waits after 2.5 seconds and not before: an answer is
+nearly always there sooner, and words that come and go are all that anyone
+would notice. This one rule holds for every such word, also for the way back to
+Home. Whatever says "Loading…", "Opening…" or "Connecting" has the class `wait`,
+and `quiet` in `core/opening.ts` hides that class for the time. The time counts
+from the opening, from a tap on a key, or from the return of the link. It does
+not start again when one word takes the place of another, or when someone taps
+while something waits. Words that tell of a fault, a refusal or the answer to a tap
+("Saving…") do not have the class and come at once.
+
+The file of a room, and the one that all sheets of Home share, come with the
+first tap. If that takes longer than 0.3 seconds, `Late.svelte` shows the frame,
+the title and Close where they will be.
+
 A sheet with a layout of its own loads that layout when it opens. Until
-then it shows only its header, or for Board, Movies, Cameras and Photos a
-line that says it is opening. If the header stays alone for a second, the
+then it shows only its header, and for Board, Movies and Cameras such a line as
+well. If the header stays alone for a second, the
 ordinary live text readings stand there while the file is on its way. They
 come at once where the layout does not apply, such as timers without the
 board or a list in a room. If the file fails, the sheet says that it could

@@ -8,6 +8,8 @@ import type { Writable } from '../src/core/store.ts'
 // What the page shows and keeps: a sheet with content, or only the words that it could not load.
 const shows = { content: true }
 const kept = new Map<string, string>()
+// core/opening.ts hides the words that say something waits with a class on the page.
+Object.assign(globalThis, { document: { body: { classList: { toggle() {} } } } })
 Object.assign(globalThis, { testPage: {
   querySelector: () => shows.content ? {} : null,
   sessionStorage: { getItem: (key: string) => kept.get(key), setItem: (key: string, value: string) => kept.set(key, value), removeItem: (key: string) => kept.delete(key) },

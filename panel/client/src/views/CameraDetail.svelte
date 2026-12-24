@@ -78,7 +78,8 @@
       {#if available && url}
         <img src={url} alt="" onerror={() => feed.failed(entry.key, url)} />
       {:else}
-        <span class="notice" class:off>{off ? 'Camera unavailable' : url === '' || frames === null || !available ? 'Preview unavailable' : 'Loading…'}</span>
+        {@const wait = available && url !== '' && frames !== null}
+        <span class="notice" class:off class:wait>{off ? 'Camera unavailable' : wait ? 'Loading…' : 'Preview unavailable'}</span>
       {/if}
       <button type="button" class:back={large} data-testid={large ? 'camera-back' : 'camera-' + entry.key}
         aria-label={large ? inline ? 'Back to Garage' : 'Back to all cameras' : 'Enlarge ' + label}
@@ -106,7 +107,7 @@
       <span class="wall-status" role="status">{phase === 'playing' ? 'Live' : 'Snapshots'}</span>
     {/if}
   {:else if !selected && frames && phase !== 'playing'}
-    <span class="wall-status" role="status">
+    <span class="wall-status" class:wait={phase === 'starting'} role="status">
       {phase === 'stalled' ? 'Playback stalled. Retrying…' : phase === 'starting' ? 'Starting live…' : 'Snapshots'}
     </span>
   {/if}

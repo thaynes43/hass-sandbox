@@ -304,9 +304,12 @@ def _mount_camera_video(app: FastAPI, gateway: _CameraGateway) -> None:
         from panel_gateway.camera_stills import home_cameras
         from panel_gateway.camera_wall import CameraWall
 
-        if len(home_cameras(config.policy)) != 9:
+        cameras = home_cameras(config.policy)
+        if len(cameras) != 9:
             raise ConfigError("PANEL_CAMERA_WALL requires nine Home cameras")
-        mount_camera_video(app, gateway, gateway.views, source, wall=CameraWall(source.stream, gateway.upstream.controllable))
+        keys = {entity: key for key, entity in cameras.items()}
+        wall = CameraWall(source.stream, gateway.upstream.controllable, lambda entity: gateway.stills.get(keys[entity]))
+        mount_camera_video(app, gateway, gateway.views, source, wall=wall)
     else:
         mount_camera_video(app, gateway, gateway.views, source)
 
