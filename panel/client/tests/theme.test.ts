@@ -794,12 +794,12 @@ test('solid faults are one rule in each faulted tile, and every word on such a t
     assert.doesNotMatch(block, /var\(--(ink|muted)\)/, file)
   }
   assert.equal(palettes.get('christmas')?.own.faults, 'solid')
-  // A failed card on Home writes every word in on-error, also on an accent place, whose rule it follows and matches.
+  // A failed card on Home writes every word in on-error in every theme, also on an accent place, whose rule it
+  // follows and matches. A jammed lock's names were 3.5 to 4.1:1 in ha and noctis by night without it.
   const glance = readFileSync(join(src, 'styles', 'glance.css'), 'utf8')
-  const failed = glance.indexOf("@container style(--faults: solid) {\n  .home .place > .group.fail[data-slot] { --muted: var(--on-error); --primary: var(--on-error); color: var(--on-error); }\n}")
+  const failed = glance.indexOf("\n.home .place > .group.fail[data-slot] { --muted: var(--on-error); --primary: var(--on-error); color: var(--on-error); }\n")
   assert.ok(failed > glance.indexOf('@container style(--islands: on)'), 'after the accent places')
   for (const [id, { color }] of palettes) {
-    if (palettes.get(id)?.own.faults !== 'solid') continue
     for (const scheme of SCHEMES) assert.ok(contrast(color('on-error', scheme), color('error', scheme)) >= 4.5, `${id} ${scheme}`)
   }
 })
