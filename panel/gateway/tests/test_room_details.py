@@ -137,7 +137,7 @@ def test_every_call_is_bounded_and_no_garage_call_is_well_formed() -> None:
         "media_player.media_play_pause", "media_player.shuffle_set", "media_player.repeat_set",
     }
     assert data["media_player.repeat_set"] == {f"{{'repeat': '{mode}'}}" for mode in ("off", "all", "one")}
-    assert len(data["light.turn_on"]) == 101 + 72 * 5
+    assert len(data["light.turn_on"]) == 101 + 72 * 11
     assert len(data["cover.set_cover_position"]) == 101
     assert data["media_player.volume_mute"] == {"{'is_volume_muted': True}", "{'is_volume_muted': False}"}
     for service in ("media_next_track", "media_previous_track", "media_play_pause", "turn_off", "volume_up", "volume_down"):
@@ -164,7 +164,7 @@ def test_every_call_is_bounded_and_no_garage_call_is_well_formed() -> None:
 
 @pytest.mark.parametrize(("entity", "name", "bad"), [
     (LAMP, "warmth", [{}, {"step": 101}, {"step": -1}, {"step": 1.0}, {"step": "1"}, {"step": True}, {"step": 1, "x": 1}, {"kelvin": 2000}]),
-    (LAMP, "color", [{"hue": 1}, {"hue": 72, "saturation": 100}, {"hue": 1, "saturation": 50}, {"hue": 1, "saturation": 0},
+    (LAMP, "color", [{"hue": 1}, {"hue": 72, "saturation": 100}, {"hue": 1, "saturation": 55}, {"hue": 1, "saturation": 110},
                      {"hue": [1], "saturation": 100}, {"hue": 1.5, "saturation": 100}, {"hue": None, "saturation": 100}]),
     (SHADE, "position", [{"percent": 101}, {"percent": -1}, {"percent": 0.5}, {"percent": "50"}, {"percent": False}, []]),
     (SHADE, "tilt", [{"percent": 101}, {"percent": None}, {}]),
@@ -185,6 +185,10 @@ def test_details_say_only_what_the_device_reports() -> None:
         "warmth": {"min": 2000, "max": 6535}, "color": {"hue": 220, "saturation": 50},
     }
     assert "details" not in reading(LAMP, "on", {"supported_color_modes": ["brightness"], "brightness": 128})
+    # A light that is only switched says so. One that dims, or says nothing of it, does not.
+    assert reading(LAMP, "off", {"supported_color_modes": ["onoff"], "color_mode": None})["details"] == {"plain": True}
+    assert "plain" not in reading(LAMP, "on", LIGHT)["details"]
+    assert "details" not in reading(LAMP, "on", {})
     assert "details" not in reading(LAMP, "unavailable", LIGHT)
     for broken in ("color_temp", [1], ["x" * 40], None):
         assert "details" not in reading(LAMP, "on", LIGHT | {"supported_color_modes": broken})
@@ -211,6 +215,10 @@ def test_a_command_needs_reported_support_a_real_change_and_the_reported_range()
     shown = reading(LAMP, "on", LIGHT | {"color_mode": "hs", "hs_color": [359, 100]})
     assert not color.admits({"hue": 0, "saturation": 100}, shown)
     assert color.admits({"hue": 2, "saturation": 100}, shown)
+    # In the middle of the wheel it is white, whatever the hue.
+    assert color.admits({"hue": 30, "saturation": 0}, shown)
+    white = reading(LAMP, "on", LIGHT | {"color_mode": "hs", "hs_color": [0, 0]})
+    assert not color.admits({"hue": 30, "saturation": 0}, white) and color.admits({"hue": 30, "saturation": 10}, white)
 
     position, tilt = action(SHADE, "position"), action(SHADE, "tilt")
     shade = reading(SHADE, "open", COVER)
@@ -260,6 +268,9 @@ async def lower(h: Any, tilt: int = 0) -> None:
     (LAMP, "warmth", {"step": 40}, "turn_on", {"color_temp_kelvin": 4000}, {"a": {"brightness": 200}}, {"a": {"color_temp_kelvin": 4000}}),
     (LAMP, "color", {"hue": 44, "saturation": 60}, "turn_on", {"hs_color": [220, 60]}, {"a": {"hs_color": [28.0, 65]}},
      {"a": {"color_mode": "xy", "hs_color": [217.9, 57.3]}}),
+    # A white light may report any hue. It is there once it is pale.
+    (LAMP, "color", {"hue": 44, "saturation": 0}, "turn_on", {"hs_color": [220, 0]}, {"a": {"hs_color": [220, 65]}},
+     {"a": {"color_mode": "hs", "hs_color": [28.0, 3]}}),
     (SHADE, "position", {"percent": 75}, "set_cover_position", {"position": 75}, {"a": {"current_position": 41}}, {"s": "opening"}),
     (SHADE, "tilt", {"percent": 100}, "set_cover_tilt_position", {"tilt_position": 100}, {"a": {"current_position": 75}},
      {"a": {"current_tilt_position": 99}}),

@@ -17,6 +17,7 @@
   import { detail, now } from '../shell/runtime.ts'
   import { isShade, tileLevel } from './device-level.ts'
   import { deviceIcon } from './device-icons.ts'
+  import Photo from './Photo.svelte'
   import { levelSlide, notSent, tileHold, tilePress, type Dial } from './room-gestures.ts'
 
   // `iconSwitch` is the original's one tile that is wired the other way round: its icon
@@ -68,6 +69,9 @@
       ...lower.length ? [] : button('playback', playback, playback?.operation),
     ]
   })
+  // A tile that fills two rows has a second row for its keys, also when the gateway describes none for it.
+  const row = $derived(lower.length || span! < 2 ? lower : side)
+  const beside = $derived(row === side ? [] : side)
   const dial = $derived<Dial | undefined>(loud && controls ? { level: controls.volume, power: () => undefined, zero: true } : controls)
   const reported = $derived(loud ? volume!.value : tileLevel(entry))
   const adjusting = $derived(dial?.level(entry))
@@ -168,24 +172,28 @@
       Run
     {:else}
       <svg viewBox="0 0 24 24" aria-hidden="true" data-device-icon={icon.name}><path class:filled={icon.filled} d={icon.path} /></svg>
+      {#if entry.art}<Photo keep of={entry.key} revision={entry.art} />{/if}
     {/if}
     {#if fault}<span class="issue" aria-hidden="true">!</span>{:else if unavailable}<span class="unavailable-mark" aria-hidden="true"></span>{/if}
   </span>
 {/snippet}
 
 {#snippet caption()}
-  <!-- A narrow speaker's note takes the place of its title: below it, the tile would grow and push the others down. -->
-  {@const brief = entry.kind === 'media_player'}
+  <!-- A note lies over the words, which keep their room: below them, a low tile would grow and push the others down.
+       Of a lock or a door both are said. -->
+  {@const both = !shade && /^(lock|cover)$/.test(entry.kind)}
+  {@const over = import.meta.env.VITE_PANEL_CONTROLS === '1' && !activation && !both && draft === null && note}
   <span class="caption">
-    <span class="name">{entry.label}</span>
-    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && activation}
-      <span class="value" role="status">{activation.pending ? 'Activating…' : activation.note || (entry.state === 'unknown' ? 'Ready' : status)}</span>
-    {:else if !note || !brief || draft !== null}
-      <span class="value" class:clamp2={playing}>{status}</span>
-    {/if}
-    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !activation && note && !(brief && draft !== null)}
-      <span class="action-note" class:clamp2={brief} role="status">{note}</span>
-    {/if}
+    <span class:under={over}>
+      <span class="name">{entry.label}</span>
+      {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && activation}
+        <span class="value" role="status">{activation.pending ? 'Activating…' : activation.note || (entry.state === 'unknown' ? 'Ready' : status)}</span>
+      {:else}
+        <span class="value" class:clamp2={playing}>{status}</span>
+      {/if}
+      {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && both && note}<span class="action-note" role="status">{note}</span>{/if}
+    </span>
+    {#if over}<span><span class="name">{entry.label}</span><span class="action-note clamp2" role="status">{over}</span></span>{/if}
   </span>
 {/snippet}
 
@@ -217,18 +225,18 @@
 {/snippet}
 
 <div bind:this={tile} class="device-tile" class:sliding={draft !== null} class:active class:warm class:fault class:unavailable
-  class:metered={!!level || (shade && active)} class:tall={lower.length > 0} style:--span={span}
+  class:metered={!!level || (shade && active)} class:tall={row.length > 0} style:--span={span}
   data-pressed={pressed} data-tone={reading.tone} data-state={entry.state ?? 'unavailable'}>
   {#if level !== null && level > 0}
     <span class="level" data-testid="level-{entry.key}" aria-hidden="true"><span style:width="{level}%"></span></span>
   {/if}
-  <div class="main" class:sided={side.length > 2}>
+  <div class="main" class:sided={beside.length > 2}>
     {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && action && !activation}{@render part('lead')}{@render part('body')}{:else}{@render part('whole')}{/if}
-    {#if import.meta.env.VITE_PANEL_CONTROLS === '1'}{#each side as item (item.id)}{@render control(item)}{/each}{/if}
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1'}{#each beside as item (item.id)}{@render control(item)}{/each}{/if}
   </div>
-  {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && lower.length}
+  {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && row.length}
     <div class="presets">
-      {#each lower as item, at (at)}{@render control(item, scenes.length || lower.length < 3 ? item.look[1] : '')}{/each}
+      {#each row as item, at (at)}{@render control(item, row === lower && (scenes.length || row.length < 3) ? item.look[1] : '')}{/each}
     </div>
   {/if}
 </div>
@@ -282,9 +290,13 @@
     color: var(--muted); border-radius: 50%; background: color-mix(in srgb, var(--muted) 9%, transparent); }
   .symbol svg { width: max(25px, 58%); height: max(25px, 58%); overflow: visible; }
   .symbol path { fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+  .symbol :global(.art) { position: absolute; inset: 0; height: 100%; border-radius: 50%; }
   .symbol .filled { fill: currentColor; fill-rule: evenodd; stroke: none; }
   .active .symbol { color: var(--device-accent); background: color-mix(in srgb, var(--device-accent) 14%, transparent); }
-  .caption { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: clamp(0px, calc((var(--snap-step) - 62px) * .1), 4px); }
+  .caption { display: grid; flex: 1; align-items: center; min-width: 0; }
+  .caption > span { display: flex; flex-direction: column; grid-area: 1 / 1; min-width: 0; gap: clamp(0px, calc((var(--snap-step) - 62px) * .1), 4px); }
+  .under { visibility: hidden; }
+  .under + span .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .name { color: var(--ink); font: 500 var(--name)/1.15 var(--font); overflow-wrap: anywhere; }
   .value { color: var(--muted); font: 400 var(--value)/1.15 var(--font); overflow-wrap: anywhere; }
   .active .value { color: var(--device-accent); }

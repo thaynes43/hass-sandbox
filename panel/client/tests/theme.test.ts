@@ -525,9 +525,8 @@ test('every mark of the chosen one is ringed in the primary as well as tinted, a
 })
 
 test("a slider's grip on the theme's own color, such as a speaker's volume, is seen in every palette", () => {
-  // Only a room draws it (room.css).
-  const rooms = readFileSync(join(src, 'styles', 'room.css'), 'utf8')
-  assert.match(rooms, /> i::after \{[^}]*background: var\(--grip, color-mix\(in srgb, var\(--on-primary\) 85%, transparent\)\);/)
+  const slider = readFileSync(join(src, 'views', 'Slider.svelte'), 'utf8')
+  assert.match(slider, /> i::after \{[^}]*background: var\(--grip, color-mix\(in srgb, var\(--on-primary\) 85%, transparent\)\);/)
   for (const [id, { color }] of palettes) {
     for (const scheme of SCHEMES) {
       const c = (role: string) => color(role, scheme)

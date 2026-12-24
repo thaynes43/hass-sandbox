@@ -306,7 +306,9 @@ not load (see Version reload).
 text. The client only shows it and finds the text for the place a finger touches.
 A number has a line with its lowest and highest reading. Any other device has a bar
 in the words of its tile and a list of its changes, the newest first. A thermostat
-has both, with its targets dashed. Each says when the device last changed.
+has both, with its targets dashed. Each says when the device last changed. When the
+answer is only a sentence, such as "Too many changes to show", the place of the bar
+stays empty: an empty bar would say that nothing happened.
 
 - The gateway puts `past` in the row of each device whose history this display may
   open, and `power` in a room's power readings. The client asks for nothing else.
@@ -447,7 +449,9 @@ dimmable light or fan and release to set the level. New readings leave a slide
 alone, on a tile and in the details: a shade moves and a light fades under the
 finger, and the release still sends the chosen value once. If the link, the
 grant or the device goes meanwhile, nothing is sent and the tile or sheet says
-"Not sent" and why, for 5 s. Hold for details. The tile
+"Not sent" and why, for 5 s or until the next command to the same device. On a
+light, a fan, a shade or a speaker that note lies over the words, so a low tile
+keeps its height; a lock or a door keeps its state beside it. Hold for details. The tile
 shows the press at once and what was asked for until the device answers. A
 second tap within 0.7 s does nothing, so a double tap cannot undo itself. With
 nothing to switch, such as on a viewer display or an unavailable device, the
@@ -457,9 +461,10 @@ Open, Privacy, Close. The gateway links a scene to its shade with `shade`,
 `shadeOrder` and `shadeAction`. A single shade has open, stop and close,
 and below them Tilt Open and Tilt Close when it reports both; its tile then takes
 two rows. Pressed on a raised shade, the tile says "Coming down to tilt…". Down with its slats open, it says "Closed · Tilt 98%". A
-speaker says what it plays, and has previous, play or pause, next and mute in a
+speaker says what it plays, with its cover on the tile and in its sheet, and has previous, play or pause, next and mute in a
 second row, and a volume button, which turns the tile into a volume slider until
-it is tapped again or left alone for 8 s. A room that would have to scroll for
+it is tapped again or left alone for 8 s. A tile that fills a gap below it has its
+keys in its second row, whatever they are. A room that would have to scroll for
 that leaves its speakers one row with play and volume. A display sees only the
 buttons it was granted. A tap activates any other granted scene.
 The Front Yard map fills its sheet. A tap toggles a granted light and a hold
@@ -522,7 +527,7 @@ shows the pane and none of the earlier readings.
 | `entry-<key>-power` | The part of a device tile that switches it, normally the name. |
 | `entry-<key>-<control>` | A button on a tile: `shade_open`, `shade_stop`, `shade_close`, `key_tilt_open`, `key_tilt_close`, `tilt_open`, `open`, `privacy`, `close`, `playback` or `volume`. |
 | `detail`, `detail-<key>`, `back`, `group-<group>-detail` | The detail sheet, its entries, Back, and a room bank's heading. |
-| `device-detail` (with `data-kind`), `device-power`, `device-level`, `device-warmth`, `device-hue`, `device-position`, `device-tilt`, `device-volume`, `volume-down`, `volume-up` | One room device's sheet and its controls. The other keys are the gateway's list (`details.keys`), drawn by `KeyRows.svelte`: a key's id is its command, such as `key_mute` or `play`, or `<command>-<value>` in a row that is one choice, such as `position-50`. A list of more than six names is closed until its line is tapped. A TV on a sound bar takes no level, so its volume is the name of a row of keys. A slider shows only where the device reports it and this display may set it. A shade on its way takes any position, also the one it is passing. Tilt is grey with "Close the shade to tilt" unless the shade reports position 0, or a tilt above 0 while it stands still. |
+| `device-detail` (with `data-kind`), `device-power`, `device-level`, `device-warmth`, `device-color`, `device-position`, `device-tilt`, `device-volume`, `volume-down`, `volume-up` | One room device's sheet and its controls. The other keys are the gateway's list (`details.keys`), drawn by `KeyRows.svelte`: a key's id is its command, such as `key_mute` or `play`, or `<command>-<value>` in a row that is one choice, such as `position-50`. A list of more than six names is closed until its line is tapped. A key can carry a second line that says what a press will do. `device-color` is the original's color wheel: the color goes around it, it gets stronger towards the edge, the middle is white and as wide as a key, a finger that leaves the wheel goes on along its edge, and only the release sends. A light that does not answer keeps it, grey. A TV on a sound bar takes no level, so its volume is the name of a row of keys. A slider shows only where the device reports it and this display may set it. A shade on its way takes any position, also the one it is passing. Tilt is grey with "Close the shade to tilt" unless the shade reports position 0, or a tilt above 0 while it stands still. |
 | `arrange`, `arrange-bar`, `arrange-undo`, `arrange-reset` | Arrange mode. Cards carry `data-arr` (`movable`, `picked`, `fixed`). |
 | `panel-state` (with `data-state`), `stale-banner` | `connecting`, `offline` or `unauthorized`, and the header notice. |
 | `clock`, `date`, `room-count`, `room-scroll` | Header clock and room details. |
@@ -778,7 +783,9 @@ longer than a second. A sheet from Home says it under its own header, or in the
 middle of the dimmed Home when the frame of all sheets is missing. The new page
 opens the same room or sheet, so it comes back by itself. For that the page keeps
 which card and which reading were open in `sessionStorage` (`panel.sheet`), and no
-value of them. "Try again" asks for the new page at once, whatever the count says.
+value of them. The sheet waits for the first answer of the house. Whoever has gone
+to a room, pressed Home or opened the picker or Arrange by then keeps that, and the
+sheet stays away. "Try again" asks for the new page at once, whatever the count says.
 "Back to Home", a pull down on the message and a tap beside it return Home.
 
 A rollout can take the file and the link at the same time. The message then stays
@@ -851,6 +858,23 @@ In each built file the templates of its views stand together (`templatesTogether
 because markup compresses best beside markup. The events that the views hear at the
 root are one list in Svelte's own file (`collectEvents`), not one per view. Both
 change where the code stands and not what it does.
+
+The build gives the panel's own CSS properties, such as `--device-accent`, names of one
+or two letters in styles and scripts alike (`css-names.ts`). Write the words in the
+sources, each in one piece. `node css-names.ts` prints the short names, to read a
+built file or an error from one. A name that the gateway sends or a browser test
+reads stays a word: add it to `KEPT`. `tests/css-names.test.ts` finds one that is missing.
+
+A lazy file calls what Home exports by its exported name (`sharedNames` in
+`vite.config.ts`): `import{An}` in each of them, and not `An as n` in one and
+`An as r` in the next. Only names inside the files differ from a build without it.
+To prove that after an update, make a second build with `sharedNames()` taken out of
+the list of plugins, and compare the two. The script gives the first difference of each file:
+
+```sh
+npm run build:controls -- --outDir /tmp/without
+node scripts/compare-builds.mjs dist-controls /tmp/without
+```
 
 ### Keeping details out of Home
 

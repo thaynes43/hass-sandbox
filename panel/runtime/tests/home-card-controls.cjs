@@ -1,6 +1,7 @@
 // Exercise the built Home sheets against synthetic replies. The same-origin
 // session, snapshot, projected readings and touch gestures are real.
 const assert = require('node:assert/strict')
+const { legible } = require('./legible.cjs')
 const { calendarPage, hours } = require('./calendar-page.cjs')
 
 const endpoint = '**/assets/card-actions'
@@ -1138,6 +1139,112 @@ async function speaker(wall) {
   }
 }
 
+// What it plays from, shuffle, repeat and who plays along, in the words of the gateway. The second line of a
+// speaker says what a press does to its own music.
+async function musicChoices(wall, first, other) {
+  const { id, page } = wall
+  for (const size of [{ width: 1280, height: 720 }, { width: 1920, height: 1080 }]) {
+    await page.setViewportSize(size)
+    await choicesAt(wall, id, page, first, other)
+  }
+}
+
+async function choicesAt(wall, id, page, first, other) {
+  const item = letter => 'item_' + letter.repeat(24)
+  let on = false
+  let revision = 1
+  let shuffle = false
+  let house = false
+  let place = 200
+  const speaker = () => ({ ...first, revision: String(revision).repeat(32), ...(place !== undefined && { track: { at: place, of: 4000, set: true } }), state: 'paused', keys: [
+    { op: 'key_source', name: 'Source', now: 'TV', all: ['TV', 'Line-in', 'Queue'].map((name, at) => [name, name, { with: { at, mark: 7 } }]) },
+    { all: [['key_shuffle', 'Shuffle', { with: { on: !shuffle }, on: shuffle }], ['key_repeat', 'Repeat', { with: { at: 1 }, on: false }]] },
+    house ? { op: 'key_group', name: 'Group', now: null, fold: true, all: [...'abcdefghi'].map((_, at) => [
+      item(String(at)), 'Living room ' + at, { with: { at, on: true }, on: false, says: 'Stops its own music' }]) } :
+    { op: 'key_group', name: 'Group', now: null, all: [
+      [item('d'), 'Living room', { with: { at: 1, on: !on }, on, ...(!on && { says: 'Stops its own music' }) }],
+      [item('e'), 'Study', { with: { at: 2, on: true }, on: false, says: 'Leaves its group' }],
+      [item('f'), 'Porch', { with: { at: 3, on: false }, on: true }],
+      [item('b'), 'Den', { with: { at: 4, on: true }, on: false, off: true, says: 'Leads its group\'s music' }],
+      ['others', 'Others', { with: { at: 10, on: false }, on: true, off: true, says: 'Not on this list' }],
+    ] },
+  ] })
+  const detail = id('detail')
+  await checkCard(wall, 'music', 'music', body => {
+    if (body.op === 'read') return { launcher: musicRoot, players: [speaker(), other] }
+    revision++
+    if (body.op === 'key_group') on = body.args.on
+    if (body.op === 'key_shuffle') shuffle = body.args.on
+    if (body.op === 'seek') place = body.seconds
+    return { sent: true }
+  }, async calls => {
+    const group = detail.getByRole('group', { name: 'Group of Kitchen' }).getByRole('button')
+    await group.first().waitFor()
+    const keys = await detail.locator('.rows button').evaluateAll(all => all.map(key => {
+      const { width, height } = key.getBoundingClientRect()
+      return [key.textContent.trim(), width >= 48 && height >= 48 && key.scrollWidth <= key.clientWidth, key.scrollHeight <= key.clientHeight]
+    }))
+    assert.equal(keys.length, 10)
+    assert.deepEqual(keys.filter(([, wide, high]) => !wide || !high), [], 'full touch targets')
+    assert.deepEqual(await legible(detail), [])
+    // What a press will do stands below the name.
+    const beside = await detail.locator('.rows button:has(> span)').evaluateAll(all => all.flatMap(key => {
+      const name = document.createRange()
+      name.selectNode(key.firstChild)
+      return key.lastElementChild.getBoundingClientRect().top >= name.getBoundingClientRect().bottom - 2 ? [] : [key.innerText]
+    }))
+    assert.deepEqual(beside, [])
+    assert.deepEqual((await group.allInnerTexts()).map(text => text.split('\n').map(line => line.trim())),
+      [['Living room', 'Stops its own music'], ['Study', 'Leaves its group'], ['Porch'], ['Den', 'Leads its group\'s music'], ['Others', 'Not on this list']])
+    assert.deepEqual(await group.evaluateAll(all => all.map(key => [key.getAttribute('aria-pressed'), key.disabled])),
+      [['false', false], ['false', false], ['true', false], ['false', true], ['true', true]])
+    const places = () => detail.locator('button, .slide').evaluateAll(all => all.map(el => {
+      const { x, y, width, height } = el.getBoundingClientRect()
+      return [x, y, width, height].map(Math.round)
+    }))
+    await detail.evaluate(async sheet => { await Promise.allSettled(sheet.getAnimations().map(each => each.finished)) })
+    const before = await places()
+    await group.first().tap()
+    await detail.locator(`[data-testid="key_group-${item('d')}"][aria-pressed="true"][aria-busy="false"]`).waitFor()
+    assert.deepEqual(await places(), before, 'nothing moves, also when the second line of a key goes')
+    await id('key_shuffle').tap()
+    await detail.locator('[data-testid="key_shuffle"][aria-pressed="true"][aria-busy="false"]').waitFor()
+    await group.first().tap()
+    await detail.locator(`[data-testid="key_group-${item('d')}"][aria-pressed="false"][aria-busy="false"]`).waitFor()
+    // How far the track is stands above the keys, and a finger moves it. The rooms have the rest: speaker-room.cjs.
+    const track = id('music-track'), times = detail.locator('.track:has(.slide) > span')
+    assert.deepEqual(await times.allInnerTexts(), ['3:20', '1:06:40'])
+    const { x, y, width, height } = await track.boundingBox()
+    assert.ok(height >= 48 && width >= 200, `${width}×${height}`)
+    await page.touchscreen.tap(x + width / 2, y + height / 2)
+    await detail.locator('.track [data-testid="music-track"]:enabled').waitFor()
+    await page.waitForFunction(() => document.querySelector('[data-testid="music-note"]').textContent === '')
+    const { seconds } = calls().find(body => body.op === 'seek')
+    assert.ok(Math.abs(seconds - 2000) < 60, String(seconds))
+    assert.equal(await track.getAttribute('aria-valuetext'), `33:${String(seconds - 1980).padStart(2, '0')} of 1:06:40`)
+    assert.deepEqual(calls().filter(body => body.op !== 'read').map(({ op, args }) => [op, args]),
+      [['key_group', { at: 1, on: true }], ['key_shuffle', { on: true }], ['key_group', { at: 1, on: false }], ['seek', undefined]], 'one tap, one command')
+    // A station has no length. Only the line goes, and the cover takes its place: no key moves.
+    const buttons = () => detail.locator('button').evaluateAll(all => all.map(el => Math.round(el.getBoundingClientRect().y)))
+    const rest = await buttons()
+    place = undefined
+    await track.waitFor({ state: 'detached' })
+    assert.deepEqual(await buttons(), rest)
+    assert.equal(page.frames().length, 1)
+    // With the whole house to choose from, the list opens under its name and scrolls there. The keys below it stay whole.
+    house = true
+    await id('key_shuffle').tap()
+    await detail.locator('.rows [aria-expanded]').tap()
+    await detail.locator('.rows [aria-expanded="true"] + div button').last().waitFor()
+    assert.deepEqual(await legible(detail), [])
+    const board = await detail.locator('.board').boundingBox()
+    for (const name of ['music-previous', 'music-toggle', 'music-next', 'music-mute', 'volume-slider', 'music-launch']) {
+      const key = await detail.getByTestId(name).boundingBox()
+      assert.ok(key.height >= 48 && key.y >= board.y && key.y + key.height <= board.y + board.height, `${name} ends in the board`)
+    }
+  })
+}
+
 async function music(wall) {
   const { id, page } = wall
   const model = wall.observed.current().model
@@ -1227,6 +1334,7 @@ async function music(wall) {
     assert.deepEqual(await places(), before, 'the answer moves nothing the second time')
     assert.deepEqual(calls().filter(body => body.op !== 'read'), [])
   })
+  await musicChoices(wall, first, other)
   // An answer nobody can read ends the sheet. What waited for it goes, instead of staying grey for good.
   await checkCard(wall, 'music', 'music', () => ({ players: 'none' }), async calls => {
     await detail.locator('[aria-label="Speakers"]:not([inert])').waitFor()

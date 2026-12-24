@@ -67,14 +67,18 @@ async function withDisplay(browser, admission, check, week = false, cameras = nu
     const faults = [],
       sockets = [],
       snapshots = [],
-      requests = []
+      requests = [],
+      bodies = new Map()
     page.on('pageerror', (e) => faults.push(e.message))
     page.on('request', (req) => requests.push(req.url()))
     page.on('websocket', (ws) => {
       sockets.push(ws.url())
       ws.on('framereceived', ({ payload }) => {
         const msg = JSON.parse(String(payload))
-        if (msg.type === 'snapshot' && msg.available) snapshots.push(msg.viewId)
+        if (msg.type === 'snapshot' && msg.available) {
+          snapshots.push(msg.viewId)
+          bodies.set(msg.viewId, String(payload))
+        }
         if (/NeverShow|do not forward|sensor\.zone_/.test(payload)) faults.push('raw upstream record leaked')
       })
       ws.on('framesent', ({ payload }) => {
@@ -95,7 +99,7 @@ async function withDisplay(browser, admission, check, week = false, cameras = nu
       assert.deepEqual(faults, [])
       assert.ok(requests.every((r) => r.startsWith(origin + '/')))
     }
-    await check({ ...fixture, cdp, requests, ctx, page, id, home, audit, send, sockets, snapshots, faults })
+    await check({ ...fixture, cdp, requests, ctx, page, id, home, audit, send, sockets, snapshots, bodies, faults })
   } finally {
     try {
       await ctx?.close()
@@ -795,21 +799,26 @@ const checkFailedSheet = size => async display => {
 }
 
 // A missing file is told after ten seconds. This gives the page another such limit, and notes how many it has set and
-// how many of them still run. The clock is not moved on for it: a link that is silent for eight seconds is given up.
+// how many of them still run. `at` looks at the page that long after it has set the last one, so a slow tap takes none
+// of that time. The clock is not moved on for it: a link that is silent for eight seconds is given up.
 async function limitOf(page, ms) {
   await page.addInitScript(ms => {
     const set = window.setTimeout, clear = window.clearTimeout, running = new Set()
-    window.limits = { set: 0, running }
+    window.limits = { set: 0, at: 0, running }
     window.setTimeout = (run, wait, ...rest) => {
       if (wait !== 10_000) return set(run, wait, ...rest)
       const limit = set(() => { running.delete(limit); run(...rest) }, ms)
       window.limits.set += 1
+      window.limits.at = performance.now()
       running.add(limit)
       return limit
     }
     window.clearTimeout = limit => { running.delete(limit); clear(limit) }
   }, ms)
-  return () => page.evaluate(() => [window.limits.set, window.limits.running.size])
+  const limits = () => page.evaluate(() => [window.limits.set, window.limits.running.size])
+  limits.at = async ms => (await page.waitForFunction(ms => performance.now() - window.limits.at >= ms &&
+    { running: window.limits.running.size, lost: document.querySelectorAll('.lost').length }, ms, { timeout: ms + 6000 })).jsonValue()
+  return limits
 }
 
 /** Opens the forecast and holds its file back. Gives back what lets the file come, and every one asked for after it. */
@@ -829,12 +838,11 @@ async function holdForecast({ page, id }) {
 async function checkLateFile(display) {
   const { page, id, home } = display
   await movingClock(page)
-  await limitOf(page, 2000)
+  const limits = await limitOf(page, 2000)
   await withFrame(display)
   await page.route(VERSION, LOST)
   const release = await holdForecast(display)
-  await delay(1200)
-  assert.equal(await page.locator('.lost').count(), 0)
+  assert.deepEqual(await limits.at(1200), { running: 1, lost: 0 })
   await id('detail').locator('.lost').waitFor()
   let loads = 0
   page.on('load', () => { loads += 1 })
@@ -871,13 +879,48 @@ async function checkSlowFile(display) {
   const limits = await limitOf(page, 10_000)
   await withFrame(display)
   const release = await holdForecast(display)
-  await delay(9000)
-  assert.deepEqual([(await limits())[1], await page.locator('.lost').count()], [1, 0])
+  assert.deepEqual(await limits.at(9000), { running: 1, lost: 0 })
   await release()
   await forecast(display)
   assert.equal((await limits())[1], 0, 'the file that came ends its limit')
   await delay(2000)
   await forecast(display)
+}
+
+// The sheet that a new page opens by itself waits for the first answer. Whoever has opened or closed something by then
+// keeps that alone: such a sheet would lie over it and take the header with it.
+async function checkWaitingSheet({ origin, page, id, home, slugs }) {
+  let held = null
+  await page.routeWebSocket(/\/ws$/, socket => {
+    const server = socket.connectToServer()
+    server.onMessage(text => held ? void held.push(() => socket.send(text)) : socket.send(text))
+  })
+  const room = page.locator(`[data-testid="panel-room"][data-room="${slugs[0]}"]`)
+  const arranged = page.locator('[data-testid="arrange"][aria-pressed="true"]')
+  await page.goto(origin + '/')
+  await home()
+  for (const [name, act, open] of [
+    ['nothing', async () => {}, id('weather-detail')],
+    ['a room', () => id('nav-' + slugs[0]).tap(), room],
+    ['the picker', () => id('theme-open').tap(), id('theme')],
+    ['Arrange', () => id('arrange').tap(), arranged],
+    ['Home', () => id('nav-home').tap(), id('group-weather')],
+  ]) {
+    await page.evaluate(() => sessionStorage.setItem('panel.sheet', JSON.stringify({ title: 'Weather', group: 'weather' })))
+    await page.goto('about:blank')
+    held = []
+    await page.goto(origin + '/')
+    await id('nav-' + slugs[0]).waitFor()
+    await act()
+    assert.deepEqual([await id('group-weather').count(), await id('detail').count()], [0, 0], name + ' is before the first answer')
+    const late = held
+    held = null
+    for (const send of late) send()
+    await id(name === 'a room' ? 'entry-row_1_0' : 'group-weather').waitFor({ state: 'attached' })
+    await open.waitFor()
+    await delay(500)
+    assert.deepEqual([await open.isVisible(), await id('detail').count()], [true, name === 'nothing' ? 1 : 0], name)
+  }
 }
 
 // A sheet that has its file stays as it is, also when the limit is over. This takes every third card of Home, from
@@ -2286,6 +2329,7 @@ async function checkArtwork(display) {
   assert.equal(await timer.count(), 0)
   await checkLatePosters(display)
   await checkYard(display)
+  await checkCover(display)
   await checkCuratedSummary(display)
   assert.equal((await send('audit')).commands, 0)
   assert.deepEqual(faults, [])
@@ -2330,6 +2374,40 @@ async function checkLatePosters({ page, id, home, origin }) {
   await drawn([false, false, true, true])
   await page.unroute('**/assets/art/*', answer)
   await setPanelTime(page, null)
+}
+
+// A room's speaker shows the cover of what it plays, on its tile and in its sheet, from one request.
+async function checkCover({ page, id, home, origin, requests, bodies }) {
+  const reads = () => requests.filter(url => url.startsWith(origin + '/assets/art/'))
+  await id('nav-living-room').tap()
+  const tile = page.locator('.device-tile').filter({ has: id('entry-jukebox') })
+  const cover = tile.locator('img.art')
+  await cover.waitFor()
+  await cover.evaluate(img => img.decode())
+  const src = await cover.getAttribute('src')
+  assert.ok(src.startsWith('blob:' + origin + '/'))
+  const [picture, symbol] = await cover.evaluate(img => [img, img.closest('.symbol')].map(el => {
+    const { x, y, width, height } = el.getBoundingClientRect()
+    return [x, y, width, height].map(Math.round)
+  }))
+  assert.deepEqual(picture, symbol, 'the cover fills the round sign of the tile')
+  assert.match(await tile.innerText(), /Paper Sails · Test Artist/)
+  await id('entry-jukebox').tap()
+  const large = page.locator('.sleeve img.art')
+  await large.waitFor()
+  assert.equal(await large.getAttribute('src'), src)
+  const box = await large.boundingBox()
+  assert.ok(box.width === box.height && box.width >= 200, JSON.stringify(box))
+  // By its own name: a picture of Home that was still under way may be asked for again as the room opens.
+  const names = [...bodies.get('rooms/living-room').matchAll(/"art":"([^"]+)"/g)].map(([, name]) => name)
+  assert.equal(names.length, 1)
+  assert.equal(reads().filter(url => url.endsWith('/' + names[0])).length, 1, 'one picture, one request')
+  await id('back').tap()
+  await id('device-detail').waitFor({ state: 'hidden' })
+  const known = reads()
+  await page.locator('[data-testid="panel-room"]').getByRole('button', { name: 'Close room', exact: true }).tap()
+  await home()
+  assert.deepEqual(reads().slice(known.length).filter(url => known.includes(url)), [], "Home's pictures were kept")
 }
 
 // Reuse the artwork session so the initial Home request budget is exercised first.
@@ -3802,6 +3880,7 @@ const FILES = {
   'sheets that stay, 2 of 3': ['lan', checkKeptSheets(1)],
   'sheets that stay, 3 of 3': ['lan', checkKeptSheets(2)],
   'a slow file': ['lan', checkSlowFile],
+  'a sheet that waits': ['lan', checkWaitingSheet],
   'a lost room': ['lan', checkFailedRoom],
 }
 

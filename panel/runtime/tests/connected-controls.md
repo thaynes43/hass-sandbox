@@ -64,9 +64,11 @@ The request audit expects exactly this one exception on the wall and none
 on the spectator. All other HTTP and blob URLs must carry the test origin.
 The test leaves live Home card actions disabled, except in its last part. Separate
 runtime tests cover the gateway policy. The last part has a server of its own with
-the actions on: the display whose tracker reports the wall's address sounds a ring by
-itself, and stops doing so when the tracker names another address. Run it alone with
-`connected-controls.cjs chime`.
+the actions on, and a second speaker. In the kitchen's room the wall moves a track and
+lets the speakers play together, one command each, while the spectator sees the track run
+and has nothing to hold. Then the display whose tracker reports the wall's address sounds
+a ring by itself, and stops doing so when the tracker names another address. Run it alone
+with `connected-controls.cjs cards`.
 All command gestures, including deliberate denied probes, wait at least 550 ms
 after that display's last observed outbound command. The real gateway limits
 remain active. The fan reports six speed steps: Home selects 16%, End selects 100%.

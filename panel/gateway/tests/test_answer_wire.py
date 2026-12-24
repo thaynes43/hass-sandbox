@@ -16,11 +16,13 @@ from typing import Any
 import pytest
 
 from panel_gateway import music_actions, notice_actions
-from tests.test_home_wire import _NUMBERS, _House, _plain, _whole
+from tests.test_home_wire import _NOW, _NUMBERS, _House, _plain, _text, _whole
 from tests.test_music_actions import ALL, Context
 from tests.test_notice_actions import Publisher
 from tests.test_school_wire import _ODD
 
+# A place in the track, source, shuffle, repeat and grouping.
+_ROOM = 2 | 2048 | 32768 | 262144 | 524288
 _OPERATIONS = {"previous", "play", "pause", "next", "volume", "mute", "unmute", "on", "off"}
 _STATES = {"playing", "paused", "idle", "buffering", "on", "off", "standby", "unknown", "unavailable"}
 _ITEM = re.compile(r"item_[a-f0-9]{24}", re.ASCII)
@@ -29,6 +31,29 @@ _HASH = re.compile(r"[a-f0-9]{32}", re.ASCII)
 
 # --- the contract ----------------------------------------------------------------------
 
+def check_keys(rows: Any) -> None:
+    """The rows of keys below a speaker, as ``room_keys`` words them. No list is ever empty."""
+    assert type(rows) is list and rows
+    for row in rows:
+        assert {"all"} <= set(row) <= {"all", "op", "now", "name", "fold"} and ("op" in row) == ("now" in row)
+        assert "op" not in row or re.fullmatch("key_[a-z]+", row["op"])
+        _plain(row.get("name", "-"), 400)
+        assert type(row["all"]) is list and row["all"]
+        for value, label, *more in row["all"]:
+            # A source keeps the name that the speaker gives it, also an odd one.
+            _text(value, 512, empty=True)
+            _text(label, 512, empty=True)
+            assert len(more) <= 1
+            for name, held in (more[0] if more else {}).items():
+                if name == "with":
+                    assert held and all(type(each) in (int, bool) for each in held.values())
+                elif name in ("on", "off"):
+                    assert type(held) is bool
+                else:
+                    assert name in ("draw", "says", "tell", "miss")
+                    _plain(held, 240)
+
+
 def check_players(answer: dict[str, Any]) -> None:
     assert set(answer) == {"players"}
     players = answer["players"]
@@ -36,7 +61,7 @@ def check_players(answer: dict[str, Any]) -> None:
     # The sheet lists them by these names, so each one is there once.
     assert len({name for player in players for name in (player["id"], player["home"])}) == 2 * len(players)
     for player in players:
-        assert set(player) == {"id", "home", "revision", "label", "state", "percent", "muted", "title", "artist", "actions"}
+        assert set(player) - {"keys", "track"} == {"id", "home", "revision", "label", "state", "percent", "muted", "title", "artist", "actions"}
         assert _ITEM.fullmatch(player["id"]) and _ITEM.fullmatch(player["home"]) and _HASH.fullmatch(player["revision"])
         _plain(player["label"], 80)
         assert player["state"] in _STATES
@@ -48,6 +73,13 @@ def check_players(answer: dict[str, Any]) -> None:
         assert type(player["actions"]) is list and set(player["actions"]) <= _OPERATIONS
         assert len(set(player["actions"])) == len(player["actions"])
         assert "volume" not in player["actions"] or player["percent"] is not None
+        if "keys" in player:
+            check_keys(player["keys"])
+        if "track" in player:
+            track = player["track"]
+            assert {"at", "of"} <= set(track) <= {"at", "of", "set"} and track.get("set", True) is True
+            _whole(track["of"], 1, 360_000)
+            assert type(track["at"]) in (int, float) and 0 <= track["at"] <= track["of"]
 
 
 def check_notices(answer: dict[str, Any]) -> None:
@@ -66,13 +98,18 @@ def check_notices(answer: dict[str, Any]) -> None:
 
 def _speakers(house: _House) -> Context:
     ctx = Context(*music_actions.TARGETS)
+    ctx.now = _NOW.timestamp()
     for entity in sorted(ctx.entities):
         ctx.states[entity] = house.pick([*_STATES], ("", " ", "Playing", "none", "x" * 300, "<b>"), 0.1)
         ctx.attributes[entity] = {
-            "supported_features": house.pick([ALL, ALL & ~4, 0], (*_ODD, *_NUMBERS)),
+            "supported_features": house.pick([ALL | _ROOM, ALL | _ROOM, ALL & ~4, 0], (*_ODD, *_NUMBERS)),
             "volume_level": house.pick([0, 0.25, 0.555, 1.0], (*_ODD, *_NUMBERS, 1.001, -0.2, float("nan"), float("inf"))),
             "is_volume_muted": house.pick([True, False], (*_ODD, *_NUMBERS), 0.2),
             "media_title": house.word(), "media_artist": house.word(),
+            "media_duration": house.pick([245, 245.5], (*_ODD, *_NUMBERS)), "media_position": house.pick([0, 12.25, 244], (*_ODD, *_NUMBERS)),
+            "media_position_updated_at": house.pick(["2026-12-15T16:59:00+00:00"]),
+            "source": house.word(), "source_list": house.rows(house.word), "shuffle": house.pick([True, False]),
+            "repeat": house.pick(["off", "all", "one"]), "group_members": house.pick([house.rng.sample(sorted(ctx.entities), 3), [entity], None]),
         }
     return ctx
 
@@ -100,8 +137,10 @@ def test_every_answer_about_the_speakers_is_whole_and_bounded() -> None:
             raise AssertionError(f"house {seed}: {error}") from error
         for player in answer["players"]:
             seen.update([player["state"], *player["actions"], *(name for name, value in player.items() if value is not None)])
+            seen.update(row.get("op", "a key") for row in player.get("keys", ()))
+            seen.update("set" for _ in range("set" in player.get("track", {})))
     # What nothing reaches is not held.
-    assert not [name for name in (*_STATES, *_OPERATIONS, "percent", "muted", "title", "artist") if not seen[name]]
+    assert not [name for name in (*_STATES, *_OPERATIONS, "percent", "muted", "title", "artist", "keys", "track", "set", "a key", "key_source", "key_group") if not seen[name]]
 
 
 def test_every_answer_about_the_notices_is_whole_and_bounded(monkeypatch: pytest.MonkeyPatch) -> None:

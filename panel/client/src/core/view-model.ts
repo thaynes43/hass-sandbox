@@ -139,6 +139,9 @@ export interface Countdown {
   art?: string
 }
 
+/** A track's length and the place in it, in seconds: where it stands, or the moment it would have begun. */
+export interface Track { of: number; at?: number; from?: number }
+
 export interface HealthResult {
   name: string
   state: 'ok' | 'critical' | 'warning' | 'degraded' | null
@@ -235,6 +238,8 @@ export interface Entry {
   scheduleGlance?: readonly GlanceDay[]
   schoolCard?: SchoolCard
   scheduleCycle?: ScheduleCycle
+  /** How far a player's track is. Never on a stream. */
+  track?: Track
   /** When the publisher of a school sheet last wrote, in words. */
   schoolUpdated?: string
   /** The Board's display: 132 cells in row order. A cell is a character as written, or a to h for a colour. */

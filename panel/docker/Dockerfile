@@ -16,7 +16,7 @@ WORKDIR /src/panel/client
 COPY panel/VERSION /src/panel/VERSION
 COPY panel/client/package.json panel/client/package-lock.json ./
 RUN npm ci --no-audit --no-fund
-COPY panel/client/index.html panel/client/icon-sprite.ts panel/client/svelte-runtime.ts panel/client/vite.config.ts panel/client/tsconfig.json ./
+COPY panel/client/index.html panel/client/icon-sprite.ts panel/client/css-names.ts panel/client/svelte-runtime.ts panel/client/vite.config.ts panel/client/tsconfig.json ./
 COPY panel/client/src ./src
 RUN npm run build \
  && test -f dist/index.html && test -f dist/version.json && test -d dist/assets \
@@ -54,12 +54,14 @@ COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/climate_actions.py \
      panel/gateway/panel_gateway/climate_facts.py \
      panel/gateway/panel_gateway/lunch_actions.py \
+     panel/gateway/panel_gateway/media_track.py \
      panel/gateway/panel_gateway/music_actions.py \
      panel/gateway/panel_gateway/board_actions.py \
      panel/gateway/panel_gateway/calendar_actions.py \
      panel/gateway/panel_gateway/card_context.py \
      panel/gateway/panel_gateway/card_http.py \
      panel/gateway/panel_gateway/countdown_actions.py \
+     panel/gateway/panel_gateway/media_track.py \
      panel/gateway/panel_gateway/movie_actions.py \
      panel/gateway/panel_gateway/notice_actions.py \
      panel/gateway/panel_gateway/timer_actions.py \
