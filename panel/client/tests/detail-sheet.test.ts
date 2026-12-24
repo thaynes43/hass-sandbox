@@ -10,13 +10,14 @@ import { readView } from '../src/core/view-model.ts'
 const source = readFileSync(new URL('../src/views/Detail.svelte', import.meta.url), 'utf8')
 const START = 'let coming = $state.raw(true)'
 const LOST = 'let lost = $state.raw(false)'
+const PAST = 'let past = $state.raw(false)'
 const OWN = ['calendar', 'notifications', 'countdown', 'timers', 'weather', 'health', 'climate', 'music', 'garage', 'locks', 'lunch', 'schedule']
 
 let vite: ViteDevServer
 let Detail: Component
 let render: typeof import('svelte/server').render
 let stores: Record<'detail' | 'route' | 'view', { set: (value: unknown) => void }>
-const waits = globalThis as { sheetComing?: boolean; sheetLost?: boolean }
+const waits = globalThis as { sheetComing?: boolean; sheetLost?: boolean; sheetPast?: boolean }
 Object.assign(globalThis, { document: { baseURI: 'https://panel.example/', activeElement: null, getElementById: () => null } })
 
 before(async () => {
@@ -29,8 +30,9 @@ before(async () => {
       export const version = { fileLate() {}, again() {} }
       export const session = { state: writable({ epoch: 1, phase: 'live', available: true, stale: false, denied: false, model: {} }) }`,
     // The wait ends in the browser. Here the test says whether it has.
-    transform: (code: string, id: string) => id.endsWith('/Detail.svelte') 
-      ? code.replace(START, 'let coming = $state.raw(globalThis.sheetComing)').replace(LOST, 'let lost = $state.raw(!!globalThis.sheetLost)') : undefined }
+    transform: (code: string, id: string) => id.endsWith('/Detail.svelte')
+      ? code.replace(START, 'let coming = $state.raw(globalThis.sheetComing)').replace(LOST, 'let lost = $state.raw(!!globalThis.sheetLost)').replace(PAST, 'let past = $state.raw(!!globalThis.sheetPast)')
+      : id.endsWith('/History.svelte') ? '<script>let { entry, title } = $props()</script><p data-past={entry.key}>{title}</p>' : undefined }
   // A plugin makes another configuration, and two of those side by side rebuild one cache under each other.
   vite = await createServer({ appType: 'custom', logLevel: 'error', cacheDir: 'node_modules/.vite-shell', plugins: [shell], server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
   render = (await vite.ssrLoadModule('svelte/server')).render
@@ -111,4 +113,37 @@ test('where that layout does not apply the plain rows are there at once', () => 
   // A list in a room, and one reading opened from a sheet.
   assert.deepEqual(rows(true, 'media', { a: raw('media', 'media_player') }, { viewId: 'rooms/shed' }), ['a'])
   assert.deepEqual(rows(true, 'health', { a: raw('health', 'sensor') }, { key: 'a' }), ['a'])
+})
+
+test('the last day has one part for each device the gateway lets this display ask about', () => {
+  assert.equal(source.split(PAST).length, 2)
+  const past = (model: Model, more = {}) => {
+    waits.sheetPast = true
+    try {
+      rows(false, 'locks', model, more)
+      const html = render(Detail).body
+      return [html.includes('data-testid="switch-history"'), ...[...html.matchAll(/data-past="([^"]+)"[^>]*>([^<]*)/g)].map(match => match.slice(1).join(' '))]
+    } finally {
+      waits.sheetPast = false
+    }
+  }
+  const lock = (label: string, more = {}) => ({ ...raw('locks', 'lock'), label, ...more })
+  assert.deepEqual(past({ a: lock('Front', { past: true }), b: lock('Helper'), c: lock('Side', { past: true }) }), [true, 'a Front', 'c Side'])
+  assert.deepEqual(past({ a: lock('Front'), b: lock('Helper') }), [false])
+  // In a room the history stands below the device itself.
+  assert.deepEqual(past({ a: lock('Front', { past: true }) }, { viewId: 'rooms/shed' }), [false])
+})
+
+test('a room draws the line of each reading the gateway calls power, and asks for no other', async () => {
+  const [{ default: RoomBank }, { planRoom }] = [await vite.ssrLoadModule('/src/views/RoomBank.svelte'), await vite.ssrLoadModule('/src/core/room-plan.ts')]
+  const { entries } = readView('rooms/shed', {
+    a: raw('sensors', 'sensor', '85', { power: true, past: true, attributes: { unit_of_measurement: 'W' } }),
+    b: raw('sensors', 'sensor', '85', { attributes: { unit_of_measurement: 'W' } }), c: raw('lights', 'light', 'on', { past: true }),
+  })
+  const section = { id: 'overview', label: 'Made up', entries }
+  const plan = planRoom('shed', [section], 900, () => false).bands[0][0][0]
+  const { body } = render(RoomBank as Component<Record<string, unknown>>, { props: { section, plan } })
+  assert.deepEqual([...body.matchAll(/data-past="([^"]+)"/g)].map(([, key]) => key), ['a'])
+  const room = readFileSync(new URL('../src/views/Room.svelte', import.meta.url), 'utf8')
+  assert.match(room, /\{#if entry\.past\}<History \{entry\} few \/>\{\/if\}/)
 })

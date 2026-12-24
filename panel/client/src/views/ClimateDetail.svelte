@@ -8,6 +8,7 @@
   import Icon from '../shell/Icon.svelte'
   import FactCard from './FactCard.svelte'
   import Facts from './Facts.svelte'
+  import History from './History.svelte'
 
   // Readings remain independent of the optional device controls. `stale` marks held values while the link is down.
   let { entries, now, stale }: { entries: readonly Entry[]; now: number; stale?: boolean } = $props()
@@ -27,6 +28,7 @@
   let opened: { key: string; top: number } | null = $state.raw(null)
   const zone = $derived(comfort.zones.find(({ entry }) => entry.key === opened?.key))
   const sensor = $derived(comfort.others.find(({ key }) => key === opened?.key))
+  const past = $derived(zone?.entry ?? sensor)
 
   const find = (id: string) => document.querySelector<globalThis.HTMLElement>(`[data-testid="${id}"]`)
 
@@ -126,9 +128,7 @@
     {:else}
       <p class="card muted" role="status">This reading is no longer reported.</p>
     {/if}
-    {#if zone || sensor}
-      <p class="muted">Latest reading only. This panel keeps no history.</p>
-    {/if}
+    {#if past}<History entry={past} />{/if}
   </div>
 {:else}
   <div class="comfort" data-testid="climate-detail">
@@ -172,6 +172,8 @@
     overflow-y: auto;
     touch-action: pan-y;
   }
+
+  .comfort > :global(.card) { flex: none; }
 
   /* Thermostats side by side, up to four across, then on another row. */
   .zones {

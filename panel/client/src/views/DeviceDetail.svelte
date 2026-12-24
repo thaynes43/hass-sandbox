@@ -260,7 +260,8 @@
   .key.here:disabled { opacity: 1; }
   .pair { display: flex; gap: 4px; padding: 4px; border-radius: 22px; background: var(--high); }
   .pair .key { min-height: 64px; background: none; }
-  .pair .key.here { background: var(--selected); }
+  /* The side where the device is now is ringed as well as tinted: the tint alone is within 1.35:1 of the track. */
+  .pair .key.here { background: var(--selected); box-shadow: inset 0 0 0 2px var(--primary); }
   .pair.warm .key.here:last-child { background: var(--attention); color: var(--ink); }
   .pair .key[aria-busy='true'] { opacity: 1; background: color-mix(in srgb, var(--selected) 50%, transparent); }
   .key.swatch { flex: none; width: 56px; min-width: 56px; min-height: 56px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--tint); }
@@ -272,8 +273,16 @@
   .swatches { --track: linear-gradient(to right, #fff, var(--tint)); }
   /* A lamp's track is its real color and a window's its slats, so the grip on them stays white. */
   .lamp { --grip: #ffffffd9; }
-  .window { --grip: #ffffffd9; --slat: 20px; --track: linear-gradient(light-dark(#b9dcf7, #41678a), light-dark(#e6f3fb, #6f94ad)); --fill: repeating-linear-gradient(light-dark(#f4f1ea, #56627a) 0 calc(var(--slat) - 3px), light-dark(#d8d3c7, #465169) 0 var(--slat)); }
+  /* The sky behind a door or shade is blue, and by day its slats are near white, as real ones are. By night the sky is a
+   * calm night sky, deep blue and a little lighter at the horizon, darker than any leaf, and the leaf takes the theme's own
+   * tone, its muted ink mixed into the surface, so no palette shows a foreign blue-gray door or a midday sky. */
+  .window { --grip: #ffffffd9; --slat: 20px; --track: linear-gradient(light-dark(#b9dcf7, #0b1a30), light-dark(#e6f3fb, #1a3352)); --fill: repeating-linear-gradient(light-dark(#f4f1ea, color-mix(in srgb, var(--muted) 30%, var(--surface))) 0 calc(var(--slat) - 3px), light-dark(#d8d3c7, color-mix(in srgb, var(--muted) 18%, var(--surface))) 0 var(--slat)); }
   .window.entrance { --slat: 40px; }
+  /* By day the drawing's slats are near white, as a real door or shade is; an edge in the theme's muted ink holds it on every
+   * sheet. It is drawn inside, over the slats, since the sheet's scroll clips anything outside, and it takes no touch from the slider. */
+  .window :global(.slide)::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--muted) 70%, var(--surface)); pointer-events: none; }
+  /* By night the leaf's lower edge, where a part-open door or shade meets the dark sky, is drawn in the same edge color. */
+  .window :global(.slide > i) { box-shadow: inset 0 -2px 0 light-dark(transparent, color-mix(in srgb, var(--muted) 70%, var(--surface))); }
   .thermostat { display: grid; flex: none; align-self: center; place-content: center; justify-items: center; gap: 4px; width: 210px; height: 210px; border: 3px solid var(--line); border-radius: 50%; }
   .thermostat strong { font: 500 54px/1.1 var(--font); }
   .thermostat strong.missing { font-size: 22px; }

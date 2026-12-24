@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from panel_gateway import upstream
 from panel_gateway.connected import VIEW_IDS, load_policy
 from panel_gateway.forecast import MAX_DAYS
 from panel_gateway.gateway import Gateway
@@ -156,9 +157,11 @@ async def test_forecast_disappears_with_unusable_state_and_fresh_rows_restore_it
         assert changes["item_001"]["forecast"][0]["date"] == "2026-12-06"
 
 
-@pytest.mark.parametrize("ends", ["answer", "nothing", "refused", "unusable", "reconnect", "age"])
+@pytest.mark.parametrize("ends", ["answer", "hours", "nothing", "refused", "unusable", "reconnect", "age"])
 @async_test
-async def test_the_way_back_home_has_the_last_forecast_until_the_new_one_or_its_limit(ends: str) -> None:
+async def test_the_way_back_home_has_the_last_forecast_until_the_new_one_or_its_limit(
+    ends: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     async with ForecastHarness() as h:
         h.wall = datetime(2026, 12, 1, 22, 30, tzinfo=UTC)
         h.ha.states["sun.sun"] = "below_horizon"
@@ -181,22 +184,25 @@ async def test_the_way_back_home_has_the_last_forecast_until_the_new_one_or_its_
             await h.tick(home, 1)
             h.ha.up = True
             await h.tick(home, 10)
+        elif ends == "hours":  # a room open all afternoon
+            await h.tick(home, 3600, step=5)
         elif ends == "age":
-            await h.tick(home, 901, step=5)
+            monkeypatch.setattr(upstream, "_KEPT_FORECAST", 60)
+            await h.tick(home, 61, step=5)
         h.ha.attributes[WEATHER] = {"temperature": 15}
         await home.send({"type": "view", "requestId": "to-home", "viewId": "home"})
         await h.clock.advance(0)
         (snapshot,) = of_type(home.drain(), "snapshot")
         first = snapshot["model"]["item_001"]
-        if ends in ("answer", "nothing"):
+        if ends in ("answer", "hours", "nothing"):
             assert first["attributes"] == {"temperature": 15}, "the reading itself is the new one"
             assert (first["forecast"], first["night"], first["more"]["hours"]) == (
                 whole["forecast"], True, whole["more"]["hours"]), "and the card is whole from the first answer on"
             sub = next(m["id"] for m in reversed(h.ha.forecast_requests) if m["forecast_type"] == "daily")
-            h.ha.push_forecast(WEATHER, [day(2, "snowy")] if ends == "answer" else None, sub=sub)
+            h.ha.push_forecast(WEATHER, None if ends == "nothing" else [day(2, "snowy")], sub=sub)
             await h.clock.advance(0)
             now = h.gateway.project("home")["item_001"]
-            assert [row["condition"] for row in now.get("forecast", [])] == (["snowy"] if ends == "answer" else [])
+            assert [row["condition"] for row in now.get("forecast", [])] == ([] if ends == "nothing" else ["snowy"])
             assert now["night"] is True, "each of the three waits for its own answer"
         else:
             assert not {"forecast", "night"} & h.gateway.project("home")["item_001"].keys()

@@ -5,6 +5,7 @@
   import PhotoGlance from './PhotoGlance.svelte'
   import BoardFrame from './BoardFrame.svelte'
   import FactCard from './FactCard.svelte'
+  import History from './History.svelte'
   import { useTimerBoard } from '../core/timer-view.ts'
   import Icon from '../shell/Icon.svelte'
   import Lost from '../shell/Lost.svelte'
@@ -148,6 +149,9 @@
   const photoLive = $derived(homeGroup === 'photos' && !!epoch && epoch === $live.epoch && $live.available && !$live.stale && !$live.denied && $live.phase === 'live')
   let PhotoSettings = $state.raw<typeof import('./PhotoSettings.svelte').default>()
   let MovieDetail = $state.raw<typeof import('./MovieDetail.svelte').default>()
+  // What the room sheets have below a device: here it takes the place of a card that fills its sheet.
+  const followable = $derived($view.viewId === 'home' ? entries.filter(entry => entry.past) : [])
+  let past = $state.raw(false)
   const title = $derived(homeGroup === 'movies' ? 'Media & Movies'
     : homeGroup === 'calendar' ? 'Family Calendar' : $detail?.title)
 
@@ -175,6 +179,9 @@
       {#if alternate && $view.byGroup[alternate.group]?.length}
         <button type="button" class="chip" data-testid="switch-time" onclick={() => detail.set(alternate)}>{alternate.title}</button>
       {/if}
+      {#if followable.length}
+        <button type="button" class="chip" data-testid="switch-history" onclick={() => { past = !past }}>{past ? 'Back to now' : 'Last 24 hours'}</button>
+      {/if}
       {#if !$detail?.key && !homeGroup}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
     </div>
   {/if}
@@ -187,6 +194,10 @@
   {#if device && instrument}
     <div class="device-sheet" data-testid="detail-{entries[0].key}">
       {@render device(entries[0])}
+    </div>
+  {:else if past && followable.length}
+    <div class="sheets" data-testid="detail-history">
+      {#each followable as entry (entry.key)}<History {entry} title={entry.label} />{/each}
     </div>
   {:else if NowPlaying && entries.length === 1 && entries[0].kind === 'media_player' && ($detail?.key || $detail?.group === 'music')}
     <NowPlaying entry={entries[0]} />
@@ -238,6 +249,7 @@
       {:else}
         <p class="card muted">This is no longer reported.</p>
       {/each}
+      {#if board?.boardFrame}<div class="empty"><History entry={board} /></div>{/if}
     </div>
   {/if}
   {#snippet failed(error, reset)}
@@ -342,6 +354,7 @@
     .detail .clamp2 { overflow: visible; overflow-wrap: anywhere; -webkit-line-clamp: unset; line-clamp: unset; }
 
     .device-sheet { overflow-y: auto; min-height: 0; }
+    .device-sheet > .card { margin: 12px; font: var(--detail); }
 
     .sheet-handle {
       display: flex;

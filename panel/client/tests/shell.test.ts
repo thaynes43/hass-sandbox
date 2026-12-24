@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, mock, test } from 'node:test'
 import { createFixtureGateway } from './fixture-gateway.ts'
 import {
@@ -159,6 +160,21 @@ test('a module that hangs says so after ten seconds and still opens when it come
   assert.deepEqual(read(slot.state), { status: 'ready', module: { name: 'late' } })
   t.mock.timers.tick(20_000)
   assert.equal(read(slot.state).status, 'ready')
+})
+
+test('a room that was left while its file was on the way counts no fault', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let faults = 0
+  let lose: (error: Error) => void = () => {}
+  const load = () => new Promise<never>((_resolve, reject) => { lose = reject })
+  const slots = [createModuleSlot(load, () => (faults += 1)), createModuleSlot(load, () => (faults += 1))]
+  await flush()
+  slots[1].stop()
+  lose(new Error('made up'))
+  await flush()
+  t.mock.timers.tick(20_000)
+  assert.deepEqual([faults, ...slots.map(slot => read(slot.state).status)], [1, 'faulted', 'loading'])
+  assert.match(readFileSync(new URL('../src/shell/ModuleSlot.svelte', import.meta.url), 'utf8'), /onMount\(\(\) => slot\.stop\)/)
 })
 
 test('a module that fails to load faults only its own slot and can be retried', async () => {

@@ -208,7 +208,7 @@ test('the card adds no clock, timer, request or action and still opens the detai
   assert.doesNotMatch(source, /Date\.now|setTimeout|setInterval|requestAnimationFrame|\bfetch\b|callService|import\((?!'\.\/TimerAlarm\.svelte'\))/)
   assert.equal(markup.match(/<button\b/g)?.length, 1)
   assert.equal(source.match(/\bonclick=/g)?.length, 1)
-  assert.ok(source.includes('if (entries.length > 0) detail.set({ title: label, group })'))
+  assert.ok(source.includes('if (entries.length > 0) detail.set({ title: label, group, from: target })'))
   // The usual rows are still the last branch, so a card without titles reads as it did.
   assert.ok(markup.includes('{#each plan.rows as row (row.entry.key)}'))
   assert.ok(markup.includes('<span class="reading muted">Nothing reported</span>'))
@@ -235,7 +235,12 @@ test('the row scrolls natively under the finger, and a touch holds the shelf bef
   assert.ok(script.includes('if ($arrange.on) pickGroup(group)'))
   // The hold lives in the card alone: no store, storage or address is written.
   assert.ok(script.includes('let held: ShelfHold | null = $state.raw(null)'))
-  assert.doesNotMatch(source, /localStorage|sessionStorage|location\.|history\.|\.set\((?!\{ title: label, group(?:, boardInfo: true)? \}\))/)
+  const writes = /localStorage|sessionStorage|location\.|history\.|\.set\((?!\{ title: label, group(?:, boardInfo: true|, from: target)? \}\))/
+  assert.doesNotMatch(source, writes)
+  // The tapped element may go along, and nothing else.
+  for (const other of ['from: entries', 'from: target.dataset', 'from: target, key: group', 'movie: target']) {
+    assert.match(source.replace('group, from: target }', `group, ${other} }`), writes, other)
+  }
 })
 
 test('the next posters are here before a turn, and a turn waits for them', () => {

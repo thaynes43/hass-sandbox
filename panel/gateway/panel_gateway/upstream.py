@@ -211,7 +211,7 @@ class Report(NamedTuple):
 
 _EMPTY: Mapping[str, object] = {}
 _Forecast = tuple[str, str]  # weather entity, and sun, daily or hourly
-_KEPT_FORECAST = 900.0  # as old as a calendar reading may get
+_KEPT_FORECAST = 6 * 3600.0  # for the way back to Home only: HA's answer, moments later, replaces them
 Reading = tuple[str, int | None]  # a state, and when HA last changed it
 
 
@@ -287,6 +287,8 @@ class Upstream:
         # Per entity, only allowlisted, bounded fields. Nested values stay server-side.
         self._attribute_keys: Mapping[str, frozenset[str]] = attribute_keys or {}
         self.attributes: dict[str, dict[str, object]] = {}
+        # When HA last changed each state, in epoch seconds. Only a detail's history says it, never a view.
+        self.changed: dict[str, int] = {}
         # Private action inputs never replace Home's compact display projections.
         self._card_fields: dict[str, frozenset[str]] = {}
         self.card_attributes: dict[str, dict[str, object]] = {}
@@ -871,6 +873,7 @@ class Upstream:
     def _clear_state(self) -> None:
         self.states.clear()
         self.attributes.clear()
+        self.changed.clear()
         self.card_attributes.clear()
         self.updated.clear()
         self._contexts.clear()
@@ -1179,6 +1182,8 @@ class Upstream:
         unrecognized state clears it; so does a malformed ``lc``, or a replaced state that carries
         no ``lc``. Nested HA attributes, ``lu`` and receipt time are never read.
         """
+        if (at := last_changed_seconds(data.get("lc"))) is not None:
+            self.changed[eid] = at
         if eid not in self._last_changed:
             return
         seconds: int | None = None

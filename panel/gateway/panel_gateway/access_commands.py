@@ -1,6 +1,7 @@
 """Compile explicit entry grants for the existing door and garage views.
 
-Only a fresh endpoint permits its opposite. The optional Stop needs motion.
+Only a fresh endpoint permits its opposite. The optional Stop needs motion. With it, a door
+that stands half open may also be opened, and one on its way may be sent the other way.
 A lock that jammed, does not say where it stands, or did not do what it was last
 asked permits both Lock and Unlock. One that HA cannot reach permits neither: HA
 drops a call to it without a word. No toggles, service data, PINs, retries, sensor
@@ -32,7 +33,7 @@ _UNSURE = ("jammed", "open", "unknown")
 
 def _action(
     item: ConnectedFeature, suffix: str, service: str, initial: tuple[str, ...], result: tuple[str, ...],
-    motion: str | None = None,
+    motion: str | None = None, also: tuple[str, ...] = (),
 ) -> ActionSpec:
     call = ServiceCall(item.kind, service, item.entity)
     lock = item.kind == "lock"
@@ -45,7 +46,8 @@ def _action(
             # request failed, the lock may be asked for the state it reports as well.
             state = "unknown" if value.get("unknown") is True else value.get("state")
             return state in initial or (state in result and value.get("pending") == "error")
-        return value.get("state") in initial and value.get("attributes", {}).get("device_class") == "garage"
+        # The second way comes from the item itself, so a display offers exactly what this permits.
+        return (value.get("state") in initial or value.get("also") == suffix) and value.get("attributes", {}).get("device_class") == "garage"
 
     def confirm(_: Mapping[str, Any], value: Any) -> bool:
         # Motion is not proof of arrival. Never retry when HA only reports
@@ -65,7 +67,7 @@ def _action(
         confirm=confirm,
         allowed_calls=frozenset({call}),
         # ``admit`` also knows whether the last request failed, and decides.
-        eligible=lambda _, state: state in initial or (lock and state in result),
+        eligible=lambda _, state: state in (*initial, *also) or (lock and state in result),
         require_context=True,
         confirm_state=True,
         confirm_timeout=10.0 if lock else 30.0,
@@ -115,11 +117,12 @@ def compile_entry_commands(binding: object, entry_grants: object, *, garage_stop
         else:
             if "device_class" not in item.attributes:
                 raise PolicyError("entry_class")
+            free = garage_stop is True
             choices = (
-                _action(item, "open_door", "open_cover", ("closed",), ("open",), "opening"),
-                _action(item, "close_door", "close_cover", ("open",), ("closed",), "closing"),
+                _action(item, "open_door", "open_cover", ("closed",), ("open",), "opening", ("open", "closing") if free else ()),
+                _action(item, "close_door", "close_cover", ("open",), ("closed",), "closing", ("opening",) if free else ()),
             )
-            if garage_stop is True:
+            if free:
                 choices += (_action(item, "stop_door", "stop_cover", ("opening", "closing"), ("open", "closed")),)
         features[key] = replace(item, actions=choices)
         actions.update(a.action_id for a in choices)

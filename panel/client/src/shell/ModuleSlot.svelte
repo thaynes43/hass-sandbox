@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
   import { createModuleSlot } from '../core/modules.ts'
   import Lost from './Lost.svelte'
   import type { ModuleLoader } from './registry.ts'
@@ -10,6 +11,7 @@
   // throws while rendering is replaced by a fault tile and nothing else is touched.
   const slot = createModuleSlot(() => load(), noteFault)
   const status = slot.state
+  onMount(() => slot.stop)
 
   function onRenderFault(error: unknown): void {
     noteFault()

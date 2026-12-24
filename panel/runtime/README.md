@@ -253,10 +253,15 @@ using the same admission checks as the Immich frame. The gateway only reads
 existing local files from the media dashboard, dashboard notifications and
 countdown publishers. AppDaemon remains the sole producer. No browser calls
 a poster vendor, ComfyUI or an HA media URL. A failed image leaves its text
-in place.
+in place. The poster of a dismissed film is on no card. Only the Movies sheet of a
+control display is told its revision, and only while the publisher lists the film.
 
-A single gateway shares up to 32 JPEGs (at most 480 by 300 and 48,000 bytes
-each) across displays, coalesces reads for the same revision and rechecks
+`GET /assets/rating/{source}/{score}` answers an admitted display with the logo beside
+a film's rating, a fixed picture of the build. A Rotten Tomatoes score of 60 % and more
+gets the fresh one.
+
+A single gateway shares its latest JPEGs across displays (a notice is at most 960 by
+600 and 180,000 bytes, a countdown 64,000 and a poster or cover 48,000 bytes), coalesces reads for the same revision and rechecks
 the publication before returning bytes. Closing Home or losing the upstream
 connection makes the images unavailable. The browser discards object URLs
 when it hides or removes the image.
@@ -343,11 +348,15 @@ npm --prefix panel/tools ci --ignore-scripts --no-audit --no-fund
 nice -n 19 panel/tools/node_modules/.bin/playwright install --only-shell chromium
 NODE_PATH="$PWD/panel/tools/node_modules" timeout 330 nice -n 19 node panel/runtime/tests/connected.cjs measured
 NODE_PATH="$PWD/panel/tools/node_modules" timeout 270 nice -n 19 node panel/runtime/tests/connected.cjs views
+NODE_PATH="$PWD/panel/tools/node_modules" timeout 120 nice -n 19 node panel/runtime/tests/connected.cjs files
 ```
 
-CI runs the two parts at the same time on separate runners. `measured` holds the
-timed LAN checks, so nothing competes with them. `views` holds all other checks.
-Without a part, the script runs both in turn.
+CI runs `measured` and `views` at the same time on separate runners. `measured` holds
+the timed LAN checks, so nothing competes with them. `files` follows it on the same
+runner: files that fail, come late or never come, and every sheet of Home left open
+past the ten seconds after which a missing file is told. It runs four pages at a time
+and moves their clocks on instead of waiting. `views` holds all other checks. Without
+a part, the script runs all three in turn.
 
 ## R8 first usable tap
 

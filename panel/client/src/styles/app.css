@@ -543,6 +543,12 @@ main.theming > :not(.theme) {
   color: var(--on-selected);
 }
 
+/* The chosen one of a row of chips is ringed as well as tinted: in most palettes the tint is within 1.35:1 of a
+ * plain chip, so the tint alone says it only by hue. Every other mark of the chosen one does the same. */
+.chip.tint[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 2px var(--primary);
+}
+
 .chip.primary,
 .tag {
   background: var(--primary);

@@ -9,7 +9,8 @@ interface Action {
   note: string
 }
 interface Button extends Action {
-  invoke(): void
+  /** Says whether the command left. */
+  invoke(): boolean
 }
 type Access = 'lock' | 'unlock' | 'open_door' | 'close_door' | 'stop_door'
 type Operation = Access | 'shade_open' | 'shade_close' | 'shade_stop' | 'play' | 'pause' | 'activate'
@@ -63,7 +64,9 @@ export function entryButtons(controls: DeviceControls | undefined, entry: Entry)
   }))
   const moving = buttons.find(b => b.moving)
   const stop = buttons.find(b => b.op === 'stop_door' && b.action?.pending)
-  const pending = stop ?? buttons.find(b => b.action?.pending)
+  // A door that is to turn round still moves the first way.
+  const asked = buttons.filter(b => b.action?.pending)
+  const pending = stop ?? asked.find(b => !b.moving) ?? asked[0]
   const result = buttons.find(b => b.action?.note) ?? pending
   // The command gave up waiting, but the house has not: every display still reads Unlocking.
   const waits = entry.pending && moving && !pending && (!result || SILENCE.has(result.action!.note))
@@ -115,8 +118,8 @@ function ready(entry: Entry, op: Operation): boolean {
   switch (op) {
     case 'lock': return state === 'unlocked' || unsure(entry)
     case 'unlock': return state === 'locked' || unsure(entry)
-    case 'open_door': return type === 'garage' && state === 'closed'
-    case 'close_door': return type === 'garage' && state === 'open'
+    case 'open_door': return type === 'garage' && (state === 'closed' || entry.also === op)
+    case 'close_door': return type === 'garage' && (state === 'open' || entry.also === op)
     case 'stop_door': return type === 'garage' && (state === 'opening' || state === 'closing')
     case 'play': case 'pause': return playerReady(state, op)
     // A known, granted shade scene has no timestamp until its first activation.

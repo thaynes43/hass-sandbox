@@ -19,10 +19,10 @@ after(() => vite?.close())
 
 const NOW = Date.parse('2031-01-06T17:00:00Z')
 const token = (char: string) => char.repeat(24)
-const auto = (patch: Record<string, unknown>) => ({ auto: 'weather', name: 'Weather', rev: token('c'), on: true, next: NOW / 1000 + 3600, settings: { ttl_minutes: 60 }, fields: [{ key: 'ttl_minutes', label: 'Time on the board', min: 1, max: 1440, unit: 'min' }], ...patch })
+const auto = (patch: Record<string, unknown>) => ({ auto: 'weather', name: 'Weather', about: 'Made-up words', frame: null, rev: token('c'), on: true, next: NOW / 1000 + 3600, settings: { ttl_minutes: 60 }, fields: [{ key: 'ttl_minutes', label: 'Time on the board', min: 1, max: 1440, unit: 'min' }], ...patch })
 function rows(autos: unknown[], locked = false) {
   const read = readBoard({
-    board: { rev: token('a'), source: 'clock', frame: null, sleeping: false, manual: false }, library: null, art: null, grants: ['schedule'], autos,
+    board: { rev: token('a'), source: 'clock', frame: null, sleeping: false, manual: false }, library: null, creators: ['Guest'], art: null, grants: ['schedule'], autos,
   })
   // Drawing the rows never sends anything.
   const { body } = render(Schedule, { props: { read, now: NOW, locked, run: () => assert.fail('sent') } })
@@ -42,6 +42,13 @@ test('each automation says whether it is on and when it shows next, beside its o
   for (const [row, name, turn] of [[weather, 'Weather', 'off'], [art, 'Art library', 'on']]) {
     for (const label of [`Show ${name} for 30 seconds`, `${name} settings`, `Turn ${turn} ${name}`]) assert.ok(row.includes(`aria-label="${label}"`), label)
   }
+})
+
+test('each automation shows its example and says what it does', () => {
+  const [plain, drawn] = rows([auto({}), auto({ auto: 'art', frame: 'MADE UP'.padEnd(132) })])
+  for (const row of [plain, drawn]) assert.match(row, /Made-up words/)
+  assert.doesNotMatch(plain, /board-frame/)
+  assert.match(drawn, /data-testid="board-frame"[^>]*aria-label="MADE UP"|aria-label="MADE UP"[^>]*data-testid="board-frame"/)
 })
 
 test('while a change is in progress nothing can be sent, but settings can be read', () => {

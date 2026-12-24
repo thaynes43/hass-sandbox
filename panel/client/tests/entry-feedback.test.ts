@@ -6,7 +6,7 @@ import { DEFAULT_TIMINGS } from '../src/core/session.ts'
 import { readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
 import type { Model } from '../src/core/protocol.ts'
 import { deviceIcon } from '../src/views/device-icons.ts'
-import { stands, type Question } from '../src/views/entry-question.ts'
+import { send, stands, type Question } from '../src/views/entry-question.ts'
 import { MockNet, read, snapshot } from './helpers.ts'
 
 const key = 'item_' + 'a'.repeat(24)
@@ -36,9 +36,9 @@ function panel(t: TestContext, item: typeof garage | typeof lock, operations: st
   const grants = [key, other].flatMap(target => operations.map(op => target + '.' + op))
   net.last.push({ ...snapshot('r1', 'home', 1), model: { [key]: item, [other]: item }, grants })
   let seq = 0
-  function change(state: string | null, position?: number, target = key) {
+  function change(state: string | null, position?: number, target = key, also?: string) {
     const attributes = state ? { ...item.attributes, ...(position !== undefined && { current_position: position }) } : {}
-    net.last.push({ type: 'diff', epoch: 1, seq: ++seq, changes: { [target]: { ...item, state, attributes } }, removed: [] })
+    net.last.push({ type: 'diff', epoch: 1, seq: ++seq, changes: { [target]: { ...item, state, attributes, ...(also && { also }) } }, removed: [] })
   }
   function tile(target = key) {
     const entry = entries.find(row => row.key === target)
@@ -46,8 +46,14 @@ function panel(t: TestContext, item: typeof garage | typeof lock, operations: st
     const row = entryButtons(controls, entry)
     return { entry, controls, feedback: row?.feedback, row }
   }
+  /** Another layer of the page changes, which ends every handle as shell/control-store.ts does it. */
+  function layer() {
+    binding.clear()
+    const state = read(session.state)
+    controls = binding.update(state, entries, state.grants ?? [])
+  }
   const commands = () => net.sockets.flatMap(socket => socket.sent.filter(frame => frame.type === 'command'))
-  return { net, session, tile, change, commands }
+  return { net, session, tile, change, commands, layer }
 }
 
 for (const [item, op, verb, moving, endpoint, opposite] of [
@@ -284,12 +290,75 @@ for (const [initial, direction, moving] of [
     net.last.push({ type: 'result', requestId: 'r3', status: 'confirmed' })
     assert.deepEqual(read(session.state).pendingActions, [key + '.' + direction])
     net.last.push({ type: 'result', requestId: 'r2', status: 'interrupted' })
-    assert.equal(tile().feedback?.note, 'Interrupted by Stop')
+    assert.equal(tile().feedback?.note, 'Interrupted')
     assert.equal(tile().controls.action(tile().entry, 'close_door')?.enabled, true)
     assert.equal(tile(other).feedback, undefined)
     assert.deepEqual(commands().map(c => c.actionId), [key + '.' + direction, key + '.stop_door'])
   })
 }
+
+for (const [state, op, moving, also, back, end] of [
+  ['closed', 'open_door', 'opening', 'close_door', 'closing', 'closed'], ['open', 'close_door', 'closing', 'open_door', 'opening', 'open'],
+] as const) {
+  test(`a door that is ${moving} takes the way back beside its own command, and Stop beside both`, t => {
+    const { net, tile, change, commands } = panel(t, { ...garage, state }, DOOR_OPS)
+    const enabled = () => tile().row?.buttons.filter(button => button.action?.enabled).map(button => button.op)
+    const press = (name: 'open_door' | 'close_door' | 'stop_door') => tile().controls.action(tile().entry, name)?.invoke()
+    const result = (requestId: string, status: string) => net.last.push({ type: 'result', requestId, status })
+    const verb = { open_door: 'Open', close_door: 'Close' }[also]
+    assert.deepEqual(enabled(), [op])
+    press(op)
+    result('r2', 'accepted')
+    change(moving, 40)
+    assert.deepEqual(enabled(), ['stop_door'], 'only what the gateway names')
+    change(moving, 41, key, also)
+    assert.deepEqual(enabled()?.sort(), [also, 'stop_door'].sort())
+    press(also)
+    assert.deepEqual(commands().at(-1)?.actionId, key + '.' + also)
+    assert.deepEqual(enabled(), ['stop_door'], 'Stop is there throughout')
+    assert.deepEqual(tile().feedback, { verb, pending: true, note: '' }, 'it says what it was asked last')
+    assert.equal(tile().row?.busy?.op, op, 'the pulse is on the way it really moves')
+    result('r3', 'accepted')
+    // It stops to turn. Where it stands still, no way back may go out beside a command.
+    change('open', 41, key, 'open_door')
+    assert.deepEqual(enabled(), [])
+    change(back, 41, key, op)
+    result('r2', 'interrupted')
+    assert.deepEqual(tile().feedback, { verb, pending: true, note: '' }, 'the first way ends without a word')
+    assert.equal(tile().row?.busy?.op, also)
+    assert.deepEqual(enabled()?.sort(), [op, 'stop_door'].sort())
+    change(end, end === 'open' ? 100 : 0)
+    result('r3', 'confirmed')
+    assert.equal(tile().feedback, undefined)
+    assert.equal(commands().length, 2)
+  })
+}
+
+test('a door that stands half open offers both ways, and Stop only on its way', t => {
+  const { tile, change } = panel(t, { ...garage, state: 'open' }, DOOR_OPS)
+  const enabled = () => tile().row?.buttons.filter(button => button.action?.enabled).map(button => button.op)
+  change('open', 40, key, 'open_door')
+  assert.deepEqual(enabled(), ['close_door', 'open_door'])
+  change('open', 100)
+  assert.deepEqual(enabled(), ['close_door'])
+})
+
+test('a way back that is refused says so beside the first way, and another panel\'s way back ends that one aloud', t => {
+  const { net, tile, change } = panel(t, garage, DOOR_OPS)
+  const result = (requestId: string, status: string) => net.last.push({ type: 'result', requestId, status })
+  tile().controls.action(tile().entry, 'open_door')?.invoke()
+  result('r2', 'accepted')
+  change('opening', 40, key, 'close_door')
+  tile().controls.action(tile().entry, 'close_door')?.invoke()
+  result('r3', 'rejected')
+  assert.deepEqual(tile().feedback, { verb: 'Close', pending: false, note: 'Change refused' })
+  assert.equal(tile().row?.busy?.op, 'open_door')
+  mock.timers.tick(DEFAULT_TIMINGS.feedbackMs)
+  assert.deepEqual(tile().feedback, { verb: 'Open', pending: true, note: '' })
+  change('closing', 40, key, 'open_door')
+  result('r2', 'interrupted')
+  assert.deepEqual(tile().feedback, { verb: 'Open', pending: false, note: 'Interrupted' })
+})
 
 test('a refused Stop never confirms motion, replays or revives a held Stop', t => {
   const { net, tile, change, commands, session } = panel(t, garage, ['open_door', 'stop_door'])
@@ -366,7 +435,10 @@ function asking({ tile, session }: ReturnType<typeof panel>) {
   const { entry, row } = tile()
   assert.ok(row?.next?.action?.enabled)
   const asked: Question = { item: entry, op: row.next.op, epoch: read(session.state).epoch, until: Infinity, invoke: row.next.action.invoke }
-  return { asked, open: () => stands(asked, tile().entry, tile().row?.next?.op, read(session.state).epoch) }
+  return {
+    asked, open: () => stands(asked, tile().entry, tile().row?.next?.op, read(session.state).epoch),
+    confirm: () => send(asked, tile().entry, read(session.state).epoch, tile().row?.buttons.find(button => button.op === asked.op)?.action?.invoke),
+  }
 }
 
 const DOOR_OPS = ['open_door', 'close_door', 'stop_door']
@@ -397,6 +469,50 @@ test('Stop is asked of a moving door, not of one reading: its question outlives 
   assert.equal(open(), false)
 })
 
+test('the way back is asked of one motion: it outlives the reports and ends with that motion, the link or the offer', t => {
+  const door = panel(t, { ...garage, state: 'opening' }, DOOR_OPS)
+  const report = (state: string, position: number, also?: string) => door.change(state, position, key, also)
+  const ask = () => {
+    report('opening', 10, 'close_door')
+    const { entry, controls } = door.tile()
+    const action = controls.action(entry, 'close_door')
+    assert.ok(action?.enabled)
+    const { epoch } = read(door.session.state)
+    const asked: Question = { item: entry, op: 'close_door', epoch, until: Infinity, invoke: action.invoke }
+    return (now = epoch) => {
+      const { entry, row } = door.tile()
+      return stands(asked, entry, row?.buttons.find(button => button.op === 'close_door' && button.action?.enabled)?.op, now)
+    }
+  }
+  const open = ask()
+  for (let position = 11; position <= 28; position++) {
+    report('opening', position, 'close_door')
+    assert.equal(open(), true)
+  }
+  assert.equal(open(2), false, 'another link')
+  // Close is still on offer, but now it is another question.
+  for (const [state, position, also] of [['open', 100], ['open', 40, 'open_door']] as const) {
+    const open = ask()
+    report(state, position, also)
+    assert.equal(door.tile().controls.action(door.tile().entry, 'close_door')?.enabled, true)
+    assert.equal(open(), false, state + ' ' + position)
+  }
+  const turned = ask()
+  report('closing', 27, 'open_door')
+  assert.equal(turned(), false)
+  // Half open at rest, a newer position takes the question back as any reading does.
+  report('open', 40, 'open_door')
+  const { entry, controls } = door.tile()
+  const asked: Question = { item: entry, op: 'open_door', epoch: 1, until: 0, invoke: controls.action(entry, 'open_door')!.invoke }
+  assert.equal(stands(asked, door.tile().entry, 'open_door', 1), true)
+  report('open', 41, 'open_door')
+  assert.equal(stands(asked, door.tile().entry, 'open_door', 1), false)
+  // It starts to close by itself. Open is on offer again, but now it would send the door back.
+  report('closing', 40, 'open_door')
+  assert.equal(door.tile().controls.action(door.tile().entry, 'open_door')?.enabled, true)
+  assert.equal(stands(asked, door.tile().entry, 'open_door', 1), false)
+})
+
 test('a Stop question ends once the door rests or its reading, link or permission goes', t => {
   const moving = { ...garage, state: 'closing' }
   for (const state of ['open', 'closed', 'unknown', 'unavailable', null]) {
@@ -423,6 +539,44 @@ test('a Stop question ends once the door rests or its reading, link or permissio
   const { open } = asking(door)
   door.net.last.drop()
   assert.equal(open(), false)
+})
+
+test('Confirm says whether anything left, whatever happened since the question', t => {
+  for (const [item, ops] of [[garage, DOOR_OPS], [lock, ['unlock', 'lock']]] as const) {
+    const quiet = panel(t, item, [...ops])
+    assert.equal(asking(quiet).confirm(), true)
+    assert.equal(quiet.commands().length, 1)
+
+    // The question is still on the sheet, but its handle is gone.
+    const covered = panel(t, item, [...ops]), under = asking(covered)
+    covered.layer()
+    assert.equal(under.open(), true)
+    assert.equal(under.confirm(), false)
+    assert.deepEqual(covered.commands(), [])
+    assert.equal(asking(covered).confirm(), true, 'the next try goes out')
+
+    const again = panel(t, item, [...ops]), before = asking(again)
+    again.net.last.push({ ...snapshot('r1', 'home', 2), model: { [key]: item }, grants: ops.map(op => `${key}.${op}`) })
+    assert.equal(read(again.session.state).epoch, 2)
+    assert.equal(before.confirm(), false, 'another link')
+    assert.deepEqual(again.commands(), [])
+  }
+})
+
+test('Stop and the way back still go out when the command that moved the door ends after the question', t => {
+  for (const status of ['confirmed', 'error']) for (const op of ['stop_door', 'close_door'] as const) {
+    const door = panel(t, garage, DOOR_OPS), { net, tile, change, commands } = door
+    assert.equal(asking(door).confirm(), true)
+    net.last.push({ type: 'result', requestId: 'r2', status: 'accepted' })
+    change('opening', 40, key, 'close_door')
+    const { entry, controls } = tile(), action = () => tile().controls.action(tile().entry, op)
+    const asked: Question = { item: entry, op, epoch: 1, until: Infinity, invoke: controls.action(entry, op)!.invoke }
+    net.last.push({ type: 'result', requestId: 'r2', status })
+    assert.equal(tile().entry, entry, 'no newer reading')
+    assert.equal(asked.invoke(), false, 'the first handle has ended')
+    assert.equal(send(asked, tile().entry, 1, action()?.invoke), true)
+    assert.deepEqual(commands().map(command => command.actionId), [key + '.open_door', `${key}.${op}`])
+  }
 })
 
 test('Open, Close, Lock and Unlock stay strict: any newer reading takes the question back, and none becomes a Stop', t => {

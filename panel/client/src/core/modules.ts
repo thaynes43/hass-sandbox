@@ -5,6 +5,8 @@ export type ModuleStatus<T> = { status: 'loading' } | { status: 'ready'; module:
 export interface ModuleSlot<T> {
   state: Readable<ModuleStatus<T>>
   retry(): void
+  /** Whoever waited has left. What comes or fails after that counts for nothing. */
+  stop(): void
 }
 
 /**
@@ -15,26 +17,29 @@ export interface ModuleSlot<T> {
 export function createModuleSlot<T>(load: () => Promise<T>, onFault: () => void = () => {}): ModuleSlot<T> {
   const state = writable<ModuleStatus<T>>({ status: 'loading' })
   let attempt = 0
+  let late: ReturnType<typeof setTimeout> | undefined
 
   function run(): void {
     const mine = ++attempt
+    clearTimeout(late)
     state.set({ status: 'loading' })
     function fail(): void {
-      clearTimeout(late)
       if (mine !== attempt || state.get().status !== 'loading') return
+      clearTimeout(late)
       state.set({ status: 'faulted' })
       onFault()
     }
     // Lost for the person who waits. It still opens if it comes before a new page does.
-    const late = setTimeout(fail, 10_000)
+    late = setTimeout(fail, 10_000)
     Promise.resolve()
       .then(load)
       .then((module) => {
+        if (mine !== attempt) return
         clearTimeout(late)
-        if (mine === attempt) state.set({ status: 'ready', module })
+        state.set({ status: 'ready', module })
       }, fail)
   }
 
   run()
-  return { state, retry: run }
+  return { state, retry: run, stop: () => { attempt += 1; clearTimeout(late) } }
 }

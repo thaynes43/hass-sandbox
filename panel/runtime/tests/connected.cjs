@@ -8,6 +8,7 @@ const { once } = require('node:events')
 const { setTimeout: delay } = require('node:timers/promises')
 const { readFileSync } = require('node:fs')
 const { join } = require('node:path')
+const { movingClock } = require('./page-clock.cjs')
 
 // CLOCK_MONOTONIC in ms. On Linux the fault server's time.monotonic_ns() reads the same clock.
 const now = () => Number(process.hrtime.bigint()) / 1e6
@@ -559,29 +560,34 @@ async function checkDismissal({ page, id, home, slugs, snapshots, sockets, reque
   // drill or switch; the real lazy route still exercises its error boundary.
   const scripts = () => requests.filter((url) => new URL(url).pathname.endsWith('.js')).length
   const loaded = scripts()
-  let injected = false
-  await page.route(/\/assets\/Diagnostics-[^/]+\.js(?:\?.*)?$/, async route => {
+  let injected = 0
+  const inject = async route => {
     const response = await route.fetch()
     const source = await response.text()
-    const exported = /export\s*\{\s*([\w$]+)\s+as\s+default\s*\}\s*;?\s*$/
-    assert.match(source, exported, 'Diagnostics has one default component export')
-    const body = source.replace(exported, (_, component) => `
+    if (!source.includes('data-testid="panel-diagnostics"')) return route.fulfill({ response, body: source })
+    // The markup of Diagnostics, which its component asks for first when it renders.
+    const markup = /([\w$]+)=([\w$]+\(`[^`]*data-testid="panel-diagnostics"[^`]*`(?:,\d+)?\))/
+    assert.match(source, markup, 'Diagnostics has one template of its own')
+    const body = source.replace(markup, (_, name, made) => `${name}=(build => {
       let faultOnce = true;
-      function DiagnosticsBoundaryProbe(...args) {
+      return () => {
         if (faultOnce) { faultOnce = false; throw new Error('test-only render fault'); }
-        return ${component}(...args);
-      }
-      export { DiagnosticsBoundaryProbe as default };
-    `)
-    injected = true
+        return build();
+      };
+    })(${made})`)
+    injected += 1
     await route.fulfill({ response, body })
-  }, { times: 1 })
+  }
+  await page.route('**/assets/*.js', inject)
   await id('nav-diagnostics').tap()
   const fault = page.locator('[data-slot="diagnostics"][data-state="faulted"]')
   await fault.waitFor()
-  assert.equal(injected, true)
+  await page.unroute('**/assets/*.js', inject)
+  assert.equal(injected, 1)
   assert.equal(await page.locator('.home-layer .group').count(), 0)
-  assert.equal(scripts(), loaded + 1)
+  // Its own file, and the names of the palettes where Theme has not brought them.
+  const brought = scripts()
+  assert.ok([1, 2].includes(brought - loaded), `${brought - loaded} scripts for Diagnostics`)
   assert.doesNotMatch(await fault.innerText(), /test-only render fault/)
   assert.equal(await id('nav-home').isVisible(), true)
   await fault.getByRole('button', { name: 'Try again' }).tap()
@@ -594,7 +600,7 @@ async function checkDismissal({ page, id, home, slugs, snapshots, sockets, reque
   await id('reset-layout').waitFor()
   await top.tap()
   await home()
-  assert.equal(scripts(), loaded + 1)
+  assert.equal(scripts(), brought, 'trying again needs no file')
   assert.equal(sockets.length, initial)
 }
 
@@ -720,152 +726,160 @@ async function checkFailedLoad({ origin, page, id, home }) {
   assert.equal(await id('detail').count(), 0, 'it opens once, and not with every later page')
 }
 
-// A sheet comes in two files: its frame, and what this one sheet shows. If either is lost, or only the styles, or
-// nothing ever answers, the words stand in the middle. The sheet opens by itself when the network is back.
-async function checkFailedSheet({ origin, page, id, home }) {
-  const scripts = '**/assets/*.js', styles = '**/assets/*.css'
+const SCRIPTS = '**/assets/*.js', STYLES = '**/assets/*.css', VERSION = '**/version.json'
+const HANG = () => {}
+
+// Home with the files that all sheets share, so that only the one a sheet has for itself is still to come.
+async function withFrame({ origin, page, id, home }) {
+  await page.goto('about:blank')
+  await page.goto(origin + '/')
+  await home()
+  await id('group-schedule').tap()
+  await id('detail').getByTestId(/^detail-/).first().waitFor()
+  await id('back').tap()
+  await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+  await home()
+}
+async function forecast({ page, id }) {
+  await id('weather-detail').waitFor()
+  assert.equal(await page.locator('.lost').count(), 0)
+}
+
+// A sheet comes in two files: its frame, and what this one sheet shows. If either is lost, or only the styles, the
+// words stand in the middle. The sheet opens by itself when the network is back.
+const checkFailedSheet = size => async display => {
+  const { origin, page, id, home } = display
   const frame = page.locator('.home > .lost'), own = id('detail').locator('.lost')
   const key = (message, name) => message.getByRole('button', { name, exact: true })
-  const lose = async files => { await page.route('**/version.json', LOST); await page.route(files, LOST) }
-  const find = async files => { await page.unroute(files, LOST); await page.unroute('**/version.json', LOST) }
-  async function start() {
-    await page.goto('about:blank')
-    await page.goto(origin + '/')
-    await home()
-  }
-  // Another sheet brings the files that all sheets share, so only the forecast's own is still to come.
-  async function startWithFrame() {
-    await start()
-    await id('group-schedule').tap()
-    await id('detail').getByTestId(/^detail-/).first().waitFor()
-    await id('back').tap()
-    await page.locator('.sheet-exit').waitFor({ state: 'detached' })
-    await home()
-  }
-  const forecast = async loaded => {
-    await loaded
-    await id('weather-detail').waitFor()
-    assert.equal(await page.locator('.lost').count(), 0)
-  }
+  const lose = async files => { await page.route(VERSION, LOST); await page.route(files, LOST) }
+  const find = async files => { await page.unroute(files, LOST); await page.unroute(VERSION, LOST) }
 
-  for (const size of [{ width: 1920, height: 1080 }, { width: 1280, height: 720 }]) {
-    await page.setViewportSize(size)
-    await start()
-    await lose(styles)
-    await id('group-weather').tap()
-    await inMiddle(page, frame)
-    assert.equal(await page.getByText('Opening…', { exact: true }).count(), 0)
-    // The dimmed Home around the words leads back as well.
-    await delay(350)
-    await page.touchscreen.tap(20, size.height / 2)
-    await frame.waitFor({ state: 'detached' })
-    await id('group-weather').tap()
-    await inMiddle(page, frame)
-    await find(styles)
-    await delay(350)
-    await key(frame, 'Try again').tap()
-    await forecast()
+  await page.setViewportSize(size)
+  await page.goto(origin + '/')
+  await home()
+  await lose(STYLES)
+  await id('group-weather').tap()
+  await inMiddle(page, frame)
+  assert.equal(await page.getByText('Opening…', { exact: true }).count(), 0)
+  // The dimmed Home around the words leads back as well.
+  await delay(350)
+  await page.touchscreen.tap(20, size.height / 2)
+  await frame.waitFor({ state: 'detached' })
+  await id('group-weather').tap()
+  await inMiddle(page, frame)
+  await find(STYLES)
+  await delay(350)
+  await key(frame, 'Try again').tap()
+  await forecast(display)
 
-    await startWithFrame()
-    await lose(scripts)
-    await id('group-weather').tap()
-    await inMiddle(page, own, id('back'))
-    await own.getByRole('heading', { name: 'Weather is unavailable', exact: true }).waitFor()
-    assert.equal(await id('detail').locator('.sheets').count(), 0)
+  await withFrame(display)
+  await lose(SCRIPTS)
+  await id('group-weather').tap()
+  await inMiddle(page, own, id('back'))
+  await own.getByRole('heading', { name: 'Weather is unavailable', exact: true }).waitFor()
+  assert.equal(await id('detail').locator('.sheets').count(), 0)
+  await delay(350)
+  await key(own, 'Back to Home').tap()
+  await id('detail').waitFor({ state: 'detached' })
+  await id('group-weather').tap()
+  await inMiddle(page, own, id('back'))
+  const loaded = page.waitForEvent('load', { timeout: 16_000 })
+  await find(SCRIPTS)
+  if (size.width === 1280) {
     await delay(350)
-    await key(own, 'Back to Home').tap()
-    await id('detail').waitFor({ state: 'detached' })
-    await id('group-weather').tap()
-    await inMiddle(page, own, id('back'))
-    const loaded = page.waitForEvent('load', { timeout: 16_000 })
-    await find(scripts)
-    if (size.width === 1280) {
-      await delay(350)
-      await key(own, 'Try again').tap()
-    }
-    await forecast(loaded)
+    await key(own, 'Try again').tap()
   }
+  await loaded
+  await forecast(display)
+}
 
-  // No answer at all, neither a file nor a fault. The words come after ten seconds.
-  let held = []
-  const hang = () => {}
+// No answer at all, neither a file nor a fault. The words come after ten seconds, which the page's clock is moved on by.
+async function checkSilentFile(display) {
+  const { page, id } = display
+  const lost = page.locator('.lost')
+  await movingClock(page)
+  let held
   const hold = route => held ? void held.push(route) : route.continue()
-  const wait = async () => {
-    await startWithFrame()
+  const wait = async version => {
+    await withFrame(display)
     held = []
-    await page.route('**/version.json', hang)
-    await page.route(scripts, hold)
-    await id('group-weather').tap()
-    await delay(8000)
-    assert.equal(await page.locator('.lost').count(), 0)
-    await own.waitFor({ timeout: 4000 })
+    await page.route(VERSION, version)
+    await page.route(SCRIPTS, hold)
+    await Promise.all([page.waitForRequest(SCRIPTS), id('group-weather').tap()])
+    await page.clock.runFor(8000)
+    assert.equal(await lost.count(), 0)
+    await page.clock.runFor(2500)
+    await id('detail').locator('.lost').waitFor()
   }
-  // A file that comes after all opens the sheet, and nothing is wrong with the page.
+
+  // A file that comes after all opens the sheet. The page then reads the version once more and stays.
+  await wait(LOST)
   let loads = 0
-  await wait()
-  page.on('load', () => { loads += 1 })
+  const count = () => { loads += 1 }
+  page.on('load', count)
   const late = held
   held = null
   await Promise.all(late.map(route => route.continue()))
-  await forecast()
-  await delay(3000)
-  assert.equal(loads, 0)
-  await Promise.all([page.unroute(scripts, hold), page.unroute('**/version.json', hang)])
+  await forecast(display)
+  await page.unroute(VERSION, LOST)
+  await Promise.all([page.waitForResponse(VERSION), page.clock.runFor(6000)])
+  await page.clock.fastForward(70_000)
+  await delay(1000)
+  assert.equal(loads, 0, 'nothing is wrong with this page')
+  await forecast(display)
+  page.off('load', count)
+  await page.unroute(SCRIPTS, hold)
 
   // One that never comes needs a new page. The question for the version hangs as well. It is given up after ten
-  // seconds and asked again five seconds later.
-  await wait()
-  await delay(1000)
+  // seconds, real ones, and asked again five seconds later.
+  await wait(HANG)
   held = null
-  await page.unroute('**/version.json', hang)
+  await page.unroute(VERSION, HANG)
   await page.waitForEvent('load', { timeout: 18_000 })
-  await forecast()
+  await forecast(display)
 }
 
-// A sheet that has its file stays as it is, also past the ten seconds after which a missing one is told.
-async function checkKeptSheets({ origin, page, id, home }) {
+// A sheet that has its file stays as it is, also past the ten seconds after which a missing one is told. The page
+// notes each such limit it sets, and which of them still run. This takes every third card of Home, from the given one.
+const checkKeptSheets = first => async display => {
+  const { origin, page, id, home } = display
   let loads = 0
   page.on('load', () => { loads += 1 })
-  const lost = page.locator('.lost')
-  const open = async group => { await id('group-' + group).tap(); await id('detail').waitFor() }
-  const leave = async () => {
-    await id('back').tap()
-    await page.locator('.sheet-exit').waitFor({ state: 'detached' })
-    await home()
-  }
-
-  // The page notes each limit it sets, and which of them still run.
+  await movingClock(page)
   await page.addInitScript(() => {
-    const set = window.setTimeout, clear = window.clearTimeout
-    window.limits = { ms: Number(sessionStorage.limitMs ?? 10_000), set: 0, running: new Set() }
+    const set = window.setTimeout, clear = window.clearTimeout, running = new Set()
+    window.limits = { set: 0, running }
     window.setTimeout = (run, wait, ...rest) => {
       if (wait !== 10_000) return set(run, wait, ...rest)
-      const id = set(() => { limits.running.delete(id); run(...rest) }, limits.ms)
-      limits.set += 1
-      limits.running.add(id)
-      return id
+      const limit = set(() => { running.delete(limit); run(...rest) }, wait)
+      window.limits.set += 1
+      running.add(limit)
+      return limit
     }
-    window.clearTimeout = id => { limits.running.delete(id); clear(id) }
+    window.clearTimeout = limit => { running.delete(limit); clear(limit) }
   })
   const limits = () => page.evaluate(() => [window.limits.set, window.limits.running.size])
+  const lost = page.locator('.lost')
 
-  // One file takes nine of them.
-  await page.goto(origin + '/')
-  await home()
-  await open('schedule')
-  await leave()
-  const slow = async route => { await delay(9000); await route.continue() }
-  await page.route('**/assets/*.js', slow)
-  await open('weather')
-  await id('weather-detail').waitFor({ timeout: 14_000 })
-  assert.equal(await lost.count(), 0)
-  assert.equal((await limits())[1], 0, 'the file that came ends its limit')
-  await delay(4000)
-  assert.deepEqual([await id('weather-detail').count(), await lost.count(), loads], [1, 0, 1], 'a slow file is not a lost one')
-  await page.unroute('**/assets/*.js', slow)
+  if (first === 0) {
+    // One file takes nine of them.
+    await withFrame(display)
+    let held = []
+    const hold = route => held ? void held.push(route) : route.continue()
+    await page.route(SCRIPTS, hold)
+    await Promise.all([page.waitForRequest(SCRIPTS), id('group-weather').tap()])
+    await page.clock.runFor(9000)
+    assert.equal((await limits())[1], 1, 'the limit runs while the file is on its way')
+    const late = held
+    held = null
+    await Promise.all(late.map(route => route.continue()))
+    await forecast(display)
+    assert.equal((await limits())[1], 0, 'the file that came ends its limit')
+    await page.clock.runFor(4000)
+    await forecast(display)
+    await page.unroute(SCRIPTS, hold)
+  }
 
-  // Then every sheet, with two seconds for the ten.
-  await page.evaluate(() => { sessionStorage.limitMs = 2000 })
   await page.goto('about:blank')
   await page.goto(origin + '/')
   await home()
@@ -873,21 +887,26 @@ async function checkKeptSheets({ origin, page, id, home }) {
   const content = page.locator('[data-testid="detail"] > :not(.line, .sheet-handle, .exit-cctv)')
   let before = 0
   const stays = async name => {
-    await delay(900)
-    const [set, running] = await limits()
+    for (const end = Date.now() + 8000; (await limits())[1] > 0;) {
+      assert.ok(Date.now() < end, name + ' has ended its limit')
+      await delay(50)
+    }
+    const [set] = await limits()
     assert.ok(set > before || /More info|other sheet/.test(name), name + ' has a limit')
-    assert.equal(running, 0, name + ' has ended its limit')
     before = set
+    await delay(200)
     const nodes = await content.elementHandles()
     assert.ok(nodes.length, name + ' has its content')
-    await delay(1800)
+    await page.clock.runFor(11_000)
+    await delay(200)
     for (const node of nodes) assert.ok(await node.evaluate(it => it.isConnected), name + ' keeps its content')
     assert.deepEqual([await lost.count(), loads], [0, 0], name)
   }
   const groups = await page.locator('[data-testid^="group-"]').evaluateAll(cards => cards.map(card => card.dataset.testid.slice(6)))
   assert.ok(groups.length > 12, groups.join())
-  for (const group of groups) {
-    await open(group)
+  for (const group of groups.filter((_, at) => at % 3 === first)) {
+    await id('group-' + group).tap()
+    await id('detail').waitFor()
     await stays(group)
     if (group === 'board') {
       await id('board-info').tap()
@@ -897,7 +916,9 @@ async function checkKeptSheets({ origin, page, id, home }) {
       await id('switch-time').tap()
       await stays('the other sheet of ' + group)
     }
-    await leave()
+    await id('back').tap()
+    await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+    await home()
   }
 }
 
@@ -1519,6 +1540,7 @@ async function checkLan(display) {
   const { origin, groups, slugs, ctx, page, id, home, audit, send, sockets, snapshots, faults } = display
   const checkLimits = await measureHome(display)
   assert.deepEqual(await ctx.cookies(), [])
+  assert.equal((await send('audit')).reads, 0, 'Home by itself reads no history')
 
   const detail = id('detail')
   const back = id('back')
@@ -1540,6 +1562,7 @@ async function checkLan(display) {
     if (group === 'climate') {
       await id('open-row_0_' + i).tap()
       await id('climate-reading').getByText('20°C', { exact: true }).waitFor()
+      await id('history-row_0_' + i).getByText(/^Low 20\b.* High 20\b/).waitFor()
     }
     const label = `Reading 0 group ${i}`
     const row = `detail-row_0_${i}`
@@ -1596,6 +1619,8 @@ async function checkLan(display) {
         await entry.tap()
         await detailReading(j, value)
         assert.equal(await detailRows.count(), 1)
+        // The same number with the same unit as in Climate, but nothing says that it was measured.
+        assert.equal(await detail.locator('[data-testid^="history-"]').count(), 0, 'no history without a class')
         await leave()
         await entry.waitFor()
       }
@@ -1603,6 +1628,7 @@ async function checkLan(display) {
     await leave()
     await home()
   }
+  assert.equal((await send('audit')).reads, 1, 'of all readings only the measured temperature has a history')
 
   await checkSharedAddress(display)
   await checkDismissal(display)
@@ -2426,7 +2452,7 @@ async function checkCuratedSummary({ page, id, home }) {
 
 async function checkViewerCalendar({ origin, page, id }, epoch) {
   const endpoint = origin + '/assets/calendar-view'
-  const open = () => id('group-calendar').getByText('Late evening', { exact: true }).tap()
+  const open = () => id('calendar-open').tap()
   const calls = []
   const record = request => {
     if (!['/assets/calendar-view', '/assets/card-actions'].includes(new URL(request.url()).pathname)) return
@@ -2436,12 +2462,14 @@ async function checkViewerCalendar({ origin, page, id }, epoch) {
     })
   }
   const read = { url: endpoint, method: 'POST', epoch: String(epoch), payload: { name: 'calendar', body: { op: 'read' } } }
+  const bounds = ({ start, end }) => start && { start, end }
   const month = route => route.fulfill({ json: {
-    start: '2028-02-01', end: '2028-03-01', today: '2028-02-01',
+    start: '2028-02-01', end: '2028-03-01', today: '2028-02-01', ...bounds(route.request().postDataJSON().body),
     calendars: [{
       source: 'family', label: 'Family', available: true, create: false, revision: null,
       events: [{
         title: 'Practice', start: '2028-02-29T17:30:00-05:00', end: '2028-02-29T18:30:00-05:00',
+        day: 'Tue, Feb 29, 2028', when: '5:30 PM – 6:30 PM', times: ['5:30pm', 'until 6:30pm'], rank: 1,
         recurring: false, location: '', notes: '', edit: false, remove: false, revision: null,
       }],
     }],
@@ -2479,6 +2507,16 @@ async function checkViewerCalendar({ origin, page, id }, epoch) {
     assert.equal(await id('agenda').getByText('Later in week', { exact: true }).count(), 2)
     await id('back').tap()
     assert.deepEqual(calls, [read], 'day details and Week use local data')
+    // A row on Home opens its own day, and asks for the month that has it.
+    const row = id('group-calendar').locator('[data-day]').filter({ hasText: 'Late evening' })
+    const day = await row.getAttribute('data-day')
+    await row.tap()
+    await id('calendar-list').waitFor()
+    assert.equal(calls.length, 2)
+    const { start, end, ...rest } = calls.pop().payload.body
+    assert.deepEqual(rest, { op: 'read' })
+    assert.ok(start <= day.slice(0, 8) + '01' && day < end && (new Date(end) - new Date(start)) / 864e5 <= 42, 'the month of the tapped day')
+    await id('back').tap()
   } finally {
     await page.unroute(endpoint, month)
   }
@@ -2607,6 +2645,7 @@ async function checkWeek(display) {
   await weather.tap()
   await id('weather-detail').waitFor()
   await text('43%')
+  await id('history-outside').getByText(/^Low \d+° · High \d+°/).waitFor()
   assert.equal(await id('weather-detail').locator('[data-testid^="forecast-day-"]').count(), 7)
   await id('back').tap()
   await id('arrange').tap()
@@ -3701,10 +3740,39 @@ async function checkWeek(display) {
 }
 
 
-module.exports = { withDisplay, checkBoard, checkDoorTime, checkFailedLoad, checkFailedRoom, checkFailedSheet, checkKeptSheets, checkSheetFile }
+// What a missing file does is mostly waiting, so these run side by side, each with a gateway and a display of its own.
+// The longest come first.
+const FILES = {
+  'a file that failed': checkFailedLoad,
+  'a file without an answer': checkSilentFile,
+  'a lost sheet, 1920x1080': checkFailedSheet({ width: 1920, height: 1080 }),
+  'a lost sheet, 1280x720': checkFailedSheet({ width: 1280, height: 720 }),
+  'sheets that stay, 1 of 3': checkKeptSheets(0),
+  'sheets that stay, 2 of 3': checkKeptSheets(1),
+  'sheets that stay, 3 of 3': checkKeptSheets(2),
+  'a lost room': checkFailedRoom,
+}
+async function checkFiles(browser, names = Object.keys(FILES)) {
+  const waiting = [...names], failed = []
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    for (let name; (name = waiting.shift());) {
+      const start = now()
+      try {
+        await withDisplay(browser, 'lan', FILES[name])
+        console.log(`Files: ${name} passed in ${Math.round((now() - start) / 1000)} s`)
+      } catch (error) {
+        console.error(`Files: ${name} failed.`, error)
+        failed.push(name)
+      }
+    }
+  }))
+  assert.deepEqual(failed, [])
+}
 
-// CI runs the two parts on separate runners: `connected.cjs measured` holds the
-// timed LAN checks, `connected.cjs views` everything else. Without a name both run.
+module.exports = { withDisplay, checkBoard, checkDoorTime, checkFiles, checkSheetFile }
+
+// CI runs `connected.cjs measured`, the timed LAN checks, and `connected.cjs views` on separate runners.
+// `connected.cjs files` follows the first, when nothing is measured any more. Without a name all of them run.
 const parts = {
   views: async (browser) => {
     await withDisplay(browser, 'token', checkToken)
@@ -3713,10 +3781,6 @@ const parts = {
       browser.version(),
     )
     await withDisplay(browser, 'lan', checkDesktopDock, false, null, false)
-    await withDisplay(browser, 'lan', checkFailedLoad)
-    await withDisplay(browser, 'lan', checkFailedRoom)
-    await withDisplay(browser, 'lan', checkFailedSheet)
-    await withDisplay(browser, 'lan', checkKeptSheets)
     await withDisplay(browser, 'lan', checkSheetFile)
     await withDisplay(browser, 'lan', checkDress)
     await withDisplay(browser, 'lan', checkArtwork, 'art')
@@ -3728,6 +3792,7 @@ const parts = {
     await withDisplay(browser, 'lan', checkLan)
     console.log('Connected Panel passed LAN admission, Home and room details, recovery and denial with simulated forwarding')
   },
+  files: browser => checkFiles(browser),
 }
 
 if (require.main === module) (async () => {

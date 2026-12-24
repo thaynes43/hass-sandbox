@@ -4,8 +4,8 @@
   import CalendarEvent from './CalendarEvent.svelte'
   import Icon from '../shell/Icon.svelte'
   import { calendarEpoch, calendarRequest } from '../core/card-actions.ts'
-  import { calendarSession, type CalendarSession } from '../core/calendar-session.ts'
-  import type { Page } from '../core/calendar-range.ts'
+  import { detail } from '../shell/runtime.ts'
+  import { calendarSession } from '../core/calendar-session.ts'
   import { isEmptySource } from '../core/agenda.ts'
   import { weekAgenda, type AgendaItem } from '../core/agenda-week.ts'
   import { weekWeather } from '../core/agenda-weather.ts'
@@ -16,34 +16,17 @@
   // The live week is also the fallback if the on-demand month cannot be read.
   let { entries, now, weather }: { entries: readonly Entry[]; now: number; weather?: readonly Entry[] } = $props()
 
-  let session = $state.raw<CalendarSession>()
-  let month = $state.raw<Page>()
+  const session = calendarSession(calendarEpoch, calendarRequest)
+  onMount(() => session.close)
+  // The day of the row that was tapped on Home.
+  let day = $state.raw((detail.get()?.from as globalThis.Element | undefined)?.closest?.<globalThis.HTMLElement>('[data-day]')?.dataset.day ?? '')
   let week = $state(false)
-  let loading = $state(false)
-  let failed = $state(false)
+  let failed = $state.raw(false)
 
-  onMount(() => {
-    session = calendarSession(calendarEpoch, calendarRequest)
-    void browse()
-    return session.close
-  })
-
-  async function browse(): Promise<void> {
-    if (!session) return
-    week = false
-    if (month || loading) return
-    loading = true
-    try {
-      month = await session.request<Page>({ op: 'read' })
-    } catch {
-      failed = true
-    } finally {
-      loading = false
-    }
-  }
-
-  function showWeek(): void {
-    month = undefined
+  /** The month reads its dates as it opens. When that fails, the week says so. */
+  function showWeek(unread = false): void {
+    failed = unread
+    day = ''
     week = true
   }
 
@@ -102,15 +85,8 @@
   </button>
 {/snippet}
 
-{#if !week && !failed}
-  {#if session && month}
-    <CalendarBrowser initial={month} {session} {now} exit={showWeek} />
-  {:else}
-    <div class="agenda">
-      <p role="status">Loading calendar…</p>
-      <button type="button" class="chip" onclick={showWeek}>Week</button>
-    </div>
-  {/if}
+{#if !week}
+  <CalendarBrowser {session} {now} start={day} exit={showWeek} />
 {:else if opened}
   <CalendarEvent entry={entries.find((entry) => entry.key === opened?.key)} {now} {back} />
 {:else}
@@ -125,8 +101,9 @@
   <div class="agenda-nav" role="group" aria-label="Choose a day">
     {#if failed}
       <span role="status" class="muted">Month unavailable. Showing this week.</span>
-    {:else if session?.live()}
-      <button type="button" class="chip primary" data-testid="agenda-month" onclick={browse}>
+    {/if}
+    {#if session.live()}
+      <button type="button" class="chip primary" data-testid="agenda-month" onclick={() => week = false}>
         Month
       </button>
     {/if}
@@ -244,6 +221,7 @@
     .agenda-day.today {
       background: var(--selected);
       color: var(--on-selected);
+      box-shadow: inset 0 0 0 2px var(--primary);
     }
 
     .agenda-dayhead {

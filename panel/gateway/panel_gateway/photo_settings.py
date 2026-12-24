@@ -12,9 +12,10 @@ import json
 import math
 import re
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
+from panel_gateway.connected import fetch_time, photo_filter
 from panel_gateway.photo_config import photo_config, validate_config
 from panel_gateway.photo_reference import (
     PHOTO_OPTIONS_KEY,
@@ -43,10 +44,11 @@ _SHAPES = {
     "next": {"op"},
     "previous": {"op"},
     "show": {"op", "photo"},
+    "jump": {"op", "photo", "place"},
 }
 # Playback only. These need the photo frame, not a readable fetcher configuration, and
 # answer with an empty object: the published state already carries the outcome.
-_PLAYBACK = frozenset({"pause", "next", "previous", "show"})
+_PLAYBACK = frozenset({"pause", "next", "previous", "show", "jump"})
 
 
 def _revision(config: object) -> str:
@@ -55,6 +57,13 @@ def _revision(config: object) -> str:
     except (TypeError, ValueError, RecursionError):
         raise ValueError("unavailable") from None
     return hashlib.sha256(wire.encode()).hexdigest()
+
+
+def _fetched(attrs: Mapping[str, object]) -> dict[str, str | None]:
+    """When the last fetch was, as Home names it, and what it used, in the original card's order."""
+    name, count = photo_filter(attrs.get("last_fetch_filter")), attrs.get("last_fetch_count")
+    photos = f"{count} photo{'' if count == 1 else 's'}" if type(count) is int and count >= 0 else ""
+    return {"at": fetch_time(attrs.get("last_fetch")), "text": " · ".join(filter(None, (name and f"“{name}”", photos)))}
 
 
 def _folder(path: str) -> str:
@@ -121,6 +130,7 @@ class PhotoSettings:
                 "resume": _number(viewer.get("pause_auto_resume_s"), 0, 86400),
             },
             "status": upstream.states[FETCHER],
+            "fetched": _fetched(upstream.attributes[FETCHER]),
         }
 
     async def command(self, body: object, valid: Callable[[], bool]) -> dict[str, Any]:
@@ -145,7 +155,8 @@ class PhotoSettings:
         """Pause or resume the frame, or show another photo and leave the frame paused on it.
 
         ``show`` names one of the photos the display already has beside the current one, so a
-        repeated or late request can never skip a photo.
+        repeated or late request can never skip a photo. ``jump`` names a place in the whole album,
+        and one of those near photos, so a place never means a photo of an album that came since.
         """
         upstream = self.gateway.upstream
         generation = upstream.generation
@@ -161,13 +172,18 @@ class PhotoSettings:
             hold = True
             if before is None:
                 raise ValueError("unavailable")
-        if op == "show":
+        if op in {"show", "jump"}:
             album, photo = photo_album(upstream.attributes), body["photo"]
             if type(photo) is not str:
                 raise ValueError("invalid")
             target = nearby_photo(album, photo, PHOTO_REACH) if album else None
             if target is None:
                 raise ValueError("conflict")  # moved out of reach, or from an album that has gone
+            if op == "jump" and album:
+                op, place = "show", body["place"]
+                if type(place) is not int or not 1 <= place <= len(album[0]):
+                    raise ValueError("invalid")
+                target = album[0][place - 1]
             payload = {"image": target.rsplit("/", 1)[1]}
             if album and target != before and PHOTO_OPTIONS_KEY not in upstream.attributes.get(PHOTO_PICKER, {}):
                 # Counted names can hold a photo that failed to download. The frame's own step skips it.

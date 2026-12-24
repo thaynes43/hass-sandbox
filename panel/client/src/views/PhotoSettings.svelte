@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import { photoSettings, type Settings, type Command, type Filter, type Config } from '../core/photo-settings.ts'
   import type { Entry } from '../core/view-model.ts'
   import { detail, themeOpen } from '../shell/runtime.ts'
@@ -22,6 +22,9 @@
   let unfinished = $state.raw(false)
   let seconds = $state.raw(0)
   let resume = $state.raw(0)
+  // The place a reader chose, until the frame reports it or fails to.
+  let goal = $state.raw(0)
+  let missed = $state.raw(false)
   const abort = new globalThis.AbortController()
   const frame = $derived(entries.find(entry => entry.photoRevision))
   const dirty = $derived(unfinished || (model && draft && model.config !== draft && JSON.stringify(model.config) !== JSON.stringify(draft)))
@@ -30,6 +33,14 @@
   const displayed = $derived(frame?.photoFilter ?? model?.config.filters[model.active]?.name)
   const visibleFilters = $derived(draft?.filters.map((filter, i) => ({ filter, i }))
     .sort((a, b) => Number(b.filter.name === displayed) - Number(a.filter.name === displayed)))
+  const rail = $derived(frame?.photoRail)
+  const last = $derived(fetcher?.lastFetch)
+  const ready = $derived(!!model)
+  // A fetch can end while the sheet is open. What it used is then read again, and nothing else changes.
+  $effect(() => {
+    if (!last || !ready || untrack(() => model?.fetched.at) === last) return
+    photoSettings(epoch, abort.signal).then(next => { if (next && model) model = { ...model, fetched: next.fetched } }, () => {})
+  })
   const types = { all_photos: 'All photos', search: 'Search', album: 'Album' }
 
   // Closing or losing the live view drops the editor and its private data.
@@ -56,6 +67,21 @@
 
   function stamp(time: unknown) {
     return typeof time === 'string' ? new Date(time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''
+  }
+
+  function jump(event: globalThis.Event & { currentTarget: globalThis.HTMLSelectElement }) {
+    const photo = frame?.photoRevision
+    if (!event.isTrusted || !photo) return
+    goal = event.currentTarget.selectedIndex + 1
+    missed = false
+    const place = goal
+    const answer = (done: boolean) => {
+      missed = !done
+      // The answer can come just before the published state.
+      if (done) setTimeout(() => { goal = 0 }, 1000)
+      else goal = 0
+    }
+    import('../core/photo-play.ts').then(play => play.askPhoto({ op: 'jump', photo, place }, () => epoch, answer), () => answer(false))
   }
 
   function open(next: typeof page, at = 0) {
@@ -145,15 +171,23 @@
   {@const saved = model}
   <div class="photo-settings" data-testid="photo-settings"
     data-unsaved={dirty || seconds !== viewer.interval || resume !== viewer.resume ? '' : undefined}>
-    <section class="viewer" aria-label="Photo frame">
+    <section class="viewer card" aria-label="Photo frame">
       <header>
         <div class="grow">
           <small>Photo frame</small>
           <h2>{displayed || 'Current photo'}</h2>
         </div>
-        {#if frame}<span class="pill">{frame.state === 'paused' ? 'Paused' : 'Playing'}</span>{/if}
+        {#if frame}<span class="pill tint">{frame.state === 'paused' ? 'Paused' : 'Playing'}</span>{/if}
       </header>
-      {#if frame}<PhotoGlance entry={frame} />{:else}<p class="muted none">No photo available</p>{/if}
+      {#if frame}<PhotoGlance entry={frame} />{:else}<p class="muted grow">No photo available</p>{/if}
+      {#if rail && rail.of > 1}
+        <div class="row">
+          <label for="photo-place" class="grow" role="status">{missed ? 'No answer from the frame. Try again.' : 'Show photo'}</label>
+          <select id="photo-place" value={goal || rail.place} onchange={jump}>
+            {#each { length: rail.of }, i (i)}<option value={i + 1}>{i + 1} of {rail.of}</option>{/each}
+          </select>
+        </div>
+      {/if}
       <div inert={pending || !!dirty} class="playback">
         {#each ['interval', 'resume'] as key (key)}
           {@const interval = key === 'interval'}
@@ -171,15 +205,16 @@
       </div>
     </section>
 
-    <section class="fetcher" aria-label="Immich Fetcher" aria-busy={pending}>
+    <section class="fetcher card" aria-label="Immich Fetcher" aria-busy={pending}>
       <header>
         <div class="grow">
           <h2>Immich Fetcher</h2>
           <p class="muted">{saved.config.num_photos} photos every {saved.config.update_interval_minutes} min{fetcher?.state === 'fetching' ? ' · Fetching' : fetcher?.state === 'error' ? ' · Fetch failed' : ''}</p>
+          {#if saved.fetched.at === last && saved.fetched.text}<p class="muted">Last fetch: {saved.fetched.text}</p>{/if}
         </div>
-        {#if fetcher?.lastFetch}
-          <small class="times">Last {stamp(fetcher.lastFetch)}
-            {#if fetcher.nextFetch}<span>Next {stamp(fetcher.nextFetch)}</span>{/if}
+        {#if last}
+          <small class="times">Last {stamp(last)}
+            {#if fetcher?.nextFetch}<span>Next {stamp(fetcher.nextFetch)}</span>{/if}
           </small>
         {/if}
         <button type="button" disabled={pending || !!dirty || fetcher?.state === 'fetching'} onclick={e => request({ op: 'refresh' }, e)}>Refresh now</button>
@@ -201,7 +236,7 @@
                 <button type="button" class="edit" data-testid="photo-edit-{i}" onclick={() => open('edit', i)}>
                   <span class="number">{i + 1}</span>
                   <span class="grow">{filter.name || 'New filter'}<small>{types[filter.selection]}</small></span>
-                  {#if match}<span class="pill">On display</span>
+                  {#if match}<span class="pill tint">On display</span>
                   {:else if filter.paused}<small>Paused</small>
                   {:else if saved.empty.includes(filter.name)}<small>Empty</small>{/if}
                   <Icon name="next" />
@@ -260,18 +295,16 @@
     font: 400 clamp(16px, 1.74vh, 20px)/1.3 var(--font); overflow-wrap: anywhere;
   }
   section {
-    display: flex; flex-direction: column; gap: var(--space); min-width: 0;
-    padding: var(--space); background: var(--surface); border-radius: var(--card);
+    display: flex; flex-direction: column; gap: var(--space); padding: var(--space);
     border: 1px solid color-mix(in srgb, var(--line) 66%, transparent);
   }
   header, nav, .row, .tools, .filter { display: flex; align-items: center; gap: 10px; }
   h2 { font: 550 1.36em/1.2 var(--font); letter-spacing: -.02em; }
-  small, header p { display: block; color: var(--muted); font: 400 .88em/1.35 var(--font); }
+  .photo-settings :global(small), header p { display: block; color: var(--muted); font: 400 .88em/1.35 var(--font); }
   header p { margin-top: 3px; }
   .times span { display: block; }
   .viewer header small { font-size: .78em; letter-spacing: .09em; text-transform: uppercase; margin-bottom: 4px; }
-  .none { flex: 1; }
-  .pill { background: var(--selected); color: var(--on-selected); font-weight: 500; font-size: .86em; padding: 6px 12px; border-radius: 40px; }
+  .pill { font-weight: 500; font-size: .86em; padding: 6px 12px; border-radius: 40px; }
   .photo-settings :global(button), .photo-settings :global(input), .photo-settings :global(select) {
     min-height: var(--tap); border-radius: var(--control); font: inherit;
     color: var(--ink); background: var(--high); padding: 8px 14px;
@@ -286,9 +319,11 @@
   .photo-settings :global(input[type="checkbox"]) { width: 24px; height: 24px; min-height: 24px; }
   .photo-settings :global(button:disabled), .playback[inert] { opacity: .6; }
   .photo-settings button.accent { background: var(--primary); color: var(--on-primary); }
-  .photo-settings button[aria-pressed="true"] { background: var(--selected); color: var(--on-selected); }
+  .photo-settings :global(:is([aria-pressed='true'], .tint)) { background: var(--selected); color: var(--on-selected); }
+  .photo-settings :global([aria-pressed='true']) { box-shadow: inset 0 0 0 2px var(--primary); }
   .photo-settings :global(svg) { width: 1.25em; height: 1.25em; }
   .playback { display: grid; gap: 9px; }
+  .viewer select { width: auto; }
   .playback input { width: 6em; text-align: center; }
   .playback .unit { width: 3em; font: inherit; }
   nav { border-bottom: 1px solid var(--line); padding-bottom: 12px; }
