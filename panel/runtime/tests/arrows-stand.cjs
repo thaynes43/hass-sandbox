@@ -91,8 +91,14 @@ async function films({ page, id, ...wall }, send) {
   await card.locator('.tile').filter({ hasText: 'Test feature number 20' }).waitFor({ state: 'attached' })
   const shown = name => card.locator(`button[aria-label="${name}"]`).isVisible()
   assert.equal(await shown('Previous titles'), false, 'an arrow that never led anywhere is not shown')
+  // As in Safari, where a tap gives a button no focus: the arrow has to stay all the same.
+  await page.evaluate(() => {
+    window.unfocused = event => event.preventDefault()
+    document.addEventListener('mousedown', window.unfocused, true)
+  })
   await stands({ page, id, ...wall }, card, 'Next titles', 7, [500])
   await stands({ page, id, ...wall }, card, 'Previous titles', 7, [500])
+  await page.evaluate(() => document.removeEventListener('mousedown', window.unfocused, true))
   assert.equal(await id('detail').count(), 0, 'no tap past the end opens the sheet')
   // The finger goes elsewhere, and so does the arrow.
   await card.getByRole('button', { name: 'Coming soon', exact: true }).tap()

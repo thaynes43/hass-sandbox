@@ -136,8 +136,8 @@ test('the Home card uses the shared clock and native sibling buttons outside Arr
   assert.ok(carousel.includes("detail.set({ title: 'Media & Movies', group: 'movies', movie })"))
   assert.ok(carousel.includes('onclick={() => hold(each.label)}'))
   assert.ok(carousel.includes('aria-pressed={each.id === shelf.id}'))
-  assert.ok(carousel.includes('aria-label="Previous titles" aria-disabled={!at} onclick={() => go(-1)}'))
-  assert.ok(carousel.includes('aria-label="Next titles" aria-disabled={at + show >= rows.length} onclick={() => go(1)}'))
+  assert.ok(carousel.includes('aria-label="Previous titles" aria-disabled={!at} onclick={event => go(-1, event.currentTarget)}'))
+  assert.ok(carousel.includes('aria-label="Next titles" aria-disabled={at + show >= rows.length} onclick={event => go(1, event.currentTarget)}'))
   // The space around the posters still opens the library.
   assert.ok(carousel.includes("if (!(event.target as globalThis.Element).closest('button, .ask')) open()"))
   // One wait, for the posters of the next shelf.

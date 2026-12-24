@@ -290,7 +290,10 @@
             {#if illustrated && (shelf.rows?.length ?? 0) > 2}
               {#each [-1, 1] as direction (direction)}
                 <button type="button" class="arrow" aria-label={(direction < 0 ? 'Previous ' : 'Next ') + shelf.label} aria-disabled={direction === (moved[shelf.id] ?? -1)}
-                  onclick={() => lists[shelf.id].scrollBy({ left: direction * lists[shelf.id].clientWidth })}>
+                  onclick={event => {
+                    event.currentTarget.focus({ preventScroll: true }) // Safari gives none to a button that is tapped
+                    lists[shelf.id].scrollBy({ left: direction * lists[shelf.id].clientWidth })
+                  }}>
                   <Icon name={direction < 0 ? 'back' : 'next'} />
                 </button>
               {/each}

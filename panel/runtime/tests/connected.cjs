@@ -2253,6 +2253,11 @@ async function checkArtwork(display) {
   const beforeLast = requests.length
   const kept = await src(cinema.locator('.film').nth(9).locator('img.art'))
   const arrow = await next.boundingBox()
+  // As in Safari, where a tap gives a button no focus.
+  await page.evaluate(() => {
+    window.unfocused = event => event.preventDefault()
+    document.addEventListener('mousedown', window.unfocused, true)
+  })
   await next.tap()
   await loadedShelf(20)
   await decoded(lastFilm)
@@ -2266,6 +2271,7 @@ async function checkArtwork(display) {
   await stable()
   assert.equal(await id('movie-back').count(), 0, 'a tap past the end chooses no film')
   assert.equal(await next.isVisible(), true)
+  await page.evaluate(() => document.removeEventListener('mousedown', window.unfocused, true))
   await previous.tap()
   assert.equal(await cinema.evaluate(el => el.scrollLeft), 0)
   await decoded(firstFilm)
