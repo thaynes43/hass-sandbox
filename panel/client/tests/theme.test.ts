@@ -1110,3 +1110,78 @@ test("Princess's drawings in the calendar and movies headings stay off places wh
     "[data-palette='princess'] .home .place:not([data-fit='half'], [data-fit='compact']) > .group[data-slot='home.movies']",
   ])
 })
+
+test('a door or a floor keeps its warm and cool words on its cell, on a Christmas card and on a raspberry card', () => {
+  // A cell is see-through by default. A dress whose plain cards carry a gradient under the words gives it a fill of its
+  // own, and only on a plain card: a warning, a fault or a tinted card keeps the default.
+  assert.match(readFileSync(join(src, 'styles', 'kitchen.css'), 'utf8'),
+    /\.cells > span:not\(\.tint, \.warn, \.fail\) \{ background: var\(--cell, color-mix\(in srgb, var\(--ink\) 6%, transparent\)\); \}/)
+  for (const id of ['christmas', 'princess']) {
+    const found: string[] = []
+    dressOf(id).walkDecls('--cell', (declaration) => {
+      assert.equal(declaration.value, 'color-mix(in srgb, var(--high) 40%, var(--surface))', id)
+      found.push((declaration.parent as postcss.Rule).selector)
+    })
+    assert.equal(found.length, 1, id)
+    assert.match(found[0], /\.group(\[data-slot\])?:not\(:has\(\.vb\), \.tint, \.warn, \.fail\)/, id)
+  }
+  // Under Christmas' shine (--high at its corner) a thermostat's set point was 4.32 to 4.46:1, and on the raspberry
+  // velvet 4.08 to 4.17:1 (measured in light mode at 1280 and 1920). On the cell each holds, in both modes and on both
+  // kinds of card.
+  for (const id of ['christmas', 'princess'] as const) {
+    const palette = palettes.get(id)
+    assert.ok(palette)
+    const kinds: [string, (role: string) => string][] = [
+      ...SCHEMES.map((scheme) => [`${scheme} card`, (role: string) => palette.color(role, scheme)] as [string, (role: string) => string]),
+      ['colored card', islandColor(palette.values, palette.own['island-scheme'] as Scheme)],
+    ]
+    for (const [kind, c] of kinds) {
+      const cell = mix(c('high'), 0.4, c('surface'))
+      for (const role of ['ink', 'muted', 'warm', 'cool']) {
+        assert.ok(contrast(c(role), cell) >= 4.5, `${id} ${kind}: ${role} on a cell is ${contrast(c(role), cell).toFixed(2)}:1`)
+      }
+    }
+  }
+})
+
+test('a ringing timer keeps its words at 4.5:1 on its sound key and in its spoken hint, in every palette', () => {
+  const timers = readFileSync(join(src, 'styles', 'timers.css'), 'utf8')
+  assert.match(timers, /\.kt \.kt-sound \{[^}]*background: color-mix\(in srgb, var\(--on-alarm\) 12%, var\(--alarm-deep\)\);[^}]*color: var\(--on-alarm\);/)
+  // A see-through key over the ring was 4.34 to 4.43:1 in Princess, and the hint at 0.8 was 4.43 to 4.48:1 (measured).
+  // The hint is in the ring's own words, at full strength: at 0.9 it would be 4.48:1 on the base palettes' orange.
+  assert.match(timers, /\.kt \.kt-say \{ font-size: max\(12px, 1\.4vh\); \}/)
+  for (const [id, { color }] of palettes) {
+    for (const scheme of SCHEMES) {
+      const c = (role: string) => color(role, scheme)
+      const key = mix(c('on-alarm'), 0.12, c('alarm-deep'))
+      assert.ok(contrast(c('on-alarm'), key) >= 4.5, `${id} ${scheme}: the sound key is ${contrast(c('on-alarm'), key).toFixed(2)}:1`)
+      for (const ring of ['alarm', 'alarm-deep']) {
+        assert.ok(contrast(c('on-alarm'), c(ring)) >= 4.5, `${id} ${scheme}: the hint on ${ring} is ${contrast(c('on-alarm'), c(ring)).toFixed(2)}:1`)
+      }
+    }
+  }
+})
+
+test('a failing check on a Christmas card is a plate whose words hold in both modes', () => {
+  const christmas = readFileSync(join(src, 'styles', 'christmas.css'), 'utf8')
+  assert.match(christmas, /\[data-palette='christmas'\] \.home \.group \.checkers \[data-state='critical'\] \{[^}]*background: var\(--critical\);\s*color: var\(--surface\);/)
+  const palette = palettes.get('christmas')
+  assert.ok(palette)
+  // Cream on the vermilion was 4.19:1 in light mode and the fir on it 4.22:1 in dark mode (measured, Health on three places).
+  for (const scheme of SCHEMES) {
+    const c = (role: string) => palette.color(role, scheme)
+    assert.ok(contrast(c('surface'), c('critical')) >= 4.5, `${scheme}: a failing check is ${contrast(c('surface'), c('critical')).toFixed(2)}:1`)
+  }
+})
+
+test('every word of a card with a lock on its way is in ink, on --moving, in every palette and mode', () => {
+  // In the dark mode the page's primary and muted were 2.77 to 4.4:1 on it (a lock's state and name, the count of more, measured).
+  const glance = readFileSync(join(src, 'styles', 'glance.css'), 'utf8')
+  assert.match(glance, /\.home \.place > \.group\.busy\[data-slot\] \{ --muted: var\(--ink\); --primary: var\(--ink\); \}/)
+  assert.match(readFileSync(join(src, 'views', 'GroupCard.svelte'), 'utf8'), /status === 'moving' \? 'tint busy'/)
+  for (const [id, { color }] of palettes) {
+    for (const scheme of SCHEMES) {
+      assert.ok(contrast(color('ink', scheme), color('moving', scheme)) >= 4.5, `${id} ${scheme}`)
+    }
+  }
+})

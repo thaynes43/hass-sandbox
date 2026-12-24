@@ -110,7 +110,8 @@ span.fact, .cells > span > :last-child { font-size: 1.08em; font-weight: 500; li
   min-width: 0;
   border-radius: var(--inner);
 }
-.cells > span:not(.tint, .warn, .fail) { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+/* A palette whose plain cards carry a gradient under their words may give their cells a fill of their own, --cell. */
+.cells > span:not(.tint, .warn, .fail) { background: var(--cell, color-mix(in srgb, var(--ink) 6%, transparent)); }
 .cells > span > span, span.fact, .home .brief:not(:has(> .cells)) .title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .home .place > .brief {
   --badge: clamp(26px, 3.4vh, 36px);

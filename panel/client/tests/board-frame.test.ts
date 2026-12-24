@@ -275,3 +275,26 @@ test('the board is 22 by 6 separate flaps that fill their space in its real shap
     assert.doesNotMatch(Object.values(found).join(' '), /url\(|transition|animation|blur|filter/)
   }
 })
+
+test('a note wraps inside a narrow board, and while arranging the card is drawn in dark colors on its black', () => {
+  const rules = new Map<string, Record<string, string>>()
+  postcss.parse(/<style>([\s\S]*)<\/style>/.exec(view)?.[1] ?? '').walkRules((rule) => {
+    const found: Record<string, string> = {}
+    rule.walkDecls((declaration) => { found[declaration.prop] = declaration.value })
+    rules.set(/^:global\((.*)\)$/.exec(rule.selector)?.[1] ?? '', found)
+  })
+  // On one line "Vestaboard is not reporting" ran past a half-width place at 1280x720 and 1920x1080 (measured). As
+  // wide as its words and no wider than the board, it keeps one line where that fits and wraps where it does not.
+  const say = rules.get('.vb > .say') ?? {}
+  assert.equal(say.width, 'max-content')
+  assert.equal(say['max-width'], '90%')
+  assert.equal(say['white-space'], undefined)
+  // Its sides are 1em on a full place and narrower on a half one, so the words take two lines there and the note stays
+  // inside the card: 47 px of 53 at 1280x720 and 62 of 64 at 1920x1080 (measured).
+  assert.equal(say.padding, '0.5em min(1em, 5cqw)')
+  // Its heading shows only while arranging, on #101112: the page's light-mode words were 1.97 to 2.75:1 there and its
+  // dashed outline 2.03 to 2.91:1 (measured). In the dark mode's colors they hold, in every theme.
+  assert.equal(rules.get(".home .group[data-slot='home.board']:has(> .vb)")?.background, '#101112')
+  assert.deepEqual(rules.get(".home .group[data-slot='home.board']:has(> .vb)[data-arr]"), { 'color-scheme': 'dark' })
+  assert.deepEqual(rules.get(".home .group[data-slot='home.board']:has(> .vb):not([data-arr]) > .head"), { display: 'none' })
+})

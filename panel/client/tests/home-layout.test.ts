@@ -147,3 +147,18 @@ test('a notice or the Arrange bar keeps to the header, whose keys fit it at ever
   // and "Update ready" (the header's only span.chip) give way while both are there.
   assert.match(css, /\.frame header:has\(\.beside\) :is\(\.date, span\.chip\) \{ display: none; \}/)
 })
+
+test('a card that stopped keeps its words and its key inside its place, in the type of the cards beside it', () => {
+  const css = read('../src/styles/glance.css').replace(/\/\*[\s\S]*?\*\//g, '')
+  // At 1280x720 the tile ran out of every place under 232 px (eight of twelve) and out of the half-width ones by
+  // 339 px, and in the dark mode its words lay under the next card (measured). Now it scrolls where a place is short.
+  assert.match(css, /\.home \.place > \.stack\.fail \{ gap: 4px; padding: clamp\(8px, 1\.5vh, 16px\); overflow: auto; font: 400 clamp\(13px, min\(1\.02vw, 1\.7vh\), 18px\)\/1\.24 var\(--font\); \}/)
+  assert.match(css, /\.home \.place > \.stack\.fail > h2 \{ font: 500 1\.15em\/1\.2 var\(--font\); \}/)
+  // The tile is shell/Lost.svelte; a card is never .stack, so the rule reaches no other card on a place.
+  assert.match(read('../src/shell/Lost.svelte'), /<div class="card stack fail"/)
+  assert.doesNotMatch(read('../src/views/GroupCard.svelte'), /class="card group[^"]*\bstack\b/)
+  // The type and the inset are a card's own (app.css .group).
+  const app = read('../src/styles/app.css')
+  assert.match(app, /--text: clamp\(13px, min\(1\.02vw, 1\.7vh\), 18px\);/)
+  assert.match(app, /--pad: clamp\(8px, 1\.5vh, 16px\);/)
+})
