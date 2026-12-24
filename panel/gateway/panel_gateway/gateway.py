@@ -612,6 +612,7 @@ class Session:
                 return
             self._last_telemetry = now
             self.gw.record_telemetry(msg.metrics)
+            self._note("Panel measured: %s", ", ".join(f"{name} {value:.0f}" for name, value in sorted(msg.metrics.items())))
         else:
             raise p.ProtocolError("unexpected_hello")
 
