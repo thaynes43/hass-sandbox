@@ -305,8 +305,9 @@
           {#each page.calendars as calendar (calendar.source)}
             {@const off = hidden.includes(calendar.source)}
             <button type="button" class="chip source" data-calendar-color={calendarColor(calendar.label)}
+              aria-label={calendar.available ? undefined : calendar.label + ' unavailable'}
               disabled={!calendar.available} aria-pressed={!off && calendar.available} onclick={() => show(calendar.source, off)}>
-              {calendar.label}{!calendar.available ? ' unavailable' : ''}
+              {calendar.label}
             </button>
           {/each}
         </div>
@@ -444,6 +445,9 @@
   .source[aria-pressed='true'] { background: color-mix(in srgb, var(--calendar-color) 17%, var(--surface)); }
   .source[aria-pressed='false']::before { background: none; box-shadow: inset 0 0 0 2px var(--muted); }
   .source[aria-pressed='false']:enabled { text-decoration: line-through; color: var(--muted); }
+  /* Marked like a tile in a room that is unavailable. The word itself would make the key longer and move the ones after it. */
+  .source:disabled { outline: 1px dashed; outline-offset: -1px; background: none; }
+  .source:disabled::before { background: linear-gradient(var(--muted) 0 0) center / 50% 2px no-repeat; }
 
   .weekdays, .dates { display: grid; gap: 4px; grid-template-columns: repeat(7, minmax(0, 1fr)); }
   .weekdays { text-align: center; color: var(--muted); font-weight: 550; }
