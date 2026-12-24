@@ -117,7 +117,7 @@
     } catch {
       if (mounted && model === before && key === selected && !busy) {
         blocked = true
-        notice = 'Could not check the image. Reload to check its status.'
+        notice = 'No image update yet. Reload to check again.'
       }
     }
   }

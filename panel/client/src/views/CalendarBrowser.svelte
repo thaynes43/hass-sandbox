@@ -84,7 +84,8 @@
     try {
       storage()?.setItem(HIDDEN, hidden.join())
     } catch { /* This display only forgets it. */ }
-    if (page.hours) wanted ??= quietly()
+    // Always a new one: what is on its way was laid out for the calendars before this tap.
+    if (page.hours) wanted = { ...wanted ?? quietly() }
   }
 
   function open(choice: NonNullable<typeof opened>): void {
@@ -155,6 +156,7 @@
 
   async function fetchDates(next: Wanted): Promise<void> {
     await session.idle()
+    if (wanted !== next) return
     try {
       const dates = await ask(opened ? same() : next.ask)
       if (wanted !== next) return

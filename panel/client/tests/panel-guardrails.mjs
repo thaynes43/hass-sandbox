@@ -132,10 +132,11 @@ function previewStyle(file, owner, directive) {
   if ((file === ALARM || file === TIMER_DETAIL) && owner.name === 'span') {
     return directive === `style:transform='scaleX({${file === ALARM ? 'facts.' : ''}share})'`
   }
-  // The place, sizes and colour kept with a countdown, as custom properties the stylesheet reads.
+  // The place, sizes and colour kept with a countdown, and the largest size for a title of its length, as custom
+  // properties the stylesheet reads.
   if (file === SCENES && owner.name === 'span' && classes(owner).includes('words')) {
     return ['style:--size={style?.size}', 'style:--title-size={style?.titleSize}', 'style:--y={style?.position}',
-      'style:--title-y={style?.titlePosition}', 'style:--time={style?.color}'].includes(directive)
+      'style:--title-y={style?.titlePosition}', 'style:--time={style?.color}', 'style:--most={most}'].includes(directive)
   }
   return false
 }

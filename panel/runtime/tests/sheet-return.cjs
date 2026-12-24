@@ -312,8 +312,8 @@ async function run() {
       const able = key.and(page.locator(':enabled')), sends = () => asked.filter(call => call.op === 'send').length
       const hold = op => {
         let release
-        slow[op] = new Promise(resolve => { release = resolve })
-        return () => { slow[op] = undefined; release() }
+        const mine = slow[op] = new Promise(resolve => { release = resolve })
+        return () => { if (slow[op] === mine) slow[op] = undefined; release() }
       }
       const reads = async more => { for (let n = 0; asked.length < more && n < 60; n++) await page.waitForTimeout(100) }
       await writer.open('board')
@@ -330,11 +330,25 @@ async function run() {
         release = hold('read')
       })
       await reads(1)
-      await page.waitForTimeout(300)
-      assert.deepEqual([await key.isDisabled(), await note.count()], [true, 0], 'the new session has not answered yet')
-      release()
+      const waits = async () => {
+        await page.waitForTimeout(300)
+        assert.deepEqual([await key.isDisabled(), await note.count()], [true, 0], 'the new session has not answered yet')
+      }
+      await waits()
+      // The answer comes when yet another session has begun, and says nothing about that one.
+      let early = release
+      release = hold('read')
+      await writer.restart()
+      await reads(2)
+      early()
+      await waits()
+      // The editors read once more. What the session said first is there without that.
+      early = release
+      release = hold('read')
+      early()
       await able.waitFor()
       await id('board-compose').getByText('The board is asleep. It will not change until it wakes.').waitFor()
+      release()
       asleep = false
       assert.deepEqual([await words.inputValue(), await writer.still(), sends()], ['Half a message', 1, 0], 'the text is still there, and nothing went out by itself')
 

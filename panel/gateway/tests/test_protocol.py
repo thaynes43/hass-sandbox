@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import replace
 
 import pytest
 from websockets.exceptions import ConnectionClosed
@@ -96,6 +97,36 @@ async def test_a_connection_names_its_build_once_in_the_log(caplog: pytest.LogCa
     assert [record.getMessage() for record in caplog.records if record.name == "uvicorn.error"] == [
         "Panel connected: build not named, viewer", "Panel connected: build 0.1.2+0a1b2c3d4e5f, viewer",
     ]
+
+
+@async_test
+async def test_a_view_is_timed_in_the_house_and_on_the_display_only_when_asked(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level("INFO", "uvicorn.error")
+
+    def lines() -> list[str]:
+        said = [r.getMessage() for r in caplog.records if r.name == "uvicorn.error"]
+        return [line for line in said if not line.startswith("Panel connected")]
+
+    async with Harness() as h:
+        quiet = await h.client()
+        assert not of_type(quiet.drain(), "heartbeat")
+        assert lines() == []
+        h.gateway.config = replace(h.config, time_views=True)
+        client = await h.client()
+        assert lines() == ["View home answered in 0 ms: waited 0, house 0, sent 0, viewer"]
+        for wait, late in ((2.0, "none"), (0.5, "the second")):
+            first = of_type(client.drain(), "heartbeat")[-1]
+            await h.clock.advance(wait)
+            await client.send({**first, "type": "heartbeat"})
+            if late == "none":
+                assert len(lines()) == 1  # what the display still had to do is known only from the second echo
+        assert lines()[1:] == ["View read by the display after 2000 ms, free again after 2500 ms, viewer"]
+        await client.send({**first, "type": "heartbeat"})
+        assert len(lines()) == 2
+        await client.send({"type": "telemetry", "metrics": {"tapMs": 2400, "longTaskMs": 1900.4}})
+        assert lines()[2:] == ["Panel measured: longTaskMs 1900, tapMs 2400, viewer"]
+        await client.disconnect()
+        assert lines()[3:] == ["Panel gone: code 1001 after 2 s, viewer"]
 
 
 @pytest.mark.parametrize(

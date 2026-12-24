@@ -200,7 +200,7 @@ export function lunchMonth(
   menus: LunchMenus, school: LunchSchool, now: number, pickedMonth?: string, pickedDate?: string, publishedMonth?: string,
 ) {
   const reported = new Set(school.days.map((day) => day.date.slice(0, 7)))
-  if (publishedMonth && /^(?!0000)\d{4}-(?:0[1-9]|1[0-2])$/.test(publishedMonth)) reported.add(publishedMonth)
+  if (publishedMonth) reported.add(publishedMonth)
   const months = [...reported].sort()
   if (!months.length) return null
   const home = menus.target.slice(0, 7)
