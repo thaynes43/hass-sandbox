@@ -28,13 +28,15 @@ export type Send = (id: string, args: Model) => string | null
 const free = ({ busy }: Target, operation: string) => !busy.length || (busy.length === 1 && stops(operation, busy[0]))
 // A shade on its way reports while a finger is on Stop. These commands name where it is to go or that it is to
 // stay, whatever it reads, so a newer reading does not take the press back. A garage door's have other names.
-const SHADE = /^(shade_(open|stop|close)|position)$/
+const STEADY = /^(shade_(open|stop|close)|position)$/
+// The gateway refuses these only when the device no longer offers just that: it changed under the finger.
+const OFFERED = /^(key_|play$|pause$)/
 type Target = { entry: Entry; epoch: number; operations: string[]; busy: string[] }
 
 /**
  * One binding per visible surface. Process every authoritative update, including
  * transitions within a single render. A held handle survives unrelated updates
- * only, but for a shade's own commands. The gateway owns authorization and confirmation.
+ * only, but for the STEADY commands. The gateway owns authorization and confirmation.
  */
 export function bindGrants(viewId: string, send: Send) {
   const home = viewId === 'home'
@@ -78,13 +80,14 @@ export function bindGrants(viewId: string, send: Send) {
       const pending = state.pendingActions.includes(id)
       const open = free(target, operation)
       const enabled = open && valid
-      const note = !open ? '' : state.feedback?.actionId === id ? messages[state.feedback.reason] :
+      const note = !open ? '' : state.feedback?.actionId === id ? state.feedback.reason === 'rejected' && OFFERED.test(operation) ?
+        'Changed meanwhile · Try again' : messages[state.feedback.reason] :
         state.activated === id ? 'Scene activated' : ''
       return {
         enabled, pending, note,
         submit(args: Model) {
           const now = targets.get(entry.key)
-          if (enabled && now && (now === target || (SHADE.test(operation) && now.epoch === target.epoch &&
+          if (enabled && now && (now === target || (STEADY.test(operation) && now.epoch === target.epoch &&
             now.operations.includes(operation) && free(now, operation)))) send(id, args)
         },
       }
