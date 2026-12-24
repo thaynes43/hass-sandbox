@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte'
   import {
-    changed, cleanDraft, failure, newDraft, previewText, PROMPT_LIMIT, sliders, validDraft,
+    changed, cleanDraft, failure, LINE_LIMIT, newDraft, previewText, PROMPT_LIMIT, sliders, validDraft,
     type Change, type CountdownStyle, type Draft, type EditorChannel, type EditorRow, type Settings,
   } from '../core/countdown-editor.ts'
   import Icon from '../shell/Icon.svelte'
@@ -31,6 +31,8 @@
   onDestroy(() => { mounted = false })
 
   const current = $derived(model.rows.find(row => row.key === selected))
+  // A locked countdown has nothing to edit. The one thing to do with it is asked at once.
+  const asking = $derived(confirming || !!current?.locked)
   const waiting = $derived(editing ? !!current?.generating : model.rows.some(row => row.generating))
   const disabled = $derived(busy || blocked || !!current?.generating)
   const saveable = $derived(validDraft(draft) && (!current || changed(current, draft)))
@@ -40,7 +42,6 @@
   const restyle = (part: Partial<CountdownStyle>) => change({ style: { ...draft.style, ...part } })
 
   function edit(row?: EditorRow) {
-    if (row?.promptTooLong) return
     selected = row?.key
     draft = row ? cleanDraft(row.draft) : newDraft()
     editing = true
@@ -48,6 +49,9 @@
     notice = ''
     checks = 0
   }
+
+  /** What it is called where its title is withheld: its place in the list. The date stands beside it. */
+  const named = (row: EditorRow) => row.draft.title || `Countdown ${model.rows.indexOf(row) + 1}`
 
   function list() {
     editing = false
@@ -92,7 +96,7 @@
       if (current) {
         const row = next.rows.find(item => item.key === key)
         // Never silently rebase the user's retained draft onto someone else's edit.
-        if (!row || row.promptTooLong || changed(current, row.draft)) {
+        if (!row || row.locked || changed(current, row.draft)) {
           blocked = true
           notice = failure(new Error('conflict'))
           return
@@ -117,7 +121,7 @@
   }
 
   async function submit(change: Change) {
-    if (disabled || (change.op === 'delete' && !confirming)) return
+    if (disabled || (change.op === 'delete' && !asking)) return
     busy = true
     confirming = false
     notice = change.op === 'delete' ? 'Deleting…' : change.op === 'generate' ? 'Requesting image…' : 'Saving…'
@@ -130,7 +134,7 @@
       if (update.result === 'started') notice = 'Generating image…'
       else if (update.result === 'image') notice = 'New image reported.'
       else if (update.result === 'savedOnly') notice = 'Countdown saved. Image generation not confirmed.'
-      else if (change.op === 'interval') notice = 'Interval saved. Rotation may keep its previous pace.'
+      else if (change.op === 'interval') notice = 'Interval saved.'
       else notice = change.op === 'delete' ? 'Countdown removed.' : 'Countdown saved.'
     } catch (error) {
       notice = failure(error)
@@ -151,7 +155,7 @@
 
 <section class="editor" data-testid="countdown-editor" aria-label="Countdown settings" aria-busy={busy}>
   <div class="toolbar row">
-    <h2 class="grow">{editing ? current ? 'Edit countdown' : 'New countdown' : 'Countdown settings'}</h2>
+    <h2 class="grow">{!editing ? 'Countdown settings' : asking ? 'Delete countdown' : current ? 'Edit countdown' : 'New countdown'}</h2>
     {#if blocked || checks >= 30 || !editing}
       <button class="chip" type="button" disabled={busy} onclick={reload}>
         {editing ? 'Discard and reload' : 'Reload'}
@@ -160,7 +164,7 @@
     {#if !editing}
       <button class="chip" type="button" disabled={busy} onclick={close}>Done</button>
       <button class="chip primary" type="button" data-testid="countdown-add" disabled={disabled || !model.canAdd} onclick={() => edit()}>Add countdown</button>
-    {:else if !confirming}
+    {:else if !asking}
       <button class="chip" type="button" disabled={busy} onclick={list}>Cancel</button>
       <button class="chip primary" type="button" data-testid="countdown-save" disabled={disabled || !saveable} onclick={() => save(false)}>Save</button>
     {/if}
@@ -178,28 +182,28 @@
       </div>
       {#each model.rows as row (row.key)}
         <div class="card row item">
-          <button type="button" class="row grow" data-testid="countdown-edit" disabled={busy || blocked || row.promptTooLong} onclick={() => edit(row)}>
+          <button type="button" class="row grow" data-testid="countdown-edit" disabled={busy || blocked || !!row.locked} onclick={() => edit(row)}>
             <span class="thumb">{#if row.art && !row.expired}<Photo revision={row.art} />{:else}<Icon name="countdown" />{/if}</span>
             <span class="grow">
-              <span class="title">{row.draft.title}</span>
+              <span class="title">{named(row)}</span>
               <span class="muted">{when(row.draft.target)}{row.draft.subtitle ? ' · ' + row.draft.subtitle : ''}</span>
             </span>
             <span>{row.generating ? 'Generating…' : row.expired ? 'Expired' : row.remaining}</span>
-            <span class="action">{row.promptTooLong ? 'Prompt too long to edit here' : 'Edit'}</span>
+            <span class="{row.locked ? 'muted' : 'action'}">{row.locked ?? 'Edit'}</span>
           </button>
-          <button type="button" class="chip" aria-label="Delete {row.draft.title}" data-testid="countdown-remove"
-            disabled={busy || blocked || row.promptTooLong || row.generating} onclick={() => { edit(row); confirming = true }}><Icon name="trash" /></button>
+          <button type="button" class="chip" aria-label="Delete {named(row)}" data-testid="countdown-remove"
+            disabled={busy || blocked || row.generating} onclick={() => { edit(row); confirming = true }}><Icon name="trash" /></button>
         </div>
       {:else}
         <p class="card muted">No countdowns configured.</p>
       {/each}
     </div>
-  {:else if confirming && selected && current}
+  {:else if asking && selected && current}
     <div class="card stack confirm">
-      <h2>Delete “{current.draft.title}” and its image?</h2>
-      <p>{when(current.draft.target)} · This cannot be undone.</p>
+      <h2>Delete “{named(current)}” and its image?</h2>
+      <p>{current.draft.target ? when(current.draft.target) + ' · ' : ''}This cannot be undone.</p>
       <div class="row">
-        <button class="chip" type="button" onclick={() => confirming = false}>Keep countdown</button>
+        <button class="chip" type="button" disabled={busy} onclick={() => { if (current.locked) list(); else confirming = false }}>Keep countdown</button>
         <button class="chip danger" type="button" data-testid="countdown-confirm-delete" disabled={disabled}
           onclick={() => selected && submit({ op: 'delete', key: selected, confirm: true })}>Confirm delete</button>
       </div>
@@ -207,8 +211,8 @@
   {:else}
     <div class="fields scroll">
       <div class="card stack">
-        <label>Title<input type="text" maxlength="80" autocomplete="off" bind:value={() => draft.title, title => change({ title })} disabled={disabled} /></label>
-        <label>Subtitle<input type="text" maxlength="120" autocomplete="off" bind:value={() => draft.subtitle, subtitle => change({ subtitle })} disabled={disabled} /></label>
+        <label>Title<input type="text" maxlength={LINE_LIMIT} autocomplete="off" bind:value={() => draft.title, title => change({ title })} disabled={disabled} /></label>
+        <label>Subtitle<input type="text" maxlength={LINE_LIMIT} autocomplete="off" bind:value={() => draft.subtitle, subtitle => change({ subtitle })} disabled={disabled} /></label>
         <label>Date and time · New York<input type="datetime-local" step="60" bind:value={() => draft.target, target => change({ target })} disabled={disabled} /></label>
         <label>Image prompt<textarea rows="3" maxlength={PROMPT_LIMIT} autocomplete="off" bind:value={() => draft.prompt, prompt => change({ prompt })} disabled={disabled}></textarea></label>
         <div class="row">
@@ -224,7 +228,7 @@
           <p class="muted">Generation uses the saved title and position. Save to keep prompt changes.</p>
         {/if}
         {#if draft.title.trim() && draft.target && !validDraft(draft)}
-          <p class="muted">Check the date and use plain text without links.</p>
+          <p class="muted">Check the date and the length of the text.</p>
         {/if}
       </div>
       <div class="card stack">

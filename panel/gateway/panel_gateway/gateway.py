@@ -197,6 +197,8 @@ class Gateway:
         self._home_players: frozenset[str] = frozenset()
         # The card actions installed for control displays, named to them with their Home snapshot.
         self.card_names: tuple[str, ...] = ()
+        # The same for the rooms whose own thermostat may act.
+        self.room_cards: dict[str, tuple[str, ...]] = {}
         self._alarm_pairs = kitchen_alarm_pairs(policy) if config.card_actions else ()
         self._alarm_entities = frozenset(entity for _, timer, indicator in self._alarm_pairs for entity in (timer, indicator))
         changed = config.policy.last_changed_entities
@@ -229,6 +231,7 @@ class Gateway:
             unknown_calls=config.policy.unknown_calls,
             last_changed_entities=changed,
             optional_entities=frozenset(lock_helpers(policy).values()),
+            tracker=config.chime_tracker if config.card_actions else None,
         )
         self.locks = EntryLocks(policy, self.upstream, self.clock, wall, self._model_changed)
         self.upstream.add_listener(self.locks)
@@ -436,6 +439,7 @@ class Session:
         self.epoch: int | None = None
         self.generation: int | None = None  # upstream generation the current snapshot came from
         self.ready = False  # the current snapshot was taken with this view's scope initialised
+        self.chimes = False  # the current snapshot tells this display to sound its timers from the start
         self.seq = 0
         self.model: dict[str, Any] = {}
         self._send_lock = asyncio.Lock()
@@ -674,6 +678,7 @@ class Session:
         self.epoch = self.gw.next_epoch()
         self.generation = upstream.generation
         self.ready = self._scope_ready()
+        self.chimes = self._chimes()
         self.seq = 0
         self.model = self._project()
         await self._send(
@@ -689,15 +694,30 @@ class Session:
         )
 
     def _snapshot_cards(self) -> tuple[str, ...]:
-        """Name the card actions this Home may use, so its buttons need no question first.
+        """Name the card actions this view may use, so its buttons need no question first.
 
         Presentation metadata, as with grants: the card route checks every request again.
+        ``chime`` is no action. It tells the kitchen's own display, in every view, to sound
+        its timers from the start.
         """
-        controls = (
+        if not (self.ready and self._controls()):
+            return ()
+        names = self.gw.card_names if self.view_id == "home" else self.gw.room_cards.get(self.view_id or "", ())
+        return (*names, "chime") if self.chimes else names
+
+    def _controls(self) -> bool:
+        return (
             self.gw.config.lan_controls is not None
             and self.identity.profile_id == self.profile.profile_id == "lan-room-controls"
         )
-        return self.gw.card_names if self.ready and controls and self.view_id == "home" else ()
+
+    def _chimes(self) -> bool:
+        """The original's rule: the display is at the tracked address, or named in the setting."""
+        config = self.gw.config
+        tracked = config.lan_displays.get(self.gw.upstream.address or "")
+        return self._controls() and "timer" in self.gw.card_names and (
+            self.identity == tracked or self.identity.display_id in config.chime_displays
+        )
 
     def _snapshot_grants(self) -> list[str] | None:
         """Advertise only explicitly compiled actions in this admitted view.
@@ -747,7 +767,8 @@ class Session:
         A pre-restart or not-yet-initialised snapshot is replaced once the view's scope
         is ready. A ready snapshot whose scope stops being initialised while HA stays
         available is replaced by an ``available:false`` one, so readiness is never
-        advertised for an uninitialised subscription. During an outage the heartbeat
+        advertised for an uninitialised subscription. The kitchen display at another address is
+        told the same way. During an outage the heartbeat
         reports it and the next generation resyncs.
         """
         async with self._send_lock:
@@ -756,7 +777,7 @@ class Session:
             if not self._scope_ready():
                 if not (self.ready and self.gw.upstream.available):
                     return False
-            elif self.ready and self.generation == self.gw.upstream.generation:
+            elif self.ready and self.generation == self.gw.upstream.generation and self.chimes == self._chimes():
                 return False
             await self._snapshot()
             return True

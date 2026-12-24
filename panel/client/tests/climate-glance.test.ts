@@ -113,11 +113,14 @@ test('the Home floor is read-only, named, and keeps current, target and mode acc
   }
   assert.match(words(entry('heat', { current_temperature: 68.5, temperature: 70, unit_of_measurement: '°F' })), /Current: 68\.5°F Target: set70°F/)
   assert.match(html, /<span class="word[^>]*>set<\/span>/, 'a target reads as a setting, never as a second temperature')
-  // A range keeps its half degrees. It is marked, so that a short place can break it after the dash.
+  // A range keeps its half degrees. The line is marked as long, so that it takes all the width there is.
   const range = draw(entry('heat_cool', { current_temperature: 69.3, target_temp_low: 62.5, target_temp_high: 78.5 }))
-  assert.match(range, /class="set[^"]* pair"/)
+  const long = (item: Entry) => /class="now[^"]*\blong\b/.test(draw(item))
+  assert.deepEqual([[69.3, 62.5, 78.5], [69.3, 66.5, 68], [69.3, 66, 68], [100.5, 66, 68]].map(([current_temperature, target_temp_low, target_temp_high]) =>
+    long(entry('heat_cool', { current_temperature, target_temp_low, target_temp_high }))), [true, true, false, true])
+  assert.deepEqual([68.5, 100.5].map(current_temperature => long(entry('heat', { current_temperature, temperature: 72.5 }))), [false, true])
+  assert.equal(long(entry('off', {})), false)
   assert.match(range.replace(/<[^>]*>/g, ''), /Current: 69\.3° Target: 62\.5–78\.5°/)
-  assert.doesNotMatch(html, /class="[^"]*\bpair\b/)
   // It stays so in the narrowest cell, where only a degree sign may go.
   assert.doesNotMatch(readFileSync(new URL('../src/views/ClimateGlance.svelte', import.meta.url), 'utf8'), /\.word \{ display: none/)
   assert.doesNotMatch(html, /<button|<input|<select|Heating|Idle/)

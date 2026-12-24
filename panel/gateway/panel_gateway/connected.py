@@ -88,6 +88,9 @@ from panel_gateway.checker_rows import GROUP as _CHECKER_GROUP
 from panel_gateway.checker_rows import PUBLISHED as _CHECKER_STATES
 from panel_gateway.checker_rows import PUBLISHER as _CHECKER_PUBLISHER
 from panel_gateway.checker_rows import checker_rows, row_prefix
+from panel_gateway.climate_facts import FLOORS as _CLIMATE_FLOORS
+from panel_gateway.climate_facts import READS as _CLIMATE_READS
+from panel_gateway.climate_facts import climate_details
 from panel_gateway.countdown_rows import countdown_rows
 from panel_gateway.lunch_week import lunch_menus, lunch_week
 from panel_gateway.movie_rows import MovieListing, art_rows
@@ -338,6 +341,7 @@ class ConnectedFeature(FeatureSpec):
     icon: str | None = None
     details: Callable[[Mapping[str, object]], dict[str, Any]] | None = None
     unbound: frozenset[str] = frozenset()  # read for ``details`` only, so never shown as an attribute
+    members: tuple[str, ...] = ()  # items of this view that belong below this one, in order
     room_card: tuple[str, str, int] | None = None
     icon_switch: bool = False
     camera_name: str | None = None
@@ -500,6 +504,8 @@ class ConnectedFeature(FeatureSpec):
             half = state == "open" and type(position) is int and 0 <= position < 100
             if also := "open_door" if half else _TURNS.get(state or ""):
                 result["also"] = also
+        if self.members:
+            result["members"] = list(self.members)
         if self.room_card is not None:
             _, result["roomSection"], result["roomOrder"] = self.room_card
             if self.icon_switch:
@@ -836,6 +842,12 @@ def load_policy(data: object) -> Policy:
                     feature = replace(feature, glance=fact, glance_words=glance_words(view_id, reference))
                 if feature.room_card is None and (name := ROOM_NAMES.get((view_id, entity)) or (fact and fact[0])):
                     feature = replace(feature, label=name)
+            if feature.group == feature.kind == "climate":
+                ids = {f.entity: f.key for f in declared if f.group == "climate" and bound[f.entity] == 1}
+                feature = replace(
+                    feature, attributes=feature.attributes | _CLIMATE_READS, details=climate_details,
+                    members=tuple(ids[sensor] for sensor in _CLIMATE_FLOORS.get(entity, ()) if sensor in ids),
+                )
             if feature.group == "timers" and feature.entity in timer_names:
                 feature = replace(feature, timer_name=timer_names[feature.entity])
             if view_id == "home" and feature.kind == "sensor" and feature.group in KEYS:
