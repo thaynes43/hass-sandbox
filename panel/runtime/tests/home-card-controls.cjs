@@ -757,6 +757,82 @@ async function calendar(wall) {
   })
 }
 
+/** A lost connection, as at a rollout. The sheet and a form stay, and nothing goes out by itself. */
+async function calendarBreak({ context, id, observed, page }, send) {
+  const days = { start: '2028-01-30', end: '2028-03-05' }
+  const month = {
+    ...days, today: '2028-02-01', scopes: [], repeats: [['', 'Never']], weekdays: [], ends: [],
+    calendars: [{ source: 'family', label: 'Family', available: true, create: true, revision: null, events: [] }],
+  }
+  const calls = []
+  let answer = () => ({ status: 503, body: '' })
+  const intercept = async route => {
+    const { name, body } = route.request().postDataJSON()
+    if (name !== 'calendar') return route.fulfill({ json: { players: [] } })
+    calls.push([Number(route.request().headers()['x-panel-epoch']), body])
+    await route.fulfill(await answer())
+  }
+  const editor = id('calendar-editor')
+  const title = editor.getByLabel('Title', { exact: true })
+  const save = id('calendar-submit')
+  const waiting = editor.getByText('Waiting for the calendar. Nothing is lost.', { exact: true })
+  /** Away and back. The form is there all the time, and its button only after the read of the new connection. */
+  const interrupt = async (typed, reply) => {
+    const { epoch } = observed.current()
+    let release
+    const asked = new Promise(resolve => { answer = () => { resolve(); return new Promise(done => { release = done }) } })
+    calls.length = 0
+    await context.setOffline(true)
+    await send('disconnect')
+    await waiting.waitFor()
+    assert.ok(await save.isDisabled())
+    await title.fill(typed)
+    await context.setOffline(false)
+    await asked
+    assert.ok(await save.isDisabled(), 'the new connection has not answered yet')
+    assert.equal(await title.inputValue(), typed)
+    release({ json: reply })
+    await waiting.waitFor({ state: 'detached' })
+    assert.ok(calls[0][0] > epoch)
+    assert.deepEqual(calls, [[calls[0][0], { ...read, ...days }]], 'nothing but the read goes out by itself')
+  }
+  await page.route(endpoint, intercept)
+  try {
+    // The first read fails. The week stands in until the month has come.
+    await id('calendar-open').tap()
+    await id('agenda').getByText('Month unavailable. Showing this week.', { exact: true }).waitFor()
+    answer = () => ({ json: { ...month, into: [['family', 'Family']] } })
+    await id('calendar-day-2028-02-01').waitFor()
+    assert.deepEqual(calls.map(([, body]) => body), [read, read, read])
+
+    await button(id('calendar-browser'), '+ Add event').tap()
+    // A choice made by a key alone is something to lose as well.
+    assert.equal(await editor.getAttribute('data-unsaved'), null)
+    await button(editor, 'All day on').tap()
+    assert.equal(await editor.getAttribute('data-unsaved'), '')
+    await title.fill('Fam')
+    await interrupt('Family picnic', { ...month, into: [['family', 'Family']] })
+    answer = () => ({ json: { confirmed: false, text: 'Not saved. Made-up reason.' } })
+    await save.tap()
+    await editor.getByText('Not saved. Made-up reason.', { exact: true }).waitFor()
+    assert.equal(await title.inputValue(), 'Family picnic')
+    assert.deepEqual(calls.slice(1).map(([epoch, body]) => [epoch, body.op, body.form.title]), [[calls[0][0], 'create', 'Family picnic']])
+
+    // The display may no longer write. What was typed must not stay on it.
+    await interrupt('Family dinner', month)
+    await id('calendar-day-2028-02-01').waitFor()
+    assert.equal(await editor.count(), 0)
+    assert.equal(await button(id('calendar-browser'), '+ Add event').count(), 0)
+    await back({ id, page })
+  } catch (error) {
+    console.error('Calendar break failed:', calls.map(([epoch, body]) => [epoch, body.op]).slice(-12))
+    throw error
+  } finally {
+    await context.setOffline(false)
+    await page.unroute(endpoint, intercept)
+  }
+}
+
 async function volumeFill(scope, percent) {
   const { width, track, height } = await scope.locator('.volume-fill').evaluate(fill => ({
     width: fill.getBoundingClientRect().width, height: fill.getBoundingClientRect().height,
@@ -1148,6 +1224,7 @@ async function homeCards(wall, spectator, send) {
   await lateNotice(wall, send)
   await movies(wall)
   await calendar(wall)
+  await calendarBreak(wall, send)
   await lunch(wall, send)
   await schedule(wall)
   await music(wall)

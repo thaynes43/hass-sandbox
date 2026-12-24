@@ -111,25 +111,46 @@ test('the form starts with an inclusive last day, the wall times and the repeat 
   assert.equal(formFor(page.today, { ...timed, rule: 'KEEP' }).repeat, 'KEEP')
 })
 
-test('viewer, initial read failure, stale epoch and teardown all fail closed', async () => {
+test('a read that fails can be asked again, and each connection answers a read before it carries a change', async () => {
   let epoch: number | undefined
-  let calls = 0
-  const fail = () => { calls++; throw new Error('unavailable') }
-  const viewer = calendarSession(() => epoch, fail)
+  let fails = true
+  const sent: unknown[] = []
+  const sheet = calendarSession(() => epoch, async <T>(_: string, at: number, body: Record<string, unknown>) => {
+    sent.push([at, body.op])
+    if (fails) throw new Error('unavailable')
+    return page as T
+  })
+  const refused = async (op: string) => {
+    const before = sent.length
+    await assert.rejects(sheet.request({ op }), /unavailable/)
+    assert.equal(sent.length, before, op)
+  }
+  // Opened while the link was down.
+  assert.equal(sheet.live(), false)
+  await refused('read')
   epoch = 5
-  await assert.rejects(viewer.request({ op: 'read' }))
-  const sheet = calendarSession(() => epoch, fail)
-  await assert.rejects(sheet.request({ op: 'edit' }))
+  assert.equal(sheet.live(), true)
+  await refused('edit')
   await assert.rejects(sheet.request({ op: 'read' }))
-  await assert.rejects(sheet.request({ op: 'read' }))
-  assert.equal(calls, 1)
-  const ready = calendarSession(() => epoch, async <T>() => { calls++; return page as T })
-  await ready.request({ op: 'read' })
-  epoch++
-  await assert.rejects(ready.request({ op: 'edit' }))
-  ready.close()
-  assert.equal(ready.live(), false)
-  assert.equal(calls, 2)
+  await refused('edit')
+  fails = false
+  await sheet.request({ op: 'read' })
+  await sheet.request({ op: 'edit' })
+  // The next connection, also that of a restarted gateway, which can have the same number.
+  for (const next of [6, 6]) {
+    epoch = undefined
+    assert.equal(sheet.live(), false)
+    await refused('edit')
+    sheet.lost()
+    epoch = next
+    await refused('edit')
+    await sheet.request({ op: 'read' })
+    await sheet.request({ op: 'edit' })
+  }
+  assert.deepEqual(sent, [[5, 'read'], ...[5, 6, 6].flatMap(at => [[at, 'read'], [at, 'edit']])])
+  sheet.close()
+  assert.equal(sheet.live(), false)
+  await refused('read')
 })
 
 test('rapid taps have one dispatch and an old reply cannot enable a new epoch', async () => {
@@ -147,4 +168,6 @@ test('rapid taps have one dispatch and an old reply cannot enable a new epoch', 
   epoch++
   await Promise.all([assert.rejects(first, /unavailable/), assert.rejects(second, /busy/)])
   assert.equal(calls, 2)
+  await assert.rejects(sheet.request({ op: 'create' }), /unavailable/)
+  assert.equal(calls, 2, 'an answer from before the break opens nothing')
 })

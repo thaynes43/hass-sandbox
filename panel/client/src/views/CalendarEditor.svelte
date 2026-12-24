@@ -14,7 +14,12 @@
   let form = $state.raw(untrack(() => formFor(date, event)))
   let into = $state.raw(untrack(() => [calendar?.source ?? page.into![0][0]]))
   let scope = $state.raw('one')
-  const change = (part: Partial<Form>) => { form = { ...form, ...part } }
+  /** What was chosen by a key counts as much as what was typed. */
+  let unsaved = $state.raw(false)
+  const change = (part: Partial<Form>) => {
+    form = { ...form, ...part }
+    unsaved = true
+  }
   const series = $derived(op !== 'create' && event?.recurring)
   const choice = $derived(page.scopes?.find(([value]) => value === scope))
   const own = $derived(page.weekdays?.[new Date(form.start).getUTCDay()]?.[0] ?? '')
@@ -43,6 +48,7 @@
       into = (page.into!.filter(([source]) => source !== into[0])[0] ?? page.into![0]).slice(0, 1)
     }
     op = next
+    unsaved = false
   }
 
   const toggle = (list: string[], value: string) => list.includes(value) ? list.filter(item => item !== value) : [...list, value]
@@ -53,12 +59,12 @@
     <span class="muted">{label}</span>
     {#each items as [value, name] (value)}
       <button type="button" class="chip" class:tint={chosen.includes(value)} aria-pressed={chosen.includes(value)} disabled={pending}
-        onclick={() => choose(value)}>{name}</button>
+        onclick={() => { unsaved = true; choose(value) }}>{name}</button>
     {/each}
   </div>
 {/snippet}
 
-<div class="editor" data-testid="calendar-editor">
+<div class="editor" data-testid="calendar-editor" data-unsaved={unsaved ? '' : undefined}>
   <div class="tools">
     <button type="button" class="chip" disabled={pending} onclick={() => op && event ? step('') : back()}>
       {op ? 'Cancel' : 'Back to dates'}
@@ -120,7 +126,7 @@
     {/if}
   {/if}
   <div class="tools commit">
-    <p class:muted={!notice} role="status">{pending ? 'Checking calendar…' : notice || op === 'edit' && calendar!.replaces || ''}</p>
+    <p class:muted={!notice} role="status">{pending ? 'Checking calendar…' : !live ? 'Waiting for the calendar. Nothing is lost.' : notice || op === 'edit' && calendar!.replaces || ''}</p>
     {#if op}
       <button type="button" class="chip" class:danger={op === 'delete'} class:primary={op !== 'delete'}
         data-testid="calendar-submit" disabled={!live || !body || pending}

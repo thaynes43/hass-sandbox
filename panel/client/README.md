@@ -67,9 +67,14 @@ left out, not guessed.
   Swipe sideways or use the arrows to move between months, or between days
   while a day is open. Use **Today** to return to the current
   month, or **Date range** to browse 1–42 days. **Refresh** reads the dates
-  again. Reopen the calendar after a disconnect.
+  again. After a lost connection the dates are read again by themselves. An open
+  form stays as it was typed. Its button waits until the new connection has
+  answered a read, and nothing goes out without a tap. If the display may no
+  longer change events by then, the form closes and its text is gone.
 - **Week** uses the live Home feed for today and the next six days. It
-  opens automatically if the initial month request fails. Select a date
+  opens automatically if the initial month request fails. The month is then
+  asked for again after 2, 4, 8 and 16 seconds and every half minute, and it
+  comes back by itself unless someone has opened a day or an event. Select a date
   or use **Previous** and **Next** to move within the week. Multi-day events
   appear on each day they cover. Tap an event for its times, duration and
   recurrence indicator. **Back to calendar** returns to the same row.

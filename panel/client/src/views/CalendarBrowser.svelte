@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick, untrack } from 'svelte'
+  import { tick, untrack } from 'svelte'
   import Icon from '../shell/Icon.svelte'
   import { calendarColor } from '../core/calendar-color.ts'
   import { civilToday } from '../core/civil.ts'
@@ -8,12 +8,14 @@
     type CalendarEvent, type CalendarSource, type Page, type Range,
   } from '../core/calendar-range.ts'
   import type { CalendarSession } from '../core/calendar-session.ts'
+  import { link } from '../core/card-actions.ts'
+  import { firstRead, type Waiting } from '../core/first-read.ts'
   import { swipeStep } from '../core/swipe.ts'
   import { storage } from '../shell/runtime.ts'
   import CalendarEditor from './CalendarEditor.svelte'
 
   let { session, now, start, exit }: {
-    session: CalendarSession; now: number; start: string; exit: (unread?: boolean) => void
+    session: CalendarSession; now: number; start: string; exit: (failure?: Waiting) => void
   } = $props()
   const HIDDEN = 'panel.calendar-hidden.v1'
 
@@ -34,21 +36,41 @@
   let last = $state.raw('')
   let opened = $state.raw<{ calendar?: CalendarSource; event?: CalendarEvent }>()
   const today = $derived(civilToday(now) ?? page.today)
-  const live = $derived(Number.isFinite(now) && session.live())
+  const live = $derived(!!$link && Number.isFinite(now) && session.live())
   const ready = $derived(live && !empty)
-  onMount(() => void load(start ? page : undefined, true, start))
+
+  /** The dates to read. They stay wanted until they have come, and a new connection wants what is on view. */
+  interface Wanted { bounds?: Range; month: boolean; focus: string; message: string; quiet?: boolean }
+  let wanted = $state.raw<Wanted | undefined>(untrack(() => ({ bounds: start ? page : undefined, month: true, focus: start, message: '' })))
+  $effect(() => {
+    if (!live) {
+      session.lost()
+      untrack(() => {
+        wanted ??= { bounds: page, month: monthly, focus: picked, message: '', quiet: true }
+        if (!opened) pending = false
+      })
+      return
+    }
+    const next = wanted
+    return next && untrack(() => firstRead(() => fetchDates(next), waiting => unread(next, waiting))).close
+  })
 
   // Dates older than a minute are read again, unless someone is changing an event. Only a change is drawn.
   let read = 0
+  /** The read on its way. The next request waits for it. */
   let behind: Promise<void> | undefined
   $effect(() => {
-    if (now - read < 60_000 || !ready || pending || failed || opened) return
+    if (now - read < 60_000 || !live || wanted || pending || opened) return
     read = now
-    behind = ask(page).then(next => {
+    void ask(page).then(next => {
       if (!pending && JSON.stringify(next) !== JSON.stringify(page)) page = next
     }, () => {})
   })
-  const ask = (bounds?: Range) => session.request<Page>({ op: 'read', ...(bounds && { start: bounds.start, end: bounds.end }) })
+  function ask(bounds?: Range): Promise<Page> {
+    const answer = session.request<Page>({ op: 'read', ...(bounds && { start: bounds.start, end: bounds.end }) })
+    behind = answer.then(() => {}, () => {})
+    return answer
+  }
   const range = $derived(customRange(first, last))
   const days = $derived(daysOf(page, hidden))
   const day = $derived(days.find(item => item.date === picked))
@@ -106,26 +128,46 @@
     choosing = true
   }
 
-  async function load(bounds?: Range, month = true, focus = '', message = ''): Promise<void> {
+  function load(bounds?: Range, month = true, focus = '', message = ''): void {
     if (pending) return
     pending = true
     notice = ''
     choosing = false
     opened = undefined
+    wanted = { bounds, month, focus, message }
+  }
+
+  async function fetchDates(next: Wanted): Promise<void> {
+    await behind
     try {
-      await behind
-      page = await ask(bounds)
+      const dates = await ask(opened ? page : next.bounds)
+      if (wanted !== next) return
+      wanted = undefined
+      if (notice === AGAIN) notice = ''
+      // Someone who fills in a form keeps it, and the read only opens the way for it. A display that may
+      // no longer write gets no such choices, and what was typed must not stay on it.
+      if (opened && dates.into) return
+      opened = undefined
+      page = dates
       read = now
-      monthly = month
-      picked = focus
+      if (next.quiet) return
+      monthly = next.month
+      picked = next.focus
       failed = false
-      notice = message
-    } catch {
-      if (empty) return exit(true)
-      failed = true
-      notice = message + ' Could not load these dates.'
+      notice = next.message
     } finally {
-      pending = false
+      if (!opened) pending = false
+    }
+  }
+
+  const AGAIN = 'Calendar unavailable. The panel tries again by itself.'
+  function unread(next: Wanted, waiting: Waiting): void {
+    if (waiting !== 'lost' && waiting !== 'no') return
+    if (empty || waiting === 'no') return exit(waiting)
+    if (next.quiet) notice ||= AGAIN
+    else {
+      failed = true
+      notice = next.message + ' Could not load these dates. The panel tries again by itself.'
     }
   }
 
@@ -155,7 +197,7 @@
 
 {#snippet add()}
   {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && (page.into?.length || empty)}
-    <button type="button" class="chip primary add" data-testid="calendar-add" disabled={!ready}
+    <button type="button" class="chip primary add" data-testid="calendar-add" disabled={!ready || !!wanted}
       onclick={() => open({})} onkeydown={picked ? back : undefined}>+ Add event</button>
   {/if}
 {/snippet}
@@ -163,13 +205,13 @@
 <section class="agenda browser" aria-label="Calendar dates" aria-busy={pending} inert={pending && !empty} data-testid="calendar-browser"
   onpointerdown={event => { from = event.isPrimary ? event : undefined; swiped = false }} onpointerup={release} onpointercancel={() => from = undefined}
   onclickcapture={event => { if (swiped && event.detail) event.stopPropagation() }}>
-  {#if !live}
-    <p role="status">Calendar disconnected. Reopen the calendar to refresh.</p>
+  {#if !live && !opened}
+    <p role="status">Calendar disconnected. It comes back by itself.</p>
   {:else if notice && !opened}
     <p role="status">{notice}</p>
   {/if}
   {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && opened}
-    <CalendarEditor {page} calendar={opened.calendar} event={opened.event} date={newDate(page, picked, today, monthly)} {pending} {live} {notice}
+    <CalendarEditor {page} calendar={opened.calendar} event={opened.event} date={newDate(page, picked, today, monthly)} {pending} live={live && !wanted} {notice}
       {save} back={() => failed && session.live() ? load(page, monthly, picked, notice) : opened = undefined} />
   {:else if day && !failed}
     <div class="tools">

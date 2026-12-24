@@ -21,7 +21,7 @@ registerHooks({
     // Month demand starts only on mount. Server rendering never touches the network.
     if (pathname.endsWith('/core/card-actions.ts')) {
       return { format: 'module', shortCircuit: true, source:
-        "export function calendarEpoch() {} export function calendarRequest() { throw new Error('No browser') }" }
+        "export function calendarEpoch() {} export function calendarRequest() { throw new Error('No browser') } export const link = { subscribe(run) { run({}); return () => {} } }" }
     }
     // What was tapped on Home, and what this display remembers.
     if (pathname.endsWith('/shell/runtime.ts')) {
