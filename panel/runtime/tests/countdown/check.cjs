@@ -171,7 +171,7 @@ async function words(browser, bundle) {
       const style = { size, titleSize, color: '#ffd24a', position: at ?? 70, ...(at !== undefined && { titlePosition: at }), shadow: true }
       const seen = await page.evaluate(async ([row, box]) => {
         window.show(row, box)
-        for (let n = 0; n < 2; n++) await new Promise(done => requestAnimationFrame(done))
+        await new Promise(done => setTimeout(done))
         const home = document.querySelector('.words').getBoundingClientRect()
         const of = selector => {
           const node = document.querySelector(selector), range = document.createRange()
