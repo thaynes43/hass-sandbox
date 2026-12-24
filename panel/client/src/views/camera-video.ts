@@ -101,7 +101,7 @@ function connect(
       if (!ranges.length || video.seeking) return
       spare = Math.min(spare, ranges.end(ranges.length - 1) - video.currentTime)
       if (performance.now() - since < 30_000) return
-      if (spare > 3) video.currentTime += spare - 1
+      if (spare > 2) video.currentTime += spare - 1
       spare = Infinity
       since = performance.now()
     }, { signal })
@@ -187,8 +187,9 @@ function connect(
         if (!ranges.length) continue
         if (!started) {
           started = true
-          // HLS fragments need not start at timestamp zero.
-          video.currentTime = ranges.start(0)
+          // HLS fragments need not start at timestamp zero. A camera's first picture can be ten
+          // seconds old. The gateway says how much of the start is.
+          video.currentTime = ranges.start(0) + Number(response.headers.get('x-panel-skip'))
           void play().catch(fail)
         }
         while (ranges.end(ranges.length - 1) - video.currentTime > 8) {

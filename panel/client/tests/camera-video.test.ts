@@ -238,6 +238,18 @@ test('time lost to pauses is skipped once it lay unused for half a minute, a ful
   r.stop()
 })
 
+test('a picture that opens on an old keyframe starts near its end', async () => {
+  const r = rig()
+  r.reply.headers.set('X-Panel-Skip', '7.3')
+  r.chunks.push(bytes('avc1.64001F\nx'))
+  const stop = r.start()
+  await setImmediate()
+  r.ranges.length = 1
+  await r.update()
+  assert.equal(r.video.currentTime, 27.3)
+  stop()
+})
+
 test('every camera opens muted and tells whether it carries sound', async () => {
   for (const [codec, sound] of [['avc1.64001F,mp4a.40.2', true], ['avc1.64001F', false]] as const) {
     const r = rig()

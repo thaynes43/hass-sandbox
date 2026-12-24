@@ -2,12 +2,19 @@
 
 Home Assistant already remuxes each camera entity to HLS with fMP4 segments. This reader
 asks it for that stream over one short-lived authenticated WebSocket of its own, then
-follows the stream with plain bounded ``GET`` requests to the same origin: the master
-playlist, the media playlist, ``init.mp4`` and each complete segment. Nothing is
-transcoded and no part of the gateway's long-lived upstream connection is touched.
+follows the stream with plain bounded ``GET`` requests to the same origin: the media
+playlist, ``init.mp4`` and the media. Nothing is transcoded and no
+part of the gateway's long-lived upstream connection is touched.
+
+A segment ends on a keyframe, so it can be ten seconds long, and its first picture is that
+old when it is published. Home Assistant also publishes each second of it at once, as a
+part, and this reader takes those. Without parts it reads complete segments. The playlist
+request names what is awaited, and Home Assistant answers when it is there. That also
+holds for the very first part of a camera nobody watched, so its picture is there within
+seconds. The master playlist would wait for two segments, so nothing asks for it.
 
 Every address is built here from the configured origin, the stream path Home Assistant
-returned in its exact published shape, and a sequence number. No value a browser sends is
+returned in its exact published shape, and the numbers of a segment and its part. No value a browser sends is
 ever an origin, a path, a URL or a credential, and the long-lived token goes to the
 WebSocket alone. The caller owns authorization and passes one trusted camera entity.
 
@@ -30,7 +37,7 @@ from urllib.parse import urlsplit
 
 from websockets.asyncio.client import connect
 
-__all__ = ["MAX_SEGMENT_BYTES", "CameraVideoReader", "VideoError"]
+__all__ = ["MAX_SEGMENT_BYTES", "CameraStream", "CameraVideoReader", "VideoError"]
 
 MAX_SEGMENT_BYTES = 16 * 1024 * 1024
 _MAX_INIT_BYTES = 256 * 1024
@@ -47,6 +54,8 @@ _MAX_TARGET_SECONDS = 60
 # A playlist is reloaded no sooner than the newest segment's own duration (half the
 # target duration capped at one second when nothing was new), and never outside these bounds.
 _MIN_POLL_SECONDS = 0.5
+# How far behind the newest part a display starts. The next one is there before it is needed.
+_LEAD_SECONDS = 1.5
 _MAX_POLL_SECONDS = 10.0
 
 _WS_URL = re.compile(
@@ -59,18 +68,17 @@ _TOKEN = re.compile(r"[\x21-\x7e]{1,4096}")
 _MASTER_URL = re.compile(r"/api/hls/([0-9a-f]{32,128})/master_playlist\.m3u8")
 _HLS_PATH = re.compile(
     r"/api/hls/[0-9a-f]{32,128}/"
-    r"(?:master_playlist\.m3u8|playlist\.m3u8|init\.mp4|segment/(?:0|[1-9][0-9]{0,9})\.m4s)"
+    r"(?:init\.mp4|segment/(?:0|[1-9][0-9]{0,9})(?:\.(?:0|[1-9][0-9]{0,2}))?\.m4s"
+    r"|playlist\.m3u8(?:\?_HLS_msn=(?:0|[1-9][0-9]{0,9})&_HLS_part=(?:0|[1-9][0-9]{0,2}))?)"
 )
-_MASTER = re.compile(
-    r'#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=[0-9]{1,12},CODECS="([0-9A-Za-z.,]{1,64})"\n'
-    r"playlist\.m3u8\n?"
-)
-_AVC = re.compile(r"avc1\.[0-9A-Fa-f]{6}")
-_AAC = re.compile(r"mp4a\.40\.(?:2|5|29)")
 _TARGET = re.compile(r"#EXT-X-TARGETDURATION:([0-9]{1,2})")
 _DISCONTINUITY_SEQUENCE = re.compile(r"#EXT-X-DISCONTINUITY-SEQUENCE:(0|[1-9][0-9]{0,9})")
 _EXTINF = re.compile(r"#EXTINF:([0-9]{1,3}(?:\.[0-9]{1,6})?),[\x20-\x7e]*")
 _SEGMENT_URI = re.compile(r"\./segment/(0|[1-9][0-9]{0,9})\.m4s")
+_PART = re.compile(
+    r'#EXT-X-PART:DURATION=([0-9]{1,3}(?:\.[0-9]{1,6})?),'
+    r'URI="\./segment/(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,2})\.m4s"(?:,INDEPENDENT=YES)?'
+)
 _MAP = '#EXT-X-MAP:URI="init.mp4"'
 # Tags this reader cannot honour. Any of them ends the stream instead of being ignored.
 _REFUSED_TAGS = (
@@ -110,6 +118,16 @@ class _Playlist(NamedTuple):
     target: float
     discontinuity_sequence: int
     segments: tuple[_Segment, ...]
+    parts: dict[int, tuple[float, ...]]  # the length of each part so far, the segment still being filmed included
+
+    @property
+    def newest(self) -> int:
+        """The newest complete segment. Before the first one has ended, the number before it."""
+        return self.segments[-1].sequence if self.segments else min(self.parts) - 1
+
+    @property
+    def oldest(self) -> int:
+        return self.segments[0].sequence if self.segments else min(self.parts)
 
 
 class _Silent(logging.Logger):
@@ -139,28 +157,8 @@ def _message(frame: object) -> dict[str, Any]:
     return message
 
 
-def _codecs(master: bytes) -> tuple[str, bool]:
-    """The validated codec list of the master playlist, and whether it has audio."""
-    match = _MASTER.fullmatch(master.decode("ascii"))
-    if match is None:
-        raise _Failure
-    video: str | None = None
-    audio: str | None = None
-    for codec in match[1].split(","):
-        if video is None and _AVC.fullmatch(codec):
-            video = codec
-        elif audio is None and _AAC.fullmatch(codec):
-            audio = codec
-        else:
-            # H.265 and every other codec end here: nothing downstream can play them.
-            raise _Failure
-    if video is None:
-        raise _Failure
-    return (video if audio is None else f"{video},{audio}"), audio is not None
-
-
 def _media_playlist(body: bytes) -> _Playlist:
-    """The complete segments of a media playlist. Partial segments and hints are skipped."""
+    """The complete segments of a media playlist and the parts of the newest ones. Hints are skipped."""
     lines = body.decode("ascii").split("\n")
     if len(lines) > _MAX_PLAYLIST_LINES or lines[0].rstrip("\r") != "#EXTM3U":
         raise _Failure
@@ -169,6 +167,7 @@ def _media_playlist(body: bytes) -> _Playlist:
     discontinuity_sequence: int | None = None
     duration: float | None = None
     segments: list[_Segment] = []
+    parts: dict[int, tuple[float, ...]] = {}
     for raw in lines[1:]:
         line = raw.rstrip("\r")
         if not line:
@@ -182,6 +181,16 @@ def _media_playlist(body: bytes) -> _Playlist:
                 raise _Failure
             segments.append(_Segment(sequence, duration))
             duration = None
+        elif line.startswith("#EXT-X-PART:"):
+            match = _PART.fullmatch(line)
+            if match is None:
+                raise _Failure
+            sequence = int(match[2])
+            earlier = parts.get(sequence, ())
+            due = segments[-1].sequence + 1 if segments else next(iter(parts), sequence)
+            if int(match[3]) != len(earlier) or sequence != due:
+                raise _Failure
+            parts[sequence] = (*earlier, float(match[1]))
         elif line == _MAP:
             if mapped:
                 raise _Failure
@@ -203,9 +212,11 @@ def _media_playlist(body: bytes) -> _Playlist:
             duration = float(match[1])
         elif line.startswith(_REFUSED_TAGS):
             raise _Failure
-    if target is None or discontinuity_sequence is None or not mapped or duration is not None or not segments:
+    if target is None or discontinuity_sequence is None or not mapped or duration is not None:
         raise _Failure
-    return _Playlist(target, discontinuity_sequence, tuple(segments))
+    if not segments and not parts:
+        raise _Failure
+    return _Playlist(target, discontinuity_sequence, tuple(segments), parts)
 
 
 def _boxes(data: bytes, start: int, end: int) -> Iterator[tuple[bytes, int, int]]:
@@ -235,13 +246,42 @@ def _only(data: bytes, kind: bytes, start: int, end: int) -> tuple[int, int]:
     return found[0]
 
 
-def _check_init(data: bytes, audio: bool) -> None:
-    """Accept only ``ftyp`` + ``moov`` describing one H.264 track and the expected audio."""
+def _avc(entry: bytes) -> str:
+    """The codec of an H.264 track, from its decoder configuration."""
+    start, end = _only(entry, b"avcC", 78, len(entry))
+    if end - start < 7 or entry[start] != 1:
+        raise _Failure
+    # Home Assistant names no level above 4.1 either: not every decoder accepts more by name.
+    return f"avc1.{entry[start + 1]:02x}{entry[start + 2]:02x}{min(entry[start + 3], 41):02x}"
+
+
+def _aac(entry: bytes) -> str:
+    """The codec of an AAC track, from its elementary stream descriptor."""
+    start, end = _only(entry, b"esds", 28, len(entry))
+    body, position = entry[start:end], 4
+    # ES descriptor (its fixed fields), decoder configuration (its fixed fields), AudioSpecificConfig.
+    for tag, fixed in ((3, 3), (4, 13), (5, 0)):
+        if body[position : position + 1] != bytes([tag]):
+            raise _Failure
+        position += 1
+        while body[position : position + 1] == b"\x80":
+            position += 1
+        if tag == 4 and body[position + 1 : position + 2] != b"\x40":  # MPEG-4 audio
+            raise _Failure
+        position += 1 + fixed
+    kind = body[position] >> 3 if position < len(body) else 0
+    if kind not in (2, 5, 29):
+        raise _Failure
+    return f"mp4a.40.{kind}"
+
+
+def _init_codecs(data: bytes) -> str:
+    """The codec list of ``ftyp`` + ``moov`` with one H.264 track and at most one AAC track. Nothing else is accepted."""
     top = list(_boxes(data, 0, len(data)))
     if not top or top[0][0] != b"ftyp" or any(kind not in _INIT_BOXES for kind, _, _ in top):
         raise _Failure
     moov = _only(data, b"moov", 0, len(data))
-    entries: list[bytes] = []
+    codecs: dict[bytes, str] = {}
     for kind, start, end in _boxes(data, *moov):
         if kind != b"trak":
             continue
@@ -249,12 +289,17 @@ def _check_init(data: bytes, audio: bool) -> None:
             start, end = _only(data, step, start, end)
         if end - start < 8:
             raise _Failure
-        described = [name for name, _, _ in _boxes(data, start + 8, end)]
+        described = list(_boxes(data, start + 8, end))
         if len(described) != 1 or int.from_bytes(data[start + 4 : start + 8], "big") != 1:
             raise _Failure
-        entries.extend(described)
-    if sorted(entries) != ([b"avc1", b"mp4a"] if audio else [b"avc1"]):
+        name, start, end = described[0]
+        # H.265 and every other codec end here: nothing downstream can play them.
+        if name in codecs or name not in (b"avc1", b"mp4a"):
+            raise _Failure
+        codecs[name] = (_avc if name == b"avc1" else _aac)(data[start:end])
+    if b"avc1" not in codecs:
         raise _Failure
+    return ",".join(codecs[name] for name in sorted(codecs))
 
 
 def _check_media(data: bytes) -> None:
@@ -335,18 +380,37 @@ async def _read_body(reader: asyncio.StreamReader, content_type: bytes, limit: i
     return body
 
 
+class CameraStream:
+    """One running stream. ``skip`` holds once the init segment is out: how much old video opens it, in seconds."""
+
+    items: AsyncGenerator[bytes, None]
+    skip = 0.0
+
+    def __aiter__(self) -> CameraStream:
+        return self
+
+    async def __anext__(self) -> bytes:
+        return await anext(self.items)
+
+    async def aclose(self) -> None:
+        await self.items.aclose()
+
+
 class CameraVideoReader:
-    """Yield one camera's codec line, init segment and live media segments, in order.
+    """Yield one camera's codec line, init segment and live media, in order.
 
     ``ha_url`` is the gateway's Home Assistant WebSocket URL (``ws://`` or ``wss://`` with
     the path ``/api/websocket``); ``token`` is its credential. Both stay in this process.
     Construction and :meth:`stream` raise only :class:`VideoError`.
 
-    Bounds: each request has ``timeout`` seconds, the start (WebSocket and master playlist,
-    which waits for the first two segments) ``start_timeout``. A stream with no new segment
+    Bounds: each request has ``timeout`` seconds, the start (WebSocket and first playlist,
+    which waits for the camera) ``start_timeout``. A stream with no new segment
     for ``stall_timeout`` seconds ends, and so does one with a segment over
-    ``max_segment_bytes``. One whole segment is held in memory at a time, however long the
-    stream runs. It has no age limit: its caller stops reading when nobody watches.
+    ``max_segment_bytes``. At most one whole segment is held in memory at a time, however long
+    the stream runs. It has no age limit: its caller stops reading when nobody watches.
+
+    The first piece opens on a keyframe, which can be ten seconds old. The ``skip`` of the
+    stream says how many of them a display should not show.
     """
 
     def __init__(
@@ -404,13 +468,18 @@ class CameraVideoReader:
         secure = url.scheme.lower() == "wss"
         return host, port or (443 if secure else 80), url.netloc, secure
 
-    async def stream(self, entity: str) -> AsyncGenerator[bytes, None]:
-        """Yield the LF-terminated codec list, then ``init.mp4``, then each whole segment.
+    def stream(self, entity: str) -> CameraStream:
+        stream = CameraStream()
+        stream.items = self._items(entity, stream)
+        return stream
+
+    async def _items(self, entity: str, stream: CameraStream) -> AsyncGenerator[bytes, None]:
+        """Yield the LF-terminated codec list, then ``init.mp4``, then each piece of media.
 
         It never ends normally: it runs until the caller closes or cancels it, or raises
         :class:`VideoError`. Closing or cancelling releases every connection at once.
         """
-        inner = self._segments(entity)
+        inner = self._segments(entity, stream)
         try:
             while True:
                 try:
@@ -423,81 +492,88 @@ class CameraVideoReader:
         # Raised outside the handler so no cause, context or upstream detail is attached.
         raise VideoError
 
-    async def _segments(self, entity: str) -> AsyncGenerator[bytes, None]:
+    async def _segments(self, entity: str, stream: CameraStream) -> AsyncGenerator[bytes, None]:
         if not isinstance(entity, str) or not _CAMERA_ID.fullmatch(entity):
             raise _Failure
         loop = asyncio.get_running_loop()
         base = f"/api/hls/{await self._start(entity)}"
-        codecs, audio = await self._master_codecs(base)
-        yield f"{codecs}\n".encode("ascii")
-
-        playlist = await self._playlist(base)
+        async with asyncio.timeout(self._start_timeout):
+            # Without parts the second request waits for the first two segments.
+            playlist = await self._awaited(base, 0, 0, self._start_timeout) or await self._playlist(base, "", self._start_timeout)
         discontinuity_sequence = playlist.discontinuity_sequence
         if discontinuity_sequence:
             async with asyncio.timeout(self._start_timeout):
                 playlist = await self._playlist_with_current_init(base, playlist)
-                if await self._master_codecs(base) != (codecs, audio):
-                    raise _Failure
         init = await self._get(f"{base}/init.mp4", _INIT_TYPE, _MAX_INIT_BYTES, self._timeout)
-        _check_init(init, audio)
+        yield f"{_init_codecs(init)}\n".encode("ascii")
+        # Start with the newest segment that has something to show: it opens on a keyframe.
+        # Without parts its beginning is what the display shows until the next one has ended.
+        following, part = playlist.newest, 0
+        if playlist.parts:
+            following += bool(playlist.parts.get(following + 1))
+            stream.skip = max(sum(playlist.parts.get(following, ())) - _LEAD_SECONDS, 0.0)
         yield init
 
-        # Start at the live edge: the newest complete segment, which opens on a keyframe.
         # If init advanced again while we fetched it, this segment was evicted and its GET fails.
-        following = playlist.segments[-1].sequence
         progressed = loaded = loop.time()
         while True:
-            if playlist.discontinuity_sequence != discontinuity_sequence or playlist.segments[-1].sequence < following - 1:
+            newest = playlist.newest
+            if playlist.discontinuity_sequence != discontinuity_sequence or not playlist.oldest <= following <= newest + 1:
                 raise _Failure
             # A keyframe can arrive slightly after the advertised duration.
             # If nothing has landed yet, keep the extra delay below tile expiry.
             pause = min(playlist.target / 2, 1.0)
-            for segment in playlist.segments:
-                if segment.sequence < following:
-                    continue
-                if segment.sequence != following:
+            while following <= newest or len(playlist.parts.get(following, ())) > part:
+                complete = following <= newest
+                if complete and not part:
+                    names, pause = [str(following)], playlist.segments[-1].duration
+                elif (count := len(playlist.parts.get(following, ()))) >= part:
+                    names, part = [f"{following}.{number}" for number in range(part, count)], count
+                else:
                     raise _Failure
-                data = await self._get(
-                    f"{base}/segment/{segment.sequence}.m4s", _SEGMENT_TYPE, self._max_segment_bytes, self._timeout
-                )
-                _check_media(data)
-                yield data
-                following += 1
-                pause = segment.duration
+                for name in names:
+                    data = await self._get(f"{base}/segment/{name}.m4s", _SEGMENT_TYPE, self._max_segment_bytes, self._timeout)
+                    if data or "." not in name:  # only the last part of a segment can be empty
+                        _check_media(data)
+                        yield data
+                if complete:
+                    following, part = following + 1, 0
                 progressed = loop.time()
-            now = loop.time()
-            if now - progressed > self._stall_timeout:
+            if loop.time() - progressed > self._stall_timeout:
                 raise _Failure
-            pause = min(max(pause, _MIN_POLL_SECONDS), _MAX_POLL_SECONDS)
-            await self._sleep(max(loaded + pause - now, 0.0))
-            playlist = await self._playlist(base)
-            loaded = loop.time()
+            later = await self._awaited(base, following, part) if playlist.parts else None
+            if later is None:
+                pause = min(max(pause, _MIN_POLL_SECONDS), _MAX_POLL_SECONDS)
+                await self._sleep(max(loaded + pause - loop.time(), 0.0))
+                later = await self._playlist(base)
+            playlist, loaded = later, loop.time()
+
+    async def _awaited(self, base: str, sequence: int, part: int, timeout: float | None = None) -> _Playlist | None:
+        """The playlist as soon as it lists this part of this segment. None when the camera is late."""
+        try:
+            playlist = await self._playlist(base, f"?_HLS_msn={sequence}&_HLS_part={part}", timeout)
+        except (_Failure, TimeoutError):
+            return None
+        there = playlist.newest >= sequence or len(playlist.parts.get(sequence, ())) > part
+        return playlist if there else None
 
     async def _playlist_with_current_init(self, base: str, playlist: _Playlist) -> _Playlist:
         # The playlist can drop its restart marker while the oldest entry in the larger
         # deque still contains the previous init. Observe enough complete segments in
         # this generation to prove that every older entry has been evicted.
-        last_needed = playlist.segments[0].sequence + _HA_RETAINED_SEGMENTS - 1
-        while (last := playlist.segments[-1]).sequence < last_needed:
-            pause = min(max(last.duration, _MIN_POLL_SECONDS), _MAX_POLL_SECONDS)
-            await self._sleep(pause)
+        last_needed = playlist.oldest + _HA_RETAINED_SEGMENTS - 1
+        while (last := playlist.newest) < last_needed:
+            duration = playlist.segments[-1].duration if playlist.segments else playlist.target
+            await self._sleep(min(max(duration, _MIN_POLL_SECONDS), _MAX_POLL_SECONDS))
             updated = await self._playlist(base)
-            if (
-                updated.discontinuity_sequence != playlist.discontinuity_sequence
-                or updated.segments[-1].sequence < last.sequence
-            ):
+            if updated.discontinuity_sequence != playlist.discontinuity_sequence or updated.newest < last:
                 raise _Failure
             playlist = updated
         return playlist
 
-    async def _master_codecs(self, base: str) -> tuple[str, bool]:
-        return _codecs(
-            await self._get(f"{base}/master_playlist.m3u8", _PLAYLIST_TYPE, _MAX_PLAYLIST_BYTES, self._start_timeout)
-        )
-
-    async def _playlist(self, base: str) -> _Playlist:
+    async def _playlist(self, base: str, awaited: str = "", timeout: float | None = None) -> _Playlist:
         return _media_playlist(
-            await self._get(f"{base}/playlist.m3u8", _PLAYLIST_TYPE, _MAX_PLAYLIST_BYTES, self._timeout)
+            await self._get(f"{base}/playlist.m3u8{awaited}", _PLAYLIST_TYPE, _MAX_PLAYLIST_BYTES, timeout or self._timeout)
         )
 
     async def _start(self, entity: str) -> str:
@@ -542,7 +618,7 @@ class CameraVideoReader:
         """One unauthenticated same-origin ``GET`` of a path this module built itself."""
         if not _HLS_PATH.fullmatch(path):
             raise _Failure
-        # The stream path is the capability. No token, cookie or query is ever sent.
+        # The stream path is the capability. No token or cookie is ever sent.
         request = (
             f"GET {path} HTTP/1.1\r\nHost: {self._authority}\r\n"
             f"Accept: {content_type.decode('ascii')}\r\nAccept-Encoding: identity\r\n"

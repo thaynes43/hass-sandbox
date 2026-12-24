@@ -240,6 +240,34 @@ async def test_stream_relays_reader_output_unchanged_and_in_order(auth: Auth, ca
 
 
 @async_test
+async def test_old_seconds_at_the_start_are_named_before_the_picture(auth: Auth) -> None:
+    for skip, header in ((7.32, ["7.3"]), (0.0, [])):
+        reader = Reader()
+
+        class Stream:
+            def __init__(self, items: AsyncIterator[bytes]) -> None:
+                self.items, self.aclose = items, items.aclose  # type: ignore[attr-defined]
+                self.skip = 0.0
+
+            def __aiter__(self) -> AsyncIterator[bytes]:
+                return self
+
+            async def __anext__(self, skip: float = skip) -> bytes:
+                item = await anext(self.items)
+                self.skip = skip if item == INIT else self.skip  # known only then
+                return item
+
+        class Source:
+            def stream(self, entity: str, reader: Reader = reader) -> AsyncIterator[bytes]:
+                return Stream(reader.stream(entity))
+
+        app = app_with(Source())  # type: ignore[arg-type]
+        reader.feed(LINE, INIT, SEG1, END)
+        call = await Call(app, headers()).finish()
+        assert (call.header("x-panel-skip"), call.body) == (header, LINE + INIT + SEG1) and reader.closed == 1
+
+
+@async_test
 async def test_async_authorizer_is_awaited(auth: Auth, monkeypatch: pytest.MonkeyPatch) -> None:
     async def authorize(request: Any, gw: Any, views: Any, key: str) -> Any:
         return auth.grant

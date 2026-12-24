@@ -6,6 +6,7 @@ import asyncio
 import gzip
 import json
 import logging
+import re
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Any
@@ -26,6 +27,7 @@ STREAM = "ab" * 32
 BASE = f"/api/hls/{STREAM}"
 PLAYLIST_TYPE = "application/vnd.apple.mpegurl"
 CODEC_LINE = b"avc1.640028,mp4a.40.2\n"
+COLD = "_HLS_msn=0&_HLS_part=0"  # the very first request: the first part of a camera that was asleep
 DRAIN_SECONDS = 10  # no test may wait on a stream longer than this
 
 
@@ -33,16 +35,30 @@ def _box(kind: bytes, body: bytes = b"") -> bytes:
     return (8 + len(body)).to_bytes(4, "big") + kind + body
 
 
+def _avc(described: bytes = b"\x01\x64\x00\x28\xff\xe1\x00") -> bytes:
+    return _box(b"avc1", bytes(78) + _box(b"avcC", described) + _box(b"pasp", bytes(8)))
+
+
+def _aac(described: bytes = b"\x03\x80\x80\x80\x22\x00\x02\x00\x04\x80\x80\x80\x14\x40" + bytes(12) + b"\x05\x80\x80\x80\x02\x11\x90") -> bytes:
+    return _box(b"mp4a", bytes(28) + _box(b"esds", bytes(4) + described))
+
+
 def _init(*entries: bytes) -> bytes:
+    """An init segment. A bare name stands for a track of that codec, as ffmpeg describes it."""
     tracks = b""
     for entry in entries:
-        table = _box(b"stsd", bytes(4) + (1).to_bytes(4, "big") + _box(entry, b"synthetic"))
+        described = {b"avc1": _avc(), b"mp4a": _aac()}.get(entry) or (_box(entry, b"synthetic") if len(entry) == 4 else entry)
+        table = _box(b"stsd", bytes(4) + (1).to_bytes(4, "big") + described)
         tracks += _box(b"trak", _box(b"tkhd") + _box(b"mdia", _box(b"minf", _box(b"stbl", table))))
     return _box(b"ftyp", b"isom") + _box(b"moov", _box(b"mvhd") + tracks)
 
 
 def _media(sequence: int) -> bytes:
     return _box(b"moof", b"synthetic") + _box(b"mdat", b"synthetic-%d" % sequence)
+
+
+def _piece(sequence: int, part: int) -> bytes:
+    return _box(b"moof", b"synthetic") + _box(b"mdat", b"synthetic-%d.%d" % (sequence, part))
 
 
 def _http(body: bytes, content_type: str, *headers: tuple[str, str], status: int = 200, length: bool = True) -> Response:
@@ -65,12 +81,22 @@ def _playlist(*sequences: int, extra: str = "", duration: str = "2.000", discont
     return head + rows + extra
 
 
+def _filmed(made: int, *, each: int = 3) -> str:
+    """A playlist with low-latency parts, as Home Assistant writes it after this many parts from segment 7 on."""
+    full, rest = divmod(made, each)
+    lines = _playlist(*range(7, 7 + full)).split("#EXT-X-PROGRAM")
+    parts = [[f'#EXT-X-PART:DURATION=0.900,URI="./segment/{7 + n}.{k}.m4s"{",INDEPENDENT=YES" if not k else ""}\n'
+              for k in range(each if n < full else rest)] for n in range(full + 1)]
+    text = lines[0] + "".join("".join(parts[n]) + "#EXT-X-PROGRAM" + lines[n + 1] for n in range(full)) + "".join(parts[full])
+    text = text.replace("#EXT-X-MEDIA", "#EXT-X-PART-INF:PART-TARGET=1.000\n#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES,PART-HOLD-BACK=2.000\n#EXT-X-MEDIA")
+    return text + f'#EXT-X-PRELOAD-HINT:TYPE=PART,URI="./segment/{7 + full}.{rest}.m4s"\n'
+
+
 class FakeHA:
     """One loopback port speaking the camera/stream command and the HLS paths it returns."""
 
     def __init__(self) -> None:
         self.url = ""
-        self.codecs = "avc1.640028,mp4a.40.2"
         self.init = _init(b"avc1", b"mp4a")
         self.first = 7
         self.playlist: Callable[[int], str] = lambda n: _playlist(*range(self.first + n, self.first + n + 3))
@@ -91,6 +117,13 @@ class FakeHA:
         self.sockets = 0
         self.closed = 0
         self.playlists = 0
+        self.awaited: list[str] = []
+        self.made = 0  # parts, once a test films any
+        self.late: set[str] = set()  # what Home Assistant gives up waiting for
+
+    def film(self, made: int) -> None:
+        self.made = made
+        self.playlist = lambda n: _filmed(self.made)
 
     def paths(self, suffix: str = "") -> list[str]:
         return [path for path, _ in self.requests if path.endswith(suffix)]
@@ -102,20 +135,29 @@ class FakeHA:
                 return _http(b"", "text/plain", ("Location", self.redirect_ws), status=302)
             return None
         self.requests.append((path, {name.lower(): value for name, value in request.headers.raw_items()}))
-        name = path.removeprefix(f"{BASE}/")
+        name, _, query = path.removeprefix(f"{BASE}/").partition("?")
+        if query:
+            self.awaited.append(query)
+            sequence, _, part = query.removeprefix("_HLS_msn=").partition("&_HLS_part=")
+            if query in self.late:
+                self.late.remove(query)
+                return _http(b"", "text/plain", status=404)
+            # The answer waits for this part, or for the end of the segment when none is named.
+            self.made = max(self.made, (int(sequence) - 7) * 3 + (int(part) + 1 if part else 3))
         if name in self.hang:
             await self.release.wait()
         if name in self.override:
             return self.override[name]()
-        if name == "master_playlist.m3u8":
-            text = f'#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=123456,CODECS="{self.codecs}"\nplaylist.m3u8\n'
-        elif name == "playlist.m3u8":
+        if name == "playlist.m3u8":
             text = self.playlist(self.playlists)
             self.playlists += 1
         elif name == "init.mp4":
             return _http(self.init, "video/mp4")
         elif name.startswith("segment/") and name.endswith(".m4s") and name[8:-4].isdigit():
             return _http(_media(int(name[8:-4])), "video/iso.segment")
+        elif re.fullmatch(r"segment/\d+\.\d+\.m4s", name):
+            sequence, part = name[8:-4].split(".")
+            return _http(_piece(int(sequence), int(part)), "video/iso.segment")
         else:
             return _http(b"", "text/plain", status=404)
         # Home Assistant forces gzip on its playlists whatever the request accepts.
@@ -199,27 +241,102 @@ async def test_yields_codec_line_then_init_then_whole_segments_in_order() -> Non
         await asyncio.sleep(0.05)
         assert (fake.sockets, fake.closed) == (1, 1)  # one short-lived socket, already gone
         assert fake.paths()[:4] == [
-            f"{BASE}/master_playlist.m3u8", f"{BASE}/playlist.m3u8", f"{BASE}/init.mp4", f"{BASE}/segment/9.m4s",
+            f"{BASE}/playlist.m3u8?{COLD}", f"{BASE}/init.mp4", f"{BASE}/segment/9.m4s", f"{BASE}/playlist.m3u8",
         ]
         for path, headers in fake.requests:
-            assert camera_video._HLS_PATH.fullmatch(path) and "?" not in path
+            assert camera_video._HLS_PATH.fullmatch(path)
             assert set(headers) == {"host", "accept", "accept-encoding", "connection"}
             assert SYNTHETIC_HA_TOKEN not in json.dumps([path, headers])
 
 
 @async_test
-async def test_audio_free_stream_and_low_latency_parts_are_handled() -> None:
+async def test_audio_free_stream() -> None:
     async with _ha() as fake:
-        fake.codecs = "avc1.4d401f"
-        fake.init = _init(b"avc1")
-        parts = (
-            '#EXT-X-PART:DURATION=0.500,URI="./segment/10.0.m4s",INDEPENDENT=YES\n'
-            '#EXT-X-PRELOAD-HINT:TYPE=PART,URI="./segment/10.1.m4s"\n'
-        )
-        fake.playlist = lambda n: _playlist(7 + n, 8 + n, 9 + n, extra=parts)
+        fake.init = _init(_avc(b"\x01\x4d\x40\x1f\xff\xe1\x00"))
         reader, _ = _reader(fake)
         assert await _take(reader, 4) == [b"avc1.4d401f\n", fake.init, _media(9), _media(10)]
-        assert not [path for path in fake.paths(".m4s") if path.count(".") > 1]  # no part was requested
+        assert fake.awaited == [COLD]  # a source without parts is not asked to wait after that
+
+
+@async_test
+async def test_a_camera_that_was_asleep_is_shown_from_its_first_part() -> None:
+    async with _ha() as fake:
+        fake.playlist = lambda n: _filmed(1 + n)  # nothing is complete yet
+        reader, pauses = _reader(fake)
+        assert (await _take(reader, 7))[2:] == [_piece(7, 0), _piece(7, 1), _piece(7, 2), _piece(8, 0), _piece(8, 1)]
+        assert fake.awaited == [COLD, *(f"_HLS_msn={n}&_HLS_part={k}" for n, k in ((7, 1), (7, 2), (8, 0), (8, 1)))] and not pauses
+
+
+@async_test
+async def test_without_parts_the_first_two_segments_are_awaited() -> None:
+    async with _ha() as fake:
+        fake.late.add(COLD)
+        reader, _ = _reader(fake)
+        assert await _take(reader, 3) == [CODEC_LINE, fake.init, _media(9)]
+        assert fake.paths("/playlist.m3u8") == [f"{BASE}/playlist.m3u8"]
+    async with _ha() as fake:  # what is there says nothing until a first segment has ended
+        fake.playlist = lambda n: _playlist() if n == 0 else _playlist(7, 8)
+        reader, _ = _reader(fake)
+        assert await _take(reader, 3) == [CODEC_LINE, fake.init, _media(8)]
+
+
+@async_test
+async def test_a_camera_is_read_by_parts_from_the_segment_that_is_being_filmed() -> None:
+    async with _ha() as fake:
+        fake.film(11)  # segments 7 to 9 are complete, and 10 has two parts
+        reader, pauses = _reader(fake)
+        assert (await _take(reader, 9))[2:] == [
+            _piece(10, 0), _piece(10, 1), _piece(10, 2), _piece(11, 0), _piece(11, 1), _piece(11, 2), _piece(12, 0),
+        ]
+        # The two parts of 10 hold 1.8 s. A display starts 1.5 s before their end.
+        stream = reader.stream(CAMERA)
+        fake.film(11)
+        assert [await anext(stream), await anext(stream)] == [CODEC_LINE, fake.init] and round(stream.skip, 3) == 0.3
+        await stream.aclose()
+        fake.awaited = fake.awaited[1:6]
+        # Each part is asked for once, by its number, and Home Assistant answers when it is there.
+        assert fake.awaited == [f"_HLS_msn={n}&_HLS_part={k}" for n, k in ((10, 2), (11, 0), (11, 1), (11, 2), (12, 0))]
+        assert not pauses
+        for path, headers in fake.requests:
+            assert camera_video._HLS_PATH.fullmatch(path) and SYNTHETIC_HA_TOKEN not in json.dumps([path, headers])
+
+
+@async_test
+async def test_a_segment_that_has_just_ended_is_the_first_one_until_the_next_has_a_part() -> None:
+    async with _ha() as fake:
+        fake.film(9)
+        reader, _ = _reader(fake)
+        assert (await _take(reader, 5))[2:] == [_media(9), _piece(10, 0), _piece(10, 1)]
+
+
+@async_test
+async def test_a_late_part_is_looked_for_again_and_nothing_is_lost_or_sent_twice() -> None:
+    async with _ha() as fake:
+        fake.film(10)
+        fake.late = {"_HLS_msn=10&_HLS_part=1", "_HLS_msn=11&_HLS_part=0"}
+        reader, pauses = _reader(fake)
+        assert (await _take(reader, 7))[2:] == [_piece(10, 0), _piece(10, 1), _piece(10, 2), _piece(11, 0), _piece(11, 1)]
+        assert len(pauses) == 2 and all(pause <= 1 for pause in pauses)
+
+
+@async_test
+async def test_an_answer_without_news_does_not_make_the_reader_spin() -> None:
+    async with _ha() as fake:
+        fake.playlist = lambda n: _filmed(11)
+        reader, pauses = _reader(fake, stall_timeout=0.05)
+        assert await _fails(reader) == [CODEC_LINE, fake.init, _piece(10, 0), _piece(10, 1)]
+        assert 2 <= len(pauses) < 40 and len(fake.awaited) == len(pauses) + 1
+
+
+@async_test
+async def test_an_empty_last_part_is_skipped_and_an_invalid_one_ends_the_stream() -> None:
+    for body, after in ((b"", [_piece(11, 0)]), (b"synthetic", [])):
+        async with _ha() as fake:
+            fake.film(11)
+            fake.override["segment/10.2.m4s"] = lambda body=body: _http(body, "video/iso.segment")  # type: ignore[misc]
+            fake.override["segment/11.1.m4s"] = lambda: _http(b"", "text/plain", status=404)
+            reader, _ = _reader(fake)
+            assert (await _fails(reader))[2:] == [_piece(10, 0), _piece(10, 1), *after]
 
 
 @async_test
@@ -232,7 +349,7 @@ async def test_reloads_no_faster_than_the_source_produces_segments() -> None:
         # After a new segment: its own 2 s duration. After an unchanged reload: half the target.
         assert len(pauses) == 3 and 1.5 < pauses[0] <= 2.0
         assert all(0.5 < pause <= 1.0 for pause in pauses[1:])
-        assert len(fake.paths("/playlist.m3u8")) == 4 and len(fake.paths(".m4s")) == 2
+        assert fake.playlists == 4 and len(fake.paths(".m4s")) == 2
 
 
 @async_test
@@ -246,34 +363,33 @@ async def test_pause_is_clamped_for_tiny_and_huge_segment_durations() -> None:
 
 
 @pytest.mark.parametrize(
-    "codecs",
-    ["hvc1.1.6.L120.90", "hev1.1.6.L93.B0,mp4a.40.2", "avc1.640028,hvc1.1.6.L120.90", "mp4a.40.2", "avc1.6400", "avc3.640028",
-     "avc1.640028,avc1.640028", "avc1.640028,mp4a.40.34", "avc1.640028,Opus", "av01.0.04M.08", ""],
-)
-@async_test
-async def test_unsupported_codecs_fail_closed_before_any_output(codecs: str) -> None:
-    async with _ha() as fake:
-        fake.codecs = codecs
-        reader, _ = _reader(fake)
-        assert await _fails(reader) == []
-        assert fake.paths() == [f"{BASE}/master_playlist.m3u8"]
-
-
-@pytest.mark.parametrize(
     "init",
     [
-        _init(b"hvc1", b"mp4a"), _init(b"hev1"), _init(b"avc1"), _init(b"avc1", b"avc1", b"mp4a"), _init(b"mp4a"),
-        _init(b"avc1", b"mp4a", b"Opus"), _box(b"moov", b""), _init(b"avc1", b"mp4a")[:-3], _init(b"avc1", b"mp4a") + b"x",
-        _init(b"avc1", b"mp4a") + _media(1), _box(b"ftyp") + _box(b"moov", _box(b"trak", _box(b"mdia"))), b"",
+        _init(b"hvc1", b"mp4a"), _init(b"hev1"), _init(b"avc3"), _init(b"av01"), _init(b"avc1", b"avc1", b"mp4a"), _init(b"mp4a"),
+        _init(b"avc1", b"hvc1"), _init(b"avc1", b"mp4a", b"Opus"), _init(b"avc1", b"mp4a", b"mp4a"), _init(), b"",
+        _box(b"moov", b""), _init(b"avc1", b"mp4a")[:-3], _init(b"avc1", b"mp4a") + b"x", _init(b"avc1", b"mp4a") + _media(1),
+        _box(b"ftyp") + _box(b"moov", _box(b"trak", _box(b"mdia"))),
+        _init(_box(b"avc1", b"synthetic")), _init(_box(b"avc1", bytes(78))), _init(_avc(b"\x02\x64\x00\x28\xff\xe1\x00")), _init(_avc(b"\x01\x64")),
+        _init(b"avc1", _box(b"mp4a", b"synthetic")), _init(b"avc1", _aac(b"")), _init(b"avc1", _aac(b"\x03" + b"\x80" * 99)),
+        _init(b"avc1", _aac(b"\x03\x19\x00\x02\x00\x04\x11\x6b" + bytes(12) + b"\x05\x02\x11\x90")),  # MPEG-1 audio
+        _init(b"avc1", _aac(b"\x03\x19\x00\x02\x00\x04\x11\x40" + bytes(12) + b"\x05\x02\xf9\x90")),  # another kind of MPEG-4 audio
+        _init(b"avc1", _aac(b"\x03\x19\x00\x02\x00\x04\x11\x40" + bytes(12) + b"\x05")),
     ],
 )
 @async_test
-async def test_init_segment_must_describe_h264_and_the_announced_audio(init: bytes) -> None:
+async def test_init_segment_must_describe_h264_and_nothing_but_aac_beside_it(init: bytes) -> None:
     async with _ha() as fake:
         fake.init = init
         reader, _ = _reader(fake)
-        assert await _fails(reader) == [CODEC_LINE]
-        assert not fake.paths(".m4s")
+        assert await _fails(reader) == []
+        assert fake.paths(".mp4") and not fake.paths(".m4s")
+
+
+def test_codecs_are_named_as_home_assistant_names_them() -> None:
+    assert camera_video._init_codecs(_init(b"mp4a", b"avc1")) == "avc1.640028,mp4a.40.2"
+    assert camera_video._init_codecs(_init(_avc(b"\x01\x64\x00\x33\xff\xe1\x00"))) == "avc1.640029"  # never above level 4.1
+    short = b"\x03\x19\x00\x02\x00\x04\x11\x40" + bytes(12) + b"\x05\x02\x2b\x90"  # lengths in one byte, HE-AAC
+    assert camera_video._init_codecs(_init(b"avc1", _aac(short))) == "avc1.640028,mp4a.40.5"
 
 
 @pytest.mark.parametrize(
@@ -374,8 +490,6 @@ async def test_redirects_are_never_followed() -> None:
         ("playlist.m3u8", lambda: _http(gzip.compress(b"#EXTM3U\n" + b"#" * 200_000), PLAYLIST_TYPE, ("Content-Encoding", "gzip"))),
         ("playlist.m3u8", lambda: _http(_playlist(7, 8, 9).encode(), PLAYLIST_TYPE, ("Content-Encoding", "br"))),
         ("playlist.m3u8", lambda: _http("#EXTM3U\n#café\n".encode(), PLAYLIST_TYPE)),
-        ("master_playlist.m3u8", lambda: _http(b"", PLAYLIST_TYPE)),
-        ("master_playlist.m3u8", lambda: _http(b'#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,CODECS="avc1.640028"\nhttp://other.invalid/playlist.m3u8\n', PLAYLIST_TYPE)),
     ],
 )
 @async_test
@@ -384,9 +498,7 @@ async def test_bad_upstream_content_fails_closed(name: str, response: Callable[[
         fake.override[name] = response
         reader, _ = _reader(fake)
         items = await _fails(reader)
-        assert items == [[], [CODEC_LINE], [CODEC_LINE], [CODEC_LINE, fake.init]][
-            ["master_playlist.m3u8", "playlist.m3u8", "init.mp4", "segment/9.m4s"].index(name)
-        ]
+        assert items == ([CODEC_LINE, fake.init] if name == "segment/9.m4s" else [])
 
 
 @async_test
@@ -445,6 +557,12 @@ async def test_plain_chunked_and_unframed_bodies_are_read_within_the_limit() -> 
         _playlist(7, 8, 9, extra="#EXT-X-ENDLIST\n"),
         _playlist(7, 8, 9).replace("#EXTINF:2.000,\n./segment/9", "#EXT-X-BYTERANGE:10@0\n#EXTINF:2.000,\n./segment/9"),
         _playlist(*range(1, 40)),
+        _filmed(11).replace("./segment/10.1.m4s", "http://other.invalid/segment/10.1.m4s"),
+        _filmed(11).replace("./segment/10.1.m4s", "./segment/../10.1.m4s"),
+        _filmed(11).replace("./segment/10.0.m4s", "./segment/10.4.m4s"),
+        _filmed(11).replace("./segment/10.", "./segment/12."),
+        _filmed(2).replace("./segment/7.1", "./segment/8.0"),
+        _filmed(11).replace('10.0.m4s",INDEPENDENT=YES', '10.0.m4s",BYTERANGE="10@0"'),
         _playlist(7, 8, 9) + "#synthetic\n" * 600,
     ],
 )
@@ -453,9 +571,9 @@ async def test_media_playlist_is_parsed_strictly(text: str) -> None:
     async with _ha() as fake:
         fake.playlist = lambda n: text
         reader, _ = _reader(fake)
-        assert await _fails(reader) == [CODEC_LINE]
+        assert await _fails(reader) == []
         # Nothing a playlist names is ever requested: only the fixed paths were asked for.
-        assert fake.paths() == [f"{BASE}/master_playlist.m3u8", f"{BASE}/playlist.m3u8"]
+        assert fake.paths() == [f"{BASE}/playlist.m3u8?{COLD}", f"{BASE}/playlist.m3u8"]
 
 
 @pytest.mark.parametrize(
@@ -485,7 +603,6 @@ async def test_join_after_restart_waits_for_old_init_to_leave_ha_buffer() -> Non
         reader, pauses = _reader(fake)
         assert await _take(reader, 3) == [CODEC_LINE, fake.init, _media(11)]
         assert pauses == [2.0, 2.0]
-        assert len(fake.paths("/master_playlist.m3u8")) == 2
         assert fake.paths("/init.mp4") == [f"{BASE}/init.mp4"]
 
 
@@ -494,21 +611,8 @@ async def test_join_after_restart_refuses_another_restart_before_reading_init() 
     async with _ha() as fake:
         fake.playlist = lambda n: _playlist(7 + n, 8 + n, 9 + n, discontinuity_sequence=1 + n)
         reader, _ = _reader(fake)
-        assert await _fails(reader) == [CODEC_LINE]
+        assert await _fails(reader) == []
         assert fake.playlists == 2 and not fake.paths("/init.mp4")
-
-
-@async_test
-async def test_join_after_restart_refuses_a_changed_codec_before_reading_init() -> None:
-    async with _ha() as fake:
-        def playlist(n: int) -> str:
-            fake.codecs = "avc1.640029,mp4a.40.2"
-            return _playlist(7 + n, 8 + n, 9 + n, discontinuity_sequence=1)
-
-        fake.playlist = playlist
-        reader, _ = _reader(fake)
-        assert await _fails(reader) == [CODEC_LINE]
-        assert fake.playlists == 3 and not fake.paths("/init.mp4")
 
 
 @async_test
@@ -516,7 +620,7 @@ async def test_join_after_restart_times_out_if_old_init_cannot_be_excluded() -> 
     async with _ha() as fake:
         fake.playlist = lambda n: _playlist(7, 8, 9, discontinuity_sequence=1)
         reader, _ = _reader(fake, start_timeout=0.15)
-        assert await _fails(reader) == [CODEC_LINE]
+        assert await _fails(reader) == []
         assert fake.playlists >= 1 and not fake.paths("/init.mp4")
 
 
@@ -529,7 +633,7 @@ async def test_stalled_source_is_bounded() -> None:
         assert 2 <= len(pauses) < 40
 
 
-@pytest.mark.parametrize("name", ["master_playlist.m3u8", "playlist.m3u8", "init.mp4", "segment/9.m4s"])
+@pytest.mark.parametrize("name", ["playlist.m3u8", "init.mp4", "segment/9.m4s"])
 @async_test
 async def test_hung_request_times_out(name: str) -> None:
     async with _ha() as fake:
@@ -554,7 +658,7 @@ async def test_cancel_and_close_release_every_connection(name: str, monkeypatch:
         fake.hang.add(name)
         reader, _ = _reader(fake)
         task = asyncio.create_task(_take(reader, 9))
-        while not fake.paths(name):
+        while not any(name in path for path in fake.paths()):
             await asyncio.sleep(0.005)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
