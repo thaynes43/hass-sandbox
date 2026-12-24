@@ -293,6 +293,7 @@ export function toggleArrange(): void {
 
 /** Closes whatever lies over the view: the detail sheet, the picker and Arrange. A closed layer is left alone. */
 export function dismissLayers(): void {
+  sheet = null
   editingRoom.set(false)
   if (detail.get() !== null) detail.set(null)
   closeTheme()
