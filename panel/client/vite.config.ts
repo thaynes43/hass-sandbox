@@ -10,6 +10,7 @@ import { iconSprite } from './icon-sprite.ts'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
 const deepStateFlag = '__PANEL_SVELTE_DEEP_STATE__'
+const eventNames = '__PANEL_SVELTE_EVENTS__'
 const sveltePackage = '/node_modules/svelte/'
 const clientRuntime = `${sveltePackage}src/internal/client/`
 
@@ -149,6 +150,41 @@ export function mountOnly(code: string): string {
   return code
 }
 
+/**
+ * Takes the list of events that a view wants to hear at the root out of its code and into `heard`.
+ * The build writes one list for all views into Svelte's own file, and mount listens to it. A list
+ * that is written in another way stays where it is and works as before.
+ */
+export function collectEvents(code: string, heard: Set<string>): string {
+  return code.replace(/^\$\.delegate\(\[((?:\s*'\w+',?)+)\s*\]\);$/gm, (_, names: string) => {
+    for (const [name] of names.matchAll(/\w+/g)) heard.add(name)
+    return ''
+  })
+}
+
+/**
+ * Puts the templates of all views in a file next to one another: at its end, or in the file that
+ * draws Home where the last of them stands. They are the same markup again and again, and gzip
+ * finds a repetition the cheaper the nearer it is. A template is only read when its component is
+ * drawn, and nothing but main.ts draws one while a file loads.
+ */
+export function templatesTogether(code: string, drawsHome: boolean): string {
+  const templates = ts.createSourceFile('chunk.js', code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS).statements.filter(statement => {
+    if (!ts.isVariableStatement(statement) || statement.declarationList.declarations.length !== 1) return false
+    const made = statement.declarationList.declarations[0]?.initializer
+    return made && ts.isCallExpression(made) && ts.isIdentifier(made.expression) && /^from_html(\$\d+)?$/.test(made.expression.text) &&
+      made.arguments[0] && ts.isNoSubstitutionTemplateLiteral(made.arguments[0]) && made.arguments.slice(1).every(ts.isNumericLiteral)
+  })
+  const place = drawsHome ? templates.at(-1)?.end ?? 0 : code.length
+  let kept = '', moved = '', at = 0
+  for (const { pos, end } of templates) {
+    kept += code.slice(at, pos)
+    moved += code.slice(pos, end)
+    at = end
+  }
+  return kept + code.slice(at, place) + moved + code.slice(place)
+}
+
 // Compress Home together, then the views that open over it. A file of its own
 // for every sheet costs each one a fresh gzip window, an import list and more
 // requests on its first tap, so what is used together shares a file. Rolldown keeps
@@ -186,6 +222,7 @@ export const chunkGroups = [
 
 /** Specializes the production browser bundle for a mounted SPA that never hydrates server markup. */
 function browserRuntime(): Plugin {
+  const events = new Set<string>()
   return {
     name: 'panel-browser-runtime',
     apply: 'build',
@@ -221,7 +258,12 @@ function browserRuntime(): Plugin {
         )
       }
       // Read for this Svelte. Another version keeps what its compiler wrote until someone has checked it.
-      if (svelteVersion === '5.61.0' && id.endsWith('.svelte')) return mountOnly(code)
+      if (svelteVersion === '5.61.0' && id.endsWith('.svelte')) return collectEvents(mountOnly(code), events)
+      if (svelteVersion === '5.61.0' && id.endsWith(`${clientRuntime}dom/elements/events.js`)) {
+        const list = 'export const all_registered_events = new Set();'
+        if (!code.includes(list)) this.error('Revalidate the Panel event names after upgrading Svelte')
+        return code.replace(list, `export const all_registered_events = new Set(${eventNames});`)
+      }
       if (svelteVersion === '5.61.0' && id.endsWith(`${clientRuntime}reactivity/sources.js`)) {
         // The generic setter keeps the proxy implementation alive even when
         // every component assigns scalar or replacement state. Settle the
@@ -234,8 +276,9 @@ function browserRuntime(): Plugin {
         return code.replace(wrap, `let new_value = should_proxy && ${deepStateFlag} ? proxy(value) : value;`)
       }
     },
-    renderChunk(code) {
-      if (!code.includes(deepStateFlag)) return
+    renderChunk(rendered, { isEntry }) {
+      const code = templatesTogether(rendered, isEntry).replace(eventNames, JSON.stringify([...events].sort()))
+      if (!code.includes(deepStateFlag)) return code
       const needed = Array.from(this.getModuleIds()).some((id) => {
         if (id.includes(sveltePackage)) return false
         const module = this.getModuleInfo(id)
