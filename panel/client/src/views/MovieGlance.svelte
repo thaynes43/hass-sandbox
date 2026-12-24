@@ -65,9 +65,10 @@
     if (row) row.scrollTo({ left: aim / rows.length * row.scrollWidth, behavior: 'smooth' })
   }
 
-  // This page and the next one first, then the first page of every other shelf, ready for its turn.
+  // This page and the next one first, then the first page of every other shelf, ready for its turn. Behind a room nothing:
+  // the gateway has these pictures only for an open Home, and what it refuses would hold up the room's own for ten seconds.
   const me = {}
-  $effect(() => posters.want(me, $foreground && !$themeOpen && $live.phase === 'live' && $live.available && !$live.stale && room > 2
+  $effect(() => posters.want(me, $foreground && !$themeOpen && $live.phase === 'live' && $live.viewId === 'home' && $live.requestedViewId === 'home' && $live.available && !$live.stale && room > 2
     ? [...artOf(rows, at, show * 2), ...movies.shelves.flatMap(first)] : []))
   $effect(() => () => posters.want(me, []))
   $effect(() => { if ($live.denied) posters.clear() })

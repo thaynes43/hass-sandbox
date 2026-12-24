@@ -4,6 +4,7 @@
   import type { Snippet } from 'svelte'
   import Icon from '../shell/Icon.svelte'
   import MusicControls from './MusicControls.svelte'
+  import MusicTrack from './MusicTrack.svelte'
   import Photo from './Photo.svelte'
 
   // One media player's board under the detail header.
@@ -34,7 +35,7 @@
     {#if playing.volume}
       <p class="volume"><span class="muted">Volume</span> {playing.volume}</p>
     {/if}
-    {#if controls}{@render controls()}{/if}
+    {#if controls}{@render controls()}{:else}<MusicTrack entry={shown} />{/if}
   </article>
 {/snippet}
 
@@ -130,5 +131,9 @@
     .now { gap: 16px; }
     /* A long title leaves room for the artist and the state. */
     .track { font: var(--value); font-weight: 600; }
+    /* In the Music sheet the list beside it names the speaker, in color, and artist and state share a line.
+       That leaves room for a title in two lines above the keys. */
+    :global(.music-sheet) h2 { position: absolute; opacity: 0; }
+    :global(.music-sheet) :is(.artist, .state) { display: inline-block; margin: 0 .4em 0 0; }
   }
 </style>

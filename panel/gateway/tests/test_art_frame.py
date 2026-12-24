@@ -79,7 +79,7 @@ def published(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Published]:
     def art_reference(value: object) -> str | None:
         return value if isinstance(value, str) and _PATH.fullmatch(value) else None
 
-    def current_art(policy: Any, states: Mapping[str, str], attributes: Mapping[str, Mapping[str, object]]) -> Any:
+    def current_art(policy: Any, states: Mapping[str, str], attributes: Mapping[str, Mapping[str, object]], view: str) -> Any:
         state.calls.append((set(states), set(attributes)))
         if state.override is not _UNSET:
             return state.override
@@ -136,6 +136,11 @@ class _Gateway:
         self.config = _Config()
         self.upstream = _Upstream()
         self.home_active = True
+        self.rooms: frozenset[str] = frozenset()
+
+    @property
+    def open_views(self) -> frozenset[str]:
+        return self.rooms | ({"home"} if self.home_active else frozenset())
 
 
 class _Reader:
@@ -591,6 +596,47 @@ def test_revocation_while_a_caller_waits_is_not_served(published: _Published) ->
     assert _reason(art, _rev(A)) == "not_found"
     assert art._others.cache == {}
     art.close()
+
+
+@async_test
+async def test_a_rooms_cover_is_served_while_that_room_is_open_and_costs_home_no_picture() -> None:
+    speaker, notices, room = "media_player.synthetic_speaker", "sensor.synthetic_notices", "rooms/shed"
+    good, film = "/local/dashboard-notify/synthetic.png?v=7", "/local/dashboard-notify/hidden.png?v=7"
+    cover = f"/api/media_player_proxy/{speaker}?cache=0123456789abcdef"
+    data = binding()
+    data["views"]["home"].append(_item("notices", notices, "notifications", label="Notifications"))
+    data["views"][room] = [_item("speaker", speaker, "media", ["media_title"])]
+    async with Harness({notices: "1 notification", speaker: "playing"}, policy=load_policy(data)) as h:
+        h.ha.attributes[notices] = {"notifications": [{"text": "Bring an umbrella", "image_url": good}], "active_index": 0}
+        h.ha.attributes[speaker] = {
+            "media_title": "Made Up Song", "entity_picture": f"/api/media_player_proxy/{speaker}?token=synthetic&cache=0123456789abcdef",
+        }
+        display = await h.client()
+        reader = _Reader(_image("JPEG", 64, 64))
+        art = ArtFrame(h.gateway, reader, clock=h.clock, hidden=lambda: {photo_revision(film): film})
+        try:
+            assert (await art.get(photo_revision(good))).startswith(b"\xff\xd8\xff")
+            assert art.current().keys() == {photo_revision(good), photo_revision(film)}
+            with pytest.raises(FrameError, match="not_found"):
+                await art.get(photo_revision(cover))
+            await display.send({"type": "view", "viewId": room, "requestId": "r-room"})
+            assert h.gateway.open_views == {room}
+            assert h.gateway.project(room)["speaker"]["art"] == photo_revision(cover)
+            assert (await art.get(photo_revision(cover))).startswith(b"\xff\xd8\xff")
+            assert art.current().keys() == {photo_revision(cover)}, "a hidden film belongs to Home's Movies sheet"
+            # Home's picture is not served meanwhile, and not lost: it is there for the way back.
+            with pytest.raises(FrameError, match="unavailable"):
+                await art.get(photo_revision(good))
+            h.ha.set_state(speaker, "idle")
+            await h.clock.advance(0)
+            with pytest.raises(FrameError, match="unavailable"):
+                await art.get(photo_revision(cover))
+            await display.send({"type": "view", "viewId": "home", "requestId": "r-home"})
+            assert (await art.get(photo_revision(good))).startswith(b"\xff\xd8\xff")
+            assert reader.calls == [good, cover]
+            assert photo_revision(cover) not in art._others.cache
+        finally:
+            art.close()
 
 
 @async_test

@@ -67,14 +67,18 @@ async function withDisplay(browser, admission, check, week = false, cameras = nu
     const faults = [],
       sockets = [],
       snapshots = [],
-      requests = []
+      requests = [],
+      bodies = new Map()
     page.on('pageerror', (e) => faults.push(e.message))
     page.on('request', (req) => requests.push(req.url()))
     page.on('websocket', (ws) => {
       sockets.push(ws.url())
       ws.on('framereceived', ({ payload }) => {
         const msg = JSON.parse(String(payload))
-        if (msg.type === 'snapshot' && msg.available) snapshots.push(msg.viewId)
+        if (msg.type === 'snapshot' && msg.available) {
+          snapshots.push(msg.viewId)
+          bodies.set(msg.viewId, String(payload))
+        }
         if (/NeverShow|do not forward|sensor\.zone_/.test(payload)) faults.push('raw upstream record leaked')
       })
       ws.on('framesent', ({ payload }) => {
@@ -95,7 +99,7 @@ async function withDisplay(browser, admission, check, week = false, cameras = nu
       assert.deepEqual(faults, [])
       assert.ok(requests.every((r) => r.startsWith(origin + '/')))
     }
-    await check({ ...fixture, cdp, requests, ctx, page, id, home, audit, send, sockets, snapshots, faults })
+    await check({ ...fixture, cdp, requests, ctx, page, id, home, audit, send, sockets, snapshots, bodies, faults })
   } finally {
     try {
       await ctx?.close()
@@ -2326,6 +2330,7 @@ async function checkArtwork(display) {
   assert.equal(await timer.count(), 0)
   await checkLatePosters(display)
   await checkYard(display)
+  await checkCover(display)
   await checkCuratedSummary(display)
   assert.equal((await send('audit')).commands, 0)
   assert.deepEqual(faults, [])
@@ -2370,6 +2375,60 @@ async function checkLatePosters({ page, id, home, origin }) {
   await drawn([false, false, true, true])
   await page.unroute('**/assets/art/*', answer)
   await setPanelTime(page, null)
+}
+
+// A room's speaker shows the cover of what it plays, on its tile and in its sheet, from one request.
+async function checkCover({ page, id, home, origin, requests, bodies }) {
+  const reads = () => requests.filter(url => url.startsWith(origin + '/assets/art/'))
+  await id('nav-living-room').tap()
+  const tile = page.locator('.device-tile').filter({ has: id('entry-jukebox') })
+  const cover = tile.locator('img.art')
+  await cover.waitFor()
+  await cover.evaluate(img => img.decode())
+  const src = await cover.getAttribute('src')
+  assert.ok(src.startsWith('blob:' + origin + '/'))
+  const [picture, symbol] = await cover.evaluate(img => [img, img.closest('.symbol')].map(el => {
+    const { x, y, width, height } = el.getBoundingClientRect()
+    return [x, y, width, height].map(Math.round)
+  }))
+  assert.deepEqual(picture, symbol, 'the cover fills the round sign of the tile')
+  assert.match(await tile.innerText(), /Paper Sails · Test Artist/)
+  await id('entry-jukebox').tap()
+  const large = page.locator('.sleeve img.art')
+  await large.waitFor()
+  assert.equal(await large.getAttribute('src'), src)
+  const box = await large.boundingBox()
+  assert.ok(box.width === box.height && box.width >= 200, JSON.stringify(box))
+  // By its own name: a picture of Home that was still under way may be asked for again as the room opens.
+  const names = [...bodies.get('rooms/living-room').matchAll(/"art":"([^"]+)"/g)].map(([, name]) => name)
+  assert.equal(names.length, 1)
+  assert.equal(reads().filter(url => url.endsWith('/' + names[0])).length, 1, 'one picture, one request')
+  await id('back').tap()
+  await id('device-detail').waitFor({ state: 'hidden' })
+  const known = reads()
+  await page.locator('[data-testid="panel-room"]').getByRole('button', { name: 'Close room', exact: true }).tap()
+  await home()
+  assert.deepEqual(reads().slice(known.length).filter(url => known.includes(url)), [], "Home's pictures were kept")
+
+  // The first pictures of Home are still under way as the room opens, as many as are fetched at once. The gateway then
+  // refuses them. That holds up no cover, and Home, dimmed behind the room, asks for nothing.
+  const waiting = []
+  let opened = false
+  const slow = route => opened ? route.continue() : void waiting.push(route)
+  await page.route('**/assets/art/*', slow)
+  await page.goto(origin + '/')
+  await home()
+  while (waiting.length < 4) await page.waitForTimeout(50)
+  await id('nav-living-room').tap()
+  await tile.waitFor()
+  opened = true
+  const before = reads().length
+  await Promise.all(waiting.map(route => route.fulfill({ status: 503 })))
+  await cover.waitFor()
+  assert.deepEqual(reads().slice(before).map(url => url.split('/').at(-1)), names)
+  await page.unroute('**/assets/art/*', slow)
+  await page.locator('[data-testid="panel-room"]').getByRole('button', { name: 'Close room', exact: true }).tap()
+  await home()
 }
 
 // Reuse the artwork session so the initial Home request budget is exercised first.
