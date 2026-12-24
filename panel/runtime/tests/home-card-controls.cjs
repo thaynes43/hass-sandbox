@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict')
 const { legible } = require('./legible.cjs')
 const { calendarPage, hours } = require('./calendar-page.cjs')
+const countdownForm = require('../../client/tests/countdown/form.json')
 
 const endpoint = '**/assets/card-actions'
 const musicRoot = 'https://music.test/'
@@ -315,11 +316,8 @@ async function countdown(wall) {
   const held = new Promise(resolve => { answer = resolve })
   await checkCard(wall, 'countdown', 'timers', async body => {
     await held
-    if (body.op === 'interval') {
-      saved = true
-      return { requested: true }
-    }
-    return { revision: saved ? 'b'.repeat(24) : revision, seconds: saved ? 31 : 30, rows: [], canAdd: true }
+    if (body.op === 'interval') saved = true
+    return { ...countdownForm, revision: saved ? 'b'.repeat(24) : revision, seconds: saved ? 31 : 30, rows: [], canAdd: true, ...(saved && { said: 'Interval saved.' }) }
   }, async calls => {
     // The button is there before the answer, and the answer moves nothing below it.
     const manage = id('countdown-manage')
@@ -339,7 +337,7 @@ async function countdown(wall) {
     await save.tap()
     await editor.getByText(/Interval saved/).waitFor()
     assert.ok(await save.isDisabled())
-    assert.deepEqual(calls(), [read, read, { op: 'interval', revision, seconds: 31 }, read])
+    assert.deepEqual(calls(), [read, read, { op: 'interval', revision, seconds: 31 }])
   })
   // Refused for good. A read that only fails is asked again: see sheet-return.cjs.
   await checkCard(wall, 'countdown', 'timers', () => 403, async () => {

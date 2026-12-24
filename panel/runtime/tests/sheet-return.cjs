@@ -8,6 +8,7 @@ const { once } = require('node:events')
 const { createInterface } = require('node:readline')
 const { chromium } = require('playwright')
 const { movingClock } = require('./page-clock.cjs')
+const countdownForm = require('../../client/tests/countdown/form.json')
 
 const hex = (letter, length = 24) => letter.repeat(length)
 const day = ahead => new Date(Date.now() + ahead * 864e5).toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
@@ -16,7 +17,7 @@ const film = { key: hex('e'), category: 'in_theaters', title: 'Paper Birds', yea
 const episode = hex('c', 32)
 let model = {}, onBoard, asleep = false
 const answers = {
-  countdown: () => ({ revision: hex('a'), seconds: 30, canAdd: true, rows: [{ key: hex('b'), remaining: '160D 2H 3M', expired: false, generating: false, art: null, draft: {
+  countdown: () => ({ ...countdownForm, revision: hex('a'), seconds: 30, canAdd: true, rows: [{ key: hex('b'), remaining: '160D 2H 3M', expired: false, generating: false, art: null, draft: {
     title: 'Day trip', subtitle: '', target: `${Number(month.slice(0, 4)) + 1}-06-02T09:15`, prompt: '',
     style: { size: 50, titleSize: 24, position: 70, titlePosition: 8, color: '#ffd24a', shadow: true },
   } }] }),

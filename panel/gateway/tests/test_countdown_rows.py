@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -9,6 +10,7 @@ from panel_gateway.countdown_rows import (
     compact_countdown,
     compact_countdowns,
     countdown_rows,
+    target_words,
 )
 
 
@@ -257,6 +259,22 @@ def test_target_is_new_york_wall_time_not_utc() -> None:
         "2026-12-25T00:00",
         "2026-12-25T07:30",
     ]
+
+
+@pytest.mark.parametrize(("target", "words"), [
+    ("", {}), ("2031-12-16T00:00", {"day": "Tue, Dec 16"}), ("2031-12-16T00:01", {"day": "Tue, Dec 16", "time": " · 12:01 AM"}),
+    ("2031-03-09T02:30", {"day": "Sun, Mar 9", "time": " · 2:30 AM"}), ("2031-01-05T12:00", {"day": "Sun, Jan 5", "time": " · 12:00 PM"}),
+    ("2032-02-29T23:59", {"day": "Sun, Feb 29, 2032", "time": " · 11:59 PM"}), ("2030-12-14T00:00", {"day": "Sat, Dec 14, 2030"}),
+    ("0050-12-14T09:00", {"day": "Wed, Dec 14, 50", "time": " · 9:00 AM"}), ("9999-12-31T00:00", {"day": "Fri, Dec 31, 9999"}),
+])
+def test_a_target_reads_as_written_with_its_year_when_that_is_another(target: str, words: dict[str, str]) -> None:
+    assert target_words(target, datetime(2031, 12, 14, 17, tzinfo=UTC)) == words
+
+
+def test_the_year_is_that_of_the_house() -> None:
+    # Four hours after midnight UTC it is still the evening before in New York.
+    for hour, day in ((4, "Thu, Jan 1, 2032"), (5, "Thu, Jan 1")):
+        assert target_words("2032-01-01T00:00", datetime(2032, 1, 1, hour, 30, tzinfo=UTC)) == {"day": day}
 
 
 def test_title_is_capped_at_80_utf16_units_without_splitting_pairs() -> None:

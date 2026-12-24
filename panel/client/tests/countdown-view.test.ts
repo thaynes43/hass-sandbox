@@ -38,8 +38,15 @@ const dayWords = (y: number, m: number, d: number, year = false): string =>
 const clockWords = (hour: number, minute: number): string =>
   new Intl.DateTimeFormat(undefined, { ...utc, hour: 'numeric', minute: '2-digit' }).format(Date.UTC(2031, 0, 1, hour, minute))
 
+/** A target with the words that the gateway puts beside it in 2031. Its tests/test_countdown_rows.py holds them. */
+function at(target: string): Pick<Countdown, 'target' | 'day' | 'time'> {
+  if (!target) return { target }
+  const [year, month, date, hour, minute] = target.split(/\D/).map(Number)
+  return { target, day: dayWords(year, month, date, year !== 2031), ...(hour + minute > 0 && { time: ` · ${clockWords(hour, minute)}` }) }
+}
+
 function countdown(title: string, text = '3D 4H 5M', target = '', active = false): Countdown {
-  return { title, text, target, active }
+  return { title, text, ...at(target), active }
 }
 
 function entry(countdowns?: unknown, state: string | null = 'Sample trip — 3D 4H 5M', key = 'sample_countdown'): CountdownEntry {
@@ -129,37 +136,39 @@ test('an unavailable, unknown or missing entry shows no countdowns, whatever it 
 
 // At most 32 whole and bounded countdowns leave the gateway, one of them active: its test_home_wire.py holds that contract.
 test('the target reads as written: today, tomorrow, the date, and the year when it differs', () => {
-  assert.equal(targetText('', NOW), '')
-  assert.equal(targetText('2031-12-14T00:00', NOW), 'Today')
-  assert.equal(targetText('2031-12-14T18:30', NOW), `Today · ${clockWords(18, 30)}`)
-  assert.equal(targetText('2031-12-15T07:05', NOW), `Tomorrow · ${clockWords(7, 5)}`)
-  assert.equal(targetText('2031-12-13T09:00', NOW), `${dayWords(2031, 12, 13)} · ${clockWords(9, 0)}`)
-  assert.equal(targetText('2031-12-16T00:00', NOW), dayWords(2031, 12, 16))
-  assert.equal(targetText('2032-02-29T00:00', NOW), dayWords(2032, 2, 29, true))
-  assert.equal(targetText('2030-12-14T12:00', NOW), `${dayWords(2030, 12, 14, true)} · ${clockWords(12, 0)}`)
+  assert.equal(targetText(at(''), NOW), '')
+  assert.equal(targetText(at('2031-12-14T00:00'), NOW), 'Today')
+  assert.equal(targetText(at('2031-12-14T18:30'), NOW), `Today · ${clockWords(18, 30)}`)
+  assert.equal(targetText(at('2031-12-15T07:05'), NOW), `Tomorrow · ${clockWords(7, 5)}`)
+  assert.equal(targetText(at('2031-12-13T09:00'), NOW), `${dayWords(2031, 12, 13)} · ${clockWords(9, 0)}`)
+  assert.equal(targetText(at('2031-12-16T00:00'), NOW), dayWords(2031, 12, 16))
+  assert.equal(targetText(at('2032-02-29T00:00'), NOW), dayWords(2032, 2, 29, true))
+  assert.equal(targetText(at('2030-12-14T12:00'), NOW), `${dayWords(2030, 12, 14, true)} · ${clockWords(12, 0)}`)
   assert.match(dayWords(2032, 2, 29, true), /2032/)
   assert.doesNotMatch(dayWords(2031, 12, 16), /2031/)
   // New Year's Eve: tomorrow is next year and still reads Tomorrow.
-  assert.equal(targetText('2032-01-01T00:00', Date.UTC(2031, 11, 31, 17, 0)), 'Tomorrow')
+  assert.equal(targetText(at('2032-01-01T00:00'), Date.UTC(2031, 11, 31, 17, 0)), 'Tomorrow')
+  // An older gateway sends no words. Its own two stay right.
+  assert.deepEqual(['2031-12-14T18:30', '2031-12-15T00:00', '2031-12-20T00:00'].map(target => targetText({ target }, NOW)), ['Today', 'Tomorrow', ''])
   // The gateway passes every year that a publisher can write.
-  for (const year of ['0001', '0050', '9999']) assert.match(targetText(`${year}-12-14T09:00`, NOW), / · /)
+  for (const year of ['0001', '0050', '9999']) assert.match(targetText(at(`${year}-12-14T09:00`), NOW), / · /)
 })
 
 test('the display’s zone never moves a target, and spring-forward times stay as written', () => {
   const targets = ['2031-12-25T00:00', '2031-12-25T23:59', '2031-03-09T02:30', '2032-07-04T21:15']
-  const inNewYork = targets.map((target) => targetText(target, NOW))
+  const inNewYork = targets.map((target) => targetText(at(target), NOW))
   assert.equal(inNewYork[2], `${dayWords(2031, 3, 9)} · ${clockWords(2, 30)}`)
   for (const zone of ['UTC', 'Asia/Tokyo', 'America/Los_Angeles']) {
     env.TZ = zone
     try {
-      assert.deepEqual(targets.map((target) => targetText(target, NOW)), inNewYork)
+      assert.deepEqual(targets.map((target) => targetText(at(target), NOW)), inNewYork)
     } finally {
       env.TZ = 'America/New_York'
     }
   }
   // Just before and after local midnight the same target moves from Tomorrow to Today.
-  assert.equal(targetText('2031-12-15T08:00', Date.UTC(2031, 11, 15, 4, 59)), `Tomorrow · ${clockWords(8, 0)}`)
-  assert.equal(targetText('2031-12-15T08:00', Date.UTC(2031, 11, 15, 5, 0)), `Today · ${clockWords(8, 0)}`)
+  assert.equal(targetText(at('2031-12-15T08:00'), Date.UTC(2031, 11, 15, 4, 59)), `Tomorrow · ${clockWords(8, 0)}`)
+  assert.equal(targetText(at('2031-12-15T08:00'), Date.UTC(2031, 11, 15, 5, 0)), `Today · ${clockWords(8, 0)}`)
 })
 
 test('the page follows changes while it is open', () => {

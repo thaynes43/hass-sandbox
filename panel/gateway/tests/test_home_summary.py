@@ -336,8 +336,9 @@ def test_hidden_or_private_active_sharing_an_id_features_no_visible_row() -> Non
         shown = _countdown(2, id="id-1", title="Shown")
         attrs = {SOURCE: {"active_countdown": secret, "countdowns": [secret, shown]}}
         event = project_view(policy, "home", {SOURCE: "1D"}, attrs)["event"]
+        assert event["countdowns"][0].pop("day").startswith("Fri, Dec 25")
         assert event["countdowns"] == [
-            {"title": "Shown", "text": "2D", "target": "2026-12-25T07:30", "active": False}
+            {"title": "Shown", "text": "2D", "target": "2026-12-25T07:30", "time": " · 7:30 AM", "active": False}
         ]
         assert event["state"] == "1D"
         assert "NeverShow" not in str(event)
@@ -351,8 +352,9 @@ def test_large_metadata_on_other_entries_keeps_bounded_visible_rows() -> None:
     visible = _countdown(3, title="Party", image_prompt="short")
     attrs = {SOURCE: {"active_countdown": visible, "countdowns": [hidden, expired, visible]}}
     event = project_view(policy, "home", {SOURCE: "3D"}, attrs)["event"]
+    assert event["countdowns"][0].pop("day").startswith("Fri, Dec 25")
     assert event["countdowns"] == [
-        {"title": "Party", "text": "3D", "target": "2026-12-25T07:30", "active": True}
+        {"title": "Party", "text": "3D", "target": "2026-12-25T07:30", "time": " · 7:30 AM", "active": True}
     ]
     assert "Party" in event["state"]
     for leaked in ("pppp", "NeverShow", "Gone", "/local/"):
