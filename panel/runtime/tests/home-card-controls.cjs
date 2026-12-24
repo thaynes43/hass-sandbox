@@ -89,16 +89,29 @@ async function board(wall) {
   const { id } = wall
   const rev = 'a'.repeat(24)
   const frame = ' '.repeat(53) + 'TEST' + ' '.repeat(75)
-  let sent = false
-  await checkCard(wall, 'board', 'board', body => {
+  const kept = { item: 'e'.repeat(24), name: 'Synthetic load', by: 'Guest', rating: 3, note: 'Synthetic', frame,
+    words: { text: 'Load [Synthetic load]', border: '' }, live: { every: 5, values: [['Synthetic load', '42%']], note: 'Synthetic live values.' } }
+  const drawn = { ...kept, item: 'd'.repeat(24), name: 'Synthetic sun', frame: 'a' + ' '.repeat(131), words: null, live: null }
+  let sent = 0
+  let typed
+  let seen = true
+  await checkCard(wall, 'board', 'board', async body => {
     if (body.op === 'send') {
-      sent = true
+      sent++
       return { requested: true }
     }
+    if (body.op === 'edit' || body.op === 'save') return { requested: true }
+    if (body.op === 'saved') return { saved: seen }
+    if (body.op === 'library') return { page: 0, pages: 1, items: [body.category === 'art' ? drawn : kept], filters: [] }
+    if (body.op === 'readings') {
+      if (body.key === '[Synthetic load]') await typed
+      return body.key === '[Synthetic load]' ? { before: body.before + body.key, after: body.after, values: [['Synthetic load', '42%']] }
+        : { rows: body.key ? [['', '‹ All', 'Synthetic room'], ['[Synthetic load]', 'Synthetic load', '42%']] : [['Synthetic room', 'Synthetic room', '1']] }
+    }
     return {
-      board: { rev: sent ? 'b'.repeat(24) : rev, source: sent ? 'user' : 'clock',
+      board: { rev: 'abc'[sent].repeat(24), source: sent ? 'user' : 'clock',
         frame: sent ? frame : ' '.repeat(132), sleeping: false, manual: sent },
-      grants: ['send', 'schedule'], creators: [],
+      grants: ['send', 'schedule', 'library'], creators: ['Guest'], library: { message: 1, art: 0 },
       autos: [{ auto: 'rotation', name: 'Synthetic rotation', about: 'Shows events in turn.', frame: null, rev, on: false, settings: { rotation_floor_minutes: 5 },
         fields: [{ key: 'rotation_floor_minutes', label: 'Least time per event', min: 1, max: 60, unit: 'min' }] }],
     }
@@ -115,11 +128,90 @@ async function board(wall) {
     const submit = button(id('board-compose'), 'Send to board')
     assert.ok(await submit.isDisabled(), 'an empty frame cannot be sent')
     await id('board-text').fill('Test')
+    const [sheet, picture] = await Promise.all([id('board-compose'), id('board-preview').getByTestId('board-frame')].map(part => part.boundingBox()))
+    assert.ok(picture.width > sheet.width * .7, `the preview takes the room there is, not ${picture.width} of ${sheet.width}`)
     await button(id('board-compose'), '5 min').tap()
     await submit.tap()
     await id('board-note').getByText('The controller is now showing it.').waitFor()
     assert.deepEqual(calls().filter(body => body.op !== 'read'), [{ op: 'send', rev, frame, minutes: 5, stay: false }])
     assert.deepEqual(calls().at(-1), read, 'the controller must report the new frame')
+    // A live value goes in where the cursor is, and the message says what it is made of.
+    await id('board-text').fill('Loa')
+    await button(id('board-studio'), 'Live value').tap()
+    await id('board-readings').getByRole('button', { name: 'Synthetic room' }).tap()
+    // A letter typed before the answer is there stays, and the value goes behind it.
+    let goOn
+    typed = new Promise(resolve => { goOn = resolve })
+    const asked = wall.page.waitForRequest(request => request.postDataJSON()?.body?.key === '[Synthetic load]')
+    await id('board-readings').getByRole('button', { name: 'Synthetic load' }).tap()
+    await asked
+    await id('board-text').fill('Load')
+    goOn()
+    await wall.page.waitForFunction(() => document.querySelector('[data-testid=board-text]').value === 'Load[Synthetic load]')
+    const going = wall.page.waitForRequest(request => request.postDataJSON()?.body?.op === 'send')
+    await submit.tap()
+    const alive = (await going).postDataJSON().body
+    assert.deepEqual(alive.live, { text: 'Load[Synthetic load]', every: 5 })
+    assert.equal(alive.frame.trim(), 'LOAD42%', 'the cells show the value of now')
+    // A saved message keeps its live values through a change, and loses them only when the change takes them out: then it names none.
+    for (const [words, live] of [['Now [Synthetic load]', { text: 'Now [Synthetic load]', every: 5 }], ['Plain'], ['Load 42%']]) {
+      await button(id('board-tabs'), 'Library').tap()
+      await id('board-library').getByRole('button', { name: 'Synthetic load' }).tap()
+      await button(id('board-studio'), 'Edit').tap()
+      await id('board-text').fill(words)
+      const change = wall.page.waitForRequest(request => request.postDataJSON()?.body?.op === 'edit')
+      await button(id('board-compose'), 'Change library item').tap()
+      const { item, live: said, name, frame: cells } = (await change).postDataJSON().body
+      assert.deepEqual({ item, live: said, name }, { item: kept.item, live, name: kept.name })
+      assert.equal(cells?.length, 132, 'without cells the change would keep the live values: ' + words)
+      await id('board-note').getByText('Library item changed.').waitFor()
+    }
+    // A save closes its own form when it ends, not one that was opened since, and each form has a name of its own.
+    const compose = id('board-compose')
+    const naming = compose.getByPlaceholder('Name')
+    seen = false
+    await button(compose, 'Save…').tap()
+    await naming.fill('Synthetic words')
+    // It is sent, and the library does not have it yet: meanwhile everything else can be used.
+    const slow = wall.page.waitForRequest(request => request.postDataJSON()?.body?.op === 'saved')
+    await button(compose, 'Save to library').tap()
+    await slow
+    await button(id('board-tabs'), 'Library').tap()
+    await id('board-library').getByRole('button', { name: 'Synthetic load' }).tap()
+    await button(id('board-studio'), 'Edit').tap()
+    assert.equal(await naming.inputValue(), kept.name)
+    await naming.fill('Synthetic change')
+    seen = true
+    await id('board-note').getByText('Saved to the library.').waitFor()
+    assert.equal(await naming.inputValue(), 'Synthetic change', 'the form that was opened during the save')
+    await button(id('board-tabs'), 'Artwork').tap()
+    await drawing.tap({ position: { x: 8, y: 8 } })
+    await button(compose, 'Save…').tap()
+    assert.equal(await naming.inputValue(), '', 'a drawing does not start with the name of a message')
+    await naming.fill('Synthetic art')
+    await button(id('board-tabs'), 'Message').tap()
+    assert.equal(await naming.inputValue(), 'Synthetic change', 'a name for a drawing never renames a message')
+    await button(id('board-tabs'), 'Artwork').tap()
+    await button(compose, 'Save to library').tap()
+    await id('board-note').getByText('Saved to the library.').waitFor()
+    assert.equal(await naming.count(), 0, 'the saved form is closed')
+    await button(id('board-tabs'), 'Message').tap()
+    await compose.getByText('Changes “Synthetic load” in the library').waitFor()
+    assert.equal(await naming.inputValue(), 'Synthetic change')
+    // Another item can be changed on its own tab meanwhile. Then each is saved as what it is.
+    await button(id('board-tabs'), 'Library').tap()
+    await id('board-studio').getByRole('group', { name: 'Library', exact: true }).getByRole('button', { name: 'Artwork' }).tap()
+    await id('board-library').getByRole('button', { name: drawn.name }).tap()
+    await button(id('board-studio'), 'Edit').tap()
+    await compose.getByText('Changes “Synthetic sun” in the library').waitFor()
+    for (const [tab, item, name] of [['Message', kept.item, 'Synthetic change'], ['Artwork', drawn.item, drawn.name]]) {
+      await button(id('board-tabs'), tab).tap()
+      const change = wall.page.waitForRequest(request => /^(edit|save)$/.test(request.postDataJSON()?.body?.op))
+      await button(compose, 'Change library item').tap()
+      const { op, item: which, name: called } = (await change).postDataJSON().body
+      assert.deepEqual({ op, which, called }, { op: 'edit', which: item, called: name })
+      await id('board-note').getByText('Library item changed.').waitFor()
+    }
     // The settings of an automation can be numbers alone. A changed one is not lost to a swipe either.
     await button(id('board-tabs'), 'Automations').tap()
     const automations = id('board-automations')
@@ -128,6 +220,39 @@ async function board(wall) {
     await floor.fill('9')
     await flickKeeps(wall, floor, '9', 'a changed automation is kept')
     await button(automations, 'Discard changes').tap()
+  })
+}
+
+/** A tap on the list that is shown already never empties it: it goes back to the first page, and the filter stays. */
+async function shelves(wall) {
+  const { id } = wall
+  await checkCard(wall, 'board', 'board', body => body.op === 'library'
+    ? { page: body.page, pages: 2, items: [{ item: 'e'.repeat(24), name: `Synthetic ${body.category} ${body.page + 1} ${body.creator || 'Everyone'}`, by: 'Guest', rating: 3, note: '', frame: null, live: null }],
+      filters: [{ key: 'creator', label: 'Creator', value: body.creator, options: [['', 'Everyone'], ['Guest', 'Guest']] }] }
+    : { board: { rev: 'a'.repeat(24), source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false },
+      grants: ['library'], creators: ['Guest'], library: { message: 2, art: 2 }, autos: [] }, async calls => {
+    await button(id('board-tabs'), 'Library').tap()
+    const studio = id('board-studio'), items = id('board-library').getByRole('button')
+    for (const [name, category] of [['Artwork', 'art'], ['Messages', 'message']]) {
+      const chosen = studio.getByRole('group', { name: 'Library', exact: true }).getByRole('button', { name })
+      await chosen.tap()
+      for (const creator of ['', 'Guest']) {
+        await studio.getByLabel('Creator', { exact: true }).selectOption(creator)
+        const first = items.filter({ hasText: `Synthetic ${category} 1 ${creator || 'Everyone'}` })
+        await first.waitFor()
+        await chosen.tap()
+        assert.equal(await first.count(), 1, `${name} stays, with the filter “${creator}”`)
+        await button(studio, 'Next').tap()
+        await items.filter({ hasText: `Synthetic ${category} 2` }).waitFor()
+        await chosen.tap()
+        await first.waitFor()
+        const { page, creator: by } = calls().at(-1)
+        assert.deepEqual({ page, by }, { page: 0, by: creator })
+        assert.equal(await studio.getByLabel('Creator', { exact: true }).inputValue(), creator)
+      }
+      await studio.getByLabel('Creator', { exact: true }).selectOption('')
+      await items.filter({ hasText: `Synthetic ${category} 1 Everyone` }).waitFor()
+    }
   })
 }
 
@@ -1364,6 +1489,7 @@ async function schedule({ id }) {
 
 async function homeCards(wall, spectator, send) {
   await board(wall)
+  await shelves(wall)
   await faultyBoard(wall)
   await countdown(wall)
   await timer(wall, spectator, send)

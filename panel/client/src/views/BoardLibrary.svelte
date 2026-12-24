@@ -4,7 +4,7 @@
 </script>
 
 <script lang="ts">
-  import { failure, explain, inLibrary, type Ask, type BoardItem, type BoardKind, type BoardPage, type BoardRead } from '../core/board-actions.ts'
+  import { inLibrary, unread, type Ask, type BoardItem, type BoardKind, type BoardPage, type BoardRead } from '../core/board-actions.ts'
   import type { Model } from '../core/protocol.ts'
   import BoardFrame from './BoardFrame.svelte'
   import BoardTap from './BoardTap.svelte'
@@ -34,7 +34,7 @@
       // An item changed or deleted elsewhere is no longer the one that was chosen.
       if (picked && !next.items.some(row => row.item === picked.item)) pick(undefined)
     } catch (error) {
-      if (mine === turn) problem = explain(failure(error) === 'unconfirmed' ? 'unavailable' : failure(error))
+      if (mine === turn) problem = unread(error)
     }
   }
   // Each new reading of the board follows a change or a refusal, so the list is read again with it.
@@ -44,8 +44,9 @@
     return () => { turn += 1 }
   })
   function show(next: BoardKind) {
+    // The list that is shown already only goes back to its first page. Nothing would read it again.
+    if (next !== category) list = undefined
     category = next
-    list = undefined
     turnTo(0)
   }
   function turnTo(next: number) {
