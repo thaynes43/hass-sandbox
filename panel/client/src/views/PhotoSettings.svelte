@@ -286,7 +286,7 @@
   .photo-settings :global(input[type="checkbox"]) { width: 24px; height: 24px; min-height: 24px; }
   .photo-settings :global(button:disabled), .playback[inert] { opacity: .6; }
   .photo-settings button.accent { background: var(--primary); color: var(--on-primary); }
-  .photo-settings button[aria-pressed="true"] { background: var(--selected); color: var(--on-selected); }
+  .photo-settings button[aria-pressed="true"] { background: var(--selected); color: var(--on-selected); box-shadow: inset 0 0 0 2px var(--primary); }
   .photo-settings :global(svg) { width: 1.25em; height: 1.25em; }
   .playback { display: grid; gap: 9px; }
   .playback input { width: 6em; text-align: center; }
