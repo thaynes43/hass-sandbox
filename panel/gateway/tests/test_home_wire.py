@@ -150,6 +150,14 @@ def _countdowns(rows: Any) -> None:
             assert re.fullmatch(r"#[0-9a-f]{6}", style["color"]) and type(style["shadow"]) is bool
 
 
+# The texts of a title with their limits, and the facts that the sheet words by their shape alone.
+_FACTS = {"certification": 16, "subtitle": 60, "genres": 80, "director": 80, "tagline": 160}
+_FACT_SHAPES = {
+    "released": r"[12]\d{3}-\d\d-\d\d", "revenue": r"[1-9]\d{0,10}", "showing": "yes", "liked": "yes",
+    **dict.fromkeys(("tmdb", "imdb"), r"(?!0\.0)\d\.\d|10\.0"), **dict.fromkeys(("critics", "audience"), r"[1-9]\d?|100"),
+}
+
+
 def _movies(row: dict[str, Any]) -> None:
     slugs = ("in_theaters", "plex_movies", "plex_shows", "coming_soon")
     assert set(row["movieCategories"]) <= set(slugs) and len(row["movieRows"]) <= 80
@@ -161,8 +169,10 @@ def _movies(row: dict[str, Any]) -> None:
         assert re.fullmatch(r"(?:[1-9][0-9]{0,3})?", movie["runtime"], re.ASCII) and int(movie["runtime"] or 0) <= 1440
         _art(movie)
         for name, fact in movie.get("details", {}).items():
-            assert re.fullmatch(r"[a-z]{4,13}", name)
-            _plain(fact, 160)
+            _plain(fact, _FACTS.get(name, 80))
+            assert name not in _FACTS or name not in _FACT_SHAPES
+            assert name in _FACTS or re.fullmatch(_FACT_SHAPES[name], fact, re.ASCII)
+            assert name != "released" or date.fromisoformat(fact)
 
 
 def _board(row: dict[str, Any]) -> None:
@@ -554,8 +564,9 @@ class _House:
         return self.pick([{
             "id": self.rng.randint(1, 9), "title": self.word(), "year": self.pick([2026, "1999", None], _NUMBERS), "runtime_min": self.pick([95, None], _NUMBERS),
             "poster_url": self.pick(["/local/media-dashboard/posters/tmdb-1001.jpg?t=1765700000", None]), "genres": self.word(), "director": self.word(),
-            "tagline": self.word(), "certification": self.pick(["PG", None]), "release_date": self.pick(["2026-12-18"]),
-            "tmdb_score": self.pick([7.1], _NUMBERS), "rt_critics": self.pick([90], _NUMBERS), "revenue": self.pick([10], _NUMBERS), "liked": self.pick([True, False]),
+            "tagline": self.word(), "subtitle": self.word(), "certification": self.pick(["PG", None]), "release_date": self.pick(["2026-12-18"], ("2026-02-30", "0999-01-01", 7)), "has_showtimes": self.pick([True, False]),
+            "tmdb_score": self.pick([7.1, 10, 0.04], _NUMBERS), "imdb_rating": self.pick([8.25, None], _NUMBERS), "rt_critics": self.pick([90, 100], (0, 101, *_NUMBERS)),
+            "rt_audience": self.pick([1, None], _NUMBERS), "revenue": self.pick([10, 99_999_999_999], (10**11, *_NUMBERS)), "liked": self.pick([True, False]),
         }])
 
     def published(self, entity: str) -> dict[str, Any]:
@@ -704,8 +715,9 @@ async def test_every_row_of_a_hostile_house_leaves_whole_and_bounded() -> None:
                 seen.update(list(row) if type(row) is dict else ())
                 seen["°"] += "°" in row.get("boardFrame", "")
                 seen.update("health " + name for name in row.get("healthReport", ()))
+                seen.update("fact " + name for movie in row.get("movieRows", ()) for name in movie.get("details", ()))
     # A contract that nothing reaches proves nothing, so every field must have left at least once.
     # The school fields and a room's levels have publications and tests of their own.
     # The mark for a reading of power leaves for a wall display only (test_room_history.py).
     apart = {"schoolDays", "lunchMenus", "scheduleGlance", "scheduleCycle", "details", "power"}
-    assert not {field for field in set().union(_ANYWHERE, _ROOM_FIELDS, {"°", *("health " + name for name in _REPORT)}, *_HOME_FIELDS.values()) - apart if not seen[field]}
+    assert not {field for field in set().union(_ANYWHERE, _ROOM_FIELDS, {"°", *("health " + name for name in _REPORT), *("fact " + name for name in (*_FACTS, *_FACT_SHAPES))}, *_HOME_FIELDS.values()) - apart if not seen[field]}

@@ -143,10 +143,9 @@ export function groupReadings(comfort: ComfortView) {
   const grouped = new Map<string, Entry[]>()
   for (const zone of comfort.zones) {
     const tiles: Entry[] = []
-    const { members } = zone.entry.raw ?? {}
-    for (const key of Array.isArray(members) ? members : []) {
+    for (const key of zone.entry.raw?.members as string[] | undefined ?? []) {
       const entry = remaining.get(key)
-      if (!entry || (entry.kind !== 'sensor' && entry.kind !== 'binary_sensor')) continue
+      if (!entry) continue
       tiles.push(entry)
       remaining.delete(key)
     }
