@@ -379,7 +379,12 @@ async function run(chosen) {
           await fresh()
           await press(id(`nav-${room}`))
           await id('room-scroll').waitFor()
-          if (device) await press(id(`entry-${device}`))
+          if (device) {
+            await press(id(`entry-${device}`))
+            await id('device-detail').waitFor().catch(async cause => {
+              throw new Error(`${room}: ${device} stayed closed after two taps. They landed on: ${await page.evaluate(() => window.__chosen.report())}`, { cause })
+            })
+          }
           await exercise(`${room} ${device && await id('device-detail').getAttribute('data-kind')}`.trim(), device ? '[data-testid="detail"]' : 'body')
         }
       }
