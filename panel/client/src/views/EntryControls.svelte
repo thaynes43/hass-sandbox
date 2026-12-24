@@ -80,6 +80,8 @@
   let request = $state.raw<Question | null>(null)
   const choice = $derived(offers.find(button => button.op === request?.op))
   const asked = $derived(request && stands(request, entry, choice?.op, $live.epoch) ? request : null)
+  // While "Open?" or "Close?" is on screen for a moving door, Stop stays where it is, live.
+  const stoppable = $derived(door && request?.op !== 'stop_door' && offers.some(button => button.op === 'stop_door'))
   // `asked` stays the same object through a moving door's reports, so they don't restart the time limit.
   $effect(() => {
     if (!request) return
@@ -103,14 +105,17 @@
   function confirm(event: globalThis.MouseEvent) {
     if (!event.isTrusted || early || performance.now() < ready) return
     const armed = asked
-    // Stop goes out on the newest reading; the handle from the first tap ended with the report after it.
-    const invoke = armed?.op === 'stop_door' ? choice?.action?.invoke : armed?.invoke
+    // A moving door is asked on its newest reading; the handle from the first tap ended with the report after it.
+    const invoke = armed?.item === entry ? armed.invoke : choice?.action?.invoke
     request = null
     if (armed && performance.now() < armed.until) invoke?.()
   }
 </script>
 
 {#snippet says()}{#if asked && choice}{choice.verb} {door ? garageName(entry) : entry.label}?{:else if feedback}{feedback.verb} · {feedback.note || (late ? 'Not confirmed yet' : 'Waiting for response…')}{:else if !door}{known}{/if}{/snippet}
+{#snippet cancel(right?: boolean)}
+  <button type="button" class="chip" data-testid="entry-cancel" class:right onclick={() => request = null}>Cancel</button>
+{/snippet}
 {#snippet sure()}
   <button type="button" class="chip primary" data-testid="entry-confirm" aria-disabled={early} onclick={confirm}>Confirm {choice?.verb.toLowerCase()}</button>
 {/snippet}
@@ -127,20 +132,21 @@
 {#if row}
   <!-- A key that is off gets no click, but a tap on it counts, so the row listens. -->
   <div class="entry-buttons" role="presentation" onpointerdown={press} onpointerup={lift} onpointercancel={lift}>
-    {#if asked && choice}
+    {#if asked && choice && !stoppable}
       <!-- A second tap at the original position can only cancel. With two keys on offer, the place of a lock's
         other one cancels. A door's whole row does. -->
-      <button type="button" class="chip" data-testid="entry-cancel"
-        class:right={(choice === row.buttons.at(-1)) !== offers.length > 1} onclick={() => request = null}>Cancel</button>
+      {@render cancel((choice === row.buttons.at(-1)) !== offers.length > 1)}
       {#if !door}{@render sure()}{/if}
     {:else}
       {#each row.buttons as button (button.op)}
+        {#if asked && button.op !== 'stop_door'}{@render cancel()}{:else}
         <button type="button" class="chip" data-op={button.op}
           data-testid={button === (row.next ?? row.busy) ? 'entry-action' : undefined}
           disabled={!button.action?.enabled} aria-disabled={held && button.op !== 'stop_door'} aria-busy={button === row.busy}
           class:busy={button === row.busy} class:current={button.current && button !== row.busy} onclick={event => arm(event, button.op)}>
           <Icon name={button.icon} />{button.verb}
         </button>
+        {/if}
       {/each}
     {/if}
   </div>

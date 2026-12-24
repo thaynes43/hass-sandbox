@@ -204,6 +204,8 @@ class ControlsFixture:
             await ws.send(json.dumps({"type": "result", "id": msg["id"], "success": False,
                                       "error": {"code": "home_assistant_error", "message": "synthetic"}}))
         else:
+            if entity == GARAGE and msg["service"] != "stop_cover":
+                self.pending.clear()  # A door that is sent back gives no answer to the first way.
             self.pending.append({"call": dict(msg)})
             await ws.send(json.dumps({"type": "result", "id": msg["id"], "success": True,
                                       "result": {"context": {"id": context}}}))
@@ -259,6 +261,7 @@ class ControlsFixture:
                 # `confirm closed`: the door got there before its Stop did.
                 assert call["service"] == "stop_cover" and args[1] in ("open", "closed")
                 record["s"] = args[1]
+                record["a"]["current_position"] = 100 if args[1] == "open" else 0
             record["a"].update(call.get("service_data", {}))
             if entity in (SHADE, GARAGE) and call["service"] != "stop_cover":
                 record["a"]["current_position"] = 100 if record["s"] == "open" else 0
