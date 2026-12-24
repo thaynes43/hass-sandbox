@@ -26,7 +26,7 @@ from panel_gateway.history_view import (
     said,
     trace,
 )
-from panel_gateway.state_history import DAY, Run, Series
+from panel_gateway.state_history import DAY, LATEST, Run, Series, timeline
 
 NOW = datetime.fromisoformat("2031-01-06T12:00:00-05:00").timestamp()
 START = int(NOW) - DAY
@@ -200,6 +200,34 @@ def test_every_answer_is_whole_and_bounded_because_the_display_draws_it_as_it_co
             assert places == sorted(set(places)) and all(0 < place <= 100.05 for place in places), (seed, name)
         seen |= {name for name, value in found.items() if value}
     assert seen == {"note", "line", "bars", "marks", "points", "rows"}
+
+
+@pytest.mark.parametrize("times", [1, 150, 199, 200, 250, 400, 900])
+def test_a_busy_day_says_how_often_it_really_was_and_lists_only_changes_that_were(times: int) -> None:
+    said = [run for i in range(times) for run in ((300 + i * (DAY - 600) / times, "on"), (345 + i * (DAY - 600) / times, "off"))]
+    runs, counts, exact = timeline([(0, "off"), *said])
+    found = drawn(Day(START, runs=runs, counts=counts, exact=exact), row("binary_sensor", device_class="motion"))
+    assert found["note"].startswith(f"Motion {times} time{'' if times == 1 else 's'}, ")
+    assert (exact > 0) == (times >= 200)
+    rows, last = found["rows"], found["rows"][-1]
+    if exact:
+        rows = rows[:-1]
+        # The oldest of the newest can go on from a merged one with the same word. It then counts among those.
+        assert LATEST - 1 <= len(rows) <= LATEST and last == ("", f"{2 * times - len(rows)} earlier changes", "")
+    else:
+        assert len(rows) == 2 * times
+    assert all(when.endswith((" · 45 s", " · now")) for _, word, when in rows if word == "Motion")
+    # A finger on the merged part reads the word and about when, and no length that nothing had.
+    merged = [text for end, text in found["points"] if end <= exact / DAY * 100]
+    assert all(re.fullmatch(r"(Motion|Clear) · around (Sun )?\d+:\d\d [AP]M", text) for text in merged) and bool(merged) == bool(exact)
+    assert "around" not in found["points"][-1][1]
+
+
+def test_a_busy_board_counts_every_message() -> None:
+    runs, counts, exact = timeline([(at * 100.0, f"{at}".ljust(132)) for at in range(800)])
+    found = messages(Day(START, runs=runs, counts=counts, exact=exact), NOW, changed=None)
+    assert found["note"] == "799 messages" and len(found["rows"]) == LATEST + 1
+    assert found["rows"][0][1].strip() == "799" and found["rows"][-1] == ("", "759 earlier messages", "")
 
 
 def test_the_board_answers_with_its_frames() -> None:

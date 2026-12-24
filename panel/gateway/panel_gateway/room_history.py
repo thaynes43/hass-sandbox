@@ -1,8 +1,8 @@
 """Recent history of one device, for the display that has its sheet open.
 
-``GET /assets/room-history/{key}/{hours}``. Any display may ask, a viewer too, because it only reads.
-But when a door was locked or open and when somebody was at home is for the admitted wall displays
-alone: a viewer gets 404 for it. The answer is finished (``history_view.py``): a display draws its
+``GET /assets/room-history/{key}/{hours}``. The admitted wall displays may ask about every device. What a
+light, a speaker or a door did in a day also says when somebody was at home, so a viewer may only ask for
+what was measured (``measures``) and gets 404 for the rest. The answer is finished (``history_view.py``): a display draws its
 paths and shows its words, and asks again every minute, so each is as old as that at most.
 
 The rows of a view say what to ask for, by the same rule, so a display decides nothing: ``past`` stands
@@ -83,15 +83,15 @@ _BUTTON = frozenset({"music", "garage", "locks"})
 _LINES = {"climate": ("current_temperature", ("temperature", "target_temp_low", "target_temp_high")), "weather": ("temperature", ())}
 _ACTIVITY = frozenset({"off", "idle", "heating", "preheating", "cooling", "drying", "fan", "defrosting"})
 _POWER = re.compile(r"k?W", re.ASCII)  # drawn from zero up
-# What tells nothing about doors or people. A device this does not know counts as telling.
-_PLAIN_KINDS = frozenset({"climate", "fan", "light", "media_player", "sensor", "switch", "timer", "weather"})
-_PLAIN_CLASSES = frozenset({
-    "battery", "carbon_monoxide", "cold", "connectivity", "gas", "heat", "moisture", "plug", "power", "problem", "running", "smoke",
+# What a viewer may see: the weather, and a sensor that measures one of these. Nothing that people or their
+# presence operate, and nothing unknown. Power is not here: it can belong to a single appliance, and no
+# reading says whether it does. Neither is light, which shows when a lamp was on.
+_OPEN_KINDS = frozenset({"weather", "climate"})
+_OPEN_CLASSES = frozenset({
+    "temperature", "humidity", "absolute_humidity", "atmospheric_pressure",
+    "aqi", "carbon_dioxide", "carbon_monoxide", "nitrogen_dioxide", "nitrogen_monoxide", "nitrous_oxide", "ozone",
+    "pm1", "pm10", "pm25", "pm4", "sulphur_dioxide", "volatile_organic_compounds", "volatile_organic_compounds_parts",
 })
-_SHADES = frozenset({"awning", "blind", "curtain", "shade", "shutter"})
-# HA gives a group of shades no class, so its name has to say it.
-_SHADE_NAME = re.compile(r"shade|blind|curtain", re.ASCII | re.IGNORECASE)
-_TELLING = re.compile(r"(?:\.|_)(?:lock|door|garage|gate|ratgdo|contact|motion|occupan|presence|person|people)", re.ASCII)
 _HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 
 
@@ -109,20 +109,20 @@ def summarize(rows: object, start: int, points: int, size: int) -> Day:
     return Day(start, ROW * size, [round(sum(means) / len(means), 2) if means else None for means in found])
 
 
-def telling(feature: ConnectedFeature, attributes: Mapping[str, Any]) -> bool:
-    """Whether this device's past says when a door was locked or open, or when somebody was at home."""
-    device = attributes.get("device_class")
-    if feature.group in ("garage", "locks"):
-        return True
-    if feature.kind == "cover":  # a door or a gate, unless it is known as a shade
-        shade = device in _SHADES or (device is None and _SHADE_NAME.search(f"{feature.entity} {feature.label}") is not None)
-        return feature.group != "covers" or not shade
-    if feature.kind == "binary_sensor":
-        return device not in _PLAIN_CLASSES
+def measures(feature: ConnectedFeature, attributes: Mapping[str, Any]) -> bool:
+    """Whether this item's past is one of a measured value, which any display may see.
+
+    Of a thermostat that is the temperature alone (``_temperature``). A target is a temperature too, but
+    somebody set it: HA gives it no ``state_class``.
+    """
     if feature.kind == "sensor":
-        words = not attributes.get("unit_of_measurement")
-        return device == "distance" or (words and bool(_TELLING.search(feature.entity)))
-    return feature.kind not in _PLAIN_KINDS
+        return attributes.get("device_class") in _OPEN_CLASSES and attributes.get("state_class") == "measurement"
+    return feature.kind in _OPEN_KINDS
+
+
+def _temperature(day: Day) -> Day:
+    """A thermostat's day without what somebody set and what it did."""
+    return Day(day.start, day.step, day.values)
 
 
 def mount_room_history(app: FastAPI, gateway: Gateway, reader: StateReader, *, now: Callable[[], float] = time.time) -> None:
@@ -151,7 +151,7 @@ def mount_room_history(app: FastAPI, gateway: Gateway, reader: StateReader, *, n
         return feature.kind == "sensor" and bool(unit(feature))
 
     def allowed(feature: ConnectedFeature, wall: bool) -> bool:
-        return wall or not telling(feature, upstream.attributes.get(feature.entity, {}))
+        return wall or measures(feature, upstream.attributes.get(feature.entity, {}))
 
     def mark(view_id: str, model: dict[str, Any], wall: bool) -> None:
         for key, row in model.items():
@@ -214,9 +214,9 @@ def mount_room_history(app: FastAPI, gateway: Gateway, reader: StateReader, *, n
             found.append((max(float(changed - start), last[0]), state, {**last[2], **upstream.attributes.get(entity, {})}))
         elif found and (act := activity(entity)) and found[-1][2].get("hvac_action") != act:
             found.append((now() - start, found[-1][1], {**found[-1][2], "hvac_action": act}))
-        runs = timeline((at, say(state, attributes)) for at, state, attributes in found)
+        runs, counts, exact = timeline((at, say(state, attributes)) for at, state, attributes in found)
         if not lines:
-            return Day(start, runs=runs)
+            return Day(start, runs=runs, counts=counts, exact=exact)
 
         def line(name: str) -> list[tuple[float, float | None]]:
             return [(at, number(attributes.get(name))) for at, _, attributes in found]
@@ -225,7 +225,7 @@ def mount_room_history(app: FastAPI, gateway: Gateway, reader: StateReader, *, n
         aims = [held(line(name), POINTS, STEP, until) for name in lines[1]]
         return Day(
             start, STEP, averaged(line(lines[0]), POINTS, STEP, until),
-            [aim for aim in aims if any(value is not None for value in aim)], runs,
+            [aim for aim in aims if any(value is not None for value in aim)], runs, counts, exact,
         )
 
     def told_by(key: str) -> str:
@@ -269,6 +269,8 @@ def mount_room_history(app: FastAPI, gateway: Gateway, reader: StateReader, *, n
 
         def reply(day: Day) -> Response:
             _, changed = newest(told_by(key))
+            if feature.kind == "climate" and not session._may_act():
+                day, changed = _temperature(day), None
             if key == board:
                 return JSONResponse(messages(day, now(), changed=changed), headers=_HEADERS)
             row = feature.value(upstream.states, upstream.attributes)

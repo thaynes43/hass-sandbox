@@ -299,11 +299,11 @@ def check_row(view: str, key: str, row: Any) -> None:
         kind == "lock" and row["pending"] in ("locking", "unlocking", "error") and state in ("locked", "unlocked"))
     assert "timerSlot" not in row or (row["timerSlot"] in (1, 2, 3) and kind in ("timer", "input_boolean"))
     assert "healthReport" not in row or (kind in ("checker", "dependency") and type(row["healthReport"]) is dict)
-    # A device whose past the display may ask for, and a reading of power among them. This house's displays only look.
+    # Whose past the display may ask for. This house's displays only look: they get measured values alone, and no power.
     if "past" in row:
-        assert row["past"] is True and kind not in ("lock", "scene", "camera", "calendar", "input_select")
-        assert kind != "binary_sensor" or attributes.get("device_class") not in ("door", "garage_door", "lock", None)
-    assert "power" not in row or (row["power"] is row["past"] is True and kind == "sensor")
+        assert row["past"] is True and not home
+        assert kind in ("climate", "weather") or (kind == "sensor" and attributes.get("device_class") == "temperature")
+    assert "power" not in row
     if "yard" in row:
         _whole(row["yard"], 1, 19)
     if "roomOrder" in row:
@@ -555,5 +555,6 @@ async def test_every_row_of_a_hostile_house_leaves_whole_and_bounded() -> None:
                 seen["°"] += "°" in row.get("boardFrame", "")
     # A contract that nothing reaches proves nothing, so every field must have left at least once.
     # The school fields, the checkers' reports and a room's levels have publications and tests of their own.
-    apart = {"schoolDays", "lunchMenus", "scheduleGlance", "scheduleCycle", "healthReport", "details"}
+    # The mark for a reading of power leaves for a wall display only (test_room_history.py).
+    apart = {"schoolDays", "lunchMenus", "scheduleGlance", "scheduleCycle", "healthReport", "details", "power"}
     assert not {field for field in set().union(_ANYWHERE, _ROOM_FIELDS, {"°"}, *_HOME_FIELDS.values()) - apart if not seen[field]}

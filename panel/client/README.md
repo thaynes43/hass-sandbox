@@ -293,8 +293,9 @@ has both, with its targets dashed. Each says when the device last changed.
 - On Home it is at the end of the weather sheet, of an opened climate reading and of
   the Board's information, which lists the frames of the day. The music, garage and
   lock sheets have a **Last 24 hours** button.
-- A display that only looks has no history of doors, locks, motion and occupancy. The
-  gateway sends no `past` for them and refuses the question.
+- A display that only looks has the history of measured values alone: temperature,
+  humidity, air quality and the weather. For every other device the gateway sends no
+  `past` and no `power`, and refuses the question. Its power tiles show no line then.
 
 It loads with the sheets and asks when it is shown, when the device changes and once
 a minute. After a failed read the last picture stays, and says that it is not the latest.
