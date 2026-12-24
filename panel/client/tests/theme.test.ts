@@ -1098,3 +1098,14 @@ test('a dress draws only small inline pictures, and never on a photo, a camera p
     assert.ok(rule.selector.includes('.tint, .warn, .fail)'), rule.selector)
   })
 })
+
+test("Princess's drawings in the calendar and movies headings stay off places whose words fill that heading", () => {
+  // On a half-width place the rainbow lay on "Calendar" and the sparkles on a film's title; a short place writes
+  // the film's title, of any length, where the sparkles are (lab, 24 Dec, both sizes).
+  const princess = readFileSync(join(src, 'styles', 'princess.css'), 'utf8')
+  const charms = [...princess.matchAll(/^(.*) \{\n {2}--charm:/gm)].map(([, selector]) => selector)
+  assert.deepEqual(charms, [
+    "[data-palette='princess'] .home .place:not([data-fit='half']) > .group[data-slot='home.calendar']",
+    "[data-palette='princess'] .home .place:not([data-fit='half'], [data-fit='compact']) > .group[data-slot='home.movies']",
+  ])
+})
