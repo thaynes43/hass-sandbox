@@ -247,7 +247,7 @@
         <label>Date and time · New York<input type="datetime-local" step="60" bind:value={() => draft.target, target => change({ target })} disabled={fixed} /></label>
         <label>Image prompt<textarea rows="3" maxlength={PROMPT_LIMIT} autocomplete="off" bind:value={() => draft.prompt, prompt => change({ prompt })} disabled={fixed}></textarea></label>
         <div class="row">
-          <button type="button" class="chip" data-testid="countdown-generate" disabled={disabled || !canGenerate}
+          <button type="button" class="chip" disabled={disabled || !canGenerate}
             onclick={() => selected ? submit({ op: 'generate', key: selected, prompt: draft.prompt }) : save(true)}>
             {current?.generating ? 'Generating…' : current ? 'Generate image' : 'Save and generate'}
           </button>

@@ -87,7 +87,6 @@
         data-testid="detail-{entry.key}"
         data-tone={reading.tone}
         data-view={sheet.live ? 'live' : 'browse'}
-        data-index={sheet.index}
         data-count={count}
         onfocusin={() => (current = entry.key)}
         onpointerdown={() => (current = entry.key)}
@@ -115,7 +114,7 @@
                 />
               {/key}
             {:else if sheet.paused}
-              <span class="tag" data-testid="notice-rotation-paused">Rotation paused</span>
+              <span class="tag">Rotation paused</span>
             {/if}
             {#if count > 1}
               {#if sheet.live}
@@ -143,9 +142,9 @@
                 <span class="mark" data-testid="notice-inactive">Not on display now</span>
               {/if}
               <span class="text {noticeScale(text)}" data-testid="notice-text">{text}</span>
-              {#if lifetime}<span class="mark" data-testid="notice-lifetime">{lifetime}</span>{/if}
+              {#if lifetime}<span class="mark">{lifetime}</span>{/if}
               {#if priority}
-                <span class="{notice?.priority === 100 ? 'tag' : 'mark'}" data-testid="notice-priority">{priority}</span>
+                <span class="{notice?.priority === 100 ? 'tag' : 'mark'}">{priority}</span>
               {/if}
             </span>
           {/snippet}
@@ -162,7 +161,7 @@
           <p class="muted">{reading.detail}</p>
         {/if}
         {#if sheet.mode === 'empty'}
-          <p class="muted" data-testid="notice-none">No new notifications.</p>
+          <p class="muted">No new notifications.</p>
         {/if}
         <Facts rows={attributeRows(entry, now)} />
       </article>

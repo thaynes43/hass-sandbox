@@ -62,7 +62,6 @@
   class:arranging={$arrange.on}
   class:held={$homeHeld || $notice}
   data-view={slotId}
-  data-layout={EVERYDAY_LAYOUT.id}
   data-testid="panel-home"
   aria-label="Home"
 >
