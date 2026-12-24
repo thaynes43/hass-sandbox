@@ -273,12 +273,15 @@
   .swatches { --track: linear-gradient(to right, #fff, var(--tint)); }
   /* A lamp's track is its real color and a window's its slats, so the grip on them stays white. */
   .lamp { --grip: #ffffffd9; }
-  /* The sky behind a door or shade is blue, and by day its slats are near white, as real ones are. By night the leaf
-   * takes the theme's own tone, its muted ink mixed into the surface, so no palette shows a foreign blue-gray door. */
-  .window { --grip: #ffffffd9; --slat: 20px; --track: linear-gradient(light-dark(#b9dcf7, #41678a), light-dark(#e6f3fb, #6f94ad)); --fill: repeating-linear-gradient(light-dark(#f4f1ea, color-mix(in srgb, var(--muted) 30%, var(--surface))) 0 calc(var(--slat) - 3px), light-dark(#d8d3c7, color-mix(in srgb, var(--muted) 18%, var(--surface))) 0 var(--slat)); }
+  /* The sky behind a door or shade is blue, and by day its slats are near white, as real ones are. By night the sky is a
+   * calm night sky, deep blue and a little lighter at the horizon, darker than any leaf, and the leaf takes the theme's own
+   * tone, its muted ink mixed into the surface, so no palette shows a foreign blue-gray door or a midday sky. */
+  .window { --grip: #ffffffd9; --slat: 20px; --track: linear-gradient(light-dark(#b9dcf7, #0b1a30), light-dark(#e6f3fb, #1a3352)); --fill: repeating-linear-gradient(light-dark(#f4f1ea, color-mix(in srgb, var(--muted) 30%, var(--surface))) 0 calc(var(--slat) - 3px), light-dark(#d8d3c7, color-mix(in srgb, var(--muted) 18%, var(--surface))) 0 var(--slat)); }
   .window.entrance { --slat: 40px; }
   /* The drawing's slats are near white, as a real door or shade is; an edge in the theme's muted ink holds it on every sheet.
    * It is drawn inside, over the slats, since the sheet's scroll clips anything outside, and it takes no touch from the slider. */
+  /* By night the leaf's lower edge, where a part-open door or shade meets the dark sky, is drawn in the same edge color. */
+  .window :global(.slide > i) { box-shadow: inset 0 -2px 0 light-dark(transparent, color-mix(in srgb, var(--muted) 70%, var(--surface))); }
   .window :global(.slide)::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--muted) 70%, var(--surface)); pointer-events: none; }
   .thermostat { display: grid; flex: none; align-self: center; place-content: center; justify-items: center; gap: 4px; width: 210px; height: 210px; border: 3px solid var(--line); border-radius: 50%; }
   .thermostat strong { font: 500 54px/1.1 var(--font); }
