@@ -10,9 +10,11 @@
   import ColorWheel from './ColorWheel.svelte'
   import EntryControls from './EntryControls.svelte'
   import KeyRows from './KeyRows.svelte'
+  import MusicTrack from './MusicTrack.svelte'
   import Photo from './Photo.svelte'
   import { notSent, type Lost } from './room-gestures.ts'
   import Slider from './Slider.svelte'
+  import SpeakerRows from './SpeakerRows.svelte'
   import ThermostatKeys from './ThermostatKeys.svelte'
 
   // The viewer build has no controls: it keeps the readings and leaves the rest out.
@@ -100,8 +102,10 @@
   const range = $derived(target === null && low !== null && high !== null && low <= high && /^(auto|heat_cool)$/.test(entry.state ?? ''))
 
   const actions = $derived([power, level, volume, player, more.warmth, more.color, more.position, more.tilt, ...buttons])
-  const note = $derived(lost || described?.note || actions.find(action => action?.note)?.note)
-  const pending = $derived(!!Object.keys(described?.asked ?? {}).length || actions.some(action => action?.pending))
+  // What the rows say that only the speaker's own sheet has.
+  let told = $state.raw({ note: '', waits: false })
+  const note = $derived(lost || described?.note || told.note || actions.find(action => action?.note)?.note)
+  const pending = $derived(told.waits || !!Object.keys(described?.asked ?? {}).length || actions.some(action => action?.pending))
 
   const { press, move, cancel, keyPress, invoke } = devicePress()
   function step(delta: number): Act | undefined {
@@ -201,9 +205,17 @@
       {#each buttons as button (button.id)}{@render key(button, `${button.label} ${label}`, button.label, 'play', button.id, 'main')}{/each}
     {/if}
 
-    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && described}
-      <KeyRows {rows} of={label} asked={described.asked}
-        press={(row, value, more) => { if (row.op) picked = { ...picked, [row.op]: value }; described.press(row, value, more) }} />
+    {#snippet keyRows()}
+      {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && described}
+        <KeyRows {rows} of={label} asked={described.asked}
+          press={(row, value, more) => { if (row.op) picked = { ...picked, [row.op]: value }; described.press(row, value, more) }} />
+      {/if}
+    {/snippet}
+    {#if import.meta.env.VITE_PANEL_CONTROLS !== '1' || adjustments || kind !== 'media_player'}
+      <MusicTrack {entry} />
+      {@render keyRows()}
+    {:else}
+      <SpeakerRows {entry} tell={(note, waits) => told = { note, waits }}>{@render keyRows()}</SpeakerRows>
     {/if}
     {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && more.tilt}
       <div class="tune"><p>Tilt <span>{more.tilts ? `${tilted ?? more.tilt.value}%` : RAISED}</span></p>
@@ -230,7 +242,7 @@
       <p class="told">Humidity {percent(number('current_humidity', 0, 100))}</p>
     {/if}
 
-    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && kind !== 'lock' && !entrance && (note || rows.length || actions.some(Boolean))}
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && kind !== 'lock' && !entrance && (note || rows.length || told.note || actions.some(Boolean))}
       <!-- Its line is always there, so nothing above it moves with a press. -->
       <p class="told" class:fault={!pending && note && note !== 'Scene activated'} role="status">{pending ? 'Updating…' : note}</p>
     {/if}

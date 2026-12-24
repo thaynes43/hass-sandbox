@@ -22,7 +22,7 @@ Set these values explicitly in the deployment environment.
 | `PANEL_ADMISSION` | `token` (default) or `lan` (read-only by default). |
 | `PANEL_DISPLAYS_FILE` | Absolute path to a private JSON object mapping each token digest or LAN address to a unique display ID. By default all displays use the read-only `everyday` profile. |
 | `PANEL_MUSIC_ORIGIN` | Optional separate HTTPS origin of the Music Assistant player. Requires card actions. Only control displays receive that frame permission and launcher. The player loads after a tap, keeps its own authentication and stays open until someone returns to the panel. If a new version of the panel is waiting, the page reloads two hours after the player was opened at the latest. Its sign-in is kept by the browser for this origin and is shared with a Home Assistant dashboard that frames the same player, when all three hosts are under one registrable domain. “Sign in with Home Assistant” cannot open inside the panel, because Home Assistant refuses to be framed by another origin: use a Music Assistant name and password. Omit to disable. |
-| `PANEL_CARD_ACTIONS` | Set to `1` for Home card actions. Requires LAN controls and the current display session on Home. |
+| `PANEL_CARD_ACTIONS` | Set to `1` for Home card actions. Requires LAN controls and the current display session on Home. A speaker and a thermostat of these cards may also be asked from the sheet in their own room: by a control display, while it shows that room, and only where the room itself may change that speaker's `volume` or that thermostat's `temperature`. |
 | `PANEL_CHIME_TRACKER` | The device tracker of the kitchen display, such as `device_tracker.kitchen_display`. The control display at the address in its `ip` attribute chimes for a kitchen timer without anyone turning the sound on. Requires `PANEL_CARD_ACTIONS`, and an entry for that address in `PANEL_DISPLAYS_FILE`: a display at an unknown address is not admitted at all. |
 | `PANEL_CHIME_ADDRESSES` | The LAN addresses, with commas between them, of control displays that chime as well, also while the tracker reports nothing. Requires `PANEL_CARD_ACTIONS`. The start of the log says how many of them are control displays. |
 | `PANEL_GARAGE_STOP` | Set to `1` to include confirmed Stop actions for the two mapped garage covers. Requires existing entry controls. |
@@ -134,7 +134,14 @@ group's music". A silent group ends when its leader goes: "Ends its group". A
 press goes out only while its key still says the same. A speaker leaves by the
 same key. The one that leads stays, and pressed there, this one leaves. "Others"
 stands for members without a card. If one of them leads, nobody can join from
-here, and the keys say "Another speaker leads".
+here, and the keys say "Another speaker leads". With the same switch the group
+row and the line below are also in the speaker's sheet in its room.
+
+A line shows how far a track is and how long it is, on every display. It runs on
+by itself between two reports. Where the speaker can do it, a control display
+moves it: one command when the finger lifts, meant for the song that was playing
+when it came down. Radio and other streams have no length and no line. A TV with
+a known length has one that nobody can move.
 
 A command exists only while the device reports that it supports it, and only
 inside the range it reports. Locks, garage doors, thermostats, scenes, switches

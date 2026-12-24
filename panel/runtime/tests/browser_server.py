@@ -274,13 +274,12 @@ async def main() -> None:
         from panel.runtime.tests.controls_fixture import (
             AGENTS,
             CHIME_TRACKER,
-            MEDIA,
             SPECTATOR,
             WALL,
             ControlsFixture,
         )
 
-        controls = ControlsFixture(views, records)
+        controls = ControlsFixture(views, records, card_actions)
 
     async def upstream_http(connection, request):
         if request.path == "/api/websocket":
@@ -395,9 +394,6 @@ async def main() -> None:
                         ]
                         if controls is not None:
                             matching = controls.match_scope(ids, views)
-                            # The Home card actions also read the kitchen speaker, which Home does not show here.
-                            if card_actions and set(ids) == {x["entity"] for x in views["home"]} | {MEDIA}:
-                                matching = ["home"]
                     result = {"type": "result", "id": mid, "success": len(matching) == 1}
                     await send(result)
                     frames.append({"type": kind, "entity_ids": ids, "accepted": result["success"]})

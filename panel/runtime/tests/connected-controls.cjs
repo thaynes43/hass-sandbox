@@ -11,6 +11,7 @@ const { chime, flickCloses, flickKeeps, homeCards, musicRoot, speaker } = requir
 const { garageStop } = require('./garage-stop.cjs')
 const { lockRetry } = require('./lock-retry.cjs')
 const { movingClock } = require('./page-clock.cjs')
+const { speakerRoom } = require('./speaker-room.cjs')
 
 async function bounded(promise, label, timeout = 10_000) {
   let timer
@@ -933,9 +934,11 @@ const keys = card => async (browser, { origin, controls: { wallAgent, garage, en
 }
 
 /** The kitchen display sounds a ring from the start, at whatever address its tracker names. */
-async function bells(browser, { origin, controls: { wallAgent, spectatorAgent } }, send) {
+async function cards(browser, { origin, controls: { wallAgent, spectatorAgent, media } }, send) {
   const wall = await display(browser, origin, wallAgent)
   const spectator = await display(browser, origin, spectatorAgent)
+  await speakerRoom(wall, spectator, media, send)
+  for (const each of [wall, spectator]) await each.visit('home')
   await chime(wall, spectator, send)
   for (const { observed } of [wall, spectator]) assert.deepEqual(observed.diagnostics().errors, [])
 }
@@ -980,16 +983,16 @@ async function serve(part, env = {}) {
 }
 
 async function run() {
-  // The gateway names a chime only with the Home card actions, which the other parts leave off.
-  const ring = () => serve(bells, { PANEL_CARD_ACTIONS: '1' })
-  if (process.argv[2] === 'chime') return ring()
+  // The gateway names a chime, and a speaker in its room, only with the Home card actions, which the other parts leave off.
+  const acting = () => serve(cards, { PANEL_CARD_ACTIONS: '1' })
+  if (process.argv[2] === 'cards') return acting()
   // `door` runs the keys alone. The other part mostly waits, so they all run side by side.
   const whole = process.argv[2] !== 'door'
   const parts = await Promise.allSettled([...whole ? [check] : [], keys(true), keys(false)].map(part => serve(part)))
   const failed = parts.filter(part => part.status === 'rejected').map(part => part.reason)
   if (failed.length) throw failed.length > 1 ? new AggregateError(failed, 'more than one part failed') : failed[0]
   if (!whole) return
-  await ring()
+  await acting()
   console.log('Intercepted Home sheets passed for Board, countdown, timer, notices, movies, calendar, lunch and music.')
   console.log('LAN controls: privileged + spectator, exact light/shade/thermostat/fan/media calls, 720p/1080p fan level confirmation, other-room denial, lock/garage confirmation and cancellation.')
 }

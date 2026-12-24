@@ -970,7 +970,8 @@ async function choicesAt(wall, id, page, first, other) {
   let revision = 1
   let shuffle = false
   let house = false
-  const speaker = () => ({ ...first, revision: String(revision).repeat(32), keys: [
+  let place = 200
+  const speaker = () => ({ ...first, revision: String(revision).repeat(32), ...(place !== undefined && { track: { at: place, of: 4000, set: true } }), state: 'paused', keys: [
     { op: 'key_source', name: 'Source', now: 'TV', all: ['TV', 'Line-in', 'Queue'].map((name, at) => [name, name, { with: { at, mark: 7 } }]) },
     { all: [['key_shuffle', 'Shuffle', { with: { on: !shuffle }, on: shuffle }], ['key_repeat', 'Repeat', { with: { at: 1 }, on: false }]] },
     house ? { op: 'key_group', name: 'Group', now: null, fold: true, all: [...'abcdefghi'].map((_, at) => [
@@ -989,6 +990,7 @@ async function choicesAt(wall, id, page, first, other) {
     revision++
     if (body.op === 'key_group') on = body.args.on
     if (body.op === 'key_shuffle') shuffle = body.args.on
+    if (body.op === 'seek') place = body.seconds
     return { sent: true }
   }, async calls => {
     const group = detail.getByRole('group', { name: 'Group of Kitchen' }).getByRole('button')
@@ -1024,9 +1026,25 @@ async function choicesAt(wall, id, page, first, other) {
     await detail.locator('[data-testid="key_shuffle"][aria-pressed="true"][aria-busy="false"]').waitFor()
     await group.first().tap()
     await detail.locator(`[data-testid="key_group-${item('d')}"][aria-pressed="false"][aria-busy="false"]`).waitFor()
-    assert.equal(await id('music-note').innerText(), '')
+    // How far the track is stands above the keys, and a finger moves it. The rooms have the rest: speaker-room.cjs.
+    const track = id('music-track'), times = detail.locator('.track:has(.slide) > span')
+    assert.deepEqual(await times.allInnerTexts(), ['3:20', '1:06:40'])
+    const { x, y, width, height } = await track.boundingBox()
+    assert.ok(height >= 48 && width >= 200, `${width}×${height}`)
+    await page.touchscreen.tap(x + width / 2, y + height / 2)
+    await detail.locator('.track [data-testid="music-track"]:enabled').waitFor()
+    await page.waitForFunction(() => document.querySelector('[data-testid="music-note"]').textContent === '')
+    const { seconds } = calls().find(body => body.op === 'seek')
+    assert.ok(Math.abs(seconds - 2000) < 60, String(seconds))
+    assert.equal(await track.getAttribute('aria-valuetext'), `33:${String(seconds - 1980).padStart(2, '0')} of 1:06:40`)
     assert.deepEqual(calls().filter(body => body.op !== 'read').map(({ op, args }) => [op, args]),
-      [['key_group', { at: 1, on: true }], ['key_shuffle', { on: true }], ['key_group', { at: 1, on: false }]], 'one tap, one command')
+      [['key_group', { at: 1, on: true }], ['key_shuffle', { on: true }], ['key_group', { at: 1, on: false }], ['seek', undefined]], 'one tap, one command')
+    // A station has no length. Only the line goes, and the cover takes its place: no key moves.
+    const buttons = () => detail.locator('button').evaluateAll(all => all.map(el => Math.round(el.getBoundingClientRect().y)))
+    const rest = await buttons()
+    place = undefined
+    await track.waitFor({ state: 'detached' })
+    assert.deepEqual(await buttons(), rest)
     assert.equal(page.frames().length, 1)
     // With the whole house to choose from, the list opens under its name and scrolls there. The keys below it stay whole.
     house = true

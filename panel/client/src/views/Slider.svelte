@@ -108,10 +108,16 @@
 </div>
 
 <style>
-  /* The one lying down with a handle, which a sheet has too. What only a room draws, upright or filled, is in room.css. */
+  /* The one lying down, which a sheet has too. What only a room draws, upright, is in room.css. */
   .slide { position: relative; flex: 1 0 auto; height: 64px; overflow: hidden; border-radius: 18px; background: var(--track, var(--high)); }
   i { position: absolute; inset: 0 auto 0 0; width: calc(var(--at) * 100%); background: var(--fill, var(--primary)); }
   .mark > i { inset: 6px auto 6px calc(8px + var(--at) * (100% - 16px)); width: 10px; margin-left: -5px; border-radius: 5px; background: #fff; box-shadow: 0 0 0 3px #0006; }
+  /* The bright edge is where the finger goes. A reading without a control has none. On the theme's own color
+     it is that color's ink; a lamp's or a window's track gives its own (DeviceDetail). */
+  .slide:where(:not(.mark):has(input)) > i::after {
+    content: ''; position: absolute; background: var(--grip, color-mix(in srgb, var(--on-primary) 85%, transparent)); border-radius: 3px;
+    inset: 25% 7px 25% auto; width: 5px;
+  }
   .none > i { display: none; }
   .still { opacity: .65; }
   input { position: absolute; z-index: 2; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; touch-action: none; }
