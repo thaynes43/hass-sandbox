@@ -36,7 +36,11 @@ const answers = {
   lunch: () => ({ revision: hex('b', 32), months: [{ title: 'North', month, previous: true, next: false }] }),
   countdown: () => ({ revision: hex('c'), seconds: 30, canAdd: true, rows: [] }),
   health: () => ({ actions: ['recheck'], repairs: {} }),
-  movie: () => ({ titles: [], hidden: [], updated: null, actions: ['refresh'] }),
+  // A display that may ask for the details of the open title. That is another request, and refused.
+  movie: ({ op }) => op === 'read' && ({
+    titles: [{ key: hex('d'), category: 'in_theaters', title: 'Paper Birds', year: '2026', liked: false }],
+    hidden: [], updated: null, actions: ['detail', 'like', 'dismiss', 'refresh'],
+  }),
 }
 /** What a sheet of Home says when its answer takes long. The others have all they show with Home's readings. */
 const SAYS = {
@@ -123,9 +127,10 @@ async function run() {
     await page.route(url => url.origin === origin && /\/(assets|media)\//.test(url.pathname), async route => {
       const request = route.request()
       const path = new URL(request.url()).pathname
-      const card = path.endsWith('/card-actions') ? request.postDataJSON().name : undefined
+      const { name: card, body } = path.endsWith('/card-actions') ? request.postDataJSON() : {}
       await delay(/\.(js|css|woff2|svg)$/.test(path) ? wait.files : wait.answers)
-      const answer = !card ? route.fallback() : route.fulfill(answers[card] ? { json: answers[card]() } : { status: 403, body: '' })
+      const json = answers[card]?.(body)
+      const answer = !card ? route.fallback() : route.fulfill(json ? { json } : { status: 403, body: '' })
       return answer.catch(() => {})
     })
     await page.goto(`${origin}/`)
