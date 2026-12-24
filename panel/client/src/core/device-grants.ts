@@ -1,7 +1,7 @@
 import type { Entry } from './view-model.ts'
 import type { Model } from './protocol.ts'
 import { stops, supportsAction } from './commands.ts'
-import type { FeedbackReason, SessionState } from './session.ts'
+import { ENTRY, type FeedbackReason, type SessionState } from './session.ts'
 import { ROOMS } from './router.ts'
 
 export type Playback = {
@@ -35,8 +35,6 @@ const free = ({ busy, entry }: Target, operation: string) =>
 const STEADY = /^(shade_(open|stop|close)|position)$/
 // The gateway refuses these only when the device no longer offers just that: it changed under the finger.
 const OFFERED = /^(key_|play$|pause$)/
-// A refused command never left for a door or a lock, and whoever pressed has to know that.
-const ENTRY = /(lock|_door)$/
 type Target = { entry: Entry; epoch: number; operations: string[]; busy: string[] }
 
 /**
@@ -86,6 +84,7 @@ export function bindGrants(viewId: string, send: Send) {
       const pending = state.pendingActions.includes(id)
       const open = free(target, operation)
       const enabled = open && valid
+      // A refused command never left for a door or a lock, and whoever pressed has to know that.
       const note = !open ? '' : state.feedback?.actionId === id ? state.feedback.reason === 'rejected' && OFFERED.test(operation) ?
         'Changed meanwhile · Try again' : state.feedback.reason === 'rejected' && ENTRY.test(operation) ?
         'Nothing was sent' : messages[state.feedback.reason] :

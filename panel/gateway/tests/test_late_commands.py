@@ -318,19 +318,19 @@ async def test_a_command_that_waited_for_another_one_until_the_display_was_gone_
         assert services(h) == ["unlock"] and h.gateway.denials["late_command_at_dispatch"] == 1
 
 
-@pytest.mark.parametrize("figure", [-1, -0.5, 60_001, 1e300, True, "0", [0], {}, 7_200, 9_000])
+@pytest.mark.parametrize("figure", [-1, -0.5, -30_000, 60_001, 1e300, True, False, "0", [0], {}, 1_200, 9_000])
 @async_test
 async def test_a_figure_that_cannot_be_true_refuses(figure: object) -> None:
-    """7 s after the last frame was sent nobody can have read it longer ago than that."""
+    """1 s after the last frame was sent, when a press without a figure goes out and so does one with a true one."""
     async with rig("open") as h:
         client = await h.display(view="home")
         epoch = of_type(client.drain(), "snapshot")[-1]["epoch"]
-        await h.clock.advance(6)
+        await h.clock.advance(1)
         client.drain()
         order = {"type": "command", "epoch": epoch, "actionId": COMMANDS["open"][0], "args": {}}
         await client.send(order | {"requestId": "odd", "heard": figure})
         assert results(client.drain()) == [("odd", "rejected")] and services(h) == []
-        await client.send(order | {"requestId": "true", "heard": 6_000})
+        await client.send(order | {"requestId": "true", "heard": 1_000})
         assert results(client.drain()) == [("true", "accepted")] and services(h) == ["open_cover"]
 
 

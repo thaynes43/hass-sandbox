@@ -411,6 +411,32 @@ test('a lock request nobody has answered says so until the house gives up, and a
   assert.equal(tile().feedback?.note, 'Nothing was sent')
 })
 
+test('a lost link is told on the row of a lock or a door for five seconds from its return, beside the fresh state', t => {
+  for (const [item, op, verb, fresh] of [[lock, 'unlock', 'Unlock', 'jammed'], [garage, 'open_door', 'Open', 'opening']] as const) {
+    // From the moment the link is lost to its return. The time without a link does not count.
+    for (const [away, told] of [[0, true], [3000, true], [20_000, true], [40_000, true], [61_000, false]] as const) {
+      const { net, tile, session } = panel(t, item, [op])
+      tile().controls.action(tile().entry, op)?.invoke()
+      net.last.drop()
+      assert.equal(tile().row, undefined, 'no row without a link')
+      mock.timers.tick(away)
+      for (let wait = 0; net.last.closed && wait < 100; wait++) mock.timers.tick(100)
+      net.last.open()
+      net.last.push({ ...snapshot(String(net.last.sent[0].requestId), 'home', 1),
+        model: { [key]: { ...item, state: fresh } }, grants: [key + '.' + op] })
+      const says = told ? { verb, pending: false, note: 'Connection lost' } : undefined
+      assert.deepEqual(tile().feedback, says, `${op} after ${away} ms`)
+      assert.equal(tile().entry.state, fresh)
+      mock.timers.tick(DEFAULT_TIMINGS.feedbackMs - 1)
+      net.last.push({ type: 'heartbeat', id: 'hb-9', available: true })
+      assert.deepEqual(tile().feedback, says)
+      mock.timers.tick(1)
+      assert.equal(tile().feedback, undefined)
+      session.stop()
+    }
+  }
+})
+
 test('the cards that may act on Home come and go with the grants of its snapshot', t => {
   const { net, session } = panel(t, lock, ['lock'])
   const cards = () => read(session.state).cards
