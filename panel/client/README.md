@@ -354,7 +354,8 @@ a moment in time get theirs here, from the entry's own `state` and `attributes`
 only, plus the local clock for times. A row that came without words shows its plain
 state. `state: null`, `unavailable` and
 `unknown` read "Unavailable" or "Unknown" for every kind, never "Off",
-"Closed" or "Clear". An attribute that was not sent is not shown. A running
+"Closed" or "Clear". The list below a reading in a sheet is the gateway's (`facts`);
+only its times become a time of day here. An attribute that was not sent is not shown. A running
 timer counts down from the `finishes_at` the gateway sent. The shared clock
 ticks every second during a countdown. Otherwise it ticks every 15 seconds
 when the Home preview can cycle through at least two populated shelves
