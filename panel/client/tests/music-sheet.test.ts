@@ -285,6 +285,17 @@ test('the source it already has sends nothing, and one that never comes says so'
   assert.deepEqual([view(sheet).note, writes().length], ['Player changed · try again', 3], 'the list changed under the finger')
 })
 
+test('a speaker that stays out of the group is named', async () => {
+  const { sheet, pass, writes, input } = setup()
+  input.players[0] = { ...first, keys: [group(false)] }
+  await sheet.read()
+  await sheet.act(view(sheet).current!, 'key', undefined, undefined, { ...joins, miss: 'Study did not join' })
+  await pass(5000)
+  assert.equal(view(sheet).pending, 'key')
+  await pass(2000)
+  assert.deepEqual([view(sheet).pending, view(sheet).note, writes().length], [undefined, 'Study did not join', 1])
+})
+
 test('an accepted request that changes nothing says so, then lets the artist back', async () => {
   for (const [op, note] of [['mute', 'No confirmation'], ['next', 'Sent · no change yet'], ['previous', 'Sent · no change yet']] as const) {
     const { sheet, pass, writes } = setup()

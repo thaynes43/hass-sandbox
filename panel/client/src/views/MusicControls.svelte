@@ -71,7 +71,7 @@
       {#if rows}
         <div class="rows" inert={asking}>
           <KeyRows {rows} of={ready.label} asked={$sheet.choice && { [$sheet.choice.op]: $sheet.choice.value }}
-            press={(row, value, more) => void sheet.act(ready, 'key', undefined, undefined, { op: row.op ?? value, value, args: more?.with, says: more?.says })} />
+            press={(row, value, more) => void sheet.act(ready, 'key', undefined, undefined, { op: row.op ?? value, value, args: more?.with, says: more?.says, miss: more?.miss })} />
         </div>
       {/if}
       {#key ready.id}<MusicDeck player={ready} view={$sheet} {act} preview={text => preview = text} />{/key}

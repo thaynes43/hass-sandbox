@@ -27,8 +27,8 @@ export interface Player {
   /** Source, shuffle and repeat, as the gateway words them. */
   keys?: KeyRow[]
 }
-/** One pressed key of those rows: the command, the key's own value, what goes with it and what its second line said. */
-export interface Choice { op: string; value: string; args?: Record<string, number | boolean>; says?: string }
+/** One pressed key of those rows: the command, the key's own value, what goes with it, what its second line said and what to say if nothing comes of it. */
+export interface Choice { op: string; value: string; args?: Record<string, number | boolean>; says?: string; miss?: string }
 export interface Sheet {
   /** Where Music Assistant opens. Present only while the gateway offers it to this display. */
   launcher?: string
@@ -200,7 +200,7 @@ export function musicSheet(
     if (seen(before.pending, asked, found, before.wanted, before.choice)) settle({})
     else if (now() < deadline) timer = setTimeout(poll, 1000)
     // Previous can restart the same track, which changes nothing the panel can see.
-    else settle({ note: before.pending === 'previous' || before.pending === 'next' ? 'Sent · no change yet' : 'No confirmation' })
+    else settle({ note: before.choice?.miss ?? (before.pending === 'previous' || before.pending === 'next' ? 'Sent · no change yet' : 'No confirmation') })
   }
 
   function read(): Promise<void> {

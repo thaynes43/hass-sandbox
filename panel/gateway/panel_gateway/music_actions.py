@@ -55,6 +55,7 @@ FIELDS: dict[str, frozenset[str]] = {
     entity: _CHOSEN | {"supported_features", "is_volume_muted", "group_members"} for entity in TARGETS
 }
 _GROUPING = 524288
+_NAMES = dict(_PLAYERS.values())
 _OTHERS = len(_PLAYERS)  # the place in a group row after the last speaker
 
 # HA MediaPlayerEntityFeature bits, independent even for opposite directions.
@@ -135,7 +136,10 @@ def _group_row(ctx: CardContext, mine: str) -> list[Row]:
             names.append(label)
         call, says = _together(ctx, mine, entity)
         ready = call is not None and "buffering" not in {states[mine], states[entity]}
-        keys.append(key(player, label, given={"at": at, "on": not on}, on=on, ready=ready, says=says))
+        # Music Assistant leaves out a speaker that cannot play with the others, and reports no error.
+        moves = call[2].get("group_members", [call[0]])[0] if call else ""
+        miss = f"{_NAMES[moves]} did not {'leave' if on else 'join'}" if call else ""
+        keys.append(key(player, label, given={"at": at, "on": not on}, on=on, ready=ready, says=says, miss=miss))
     if not TARGETS.issuperset(ours):
         # Grouped elsewhere with a speaker that has no card here. This one can still leave.
         names.append("others")

@@ -236,6 +236,23 @@ def test_grouping_goes_to_the_one_that_leads_and_says_beforehand_what_it_does(
     assert ctx.calls == [("media_player", service, HOUSE[target], data)]
 
 
+@pytest.mark.parametrize(("states", "groups", "at", "other", "word"), [
+    ("playing idle idle", (), 0, 1, "{1} did not join"),
+    ("idle playing idle", (), 0, 1, "{0} did not join"),  # this one goes to the music
+    ("playing playing idle", ((0, 1),), 0, 1, "{1} did not leave"),
+    ("playing playing idle", ((1, 0),), 0, 1, "{0} did not leave"),
+    ("playing playing idle", ((1, 2),), 0, 1, None),  # cannot be pressed
+])
+def test_a_key_names_the_speaker_that_would_have_moved(
+    states: str, groups: tuple[tuple[int, ...], ...], at: int, other: int, word: str | None,
+) -> None:
+    ctx = house(states, *groups)
+    labels = [reading(ctx, each)["label"] for each in range(3)]
+    row = next(line for line in reading(ctx, at)["keys"] if line.get("op") == "key_group")
+    (more,) = [more for _, label, more in row["all"] if label == labels[other]]
+    assert more.get("miss") == (word and word.format(*labels))
+
+
 @pytest.mark.parametrize("state", ["playing", "paused"])
 def test_the_one_that_leads_a_group_with_music_cannot_be_taken_and_its_key_says_why(state: str) -> None:
     ctx = house(f"playing {state} {state}", (1, 2))
