@@ -72,9 +72,9 @@ _BOARD_NAMES = frozenset({
 
 # --- the contract ----------------------------------------------------------------------
 
-def _short(value: str) -> bool:
-    """At most 512 of the display's own characters. It draws half of a pair as a mark, so that may pass."""
-    return len(value.encode("utf-16-le", "surrogatepass")) // 2 <= 512
+def _short(value: str, limit: int = 512) -> bool:
+    """At most 512, or so many, of the display's own characters. It draws half of a pair as a mark, so that may pass."""
+    return len(value.encode("utf-16-le", "surrogatepass")) // 2 <= limit
 
 
 def _text(value: object, limit: int, *, empty: bool = False) -> None:
@@ -272,6 +272,36 @@ def _reading(tile: dict[str, Any], glance: dict[str, Any], sheet: dict[str, Any]
     assert all(type(text) is str and _short(text) for line in (*sheet["status"], *sheet["rows"]) for text in line)
 
 
+# The display words these itself: they move, run by the clock, or say one plain word.
+_UNSAID = {"climate", "weather", "timer", "calendar", "lock", "cover", "appdaemon", "checker", "dependency"}
+_TEXTS = {"lunch", "schedule", "countdown", "notifications"}
+
+
+def _said(row: dict[str, Any]) -> None:
+    """Every other reading comes with its words, and a missing one never with the words of the last."""
+    group, kind, state, device = row["group"], row["kind"], row["state"], row["attributes"].get("device_class")
+    text = group in _TEXTS and kind not in ("light", "fan", "binary_sensor", "media_player")
+    reason = (row.get("schoolCard") or {}).get("note")
+    if (said := row.get("said")) is None:
+        contact = kind == "binary_sensor" and device in ("door", "garage_door", "window", "opening", "lock")
+        moment = device == "timestamp" or kind == "input_datetime" or (type(state) is str and re.match(r"\d{4}-\d\d-\d\dT\d", state))
+        assert kind in _UNSAID or contact or moment or (state is None and not text)
+        return
+    assert kind not in _UNSAID and {"value", "detail", "tone"} <= set(said) <= {"value", "detail", "tone", "title", "note"}
+    assert all(type(said[key]) is str for key in ("value", "detail", *(["title"] if "title" in said else [])))
+    assert said.get("title", "-") and said["tone"] in ("on", "idle", "na")
+    assert said["value"].strip() or not re.search(r"[^\W_]", state)  # Blank only for a state without anything to read.
+    # A state and its unit, or a player's artist, label and volume.
+    assert _short(said["value"], 1100) and _short(said["detail"], 1100) and _short(said.get("title", ""))
+    assert ("note" in said) == (text or bool(reason)) and type(said.get("note", True)) is bool
+    if reason:
+        assert said == {"value": reason, "detail": "", "tone": "na", "note": True}
+    elif state is None:
+        assert said == {"value": "Unknown" if row.get("unknown") else "Unavailable", "detail": "", "tone": "na", "note": False}
+    else:
+        assert said.get("note") is not False
+
+
 def _climate(row: dict[str, Any]) -> None:
     """What a thermostat offers, in the order and words its sheet shows, and the readings below it."""
     details = row.get("details", {})
@@ -419,7 +449,7 @@ def _calendar_card(card: dict[str, Any]) -> None:
 
 
 # Where a field may stand. A field that is not listed is unknown here, so a new one needs its rule first.
-_ANYWHERE = {"label", "group", "kind", "state", "attributes", "unknown"}
+_ANYWHERE = {"label", "group", "kind", "state", "attributes", "unknown", "said"}
 _HOME_FIELDS: dict[str, set[str]] = {
     "weather": {"forecast", "more", "night", "old"},
     "music": {"art", "muted", "past", "track"},
@@ -516,6 +546,7 @@ def check_row(view: str, key: str, row: Any) -> None:
     assert "timerSlot" not in row or (row["timerSlot"] in (1, 2, 3) and kind in ("timer", "input_boolean"))
     if kind == "climate":
         _climate(row)
+    _said(row)
     assert "members" not in row or kind == "climate"
     if "healthReport" in row:
         _health(row)

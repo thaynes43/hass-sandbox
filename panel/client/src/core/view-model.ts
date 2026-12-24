@@ -289,6 +289,8 @@ export interface Entry {
   schoolCard?: SchoolCard
   scheduleCycle?: ScheduleCycle
   scheduleSheet?: ScheduleSheet
+  /** What the row says, in finished words. The gateway leaves it out where the words change by themselves, and for a door. */
+  said?: Omit<Reading, 'title'> & { title?: string }
   /** How far a player's track is. Never on a stream. */
   track?: Track
   /** When the publisher of a school sheet last wrote, in words. */
@@ -362,6 +364,7 @@ const PARTS: Model = {
   boardStatus: {},
   details: {},
   healthReport: { results: [{ name: '' }] },
+  said: { value: '' },
 }
 
 const like = (value: unknown, part: unknown): boolean => Array.isArray(part)
@@ -465,15 +468,6 @@ export function readView(viewId: string | null, model: Model | null, cache: Entr
 
 export type Tone = 'on' | 'idle' | 'na'
 
-/** Home groups whose state is a short text written to be read, not a measurement. */
-export const NOTE_GROUPS: ReadonlySet<string> = new Set(['lunch', 'schedule', 'countdown', 'notifications'])
-const SHAPED_KINDS = new Set(['light', 'fan', 'binary_sensor', 'climate', 'weather', 'cover', 'lock', 'media_player', 'timer', 'calendar'])
-
-/** True when the entry's state is such a text: it is shown as wrapped lines, in its own words. */
-export function isNote(entry: Entry): boolean {
-  return NOTE_GROUPS.has(entry.group) && !SHAPED_KINDS.has(entry.kind) && entry.attributes.device_class !== 'timestamp'
-}
-
 /** The header clock: local hour and minute on a twelve-hour face, with no AM or PM. */
 export function clockFace(time: number): string {
   const at = new Date(time)
@@ -490,8 +484,8 @@ export interface Reading {
   tone: Tone
   /** A shorter value for a one-line row, when the value alone leaves out what matters at a glance. */
   glance?: string
-  /** The value is a text to wrap over lines, and the label adds nothing next to it. */
-  note?: true
+  /** The value is a text to wrap over lines, and the label adds nothing next to it. False for a text that is missing. */
+  note?: boolean
 }
 
 const UNAVAILABLE = 'Unavailable'
@@ -668,20 +662,6 @@ export function accessState({ kind, state, attributes, pending }: Entry): { labe
   }
 }
 
-/** Words for other binary sensors by device class: [on, off]. */
-const BINARY: Readonly<Record<string, readonly [string, string]>> = {
-  motion: ['Motion', 'Clear'],
-  occupancy: ['Occupied', 'Clear'],
-  presence: ['Home', 'Away'],
-  moisture: ['Wet', 'Dry'],
-  smoke: ['Smoke', 'Clear'],
-  gas: ['Gas', 'Clear'],
-  problem: ['Problem', 'OK'],
-  battery: ['Low', 'Normal'],
-  connectivity: ['Connected', 'Disconnected'],
-  running: ['Running', 'Not running'],
-}
-
 const QUIET = new Set(['off', 'idle', 'closed', 'locked', 'standby', 'paused', 'clear', 'not_home'])
 
 export function join(parts: (string | null | false | undefined)[]): string {
@@ -713,8 +693,7 @@ export function describe(entry: Entry, now: number): Reading {
   const message = typeof a.message === 'string' && a.message !== '' ? a.message : null
   const access = accessState(entry)
   const unknown = state === 'unknown' || access?.status === 'unknown'
-  const note = entry.schoolCard?.note
-  if (note) return { title: label, value: note, detail: '', tone: 'na', note: true }
+  if (entry.said) return { title: label, ...entry.said }
   if (state === null || state === 'unavailable' || unknown) {
     return { title: label, value: unknown ? 'Unknown' : UNAVAILABLE, detail: '', tone: 'na' }
   }
@@ -732,34 +711,7 @@ export function describe(entry: Entry, now: number): Reading {
       tone: status === 'locked' || status === 'closed' ? 'idle' : 'on',
     }
   }
-  if (isNote(entry)) {
-    // The text is shown as written. A blank one says so instead of leaving a gap.
-    const status = state.trim()
-    const text = entry.group === 'notifications' && message && /^(on|active|ok|ready|)$/i.test(status)
-      ? message
-      : status
-    const number = numeric(text)
-    return {
-      title: label,
-      value: text === '' ? 'Nothing reported' : number !== null ? withUnit(trim(number), a.unit_of_measurement) : text,
-      detail: message !== null && message !== text ? message : '',
-      tone: 'idle',
-      note: true,
-    }
-  }
-  if (kind === 'scene' && entry.group === 'scenes') {
-    return { title: label, value: state, detail: 'Last activated', tone: 'idle' }
-  }
   switch (kind) {
-    case 'light':
-    case 'fan':
-      return { title: label, value: plain, detail: state === 'on' ? levelText(entry) : '', tone }
-    case 'binary_sensor': {
-      const device = String(a.device_class)
-      const pair = Object.hasOwn(BINARY, device) ? BINARY[device] : ['On', 'Off']
-      const value = state === 'on' ? pair[0] : state === 'off' ? pair[1] : plain
-      return { title: label, value, detail: '', tone }
-    }
     case 'weather': {
       const temperature = degrees(a.temperature, temperatureUnit(a) ?? '°')
       const humidity = levelText(entry, 'humidity')
@@ -768,16 +720,6 @@ export function describe(entry: Entry, now: number): Reading {
         value: temperature ?? plain,
         detail: join([temperature !== null && plain, humidity && `${humidity} humidity`]),
         tone: 'idle',
-      }
-    }
-    case 'media_player': {
-      const title = typeof a.media_title === 'string' && a.media_title !== '' ? a.media_title : null
-      const volume = levelText(entry)
-      return {
-        title: title ?? label,
-        value: plain,
-        detail: join([typeof a.media_artist === 'string' && a.media_artist, title && label, volume && `Volume ${volume}`]),
-        tone: state === 'playing' ? 'on' : 'idle',
       }
     }
     case 'timer': {
@@ -795,24 +737,11 @@ export function describe(entry: Entry, now: number): Reading {
         tone: state === 'active' ? 'on' : 'idle',
       }
     }
-    default: {
+    default:
       // An image or a button reports the moment it changed, without saying that it is one.
-      const moment = a.device_class === 'timestamp' || /^\d{4}-\d\d-\d\dT\d/.test(state)
-      const parsed = moment ? null : numeric(state)
-      const value =
-        moment
-          ? (clockText(state, now) ?? plain)
-          : parsed !== null
-            ? withUnit(trim(parsed), a.unit_of_measurement)
-            : withUnit(plain, a.unit_of_measurement)
-      // The filter on display names the row, and the state stays the value. The words do not say it was chosen here.
-      const filter = entry.photoFilter
       return {
-        title: filter ?? label,
-        value,
-        detail: filter ? join(['Filter on display', message]) : (message ?? ''),
-        tone: parsed !== null ? 'idle' : tone,
+        title: label, detail: message ?? '', tone,
+        value: (a.device_class === 'timestamp' || /^\d{4}-\d\d-\d\dT\d/.test(state)) && clockText(state, now) || plain,
       }
-    }
   }
 }

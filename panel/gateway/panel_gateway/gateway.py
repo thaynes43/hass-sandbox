@@ -39,6 +39,7 @@ from panel_gateway.policy import (
     ServiceCall,
 )
 from panel_gateway.room_glance import add_room_glance
+from panel_gateway.row_words import add_row_words
 from panel_gateway.school_card import hide_people
 from panel_gateway.transport import Transport
 from panel_gateway.upstream import Dispatch, Upstream, UpstreamError
@@ -311,6 +312,7 @@ class Gateway:
             overlay_home(model, self._checker_prefix, self.upstream.states, self.upstream.attributes, now=self._wall())
         else:
             add_room_glance(model)
+        add_row_words(model)
         calendars = {key: [item] for key, item in model.items() if view_id == "home" and item.get("group") == "calendar"}
         if self.calendar is not None:
             model = self.calendar.overlay(view_id, model, calendars)

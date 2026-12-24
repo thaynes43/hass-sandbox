@@ -96,7 +96,7 @@ def test_entry_carries_exactly_the_normalized_values(state: str) -> None:
     assert entry["lastFetch"] == "2026-12-19T18:04:05Z"
     assert entry["nextFetch"] == "2026-12-20T07:00:00Z"
     assert entry["lastFetchCount"] == 42
-    assert set(entry) == {"label", "group", "kind", "state", "attributes", *NEW_KEYS}
+    assert set(entry) == {"label", "group", "kind", "state", "attributes", "said", *NEW_KEYS}
     assert entry["attributes"] == {}
     text = repr(_model(state))
     for private in ("Synthetic Album", "Person A", "00000000-", "/media/", "failure text", LAST, NEXT):

@@ -9,7 +9,7 @@ import { render } from 'svelte/server'
 import { climateGlance } from '../src/core/climate-glance.ts'
 import { planCard } from '../src/core/card.ts'
 import { readView, type AttributeValue, type Entry } from '../src/core/view-model.ts'
-import { said } from './thermostat.ts'
+import { said } from './said.ts'
 
 // Entirely synthetic thermostats. These tests never connect to a device or request a grant.
 const raw = (state: string | null, attributes: Record<string, AttributeValue> = {}, label = 'Sample lower') =>

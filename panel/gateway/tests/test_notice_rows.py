@@ -85,7 +85,7 @@ def test_connected_notices_only_include_display_fields_from_summary_sensor() -> 
             {"text": "Water the plants", "active": False},
             {"text": "Check the oven", "active": True},
         ],
-        "notificationPaused": True,
+        "notificationPaused": True, "said": {"value": "Check the oven", "detail": "", "tone": "idle", "note": True},
     }
     assert "notices" not in model["status"] and "notificationPaused" not in model["status"]
 

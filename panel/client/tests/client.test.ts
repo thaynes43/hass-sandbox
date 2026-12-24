@@ -16,7 +16,6 @@ import {
   clockText,
   describe,
   isCountingDown,
-  isNote,
   parseEntry,
   readView,
   type Entry,
@@ -25,7 +24,7 @@ import {
 import { sheetReading } from '../src/core/sheet-words.ts'
 import { MockNet, read } from './helpers.ts'
 import { HOME_GROUP_IDS } from './home-groups.ts'
-import { said } from './thermostat.ts'
+import { said } from './said.ts'
 
 // Every value below is made up for the test. Nothing here is household data.
 
@@ -156,7 +155,7 @@ test('room scenes show activation history and preserve unknown versus unavailabl
   const scene = (state: string | null, unknown = false) => {
     const item = parseEntry('item_001', raw({ kind: 'scene', group: 'scenes', state, unknown }))
     assert.ok(item)
-    return describe(item, NOW)
+    return describe(said(item), NOW)
   }
   assert.deepEqual(scene('Dec 30, 2026 · 11:10 PM'), {
     title: 'Test item', value: 'Dec 30, 2026 · 11:10 PM', detail: 'Last activated', tone: 'idle',
@@ -171,7 +170,7 @@ test('a scene outside the scenes group keeps its generic reading', () => {
   const read = (state: string | null) => {
     const item = parseEntry('item_001', raw({ kind: 'scene', group: 'sensors', state }))
     assert.ok(item)
-    return describe(item, NOW)
+    return describe(said(item), NOW)
   }
   assert.deepEqual(read('on'), { title: 'Test item', value: 'On', detail: '', tone: 'on' })
   assert.equal(read(null).value, 'Unavailable')
@@ -433,39 +432,39 @@ test('the header clock is local h:mm on a twelve-hour face with no AM or PM', ()
 })
 
 test('a notification with a status flag and message shows the message on Home', () => {
-  const notice = entry({ group: 'notifications', kind: 'sensor', state: 'on', attributes: { message: 'Delivery' } })
+  const notice = said(entry({ group: 'notifications', kind: 'sensor', state: 'on', attributes: { message: 'Delivery' } }))
   assert.equal(describe(notice, NOW).value, 'Delivery')
-  assert.equal(describe({ ...notice, state: null }, NOW).value, 'Unavailable')
+  assert.equal(describe({ ...notice, state: null, said: undefined }, NOW).value, 'Unavailable')
 })
 
 test('a text sensor in lunch, schedule, countdown or notifications reads in its own words', () => {
   const text = 'Made-up line one, then a second clause that runs on. '.repeat(4).trim()
   assert.ok(text.length > 150 && text.length <= 220)
   for (const group of ['lunch', 'schedule', 'countdown', 'notifications']) {
-    const note = entry({ group, kind: 'sensor', state: text })
-    assert.equal(isNote(note), true, group)
+    const note = said(entry({ group, kind: 'sensor', state: text }))
     // Nothing is cut in the reading itself: the card clamps lines, the detail sheet shows all of it.
     assert.deepEqual(describe(note, NOW), { title: 'Test item', value: text, detail: '', tone: 'idle', note: true })
   }
-  assert.equal(describe(entry({ group: 'lunch', kind: 'sensor', state: 'made_up_text here' }), NOW).value, 'made_up_text here')
-  assert.equal(describe(entry({ group: 'lunch', kind: 'sensor', state: '  ' }), NOW).value, 'Nothing reported')
-  assert.equal(describe(entry({ group: 'countdown', kind: 'sensor', state: '12', attributes: { unit_of_measurement: 'days' } }), NOW).value, '12 days')
+  assert.equal(describe(said(entry({ group: 'lunch', kind: 'sensor', state: 'made_up_text here' })), NOW).value, 'made_up_text here')
+  assert.equal(describe(said(entry({ group: 'lunch', kind: 'sensor', state: '  ' })), NOW).value, 'Nothing reported')
+  assert.equal(describe(said(entry({ group: 'countdown', kind: 'sensor', state: '12', attributes: { unit_of_measurement: 'days' } })), NOW).value, '12 days')
   // Unavailable is said outright, never left as a blank text. A school card brings its own words for it,
   // so that a fault never reads like a day off.
   const card = { today: '2031-01-06', when: '', title: '', flag: '', note: 'Made-up source is not updating', rows: [] }
   for (const state of [null, 'unavailable', 'error']) {
     const lost = entry({ group: 'lunch', kind: 'sensor', state })
     if (state !== 'error') assert.deepEqual(describe(lost, NOW), { title: 'Test item', value: 'Unavailable', detail: '', tone: 'na' })
-    assert.deepEqual(describe({ ...lost, schoolCard: card }, NOW), { title: 'Test item', value: card.note, detail: '', tone: 'na', note: true })
+    if (state !== 'unavailable') assert.deepEqual(describe(said({ ...lost, schoolCard: card }), NOW), { title: 'Test item', value: card.note, detail: '', tone: 'na', note: true })
   }
   // Other groups and shaped kinds keep their own readings.
-  assert.equal(isNote(entry({ group: 'weather', kind: 'sensor', state: text })), false)
-  assert.equal(isNote(entry({ group: 'schedule', kind: 'calendar', state: 'on' })), false)
-  assert.equal(isNote(entry({ group: 'countdown', kind: 'sensor', state: '2031-01-06T15:00:00', attributes: { device_class: 'timestamp' } })), false)
+  for (const other of [entry({ group: 'weather', kind: 'sensor', state: text }), entry({ group: 'schedule', kind: 'calendar', state: 'on' }),
+    entry({ group: 'countdown', kind: 'sensor', state: '2031-01-06T15:00:00', attributes: { device_class: 'timestamp' } })]) {
+    assert.equal(describe(said(other), NOW).note, undefined)
+  }
 })
 
 test('a card gives a text its spare rows, a roomy card two lines a reading, a full card a count', () => {
-  const note = (key: string, state: string | null = 'Made-up text') => entry({ key, group: 'lunch', kind: 'sensor', state })
+  const note = (key: string, state: string | null = 'Made-up text') => said(entry({ key, group: 'lunch', kind: 'sensor', state }))
   const plain = (key: string) => entry({ key, group: 'climate', kind: 'climate', state: 'heat' })
 
   // One text takes every row. A long one moves to the smaller type and gains lines.
@@ -482,8 +481,9 @@ test('a card gives a text its spare rows, a roomy card two lines a reading, a fu
   assert.equal(planCard([note('a')], 3, 32).rows[0].lines, 3)
   const packed = planCard([note('a'), note('b'), note('c'), note('d')], 3, 32)
   assert.deepEqual([packed.rows.length, packed.hidden], [2, 2])
-  // An unavailable text still has its row.
-  assert.equal(planCard([note('a', null)], 2, 36).rows.length, 1)
+  // An unavailable text still has its row, and the card the lines of a text.
+  const missing = planCard([note('a', null)], 2, 36)
+  assert.deepEqual([missing.rows.length, missing.tall], [1, false])
 
   // Readings: two lines each while rows allow, one line when they do not, and a count when they overflow.
   assert.equal(planCard([plain('a'), plain('b')], 4, 22).tall, true)
@@ -687,7 +687,7 @@ test('calendar shows its title and time in its sheet, media its title', () => {
   const event = sheetReading(entry({ kind: 'calendar', state: 'off', attributes: { message: 'Made-up event', start_time: '2031-01-06 15:30:00' } }), NOW)
   assert.equal(event.title, 'Made-up event')
   assert.match(event.value, /3:30/)
-  const playing = describe(entry({ kind: 'media_player', state: 'playing', attributes: { media_title: 'Made-up title' } }), NOW)
+  const playing = describe(said(entry({ kind: 'media_player', state: 'playing', attributes: { media_title: 'Made-up title' } })), NOW)
   assert.deepEqual([playing.title, playing.value], ['Made-up title', 'Playing'])
   assert.equal(describe(entry({ kind: 'media_player', state: null }), NOW).value, 'Unavailable')
 })

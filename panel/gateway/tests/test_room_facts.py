@@ -31,6 +31,7 @@ from panel_gateway.room_glance import GLANCE_KEY
 from panel_gateway.room_icons import ICON_KEY, room_icon
 from panel_gateway.room_main import ROOMS as MAIN_ROOMS
 from panel_gateway.room_upstairs import ROOMS as UPSTAIRS_ROOMS
+from panel_gateway.row_words import SAID, row_words
 from tests.fakes import settle
 from tests.harness import Harness, async_test, of_type
 from tests.test_connected import _item, binding
@@ -301,7 +302,8 @@ def test_bound_rows_gain_exact_fact_and_direct_card_fields_in_any_binding_order_
                 assert said["text"] == phrase.replace("{}", "On")
             if (icon := room_icon(view_id, entity)) is not None:
                 expected[ICON_KEY] = icon
-            assert {key: value for key, value in row.items() if key not in (LABEL_KEY, ORDER_KEY, TEXT_KEY, GLANCE_KEY)} == expected
+            assert {key: value for key, value in row.items() if key not in (LABEL_KEY, ORDER_KEY, TEXT_KEY, GLANCE_KEY, SAID)} == expected
+            assert row.get(SAID) == row_words(expected)
         served = json.dumps(model)
         assert not any(entity in served or entity.split(".")[1] in served for entity in entities)
         assert "://" not in served
@@ -318,11 +320,12 @@ def test_existing_fields_of_a_matched_row_are_unchanged() -> None:
     assert before["row_a"] == {
         "label": "Synthetic lux", "group": "sensors", "kind": "sensor", "state": "12",
         "attributes": {"unit_of_measurement": "lx", "device_class": "illuminance"},
+        SAID: {"value": "12 lx", "detail": "", "tone": "idle"},
     }
     assert after["row_a"] == before["row_a"] | {"label": "Kitchen light level", LABEL_KEY: "Kitchen light level", ORDER_KEY: 1} | {
         TEXT_KEY: "Kitchen: {}", GLANCE_KEY: {"group": "Kitchen", "text": "12 lx", "tone": "idle"},
     }
-    assert list(after["row_a"])[:5] == list(before["row_a"])
+    assert list(after["row_a"])[:5] == list(before["row_a"])[:5]
 
 
 @pytest.mark.parametrize(
