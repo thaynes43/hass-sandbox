@@ -80,7 +80,7 @@
     if (homeGroup === 'photos' && import.meta.env.VITE_PANEL_CONTROLS === '1') {
       photoAsking = 'grants' in $live && Array.isArray($live.grants) && $live.grants.length > 0
       // An answer that hangs must not keep the photo away.
-      setTimeout(() => { photoAsking = false }, 3000)
+      setTimeout(() => { photoAsking = false }, 2500)
       void import('./PhotoSettings.svelte').then(module => PhotoSettings = module.default, () => photoAsking = false)
     }
     if (homeGroup === 'movies') {
@@ -231,7 +231,9 @@
     <HealthDetail {entries} now={$now} />
   {:else if (homeGroup === 'lunch' || homeGroup === 'schedule') && SchoolDetail}
     <SchoolDetail {entries} now={$now} />
-  {:else if photoAsking && photoLive || !lost && (cctv || homeGroup === 'movies' || board && !$detail?.boardInfo)}
+  {:else if photoAsking && photoLive}
+    <!-- The photo is there before it is time to say anything. -->
+  {:else if !lost && (cctv || homeGroup === 'movies' || board && !$detail?.boardInfo)}
     <p class="muted wait" role="status">Opening {title}…</p>
   {:else if lost && own}
     <Lost label={title ?? ''} lost={true} to={$route.label} back={() => detail.set(null)} />

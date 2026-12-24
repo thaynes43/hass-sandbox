@@ -39,7 +39,7 @@ const answers = {
 const SAYS = {
   board: 'Loading board controls…', calendar: 'Loading calendar…', cameras: 'Loading…', garage: 'Loading…', health: 'Loading health buttons…',
   lunch: 'Loading lunch settings…', movies: 'Loading movie buttons…', notifications: 'Loading notice buttons…',
-  photos: 'Opening ', timers: 'Loading countdown settings…',
+  timers: 'Loading countdown settings…',
 }
 
 /** In the page: what a person sees that says it waits, and where the title and Close of a room stand in its sheet. */
@@ -127,13 +127,17 @@ async function run() {
     return { size, page, wait, faults, id: test => page.getByTestId(test) }
   }
 
-  const tap = async (wall, key) => {
+  const tap = async (wall, name, key) => {
+    wall.name = name
     await wall.page.evaluate(() => { Object.assign(record, { frames: [], tapped: Infinity }) })
     await key.tap()
   }
-  /** Looks at every frame since the tap. `words`: what had to be said in time. */
+  /** Looks at every frame since the tap. `words`: what had to be said in time. A word that stood there before the tap may leave with its view. */
   async function judge({ page, size }, name, words) {
-    const frames = await page.evaluate(() => record.frames.flatMap(({ at, ...frame }) => at < record.tapped ? [] : [{ ...frame, at: Math.round(at - record.tapped) }]))
+    const all = await page.evaluate(() => record.frames.map(frame => ({ ...frame, at: Math.round(frame.at - record.tapped) })))
+    const tapped = all.findIndex(({ at }) => at >= 0)
+    const stood = all[tapped - 1]?.words.length ? all.findIndex(({ at, words: said }) => at >= 0 && !said.length) : tapped
+    const frames = all.slice(stood < 0 ? all.length : stood)
     const early = frames.find(({ at, words: said }) => at < WORDS_MS && said.length)
     const first = frames.find(({ words: said }) => said.length)
     const heads = [...new Set(frames.map(({ head }) => head).filter(Boolean))]
@@ -148,7 +152,7 @@ async function run() {
   }
   const isHome = ({ page }) => page.waitForFunction(() => !document.querySelector('[data-sheet], .home-layer[inert], .home > [inert]'))
   async function back(wall, name) {
-    await tap(wall, wall.id('back').last())
+    await tap(wall, `${name}, and back`, wall.id('back').last())
     await isHome(wall)
     await wall.page.waitForTimeout(200)
     await judge(wall, `${name}, and back`)
@@ -159,9 +163,9 @@ async function run() {
       const name = `${late ? 'late' : 'soon'} ${view}`
       const room = slugs.includes(view)
       await isHome(wall)
-      await tap(wall, room ? wall.id('nav-' + view) : view === 'photos' ? wall.id('group-photos').getByTitle('Photo settings') : wall.id('group-' + view))
-      if (room) await wall.id('room-scroll').waitFor()
-      else await wall.id('detail').waitFor()
+      const own = view === 'music' ? wall.id('music-glance').locator('.words') : view === 'photos' && wall.id('group-photos').getByTitle('Photo settings')
+      await tap(wall, name, own || wall.id((room ? 'nav-' : 'group-') + view))
+      await wall.id(room ? 'room-scroll' : 'detail').waitFor()
       await wall.page.waitForTimeout(room ? 200 : wall.wait.answers + 200)
       await judge(wall, name, late && (room ? 'Connecting' : SAYS[view]))
       await back(wall, name)
@@ -171,7 +175,7 @@ async function run() {
   async function files(wall, view, key, until, words = 'Opening') {
     Object.assign(wall.wait, { answers: LATE_MS, files: WORDS_MS + 1000 })
     await isHome(wall)
-    await tap(wall, key)
+    await tap(wall, `files ${view}`, key)
     await until.waitFor()
     const frames = await judge(wall, `files ${view}`, words)
     const said = frames.map(({ words }) => words[0])
@@ -185,6 +189,7 @@ async function run() {
   try {
     // The countdown stands in for the timers.
     const all = [...slugs, ...groups.filter(group => group !== 'countdown')]
+      .filter(view => !process.env.WAITING_ONLY || process.env.WAITING_ONLY.split(',').includes(view))
     const jobs = []
     for (const [index, size] of Object.keys(SIZES).entries()) {
       if (process.env.WAITING_SIZE && process.env.WAITING_SIZE !== size) continue
@@ -193,6 +198,7 @@ async function run() {
       // A long answer takes its time, so each view has one in one of the sizes, and in both if someone asks for it.
       const late = all.filter((_, at) => process.env.WAITING_SIZE || at % 2 === index)
       for (const part of [0, 1]) jobs.push([size, wall => visit(wall, true, late.filter((_, at) => at % 2 === part))])
+      if (process.env.WAITING_ONLY) continue
       jobs.push([size, wall => files(wall, 'room', wall.id('nav-' + slugs[0]), wall.id('room-scroll'))])
       jobs.push([size, wall => files(wall, 'sheet', wall.id('group-board'), wall.id('board-tabs'))])
       jobs.push([size, wall => files(wall, 'themes', wall.id('theme-open'), wall.page.locator('#theme h1'), 'Loading themes')])
@@ -202,7 +208,7 @@ async function run() {
       for (let job = jobs.shift(); job; job = jobs.shift()) {
         const [size, act] = job
         const wall = await hang(size)
-        await act(wall)
+        await act(wall).catch(error => { throw new Error(`${size} ${wall.name}`, { cause: error }) })
         assert.deepEqual(wall.faults, [])
         await wall.page.context().close()
       }

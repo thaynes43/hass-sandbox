@@ -305,8 +305,8 @@ while something waits. Words that tell of a fault, a refusal or the answer to a 
 ("Saving…") do not have the class and come at once.
 
 A sheet with a layout of its own loads that layout when it opens. Until
-then it shows only its header, and for Board, Movies, Cameras and Photos such a
-line as well. If the header stays alone for 2.5 seconds, the
+then it shows only its header, and for Board, Movies and Cameras such a line as
+well. If the header stays alone for 2.5 seconds, the
 ordinary live text readings stand there while the file is on its way. They
 come at once where the layout does not apply, such as timers without the
 board or a list in a room. If the file fails, the sheet says that it could
