@@ -13,7 +13,8 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from itertools import pairwise
 from typing import Any, Protocol
@@ -105,13 +106,19 @@ def _shared(runs: Sequence[Run], slot: int) -> Iterable[Run]:
     yield from new
 
 
-def timeline(said: Iterable[Run]) -> list[Run]:
-    """One run per change of the word. A very busy day is drawn coarser, but never calmer than it was."""
+def timeline(said: Iterable[Run]) -> tuple[list[Run], Mapping[str | None, int], float]:
+    """One run per change of the word, how often each word came, and from when on the runs are as they were.
+
+    Before that second, which is 0 on all but a very busy day, they are drawn coarser: never calmer than
+    it was, but no longer single changes.
+    """
     runs = _joined(said)
+    counts = Counter(word for _, word in runs)
+    exact = runs[-LATEST][0] if len(runs) > MOST else 0.0
     for slot in (600, 1800, 3600):
         if len(runs) > MOST:
             runs = _joined(_shared(runs, slot))
-    return runs if len(runs) <= MOST else [(0.0, None), *runs[-MOST + 1:]]
+    return runs if len(runs) <= MOST else [(0.0, None), *runs[-MOST + 1:]], counts, exact
 
 
 def number(value: object) -> float | None:
