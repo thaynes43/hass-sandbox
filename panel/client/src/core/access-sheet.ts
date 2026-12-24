@@ -1,6 +1,6 @@
 import { accessCounts, accessFlag, accessRank, normallyUnlocked, type AccessCount, type AccessFlag, type AccessStatus } from './access-view.ts'
 import { attributeRows } from './attribute-rows.ts'
-import { accessState, describe, type Entry, type Tone } from './view-model.ts'
+import { accessState, clockText, describe, type Entry, type Tone } from './view-model.ts'
 
 /** The tiles behind the garage and locks cards. `access-view.ts` holds what the cards on Home need. */
 export interface AccessTile {
@@ -86,7 +86,7 @@ export function accessSheet(entries: readonly Entry[], now: number): AccessView 
 export const surface = ({ status, flag }: { status: AccessStatus | null; flag: AccessFlag }) => status === 'moving' ? 'moving' : flag
 
 /** A cover's own validated timestamp is the only source of elapsed time. */
-export function doorTime({ entry, rows }: AccessTile, now: number): string {
+export function doorTime({ entry }: AccessTile, now: number): string {
   const changed = entry.attributes.last_changed
   if (typeof changed !== 'string' || entry.gone) return ''
   const seconds = Math.floor((now - Date.parse(changed)) / 1000)
@@ -96,6 +96,5 @@ export function doorTime({ entry, rows }: AccessTile, now: number): string {
     const minutes = Math.floor(seconds / 60)
     return 'for ' + (minutes < 60 ? '' : Math.floor(minutes / 60) + 'h ') + minutes % 60 + 'm'
   }
-  const at = rows.find(([name]) => name === 'Last changed')?.[1]
-  return at && entry.state === 'closed' ? 'since ' + at : ''
+  return entry.state === 'closed' ? 'since ' + (clockText(changed, now) ?? changed) : ''
 }
