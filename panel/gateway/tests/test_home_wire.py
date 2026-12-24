@@ -15,11 +15,14 @@ import random
 import re
 import unicodedata
 from collections import Counter
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, nullcontext
 from datetime import UTC, date, datetime
 from typing import Any
+from unittest.mock import patch
 
 from panel_gateway.board_shown import SHOWN
-from panel_gateway.checker_rows import _CHECKERS, PUBLISHER
+from panel_gateway.checker_rows import _CHECKERS, _HIDDEN, PUBLISHER
 from panel_gateway.climate_facts import FLOORS
 from panel_gateway.connected import (
     _FRONT_YARD_POSITIONS,
@@ -136,6 +139,7 @@ def _countdowns(rows: Any) -> None:
         assert set(row) <= {"title", "text", "target", "active", "subtitle", "style", "art"} and type(row["active"]) is bool
         _plain(row["title"], 80)
         _plain(row["text"], 40)
+        assert row["text"] == row["text"].strip()
         if "subtitle" in row:
             _plain(row["subtitle"], 120)
         if row["target"]:
@@ -558,7 +562,7 @@ class _House:
             name: self.pick([25, 30, 40], _NUMBERS) for name in ("font_size", "title_font_size", "position_y", "title_position_y")}}
         return self.pick([{
             "id": "11111111-2222-4333-8444-555555555555", "title": self.word(), "subtitle": self.pick([self.word(), "", None]),
-            "countdown_text": self.pick(["3D 4H 5M", "NOW", ""]), "target_datetime": self.pick(["2026-12-24T18:00", "2026-12-24T18:00:00", "2026-02-30T18:00"]),
+            "countdown_text": self.pick(["3D 4H 5M", "NOW", " NOW ", ""]), "target_datetime": self.pick(["2026-12-24T18:00", "2026-12-24T18:00:00", "2026-02-30T18:00"]),
             "text_style": self.pick([style, None]), "hidden": self.pick([False], (True, "yes")),
         }])
 
@@ -689,10 +693,19 @@ def _apply(model: dict[str, Any], messages: list[dict[str, Any]]) -> dict[str, A
     return model
 
 
+@asynccontextmanager
+async def _notes(*, shown: bool) -> AsyncIterator[None]:
+    with patch("panel_gateway.gateway.hide_notes") if shown else nullcontext():
+        yield
+
+
 async def _sent(seed: int) -> list[tuple[str, dict[str, Any]]]:
-    """What Home and one of the rooms are sent, first at once and then as states change."""
+    """What Home and one of the rooms are sent, first at once and then as states change.
+
+    These displays only look, so they never read a note. Every second house shows them as a wall does.
+    """
     house, sent = _House(seed), []
-    async with _WireHarness(house) as h:
+    async with _WireHarness(house) as h, _notes(shown=seed % 2 == 1):
         for view in ("home", VIEW_IDS[1 + seed % (len(VIEW_IDS) - 1)]):
             client = await h.client(view=view)
             model = _apply({}, client.drain())
@@ -716,10 +729,11 @@ async def test_every_row_of_a_hostile_house_leaves_whole_and_bounded() -> None:
             for row in model.values():
                 seen.update(list(row) if type(row) is dict else ())
                 seen["°"] += "°" in row.get("boardFrame", "")
+                seen["a note"] += any(event.get("note", _HIDDEN) != _HIDDEN for event in row.get("healthReport", {}).get("history", ()))
                 seen.update("health " + name for name in row.get("healthReport", ()))
                 seen.update("fact " + name for movie in row.get("movieRows", ()) for name in movie.get("details", ()))
     # A contract that nothing reaches proves nothing, so every field must have left at least once.
     # The school fields and a room's levels have publications and tests of their own.
     # The mark for a reading of power leaves for a wall display only (test_room_history.py).
     apart = {"schoolDays", "lunchMenus", "scheduleGlance", "scheduleCycle", "details", "power"}
-    assert not {field for field in set().union(_ANYWHERE, _ROOM_FIELDS, {"°", *("health " + name for name in _REPORT), *("fact " + name for name in (*_FACTS, *_FACT_SHAPES))}, *_HOME_FIELDS.values()) - apart if not seen[field]}
+    assert not {field for field in set().union(_ANYWHERE, _ROOM_FIELDS, {"°", "a note", *("health " + name for name in _REPORT), *("fact " + name for name in (*_FACTS, *_FACT_SHAPES))}, *_HOME_FIELDS.values()) - apart if not seen[field]}
