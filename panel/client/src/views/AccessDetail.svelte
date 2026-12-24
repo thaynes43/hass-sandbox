@@ -8,7 +8,7 @@
   import Lost from '../shell/Lost.svelte'
   import { accessSheet, doorTime, surface, type AccessTile } from '../core/access-sheet.ts'
   import { garageName } from '../core/access-view.ts'
-  import type { Entry } from '../core/view-model.ts'
+  import { levelText, type Entry } from '../core/view-model.ts'
 
   // The status of each lock, garage door and door sensor, and every other entry as reported.
   let { entries, now, group, epoch, adjustments }: { entries: readonly Entry[]; now: number; group: 'garage' | 'locks'; epoch: number | null; adjustments?: Snippet<[Entry]> } = $props()
@@ -55,14 +55,14 @@
   function supporting(tile: AccessTile) {
     if (tile.entry.kind === 'lock') return tile.lines.filter(line => line !== 'Lock')
     if (tile.entry.kind !== 'cover' || tile.entry.attributes.device_class !== 'garage') return tile.lines
-    const position = tile.rows.find(([name]) => name === 'Position')?.[1]
+    const position = levelText(tile.entry)
     return tile.lines.filter(line => line !== 'Garage door' && line !== position)
   }
 </script>
 
 {#snippet card(tile: AccessTile)}
   {@const contact = tile.entry.kind === 'binary_sensor' && tile.entry.attributes.device_class === 'door'}
-  {@const position = tile.rows.find(([key]) => key === 'Position')?.[1]}
+  {@const position = levelText(tile.entry)}
   {@const about = [doorTime(tile, now), position && tile.status !== 'closed' && !tile.entry.gone && position + ' open'].filter(Boolean).join(' · ')}
   <article
     class="card fact access-card {surface(tile)}"

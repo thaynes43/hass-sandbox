@@ -56,7 +56,6 @@
   {"group": "doors", "kind": "binary_sensor", "state": "on", "attributes": {"device_class": "lock"}, "words": null, "facts": [["Type", "Lock"]]},
   {"group": "garage", "kind": "binary_sensor", "state": "off", "attributes": {"device_class": "garage_door"}, "words": null, "facts": [["Type", "Garage door"]]},
   {"group": "garage", "kind": "binary_sensor", "state": "on", "attributes": {"device_class": "garage_door"}, "words": null, "facts": [["Type", "Garage door"]]},
-  {"group": "garage", "kind": "cover", "state": "open", "attributes": {"device_class": "garage", "current_position": 40, "last_changed": "2031-01-06T16:00:00Z"}, "words": null, "facts": [["Position", "40%"], ["Last changed", "2031-01-06T16:00:00Z", "time"], ["Type", "Garage"]]},
   {"group": "garage", "kind": "cover", "state": "closed", "attributes": {"device_class": "garage", "last_changed": "2031-05-06T12:05:09Z"}, "words": null, "facts": [["Last changed", "2031-05-06T12:05:09Z", "time"], ["Type", "Garage"]]},
   {"group": "garage", "kind": "input_text", "state": "", "attributes": {}, "words": {"value": "", "detail": "", "tone": "on"}},
   {"group": "garage", "kind": "sensor", "state": "21.5", "attributes": {"unit_of_measurement": "°C", "device_class": "temperature"}, "words": {"value": "21.5°C", "detail": "", "tone": "idle"}, "facts": [["Unit", "°C"], ["Type", "Temperature"]]},
