@@ -44,7 +44,7 @@ export type Command = { op: 'save'; config: Config; revision: string }
   | { op: 'refresh' }
   | { op: 'interval' | 'resume'; seconds: number }
 
-const messages: Record<number, string> = {
+export const messages: Record<number, string> = {
   400: 'Check the filter names, sources, dates and numbers before saving.',
   409: 'Settings changed elsewhere. Reload before saving.',
   422: 'Change refused. Reload to check the frame.',
@@ -65,6 +65,17 @@ function forSave(filter: Filter): Filter {
   return next
 }
 
+// What the gateway leaves out of its answer.
+const USUAL: Record<string, unknown> = { paused: false, favorites_only: false, randomize: true, search_pool_size: 250 }
+
+/** Whether two settings are the same for the gateway, which reports them without what is usual and in an order of its own. */
+export function same(one: Config, other: Config): boolean {
+  const [a, b] = [one, other].map(config => JSON.stringify({ ...config, filters: config.filters.map(forSave) }, (key, value) =>
+    value === null || value === USUAL[key] || (Array.isArray(value) && !value.length) ? undefined
+      : typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort()) : value))
+  return a === b
+}
+
 // Only opened on demand. Never put people, filters or locations in the URL or device storage.
 export async function photoSettings(epoch: number, signal: AbortSignal, body?: Command): Promise<Settings | null> {
   if (body?.op === 'save') body = { ...body, config: { ...body.config, filters: body.config.filters.map(forSave) } }
@@ -75,6 +86,6 @@ export async function photoSettings(epoch: number, signal: AbortSignal, body?: C
     mode: 'same-origin', redirect: 'error', cache: 'no-store', signal,
   })
   if ([403, 404].includes(response.status)) return null
-  if (!response.ok) throw new Error(messages[response.status] || 'Photo settings are unavailable.')
+  if (!response.ok) throw new Error(messages[response.status] || 'Photo settings are unavailable.', { cause: response.status })
   return response.json()
 }

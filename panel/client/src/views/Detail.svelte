@@ -6,6 +6,7 @@
   import BoardFrame from './BoardFrame.svelte'
   import FactCard from './FactCard.svelte'
   import History from './History.svelte'
+  import { sheetKeys } from '../core/first-read.ts'
   import { useTimerBoard } from '../core/timer-view.ts'
   import Icon from '../shell/Icon.svelte'
   import Lost from '../shell/Lost.svelte'
@@ -148,7 +149,8 @@
   let photoEditorVisible = $state.raw(false)
   // A display with controls waits for the editor's answer, so the sheet does not change its layout once it is open.
   let photoAsking = $state.raw(false)
-  const photoLive = $derived(homeGroup === 'photos' && !!epoch && epoch === $live.epoch && $live.available && !$live.stale && !$live.denied && $live.phase === 'live')
+  // Each session has keys of its own. What is typed in the editor outlives them.
+  const photoKeys = import.meta.env.VITE_PANEL_CONTROLS === '1' ? sheetKeys(live) : undefined
   let PhotoSettings = $state.raw<typeof import('./PhotoSettings.svelte').default>()
   let MovieDetail = $state.raw<typeof import('./MovieDetail.svelte').default>()
   // What the room sheets have below a device: here it takes the place of a card that fills its sheet.
@@ -190,8 +192,8 @@
   <!-- One sheet holds Timers and Countdown in turn. A fault in one is not a fault in the other. -->
   {#key homeGroup}
   <svelte:boundary onerror={onContentFault}>
-  {#if PhotoSettings && photoLive && epoch}
-    <PhotoSettings {entries} {epoch} visible={photoEditorVisible} show={value => { photoEditorVisible = value; photoAsking = false }} />
+  {#if PhotoSettings && $photoKeys}
+    <PhotoSettings {entries} keys={$photoKeys} visible={photoEditorVisible} show={value => { photoEditorVisible = value; photoAsking = false }} />
   {/if}
   {#if device && instrument}
     <div class="device-sheet" data-testid="detail-{entries[0].key}">
@@ -234,7 +236,7 @@
     <HealthDetail {entries} now={$now} />
   {:else if (homeGroup === 'lunch' || homeGroup === 'schedule') && SchoolDetail}
     <SchoolDetail {entries} now={$now} />
-  {:else if photoAsking && photoLive}
+  {:else if photoAsking && $photoKeys}
     <p class="muted wait" role="status">Opening photos…</p>
   {:else if lost && own}
     <Lost label={title ?? ''} lost={true} to={$route.label} back={() => detail.set(null)} />

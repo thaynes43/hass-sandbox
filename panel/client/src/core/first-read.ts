@@ -77,6 +77,10 @@ export interface Keys {
   readonly back: boolean
 }
 
+/** Whether the session of these keys is still there. The last keys stand while the connection is away. */
+export const holds = (keys: Keys, state: ReadOnlySessionState): boolean =>
+  state.epoch === keys.epoch && state.phase === 'live' && state.available && !state.stale
+
 /**
  * The session for the keys of an open sheet, or undefined on a display that only looks. Keys do not
  * outlive a session, and a new session brings new ones into the sheet: nothing asked or typed in one is sent

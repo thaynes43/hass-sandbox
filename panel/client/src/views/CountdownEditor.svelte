@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte'
   import {
-    changed, cleanDraft, failure, LINE_LIMIT, newDraft, previewText, PROMPT_LIMIT, sliders, validDraft,
+    changed, cleanDraft, failure, followed, LINE_LIMIT, made, newDraft, previewText, PROMPT_LIMIT, sliders, validDraft,
     type Change, type CountdownStyle, type Draft, type EditorChannel, type EditorRow, type Settings,
   } from '../core/countdown-editor.ts'
   import Icon from '../shell/Icon.svelte'
@@ -9,9 +9,13 @@
   import Photo from './Photo.svelte'
   import { now } from '../shell/runtime.ts'
 
-  let { initial, channel, when, close }: {
+  let { initial, latest, channel, paused, when, close }: {
     initial: Settings
+    /** The first reading of a later session. */
+    latest?: Settings
     channel: EditorChannel
+    /** Without a session nothing can be sent. What is typed stays, and goes on. */
+    paused?: boolean
     /** A target in the words of the sheet. */
     when: (target: string) => string | null
     close: () => void
@@ -27,6 +31,8 @@
   let blocked = $state.raw(false)
   let notice = $state.raw('')
   let checks = $state.raw(0)
+  /** The change whose answer has not come. */
+  let unsure: Change | undefined
   let mounted = true
   onDestroy(() => { mounted = false })
 
@@ -34,7 +40,8 @@
   // A locked countdown has nothing to edit. The one thing to do with it is asked at once.
   const asking = $derived(confirming || !!current?.locked)
   const waiting = $derived(editing ? !!current?.generating : model.rows.some(row => row.generating))
-  const disabled = $derived(busy || blocked || !!current?.generating)
+  const fixed = $derived(busy || blocked || !!current?.generating)
+  const disabled = $derived(fixed || paused)
   const saveable = $derived(validDraft(draft) && (!current || changed(current, draft)))
   // A field that was typed in needs no mark, but the sliders do.
   const unsaved = $derived(editing ? !!current && changed(current, draft) : seconds !== model.seconds)
@@ -63,26 +70,78 @@
     notice = ''
   }
 
+  // A question ends with the session it was asked in, and so does whatever was on its way.
+  $effect(() => {
+    void channel
+    untrack(() => {
+      confirming = busy = false
+      if (!unsure) return
+      blocked = true
+      notice = failure(undefined)
+    })
+  })
+
+  // The draft goes on, on what the new session has read. That also tells whether a change was made.
+  $effect(() => {
+    const next = latest
+    if (next) untrack(() => {
+      const change = unsure
+      unsure = undefined
+      if (change) {
+        blocked = false
+        if (made(model, next, change)) {
+          model = next
+          list()
+          notice = done(change)
+          return
+        }
+      }
+      if (blocked) return
+      if (current?.locked) list()
+      if (take(next) && change) notice = current?.generating ? 'Generating image…' : 'Change not confirmed. Check it, then try again.'
+    })
+  })
+
+  const done = ({ op }: Change) => op === 'interval' ? 'Interval saved.' : op === 'delete' ? 'Countdown removed.' : 'Countdown saved.'
+
+  /** Never silently rebases the user's retained draft onto someone else's edit. */
+  function take(next: Settings): boolean {
+    const row = current && followed(current, next.rows)
+    if (current && !row) {
+      blocked = true
+      notice = failure(new Error('conflict'))
+      return false
+    }
+    if (seconds === model.seconds) seconds = next.seconds
+    selected = row?.key
+    model = next
+    return true
+  }
+
   async function reload() {
-    if (busy) return
+    if (busy || paused) return
+    const own = channel
     busy = true
     try {
-      model = await channel.read()
+      const next = await own.read()
+      if (own !== channel) return
+      model = next
       list()
       checks = 0
       blocked = false
+      unsure = undefined
     } catch {
+      if (own !== channel) return
       blocked = true
       notice = 'Settings unavailable. Close this view and reopen it when connected.'
-    } finally {
-      busy = false
     }
+    busy = false
   }
 
   // Image generation can outlast the short relay confirmation. Check just
   // while the publisher reports work, for up to two minutes. Never resubmit.
   $effect(() => {
-    if (!waiting || busy || blocked || confirming || checks >= 30) return
+    if (!waiting || busy || blocked || paused || confirming || checks >= 30) return
     const timer = setTimeout(() => void checkImage(), 4000)
     return () => clearTimeout(timer)
   })
@@ -95,15 +154,7 @@
     try {
       const next = await channel.read()
       if (!mounted || model !== before || selected !== key || busy || confirming) return
-      if (current) {
-        const row = next.rows.find(item => item.key === key)
-        // Never silently rebase the user's retained draft onto someone else's edit.
-        if (!row || row.locked || changed(current, row.draft)) {
-          blocked = true
-          notice = failure(new Error('conflict'))
-          return
-        }
-      }
+      if (!take(next)) return
       const finished = before.rows.filter(old => old.generating && (!key || old.key === key))
         .find(old => !next.rows.find(row => row.key === old.key)?.generating)
       if (finished) {
@@ -112,39 +163,38 @@
       } else if (checks >= 30) {
         notice = 'No image update yet. Reload to check again.'
       }
-      if (seconds === before.seconds) seconds = next.seconds
-      model = next
     } catch {
-      if (mounted && model === before && key === selected && !busy) {
-        blocked = true
-        notice = 'No image update yet. Reload to check again.'
-      }
+      // The link may be gone, and the draft must outlive that. A later check or a reload tells.
+      if (mounted && model === before && key === selected && !busy && checks >= 30) notice = 'No image update yet. Reload to check again.'
     }
   }
 
   async function submit(change: Change) {
     if (disabled || (change.op === 'delete' && !asking)) return
+    const own = channel
     busy = true
+    unsure = change
     confirming = false
     notice = change.op === 'delete' ? 'Deleting…' : change.op === 'generate' ? 'Requesting image…' : 'Saving…'
     try {
-      const update = await channel.submit(model, change, () => new Promise(resolve => setTimeout(resolve, 1050)))
-      if (!mounted) return
+      const update = await own.submit(model, change, () => new Promise(resolve => setTimeout(resolve, 1050)))
+      if (!mounted || own !== channel) return
+      unsure = undefined
       model = update.model
       checks = 0
       if (change.op !== 'generate') list()
       if (update.result === 'started') notice = 'Generating image…'
       else if (update.result === 'image') notice = 'New image reported.'
       else if (update.result === 'savedOnly') notice = 'Countdown saved. Image generation not confirmed.'
-      else if (change.op === 'interval') notice = 'Interval saved.'
-      else notice = change.op === 'delete' ? 'Countdown removed.' : 'Countdown saved.'
+      else notice = done(change)
     } catch (error) {
+      if (own !== channel) return
       notice = failure(error)
       // Preserve the draft, but require a fresh read after an ambiguous outcome.
       blocked = !(error instanceof Error && error.message === 'rejected')
-    } finally {
-      busy = false
+      if (error instanceof Error && ['rejected', 'conflict', 'busy'].includes(error.message)) unsure = undefined
     }
+    busy = false
   }
 
   function save(generate: boolean) {
@@ -160,13 +210,13 @@
   <div class="toolbar row">
     <h2 class="grow">{!editing ? 'Countdown settings' : asking ? 'Delete countdown' : current ? 'Edit countdown' : 'New countdown'}</h2>
     {#if blocked || checks >= 30 || !editing}
-      <button class="chip" type="button" disabled={busy} onclick={reload}>
+      <button class="chip" type="button" disabled={busy || paused} onclick={reload}>
         {editing ? 'Discard and reload' : 'Reload'}
       </button>
     {/if}
     {#if !editing}
       <button class="chip" type="button" disabled={busy} onclick={close}>Done</button>
-      <button class="chip primary" type="button" data-testid="countdown-add" disabled={disabled || !model.canAdd} onclick={() => edit()}>Add countdown</button>
+      <button class="chip primary" type="button" data-testid="countdown-add" disabled={fixed || !model.canAdd} onclick={() => edit()}>Add countdown</button>
     {:else if !asking}
       <button class="chip" type="button" disabled={busy} onclick={list}>Cancel</button>
       <button class="chip primary" type="button" data-testid="countdown-save" disabled={disabled || !saveable} onclick={() => save(false)}>Save</button>
@@ -178,7 +228,7 @@
     <div class="items scroll stack">
       <div class="card row interval">
         <label class="grow">Slide interval · {seconds} s
-          <input type="range" min="1" max="120" step="1" bind:value={seconds} disabled={disabled} />
+          <input type="range" min="1" max="120" step="1" bind:value={seconds} disabled={fixed} />
         </label>
         <button type="button" class="chip" disabled={disabled || seconds === model.seconds}
           onclick={() => submit({ op: 'interval', seconds })}>Save interval</button>
@@ -214,10 +264,10 @@
   {:else}
     <div class="fields scroll">
       <div class="card stack">
-        <label>Title<input type="text" maxlength={LINE_LIMIT} autocomplete="off" bind:value={() => draft.title, title => change({ title })} disabled={disabled} /></label>
-        <label>Subtitle<input type="text" maxlength={LINE_LIMIT} autocomplete="off" bind:value={() => draft.subtitle, subtitle => change({ subtitle })} disabled={disabled} /></label>
-        <label>Date and time · New York<input type="datetime-local" step="60" bind:value={() => draft.target, target => change({ target })} disabled={disabled} /></label>
-        <label>Image prompt<textarea rows="3" maxlength={PROMPT_LIMIT} autocomplete="off" bind:value={() => draft.prompt, prompt => change({ prompt })} disabled={disabled}></textarea></label>
+        <label>Title<input type="text" maxlength={LINE_LIMIT} autocomplete="off" bind:value={() => draft.title, title => change({ title })} disabled={fixed} /></label>
+        <label>Subtitle<input type="text" maxlength={LINE_LIMIT} autocomplete="off" bind:value={() => draft.subtitle, subtitle => change({ subtitle })} disabled={fixed} /></label>
+        <label>Date and time · New York<input type="datetime-local" step="60" bind:value={() => draft.target, target => change({ target })} disabled={fixed} /></label>
+        <label>Image prompt<textarea rows="3" maxlength={PROMPT_LIMIT} autocomplete="off" bind:value={() => draft.prompt, prompt => change({ prompt })} disabled={fixed}></textarea></label>
         <div class="row">
           <button type="button" class="chip" data-testid="countdown-generate" disabled={disabled || !canGenerate}
             onclick={() => selected ? submit({ op: 'generate', key: selected, prompt: draft.prompt }) : save(true)}>
@@ -243,11 +293,11 @@
         <div class="controls">
           {#each sliders as [key, title, min, max, unit] (key)}
             <label>{title} · {draft.style[key]}{unit}
-              <input type="range" {min} {max} bind:value={() => draft.style[key], value => restyle({ [key]: value })} disabled={disabled} />
+              <input type="range" {min} {max} bind:value={() => draft.style[key], value => restyle({ [key]: value })} disabled={fixed} />
             </label>
           {/each}
-          <label>Countdown color<input type="color" bind:value={() => draft.style.color, color => restyle({ color })} disabled={disabled} /></label>
-          <button type="button" class="chip" aria-pressed={draft.style.shadow} disabled={disabled}
+          <label>Countdown color<input type="color" bind:value={() => draft.style.color, color => restyle({ color })} disabled={fixed} /></label>
+          <button type="button" class="chip" aria-pressed={draft.style.shadow} disabled={fixed}
             onclick={() => restyle({ shadow: !draft.style.shadow })}>Shadow {draft.style.shadow ? 'on' : 'off'}</button>
         </div>
       </div>

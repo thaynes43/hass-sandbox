@@ -22,12 +22,18 @@
   let feedback = $state.raw('')
   let indices = $state.raw<number[]>([])
   // Only a display with controls is given a request. The viewer build leaves the settings out.
-  const controls = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' ? request && access : undefined)
+  // Between two sessions the schools that someone is choosing stay. The rest comes back with the next answer.
+  const controls = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && (request || access?.choices) ? access : undefined)
   const choices = $derived(controls?.choices)
   const busy = $derived(pending === 'save' || pending === 'settings')
+  // Whether this session has answered. Until then nothing can be sent.
+  let fresh = $derived((void keys, false))
+  const paused = $derived(!request || !fresh)
   const changed = $derived(choices?.some((choice, index) => choice.selected !== indices.includes(index)))
   const selected = $derived(menus.schools.filter((item) => !item.other))
-  const current = $derived(choices?.filter(choice => choice.selected).length === selected.length &&
+  /** Somebody else has changed the schools. The choice made here is not put on top of that. */
+  let outdated = $state.raw(false)
+  const current = $derived(!outdated && choices?.filter(choice => choice.selected).length === selected.length &&
     selected.every(item => choices?.some(choice => choice.selected && choice.title === item.title)))
 
   // Local choices survive refreshes and go away with the sheet.
@@ -59,9 +65,10 @@
     previousKeys = keys
     untrack(() => {
       if (fresh) {
-        // What was open belongs to the connection that is over. That a change was lost with it still has to be read.
+        // What was asked belongs to the connection that is over. That a change was lost with it still has to be read.
+        // A choice that was not sent stays. A display that only looks now loses it.
         feedback = unconfirmed(pending) || feedback
-        access = undefined
+        if (!keys || !choices) access = undefined
         pending = ''
       } else if (access && !choices) void run({ op: 'read' })
     })
@@ -72,8 +79,34 @@
   const REOPEN = ' Reopen Lunch to check.'
   /** Without `access` FirstRead asks, until the gateway says what this display may change. */
   async function read() {
-    const lost = await run({ op: 'read' }, feedback.replace(REOPEN, ''))
-    if (lost) throw lost
+    const own = keys
+    if (choices) await resume()
+    else {
+      const lost = await run({ op: 'read' }, feedback.replace(REOPEN, ''))
+      if (lost) throw lost
+    }
+    if (own === keys) fresh = true
+  }
+
+  const chosen = (from: LunchAccess['choices']) => from!.flatMap((choice, index) => choice.selected ? [index] : [])
+  /** Another session. Places in a list mean the same schools only while the list is the same. */
+  async function resume() {
+    const own = keys
+    const next = await request!({ op: 'settings' })
+    if (own !== keys) return
+    if (!next?.months || !next.choices) throw new Error()
+    // Meanwhile somebody may have gone on to a menu.
+    if (!choices) access = { revision: next.revision, months: next.months }
+    else {
+      const same = next.choices.length === choices.length && next.choices.every((choice, index) => choice.title === choices[index].title)
+      const now = String(chosen(next.choices))
+      if (same && now === String(indices)) feedback = feedback && 'Schools saved.'
+      else if (changed && !(same && now === String(chosen(choices)))) {
+        outdated = true
+        return
+      } else if (!changed) indices = chosen(next.choices)
+      access = next
+    }
   }
 
   function published(from: LunchAccess | undefined, title?: string) {
@@ -86,6 +119,7 @@
     const own = keys
     pending = intent.op
     feedback = text
+    outdated = false
     if (intent.op === 'month') sent = { school: intent.school, month: published(access, intent.school)?.month }
     try {
       for (let ask: LunchIntent | undefined = intent; ask;) {
@@ -95,7 +129,7 @@
         // The gateway builds the answer from what it has checked, so only its shape is looked at.
         if (!result?.months || (editor && !result.choices)) throw new Error()
         if (editor) {
-          indices = result.choices!.flatMap((choice, index) => choice.selected ? [index] : [])
+          indices = chosen(result.choices)
           tab = ''
           if (intent.op === 'save') feedback = 'Schools saved.'
         } else {
@@ -180,7 +214,7 @@
   {/each}
   {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && controls}
     <button type="button" class="chip" class:tint={!!choices} aria-pressed={!!choices} data-testid="lunch-settings-{key}"
-      disabled={!!pending} onclick={() => { if (!choices || !current) void run({ op: 'settings' }) }}>Settings</button>
+      disabled={!!pending || paused} onclick={() => { if (!choices || !current) void run({ op: 'settings' }) }}>Settings</button>
   {/if}
   {#if !school && !choices}
     <div class="lunch-more">
@@ -195,7 +229,10 @@
 {/if}
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1'}
   {#key keys}
-    {#if keys && !access}<FirstRead what="lunch settings" {read} back={keys.back} refused={() => { if (feedback) feedback += REOPEN }} />{/if}
+    {#if keys && (!access || !fresh)}<FirstRead what="lunch settings" {read} back={keys.back} refused={() => {
+      access = undefined
+      if (feedback) feedback += REOPEN
+    }} />{/if}
   {/key}
 {/if}
 
@@ -211,7 +248,7 @@
         {choice.title}
       </label>
     {/each}
-    <button type="button" class="chip tint" disabled={!changed || !indices.length} data-testid="lunch-save-{key}"
+    <button type="button" class="chip tint" disabled={paused || !changed || !indices.length} data-testid="lunch-save-{key}"
       onclick={() => run({ op: 'save', revision: controls.revision, indices })}>Save schools</button>
   </fieldset>
   {#if !current && !pending}<p role="status">The school list changed. Tap Settings to see the latest selection.</p>{/if}
@@ -252,7 +289,7 @@
         {#each ['previous', 'next'] as direction (direction)}
           {@const previous = direction === 'previous'}
           <button type="button" class="chip" data-testid="lunch-load-{direction}-{key}"
-            disabled={!!pending || !(previous ? publication.previous : publication.next)}
+            disabled={!!pending || paused || !(previous ? publication.previous : publication.next)}
             onclick={() => run({ op: 'month', revision: controls.revision, school: school.title, direction: previous ? 'previous' : 'next' })}>
             {previous ? 'Before' : 'After'} {lunchMonthLabel(publication.month)}
           </button>
