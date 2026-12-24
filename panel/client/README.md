@@ -895,6 +895,10 @@ the view when its styles are there. The lists are those that Vite would write in
 in every file, in the same order, without Home's own script and styles, which are on the
 page already. A build with source maps keeps Vite's tables.
 
+A file with several views gives out each one as an object of its exports. Rolldown's helper
+for these objects would be a file of its own that every first touch loads. The build writes
+the objects out instead (`ownExports`) and leaves that file away.
+
 ### Keeping details out of Home
 
 Home loads every module it can reach through a static import, whole: all the

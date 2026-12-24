@@ -261,6 +261,55 @@ export function failuresOutside(code: string): string {
   return code
 }
 
+/**
+ * A file that holds several views gives out each one as an object of its exports. Rolldown makes these objects
+ * with a helper, which gets a file of its own that every first touch has to load. This writes each object where
+ * it stands: `{ get default() { return Detail } }`. Code that uses the helper in another way keeps it.
+ */
+export function ownExports(code: string): string {
+  const cuts: { from: number; to: number; text: string }[] = []
+  let uses = 0, known = 0
+  function visit(node: ts.Node): void {
+    ts.forEachChild(node, visit)
+    if (ts.isIdentifier(node) && node.text === '__exportAll') uses += 1
+    if (ts.isImportDeclaration(node)) {
+      const names = node.importClause?.namedBindings
+      if (!names || !ts.isNamedImports(names) || names.elements.length !== 1 || names.elements[0]!.name.text !== '__exportAll') return
+      known += 1
+      cuts.push({ from: node.pos, to: node.end, text: '' })
+    } else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === '__exportAll') {
+      const [object] = node.arguments
+      if (node.arguments.length !== 1 || !object || !ts.isObjectLiteralExpression(object)) return
+      const getters = object.properties.map((item) => ts.isPropertyAssignment(item) && ts.isIdentifier(item.name) && ts.isArrowFunction(item.initializer) &&
+        !item.initializer.parameters.length && ts.isIdentifier(item.initializer.body) ? `get ${item.name.text}() { return ${item.initializer.body.text} }` : '')
+      if (getters.includes('')) return
+      known += 1
+      cuts.push({ from: node.expression.end - node.expression.text.length, to: node.end, text: `{ ${getters.join(', ')} }` })
+    }
+  }
+  visit(ts.createSourceFile('chunk.js', code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS))
+  if (known !== uses) return code
+  for (const { from, to, text } of cuts.sort((a, b) => b.from - a.from)) code = code.slice(0, from) + text + code.slice(to)
+  return code
+}
+
+/** Applies `ownExports` to every file, and takes out the helper's own file once none asks for it. */
+export function withoutExportHelper(): Plugin {
+  return {
+    name: 'panel-without-export-helper',
+    apply: 'build',
+    enforce: 'post',
+    renderChunk: (code) => ownExports(code),
+    generateBundle(_options, bundle) {
+      const files = Object.values(bundle).filter((file) => file.type === 'chunk')
+      const helper = files.find(({ name }) => name === 'rolldown-runtime')
+      if (!helper) return
+      const path = helper.fileName.split('/').at(-1)!
+      if (!files.some(({ code }) => code.includes(path))) delete bundle[helper.fileName]
+    },
+  }
+}
+
 /** Specializes the production browser bundle for a mounted SPA that never hydrates server markup. */
 function browserRuntime(): Plugin {
   const events = new Set<string>()
@@ -464,6 +513,7 @@ export default defineConfig(({ mode, command }) => {
       browserRuntime(),
       versionFile(version, controls),
       sharedNames(),
+      withoutExportHelper(),
       viewNeeds(),
     ],
     build: {
