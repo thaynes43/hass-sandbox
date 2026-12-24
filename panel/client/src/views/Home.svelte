@@ -5,7 +5,7 @@
   import Lost from '../shell/Lost.svelte'
   import ModuleSlot from '../shell/ModuleSlot.svelte'
   import { featureLoader } from '../shell/registry.ts'
-  import { arrange, detail, homeHeld, homeView as view, route, session, slotOrder } from '../shell/runtime.ts'
+  import { arrange, detail, homeHeld, homeView as view, notice, route, session, slotOrder } from '../shell/runtime.ts'
   import StatePane from './StatePane.svelte'
 
   let { slotId }: { slotId: string } = $props()
@@ -61,7 +61,7 @@
 <section
   class="home"
   class:arranging={$arrange.on}
-  class:held={$homeHeld}
+  class:held={$homeHeld || $notice}
   data-view={slotId}
   data-layout={EVERYDAY_LAYOUT.id}
   data-testid="panel-home"

@@ -231,6 +231,8 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
   assert.equal(await home.sheet.count(), 0)
   await openPlace(wall, home)
   assert.equal(await home.sheet.locator('button:enabled').count(), 0, 'no key works while the link is down')
+  await home.sheet.getByText('Last known: Opening', { exact: true }).waitFor() // once: not again above the keys
+  await wall.id('detail').locator('.line > .banner').waitFor()
   await send('controls door open 100')
   assert.equal(wall.observed.current().epoch, epoch, 'the link is still down')
   await wall.context.setOffline(false)

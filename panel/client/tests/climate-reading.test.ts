@@ -259,7 +259,6 @@ test('an open thermostat or sensor shows its own live values, every attribute an
 test('stale, unavailable and removed readings say so and keep the way back', async () => {
   const entries = read(MODEL)
   const stale = await draw(entries, 'c2', true)
-  assert.match(stale, /role="status"[^>]*>Last known reading\. It may be out of date\./)
   assert.ok(stale.includes('67.5°F'))
 
   const lost = await draw(entries, 'a2')

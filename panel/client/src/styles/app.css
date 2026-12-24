@@ -787,6 +787,27 @@ main.theming > :not(.theme) {
 .busy { background: var(--moving); color: var(--ink); animation: pulse 1s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: 0.78; } }
 
+/* Readings from before the link went: nothing says "now" by its color. The notice beside the title keeps its own.
+ * It comes to the whole view once that lasts, and to a door or a lock at once (shell/runtime.ts). */
+.gone,
+.lapsed :is(.home, .room, .detail) > :not(.line, .banner, .detail) {
+  --ink: var(--muted);
+  --ok: var(--muted);
+  --caution: var(--muted);
+  --critical: var(--muted);
+  --lit: var(--muted);
+  --glow: var(--muted);
+  --warm: var(--muted);
+  --cool: var(--muted);
+  --primary: var(--muted);
+  --on-attention: var(--muted);
+  --on-error: var(--muted);
+  --attention: var(--high);
+  --error: var(--high);
+  --moving: var(--high);
+  --faults: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   button {
     transition: none;

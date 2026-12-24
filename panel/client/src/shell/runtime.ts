@@ -3,6 +3,7 @@ import { GLANCE_MS, HOLD_MS, populatedShelves } from '../core/movie-view.ts'
 import { EVERYDAY_LAYOUT, loadOrder, type StorageLike } from '../core/layout.ts'
 import { hrefFor, resolveRoute, type Route } from '../core/router.ts'
 import { HomePanelSession, ReadOnlyPanelSession, type ReadOnlySessionState, type SessionState } from '../core/session.ts'
+import { bannerText } from '../core/status.ts'
 import { writable } from '../core/store.ts'
 import { TelemetryCollector, MIN_REPORT_INTERVAL_MS, type Metrics } from '../core/telemetry.ts'
 import { applyTheme, loadTheme, type ThemeChoice } from '../core/theme.ts'
@@ -78,6 +79,16 @@ export const homeView = writable<ViewData>(EMPTY_VIEW)
 export const homeHeld = writable(false)
 /** Whether Home's own last answer granted this display its controls. They stay in place while Home is held. */
 export const homeActs = writable(false)
+/** Why the readings on screen may be old, in the words of the header, or null while they are current. */
+export const notice = writable<string | null>(null)
+/**
+ * The same, once it has lasted for three seconds: every color of a state then steps back. A new session or a short
+ * break is over sooner, and must not make the display blink. A door or a lock does not wait for this: see `gone`.
+ */
+export const lapsed = writable(false)
+let lapse: ReturnType<typeof setTimeout> | undefined
+/** The view as the gateway sent it. Home warns in its header and keeps its cards as they are. */
+let sent = EMPTY_VIEW
 let retainedHome = EMPTY_VIEW
 let latestSession: ReadOnlySessionState | SessionState
 /**
@@ -112,7 +123,7 @@ const grants = (state: ReadOnlySessionState | SessionState) => (state as Session
 function updateHomeView(): void {
   if (!latestSession) return
   const state = latestSession
-  const next = view.get()
+  const next = sent
   const lost = route.get().kind === 'diagnostics' || state.denied || state.stale || !state.available || state.epoch === null
   const held = !lost && !(state.phase === 'live' && state.requestedViewId === 'home' && next.viewId === 'home')
   if (!held) {
@@ -160,7 +171,15 @@ session.state.subscribe((state) => {
     if (group === 'calendar' || (group === 'garage' && latestSession.epoch) || group === 'movies') detail.set(null)
   }
   latestSession = state
-  if (state.model === seenModel && state.viewId === seenViewId) {
+  const told = bannerText(state)
+  const turned = !told !== !notice.get()
+  notice.set(told)
+  if (turned) {
+    clearTimeout(lapse)
+    lapsed.set(false)
+    if (told) lapse = setTimeout(() => lapsed.set(true), 3000)
+  }
+  if (state.model === seenModel && state.viewId === seenViewId && !turned) {
     updateHomeView()
     return
   }
@@ -173,7 +192,8 @@ session.state.subscribe((state) => {
   if (heartbeat && heartbeat.state !== view.get().byGroup.health?.find((entry) => entry.healthHeartbeat)?.state) {
     now.set(Date.now())
   }
-  view.set(next)
+  sent = next
+  view.set(told ? readView(state.viewId, state.model, entryCache, true) : next)
   updateHomeView()
   // A refusal empties the model. A sheet left open then has nothing of the last identity to show.
   if (state.denied) editingRoom.set(false)

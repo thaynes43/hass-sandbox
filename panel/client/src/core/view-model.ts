@@ -149,6 +149,8 @@ export interface Entry {
   roomOrder?: number
   roomSection?: string
   expectUnlocked?: true
+  /** The state of a door or a lock from before the link went. Nobody knows whether it still holds. */
+  gone?: true
   /** What this lock was asked to do and has not done yet, or that it failed. The gateway joins it. */
   pending?: 'locking' | 'unlocking' | 'error'
   /** The second way that a garage door may be sent from where it is, as the gateway says. */
@@ -324,7 +326,7 @@ export function calendarInstant(value: AttributeValue | undefined): number | nul
 /**
  * Reads a view's model into entries in key order. A sole Health datetime is the heartbeat.
  */
-export function readView(viewId: string | null, model: Model | null, cache: EntryCache = new WeakMap()): ViewData {
+export function readView(viewId: string | null, model: Model | null, cache: EntryCache = new WeakMap(), gone?: true): ViewData {
   if (viewId === null || model === null) return { ...EMPTY_VIEW, viewId }
   const entries: Entry[] = []
   const byGroup: Record<string, Entry[]> = {}
@@ -346,6 +348,7 @@ export function readView(viewId: string | null, model: Model | null, cache: Entr
       skipped += 1
       continue
     }
+    if (gone && accessState(entry)) entry = { ...entry, gone }
     entries.push(entry)
     ;(byGroup[entry.group] ??= []).push(entry)
   }
@@ -620,7 +623,7 @@ export function describe(entry: Entry, now: number): Reading {
     const { status } = access
     return {
       title: label,
-      value: kind === 'binary_sensor' ? words(status) : words(entry.pending ?? state),
+      value: (entry.gone ? 'Last known: ' : '') + words(kind === 'binary_sensor' ? status : entry.pending ?? state),
       detail: kind === 'cover' ? (percent(a.current_position) ?? '') : kind !== 'lock' ? ''
         : entry.pending ? `Still ${state}` : (message ?? ''),
       tone: status === 'locked' || status === 'closed' ? 'idle' : 'on',
