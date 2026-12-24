@@ -360,7 +360,7 @@
     .compose { scroll-padding-bottom: 90px; }
     .compose > .body { min-height: 100px; }
     .foot { flex-flow: row wrap-reverse; align-items: center; position: sticky; bottom: -14px; margin: -8px 0 -14px; padding: 8px 0 14px; background: var(--surface); }
-    .foot > .told { order: 1; }
+    .foot > .told { order: 1; flex: 1 1 300px; }
   }
   @media (max-width: 860px) { .studio { grid-template: auto / 1fr; overflow-y: auto; } .studio > :global(.card), .compose > .body { flex: none; overflow: visible; } .compose > .body { container-type: normal; } .body > :global(:is(.vb, .draw)) { width: 100%; } }
 </style>

@@ -322,7 +322,7 @@ def test_a_saved_message_is_told_in_names_and_drawn_with_the_values_the_displays
     assert answer["live"] == {
         "every": 15,
         "values": [(LOAD, "???"), ("Shed temperature as saved", "69.44"), ("Attic Speaker title", "A SONG"), ("Gate as saved", "UP")],
-        "note": "Live values are filled in when it is sent, and again every 15 min. The board fills in ???, which cannot be read here.",
+        "note": "New values when it is sent, then every 15 min. The board fills in ???, which cannot be read here.",
     }
     assert [row.strip() for row in re.findall(".{22}", answer["frame"]) if row.strip()] == ["LOAD ???% AT 69.44°F,", "A SONG UP"]
     assert ctx.peeked == [frozenset({SHED, SPEAKER, GATE})]

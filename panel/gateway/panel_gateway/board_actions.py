@@ -626,7 +626,7 @@ async def _opened(ctx: CardContext, house: tuple[Reading, ...], items: list[_Ite
             "words": {"text": text, "border": border},
             "live": {
                 "every": item.every, "values": found,
-                "note": "Live values are filled in when it is sent" + (f", and again every {item.every} min." if item.every else ".")
+                "note": (f"New values when it is sent, then every {item.every} min." if item.every else "Live values are filled in when it is sent.")
                 + (f" The board fills in {UNREAD}, which cannot be read here." if any(values[name] is None for name, _ in found) else ""),
             },
         }
