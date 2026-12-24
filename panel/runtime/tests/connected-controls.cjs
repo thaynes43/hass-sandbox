@@ -7,7 +7,7 @@ const { EventEmitter, once } = require('node:events')
 const { createInterface } = require('node:readline')
 const { setTimeout: delay } = require('node:timers/promises')
 const { chromium } = require('playwright')
-const { chime, flickCloses, flickKeeps, homeCards, musicRoot, speaker } = require('./home-card-controls.cjs')
+const { chime, flickCloses, flickKeeps, homeCards, musicRoot, single, speaker } = require('./home-card-controls.cjs')
 const { tapsAgain, tapsInForms, tapsInRoom, tapsOnClose, tapsOnDock, tapsOnFilm, tapsOnHome, tapsOnRepairs, tapsOnRings } = require('./double-tap.cjs')
 const { garageStop } = require('./garage-stop.cjs')
 const { linkLost, telling } = require('./link-lost.cjs')
@@ -126,6 +126,8 @@ async function display(browser, origin, agent, musicFixture = false, clock = fal
       constructor(...args) { super(...args); window.__controlsTestSocket = this }
     }
   })
+  // When the last tap came. `single` waits by it.
+  await page.addInitScript(() => addEventListener('click', event => { window.__tapped = event.timeStamp }, true))
   // What became of the last touches, on the page's own clock. A key that takes none for a while is told by that.
   if (clock) await page.addInitScript(() => {
     const touches = window.__touches = []
@@ -480,7 +482,7 @@ async function photoPlayback(wall, spectator, send) {
     slow = new Promise(resolve => { answer = resolve })
     await button('Next').tap()
     await button('Play').tap()
-    await button('Pause').tap()
+    await single(button('Pause'))
     await button('Play').waitFor()
     answer()
     await button('Pause').waitFor()
