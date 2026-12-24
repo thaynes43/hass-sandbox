@@ -54,6 +54,7 @@ because the gateway checks message size only after receiving a frame.
 | `clock.py` | Injectable clock, so tests drive every timer deterministically. |
 | `calendar_feed.py` | Optional seven-day Home calendar feed (OP1156) over HA's read-only `GET /api/calendars/{entity_id}`. Inert unless a fetcher is passed. |
 | `health_actions.py` | Check again, mute, unmute and clear the alert history through the health controller's own relay script. |
+| `calendar_layout.py` | The days of a calendar view, the place of each event in it, and the names of its dates. |
 | `calendar_actions.py`, `card_http.py` | Serve on-demand calendar ranges and enforce separate access for viewers and controllers. |
 
 ## Wire contract v1 (JSON, camelCase, one WebSocket at `/ws`)
@@ -546,9 +547,11 @@ gateway = Gateway(config, transport=..., calendar_fetcher=fetcher)
 ## Calendar browsing and editing
 
 With LAN card actions enabled, opening Calendar requests the current New
-York month in whole weeks from Sunday. The gateway fetches each eligible source on demand. Explicit
-ranges cover 1–42 local days within 730 days of today, with an exclusive
-end. A source that fails or exceeds the response limits appears unavailable.
+York month in whole weeks from Sunday. The gateway fetches each eligible source on demand. A read
+names a `view` (`month`, `week`, `list`, or `dates` with its `last` day), a day `at` in it, and
+`go` for the one before or after. It covers 1–42 local days within 730 days of today; other
+dates are answered in words, without asking Home Assistant. A read with `start` and an
+exclusive `end` still works, for a display with an earlier client. A source that fails or exceeds the response limits appears unavailable.
 If no source can answer the initial request, the client shows the seven-day
 Home feed. Browsing leaves that shared feed unchanged.
 
@@ -562,13 +565,17 @@ returning data and sends responses with `Cache-Control: no-store`.
   title, start, end and recurrence flag. Locations and notes stay empty,
   revisions are null and all write permissions are false. This route has
   a separate request limit and cannot occupy the controller's edit slot.
-- **Words.** Every event carries what the display shows: `day`, `when`, the short
-  `times` for the cells of its first and last day, and `rank`, its order within a day.
+- **Words and places.** Every event carries what the display shows: `day`, `when` and
+  `rank`, its order within a day. The answer also has the `label` of its dates and its
+  `days`. Each day lists its events in order as the index of the source, the index of
+  the event and the short time for that day. In a week, an event with a time also has
+  its place over the `hours`, as an inset in percent beside those at the same time, and its
+  share of the height. A quarter of an hour is drawn as half an hour. `hidden` names
+  the calendars that take no room.
 - **Controlling** uses `/assets/card-actions` and requires the LAN control
-  profile. A read can include a location of up to 240 characters and notes of
-  up to 1,000, with their line breaks. A line that holds a link, HTML, an
+  profile. A read includes the location and the notes, with their line breaks. A line that holds a link, HTML, an
   entity ID or a hidden character is replaced by `[not shown]`. When a calendar's
-  answer would exceed 40,000 bytes, its longest notes are left out first. The
+  answer would exceed 100,000 bytes, its longest notes are left out first. The
   answer also holds the form's choices with their labels: the calendars that take
   a new event, the repeat units, weekdays and ends, and for a series what a
   change or a deletion covers. Create, edit and delete depend on the source's
@@ -578,7 +585,9 @@ returning data and sends responses with `Cache-Control: no-store`.
 - **The form** goes back as it was typed: `title`, `location`, `notes`, `allDay`,
   `start`, `end`, `from`, `to`, `repeat`, `every`, `days`, `ends` and `limit`. The
   gateway checks it and answers in words, `{"confirmed": false, "text": "..."}`
-  when it cannot be saved. Text that was not changed is written back exactly as it
+  when it cannot be saved. Notes take 8,192 characters, a title and a place 1,024. That
+  is a cap of the panel; Google's API reference names no maximum. A longer text that
+  exists stays whole while something else changes. Text that was not changed is written back exactly as it
   was stored, and a line that was not shown survives a change next to it. Notes
   that were only partly shown can be kept or removed, not changed.
 - **A repeating event** is created with a daily, weekly, monthly or yearly rule that
@@ -604,6 +613,25 @@ returning data and sends responses with `Cache-Control: no-store`.
   A changed series that keeps its rule goes on from the place the rule gave the chosen
   date, also when that date was moved on its own. A day that the rule does not have, and
   a date that was moved past a later one, need a new rule.
+  A date that somebody moved from before the chosen one to behind it stays where it is
+  when this and later are changed, and the answer names it. To delete this and later
+  goes by what is on view and takes it too.
+  A date that was moved from behind the chosen one to before it would lie behind the new
+  end of its series, which counts by the rule. A calendar may drop it there, so "This and
+  later" is refused and names it, unless the few later dates can go one by one.
+  Should a calendar drop a moved date all the same, the answer names that one too.
+- **Known limits of a series.**
+  - With seven or more later dates that were changed on their own, "This and later" is
+    refused with a pointer to the calendar app.
+  - A date that was moved from behind the chosen one to more than three months before it
+    is not found, so it gets neither the refusal nor a word.
+  - A date that was changed on its own more than two years ahead stays when "This and
+    later" is changed or deleted.
+  - A tap that never reached a gateway in its first 16 minutes cannot be told from one
+    that did. The same form is only sent again after those 16 minutes, and until then the
+    answer is "Trying again only checks."
+  - When only the interval changes, the series keeps its first date. The date in the form
+    may then no longer be one of its dates, as in Google's own calendar.
 - **Several calendars and copies.** `into` lists the calendars for a new event, or the
   one an edited event moves to. A new event with the `source`, `revision` and dates of
   another is a copy of it, with its stored text. The new event is always added before
@@ -620,6 +648,9 @@ returning data and sends responses with `Cache-Control: no-store`.
   event once it shows up, and all of them when it restarts. So the answer also holds
   `"open": true`, and a display that sends the same event again adds `"again": true`.
   For its first 16 minutes a gateway that knows nothing of that event only looks for it.
+  A deletion is remembered as long, only to recognize it: when the answer was lost with
+  the link, the next tap says "Deleted." and sends nothing. A gateway that has started
+  since cannot know that, and says that the event has changed or is gone.
   A deletion that was not seen can be sent again at once, which does no harm.
 - **An error from Home Assistant** is answered in words. The gateway remembers that the
   event never went out, so the next tap sends it, also next to one that is still awaited

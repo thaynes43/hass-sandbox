@@ -26,7 +26,9 @@
   import {
     countdownFace, countdownPin, countdownSheets, countdownStep, countdownTurns, sceneOf,
   } from '../core/countdown-sheet.ts'
+  import { link } from '../core/card-actions.ts'
   import { countdownScenes } from '../core/countdown-view.ts'
+  import { sheetKeys } from '../core/first-read.ts'
   import { keyStep, type KeyPress } from '../core/notice-detail.ts'
   import { type Entry } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
@@ -41,6 +43,7 @@
   // countdown is featured on this display, and nothing is sent.
   const { entries, now }: Props = $props()
   let managing = $state.raw(false)
+  const keys = sheetKeys(link)
   let pins: Pins = $state.raw({})
   let root: { checkVisibility?: (options?: { visibilityProperty?: boolean }) => boolean } | undefined = $state.raw()
   const faces = $derived(countdownSheets(entries, now).map((sheet) =>
@@ -75,12 +78,16 @@
 <svelte:window {onkeydown} />
 
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1'}
-  <CountdownSettings available={faces.length === 1 && faces[0].sheet.reading.tone !== 'na'} {managing} manage={open => managing = open} />
+  {#key $keys}
+    {#if $keys}
+      <CountdownSettings keys={$keys} available={faces.length === 1 && faces[0].sheet.reading.tone !== 'na'} {managing} manage={open => managing = open} />
+    {/if}
+  {/key}
 {/if}
 {#if !managing}
 <div class="page scroll" data-testid="countdown-detail" bind:this={root}>
   {#each faces as face (face.sheet.entry.key)}
-    {@const { entry, reading, rows, active, count, missed } = face.sheet}
+    {@const { entry, reading, rows, active, count } = face.sheet}
     {@const { shown, live } = face}
     {#if rows.length === 0}
       <FactCard {entry} {now} {reading} />
@@ -145,9 +152,6 @@
               <span class="left" class:warn={row.now}>{row.text}</span>
             </button>
           {/each}
-          {#if missed}
-            <p class="muted all">{missed}</p>
-          {/if}
         </div>
       </article>
     {/if}

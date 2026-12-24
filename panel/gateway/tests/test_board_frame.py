@@ -266,6 +266,8 @@ def test_board_time_and_row_bounds() -> None:
         "queue_sequence": [{"seq": True, "zone": "fallback", "source": "user"}],
     }
     assert "boardStatus" not in _model(raw=attrs)["board"]
+    attrs["automations"] = [None, {"enabled": True, "id": "calendar_clock", "next_fire_time": 1735800900}]
+    assert not _model(raw=attrs)["board"].get("boardStatus", {}).get("scheduled")
     for stamp in (False, None, -1, 1e12, "1735800000", float("nan")):
         attrs["automations"] = [{"enabled": True, "id": "calendar_clock", "next_fire_time": stamp}]
         assert not _model(raw=attrs)["board"].get("boardStatus", {}).get("scheduled")

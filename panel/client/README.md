@@ -64,15 +64,33 @@ left out, not guessed.
   to hide or show its events, or tap a date to see every reported event
   for that day on the visible calendars, including those behind **+N more**.
   A long title takes a second line when its day has room.
-  Swipe sideways or use the arrows to move between months, or between days
-  while a day is open. Use **Today** to return to the current
-  month, or **Date range** to browse 1–42 days. **Refresh** reads the dates
-  again. Reopen the calendar after a disconnect.
-- **Week** uses the live Home feed for today and the next six days. It
-  opens automatically if the initial month request fails. Select a date
+- **Week** shows the hours from 8 AM to 9 PM, and more of them only when an event
+  lies outside. Events at the same time stand side by side. Whole days are on top:
+  up to three, or two and **+N more**, which opens the day. A line marks the time now.
+  Tap an event to open it. Tap an empty hour to add an event there. A display that
+  adds none opens the day, as a tap on the name of a day does everywhere.
+- **List** has a card for each event of a month with its place and notes. The
+  forecast stands above the events of its day. The list opens at today.
+- **All three** move with a sideways swipe or the arrows, by a month or a week, and
+  by a day while a day is open. **Today** returns to the current one. The calendar
+  icon is **Date range**: 1–42 days as a grid, with the two dates as its heading. Dates
+  older than a minute are read again by themselves, so **Refresh** appears only
+  after a read that failed. The gateway places the events and names the dates
+  (`calendar_layout.py`). `src/core/calendar-range.ts` only fits them to the screen.
+- **After a lost connection** the dates are read again by themselves. An open
+  form stays as it was typed. Its button waits until the new connection has
+  answered a read, and nothing goes out without a tap. If the display may no
+  longer change events by then, the form closes and its text is gone.
+- **The next seven days** of the live Home feed stand in while the calendar does not
+  answer. They open by themselves if the initial month request fails, and with **Week**
+  until the first answer. The month is then
+  asked for again after 2, 4, 8 and 16 seconds and every half minute, and it
+  comes back by itself unless someone has opened a day or an event. Select a date
   or use **Previous** and **Next** to move within the week. Multi-day events
   appear on each day they cover. Tap an event for its times, duration and
   recurrence indicator. **Back to calendar** returns to the same row.
+- **Texts** have no limit in the form. The gateway has one, and says so beside the
+  button with the text still in place.
 - **Access** depends on the current Home session. Viewers can browse dates
   and see event titles, times and recurrence. Only authorized controllers
   can receive locations, notes and editing options. Each calendar and
@@ -96,7 +114,7 @@ additional events. All test events are made up.
   Without a daily feed the current reading stands alone in the same large layout.
   Weather that has not been updated for three hours says since when, and loses
   the ring, because its reading is no longer the one now.
-- Calendar matches each forecast to its date in the week view. A day without a
+- Calendar matches each forecast to its date in the list and in the next seven days. A day without a
   forecast keeps its usual date heading. Multiple sources retain their labels.
 - Movies shows up to 20 distinct releases per category from theaters, the movie and show libraries
   and upcoming releases. Home pairs up to four titles with their posters.
@@ -275,10 +293,11 @@ additional events. All test events are made up.
 
 A sheet with a layout of its own loads that layout when it opens. Until
 then it shows only its header, or for Board, Movies, Cameras and Photos a
-line that says it is opening. If the file fails, the ordinary live text
-readings take its place (Cameras says it is unavailable). They also come
-if a header stays alone for a second, and at once where the layout does
-not apply, such as timers without the board or a list in a room.
+line that says it is opening. If the header stays alone for a second, the
+ordinary live text readings stand there while the file is on its way. They
+come at once where the layout does not apply, such as timers without the
+board or a list in a room. If the file fails, the sheet says that it could
+not load (see Version reload).
 
 ### History
 
@@ -664,6 +683,17 @@ attempt opens a socket: Chromium would give the next request the same unanswered
 connection. One socket exists at a time and frames from an earlier socket are
 ignored. While stale the last model stays on screen with controls disabled.
 
+**Keys of an open sheet.** A sheet asks the gateway once what this display may
+do. When that read fails, `firstRead` in `core/first-read.ts` asks again after
+about 2, 4, 8 and 16 s and then every half minute, and `FirstRead.svelte` says
+so in place of the keys. Only reads are repeated, never a change, and a 403, 404
+or 422 ends it. `sheetKeys` gives the sheet new keys with each new session, so a
+gateway that restarts under an open sheet needs no touch. After such a gap each
+display waits a random second or so before it asks. What was asked or armed in
+one session is never sent in the next. A message within a session changes no key, so
+a "Tap again" stands while readings arrive. Movies keeps the open title and the place in
+its lists, and drops likes, hidden titles and showtimes until they are read again.
+
 **Builds and permissions.** The default shell uses `ReadOnlyPanelSession`.
 The controls build uses `HomePanelSession`, which keeps the current view's
 grants. `CommandDesk` in `core/commands.ts` checks them before it submits a device
@@ -703,7 +733,10 @@ baseline, so an old build that was cached or in flight during a deploy sees
 the new version on its first read. If the file cannot be read, nothing happens
 and it is read again at the next poll. A different served version shows
 "Update ready" and loads the new build once there has been no touch for 60 s
-and no command is pending. A reload that had to wait for that reads
+and no command is pending. What was typed or picked in an open sheet holds it
+too, until the sheet closes, but for at most 10 minutes after the last touch.
+Typing needs no mark. A form that is changed with buttons or a slider sets
+`data-unsaved`. A reload that had to wait for that reads
 `version.json` again at the moment the display is idle and acts on that read
 only: it reloads for the version served then, and not at all if the build is
 no longer behind or the file cannot be read. Touch and pending commands are
@@ -721,10 +754,11 @@ its life, so there is no loop. Nothing is stored for this, so it behaves the
 same with browser storage disabled. An address with a target and no count
 counts as one reload, and a count that cannot be read counts as used up.
 
-**A script that did not load.** Chromium keeps a failed script failed for as long
-as the page lives, also when only a file that it imports failed. A later tap
-cannot load it, so `runtime.ts` watches for a failed script of any view and
-hands it to the same watcher. The watcher reads `version.json` at once, and
+**A script or style file that did not load.** Chromium keeps a failed script
+failed for as long as the page lives, also when only a file that it imports
+failed. A later tap cannot load it. A style file can load on a later tap, but
+not after a rollout that removed it. So `runtime.ts` watches for a failed script
+or style file of any view and hands it to the same watcher. The watcher reads `version.json` at once, and
 every 5 seconds while the server does not answer. When it answers, the page
 reloads by the rules above, with one difference: it waits for 2 seconds without
 a touch or a key instead of 60 when no sheet, picker or arrangement is open. The
@@ -733,6 +767,30 @@ reloads come after about 2, 120, 240 and 480 seconds. The page then stays for
 half an hour and starts the same series again, for as long as the file is
 missing and someone opens a card that needs it. A file that is cut off halfway
 is not seen, because the browser reports it as delivered.
+
+Until then the view says that it could not load, and so does one whose file
+gives no answer for ten seconds (`Lost.svelte`). A read of `version.json` is given
+up after the same time, so the next one can find the server again. Rolldown moves the failure
+handler of an `import()` to a place where a missing style file never reaches it;
+`failuresOutside` in `vite.config.ts` moves it back, for every view. A room says
+so in the middle of the dimmed Home, and "Opening …" there when its file takes
+longer than a second. A sheet from Home says it under its own header, or in the
+middle of the dimmed Home when the frame of all sheets is missing. The new page
+opens the same room or sheet, so it comes back by itself. For that the page keeps
+which card and which reading were open in `sessionStorage` (`panel.sheet`), and no
+value of them. "Try again" asks for the new page at once, whatever the count says.
+"Back to Home", a pull down on the message and a tap beside it return Home.
+
+A rollout can take the file and the link at the same time. The message then stays
+until the new page comes, also on Garage, whose sheet with content closes with
+its session. The kept sheet opens with the first live session, once.
+Another reload before that keeps it. Another sheet, another view or a refused
+session ends the wait. A garage file that comes only after a new
+session closes the sheet, so an old camera never stands beside new door keys.
+
+A page that a reload opened carries the target and the count in its address. When
+the next reload would have the same address, the page is loaded again in place:
+going to the address that is already open only follows its hash.
 
 ## Checks
 
