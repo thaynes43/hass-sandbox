@@ -210,6 +210,18 @@ export function sheet(node: HTMLElement, initial: Options) {
     const first = event.touches[0]
     touch = first.identifier
     began(point(first.clientX, first.clientY, event))
+    const place = event.target as HTMLElement
+    for (const name of ['touchmove', 'touchend', 'touchcancel'] as const) place.addEventListener(name, apart, { passive: false })
+  }
+  /**
+   * What a touch began on can leave the page before it ends: a swipe turns its day, a timer runs out. The rest of the
+   * touch is heard only there. Without it the sheet would stay halfway, and take the next tap for the end of this one.
+   */
+  function apart(event: TouchEvent) {
+    if (node.contains(event.target as Node)) return
+    if (event.type === 'touchmove') touchmove(event)
+    else if (event.type === 'touchend') touchend(event)
+    else settle()
   }
   function touchmove(event: TouchEvent) {
     if (touch === undefined) return
