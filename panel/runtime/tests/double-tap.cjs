@@ -68,6 +68,32 @@ async function tapsTwice({ page }, sheet, name, sent) {
   }
 }
 
+/** With both long lists open in a room, a swipe reaches every name of both, and one tap closes each where it stands. */
+async function bothOpen({ page }, sheet) {
+  const lines = ['Group', 'Source'].map(name => sheet.locator('section > [aria-expanded]', { hasText: name }))
+  const top = line => line.evaluate(line => line.getBoundingClientRect().top)
+  for (const [at, line] of lines.entries()) {
+    for (const each of lines) if (await each.getAttribute('aria-expanded') === 'false') await each.press('Enter')
+    assert.equal(await sheet.locator('section > [aria-expanded="true"]').count(), 2)
+    for (const each of lines) for (const place of ['first', 'last']) {
+      const key = each.locator('xpath=following-sibling::div').locator('button')[place]()
+      await key.scrollIntoViewIfNeeded()
+      assert.equal(await key.evaluate(key => {
+        const { left, top, width, height } = key.getBoundingClientRect()
+        return key.contains(document.elementFromPoint(left + width / 2, top + height / 2))
+      }), true, `the ${place} name of a list can be pressed with both lists open`)
+    }
+    await line.scrollIntoViewIfNeeded()
+    // What the keyboard did just now makes the next tap an early one.
+    await delay(400)
+    const from = await top(line)
+    await line.tap()
+    await line.and(page.locator('[aria-expanded="false"]')).waitFor()
+    assert.ok(Math.abs(await top(line) - from) < 1, 'it closes where it stands')
+    assert.equal(await lines[1 - at].getAttribute('aria-expanded'), 'true', 'the other one stays open')
+  }
+}
+
 /** A speaker in its room, through the real gateway. Only who plays along is made longer here. */
 async function tapsInRoom(wall, media, send) {
   const { page, id } = wall
@@ -102,6 +128,8 @@ async function tapsInRoom(wall, media, send) {
   const sent = () => joined.size + wall.observed.messages('sent', 'command').length
   // The second list is tapped once with the first closed and once with it open: it stands above that one.
   for (const name of ['Group', 'Source', 'Group']) await tapsTwice(wall, sheet, name, sent)
+  await bothOpen(wall, sheet)
+  assert.equal(sent(), 0)
 }
 
 /** Home's Music sheet, with made-up answers. */

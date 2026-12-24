@@ -18,15 +18,15 @@
   const { press, move, cancel, keyPress, invoke } = devicePress()
   /** Arguments, so that it keeps what it was made with. A closure in the markup reads the row as it is when the finger lifts. */
   const hold = (row: Row, value: string, more: Key[2]) => () => send(row, value, more)
-  /** The long rows that are open. Home's Music sheet has room for one. */
-  let open = $state.raw<Record<string, boolean>>({})
+  /** The long row that is open. */
+  let open = $state.raw<string>()
   /** Opens a long row, or closes it, all before the next frame. The line that was tapped stays under the finger. */
-  async function unfold({ currentTarget: line }: { currentTarget: globalThis.HTMLElement }, op: string) {
+  async function unfold({ currentTarget: line }: { currentTarget: globalThis.HTMLElement }, op?: string) {
     const box = (el: globalThis.Element = line) => el.getBoundingClientRect()
     const sheet = line.closest('.device-sheet')
     const { top, bottom } = box()
     const moved = () => box().top - top
-    open = { ...sheet && open, [op]: !open[op] }
+    open = open === op ? '' : op
     ending() // what stands around the line moves all the same
     await tick()
     const list = line.nextElementSibling as globalThis.HTMLElement | null
@@ -79,10 +79,10 @@
   {#if row.fold}
     <!-- A long list opens beside its name, which also says where the device is. -->
     <section>
-      <button type="button" class="chip" aria-expanded={!!open[row.op!]} onclick={event => unfold(event, row.op!)}>
+      <button type="button" class="chip" aria-expanded={open === row.op} onclick={event => unfold(event, row.op)}>
         {row.name}<span class="muted">{row.all.find(([value]) => value === row.now)?.[1]}</span>
       </button>
-      {#if open[row.op!]}{@render keys(row)}{/if}
+      {#if open === row.op}{@render keys(row)}{/if}
     </section>
   {:else}
     <div class="keys" role="group" aria-label={row.name ? `${row.name} of ${of}` : of}>

@@ -336,8 +336,10 @@
     }
 
     /* One device: a centred card as tall as its controls, over the room it belongs to. With a long list opened or closed
-     * it stands where KeyRows says (--top), so that the line under the finger stays there. */
+     * it stands where KeyRows says, so that the line under the finger stays there. The viewer has no such lists. */
     .frame main .room > .detail.compact:not(.cctv) {
+      --top: initial;
+      --end: 0px;
       inset: 0;
       width: min(720px, 100% - 2 * var(--inset));
       height: fit-content;
