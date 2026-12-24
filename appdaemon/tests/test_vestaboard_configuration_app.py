@@ -600,7 +600,7 @@ class TestStatusPublish:
 
         # Simulate controller status being cached (using controller attr names)
         app._controller_attrs = {
-            "displayed_frame": {"characters": [[0]*22]*6, "source": "calendar_clock"},
+            "displayed_frame": {"frame_id": "made-up", "characters": [[0]*22]*6, "source": "calendar_clock"},
             "displayed_source": "calendar_clock",
             "displayed_ttl_remaining_s": 30,
             "queue_state": {
@@ -616,10 +616,14 @@ class TestStatusPublish:
         attrs = app.set_state.call_args[1]["attributes"]
         assert attrs["current_source"] == "calendar_clock"
         assert attrs["current_frame"] == [[0]*22]*6
+        assert attrs["current_frame_id"] == "made-up"
         assert attrs["current_ttl_expires"] is not None
         assert len(attrs["queue"]) == 1
         assert attrs["fallback_source"] == "user"
         assert len(attrs["automations"]) == 1
+        app._controller_attrs = {}
+        app._publish_status()
+        assert app.set_state.call_args[1]["attributes"]["current_frame_id"] is None
 
 
 class TestControllerStatusMirroring:

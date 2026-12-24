@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 from typing import Optional
@@ -13,6 +14,7 @@ import pytest
 
 from vestaboard_apps._shared.template_resolver import (
     find_template_entities,
+    find_template_readings,
     has_template,
     resolve_entities,
     resolve_template,
@@ -417,3 +419,75 @@ class TestHasTemplate:
     def test_template_with_valid_and_invalid_mixed(self):
         """At least one valid placeholder → True."""
         assert has_template("{not_entity} {sensor.temp}") is True
+
+
+# ===========================================================================
+# Placeholders that carry their wording
+# ===========================================================================
+
+DOOR = "{binary_sensor.door|on=Open;off=Closed}"
+
+
+def _resolved(template: str, value: object) -> str:
+    return resolve_template(template, lambda *reading: value)[0]
+
+
+class TestWordedPlaceholders:
+    @pytest.mark.parametrize("state, shown", [("on", "Open"), ("off", "Closed"), ("not_ready", "not ready")])
+    def test_a_state_gets_its_word(self, state, shown):
+        assert _resolved(f"DOOR {DOOR}.", state) == f"DOOR {shown}."
+
+    @pytest.mark.parametrize("form, value, shown", [
+        ("0°", "69.44", "69°"), ("0°", "69.5", "70°"), ("0°", "-0.4", "0°"), ("0°", "-3.5", "-3°"),
+        ("1°", "69.44", "69.4°"), ("1°", "69.96", "70°"), ("0%", "57.80", "58%"), ("0 ppm", "583.0", "583 ppm"),
+        ("2", "1.005e3", "1005"), ("1", 71.25, "71.3"), ("0", "120", "120"),
+        # Not a number after all: the unit would be wrong beside a word.
+        ("0°", "heat_cool", "heat cool"), ("0°", "nan", "nan"), ("0°", "inf", "inf"),
+        # Not a format this version knows.
+        ("°", "69.4", "69.4"),
+    ])
+    def test_a_number_gets_its_decimals_and_unit(self, form, value, shown):
+        assert _resolved(f"NOW {{sensor.x|{form}}}", value) == f"NOW {shown}"
+
+    @pytest.mark.parametrize("value", [None, "unavailable", "unknown"])
+    @pytest.mark.parametrize("placeholder", ["{sensor.x}", "{sensor.x|0°}", DOOR, "{weather.home.temperature|0°}"])
+    def test_a_missing_value_is_n_a_without_a_unit(self, placeholder, value):
+        assert _resolved(f"NOW {placeholder}", value) == "NOW N/A"
+
+    def test_an_attribute_is_read_instead_of_the_state(self):
+        values = {("weather.home",): "partlycloudy", ("weather.home", "temperature"): 41}
+        text, _ = resolve_template(
+            "{weather.home|partlycloudy=Partly cloudy} {weather.home.temperature|0°} {weather.home.temperature}",
+            lambda *reading: values[reading],
+        )
+        assert text == "Partly cloudy 41° 41"
+
+    def test_one_entity_can_stand_in_two_forms(self):
+        text, values = resolve_template("{sensor.x} {sensor.x|0°} {sensor.x}", lambda entity_id: "69.44")
+        assert text == "69.44 69° 69.44"
+        assert values == {"sensor.x": "69.44", "sensor.x|0°": "69°"}
+
+    def test_a_list_as_an_attribute_does_not_stop_the_frame(self):
+        assert _resolved("{sensor.x.modes}", ["heat"]) == "['heat']"
+
+    def test_what_a_template_needs_is_listed_once(self):
+        template = f"{DOOR} {{sensor.x}} {{sensor.x|0°}} {{weather.home.temperature|0°}} {{sensor.x}}"
+        assert find_template_readings(template) == [
+            ("binary_sensor.door", None), ("sensor.x", None), ("weather.home", "temperature"),
+        ]
+        assert find_template_entities(template) == ["binary_sensor.door", "sensor.x", "weather.home"]
+        assert has_template(DOOR) and has_template("{weather.home.temperature}")
+
+    @pytest.mark.parametrize("text", ["{sensor.x|}", "{sensor|0}", "{Sensor.x|0}", "{sensor.x|a{b}", "{ sensor.x }"])
+    def test_anything_else_in_braces_is_plain_text(self, text):
+        assert not has_template(text)
+        assert _resolved(text, "1") == text
+
+    def test_a_long_value_is_cut_to_what_the_board_holds(self):
+        text, _ = resolve_template("ON AIR {sensor.x|0} " + DOOR, lambda entity_id: "w" * 200)
+        assert len(text) <= 132 and text.startswith("ON AIR www")
+
+    @pytest.mark.parametrize("placeholder", ["{sensor.x|0°}", DOOR, "{weather.home.temperature}", "{weather.home.temperature|0°}"])
+    def test_an_older_controller_leaves_these_forms_alone(self, placeholder):
+        """AppDaemon before 1.32.0 looks for this pattern only, so it shows the cells it was sent with them."""
+        assert re.search(r"\{([a-z_]+\.[a-z0-9_]+)\}", placeholder) is None

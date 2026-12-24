@@ -15,7 +15,7 @@ const OWN = ['calendar', 'notifications', 'countdown', 'timers', 'weather', 'hea
 let vite: ViteDevServer
 let Detail: Component
 let render: typeof import('svelte/server').render
-let stores: Record<'detail' | 'homeActs' | 'route' | 'view', { set: (value: unknown) => void }>
+let stores: Record<'detail' | 'route' | 'view', { set: (value: unknown) => void }>
 const waits = globalThis as { sheetComing?: boolean; sheetPast?: boolean }
 Object.assign(globalThis, { document: { baseURI: 'https://panel.example/', activeElement: null, getElementById: () => null } })
 
@@ -25,7 +25,7 @@ before(async () => {
     load: (id: string) => id !== '\0shell' ? undefined : `
       import { writable } from '/src/core/store.ts'
       export const detail = writable(null), route = writable({ kind: 'home', label: 'Home' }), view = writable(null)
-      export const now = writable(${Date.UTC(2031, 0, 6, 17)}), themeOpen = writable(false), homeActs = writable(false), foreground = writable(true)
+      export const now = writable(${Date.UTC(2031, 0, 6, 17)}), themeOpen = writable(false), foreground = writable(true)
       export const session = { state: writable({ epoch: 1, phase: 'live', available: true, stale: false, denied: false, model: {} }) }`,
     // The wait ends in the browser. Here the test says whether it has.
     transform: (code: string, id: string) => id.endsWith('/Detail.svelte')
@@ -85,26 +85,35 @@ test('where that layout does not apply the plain rows are there at once', () => 
   assert.deepEqual(rows(true, 'health', { a: raw('health', 'sensor') }, { key: 'a' }), ['a'])
 })
 
-test('the last day has one part for each device, and a display that only looks has none for doors and locks', () => {
+test('the last day has one part for each device the gateway lets this display ask about', () => {
   assert.equal(source.split(PAST).length, 2)
-  const group = (name: string, ...kinds: string[]) => Object.fromEntries(kinds.map((kind, at) => [kind, { ...raw(name, kind), label: `Made up ${at}` }]))
-  const past = (name: string, model: Model, wall: boolean, more = {}) => {
-    stores.homeActs.set(wall)
+  const past = (model: Model, more = {}) => {
     waits.sheetPast = true
     try {
-      rows(false, name, model, more)
+      rows(false, 'locks', model, more)
       const html = render(Detail).body
       return [html.includes('data-testid="switch-history"'), ...[...html.matchAll(/data-past="([^"]+)"[^>]*>([^<]*)/g)].map(match => match.slice(1).join(' '))]
     } finally {
       waits.sheetPast = false
-      stores.homeActs.set(false)
     }
   }
-  // The helper that says what a lock was asked for is no device.
-  const locks = group('locks', 'lock', 'input_text', 'binary_sensor', 'input_select')
-  assert.deepEqual(past('locks', locks, true), [true, 'binary_sensor Made up 2', 'lock Made up 0'])
-  assert.deepEqual(past('garage', group('garage', 'cover'), true), [true, 'cover Made up 0'])
-  for (const [name, model] of [['locks', locks], ['garage', group('garage', 'cover')]] as const) assert.deepEqual(past(name, model, false), [false], name)
-  assert.deepEqual(past('music', group('music', 'media_player'), false), [true, 'media_player Made up 0'])
-  assert.deepEqual(past('health', group('health', 'sensor'), true), [false])
+  const lock = (label: string, more = {}) => ({ ...raw('locks', 'lock'), label, ...more })
+  assert.deepEqual(past({ a: lock('Front', { past: true }), b: lock('Helper'), c: lock('Side', { past: true }) }), [true, 'a Front', 'c Side'])
+  assert.deepEqual(past({ a: lock('Front'), b: lock('Helper') }), [false])
+  // In a room the history stands below the device itself.
+  assert.deepEqual(past({ a: lock('Front', { past: true }) }, { viewId: 'rooms/shed' }), [false])
+})
+
+test('a room draws the line of each reading the gateway calls power, and asks for no other', async () => {
+  const [{ default: RoomBank }, { planRoom }] = [await vite.ssrLoadModule('/src/views/RoomBank.svelte'), await vite.ssrLoadModule('/src/core/room-plan.ts')]
+  const { entries } = readView('rooms/shed', {
+    a: raw('sensors', 'sensor', '85', { power: true, past: true, attributes: { unit_of_measurement: 'W' } }),
+    b: raw('sensors', 'sensor', '85', { attributes: { unit_of_measurement: 'W' } }), c: raw('lights', 'light', 'on', { past: true }),
+  })
+  const section = { id: 'overview', label: 'Made up', entries }
+  const plan = planRoom('shed', [section], 900, () => false).bands[0][0][0]
+  const { body } = render(RoomBank as Component<Record<string, unknown>>, { props: { section, plan } })
+  assert.deepEqual([...body.matchAll(/data-past="([^"]+)"/g)].map(([, key]) => key), ['a'])
+  const room = readFileSync(new URL('../src/views/Room.svelte', import.meta.url), 'utf8')
+  assert.match(room, /\{#if entry\.past\}<History \{entry\} few \/>\{\/if\}/)
 })

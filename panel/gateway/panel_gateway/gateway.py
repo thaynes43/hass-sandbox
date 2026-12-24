@@ -45,6 +45,8 @@ from panel_gateway.weather_home import FIELDS as WEATHER_FIELDS
 from panel_gateway.weather_home import HomeWeather, utc_now
 
 log = logging.getLogger("panel_gateway")
+# Nothing configures the loggers above in the pod. The web server's is the one that reaches its log.
+pod_log = logging.getLogger("uvicorn.error")
 
 SESSION_COOKIE = "panel_session"
 _MAX_TOKEN_LEN = 256
@@ -186,6 +188,8 @@ class Gateway:
         self._alarm_pairs = kitchen_alarm_pairs(policy) if config.card_actions else ()
         self._alarm_entities = frozenset(entity for _, timer, indicator in self._alarm_pairs for entity in (timer, indicator))
         self._board = board_item(policy)
+        # Says in the rows of a view what this display may ask the past of. Set where the history is mounted.
+        self.mark_past: Callable[[str, dict[str, Any], bool], None] | None = None
         changed = config.policy.last_changed_entities
         if config.card_actions:
             from panel_gateway.music_actions import TARGETS
@@ -529,6 +533,9 @@ class Session:
             if not self._view_allowed(hello.view_id):
                 self.deny("view_not_allowed")
                 return await self.close(p.CLOSE_FORBIDDEN)
+            # Which build a wall runs, and no more: no address and no name of a display.
+            role = "control display" if self.identity.profile_id == self.profile.profile_id == "lan-room-controls" else "viewer"
+            pod_log.info("Panel connected: build %s, %s", hello.build or "not named", role)
             self._open(hello.view_id, hello.request_id)
             self._spawn(self._heartbeat())
             self._spawn(self._pump())
@@ -615,6 +622,8 @@ class Session:
         if self.view_id == "home" and not self._may_act():
             hide_notes(model)
             hide_people(model)
+        if self.gw.mark_past is not None:
+            self.gw.mark_past(self.view_id, model, self._may_act())
         return model
 
     def _may_act(self) -> bool:

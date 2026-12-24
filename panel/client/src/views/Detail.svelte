@@ -9,9 +9,8 @@
   import { useTimerBoard } from '../core/timer-view.ts'
   import Icon from '../shell/Icon.svelte'
   import { cameraDemand, cameraEntries } from '../core/camera-demand.ts'
-  import { detail, homeActs, noteFault, route, session, now, themeOpen, view } from '../shell/runtime.ts'
+  import { detail, noteFault, route, session, now, themeOpen, view } from '../shell/runtime.ts'
   import { boardFact } from '../core/board-detail.ts'
-  import { followed } from '../core/room-history.ts'
   import { bannerText } from '../core/status.ts'
   import { boardNote, healthReadings, type Entry } from '../core/view-model.ts'
 
@@ -110,7 +109,8 @@
   // Generic readings remain visible when a binding supplies status but no media source.
   const cameras = $derived(homeGroup === 'cameras' ? cameraEntries(entries) : [])
   const cctv = $derived(homeGroup === 'cameras' && cameras.length > 0)
-  // Bind to the opening epoch, even if a new snapshot arrives during import.
+  // Bind to the opening epoch, even if a new snapshot arrives during import. Only the camera
+  // wall follows the live one, so it comes back by itself after a lost connection.
   const epoch = $live.epoch
   // A sheet with a layout of its own stays empty while its file is on the way: the plain text cards would flash up
   // and be replaced. They come if the file fails or takes a second, and at once where that layout does not apply.
@@ -140,8 +140,7 @@
   let movieFailed = $state.raw(false)
   let MovieDetail = $state.raw<typeof import('./MovieDetail.svelte').default>()
   // What the room sheets have below a device: here it takes the place of a card that fills its sheet.
-  // The helpers of a lock are no devices, and the past of a door is for the wall displays alone.
-  const followable = $derived($view.viewId === 'home' && ($homeActs ? /^(music|garage|locks)$/ : /^music$/).test(entries[0]?.group ?? '') ? entries.filter(entry => followed(entry) && !entry.kind.startsWith('input_')) : [])
+  const followable = $derived($view.viewId === 'home' ? entries.filter(entry => entry.past) : [])
   let past = $state.raw(false)
   const title = $derived(homeGroup === 'movies' ? 'Media & Movies'
     : homeGroup === 'calendar' ? 'Family Calendar' : $detail?.title)
@@ -207,7 +206,7 @@
     <AccessDetail {entries} now={$now} group={homeGroup} epoch={epoch ?? $live.epoch} />
   {:else if cctv}
     {#if CameraDetail}
-      <CameraDetail entries={cameras} {epoch} demand={cameraDemand(cameras, $live, epoch, !$themeOpen)} />
+      <CameraDetail entries={cameras} epoch={$live.epoch} demand={cameraDemand(cameras, $live, $live.epoch, !$themeOpen)} />
     {:else}
       <p role="status">{cameraFailed ? 'Cameras unavailable' : 'Opening cameras…'}</p>
     {/if}

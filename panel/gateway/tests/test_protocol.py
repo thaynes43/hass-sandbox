@@ -82,6 +82,22 @@ async def test_hello_snapshot_wire_shape() -> None:
         assert isinstance(snap["epoch"], int) and snap["epoch"] >= 1
 
 
+@async_test
+async def test_a_connection_names_its_build_once_in_the_log(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level("INFO", "uvicorn.error")
+    async with Harness() as h:
+        old, new = await h.client(), await h.client(view=None)
+        await new.send({"type": "hello", "version": 1, "viewId": "home", "requestId": "r", "build": "0.1.2+0a1b2c3d4e5f"})
+        await new.send({"type": "view", "viewId": "home", "requestId": "r2"})
+        assert of_type(old.drain(), "snapshot") and of_type(new.drain(), "snapshot")
+        refused = await h.client(view=None)
+        await refused.send({"type": "hello", "version": 1, "viewId": "garage", "requestId": "r", "build": "9"})
+    # The build and the role are the whole line: no display, address or view.
+    assert [record.getMessage() for record in caplog.records if record.name == "uvicorn.error"] == [
+        "Panel connected: build not named, viewer", "Panel connected: build 0.1.2+0a1b2c3d4e5f, viewer",
+    ]
+
+
 @pytest.mark.parametrize(
     ("hello", "code"),
     [
@@ -89,6 +105,8 @@ async def test_hello_snapshot_wire_shape() -> None:
         ({"type": "hello", "version": True, "viewId": "home", "requestId": "r"}, 4400),
         ({"type": "hello", "version": 1, "viewId": "garage", "requestId": "r"}, 4403),
         ({"type": "hello", "version": 1, "viewId": "home"}, 4400),
+        *(({"type": "hello", "version": 1, "viewId": "home", "requestId": "r", "build": build}, 4400)
+          for build in (None, 7, ["1"], "has space", "1.0\n", "1.0\nPanel connected: build 9", "x" * 65)),
         (
             {"type": "hello", "version": 1, "viewId": "home", "requestId": "r", "x": 1},
             4400,

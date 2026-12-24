@@ -44,10 +44,14 @@ class Grant:
         self.entity_id = ENTITY
         self.ok = True
         self.checks = 0
+        self.kept = 0
 
     def valid(self) -> bool:
         self.checks += 1
         return self.ok
+
+    def keep(self) -> None:
+        self.kept += 1
 
 
 class Auth:
@@ -179,11 +183,10 @@ def auth(monkeypatch: pytest.MonkeyPatch) -> Iterator[Auth]:
     monkeypatch.setattr(camera_http, "authorize_camera", fake, raising=False)
     monkeypatch.setattr(camera_http, "CameraRefused", Refused, raising=False)
     for name, value in (("REVOKE_POLL", 0.02), ("CLOSE_TIMEOUT", 0.5), ("FIRST_TIMEOUT", 1.0),
-                        ("CHUNK_TIMEOUT", 1.0), ("SEND_TIMEOUT", 0.5), ("MAX_DURATION", 5.0)):
+                        ("CHUNK_TIMEOUT", 1.0), ("SEND_TIMEOUT", 0.5)):
         monkeypatch.setattr(cvh, name, value)
-    cvh._SLOT.busy = False
     yield fake
-    assert cvh._SLOT.busy is False
+    assert cvh._STREAMS.open == 0
 
 
 def app_with(reader: Reader) -> FastAPI:
@@ -330,9 +333,10 @@ async def test_authorizer_refusal_status_is_relayed_without_detail(
 
 
 @pytest.mark.parametrize("grant", [
-    SimpleNamespace(entity_id="", valid=lambda: True),
-    SimpleNamespace(entity_id=None, valid=lambda: True),
-    SimpleNamespace(entity_id=ENTITY),
+    SimpleNamespace(entity_id="", valid=lambda: True, keep=lambda: None),
+    SimpleNamespace(entity_id=None, valid=lambda: True, keep=lambda: None),
+    SimpleNamespace(entity_id=ENTITY, keep=lambda: None),
+    SimpleNamespace(entity_id=ENTITY, valid=lambda: True),
     None,
 ])
 @async_test
@@ -361,36 +365,45 @@ async def test_grant_check_that_raises_is_a_revocation(auth: Auth) -> None:
     def broken() -> bool:
         raise RuntimeError(SECRET)
 
-    auth.grant = SimpleNamespace(entity_id=ENTITY, valid=broken)
+    auth.grant = SimpleNamespace(entity_id=ENTITY, valid=broken, keep=lambda: None)
     refused(await Call(app, headers()).finish(), 403)
     assert reader.entities == []
 
 
-# --- one stream -------------------------------------------------------------------
+# --- streams side by side ---------------------------------------------------------
 
 
 @async_test
-async def test_only_one_stream_at_a_time(auth: Auth) -> None:
-    reader = Reader()
-    app = app_with(reader)
-    first = await streaming(app, reader)
-    second = await Call(app, headers(), path="/media/cameras/cam_back/live").finish()
-    refused(second, 503)
-    assert reader.entities == [ENTITY] and len(auth.calls) == 2
-    reader.feed(END)
-    await first.finish()
-    reader.feed(LINE, INIT, END)
-    third = await Call(app, headers()).finish()
-    assert third.status == 200 and reader.entities == [ENTITY, ENTITY]
-
-
-@async_test
-async def test_slot_is_shared_across_mounts(auth: Auth) -> None:
-    reader = Reader()
-    first = await streaming(app_with(reader), reader)
+async def test_streams_run_side_by_side_up_to_the_limit_over_every_mount(auth: Auth) -> None:
+    readers = [Reader() for _ in range(cvh.MAX_STREAMS)]
+    calls = [await streaming(app_with(reader), reader) for reader in readers]
+    extra = Reader()
+    app = app_with(extra)
+    refused(await Call(app, headers()).finish(), 503)
+    assert not extra.entities
+    readers[1].feed(END)
+    await calls.pop(1).finish()
+    late = await streaming(app, extra)  # a stream that ended makes room, whichever it was
     refused(await Call(app_with(Reader()), headers()).finish(), 503)
-    first.gone.set()
-    await first.finish()
+    for call in (*calls, late):
+        call.gone.set()
+        await call.finish()
+
+
+@async_test
+async def test_only_what_the_display_took_keeps_its_demand(auth: Auth, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cvh, "SEND_TIMEOUT", 0.05)
+    reader = Reader()
+    call = await streaming(app_with(reader), reader)
+    assert auth.grant.kept == 1  # the prefix
+    reader.feed(SEG1)
+    await call.until_body(len(LINE + INIT + SEG1))
+    await asyncio.sleep(0)
+    assert auth.grant.kept == 2
+    call.stall.clear()
+    reader.feed(SEG2)
+    await call.finish()
+    assert auth.grant.kept == 2
 
 
 # --- nine-camera wall with real LAN session, epoch and demand checks ----------------
@@ -522,31 +535,54 @@ async def test_losing_one_wall_grant_stops_a_blocked_or_active_reader(
             wall.source.feed(SEG1)
         await call.finish()
         assert call.body == LINE + INIT and call.ended
-        assert wall.source.closed == 1 and not cvh._SLOT.busy
+        assert wall.source.closed == 1 and cvh._STREAMS.open == 0
 
 
 @async_test
-async def test_wall_and_selected_share_one_slot_until_disconnect(wall: Wall) -> None:
+async def test_a_wall_left_open_leaves_the_other_display_its_cameras(wall: Wall) -> None:
     async with camera_rig.rig() as r:
         selected = Reader()
         session = await mount_wall(r, wall, selected)
-        hdrs = headers(str(session.epoch))
         wall.source.feed(LINE, INIT)
         mosaic = Call(r.app, wall_headers(session), path=cvh.WALL_PATH)
         await mosaic.until_body(len(LINE + INIT))
-        refused(await Call(r.app, hdrs).finish(), 503)
-        assert not selected.entities
-        mosaic.gone.set()
-        await mosaic.finish()
-        assert wall.source.closed == 1 and not cvh._SLOT.busy
+        _, other = await r.display(camera_rig.IP_B)
+        assert (await camera_rig.post(r, {"epoch": other.epoch, "keys": WALL_KEYS}, ip=camera_rig.IP_B)).status == 204
         selected.feed(LINE, INIT)
-        live = Call(r.app, hdrs)
+        live = Call(r.app, headers(str(other.epoch), x_forwarded_for=camera_rig.IP_B))
         await live.until_body(len(LINE + INIT))
-        refused(await Call(r.app, wall_headers(session), path=cvh.WALL_PATH).finish(), 503)
-        assert wall.calls == [WALL_ENTITIES]
-        live.gone.set()
-        await live.finish()
-        assert selected.closed == 1 and not cvh._SLOT.busy
+        assert selected.entities == [FRONT] and not mosaic.ended
+        for call in (mosaic, live):
+            call.gone.set()
+            await call.finish()
+        assert wall.source.closed == selected.closed == 1 and cvh._STREAMS.open == 0
+
+
+@async_test
+async def test_a_wall_nobody_touches_plays_on_and_stops_once_the_display_takes_no_more(
+    wall: Wall, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(cvh, "REVOKE_POLL", 0.01)
+    async with camera_rig.rig() as r:
+        now = [1000.0]
+        monkeypatch.setattr(r.views, "_clock", lambda: now[0])
+        session = await mount_wall(r, wall)
+        wall.source.feed(LINE, INIT)
+        call = Call(r.app, wall_headers(session), path=cvh.WALL_PATH)
+        body = LINE + INIT
+        await call.until_body(len(body))
+        for _ in range(30):  # over an hour, past the old limits of two, five and fifteen minutes
+            now[0] += 149
+            wall.source.feed(SEG1)
+            body += SEG1
+            await call.until_body(len(body))
+            await asyncio.sleep(0)
+        assert call.body == body and not call.ended and r.views.displays == 1
+        now[0] += 150
+        await call.finish()
+        assert call.ended and wall.source.closed == 1
+        r.views.refresh()
+        assert r.views.displays == 0
 
 
 # --- revocation -------------------------------------------------------------------
@@ -603,7 +639,7 @@ async def test_revocation_while_client_stalls_is_prompt(auth: Auth, monkeypatch:
     await asyncio.sleep(0.05)
     auth.grant.ok = False
     await asyncio.sleep(0.2)
-    assert reader.closed == 1 and cvh._SLOT.busy is False  # torn down although the send never completed
+    assert reader.closed == 1 and cvh._STREAMS.open == 0  # torn down although the send never completed
     call.task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await call.task
@@ -704,29 +740,6 @@ async def test_gap_between_chunks_deadline(auth: Auth, monkeypatch: pytest.Monke
 
 
 @async_test
-async def test_whole_stream_deadline(auth: Auth, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(cvh, "MAX_DURATION", 0.3)
-    monkeypatch.setattr(cvh, "CHUNK_TIMEOUT", 0.2)
-    reader = Reader()
-    app = app_with(reader)
-    call = Call(app, headers())
-    reader.feed(LINE, INIT)
-
-    async def trickle() -> None:
-        while True:
-            await asyncio.sleep(0.05)
-            reader.feed(SEG1)
-
-    feeder = asyncio.create_task(trickle())
-    try:
-        await call.finish(timeout=1.0)
-    finally:
-        feeder.cancel()
-    assert call.status == 200 and call.ended and reader.closed == 1
-    assert call.body.startswith(LINE + INIT + SEG1)
-
-
-@async_test
 async def test_byte_rate_cap(auth: Auth, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cvh, "BURST", len(LINE + INIT) + 2 * len(SEG1))
     monkeypatch.setattr(cvh, "RATE", 1)
@@ -770,7 +783,7 @@ async def test_reader_that_ignores_cancel_is_still_bounded(auth: Auth, monkeypat
     call = await streaming(app, reader)
     auth.grant.ok = False
     await call.finish(timeout=1.0)
-    assert call.ended and cvh._SLOT.busy is False
+    assert call.ended and cvh._STREAMS.open == 0
     for task in asyncio.all_tasks():
         if task is not asyncio.current_task():
             task.cancel()
