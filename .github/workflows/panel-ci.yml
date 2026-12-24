@@ -152,7 +152,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     # Two independent halves on their own runners. "measured" holds the timed
-    # checks, so nothing else competes with them. "views" holds all the others.
+    # checks, so nothing else competes with them, and after them what a missing
+    # file does. "views" holds all the others.
     strategy:
       fail-fast: false
       matrix:
@@ -309,6 +310,14 @@ jobs:
             exit 1
           fi
           grep '^LAN R8 {' <<< "$report" >> "$GITHUB_STEP_SUMMARY"
+      - name: Lose files of the connected production build, bring them late, and leave every sheet open
+        # Several pages at once, so this comes after everything that is measured.
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'measured' }}
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$PWD/panel/tools/node_modules"
+          timeout 120 nice -n 19 node panel/runtime/tests/connected.cjs files
 
       - name: Check the disconnected camera grid using resized test images
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'views' }}
