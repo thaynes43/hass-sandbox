@@ -19,45 +19,41 @@
   /** Arguments, so that it keeps what it was made with. A closure in the markup reads the row as it is when the finger lifts. */
   const hold = (row: Row, value: string, more: Key[2]) => () => send(row, value, more)
   /** The long rows that are open. Home's Music sheet has room for one. */
-  let open = $state.raw<(string | undefined)[]>([])
+  let open = $state.raw<Record<string, boolean>>({})
   /** Opens a long row, or closes it, all before the next frame. The line that was tapped stays under the finger. */
-  async function unfold({ currentTarget: line }: { currentTarget: globalThis.HTMLElement }, op?: string) {
-    const sheet = line.closest<globalThis.HTMLElement>('.device-sheet')
-    const { top, bottom } = line.getBoundingClientRect()
-    const moved = () => line.getBoundingClientRect().top - top
-    const others = open.filter(other => other !== op)
-    open = others.length < open.length ? others : sheet ? [...others, op] : [op]
+  async function unfold({ currentTarget: line }: { currentTarget: globalThis.HTMLElement }, op: string) {
+    const box = (el: globalThis.Element = line) => el.getBoundingClientRect()
+    const sheet = line.closest('.device-sheet')
+    const { top, bottom } = box()
+    const moved = () => box().top - top
+    open = { ...sheet && open, [op]: !open[op] }
     ending() // what stands around the line moves all the same
     await tick()
     const list = line.nextElementSibling as globalThis.HTMLElement | null
-    if (!sheet) {
-      // It opens above the lines, which stand on the lower edge of their board, and is as high as that has room for.
-      if (list) list.style.maxHeight = list.offsetHeight - moved() + 'px'
-      return
-    }
-    const card = sheet.parentElement!, inside = sheet.firstElementChild as globalThis.HTMLElement
-    if (list) {
-      // Below, or above where it does not fit and more of it can be seen. The word on what became of a press stands there.
-      card.style.cssText = 'height: 100%'
-      const seen = sheet.getBoundingClientRect(), below = seen.bottom - bottom - 8, above = top - seen.top - 48
-      const up = list.offsetHeight > below && above > below
-      list.style.cssText = `order: ${up ? -1 : 0}; max-height: ${up ? above : below}px; overflow-y: auto`
-    }
-    // The sheet is as high up as it can be, and scrolls. By what is left it comes down, or its lower edge comes up. It is
-    // still as long as its content, so it grows with a row that comes later.
-    const lay = (down: number) => {
-      card.style.cssText = `margin-top: calc(var(--sheet-edge) + ${down}px); max-height: calc(100% - 2 * var(--sheet-edge) - ${down}px)`
-    }
-    lay(0)
-    inside.style.marginBottom = ''
-    sheet.scrollTop += Math.ceil(moved()) // it scrolls by whole pixels
-    const rest = Math.ceil(moved())
-    if (rest > 0) {
-      // After a scroll in a full sheet, the closed list leaves its place empty until the next time.
-      inside.style.marginBottom = (list || sheet.scrollHeight === sheet.clientHeight ? -sheet.scrollTop - rest : rest) + 'px'
-      sheet.scrollTop += rest
-    }
-    lay(-moved())
+    if (sheet) {
+      /** So far below its highest place, and with its end moved by so much (Detail). It scrolls by whole pixels. */
+      const lay = (down: number, end = 0) => {
+        const { style } = sheet.parentElement!
+        style.setProperty('--top', `calc(var(--sheet-edge) + ${down}px)`)
+        style.setProperty('--end', end + 'px')
+        sheet.scrollTop += Math.round(moved())
+      }
+      if (list) {
+        // Below, or above where it does not fit and more of it can be seen. The word on what became of a press stands there.
+        lay(0, 9999) // as large as it can be
+        const seen = box(sheet), below = seen.bottom - bottom - 8, above = top - seen.top - 48
+        const up = list.offsetHeight > below && above > below
+        list.style.maxHeight = (up ? above : below) + 'px'
+        if (up) list.style.order = '-1'
+      }
+      lay(0)
+      const rest = Math.round(moved())
+      // The lower edge comes up. After a scroll in a full sheet, a closed list leaves its place empty until the next time.
+      const end = rest > 0 ? list ? -sheet.scrollTop - rest : rest : 0
+      lay(0, end)
+      lay(-moved(), end)
+      // Home's list opens above the lines, which stand on the lower edge of their board, and is as high as that has room for.
+    } else if (list) list.style.maxHeight = list.offsetHeight - moved() + 'px'
   }
 </script>
 
@@ -83,10 +79,10 @@
   {#if row.fold}
     <!-- A long list opens beside its name, which also says where the device is. -->
     <section>
-      <button type="button" class="chip" aria-expanded={open.includes(row.op)} onclick={event => unfold(event, row.op)}>
+      <button type="button" class="chip" aria-expanded={!!open[row.op!]} onclick={event => unfold(event, row.op!)}>
         {row.name}<span class="muted">{row.all.find(([value]) => value === row.now)?.[1]}</span>
       </button>
-      {#if open.includes(row.op)}{@render keys(row)}{/if}
+      {#if open[row.op!]}{@render keys(row)}{/if}
     </section>
   {:else}
     <div class="keys" role="group" aria-label={row.name ? `${row.name} of ${of}` : of}>
@@ -103,7 +99,7 @@
   div > div, section > div { flex: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; min-width: 0; }
   /* A long list has long names, and stands last: opened, it pushes nothing away and the note stays above it. */
   section { display: flex; flex-direction: column; gap: 8px; order: 1; }
-  section > div { flex: none; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+  section > div { flex: none; overflow-y: auto; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
   section > button { display: flex; align-items: center; gap: 16px; width: 100%; padding-inline: 18px; text-align: left; }
   section > button::after { content: ''; flex: none; width: 9px; height: 9px; margin: -5px 4px 0 auto; border: solid; border-width: 0 2.5px 2.5px 0; rotate: 45deg; }
   section > button > span { flex: 1; text-align: right; }

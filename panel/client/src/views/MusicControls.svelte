@@ -107,7 +107,7 @@
   /* All of this stands on the lower edge of the board. The long lists share one place above their lines, so no line moves. */
   .rows :global(section) { display: contents; }
   .rows :global(section > button) { order: 2; }
-  .rows :global(section > div) { order: 1; max-height: min(200px, 22vh); overflow-y: auto; }
+  .rows :global(section > div) { order: 1; max-height: min(200px, 22vh); }
   .foot { display: flex; align-items: center; gap: 12px; min-height: 56px; }
   .foot p { flex: 1; min-width: 0; font: var(--detail); }
   .foot .chip { min-height: 56px; padding-inline: 22px; }

@@ -336,13 +336,14 @@
       display: none;
     }
 
-    /* One device: a centred card as tall as its controls, over the room it belongs to. */
+    /* One device: a centred card as tall as its controls, over the room it belongs to. With a long list opened or closed
+     * it stands where KeyRows says (--top), so that the line under the finger stays there. */
     .frame main .room > .detail.compact:not(.cctv) {
       inset: 0;
       width: min(720px, 100% - 2 * var(--inset));
       height: fit-content;
-      max-height: calc(100% - 2 * var(--sheet-edge));
-      margin: auto;
+      max-height: calc(100% - var(--sheet-edge) - var(--top, var(--sheet-edge)));
+      margin: var(--top, auto) auto auto;
       border-radius: calc(var(--card) + 4px);
     }
 
@@ -366,7 +367,9 @@
 
     /* KeyRows keeps a line in its place when its list opens. The browser would do so for the picture beside it. */
     .device-sheet { flex: auto; overflow-y: auto; min-height: 0; overflow-anchor: none; }
-    .device-sheet > div { display: flow-root; }
+    /* Only an open list can make it shorter than its content. The device may take that list away. */
+    .device-sheet > div { display: flow-root; margin-bottom: max(0px, var(--end)); }
+    .device-sheet > div:has([aria-expanded='true']) { margin-bottom: var(--end); }
     .device-sheet > div > .card { margin: 12px; font: var(--detail); }
 
     .sheet-handle {
