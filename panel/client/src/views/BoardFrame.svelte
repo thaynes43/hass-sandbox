@@ -62,6 +62,7 @@
     color: #e8eaf0;
     font: 500 clamp(14px, 1.7vh, 20px) / 1.2 var(--font);
     text-align: center;
+    text-wrap: balance;
   }
   /* The colours of the real flaps. */
   :global(.vb > [data-color='a']) { background-color: #da291c; }
