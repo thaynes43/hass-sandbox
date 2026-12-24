@@ -47,3 +47,4 @@ async function script(entry) {
 }
 
 module.exports = { script }
+if (require.main === module) throw new Error('This file only helps other checks. It runs nothing by itself.')

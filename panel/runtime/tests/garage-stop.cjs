@@ -861,3 +861,4 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
 }
 
 module.exports = { garageStop }
+if (require.main === module) throw new Error('This file checks nothing by itself. Run: node panel/runtime/tests/connected-controls.cjs rooms')

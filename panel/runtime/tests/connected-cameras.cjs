@@ -717,3 +717,4 @@ async function checkWall(page, grid) {
   }
   if (saved) await page.setViewportSize(saved)
 }
+if (require.main === module) throw new Error('This file checks nothing by itself. Run: node panel/runtime/tests/connected.cjs views')
