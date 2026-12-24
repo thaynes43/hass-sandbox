@@ -27,8 +27,8 @@ export interface Player {
   /** Source, shuffle and repeat, as the gateway words them. */
   keys?: KeyRow[]
 }
-/** One pressed key of those rows: the command, the key's own value and what goes with it. */
-export interface Choice { op: string; value: string; args?: Record<string, number | boolean> }
+/** One pressed key of those rows: the command, the key's own value, what goes with it and what its second line said. */
+export interface Choice { op: string; value: string; args?: Record<string, number | boolean>; says?: string }
 export interface Sheet {
   /** Where Music Assistant opens. Present only while the gateway offers it to this display. */
   launcher?: string
@@ -65,6 +65,7 @@ const WAIT_MS = 6000
 /** How old a press may be when it is sent. After that nobody expects it any more. */
 const LATE_MS = 5000
 const LATE = 'Not sent · try again'
+const CHANGED = 'Player changed · try again'
 
 // The gateway and its frame-src policy pin the destination. Accept only a
 // canonical cross-origin HTTPS DNS root, never player metadata or a deep link.
@@ -120,6 +121,10 @@ function seen(op: Operation, before: Player, now: Player, wanted?: number, choic
  * it is covered, hidden or offline. Call `sync` on every change that can affect it.
  * Each admission is a new visit: no press, confirmation or late reply crosses over.
  */
+/** Whether the speaker still has the key that was pressed, with the same second line. */
+const offers = ({ keys }: Player, { op, value, args, says }: Choice) => keys?.some(row => row.all.some(([key, , more]) =>
+  key === value && (row.op ?? key) === op && more?.says === says && JSON.stringify(more?.with) === JSON.stringify(args)))
+
 export function musicSheet(
   openingKey: string, admission: () => number | undefined, request: Request, origin: string, now = Date.now,
 ) {
@@ -276,6 +281,8 @@ export function musicSheet(
       const latest = model.get().current ?? player
       const target = absolute && latest.id === player.id ? latest : player
       if (seen(op, player, target, percent, choice)) return settle({})
+      // It does what it said when the finger came down, also the second time, or nothing.
+      if (choice && !offers(target, choice)) return settle({ note: CHANGED })
       let reason = ''
       sending = true
       try {
@@ -299,7 +306,7 @@ export function musicSheet(
       }
       settle({
         // A choice is refused only when the speaker no longer offers just that.
-        note: reason === 'conflict' || (choice && reason === 'rejected') ? 'Player changed · try again' : reason === 'busy' ? 'Busy · try again'
+        note: reason === 'conflict' || (choice && reason === 'rejected') ? CHANGED : reason === 'busy' ? 'Busy · try again'
           : reason === 'rejected' ? 'Change refused' : 'No confirmation',
       })
       return read()
@@ -322,7 +329,7 @@ export function musicSheet(
     if (live() !== at) return
     const { current } = model.get()
     const note = !young ? LATE : !current ? 'Controls unavailable' : !current.actions.includes(op) ? 'Not possible now'
-      : (op === 'next' || op === 'previous') && !same() ? 'Player changed · try again' : ''
+      : (op === 'next' || op === 'previous') && !same() ? CHANGED : ''
     settle({ note })
     if (current && !note) await act(current, op, percent, since)
   }

@@ -232,6 +232,45 @@ test('a speaker that leaves the group and the list with it is out', async () => 
   assert.deepEqual([view(sheet).pending, view(sheet).note], [undefined, ''])
 })
 
+test('a key of a speaker does what it said when it was pressed, or nothing', async () => {
+  const row = (says?: string, on = false) => ({ ...group(on), all: [['a1', 'Study', { on, with: { at: 1, on: !on }, ...(says && { says }) }]] }) as KeyRow
+  const setting = async (keys: KeyRow[]) => {
+    const all = setup()
+    all.input.players[0] = { ...first, keys }
+    await all.sheet.read()
+    return { ...all, press: (says?: string) => all.sheet.act(view(all.sheet).current!, 'key', undefined, undefined, { ...joins, says }) }
+  }
+  // Refused, because Study began to play. A second try would stop its music, and the key did not say so.
+  const late = await setting([row()])
+  late.input.writeErrors = ['conflict']
+  late.change({ keys: [row('Stops its own music')] })
+  await late.press()
+  assert.deepEqual([late.writes().length, view(late.sheet).pending, view(late.sheet).note], [1, undefined, 'Player changed · try again'])
+  await late.press('Stops its own music')
+  assert.equal(late.writes().length, 2)
+  // Its line changed while a finger was on it: nothing goes out.
+  const held = await setting([row('Stops its own music')])
+  await held.press()
+  assert.deepEqual([held.writes(), view(held.sheet).note], [[], 'Player changed · try again'])
+  // Another track is no other promise: refused once, it goes out again.
+  const same = await setting([row('Stops its own music')])
+  same.input.writeErrors = ['conflict']
+  same.change({ title: 'Another track' })
+  await same.press('Stops its own music')
+  assert.deepEqual([same.writes().length, view(same.sheet).pending], [2, 'key'])
+  // The speaker does not offer it any more: another row, another name for the same call, or a source that moved in its list.
+  const [, label, more] = row().all[0]
+  for (const keys of [undefined, [source('TV')], [{ ...row(), op: 'key_other' }],
+    [{ ...row(), all: [['c3', label, more]] }]]) {
+    const gone = await setting(keys as KeyRow[])
+    await gone.press()
+    assert.deepEqual([gone.writes(), view(gone.sheet).note], [[], 'Player changed · try again'], JSON.stringify(keys))
+  }
+  const moved = await setting([source('TV')])
+  await moved.sheet.act(view(moved.sheet).current!, 'key', undefined, undefined, { ...line, args: { at: 2, mark: 9 } })
+  assert.deepEqual([moved.writes(), view(moved.sheet).note], [[], 'Player changed · try again'])
+})
+
 test('the source it already has sends nothing, and one that never comes says so', async () => {
   const { sheet, pass, writes, input } = setup()
   input.players[0] = { ...first, keys: [source('Line-in')] }
