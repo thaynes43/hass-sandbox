@@ -55,3 +55,4 @@ const legible = sheet => sheet.evaluate(sheet => {
 })
 
 module.exports = { legible }
+if (require.main === module) throw new Error('This file only helps other checks. It runs nothing by itself.')

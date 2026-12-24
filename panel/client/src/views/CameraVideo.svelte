@@ -56,7 +56,7 @@
     {#if cameraKey && phase === 'stalled'}
       <span role="status">Playback stalled. Retrying…</span>
     {:else if cameraKey && (phase === 'starting' || phase === 'failed')}
-      <span role="status">{phase === 'starting' ? 'Connecting…' : 'Video unavailable'}</span>
+      <span class:wait={phase === 'starting'} role="status">{phase === 'starting' ? 'Connecting…' : 'Video unavailable'}</span>
     {/if}
     <p>
       {#if cameraKey && sound}

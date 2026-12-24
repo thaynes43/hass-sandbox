@@ -51,11 +51,28 @@ def test_other_dates_are_there_only_with_a_row() -> None:
     assert (page["days"][0]["name"], page["days"][0]["heading"]) == ("Earlier · Dec 14", "Earlier · Sunday, December 14")
 
 
+def test_the_same_dates_come_without_a_mark_for_a_display_that_loses_its_link() -> None:
+    page = sheet(schoolDays=rows(d14="Day 5", d15="Day 1"), scheduleCycle=CYCLE)
+    assert page["after"]["days"][:3] == [
+        {"date": "2031-12-14", "name": "Sun · Dec 14", "heading": "Sunday, December 14"},
+        {"date": "2031-12-15", "name": "Mon · Dec 15", "heading": "Monday, December 15"},
+        {"date": "2031-12-16", "name": "Tue · Dec 16", "heading": "Tuesday, December 16"},
+    ]
+    assert page["after"]["tags"] == [] and len(page["after"]["days"]) == len(page["days"]) == 8
+    # Its next day is over by then as well. Without a row from tomorrow on, tomorrow is shown with nothing listed.
+    assert (page["shown"], page["after"]["shown"]) == ("2031-12-15", "2031-12-16")
+    ahead = sheet(schoolDays=rows(d15="Day 1", d18="Day 2"))
+    assert (ahead["shown"], ahead["after"]["shown"]) == ("2031-12-15", "2031-12-18")
+
+
 def test_the_days_are_those_of_the_house() -> None:
     # 11:30 PM on New Year's Eve in New York. In UTC it is January 1 already.
     days = sheet(datetime(2032, 1, 1, 4, 30, tzinfo=UTC), schoolDays=rows(d31="Day 3"))["days"]
     assert [day["heading"] for day in days[:2]] == ["Today · Wednesday, December 31", "Tomorrow · Thursday, January 1"]
     assert days[-1]["date"] == "2032-01-06"
+    # The display takes the marks away once this date has passed, so it must be the one they were made for.
+    assert sheet(datetime(2032, 1, 1, 4, 30, tzinfo=UTC), scheduleCycle=CYCLE)["today"] == "2031-12-31"
+    assert sheet(datetime(2032, 1, 1, 5, tzinfo=UTC), scheduleCycle=CYCLE)["today"] == "2032-01-01"
     # The change of the clock drops and repeats no date.
     spring = sheet(date(2031, 3, 8), schoolDays=[{**rows(d15="Day 1")[0], "date": "2031-03-09"}])["days"]
     assert [day["name"] for day in spring][2:] == ["Mon · Mar 10", "Tue · Mar 11", "Wed · Mar 12", "Thu · Mar 13", "Fri · Mar 14"]

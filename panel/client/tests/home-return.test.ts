@@ -26,6 +26,9 @@ registerHooks({
   },
 })
 
+// The page that core/opening.ts marks.
+Object.assign(globalThis, { document: { body: { classList: { toggle() {} } } } })
+
 beforeEach(() => mock.timers.enable({ apis: ['setTimeout', 'Date'] }))
 afterEach(() => mock.timers.reset())
 

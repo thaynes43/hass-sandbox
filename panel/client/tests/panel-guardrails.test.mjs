@@ -24,6 +24,14 @@ test('connected client source holds the Home and idle guardrails', (t) => {
   assert.deepEqual(violations, [])
 })
 
+test('a browser check that only another one can start says so, and does not end as if it had passed', () => {
+  for (const file of filesUnder('../runtime/tests').filter(file => file.endsWith('.cjs'))) {
+    const text = readFileSync(new URL(file, root), 'utf8')
+    // Either it says what happens when it is started, or it starts by itself on every way in.
+    if (/^module\.exports = /m.test(text)) assert.match(text, /^if \(require\.main === module\) /m, file)
+  }
+})
+
 const regressions = [
   ['a changed theme import', 'src/App.svelte', "void import('./views/Theme.svelte')", "void import('./Other.svelte')", /R11.*untraced component Theme/],
   ['a picker stylesheet that is not a dress', 'src/views/Theme.svelte', "import '../styles/glass.css'", "import '../styles/other.css'", /R11.*Theme\.svelte unsupported external, dynamic or asset import/],
@@ -53,7 +61,7 @@ const regressions = [
   ]),
   ['an eager calendar detail', 'src/views/Detail.svelte', "let CalendarAgenda = $state.raw<typeof import('./CalendarAgenda.svelte').default>()", "import CalendarAgenda from './CalendarAgenda.svelte'", /R11.*CalendarAgenda must load on demand/],
   ['a timer switch without Countdown', 'src/views/Detail.svelte', "homeGroup === 'timers' || homeGroup === 'countdown'", "homeGroup === 'timers'", /R11.*untraced component CountdownDetail/],
-  ['an embedded calendar event', 'src/views/CalendarEvent.svelte', '</article>', '<iframe></iframe></article>', /R11.*CalendarEvent.*<iframe>/],
+  ['an embedded calendar event', 'src/views/CalendarBrowser.svelte', '</article>', '<iframe></iframe></article>', /R11.*CalendarBrowser.*<iframe>/],
   ['a submission target in the calendar editor', 'src/views/CalendarEditor.svelte', 'type="date"', 'type="date" formaction="/submit"', /R11.*CalendarEditor.*<input>/],
   ['a file input in the calendar editor', 'src/views/CalendarEditor.svelte', 'type="date"', 'type="file"', /R11.*CalendarEditor.*<input>/],
   ['a dynamic calendar input type', 'src/views/CalendarBrowser.svelte', 'type="date"', 'type={kind}', /R11.*CalendarBrowser.*<input>/],

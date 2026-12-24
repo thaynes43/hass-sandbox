@@ -132,7 +132,7 @@ test('Home, the first touch, the timers and the sheets group apart, leaving Them
   const styled = (view: string) => groupOf(`views/${view}.svelte?svelte&type=style&lang.css`)
   for (const file of sheets) assert.equal(styled(file.slice(0, -7)), groupOf('views/' + file) === 'day' ? 'room-styles' : 'sheet-styles', file)
   for (const file of ['room', 'yard']) assert.equal(groupOf(`styles/${file}.css`), 'room-styles', file)
-  for (const view of ['CalendarBrowser', 'CalendarEditor', 'CalendarEvent', 'Room', 'RoomBank', 'RoomEdit', 'DeviceTile', 'DeviceDetail', 'ColorWheel']) assert.equal(styled(view), 'room-styles', view)
+  for (const view of ['CalendarBrowser', 'CalendarEditor', 'Room', 'RoomBank', 'RoomEdit', 'DeviceTile', 'DeviceDetail', 'ColorWheel']) assert.equal(styled(view), 'room-styles', view)
   for (const view of ['Detail', 'FactCard', 'EntryControls', 'Slider', 'History', 'ConnectedRoom', 'TimerAlarm', 'Theme', 'Diagnostics']) {
     assert.equal(styled(view), undefined, view)
   }

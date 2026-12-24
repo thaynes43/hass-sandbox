@@ -206,3 +206,4 @@ async function speakerRoom(wall, spectator, media, send) {
   for (const display of [own, other]) await display.line.waitFor({ state: 'detached' })
 }
 module.exports = { speakerRoom }
+if (require.main === module) throw new Error('This file checks nothing by itself. Run: node panel/runtime/tests/connected-controls.cjs cards')

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { isSet, settingsChanges, settingsProblem, showsAuto, type BoardAuto, type BoardRead, type Setting } from '../core/board-actions.ts'
   import { boardTime } from '../core/board-detail.ts'
+  import { ending } from '../core/opening.ts'
   import type { Model } from '../core/protocol.ts'
   import BoardFrame from './BoardFrame.svelte'
   import BoardTap from './BoardTap.svelte'
@@ -21,11 +22,15 @@
     ? 'Changed on another screen. Open these again.' : opened ? settingsProblem(opened.fields, draft) : '')
 
   function open(auto: BoardAuto | undefined) {
+    ending() // the keys around the settings move
     opened = auto
     draft = auto ? { ...auto.settings } : {}
   }
   // Each change replaces the draft and the list in it, so the opened settings stay as they were.
-  const change = (key: string, value: Setting) => { draft = { ...draft, [key]: value } }
+  const change = (key: string, value: Setting) => {
+    ending() // the next time stands where one was removed
+    draft = { ...draft, [key]: value }
+  }
   async function save(auto: BoardAuto) {
     const set = changes
     if (await run('Saving…', { op: 'settings', auto: auto.auto, rev: auto.rev, set }, isSet(auto.auto, set), auto.name + ' settings saved.')) open(undefined)
