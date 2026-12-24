@@ -65,11 +65,12 @@
     read(input)
   }
   function commit(pointer: number | null) {
-    const next = draft
+    // Whoever shows it may take the control away with the end of the slide.
+    const next = draft, send = level?.invoke
     if (edit?.pointer !== pointer || edit.of !== of || !ready || next === null) return cut()
     drop()
     // By the device's own rule at this moment: a value it already has is no change.
-    level?.invoke(next)
+    send?.(next)
   }
 
   const KEYS = /^(Arrow(Up|Down|Left|Right)|Home|End|Page(Up|Down))$/

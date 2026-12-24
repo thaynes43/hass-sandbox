@@ -321,7 +321,7 @@ export function musicSheet(
       settle({
         // A choice is refused only when the speaker no longer offers just that.
         note: reason === 'conflict' || (choice && reason === 'rejected') ? CHANGED : reason === 'busy' ? 'Busy · try again'
-          : reason === 'rejected' ? 'Change refused' : 'No confirmation',
+          : reason === 'rejected' ? moves ? 'Not possible now' : 'Change refused' : 'No confirmation',
       })
       return read()
     }
@@ -331,9 +331,9 @@ export function musicSheet(
   const choose = (player: Player, { op }: KeyRow, value: string, more: Key[2]) =>
     act(player, 'key', undefined, undefined, { op: op ?? value, value, args: more?.with, says: more?.says, miss: more?.miss })
 
-  /** Without a second the slide was cut off, and nothing is sent. */
+  /** Without a second the slide was cut off, and nothing is sent. Nor is it while this display may not ask. */
   function seek(player: Player, second?: number) {
-    if (second !== undefined) void act(player, 'seek', second)
+    if (second !== undefined && live()) void act(player, 'seek', second)
     else if (!model.get().pending) settle({ note: LATE })
   }
 

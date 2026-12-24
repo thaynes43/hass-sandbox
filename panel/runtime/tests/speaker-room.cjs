@@ -1,6 +1,7 @@
 // A speaker in its room, through the real gateway: how far its track is, moving within it, and playing together.
 // A made-up kitchen and study, and the page's real clock.
 const assert = require('node:assert/strict')
+const { legible } = require('./legible.cjs')
 
 const ROOM = 'rooms/kitchen-dining'
 const FEATURES = 1 << 19 | 1 | 2 | 4
@@ -18,7 +19,8 @@ async function speakerRoom(wall, spectator, media, send) {
     return calls()
   }
   const parts = display => {
-    const sheet = display.id('detail-' + media.key), line = sheet.locator('.track', { has: display.page.locator('.slide') })
+    // What moves the speaker. Its history and details, which every device has, stand below it.
+    const sheet = display.id('detail-' + media.key).getByTestId('device-detail'), line = sheet.locator('.track', { has: display.page.locator('.slide') })
     return { sheet, line, times: async () => (await line.locator(':scope > span').allInnerTexts()).map(seconds) }
   }
   const own = parts(wall), other = parts(spectator)
@@ -58,6 +60,14 @@ async function speakerRoom(wall, spectator, media, send) {
   const settled = () => page.evaluate(async () => {
     await Promise.allSettled(document.getAnimations().filter(each => each.effect?.getTiming().iterations !== Infinity).map(each => each.finished))
   })
+  /** All that moves the speaker is in view without a scroll, and can be read. */
+  async function whole(when) {
+    assert.deepEqual(await own.sheet.evaluate(el => {
+      const sheet = el.closest('[data-testid^="detail-"]'), edge = sheet.getBoundingClientRect(), { top, bottom } = el.getBoundingClientRect()
+      return [sheet.scrollTop, top >= edge.top - 1, bottom <= edge.bottom + 1, sheet.scrollWidth <= sheet.clientWidth + 1]
+    }), [0, true, true, true], when)
+    assert.deepEqual(await legible(own.sheet), [], when)
+  }
   const hand = await wall.context.newCDPSession(page)
   let box
   const finger = (type, part) => hand.send('Input.dispatchTouchEvent', {
@@ -69,7 +79,7 @@ async function speakerRoom(wall, spectator, media, send) {
     await settled()
     box = await track.boundingBox()
     assert.ok(box.width >= 200 && box.height >= 48, JSON.stringify(box))
-    assert.deepEqual(await own.sheet.evaluate(el => [el.scrollHeight <= el.clientHeight + 1, el.scrollWidth <= el.clientWidth + 1]), [true, true], `${width}×${height}: the whole sheet fits`)
+    await whole(`${width}×${height}`)
 
     const before = (await calls()).length
     await finger('touchStart', 0.3)
@@ -90,6 +100,19 @@ async function speakerRoom(wall, spectator, media, send) {
     await stands(other, wanted, wanted + 6)
   }
 
+  // The speaker loads as the finger lifts, as it may just after a move. It can be told nothing then, and the sheet says so.
+  await finger('touchStart', 0.3)
+  await finger('touchMove', 0.5)
+  const loads = page.waitForResponse(async answer => answer.url().endsWith('/assets/card-actions') &&
+    (await answer.json().catch(() => ({}))).players?.[0].state === 'buffering')
+  await report('buffering')
+  await loads
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  const sent = (await calls()).length
+  await finger('touchEnd')
+  await note.filter({ hasText: 'Not possible now' }).waitFor()
+  assert.equal((await calls()).length, sent)
+
   // The next song begins under the finger. The slide was meant for the other one. The long name and all keys are more
   // than this sheet can show.
   await page.setViewportSize({ width: 1280, height: 720 })
@@ -99,6 +122,7 @@ async function speakerRoom(wall, spectator, media, send) {
   })
   await own.sheet.getByTestId('key_shuffle').waitFor()
   await settled()
+  await whole('with every row of keys and the cover')
   box = await track.boundingBox()
   const name = 'Concerto for Two Paper Sails and a Very Small Orchestra in the Rain, Third Movement'
   const count = (await calls()).length

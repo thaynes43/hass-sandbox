@@ -395,6 +395,19 @@ test('a slide belongs to the song it began in, and one that was cut off says so'
   assert.deepEqual([late.writes().length, view(late.sheet).note], [1, 'Player changed · try again'])
   late.sheet.seek(begun)
   assert.deepEqual([late.writes().length, view(late.sheet).note], [1, 'Not sent · try again'])
+  // It loads by now, and the gateway refuses.
+  const loads = setup()
+  loads.input.players[0] = { ...first, ...at(61) }
+  await loads.sheet.read()
+  loads.input.writeErrors = ['rejected']
+  loads.sheet.seek(view(loads.sheet).current!, 200)
+  await settled()
+  assert.deepEqual([loads.writes().length, view(loads.sheet).note], [1, 'Not possible now'])
+  // The connection went while the finger was on it.
+  loads.input.epoch = undefined
+  loads.sheet.sync()
+  loads.sheet.seek(view(loads.sheet).current!, 100)
+  assert.deepEqual([loads.writes().length, view(loads.sheet).note], [1, 'Not sent · try again'])
   // Another speaker was chosen while the finger was on it.
   late.sheet.select(second.id)
   late.sheet.seek(begun, 200)
