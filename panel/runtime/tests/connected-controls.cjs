@@ -8,7 +8,7 @@ const { createInterface } = require('node:readline')
 const { setTimeout: delay } = require('node:timers/promises')
 const { chromium } = require('playwright')
 const { chime, flickCloses, flickKeeps, homeCards, musicRoot, speaker } = require('./home-card-controls.cjs')
-const { tapsInRoom, tapsOnHome } = require('./double-tap.cjs')
+const { tapsInForms, tapsInRoom, tapsOnHome } = require('./double-tap.cjs')
 const { garageStop } = require('./garage-stop.cjs')
 const { linkLost, telling } = require('./link-lost.cjs')
 const { lockRetry } = require('./lock-retry.cjs')
@@ -1057,11 +1057,12 @@ async function cards(browser, { origin, controls: { wallAgent, spectatorAgent, m
   for (const { observed } of [wall, spectator]) assert.deepEqual(observed.diagnostics().errors, [])
 }
 
-/** Two quick taps where a long list opens or closes, at one size of display. */
+/** Two quick taps where a long list opens or closes, and in the forms of Home, at one size of display. */
 const taps = (size, where) => async (browser, { origin, controls: { wallAgent, media } }, send) => {
   const wall = await display(browser, origin, wallAgent)
   await wall.page.setViewportSize(size)
-  await (where === 'home' ? tapsOnHome(wall) : tapsInRoom(wall, media, send))
+  if (where === 'room') await tapsInRoom(wall, media, send)
+  else await tapsOnHome(wall), await tapsInForms(wall, send)
   assert.deepEqual(wall.observed.diagnostics().errors, [])
 }
 

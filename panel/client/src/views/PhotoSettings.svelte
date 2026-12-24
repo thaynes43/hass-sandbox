@@ -51,7 +51,9 @@
   /** No fetch can be asked for. */
   const still = $derived(paused || !!dirty || fetcher?.state === 'fetching')
   // The row with Save, or with a question, comes up where the finger that made the change may still be.
-  $effect(() => { if (dirty || prompt) ending() })
+  // The same when it goes away. `prompt` first: with a change already made `dirty` alone would hide it from the effect.
+  let shown = false
+  $effect(() => { if (prompt || dirty || shown) shown = (ending(), true) })
   // A fetch can end while the sheet is open. What it used is then read again, and nothing else changes.
   $effect(() => {
     if (!last || !fresh || untrack(() => model?.fetched.at) === last) return
@@ -132,6 +134,7 @@
   }
 
   function open(next: typeof page, at = 0) {
+    ending() // the keys of the next page come up under the finger
     page = next
     index = at
     prompt = null
@@ -161,7 +164,14 @@
     if (draft) draft = { ...draft, filters }
   }
 
+  /** What a key takes away makes room for its neighbor: "Remove Ada" twice must not take the next person too. */
+  function change(next: Config) {
+    ending()
+    draft = next
+  }
+
   function edit(next: Filter) {
+    ending()
     if (draft) replace(draft.filters.map((item, i) => i === index ? next : item))
   }
 
@@ -284,7 +294,7 @@
               </div>
             {/each}
           {:else if page === 'preferences'}
-            <PhotoPreferences partial={value => unfinished = value} config={draft} people={saved.people} change={next => draft = next} />
+            <PhotoPreferences partial={value => unfinished = value} config={draft} people={saved.people} {change} />
           {:else if current}
             {@const item = current}
             <div class="tools">
