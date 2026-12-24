@@ -337,19 +337,9 @@ export interface Entry {
   attributes: Readonly<Record<string, AttributeValue>>
   /** The sole typed datetime in Home's Health group. Assigned on the view, outside the parse cache. */
   healthHeartbeat?: boolean
+  /** Its other readings for the details: a name, the words and, for a time of day, a mark. */
+  facts?: readonly (readonly [name: string, value: string, time?: string])[]
   healthReport?: HealthReport
-}
-
-/** The attributes a reading may carry. `attribute-rows.ts` names them for the details. */
-export type AttributeName =
-  'unit_of_measurement' | 'temperature' | 'current_temperature' | 'target_temp_low' | 'target_temp_high' |
-  'current_humidity' | 'humidity' | 'brightness' | 'percentage' | 'percentage_step' | 'current_position' |
-  'media_title' | 'media_artist' | 'volume_level' | 'message' | 'start_time' | 'end_time' | 'remaining' |
-  'finishes_at' | 'last_changed' | 'duration' | 'device_class' | 'hvac_action'
-
-/** Weather measurements share the scale supplied by their own source. Never convert or infer it. */
-export function temperatureUnit({ unit_of_measurement: unit }: Readonly<Record<string, unknown>>): string | null {
-  return typeof unit === 'string' && /^(°[CF]|K)$/.test(unit) ? unit : null
 }
 
 /** The groups of a room that have no place on Home, and the countdown, which stands in for the timers there. */
@@ -370,6 +360,7 @@ const PARTS: Model = {
   details: {},
   healthReport: { results: [{ name: '' }] },
   said: { value: '' },
+  facts: [['']],
 }
 
 const like = (value: unknown, part: unknown): boolean => Array.isArray(part)
@@ -506,21 +497,7 @@ export function numeric(value: AttributeValue | undefined): number | null {
   return Number.isFinite(parsed) ? parsed : null
 }
 
-export function trim(value: number): string {
-  return String(Number.isFinite(value * 10) ? Math.round(value * 10) / 10 : value)
-}
-
-export function withUnit(value: string, unit: AttributeValue | undefined): string {
-  if (typeof unit !== 'string' || unit === '') return value
-  return /^[°%]/.test(unit) ? `${value}${unit}` : `${value} ${unit}`
-}
-
-export function degrees(value: AttributeValue | undefined, unit = '°'): string | null {
-  const parsed = numeric(value)
-  return parsed === null ? null : withUnit(trim(parsed), unit)
-}
-
-const LEVELS: Record<string, AttributeName> = { light: 'brightness', fan: 'percentage', cover: 'current_position', media_player: 'volume_level' }
+const LEVELS: Record<string, string> = { light: 'brightness', fan: 'percentage', cover: 'current_position', media_player: 'volume_level' }
 /** How bright, how fast, how far open or how loud it is, or another reported share, in whole percents. */
 export function levelOf({ kind, attributes }: Entry, name = LEVELS[kind]): number | null {
   const value = numeric(attributes[name]) ?? -1
@@ -531,8 +508,8 @@ export function levelOf({ kind, attributes }: Entry, name = LEVELS[kind]): numbe
   return level || +(value > 0 && whole > 100)
 }
 
-export function levelText(entry: Entry, name?: AttributeName): string {
-  const level = levelOf(entry, name)
+export function levelText(entry: Entry): string {
+  const level = levelOf(entry)
   return level === null ? '' : level + '%'
 }
 

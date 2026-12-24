@@ -345,6 +345,7 @@ def test_activated_browser_uses_read_only_gateway_over_loopback(
                 assert message["model"] == {
                     "item_000": {
                         "attributes": {"unit_of_measurement": "°C"},
+                        "facts": [["Unit", "°C"]],
                         "group": "weather",
                         "kind": "sensor",
                         "label": "Temperature",

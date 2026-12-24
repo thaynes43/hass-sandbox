@@ -8,7 +8,15 @@ from typing import Any
 
 import pytest
 
-from panel_gateway.row_words import SAID, add_row_words, row_words
+from panel_gateway.row_words import (
+    _FACTS,
+    FACTS,
+    SAID,
+    add_row_facts,
+    add_row_words,
+    row_facts,
+    row_words,
+)
 
 # The display's own tests draw these words, so they are held here to be the gateway's.
 CASES: list[dict[str, Any]] = json.loads((Path(__file__).resolve().parents[2] / "client/tests/row-words.json").read_text())
@@ -23,9 +31,10 @@ def said(state: str | None = "on", **given: Any) -> tuple[str, str, str] | None:
     return None if words is None else (words["value"], words["detail"], words["tone"])
 
 
-@pytest.mark.parametrize("case", CASES, ids=lambda case: json.dumps({key: case[key] for key in case if key != "words"})[:80])
+@pytest.mark.parametrize("case", CASES, ids=lambda case: json.dumps({key: case[key] for key in case if key not in ("words", "facts")})[:80])
 def test_the_words_are_those_the_display_is_tested_with(case: dict[str, Any]) -> None:
-    assert row_words({"label": "", **{key: case[key] for key in case if key != "words"}}) == case["words"]
+    row = {"label": "", **{key: case[key] for key in case if key not in ("words", "facts")}}
+    assert row_words(row) == case["words"] and row_facts(row) == case.get("facts", [])
 
 
 def test_a_device_says_its_state_and_how_far_on_it_is() -> None:
@@ -149,3 +158,61 @@ def test_every_row_of_a_view_gets_its_words_and_nothing_else_changes() -> None:
     before = json.loads(json.dumps(model))
     add_row_words(model)
     assert model["a"].pop(SAID) == {"value": "21°C", "detail": "", "tone": "idle"} and model == before
+
+
+def facts(kind: str = "sensor", **sent: Any) -> list[list[str]]:
+    return row_facts(row(None, kind=kind, **sent))
+
+
+def test_a_sheet_lists_every_reading_in_one_order_and_by_its_name() -> None:
+    sent: dict[str, Any] = {
+        "hvac_action": "heating", "device_class": "garage_door", "message": "Hi", "volume_level": 0.5, "brightness": 255,
+        "current_temperature": 20, "media_title": "A song", "percentage_step": 33.333, "duration": "0:05:00", "recurring": True,
+    }
+    assert facts(**sent) == [
+        ["Current temperature", "20°"], ["Brightness", "100%"], ["Speed step", "33.3"], ["Title", "A song"], ["Volume", "50%"],
+        ["Message", "Hi"], ["Duration", "0:05:00"], ["Type", "Garage door"], ["Activity", "Heating"], ["Recurring", "Yes"],
+    ]
+    assert facts(**dict(reversed(sent.items()))) == facts(**sent) and facts() == []
+    assert len(set(_FACTS.values())) == len(_FACTS)  # A sheet tells its lines apart by their names.
+    # A field without a name here is never listed, however much it looks like one.
+    assert facts(last_updated="2031-05-06T12:05:09Z", lc=1935835509, entity_id="sensor.private", Last_changed="x", made_up=1) == []
+
+
+def test_a_share_a_temperature_and_a_plain_number_are_worded_apart() -> None:
+    assert facts(brightness=1, percentage="66.4", current_position=0, humidity=40.5) == [
+        ["Humidity", "41%"], ["Brightness", "1%"], ["Speed", "66%"], ["Position", "0%"]]
+    # One that is no share of the whole is said as it was sent.
+    assert facts(brightness=300, volume_level=1.25, humidity="damp") == [["Humidity", "damp"], ["Brightness", "300"], ["Volume", "1.25"]]
+    assert facts(temperature="70.04", target_temp_low=-0.04, target_temp_high="off") == [["Temperature", "70°"], ["Heat target", "0°"], ["Cool target", "off"]]
+    assert facts(unit_of_measurement="ppm", message=21.46, brightness=True) == [["Unit", "ppm"], ["Brightness", "Yes"], ["Message", "21.5"]]
+
+
+def test_the_weather_lists_its_temperature_in_its_own_scale() -> None:
+    assert facts("weather", temperature="16", unit_of_measurement="°C", humidity=48) == [["Temperature", "16°C"], ["Humidity", "48%"]]
+    assert facts("weather", temperature=61.44, unit_of_measurement="mph") == [["Temperature", "61.4°"]]
+    assert facts("weather", temperature="mild") == []
+
+
+def test_a_time_is_left_to_the_clock_of_the_display() -> None:
+    at = "2031-05-06T12:05:09Z"
+    assert facts("cover", last_changed=at) == [["Last changed", at, "time"]] and facts("timer", finishes_at=at) == [["Finishes", at, "time"]]
+    assert facts(start_time="soon", last_changed=5, finishes_at="") == [["Starts", "soon", "time"], ["Finishes", ""], ["Last changed", "5"]]
+    # An event's date alone, and a day that does not exist, stay as they were sent.
+    for start, timed in ((at, True), ("2031-05-06 12:05:00", True), ("2031-05-06", False), ("2031-02-29T08:00:00Z", False), ("  ", False)):
+        assert facts("calendar", start_time=start) == [["Starts", start, *(["time"] if timed else [])]], start
+
+
+def test_the_photo_fetcher_lists_its_runs() -> None:
+    last, upcoming = "2031-01-06T12:00:00Z", "2031-01-07T12:00:00Z"
+    runs = {"lastFetch": last, "lastFetchCount": 0, "nextFetch": upcoming}
+    lines = [["Last fetch", last, "time"], ["Photos fetched", "0"], ["Next fetch", upcoming, "time"]]
+    assert row_facts(row("idle", group="photos") | runs) == lines
+    assert row_facts(row("idle", group="photos", message="A note") | {"nextFetch": upcoming}) == [["Message", "A note"], lines[2]]
+
+
+def test_every_row_of_a_view_gets_its_list_and_nothing_else_changes() -> None:
+    model: dict[str, Any] = {"a": row("21", unit_of_measurement="°C"), "b": row("on"), "ringingSlots": [1]}
+    before = json.loads(json.dumps(model))
+    add_row_facts(model)
+    assert model["a"].pop(FACTS) == [["Unit", "°C"]] and model == before

@@ -36,5 +36,6 @@ test('one level for every kind of device, in whole percents', () => {
   for (const value of [-1, 256, 'x', '', true, NaN]) assert.equal(at('light', { brightness: value }), null, String(value))
   assert.equal(at('media_player', { volume_level: 1.5 }, 'playing'), null)
   assert.deepEqual([at('switch', { brightness: 255 }), at('climate', {}, 'heat')], [null, null], 'nothing else has a level')
-  assert.deepEqual([levelText({ ...shade, attributes: { humidity: 41.4 } }, 'humidity'), levelText({ ...shade, attributes: {} })], ['41%', ''])
+  assert.equal(levelOf({ ...shade, attributes: { humidity: 41.4 } }, 'humidity'), 41, 'another share, by its name')
+  assert.deepEqual([levelText({ ...shade, kind: 'cover', attributes: { current_position: 12.6 } }), levelText({ ...shade, attributes: {} })], ['13%', ''])
 })
