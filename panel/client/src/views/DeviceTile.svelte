@@ -49,7 +49,7 @@
   // Or the keys that the gateway describes for the tile, such as the tilt of a single shade.
   const described = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' ? deviceKeys(controls, entry) : undefined)
   const lower = $derived(scenes.length || !described || span! < 2 ? scenes : described.rows.filter(row => row.tile).flatMap(row => row.all.map(([id, verb, more]) => ({
-    id, on: more!.on, look: [more!.draw!, verb], run: { enabled: !more!.off, pending: id in described.asked, note: '', invoke() {
+    id, on: more!.on, look: [more!.draw!, verb] as [string, string], run: { enabled: !more!.off, pending: id in described.asked, note: '', invoke() {
       told = more!.tell && { say: more!.tell, at: place }
       described.press(row, id, more)
     } },
@@ -89,13 +89,13 @@
   const slats = $derived(shade && level === 0 && isModel(entry.raw?.details) ? Number(entry.raw.details.tilt) : 0)
   const detailText = $derived(slats > 0 ? `Tilt ${slats}%` : shade || level !== null ? (level === null ? '' : `${level}%`) :
     entry.pending || ['light', 'fan', 'cover'].includes(entry.kind) ? reading.detail : '')
+  // A speaker with a track says which, as the original's card does.
+  const playing = $derived(entry.kind === 'media_player' && reading.title !== entry.label && /^(playing|paused|buffering)$/.test(entry.state ?? ''))
   const status = $derived(draft !== null ? (draft || loud ? `Release for ${draft}%` : 'Release to turn off') :
     waiting ? (waiting.level !== undefined ? `Setting ${waiting.level}%…` : waiting.on ? 'Turning on…' : 'Turning off…') :
     loud ? `Volume ${reported}%` : told && told.at === place && !note ? told.say :
     playing ? [entry.state !== 'playing' && reading.value, reading.title, entry.attributes.media_artist].filter(Boolean).join(' · ') :
     (reading.glance || reading.value) + (detailText ? ` · ${detailText}` : ''))
-  // A speaker with a track says which, as the original's card does.
-  const playing = $derived(entry.kind === 'media_player' && reading.title !== entry.label && /^(playing|paused|buffering)$/.test(entry.state ?? ''))
   const humidity = $derived(entry.kind === 'climate' && !unavailable ? Number(entry.attributes.current_humidity ?? entry.attributes.humidity) : NaN)
 
   // The original tile: tap the name to switch, slide to set, tap the icon for
@@ -176,15 +176,17 @@
 {/snippet}
 
 {#snippet caption()}
+  <!-- A narrow speaker's note takes the place of its title: below it, the tile would grow and push the others down. -->
+  {@const brief = entry.kind === 'media_player'}
   <span class="caption">
     <span class="name">{entry.label}</span>
     {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && activation}
       <span class="value" role="status">{activation.pending ? 'Activating…' : activation.note || (entry.state === 'unknown' ? 'Ready' : status)}</span>
-    {:else}
+    {:else if !note || !brief || draft !== null}
       <span class="value" class:clamp2={playing}>{status}</span>
     {/if}
-    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !activation && note}
-      <span class="action-note" role="status">{note}</span>
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !activation && note && !(brief && draft !== null)}
+      <span class="action-note" class:clamp2={brief} role="status">{note}</span>
     {/if}
   </span>
 {/snippet}

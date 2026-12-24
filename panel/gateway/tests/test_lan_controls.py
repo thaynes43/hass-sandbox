@@ -94,6 +94,17 @@ class LanHarness(Harness):
         return client
 
 
+@async_test
+async def test_the_log_tells_a_control_display_from_a_viewer(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level("INFO", "uvicorn.error")
+    async with LanHarness() as h:
+        await h.display()
+        await h.display(READER)
+    assert [record.getMessage() for record in caplog.records if record.name == "uvicorn.error"] == [
+        "Panel connected: build not named, control display", "Panel connected: build not named, viewer",
+    ]
+
+
 def command(epoch: int, entity: str = LAMP, suffix: str = ".set", args: Any = None, request: str = "first") -> dict[str, Any]:
     return {
         "type": "command", "requestId": request, "epoch": epoch,

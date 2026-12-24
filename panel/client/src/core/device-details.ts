@@ -6,7 +6,7 @@ import type { Entry } from './view-model.ts'
 export type Press = Omit<Handle, 'submit'> & { invoke(): void }
 
 /** Hue in 5 degree steps and saturation in percent, as the gateway takes them. */
-export interface Shade { hue: number; saturation: number }
+export type Shade = { hue: number; saturation: number }
 /** The original's four color favorites: its other four are whites, which the warmth slider covers. */
 export const FAVORITES: readonly (Shade & { name: string })[] = [
   { name: 'Sky', hue: 44, saturation: 60 }, { name: 'Lilac', hue: 55, saturation: 40 },

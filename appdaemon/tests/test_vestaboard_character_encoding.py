@@ -15,6 +15,7 @@ from providers.vestaboard.character_encoding import (
     COLOR_CODES,
     COLS,
     ROWS,
+    apply_border,
     blank_grid,
     decode_grid,
     encode_char,
@@ -331,3 +332,31 @@ class TestTextToGrid:
     def test_empty_string_returns_blank_grid(self):
         grid = text_to_grid("")
         assert grid == blank_grid()
+
+
+class TestLiveTextLayout:
+    def test_the_degree_sign_has_its_tile(self):
+        assert encode_char("°") == 62
+        assert decode_grid(text_to_grid("69°")).split() == ["69°"]
+
+    def test_text_stays_inside_a_border(self):
+        """The border used to cover the first and last letter of a line longer than 20."""
+        rows = decode_grid(text_to_grid("LIVING ROOM IS AT 69.4", border=COLOR_CODES["red"])).split("\n")
+        assert [row.strip("R").strip() for row in rows] == ["", "", "LIVING ROOM IS AT", "69.4", "", ""]
+        assert {row[0] + row[-1] for row in rows} == {"RR"}
+
+    @pytest.mark.parametrize("align", ["top", "center", "bottom"])
+    @pytest.mark.parametrize("justify", ["left", "center", "right"])
+    def test_every_corner_of_the_inside_can_be_used(self, justify, align):
+        grid = text_to_grid("\n".join(["A" * 20] * 4), justify=justify, align=align, border=63)
+        assert decode_grid(grid).split("\n") == ["R" * 22, *["R" + "A" * 20 + "R"] * 4, "R" * 22]
+
+    @pytest.mark.parametrize("text", [
+        "HI", "SERVER RACK UPS LOAD 57.80%", "ONE\nTWO\n\nFOUR", "ABCDEFGHIJKLMNOPQRST", "THE DOOR IS OPEN AND THE SHED IS AT 27.1",
+    ])
+    def test_text_that_never_met_the_border_does_not_move(self, text):
+        assert text_to_grid(text, border=64) == apply_border(text_to_grid(text), 64)
+
+    def test_a_word_longer_than_the_line_is_cut(self):
+        assert decode_grid(text_to_grid("A" * 30 + " B")).split() == ["A" * 22, "B"]
+        assert decode_grid(text_to_grid("A" * 30 + " B", border=63)).split("\n")[2:4] == ["R" + "A" * 20 + "R", "R" + " " * 9 + "B" + " " * 10 + "R"]

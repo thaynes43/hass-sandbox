@@ -1,4 +1,5 @@
 <script lang="ts" generics="Row extends KeyRow">
+  import { tick } from 'svelte'
   import type { Key, KeyRow } from '../core/device-keys.ts'
   import Icon from '../shell/Icon.svelte'
   import { devicePress } from './device-press.ts'
@@ -18,6 +19,11 @@
   const hold = (row: Row, value: string, more: Key[2]) => () => send(row, value, more)
   /** The long row that is open. */
   let open = $state.raw<string>()
+  async function unfold({ currentTarget }: { currentTarget: globalThis.HTMLElement }, op?: string) {
+    open = open === op ? '' : op
+    await tick()
+    if (open) currentTarget.parentElement!.scrollIntoView({ block: 'nearest' })
+  }
 </script>
 
 {#snippet keys(row: Row)}
@@ -25,7 +31,7 @@
       <!-- By place: when Play turns into Pause it is still the key under the finger. -->
       {#each row.all as [value, label, more], place (place)}
         {@const wanted = asked?.[row.op ?? value]}
-        {@const on = more?.on ?? (row.op && (wanted ?? row.now) === value)}
+        {@const on = more?.on ?? (row.op ? (wanted ?? row.now) === value : undefined)}
         <!-- The row that was under the finger, also when a newer reading replaces it before the click. -->
         {@const act = hold(row, value, more)}
         <button type="button" class="chip" class:tint={on} data-testid={(row.op ? row.op + '-' : '') + value}
@@ -42,7 +48,7 @@
   {#if row.fold}
     <!-- A long list opens under its name, which also says where the device is. -->
     <section>
-      <button type="button" class="chip" aria-expanded={open === row.op} onclick={() => open = open === row.op ? '' : row.op}>
+      <button type="button" class="chip" aria-expanded={open === row.op} onclick={event => unfold(event, row.op)}>
         {row.name}<span class="muted">{row.all.find(([value]) => value === row.now)?.[1]}</span>
       </button>
       {#if open === row.op}{@render keys(row)}{/if}

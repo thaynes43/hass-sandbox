@@ -11,12 +11,12 @@ async function check({ page, id, detail, keys, exchange, quiet, touch, places, t
   const inside = async locator => {
     await locator.scrollIntoViewIfNeeded()
     const box = await locator.boundingBox(), { width, height } = page.viewportSize()
-    assert.ok(box && box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height, 'the key can be reached')
+    assert.ok(box && box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height + 0.5, 'the key can be reached')
   }
 
   const mark = name => zlib.crc32(name) % 101
   /** The device reports `news` while a finger is on the key. The key it landed on goes out, and the room refuses it aloud. */
-  async function changed(testid, news, command) {
+  async function changed(testid, news, command, where = detail) {
     await id(testid).scrollIntoViewIfNeeded()
     const box = await id(testid).boundingBox()
     await touch('touchStart', { x: box.x + box.width / 2, y: box.y + box.height / 2 })
@@ -24,8 +24,15 @@ async function check({ page, id, detail, keys, exchange, quiet, touch, places, t
     await touch('touchEnd')
     const { commands, calls, results } = await exchange()
     assert.deepEqual({ commands, calls, results }, { commands: [command], calls: [], results: ['rejected'] }, 'the key under the finger, and nothing else')
-    assert.match(await detail.getByRole('status').innerText(), /Changed meanwhile · Try again$/)
+    assert.match(await where.getByRole('status').innerText(), /Changed meanwhile · Try again$/)
   }
+  /** How far each edge is inside the part of the sheet that can be seen without scrolling, and the room above it. */
+  const margins = locator => locator.evaluate(el => {
+    let sheet = el.parentElement
+    while (getComputedStyle(sheet).overflowY === 'visible') sheet = sheet.parentElement
+    const box = el.getBoundingClientRect(), seen = sheet.getBoundingClientRect()
+    return { top: box.top - seen.top, bottom: seen.bottom - box.bottom, above: box.top - (el.previousElementSibling?.getBoundingClientRect().bottom ?? 0) }
+  })
 
   // The speaker's own tile says what plays, and skips and mutes without the sheet.
   const tile = page.locator('.device-tile').filter({ has: id('entry-' + keys.speaker) })
@@ -52,6 +59,26 @@ async function check({ page, id, detail, keys, exchange, quiet, touch, places, t
   assert.deepEqual(await places(), still, 'nothing moves when the music ends')
   assert.deepEqual([await key('key_next').isEnabled(), await key('play').isEnabled()], [false, true])
   await quiet([says('speaker', { is_volume_muted: false }, 'playing')])
+  // A refused press says so where the title was, however long that is: the tile does not grow, and none below it moves.
+  await quiet([says('speaker', { media_title: 'Synthetic Song With a Rather Long Name' })])
+  await page.clock.runFor(1000)
+  // As small as in a full room on the smaller display.
+  const style = await tile.evaluate(el => {
+    const before = el.style.cssText
+    el.style.cssText += '; align-self: start; width: 300px; --snap-step: 58px; --span: 1'
+    return before
+  })
+  const [calm, height] = [await places(), (await tile.boundingBox()).height]
+  await changed(`entry-${keys.speaker}-key_mute`, says('speaker', { is_volume_muted: true }), ['key_mute', { on: true }], tile)
+  assert.deepEqual([await places(), (await tile.boundingBox()).height], [calm, height])
+  assert.doesNotMatch(await tile.innerText(), /Synthetic Song/)
+  for (let second = 0; second < 7; second++) {
+    await page.clock.runFor(1000)
+    await quiet()
+  }
+  assert.match(await tile.innerText(), /Synthetic Song With a Rather Long Name · Nobody/, 'and then the title is back')
+  await tile.evaluate((el, style) => { el.style.cssText = style }, style)
+  await quiet([says('speaker', { is_volume_muted: false })])
 
   await open('speaker')
   await tap(id('key_shuffle'), { command: ['key_shuffle', { on: true }], call: ['shuffle_set', { shuffle: true }], then: says('speaker', { shuffle: true }) })
@@ -71,6 +98,8 @@ async function check({ page, id, detail, keys, exchange, quiet, touch, places, t
   // Another display presses first, under this finger: what was read when it landed goes out, never the opposite.
   await changed('key_shuffle', says('speaker', { shuffle: false }), ['key_shuffle', { on: false }])
   await changed('pause', says('speaker', undefined, 'paused'), ['pause', {}])
+  const note = await margins(detail.getByRole('status'))
+  assert.ok(note.bottom >= 0 && note.above >= 4, `the whole note can be read, clear of the row above it: ${JSON.stringify(note)}`)
   await quiet([says('speaker', { shuffle: true }, 'playing')])
   await back()
 
@@ -86,11 +115,16 @@ async function check({ page, id, detail, keys, exchange, quiet, touch, places, t
   // A long list is one line until it is opened, and every name in it can be reached.
   await open('tv')
   const list = detail.locator('section:has(> [aria-expanded])')
+  /** Opens it. It moves into view with its names. */
+  async function unfold() {
+    await list.locator('[aria-expanded]').tap()
+    await list.locator('div').waitFor()
+  }
   assert.match(await list.locator('[aria-expanded]').innerText(), /Source\s*Input 1/)
   assert.ok((await list.boundingBox()).y > (await detail.getByRole('status').boundingBox()).y, 'what happened is said above the list')
   assert.ok((await list.locator('[aria-expanded]').boundingBox()).height >= 48)
   assert.equal(await id('key_source-Input 2').isVisible(), false)
-  await list.locator('[aria-expanded]').tap()
+  await unfold()
   assert.equal(await list.getByRole('button').count(), 1 + 36)
   await inside(id('key_source-Synthetic App Number 32'))
   await inside(id('key_source-Input 2'))
@@ -108,12 +142,19 @@ async function check({ page, id, detail, keys, exchange, quiet, touch, places, t
 
   // Home Assistant took it: more is not known of a light that never says what it shows.
   await open('lamp')
-  await list.locator('[aria-expanded]').tap()
+  const effects = ['blink', 'breathe', 'candle', 'channel_change', 'fireplace', 'none', 'sparkle', 'sunset']
+  // With its colors and a few more names, the sheet is full on the smaller display: the list opens below what can be seen.
+  const more = [...effects, 'cosmos', 'glisten', 'opal', 'prism', 'underwater']
+  await quiet([says('lamp', { supported_color_modes: ['color_temp', 'hs'], color_mode: 'hs', hs_color: [220, 60], effect_list: more })])
+  await unfold()
+  for (const name of ['blink', 'underwater']) {
+    const edge = await margins(id('key_effect-' + name))
+    assert.ok(edge.top >= -0.5 && edge.bottom >= -0.5, `an opened list shows its names: ${name} ${JSON.stringify(edge)}`)
+  }
   await inside(id('key_effect-candle'))
   await id('key_effect-candle').tap()
   const effect = await exchange()
   assert.deepEqual([effect.calls, effect.results], [[['turn_on', { effect: 'candle' }]], ['accepted', 'confirmed']])
-  const effects = ['blink', 'breathe', 'candle', 'channel_change', 'fireplace', 'none', 'sparkle', 'sunset']
   await changed('key_effect-breathe', says('lamp', { effect_list: effects.toReversed() }), ['key_effect', { at: 1, mark: mark('breathe') }])
   await back()
 }

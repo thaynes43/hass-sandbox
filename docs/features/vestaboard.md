@@ -53,6 +53,10 @@ The controller maintains a FIFO frame queue. Each queued frame carries:
 
 When a frame is displaced from the board (by a force-push or a new frame after TTL expiry), it moves to the fallback queue with its remaining TTL preserved. The fallback queue is consulted before the pending queue — displaced frames resume before new content shows. Fallback frames with less than 30 seconds of remaining TTL are pruned.
 
+## Live values
+
+A message can hold a reading of the house, such as a temperature or whether a door is closed. The controller fills it in when the message reaches the board and again every few minutes, for as long as the message is up. A reading that is missing shows as `N/A`. The README of the controller app lists the forms a placeholder can take.
+
 ## Board automations
 
 Automation apps are independent AppDaemon apps that register with the controller on startup by firing a `vestaboard_controller_command` event. The controller fires a `vestaboard_controller_ready` event on startup so automations automatically re-register after a controller restart.
@@ -60,7 +64,7 @@ Automation apps are independent AppDaemon apps that register with the controller
 | Automation | Description |
 |------------|-------------|
 | **calendar_clock** | Displays the current month calendar and time, updating every 60 seconds |
-| **messages_from_library** | Selects a random message from the frame library on a configurable random interval |
+| **messages_from_library** | Selects a random message from the frame library on a configurable random interval, with its live values filled in |
 | **art_from_library** | Selects random pixel art from a bundled art library on a configurable random interval |
 | **ai_art_generator** | Uses an LLM to generate novel Vestaboard pixel art; supports on-demand and preview modes |
 | **ai_message_generator** | Uses an LLM to generate witty messages; falls back to a curated list if AI is unavailable |
