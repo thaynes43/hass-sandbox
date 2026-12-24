@@ -144,11 +144,12 @@ class CameraWall:
             try:
                 stream = self._source(entity)
                 await anext(stream)  # codec header, validated upstream
-                decoder, fresh = TileDecoder(await anext(stream)), True
+                init = await anext(stream)
+                decoder, fresh = TileDecoder(init, getattr(stream, "skip", 0.0)), True
                 async for piece in stream:
                     frames = await loop.run_in_executor(_DECODE, decoder.decode, piece)
                     tile.add(frames, loop.time(), fresh=fresh)
-                    fresh = False
+                    fresh = fresh and not frames
                     ready.set()
                     del frames, piece
             except Exception:  # noqa: BLE001, S110 - never expose a source error through the stream

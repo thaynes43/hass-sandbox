@@ -103,6 +103,16 @@ def test_a_part_without_a_keyframe_needs_the_parts_before_it() -> None:
     assert TileDecoder(init).decode(parts[1]) == []
 
 
+def test_the_old_start_of_a_stream_gives_no_pictures() -> None:
+    init, media = _clip(128, 128, 3 * RATE)
+    whole, late = TileDecoder(init), TileDecoder(init, 1.5)
+    first, second, third = _fragments(media)
+    every = [tile for piece in (first, second, third) for tile in whole.decode(piece)]
+    assert late.decode(first) == []
+    assert [*late.decode(second), *late.decode(third)] == [tile for tile in every if tile[0] >= 1.5]
+    assert every[0][0] == 0
+
+
 @pytest.mark.parametrize("seconds", [2, 10, 30])
 def test_a_long_piece_plays_at_fewer_pictures_from_its_first_to_its_last(seconds: int) -> None:
     init, media = _clip(64, 64, seconds * RATE)

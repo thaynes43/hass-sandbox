@@ -77,13 +77,16 @@ def _packed(frame: av.VideoFrame) -> bytes:
 class TileDecoder:
     """One camera's pictures for the wall. It stays open: a part of a segment needs the pictures before it."""
 
-    def __init__(self, init: bytes) -> None:
+    def __init__(self, init: bytes, skip: float = 0.0) -> None:
+        """``skip``: how many seconds at the start are already old. They are decoded, but give no pictures."""
         if not 0 < len(init) <= 256 * 1024:
             raise ValueError("invalid clip size")
         self._init = init
         self._scaler = VideoReformatter()
         self._codec: av.VideoCodecContext | None = None
         self._slot = -1
+        self._skip = skip
+        self._from = 0.0
 
     def _open(self, stream: av.VideoStream) -> av.VideoCodecContext:
         seen = stream.cctx
@@ -139,6 +142,11 @@ class TileDecoder:
                         raise ValueError("missing keyframe")
                     if slot < self._slot:
                         raise ValueError("camera clock went back")
+                    if self._slot < 0:
+                        self._from = frame.time + self._skip
+                    if frame.time < self._from:
+                        self._slot = slot
+                        continue
                     if self._slot < 0 or slot >= self._slot + every:
                         if len(tiles) == _MAX_SAMPLES:
                             del tiles[1::2]
