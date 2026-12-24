@@ -428,12 +428,21 @@ test('every mark of the chosen one is ringed in the primary as well as tinted, a
     const body = rule.exec(read(file))?.[1] ?? ''
     assert.ok(body.includes(ring), `${file}: the chosen one is not ringed`)
   }
+  // Heat and Cool keep their own colors, which stand apart from a plain key without a ring.
+  const modes = read('views/ClimateModes.svelte')
+  for (const [mode, role] of [['heat', 'warm'], ['-cool', 'cool']]) {
+    assert.match(modes, new RegExp(`\\[data-testid\\$='${mode}'\\]\\[aria-pressed='true'\\] \\{ background: var\\(--${role}\\); color: var\\(--surface\\); box-shadow: none; \\}`))
+  }
   for (const [id, { color }] of palettes) {
     for (const scheme of SCHEMES) {
       const c = (role: string) => color(role, scheme)
       for (const [name, fill] of [['its tint', c('selected')], ['a plain key', c('high')]]) {
         const ratio = contrast(c('primary'), fill)
         assert.ok(ratio >= 3, `${id} ${scheme}: the ring on ${name} is ${ratio.toFixed(2)}:1`)
+      }
+      for (const role of ['warm', 'cool']) {
+        const ratio = contrast(c(role), c('high'))
+        assert.ok(ratio >= 3, `${id} ${scheme}: chosen ${role} beside a plain key is ${ratio.toFixed(2)}:1`)
       }
     }
   }

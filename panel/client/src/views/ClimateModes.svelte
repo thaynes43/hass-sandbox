@@ -32,7 +32,8 @@
   .modes { display: flex; flex-wrap: wrap; gap: 8px; }
   button { flex: 1 0 auto; min-height: 52px; padding: 0 12px; background: var(--high); touch-action: pan-y; font: 500 19px/1.2 var(--font); }
   button[aria-pressed='true'] { background: var(--selected); color: var(--on-selected); opacity: 1; box-shadow: inset 0 0 0 2px var(--primary); }
-  [data-testid$='heat'][aria-pressed='true'] { background: var(--warm); color: var(--surface); }
-  [data-testid$='-cool'][aria-pressed='true'] { background: var(--cool); color: var(--surface); }
+  /* Heat and Cool say it with their own strong colors; a ring in the primary would only blur their edge. */
+  [data-testid$='heat'][aria-pressed='true'] { background: var(--warm); color: var(--surface); box-shadow: none; }
+  [data-testid$='-cool'][aria-pressed='true'] { background: var(--cool); color: var(--surface); box-shadow: none; }
   button:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
 </style>
