@@ -104,21 +104,21 @@
   <div class="wide people">
     <label for="{id}-person">People</label>
     {#if filter.people?.length}
-      <div class="chips">
+      <div class="row chips">
         {#each filter.people as name, index (index)}
-          <button type="button" class="person" aria-label="Remove {name}" onclick={() => update({ people: filter.people?.filter((_, at) => at !== index) })}>
+          <button type="button" class="tint" aria-label="Remove {name}" onclick={() => update({ people: filter.people?.filter((_, at) => at !== index) })}>
             {name}<span aria-hidden="true">×</span>
           </button>
         {/each}
       </div>
     {/if}
-    <div class="chips">
+    <div class="row chips">
       {#each suggestions as name (name)}
         <button type="button" onclick={() => update({people: [...(filter.people ?? []), name]})}>+ {name}</button>
       {/each}
     </div>
-    <div class="add-row">
-      <input id="{id}-person" value={person} oninput={e => person = e.currentTarget.value} list="{id}-people" placeholder="Choose or type a person’s name" onkeydown={(event) => {
+    <div class="row">
+      <input id="{id}-person" class="grow" value={person} oninput={e => person = e.currentTarget.value} list="{id}-people" placeholder="Choose or type a person’s name" onkeydown={(event) => {
         if (event.key === 'Enter') { event.preventDefault(); addPerson() }
       }} />
       <button type="button" disabled={!person.trim() || filter.people?.includes(person.trim())} onclick={addPerson}>Add</button>
@@ -140,8 +140,8 @@
   {@render dateLimit('taken_before', 'Taken before')}
 
   <div class="wide recurring">
-    <div class="range-heading">
-      <span>On these days, every year</span>
+    <div class="row">
+      <span class="grow">On these days, every year</span>
       <button type="button" onclick={() => update({ recurring_date_ranges: [...(filter.recurring_date_ranges ?? []), { start: '01-01' }] })}>Add dates</button>
     </div>
     <small>Use MM-DD. Leave the end empty for a single day. Dates include both ends and can cross New Year.</small>
@@ -161,30 +161,24 @@
     {#if !filter.recurring_date_ranges?.length}<small>Any day of the year can match.</small>{/if}
   </div>
 
-  <label class="check">
+  <label class="row">
     <input type="checkbox" checked={filter.favorites_only ?? false} onchange={(event) => update({ favorites_only: event.currentTarget.checked })} />
     <span>Favorited photos only</span>
   </label>
-  <label class="check">
+  <label class="row">
     <input type="checkbox" checked={filter.randomize !== false} disabled={filter.selection === 'all_photos'} onchange={(event) => update({ randomize: event.currentTarget.checked })} />
     <span>Randomize{filter.selection === 'all_photos' ? ' (always on)' : ''}</span>
   </label>
 </section>
 
 <style>
-  .filter-editor { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; grid-column: 1 / -1; min-width: 0; }
-  label { display: grid; align-content: start; gap: 8px; min-width: 0; }
+  .filter-editor { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+  label:not(.row) { display: grid; align-content: start; gap: 8px; min-width: 0; }
   .wide { grid-column: 1 / -1; }
-  small { color: var(--muted); font-size: 14px; line-height: 1.5; }
   .people, .recurring { display: grid; gap: 10px; }
-  .add-row, .range-heading, .chips { display: flex; align-items: center; gap: 10px; }
-  .add-row input { flex: 1; min-width: 0; }
-  .range-heading { justify-content: space-between; }
   .chips { flex-wrap: wrap; }
-  .person { display: inline-flex; align-items: center; gap: 12px; background: var(--selected); color: var(--on-selected); }
-  .person span { font-size: 22px; }
+  .tint span { font-size: 22px; }
   .date-range { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; align-items: end; gap: 10px; }
-  .check { display: flex; align-items: center; gap: 12px; }
   @media (max-width: 560px) {
     .filter-editor { grid-template-columns: minmax(0, 1fr); gap: 16px; }
     .date-range { grid-template-columns: repeat(2, minmax(0, 1fr)); }

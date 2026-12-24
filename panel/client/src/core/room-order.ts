@@ -12,7 +12,7 @@ export interface RoomSection<T extends RoomOrderEntry = RoomOrderEntry> {
   entries: readonly T[]
   /** Available entries omitted by the reference dashboard, offered in the editor. */
   hiddenByDefault?: readonly string[]
-  /** Summary-only sources whose header visibility can be chosen independently. */
+  /** Entries named in the room's header, which is chosen apart from their tile. */
   summaryKeys?: readonly string[]
 }
 
@@ -22,7 +22,7 @@ export interface RoomPreference {
   /** All currently available keys, including hidden entries, in section order. */
   order: string[]
   hidden: string[]
-  /** Eligible summary-only keys explicitly hidden in the room header. */
+  /** Keys left out of the room's header on purpose. */
   muted?: string[]
 }
 

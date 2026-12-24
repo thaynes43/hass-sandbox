@@ -277,7 +277,7 @@ _PHOTO_FILTER_UNSAFE = re.compile(
 )
 # VestaboardConfigurationApp publishes this sensor with state "ok" and current_frame, a
 # JSON string of 6x22 codes. Keep the cells and a bounded schedule summary.
-_BOARD_PUBLISHER = "sensor.vestaboard_configuration_status"
+BOARD_PUBLISHER = "sensor.vestaboard_configuration_status"
 _BOARD_FRAME_KEY = "current_frame"
 # OP1331 H5: the expected readings in wall_display_entry_locks_status.yaml.
 _ENTRY_LOCK_EXPECTATIONS = {
@@ -306,6 +306,7 @@ _FETCH_TIME = re.compile(
     r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:[0-5]\d)", re.ASCII
 )
 _NO_STATE = frozenset({"unavailable", "unknown"})
+_TURNS = {"opening": "close_door", "closing": "open_door"}
 _HTML_OR_URL = re.compile(r"<\s*[A-Za-z/!?]|://|&#|&[A-Za-z]+;")
 _BIDI_CONTROLS = frozenset(chr(c) for c in (*range(0x202A, 0x202F), *range(0x2066, 0x206A)))
 _KITCHEN_TIMER_SLOTS = tuple(
@@ -496,6 +497,13 @@ class ConnectedFeature(FeatureSpec):
             found := self.details({**(attributes or {}).get(self.entity, {}), "state": state})
         ):
             result["details"] = found
+        if attrs.get("device_class") == "garage" and any(a.action_id == self.key + ".stop_door" for a in self.actions):
+            # Where a door can be stopped, it can also be sent the other way from there.
+            position = attrs.get("current_position")
+            # HA calls a door that stands half way open as well. Only its position tells.
+            half = state == "open" and type(position) is int and 0 <= position < 100
+            if also := "open_door" if half else _TURNS.get(state or ""):
+                result["also"] = also
         if self.members:
             result["members"] = list(self.members)
         if self.room_card is not None:
@@ -560,7 +568,7 @@ class ConnectedFeature(FeatureSpec):
                     result["lastFetchCount"] = count
             if upcoming is not None:
                 result["nextFetch"] = upcoming
-        if self.entity == _BOARD_PUBLISHER and self.group == "board" and state == "ok":
+        if self.entity == BOARD_PUBLISHER and self.group == "board" and state == "ok":
             frame = (attributes or {}).get(self.entity, {}).get(_BOARD_FRAME_KEY)
             if valid_frame(frame):
                 result["boardFrame"] = frame
@@ -874,7 +882,7 @@ def load_policy(data: object) -> Policy:
                 feature = replace(feature, attributes=feature.attributes | {PHOTO_OPTIONS_KEY})
             if view_id == "home" and feature.group == "photos" and feature.entity == _FETCH_PUBLISHER:
                 feature = replace(feature, attributes=feature.attributes | set(_FETCH_KEYS))
-            if view_id == "home" and feature.group == "board" and feature.entity == _BOARD_PUBLISHER:
+            if view_id == "home" and feature.group == "board" and feature.entity == BOARD_PUBLISHER:
                 feature = replace(feature, attributes=feature.attributes | {_BOARD_FRAME_KEY, *BOARD_FIELDS})
             if view_id == "home" and feature.group == _CHECKER_GROUP and feature.entity == _CHECKER_PUBLISHER:
                 feature = replace(feature, attributes=feature.attributes | {_CHECKER_KEY})  # OP1329

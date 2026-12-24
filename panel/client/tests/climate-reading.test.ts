@@ -40,8 +40,10 @@ registerHooks({
       return { format: 'module', shortCircuit: true, source: 'export const connectThermostats = () => globalThis.climateLink()' }
     }
     if (!pathname.endsWith('.svelte')) return next(url, context)
-    let source = readFileSync(fileURLToPath(url.replace(/\?.*$/, '')), 'utf8')
-      .replaceAll('import.meta.env.VITE_PANEL_CONTROLS', searchParams.has('viewer') ? "'0'" : "'1'")
+    // A stand-in shows where the past is mounted. It has tests of its own.
+    let source = pathname.endsWith('/History.svelte') ? '<script>let { entry } = $props()</script><i data-testid="history-{entry.key}"></i>'
+      : readFileSync(fileURLToPath(url.replace(/\?.*$/, '')), 'utf8')
+        .replaceAll('import.meta.env.VITE_PANEL_CONTROLS', searchParams.has('viewer') ? "'0'" : "'1'")
     // SSR never runs onMount, which connects the sheet.
     if (pathname.endsWith('/ClimateDetail.svelte')) {
       assert.ok(source.includes('$state.raw<Thermostats>()'))
@@ -237,13 +239,15 @@ test('an open thermostat or sensor shows its own live values, every attribute an
   // What the original's page of a thermostat says beside its state (B-06).
   for (const [name, value] of DETAILS.rows) assert.ok(zone.includes(`>${name}</dt>`) && zone.includes(`>${value}</dd>`), name)
   assert.deepEqual(ids(await drawKeys(entries, { open: ['a1'] }, 'a1'), 'thermostat'), ['a1'], 'and the same keys')
-  for (const text of ['Back to climate', 'Heating', '41%', 'Compared with target', '2.5° below target', 'keeps no history']) assert.ok(zone.includes(text), text)
+  for (const text of ['Back to climate', 'Heating', '41%', 'Compared with target', '2.5° below target']) assert.ok(zone.includes(text), text)
+  assert.deepEqual(ids(zone, 'history'), ['a1'])
   assert.doesNotMatch(zone, /Last known|Den motion|Made-up upper/)
 
   for (const key of ['c1', 'c2', 'b1', 'd1']) {
     const html = await draw(entries, key)
     const entry = entries.find((each) => each.key === key)!
     assert.deepEqual(ids(html, 'detail'), [key])
+    assert.deepEqual(ids(html, 'history'), [key])
     assert.ok(html.includes(sensorReading(entry, NOW).value))
     for (const [name, value] of attributeRows(entry, NOW)) assert.ok(html.includes(`>${name}</dt>`) && html.includes(`>${value}</dd>`), name)
   }
@@ -265,7 +269,7 @@ test('stale, unavailable and removed readings say so and keep the way back', asy
 
   const gone = await draw(read({ a1: MODEL.a1 }), 'c2')
   assert.match(gone, /This reading is no longer reported\./)
-  assert.doesNotMatch(gone, /67\.5|keeps no history/)
+  assert.doesNotMatch(gone, /67\.5|history-/)
   for (const html of [stale, lost, gone]) assert.match(html, /data-testid="climate-back"/)
 })
 

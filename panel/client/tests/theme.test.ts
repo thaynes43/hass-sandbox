@@ -423,7 +423,10 @@ test('an untinted key has a visible shape on a card and on a sheet in every pale
 
 test('the key of an open door or an unlocked lock keeps its shape on the amber card and on a plain one', () => {
   const controls = readFileSync(join(src, 'views', 'EntryControls.svelte'), 'utf8')
-  assert.match(controls, /button\.current \{ background: light-dark\(color-mix\(in srgb, var\(--attention\) 88%, var\(--on-attention\)\), var\(--attention\)\); color: var\(--ink\); \}/)
+  assert.match(controls, /button\.current \{ background: light-dark\(color-mix\(in srgb, var\(--attention\) 88%, var\(--on-attention\)\), var\(--attention\)\); color: var\(--ink\); box-shadow: inset 0 0 0 2px var\(--primary\); \}/)
+  // A closed door and a locked lock share the theme's ok color; no fixed blue marks a state.
+  assert.match(controls, /button\.current:is\(\[data-op='close_door'\], \[data-op='lock'\]\) \{ background: color-mix\(in srgb, var\(--ok\) 24%, var\(--surface\)\); \}/)
+  assert.doesNotMatch(controls, /\.current[^{]*\{[^}]*--moving/)
   for (const [id, { color }] of palettes) {
     for (const scheme of SCHEMES) {
       const c = (role: string) => color(role, scheme)
@@ -438,15 +441,59 @@ test('the key of an open door or an unlocked lock keeps its shape on the amber c
   }
 })
 
-test("a row's chosen key is ringed in the primary, which holds against the tint and the plain key in every palette", () => {
-  const keys = readFileSync(join(src, 'views', 'KeyRows.svelte'), 'utf8')
-  assert.match(keys, /button\[aria-pressed='true'\] \{ box-shadow: inset 0 0 0 2px var\(--primary\); \}/)
+test('the drawing of a door or shade has an edge that holds on the sheet in every palette', () => {
+  const detail = readFileSync(join(src, 'views', 'DeviceDetail.svelte'), 'utf8')
+  // Inside the drawing, as the sheet's scroll clips an outer shadow, and never in the way of a finger.
+  assert.match(detail, /\.window :global\(\.slide\)::after \{ content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 2px color-mix\(in srgb, var\(--muted\) 70%, var\(--surface\)\); pointer-events: none; \}/)
+  for (const [id, { color }] of palettes) {
+    for (const scheme of SCHEMES) {
+      const c = (role: string) => color(role, scheme)
+      const edge = mix(c('muted'), 0.7, c('surface'))
+      const sheet = mix(c('canvas'), 0.6, c('surface'))
+      assert.ok(contrast(edge, sheet) >= 3, `${id} ${scheme}: the edge is ${contrast(edge, sheet).toFixed(2)}:1 on the sheet`)
+      // The slats are near white in light, so there the edge holds against them too.
+      if (scheme === 'light') assert.ok(contrast(edge, '#f4f1ea') >= 3, `${id}: the edge is ${contrast(edge, '#f4f1ea').toFixed(2)}:1 on the slats`)
+    }
+  }
+})
+
+test('every mark of the chosen one is ringed in the primary as well as tinted, and the ring holds in every palette', () => {
+  const ring = 'box-shadow: inset 0 0 0 2px var(--primary);'
+  const read = (file: string) => readFileSync(join(src, file), 'utf8')
+  // The tint alone is within 1.35:1 of the plain key beside it, so each place that tints the chosen one rings it too.
+  const marks: [string, RegExp][] = [
+    ['styles/app.css', /\.chip\.tint\[aria-pressed='true'\] \{\n {2}([^}]*)\}/],
+    ['views/DeviceDetail.svelte', /\.pair \.key\.here \{([^}]*)\}/],
+    ['views/BoardDetail.svelte', /\.board :global\(\[aria-checked='true'\]\) \{([^}]*)\}/],
+    ['views/LunchDetail.svelte', /\.lunch-date\[aria-pressed='true'\] \{([^}]*)\}/],
+    ['views/MusicControls.svelte', /\.speaker\[aria-pressed='true'\] \{([^}]*)\}/],
+    ['views/PhotoSettings.svelte', /\.photo-settings :global\(\[aria-pressed='true'\]\) \{([^}]*)\}/],
+    ['views/SchoolDetail.svelte', /\.school-pick\[aria-pressed='true'\] \{([^}]*)\}/],
+    ['views/CalendarAgenda.svelte', /\.agenda-day\.today \{([^}]*)\}/],
+    ['views/EntryControls.svelte', /button\.current \{([^}]*)\}/],
+  ]
+  for (const [file, rule] of marks) {
+    const body = rule.exec(read(file))?.[1] ?? ''
+    assert.ok(body.includes(ring), `${file}: the chosen one is not ringed`)
+  }
+  // Nothing that is only open is ringed: the Vestaboard queue's fold heading starts open, and nothing is chosen there.
+  const board = read('views/BoardDetail.svelte')
+  for (const rule of board.matchAll(/([^{}]*)\{([^}]*)\}/g)) {
+    if (rule[1].includes("aria-expanded='true'")) assert.ok(!rule[2].includes(ring), `BoardDetail rings an open fold: ${rule[1].trim()}`)
+  }
+  // A thermostat's modes are rows of KeyRows chips, so the chosen mode takes the ring of every chosen chip.
+  assert.match(read('views/KeyRows.svelte'), /class="chip" class:tint=\{on\}[^>]*aria-pressed=\{on\}/)
   for (const [id, { color }] of palettes) {
     for (const scheme of SCHEMES) {
       const c = (role: string) => color(role, scheme)
       for (const [name, fill] of [['its tint', c('selected')], ['a plain key', c('high')]]) {
         const ratio = contrast(c('primary'), fill)
         assert.ok(ratio >= 3, `${id} ${scheme}: the ring on ${name} is ${ratio.toFixed(2)}:1`)
+      }
+      // The current key of a door or lock: open on amber, closed or locked on the ok tint.
+      const open = scheme === 'light' ? mix(c('attention'), 0.88, c('on-attention')) : c('attention')
+      for (const [name, fill] of [['an open door', open], ['a closed door', mix(c('ok'), 0.24, c('surface'))]]) {
+        assert.ok(contrast(c('primary'), fill) >= 2.7, `${id} ${scheme}: the ring on ${name}'s key is ${contrast(c('primary'), fill).toFixed(2)}:1`)
       }
     }
   }
@@ -930,6 +977,17 @@ test('a dress loads after Home, and the warnings of Home still win where a dress
   assert.match(app, /\[data-palette='glass'\] \.rail \{ gap: 0\.45vw; \}/)
   assert.match(app, /\[data-palette='glass'\] \.clock \{ font-weight: 400; \}/)
   assert.match(app, /\[data-palette='glass'\] \.home \.place > \.group\[data-slot\]:not\(\[data-arr='fixed'\], :has\(\.vb\)\),[^{]*\{\n {2}border: 1px solid/)
+})
+
+test('a key on the words of a fault is written in the ink of its own fill', () => {
+  // Christmas and Princess write those words in white, also in light mode. The key has the card's color, not the fault's.
+  const own = (selector: string, prop: string) => stylesheet.nodes.flatMap((node) => node.type === 'rule' && node.selector === selector
+    ? node.nodes.flatMap((each) => each.type === 'decl' && each.prop === prop ? [each.value] : []) : []).join()
+  const roleOf = (value: string) => /^var\(--([\w-]+)\)$/.exec(value)?.[1] ?? ''
+  const pair = [roleOf(own('.fail .chip', 'color')), roleOf(own('.chip', 'background'))] as const
+  for (const [id, { color }] of palettes) for (const scheme of SCHEMES) {
+    assert.ok(contrast(color(pair[0], scheme), color(pair[1], scheme)) >= 4.5, `${id} ${scheme}: ${pair}`)
+  }
 })
 
 test('a dress draws only small inline pictures, and never on a photo, a camera picture or a poster', () => {
