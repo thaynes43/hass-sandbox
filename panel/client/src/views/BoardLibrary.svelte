@@ -44,8 +44,9 @@
     return () => { turn += 1 }
   })
   function show(next: BoardKind) {
+    // The list that is shown already only goes back to its first page. Nothing would read it again.
+    if (next !== category) list = undefined
     category = next
-    list = undefined
     turnTo(0)
   }
   function turnTo(next: number) {
