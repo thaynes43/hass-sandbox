@@ -17,12 +17,12 @@ export interface Glance {
   doing: string
 }
 
-/** A gateway from before these words, as after a rollback, sends only the readings. Then the mode and the temperature are said. */
+/** A gateway from before these words, as after a rollback, sends only the readings. They are said as they came. */
 export function climateGlance(entry: Entry): Glance {
   if (entry.details?.glance) return entry.details.glance
   const { tone } = describe(entry, 0)
   const mode = words(entry.state ?? 'unavailable')
-  const now = entry.attributes.current_temperature
-  // An idle thermostat has its mode in the place of a target.
-  return { label: entry.label, mode, tone: tone === 'on' ? 'idle' : tone, current: now === undefined ? null : `${now}`, target: null, unit: '°', active: '', doing: mode }
+  const { current_temperature: now, temperature: one, target_temp_low: low, target_temp_high: high } = entry.attributes
+  const target = one ?? (low && high && `${low}–${high}`)
+  return { label: entry.label, mode, tone, current: now ? `${now}` : null, target: target ? target + '°' : null, unit: '°', active: '', doing: mode }
 }

@@ -17,10 +17,12 @@ const raw = (state: string | null, attributes: Record<string, AttributeValue> = 
 const entry = (state: string | null, attributes: Record<string, AttributeValue> = {}) =>
   readView('home', { z01: raw(state, attributes) }).entries[0]
 
-test('a gateway from before the finished words still gives Home its temperature and mode', () => {
+test('a gateway from before the finished words still gives Home its temperatures and mode', () => {
   const old = (state: string | null, attributes: Record<string, AttributeValue> = {}): Entry => ({ key: 'z01', label: 'Sample', group: 'climate', kind: 'climate', state, attributes })
-  assert.deepEqual(climateGlance(old('heat_cool', { current_temperature: 68.4, temperature: 70 })),
-    { label: 'Sample', mode: 'Heat cool', tone: 'idle', current: '68.4', target: null, unit: '°', active: '', doing: 'Heat cool' })
+  assert.deepEqual(climateGlance(old('heat', { current_temperature: 68.4, temperature: 70 })),
+    { label: 'Sample', mode: 'Heat', tone: 'on', current: '68.4', target: '70°', unit: '°', active: '', doing: 'Heat' })
+  assert.equal(climateGlance(old('heat_cool', { target_temp_low: 66, target_temp_high: 72.5 })).target, '66–72.5°')
+  assert.equal(climateGlance(old('heat_cool', { target_temp_low: 66 })).target, null, 'no half of a range')
   const lost = climateGlance(old(null, { current_temperature: undefined as unknown as number }))
   assert.deepEqual([lost.mode, lost.tone, lost.current], ['Unavailable', 'na', null])
 })

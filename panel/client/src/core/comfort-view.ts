@@ -40,11 +40,11 @@ export interface ComfortView {
 
 export const NOT_REPORTED = 'Not reported'
 
-/** A gateway from before these lines, as after a rollback: the mode, the activity and the temperature now. */
+/** A gateway from before these lines, as after a rollback: the mode, the activity and the temperatures. */
 function plain(entry: Entry): Sheet {
-  const { mode, tone, current } = climateGlance(entry)
+  const { mode, tone, current, target } = climateGlance(entry)
   const activity = words(`${entry.attributes.hvac_action ?? NOT_REPORTED}`)
-  return { tone, live: tone !== 'na', mode, temps: [['Current', current && current + '°']], gap: null, status: [['Mode', mode], ['Activity', activity]], rows: [] }
+  return { tone, live: tone !== 'na', mode, temps: [['Current', current && current + '°'], ['Target', target]], gap: null, status: [['Mode', mode], ['Activity', activity]], rows: [] }
 }
 
 /** Splits a group's entries into thermostats and the rest. Each entry appears once and the list is not changed. */

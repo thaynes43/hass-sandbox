@@ -214,7 +214,7 @@ additional events. All test events are made up.
 - Climate groups readings by thermostat. It shows the current temperature,
   mode, activity, humidity and the reported target or heat and cool range. The
   gateway sends these words finished. With a gateway from before that, only the
-  mode, the activity and the current temperature are shown.
+  mode, the activity and the temperatures are shown.
   On a display with a setpoint grant, the target can be set over the thermostat's
   whole range in its own steps, with − and + or by sliding. Heat/Cool has one
   slide for each end, and they stay two degrees apart. Presses in a row are one
