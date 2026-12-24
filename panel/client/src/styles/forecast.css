@@ -55,9 +55,9 @@
 :is(.sky, .hero, .weather) svg { overflow: visible; }
 
 /* The sky in its own colours: sun and lightning gold, cloud pale, anything falling blue. */
-:is(.sky, .hero, .weather) [data-icon^='weather-'] { color: light-dark(#4f6276, #dbe6f3); }
-:is(.sky, .hero, .weather) :is(.sun, [data-icon='weather'], [data-icon='weather-lightning']) { color: light-dark(#a86a00, #ffc94d); }
-:is(.sky, .hero, .weather) :is([data-icon$='rainy'], [data-icon$='pouring'], [data-icon$='hail'], [data-icon='weather-snowy']) { color: light-dark(#1c6fb5, #7cc4ff); }
+:is(.sky, .hero, .weather) [data-icon^='weather-'] { color: var(--sky-cloud); }
+:is(.sky, .hero, .weather) :is(.sun, [data-icon='weather'], [data-icon='weather-lightning']) { color: var(--sky-sun); }
+:is(.sky, .hero, .weather) :is([data-icon$='rainy'], [data-icon$='pouring'], [data-icon$='hail'], [data-icon='weather-snowy']) { color: var(--sky-rain); }
 
 /* Put the current reading beside the heading in the shortest two-row places. */
 .home .place:is([data-fit='half'], [data-fit='compact']) > .group:has(.forecast):not([data-arr]) {
@@ -112,7 +112,7 @@
     inset: 0;
     --from: min(100% - 0.7em, (attr(data-from type(<number>)) - var(--min)) * var(--deg));
     clip-path: inset(0 min(100% - 0.7em - var(--from), 100% - (attr(data-to type(<number>)) - var(--min)) * var(--deg)) 0 var(--from) round 9px);
-    background: linear-gradient(90deg, #8f9bff calc((10 - var(--min)) * var(--deg)), #62b5f7 calc((32 - var(--min)) * var(--deg)), #56cfa6 calc((52 - var(--min)) * var(--deg)), #f2cf55 calc((70 - var(--min)) * var(--deg)), #ff9a4a calc((85 - var(--min)) * var(--deg)), #f4604f calc((100 - var(--min)) * var(--deg)));
+    background: linear-gradient(90deg, var(--t10) calc((10 - var(--min)) * var(--deg)), var(--t32) calc((32 - var(--min)) * var(--deg)), var(--t52) calc((52 - var(--min)) * var(--deg)), var(--t70) calc((70 - var(--min)) * var(--deg)), var(--t85) calc((85 - var(--min)) * var(--deg)), var(--t100) calc((100 - var(--min)) * var(--deg)));
   }
   .range[data-at]::after {
     content: '';
