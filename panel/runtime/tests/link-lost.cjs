@@ -2,17 +2,26 @@
 // last known one. It says so at once and until the first reading of the new link, and so does the notice beside the title.
 // Every other state steps back once that has lasted for three seconds. Synthetic devices only.
 const assert = require('node:assert/strict')
+const { execFileSync } = require('node:child_process')
+const { join } = require('node:path')
 
 const LAST = 'Last known: '
 /** Where a state is named. What the history says about the last day stays true. */
 const NAMED = ':is(p, strong, span):not([data-testid^="history-"] *)'
 const NOTICE = '[data-testid="detail"] > .line > .banner, [data-testid="panel-room"] > .roomhead > .banner'
 
+// The build gives most of its CSS properties short names (css-names.ts).
+const short = new Map(execFileSync(process.execPath, ['css-names.ts'], { cwd: join(__dirname, '../../client'), encoding: 'utf8' })
+  .trim().split('\n').map(line => line.split(/\s+/).reverse()))
+const ROLES = ['ok', 'caution', 'critical', 'attention', 'error', 'moving', 'lit', 'glow', 'warm', 'cool']
+  .map(role => [role, short.get('--' + role) ?? '--' + role])
+
 /** Every color in it that tells a state, named by its role. The line with the title is left out: the notice keeps its color. */
-const telling = view => view.evaluate(node => {
+const telling = view => view.evaluate((node, names) => {
   const probe = document.body.appendChild(document.createElement('i'))
-  const roles = new Map(['ok', 'caution', 'critical', 'attention', 'error', 'moving', 'lit', 'glow', 'warm', 'cool'].map(role => {
-    probe.style.color = `var(--${role})`
+  const roles = new Map(names.map(([role, name]) => {
+    if (!getComputedStyle(probe).getPropertyValue(name)) throw new Error(`the page has no color for ${role}`)
+    probe.style.color = `var(${name})`
     return [getComputedStyle(probe).color, role]
   }))
   probe.remove()
@@ -25,7 +34,7 @@ const telling = view => view.evaluate(node => {
     }
   }
   return [...found].sort()
-})
+}, ROLES)
 
 /** From here on, every word for the state that is on view and whether a notice stands beside the title, in turn. */
 const listen = (page, words) => page.evaluate(([words, last, notice, named]) => {
