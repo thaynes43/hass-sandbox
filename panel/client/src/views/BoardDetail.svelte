@@ -10,8 +10,10 @@
   import { untrack } from 'svelte'
   import { readBoard, serial, type Ask, type BoardRead } from '../core/board-actions.ts'
   import { boardDetail, boardTime } from '../core/board-detail.ts'
-  import { cardEpoch, cardRequest } from '../core/card-actions.ts'
+  import { cardRequest, link } from '../core/card-actions.ts'
+  import { sheetKeys } from '../core/first-read.ts'
   import BoardFrame from './BoardFrame.svelte'
+  import FirstRead from './FirstRead.svelte'
 
   let { frame, note, raw, now, offline, more }: {
     frame?: string; note?: string; raw: unknown; now: number; offline: boolean; more: () => void
@@ -20,33 +22,28 @@
   const scheduled = $derived(report.scheduled?.filter(event => event.at > now))
   let expanded = $state(true)
 
-  // The session this sheet was opened in. A viewer has none, and a later session is never used here,
-  // so the sheet stays read only until it is opened again.
-  const epoch = import.meta.env.VITE_PANEL_CONTROLS === '1' ? cardEpoch() : undefined
-  const ask: Ask | undefined = import.meta.env.VITE_PANEL_CONTROLS !== '1' || epoch === undefined
-    ? undefined : serial(body => cardRequest('board', epoch, body))
+  // What is typed here outlives its session. Each session has a line of its own, so what still waits its turn when one
+  // ends is never sent in the next, which can have the same number. A viewer has none.
+  const keys = import.meta.env.VITE_PANEL_CONTROLS === '1' ? sheetKeys(link) : undefined
+  const ask: Ask | undefined = $derived.by(() => {
+    const own = $keys
+    return import.meta.env.VITE_PANEL_CONTROLS === '1' && own ? serial(body => cardRequest('board', own === $keys ? own.epoch : NaN, body)) : undefined
+  })
+  /** For the editors: each request goes out in the session of its tap. The readings after a change go on in the next one. */
+  const lasting: Ask = async body => untrack(() => ask!(body))
   let first = $state.raw<BoardRead | undefined>()
+  // Whether this session has answered. Until then everything keeps its place, and nothing can be sent.
+  let fresh = $derived((void ask, false))
   let Studio = $state.raw<typeof import('./BoardStudio.svelte').default>()
   let tab = $state.raw('')
-  let failed = $state.raw(false)
-  let open = true
-  const tabs = $derived(first ? boardTabs(first.can) : [])
-  function load() {
-    failed = false
-    void ask?.({ op: 'read' }).then(raw => {
-      if (open) first = readBoard(raw)
-    }, () => failed = open)
+  const tabs = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && ask && first ? boardTabs(first.can) : [])
+  async function read() {
+    const own = ask
+    const next = readBoard(await lasting({ op: 'read' }))
+    if (own !== ask) return
+    first = next
+    fresh = true
   }
-  $effect(() => {
-    load()
-    return () => { open = false }
-  })
-  // A reading that failed is asked for again as soon as the board reports something new.
-  $effect(() => {
-    void report.source
-    void frame
-    if (untrack(() => failed)) load()
-  })
   function choose(next: string) {
     tab = next
     if (import.meta.env.VITE_PANEL_CONTROLS === '1' && next && !Studio) void import('./BoardStudio.svelte').then(module => Studio = module.default, () => tab = '')
@@ -68,13 +65,19 @@
       </button>
     {/if}
   </div>
-{:else if import.meta.env.VITE_PANEL_CONTROLS === '1' && failed}
-  <div class="choices" role="status"><p>{report.source || frame ? 'Board controls did not load.' : 'The board is not reporting. Its controls come back when it does.'}</p><button type="button" class="chip" onclick={load}>Try again</button></div>
+{/if}
+{#if import.meta.env.VITE_PANEL_CONTROLS === '1'}
+  {#key $keys}
+    {#if $keys && !fresh}
+      <!-- Another picture says that the board reports again, so nobody waits for the next try. -->
+      {#key frame}<FirstRead what="board controls" {read} back={$keys.back} refused={() => first = undefined} />{/key}
+    {/if}
+  {/key}
 {/if}
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && ask && first && Studio}
-  <Studio {ask} {first} {tab} {offline} {now} source={report.source} go={choose} />
+  <Studio ask={lasting} {first} {tab} {offline} paused={!fresh} {now} source={report.source} go={choose} />
 {/if}
-{#if !tab || !Studio}
+{#if !(tab && Studio && tabs.length)}
 <div class="board-panel" data-testid="board-detail">
   <section class="card stack preview">
     <div class="choices">

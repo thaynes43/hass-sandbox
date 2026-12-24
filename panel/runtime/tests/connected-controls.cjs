@@ -82,7 +82,7 @@ function trace(page, origin, musicFixture) {
       assert.deepEqual(errors, [])
       assert.deepEqual(sockets, Array(cuts + 1).fill(origin.replace('https:', 'wss:') + '/ws'))
       assert.deepEqual(requests.filter(url => !url.startsWith(origin + '/') && !url.startsWith('blob:' + origin + '/')),
-        musicFixture ? [musicRoot] : [], 'only the wall may request the single intercepted music frame')
+        musicFixture ? [musicRoot, musicRoot] : [], 'only the wall may request the intercepted music frame, once for each launch')
       assert.ok(frames.every(frame => !/light\.fixture_|light\.downstairs_|fan\.fixture_|media_player\.kitchen|synthetic-controls-|access_token/.test(JSON.stringify(frame.message))), 'HA target and contexts stay server-side')
     },
   }
