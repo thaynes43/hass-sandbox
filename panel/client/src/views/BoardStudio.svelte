@@ -2,7 +2,7 @@
   /* global HTMLTextAreaElement, HTMLInputElement, Event */
   import { tick, untrack } from 'svelte'
   import {
-    artCleared, explain, failure, hasArt, inLibrary, QUICK, reading, settle, showsAuto, showsSent, SLOW,
+    artCleared, explain, failure, hasArt, inLibrary, liveOf, QUICK, reading, settle, showsAuto, showsSent, SLOW,
     type Ask, type BoardItem, type BoardKind, type BoardPick, type BoardRead,
   } from '../core/board-actions.ts'
   import type { Model } from '../core/protocol.ts'
@@ -108,8 +108,9 @@
     const category = old?.category ?? (tab === 'message' ? 'message' : 'art')
     const wanted = { name: name.trim(), by, rating }
     const frame = old && !old.cells ? null : draft ?? null
-    if (await run('Saving…', { ...old ? { op: 'edit', item: old.item.item } : { op: 'save', category }, frame, name: wanted.name, creator: wanted.by, rating, ...live },
-      inLibrary(ask, wanted, category, frame, true, live), old ? 'Library item changed.' : 'Saved to the library.')) {
+    const more = liveOf(live, frame && old?.item.live)
+    if (await run('Saving…', { ...old ? { op: 'edit', item: old.item.item } : { op: 'save', category }, frame, name: wanted.name, creator: wanted.by, rating, ...more },
+      inLibrary(ask, wanted, category, frame, true, more), old ? 'Library item changed.' : 'Saved to the library.')) {
       naming = name = ''
       editing = picked = undefined
     }

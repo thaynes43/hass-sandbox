@@ -87,12 +87,17 @@ async function board(wall) {
   const { id } = wall
   const rev = 'a'.repeat(24)
   const frame = ' '.repeat(53) + 'TEST' + ' '.repeat(75)
+  const kept = { item: 'e'.repeat(24), name: 'Synthetic load', by: 'Guest', rating: 3, note: 'Synthetic', frame,
+    live: { text: 'Load [Synthetic load]', border: '', every: 5, values: [['Synthetic load', '42%']], note: 'Synthetic live values.' } }
   let sent = 0
   await checkCard(wall, 'board', 'board', body => {
     if (body.op === 'send') {
       sent++
       return { requested: true }
     }
+    if (body.op === 'edit') return { requested: true }
+    if (body.op === 'saved') return { saved: true }
+    if (body.op === 'library') return { page: 0, pages: 1, items: [kept], filters: [] }
     if (body.op === 'readings') {
       return body.key === '[Synthetic load]' ? { before: body.before + body.key, after: body.after, values: [['Synthetic load', '42%']] }
         : { rows: body.key ? [['', '‹ All', 'Synthetic room'], ['[Synthetic load]', 'Synthetic load', '42%']] : [['Synthetic room', 'Synthetic room', '1']] }
@@ -100,7 +105,7 @@ async function board(wall) {
     return {
       board: { rev: 'abc'[sent].repeat(24), source: sent ? 'user' : 'clock',
         frame: sent ? frame : ' '.repeat(132), sleeping: false, manual: sent },
-      grants: ['send', 'schedule'], creators: [],
+      grants: ['send', 'schedule', 'library'], creators: ['Guest'], library: { message: 1, art: 0 },
       autos: [{ auto: 'rotation', name: 'Synthetic rotation', about: 'Shows events in turn.', frame: null, rev, on: false, settings: { rotation_floor_minutes: 5 },
         fields: [{ key: 'rotation_floor_minutes', label: 'Least time per event', min: 1, max: 60, unit: 'min' }] }],
     }
@@ -133,6 +138,18 @@ async function board(wall) {
     const alive = (await going).postDataJSON().body
     assert.deepEqual(alive.live, { text: 'Load[Synthetic load]', every: 5 })
     assert.equal(alive.frame.trim(), 'LOAD42%', 'the cells show the value of now')
+    // A saved message keeps its live values through a change, and loses them only when the change takes them out.
+    for (const [words, live] of [['Now [Synthetic load]', { text: 'Now [Synthetic load]', every: 5 }], ['Plain', null]]) {
+      await button(id('board-tabs'), 'Library').tap()
+      await id('board-library').getByRole('button', { name: 'Synthetic load' }).tap()
+      await button(id('board-studio'), 'Edit').tap()
+      await id('board-text').fill(words)
+      const change = wall.page.waitForRequest(request => request.postDataJSON()?.body?.op === 'edit')
+      await button(id('board-compose'), 'Change library item').tap()
+      const { item, live: said, name } = (await change).postDataJSON().body
+      assert.deepEqual({ item, live: said, name }, { item: kept.item, live, name: kept.name })
+      await id('board-note').getByText('Library item changed.').waitFor()
+    }
     // The settings of an automation can be numbers alone. A changed one is not lost to a swipe either.
     await button(id('board-tabs'), 'Automations').tap()
     const automations = id('board-automations')

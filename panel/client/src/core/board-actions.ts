@@ -104,6 +104,9 @@ export const isSet = (auto: string, settings: Record<string, Setting>, on?: bool
 export const inLibrary = (ask: Ask, { name, by, rating }: Pick<BoardItem, 'name' | 'by' | 'rating'>, category: BoardKind, frame: string | null = null, there = true, more?: Model) =>
   () => ask({ op: 'saved', name, creator: by, rating, category, frame, ...more }).then(answer => (answer as { saved: boolean }).saved === there, () => false)
 
+/** A message without live values does not mention them, unless it changes a saved one that has some: then they go. */
+export const liveOf = (live: Model | undefined, had: unknown): Model | undefined => live ?? (had ? { live: null } : undefined)
+
 /** Seconds before each reading that follows a write. */
 export const QUICK = [1, 1, 2, 3, 4]
 export const SLOW = [2, ...Array<number>(28).fill(3)]

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  artCleared, explain, failure, hasArt, inLibrary, isSet, readBoard, serial, settingsChanges, settingsProblem, settle, showsAuto, showsSent,
+  artCleared, explain, failure, hasArt, inLibrary, isSet, liveOf, readBoard, serial, settingsChanges, settingsProblem, settle, showsAuto, showsSent,
   type BoardField, type BoardRead, type Setting,
 } from '../src/core/board-actions.ts'
 import { BLANK, cellAt, isFrame, layoutText, paint } from '../src/core/board-text.ts'
@@ -118,6 +118,9 @@ test('a library write is done when the gateway finds exactly that item, or no lo
   const live = { text: 'SHED [Shed]', every: 5 }
   assert.equal(await inLibrary(async body => { said.push(body); return { saved: true } }, item, 'message', HELLO, true, { live })(), true)
   assert.deepEqual(said, [{ op: 'saved', name: 'Kite', creator: 'Ada', rating: 4, category: 'message', frame: HELLO, live }])
+  // One that has none says so only where a saved one had some, which must go. The gateway refuses a change that does not say it.
+  assert.deepEqual([liveOf({ live }, live), liveOf({ live }, null)], [{ live }, { live }])
+  assert.deepEqual([liveOf(undefined, live), liveOf(undefined, null), liveOf(undefined, undefined)], [{ live: null }, undefined, undefined])
   // An answer that did not come shows nothing, for a deletion too.
   const lost = async () => { throw new Error('unavailable') }
   for (const there of [true, false]) assert.equal(await inLibrary(lost, item, 'art', null, there)(), false)
