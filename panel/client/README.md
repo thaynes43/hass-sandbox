@@ -740,6 +740,11 @@ The default package ceiling for other callers stays at 150,000 gzip bytes. The C
 `checkBundle(directory, { packagedLimit: bytes })`. This setting applies
 only to the package. The Home and navigation limits stay fixed.
 
+The build leaves out what Svelte does only on pages that a server has
+rendered: the branches for hydration, and about 700 calls in the views that do
+nothing without it (`whileHydrating` in `vite.config.ts`). It reads those
+functions in the installed Svelte and stops if one of them may do more.
+
 ### Keeping details out of Home
 
 Home loads every module it can reach through a static import, whole: all the

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { compile } from 'svelte/compiler'
 import type { UserConfig } from 'vite'
-import config, { chunkGroups, componentScope, usesDeepState } from '../vite.config.ts'
+import config, { callsToLeaveOut, chunkGroups, componentScope, onlyHydrates, usesDeepState } from '../vite.config.ts'
 
 test('the build targets chrome134 and leaves out the modulepreload polyfill it does not need', () => {
   assert.equal(typeof config, 'function')
@@ -89,6 +89,41 @@ test('only replacement state can use the smaller Svelte setter', () => {
   assert.equal(usesDeepState(component('$state(null)')), true)
   assert.equal(usesDeepState(component('$state({ label: "Initial" })')), true)
   assert.equal(usesDeepState("import { set } from 'svelte/internal/client'; export { set };"), true)
+})
+
+test('the build leaves out only calls that do nothing on a page that no server rendered', () => {
+  // This reads the installed Svelte, so an update that gives one of them more to do fails here and in the build.
+  assert.deepEqual(callsToLeaveOut(), ['$.reset', '$.next', '$.remove_input_defaults', '$.replay_events', '$.remove_textarea_child'])
+  const installed = (file: string) => readFileSync(join(import.meta.dirname, '..', 'node_modules/svelte/src/internal/client', file), 'utf8')
+  const changed = (file: string, from: string, to: string) => () => callsToLeaveOut(name => {
+    const code = installed(name)
+    assert.ok(name !== file || code.includes(from), from)
+    return name === file ? code.replace(from, to) : code
+  })
+  assert.doesNotThrow(changed('dom/hydration.js', 'export function reset(node) {', 'export function reset(node, more) {'))
+  assert.throws(changed('dom/hydration.js', 'export function reset(node) {', 'export function reset(node) { release(node);'), /Svelte's reset may do more than hydrate/)
+  assert.throws(changed('dom/hydration.js', 'export function next(', 'export function step('), /Svelte's next may do more/)
+  assert.throws(changed('dom/elements/misc.js', 'if (hydrating && get_first_child(dom) !== null)', 'if (get_first_child(dom) !== null)'), /Svelte's remove_textarea_child may do more/)
+  // The components call what the index names. That must be the function that was read.
+  assert.throws(changed('index.js', "'./dom/hydration.js'", "'./dom/mounting.js'"), /Svelte's reset may do more/)
+  for (const [body, idle] of [
+    ['if (!hydrating) return; node = value', true],
+    ['if (hydrating) { node = value }', true],
+    ['if (hydrating && node !== null) { node = value }', true],
+    ['node = value; if (!hydrating) return', false],
+    ['if (!hydrating) return value', false],
+    ['if (!hydrating) { node = value; return }', false],
+    ['if (hydrating) { node = value } release(node)', false],
+    ['if (hydrating) { node = value } else { release(node) }', false],
+    ['if (hydrating || node !== null) { node = value }', false],
+    ['if (node && hydrating) { node = value }', false],
+    ['if (!mounting) return', false],
+  ] as const) assert.equal(onlyHydrates(`export function act(value) { ${body} }`, 'act'), idle, body)
+  // What a parameter runs comes before the question.
+  for (const [parameter, idle] of [['count = 1', true], ['count = take()', false], ['{ count }', false]] as const) {
+    assert.equal(onlyHydrates(`export function act(${parameter}) { if (!hydrating) return }`, 'act'), idle, parameter)
+  }
+  assert.equal(onlyHydrates('export function other() { if (!hydrating) return }', 'act'), false)
 })
 
 // Svelte resolves class={value} with clsx, which any one view would put into Home for all. In quotes
