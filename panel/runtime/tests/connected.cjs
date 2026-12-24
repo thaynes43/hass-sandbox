@@ -3751,8 +3751,9 @@ const VIEWS = {
   'activation, 13 routes, updates, unavailable data, recovery, layout and sign-out': ['token', checkToken],
   ...cameraScenes,
   'Christmas': ['lan', checkDress],
-  'the file of a sheet': ['lan', checkSheetFile],
 }
+// It compares times, so nothing may run beside it.
+const VIEWS_ALONE = { 'the file of a sheet': ['lan', checkSheetFile] }
 const FILES = {
   'a file that failed': ['lan', checkFailedLoad],
   'a file that never comes': ['lan', checkSilentFile],
@@ -3766,12 +3767,13 @@ const FILES = {
   'a lost room': ['lan', checkFailedRoom],
 }
 
-/** Each worker takes the next scene. A failed one does not stop the others, and in the end every one is named. */
-async function runScenes(browser, part, scenes, workers) {
-  const waiting = Object.entries(scenes), failed = []
-  await Promise.all(Array.from({ length: workers }, async () => {
+/** Each worker takes the next scene, and after them those of `alone` run one by one. A failed one stops no other, and in the end every one is named. */
+async function runScenes(browser, part, scenes, workers, alone = {}) {
+  const failed = []
+  const work = async (waiting) => {
     for (let next; (next = waiting.shift());) {
       const [name, scene] = next, start = now()
+      console.log(`${part}: ${name} …`) // A scene that hangs is named too.
       try {
         await withDisplay(browser, ...scene)
         console.log(`${part}: ${name} passed in ${Math.round((now() - start) / 1000)} s`)
@@ -3780,7 +3782,10 @@ async function runScenes(browser, part, scenes, workers) {
         failed.push(name)
       }
     }
-  }))
+  }
+  const waiting = Object.entries(scenes)
+  await Promise.all(Array.from({ length: workers }, () => work(waiting)))
+  await work(Object.entries(alone))
   assert.deepEqual(failed, [])
 }
 
@@ -3789,7 +3794,7 @@ module.exports = { withDisplay, checkBoard, checkDoorTime }
 // CI runs `connected.cjs measured`, the timed LAN checks, and `connected.cjs views` on separate runners.
 // `connected.cjs files` follows the first, when nothing is measured any more. Without a name all of them run.
 const parts = {
-  views: browser => runScenes(browser, 'Views', VIEWS, 2),
+  views: browser => runScenes(browser, 'Views', VIEWS, 2, VIEWS_ALONE),
   measured: async (browser) => {
     await withDisplay(browser, 'lan', checkLan)
     console.log('Connected Panel passed LAN admission, Home and room details, recovery and denial with simulated forwarding')
@@ -3797,6 +3802,13 @@ const parts = {
   // What a missing file does is mostly waiting.
   files: browser => runScenes(browser, 'Files', FILES, 4),
 }
+
+// A scene that fails closes its page. A wait it had started but not come to fails then too, with nobody to take it, and
+// Node would end here: without the name of the scene and its fault, and in the middle of the one beside it.
+if (require.main === module) process.on('unhandledRejection', (error) => {
+  console.error('A wait that nobody took up failed.', error)
+  process.exitCode = 1
+})
 
 if (require.main === module) (async () => {
   const names = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(parts)

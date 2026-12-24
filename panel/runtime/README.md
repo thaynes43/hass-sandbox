@@ -360,8 +360,8 @@ checks, two at a time. Without a part, the script runs all three in turn.
 
 A new check of `views` or `files` is an entry in `VIEWS` or `FILES`: each has a gateway
 and a display of its own, and a free worker takes the next one. The log has the seconds
-of each, so put a long one near the top. A time limit that a second page beside it could
-break belongs in `measured`.
+of each, so put a long one near the top. A check of `views` that compares times goes in
+`VIEWS_ALONE`: it runs after the others, with nothing beside it.
 
 ## R8 first usable tap
 
