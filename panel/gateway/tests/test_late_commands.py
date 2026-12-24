@@ -187,7 +187,7 @@ async def test_no_command_goes_out_late_or_after_connection_lost(name: str, tell
                 if age is not None:
                     ages.append(age)
     assert lost > 10 and len(ages) > 6  # both happened
-    late = 3 if tells else 7
+    late = 3 if tells and name != "stop" else 7
     assert late - 1.6 < max(ages) < late + 0.25
 
 
@@ -195,10 +195,12 @@ async def test_no_command_goes_out_late_or_after_connection_lost(name: str, tell
 @pytest.mark.parametrize("after", [0.1, 2.0])
 @async_test
 async def test_a_stall_is_judged_by_the_time_since_confirm(name: str, after: float) -> None:
-    """Three seconds of it are the limit, wherever the heartbeats lie."""
+    """Three seconds of it are the limit, wherever the heartbeats lie. A Stop has 7 s from the last one."""
     for phase in (0.5, 2.0, 3.0):
         for wait, goes in ((1.9, True), (3.1, False), (4.5, False)):
             age, _ = await sent_after(name, after + wait, phase, after)
+            if name == "stop":
+                goes = phase + after + wait < 7
             assert (age is not None) == goes, (phase, wait)
 
 
@@ -371,6 +373,35 @@ async def test_a_command_that_waits_here_goes_out_in_time_and_only_a_stop_goes_o
             h.ha.release_acks()
             await h.clock.advance(0)
             assert services(h)[1:] == ([COMMANDS[second][3]] if goes else [])
+
+
+@async_test
+async def test_a_stop_that_was_held_up_on_its_way_still_ends_the_motion() -> None:
+    """4.9 s after the press. Any other command is refused then. A door that has come to rest gets nothing."""
+    for name, state, goes in (
+        ("stop", "opening", True), ("stop", "closing", True), ("stop", "open", False), ("stop", "closed", False),
+        ("close", "opening", False), ("open", "closing", False),
+    ):
+        async with rig("stop") as h:
+            w = await wall(h, delay=0.05)
+            w.stalled = (10.5, 15.9)
+            await w.until(11)
+            w.press(name)
+            await w.until(12)
+            h.ha.set_state(DOOR, state)
+            await w.until(16.5)
+            assert w.lost_at is None and services(h) == [COMMANDS[name][3]] * goes, (name, state)
+
+
+@async_test
+async def test_a_stop_is_refused_once_the_display_may_have_said_that_the_link_is_lost() -> None:
+    async with rig("stop") as h:
+        client = await h.display(view="home")
+        epoch = of_type(client.drain(), "snapshot")[-1]["epoch"]
+        order = {"type": "command", "epoch": epoch, "actionId": COMMANDS["stop"][0], "args": {}, "heard": 0}
+        await h.clock.advance(7)
+        await client.send(order | {"requestId": "old"})
+        assert results(client.drain()) == [("old", "rejected")] and services(h) == []
 
 
 @pytest.mark.parametrize("report", ["open", "closed", "unavailable", "unknown"])

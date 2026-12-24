@@ -73,6 +73,14 @@ class TokenBucket:
 _SHADE_MOTIONS = frozenset({"shade_open", "shade_close", "position", "tilt", "key_tilt_open", "key_tilt_close"})
 
 
+def _stops_door(action: ActionSpec, call: ServiceCall | None) -> bool:
+    """Whether this is the Stop of a garage door."""
+    return (
+        call is not None and call.domain == "cover" and call.service == "stop_cover"
+        and action.action_id == action.feature + ".stop_door"
+    )
+
+
 @dataclass
 class _Queued:
     request_id: str
@@ -96,10 +104,7 @@ class _Queued:
 
     @property
     def door_stop(self) -> bool:
-        return (
-            self.call is not None and self.call.domain == "cover" and self.call.service == "stop_cover"
-            and self.action.action_id == self.action.feature + ".stop_door"
-        )
+        return _stops_door(self.action, self.call)
 
     @property
     def door_motion(self) -> bool:
@@ -906,7 +911,6 @@ class Session:
         # Check and reserve without yielding. The reservation covers time
         # waiting in the queue as well as dispatch and confirmation.
         item = _Queued(cmd.request_id, cmd.epoch, self.generation, action, cmd.args, call, self._state(action, call))
-        # A Stop that waits here for the answer to the command before it still goes out: late is better than never.
         if action.timely and cmd.heard is not None and not item.door_stop:
             item.due = self._read + cmd.heard / 1000 + self.limits.press_age
         target = item.reserved_target
@@ -946,7 +950,9 @@ class Session:
             call = action.service_call(cmd.args)
         except PolicyError as exc:
             return str(exc), "rejected", None
-        if self._late(action, cmd.heard):
+        # A Stop has the longer time, on its way and in the queue: late is better than never. It can only end a
+        # motion, never begin one, and it goes out only while the door reports one.
+        if self._late(action, None if _stops_door(action, call) else cmd.heard):
             return "late_command", "rejected", None
         if not self.gw.upstream.available:
             return "upstream_unavailable", "error", None
