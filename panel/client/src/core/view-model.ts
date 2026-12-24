@@ -584,6 +584,13 @@ export function healthFact(entries: readonly Entry[]): string {
   return bad ? `${bad} failing` : off[0] ? 'Unknown' : 'All OK'
 }
 
+/** What a Health card says of the rows it cannot show whole: how many of them fail, or else how many are unknown,
+ * so nothing looks well because its row fell away. */
+export function hiddenCue(states: readonly string[]): string {
+  const unknown = states.filter((state) => state === 'unknown').length, bad = states.filter((state) => state !== 'ok').length - unknown
+  return bad ? `+${bad} failing` : unknown ? `+${unknown} unknown` : ''
+}
+
 /** The largest whole unit of a time, as the original health card counts: 40s, 12m, 3h or 2d. */
 export function elapsed(ms: number): string {
   const seconds = Math.max(0, Math.floor(ms / 1000))
