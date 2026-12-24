@@ -33,7 +33,7 @@ export function calendarSession(epoch: () => number | undefined,
   return {
     live, request,
     /** Ends with the request on its way. That can be a change from before a break. */
-    settled: async () => pending?.ended,
+    idle: async () => pending?.ended,
     /** The connection broke. Nobody waits for a read any more, whose answer can take 16 seconds. A change may still arrive. */
     lost(): void {
       answered = undefined

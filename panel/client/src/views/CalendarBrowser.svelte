@@ -154,7 +154,7 @@
   }
 
   async function fetchDates(next: Wanted): Promise<void> {
-    await session.settled()
+    await session.idle()
     try {
       const dates = await ask(opened ? same() : next.ask)
       if (wanted !== next) return
@@ -199,7 +199,7 @@
     if (pending || !opened || !session.live()) return
     pending = true
     notice = ''
-    await session.settled()
+    await session.idle()
     const asked = JSON.stringify(body)
     const reply = await session.request<{ confirmed: boolean; text: string; open?: boolean }>({ ...body, ...(asked === unsure && { again: true }) })
       .catch(() => ({ confirmed: false, open: true, text: 'Not confirmed. Check the calendar, then try again.' }))
