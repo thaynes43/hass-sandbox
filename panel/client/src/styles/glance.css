@@ -59,6 +59,10 @@
     color: var(--ink);
   }
 }
+/* With solid faults every word of a failed card is in on-error, also where an accent place sets its own colors. */
+@container style(--faults: solid) {
+  .home .place > .group.fail[data-slot] { --muted: var(--on-error); color: var(--on-error); }
+}
 .home .place > .group:not([aria-disabled], [data-arr]):active {
   box-shadow: 0 0 0 2px var(--primary);
 }
