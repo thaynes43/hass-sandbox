@@ -277,7 +277,7 @@ _PHOTO_FILTER_UNSAFE = re.compile(
 )
 # VestaboardConfigurationApp publishes this sensor with state "ok" and current_frame, a
 # JSON string of 6x22 codes. Keep the cells and a bounded schedule summary.
-_BOARD_PUBLISHER = "sensor.vestaboard_configuration_status"
+BOARD_PUBLISHER = "sensor.vestaboard_configuration_status"
 _BOARD_FRAME_KEY = "current_frame"
 # OP1331 H5: the expected readings in wall_display_entry_locks_status.yaml.
 _ENTRY_LOCK_EXPECTATIONS = {
@@ -568,7 +568,7 @@ class ConnectedFeature(FeatureSpec):
                     result["lastFetchCount"] = count
             if upcoming is not None:
                 result["nextFetch"] = upcoming
-        if self.entity == _BOARD_PUBLISHER and self.group == "board" and state == "ok":
+        if self.entity == BOARD_PUBLISHER and self.group == "board" and state == "ok":
             frame = (attributes or {}).get(self.entity, {}).get(_BOARD_FRAME_KEY)
             if valid_frame(frame):
                 result["boardFrame"] = frame
@@ -882,7 +882,7 @@ def load_policy(data: object) -> Policy:
                 feature = replace(feature, attributes=feature.attributes | {PHOTO_OPTIONS_KEY})
             if view_id == "home" and feature.group == "photos" and feature.entity == _FETCH_PUBLISHER:
                 feature = replace(feature, attributes=feature.attributes | set(_FETCH_KEYS))
-            if view_id == "home" and feature.group == "board" and feature.entity == _BOARD_PUBLISHER:
+            if view_id == "home" and feature.group == "board" and feature.entity == BOARD_PUBLISHER:
                 feature = replace(feature, attributes=feature.attributes | {_BOARD_FRAME_KEY, *BOARD_FIELDS})
             if view_id == "home" and feature.group == _CHECKER_GROUP and feature.entity == _CHECKER_PUBLISHER:
                 feature = replace(feature, attributes=feature.attributes | {_CHECKER_KEY})  # OP1329

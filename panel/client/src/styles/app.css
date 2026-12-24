@@ -564,6 +564,8 @@ main.theming > :not(.theme) {
   background: var(--error);
   color: var(--on-error);
 }
+/* A key on it keeps its own fill, where the color of the message may be white on white. */
+.fail .chip { color: var(--ink); }
 
 .badge {
   display: grid;

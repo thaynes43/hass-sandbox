@@ -4,7 +4,8 @@ from __future__ import annotations
 import asyncio
 import json
 import selectors
-from datetime import date, datetime
+from collections import Counter
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, ClassVar, cast
 
@@ -107,6 +108,7 @@ class Context:
         self.acks = True
         self.shows_at: float | None = None
         self.took = 0.0
+        self.said = ""
         self.card.later[0] = 0.0
 
         self.raw: bytes | None = None
@@ -148,7 +150,9 @@ class Context:
             loop = asyncio.get_running_loop()
             began = loop.time()
             try:
-                return await _handle(self.card, body, SOURCES, self, self.sent)
+                result = await _handle(self.card, body, SOURCES, self, self.sent)
+                self.said = result.pop("text", "")
+                return result
             finally:
                 self.took = loop.time() - began
 
@@ -158,7 +162,7 @@ class Context:
     def unseen(self, **body: Any) -> None:
         """The change went out and the calendar does not show it. Only a new event may promise to be sent once."""
         if body["op"] == "create":
-            assert self.run(**body) == {"confirmed": False}
+            assert self.run(**body) == {"confirmed": False, "open": True}
         else:
             with pytest.raises(ValueError, match="^unconfirmed$"):
                 self.run(**body)
@@ -173,6 +177,21 @@ class Context:
         self.calls.clear()
         return {"op": op, "source": view["source"], **MONTH, "revision": revision,
                 **({"confirm": True} if op == "delete" else {"event": DRAFT})}
+
+
+def form_of(event: dict[str, Any], **changes: Any) -> dict[str, Any]:
+    """The form as the display fills it from a row, with what someone changed in it."""
+    day = "T" not in event["start"]
+    repeat, every, days, ends, limit = ["KEEP", "1", "", "", ""] if event.get("rule") == "KEEP" else event.get("rule", " 1   ").split(" ")
+    return {
+        **{key: event[key] for key in ("title", "location", "notes")}, "allDay": day, "start": event["start"][:10],
+        "end": str(date.fromisoformat(event["end"][:10]) - timedelta(days=day)),
+        "from": event["start"][11:16], "to": event["end"][11:16],
+        "repeat": repeat, "every": every, "days": [name for name in days.split(",") if name], "ends": ends, "limit": limit, **changes,
+    }
+
+
+NEW = {"title": "Lunch", "location": "", "notes": "", "start": "2026-03-10T12:00", "end": "2026-03-10T13:00"}
 
 
 def test_contract_and_local_month() -> None:
@@ -211,7 +230,7 @@ def test_partial_failure_and_unsafe_details() -> None:
     assert [source["available"] for source in result["calendars"]] == [True, False, False]
     good, hidden = result["calendars"][0]["events"]
     # A reader learns that something is there. Its text stays on the server.
-    assert good["notes"] == good["location"] == "[not shown]" and not good["edit"]
+    assert good["notes"] == good["location"] == "[not shown]"
     assert not hidden["title"] and hidden["revision"] is None
     assert "private" not in json.dumps(result)
 
@@ -260,7 +279,7 @@ def test_no_direct_ids_or_unconfirmed_delete(patch: dict[str, Any]) -> None:
 
 
 @pytest.mark.parametrize("patch", [
-    {"title": None}, {"title": ""}, {"title": "x" * 121}, {"notes": "a\nb"}, {"title": "  "},
+    {"title": None}, {"title": ""}, {"title": "x" * 121}, {"notes": "x" * 1001}, {"title": "  "},
     {"location": "https://example.test"}, {"rrule": "FREQ=DAILY"}, {"start": "2026-03-07T08:00"},
     {"end": "2026-03-08"}, {"start": "2026-03-08T02:30", "end": "2026-03-08T03:30"},
     {"start": "2026-11-01T01:30", "end": "2026-11-01T03:30"},
@@ -271,21 +290,22 @@ def test_bad_edit_including_dst_gaps_and_folds(patch: dict[str, Any]) -> None:
     request = ctx.request("edit")
     with pytest.raises(ValueError, match="^rejected$"):
         ctx.run(**{**request, "event": {**DRAFT, **patch}})
-    assert not ctx.calls
+    assert not ctx.writes
 
 
 @pytest.mark.parametrize("op", ["create", "edit", "delete"])
 def test_stale_revision_or_expired_epoch_stops_before_write(op: str) -> None:
     ctx = Context(ROW)
     request = ctx.request(op)
-    ctx.events = [{**ROW, "description": "Changed"}]
-    with pytest.raises(ValueError, match="^conflict$"):
-        ctx.run(**request)
-    ctx.events = [ROW]
+    if op != "create":  # A new event has nothing to do with what else has changed.
+        ctx.events = [{**ROW, "description": "Changed"}]
+        with pytest.raises(ValueError, match="^conflict$"):
+            ctx.run(**request)
+        ctx.events = [ROW]
     ctx.expire = True
     with pytest.raises(ValueError, match="^unavailable$"):
         ctx.run(**request)
-    assert [service for service, _ in ctx.calls] == ["GET", "GET"]
+    assert {service for service, _ in ctx.calls} == {"GET"}
 
 
 @pytest.mark.parametrize("op", ["create", "edit", "delete"])
@@ -484,6 +504,23 @@ def test_exclusive_range_filters_the_extra_midnight_returned_by_holidays() -> No
     assert source["events"][0]["revision"] is None
 
 
+@pytest.mark.parametrize("start, end, day, when, times", [
+    ("2026-03-08", "2026-03-09", "Sun, Mar 8, 2026", "All day", ("", "")),
+    ("2026-03-08", "2026-03-11", "", "All day · Sun, Mar 8, 2026 – Tue, Mar 10, 2026", ("", "")),
+    ("2026-03-10T09:00:00-04:00", "2026-03-10T10:30:00-04:00", "Tue, Mar 10, 2026", "9:00 AM – 10:30 AM", ("9am", "until 10:30am")),
+    # The clock of the house counts, whatever zone the calendar answers in.
+    ("2026-03-10T16:05:00Z", "2026-03-12T04:00:00Z", "", "Tue, Mar 10, 2026 · 12:05 PM – Thu, Mar 12, 2026 · 12:00 AM", ("12:05pm", "until 12am")),
+    # The clock changes in between, so the zones are named.
+    ("2026-03-08T06:30:00Z", "2026-03-08T07:30:00Z", "Sun, Mar 8, 2026", "1:30 AM EST – 3:30 AM EDT", ("1:30am", "until 3:30am")),
+])
+def test_every_event_comes_with_its_words(start: str, end: str, day: str, when: str, times: tuple[str, str]) -> None:
+    page = Context({**ROW, "start": start, "end": end}).run(op="read")
+    rank = 0 if len(start) == 10 else 1
+    assert {source["source"]: [{key: row[key] for key in ("day", "when", "times", "rank")} for row in source["events"]] for source in page["calendars"]} == {
+        "family": [{"day": day, "when": when, "times": times, "rank": rank}]}
+    assert page["into"] == [("family", "Family")]
+
+
 @pytest.mark.parametrize(("today", "start", "end"), [
     ("2026-12-23", "2026-11-29", "2027-01-03"), ("2026-02-10", "2026-02-01", "2026-03-01"),
     ("2026-08-31", "2026-07-26", "2026-09-06"), ("2028-02-29", "2028-01-30", "2028-03-05"),
@@ -494,14 +531,20 @@ def test_first_read_is_the_month_in_whole_weeks(today: str, start: str, end: str
     assert (window[1] - window[0]).days % 7 == 0 and (window[1] - window[0]).days <= 42
 
 
-def test_a_busy_calendar_loses_long_notes_before_its_events() -> None:
-    row = {**ROW, "description": "Made-up line\n" * 70}
-    view = Context(*({**row, "uid": f"event-{n}"} for n in range(30))).run(op="read")["calendars"][0]
-    assert view["available"] and len(view["events"]) == 30
-    assert {event["notes"] for event in view["events"]} == {"[not shown]"}
-    assert len(json.dumps(view)) <= 20000
-    few = Context(row).run(op="read")["calendars"][0]["events"][0]
-    assert few["notes"].startswith("Made-up line\nMade-up line")
+def test_a_busy_calendar_loses_its_longest_notes_before_its_events() -> None:
+    long = {**ROW, "description": "Made-up line\n" * 70}
+    ctx = Context(*({**long, "uid": f"event-{n}"} for n in range(60)), {**ROW, "uid": "short", "description": "Made-up line"})
+    view = ctx.run(op="read")["calendars"][0]
+    assert view["available"] and len(view["events"]) == 61 and len(json.dumps(view)) <= 40_000
+    notes = Counter(event["notes"][:12] for event in view["events"])
+    assert notes["[not shown]"] > 20 and notes["Made-up line"] > 1
+    assert view["events"][-1]["notes"] == "Made-up line"
+    # Notes that did not fit are not lost by an edit of the title.
+    hidden = view["events"][0]
+    assert hidden["notes"] == "[not shown]" and hidden["edit"]
+    ctx.unseen(op="edit", source="family", **MONTH, revision=hidden["revision"], scope="one", form=form_of(hidden, title="Changed"))
+    kind, message = next(call for call in ctx.calls if call[0] != "GET")
+    assert kind == "calendar/event/update" and message["event"]["description"] == long["description"]
 
 
 def test_place_and_notes_keep_their_lines_and_lose_only_unsafe_ones() -> None:
@@ -513,15 +556,14 @@ def test_place_and_notes_keep_their_lines_and_lose_only_unsafe_ones() -> None:
     assert event["notes"].split("\n") == [
         "Step one", "", "TA › pH › Hardness", "[not shown]", "[not shown]", "[not shown]", ("Long line. " * 20).strip(),
     ]
-    # Reading more never permits writing more: the event is not an exact copy of the editable fields.
-    assert not event["edit"] and event["remove"]
+    assert event["edit"] and event["remove"]
     long = Context({**ROW, "description": "word " * 400}).run(op="read")["calendars"][0]["events"][0]["notes"]
     assert len(long) <= 1000 and long.endswith("word…")
 
 
 @pytest.mark.parametrize(("rule", "words"), [
     ("FREQ=WEEKLY", "Every week"), ("FREQ=WEEKLY;INTERVAL=3;BYDAY=TH", "Every 3 weeks on Thu"),
-    ("FREQ=WEEKLY;UNTIL=20270131T000000Z;BYDAY=MO,WE", "Every week on Mon, Wed"), ("FREQ=YEARLY;COUNT=4", "Every year"),
+    ("FREQ=WEEKLY;UNTIL=20270131T000000Z;BYDAY=MO,WE", "Every week on Mon, Wed until Jan 30, 2027"), ("FREQ=YEARLY;COUNT=4", "Every year, 4 times"),
     ("FREQ=MONTHLY;BYDAY=2TU", ""), ("FREQ=WEEKLY;BYSETPOS=1", ""), ("FREQ=HOURLY", ""), ("FREQ=DAILY;INTERVAL=0", ""),
     ("<script>", ""), (None, ""), (7, ""), ("X=" * 200, ""),
 ])
@@ -537,7 +579,7 @@ def test_display_separators_do_not_change_input_rules(op: str) -> None:
     request["event"] = {**DRAFT, "title": "Class > Practice > Time"}
     with pytest.raises(ValueError, match="^rejected$"):
         ctx.run(**request)
-    assert not ctx.calls
+    assert not ctx.writes
 
 
 def test_display_substitution_cannot_confirm_a_different_event() -> None:
@@ -634,7 +676,7 @@ def test_a_change_ha_refused_is_not_awaited_and_may_be_sent_again(name: str) -> 
     ctx.reply = {"id": 1, "type": "result", "success": False, "error": {"code": "failed", "message": "private"}}
     with pytest.raises(ValueError, match="^unavailable$"):
         ctx.run(**request)
-    assert ctx.calls[-1][0] != "GET" and not ctx.sent and ctx.took < 0.2
+    assert ctx.calls[-1][0] != "GET" and all(change.unsent for change in ctx.sent.values()) and ctx.took < 0.2
     ctx.reply = None
     assert ctx.run(**request) == {"confirmed": True}
 

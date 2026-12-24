@@ -65,6 +65,13 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
   const act = (place, op) => place.sheet.locator(`button[data-op="${op}"]:enabled`)
   const question = place => place.sheet.getByTestId('entry-confirm')
   const row = place => place.sheet.locator('.entry-buttons')
+  /** A finger that slides over a long sheet scrolls it, and the keys go along. Brings them back and says where they stand. */
+  async function still(place) {
+    await row(place).evaluate(node => node.scrollIntoView({ block: 'center' }))
+    let was, box = await row(place).boundingBox()
+    do { was = box; await delay(100); box = await row(place).boundingBox() } while (box.y !== was.y)
+    return box
+  }
   const reports = key => wall.observed.messages('received', 'diff').filter(diff => diff.changes[key]).length
 
   /** One report, which the panel shows before this returns. */
@@ -186,6 +193,7 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
     await thereAndBack(place)
     await goesOn(place)
     await guarded(place)
+    await unsent(place)
     await inTurn(place)
     await hammerDoor(place)
   }
@@ -561,6 +569,40 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
     await page.clock.resume()
   }
 
+  /** The display stood still, so Confirm comes too late for the question. Whoever tapped it is told, and the next try counts. */
+  async function unsent(place) {
+    await reading(place, 'closed', 0)
+    await freeze()
+    await settles(place)
+    await pass(HOLD + 100)
+    const from = await mark(), says = place.sheet.getByRole('status').filter({ hasText: /^Not sent\. Try again\.$/ })
+    const ask = async () => {
+      await act(place, 'open_door').tap()
+      await place.sheet.getByRole('status').filter({ hasText: /^Open .+\?$/ }).waitFor()
+      await pass(GUARD)
+    }
+    await ask()
+    await page.evaluate(() => {
+      const { now } = performance, late = performance.now() + 10_000
+      performance.now = () => late
+      window.__catchUp = () => { performance.now = now }
+    })
+    await question(place).tap()
+    await says.waitFor()
+    await page.evaluate(() => window.__catchUp())
+    assert.equal(await question(place).count(), 0)
+    await nothing(from, place.name + ': a Confirm after the time')
+    await pass(HOLD)
+    await wall.observed.pace()
+    await ask()
+    assert.equal(await says.count(), 0, place.name + ': a new question takes the line back')
+    await question(place).tap()
+    await reached(from.calls.length + 1, place.name + ': the next try goes out')
+    await send('controls confirm')
+    await act(place, 'close_door').waitFor()
+    await page.clock.resume()
+  }
+
   /**
    * A finger goes down on Cancel just after the question, and the door starts by itself. The key goes from under the
    * finger, which then slides off the row before it lifts, so the row never hears of that. The next question works.
@@ -568,7 +610,7 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
   async function slidOff(place) {
     await reading(place, 'closed', 0)
     await pass(HOLD + 100)
-    const box = await row(place).boundingBox(), { x, y } = aim(box, LEFT)
+    const { x, y } = aim(await row(place).boundingBox(), LEFT)
     await act(place, 'open_door').tap()
     await question(place).waitFor()
     const from = await mark()
@@ -591,8 +633,9 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
     await nothing(from, place.name + ': a finger that slid off the keys')
     await travel(place, 'opening', 3, 1, HOLD + 100)
     await wall.observed.pace()
+    const keys = await still(place)
     for (const part of [LEFT, CONFIRM]) {
-      const at = aim(box, part)
+      const at = aim(keys, part)
       taps++
       await page.touchscreen.tap(at.x, at.y)
       if (part === LEFT) assert.equal(await question(place).innerText(), 'Confirm close')

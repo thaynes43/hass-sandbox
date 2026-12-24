@@ -36,16 +36,25 @@ const answers = {
   movie: ({ op }) => op === 'detail'
     ? { key: film.key, facts: { summary: 'A test screening.' }, showtimes: { note: '', days: [{ date: day(1), theaters: [{ name: 'Local cinema', times: ['6:15 PM'] }] }] } }
     : { titles: [film], hidden: [{ ...film, key: hex('f'), title: 'The Jetty', liked: false }], updated: null, actions: ['detail', 'like', 'dismiss', 'restore', 'refresh'] },
-  calendar: () => ({ start: `${day(0).slice(0, 8)}01`, end: day(31).slice(0, 8) + '01', today: day(0), calendars: [{ source: 'family', label: 'Family', available: true, create: true, revision: hex('a', 32), events: [
-    { title: 'Family picnic', location: 'North field', notes: 'Bring chairs', start: day(0), end: day(1), revision: hex('b', 32), recurring: false, edit: true, remove: true },
-  ] }] }),
+  calendar: () => ({
+    start: `${day(0).slice(0, 8)}01`, end: day(31).slice(0, 8) + '01', today: day(0), into: [['family', 'Family'], ['tub', 'Hot tub']],
+    scopes: [['one', 'Only this one', 'Deletes this date only.', 'Delete this one', 'Changes this date only.'], ['future', 'This and later', 'Deletes the rest.', 'Delete this and later', 'Changes the rest.']],
+    repeats: [['', 'Never'], ['WEEKLY', 'Weekly', 'weeks']], weekdays: ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'].map(name => [name, name]), ends: [['', 'Never'], ['until', 'On a date'], ['count', 'After']],
+    calendars: [
+      { source: 'family', label: 'Family', available: true, create: true, revision: hex('a', 32), replaces: 'Saving replaces the event.', events: [{
+        title: 'Family picnic', location: 'North field', notes: 'Bring chairs', start: day(0), end: day(1), day: day(0), when: 'All day', times: ['', ''], rank: 0,
+        recurring: true, repeat: 'Every week', rule: 'WEEKLY 1   ', revision: hex('b', 32), edit: true, remove: true,
+      }] },
+      { source: 'tub', label: 'Hot tub', available: true, create: true, revision: hex('c', 32), events: [] },
+    ],
+  }),
   lunch: ({ op }) => ({ revision: hex('a', 32), months: [{ title: 'North', month: day(0).slice(0, 7), previous: true, next: false }],
     ...(op === 'settings' && { choices: [{ title: 'North', selected: true }, { title: 'East', selected: false }] }) }),
   music: () => ({ launcher: 'https://music.test/', players: [{ home: Object.keys(model).find(key => model[key].group === 'music'), id: `item_${hex('a')}`, revision: hex('1', 32), label: 'Kitchen', state: 'playing',
     title: 'Paper Sails', artist: 'Test Artist', percent: 25, muted: false, actions: ['volume', 'pause', 'off'] }] }),
 }
 const photos = {
-  revision: 'r1', viewer: { paused: false, interval: 20, resume: 60 }, status: 'idle', active: 0, people: ['Ann', 'Ben'], albums: ['Lake'], empty: [],
+  revision: 'r1', viewer: { paused: false, interval: 20, resume: 60 }, status: 'idle', active: 0, people: ['Ann', 'Ben'], albums: ['Lake'], empty: [], fetched: { at: null, text: '' },
   config: { num_photos: 40, update_interval_minutes: 60, people_cutoff: 5, show_favorite_people_only: false, favorite_people: ['Ann'], download_quality: 'preview',
     location_aliases: { Home: { city: 'Springfield', state: 'MA', country: 'United States' } },
     filters: [{ name: 'Sea', selection: 'search', search_query: 'sea', search_pool_size: 200, people: ['Ann'], recurring_date_ranges: [{ start: '12-01', end: '12-31' }], favorites_only: true, rating: 4 }] },
@@ -215,7 +224,14 @@ async function run() {
     const sheets = [
       ['weather'], ['notifications', ['dismiss', () => id('notice-dismiss').tap()]], ['schedule'], ['health'], ['climate'], ['cameras'], ['garage'], ['locks'],
       ['lunch', ['schools', () => page.locator('[data-testid^="lunch-settings-"]').first().tap()]],
-      ['calendar', ['range', () => button('Date range').tap()], ['add', async () => { await id('calendar-add').first().tap(); await id('calendar-editor').getByLabel('Title').fill('Concert') }]],
+      ['calendar', ['range', () => button('Date range').tap()], ['day', () => id(`calendar-day-${day(0)}`).tap()],
+        ['event', () => id('calendar-list').getByRole('button', { name: 'Family picnic' }).tap()], ['change', () => button('Edit').tap()],
+        ['repeat', async () => { for (const name of ['This and later', 'On a date']) await button(name).tap() }],
+        ['copy', async () => { await button('Cancel').tap(); await button('Copy…').tap() }], ['delete', async () => { await button('Cancel').tap(); await button('Delete…').tap() }],
+        ['add', async () => {
+          for (const name of ['Cancel', 'Back to dates', '+ Add event', 'Hot tub', 'Weekly', 'All day on']) await button(name).tap()
+          await id('calendar-editor').getByLabel('Title').fill('Concert')
+        }]],
       ['music'], ['movies', ['title', () => id('movie-shelf-in_theaters').getByText('Paper Birds', { exact: true }).tap()]],
       ['photos', ['filter', () => page.locator('[data-testid^="photo-edit-"]').first().tap()], ['settings', () => page.getByRole('button', { name: /Preferences|Settings/ }).first().tap()]],
       ['board', ['message', async () => { await id('board-tabs').getByRole('button', { name: 'Message' }).tap(); await id('board-text').fill('Hello') }], ['art', () => id('board-tabs').getByRole('button', { name: 'Artwork' }).tap()],
@@ -225,6 +241,8 @@ async function run() {
       ['timers', ['manage', () => id('countdown-manage').tap()], ['edit', () => id('countdown-edit').first().tap()]],
     ]
     const opens = {
+      // A row of this card opens its day. The rest of the card opens the month.
+      calendar: () => id('calendar-open'),
       movies: () => id('group-movies').getByRole('button', { name: 'All movies and shows' }),
       music: () => id('music-glance').locator('.track'),
     }

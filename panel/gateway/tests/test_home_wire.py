@@ -18,6 +18,7 @@ from collections import Counter
 from datetime import UTC, date, datetime
 from typing import Any
 
+from panel_gateway.board_shown import SHOWN
 from panel_gateway.climate_facts import FLOORS
 from panel_gateway.connected import (
     _FRONT_YARD_POSITIONS,
@@ -31,6 +32,7 @@ from panel_gateway.connected import (
 from panel_gateway.forecast import CONDITIONS
 from panel_gateway.gateway import Gateway
 from panel_gateway.room_facts import references
+from panel_gateway.room_history import mount_room_history
 from panel_gateway.room_shades import SHADE_PRESETS
 from panel_gateway.server import create_app
 from tests.fakes import FakeClock, PanelClient
@@ -249,9 +251,10 @@ def _climate(row: dict[str, Any]) -> None:
 _ANYWHERE = {"label", "group", "kind", "state", "attributes", "unknown"}
 _HOME_FIELDS: dict[str, set[str]] = {
     "weather": {"forecast", "more", "night", "old"},
-    "music": {"art", "muted"},
+    "music": {"art", "muted", "past"},
+    "garage": {"past"},
     "notifications": {"notices", "notificationPaused", "idleArt"},
-    "locks": {"expectUnlocked", "pending"},
+    "locks": {"expectUnlocked", "pending", "past"},
     "cameras": {"garageCamera", "cameraName"},
     "countdown": {"countdowns"},
     "timers": {"timerSlot"},
@@ -266,7 +269,7 @@ _HOME_FIELDS: dict[str, set[str]] = {
 _PUBLISHERS = {"weather": "weather", "music": "media_player", "cameras": "camera", "locks": "lock", "climate": "climate"}  # All others are sensors.
 _ROOM_FIELDS = {
     "glance", "glanceLabel", "glanceOrder", "glanceText", "icon", "iconSwitch", "details", "roomSection", "roomOrder",
-    "yard", "shade", "shadeOrder", "shadeAction", "pending", "members",
+    "yard", "shade", "shadeOrder", "shadeAction", "pending", "past", "power", "members",
 }
 _FLAGS = ("unknown", "night", "muted", "notificationPaused", "expectUnlocked", "garageCamera", "iconSwitch")
 
@@ -299,7 +302,7 @@ def check_row(view: str, key: str, row: Any) -> None:
 
     # What a row carries besides its reading comes from its own publisher, and never stands beside a missing reading.
     # A day off is the exception: the school listings stay, without a summary of their own. The rest names only a place.
-    if own := set(row) & _HOME_FIELDS.get(group, set()) if home and group not in ("timers", "health") else set():
+    if own := (set(row) & _HOME_FIELDS.get(group, set())) - {"past"} if home and group not in ("timers", "health") else set():
         assert kind == _PUBLISHERS.get(group, "sensor")
         assert state is not None or group in ("lunch", "schedule") or own <= {"expectUnlocked", "garageCamera", "cameraName", "members"}
     if "forecast" in row:
@@ -331,6 +334,11 @@ def check_row(view: str, key: str, row: Any) -> None:
         _climate(row)
     assert "members" not in row or kind == "climate"
     assert "healthReport" not in row or (kind in ("checker", "dependency") and type(row["healthReport"]) is dict)
+    # Whose past the display may ask for. This house's displays only look: they get measured values alone, and no power.
+    if "past" in row:
+        assert row["past"] is True and not home
+        assert kind in ("climate", "weather") or (kind == "sensor" and attributes.get("device_class") == "temperature")
+    assert "power" not in row
     if "yard" in row:
         _whole(row["yard"], 1, 19)
     if "roomOrder" in row:
@@ -440,15 +448,19 @@ class _House:
                 if key.endswith(("_time", "finishes_at")):
                     good = ["2026-12-15T17:05:00+00:00", "2026-12-16 08:00:00", "2026-12-16"]
                 elif key == "device_class":
-                    good = ["door", "garage_door", "temperature", "timestamp", "lock"]
+                    good = ["door", "garage_door", "temperature", "timestamp", "lock", "plug"]
                 elif key == "unit_of_measurement":
-                    good = ["°F", "%", "lx"]
+                    good = ["°F", "%", "lx", "W"]
                 elif key == "volume_level":
                     good = [0, 0.25, 1, 1.01]
                 elif key not in ("media_title", "media_artist", "message", "hvac_action", "remaining", "duration"):
                     good = [3, 70.5, 21]
                 found[key] = self.pick(good, (*_ODD, *_NUMBERS), 0.15)
         return found
+
+    def flaps(self) -> str:
+        """The Board's own text: 6 lines of 22, a coloured flap as an emoji. Now and then one is none or too many."""
+        return "\n".join("".join(self.pick("A7 ?°🟥⬜■", "aé<🎨\n", 0.0005) for _ in range(22)) for _ in range(self.pick([6], [0, 5, 7])))
 
     def rows(self, make: Any, most: int = 5) -> Any:
         return self.pick([[make() for _ in range(self.rng.choice([0, 1, 3, most]))]], chance=0.04)
@@ -524,6 +536,13 @@ class _House:
         return [self.pick([row]) for row in rows]
 
 
+class _NoHistory:
+    """Nobody asks for a past here. What the rows say of it is under test."""
+
+    async def read(self, entity: str, start: int, attributes: bool) -> bytes:
+        raise AssertionError(entity)
+
+
 class _WireHarness(Harness):
     def __init__(self, house: _House) -> None:
         self.clock = FakeClock()
@@ -531,6 +550,8 @@ class _WireHarness(Harness):
         for entity in self.ha.states:
             self.ha.attributes[entity] = {**house.attributes(), **house.published(entity)}
             self.ha.last_changed[entity] = house.pick([1_765_800_000.25, 1_765_800_000], (*_NUMBERS, "soon"))
+        if house.rng.random() < 0.5:
+            self.ha.states[SHOWN] = house.flaps()
         self.ha.states["sun.sun"] = house.pick(["above_horizon", "below_horizon"], ("unavailable", "night"))
         self.ha.attributes["sun.sun"] = {key: house.pick(["2026-12-16T12:05:00+00:00"]) for key in ("next_rising", "next_setting")}
         self.ha.initial = house.forecast(day)
@@ -538,6 +559,7 @@ class _WireHarness(Harness):
         self.config = make_config(load_policy(_binding()))
         self.gateway = Gateway(self.config, transport=self.ha, clock=self.clock, rng=random.Random(7), wall=lambda: _NOW)
         self.app = create_app(self.gateway)
+        mount_room_history(self.app, self.gateway, _NoHistory())
         self.clients: list[PanelClient] = []
 
 
@@ -576,7 +598,9 @@ async def test_every_row_of_a_hostile_house_leaves_whole_and_bounded() -> None:
                 raise AssertionError(f"house {seed}, {view}: {error}") from error
             for row in model.values():
                 seen.update(list(row) if type(row) is dict else ())
+                seen["°"] += "°" in row.get("boardFrame", "")
     # A contract that nothing reaches proves nothing, so every field must have left at least once.
-    # The school fields and the checkers' reports have publications and tests of their own, as have the levels of a room.
-    apart = {"schoolDays", "lunchMenus", "scheduleGlance", "scheduleCycle", "healthReport"}
-    assert not {field for field in set().union(_ANYWHERE, _ROOM_FIELDS, *_HOME_FIELDS.values()) - apart if not seen[field]}
+    # The school fields, the checkers' reports and a room's levels have publications and tests of their own.
+    # The mark for a reading of power leaves for a wall display only (test_room_history.py).
+    apart = {"schoolDays", "lunchMenus", "scheduleGlance", "scheduleCycle", "healthReport", "details", "power"}
+    assert not {field for field in set().union(_ANYWHERE, _ROOM_FIELDS, {"°"}, *_HOME_FIELDS.values()) - apart if not seen[field]}

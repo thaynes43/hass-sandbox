@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import {
-    artCleared, explain, hasArt, QUICK, reading, settle, showsAuto, showsSent, SLOW, type Ask, type BoardItem, type BoardRead,
+    artCleared, explain, hasArt, inLibrary, QUICK, reading, settle, showsAuto, showsSent, SLOW,
+    type Ask, type BoardItem, type BoardKind, type BoardRead,
   } from '../core/board-actions.ts'
   import type { Model } from '../core/protocol.ts'
   import { BLANK, CHARACTERS, frameText, isFrame, layoutText, MAX_TEXT, minutesOf, SWATCHES } from '../core/board-text.ts'
@@ -33,13 +35,18 @@
   let time = $state.raw('30')
   let stay = $state.raw(false)
   let name = $state.raw('')
+  let by = $state.raw('Guest')
   let rating = $state.raw(3)
   let naming = $state.raw('')
-  let undo = $state.raw<{ tab: string; art: string; text: string; border: string } | undefined>()
+  // The saved item a tab changes instead of making a new one, and the draft its cells became there, if it has any
+  // to change. Words are laid out anew, so until somebody changes them the item's own cells stand.
+  let editing = $state.raw<{ tab: string; item: BoardItem; category: BoardKind; cells: string | false } | undefined>()
+  const mine = $derived(editing?.tab === tab ? editing : undefined)
+  let undo = $state.raw<{ tab: string; art: string; text: string; border: string; editing: typeof editing } | undefined>()
 
   const minutes = $derived(minutesOf(time))
   const layout = $derived(layoutText(text, border))
-  const draft = $derived(tab === 'message' ? layout.frame : tab === 'art' ? art : tab === 'ai' ? read.art?.frame : picked?.frame)
+  const draft = $derived(tab === 'message' ? mine?.cells === layout.frame ? mine.item.frame : layout.frame : tab === 'art' ? art : tab === 'ai' ? read.art?.frame : picked?.frame)
   const empty = $derived(tab === 'message' ? !text.trim() : !draft || draft === BLANK && !(tab === 'library' && picked?.live))
   const ready = $derived(!empty && !!minutes && !(tab === 'message' && layout.over))
   async function refresh() {
@@ -48,10 +55,14 @@
     if (open && next && !busy) read = next
   }
   const lengths = [5, 10, 30, 60, 240]
+  function pick(item: BoardItem | undefined) {
+    picked = item
+    if (untrack(() => naming) === 'library') naming = ''
+  }
 
   // Keep feedback with its originating tab, including when a request finishes elsewhere.
   $effect(() => {
-    if (tab !== 'library') picked = undefined
+    if (tab !== 'library') pick(undefined)
   })
   // Read again for each tab and whenever the live reading names another source, so the warnings
   // and the revision a send is checked against are for the board as it is now.
@@ -85,21 +96,33 @@
     }
   }
   async function save() {
-    const kind = tab === 'message' ? 'message' : 'art'
-    const count = read.library?.[kind] ?? 0
-    if (await run('Saving…', { op: 'save', frame: draft, name: name.trim(), category: kind, rating },
-      ({ library }) => (library?.[kind] ?? 0) > count, 'Saved to the library.')) {
+    const old = mine
+    const was = editing
+    const form = naming
+    const category = old?.category ?? (tab === 'message' ? 'message' : 'art')
+    const wanted = { name: name.trim(), by, rating }
+    const frame = old && (!old.cells || draft === old.item.frame) ? null : draft ?? null
+    if (await run('Saving…', { ...old ? { op: 'edit', item: old.item.item } : { op: 'save', category }, frame, name: wanted.name, creator: wanted.by, rating },
+      inLibrary(ask, wanted, category, frame), old ? 'Library item changed.' : 'Saved to the library.')) {
+      // The item has other cells now, so an earlier draft of it becomes one of its own.
+      if (was && undo?.editing === was) undo = { ...undo, editing: undefined }
+      // Only the form that was saved is closed. Another one may be open since.
+      if (editing !== was) return
+      editing = undefined
+      if (naming && naming !== form) return
       naming = name = ''
+      if (picked?.item === old?.item.item) picked = undefined
     }
   }
   /** Remember a draft before it is replaced. Undo swaps, so pressing it twice loses nothing. */
   function keep(of: string) {
-    undo = { tab: of, art, text, border }
+    undo = { tab: of, art, text, border, editing }
   }
   function restore() {
     const was = undo
     if (!was) return
     keep(tab)
+    editing = was.editing
     if (tab === 'art') art = was.art
     else ({ text, border } = was)
   }
@@ -108,15 +131,23 @@
     if (tab === 'art') art = BLANK
     else text = ''
   }
-  /** Open a copy for editing: words in Message, anything with colours inside it in Artwork. */
-  function reuse({ frame }: { frame: string | null }, category: 'message' | 'art') {
-    if (!frame) return
-    const words = category === 'message' ? frameText(frame) : undefined
-    const next = words ? 'message' : 'art'
-    keep(next)
+  /**
+   * Open a copy for editing: words in Message, anything with colours inside it in Artwork. With `change`
+   * it is no copy: saving changes the item. Of one with live values only the name, creator and rating can.
+   */
+  function reuse({ frame }: { frame: string | null }, category: BoardKind, item?: BoardItem, change?: boolean) {
+    const cells = !!frame && !(change && item?.live)
+    const words = cells && category === 'message' ? frameText(frame) : undefined
+    const next = !cells ? tab : words ? 'message' : 'art'
+    if (cells) keep(next)
+    if (item) ({ name, by, rating } = item)
+    if (!change) name = ''
+    editing = item && change ? { tab: next, item, category, cells: cells && (words ? layoutText(words.text, words.border).frame : frame) } : undefined
+    naming = change ? next : ''
+    if (!cells) return
     if (words) ({ text, border } = words)
     else art = frame
-    note = { text: 'Copied. Undo restores the earlier draft.', bad: false, tab: next }
+    note = { text: `${change ? '' : 'Copied. '}Undo restores the earlier draft.`, bad: false, tab: next }
     go?.(next)
   }
   const picture = () => run('Drawing… this can take a minute', { op: 'art', art: read.art?.token ?? null, subject: subject.trim() }, hasArt(read), 'The picture is ready to check.', SLOW)
@@ -128,14 +159,6 @@
     <button type="button" class="chip" aria-pressed={!value.trim()} onclick={() => pick(blank)}>{blank ? 'Erase' : 'None'}</button>
     {#each SWATCHES as [code, title] (code)}
       <button type="button" class="swatch vb" aria-label={title} aria-pressed={value === code} onclick={() => pick(code)}><span data-color={code}></span></button>
-    {/each}
-  </div>
-{/snippet}
-
-{#snippet stars(value: number, set: (value: number) => void)}
-  <div class="choices" role="group" aria-label="Rating">
-    {#each [0, 1, 2, 3, 4, 5] as star (star)}
-      <button type="button" class="chip" aria-pressed={value === star} onclick={() => set(star)}>{star} ★</button>
     {/each}
   </div>
 {/snippet}
@@ -185,22 +208,33 @@
     {#if read.board.manual}<p class="warn">A message sent by hand is showing. Yours keeps its start time, so it can end early.</p>{/if}
     {#if naming === tab}
       <div class="choices">
-        <input class="grow" type="text" maxlength="40" placeholder="Name" aria-label="Name in the library" bind:value={name} />
-        {@render stars(rating, value => rating = value)}
-        <BoardTap text="Save to library" act={save} disabled={locked || !ready || !name.trim()} />
+        {#if mine}
+          <p class="grow">Changes “{mine.item.name}” in the library</p>
+          {#if mine.cells}<button type="button" class="chip" onclick={() => { editing = undefined; name = '' }}>Save as new</button>{/if}
+        {/if}
+        <input class="grow" type="text" maxlength="100" placeholder="Name" aria-label="Name in the library" bind:value={name} />
+        <div class="choices" role="group" aria-label="Creator">
+          {#each read.creators as who (who)}<button type="button" class="chip" aria-pressed={by === who} onclick={() => by = who}>{who}</button>{/each}
+        </div>
+        <div class="choices" role="group" aria-label="Rating">
+          {#each [0, 1, 2, 3, 4, 5] as star (star)}<button type="button" class="chip" aria-pressed={rating === star} onclick={() => rating = star}>{star} ★</button>{/each}
+        </div>
+        <BoardTap text={mine ? 'Change library item' : 'Save to library'} act={save} disabled={locked || !name.trim() || mine?.cells !== false && !ready} />
       </div>
     {/if}
-    {@render feedback()}
-    <div class="choices">
-      <BoardTap text="Send to board" main act={send} disabled={locked || !ready} />
-      {#if tab !== 'library' && read.can('library')}
-        <button type="button" class="chip" disabled={!ready} aria-expanded={naming === tab} onclick={() => naming = naming === tab ? '' : tab}>Save…</button>
-      {/if}
-      {#if tab === 'ai' && read.art}
-        {@const { token, frame } = read.art}
-        {#if frame}<button type="button" class="chip" onclick={() => reuse({ frame }, 'art')}>Copy to Artwork</button>{/if}
-        <BoardTap text="Discard" confirm="Discard it?" disabled={locked || !read.can('art')} act={() => run('Discarding…', { op: 'art_clear', art: token }, artCleared, 'Discarded.')} />
-      {/if}
+    <div class="stack foot">
+      {@render feedback()}
+      <div class="choices">
+        <BoardTap text="Send to board" main act={send} disabled={locked || !ready} />
+        {#if tab !== 'library' && read.can('library')}
+          <button type="button" class="chip" disabled={!ready} aria-expanded={naming === tab} onclick={() => naming = naming === tab ? '' : tab}>Save…</button>
+        {/if}
+        {#if tab === 'ai' && read.art}
+          {@const { token, frame } = read.art}
+          {#if frame}<button type="button" class="chip" onclick={() => reuse({ frame }, 'art')}>Copy to Artwork</button>{/if}
+          <BoardTap text="Discard" confirm="Discard it?" disabled={locked || !read.can('art')} act={() => run('Discarding…', { op: 'art_clear', art: token }, artCleared, 'Discarded.')} />
+        {/if}
+      </div>
     </div>
   </section>
 {/snippet}
@@ -244,7 +278,7 @@
           <p class="muted">There is no preview. It goes straight to the board.</p>
         {/if}
       {:else if tab === 'library'}
-        <BoardLibrary {ask} {read} {locked} {picked} {run} {reuse} {stars} pick={item => picked = item} />
+        <BoardLibrary {ask} {read} {locked} {picked} {run} {pick} reuse={(item, category, change) => reuse(item, category, item, change)} />
       {/if}
     </section>
   {/if}
@@ -256,7 +290,7 @@
   .studio[hidden] { display: none; }
   .studio > :global(.card) { overflow-y: auto; touch-action: pan-y; }
   .studio > :global(.card > *) { flex: none; }
-  .studio :global(input), textarea { width: 100%; min-height: 48px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--control); background: var(--canvas); color: var(--ink); font: 400 17px/24px var(--font); }
+  .studio :global(:is(input, select)), textarea { width: 100%; min-height: 48px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--control); background: var(--canvas); color: var(--ink); font: 400 17px/24px var(--font); }
   .compose > .body { flex: 1 1 0; min-height: 120px; display: grid; place-items: center; container-type: size; }
   /* Fit the portrait tiles to the available preview height; controls keep their full touch size. */
   .body > :global(.vb), .body > :global(.draw) { width: min(100%, 100cqh * 2.1346); }
@@ -273,5 +307,13 @@
   .swatch[aria-pressed='true'] { outline: 3px solid var(--primary); outline-offset: -3px; }
   textarea { resize: none; }
   .told { grid-column: 1 / -1; }
+  .foot { gap: inherit; }
+  /* The form of a saved item just fits a low screen. What makes it taller scrolls, and the keys stay where they are. */
+  @media (min-width: 861px) and (max-height: 800px) {
+    .compose { scroll-padding-bottom: 90px; }
+    .compose > .body { min-height: 100px; }
+    .foot { flex-flow: row wrap-reverse; align-items: center; position: sticky; bottom: -14px; margin: -8px 0 -14px; padding: 8px 0 14px; background: var(--surface); }
+    .foot > .told { order: 1; }
+  }
   @media (max-width: 860px) { .studio { grid-template: auto / 1fr; overflow-y: auto; } .studio > :global(.card), .compose > .body { flex: none; overflow: visible; } .compose > .body { container-type: normal; } .body > :global(.vb), .body > :global(.draw) { width: 100%; } }
 </style>

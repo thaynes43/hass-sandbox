@@ -441,6 +441,32 @@ test('the key of an open door or an unlocked lock keeps its shape on the amber c
   }
 })
 
+test('by night the leaf of a door or shade is drawn in the theme, and stands on the sheet inside its edge', () => {
+  const detail = readFileSync(join(src, 'views', 'DeviceDetail.svelte'), 'utf8')
+  const drawing = /\n {2}\.window \{([^}]*)\}/.exec(detail)?.[1] ?? ''
+  assert.match(drawing, /light-dark\(#f4f1ea, color-mix\(in srgb, var\(--muted\) 30%, var\(--surface\)\)\)/)
+  assert.match(drawing, /light-dark\(#d8d3c7, color-mix\(in srgb, var\(--muted\) 18%, var\(--surface\)\)\)/)
+  // By night the sky is a deep blue, a little lighter at the horizon, the same in every palette; with the day slats it is
+  // the only fixed color left.
+  assert.deepEqual(drawing.match(/#[0-9a-f]{6}\b/g), ['#b9dcf7', '#0b1a30', '#e6f3fb', '#1a3352', '#f4f1ea', '#d8d3c7'])
+  const [zenith, horizon] = ['#0b1a30', '#1a3352']
+  assert.ok(contrast(horizon, '#000000') > contrast(zenith, '#000000'), 'the horizon is the lighter end')
+  // The leaf's lower edge, where it meets the sky, carries the edge color by night only.
+  assert.match(detail, /\.window :global\(\.slide > i\) \{ box-shadow: inset 0 -2px 0 light-dark\(transparent, color-mix\(in srgb, var\(--muted\) 70%, var\(--surface\)\)\); \}/)
+  for (const [id, { color }] of palettes) {
+    const c = (role: string) => color(role, 'dark')
+    const leaf = mix(c('muted'), 0.3, c('surface'))
+    const sheet = mix(c('canvas'), 0.6, c('surface'))
+    const edge = mix(c('muted'), 0.7, c('surface'))
+    assert.ok(contrast(leaf, sheet) >= 1.9, `${id}: the leaf is ${contrast(leaf, sheet).toFixed(2)}:1 on the sheet`)
+    assert.ok(contrast(edge, leaf) >= 2.3, `${id}: the edge is ${contrast(edge, leaf).toFixed(2)}:1 on the leaf`)
+    assert.ok(contrast(leaf, mix(c('muted'), 0.18, c('surface'))) >= 1.25, `${id}: the slats run together`)
+    // The night sky is calmer than the leaf, and the leaf's lower edge stands on all of it.
+    assert.ok(contrast(leaf, '#000000') >= contrast(horizon, '#000000'), `${id}: the night sky is lighter than the leaf`)
+    for (const sky of [zenith, horizon]) assert.ok(contrast(edge, sky) >= 3, `${id}: the leaf's lower edge is ${contrast(edge, sky).toFixed(2)}:1 on the sky`)
+  }
+})
+
 test('the drawing of a door or shade has an edge that holds on the sheet in every palette', () => {
   const detail = readFileSync(join(src, 'views', 'DeviceDetail.svelte'), 'utf8')
   // Inside the drawing, as the sheet's scroll clips an outer shadow, and never in the way of a finger.
@@ -467,7 +493,7 @@ test('every mark of the chosen one is ringed in the primary as well as tinted, a
     ['views/BoardDetail.svelte', /\.board :global\(\[aria-checked='true'\]\) \{([^}]*)\}/],
     ['views/LunchDetail.svelte', /\.lunch-date\[aria-pressed='true'\] \{([^}]*)\}/],
     ['views/MusicControls.svelte', /\.speaker\[aria-pressed='true'\] \{([^}]*)\}/],
-    ['views/PhotoSettings.svelte', /\.photo-settings button\[aria-pressed="true"\] \{([^}]*)\}/],
+    ['views/PhotoSettings.svelte', /\.photo-settings :global\(\[aria-pressed='true'\]\) \{([^}]*)\}/],
     ['views/SchoolDetail.svelte', /\.school-pick\[aria-pressed='true'\] \{([^}]*)\}/],
     ['views/CalendarAgenda.svelte', /\.agenda-day\.today \{([^}]*)\}/],
     ['views/EntryControls.svelte', /button\.current \{([^}]*)\}/],
@@ -977,6 +1003,17 @@ test('a dress loads after Home, and the warnings of Home still win where a dress
   assert.match(app, /\[data-palette='glass'\] \.rail \{ gap: 0\.45vw; \}/)
   assert.match(app, /\[data-palette='glass'\] \.clock \{ font-weight: 400; \}/)
   assert.match(app, /\[data-palette='glass'\] \.home \.place > \.group\[data-slot\]:not\(\[data-arr='fixed'\], :has\(\.vb\)\),[^{]*\{\n {2}border: 1px solid/)
+})
+
+test('a key on the words of a fault is written in the ink of its own fill', () => {
+  // Christmas and Princess write those words in white, also in light mode. The key has the card's color, not the fault's.
+  const own = (selector: string, prop: string) => stylesheet.nodes.flatMap((node) => node.type === 'rule' && node.selector === selector
+    ? node.nodes.flatMap((each) => each.type === 'decl' && each.prop === prop ? [each.value] : []) : []).join()
+  const roleOf = (value: string) => /^var\(--([\w-]+)\)$/.exec(value)?.[1] ?? ''
+  const pair = [roleOf(own('.fail .chip', 'color')), roleOf(own('.chip', 'background'))] as const
+  for (const [id, { color }] of palettes) for (const scheme of SCHEMES) {
+    assert.ok(contrast(color(pair[0], scheme), color(pair[1], scheme)) >= 4.5, `${id} ${scheme}: ${pair}`)
+  }
 })
 
 test('a dress draws only small inline pictures, and never on a photo, a camera picture or a poster', () => {
