@@ -23,8 +23,8 @@ export function boardDetail(raw: unknown) {
 }
 
 export function boardTime(at: number, now: number, offline: boolean, estimate = false) {
-  // None was sent.
-  if (!at) return ''
+  // None was sent, or a number no calendar reaches.
+  if (!new Date(at).getTime()) return ''
   if (estimate && !offline && at <= now) return 'Estimate passed'
   const count = offline ? '' : at > now ? ' · ' + span(at - now) + ' left' : ' · Expired'
   return (estimate ? 'Est. ' : '') + homeTime.format(at) + count
