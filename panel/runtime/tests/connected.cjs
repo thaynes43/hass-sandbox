@@ -1342,6 +1342,8 @@ async function checkLan(display) {
         await entry.tap()
         await detailReading(j, value)
         assert.equal(await detailRows.count(), 1)
+        // The same number with the same unit as in Climate, but nothing says that it was measured.
+        assert.equal(await detail.locator('[data-testid^="history-"]').count(), 0, 'no history without a class')
         await leave()
         await entry.waitFor()
       }
@@ -1349,6 +1351,7 @@ async function checkLan(display) {
     await leave()
     await home()
   }
+  assert.equal((await send('audit')).reads, 1, 'of all readings only the measured temperature has a history')
 
   await checkSharedAddress(display)
   await checkDismissal(display)

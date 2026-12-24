@@ -122,13 +122,18 @@ async def main() -> None:
                 "s": str(20 + i),
                 "a": {"unit_of_measurement": "°C", "unused": "do not forward"},
             }
+            attributes = ["unit_of_measurement"]
+            if group == "climate":
+                # A display that only looks sees the past of a sensor that says what it measures.
+                records[key]["a"] |= {"device_class": "temperature", "state_class": "measurement"}
+                attributes.append("device_class")
             entries.append(
                 {
                     "entity": key,
                     "id": f"row_{i}_{j}",
                     "label": f"Reading {i} group {j}",
                     "group": group,
-                    "attributes": ["unit_of_measurement"],
+                    "attributes": attributes,
                 }
             )
         views[name] = entries
