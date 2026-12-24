@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, mock, test } from 'node:test'
 import { createFixtureGateway } from './fixture-gateway.ts'
 import {
@@ -21,7 +22,7 @@ import {
   reloadAttemptsFrom,
   reloadTargetFrom,
   reloadUrl,
-  scriptMissing,
+  fileMissing,
 } from '../src/core/version.ts'
 import { writable } from '../src/core/store.ts'
 import { flush, read } from './helpers.ts'
@@ -143,6 +144,38 @@ test('missing, unreadable or throwing storage loads the default layout', () => {
 })
 
 // Module fault isolation
+
+test('a module that hangs says so after ten seconds and still opens when it comes after all', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let faults = 0
+  let arrive: (module: { name: string }) => void = () => {}
+  const slot = createModuleSlot(() => new Promise<{ name: string }>((resolve) => { arrive = resolve }), () => (faults += 1))
+  await flush()
+  t.mock.timers.tick(9999)
+  assert.deepEqual([read(slot.state).status, faults], ['loading', 0])
+  t.mock.timers.tick(1)
+  assert.deepEqual([read(slot.state).status, faults], ['faulted', 1])
+  arrive({ name: 'late' })
+  await flush()
+  assert.deepEqual(read(slot.state), { status: 'ready', module: { name: 'late' } })
+  t.mock.timers.tick(20_000)
+  assert.equal(read(slot.state).status, 'ready')
+})
+
+test('a room that was left while its file was on the way counts no fault', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let faults = 0
+  let lose: (error: Error) => void = () => {}
+  const load = () => new Promise<never>((_resolve, reject) => { lose = reject })
+  const slots = [createModuleSlot(load, () => (faults += 1)), createModuleSlot(load, () => (faults += 1))]
+  await flush()
+  slots[1].stop()
+  lose(new Error('made up'))
+  await flush()
+  t.mock.timers.tick(20_000)
+  assert.deepEqual([faults, ...slots.map(slot => read(slot.state).status)], [1, 'faulted', 'loading'])
+  assert.match(readFileSync(new URL('../src/shell/ModuleSlot.svelte', import.meta.url), 'utf8'), /onMount\(\(\) => slot\.stop\)/)
+})
 
 test('a module that fails to load faults only its own slot and can be retried', async () => {
   let faults = 0
@@ -755,17 +788,22 @@ test('a touch or a command that lands while the version is being read again hold
   assert.equal(calls, 4)
 })
 
-test('a failed script is told apart from a delivered one, with or without an error page', () => {
+test('a failed script or style file is told apart from a delivered one, with or without an error page', () => {
   const entry = (name: string, responseStatus: number | undefined, decodedBodySize: number) =>
-    scriptMissing({ name: 'https://panel.invalid/assets/' + name, responseStatus, decodedBodySize })
+    fileMissing({ name: 'https://panel.invalid/assets/' + name, responseStatus, decodedBodySize })
   // The gateway answers 403 and 404 with JSON, and an ingress answers 502 and 503 with a page.
-  for (const status of [403, 404, 502, 503]) for (const size of [0, 22, 2048]) assert.ok(entry('c-1.js', status, size))
+  for (const status of [403, 404, 502, 503]) for (const size of [0, 22, 2048]) {
+    assert.ok(entry('c-1.js', status, size))
+    assert.ok(entry('c-1.css', status, size))
+  }
   assert.ok(entry('c-1.js', 0, 0), 'no answer at all')
+  assert.ok(entry('c-1.css', 0, 0))
   assert.ok(!entry('c-1.js', 0, 900), 'a delivered file without a readable status')
   assert.ok(!entry('c-1.js', 200, 900))
+  assert.ok(!entry('c-1.css', 200, 900))
   assert.ok(!entry('c-1.js', 304, 0))
   assert.ok(!entry('c-1.js', undefined, 0), 'a browser that reports no status')
-  assert.ok(!entry('c-1.css', 503, 0), 'the loader asks for a stylesheet again by itself')
+  assert.ok(!entry('Roboto-1.woff2', 503, 0), 'the page can be read without its font')
   assert.ok(!entry('frame/1', 503, 0))
 })
 
@@ -776,7 +814,7 @@ test('a script that failed to load brings a new page as soon as the server answe
   await flush()
   await idle(60_000)
   watch.noteActivity()
-  watch.scriptFailed()
+  watch.fileFailed()
   await flush()
   assert.equal(calls(), 2)
   // The network is down: a reload now would leave the display on an error page.
@@ -791,6 +829,81 @@ test('a script that failed to load brings a new page as soon as the server answe
   assert.deepEqual(targets, ['1'])
 })
 
+test('asking for a missing file again brings the new page at once, however many the page already had', async () => {
+  // This page was itself opened by the second reload for the version it runs.
+  const open = { value: false }
+  const { watch, targets, attempts, calls } = watcher(['1', '1', null, '1'], { current: '1', reloadedFor: '1', reloadAttempts: 2, open })
+  watch.start()
+  await flush()
+  watch.fileFailed()
+  await flush()
+  await idle(20_000)
+  assert.deepEqual([calls(), targets], [2, []], 'by itself the third comes minutes later')
+  watch.noteActivity()
+  watch.again()
+  await flush()
+  assert.deepEqual([calls(), targets], [3, []], 'no server, no reload')
+  await idle(5000)
+  assert.deepEqual([targets, attempts], [['1'], [1]])
+})
+
+test('asking again for a file that hangs, which nobody has reported as missing, brings the new page too', async () => {
+  const { watch, reloads } = watcher(['1'], { current: '1' })
+  watch.start()
+  await flush()
+  await idle(1000)
+  assert.equal(reloads(), 0)
+  watch.again()
+  await flush()
+  assert.equal(reloads(), 1)
+})
+
+test('a file that is only late brings a new page while someone is told so, and not after it has come', async () => {
+  const { watch, reloads } = watcher(['1'], { current: '1' })
+  watch.start()
+  await flush()
+  watch.noteActivity()
+  const came = watch.fileLate()
+  await flush()
+  mock.timers.tick(1000)
+  await flush()
+  came()
+  await idle(300_000)
+  assert.equal(reloads(), 0, 'nothing is wrong with this page')
+  watch.noteActivity()
+  watch.fileLate()
+  await flush()
+  await idle(5000)
+  assert.equal(reloads(), 1)
+})
+
+test('a file that failed stays missing when its message is closed', async () => {
+  const { watch, reloads } = watcher(['1'], { current: '1' })
+  watch.start()
+  await flush()
+  watch.noteActivity()
+  const closed = watch.fileLate()
+  watch.fileFailed()
+  closed()
+  await flush()
+  await idle(5000)
+  assert.equal(reloads(), 1)
+})
+
+test('asking for a missing file again leaves a sheet that opened meanwhile its idle minute', async () => {
+  const { watch, reloads } = watcher(['1'], { current: '1', open: { value: true } })
+  watch.start()
+  await flush()
+  watch.fileFailed()
+  watch.noteActivity()
+  watch.again()
+  await flush()
+  await idle(50_000)
+  assert.equal(reloads(), 0)
+  await idle(10_000)
+  assert.equal(reloads(), 1)
+})
+
 test('a missing script does not reload under an open sheet or a pending command', async () => {
   const open = { value: true }
   const busy = { value: true }
@@ -798,7 +911,7 @@ test('a missing script does not reload under an open sheet or a pending command'
   watch.start()
   await flush()
   watch.noteActivity()
-  watch.scriptFailed()
+  watch.fileFailed()
   await flush()
   await idle(30_000)
   assert.equal(reloads(), 0)
@@ -817,7 +930,7 @@ test('an open sheet that nobody touches is reloaded after the idle minute', asyn
   watch.start()
   await flush()
   watch.noteActivity()
-  watch.scriptFailed()
+  watch.fileFailed()
   await idle(55_000)
   assert.equal(reloads(), 0)
   await idle(5000)
@@ -835,8 +948,8 @@ test('a script that keeps failing spaces its reloads and never loops', async () 
       current: '1', reloadedFor: reloadTargetFrom(search), reloadAttempts: reloadAttemptsFrom(search),
     })
     watch.start()
-    watch.scriptFailed()
-    watch.scriptFailed()
+    watch.fileFailed()
+    watch.fileFailed()
     await flush()
     while (!targets.length) await idle(5000)
     watch.stop()

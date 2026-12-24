@@ -542,17 +542,15 @@ async function checkGarageReturn({ page, ctx, id, send, origin, home, faults }) 
   assert.deepEqual(faults, [])
 }
 
-async function checkConnectedCameras(browser, withDisplay) {
-  assert.match(browser.version(), /^134[.]/)
-  await withDisplay(browser, 'lan', checkDefaultOff, false, 'off')
-  await withDisplay(browser, 'lan', checkEnabled, false, 'on')
-  console.log('Connected cameras passed default-off fallback, nine JPEGs, selected still, refresh limit and teardown')
-  await withDisplay(browser, 'lan', checkVideo, false, 'video')
-  await withDisplay(browser, 'lan', checkGarageReturn, false, 'video')
-  console.log('Connected camera video passed selected and automatic Garage playback, continuity, fallback and teardown')
+/** The scenes of the cameras: what `withDisplay` takes after the browser. */
+const cameraScenes = {
+  'camera pictures': ['lan', checkEnabled, false, 'on'],
+  'camera video': ['lan', checkVideo, false, 'video'],
+  'cameras switched off': ['lan', checkDefaultOff, false, 'off'],
+  'Garage picture after a lost link': ['lan', checkGarageReturn, false, 'video'],
 }
 
-module.exports = { checkConnectedCameras }
+module.exports = { cameraScenes }
 
 
 async function checkWall(page, grid) {
