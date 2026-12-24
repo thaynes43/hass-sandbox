@@ -889,6 +889,12 @@ npm run build:controls -- --outDir /tmp/without
 node scripts/compare-builds.mjs dist-controls /tmp/without
 ```
 
+Beside each `import()` stands the list of files that the view needs (`viewNeeds` in
+`vite.config.ts`), for `src/shell/load-view.ts`: it asks for them all at once and shows
+the view when its styles are there. The lists are those that Vite would write into a table
+in every file, in the same order, without Home's own script and styles, which are on the
+page already. A build with source maps keeps Vite's tables.
+
 ### Keeping details out of Home
 
 Home loads every module it can reach through a static import, whole: all the
