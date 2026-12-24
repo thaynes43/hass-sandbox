@@ -737,11 +737,14 @@ in `vite.config.ts` puts related sheets in one file, because a file per sheet
 compresses worse and takes more requests. The first tap on a sheet loads the
 shared sheet file, that sheet's group and one of the two files that hold the
 views' styles. Calendar, Schedule and Lunch share theirs with the rooms. No view
-may use styles from both, or one tap loads more than 15,000 bytes. What a press on
-a card does is in the file `acts`, which the first touch loads. Rooms, Diagnostics,
-Theme, the running timers, the ring and the countdown editor keep files of their
-own. The editors use the current wall session and fall back to readings on other
-browsers.
+may use styles from both, or one tap loads more than 15,000 bytes. The first touch
+loads the file `common`: what a press on a card does, and Arrange. No view with styles
+of its own may join it, or a press would wait for those styles and fail with them.
+`check:bundle` looks for that. Diagnostics and Music Assistant share the file `apart`,
+which needs no sheet either. Rooms, the running timers with the ring, and Theme with the
+dresses keep files of their own: a display with a dressed palette loads Theme as soon as
+it starts. The editors use the current wall
+session and fall back to readings on other browsers.
 The default package ceiling for other callers stays at 150,000 gzip bytes. The CLI accepts
 `--packaged-limit=BYTES` and the Node API accepts
 `checkBundle(directory, { packagedLimit: bytes })`. This setting applies
@@ -774,12 +777,40 @@ without adding to Home:
   exception puts 900 or more gzip bytes of Svelte's proxy code in Home, so
   `tests/build-config.test.ts` checks every component.
 - Load a nested view with raw state and an effect, as `AccessDetail.svelte`
-  does. An `{#await}` block adds its own runtime to Home.
+  does. The build stops on an `{#await}` block, see below.
 - Check fields that only a detail reads in that detail, as for health reports
   and the class rotation. Home passes the object on.
 
 Code in a separate file compresses less well, so moving it out of Home adds
 to the package. Check both limits.
+
+### What the build leaves out of Svelte
+
+`svelte-runtime.ts` lists values in Svelte's runtime that never change in the
+panel, because it uses no async components, `{#await}`, forks, `pending`
+snippets, `settled`, `getAbortSignal`, `$state.eager`, `$inspect`, transitions,
+`animate:` or custom renderers. The build writes them in, and the bundler drops
+the code behind them: about 2,000 gzip bytes of Home and of the package.
+Rules of Svelte that the panel does run are left as they are.
+
+- To use one of these features, take what belongs to it off the lists. Until
+  then the build stops and names the feature.
+- With another version of Svelte the build stops as well, and so does
+  `tests/svelte-runtime.test.ts`. Read each listed place in the new source and
+  correct the lists. Then make proof builds and run the browser suites on them:
+
+  ```sh
+  VITE_PANEL_SVELTE_PROOF=1 npm run build
+  VITE_PANEL_SVELTE_PROOF=1 npm run build:controls
+  ```
+
+  A proof build keeps all of Svelte's code and compares each value whenever it
+  is read or written. A wrong one empties the page and shows its name. When the
+  suites pass, write the version in `REVIEWED` and build again without the
+  variable. The image build never sets it, and both size checks refuse a proof
+  build.
+- The suites can also prove it on GitHub: set the variable for the `fixture` job
+  in one commit of the pull request, and take it out again in the next.
 
 Tests use a mock transport and Node's fake timers. No test opens a socket,
 starts a browser or reads the clock.
