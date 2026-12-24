@@ -1,8 +1,11 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte'
   import type { Config } from '../core/photo-settings.ts'
 
-  let { config, people, change, partial }: {
+  let { config, people, change, partial, left }: {
     partial: (value: boolean) => void
+    /** Says that something is not added yet, if somebody wants to go on without it. */
+    left: Snippet<[string, () => void]>
     config: Config
     people: string[]
     change: (next: Config) => void
@@ -19,9 +22,9 @@
   const name = $derived(aliasName.trim())
   const duplicate = $derived(Object.hasOwn(config.location_aliases, name))
   const reserved = $derived(['__proto__', 'prototype', 'constructor'].includes(name))
-  const hasLocation = $derived(Boolean(city.trim() || region.trim() || country.trim()))
+  const place = $derived(city.trim() || region.trim() || country.trim())
 
-  $effect(() => partial(!!(favorite || name || hasLocation)))
+  $effect(() => partial(!!(favorite || name || place)))
 
   function update(patch: Partial<Config>) {
     change({ ...config, ...patch })
@@ -41,7 +44,7 @@
   }
 
   function addAlias() {
-    if (!name || duplicate || reserved || !hasLocation || aliasEntries.length >= 64) return
+    if (!name || duplicate || reserved || !place || aliasEntries.length >= 64) return
     const alias: Config['location_aliases'][string] = {}
     if (city.trim()) alias.city = city.trim()
     if (region.trim()) alias.state = region.trim()
@@ -102,6 +105,7 @@
       </label>
       <button type="button" disabled={!favorite || config.favorite_people.length >= 2048} onclick={addFavorite}>Add</button>
     </div>
+    {@render left(favorite, () => favorite = '')}
   </section>
 
   <section class="wide collection" aria-label="Location aliases">
@@ -147,8 +151,9 @@
       </div>
       <div class="row alias-foot">
         <small class="grow" id="{id}-alias-help" role="status">{duplicate ? 'Name already used.' : reserved ? 'Choose another alias name.' : aliasEntries.length >= 64 ? 'Up to 64 aliases can be configured.' : 'Name and one location required.'}</small>
-        <button type="button" disabled={!name || duplicate || reserved || !hasLocation || aliasEntries.length >= 64} onclick={addAlias}>Add alias</button>
+        <button type="button" disabled={!name || duplicate || reserved || !place || aliasEntries.length >= 64} onclick={addAlias}>Add alias</button>
       </div>
+      {@render left(name || place, () => aliasName = city = region = country = '')}
     </fieldset>
   </section>
 </div>
