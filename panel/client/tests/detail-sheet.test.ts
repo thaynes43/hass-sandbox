@@ -145,7 +145,7 @@ test('a room draws the line of each reading the gateway calls power, and asks fo
   })
   const section = { id: 'overview', label: 'Made up', entries }
   const plan = planRoom('shed', [section], 900, () => false).bands[0][0][0]
-  const { body } = render(RoomBank as Component<Record<string, unknown>>, { props: { section, plan } })
+  const { body } = render(RoomBank as Component<Record<string, unknown>>, { props: { plan } })
   assert.deepEqual([...body.matchAll(/data-past="([^"]+)"/g)].map(([, key]) => key), ['a'])
   const room = readFileSync(new URL('../src/views/Room.svelte', import.meta.url), 'utf8')
   assert.match(room, /\{#if entry\.past\}<History \{entry\} few \/>\{\/if\}/)
@@ -189,7 +189,7 @@ test('without a link an open sheet says so beside its title, and no door or lock
     ['FactCard.svelte', 'binary_sensor', 'off', { device_class: 'door' }, 'Closed'], ['RoomBank.svelte', 'cover', 'closed', { device_class: 'garage' }, 'Closed'],
   ] as const) {
     const [now, then] = [undefined, true as const].map(gone => read({ a: raw('doors', kind, state, { attributes }) }, gone)[0])
-    const [current, last] = await Promise.all([now, then].map(entry => show(file, { entry, section: { id: 'doors', label: 'Doors', group: 'doors', entries: [entry] } })))
+    const [current, last] = await Promise.all([now, then].map(entry => show(file, { entry, plan: { section: { id: 'doors', label: 'Doors', entries: [entry] }, cols: 1, spans: [1], rows: 1, headed: true } })))
     assert.match(current, new RegExp(`>${text}\\b`), file)
     assert.doesNotMatch(current, /class="[^"]*\bgone/, file)
     assert.match(last, new RegExp(`>Last known: ${text}\\b`), file)
