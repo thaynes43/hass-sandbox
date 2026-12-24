@@ -13,13 +13,17 @@ export PANEL_TEST_DIST_DIR="$PWD/panel/client/dist-controls"
 timeout 140 nice -n 19 node panel/runtime/tests/connected-controls.cjs rooms
 timeout 140 nice -n 19 node panel/runtime/tests/connected-controls.cjs home
 timeout 60 nice -n 19 node panel/runtime/tests/connected-controls.cjs cards
+timeout 90 nice -n 19 node panel/runtime/tests/connected-controls.cjs taps
 ```
 
-CI runs each part as a step of its own: `rooms` on the runner of `views`, the other two
+CI runs each part as a step of its own: `rooms` on the runner of `views`, the others
 on the runner of `sheets`. Each has a server and displays of its own. `rooms` holds the
 lights, shades, thermostat, fan and media in their rooms, and the entries of Home. `home`
-uses the cards of Home and their sheets. `cards` is described below. Without a name the
-script runs all three in turn.
+uses the cards of Home and their sheets. `cards` is described below. `taps` taps twice on
+the line of a long list, which opens or closes and brings something else under the finger:
+80, 200 and 300 ms apart nothing may be sent, 520 ms apart the second tap counts. It does
+so in a speaker's room and in Home's Music sheet, at 1280×720 and 1920×1080, all four side
+by side (`double-tap.cjs`). Without a name the script runs every part in turn.
 
 `TEST_PYTHON` can name another Python interpreter with the same dependencies.
 Docker is unnecessary. The test starts local TLS and fake Home Assistant servers
