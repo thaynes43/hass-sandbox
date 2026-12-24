@@ -96,6 +96,105 @@ def test_read_is_sanitized_and_revision_tracks_only_configuration(
     assert photos.read()["revision"] != first["revision"]
 
 
+def parsed() -> tuple[PhotoSettings, SyntheticGateway, dict[str, Any]]:
+    """With the real validator, and the settings that are saved."""
+    gateway = SyntheticGateway()
+    saved: dict[str, Any] = {
+        "filters": [{"name": "Trips", "selection": "album", "album_name": "Lakes"}], "num_photos": 20,
+        "update_interval_minutes": 90, "download_quality": "preview", "location_aliases": {}, "favorite_people": [],
+        "people_cutoff": 2, "show_favorite_people_only": False,
+    }
+    published = gateway.upstream.attributes[FETCHER]
+    published.clear()
+    published |= {
+        **saved, "people_available": ["Ada"], "albums_available": [{"name": "Lakes"}, {"name": "Hills"}],
+        "active_filter_index": 0, "empty_filters": [],
+    }
+    return PhotoSettings(cast(Gateway, gateway)), gateway, saved
+
+
+# A form that has been through all three sources still holds what was typed for each.
+TRIED = {"search_query": "a <b>lake", "search_pool_size": "many", "album_name": "Gone", "randomize": False}
+
+
+@pytest.mark.parametrize(("own", "kept"), [
+    ({"selection": "all_photos"}, {}),
+    ({"selection": "search", "search_query": "a lake", "search_pool_size": 40},
+     {"search_query": "a lake", "search_pool_size": 40, "randomize": False}),
+    ({"selection": "album", "album_name": "Hills"}, {"album_name": "Hills", "randomize": False}),
+])
+@async_test
+async def test_a_filter_is_saved_without_what_was_typed_for_another_source(own: dict[str, Any], kept: dict[str, Any]) -> None:
+    photos, gateway, saved = parsed()
+
+    def publish(_: str, payload: dict[str, Any]) -> None:
+        config = {key: value for key, value in payload.items() if key != "request_id"}
+        gateway.upstream.attributes[FETCHER] |= {
+            **config, "config_save_status": "saved", "config_save_request_id": payload["request_id"],
+        }
+
+    gateway.upstream.respond = publish
+    body = {"revision": photos.read()["revision"], "config": {**saved, "filters": [{"name": "Trips", **TRIED, **own}]}}
+    sent = copy.deepcopy(body)
+    await photos.command({"op": "save", **body}, lambda: True)
+    assert body == sent
+    [(_, payload, _)] = gateway.upstream.calls
+    assert payload["filters"] == [{"name": "Trips", "selection": own["selection"], **kept}]
+    # The form still holds all of it, and is told that this is what was saved.
+    assert (await photos.command({"op": "check", **body}, lambda: True))["draft"] == "made"
+
+
+@pytest.mark.parametrize("wrong", [
+    # What belongs to the source is looked at as before.
+    {"selection": "search", "search_query": "a <b>lake"}, {"selection": "search"},
+    {"selection": "search", "search_query": "a lake", "search_pool_size": 0},
+    {"selection": "search", "search_query": "a lake", "randomize": "no"},
+    {"selection": "album", "album_name": "Gone"}, {"selection": "album"}, {"selection": "album", "album_name": "Hills", "randomize": 0},
+    # So is what the gateway does not know, and what no source has for its own.
+    {"selection": "all_photos", "album_id": "hidden"}, {"selection": "all_photos", "rating": 9},
+    {"selection": "folder"}, {"selection": ["search"]}, {"selection": None}, {},
+])
+@async_test
+async def test_only_known_fields_of_another_source_are_left_out(wrong: dict[str, Any]) -> None:
+    photos, gateway, saved = parsed()
+    gateway.upstream.fail = True  # so that one that is let through fails at once, and not as invalid
+    revision = photos.read()["revision"]
+    for filters in ([{"name": "Trips", **wrong}], [{"name": "Trips", "selection": "all_photos"}, {"name": "Lakes", **wrong}]):
+        with pytest.raises(ValueError, match="^invalid$"):
+            await photos.command({"op": "save", "revision": revision, "config": {**saved, "filters": filters}}, lambda: True)
+    config: Any
+    for config in (None, [], {}, {**saved, "filters": None}, {**saved, "filters": [None]}, {**saved, "filters": {"0": {}}}):
+        with pytest.raises(ValueError, match="^invalid$"):
+            await photos.command({"op": "save", "revision": revision, "config": config}, lambda: True)
+    assert not gateway.upstream.calls
+
+
+@async_test
+async def test_a_draft_from_the_last_session_learns_what_became_of_it_and_nothing_is_written() -> None:
+    photos, gateway, saved = parsed()
+    published = gateway.upstream.attributes[FETCHER]
+    before = photos.read()
+    # As a display sends it: with what the gateway leaves out of its own words, and in another order.
+    typed = {**saved, "filters": [{"paused": False, "album_name": "Hills", "selection": "album", "name": "Trips", "people": []}]}
+    body = {"op": "check", "revision": before["revision"], "config": typed}
+
+    async def check(**part: Any) -> str | None:
+        answer = await photos.command({**body, **part}, lambda: True)
+        assert {key: value for key, value in answer.items() if key != "draft"} == photos.read()
+        return answer.get("draft")
+
+    assert await check() is None  # nobody has saved anything
+    assert await check(config={"half": "typed"}) is None
+    published["filters"] = [{"name": "Trips", "selection": "album", "album_name": "Hills"}]
+    assert await check() == "made"
+    for other in ({**typed, "num_photos": 21}, saved, {"half": "typed"}, None):
+        assert await check(config=other) == "taken"
+    for wrong in ({"index": 0}, {"config": None, "op": "check", "more": 1}):
+        with pytest.raises(ValueError, match="^invalid$"):
+            await photos.command({**body, **wrong}, lambda: True)
+    assert not gateway.upstream.calls
+
+
 @pytest.mark.parametrize(("reported", "expected"), [
     ({"last_fetch": "2031-01-06T12:00:00-05:00", "last_fetch_filter": " Beach Days ", "last_fetch_count": 20},
      {"at": "2031-01-06T17:00:00Z", "text": "“Beach Days” · 20 photos"}),

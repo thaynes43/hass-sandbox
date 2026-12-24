@@ -37,44 +37,32 @@ export interface Settings {
   people: string[]
   albums: string[]
   empty: string[]
+  /** What became of the settings a `check` told: they are the saved ones, or somebody else has saved others. */
+  draft?: 'made' | 'taken'
 }
 
-export type Command = { op: 'save'; config: Config; revision: string }
+/** `check` changes nothing. What was typed for another source stays in the form, and the gateway leaves it out. */
+export type Command = { op: 'save' | 'check'; config: Config; revision: string }
   | { op: 'fetch'; index: number; revision: string }
   | { op: 'refresh' }
   | { op: 'interval' | 'resume'; seconds: number }
 
-const messages: Record<number, string> = {
+export const messages: Record<number, string> = {
   400: 'Check the filter names, sources, dates and numbers before saving.',
   409: 'Settings changed elsewhere. Reload before saving.',
   422: 'Change refused. Reload to check the frame.',
   429: 'Busy. Try again.',
-  503: 'Photo settings are unavailable.',
   504: 'Change unconfirmed. Reload to check the frame.',
 }
 
-// Switching source and switching back preserves typed criteria until Save.
-function forSave(filter: Filter): Filter {
-  const next = { ...filter }
-  if (next.selection !== 'search') {
-    delete next.search_query
-    delete next.search_pool_size
-  }
-  if (next.selection !== 'album') delete next.album_name
-  if (next.selection === 'all_photos') delete next.randomize
-  return next
-}
-
 // Only opened on demand. Never put people, filters or locations in the URL or device storage.
-export async function photoSettings(epoch: number, signal: AbortSignal, body?: Command): Promise<Settings | null> {
-  if (body?.op === 'save') body = { ...body, config: { ...body.config, filters: body.config.filters.map(forSave) } }
+export async function photoSettings(epoch: number, signal: AbortSignal, body?: Command): Promise<Settings> {
   const headers = new Headers({ 'X-Panel-Epoch': String(epoch) })
   if (body) headers.set('Content-Type', 'application/json')
   const response = await fetch('./assets/photo-settings', {
     method: body ? 'POST' : 'GET', headers, body: body && JSON.stringify(body),
     mode: 'same-origin', redirect: 'error', cache: 'no-store', signal,
   })
-  if ([403, 404].includes(response.status)) return null
-  if (!response.ok) throw new Error(messages[response.status] || 'Photo settings are unavailable.')
+  if (!response.ok) throw new Error('refused', { cause: response.status })
   return response.json()
 }

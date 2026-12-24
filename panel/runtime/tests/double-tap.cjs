@@ -9,93 +9,125 @@ const group = joined => ({ op: 'key_group', name: 'Group', now: null, fold: true
   [letter, 'Living room ' + at, { with: { at, on: !joined.has(at) }, on: joined.has(at) }]) })
 
 /**
- * Two taps on the line `name` of a long list in `sheet`, to open it and to close it. The line moves with the list, so
- * something else comes under the finger: one of its keys, or a bar, which already starts with the press. A quick second
- * tap reaches nothing, one half a second later what stands there by then. `sent` counts the commands, and `answer` lets
- * the device report what was asked of it. The result says what came under the finger, first opening and then closing.
+ * Two taps on the line `name` of a long list in `sheet`, to open it and to close it. The line stays under the finger, so
+ * a quick second tap reaches nothing, and one half a second later the line again. `sent` counts the commands: none.
  */
-async function tapsTwice({ page }, sheet, name, sent, answer = async () => {}) {
+async function tapsTwice({ page }, sheet, name, sent) {
   const line = sheet.locator('section > [aria-expanded]', { hasText: name })
   const says = open => line.and(page.locator(`[aria-expanded="${open}"]`)).waitFor()
-  /** Opens the list, or closes it. The keyboard always counts, so nothing has to wait for the time after a tap to pass. */
-  const toggled = async open => {
-    await line.press('Enter')
-    await says(open)
-  }
   const bars = () => sheet.locator('input[type="range"]').evaluateAll(all => all.map(bar => Number(bar.value)))
+  /** The line, what of its list can be seen, and how much of it there is to see without a scroll in the list. */
+  const look = () => line.evaluate(line => {
+    const { top, left, width, height } = line.getBoundingClientRect(), list = line.nextElementSibling?.getBoundingClientRect()
+    const view = line.closest('.device-sheet, .board').getBoundingClientRect(), card = line.closest('.device-sheet')?.parentElement.getBoundingClientRect()
+    // A room's sheet stays between --sheet-edge at its top and at its lower edge.
+    const edge = Math.min(36, Math.max(20, innerHeight * 0.03)), out = card && Math.max(edge - card.top, edge - innerHeight + card.bottom)
+    return { top, x: left + width * 0.3, y: top + height / 2, out: out > 1 && Math.round(out), list: list && {
+      height: list.height, hidden: Math.max(0, view.top - list.top, list.bottom - view.bottom), over: list.top < top + height && list.bottom > top } }
+  })
   const cdp = await page.context().newCDPSession(page)
-  const over = []
   await page.locator('.sheet-exit').waitFor({ state: 'detached' }) // what has just opened takes no press
   try {
-    for (const open of [true, false]) {
-      // Where on the line something will stand that a tap sets off. Between two keys there is nothing to press, and what is
-      // chosen already sends nothing.
-      await line.scrollIntoViewIfNeeded()
-      const old = await line.boundingBox()
-      await toggled(open)
-      const spot = await line.evaluate((line, { x, y, width, height }) => {
-        for (const right of [0.3, 0.85]) for (let down = 4; down < height - 4; down += 4) {
-          const at = document.elementFromPoint(x + width * right, y + down)?.closest('button:not([aria-expanded], [aria-pressed="true"]), input, [role="slider"]')
-          if (at) return { right, down, under: at.dataset.testid }
+    const scrolls = await line.evaluate(line => !!line.closest('.device-sheet'))
+    for (const end of scrolls ? [false, true] : [false]) for (const open of [true, false]) for (const gap of [80, 520]) {
+      const why = `two taps ${gap} ms apart that ${open ? 'open' : 'close'} ${name}${end ? ', from the end of the sheet' : ''}`
+      // The keyboard always counts, so nothing has to wait for the time after a tap to pass.
+      if (await line.getAttribute('aria-expanded') === String(open)) await line.press('Enter')
+      await says(!open)
+      await line.evaluate((line, end) => {
+        const view = line.closest('.device-sheet')
+        if (view) view.scrollTop = end ? view.scrollHeight : 0
+        line.scrollIntoView({ block: 'nearest' })
+      }, end)
+      const { top, x, y } = await look()
+      const tap = async at => {
+        for (const type of ['touchStart', 'touchEnd']) {
+          await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }], timestamp: at / 1000 })
         }
-      }, old)
-      over.push(spot?.under)
-      await toggled(!open)
-      for (const gap of [80, 200, 300, ...spot ? [520] : []]) {
-        await line.scrollIntoViewIfNeeded()
-        const box = await line.boundingBox()
-        const x = box.x + box.width * (spot?.right ?? 0.3), y = box.y + (spot?.down ?? box.height / 2)
-        const tap = async at => {
-          for (const type of ['touchStart', 'touchEnd']) {
-            await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }], timestamp: at / 1000 })
-          }
-        }
-        const before = [sent(), await bars()]
-        const first = Date.now()
-        await tap(first)
-        await says(open)
-        // A tap has the time at which the finger came, so a busy machine cannot turn a quick one into a slow one, nor the reverse.
-        const second = gap < 350 ? first + gap : Date.now() + gap
-        await delay(second - Date.now())
-        const under = await page.evaluate(([x, y]) => document.elementFromPoint(x, y).closest('button, input, [role="slider"]')?.dataset.testid, [x, y])
-        if (spot) assert.equal(under, spot.under)
-        await tap(second)
-        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-        const why = `two taps ${gap} ms apart that ${open ? 'open' : 'close'} ${name}, over ${under}`
-        if (gap < 350) {
-          assert.equal(sent(), before[0], why)
-          const now = await bars()
-          // A track runs on meanwhile, by a second or so.
-          assert.ok(now.every((value, at) => Math.abs(value - before[1][at]) <= 3), `${why}: ${before[1]} became ${now}`)
-        }
-        else {
-          assert.equal(sent(), before[0] + 1, why)
-          await answer(under)
-        }
-        await says(open)
-        await toggled(!open)
       }
-      await toggled(open)
+      const before = [sent(), await bars()]
+      const first = Date.now()
+      await tap(first)
+      await says(open)
+      const after = await look()
+      assert.ok(Math.abs(after.top - top) < 1, `${why}: the line went from ${top} to ${after.top}`)
+      assert.ok(!after.out, `${why}: the sheet stands ${after.out} px too far out`)
+      if (open) assert.ok(after.list.height > 100 && after.list.hidden < 1 && !after.list.over, `${why}: ${JSON.stringify(after.list)}`)
+      // A tap has the time at which the finger came, so a busy machine cannot turn a quick one into a slow one, nor the reverse.
+      const second = gap < 350 ? first + gap : Date.now() + gap
+      await delay(second - Date.now())
+      await tap(second)
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      await says(gap < 350 ? open : !open)
+      const last = await look()
+      assert.ok(Math.abs(last.top - top) < 1, `${why}: the line went from ${top} to ${last.top}`)
+      assert.equal(sent(), before[0], why)
+      const now = await bars()
+      // A track runs on meanwhile, by a second or so.
+      assert.ok(now.every((value, at) => Math.abs(value - before[1][at]) <= 3), `${why}: ${before[1]} became ${now}`)
     }
   } finally {
     await cdp.detach()
   }
-  return over
+}
+
+/** With both long lists open in a room, a swipe reaches every name of both, and one tap closes each where it stands. */
+async function bothOpen({ page }, sheet) {
+  const lines = ['Group', 'Source'].map(name => sheet.locator('section > [aria-expanded]', { hasText: name }))
+  const top = line => line.evaluate(line => line.getBoundingClientRect().top)
+  for (const [at, line] of lines.entries()) {
+    for (const each of lines) if (await each.getAttribute('aria-expanded') === 'false') await each.press('Enter')
+    assert.equal(await sheet.locator('section > [aria-expanded="true"]').count(), 2)
+    for (const each of lines) for (const place of ['first', 'last']) {
+      const key = each.locator('xpath=following-sibling::div').locator('button')[place]()
+      await key.scrollIntoViewIfNeeded()
+      assert.equal(await key.evaluate(key => {
+        const { left, top, width, height } = key.getBoundingClientRect()
+        return key.contains(document.elementFromPoint(left + width / 2, top + height / 2))
+      }), true, `the ${place} name of a list can be pressed with both lists open`)
+    }
+    await line.scrollIntoViewIfNeeded()
+    // What the keyboard did just now makes the next tap an early one.
+    await delay(400)
+    const from = await top(line)
+    await line.tap()
+    await line.and(page.locator('[aria-expanded="false"]')).waitFor()
+    assert.ok(Math.abs(await top(line) - from) < 1, 'it closes where it stands')
+    assert.equal(await lines[1 - at].getAttribute('aria-expanded'), 'true', 'the other one stays open')
+  }
+}
+
+/** The next song has a title of two lines. The browser holds a scrolled sheet in place then, also right after a list was closed. */
+async function longTitle({ page }, sheet, next) {
+  const line = sheet.locator('section > [aria-expanded]', { hasText: 'Group' }), view = page.locator('.device-sheet')
+  const frames = () => page.evaluate(() => new Promise(done => { requestAnimationFrame(() => requestAnimationFrame(done)) }))
+  if (await line.getAttribute('aria-expanded') === 'false') await line.press('Enter')
+  await line.evaluate(line => line.scrollIntoView({ block: 'start' }))
+  await line.press('Enter')
+  await frames()
+  const place = () => line.evaluate(line => line.getBoundingClientRect().top), from = await place()
+  const height = await view.evaluate(view => view.scrollHeight)
+  await next()
+  await page.waitForFunction(height => document.querySelector('.device-sheet').scrollHeight > height + 10, height)
+  await frames()
+  assert.ok(Math.abs(await place() - from) < 1, `a longer title moves the keys below it from ${from} to ${await place()}`)
 }
 
 /** A speaker in its room, through the real gateway. Only who plays along is made longer here. */
 async function tapsInRoom(wall, media, send) {
   const { page, id } = wall
+  const features = 1 << 19 | 1 | 2 | 4 | 8 | 16 | 32 | 2048 | 32768 | 262144
   const report = attributes => send(`controls speaker kitchen playing ${JSON.stringify(attributes)}`)
   await report({
     media_title: 'Test Radio', media_duration: null, group_members: [], is_volume_muted: false, shuffle: false, repeat: 'off',
-    supported_features: 1 << 19 | 1 | 2 | 4 | 8 | 16 | 32 | 2048 | 32768 | 262144,
+    supported_features: features,
   })
   await wall.visit('rooms/kitchen-dining')
   const real = page.waitForResponse(answer => answer.ok() && answer.url().endsWith('/assets/card-actions') && answer.request().postDataJSON().body.op === 'read')
   await id('entry-' + media.key).tap()
   const { players: [player], ...others } = await (await real).json()
   const joined = new Set()
+  let alone = false
   await page.route('**/assets/card-actions', route => {
     const { body } = route.request().postDataJSON()
     if (body.op !== 'read') {
@@ -104,27 +136,39 @@ async function tapsInRoom(wall, media, send) {
       return route.fulfill({ json: { sent: true } })
     }
     return route.fulfill({ json: { ...others, players: [{
-      ...player, revision: String(joined.size).repeat(32), keys: [...player.keys.filter(row => row.op !== 'key_group'), group(joined)],
+      ...player, revision: String(joined.size).repeat(32), keys: [...player.keys.filter(row => row.op !== 'key_group'), ...alone ? [] : [group(joined)]],
     }] } })
   })
   const sheet = id('detail-' + media.key).getByTestId('device-detail')
   const inputs = ['TV', 'Line-in', 'Queue', ...[1, 2, 3, 4, 5, 6].map(at => 'Input ' + at)]
   await report({ source_list: inputs, source: 'TV', volume_level: 0.25 })
-  let called = 0
-  const answer = async under => {
-    if (under.startsWith('key_group')) return
-    await send('controls wait ' + ++called)
-    await send('controls confirm')
-    await sheet.getByTestId('device-volume').and(page.locator(':enabled')).waitFor()
-  }
   await sheet.locator('section > [aria-expanded="false"]').nth(1).waitFor()
   await page.evaluate(async () => {
     await Promise.allSettled(document.getAnimations().filter(each => each.effect?.getTiming().iterations !== Infinity).map(each => each.finished))
   })
   const sent = () => joined.size + wall.observed.messages('sent', 'command').length
-  const over = []
-  for (const name of ['Group', 'Source']) over.push(await tapsTwice(wall, sheet, name, sent, answer))
-  if (page.viewportSize().height === 720) assert.deepEqual(over, [['key_group-a', undefined], ['key_source-Input 1', 'device-volume']])
+  // The second list is tapped once with the first closed and once with it open: it stands above that one.
+  for (const name of ['Group', 'Source', 'Group']) await tapsTwice(wall, sheet, name, sent)
+  await bothOpen(wall, sheet)
+  assert.equal(sent(), 0)
+  // The large display has room for the whole sheet.
+  if (page.viewportSize().height === 720) await longTitle(wall, sheet, () => report({ media_title: 'A title that is long enough for two lines of the sheet on the small display' }))
+  // A speaker that does nothing, and with no other one to join, has a sheet that the large display shows whole. Its last
+  // 24 hours stand below the list, so with the list open there is something to scroll to.
+  alone = true
+  await page.keyboard.press('Escape')
+  await sheet.waitFor({ state: 'detached' })
+  await send(`controls speaker kitchen idle ${JSON.stringify({ media_title: null, volume_level: null, supported_features: 2048, source_list: [...inputs, ...inputs.map(name => 'Second ' + name)], source: 'TV' })}`)
+  await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+  await id('entry-' + media.key).tap()
+  // It still knows the rows of the last time until it has read them again.
+  const lines = sheet.locator('section > [aria-expanded="false"]')
+  await lines.filter({ hasText: 'Source' }).waitFor()
+  await lines.filter({ hasText: 'Group' }).waitFor({ state: 'detached' })
+  await page.evaluate(async () => {
+    await Promise.allSettled(document.getAnimations().filter(each => each.effect?.getTiming().iterations !== Infinity).map(each => each.finished))
+  })
+  await tapsTwice(wall, sheet, 'Source', sent)
 }
 
 /** Home's Music sheet, with made-up answers. */
@@ -136,7 +180,7 @@ async function tapsOnHome(wall) {
   const speaker = () => ({
     home, id: 'item_' + 'a'.repeat(24), revision: String(joined.size).repeat(32), label: 'Kitchen', state: 'paused', title: 'Paper Sails',
     artist: 'Test Artist', percent: 25, muted: false, actions: ['volume', 'pause'], track: { at: place, of: 4000, set: true }, keys: [
-      { op: 'key_source', name: 'Source', now: 'TV', all: ['TV', 'Line-in', 'Queue'].map((name, at) => [name, name, { with: { at, mark: 7 } }]) },
+      { op: 'key_source', name: 'Source', now: 'TV', fold: true, all: ['TV', 'Line-in', 'Queue', ...SPEAKERS].map((name, at) => [name, name, { with: { at, mark: 7 } }]) },
       { all: [['key_shuffle', 'Shuffle', { with: { on: true }, on: false }], ['key_repeat', 'Repeat', { with: { at: 1 }, on: false }]] },
       group(joined),
     ],
@@ -148,11 +192,10 @@ async function tapsOnHome(wall) {
     return { sent: true }
   }, async calls => {
     const detail = wall.id('detail')
-    await detail.locator('section > [aria-expanded="false"]').waitFor()
+    await detail.locator('section > [aria-expanded="false"]').nth(1).waitFor()
     await detail.evaluate(async sheet => { await Promise.allSettled(sheet.getAnimations().map(each => each.finished)) })
-    const over = await tapsTwice(wall, detail, 'Group', () => calls().filter(body => body.op !== 'read').length)
-    assert.match(over[0], /^key_group-/)
-    if (wall.page.viewportSize().height === 720) assert.equal(over[1], 'music-track')
+    // Both lists open in the same place, one at a time. The other one may be open at the first tap.
+    for (const name of ['Group', 'Source', 'Group']) await tapsTwice(wall, detail, name, () => calls().filter(body => body.op !== 'read').length)
   })
 }
 

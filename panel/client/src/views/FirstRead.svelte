@@ -1,29 +1,39 @@
 <script lang="ts">
-  import { onDestroy, untrack } from 'svelte'
-  import { firstRead, type Waiting } from '../core/first-read.ts'
+  import { untrack } from 'svelte'
+  import { firstRead, type FirstRead, type Keys, type Waiting } from '../core/first-read.ts'
 
   // Stands in place of keys that wait for their first answer, and gets it: it reads while it is on the sheet
-  // (core/first-read.ts). Show it for as long as the answer is missing, in a {#key} of the session.
-  let { what, read, back, refused }: {
+  // (core/first-read.ts). Show it for as long as the answer is missing. Each session is asked anew.
+  let { what, read, keys, back, refused }: {
     /** The name of the keys, a plural. */
     what: string
     /** Fails with the gateway's error. The sheet keeps the answer. */
     read: () => Promise<unknown>
+    /** Of the session. Without one nothing is asked. */
+    keys?: Keys
+    /** Something else than a person or a new session asks. */
     back?: boolean
-    /** A clear no. Nothing is asked again. */
+    /** A clear no, before any answer. Nothing is asked again. */
     refused?: () => void
   } = $props()
   let waiting = $state.raw<Waiting>('')
-  const first = untrack(() => firstRead(read, next => {
-    waiting = next
-    if (next === 'no') refused?.()
-  }, back))
-  onDestroy(first.close)
+  let first: FirstRead
+  $effect.pre(() => {
+    const own = keys
+    return own && untrack(() => {
+      waiting = ''
+      first = firstRead(() => read().then(() => { own.had = true }), next => {
+        waiting = next
+        if (next === 'no') refused?.()
+      }, own.back || back, own.had)
+      return first.close
+    })
+  })
 </script>
 
-{#if waiting === 'late' || waiting === 'lost'}
-  <div class="row" data-testid="first-read">
-    <p class="muted" role="status">{waiting === 'late' ? `Loading ${what}…` : `${what[0].toUpperCase() + what.slice(1)} are unavailable. The panel tries again by itself.`}</p>
-    {#if waiting === 'lost'}<button type="button" class="chip" onclick={first.again}>Try again</button>{/if}
+{#if keys && waiting !== 'no'}
+  <div class="row" class:wait={!waiting} data-testid="first-read">
+    <p class="muted" role="status">{waiting === 'lost' ? `${what[0].toUpperCase() + what.slice(1)} are unavailable. The panel tries again by itself.` : `Loading ${what}…`}</p>
+    {#if waiting === 'lost'}<button type="button" class="chip" onclick={() => first.again()}>Try again</button>{/if}
   </div>
 {/if}

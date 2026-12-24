@@ -3,9 +3,8 @@
 
 /* Rooms and card details share a spacious viewport sheet, flush at the bottom.
    The side/top buffer remains available for dismissal on a wall display. */
-@starting-style { .scrim, .home-layer ~ [aria-busy] { opacity: 0; } }
+@starting-style { .scrim { opacity: 0; } }
 /* A room or a sheet whose file did not come: its message stands in the middle of the screen, over the scrim. */
-.home-layer ~ [aria-busy] { transition: opacity 0s 1s; }
 .home-layer ~ .card, .home > .lost { position: fixed; inset: 0; z-index: 4; width: fit-content; height: fit-content; margin: auto; touch-action: none; }
 main { --inset: clamp(16px, 4vw, 80px); --sheet-edge: clamp(20px, 3vh, 36px); }
 .frame main .room,

@@ -58,11 +58,7 @@ class CardContext(Protocol):
 
 # Bind only the Home feed's existing opaque keys. Neither a browser nor
 # another mapped calendar can opt itself in by choosing a source label.
-_KEYS = {
-    "family": ("Family", "item_26aa2d059f8c981c7b19be71"),
-    "holidays": ("Holidays", "item_ccc930ba3f8bb41eb76e0a33"),
-    "maintenance": ("Hot tub", "item_0601ffaadfd38f8322ad33ec"),
-}
+_KEYS = sheet.SOURCES
 Sources = dict[str, tuple[str, str]]
 
 
@@ -232,17 +228,6 @@ def _plain(value: object) -> str:
     return str(value or "").replace("\r\n", "\n").strip()
 
 
-def _date_words(at: datetime) -> str:
-    return f"{at:%a, %b} {at.day}, {at.year}"
-
-
-def _clock(at: datetime, *, short: bool = False) -> str:
-    half, hour = "AM" if at.hour < 12 else "PM", at.hour % 12 or 12
-    if short:
-        return f"{hour}{f':{at.minute:02}' if at.minute else ''}{half.lower()}"
-    return f"{hour}:{at.minute:02} {half}"
-
-
 def _identifier(value: object) -> TypeGuard[str]:
     return isinstance(value, str) and bool(re.fullmatch(r"[!-~]{1,512}", value))
 
@@ -280,30 +265,6 @@ class _Event:
         if len(start) == 10:
             return True, start, str(date.fromisoformat(end) - _ONE)
         return False, start[:10], end[:10], start[11:16], end[11:16]
-
-    def words(self, source: str) -> dict[str, object]:
-        """What the month, the day and the event say about its time, and its place in a day."""
-        whole = len(self.fields["start"]) == 10
-        start, end = (
-            _midnight(date.fromisoformat(value)) if whole else datetime.fromisoformat(value).astimezone(HOME_ZONE)
-            for value in (self.fields["start"], self.fields["end"])
-        )
-        if whole:
-            end -= _ONE
-        many = start.date() != end.date()
-        # The zone is named only when the clock changes during the event.
-        zones = ["" if start.utcoffset() == end.utcoffset() else f" {at.tzname()}" for at in (start, end)]
-        first, last = (
-            " · ".join([_date_words(at)] * many + [_clock(at) + zone] * (not whole)) for at, zone in zip((start, end), zones, strict=True)
-        )
-        span = f"{first} – {last}"
-        return {
-            "day": "" if many else _date_words(start),
-            "when": span if not whole else f"All day · {span}" if many else "All day",
-            "times": ("", "") if whole else (_clock(start, short=True), "until " + _clock(end, short=True)),
-            # As on Home: whole days first and household chores last.
-            "rank": 2 if source == "maintenance" else 0 if whole else 1,
-        }
 
     def identity(self) -> Identity | None:
         uid, occurrence = self.raw.get("uid"), self.raw.get("recurrence_id")
@@ -383,7 +344,8 @@ def _project(source: str, window: Window, events: list[_Event], features: int) -
         rule = rules.read(event.raw.get("rrule"))
         revision = _digest([source, *map(str, window), event.raw]) if edit or remove else None
         rows.append({
-            **event.fields, **event.shown(), **event.words(source), "recurring": event.recurring, "repeat": rule.words() if rule else "",
+            **event.fields, **event.shown(), **sheet.time_words(source, event.fields["start"], event.fields["end"]),
+            "recurring": event.recurring, "repeat": rule.words() if rule else "",
             "revision": revision, "edit": edit, "remove": remove,
             **({"rule": rule.form(event.day) if rule else "KEEP"} if edit and event.recurring else {}),
         })
@@ -396,10 +358,9 @@ def _project(source: str, window: Window, events: list[_Event], features: int) -
 
 def _viewer_projection(source: str, events: list[_Event]) -> dict[str, Any]:
     """Only the week feed's display fields. Never derive a revision from private data."""
-    rows = [{
-        "title": event.display_title, "start": event.fields["start"], "end": event.fields["end"], **event.words(source),
-        "recurring": event.recurring, "repeat": "", "location": "", "notes": "", "revision": None, "edit": False, "remove": False,
-    } for event in events]
+    rows = [
+        sheet.shown_event(source, event.display_title or "", event.fields["start"], event.fields["end"], recurring=event.recurring) for event in events
+    ]
     return {"available": True, "create": False, "events": rows, "revision": None}
 
 
@@ -667,7 +628,7 @@ async def _steps(ctx: CardContext, fetcher: CalendarFetcher, target: str, chosen
 
 
 def _days(rows: Iterable[_Event]) -> str:
-    return "; ".join(_date_words(_midnight(day)) for day in sorted({row.day for row in rows}))
+    return "; ".join(sheet.date_words(_midnight(day)) for day in sorted({row.day for row in rows}))
 
 
 def _told_of(moved: list[_Event], left: set[Identity | None]) -> str:
@@ -720,7 +681,7 @@ def _deletion(
             raise ValueError("unconfirmed") from None
         if left:
             first = min(left, key=lambda row: row.day).day
-            raise _Told(f"Not finished. Later dates of this series are still there, the first on {_date_words(_midnight(first))}.")
+            raise _Told(f"Not finished. Later dates of this series are still there, the first on {sheet.date_words(_midnight(first))}.")
         return _told_of(moved, {row.identity() for row in rows})
 
     return _Sent(at, target, window, gone, rest=rest)
