@@ -3,16 +3,8 @@
 .glance > [data-tone='on'] { color: var(--primary); }
 .glance > [data-tone='na'] { font-style: italic; }
 
-.unit + .unit { border-top: 1px solid var(--line); }
-
-.bank {
-  padding: 8px 16px;
-  background: var(--surface);
-  border-radius: var(--card);
-}
-
-/* A pressed row keeps its place, and must not paint over the sheet as the finger lifts. */
-.room :is(.unit, .section-name):active:enabled { transform: none; }
+/* A pressed heading keeps its place, and must not paint over the sheet as the finger lifts. */
+.room .section-name:active:enabled { transform: none; }
 
 .room .roomhead { --tap: 54px; flex: none; gap: var(--gap); min-height: 54px; font: 450 clamp(15px, 1vw, 18px)/1.25 var(--font); }
 .room .roomhead h1 { font-size: clamp(24px, 1.5vw, 28px); line-height: 1.2; letter-spacing: -0.015em; }
@@ -40,11 +32,7 @@
 .room-facts b { color: var(--ink); font-weight: 600; }
 .room-facts [data-tone='warm'] { color: var(--lit); }
 
-.room .unit { gap: 0.5em; font-size: clamp(15px, 1.1vw, 20px); }
-
-/* Fit the scroll window and all four columns to the same line grid. Each
- * bank has 8px insets. Together with 16px between banks and 8px at either
- * end of each stack, that makes every column a whole number of lines. */
+/* The list stops between two rows. */
 .room .bank-window {
   flex: 1;
   min-height: 0;
@@ -53,27 +41,12 @@
   container-type: size;
 }
 
-@supports (height: round(down, 100cqh, 32px)) {
-  .room .banks {
-    --snap-step: 32px;
-    flex: none;
-    /* A list that scrolls holds whole rows. One that fits takes what it needs. */
-    height: max(round(down, 100cqh, var(--snap-step)), var(--room, 0px));
-  }
-  .room .banks > .stack {
-    margin-block: 8px;
-    row-gap: 16px;
-  }
-  .room .bank .unit {
-    align-items: start;
-    padding-block: 16px;
-  }
-  .room .bank .unit + .unit { padding-top: 15px; } /* plus the 1px divider */
-  .room .bank :is(.unit, .title, .val, small) { line-height: var(--snap-step); }
-  .room .bank .bankhead > :is(.badge, svg) {
-    align-self: center;
-    margin-block: -4px; /* keep the 40px badge from stretching a 32px line */
-  }
+/* A list that scrolls holds whole rows. One that fits takes what it needs. */
+.room .banks {
+  flex: none;
+  height: max(round(down, 100cqh, var(--snap-step)), var(--room));
+  overflow-y: auto;
+  touch-action: pan-y;
 }
 
 /* A detail stands inside the room's edges, so the room stays visible behind it. */

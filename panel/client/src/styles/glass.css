@@ -18,7 +18,7 @@
 :where([data-palette='glass']) .home .place > .group[data-slot]:not([data-arr='fixed'], :has(.vb), .tint, .warn, .fail),
 [data-palette='glass'].swatch .mini:not(.raised),
 [data-palette='glass'] .rail a:not([aria-current], :active),
-[data-palette='glass'] :is(.room, .detail, .bank, .card:not(.group)):not(.fail, .warn, .pick, .tint) {
+[data-palette='glass'] :is(.room, .detail, .card:not(.group)):not(.fail, .warn, .pick, .tint) {
   background:
     linear-gradient(100deg, transparent, #fff5 9%, transparent 45%) top / 100% 1px no-repeat,
     linear-gradient(150deg, #fff2, transparent 32%, #8cdeff0d 72%, #fff1),

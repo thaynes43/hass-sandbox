@@ -1,19 +1,6 @@
 import type { Entry, ViewData } from './view-model.ts'
 import type { RoomSection } from './room-order.ts'
 
-/** The headings of a room that has no card of its own order, with the group each one lists. */
-export const ROOM_GROUPS: readonly (readonly [id: string, label: string])[] = [
-  ['lights', 'Lights'],
-  ['switches', 'Switches'],
-  ['climate', 'Climate'],
-  ['sensors', 'Sensors'],
-  ['covers', 'Covers'],
-  ['media', 'Media'],
-  ['doors', 'Doors'],
-  ['fans', 'Fans'],
-  ['scenes', 'Scenes'],
-]
-
 const PRESETS = ['tilt_open', 'open', 'privacy', 'close'] as const
 /** A scene that belongs to a shade, shown as a button on the shade's own tile. */
 export interface Preset { entry: Entry; button: typeof PRESETS[number] }
@@ -41,20 +28,16 @@ export function roomFacts(entries: readonly Entry[], muted: readonly string[] = 
   return entries.filter(e => keys.has(e.key))
 }
 
-/** A room with no matched cards keeps its ordinary groups, including the yard map. */
+const KINDS = ['lights', 'switches', 'climate', 'sensors', 'covers', 'media', 'doors', 'fans', 'scenes']
+
+/** The gateway names the headings and the order of a room. What it leaves out there can be brought out in Arrange.
+ *  A room for which it names none, as the Front Yard, has a heading for each kind and the order of the yard's map. */
 export function roomLayout(view: ViewData, grants?: readonly string[], presets?: ReadonlyMap<string, readonly Preset[]>): RoomSection<Entry>[] {
-  const cards = view.entries.filter(e => e.roomOrder).sort((a, b) => a.roomOrder! - b.roomOrder!)
-  if (!cards.length) {
-    return ROOM_GROUPS.flatMap(([id, label]) => {
-      const entries = view.byGroup[id]
-      if (!entries?.length) return []
-      return [{ id, label, entries: entries.some(e => e.yard)
-        ? [...entries].sort((a, b) => (a.yard ?? Infinity) - (b.yard ?? Infinity)) : entries }]
-    })
-  }
+  let cards = view.entries.filter(e => e.roomOrder).sort((a, b) => a.roomOrder! - b.roomOrder!)
+  if (!cards.length) cards = KINDS.flatMap(kind => [...view.byGroup[kind] ?? []].sort((a, b) => (a.yard ?? 99) - (b.yard ?? 99)))
   const groups = new Map<string, Entry[]>()
   for (const card of cards) {
-    const section = card.roomSection ?? ''
+    const section = card.roomOrder ? card.roomSection ?? '' : card.group[0].toUpperCase() + card.group.slice(1)
     const entries = groups.get(section) ?? []
     entries.push(card)
     groups.set(section, entries)
@@ -66,7 +49,7 @@ export function roomLayout(view: ViewData, grants?: readonly string[], presets?:
   // other granted one out of Arrange. Saved visibility still wins.
   const placed = new Set([...presets?.values() ?? []].flat().map(p => p.entry.key))
   for (const [id, label] of [['readings', 'Other readings'], ['scenes', 'Scenes']]) {
-    const entries = view.entries.filter(e => !e.roomOrder && !placed.has(e.key) && (e.group === 'scenes') === (id === 'scenes'))
+    const entries = view.entries.filter(e => !cards.includes(e) && !placed.has(e.key) && (e.group === 'scenes') === (id === 'scenes'))
     if (entries.length) result.push({
       id, label, entries,
       hiddenByDefault: entries.filter(e =>

@@ -6,7 +6,7 @@ import type { RoomSection } from './room-order.ts'
  * television would take a row for itself and the room would scroll at 720p.
  */
 const TOP: Record<string, number> = { 'kitchen-dining': 4, 'living-room': 4, primary: 4, 'bed-bath-beyond': 3 }
-const WIDE: Record<string, number> = { 'living-room': 3, shed: 2 }
+const WIDE: Record<string, number> = { 'living-room': 3, shed: 2, 'front-yard': 2 }
 /** The areas the original puts on the right. Everything else reads down the left. */
 const RIGHT = new Set(['Dining', 'Mudroom', 'Driveway', 'Study', 'Primary Bathroom', 'Primary Closet', 'Pink Room', 'White Room'])
 

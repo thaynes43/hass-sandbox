@@ -6,14 +6,10 @@
   justify-content: center;
   gap: var(--gap);
 }
-.room[data-room='front-yard'] .banks {
-  grid-template-columns: minmax(0, 1fr);
-  min-width: 0;
-}
-.room[data-room='front-yard'] .stack:empty,
 .yard.late,
-.yard:not(.list, .late) + .banks { display: none; }
-.yard + .banks { flex: 1; }
+.room .yard:not(.list, .late) + .banks { display: none; }
+.room .yard + .banks { flex: 1; }
+.room .yard ~ .more { left: 85%; } /* under the list, not on the map */
 .yard {
   position: relative;
   width: min(100cqw, 100cqh * var(--shape));
@@ -119,28 +115,3 @@
 .yard-list { position: absolute; right: 12px; bottom: 12px; }
 
 .room[data-room='front-yard']:has(.yard) .roomhead [data-testid='room-count'] { display: none; }
-.room[data-room='front-yard'] .bank .unit:not(.bankhead) {
-  min-height: 64px;
-  padding-block: 0;
-}
-.room[data-room='front-yard'] .bank .unit + .unit { padding-top: 0; }
-.room[data-room='front-yard'] .bank .unit small { line-height: 1.15; }
-
-/* Keep the edge of the scroll window between rows. The stack and bank
- * contribute 16px above the first item. End flush with the last row. */
-@supports (height: round(down, 100cqh, 64px)) {
-  .room[data-room='front-yard'] .banks {
-    height: calc(round(down, 100cqh - 16px, 64px) + 16px);
-    scroll-snap-type: y proximity;
-  }
-  .room[data-room='front-yard'] .banks > .stack { margin-bottom: 0; }
-  .room[data-room='front-yard'] .bank { padding-bottom: 0; }
-  .room[data-room='front-yard'] .bank .unit {
-    scroll-snap-align: start;
-    scroll-margin-top: 16px;
-    align-items: center;
-    padding-block: 0;
-    min-height: 64px;
-  }
-  .room[data-room='front-yard'] .bank .unit .ell { line-height: 1.1; }
-}

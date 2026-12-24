@@ -509,7 +509,7 @@ async function checkDismissal({ page, id, home, slugs, snapshots, sockets, reque
           assert.equal(await current.getAttribute('aria-current'), 'page')
           assert.equal(new URL(page.url()).hash, '#/rooms/' + slug)
           if (index % 2) {
-            await id('group-lights-detail').tap()
+            await id('group-area0-detail').tap()
             await detail.waitFor()
             await detail.getByRole('button', { name: 'Close', exact: true }).tap()
             await detail.waitFor(hidden)
@@ -1451,9 +1451,9 @@ async function checkRoomArrange({ page, id, home, slugs }) {
   const arrange = id('room-arrange')
   const detail = id('detail')
   const rowIds = (prefix, rows) => rows.map(key => prefix + key)
-  const rendered = () => room.getByTestId('group-lights').locator('[data-testid^="entry-"]')
+  const rendered = () => room.getByTestId('group-area0').locator('[data-testid^="entry-"]')
     .evaluateAll(rows => rows.map(row => row.dataset.testid))
-  const draftOrder = () => editor.locator('[data-edit-section="lights"] [data-edit-entry]')
+  const draftOrder = () => editor.locator('[data-edit-section="area0"] [data-edit-entry]')
     .evaluateAll(rows => rows.map(row => row.dataset.editEntry))
   const focusedArrange = () => page.waitForFunction(() =>
     document.activeElement?.getAttribute('data-testid') === 'room-arrange')
@@ -1470,7 +1470,7 @@ async function checkRoomArrange({ page, id, home, slugs }) {
     await focusedArrange()
   }
   const groupShows = async (expected) => {
-    const trigger = room.getByTestId('group-lights-detail')
+    const trigger = room.getByTestId('group-area0-detail')
     await trigger.focus()
     await page.keyboard.press('Enter')
     await detail.waitFor()
@@ -1480,7 +1480,7 @@ async function checkRoomArrange({ page, id, home, slugs }) {
     await detail.getByRole('button', { name: 'Close', exact: true }).tap()
     await detail.waitFor({ state: 'hidden' })
     await page.waitForFunction(() =>
-      document.activeElement?.getAttribute('data-testid') === 'group-lights-detail')
+      document.activeElement?.getAttribute('data-testid') === 'group-area0-detail')
     assert.equal(new URL(page.url()).hash, '#/rooms/' + slug)
   }
   try {
@@ -2058,7 +2058,7 @@ async function checkNativeStops(port, room) {
 // native scroll ends. An aligned start and a reachable last row are not enough.
 async function checkRestingLines(port, width, label, end = false) {
   const result = await port.evaluate(async (el, end) => {
-    const content = el.querySelector('.lunch-menu, .unit') ?? el
+    const content = el.querySelector('.lunch-menu, .tile-detail') ?? el
     const lineHeight = parseFloat(getComputedStyle(content).lineHeight)
     if (!Number.isFinite(lineHeight) || lineHeight <= 0) return 'no line height'
     const target = end ? el.scrollHeight : lineHeight * 2.4
@@ -2096,7 +2096,7 @@ async function checkRestingLines(port, width, label, end = false) {
 
 async function checkRoomLines({ page, id }) {
   const port = id('room-scroll')
-  const last = id('entry-window_15')
+  const last = id('entry-window_63')
   await last.waitFor()
   await port.evaluate(async el => {
     await Promise.allSettled(el.closest('[data-sheet]').getAnimations().map(a => a.finished))
@@ -2126,7 +2126,7 @@ async function checkRoomLines({ page, id }) {
       }
     })
     assert.equal(metrics.partial, 0, 'partial room text at ' + width)
-    assert.ok(metrics.scrolls && metrics.overflow <= 1 && metrics.tap >= 64, 'room at ' + width + ' ' + JSON.stringify(metrics))
+    assert.ok(metrics.scrolls && metrics.overflow <= 1 && metrics.tap >= 48, 'room at ' + width + ' ' + JSON.stringify(metrics))
     await checkRestingLines(port, width, 'room')
     await checkRestingLines(port, width, 'room', true)
     const end = await last.boundingBox()
@@ -2134,7 +2134,7 @@ async function checkRoomLines({ page, id }) {
     assert.ok(end.y >= frame.y && end.y + end.height <= frame.y + frame.height + 1)
   }
   await last.tap()
-  await id('detail-window_15').waitFor()
+  await id('detail-window_63').waitFor()
   await id('back').tap()
 }
 
@@ -2475,17 +2475,39 @@ async function checkYard({ page, id, home, origin, send, requests, faults }) {
   assert.equal(await look(6), 'rgb(255, 217, 241),solid,true', 'an unlit calla is pale pink')
   assert.match(await look(1), /dashed,true$/, 'an unknown light is dashed')
   assert.match(await look(5), /none,false$/, 'a lit lamp is filled')
-  // The map has the sheet to itself. One press brings the named list beside it.
+  // The map has the sheet to itself. One press brings the named list beside it, in the order of the map: whole names,
+  // two tiles side by side, and little to scroll.
   const listed = id('entry-yard_5')
   const toggle = page.locator('.yard-list')
-  assert.equal(await listed.isVisible(), false)
-  await toggle.tap()
-  await listed.waitFor()
-  assert.equal(await toggle.getAttribute('aria-expanded'), 'true')
-  const [beside, picture] = [await listed.boundingBox(), await map.boundingBox()]
-  assert.ok(beside.x >= picture.x + picture.width, 'the list sits beside the map')
-  await toggle.tap()
-  await listed.waitFor({ state: 'hidden' })
+  const more = page.locator('.bank-window .more')
+  for (const [width, height, scrolls] of [[1280, 720, true], [1920, 1080, false]]) {
+    await page.setViewportSize({ width, height })
+    assert.deepEqual([await listed.isVisible(), await more.count()], [false, 0])
+    await toggle.tap()
+    await listed.waitFor()
+    if (scrolls) await more.waitFor()
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true')
+    const list = await id('room-scroll').evaluate(el => {
+      const tiles = [...el.querySelectorAll('.device-tile')], boxes = tiles.map(tile => tile.getBoundingClientRect())
+      const left = document.querySelector('img.yard-bg').getBoundingClientRect().right
+      return {
+        order: tiles.map(tile => Number(tile.querySelector('.tile-detail').dataset.testid.replace('entry-yard_', ''))),
+        columns: new Set(boxes.map(box => Math.round(box.x))).size,
+        reading: boxes.every((box, i) => !i || box.y > boxes[i - 1].y || (box.y === boxes[i - 1].y && box.x > boxes[i - 1].x)),
+        beside: boxes.every(box => box.x >= left),
+        cut: tiles.filter(tile => tile.scrollWidth > tile.clientWidth || tile.scrollHeight > tile.clientHeight).length,
+        low: boxes.some(box => box.height < 48),
+        scrolls: el.scrollHeight - el.clientHeight > 4,
+      }
+    })
+    assert.deepEqual(list, {
+      order: Array.from({ length: 19 }, (_, i) => i + 1), columns: 2, reading: true, beside: true, cut: 0, low: false, scrolls,
+    }, 'the list of the yard at ' + width)
+    assert.equal(await more.count(), scrolls ? 1 : 0)
+    await toggle.tap()
+    await listed.waitFor({ state: 'hidden' })
+    await more.waitFor({ state: 'detached' })
+  }
   await lamp.tap()
   await id('detail').getByText('Lamp Post', {exact:true}).first().waitFor()
   await page.locator('.sheet-exit').waitFor({ state: 'detached' })
@@ -2524,7 +2546,7 @@ async function checkYard({ page, id, home, origin, send, requests, faults }) {
   await row.waitFor()
   assert.equal(await map.count(), 0)
   assert.equal(await lamp.isVisible(), false)
-  assert.ok((await row.boundingBox()).width > (await id('panel-room').boundingBox()).width * 0.75)
+  assert.ok((await id('room-scroll').boundingBox()).width > (await id('panel-room').boundingBox()).width * 0.75)
   await row.tap()
   await id('detail').waitFor()
   await id('back').tap()
@@ -3099,7 +3121,7 @@ async function checkWeek(display) {
   await text('100%')
   assert.ok(await within(detail))
   await id('back').tap()
-  await id('group-media-detail').tap()
+  await id('panel-room').getByRole('button', { name: 'Media', exact: true }).tap()
   await id('detail-room_player').waitFor()
   assert.equal(await id('now-playing').count(), 0)
   await id('back').tap()

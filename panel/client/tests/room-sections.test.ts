@@ -59,9 +59,12 @@ test('only granted scenes gain default visibility, preserving saved order and hi
 })
 
 // The gateway sends a place on a card whole and to rooms alone: its test_home_wire.py holds that contract.
-test('a room without card metadata lists its groups', () => {
-  const view = readView(room, { a: light, b: light, c: light, d: { ...light, roomOrder: undefined, roomSection: undefined } })
-  assert.deepEqual(roomLayout(view).map(s => [s.id, s.entries.length]), [['lights', 4]])
+test('a room for which the gateway names no place has a heading for each kind and hides nothing', () => {
+  const plain = { ...light, roomOrder: undefined, roomSection: undefined }
+  const view = readView(room, { a: { ...plain, group: 'sensors', kind: 'sensor' }, b: plain, c: { ...plain, group: 'scenes', kind: 'scene' }, d: { ...plain } })
+  const sections = roomLayout(view)
+  assert.deepEqual(sections.map(s => [s.label, s.entries.map(e => e.key)]), [['Lights', ['b', 'd']], ['Sensors', ['a']], ['Scenes', ['c']]])
+  assert.ok(sections.every(s => !s.hiddenByDefault?.length))
 })
 
 test('outdoor map positions, independent of opaque key order, lead the default list', () => {

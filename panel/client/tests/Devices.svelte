@@ -15,7 +15,7 @@
 </script>
 
 <!-- The tiles take their width from the room and the sheet its own from the frame, so both need the app's: `.frame main`
-     places them, and Room.svelte's style makes an arranged bank a block. -->
+     places them. -->
 <div class="frame">
 <main>
   <section class="room" data-room="kitchen-dining">
@@ -29,8 +29,8 @@
         <div class="device-sheet"><div><DeviceDetail entry={focused} {controls} /></div></div>
       </div>
     {/if}
-    <div class="banks curated" style:--snap-step="{plan.step}px" style:--head="{plan.head}px" inert={!!focused}>
-      <RoomBank {section} plan={plan.bands[0][0][0]} {controls} />
+    <div class="banks" style:--snap-step="{plan.step}px" style:--head="{plan.head}px" inert={!!focused}>
+      <RoomBank plan={plan.bands[0][0][0]} {controls} />
     </div>
   </section>
 </main>
@@ -38,5 +38,4 @@
 
 <style>
   main { height: 100vh; }
-  .room .banks.curated { display: block; }
 </style>
