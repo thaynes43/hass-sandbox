@@ -96,7 +96,9 @@ def _together(ctx: CardContext, mine: str, other: str) -> tuple[tuple[str, str, 
     every, states = ctx.attributes, ctx.states
     ours, theirs = _group(every, mine), _group(every, other)
     if other in ours:
-        return ((mine, "unjoin", {}), "Its music stops here") if other == ours[0] else ((other, "unjoin", {}), "")
+        if other == ours[0]:
+            return (mine, "unjoin", {}), "Its music stops here" if states.get(mine) == "playing" else "This speaker leaves"
+        return (other, "unjoin", {}), ""
     playing = states.get(other) == "playing"
     # The music that plays is the one that is shared, also when it plays there and not here. A silent speaker
     # goes to a group, too: there is nothing here to lose.
@@ -106,8 +108,10 @@ def _together(ctx: CardContext, mine: str, other: str) -> tuple[tuple[str, str, 
         if len(theirs) > 1 and other == theirs[0] and states.get(other) in {"playing", "paused"}:
             return None, "Leads its group's music"
         leads, joins = ours[0], other
-        says = "Leaves its group" if len(theirs) > 1 else "Stops its own music" if playing else ""
-    return ((leads, "join", {"group_members": [joins]}), says) if leads in ctx.entities & TARGETS else (None, "")
+        # A silent group ends when the one that leads it goes.
+        says = ("Ends its group" if other == theirs[0] else "Leaves its group") if len(theirs) > 1 else "Stops its own music" if playing else ""
+    # One without a card here may not be called, so nobody can join it.
+    return ((leads, "join", {"group_members": [joins]}), says) if leads in ctx.entities & TARGETS else (None, "Another speaker leads")
 
 
 def _group_row(ctx: CardContext, mine: str) -> list[Row]:

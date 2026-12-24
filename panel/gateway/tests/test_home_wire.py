@@ -18,6 +18,8 @@ from collections import Counter
 from datetime import UTC, date, datetime
 from typing import Any
 
+import pytest
+
 from panel_gateway.climate_facts import FLOORS
 from panel_gateway.connected import (
     _FRONT_YARD_POSITIONS,
@@ -30,6 +32,7 @@ from panel_gateway.connected import (
 )
 from panel_gateway.forecast import CONDITIONS
 from panel_gateway.gateway import Gateway
+from panel_gateway.photo_reference import photo_revision
 from panel_gateway.room_facts import references
 from panel_gateway.room_shades import SHADE_PRESETS
 from panel_gateway.server import create_app
@@ -82,7 +85,8 @@ def _second(value: object) -> None:
 
 
 def _art(row: dict[str, Any]) -> None:
-    assert "art" not in row or _REVISION.fullmatch(row["art"])
+    """24 hex characters that name a picture for this process. No address fits in, ours or foreign, and no token."""
+    assert "art" not in row or (type(row["art"]) is str and _REVISION.fullmatch(row["art"]))
 
 
 def _forecast(rows: Any) -> None:
@@ -266,7 +270,7 @@ _HOME_FIELDS: dict[str, set[str]] = {
 _PUBLISHERS = {"weather": "weather", "music": "media_player", "cameras": "camera", "locks": "lock", "climate": "climate"}  # All others are sensors.
 _ROOM_FIELDS = {
     "glance", "glanceLabel", "glanceOrder", "glanceText", "icon", "iconSwitch", "details", "roomSection", "roomOrder",
-    "yard", "shade", "shadeOrder", "shadeAction", "pending", "members",
+    "yard", "shade", "shadeOrder", "shadeAction", "pending", "members", "art",
 }
 _FLAGS = ("unknown", "night", "muted", "notificationPaused", "expectUnlocked", "garageCamera", "iconSwitch")
 
@@ -324,6 +328,8 @@ def check_row(view: str, key: str, row: Any) -> None:
     if group in ("lunch", "schedule"):
         _school(row)
     _art(row)
+    # In a room only a player has a picture, and only of what it plays.
+    assert home or "art" not in row or (kind == "media_player" and state in ("playing", "paused", "buffering"))
     assert "pending" not in row or (
         kind == "lock" and row["pending"] in ("locking", "unlocking", "error") and state in ("locked", "unlocked"))
     assert "timerSlot" not in row or (row["timerSlot"] in (1, 2, 3) and kind in ("timer", "input_boolean"))
@@ -347,6 +353,7 @@ def check_model(view: str, model: dict[str, Any]) -> None:
             assert view != "home" and len(set(row)) == len(row) and set(row) <= {1, 2, 3}
         else:
             check_row(view, key, row)
+            assert not any(part in json.dumps(row) for part in _PICTURE_PARTS)
             assert all(model[member]["kind"] in ("sensor", "binary_sensor") for member in row.get("members", ()))
 
 
@@ -409,6 +416,16 @@ _PUBLISHED = {
     _BOARD: ["ok", "error"], _FRAME: ["playing", "paused", "idle"], _PICKER: ["photo_0001.jpg"], _FETCHER: ["idle", "fetching", "error"],
     "sensor.health_check_status": ["ok", "critical", "warning"],
 }
+_COVER, _OWN_COVER = "0123456789abcdef", "/api/media_player_proxy/media_player.synthetic?token=picture-token&cache=0123456789abcdef"
+# No player's picture is read from any of these. The first three name a place that is not this one's own cover.
+_FOREIGN: tuple[object, ...] = (
+    "https://pictures.example.test/cover.jpg?token=picture-token", "//pictures.example.test" + _OWN_COVER,
+    _OWN_COVER.replace("synthetic", "neighbour"), "https://pictures.example.test" + _OWN_COVER,
+    _OWN_COVER.replace("media_player.synthetic", "media_player.synthetic/../../states"), _OWN_COVER + "&next=//pictures.example.test",
+    _OWN_COVER.replace("picture-token", "picture-token" * 40), _OWN_COVER.replace(_COVER, "picture-token"), _OWN_COVER + "\n",
+    _OWN_COVER.replace("media_player_proxy", "camera_proxy"), "/local/pictures/cover.jpg", "data:image/png;base64,AAAA", _COVER, [_OWN_COVER], 7, "",
+)
+_PICTURE_PARTS = ("pictures.example", "picture-token", "_proxy", "neighbour", _COVER)
 _NUMBERS: tuple[object, ...] = (0, -1, 1, 21, 101, 1.5, -0.0, 1441, 100_001, 1e15, 1e16, 1e308, 2**40, 2**70, "21", "0x10", " 21 ", "nan", True, None)
 _LONG = tuple("Long name " * (length // 10) for length in (30, 50, 90, 130, 170, 260, 600, 5000))
 
@@ -512,7 +529,8 @@ class _House:
             return {"last_fetch": self.pick(["2026-12-15T04:00:00.5+00:00", None]), "next_fetch": self.pick(["2026-12-16T04:00:00-05:00", None]),
                     "last_fetch_count": self.pick([0, 12], _NUMBERS, 0.3)}
         if entity == _SPEAKER:
-            return {"is_volume_muted": self.pick([True, False]), "entity_picture": self.pick(["/api/media_player_proxy/media_player.synthetic?token=t&cache=0123456789abcdef", None])}
+            return {"is_volume_muted": self.pick([True, False]), "entity_picture": self.pick([_OWN_COVER, None], _FOREIGN, 0.3),
+                    **({"entity_picture_local": self.pick([_OWN_COVER, None], _FOREIGN, 0.3)} if rng.random() < 0.5 else {})}
         return {}
 
     def forecast(self, make: Any) -> list[Any]:
@@ -580,3 +598,23 @@ async def test_every_row_of_a_hostile_house_leaves_whole_and_bounded() -> None:
     # The school fields and the checkers' reports have publications and tests of their own, as have the levels of a room.
     apart = {"schoolDays", "lunchMenus", "scheduleGlance", "scheduleCycle", "healthReport"}
     assert not {field for field in set().union(_ANYWHERE, _ROOM_FIELDS, *_HOME_FIELDS.values()) - apart if not seen[field]}
+
+
+@pytest.mark.parametrize("view", ["home", "rooms/study-foyer"])
+@async_test
+async def test_a_players_picture_is_its_own_cover_or_none(view: str) -> None:
+    async def art(**pictures: object) -> object:
+        async with _WireHarness(_House(1)) as h:
+            h.ha.states[_SPEAKER], h.ha.attributes[_SPEAKER] = "playing", {"media_title": "Song", **pictures}
+            messages = (await h.client(view=view)).drain()
+        assert not any(part in json.dumps(messages) for part in _PICTURE_PARTS)
+        (row,) = [row for row in _apply({}, messages).values() if row["kind"] == "media_player" and row["attributes"].get("media_title") == "Song"]
+        return row.get("art")
+
+    own = photo_revision(f"/api/media_player_proxy/{_SPEAKER}?cache={_COVER}")
+    assert await art(entity_picture=_OWN_COVER) == own
+    # Home Assistant's own copy is the one shown. The other then stands on the player's service.
+    assert await art(entity_picture_local=_OWN_COVER, entity_picture=_FOREIGN[0]) == own
+    for picture in _FOREIGN:
+        assert await art(entity_picture=picture) is None, picture
+        assert await art(entity_picture_local=picture) is None, picture

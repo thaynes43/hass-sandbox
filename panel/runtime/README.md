@@ -130,9 +130,11 @@ Assistant takes it out of its old group first, as after the original's dialog.
 Its key says so beforehand: "Stops its own music", "Leaves its group". One that
 leads a group with music cannot be taken away, because Music Assistant would
 leave it where it is and report no error. Its key is grey and says "Leads its
-group's music". A press goes out only while its key still says the same. A
-speaker leaves by the same key. The one that leads stays, and pressed there, this
-one leaves. "Others" stands for members without a card.
+group's music". A silent group ends when its leader goes: "Ends its group". A
+press goes out only while its key still says the same. A speaker leaves by the
+same key. The one that leads stays, and pressed there, this one leaves. "Others"
+stands for members without a card. If one of them leads, nobody can join from
+here, and the keys say "Another speaker leads".
 
 A command exists only while the device reports that it supports it, and only
 inside the range it reports. Locks, garage doors, thermostats, scenes, switches

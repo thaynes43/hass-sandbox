@@ -379,5 +379,6 @@ test('mounted from the production detail, the view holds the Home and idle guard
   const detail = files.get(DETAIL) ?? ''
   assert.ok(detail.includes('<ClimateDetail {entries} now={$now} stale={!!bannerText($live)} />'))
   const without = detail.replace("void import('./ClimateDetail.svelte')", 'void Promise.resolve()')
-  assert.equal(coverage.homeTemplatesInspected, inspectPanel(new Map(files).set(DETAIL, without)).coverage.homeTemplatesInspected + 4)
+  // The view, its thermostats and their slider. The rows of keys count without it, too: the Music sheet has them.
+  assert.equal(coverage.homeTemplatesInspected, inspectPanel(new Map(files).set(DETAIL, without)).coverage.homeTemplatesInspected + 3)
 })

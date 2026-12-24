@@ -218,11 +218,13 @@ def test_a_speaker_shows_the_others_and_never_their_entities() -> None:
     ("playing playing idle", ((1, 0),), 0, 2, "join", 1, 2, ""),  # a member brings another to the one that leads
     # Music Assistant takes it out of its old group first, as after the original's dialog.
     ("playing playing playing", ((2, 1),), 0, 1, "join", 0, 1, "Leaves its group"),
-    ("playing idle idle", ((1, 2),), 0, 1, "join", 0, 1, "Leaves its group"),
+    ("playing idle idle", ((2, 1),), 0, 1, "join", 0, 1, "Leaves its group"),
+    ("playing idle idle", ((1, 2),), 0, 1, "join", 0, 1, "Ends its group"),
     ("idle playing playing", ((1, 2),), 0, 1, "join", 1, 0, "Its music plays here"),
     ("playing playing idle", ((0, 1),), 0, 1, "unjoin", 1, None, ""),
     ("playing playing playing", ((2, 0, 1),), 0, 1, "unjoin", 1, None, ""),
     ("playing playing idle", ((1, 0),), 0, 1, "unjoin", 0, None, "Its music stops here"),  # this one leaves, not the one that leads
+    ("idle idle idle", ((1, 0),), 0, 1, "unjoin", 0, None, "This speaker leaves"),
 ])
 def test_grouping_goes_to_the_one_that_leads_and_says_beforehand_what_it_does(
     states: str, groups: tuple[tuple[int, ...], ...], at: int, other: int, service: str, target: int, joins: int | None, word: str,
@@ -265,6 +267,7 @@ def test_a_group_with_a_speaker_that_has_no_card_can_be_left_but_not_led_from_he
     assert NEAR not in json.dumps(found) and others[:2] == ["others", "Others"]
     # Its own leader is out of reach, so nobody can be brought along. It can leave.
     assert [("off" in more, more["on"]) for _, _, more in [*cards, others]] == [(leads, False), (leads, False), (not leads, True)]
+    assert [more.get("says") for _, _, more in cards] == (["Another speaker leads"] * 2 if leads else [None, None])
     body = {"op": "key_group", "player": found["id"], "revision": found["revision"], "args": others[2]["with"]}
     if leads:
         assert ctx.send(**body) == {"sent": True}
