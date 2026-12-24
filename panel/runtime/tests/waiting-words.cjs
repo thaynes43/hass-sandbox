@@ -63,13 +63,13 @@ function watch() {
       if (says.test(text) && seen(walk.currentNode.parentElement)) words.push(text)
     }
     if ([...document.querySelectorAll('[data-testid="panel-state"][data-state="connecting"], .home-layer ~ [aria-busy="true"]')].some(seen)) words.push('a card')
-    const sheet = [...document.querySelectorAll(':is(.room, .home > .detail):not(.sheet-exit)')].at(-1)
+    const sheet = [...document.querySelectorAll(':is(.room, .home > .detail, #theme):not(.sheet-exit)')].at(-1)
     const from = sheet?.getBoundingClientRect()
-    const head = [...(sheet?.querySelectorAll(':scope > .line > :is(h1, .close)') ?? [])].filter(seen).map(element => {
+    const head = [...(sheet?.querySelectorAll(':scope > .line > :is(h1, .chip:first-child)') ?? [])].filter(seen).map(element => {
       const { x, y, height } = element.getBoundingClientRect()
-      return [element.textContent.trim(), ...[x - from.x, y - from.y, height].map(Math.round)].join(' ')
+      return [element.textContent.trim(), ...[x - from.x, y - from.y, height].map(Math.round)]
     })
-    record.frames.push({ at, words, head: head.join(', ') })
+    record.frames.push({ at, words, head })
     requestAnimationFrame(look)
   })
 }
@@ -101,7 +101,7 @@ async function run() {
     await context.addInitScript(watch)
     const page = await context.newPage()
     page.setDefaultTimeout(20_000)
-    const wait = { answers: SOON_MS, files: 0 }
+    const wait = { link: SOON_MS, answers: SOON_MS, files: 0 }
     const faults = []
     page.on('pageerror', error => faults.push(error.message))
     // In their order, each as long after it came.
@@ -110,7 +110,7 @@ async function run() {
       let last = Promise.resolve()
       socket.onMessage(text => server.send(text))
       server.onMessage(text => {
-        const due = delay(wait.answers)
+        const due = delay(wait.link)
         last = last.then(() => due).then(() => socket.send(text)).catch(() => {})
       })
     })
@@ -142,11 +142,13 @@ async function run() {
     const frames = all.slice(stood < 0 ? all.length : stood)
     const early = frames.find(({ at, words: said }) => at < WORDS_MS && said.length)
     const first = frames.find(({ words: said }) => said.length)
-    const heads = [...new Set(frames.map(({ head }) => head).filter(Boolean))]
+    // The calendar has a head of its own, which stands there with its first answer.
+    const heads = frames.map(({ head }) => head).filter(({ length }) => length === 2)
+    const moved = heads.find(head => head.flat().some((value, at) => typeof value === 'string' ? value !== heads[0].flat()[at] : Math.abs(value - heads[0].flat()[at]) > 2))
     told.push(`${size} ${name}: ${frames.length} frames, ${first ? `${first.words.join(', ')} after ${first.at} ms` : 'no word'}`)
     if (!frames.length) wrong.push(`${size} ${name}: no frame`)
     if (early) wrong.push(`${size} ${name}: "${early.words[0]}" after ${early.at} ms`)
-    if (heads.length > 1) wrong.push(`${size} ${name}: the title or Close moved: ${heads.join(' -> ')}`)
+    if (moved) wrong.push(`${size} ${name}: the title or Close moved: ${heads[0].join(' ')} -> ${moved.join(' ')}`)
     if (words && !frames.some(({ at, words: said }) => at <= SAID_MS && said.some(word => word.startsWith(words)))) {
       wrong.push(`${size} ${name}: nothing said "${words}" within ${SAID_MS} ms`)
     }
@@ -160,7 +162,7 @@ async function run() {
     await judge(wall, `${name}, and back`)
   }
   async function visit(wall, late, views) {
-    wall.wait.answers = late ? LATE_MS : SOON_MS
+    wall.wait.link = wall.wait.answers = late ? LATE_MS : SOON_MS
     for (const view of views) {
       const name = `${late ? 'late' : 'soon'} ${view}`
       const room = slugs.includes(view)
@@ -175,17 +177,19 @@ async function run() {
   }
   /** The files take long as well, so one word takes the place of another. The time does not start again, and no frame between is without one. */
   async function files(wall, view, key, until, words = 'Opening') {
-    Object.assign(wall.wait, { answers: LATE_MS, files: WORDS_MS + 1000 })
+    // A link this slow counts as lost after a while. A room is there before that.
+    Object.assign(wall.wait, { link: view === 'room' ? LATE_MS : SOON_MS, answers: LATE_MS, files: WORDS_MS + 1000 })
     await isHome(wall)
     await tap(wall, `files ${view}`, key)
     await until.waitFor()
     const frames = await judge(wall, `files ${view}`, words)
-    const framed = frames.find(({ head }) => head)?.at
+    const framed = frames.find(({ head }) => head.length === 2)?.at
     if (!(framed < FRAME_MS)) wrong.push(`${wall.size} files ${view}: its title came after ${framed} ms`)
     const said = frames.map(({ words }) => words[0])
     const from = said.findIndex(Boolean)
     const gap = said.findIndex((word, at) => at > from && !word)
-    told.push(`  title after ${framed} ms, ${[...new Set(said)].join(' > ')}`)
+    const turns = frames.filter(({ words }, at) => !at || words[0] !== said[at - 1])
+    told.push(`  title after ${framed} ms, ${turns.map(({ at, words }) => `${words[0] ?? 'nothing'} (${at})`).join(', ')}`)
     if (gap >= 0 && said.slice(gap).some(Boolean)) wrong.push(`${wall.size} files ${view}: the words went and came again`)
   }
 
@@ -202,10 +206,10 @@ async function run() {
       // A long answer takes its time, so each view has one in one of the sizes, and in both if someone asks for it.
       const late = all.filter((_, at) => process.env.WAITING_SIZE || at % 2 === index)
       for (const part of [0, 1]) jobs.push([size, wall => visit(wall, true, late.filter((_, at) => at % 2 === part))])
-      if (process.env.WAITING_ONLY) continue
+      if (process.env.WAITING_ONLY && !process.env.WAITING_ONLY.includes('files')) continue
       jobs.push([size, wall => files(wall, 'room', wall.id('nav-' + slugs[0]), wall.id('room-scroll'))])
-      jobs.push([size, wall => files(wall, 'sheet', wall.id('group-board'), wall.id('board-tabs'))])
-      jobs.push([size, wall => files(wall, 'themes', wall.id('theme-open'), wall.page.locator('#theme h1'), 'Loading themes')])
+      jobs.push([size, wall => files(wall, 'sheet', wall.id('group-board'), wall.page.getByText(SAYS.board))])
+      jobs.push([size, wall => files(wall, 'themes', wall.id('theme-open'), wall.id('theme'), 'Loading themes')])
     }
     // The gateway lets one address in four times.
     await Promise.all(Array.from({ length: 4 }, async () => {
