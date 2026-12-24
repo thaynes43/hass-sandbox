@@ -187,18 +187,18 @@ def filled(raw: object, form: str) -> str:
     if not form:
         return state[:_MAX_VALUE]
     if "=" in form:
-        words = dict(pair.split("=", 1) for pair in form.split(";"))
+        words = dict(pair.split("=", 1) for pair in form.split(";") if "=" in pair)
         return words.get(state, state.replace("_", " "))[:_MAX_VALUE]
     number = _NUMBER_FORM.fullmatch(form)
     try:
         value = float(state)
     except ValueError:
         value = math.nan
-    if number is None or not math.isfinite(value):
+    if number is None or not math.isfinite(value * 1e9):  # so that no number of places leaves the range either
         return state.replace("_", " ")[:_MAX_VALUE]
     places = int(number[1])
     text = f"{_rounded(value * 10**places) / 10**places:.{places}f}"
-    return (text.rstrip("0").rstrip(".") if places else text) + number[2]
+    return ((text.rstrip("0").rstrip(".") if places else text) + number[2])[:_MAX_VALUE]
 
 
 def source_of(place: str) -> Source:

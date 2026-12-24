@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import random
 import re
 from collections.abc import Mapping
 from pathlib import Path
@@ -173,6 +174,24 @@ def test_the_preview_shows_what_the_controller_will_write(name: str, state: str,
     found = live.told(reading, {reading.entity: (state, attributes)})
     assert found is not None and found[1] == value
     assert on_the_board(found[0], {reading.entity: (state, attributes)}) == value
+
+
+def test_any_form_a_saved_message_can_have_is_read_as_the_controller_reads_it() -> None:
+    """Such a message can be older than this list, or written by hand. One that cannot be read must not close the library."""
+    pick = random.Random(7)
+    pairs = ("on=Open", "off=Closed", "=", "=x", "on=", "a=b=c", "", " on=Open", "off", "0", "1", "2°F", "0.5", " W", "%")
+    values = ("on", "off", "", "0", "1", "72.45", "-0.5", "0.5", "-0.04", "2.675", "1e3", "1e20", "nan", "inf", "not_home", "unknown",
+              "unavailable", " 7 ", "1_000", "\u0663", "72,5", "x" * 200, "1" * 140, None, True, 12, 2.675, ["a"], {"b": 1})
+    forms = {"on=Open;off=Closed;", "on=Open;off", ";", "=", "0", "9", "10"}
+    while len(forms) < 1500:
+        forms.add(";".join(pick.choices(pairs, k=pick.randint(1, 4))))
+        forms.add("".join(pick.choices("019.,\u00b0F%=;_ on", k=pick.randint(1, 5))))
+    for form in sorted(forms - {""}):
+        for value in pick.sample(values, 6):
+            place = f"{{sensor.made_up.it|{form}}}"
+            written = RESOLVER.resolve_template(place, lambda entity, attribute, value=value: value)[0]
+            assert live.value_of(place, {"sensor.made_up": ("on", {"it": value})}) == written, (place, value)
+    assert live.value_of("{sensor.made_up|9}", {"sensor.made_up": ("1e308", {})}) == "1e308"  # which the controller cannot round
 
 
 @pytest.mark.parametrize("sky", [
