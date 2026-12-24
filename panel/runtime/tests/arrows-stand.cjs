@@ -1,4 +1,4 @@
-// An arrow is tapped again and again at one place, slowly and quickly. Whatever it changes, it stays there. Made-up data.
+// What a finger finds on Home. An arrow is tapped again and again at one place, slowly and quickly. Whatever it changes, it stays there. Made-up data.
 const assert = require('node:assert/strict')
 const { setTimeout: delay } = require('node:timers/promises')
 const { calendarPage, hours } = require('./calendar-page.cjs')
@@ -31,7 +31,7 @@ async function stands({ page }, scope, name, taps, gaps = [500, 200]) {
           await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }], timestamp: at / 1000 })
         }
         at = Math.max(at + gap, Date.now())
-        await delay(at - Date.now())
+        await delay(Math.max(0, at - Date.now()))
         const [left, top] = await middle()
         assert.ok(Math.abs(left - x) < 1 && Math.abs(top - y) < 1, `${why}: it went ${Math.round(left - x)} px across and ${Math.round(top - y)} down`)
       }
@@ -88,7 +88,7 @@ async function dates(wall) {
 async function films({ page, id, ...wall }, send) {
   await send('week catalog_full')
   const card = id('group-movies')
-  await card.getByRole('button', { name: /^Test feature number 1 / }).waitFor()
+  await card.locator('.tile').filter({ hasText: 'Test feature number 20' }).waitFor({ state: 'attached' })
   const shown = name => card.locator(`button[aria-label="${name}"]`).isVisible()
   assert.equal(await shown('Previous titles'), false, 'an arrow that never led anywhere is not shown')
   await stands({ page, id, ...wall }, card, 'Next titles', 7, [500])
@@ -100,8 +100,40 @@ async function films({ page, id, ...wall }, send) {
   assert.equal(await shown('Previous titles'), false)
 }
 
+/** A card with keys of its own opens from everywhere else, from its rim too. */
+async function rims({ page, id }, send) {
+  await send('week new_album') // with no photo the card is one key
+  await id('group-photos').getByTitle('Photo settings').waitFor()
+  const tried = {}
+  for (const name of ['photos', 'notifications', 'music', 'movies']) {
+    let rims = 0
+    for (const side of ['left', 'lower']) {
+      await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+      // Along the edge, clear of the round corners and of every key: the browser gives a tap to a key close to it.
+      const at = await id('group-' + name).evaluate((card, side) => {
+        const { x, y, width, height } = card.getBoundingClientRect()
+        const key = ([x, y]) => document.elementFromPoint(x, y)?.closest('button, .slider')
+        for (let part = 24; part < (side === 'left' ? height : width) - 24; part += 4) {
+          const [left, top] = side === 'left' ? [x + 2, y + part] : [x + part, y + height - 2]
+          if (![-12, -4, 4, 12].some(dx => [-12, -4, 4, 12].some(dy => key([left + dx, top + dy])))) return [left, top]
+        }
+      }, side)
+      if (!at) continue
+      rims++
+      await page.touchscreen.tap(...at)
+      await id('detail').waitFor({ timeout: 2000 }).catch(() => assert.fail(`the ${side} rim of ${name} opens nothing at ${page.viewportSize().width}`))
+      await id('back').tap()
+      await id('detail').waitFor({ state: 'detached' })
+    }
+    tried[name] = rims
+  }
+  // The keys of a small card can take all of its rim. At the larger size each card has some.
+  if (page.viewportSize().width > 1900) assert.ok(Object.values(tried).every(Boolean), 'each card has a rim: ' + JSON.stringify(tried))
+}
+
 /** On Home, at the size the display has. */
 async function arrowsStand(wall, send) {
+  await rims(wall, send)
   await countdowns(wall, send)
   await dates(wall)
   await films(wall, send)
