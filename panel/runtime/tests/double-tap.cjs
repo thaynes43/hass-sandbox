@@ -19,8 +19,10 @@ async function tapsTwice({ page }, sheet, name, sent) {
   /** The line, what of its list can be seen, and how much of it there is to see without a scroll in the list. */
   const look = () => line.evaluate(line => {
     const { top, left, width, height } = line.getBoundingClientRect(), list = line.nextElementSibling?.getBoundingClientRect()
-    const view = line.closest('.device-sheet, .board').getBoundingClientRect()
-    return { top, x: left + width * 0.3, y: top + height / 2, list: list && {
+    const view = line.closest('.device-sheet, .board').getBoundingClientRect(), card = line.closest('.device-sheet')?.parentElement.getBoundingClientRect()
+    // A room's sheet stays between --sheet-edge at its top and at its lower edge.
+    const edge = Math.min(36, Math.max(20, innerHeight * 0.03)), out = card && Math.max(edge - card.top, edge - innerHeight + card.bottom)
+    return { top, x: left + width * 0.3, y: top + height / 2, out: out > 1 && Math.round(out), list: list && {
       height: list.height, hidden: Math.max(0, view.top - list.top, list.bottom - view.bottom), over: list.top < top + height && list.bottom > top } }
   })
   const cdp = await page.context().newCDPSession(page)
@@ -49,6 +51,7 @@ async function tapsTwice({ page }, sheet, name, sent) {
       await says(open)
       const after = await look()
       assert.ok(Math.abs(after.top - top) < 1, `${why}: the line went from ${top} to ${after.top}`)
+      assert.ok(!after.out, `${why}: the sheet stands ${after.out} px too far out`)
       if (open) assert.ok(after.list.height > 100 && after.list.hidden < 1 && !after.list.over, `${why}: ${JSON.stringify(after.list)}`)
       // A tap has the time at which the finger came, so a busy machine cannot turn a quick one into a slow one, nor the reverse.
       const second = gap < 350 ? first + gap : Date.now() + gap
@@ -113,16 +116,18 @@ async function longTitle({ page }, sheet, next) {
 /** A speaker in its room, through the real gateway. Only who plays along is made longer here. */
 async function tapsInRoom(wall, media, send) {
   const { page, id } = wall
+  const features = 1 << 19 | 1 | 2 | 4 | 8 | 16 | 32 | 2048 | 32768 | 262144
   const report = attributes => send(`controls speaker kitchen playing ${JSON.stringify(attributes)}`)
   await report({
     media_title: 'Test Radio', media_duration: null, group_members: [], is_volume_muted: false, shuffle: false, repeat: 'off',
-    supported_features: 1 << 19 | 1 | 2 | 4 | 8 | 16 | 32 | 2048 | 32768 | 262144,
+    supported_features: features,
   })
   await wall.visit('rooms/kitchen-dining')
   const real = page.waitForResponse(answer => answer.ok() && answer.url().endsWith('/assets/card-actions') && answer.request().postDataJSON().body.op === 'read')
   await id('entry-' + media.key).tap()
   const { players: [player], ...others } = await (await real).json()
   const joined = new Set()
+  let alone = false
   await page.route('**/assets/card-actions', route => {
     const { body } = route.request().postDataJSON()
     if (body.op !== 'read') {
@@ -131,7 +136,7 @@ async function tapsInRoom(wall, media, send) {
       return route.fulfill({ json: { sent: true } })
     }
     return route.fulfill({ json: { ...others, players: [{
-      ...player, revision: String(joined.size).repeat(32), keys: [...player.keys.filter(row => row.op !== 'key_group'), group(joined)],
+      ...player, revision: String(joined.size).repeat(32), keys: [...player.keys.filter(row => row.op !== 'key_group'), ...alone ? [] : [group(joined)]],
     }] } })
   })
   const sheet = id('detail-' + media.key).getByTestId('device-detail')
@@ -148,6 +153,22 @@ async function tapsInRoom(wall, media, send) {
   assert.equal(sent(), 0)
   // The large display has room for the whole sheet.
   if (page.viewportSize().height === 720) await longTitle(wall, sheet, () => report({ media_title: 'A title that is long enough for two lines of the sheet on the small display' }))
+  // A speaker that does nothing, and with no other one to join, has a sheet that the large display shows whole. Its last
+  // 24 hours stand below the list, so with the list open there is something to scroll to.
+  alone = true
+  await page.keyboard.press('Escape')
+  await sheet.waitFor({ state: 'detached' })
+  await send(`controls speaker kitchen idle ${JSON.stringify({ media_title: null, volume_level: null, supported_features: 2048, source_list: [...inputs, ...inputs.map(name => 'Second ' + name)], source: 'TV' })}`)
+  await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+  await id('entry-' + media.key).tap()
+  // It still knows the rows of the last time until it has read them again.
+  const lines = sheet.locator('section > [aria-expanded="false"]')
+  await lines.filter({ hasText: 'Source' }).waitFor()
+  await lines.filter({ hasText: 'Group' }).waitFor({ state: 'detached' })
+  await page.evaluate(async () => {
+    await Promise.allSettled(document.getAnimations().filter(each => each.effect?.getTiming().iterations !== Infinity).map(each => each.finished))
+  })
+  await tapsTwice(wall, sheet, 'Source', sent)
 }
 
 /** Home's Music sheet, with made-up answers. */

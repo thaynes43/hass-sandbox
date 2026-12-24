@@ -50,8 +50,14 @@
       }
       lay(0)
       const rest = Math.round(moved())
-      // The lower edge comes up. After a scroll in a full sheet, a closed list leaves its place empty until the next time.
-      const end = rest > 0 ? list ? -sheet.scrollTop - rest : rest : 0
+      // The line is too low and has to be scrolled up. For an open list the lower edge comes up. A closed one leaves as
+      // much of its place empty as that takes, until the next time. The sheet never goes above its highest place.
+      let end = 0
+      if (rest > 0) {
+        end = list ? -sheet.scrollTop - rest : 9999
+        lay(0, end)
+        if (!list) end -= sheet.scrollHeight - sheet.clientHeight - sheet.scrollTop
+      }
       lay(0, end)
       lay(-moved(), end)
       // Home's list opens above the lines, which stand on the lower edge of their board, and is as high as that has room for.
