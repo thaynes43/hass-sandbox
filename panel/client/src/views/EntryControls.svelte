@@ -22,6 +22,11 @@
     entry.state === null || entry.state === 'unavailable' ? 'Cannot be reached' : '')
   // Every display that shows a lock's request says so once the lock has been silent for this long.
   const asking = $derived(!!entry.pending && entry.pending !== 'error')
+  // The keys go with the link, and with them what they said. A command that was under way then says so until it is back.
+  let sent = $state.raw('')
+  $effect(() => {
+    if (row) sent = row.buttons.find(button => button.action?.pending)?.verb ?? ''
+  })
   let late = $state(false)
   $effect(() => {
     if (!asking) return
@@ -101,6 +106,7 @@
     const timeout = setTimeout(() => unsent = false, 10000)
     return () => clearTimeout(timeout)
   })
+  const told = $derived(unsent ? 'Not sent. Try again.' : row || $controls?.live || !sent ? '' : sent + ' · Connection lost')
 
   function arm(event: globalThis.MouseEvent, op: string) {
     const action = offers.find(button => button.op === op)?.action
@@ -120,7 +126,7 @@
   }
 </script>
 
-{#snippet says()}{#if asked && choice}{choice.verb} {door ? garageName(entry) : entry.label}?{:else if unsent}Not sent. Try again.{:else if feedback}{feedback.verb} · {feedback.note || (late ? 'Not confirmed yet' : 'Waiting for response…')}{:else if !door}{known}{/if}{/snippet}
+{#snippet says()}{#if asked && choice}{choice.verb} {door ? garageName(entry) : entry.label}?{:else if told}{told}{:else if feedback}{feedback.verb} · {feedback.note || (late ? 'Not confirmed yet' : 'Waiting for response…')}{:else if !door}{known}{/if}{/snippet}
 {#snippet cancel(right?: boolean)}
   <button type="button" class="chip" data-testid="entry-cancel" class:right onclick={() => request = null}>Cancel</button>
 {/snippet}
@@ -130,11 +136,11 @@
 
 {#if door}
   <div class="entry-ask" role="presentation" onpointerdown={press} onpointerup={lift} onpointercancel={lift}>
-    {#if !asked && !unsent && !feedback}<p>{about}</p>{/if}
+    {#if !asked && !told && !feedback}<p>{about}</p>{/if}
     <p role="status">{@render says()}</p>
     {#if asked}{@render sure()}{/if}
   </div>
-{:else if row}
+{:else if row || told}
   <p role="status">{@render says()}</p>
 {/if}
 {#if row}

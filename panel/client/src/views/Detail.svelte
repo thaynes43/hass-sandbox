@@ -11,7 +11,7 @@
   import Icon from '../shell/Icon.svelte'
   import Lost from '../shell/Lost.svelte'
   import { cameraDemand, cameraEntries } from '../core/camera-demand.ts'
-  import { detail, noteFault, route, session, now, themeOpen, view } from '../shell/runtime.ts'
+  import { detail, noteFault, notice, route, session, now, themeOpen, view } from '../shell/runtime.ts'
   import { boardFact } from '../core/board-detail.ts'
   import { bannerText } from '../core/status.ts'
   import { boardNote, healthReadings, type Entry } from '../core/view-model.ts'
@@ -41,8 +41,6 @@
       if (!view || (due -= 1)) return
       clearTimeout(late)
       lost = false
-      // Its camera belongs to the session that opened it. A file that comes after that shows nothing.
-      if (sheetNode?.isConnected && epoch && epoch !== $live.epoch && homeGroup === 'garage') detail.set(null)
     }
     if (homeGroup === 'calendar') {
       void import('./CalendarAgenda.svelte').then(module => CalendarAgenda = module.default, lose).then(came)
@@ -122,9 +120,6 @@
   // Generic readings remain visible when a binding supplies status but no media source.
   const cameras = $derived(homeGroup === 'cameras' ? cameraEntries(entries) : [])
   const cctv = $derived(homeGroup === 'cameras' && cameras.length > 0)
-  // Bind to the opening epoch, even if a new snapshot arrives during import. Only the camera
-  // wall follows the live one, so it comes back by itself after a lost connection.
-  const epoch = $live.epoch
   // A sheet with a layout of its own stays empty while its file is on the way: the plain text cards would flash up
   // and be replaced. They come if the file takes a second, and at once where that layout does not apply.
   let coming = $state.raw(true)
@@ -167,11 +162,15 @@
   const retryOf = (_error: unknown, reset: () => void) => reset
 </script>
 
+<!-- A sheet or a room covers the header, so its notice stands beside their title too, where it moves nothing. -->
+{#snippet old()}{#if $notice}<span class="banner warn" role="status">{$notice}</span>{/if}{/snippet}
+
 <div class="detail" class:cctv class:compact={instrument} bind:this={sheetNode} role="dialog" aria-modal={cctv ? 'true' : undefined} aria-label={title} data-testid="detail" data-entry={$detail?.key ? entries[0]?.kind : undefined}>
   {#if cctv}
     <button type="button" class="exit-cctv" id="detail-back" aria-label="Back to Home" data-testid="back" onclick={() => detail.set(null)}>
       <Icon name="home" />
     </button>
+    {@render old()}
   {:else}
     <button type="button" class="sheet-handle" data-sheet-handle data-sheet-close aria-label="Dismiss details"><span></span></button>
     <div class="line">
@@ -179,7 +178,8 @@
         <Icon name="close" />Close
       </button>
       <h1 class="grow ell">{title}</h1>
-      {#if instrument}<span class="muted ell">{$route.label}</span>{/if}
+      {@render old()}
+      {#if instrument && !$notice}<span class="muted ell">{$route.label}</span>{/if}
       {#if alternate && $view.byGroup[alternate.group]?.length}
         <button type="button" class="chip" data-testid="switch-time" onclick={() => detail.set(alternate)}>{alternate.title}</button>
       {/if}
@@ -217,7 +217,7 @@
   {:else if homeGroup === 'movies' && !lost}
     <p class="muted wait" role="status">Loading titles…</p>
   {:else if (homeGroup === 'garage' || homeGroup === 'locks') && AccessDetail}
-    <AccessDetail {entries} now={$now} group={homeGroup} epoch={epoch ?? $live.epoch} />
+    <AccessDetail {entries} now={$now} group={homeGroup} epoch={$live.epoch} />
   {:else if cctv && CameraDetail}
     <CameraDetail entries={cameras} epoch={$live.epoch} demand={cameraDemand(cameras, $live, $live.epoch, !$themeOpen)} />
   {:else if cctv && !lost}
@@ -298,6 +298,12 @@
       font: var(--title);
       white-space: pre-line;
     }
+
+    /* No taller than Close beside it, also in two lines. */
+    :is(.detail, .detail > .line, .roomhead) > .banner { min-height: 0; padding: 4px 16px; font: 500 18px/20px var(--font); }
+    /* In the narrow sheet of a device it stands where the room's name was, and leaves the title its width. */
+    .compact > .line > .banner { max-width: 48%; }
+    .cctv > .banner { position: absolute; z-index: 4; top: 16px; left: 50%; translate: -50%; }
 
     .portrait { display: flex; height: min(62vh, 650px); }
 

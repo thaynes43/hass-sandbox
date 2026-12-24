@@ -92,6 +92,12 @@ function htmlRoots(html, assets) {
   return roots
 }
 
+// The view loader takes the view, the files it needs and the URL they are relative to.
+function loadsView(call) {
+  const url = ts.isCallExpression(call) && call.arguments[2]
+  return url && ts.isPropertyAccessExpression(url) && ts.isMetaProperty(url.expression) && url.name.text === 'url'
+}
+
 // A Vite preload callback runs with the enclosing loader. So do IIFEs and
 // promise continuations. None of those create a separate navigation.
 function runsWithParent(fn) {
@@ -101,9 +107,7 @@ function runsWithParent(fn) {
   if (!ts.isCallExpression(call)) return false
   if (call.expression === expression) return true
   if (ts.isPropertyAccessExpression(call.expression) && ['then', 'catch', 'finally'].includes(call.expression.name.text)) return true
-  const url = call.arguments[2]
-  return call.arguments[0] === expression && url && ts.isPropertyAccessExpression(url) &&
-    ts.isMetaProperty(url.expression) && url.name.text === 'url'
+  return call.arguments[0] === expression && loadsView(call)
 }
 
 // Vite emits relative preload paths in one literal table per module. Include
@@ -173,6 +177,10 @@ function moduleImports(assets, name, code) {
         if (!ts.isNumericLiteral(index) || !table?.[index.text]) throw new Error('Invalid bundle preload index')
         preloads.add(table[index.text])
       }
+    } else if (loadsView(node) && node.arguments[1] && ts.isArrayLiteralExpression(node.arguments[1])) {
+      // The list that `viewNeeds` in vite.config.ts writes in place of Vite's table.
+      const { preloads } = loader(node)
+      for (const file of node.arguments[1].elements) preloads.add(localReference(assets, name, ts.isStringLiteralLike(file) ? file.text : null))
     }
     ts.forEachChild(node, visit)
   }

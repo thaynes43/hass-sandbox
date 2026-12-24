@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte'
   import { within, type Keys } from '../core/first-read.ts'
+  import { ending } from '../core/opening.ts'
   import { messages, photoSettings, type Settings, type Command, type Filter, type Config } from '../core/photo-settings.ts'
   import type { Entry } from '../core/view-model.ts'
   import { detail, session, themeOpen } from '../shell/runtime.ts'
@@ -49,6 +50,8 @@
   const last = $derived(fetcher?.lastFetch)
   /** No fetch can be asked for. */
   const still = $derived(paused || !!dirty || fetcher?.state === 'fetching')
+  // The row with Save, or with a question, comes up where the finger that made the change may still be.
+  $effect(() => { if (dirty || prompt) ending() })
   // A fetch can end while the sheet is open. What it used is then read again, and nothing else changes.
   $effect(() => {
     if (!last || !fresh || untrack(() => model?.fetched.at) === last) return

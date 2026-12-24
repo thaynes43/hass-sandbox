@@ -1,10 +1,11 @@
 export type CameraPhase = 'idle' | 'starting' | 'playing' | 'stalled' | 'failed'
 const validKey = (key: unknown) => typeof key === 'string' && /^[\w-]{1,64}$/.test(key)
 const visible = () => !document.hidden && document.visibilityState === 'visible'
-const playbackTimeout = 18_000
-// Cameras stay on screen for hours. A stream that ends is opened again after these waits,
-// so a camera or a decoder that keeps failing costs one attempt a minute at most.
-const RETRY_MS = [2000, 5000, 15_000, 30_000, 60_000]
+// A picture that stands still for this long is said to have stalled, and the stills take over.
+const playbackTimeout = 8000
+// Cameras stay on screen for hours, so a stream that ends is opened again after these waits. Somebody
+// stands in front of a single camera, which never waits longer than 10 seconds. The wall may wait 30.
+const RETRY_MS = [2000, 5000, 10_000, 30_000]
 const STEADY_MS = 60_000
 
 // One view owns one request, one SourceBuffer and one object URL at a time. The
@@ -43,7 +44,7 @@ export function playCamera(
       }
       attempt.abort()
       if (performance.now() - since >= STEADY_MS) tries = 0
-      timer = setTimeout(start, RETRY_MS[Math.min(tries++, 4)])
+      timer = setTimeout(start, RETRY_MS[Math.min(tries++, Array.isArray(target) ? 3 : 2)])
       show(seen ? 'stalled' : 'failed')
     })
   }
@@ -101,7 +102,7 @@ function connect(
       if (!ranges.length || video.seeking) return
       spare = Math.min(spare, ranges.end(ranges.length - 1) - video.currentTime)
       if (performance.now() - since < 30_000) return
-      if (spare > 3) video.currentTime += spare - 1
+      if (spare > 2) video.currentTime += spare - 1
       spare = Infinity
       since = performance.now()
     }, { signal })
@@ -186,9 +187,12 @@ function connect(
         const ranges = buffer.buffered
         if (!ranges.length) continue
         if (!started) {
+          // HLS fragments need not start at timestamp zero. A camera's first picture can be ten
+          // seconds old. The gateway says how much of the start is. A jump ends where the buffer does.
+          const from = ranges.start(0) + Number(response.headers.get('x-panel-skip'))
+          if (ranges.end(ranges.length - 1) < from) continue
           started = true
-          // HLS fragments need not start at timestamp zero.
-          video.currentTime = ranges.start(0)
+          video.currentTime = from
           void play().catch(fail)
         }
         while (ranges.end(ranges.length - 1) - video.currentTime > 8) {

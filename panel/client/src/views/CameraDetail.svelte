@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { cameraFeedKeys, watchCameras, type CameraSelection } from '../core/camera-view.ts'
+  import { cameraOn } from '../core/camera-demand.ts'
+  import { watchCameras } from '../core/camera-view.ts'
   import type { Entry } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
   import { session, themeOpen } from '../shell/runtime.ts'
@@ -12,22 +13,22 @@
   // A reading that changes leaves the session as it is. Without this, each one would restart the picture.
   const epoch = $derived(current)
   let visible = $state.raw(!document.hidden)
-  // Stable across unrelated diffs and label changes. Keep missing readings
-  // in their slots, but never request a picture for one.
+  // Stable across unrelated diffs, label changes and a camera that goes or returns.
   // The garage sheet has no grid. Only its one marked Home key can play.
   const keys = $derived((!inline || (entries.length === 1 && entries[0].garageCamera && entries[0].key === demand))
     && visible ? demand : '')
-  let selection = $state.raw<CameraSelection | null>(null)
-  const selected = $derived(inline ? keys : selection?.key ?? '')
+  let selection = $state.raw('')
+  const selected = $derived(inline ? keys : selection)
+  /** A camera that is off keeps its place, but nobody asks for its picture. */
+  const wanted = (key: string) => (!selected || key === selected) && entries.some(e => e.key === key && cameraOn(e))
   // The garage picture grows out of its sheet and back with the same player, so it never restarts.
   let full = $state.raw(false)
   const large = $derived(inline ? full : !!selected)
-  const feedKeys = $derived(cameraFeedKeys(keys, selection))
   let frames = $state.raw<ReadonlyMap<string, string> | null>()
   let grant = $state.raw<{ epoch: number; keys: string; wall: boolean }>()
-  const videoEnabled = $derived(!!grant && grant.epoch === epoch && grant.keys === feedKeys)
+  const videoEnabled = $derived(!!grant && grant.epoch === epoch && grant.keys === keys)
   const wallEnabled = $derived(videoEnabled && !!grant?.wall)
-  const wallKeys = $derived(!inline && wallEnabled && feedKeys.split(',').length === 9 ? feedKeys : '')
+  const wallKeys = $derived(!inline && wallEnabled && keys.split(',').length === 9 ? keys : '')
   let phase = $state.raw<CameraPhase>('idle')
   let feed: ReturnType<typeof watchCameras>
 
@@ -43,16 +44,16 @@
       // App handles the next Escape. Keep focus on this camera when the grid or the sheet returns.
       event.preventDefault()
       document.querySelector<globalThis.HTMLButtonElement>('.camera-wall .back')?.focus({ preventScroll: true })
-      selection = null
+      selection = ''
       full = false
     }
   }
 
   $effect(() => {
-    if (!epoch || !feedKeys) return
-    const requested = { epoch, keys: feedKeys }
+    if (!epoch || !keys) return
+    const requested = { epoch, keys }
     feed = watchCameras(
-      epoch, feedKeys.split(','), () => selected, next => frames = next, (video, wall) => {
+      epoch, keys.split(','), wanted, next => frames = next, (video, wall) => {
         grant = video ? { ...requested, wall } : undefined
       },
     )
@@ -69,21 +70,22 @@
 <section class="camera-wall" class:inline class:full data-selected={selected} data-testid="cameras" aria-label={inline ? 'Garage camera' : 'Cameras'}>
   {#each entries.filter(e => !selected || e.key === selected) as entry (entry.key)}
     {@const url = frames?.get(entry.key)}
-    {@const available = keys.split(',').includes(entry.key)}
+    {@const off = !cameraOn(entry)}
+    {@const available = keys && !off}
     <!-- The gateway names the wall as a whole, so a tile keeps its name when it is enlarged. -->
     {@const label = ($live.model?.[entry.key] as Named | undefined)?.cameraName ?? entry.label}
     <article class="preview">
       {#if available && url}
         <img src={url} alt="" onerror={() => feed.failed(entry.key, url)} />
       {:else}
-        <span class="notice">{url === '' || frames === null || !available ? 'Preview unavailable' : 'Loading…'}</span>
+        <span class="notice" class:off>{off ? 'Camera unavailable' : url === '' || frames === null || !available ? 'Preview unavailable' : 'Loading…'}</span>
       {/if}
       <button type="button" class:back={large} data-testid={large ? 'camera-back' : 'camera-' + entry.key}
         aria-label={large ? inline ? 'Back to Garage' : 'Back to all cameras' : 'Enlarge ' + label}
         disabled={!large && (!available || frames === null)}
         onclick={() => {
           if (inline) full = !full
-          else selection = selection ? null : { key: entry.key, gridKeys: keys }
+          else selection = selection ? '' : entry.key
         }}>
         {#if large}
           <Icon name="back" />Back
@@ -96,7 +98,7 @@
       {#if large}<span class="name">{label}</span>{/if}
     </article>
   {/each}
-  {#if videoEnabled && frames && epoch && (selected || wallKeys)}
+  {#if videoEnabled && frames && epoch && (selected ? wanted(selected) : wallKeys)}
     <CameraVideo cameraKey={selected} {wallKeys} {wallEnabled} {inline} {epoch} {onphase} />
   {/if}
   {#if inline}
@@ -154,6 +156,8 @@
     place-items: center;
   }
   .notice { color: #aaa; text-align: center; }
+  /* Over the wall's one picture, which has only a symbol there. */
+  .off { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; background: #000; }
   .wall-status {
     position: absolute;
     z-index: 3;

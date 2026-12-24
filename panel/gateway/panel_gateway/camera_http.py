@@ -162,6 +162,7 @@ def authorize_camera(
     *,
     epoch: int | None = None,
     origin_required: bool = False,
+    offline: bool = False,
 ) -> CameraGrant:
     """Authorize one same-origin read of the Home camera ``key`` for the caller's display.
 
@@ -170,8 +171,9 @@ def authorize_camera(
     ``origin_required``, for a request that is not a GET), the LAN ingress identity,
     exactly one live session of that identity at the named epoch, an open Home view and
     the display's standing demand for ``key``. The epoch is the ``X-Panel-Epoch`` header
-    unless the caller already took a positive integer from a bounded body. Nothing is
-    read from a camera. Raises :class:`CameraRefused` with the status to answer.
+    unless the caller already took a positive integer from a bounded body. ``offline``
+    also admits a camera that HA reports unavailable, for the wall. Nothing is read from a
+    camera. Raises :class:`CameraRefused` with the status to answer.
 
     Re-check :meth:`CameraGrant.valid` before opening and while serving. Method,
     body and stream limits stay the caller's to enforce.
@@ -186,7 +188,7 @@ def authorize_camera(
     elif type(epoch) is not int or epoch < 1:
         raise _Refused(403)
     try:
-        return views.grant(_session_for(request, gateway, epoch), epoch, key)
+        return views.grant(_session_for(request, gateway, epoch), epoch, key, offline=offline)
     except CameraViewError as err:
         raise _Refused(_STATUS.get(err.reason, 403)) from None
 

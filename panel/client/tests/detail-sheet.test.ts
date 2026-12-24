@@ -27,7 +27,7 @@ before(async () => {
       import { writable } from '/src/core/store.ts'
       export const detail = writable(null), route = writable({ kind: 'home', label: 'Home' }), view = writable(null)
       export const now = writable(${Date.UTC(2031, 0, 6, 17)}), themeOpen = writable(false), foreground = writable(true)
-      export const version = { fileLate() {}, again() {} }
+      export const version = { fileLate() {}, again() {} }, notice = writable(null)
       export const session = { state: writable({ epoch: 1, phase: 'live', available: true, stale: false, denied: false, model: {} }) }`,
     // The wait ends in the browser. Here the test says whether it has.
     transform: (code: string, id: string) => id.endsWith('/Detail.svelte')
@@ -54,6 +54,9 @@ function draw(coming: boolean, group: string, model: Model, { viewId = 'home', .
   assert.match(html, /data-testid="back"/, 'the way back is there from the first frame')
   return html
 }
+
+/** Without what Svelte adds to it. */
+const plain = (html: string) => html.replace(/<!--.*?-->| svelte-\w+/g, '')
 
 /** The names of the plain rows in it. */
 const rows = (...open: Parameters<typeof draw>): string[] => [...draw(...open).matchAll(/data-testid="detail-([^"]+)"/g)].map(([, name]) => name)
@@ -146,4 +149,50 @@ test('a room draws the line of each reading the gateway calls power, and asks fo
   assert.deepEqual([...body.matchAll(/data-past="([^"]+)"/g)].map(([, key]) => key), ['a'])
   const room = readFileSync(new URL('../src/views/Room.svelte', import.meta.url), 'utf8')
   assert.match(room, /\{#if entry\.past\}<History \{entry\} few \/>\{\/if\}/)
+})
+
+test('without a link an open sheet says so beside its title, and no door or lock is shown as if it still held', async () => {
+  const { notice } = await vite.ssrLoadModule('/src/shell/runtime.ts') as { notice: { set: (words: string | null) => void } }
+  const words = 'Reconnecting. Values may be out of date.'
+  const lamp = { a: raw('lights', 'light') }
+  assert.doesNotMatch(draw(false, 'lights', lamp), /banner|Reconnecting/)
+  notice.set(words)
+  assert.ok(plain(draw(false, 'lights', lamp)).includes(`<h1 class="grow ell">Made up</h1> <span class="banner warn" role="status">${words}</span>`), 'in the title line')
+  // The camera wall has no such line.
+  assert.match(plain(draw(false, 'cameras', { a: raw('cameras', 'camera', 'idle') })), /<\/button> <span class="banner warn" role="status">/)
+  notice.set(null)
+
+  const show = async (file: string, props: object) =>
+    plain(render((await vite.ssrLoadModule('/src/views/' + file)).default as Component<Record<string, unknown>>, { props: { now: Date.UTC(2031, 0, 6, 17), ...props } }).body)
+  const read = (model: Model, gone?: true) => { const view = readView('home', model, new WeakMap(), gone); stores.view.set(view); return view.entries }
+  const four = { ...Object.fromEntries(['a', 'b', 'c'].map(key => [key, raw('locks', 'lock', 'locked')])), d: raw('locks', 'lock', 'unlocked', { expectUnlocked: true }) }
+  const known = await show('AccessDetail.svelte', { group: 'locks', epoch: 1, entries: read(four) })
+  assert.match(known, />All OK</)
+  assert.match(known, /<p class="big">Locked</)
+  assert.doesNotMatch(known, /Last known|class="[^"]*\bgone/)
+  const old = await show('AccessDetail.svelte', { group: 'locks', epoch: 1, entries: read(four, true) })
+  assert.doesNotMatch(old, /All OK|>(?:Locked|Unlocked)</)
+  assert.match(old, /data-testid="access-summary"><span class="title" data-status="unknown">Last known</)
+  assert.equal(old.match(/<article class="[^"]* gone"/g)?.length, 4)
+  assert.equal(old.match(/<p class="big">Last known: (?:Locked|Unlocked)</g)?.length, 4)
+
+  const door = { a: raw('garage', 'cover', 'open', { attributes: { device_class: 'garage', current_position: 40, last_changed: '2031-01-06T16:00:00Z' } }) }
+  const doors = async (gone?: true) => show('AccessDetail.svelte', { group: 'garage', epoch: null, entries: read(door, gone) })
+  assert.match(await doors(), /for 1h 0m · 40% open/)
+  assert.doesNotMatch(await doors(true), /for 1h|40% open/, 'how long it has been so does not count on')
+  assert.match(await doors(true), />Last known: Open</)
+
+  // Every other place reads the same words: the sheet of one device, its tile in a room and a door contact.
+  for (const [file, kind, state, attributes, text] of [
+    ['DeviceDetail.svelte', 'cover', 'closed', { device_class: 'garage' }, 'Closed'], ['DeviceDetail.svelte', 'lock', 'locked', {}, 'Locked'],
+    ['DeviceTile.svelte', 'cover', 'closed', { device_class: 'garage' }, 'Closed'], ['DeviceTile.svelte', 'lock', 'locked', {}, 'Locked'],
+    ['FactCard.svelte', 'binary_sensor', 'off', { device_class: 'door' }, 'Closed'], ['RoomBank.svelte', 'cover', 'closed', { device_class: 'garage' }, 'Closed'],
+  ] as const) {
+    const [now, then] = [undefined, true as const].map(gone => read({ a: raw('doors', kind, state, { attributes }) }, gone)[0])
+    const [current, last] = await Promise.all([now, then].map(entry => show(file, { entry, section: { id: 'doors', label: 'Doors', group: 'doors', entries: [entry] } })))
+    assert.match(current, new RegExp(`>${text}\\b`), file)
+    assert.doesNotMatch(current, /class="[^"]*\bgone/, file)
+    assert.match(last, new RegExp(`>Last known: ${text}\\b`), file)
+    assert.match(last, /<\w+ [^>]*class="[^"]* gone"/, file)
+  }
 })

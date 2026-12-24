@@ -3,44 +3,59 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
-from panel_gateway.wall_codec import FPS, WallEncoder, decode
+from panel_gateway.wall_codec import FPS, TileDecoder, WallEncoder
 
 # Do not run codec operations on the gateway event loop. Run at most one decode
 # and one encode, even across a quick disconnect and reopen. A cancelled worker
-# can finish its current in-memory clip, but never fetches the next one.
+# can finish its current piece, but never fetches the next one.
 _DECODE = ThreadPoolExecutor(max_workers=1, thread_name_prefix="wall-decode")
 _ENCODE = ThreadPoolExecutor(max_workers=1, thread_name_prefix="wall-encode")
 _FIRST_FRAME = 35.0
 _HOLD = 2.0
+# How long before it is due a piece may arrive. It grows with a late piece, so that the next
+# late one is not seen, and a camera that has fallen further behind jumps to its newest one.
+_SPARE = 1.0
 _SILENT = 5.0  # no picture from any camera for this long ends the wall
 _COUNT = 9
 # A wall stays open for as long as somebody leaves it on, so a camera that drops out
 # (its stream restarts, the recorder is updated) has to come back without a new wall.
-_RETRY = (5.0, 10.0, 20.0, 40.0, 60.0)
+_RETRY = (5.0, 10.0, 20.0, 30.0)
+_LOOK = 1.0  # how often a tile compares itself with what Home Assistant reports of its camera
 _STEADY = 60.0  # a feed that ran this long starts over with the shortest wait
 _BEHIND = 15  # chunks, about a second each, that one display may lag before it is dropped
 
 
 @dataclass(slots=True)
 class _Tile:
-    frames: list[bytes] | None = None
-    start: float = 0
+    """One camera's next pictures, each with its time on the camera's clock."""
+
+    frames: deque[tuple[float, bytes]] = field(default_factory=deque)
+    shift: float = 0  # from the camera's clock to ours
     tried: bool = False  # one attempt has ended
 
+    def add(self, frames: list[tuple[float, bytes]], now: float, *, fresh: bool) -> None:
+        """Pictures play at their own speed: the first of a piece follows the last of the one before."""
+        if not frames:
+            return
+        if fresh:
+            self.frames.clear()
+        if fresh or not 0 <= frames[0][0] + self.shift - now <= _SPARE:
+            self.shift = now - frames[0][0]
+        self.frames.extend(frames)
+
     def sample(self, now: float) -> bytes | None:
-        if not self.frames:
-            return None
-        # The HA reader delivers complete segments in bursts. Play each at
-        # native speed, briefly hold the last sample, then mark a lost signal.
-        index = max(0, int((now - self.start) * FPS))
-        if index >= len(self.frames) + FPS * _HOLD:
-            self.frames = None
-            return None
-        return self.frames[min(index, len(self.frames) - 1)]
+        now -= self.shift
+        while len(self.frames) > 1 and self.frames[1][0] <= now:
+            self.frames.popleft()
+        # Briefly hold the last picture, then mark a lost signal.
+        if len(self.frames) == 1 and now >= self.frames[0][0] + 1 / FPS + _HOLD:
+            self.frames.clear()
+        return self.frames[0][1] if self.frames else None
 
 
 @dataclass(slots=True, eq=False)
@@ -76,9 +91,26 @@ class _Show:
 class CameraWall:
     """Only the HTTP layer supplies identities, in the exact order of the Home grid."""
 
-    def __init__(self, source: Callable[[str], AsyncIterator[bytes]]) -> None:
+    def __init__(self, source: Callable[[str], AsyncIterator[bytes]], online: Callable[[str], bool] = lambda _: True) -> None:
         self._source = source
+        self._online = online
         self._show: _Show | None = None
+
+    async def _tend(self, entity: str, tile: _Tile, ready: asyncio.Event) -> None:
+        """Read a camera only while it is reported. One that is back starts at once, without the wait of a retry."""
+        while True:
+            while not self._online(entity):
+                tile.tried = True
+                ready.set()
+                await asyncio.sleep(_LOOK)
+            reader = asyncio.create_task(self._read(entity, tile, ready))
+            try:
+                while self._online(entity):
+                    await asyncio.sleep(_LOOK)
+            finally:
+                reader.cancel()
+                await asyncio.wait({reader})
+            tile.frames.clear()
 
     async def _read(self, entity: str, tile: _Tile, ready: asyncio.Event) -> None:
         loop = asyncio.get_running_loop()
@@ -89,13 +121,13 @@ class CameraWall:
             try:
                 stream = self._source(entity)
                 await anext(stream)  # codec header, validated upstream
-                init = await anext(stream)
-                async for segment in stream:
-                    frames = await loop.run_in_executor(_DECODE, decode, init, segment)
-                    tile.frames = frames
-                    tile.start = loop.time()
+                decoder, fresh = TileDecoder(await anext(stream)), True
+                async for piece in stream:
+                    frames = await loop.run_in_executor(_DECODE, decoder.decode, piece)
+                    tile.add(frames, loop.time(), fresh=fresh)
+                    fresh = False
                     ready.set()
-                    del frames, segment
+                    del frames, piece
             except Exception:  # noqa: BLE001, S110 - never expose a source error through the stream
                 pass
             finally:
@@ -139,7 +171,7 @@ class CameraWall:
         loop = asyncio.get_running_loop()
         ready = asyncio.Event()
         tiles = [_Tile() for _ in show.entities]
-        tasks = [asyncio.create_task(self._read(entity, tile, ready))
+        tasks = [asyncio.create_task(self._tend(entity, tile, ready))
                  for entity, tile in zip(show.entities, tiles, strict=True)]
         encoder: WallEncoder | None = None
         try:

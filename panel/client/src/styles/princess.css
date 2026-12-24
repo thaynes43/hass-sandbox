@@ -106,13 +106,15 @@
 }
 
 /* A pastel rainbow between two clouds, in the middle of the calendar's heading, between its title and its
- * count, where nothing is written. (The schedule hides its heading once its days arrive.) */
-[data-palette='princess'] .home .group[data-slot='home.calendar'] {
+ * count, where nothing is written. (The schedule hides its heading once its days arrive.) A half-width place
+ * has no such room: its title fills the heading, so the calendar draws nothing there. */
+[data-palette='princess'] .home .place:not([data-fit='half']) > .group[data-slot='home.calendar'] {
   --charm: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 3 64 36'><g fill='none' stroke-width='4.2'><path d='M6 34a26 26 0 0 1 52 0' stroke='%23ff8fbf'/><path d='M10 34a22 22 0 0 1 44 0' stroke='%23ffb27a'/><path d='M14 34a18 18 0 0 1 36 0' stroke='%23ffd84a'/><path d='M18 34a14 14 0 0 1 28 0' stroke='%237fdca8'/><path d='M22 34a10 10 0 0 1 20 0' stroke='%239aa8ff'/></g><g fill='white' stroke='%23e9c3da' stroke-width='.8'><path d='M3 38.5a4.5 4.5 0 0 1 3.4-8.2 6.2 6.2 0 0 1 12.1-.3 4.4 4.4 0 0 1 2.9 8.5z'/><path d='M41 38.5a4 4 0 0 1 3.4-7.3 5.4 5.4 0 0 1 10.4.3 4 4 0 0 1 2.6 7z'/></g></svg>") center top var(--pad) / auto var(--badge) no-repeat;
 }
 
-/* Three gold sparkles in the movies heading, between its title and its arrow. */
-[data-palette='princess'] .home .group[data-slot='home.movies'] {
+/* Three gold sparkles in the movies heading, between its title and its arrow. A half-width or short place
+ * writes a film's title there instead, of any length, so the sparkles stay away from those. */
+[data-palette='princess'] .home .place:not([data-fit='half'], [data-fit='compact']) > .group[data-slot='home.movies'] {
   --charm: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 24'><path fill='%23f2b736' d='M9 3Q9 11 17 11Q9 11 9 19Q9 11 1 11Q9 11 9 3zM20 2Q20 6 24 6Q20 6 20 10Q20 6 16 6Q20 6 20 2zM20 15Q20 18 23 18Q20 18 20 21Q20 18 17 18Q20 18 20 15z'/></svg>") right calc(var(--pad) + var(--badge) * 1.5) top var(--pad) / auto var(--badge) no-repeat;
 }
 
@@ -132,9 +134,10 @@
 /* Every warning keeps its daylight gold and dark words at bedtime too: a gold plate, never olive. That covers a
  * ringing timer in its sheet, the Schedule's clock, the key of an unlocked or open door, and the amber tiles of the Health sheet
  * (a missing heartbeat, a check whose dependency faults, a warning or degraded state). Without specificity,
- * so a warning that mixes or sets its own fill (a lock's card, a Health tile) keeps it, in the daylight colors. */
+ * so a warning that mixes or sets its own fill (a lock's card, a Health tile) keeps it, in the daylight colors.
+ * A reading from before the link went warns of nothing (app.css), so it has no plate. */
 [data-palette='princess'] :where(.warn, .rotation-note, .slot[data-status='ringing'], button.current:not([data-op='close_door'], [data-op='lock']),
-  .board[data-state] :is(.pulse:is([data-rank='missing'], [data-rank='none']), .check[data-rank='fault'], .status:is([data-status='warning'], [data-status='degraded']))) {
+  .board[data-state] :is(.pulse:is([data-rank='missing'], [data-rank='none']), .check[data-rank='fault'], .status:is([data-status='warning'], [data-status='degraded']))):not(:where(.lapsed :not(.banner), .gone, .gone *)) {
   color-scheme: light;
   background: #ffd36b;
   color: var(--ink);

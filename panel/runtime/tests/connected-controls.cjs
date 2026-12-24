@@ -10,6 +10,7 @@ const { chromium } = require('playwright')
 const { chime, flickCloses, flickKeeps, homeCards, musicRoot, speaker } = require('./home-card-controls.cjs')
 const { tapsInRoom, tapsOnHome } = require('./double-tap.cjs')
 const { garageStop } = require('./garage-stop.cjs')
+const { linkLost, telling } = require('./link-lost.cjs')
 const { lockRetry } = require('./lock-retry.cjs')
 const { movingClock } = require('./page-clock.cjs')
 const { speakerRoom } = require('./speaker-room.cjs')
@@ -948,7 +949,10 @@ const keys = card => async (browser, { origin, controls: { wallAgent, garage, en
   const wall = await display(browser, origin, wallAgent, false, true)
   try {
     const lock = entries.find(entry => entry.group === 'locks')
-    if (!card) await lockRetry(wall, lock, send)
+    if (!card) {
+      await linksLost(wall, garage, lock, send)
+      await lockRetry(wall, lock, send)
+    }
     const taps = await garageStop(wall, garage, lock, send, { card, all: process.argv[3] === 'all' })
     assert.deepEqual(wall.observed.diagnostics().errors, [])
     console.log(`Door keys ${card ? 'on the garage card' : 'in the room, and the lock\'s'}: one Stop per confirmation on a door that reports every 0.5 s, at both sizes; every other question closes as before; ${taps} hammered taps through an arrival start nothing.`)
@@ -962,6 +966,85 @@ const keys = card => async (browser, { origin, controls: { wallAgent, garage, en
     console.error('Door keys at the failure:', JSON.stringify({ page, ...wall.observed.diagnostics() }).slice(0, 12_000))
     throw error
   } finally { await wall.context.close() }
+}
+
+/**
+ * The way to the gateway stands still right after Confirm on the garage card. The command then lies on that way and
+ * arrives late. How old it is, each end reads on its own clock, so this scene waits in real time.
+ * `stall 8,11,14` runs it for as many seconds, one after the other.
+ */
+async function stalled(browser, { origin, controls: { wallAgent, garage } }, send, proc) {
+  const wall = await display(browser, origin, wallAgent), told = []
+  const sheet = wall.id('detail-' + garage.key), key = op => sheet.locator(`button[data-op="${op}"]:enabled`)
+  const lost = sheet.getByRole('status').filter({ hasText: 'Close · Connection lost' })
+  const commands = () => wall.observed.messages('sent', 'command').length
+  const calls = async () => (await send('controls stats')).controlCalls
+  try {
+    await wall.id('group-garage').tap()
+    for (const seconds of (process.argv[2] === 'stall' && process.argv[3] || '11').split(',').map(Number)) {
+      await send('controls door open 100')
+      await key('close_door').waitFor()
+      await delay(1600) // the keys take no press for a moment after a report has changed them
+      const { epoch } = wall.observed.current(), [asked, reached] = [commands(), await calls()]
+      await key('close_door').tap()
+      await sheet.getByTestId('entry-confirm').waitFor()
+      await delay(600)
+      let moved
+      proc.kill('SIGSTOP')
+      try {
+        await sheet.getByTestId('entry-confirm').tap()
+        await delay(seconds * 1000)
+        assert.equal(commands(), asked + 1, 'the command has left the display')
+        moved = send('controls door opening 70') // what the door does by the time the gateway goes on
+      } finally { proc.kill('SIGCONT') }
+      await moved
+      await key('stop_door').waitFor()
+      const from = performance.now()
+      for (; await lost.count(); await delay(100)) {
+        told[seconds] = Math.round(performance.now() - from)
+        assert.ok(await sheet.getByText('Opening', { exact: true }).isVisible(), 'the fresh state stands beside the words')
+        assert.ok(told[seconds] < 8000, 'the words go again')
+      }
+      assert.ok(told[seconds] >= 4000, `after ${seconds} s the words stood for ${told[seconds]} ms on the new link`)
+      assert.ok(wall.observed.current().epoch > epoch)
+      assert.deepEqual([commands(), await calls()], [asked + 1, reached], 'nothing reaches the door, and nothing is sent again')
+    }
+    assert.deepEqual(wall.observed.diagnostics().errors, [])
+    console.log('Stalled right after Confirm: the garage sheet stays, nothing reaches the door, and "Connection lost" stands beside its fresh state for '
+      + Object.entries(told).map(([seconds, ms]) => `${ms} ms after ${seconds} s`).join(', ') + '.')
+  } catch (error) {
+    console.error('Stalled:', JSON.stringify({ told, text: await sheet.innerText({ timeout: 500 }).catch(String), ...wall.observed.diagnostics() }).slice(0, 8000))
+    throw error
+  } finally { await wall.context.close() }
+}
+
+/** Everything that shows a door or a lock: the two sheets on Home, a room, and the sheet of its door. */
+async function linksLost(wall, garage, lock, send) {
+  const door = { from: 'Closed', to: 'Open', move: () => send('controls door open 100'), back: () => send('controls door closed 0') }
+  const sheet = wall.id('detail'), room = wall.id('panel-room')
+  const settled = () => sheet.evaluate(node => Promise.allSettled(node.getAnimations().map(each => each.finished)))
+  await wall.id('group-locks').tap()
+  await wall.id('access-detail').waitFor()
+  await settled()
+  const shown = await telling(sheet)
+  assert.ok(shown.includes('ok'), 'a locked door is told by its color while the link is there, not by ' + shown)
+  await linkLost(wall, sheet, {
+    name: 'the locks', from: 'Locked', to: 'Unlocked', move: () => send('controls lock unlocked'), back: () => send('controls lock locked'),
+  }, send)
+  await closeDetail(wall)
+  await wall.id('group-garage').tap()
+  await settled()
+  await linkLost(wall, sheet, { name: 'the garage', ...door }, send)
+  await closeDetail(wall)
+  await wall.visit(garage.room)
+  await linkLost(wall, room, { name: 'a room with a door', ...door }, send)
+  await wall.id('entry-' + garage.roomKey).tap()
+  await settled()
+  // This synthetic room has no order of its own, so a device without grants gets a plain card.
+  await linkLost(wall, sheet, { name: 'the door of a room', ...door, moves: true }, send)
+  await closeDetail(wall)
+  await wall.visit('home')
+  console.log('Lost link: a door or a lock that moves meanwhile is "Last known" from the cut to the first new reading, in the sheets of the locks, the garage and one door, and in its room.')
 }
 
 /** The kitchen display sounds a ring from the start, at whatever address its tracker names. */
@@ -1006,7 +1089,7 @@ async function serve(part, env = {}) {
     const fixture = await read(30_000) // a busy machine takes a while to start Python
     assert.ok(fixture.origin.startsWith('https://127.0.0.1:'))
     browser = await chromium.launch({ args: ['--disable-background-networking', '--mute-audio'] })
-    await part(browser, fixture, send)
+    await part(browser, fixture, send, proc)
     completed = true
   } finally {
     await browser?.close()
@@ -1028,16 +1111,16 @@ const beside = (parts, env) => () => Promise.allSettled(parts.map(part => serve(
 
 /** What CI runs, one step each. The checks of a part mostly wait, so they run side by side. */
 const PARTS = {
-  rooms: beside([check, keys(true), keys(false)]),
+  rooms: beside([check, keys(true), keys(false), stalled]),
   home: beside([home]),
   // The gateway names a chime, and a speaker in its room, only with the Home card actions, which `rooms` and `home` leave off.
   cards: () => serve(cards, { PANEL_CARD_ACTIONS: '1' }),
   taps: beside(['room', 'home'].flatMap(where => [[1280, 720], [1920, 1080]].map(([width, height]) => taps({ width, height }, where))), { PANEL_CARD_ACTIONS: '1' }),
 }
 
-/** Without a name: all of CI's parts in turn. `door` runs the keys of `rooms` alone. */
+/** Without a name: all of CI's parts in turn. `door` runs the keys of `rooms` alone, and `stall` its commands that come late. */
 async function run() {
-  const { [process.argv[2]]: named } = { ...PARTS, door: beside([keys(true), keys(false)]) }
+  const { [process.argv[2]]: named } = { ...PARTS, door: beside([keys(true), keys(false)]), stall: () => serve(stalled) }
   assert.ok(named || !process.argv[2], 'no part ' + process.argv[2])
   for (const part of named ? [named] : Object.values(PARTS)) await part()
 }

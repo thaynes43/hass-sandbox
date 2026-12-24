@@ -533,5 +533,5 @@ test('the detail sends nothing itself, leaves shared actions to a live epoch, an
   assert.match(source, /\{#if import\.meta\.env\.VITE_PANEL_CONTROLS === '1' && controlled && \$keys\}[\s\S]{0,120}<NoticeActions/)
   assert.equal(source.match(/<NoticeActions/g)?.length, 1)
   assert.match(source, /\{:else if sheet\.paused\}[\s\S]{0,120}Rotation paused/)
-  assert.match(source, /data-testid="notice-hold" onclick=\{\(\) => place\(entry\.key, holdPin\(sheet\)\)\}/)
+  assert.match(source, /data-testid="notice-hold" onclick=\{\(\) => follow\(entry\.key, holdPin\(sheet\)\)\}/)
 })
