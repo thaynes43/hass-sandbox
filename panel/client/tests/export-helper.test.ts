@@ -38,12 +38,12 @@ const made: Record<string, string> = {
   '/made/two.js': `import { count } from '/made/one.js'\nexport default () => 'two ' + count`,
 }
 
-async function built(plugins: Plugin[]): Promise<{ files: Map<string, string>; answers: unknown }> {
+async function built(plugins: Plugin[], sourcemap = false): Promise<{ files: Map<string, string>; answers: unknown }> {
   const folder = mkdtempSync(join(tmpdir(), 'export-helper-'))
   await build({
     root: folder, configFile: false, logLevel: 'silent',
     build: {
-      outDir: join(folder, 'dist'), target: 'chrome134', minify: 'terser', modulePreload: false, manifest: 'manifest.json',
+      outDir: join(folder, 'dist'), target: 'chrome134', minify: 'terser', sourcemap, modulePreload: false, manifest: 'manifest.json',
       rolldownOptions: { input: '/made/main.js', output: {
         entryFileNames: '[name].mjs', chunkFileNames: '[name]-[hash].mjs', codeSplitting: { groups: [{ name: 'views', test: /(one|two)\.js$/ }, { name: 'others', test: /(three|four)\.js$/ }] },
       } },
@@ -70,4 +70,10 @@ test('the file of the helper stays while another file uses it in a way of its ow
   const plain = await built([]), panel = await built([other, withoutExportHelper()])
   assert.deepEqual(panel.answers, plain.answers)
   assert.deepEqual([...panel.files.keys()].sort(), [...plain.files.keys()].sort())
+})
+
+test('a build with source maps stays as it is', async () => {
+  const plain = await built([], true), panel = await built([withoutExportHelper()], true)
+  assert.ok([...plain.files.keys()].some((name) => name.endsWith('.map')))
+  assert.deepEqual(panel.files, plain.files)
 })

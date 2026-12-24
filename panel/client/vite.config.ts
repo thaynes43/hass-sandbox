@@ -299,7 +299,8 @@ export function withoutExportHelper(): Plugin {
     name: 'panel-without-export-helper',
     apply: 'build',
     enforce: 'post',
-    renderChunk: (code) => ownExports(code),
+    // It gives no map of what it changes, so a build with source maps keeps the helper.
+    renderChunk: (code, _chunk, { sourcemap }) => sourcemap ? null : ownExports(code),
     generateBundle(_options, bundle) {
       const files = Object.values(bundle).filter((file) => file.type === 'chunk')
       const helper = files.find(({ name }) => name === 'rolldown-runtime')
