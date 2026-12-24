@@ -62,13 +62,30 @@ async function tapsTwice({ page }, sheet, sent) {
   const line = sheet.locator('section > [aria-expanded]')
   const says = open => sheet.locator(`section > [aria-expanded="${open}"]`).waitFor()
   const later = since => page.waitForFunction(since => Date.now() - since > 400, since)
+  /** Opens the list, or closes it, and lets the time pass in which a second tap at that place counts for nothing. */
+  const toggled = async open => {
+    await line.tap()
+    await says(open)
+    await later(Date.now())
+  }
+  // Where on the line one of the keys will stand. Between two of them there is nothing to press.
+  await line.scrollIntoViewIfNeeded()
+  const old = await line.boundingBox()
+  await toggled(true)
+  const down = await line.evaluate((line, { x, y, width, height }) => {
+    for (let down = 4; down < height - 4; down += 4) {
+      const key = document.elementFromPoint(x + width * .3, y + down)?.closest('button')
+      if (key && key !== line) return down
+    }
+  }, old)
+  const moved = down !== undefined
+  await toggled(false)
   const cdp = await page.context().newCDPSession(page)
-  let moved
   try {
     for (const gap of [80, 200, 300, 520]) {
       await line.scrollIntoViewIfNeeded()
       const box = await line.boundingBox()
-      const x = box.x + box.width * .3, y = box.y + box.height / 2 // not between two columns
+      const x = box.x + box.width * .3, y = box.y + (down ?? box.height / 2)
       const tap = async at => {
         for (const type of ['touchStart', 'touchEnd']) {
           await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }], timestamp: at / 1000 })
@@ -85,18 +102,15 @@ async function tapsTwice({ page }, sheet, sent) {
         const key = document.elementFromPoint(x, y).closest('button')
         return key === line ? 'the line' : key?.dataset.testid
       }, [x, y])
+      assert.equal(under !== 'the line', moved, `${under} is under the finger`)
       assert.ok(under, 'there is a key under the finger')
-      moved = under !== 'the line'
       await tap(second)
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
       const open = gap < 350 || moved
       await says(open)
       assert.equal(sent() - before, gap < 350 || !moved ? 0 : 1, `two taps ${gap} ms apart, over ${under}`)
-      if (!open) continue
       await later(Date.now())
-      await line.tap()
-      await says(false)
-      await later(Date.now())
+      if (open) await toggled(false)
     }
   } finally {
     await cdp.detach()
