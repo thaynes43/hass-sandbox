@@ -1,49 +1,128 @@
+/* Christmas's dress: the light string with a gold star where it starts, snow resting on the cranberry cards
+ * and a faint fall of snow in them, a fir dock, a warm glow under the lights, and the small colors that need
+ * not be right in the first frame. It loads with the theme picker (views/Theme.svelte), and at startup when
+ * Christmas is saved (App.svelte), so Home carries none of it. Original art, drawn with gradients alone. */
+
 [data-palette='christmas'] {
-  --canvas: light-dark(#e5ebdd, #041c19);
-  --surface: light-dark(#fffcf3, #0e362e);
-  --high: light-dark(#dce9df, #21493e);
-  --ink: light-dark(#12382e, #fff9eb);
-  --muted: light-dark(#435949, #c4d9ca);
-  --line: light-dark(#c3c9b1, #527264);
-  --primary: light-dark(#952037, #ffdb8d);
-  --on-primary: light-dark(#ffffff, #39230a);
-  --selected: light-dark(#ffd8db, #881c37);
-  --on-selected: light-dark(#68162e, #fff4df);
-  /* Its own red: the shared one is too near to its selected color. */
-  --error: light-dark(#ffdad0, #812817);
-  --on-error: light-dark(#751709, #ffe6d9);
-  --card: 16px;
-  --control: 14px;
+  /* Cues: cranberry plans, gold kitchen, frost media; pine, gold and holly calendars; a gold sun, snow-white
+   * clouds and frost rain and snow; a scale from frost to cranberry; a brass rim. */
+  --cue-plans: light-dark(#952037, #ffa5b3);
+  --cue-kitchen: light-dark(#8c5c00, #f5cd6a);
+  --cue-media: light-dark(#2b5d86, #a9d1f0);
+  --cal-family: light-dark(#1f6a46, #7fd19b);
+  --cal-holiday: light-dark(#8a5d00, #f2c45a);
+  --cal-tub: light-dark(#9b1f38, #ff9fb0);
+  --sky-cloud: light-dark(#5b6b63, #edf1f3);
+  --sky-sun: light-dark(#9a6400, #ffd25e);
+  --sky-rain: light-dark(#2e6a9a, #a9d3f2);
+  --t10: #c9def0;
+  --t32: #7db4dc;
+  --t52: #79c2b2;
+  --t70: #e9c45e;
+  --t85: #e08e45;
+  --t100: #b8344f;
+  --rim: light-dark(#a8803f66, #e7c47a4d);
+  --shade: light-dark(#3b2a1424, #00000099);
+  --scrim: #021512a8;
 }
 
 [data-palette='christmas'] body,
 .swatch[data-palette='christmas'] {
-  background-image: radial-gradient(ellipse at top right, var(--selected), transparent 47%),
-    radial-gradient(ellipse at bottom left, var(--high), transparent 52%);
+  background-image: radial-gradient(ellipse 75% 30% at 50% 0, light-dark(#fff6df, #3d2d0c70), transparent);
 }
 
+/* A warning badge keeps its amber ink (glance.css), which loads before this file. */
 [data-palette='christmas'] .clock,
 [data-palette='christmas'] .rail a:not([aria-current]) span:first-child,
-[data-palette='christmas'] .home .group:not(.tint, .warn, .fail) .badge {
+[data-palette='christmas'] .home .group:not(.tint, .warn, .fail) .badge:not(.warn) {
   color: var(--primary);
 }
 
-[data-palette='christmas'] .home .group {
-  box-shadow: inset 0 0 0 1px light-dark(#905c223d, #ffdc934d);
+/* Snow rests on the cranberry cards' top edge, frosted where it ends, over a faint fall of snow. It stays
+ * within the card's own top padding, clear of every word and key. */
+[data-palette='christmas'] .home .place > .group:is([data-slot='home.weather'], [data-slot='home.movies'], [data-slot='home.health']) {
+  --snow: #fffaf2;
+  --frost: #dde4ec;
+  background-image:
+    radial-gradient(30px 9px at 50% 0, var(--snow) 90%, #fffaf200),
+    radial-gradient(19px 7.5px at 50% 0, var(--snow) 90%, #fffaf200),
+    radial-gradient(11px 6px at 50% 0, var(--snow) 90%, #fffaf200),
+    linear-gradient(var(--snow) 3px, #fffaf200 4px),
+    radial-gradient(31px 10.5px at 50% 0, var(--frost) 72%, #dde4ec00),
+    radial-gradient(20px 9px at 50% 0, var(--frost) 72%, #dde4ec00),
+    radial-gradient(12px 7.5px at 50% 0, var(--frost) 72%, #dde4ec00),
+    radial-gradient(circle at 23% 31%, #ffffff24 1.5px, #fff0 2.2px),
+    radial-gradient(circle at 71% 64%, #ffffff1a 1px, #fff0 1.6px),
+    radial-gradient(circle at 48% 12%, #ffffff17 2.1px, #fff0 2.9px);
+  background-position: 0 0, 23px 0, 9px 0, 0 0, 0 0, 23px 0, 9px 0, 0 0, 0 0, 0 0;
+  background-size: 67px 11px, 41px 9px, 29px 8px, 100% 4px, 67px 11px, 41px 9px, 29px 8px, 131px 97px, 89px 113px, 173px 151px;
+  background-repeat: repeat-x, repeat-x, repeat-x, no-repeat, repeat-x, repeat-x, repeat-x, repeat, repeat, repeat;
 }
 
-[data-palette='christmas'] .home .group:not(.tint, .warn, .fail) {
-  background-image: linear-gradient(135deg, var(--high), transparent 75%);
+/* The timers card keeps the snow of the other plain cards. */
+[data-palette='christmas'] .home .group[data-slot='home.timers'] { background: var(--surface); }
+
+/* A fault on the red is a snow-white plate, and its card is ringed in snow. */
+[data-palette='christmas'] .home .group .checkers [data-state='critical'] {
+  border-radius: 0.35em;
+  background: var(--critical);
+  color: var(--surface);
+  /* Wider, never taller: where the checkers wrap, the next line keeps its words. */
+  box-shadow: 0.2em 0 0 var(--critical), -0.2em 0 0 var(--critical);
+}
+[data-palette='christmas'] .home .group .checkers [data-state='critical'] [role='img'] { background: var(--surface); color: var(--critical); }
+[data-palette='christmas'] .home .place > .group:has(> .checkers [data-state='critical']):not([data-arr]) {
+  box-shadow: inset 0 0 0 3px var(--surface), inset 0 0 0 6px var(--critical);
 }
 
-[data-palette='christmas'] .home .group:is([data-slot='home.weather'], [data-slot='home.timers'], [data-slot='home.movies']) {
-  background-image: linear-gradient(120deg, var(--selected), color-mix(in srgb, var(--selected) 48%, var(--surface)));
+/* The dock is fir with brass edges, and its icons are gold. */
+[data-palette='christmas'] .rail a:not([aria-current]) {
+  color-scheme: dark;
+  background: #1d4a38;
+  border-color: light-dark(#b08a46, #c9a45c99);
+  color: var(--ink);
 }
 
+/* A lit light's bulb glows in a gold disc. */
+[data-palette='christmas'] .device-tile.warm.active .symbol {
+  background: radial-gradient(circle closest-side, #fff0bf, #f6c445 62%, #e7a92f);
+  color: #3a2400;
+}
 
-[data-palette='christmas'] .rail a { --tint: #49bd86; }
-[data-palette='christmas'] .rail a:nth-child(3n+2) { --tint: #ffc364; }
-[data-palette='christmas'] .rail a:nth-child(3n) { --tint: #eb3253; }
+/* A light that is on fills its share of the tile with warm amber in the dark, and keeps the pale gold of
+ * day in light. One flat color in each mode, so the words on it keep their contrast. */
+[data-palette='christmas'] .device-tile.warm .level > span { background: light-dark(#fcedca, #7a4f16); opacity: 1; }
+/* A shade's or fan's share is cranberry blush by day and fir by night, never the khaki of gold on charcoal. */
+[data-palette='christmas'] .device-tile:not(.warm) .level > span { background: light-dark(#ead0d0, #2f5243); opacity: 1; }
+
+/* A healthy check in the Health sheet is fir on a light fir disc, as on Home. */
+[data-palette='christmas'] .check[data-rank='ok'] .tick { background: light-dark(#cde5d4, #26402f); }
+
+/* Rooms open under a fir head, as the dock tile they come from; sheets under a cranberry one. Snow-white words,
+ * gold accents. The band is the row itself, edge to edge with the tiles, and its chips are its pill ends. The
+ * calendar keeps its own toolbar, whose chips carry its filters' state. */
+[data-palette='christmas'] .room .roomhead {
+  color-scheme: dark;
+  background: #1d4a38;
+  color: var(--ink);
+  border-radius: var(--pill);
+}
+[data-palette='christmas'] .detail:not(.theme, .cctv, :has(> .browser > .tools)) > .line {
+  color-scheme: dark;
+  background: #7a1a2d;
+  color: var(--ink);
+  border-radius: var(--pill);
+}
+[data-palette='christmas'] .room .roomhead .chip {
+  color-scheme: dark;
+  background: #2c5f49;
+  color: var(--ink);
+}
+[data-palette='christmas'] .detail:not(.theme, .cctv, :has(> .browser > .tools)) > .line .chip {
+  color-scheme: dark;
+  background: #95354c;
+  color: var(--ink);
+}
 
 /* The empty header spacer disappears when a banner or Arrange takes its place. */
 [data-palette='christmas'] header > span.grow {
@@ -51,12 +130,15 @@
   --ruby: #ffdfac, #ff2842 85%, #fa143a66 100%, transparent 320%;
   height: 44px;
   background-image:
+    radial-gradient(circle 4.5px at 10px 13px, #fffbe6, #ffd76e 45%, #ffc84400),
+    radial-gradient(1.8px 12px at 10px 13px, #fff6cf, #ffcd5c 40%, #ffcd5c00),
+    radial-gradient(10px 1.8px at 10px 13px, #fff6cf, #ffcd5c 40%, #ffcd5c00),
     radial-gradient(5px 7px at 10% 12px, var(--gold)),
     radial-gradient(5px 7px at 30% 20px, var(--ruby)),
     radial-gradient(5px 7px at 50% 22px, #ecffd5, #36dd91 85%, #2ee99466 100%, transparent 320%),
     radial-gradient(5px 7px at 70% 20px, var(--gold)),
     radial-gradient(5px 7px at 90% 12px, var(--ruby)),
     radial-gradient(78% 70px at 50% -54px, transparent 97%, #bc9253 98% 99%, transparent);
-  background-size: 220px 100%;
-  background-repeat: round no-repeat;
+  background-size: 30px 30px, 30px 30px, 30px 30px, 220px 100%, 220px 100%, 220px 100%, 220px 100%, 220px 100%, 220px 100%;
+  background-repeat: no-repeat, no-repeat, no-repeat, round no-repeat, round no-repeat, round no-repeat, round no-repeat, round no-repeat, round no-repeat;
 }

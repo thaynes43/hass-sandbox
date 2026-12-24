@@ -31,6 +31,6 @@ main { --inset: clamp(16px, 4vw, 80px); --sheet-edge: clamp(20px, 3vh, 36px); }
 }
 @media (max-width: 900px) {
   main { --inset: 16px; }
-  .roomhead, .detail > .line { flex-wrap: wrap; }
-  .roomhead h1, .detail h1 { min-width: 0; }
+  .detail > .line { flex-wrap: wrap; }
+  .detail h1 { min-width: 0; }
 }

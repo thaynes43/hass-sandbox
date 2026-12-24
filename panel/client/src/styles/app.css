@@ -11,6 +11,13 @@
  * browser, which follows the system setting and its changes by itself. With
  * neither attribute the root is Noctis Dark, the default. Both attributes also
  * work on an element inside the page: the theme picker's swatches use that.
+ *
+ * Every palette's colors are here, so a saved palette is right in the first frame
+ * and its swatch is right before it is chosen. What a palette adds beyond its
+ * colors is its dress (glass.css, christmas.css, princess.css): it loads with the theme picker,
+ * and at startup when that palette is saved (core/theme.ts `dressed`). A dress only
+ * decorates: it moves nothing, and without it the page is the same palette in flat
+ * colors.
  */
 :root {
   color-scheme: dark;
@@ -29,15 +36,56 @@
   /* The one corner of every Home card, room tile and sheet. The cap keeps the
    * shortest card a rectangle: a larger corner would turn it into a pill. */
   --radius: min(var(--card) + 4px, 24px);
-  /* These mean the same in every palette, whose own accent may be red or green. Amber: look at it. Red: a fault. */
+  /*
+   * Roles that carry a meaning. Every palette inherits these and sets the ones it needs,
+   * so a state means the same everywhere while its colors belong to the palette.
+   * Signs (a mark, an icon, a ring, a colored word) keep 3:1 on the surface. Each state also
+   * has its own shape: a tick, "!", "–", "×" or "?", and a ring for a fault.
+   */
+  --ok: light-dark(#006959, #80dfc9);
+  --caution: light-dark(#b86200, #ffca83);
+  --critical: light-dark(#a93726, #ff5468);
+  --unknown: light-dark(#8a8f95, #7f868f);
+  /* Fills: a whole card or chip in that state, with its own ink. Amber: look at it. Red: a fault. */
   --attention: light-dark(#ffdc9c, #75500f);
   --on-attention: light-dark(#573300, #ffe7bd);
   --error: light-dark(#ffdad6, #7a2d35);
   --on-error: light-dark(#861c19, #ffdcdb);
+  --moving: light-dark(#c2dcff, #245892);
+  /* Readings: heating and cooling, a light that is on and its level. */
   --warm: light-dark(#a1401f, #ffb08f);
   --cool: light-dark(#0b57a8, #9cc8ff);
-  --moving: light-dark(#c2dcff, #245892);
-  --good: light-dark(#006959, #80dfc9);
+  --lit: light-dark(#875005, #ffd08a);
+  --glow: light-dark(#ffbd43, #ffab40);
+  /* A ringing timer, the loudest thing on the page. */
+  --alarm: #c2410c;
+  --alarm-deep: #9a3412;
+  --on-alarm: #ffffff;
+  --alarm-edge: #fcd34d;
+  /* One small cue per family of cards, on its icon. */
+  --cue-house: var(--ok);
+  --cue-plans: light-dark(#674196, #c9afff);
+  --cue-kitchen: light-dark(#8d4f0b, #ffca83);
+  --cue-media: light-dark(#a52953, #ffabc1);
+  /* Each calendar's own color: the family's, the holidays' and the hot tub's. */
+  --cal-family: light-dark(#00657d, #00d1ff);
+  --cal-holiday: light-dark(#785300, #ffd24a);
+  --cal-tub: light-dark(#674196, #c9afff);
+  /* The sky, and one temperature scale: the color of 10, 32, 52, 70, 85 and 100 °F. */
+  --sky-cloud: light-dark(#4f6276, #dbe6f3);
+  --sky-sun: light-dark(#a86a00, #ffc94d);
+  --sky-rain: light-dark(#1c6fb5, #7cc4ff);
+  --t10: #8f9bff;
+  --t32: #62b5f7;
+  --t52: #56cfa6;
+  --t70: #f2cf55;
+  --t85: #ff9a4a;
+  --t100: #f4604f;
+  /* A card's lit top edge, its rim and its shadow, and the shade behind a sheet. */
+  --sheen: light-dark(#ffffff, #ffffff14);
+  --rim: light-dark(#182d491a, #ffffff14);
+  --shade: light-dark(#17294117, #00000044);
+  --scrim: #00000099;
   /* Pictures, rows and tiles inside a card. */
   --inner: 10px;
 }
@@ -59,7 +107,7 @@
 [data-palette='noctis'] {
   --canvas: light-dark(#e8ecf4, #101827);
   --surface: light-dark(#ffffff, #1c2b40);
-  --high: light-dark(#d7dfed, #35445f);
+  --high: light-dark(#d1d9e7, #35445f);
   --ink: light-dark(#18212f, #ffffff);
   --muted: light-dark(#465369, #bacbdf);
   --line: light-dark(#c3cddd, #4a5b7c);
@@ -75,7 +123,7 @@
 [data-palette='ha'] {
   --canvas: light-dark(#eceff1, #111111);
   --surface: light-dark(#ffffff, #1c1c1c);
-  --high: light-dark(#dde2e5, #2a2a2a);
+  --high: light-dark(#d3d8db, #363636);
   --ink: light-dark(#212121, #e1e1e1);
   --muted: light-dark(#555b60, #ababab);
   --line: light-dark(#cbd2d6, #3d3d3d);
@@ -91,7 +139,7 @@
 [data-palette='graphite'] {
   --canvas: light-dark(#ececee, #17181a);
   --surface: light-dark(#ffffff, #232527);
-  --high: light-dark(#dbdce0, #303336);
+  --high: light-dark(#d5d6da, #3c3f42);
   --ink: light-dark(#1d1e20, #f1f2f3);
   --muted: light-dark(#54575c, #b3b6ba);
   --line: light-dark(#cbcdd2, #474b50);
@@ -107,9 +155,9 @@
 [data-palette='everyday'] {
   --canvas: light-dark(#eff1eb, #101817);
   --surface: light-dark(#ffffff, #1c2726);
-  --high: light-dark(#e4eae4, #2c3a38);
+  --high: light-dark(#d1d7d1, #344240);
   --ink: light-dark(#192d29, #ecf2ed);
-  --muted: light-dark(#4f635f, #b4c5bf);
+  --muted: light-dark(#4b5e5a, #b4c5bf);
   --line: light-dark(#d5dfd9, #40504c);
   --primary: light-dark(#006958, #81d9c3);
   --on-primary: light-dark(#ffffff, #00382e);
@@ -117,6 +165,130 @@
   --on-selected: light-dark(#004d40, #aff5df);
   --card: 28px;
   --control: 16px;
+}
+
+/* Liquid Glass: midnight blue. Its refraction is its dress, in glass.css. */
+[data-palette='glass'] {
+  --canvas: light-dark(#e8f1f7, #080c11);
+  --surface: light-dark(#f9fcff, #1d242d);
+  --high: light-dark(#c7d4e2, #343f4b);
+  --ink: light-dark(#102236, #f4faff);
+  --muted: light-dark(#344660, #d1ddee);
+  --line: light-dark(#acbfd5, #647582);
+  --primary: light-dark(#005578, #8cdeff);
+  --on-primary: light-dark(#ffffff, #03243b);
+  --selected: light-dark(#b9e7fe, #164e66);
+  --on-selected: light-dark(#003b5b, #eefaff);
+  --card: 18px;
+  --control: 14px;
+}
+
+/* Christmas: snow, fir, cranberry and gold. Weather, Movies and Health are cranberry from the first frame;
+ * its lights, snow, fir dock and small colors (cues, sky, scale, calendars, rim) are its dress, christmas.css. */
+[data-palette='christmas'] {
+  --canvas: light-dark(#efe8dc, #100e0d);
+  --surface: light-dark(#fffcf6, #211e1c);
+  --high: light-dark(#e0d4c0, #3b3733);
+  --ink: light-dark(#12382e, #fff9eb);
+  --muted: light-dark(#435949, #d6cfc4);
+  --line: light-dark(#d4c6ad, #4f4943);
+  --primary: light-dark(#952037, #ffdb8d);
+  --on-primary: light-dark(#ffffff, #39230a);
+  --selected: light-dark(#d9e7dc, #7a1a33);
+  --on-selected: light-dark(#173f2e, #fff4df);
+  /* States: a pine tick, an amber warning, a vermilion fault that is never the cranberry of the cards. */
+  --ok: light-dark(#14462f, #9fdcaa);
+  --caution: light-dark(#c26a00, #fbc837);
+  --critical: light-dark(#cf513c, #f26847);
+  --unknown: light-dark(#7d827f, #868f88);
+  /* A fault is strong vermilion with white words in both modes, and fills every faulted tile whole. */
+  --error: #b3321c;
+  --on-error: #fff3ec;
+  --faults: solid;
+  --heads: band;
+  --lit: light-dark(#8a5d00, #ffd08a);
+  --glow: light-dark(#f2c14e, #ffb547);
+  /* A ringing timer is bright gold tied with cranberry. */
+  --alarm: light-dark(#f6c445, #f2ae35);
+  --alarm-deep: light-dark(#e39a1c, #de8a18);
+  --on-alarm: #2b1a00;
+  --alarm-edge: light-dark(#952037, #a3243f);
+  --islands: on;
+  --island-scheme: dark;
+  --island-surface: #7a1a2d;
+  --island-high: #95354c;
+  --island-line: #a8495c;
+  --island-muted: #f3cfd4;
+  --island-primary: #ffdb8d;
+  --island-selected: #9a3348;
+  --island-critical: #fffaf2;
+  --island-unknown: #b8a2a6;
+  --card: 16px;
+  --control: 14px;
+}
+
+/* Princess: rose, blush, lavender and gold, with a bedtime plum. Weather, Movies and Health are raspberry from the
+ * first frame; its castle, crown, amethyst dock and small colors (cues, sky, scale, calendars, rim) are its dress,
+ * princess.css. */
+[data-palette='princess'] {
+  --canvas: light-dark(#f8e3ee, #1e0c24);
+  --surface: light-dark(#ffffff, #331a3b);
+  --high: light-dark(#ebd0e9, #533060);
+  --ink: light-dark(#3b1034, #ffffff);
+  --muted: light-dark(#6e3d66, #e7c4dc);
+  --line: light-dark(#e8bcd6, #6c4573);
+  --primary: light-dark(#a82a68, #ff9fcd);
+  --on-primary: light-dark(#ffffff, #470b31);
+  --selected: light-dark(#ffd6e8, #76285f);
+  --on-selected: light-dark(#66124b, #ffeaf5);
+  /* States: an amethyst tick, the gold warning, and a ruby fault that is never a pink of the page.
+   * An unknown check keeps the shared gray. A warning fill is gold; at bedtime the dress shows it as by day. */
+  --ok: light-dark(#6d3cb4, #d9c2ff);
+  --critical: light-dark(#a3111b, #ff5a52);
+  --attention: light-dark(#ffd36b, #75500f);
+  /* A fault is a scarlet with white words in both modes and fills its tile whole, as far from the raspberry,
+   * rose and plum as an alarm can be. */
+  --error: #c0361a;
+  --on-error: #fff4f0;
+  --faults: solid;
+  /* A ringing timer is a hot pink bell, with the shared white words and gold edge: as loud as any
+   * alarm, and never the ruby of a fault. */
+  --alarm: #d8109a;
+  --alarm-deep: #a00a72;
+  /* Raspberry cards with white words, gold links and a white fault. */
+  --islands: on;
+  --island-scheme: dark;
+  --island-surface: #981054;
+  --island-high: #680838;
+  --island-line: #c0447f;
+  --island-muted: #ffd9ea;
+  --island-primary: #ffd66e;
+  --island-selected: #76285f;
+  --island-critical: #ffffff;
+  --island-unknown: #d9a9c1;
+  /* Rooms and sheets open under a band (the dress draws it). */
+  --heads: band;
+  --card: 22px;
+  --control: 18px;
+}
+
+/* The parts of a dress that take room or place, here so that the dress moves nothing when it arrives. */
+[data-palette='glass'] .rail { gap: 0.45vw; }
+[data-palette='glass'] .clock { font-weight: 400; }
+/* A palette that sets --heads: band has its dress draw room and sheet heads as bands edge to edge with the
+ * tiles. The band sits as close to what follows as the tiles of a room sit to each other, and words at its
+ * end keep clear of its edge. This takes room, so it is here and not in a dress. */
+@container style(--heads: band) {
+  :is(.room .roomhead, .detail > .line) { margin-bottom: -4px; }
+  :is(.room .roomhead, .detail > .line) > :last-child:not(.chip) { padding-right: 16px; }
+  /* A device's own sheet keeps its controls under the band's ends. */
+  .detail.compact .device-focus { padding-inline: 0; }
+}
+
+[data-palette='glass'] .home .place > .group[data-slot]:not([data-arr='fixed'], :has(.vb)),
+[data-palette='glass'] .rail a:not([aria-current], :active) {
+  border: 1px solid light-dark(#ffffffa6, #ffffff29);
+  border-top-color: light-dark(#fff, #ffffff52);
 }
 
 * {
@@ -302,13 +474,6 @@ main.theming > :not(.theme) {
   min-width: 0;
   white-space: normal;
   overflow-wrap: anywhere;
-}
-
-.grid {
-  display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
-  gap: var(--gap);
-  align-items: start;
 }
 
 .scroll {
@@ -577,11 +742,6 @@ main.theming > :not(.theme) {
   padding: 6px 0;
 }
 
-.two {
-  display: flex;
-  flex-direction: column;
-}
-
 .detail {
   gap: 16px;
   padding: 24px;
@@ -615,20 +775,6 @@ main.theming > :not(.theme) {
   font: var(--title);
 }
 
-/* A palette drawn from its own tokens: canvas, a card, a raised card and the accents.
-   The message board's color buttons take their edge from it too. */
-.swatch {
-  display: grid;
-  flex: 1;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-  gap: 10px;
-  min-height: 96px;
-  padding: 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--card);
-  background: var(--canvas);
-}
-
 /* A door or a lock on its way. Opacity alone, so nothing is laid out or painted again. */
 .busy { background: var(--moving); color: var(--ink); animation: pulse 1s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: 0.78; } }
@@ -641,9 +787,9 @@ main.theming > :not(.theme) {
 }
 
 /* A calendar keeps its accent across Home and the month view. */
-[data-calendar-color='2'] { --calendar-color: light-dark(#00657d, #00d1ff); }
-[data-calendar-color='5'] { --calendar-color: light-dark(#785300, #ffd24a); }
-[data-calendar-color='6'] { --calendar-color: light-dark(#674196, #c9afff); }
+[data-calendar-color='2'] { --calendar-color: var(--cal-family); }
+[data-calendar-color='5'] { --calendar-color: var(--cal-holiday); }
+[data-calendar-color='6'] { --calendar-color: var(--cal-tub); }
 
 /* The heading always opens the calendar. CalendarGlance has the rows. */
 .cal-open { color: var(--primary); font-size: max(12px, 0.86em); font-weight: 500; white-space: nowrap; }
@@ -659,12 +805,12 @@ main.theming > :not(.theme) {
 /* A small color cue distinguishes each family without recoloring its readings. */
 .group[data-slot='home.calendar'] .badge,
 .group[data-slot='home.schedule'] .badge,
-.group[data-slot='home.music'] .badge { color: light-dark(#674196, #c9afff); }
+.group[data-slot='home.music'] .badge { color: var(--cue-plans); }
 .group[data-slot='home.timers'] .badge,
 .group[data-slot='home.notifications'] .badge,
-.group[data-slot='home.lunch'] .badge { color: light-dark(#8d4f0b, #ffca83); }
+.group[data-slot='home.lunch'] .badge { color: var(--cue-kitchen); }
 .group[data-slot='home.health'] .badge,
 .group[data-slot='home.photos'] .badge,
-.brief .badge { color: var(--good); }
+.brief .badge { color: var(--cue-house); }
 .group[data-slot='home.movies'] .badge,
-.group[data-slot='home.board'] .badge { color: light-dark(#a52953, #ffabc1); }
+.group[data-slot='home.board'] .badge { color: var(--cue-media); }
