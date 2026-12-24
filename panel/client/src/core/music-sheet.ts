@@ -114,6 +114,10 @@ function seen(op: Operation, before: Player, now: Player, wanted?: number, choic
   return now.state !== 'unavailable' && !now.actions.includes(op)
 }
 
+/** Whether the speaker still has the key that was pressed, with the same second line. */
+const offers = ({ keys }: Player, { op, value, args, says }: Choice) => keys?.some(row => row.all.some(([key, , more]) =>
+  key === value && (row.op ?? key) === op && more?.says === says && JSON.stringify(more?.with) === JSON.stringify(args)))
+
 /**
  * The controls of one speaker, for the Home card and the Music sheet.
  *
@@ -121,10 +125,6 @@ function seen(op: Operation, before: Player, now: Player, wanted?: number, choic
  * it is covered, hidden or offline. Call `sync` on every change that can affect it.
  * Each admission is a new visit: no press, confirmation or late reply crosses over.
  */
-/** Whether the speaker still has the key that was pressed, with the same second line. */
-const offers = ({ keys }: Player, { op, value, args, says }: Choice) => keys?.some(row => row.all.some(([key, , more]) =>
-  key === value && (row.op ?? key) === op && more?.says === says && JSON.stringify(more?.with) === JSON.stringify(args)))
-
 export function musicSheet(
   openingKey: string, admission: () => number | undefined, request: Request, origin: string, now = Date.now,
 ) {
