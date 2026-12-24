@@ -874,6 +874,13 @@ async function speaker(wall) {
 // speaker says what a press does to its own music.
 async function musicChoices(wall, first, other) {
   const { id, page } = wall
+  for (const size of [{ width: 1280, height: 720 }, { width: 1920, height: 1080 }]) {
+    await page.setViewportSize(size)
+    await choicesAt(wall, id, page, first, other)
+  }
+}
+
+async function choicesAt(wall, id, page, first, other) {
   const item = letter => 'item_' + letter.repeat(24)
   let on = false
   let revision = 1
@@ -904,7 +911,20 @@ async function musicChoices(wall, first, other) {
       return [key.textContent.trim(), width >= 48 && height >= 48 && key.scrollWidth <= key.clientWidth, key.scrollHeight <= key.clientHeight]
     }))
     assert.equal(keys.length, 10)
-    assert.deepEqual(keys.filter(([, wide, high]) => !wide || !high), [], 'full touch targets, with whole words')
+    assert.deepEqual(keys.filter(([, wide, high]) => !wide || !high), [], 'full touch targets')
+    // Each word stands on one line, and the second line below the name.
+    const torn = await detail.locator('.rows button').evaluateAll(all => all.flatMap(key => {
+      const lines = [...key.childNodes].flatMap(part => part.nodeType === 3 ? [part] : [...part.childNodes]).filter(text => text.data?.trim())
+      const boxes = text => [...text.data.matchAll(/\S+/g)].map(word => {
+        const range = document.createRange()
+        range.setStart(text, word.index)
+        range.setEnd(text, word.index + word[0].length)
+        return [...range.getClientRects()].filter(box => box.width)
+      })
+      const [name, says] = lines.map(boxes)
+      return [...name, ...says ?? []].every(word => word.length === 1) && (!says || says[0][0].top >= name.at(-1)[0].bottom - 2) ? [] : [key.innerText]
+    }))
+    assert.deepEqual(torn, [], 'whole words, one line below the other')
     assert.deepEqual((await group.allInnerTexts()).map(text => text.split('\n').map(line => line.trim())),
       [['Living room', 'Stops its own music'], ['Study', 'Leaves its group'], ['Porch'], ['Den', 'Leads its group\'s music'], ['Others', 'Not on this list']])
     assert.deepEqual(await group.evaluateAll(all => all.map(key => [key.getAttribute('aria-pressed'), key.disabled])),

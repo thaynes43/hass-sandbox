@@ -80,6 +80,9 @@
   button[aria-pressed='true'] { box-shadow: inset 0 0 0 2px var(--primary); }
   button[aria-busy='true'] { background: color-mix(in oklab, var(--selected) 55%, var(--high)); color: var(--ink); }
   button:disabled { opacity: .5; }
-  div > button > span { display: block; font: 400 15px/1.2 var(--font); }
+  /* What a press will do stands below the name. A key that cannot be pressed says why, so its words stay readable. */
+  div > button:has(> span) { flex-direction: column; gap: 0; }
+  div > button > span { font: 400 15px/1.2 var(--font); }
+  div > button:disabled:has(> span) { background: none; opacity: .8; }
   button:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
 </style>
