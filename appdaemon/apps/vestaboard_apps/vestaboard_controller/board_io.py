@@ -36,6 +36,7 @@ class BoardIO:
         self._failed = 0
         # What waits to be written again, how often it was tried, and when its turn is.
         self.waits_for: str | None = None
+        self._writing: str | None = None
         self._tries = 0
         self._again_at: float | None = None
 
@@ -48,26 +49,32 @@ class BoardIO:
         else ``trying``."""
         return "written" if self._shows == characters else "asleep" if self.is_sleeping() else "trying"
 
+    def begin(self, what: str) -> None:
+        """A write of ``what``, the ID of a frame or a clear, goes out. With another one the distance begins anew."""
+        if self.waits_for != what:
+            self.stop_retry()
+        self._writing = what
+
     def write_worked(self, characters: list[list[int]], now: float) -> str:
         """Note a write that the board took. Returns what it has to say about the outage it ends, or ""."""
         since, failed = self._failed_since, self._failed
         self.last_write_ok, self._shows, self._failed_since, self._failed = True, characters, None, 0
-        self.stop_retry()
+        if self.waits_for == self._writing:  # a clear that came meanwhile still waits
+            self.stop_retry()
         return "" if since is None else f" after {failed} failed in {round(now - since)} s"
 
-    def write_failed(self, what: str | None, now: float) -> bool:
-        """Note that ``what``, the ID of a frame, did not reach the board. Returns whether it is the first of an outage.
-
-        The distance to the next try grows, and begins anew with another frame.
-        """
+    def write_failed(self, now: float) -> bool:
+        """Note a write that did not reach the board, and when its next turn is. Returns whether it is the first of an
+        outage."""
         first = self._failed_since is None
         if first:
             self._failed_since = now
         self._failed += 1
         self.last_write_ok, self._shows = False, None
-        self._tries = self._tries + 1 if what == self.waits_for else 0
-        self.waits_for = what
-        self._again_at = None if what is None else now + RETRY_S[min(self._tries, len(RETRY_S) - 1)]
+        if self.waits_for in (None, self._writing):
+            self._tries = self._tries + 1 if self.waits_for else 0
+            self.waits_for = self._writing
+            self._again_at = now + RETRY_S[min(self._tries, len(RETRY_S) - 1)]
         return first
 
     def wait_for(self, what: str, now: float) -> None:

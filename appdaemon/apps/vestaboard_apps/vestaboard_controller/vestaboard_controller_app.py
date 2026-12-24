@@ -128,6 +128,7 @@ class VestaboardControllerApp(hass.Hass):
         self._last_template_refresh: Optional[float] = None
         self._was_sleeping: bool = False
         self._board_lock = asyncio.Lock()
+        self._writers = 0  # with those that wait: the lock itself looks free while it goes from one to the next
         self._told: tuple = ()  # what the sensor last said about the writes
 
         self.log(
@@ -475,7 +476,7 @@ class VestaboardControllerApp(hass.Hass):
                 self._board_io.stop_retry()
             return
         # A write that still waits for the board says by itself how it ended.
-        if self._board_lock.locked() or not self._board_io.retry_due(now):
+        if self._writers or not self._board_io.retry_due(now):
             return
         displayed = self._queue._displayed
         if displayed is None:
@@ -486,7 +487,7 @@ class VestaboardControllerApp(hass.Hass):
             return
         # The values of now, not those of the write that failed.
         await self._fill_live_values(displayed)
-        if self._queue._displayed is displayed and not self._board_lock.locked():
+        if self._queue._displayed is displayed and not self._writers:
             await self._write_to_board(displayed.characters, source=displayed.source)
 
     async def _fill_live_values(self, frame: BoardFrame) -> bool:
@@ -539,21 +540,30 @@ class VestaboardControllerApp(hass.Hass):
             )
             return
         # One after the other: a slow write must not put an older frame over a newer one.
-        waited = self._board_lock.locked()
+        waited, self._writers = self._writers > 0, self._writers + 1
+        try:
+            await self._write_in_turn(characters, source, waited)
+        finally:
+            self._writers -= 1
+        # Not with every try, only when something else is so.
+        if self._writes() != self._told:
+            self._publish_status()
+
+    async def _write_in_turn(self, characters: list[list[int]], source: str, waited: bool) -> None:
         async with self._board_lock:
+            # Much can have changed since this write was asked for. It brings what should hang there now, and the
+            # others that waited with it have nothing left to do.
+            if self._suppressed(source):
+                return
             displayed = self._queue._displayed
-            if waited:
-                # Much can have changed meanwhile. The first of those that waited brings what should hang there now,
-                # and the others have nothing left to do.
-                if self._suppressed(source):
-                    return
-                if displayed:
-                    characters, source = displayed.characters, displayed.source
-                elif source != self.CLEARED:
-                    return
-                if self._board_io.settled(displayed.frame_id if displayed else source, characters):
-                    return
-            written = displayed.frame_id if displayed else source if source == self.CLEARED else None
+            if displayed:
+                characters, source = displayed.characters, displayed.source
+            elif source != self.CLEARED:
+                return
+            written = displayed.frame_id if displayed else self.CLEARED
+            if waited and self._board_io.settled(written, characters):
+                return
+            self._board_io.begin(written)
             try:
                 async with VestaboardClient(
                     ip=self._vb_ip, api_key=self._vb_api_key
@@ -569,16 +579,13 @@ class VestaboardControllerApp(hass.Hass):
                     level="INFO",
                 )
             else:
-                first = self._board_io.write_failed(written, time.time())
+                first = self._board_io.write_failed(time.time())
                 # One line for an outage, and one when it is over.
                 self.log(
                     f"Board write failed (source={source!r}): {reason}"
-                    + (". What should hang there is tried again until it does." if written else ""),
+                    ". What should hang there is tried again until it does.",
                     level="WARNING" if first else "DEBUG",
                 )
-        # Not with every try, only when something else is so.
-        if self._writes() != self._told:
-            self._publish_status()
 
     def _suppressed(self, source: str) -> bool:
         """Whether the board sleeps. Waking up writes the displayed frame, and clears a board that was cleared."""

@@ -327,6 +327,83 @@ def test_a_board_that_was_cleared_and_then_slept_is_empty_when_it_wakes(wall: Wa
     asyncio.run(story())
 
 
+@pytest.mark.parametrize("away", ["", "Cannot connect to host"])
+def test_a_clear_is_kept_when_a_write_from_before_the_sleep_window_ends_after_it(wall: Wall, away: str) -> None:
+    async def story() -> None:
+        wall.gate, wall.away = asyncio.Event(), away
+        await wall.push("HELLO")
+        wall.sleeps = True
+        wall.app._handle_clear_board()
+        await wall.settle()
+        wall.gate.set()
+        await wall.settle()
+        assert wall.shown == ("" if away else "HELLO")
+        wall.sleeps, wall.away, wall.shown = False, "", "HELLO"
+        await wall.wait(10 * 60)
+        assert ([text for _, text in wall.tries], wall.shown) == (["HELLO", ""], "")
+
+    asyncio.run(story())
+
+
+def test_a_frame_that_follows_a_failed_clear_is_written_once(wall: Wall) -> None:
+    async def story() -> None:
+        wall.away = "Cannot connect to host"
+        wall.app._handle_clear_board()
+        await wall.settle()
+        wall.away = ""
+        await wall.push("HELLO", ttl_minutes=5)
+        await wall.wait(20 * 60)
+        assert ([text for _, text in wall.tries], wall.shown) == (["", "HELLO"], "HELLO"), "nor is the board cleared later"
+
+    asyncio.run(story())
+
+
+def test_a_write_that_arrives_while_the_turn_passes_to_the_next_one_waits_too(wall: Wall) -> None:
+    async def story() -> None:
+        wall.gate = first = asyncio.Event()
+        await wall.push("ONE")
+        await wall.push("TWO")
+        wall.gate = second = asyncio.Event()
+        first.set()
+        while wall.app._board_lock.locked():
+            await asyncio.sleep(0)
+        assert [text for _, text in wall.tries] == ["ONE"], "TWO has not begun, and the lock is free"
+        late = wall.app._write_to_board(text_to_grid("TWO"), source="user")
+        late.send(None)  # it begins in this very moment
+        await wall.settle()
+        second.set()
+        await wall.settle()
+        with pytest.raises(StopIteration):
+            late.send(None)
+        assert ([text for _, text in wall.tries], wall.shown) == (["ONE", "TWO"], "TWO")
+
+    asyncio.run(story())
+
+
+def test_a_frame_that_is_removed_while_its_write_waits_is_not_written(wall: Wall) -> None:
+    async def story() -> None:
+        wall.gate = slow = asyncio.Event()
+        await wall.push("ONE")
+        await wall.push("TWO")
+        wall.app._queue.clear()
+        wall.gate = None
+        slow.set()
+        await wall.settle()
+        assert ([text for _, text in wall.tries], wall.shown) == (["ONE"], "ONE")
+
+    asyncio.run(story())
+
+
+def test_a_write_that_comes_late_brings_the_frame_of_now(wall: Wall) -> None:
+    async def story() -> None:
+        old = text_to_grid("OLD")
+        await wall.push("NEW")
+        await wall.app._write_to_board(old, source="calendar_clock")
+        assert wall.shown == "NEW"
+
+    asyncio.run(story())
+
+
 def test_waking_up_writes_once_also_when_that_takes_longer_than_a_tick(wall: Wall) -> None:
     async def story() -> None:
         wall.sleeps = True
