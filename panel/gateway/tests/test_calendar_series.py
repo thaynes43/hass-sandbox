@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import json
+import random
 import re
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -569,6 +570,59 @@ def test_moving_the_series_moves_its_first_date_as_far(day: str, to: str, first:
     assert calendar.run(**body) == {"confirmed": True}
     moved = calendar.dates("Diving class")
     assert (moved[0], to in moved, calendar.dates("Swim class")) == (first, True, [])
+
+
+def shifted(first: date, rule: str, chosen: date, to: date, form: str = "") -> date:
+    """Where a changed series starts, when one of its dates was moved in the form."""
+    event = calendar_actions._Event({}, {"start": str(chosen)}, True, True)
+    draft = calendar_actions._Draft({"dtstart": str(to), "dtend": str(to + ONE)}, form or rule)
+    return calendar_actions._whole(draft, event, first).day
+
+
+@pytest.mark.parametrize(("first", "rule", "chosen", "to", "form", "start"), [
+    # A start in the week before would leave out the date in the form, and put all the others a week off.
+    ("2025-08-19", "INTERVAL=3;BYDAY=TU,TH,SU", "2026-03-19", "2026-03-16", "INTERVAL=3;BYDAY=MO,TU,SU", "2025-08-18"),
+    ("2025-09-02", "INTERVAL=2;BYDAY=TU,SA", "2026-03-21", "2026-03-23", "INTERVAL=2;BYDAY=MO,TU", "2025-09-08"),
+    # Every week has them all, so the other weekdays keep their first date.
+    ("2025-09-02", "BYDAY=TU,SA", "2026-03-21", "2026-03-23", "BYDAY=MO,TU", "2025-09-02"),
+    ("2025-09-06", "BYDAY=TU,SA", "2026-03-17", "2026-03-18", "BYDAY=WE,SA", "2025-09-06"),
+    ("2025-08-19", "BYDAY=TU,TH,SU", "2026-03-19", "2026-03-16", "BYDAY=MO,TU,SU", "2025-08-18"),
+    ("2025-09-02", "INTERVAL=2;BYDAY=TU", "2026-03-17", "2026-03-15", "INTERVAL=2;BYDAY=SU", "2025-08-31"),
+])
+def test_a_moved_weekly_series_starts_in_a_week_of_its_own_rule(first: str, rule: str, chosen: str, to: str, form: str, start: str) -> None:
+    at = [date.fromisoformat(day) for day in (first, chosen, to)]
+    assert str(shifted(at[0], "FREQ=WEEKLY;" + rule, at[1], at[2], "FREQ=WEEKLY;" + form)) == start
+
+
+@pytest.mark.parametrize(("first", "rule", "chosen", "to", "start"), [
+    ("2025-11-17", "MONTHLY", "2026-03-17", "2026-04-02", "2025-12-02"),
+    ("2025-10-31", "MONTHLY", "2026-03-31", "2026-03-30", "2025-10-30"),
+    ("2025-11-05", "MONTHLY", "2026-03-05", "2026-03-31", "2025-12-31"),  # November has no 31st
+    ("2024-03-01", "YEARLY", "2026-03-01", "2026-02-27", "2024-02-27"),
+    ("2025-11-01", "DAILY;INTERVAL=4", "2026-03-17", "2026-03-15", "2025-10-30"),
+])
+def test_a_moved_series_by_day_month_or_year_keeps_the_day_in_the_form(first: str, rule: str, chosen: str, to: str, start: str) -> None:
+    at = [date.fromisoformat(day) for day in (first, chosen, to)]
+    assert str(shifted(at[0], "FREQ=" + rule, at[1], at[2])) == start
+
+
+def test_the_day_in_the_form_is_always_a_date_of_the_moved_series() -> None:
+    pick, names = random.Random(5), ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
+    for _ in range(3000):
+        every, days, first = pick.randint(1, 3), set(pick.sample(names, pick.randint(1, 4))), date(2025, 8, 1) + ONE * pick.randrange(60)
+        days.add(names[first.weekday()])
+        monday = first - ONE * first.weekday()
+        # The dates of the series, and of the changed one, counted without the module's own rules.
+        dates = [day for day in (first + ONE * n for n in range(260)) if names[day.weekday()] in days and (day - monday).days // 7 % every == 0]
+        chosen = pick.choice(dates)
+        to = chosen + ONE * pick.randint(-20, 20)
+        form = (days - {names[chosen.weekday()]}) | {names[to.weekday()]}
+        text = f"FREQ=WEEKLY;INTERVAL={every};BYDAY="
+        start = shifted(first, text + ",".join(days), chosen, to, text + ",".join(form))
+        said = f"{first} every {every} on {days}: {chosen} to {to} starts on {start}"
+        assert names[start.weekday()] in form and start <= to, said
+        assert (to - (start - ONE * start.weekday())).days // 7 % every == 0, said
+        assert abs(start - first - (to - chosen)) <= ONE * (7 * every + 6), said
 
 
 def test_a_number_of_times_counts_the_whole_series() -> None:

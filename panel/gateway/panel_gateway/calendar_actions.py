@@ -722,15 +722,25 @@ async def _place(ctx: CardContext, fetcher: CalendarFetcher, target: str, chosen
 
 
 def _whole(draft: _Draft, chosen: _Event, first: date) -> _Draft:
-    """The changed series from its own first date on, as far from there as this date was moved."""
+    """The changed series from its own first date on, as far from there as this date was moved.
+
+    That is the first day from which the rule also reaches the day in the form. In a series of every
+    second week, a start one week off would miss it and move all the other dates.
+    """
     moved, rule = draft.day - chosen.day, rules.read(draft.rule)
     start = first + moved
-    if moved and rule and rule.unit == "WEEKLY":
-        # Whole weeks move every weekday of the rule. Less than that moves only this one.
+    if not moved or rule is None:
+        return _from(draft, start)
+    if rule.unit == "WEEKLY":
+        # Whole weeks move every weekday of the rule. Less than that moves only this one, within its week or out of it.
         weeks = _ONE * 7 * int(moved / (_ONE * 7))
-        start = first + weeks + min(moved - weeks, timedelta(0))
-        start = next(day for day in (start + _ONE * n for n in range(8)) if rules.weekday(day) in rule.days)
-    return _from(draft, start)
+        start = max(start, rule.week(first) + (rule.week(draft.day) - rule.week(chosen.day))) if moved < weeks else first + weeks
+    elif rule.unit != "DAILY":
+        # Months differ in length, so count in months and not in days.
+        months = first.year * 12 + first.month + (draft.day.year - chosen.day.year) * 12 + draft.day.month - chosen.day.month - 1
+        start = date(months // 12, months % 12 + 1, 1)
+    days = (start + _ONE * n for n in range((draft.day - start).days))
+    return _from(draft, next((day for day in days if rule.fits(day) and rule.has(day, draft.day)), draft.day))
 
 
 # Seconds between the reads after a write, and when the last may start, counted from the

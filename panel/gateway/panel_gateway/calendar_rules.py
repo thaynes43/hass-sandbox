@@ -86,18 +86,23 @@ class Rule:
             with suppress(ValueError):  # a month without this day
                 yield day.replace(year=month // 12, month=month % 12 + 1)
 
+    def week(self, day: date) -> date:
+        """The first day of the week that this date counts to."""
+        return day - _ONE * ((day.weekday() - _FROM_MONDAY.index(self.week_start)) % 7)
+
+    def has(self, first: date, day: date) -> bool:
+        """Whether a series that starts on ``first`` puts a date on ``day``."""
+        months = (day.year - first.year) * 12 + day.month - first.month
+        return {
+            "DAILY": (day - first).days % self.every == 0,
+            "WEEKLY": weekday(day) in self.on(first).days and (day - self.week(first)).days // 7 % self.every == 0,
+            "MONTHLY": day.day == first.day and months % self.every == 0,
+            "YEARLY": (day.month, day.day) == (first.month, first.day) and months // 12 % self.every == 0,
+        }[self.unit]
+
     def dates_before(self, first: date, day: date) -> int:
         """How many dates of a series that starts on ``first`` lie before ``day``, deleted ones too."""
-        rule, dates, week = self.on(first), 0, first - _ONE * ((first.weekday() - _FROM_MONDAY.index(self.week_start)) % 7)
-        for at in (first + _ONE * n for n in range((day - first).days)):
-            months = (at.year - first.year) * 12 + at.month - first.month
-            dates += {
-                "DAILY": (at - first).days % self.every == 0,
-                "WEEKLY": weekday(at) in rule.days and (at - week).days // 7 % self.every == 0,
-                "MONTHLY": at.day == first.day and months % self.every == 0,
-                "YEARLY": (at.month, at.day) == (first.month, first.day) and months // 12 % self.every == 0,
-            }[self.unit]
-        return dates
+        return sum(self.has(first, first + _ONE * n) for n in range((day - first).days))
 
 
 def read(raw: object) -> Rule | None:
