@@ -1121,6 +1121,28 @@ async function calendarBreak({ context, id, observed, page }, spectator, send) {
     assert.equal(await button(id('calendar-browser'), '+ Add event').count(), 0)
     assert.equal(await id('calendar-browser').getByText(/Not saved/).count(), 0, 'its refusal goes with the form')
     await back({ id, page })
+
+    // Who has chosen a day of the week stays there, and no key moves: not as the link goes, not as the month comes back.
+    answer = () => ({ status: 503, body: '' })
+    await id('calendar-open').tap()
+    const off = id('agenda').getByText('Month unavailable. Showing this week.', { exact: true })
+    await off.waitFor()
+    const day = id('agenda').locator('[data-testid^="agenda-pick-"]').first()
+    const key = id('agenda-month')
+    await day.tap()
+    const place = await day.boundingBox()
+    assert.ok(await key.isEnabled())
+    await cut()
+    await key.and(page.locator(':disabled')).waitFor()
+    assert.deepEqual(await day.boundingBox(), place, 'the days stay where they are without the link')
+    answer = () => ({ json: month })
+    await context.setOffline(false)
+    await off.waitFor({ state: 'detached' })
+    assert.ok(await key.isEnabled())
+    assert.deepEqual(await day.boundingBox(), place, 'and when the month can be read again')
+    await key.tap()
+    await id('calendar-day-2028-02-01').waitFor()
+    await back({ id, page })
     return cuts
   } catch (error) {
     console.error('Calendar break failed:', calls.map(([epoch, body]) => [epoch, body.op]).slice(-12))

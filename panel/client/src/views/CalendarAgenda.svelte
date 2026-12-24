@@ -112,16 +112,13 @@
     {#if plan.caution}
       <span class="agenda-caution" data-testid="agenda-caution">{plan.caution}</span>
     {/if}
-  </p>
-  <div class="agenda-nav" role="group" aria-label="Choose a day">
     {#if failed}
       <span role="status" class="muted">Month unavailable. Showing this week.</span>
     {/if}
-    {#if live && failed !== 'no'}
-      <button type="button" class="chip primary" data-testid="agenda-month" onclick={() => week = false}>
-        Month
-      </button>
-    {/if}
+  </p>
+  <div class="agenda-nav" role="group" aria-label="Choose a day">
+    <!-- Off and never away: a finger on its way to a day must not meet another one. -->
+    <button type="button" class="chip primary" data-testid="agenda-month" disabled={!live || failed === 'no'} onclick={() => week = false}>Month</button>
     <button type="button" class="chip" aria-label="Previous day" data-testid="agenda-prev" disabled={at < 1} onclick={() => pick(plan.days[at - 1].iso)}><Icon name="back" /></button>
     <button type="button" class="chip" class:tint={at < 0} aria-pressed={at < 0} data-testid="agenda-week" onclick={() => pick(null)}>Week</button>
     {#each plan.days as day, index (day.iso)}
