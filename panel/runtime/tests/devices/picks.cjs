@@ -215,6 +215,10 @@ async function check({ page, id, detail, keys, exchange, quiet, touch, places, t
   await quiet([says('lamp', { effect_list: [] })])
   await list.waitFor({ state: 'detached' })
   await whole('the sheet is as long as what is left')
+  // The device brings it back, for example a lamp that was off for a moment. It has been closed since.
+  await quiet([says('lamp', { effect_list: effects })])
+  await list.locator('[aria-expanded="false"]').waitFor()
+  await whole('the sheet is as long as its content again')
   await back()
 }
 

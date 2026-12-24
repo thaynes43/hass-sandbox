@@ -509,7 +509,7 @@ async function checkDismissal({ page, id, home, slugs, snapshots, sockets, reque
           assert.equal(await current.getAttribute('aria-current'), 'page')
           assert.equal(new URL(page.url()).hash, '#/rooms/' + slug)
           if (index % 2) {
-            await id('group-area0-detail').tap()
+            await id('group-lights-detail').tap()
             await detail.waitFor()
             await detail.getByRole('button', { name: 'Close', exact: true }).tap()
             await detail.waitFor(hidden)
@@ -1451,9 +1451,9 @@ async function checkRoomArrange({ page, id, home, slugs }) {
   const arrange = id('room-arrange')
   const detail = id('detail')
   const rowIds = (prefix, rows) => rows.map(key => prefix + key)
-  const rendered = () => room.getByTestId('group-area0').locator('[data-testid^="entry-"]')
+  const rendered = () => room.getByTestId('group-lights').locator('[data-testid^="entry-"]')
     .evaluateAll(rows => rows.map(row => row.dataset.testid))
-  const draftOrder = () => editor.locator('[data-edit-section="area0"] [data-edit-entry]')
+  const draftOrder = () => editor.locator('[data-edit-section="lights"] [data-edit-entry]')
     .evaluateAll(rows => rows.map(row => row.dataset.editEntry))
   const focusedArrange = () => page.waitForFunction(() =>
     document.activeElement?.getAttribute('data-testid') === 'room-arrange')
@@ -1470,7 +1470,7 @@ async function checkRoomArrange({ page, id, home, slugs }) {
     await focusedArrange()
   }
   const groupShows = async (expected) => {
-    const trigger = room.getByTestId('group-area0-detail')
+    const trigger = room.getByTestId('group-lights-detail')
     await trigger.focus()
     await page.keyboard.press('Enter')
     await detail.waitFor()
@@ -1480,7 +1480,7 @@ async function checkRoomArrange({ page, id, home, slugs }) {
     await detail.getByRole('button', { name: 'Close', exact: true }).tap()
     await detail.waitFor({ state: 'hidden' })
     await page.waitForFunction(() =>
-      document.activeElement?.getAttribute('data-testid') === 'group-area0-detail')
+      document.activeElement?.getAttribute('data-testid') === 'group-lights-detail')
     assert.equal(new URL(page.url()).hash, '#/rooms/' + slug)
   }
   try {
@@ -2525,6 +2525,26 @@ async function checkYard({ page, id, home, origin, send, requests, faults }) {
     return img?.naturalWidth / img?.naturalHeight > 1.7
   })
   assert.equal(reads().at(-1), origin + '/assets/yard/day')
+  // List and Hide list change the size of the map, and a light comes under the finger. The second tap of a double tap is
+  // not for it. Here it would open the light's details, and on a display with controls switch it.
+  await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+  const turn = async (shown, ...spots) => {
+    for (const spot of spots) await page.touchscreen.tap(...spot)
+    await listed.waitFor({ state: shown ? 'visible' : 'hidden' })
+    await page.waitForTimeout(400) // the time of a double tap is over, and details would be there
+  }
+  const place = async (across, down) => toggle.boundingBox().then(({ x, y, width, height }) => [x + width * across, y + height * down])
+  for (const [width, height, shown, light] of [[1280, 720, true, '.device-tile'], [1280, 720, false, '[data-yard]'], [1920, 1080, false, '[data-yard]']]) {
+    await page.setViewportSize({ width, height })
+    if (await listed.isVisible() === shown) await turn(!shown, await place(.5, .5))
+    const spot = await place(shown ? .5 : .75, shown ? .5 : .1)
+    await turn(shown, spot)
+    assert.ok(await page.evaluate(([spot, light]) => !!document.elementFromPoint(...spot).closest(light), [spot, light]), `a light comes up at ${width}`)
+    await turn(!shown, await place(.5, .5))
+    await turn(shown, spot, spot)
+    assert.equal(await id('detail').count(), 0, `the second tap at ${width} is for the light under ${shown ? 'List' : 'Hide list'}`)
+  }
+  if (await listed.isVisible()) await turn(false, await place(.5, .5))
   await id('back').tap()
   await id('nav-diagnostics').tap()
   await id('panel-diagnostics').waitFor()
@@ -3121,7 +3141,7 @@ async function checkWeek(display) {
   await text('100%')
   assert.ok(await within(detail))
   await id('back').tap()
-  await id('panel-room').getByRole('button', { name: 'Media', exact: true }).tap()
+  await id('group-media-detail').tap()
   await id('detail-room_player').waitFor()
   assert.equal(await id('now-playing').count(), 0)
   await id('back').tap()

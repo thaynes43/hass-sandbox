@@ -366,8 +366,7 @@
 
     .detail .clamp2 { overflow: visible; overflow-wrap: anywhere; -webkit-line-clamp: unset; line-clamp: unset; }
 
-    /* KeyRows keeps a line in its place when its list opens. The browser would do so for the picture beside it. */
-    .device-sheet { flex: auto; overflow-y: auto; min-height: 0; overflow-anchor: none; }
+    .device-sheet { flex: auto; overflow-y: auto; min-height: 0; }
     /* Only an open list can make it shorter than its content. The device may take that list away. */
     .device-sheet > div { display: flow-root; margin-bottom: max(0px, var(--end)); }
     .device-sheet > div:has([aria-expanded='true']) { margin-bottom: var(--end); }

@@ -20,6 +20,8 @@
   const hold = (row: Row, value: string, more: Key[2]) => () => send(row, value, more)
   /** The long row that is open. */
   let open = $state.raw<string>()
+  // A list that the device takes away is closed. It may come back, and then nobody has given it its height.
+  $effect(() => { if (!rows.some(row => row.op === open)) open = '' })
   /** Opens a long row, or closes it, all before the next frame. The line that was tapped stays under the finger. */
   async function unfold({ currentTarget: line }: { currentTarget: globalThis.HTMLElement }, op?: string) {
     const box = (el: globalThis.Element = line) => el.getBoundingClientRect()
