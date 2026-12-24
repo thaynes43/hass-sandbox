@@ -447,7 +447,7 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
             const seen = reports(place.key)
             await send('controls confirm')
             await delivered(place.key, seen)
-          }
+          } else if (asks) await place.sheet.getByTestId('entry-cancel').last().tap() // It outlives the reports of a door on its way.
         }
       }
     }
