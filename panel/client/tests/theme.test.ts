@@ -797,7 +797,9 @@ test('solid faults are one rule in each faulted tile, and every word on such a t
   // A failed card on Home writes every word in on-error in every theme, also on an accent place, whose rule it
   // follows and matches. A jammed lock's names were 3.5 to 4.1:1 in ha and noctis by night without it.
   const glance = readFileSync(join(src, 'styles', 'glance.css'), 'utf8')
-  const failed = glance.indexOf("\n.home .place > .group.fail[data-slot] { --muted: var(--on-error); --primary: var(--on-error); color: var(--on-error); }\n")
+  // A tag on it ("Picked") writes on-primary on primary, so the two swap: error on on-error, which the loop below holds.
+  // Picked on a jammed lock was white on cream in Christmas and Princess by day (1.09:1).
+  const failed = glance.indexOf("\n.home .place > .group.fail[data-slot] { --muted: var(--on-error); --primary: var(--on-error); --on-primary: var(--error); color: var(--on-error); }\n")
   assert.ok(failed > glance.indexOf('@container style(--islands: on)'), 'after the accent places')
   for (const [id, { color }] of palettes) {
     for (const scheme of SCHEMES) assert.ok(contrast(color('on-error', scheme), color('error', scheme)) >= 4.5, `${id} ${scheme}`)
