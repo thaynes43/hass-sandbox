@@ -103,7 +103,7 @@ async function run() {
         async open(group) {
           asked.length = 0
           await (group === 'movies' ? id('group-movies').getByRole('button', { name: 'All movies and shows' })
-            : group === 'music' ? id('music-glance').locator('.track') : id('group-' + group)).tap()
+            : id('group-' + group)).tap()
           await id('detail').waitFor()
         },
         async close() {
@@ -368,7 +368,7 @@ async function run() {
           await old.page.waitForTimeout(250)
         }
       }
-      await old.open(group)
+      if (group) await old.open(group)
       await act(old, { quiet, reloaded, arrives: () => old.page.waitForURL(/panelVersion=next-build/) })
       await old.context.close()
     }
@@ -395,9 +395,18 @@ async function run() {
       await quiet(minute)
       await arrives()
     })
-    // The volume acts at once, so there is nothing to lose.
-    await versioned('music', async (old, { quiet, arrives }) => {
-      await old.id('detail').locator('input[type="range"]:enabled').first().press('ArrowRight')
+    // A light's slider acts at once, so there is nothing to lose. This light is made up too.
+    await versioned('', async ({ page, id }, { quiet, arrives }) => {
+      const level = shown => page.locator(`[data-testid="device-level"][aria-valuetext="${shown}"]:enabled`)
+      await id('nav-' + controls.room.split('/')[1]).tap()
+      await id(`entry-${controls.key}-power`).tap()
+      await send('controls wait 1')
+      await send('controls confirm')
+      await id('entry-' + controls.key).tap()
+      await level('50%').press('End')
+      await send('controls wait 2')
+      await send('controls confirm')
+      await level('100%').waitFor()
       await quiet(minute)
       await arrives()
     })
