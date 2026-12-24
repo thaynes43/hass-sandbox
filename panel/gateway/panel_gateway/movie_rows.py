@@ -233,7 +233,7 @@ class MovieListing:
 
 
 def art_rows(movies: MovieListing) -> list[dict[str, object]]:
-    """The rows as sent: a row gains ``art`` with an approved poster and ``details`` with any fact."""
+    """The rows as sent: a row gains ``art`` with an approved poster and ``details`` with any fact or line."""
     art = movies.art if len(movies.art) == len(movies.rows) else (None,) * len(movies.rows)
     details = movies.details if len(movies.details) == len(movies.rows) else ({},) * len(movies.rows)
     rows: list[dict[str, object]] = []
