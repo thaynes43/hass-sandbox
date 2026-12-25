@@ -11,7 +11,7 @@ registerHooks({
     const { pathname } = new URL(url)
     if (pathname.endsWith('/shell/runtime.ts')) {
       return { format: 'module', shortCircuit: true, source: `import { writable } from '../core/store.ts'
-        export const session = { state: writable({}), finish: press => (session.held.push(press), press), held: [] }, route = writable({}), detail = writable(null), assistant = writable(null),
+        export const session = { state: writable({}), give: press => { const sent = press(9); session.held.push(sent); return sent }, keeps: () => session.left, held: [] }, route = writable({}), detail = writable(null), assistant = writable(null),
           foreground = writable(true), themeOpen = writable(false), arrange = writable({ on: false })` }
     }
     if (pathname.endsWith('/core/card-epoch.ts')) {
@@ -35,13 +35,22 @@ const [own, other] = [player('a'), player('b')]
 const settle = () => new Promise(resolve => setImmediate(resolve))
 let calls: { epoch: string; body: { name: string; body: Record<string, unknown> } }[] = []
 let players = [own]
+/** The command that each request belongs to. */
+let given: string[] = []
 beforeEach(() => {
   calls = []
+  given = []
   players = [own]
   mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
   mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
     const body = JSON.parse(String(init.body))
-    calls.push({ epoch: (init.headers as Record<string, string>)['X-Panel-Epoch'], body })
+    const headers = init.headers as Record<string, string>
+    calls.push({ epoch: headers['X-Panel-Epoch'], body })
+    const number = headers['X-Panel-Command']
+    given.push(number)
+    await null // on its way
+    // As the gateway does once Home is left.
+    if ((runtime.session as unknown as { left?: boolean }).left && !number) return new Response(null, { status: 403 })
     return Response.json(body.body.op === 'read' ? { players } : { sent: true })
   })
   Object.assign(globalThis, { document: { hidden: false }, window: Object.assign(globalThis, { location: { origin: 'https://panel.test' } }) })
@@ -50,6 +59,7 @@ beforeEach(() => {
   runtime.assistant.set(null)
 })
 afterEach(() => {
+  Object.assign(runtime.session, { left: false })
   mock.timers.reset()
   mock.restoreAll()
 })
@@ -144,25 +154,25 @@ test("a room's answer keeps the other speakers of the last one", async () => {
 })
 
 test('a press on the card of Home goes out whatever covers Home before the first reading, and never for another session', async () => {
-  const session = runtime.session as unknown as { leaving?: number; held: Promise<unknown>[] }
+  const session = runtime.session as unknown as { left?: boolean; held: Promise<unknown>[] }
   const room = { viewId: 'home', requestedViewId: ROOM, phase: 'syncing', available: true, denied: null, stale: false, epoch: 7, grants: undefined, cards: [] }
-  /** Whoever opens a room: the page is there first, and then the session waits for what is held. */
-  const leave = (leaving?: number) => {
+  const leave = (left: boolean) => {
     runtime.route.set({ viewId: ROOM, kind: 'room' })
-    session.leaving = leaving
+    session.left = left
     runtime.session.state.set(room)
   }
   const covers: Record<string, [() => void, boolean]> = {
     'a sheet': [() => runtime.detail.set({ key: 'another' }), true],
     'the theme': [() => runtime.themeOpen.set(true), true],
-    'a room': [() => leave(7), true],
-    'a room that waits no longer': [() => leave(), false],
+    'a room': [() => leave(true), true],
+    'a room, too long ago': [() => leave(false), false],
     'Music Assistant': [() => runtime.assistant.set({}), false],
     'another session': [() => live({ viewId: 'home', epoch: 8 }), false],
   }
   for (const [name, [cover, sent]] of Object.entries(covers)) {
-    Object.assign(session, { leaving: undefined, held: [] })
+    Object.assign(session, { left: false, held: [] })
     calls = []
+    given = []
     runtime.themeOpen.set(false)
     runtime.assistant.set(null)
     runtime.detail.set(null)
@@ -174,6 +184,9 @@ test('a press on the card of Home goes out whatever covers Home before the first
     cover()
     await session.held[0]
     await settle()
+    // The card has read by itself before the press. In a room that is refused, so the press reads as well, by its number.
+    const asked = calls.map(({ body }, at) => `${body.body.op} ${given[at] ?? ''}`)
+    if (sent) assert.deepEqual(asked.slice(0, asked.indexOf('pause 9') + 1), ['read ', ...(name === 'a room' ? ['read 9'] : []), 'pause 9'], name)
     const writes = calls.filter(({ body }) => body.body.op === 'pause')
     assert.deepEqual(writes.map(({ epoch }) => epoch), sent ? ['7'] : [], name)
     if (!sent) assert.ok(told.includes('Not sent · try again') || told.includes('Controls unavailable'), name)

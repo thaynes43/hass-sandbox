@@ -61,6 +61,8 @@ const ARGUMENTS: Record<string, RegExp | undefined> = {
 export class CommandDesk {
   readonly #host: CommandHost
   readonly #pending = new Map<string, PendingCommand>()
+  /** Commands that nobody waits for any more. The gateway still says how each of them ended. */
+  readonly #past = new Set<string>()
   #feedback: Feedback | null = null
   #activated?: string
   #feedbackId = 0
@@ -100,7 +102,11 @@ export class CommandDesk {
           !stops(grantedOperation ?? '', entry.actionId)) return null
     }
     // The new Stop takes the place of the one before it, here as at the gateway.
-    if (before) this.#pending.delete(before.requestId)
+    if (before) {
+      clearTimeout(before.timer)
+      this.#pending.delete(before.requestId)
+      this.#past.add(before.requestId)
+    }
     // What became of the last command to a device is no word on the new one.
     if ([this.#feedback?.actionId, this.#activated].some(id => id?.split('.')[0] === item)) this.clear()
     const requestId = this.#host.newRequestId()
@@ -131,7 +137,11 @@ export class CommandDesk {
   /** Forgets every command. Returns the action of the oldest. */
   end(): string | undefined {
     const [first] = this.#pending.values()
-    for (const entry of this.#pending.values()) clearTimeout(entry.timer)
+    if (first) this.#past.clear()
+    for (const { requestId, timer } of this.#pending.values()) {
+      clearTimeout(timer)
+      this.#past.add(requestId)
+    }
     this.#pending.clear()
     return first?.actionId
   }
@@ -155,7 +165,7 @@ export class CommandDesk {
 
   onResult(message: ResultMessage): boolean {
     const entry = this.#pending.get(message.requestId)
-    if (!entry) return false
+    if (!entry) return this.#past.has(message.requestId)
     switch (message.status) {
       case 'accepted':
         entry.status = 'accepted'

@@ -33,26 +33,23 @@ const answer = (rows: Record<number, [string, string]>, extra: Body = {}) => ({
 })
 
 function rig({ epoch }: { epoch: number | undefined } = { epoch: 7 }) {
-  const sent: { epoch: number; body: Body; reply: (value: unknown) => Promise<void>; fail: (code: string) => Promise<void> }[] = []
+  const sent: { epoch: number; body: Body; given?: number; reply: (value: unknown) => Promise<void>; fail: (code: string) => Promise<void> }[] = []
   const quieted: TimerSlot[] = []
   const link: { epoch: number | undefined } = { epoch }
-  const held: Promise<boolean>[] = []
+  let count = 0
   const controls = createTimerControls({
     epoch,
     current: () => link.epoch,
-    finish: press => {
-      held.push(press)
-      return press
-    },
+    give: press => press(++count),
     onStop: slot => quieted.push(slot),
-    request: (at, body) => new Promise((resolve, reject) => sent.push({
-      epoch: at, body,
+    request: (at, body, given) => new Promise((resolve, reject) => sent.push({
+      epoch: at, body, given,
       reply: async (value) => { resolve(value); await settle() },
       fail: async (code) => { reject(new Error(code)); await settle() },
     })),
   })
   return {
-    controls, sent, link, quieted, held,
+    controls, sent, link, quieted,
     show: (...entries: SlottedEntry[]) => controls.observe(timerBoard(entries, 0).slots),
     slot: (slot: TimerSlot) => {
       const view = read(controls.view).slots[slot]
@@ -406,10 +403,9 @@ test('a closed card takes no more presses, and still sends those made before', a
   await r.confirm({ ...ALL, 2: ['paused', 'd'] })
   await r.confirm({ ...ALL, 2: ['paused', 'e'] })
   assert.deepEqual(await Promise.all([stop, ...add]), [true, true, true])
-  // Until then a room that opens waits for them.
-  assert.deepEqual(await Promise.all(r.held), [true, true, true])
   assert.deepEqual(r.writes(), [{ op: 'stop', slot: 3, episode: token('c') }, ...['b', 'd'].map((from) => ({ op: 'add', slot: 2, episode: token(from) }))])
-  assert.equal(r.sent.length, 4)
+  // The reading belongs to the press that needed it.
+  assert.deepEqual(r.sent.map(({ given }) => given), [1, 1, 2, 3])
 })
 
 test('an answer is taken whole or not at all', () => {

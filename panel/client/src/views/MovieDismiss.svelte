@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { finish, tileEpoch, tileRequest } from '../core/card-actions.ts'
+  import { give, tileEpoch, tileRequest } from '../core/card-actions.ts'
   import { failure, movieRequests, titleOf } from '../core/movie-actions.ts'
   import type { MovieRow } from '../core/movie-view.ts'
   import Poster from './Poster.svelte'
@@ -12,7 +12,9 @@
   const title = movie
   const epoch = tileEpoch()
   const requests = epoch === undefined ? undefined
-    : movieRequests((_, epoch, body) => tileRequest('movie', epoch, body), epoch, () => new Promise(resolve => setTimeout(resolve, 1500)))
+    : movieRequests((_, epoch, body) => tileRequest('movie', epoch, body, given), epoch, () => new Promise(resolve => setTimeout(resolve, 1500)))
+  /** Reading the list and dismissing one of it are one command. */
+  let given: number | undefined
   let keep: globalThis.HTMLButtonElement
   let sending = $state.raw(false)
   let note = $state.raw('')
@@ -42,7 +44,7 @@
   <p role="status">{note || (sending ? 'Dismissing…' : `Dismiss ${title.title}?`)}</p>
   <!-- Keep comes first and takes the focus, so a second tap on the cross cannot confirm. -->
   <button type="button" bind:this={keep} data-testid="movie-tile-keep" disabled={sending} onclick={close}>{note ? 'Close' : 'Keep'}</button>
-  {#if !note}<button type="button" class="yes" data-testid="movie-tile-yes" disabled={sending} onclick={() => finish(dismiss())}>Dismiss</button>{/if}
+  {#if !note}<button type="button" class="yes" data-testid="movie-tile-yes" disabled={sending} onclick={() => give(number => { given = number; return dismiss() })}>Dismiss</button>{/if}
 </div>
 
 <style>

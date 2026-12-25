@@ -337,7 +337,9 @@ export function musicSheet(
     const at = live()
     if (!at || model.get().sending) return
     settle({ pending: op, sending: true, wanted: percent, confirming: false })
-    const young = await inTime(since, latest())
+    let young = await inTime(since, latest())
+    // The one under way was the card's own, and the gateway may have refused it: this display has left Home meanwhile.
+    if (young && live() === at && !model.get().current) young = await inTime(since, read())
     if (closed) return settle({ note: 'Controls unavailable' })
     if (live() !== at) return
     const { current } = model.get()

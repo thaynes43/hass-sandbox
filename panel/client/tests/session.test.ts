@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test } from 'node:test'
 import { PanelSession } from '../src/core/commands.ts'
-import { DEFAULT_TIMINGS, ReadOnlyPanelSession } from '../src/core/session.ts'
+import { ReadOnlyPanelSession } from '../src/core/session.ts'
 import { MockNet, read, snapshot } from './helpers.ts'
 
 beforeEach(() => mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 }))
@@ -164,121 +164,93 @@ test('navigating to the view that is already live sends nothing', () => {
   assert.equal(net.last.sent.length, 1)
 })
 
-const LEAVE_MS = DEFAULT_TIMINGS.leaveMs
+const LEFT_MS = 10_000
 const settled = async () => { for (let n = 0; n < 5; n++) await Promise.resolve() }
-/** A live Home on which a command was given, and what ends it. */
+/** A live Home, on which commands are given and end when the test says so. */
 function giving() {
   const ctx = live()
-  let end = () => {}, fail = () => {}
-  const command = ctx.session.finish(new Promise<void>((resolve, reject) => { end = resolve; fail = () => reject(new Error('busy')) }))
-  command.catch(() => {})
-  return { ...ctx, end, fail, asked: () => ctx.net.last.sent.slice(1) }
+  const ends: ((fault?: string) => void)[] = []
+  const give = () => {
+    ctx.session.give(() => new Promise<void>((resolve, reject) => ends.push(fault => fault ? reject(new Error(fault)) : resolve()))).catch(() => {})
+  }
+  return { ...ctx, give, ends, asked: () => ctx.net.last.sent.slice(1) }
 }
 const kitchen = { type: 'view', viewId: 'rooms/kitchen', requestId: 'r2' }
 
-test('the next view waits until a command given on this one has ended, however it ends', async () => {
-  for (const how of ['end', 'fail'] as const) {
-    const ctx = giving(), { net, session, state, asked } = ctx
-    assert.equal(session.leaving, undefined, 'nobody is leaving yet')
-    session.setView('rooms/kitchen')
-    // For the page the change of view has begun, so nothing new is given on the old one.
-    assert.deepEqual([state().requestedViewId, state().phase, state().asking, state().controlsEnabled], ['rooms/kitchen', 'syncing', true, false])
-    assert.deepEqual([asked(), session.leaving], [[], 1])
-    const before = state().model
-    net.last.push({ type: 'diff', epoch: 1, seq: 1, changes: lampOn, removed: [] })
-    net.last.push(snapshot('r1', 'home', 2, true))
-    assert.deepEqual([state().model, state().phase], [before, 'syncing'], 'nothing of the old view comes in')
-    ctx[how]()
-    await settled()
-    assert.deepEqual([asked(), session.leaving], [[kitchen], undefined])
-    mock.timers.tick(LEAVE_MS)
-    assert.equal(asked().length, 1, 'and it is asked for once')
-    net.last.push(snapshot('r2', 'rooms/kitchen', 3))
-    assert.deepEqual([state().phase, state().viewId], ['live', 'rooms/kitchen'])
-  }
-})
-
-test('a view does not wait long for a command, nor for one of an earlier view', async () => {
-  const { session, asked, end, net } = giving()
-  session.setView('rooms/kitchen')
-  mock.timers.tick(LEAVE_MS - 1)
-  assert.deepEqual(asked(), [])
-  mock.timers.tick(1)
-  assert.deepEqual([asked(), session.leaving], [[kitchen], undefined])
-  // The gateway has left Home, so what is still on its way there holds nothing back.
-  session.setView('rooms')
-  assert.deepEqual([asked().length, session.leaving], [2, undefined])
-  end()
+test('the next view is asked for at once, and names what was given on this one and has not ended', async () => {
+  const { session, state, asked, give, ends, net } = giving()
+  for (let n = 0; n < 4; n++) give()
+  ends[0]()
+  ends[2]('busy')
   await settled()
-  assert.equal(asked().length, 2)
+  assert.equal(session.keeps(1), false, 'nothing is left yet')
+  session.setView('rooms/kitchen')
+  assert.deepEqual(asked(), [{ ...kitchen, given: [2, 4] }])
+  assert.deepEqual([state().phase, state().controlsEnabled, session.keeps(1)], ['syncing', false, true])
+  // They are named once: the gateway knows them now.
+  session.setView('rooms')
   net.last.push(snapshot('r3', 'rooms', 2))
   session.setView('home')
-  assert.equal(asked().length, 3, 'without a command it waits for nothing')
-})
-
-test('a command that never ends holds back one change of view, and none after it or on the next link', () => {
-  const { net, session, asked } = giving()
-  session.setView('rooms/kitchen')
-  mock.timers.tick(LEAVE_MS)
-  net.last.push(snapshot('r2', 'rooms/kitchen', 2))
-  session.setView('rooms/living-room')
-  assert.deepEqual(asked().map(({ viewId }) => viewId), ['rooms/kitchen', 'rooms/living-room'])
-
-  const broken = giving()
-  broken.net.last.handlers.onClose()
-  mock.timers.tick(1000)
-  broken.net.last.open()
-  broken.net.last.push(snapshot('r2', 'home', 1))
-  broken.session.setView('rooms/kitchen')
-  assert.deepEqual(broken.asked().map(({ viewId }) => viewId), ['rooms/kitchen'])
-})
-
-test('of the views asked for while a command ends only the last is requested, also when that is the first again', async () => {
-  for (const last of ['rooms', 'home']) {
-    const { net, session, asked, end, state } = giving()
-    let also = () => {}
-    void session.finish(new Promise<void>(resolve => { also = resolve }))
-    session.setView('rooms/kitchen')
-    session.setView(last)
-    // What the gateway says of Home by itself is not the answer to the view asked for now.
-    net.last.push(snapshot('r1', 'home', 2, true))
-    assert.deepEqual([state().phase, session.leaving], ['syncing', 1])
-    end()
-    await settled()
-    assert.deepEqual(asked(), [], 'the other command is still on its way')
-    also()
-    await settled()
-    assert.deepEqual(asked(), [{ ...kitchen, viewId: last }])
-    assert.equal(state().phase, 'syncing')
-  }
-})
-
-test('a broken link ends the wait, also for whoever came back to Home', () => {
-  const { net, session } = giving()
-  session.setView('rooms/kitchen')
-  session.setView('home')
-  net.last.handlers.onClose()
-  mock.timers.tick(1000)
-  net.last.open()
-  net.last.push(snapshot('r2', 'home', 1))
-  assert.equal(session.leaving, undefined)
-  mock.timers.tick(LEAVE_MS)
-  assert.deepEqual(net.last.sent.map(frame => frame.type), ['hello'])
-})
-
-test('after a broken link the next connection asks for the view itself', async () => {
-  const { net, session, end } = giving()
-  session.setView('rooms/kitchen')
-  net.last.handlers.onClose()
-  assert.equal(session.leaving, undefined)
-  mock.timers.tick(1000)
-  net.last.open()
-  const frames = () => net.last.sent.map(frame => frame.type)
-  assert.deepEqual(frames(), ['hello', 'view'])
-  end()
+  assert.deepEqual(asked().slice(1).map(message => 'given' in message), [false, false])
+  assert.deepEqual([session.keeps(1), session.keeps(2)], [true, false], 'nothing was given in the other one')
+  ends[1]()
+  give()
   await settled()
-  mock.timers.tick(LEAVE_MS)
-  assert.deepEqual(frames(), ['hello', 'view'])
+  net.last.push(snapshot('r4', 'home', 3))
+  session.setView('rooms')
+  assert.deepEqual(asked().at(-1), { ...kitchen, viewId: 'rooms', requestId: 'r5', given: [5] })
+})
+
+test('the epoch of a view that was left is kept for ten seconds, and not beyond the link or an outage', () => {
+  const leave = () => {
+    const ctx = giving()
+    ctx.give()
+    ctx.session.setView('rooms/kitchen')
+    return ctx
+  }
+  const late = leave()
+  late.net.last.push(snapshot('r2', 'rooms/kitchen', 2))
+  mock.timers.tick(LEFT_MS / 2)
+  late.net.last.push({ type: 'heartbeat', id: 'h1', available: true })
+  mock.timers.tick(LEFT_MS / 2 - 1)
+  assert.equal(late.session.keeps(1), true)
+  mock.timers.tick(1)
+  assert.equal(late.session.keeps(1), false)
+
+  const out = leave()
+  out.net.last.push(snapshot('r2', 'rooms/kitchen', 2))
+  out.net.last.push({ type: 'heartbeat', id: 'h1', available: false })
+  assert.equal(out.session.keeps(1), false)
+
+  const cut = leave()
+  cut.give()
+  cut.net.last.handlers.onClose()
+  assert.equal(cut.session.keeps(1), false)
+  mock.timers.tick(1000)
+  cut.net.last.open()
+  assert.deepEqual(cut.asked(), [{ ...kitchen, requestId: 'r4' }], 'the next link knows of no command')
+})
+
+test('what a device command came to after its view was left counts as no lost frame', () => {
+  const { net, session, state } = live()
+  session.command('lamp.set', { on: true })
+  session.setView('rooms/kitchen')
+  for (const status of ['accepted', 'confirmed']) net.last.push({ type: 'result', requestId: 'r2', status })
+  assert.deepEqual([state().stats.dropped, state().feedback, state().pendingActions], [0, null, []])
+})
+
+test('of very many commands it names as many as the gateway takes', () => {
+  const { session, asked, give } = giving()
+  for (let n = 0; n < 40; n++) give()
+  session.setView('rooms/kitchen')
+  assert.deepEqual((asked()[0] as { given?: number[] }).given, Array.from({ length: 32 }, (_, n) => n + 1))
+})
+
+test('a new reading of the same view names them as well', () => {
+  const { net, session, asked, give } = giving()
+  give()
+  net.last.push({ type: 'diff', epoch: 1, seq: 3, changes: lampOn, removed: [] })
+  assert.deepEqual([asked(), session.keeps(1)], [[{ ...kitchen, viewId: 'home', given: [1] }], true])
 })
 
 test('diffs apply only in contiguous order for the active epoch', () => {

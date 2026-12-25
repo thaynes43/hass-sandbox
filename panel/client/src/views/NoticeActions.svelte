@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte'
   import { devicePress } from './device-press.ts'
-  import { cardEpoch, cardRequest, finish } from '../core/card-actions.ts'
+  import { cardEpoch, cardRequest } from '../core/card-actions.ts'
   import type { Keys } from '../core/first-read.ts'
   import { noticeControl, OFF } from '../core/notice-control.ts'
   import type { Notice } from '../core/notice-view.ts'
@@ -26,9 +26,7 @@
   const control = noticeControl(
     async (body) => {
       if (cardEpoch() !== epoch) throw new Error('unavailable')
-      const answer = cardRequest<unknown>('notice', epoch, body)
-      // The gateway holds the notice before it clears it. A room that opens after Close waits for both.
-      return body.op === 'clear' ? finish(answer) : answer
+      return cardRequest<unknown>('notice', epoch, body)
     },
     (next) => {
       if (next.target !== view.target) asks(next.target)

@@ -21,6 +21,8 @@ export interface ViewMessage {
   type: 'view'
   viewId: string
   requestId: string
+  /** The commands of cards that have not ended on the view that is left. */
+  given?: readonly number[]
 }
 export interface CommandMessage {
   type: 'command'

@@ -326,6 +326,8 @@ test('a door that goes on after its Stop was taken says so and takes another Sto
   // What the gateway says of the first one is no word on the second.
   net.last.push({ type: 'result', requestId: 'r2', status: 'error' })
   assert.deepEqual([tile().feedback, read(session.state).pendingActions], [{ verb: 'Stop', pending: true, note: '' }, [key + '.stop_door']])
+  net.last.push({ type: 'result', requestId: 'unknown', status: 'error' })
+  assert.equal(read(session.state).stats.dropped, 1, 'it is no lost frame either, as one that nobody asked for')
   net.last.push({ type: 'result', requestId: 'r3', status: 'accepted' })
   mock.timers.tick(3000)
   assert.equal(tile().row!.again, true)

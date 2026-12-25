@@ -379,28 +379,29 @@ test('the publisher pause is reported apart from a hold, and the entries are onl
 })
 
 test('a press keeps the session it was made in, however long it waits', async () => {
-  const sent: (number | undefined)[] = []
+  const sent: (number | undefined)[][] = []
   let answer = () => {}
-  let left = 0
-  const share = noticeTile((_, epoch) => {
-    sent.push(epoch)
+  let count = 0, left = 0
+  const share = noticeTile((_, epoch, given) => {
+    sent.push([epoch, given])
     return new Promise<void>((resolve) => { answer = resolve })
-  }, (press) => {
+  }, async (press) => {
     left += 1
-    void press.then(() => { left -= 1 })
+    await press(++count)
+    left -= 1
   })
   const settle = async () => { for (let turn = 0; turn < 8; turn += 1) await Promise.resolve() }
   void share(4).play()
   const waiting = share(4).clear(notice('Sample one'))
   void share(5).play()
   await settle()
-  assert.equal(left, 3, 'a room that opens now waits for each of them')
+  assert.equal(left, 3, 'whoever opens a room now leaves each of them behind')
   answer()
   await settle()
   answer()
   assert.equal(await waiting, '')
   await settle()
-  assert.deepEqual([sent, left], [[4, 4, 5], 1], 'one queue for all, each with its own session')
+  assert.deepEqual([sent, left], [[[4, 1], [4, 2], [5, 3]], 1], 'one queue for all, each with its own session and number')
 })
 
 test('shared actions go one at a time, only the last of several quick turns is sent, and none is repeated', async () => {
