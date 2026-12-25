@@ -513,7 +513,7 @@ async def test_a_move_still_queued_when_another_display_stops_the_shade_never_st
         assert results(second.drain()) == [("stop", "accepted"), ("stop", "confirmed")]
         h.ha.release_acks()
         await h.clock.advance(0)
-        assert results(first.drain()) == [("held", "accepted"), ("queued", "interrupted")]
+        assert results(first.drain()) == [("queued", "interrupted"), ("held", "accepted")]
         assert [call["service"] for call in h.ha.service_calls] == ["turn_on", "stop_cover"]
 
 

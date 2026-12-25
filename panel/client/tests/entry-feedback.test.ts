@@ -337,6 +337,18 @@ test('a door that goes on after its Stop was taken says so and takes another Sto
   assert.equal(sent(), 2)
 })
 
+test('a Stop that waits is not talked over by the movement it took back', t => {
+  const { net, tile, change } = panel(t, garage, ['open_door', 'close_door', 'stop_door'])
+  change('opening', 20, key, 'close_door')
+  tile().controls.action(tile().entry, 'close_door')!.invoke()
+  tile().controls.action(tile().entry, 'stop_door')!.invoke()
+  net.last.push({ type: 'result', requestId: 'r2', status: 'interrupted' })
+  assert.deepEqual(tile().feedback, { verb: 'Stop', pending: true, note: '' })
+  change('open', 40)
+  for (const status of ['accepted', 'confirmed']) net.last.push({ type: 'result', requestId: 'r3', status })
+  assert.deepEqual(tile().feedback, { verb: 'Close', pending: false, note: 'Interrupted' })
+})
+
 test('a door or a lock that does not start is not told again', t => {
   for (const [item, op] of [[garage, 'open_door'], [{ ...garage, state: 'open' }, 'close_door'], [lock, 'unlock']] as const) {
     const { net, tile, commands } = panel(t, item, [op])
