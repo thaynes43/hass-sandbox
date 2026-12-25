@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import json
+from dataclasses import replace
 
 import pytest
 
@@ -114,12 +114,13 @@ async def test_stop_is_refused_neither_for_a_full_line_nor_for_the_presses_befor
         client, epoch = await seen(h)
         await slow_lock(h, client, epoch)
         session = next(s for s in h.gateway._sessions if s.epoch == epoch)
-        while not session._queue.full():
-            session._queue.put_nowait(json.loads("null"))
+        session.limits = replace(session.limits, command_queue=0)
+        await client.send(command(epoch, "full", CLOSE))
         while session._commands.take():
             pass
         await client.send(command(epoch, "tap", CLOSE))
-        assert results(client.drain()) == [("tap", "rejected")]
+        assert results(client.drain()) == [("full", "rejected"), ("tap", "rejected")]
+        assert h.gateway.denials == {"command_queue_full": 1, "command_rate": 1}
         await client.send(command(epoch, "stop", STOP))
         await h.clock.advance(0)
         assert services(h) == ["lock", "stop_cover"]
@@ -137,7 +138,7 @@ async def test_the_rate_limit_still_holds_for_open_and_close(
             pass
         await client.send(command(epoch, "tap", motion))
         await h.clock.advance(0)
-        assert session._queue.empty(), "there is room in the line"
+        assert session._line == [], "there is room in the line"
         assert (results(client.drain()), services(h)) == ([("tap", "rejected")], [])
         assert "deny reason=command_rate" in caplog.text
 

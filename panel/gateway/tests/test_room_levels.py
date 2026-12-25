@@ -536,6 +536,7 @@ async def test_level_send_error_frees_target_for_another_session_after_reconnect
 @async_test
 async def test_queued_level_is_reserved_then_released_if_its_reading_changes() -> None:
     async with harness() as h:
+        h.ha.make_group(LAMP)
         a, first = await open_view(h)
         b, other = await open_view(h)
         h.ha.hold_acks = True

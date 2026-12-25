@@ -252,6 +252,10 @@ class MockHA:
         if self.event_before_ack:
             conn.push(ack)
 
+    def make_group(self, entity_id: str, key: str = "entity_id") -> None:
+        """HA lists others behind it from its next first event on. A later command waits for the answer to it."""
+        self.attributes[entity_id] = {**self.attributes.get(entity_id, {}), key: ["light.one_of_them", "light.another"]}
+
     def release_acks(self) -> None:
         held, self._held = self._held, []
         for conn, msg in held:

@@ -199,27 +199,51 @@ refused unless the request says that the display `asked` first.
      anything other than `True` causes rejection without a service call.
 
   Failing checks 1–6, 8 or 10 returns `rejected`; HA being down or check 9 returns `error`. In both
-  cases no service is called. A command that passes is queued (at most 8 per
-  session) and dispatched one at a time. At dispatch the gateway checks the
+  cases no service is called. A command that passes goes out at once, or waits for
+  earlier ones of its session (see below, at most 8 behind the first one). At dispatch the gateway checks the
   epoch, the profile, HA availability, the upstream generation, the view's
   scope and the target again, and the upstream refuses a call bound to an earlier generation,
   to an entity whose first event it has not received, or to a target HA has not
-  reported or reports unavailable, before sending it. This is how a command delayed
-  behind an in-flight one becomes `rejected` after navigation. The fixed target
+  reported or reports unavailable, before sending it. This is how a command that
+  waited becomes `rejected` after navigation. The fixed target
   is resolved server-side. The upstream refuses any `(domain, service, entity)`
   outside the declared set before sending anything.
+- **Which commands wait for each other.** HA carries out calls side by side and may
+  take 5 s to answer one. So one slow device holds up no other. Among the commands of
+  one display (`_Queued.follows`):
+  - A command for one device waits only for the answers to scenes and groups given
+    before it, and to its own device's earlier command.
+  - A scene or a group waits for everything before it, because it may reach any of
+    those devices. A group is an entity whose attributes `entity_id`, `group_entities`
+    or `group_members` list others. The gateway notes that they do, and keeps no names.
+    A kind of entity that it does not know counts as a scene.
+  - Open, Close, Lock and Unlock wait for everything before them, and nothing waits for
+    them. A movement that comes late is worse than one that does not come.
+  - The rate limit stays, and with it the number of calls that HA gets. No display has
+    more than 9 of them open at once, its Stops aside.
+  - An answer that takes 1 s or longer is logged as `House slow`, with the kind of device
+    and the time, and no name.
+- **The Stop of a shade waits for no answer either.** It goes out at once, also with a
+  full line and after a burst of presses. A second one for the same shade within 1 s
+  counts as any other press. A movement of that shade that still waits, on any display,
+  never goes out any more. Two things given before the Stop on its display can still
+  move the shade and are wanted for others: a scene, and a movement of a group or, for
+  the Stop of a group, of any shade. While such a one has not left yet, the Stop goes
+  right after it. If it went first, the shade would start behind it.
 - **The Stop of a garage door waits for no other command.** HA may take 5 s to answer
-  each command, and the door moves on. So this Stop takes no place in the queue and
-  goes out at once. Neither a full queue nor the rate limit refuses it. Every other
+  each command, and the door moves on. So this Stop takes no place in the line and
+  goes out at once. Neither a full line nor the rate limit refuses it. Every other
   check above stays, at intake and just before it goes out, and each door takes one
   Stop at a time. It also goes out when the display leaves the view in the same moment.
-  A motion of that door that still waits in the queue of any display
+  A motion of that door that still waits in the line of any display
   was given before the Stop. It is never sent, whatever becomes of the Stop:
   `interrupted` once the Stop is confirmed, otherwise `rejected`. All other commands,
   Open, Close, Lock and Unlock included, keep their place.
   A door may also not heed a Stop that HA took: HA's present report still shows it
   moving 3 s later. Then the next Stop replaces that one, which ends as `error`.
-  Nothing sends a Stop again by itself, and between two there are always 3 s. This rule
+  Nothing sends a Stop again by itself. Between two there are at least 3 s, with one
+  exception: a display that loses its link takes its unanswered Stop with it, and then
+  another display's Stop goes out at once. This rule
   is only right for openers with a real Stop: their controller sends a Stop of its own,
   and nothing while it sees no motion. Where "stop" is a press of the wall button, a
   second press would start a door that has stopped by now.
