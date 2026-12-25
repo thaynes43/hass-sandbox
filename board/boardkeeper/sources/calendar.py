@@ -57,23 +57,29 @@ class Today:
 
 
 class Reminder:
-    """Something starts within the next half hour. Once, over all else, for five minutes."""
+    """Something starts within the next half hour. Once, over all else, for five minutes. What starts together is one card."""
 
     def __init__(self, house: House, calendar: str, name: str, before: timedelta = timedelta(minutes=30)) -> None:
         self.house, self.calendar, self.name, self.before = house, calendar, name, before
         self.key = f"reminder {calendar}"
 
     def offer(self, now: datetime, seen: Seen) -> Card | None:
-        for event in self._soon(now):
-            key = f"{self.key} {event.start.isoformat()} {event.title}"
-            return Card(key, self.key, event.title, f"Starts at {_clock(event.start)}", _soon(event, now), Level.REMINDER, event.start, 5)
+        for key, (start, titles) in self._soon(now).items():
+            if key not in seen:
+                title, about = " and ".join(titles), f"Starts at {_clock(start.astimezone(now.tzinfo))}"
+                return Card(key, self.key, title, about, _starts(titles, start, now), Level.REMINDER, start, 5)
         return None
 
     def draw(self, card: Card, now: datetime, hung: timedelta) -> Cells | None:
-        return next((_soon(event, now) for event in self._soon(now) if card.thing.endswith(f" {event.start.isoformat()} {event.title}")), None)
+        found = self._soon(now).get(card.thing)
+        return _starts(found[1], found[0], now) if found else None
 
-    def _soon(self, now: datetime) -> list[Event]:
-        return [event for event in _ahead(self.house, self.calendar, now) if not event.all_day and now < event.start <= now + self.before]
+    def _soon(self, now: datetime) -> dict[str, tuple[datetime, list[str]]]:
+        together: dict[datetime, list[str]] = {}
+        for event in _ahead(self.house, self.calendar, now):
+            if not event.all_day and now < event.start <= now + self.before:
+                together.setdefault(event.start, []).append(event.title or "Something")
+        return {f"{self.key} {start.isoformat()} {', '.join(titles)}": (start, titles) for start, titles in together.items()}
 
 
 def _ahead(house: House, calendar: str, now: datetime) -> list[Event]:
@@ -82,9 +88,9 @@ def _ahead(house: House, calendar: str, now: datetime) -> list[Event]:
     return sorted(events, key=lambda event: (event.start, event.title))
 
 
-def _soon(event: Event, now: datetime) -> Cells:
-    minutes = -int((now - event.start).total_seconds() // 60)
-    return _fitting("", [event.title], f"\n\nat {_clock(event.start)}\nin {minutes} min", "o")
+def _starts(titles: list[str], start: datetime, now: datetime) -> Cells:
+    minutes = -int((now - start).total_seconds() // 60)
+    return _fitting("", titles, f"\n\nat {_clock(start.astimezone(now.tzinfo))}\nin {minutes} min", "o")
 
 
 def _one(event: Event, now: datetime) -> Cells:

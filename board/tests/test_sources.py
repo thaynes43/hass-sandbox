@@ -9,7 +9,7 @@ from datetime import datetime, time, timedelta
 import pytest
 
 from boardkeeper.card import Seen, Setting, Source
-from boardkeeper.core import show
+from boardkeeper.core import ahead, show
 from boardkeeper.flaps import picture, plain, words
 from boardkeeper.house import Event, House, Weather
 from boardkeeper.sources.calendar import Agenda, Reminder, Today
@@ -53,8 +53,10 @@ def test_what_every_source_promises(make: Callable[[House], Source]) -> None:
     house = House()
     source = make(house)
     offered = 0
+    ends: dict[str, datetime] = {}
     for number in range(4000):
         now = MIDNIGHT + timedelta(minutes=7 * number)
+        house.forget(now)
         if number > 100 and number % 10 == 0:
             house.weather = Weather(dice.choice(["Clear", "Snow and rain", "Severe weather", "Something else"]), dice.randint(-30, 110),
                                     dice.choice([None, 100]), dice.choice([None, -20]), dice.choice([None, 100]), dice.choice([None, 3.0, 40.0]), now)
@@ -68,6 +70,7 @@ def test_what_every_source_promises(make: Callable[[House], Source]) -> None:
         offered += 1
         assert card.source == source.key and card.title and card.about
         assert card.fresh_until > now
+        assert isinstance(source, Clock | Shelf) or now < ends.setdefault(card.key, card.fresh_until), "the same thing twice"
         again = source.offer(now, {})
         assert again and (again.key, again.cells) == (card.key, card.cells), "the same moment, the same card"
         assert source.draw(card, now, timedelta(0)) == card.cells, "what is offered is what is drawn"
@@ -100,7 +103,7 @@ def test_an_event_that_has_begun_goes_after_fifteen_minutes() -> None:
 
 def test_several_events_stand_under_their_days() -> None:
     house = family(event("Swimming", MORNING + 27 * HOUR), event("Chess club", MORNING + 5 * HOUR), event("Piano", MORNING + 27.5 * HOUR))
-    assert said(Agenda(house, "family", "Family"), MORNING) == ["TODAY", "12PM.CHESS.CLUB", "TOMORROW", "10AM....SWIMMING", "10:30AM.PIANO"]
+    assert said(Agenda(house, "family", "Family"), MORNING) == ["TODAY", "12PM....CHESS.CLUB", "TOMORROW", "10AM....SWIMMING", "10:30AM.PIANO"]
 
 
 def test_what_does_not_fit_is_counted() -> None:
@@ -151,11 +154,13 @@ def test_a_reminder_of_an_event_that_was_moved_goes_and_comes_again_at_its_time(
     assert len([1 for _, key, _ in day.went_up if key and key.startswith("reminder")]) == 2
 
 
-def test_two_reminders_at_the_same_time_come_one_after_the_other() -> None:
-    house = family(event("Chess club", MORNING + HOUR), event("Piano", MORNING + HOUR))
+def test_what_starts_together_is_one_reminder_and_the_next_one_is_not_forgotten() -> None:
+    house = family(event("Chess club", MORNING + HOUR), event("Piano", MORNING + HOUR), event("Bus", MORNING + HOUR + timedelta(minutes=10)))
     day = Day([Clock(), Reminder(house, "family", "Family")])
-    day.run(45)
-    assert [round(minute) for minute, _, _ in day.went_up] == [0, 30, 35, 40]
+    day.run(31)
+    assert day.state.shown and day.state.shown.card.title == "Chess club and Piano"
+    day.run(35)
+    assert [round(minute) for minute, _, _ in day.went_up] == [0, 30, 35, 40, 45]
 
 
 def test_a_birthday_is_shown_on_its_day_and_not_only_before() -> None:
@@ -195,8 +200,19 @@ def test_the_weather_is_never_old_and_has_its_time() -> None:
     house.weather = Weather("Rainy", 50, 72, 55, 45, 8.0, day.now)
     day.run(31)
     assert "RAINY" in "".join(rows(day.state.cells))
-    house.weather = Weather("Clear", 68, 72, 55, 45, 8.0, day.now - 2 * HOUR)
+    house.forget(day.now + timedelta(minutes=80))
+    assert house.weather
+    house.forget(day.now + 2 * HOUR)
     assert day.run(0.25) == "clock"
+
+
+def test_the_weather_of_the_afternoon_is_known_in_the_morning_to_come() -> None:
+    house = House(Weather("Clear", 68, 72, 55, 45, 8.0, MORNING))
+    day = Day([Clock(), WeatherSource(house)])
+    day.run(1)
+    told = [state.at.astimezone(MORNING.tzinfo).hour for state in ahead(day.state, MORNING + 12 * HOUR, day.awake, day.sources, {})
+            if state.shown and state.shown.card.source == "weather"]
+    assert told == [7, 15]
 
 
 # The shelf
@@ -204,10 +220,17 @@ def test_the_weather_is_never_old_and_has_its_time() -> None:
 
 def test_nothing_from_a_shelf_comes_again_before_all_have_been_there() -> None:
     shelf = Shelf("messages", "Messages", lambda: THINGS, minutes=10)
-    day = Day([Clock(), shelf])
-    day.run(5 * 20 * 2 + 5)
+    day = Day([Clock(), shelf], {"messages": Setting(rest=timedelta(minutes=80))})
+    day.run(10 * 90 + 5)
     ups = [key for _, key, _ in day.went_up if key and key != "clock"]
     assert len(ups) == 10 and len(set(ups[:5])) == len(set(ups[5:])) == 5
+
+
+def test_the_same_thing_does_not_come_again_within_six_hours() -> None:
+    day = Day([Clock(), Shelf("messages", "Messages", lambda: THINGS[:1], minutes=10)])
+    day.run(12 * 60)
+    ups = [minute for minute, key, _ in day.went_up if key != "clock"]
+    assert len(ups) == 2 and ups[1] - ups[0] >= 360
 
 
 def test_the_order_is_another_one_on_another_day() -> None:

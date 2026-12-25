@@ -9,7 +9,7 @@ from pathlib import Path
 
 from boardkeeper.flaps import COLOURS, SIGNS
 from preview.day import Moment, play
-from preview.demo import SETTINGS, SLEEP, ZONE, acts, sources
+from preview.demo import SETTINGS, SLEEP, ZONE, acts, house, sources, weather
 
 #: A Thursday. The same day gives the same page.
 DAY = date(2026, 3, 12)
@@ -20,7 +20,14 @@ _SIGNS = {number: sign for sign, number in {**SIGNS, **COLOURS}.items()}
 
 
 def demo() -> list[Moment]:
-    return play(START, START + LENGTH, SLEEP, sources(), SETTINGS, acts(DAY))
+    home = house(DAY)
+
+    def world(now: datetime) -> None:
+        if now.minute % 15 == 0:
+            home.weather = weather(now)
+        home.forget(now)
+
+    return play(START, START + LENGTH, SLEEP, sources(home), SETTINGS, acts(DAY), world)
 
 
 def page(moments: list[Moment]) -> str:

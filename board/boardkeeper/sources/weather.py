@@ -23,18 +23,18 @@ class Weather:
 
     def offer(self, now: datetime, seen: Seen) -> Card | None:
         for start, end in self.times:
-            if start <= now.time() < end and (cells := self._face(now)):
+            if start <= now.time() < end and (cells := self._face()):
                 key = f"{self.key} {now:%Y-%m-%d} {start:%H:%M}"
                 until = datetime.combine(now.date(), end, now.tzinfo)
                 return Card(key, self.key, self.name, f"At {start:%I:%M %p}".replace(" 0", " "), cells, Level.ITS_TIME, until, 60)
         return None
 
     def draw(self, card: Card, now: datetime, hung: timedelta) -> Cells | None:
-        return self._face(now)
+        return self._face()
 
-    def _face(self, now: datetime) -> Cells | None:
+    def _face(self) -> Cells | None:
         weather = self.house.weather
-        if weather is None or not weather.known(now):
+        if weather is None:
             return None
         sky = weather.sky.upper()
         band = _SKY.get(sky, "o") * COLUMNS

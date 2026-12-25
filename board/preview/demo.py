@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from boardkeeper.card import Card, Level, Seen, Setting, Source
 from boardkeeper.core import State, send, show
-from boardkeeper.flaps import COLUMNS, Cells, picture, words
+from boardkeeper.flaps import Cells, picture, words
+from boardkeeper.house import Event, House, Weather
+from boardkeeper.sources.calendar import Agenda, Reminder, Today
 from boardkeeper.sources.clock import Clock
+from boardkeeper.sources.shelf import Shelf, Thing
+from boardkeeper.sources.weather import Weather as WeatherSource
 
 ZONE = ZoneInfo("America/New_York")
 SLEEP = (time(1), time(6, 45))
@@ -45,20 +49,6 @@ class MadeUp:
         return self.drawing(now, hung)
 
 
-def _weather(now: datetime, hung: timedelta) -> Cells:
-    hours = [(now + timedelta(hours=ahead)).hour for ahead in range(1, 5)]
-    degrees = [38 + max(0, 9 - abs(hour - 15)) * 2 for hour in hours]
-    times = "".join(f"{hour % 12 or 12}{'AM' if hour < 12 else 'PM'}".rjust(5) for hour in hours)
-    return picture([
-        "bbbbbbbbbbbbbbbbbbbbbb",
-        f" NOW  {degrees[0] - 2}°  SOME SUN".ljust(COLUMNS),
-        "." * COLUMNS,
-        f" {times}".ljust(COLUMNS),
-        f" {''.join(f'{one}°'.rjust(5) for one in degrees)}".ljust(COLUMNS),
-        "yyyyyywwwwyyyyyyyyyyyy",
-    ])  # fmt: skip
-
-
 def _bus(now: datetime, hung: timedelta) -> Cells | None:
     left = _minutes_to(now, time(7, 50))
     return words(f"School bus in\n{left} min\n\nLibrary book!" if left > 1 else "Go go go!\nThe bus is here") if left >= 0 else None
@@ -69,42 +59,30 @@ def _riddle(now: datetime, hung: timedelta) -> Cells:
     return words(question + ("A clock!" if hung >= timedelta(minutes=10) else "Guess..."), frame="v")
 
 
-def _chess(now: datetime, hung: timedelta) -> Cells | None:
-    left = _minutes_to(now, time(16))
-    return words(f"Chess club\nat 4:00 PM\n\nin {left} min", frame="o") if left > 0 else None
-
-
-def _rainbow(now: datetime, hung: timedelta) -> Cells:
-    return picture([
-        "bbbbbbrrrrrrrrrrbbbbbb",
-        "bbbbrroooooooooorrbbbb",
-        "bbbroooyyyyyyyyooorbbb",
-        "bbrooyyyggggggyyyoorbb",
-        "bwwwoyyggbbbbggyyowwwb",
-        "wwwwwyggbbbbbbggywwwww",
-    ])  # fmt: skip
-
-
-def _heart(now: datetime, hung: timedelta) -> Cells:
-    return picture([
-        ".....rrrr....rrrr.....",
-        "...rrrrrrrrrrrrrrrr...",
-        "...rrrrrrrrrrrrrrrr...",
-        ".....rrrrrrrrrrrr.....",
-        "........rrrrrr........",
-        "..........rr..........",
-    ])  # fmt: skip
-
-
-def _boat(now: datetime, hung: timedelta) -> Cells:
-    return picture([
-        "bbbbbbbbbbwbbbbbbbyybb",
-        "bbbbbbbbbbwwbbbbbbyybb",
-        "bbbbbbbbbbwwwwbbbbbbbb",
-        "bbbbbbbbbbwwwwwwbbbbbb",
-        "bbbbbbrrrrrrrrrrrrbbbb",
-        "vvvvvvvrrrrrrrrrrvvvvv",
-    ])  # fmt: skip
+_RAINBOW = picture([
+    "bbbbbbrrrrrrrrrrbbbbbb",
+    "bbbbrroooooooooorrbbbb",
+    "bbbroooyyyyyyyyooorbbb",
+    "bbrooyyyggggggyyyoorbb",
+    "bwwwoyyggbbbbggyyowwwb",
+    "wwwwwyggbbbbbbggywwwww",
+])  # fmt: skip
+_HEART = picture([
+    ".....rrrr....rrrr.....",
+    "...rrrrrrrrrrrrrrrr...",
+    "...rrrrrrrrrrrrrrrr...",
+    ".....rrrrrrrrrrrr.....",
+    "........rrrrrr........",
+    "..........rr..........",
+])  # fmt: skip
+_BOAT = picture([
+    "bbbbbbbbbbwbbbbbbbyybb",
+    "bbbbbbbbbbwwbbbbbbyybb",
+    "bbbbbbbbbbwwwwbbbbbbbb",
+    "bbbbbbbbbbwwwwwwbbbbbb",
+    "bbbbbbrrrrrrrrrrrrbbbb",
+    "vvvvvvvrrrrrrrrrrvvvvv",
+])  # fmt: skip
 
 
 def _minutes_to(now: datetime, then: time) -> int:
@@ -116,24 +94,55 @@ def _said(text: str, frame: str = "") -> Drawing:
     return lambda now, hung: words(text, frame)
 
 
-def sources() -> list[Source]:
-    turn, its_time, reminder = Level.TURN, Level.ITS_TIME, Level.REMINDER
+def _things(shelf: Mapping[str, Cells]) -> list[Thing]:
+    return [Thing(title, title, cells) for title, cells in shelf.items()]
+
+
+def house(day: date) -> House:
+    """Three calendars for the week. The weather comes with the hours."""
+
+    def event(title: str, days: int, start: int = 0, minute: int = 0, long: float = 1) -> Event:
+        begin = datetime.combine(day + timedelta(days=days), time(start, minute), ZONE)
+        return Event(title, begin, begin + timedelta(hours=long if start else 24), all_day=not start)
+
+    return House(calendars={
+        "family": (event("Chess club", 0, 16), event("Library books back", 1, 8), event("Piano", 1, 15, 30), event("Swimming", 2, 10),
+                   event("Grandpa’s birthday", 0), event("Dentist", 4, 9, 15), event("Trip to the zoo", 5, 9)),
+        "chores": (event("Water the plants", 0, 18),),
+    })  # fmt: skip
+
+
+def weather(at: datetime) -> Weather:
+    warm = 38 + max(0, 9 - abs(at.hour - 15)) * 2
+    return Weather("Partly cloudy" if at.hour < 12 else "Rainy", warm, 57, 38, 60 if at.hour < 12 else 85, 9 if at.hour < 12 else 18, at)
+
+
+def sources(house: House) -> list[Source]:
+    turn, its_time = Level.TURN, Level.ITS_TIME
     return [
         Clock(),
-        MadeUp("weather", "Weather", "Every morning", its_time, time(6, 45), time(9), 40, _weather),
+        WeatherSource(house),
+        Agenda(house, "family", "Family"),
+        Today(house, "family", "Family"),
+        Reminder(house, "family", "Family"),
+        Agenda(house, "chores", "Chores"),
+        Reminder(house, "chores", "Chores"),
+        Shelf("pictures", "Pictures", lambda: _things({"Rainbow": _RAINBOW, "Heart": _HEART, "Sailing boat": _BOAT})),
+        Shelf("messages", "Messages", lambda: _things({"Be kind": words("Be kind"), "You are my sunshine": words("You are\nmy sunshine", "y")})),
+        # Ideas that have no source of their own yet.
         MadeUp("bus", "School bus", "Before school", its_time, time(7, 25), time(7, 55), 30, _bus),
         MadeUp("quote", "Quote of the day", "One a day", turn, time(9), time(22), 40, _said("Many hands\nmake light work")),
-        MadeUp("rainbow", "Rainbow", "A picture", turn, time(10), time(22), 45, _rainbow),
-        MadeUp("boat", "Sailing boat", "A picture", turn, time(11, 15), time(22), 45, _boat),
-        MadeUp("heart", "Heart", "A picture", turn, time(13), time(22), 45, _heart),
         MadeUp("sleeps", "Sleeps", "From the calendar", turn, time(14), time(20), 30, _said("5 sleeps\nuntil the zoo", "g")),
         MadeUp("riddle", "Riddle", "The answer comes later", turn, time(16), time(20), 15, _riddle),
-        MadeUp("chess", "Chess club", "Starts at 4:00 PM", reminder, time(15, 30), time(16), 5, _chess),
-        MadeUp("tomorrow", "Tomorrow", "Every evening", its_time, time(19), time(22), 30, _said("Tomorrow\n\n8:00 swimming bag\n3:30 piano")),
     ]
 
 
-SETTINGS = {"quote": Setting(rest=timedelta(hours=3))}
+SETTINGS = {
+    "agenda family": Setting(rest=timedelta(hours=3)),
+    "agenda chores": Setting(rest=timedelta(hours=6)),
+    "pictures": Setting(rest=timedelta(hours=2)),
+    "messages": Setting(rest=timedelta(hours=2)),
+}
 
 #: What a person does, and at what time.
 Act = tuple[datetime, str, Callable[[State], State]]

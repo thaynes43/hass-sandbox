@@ -21,7 +21,7 @@ class Level(IntEnum):
     REMINDER = 5  #: something starts soon
 
 
-#: What somebody looked at has the key of the card, this, and when.
+#: What somebody looked at has the key of the card, this, and when. It is not the turn of its source.
 SHOWN = " shown "
 
 
@@ -87,6 +87,10 @@ class Setting:
     rest: timedelta = timedelta(0)
     #: From and to. None is all day.
     hours: tuple[time, time] | None = None
+
+    def __post_init__(self) -> None:
+        if (self.minutes is not None and self.minutes <= 0) or self.rest < timedelta(0):
+            raise ValueError("a source has some time, and no rest is the least")
 
     def allows(self, now: datetime, last: datetime | None) -> bool:
         if not self.on or (last is not None and now - last < self.rest):

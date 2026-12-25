@@ -84,7 +84,7 @@ def test_without_an_answer_the_house_keeps_what_it_knew(server: House_) -> None:
     ask.read(house, MORNING)
     server.answers = {"/api/states/weather.home": {"state": "unavailable", "attributes": {}}}
     assert ask.read(house, MORNING + timedelta(hours=3)) == ["family: HTTPError"]
-    assert house.weather and house.weather.at == MORNING and not house.weather.known(MORNING + timedelta(hours=3))
+    assert house.weather and house.weather.at == MORNING
     assert len(house.calendars["family"]) == 2
 
 

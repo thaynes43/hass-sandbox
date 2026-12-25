@@ -28,10 +28,6 @@ class Weather:
     #: When somebody measured or asked for it.
     at: datetime
 
-    def known(self, now: datetime) -> bool:
-        """Weather of two hours ago is no weather."""
-        return now - self.at < timedelta(hours=2)
-
 
 @dataclass
 class House:
@@ -39,3 +35,8 @@ class House:
 
     weather: Weather | None = None
     calendars: Mapping[str, tuple[Event, ...]] = field(default_factory=dict)
+
+    def forget(self, now: datetime) -> None:
+        """Before every step: weather of two hours ago is no weather. A source does not judge it, because it is also asked about later."""
+        if self.weather and now - self.weather.at >= timedelta(hours=2):
+            self.weather = None
