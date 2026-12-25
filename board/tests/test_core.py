@@ -208,7 +208,7 @@ def test_a_reminder_that_was_called_back_is_still_a_reminder() -> None:
     day = Day([clock(), Told("event", Level.REMINDER, 5, between=(5, 30))])
     day.run(6)
     day.state = show(day.state, message("riddle"), 3)
-    day.run(1)
+    assert day.run(0.5) != "event"
     day.state = show_next(day.state, "event")
     day.run(0.5)
     day.send(message("hello", 30))
