@@ -26,7 +26,7 @@ class Weather:
             if start <= now.time() < end and (cells := self._face()):
                 key = f"{self.key} {now:%Y-%m-%d} {start:%H:%M}"
                 until = datetime.combine(now.date(), end, now.tzinfo)
-                return Card(key, self.key, self.name, f"At {start:%I:%M %p}".replace(" 0", " "), cells, Level.ITS_TIME, until, 60)
+                return Card(key, self.key, self.name, f"From {start:%I:%M %p}".replace(" 0", " "), cells, Level.ITS_TIME, until, 60)
         return None
 
     def draw(self, card: Card, now: datetime, hung: timedelta) -> Cells | None:
