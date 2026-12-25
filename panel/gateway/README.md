@@ -212,7 +212,8 @@ refused unless the request says that the display `asked` first.
   each command, and the door moves on. So this Stop takes no place in the queue and
   goes out at once. Neither a full queue nor the rate limit refuses it. Every other
   check above stays, at intake and just before it goes out, and each door takes one
-  Stop at a time. A motion of that door that still waits in the queue of any display
+  Stop at a time. It also goes out when the display leaves the view in the same moment.
+  A motion of that door that still waits in the queue of any display
   was given before the Stop. It is never sent, whatever becomes of the Stop:
   `interrupted` once the Stop is confirmed, otherwise `rejected`. All other commands,
   Open, Close, Lock and Unlock included, keep their place.

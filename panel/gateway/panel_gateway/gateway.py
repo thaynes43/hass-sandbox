@@ -1106,7 +1106,9 @@ class Session:
         )):
             self.deny("target_pending")
             return await self._answer(item, "rejected")
-        if item.epoch != self.epoch:
+        # After a stall of the link, a door's Stop and the change of view behind it can arrive together. It was
+        # given on the view that shows the door, and it waited for nothing here.
+        if item.epoch != self.epoch and not item.door_stop:
             self.deny("stale_epoch_at_dispatch")
             return await self._answer(item, "rejected")
         if item.action.action_id not in self.profile.actions:
