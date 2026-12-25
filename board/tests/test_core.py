@@ -204,6 +204,16 @@ def test_one_can_look_at_a_source_that_is_switched_off() -> None:
     assert day.run(0.25) == "clock"
 
 
+def test_what_somebody_looks_at_goes_when_it_is_not_true_any_more() -> None:
+    bus = Told("bus", between=(0, 2))
+    day = Day([clock(), bus], {"bus": Setting(on=False)})
+    card = bus.offer(day.now, {})
+    assert card is not None
+    day.state = show(day.state, card, 5)
+    assert day.run(1.75) != "clock"
+    assert day.run(0.25) == "clock"
+
+
 def test_a_source_knows_its_card_when_somebody_looks_at_it() -> None:
     joke = Told("joke", drawn=lambda card, _now, _hung: flaps(3) if card.key == "joke" else None)
     day = Day([clock(), joke])

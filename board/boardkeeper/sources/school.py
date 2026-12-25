@@ -61,7 +61,8 @@ class School:
 
     def draw(self, card: Card, now: datetime, hung: timedelta) -> Cells | None:
         day = self.day(card)
-        return self._face(day, now) if card.key.endswith(_mark(self.said(day))) else None  # there is a new one since somebody said something
+        is_last = card.key.endswith(f"{card.about}{_mark(self.said(day))}")  # there is a new one since somebody said something
+        return self._face(day, now) if is_last else None
 
     def said(self, day: date) -> NoSchool | None:
         """What somebody said about this day, and on this day."""
