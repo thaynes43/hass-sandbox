@@ -45,6 +45,8 @@ def plain(text: str) -> str:
 
 def picture(rows: Sequence[str]) -> Cells:
     """A picture or a table: small letters are colours, all else is written as it is, a dot is empty."""
+    if missing := set("".join(rows)) - COLOURS.keys() - SIGNS.keys():
+        raise ValueError(f"there is no flap for {''.join(sorted(missing))}")
     return cells([[COLOURS[sign] if sign in COLOURS else 0 if sign == "." else SIGNS[sign] for sign in row] for row in rows])
 
 

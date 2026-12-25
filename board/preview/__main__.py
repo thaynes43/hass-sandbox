@@ -36,8 +36,8 @@ def page(moments: list[Moment]) -> str:
 
     told = [{
         "at": minute(one.at), "cells": "".join(_SIGNS[flap] for row in one.cells for flap in row), "awake": one.awake, "key": one.key,
-        "title": one.title, "about": one.about, "why": one.why, "level": one.level, "back": one.back, "line": one.line, "act": one.act,
-        "coming": one.coming and [(minute(at), title) for at, title in one.coming],
+        "title": one.title, "about": one.about, "why": one.why, "level": one.level, "left": one.left, "line": one.line, "act": one.act,
+        **{name: list and [(minute(at), title) for at, title in list] for name, list in (("coming", one.coming), ("back", one.back))},
     } for one in moments]  # fmt: skip
     about = f"{DAY:%A}, {DAY:%B} {DAY.day}. A made-up day of a made-up family, played by the program itself."
     data = json.dumps({"start": 60 * START.hour, "minutes": minute(START + LENGTH), "about": about, "moments": told})

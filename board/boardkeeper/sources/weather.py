@@ -15,18 +15,23 @@ _SKY = {
 }  # fmt: skip
 
 
+#: Before anybody leaves the house, and when they are back. Its minutes are few, so that the last ones before leaving belong to
+#: what one needs then.
+TIMES = ((time(7, 10), time(9)), (time(15), time(16, 30)))
+
+
 class Weather:
     key, name = "weather", "Weather"
 
-    def __init__(self, house: House, times: Sequence[tuple[time, time]] = ((time(7, 15), time(9)), (time(15), time(16, 30)))) -> None:
-        self.house, self.times = house, times
+    def __init__(self, house: House, times: Sequence[tuple[time, time]] = TIMES, minutes: float = 20) -> None:
+        self.house, self.times, self.minutes = house, times, minutes
 
     def offer(self, now: datetime, seen: Seen) -> Card | None:
         for start, end in self.times:
             if start <= now.time() < end and (cells := self._face()):
                 key = f"{self.key} {now:%Y-%m-%d} {start:%H:%M}"
                 until = datetime.combine(now.date(), end, now.tzinfo)
-                return Card(key, self.key, self.name, f"From {start:%I:%M %p}".replace(" 0", " "), cells, Level.ITS_TIME, until, 60)
+                return Card(key, self.key, self.name, f"From {start:%I:%M %p}".replace(" 0", " "), cells, Level.ITS_TIME, until, self.minutes)
         return None
 
     def draw(self, card: Card, now: datetime, hung: timedelta) -> Cells | None:

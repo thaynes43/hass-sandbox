@@ -30,7 +30,9 @@ class Agenda:
 
     def _face(self, now: datetime) -> Cells | None:
         events = [event for event in _ahead(self.house, self.calendar, now) if event.start <= now + self.ahead]
-        return None if not events else _one(events[0], now) if len(events) == 1 else _table(events, now)
+        if all(event.all_day and event.start <= now for event in events):
+            return None  # that is told by Today
+        return _one(events[0], now) if len(events) == 1 else _table(events, now)
 
 
 class Today:
@@ -83,8 +85,8 @@ class Reminder:
 
 
 def _ahead(house: House, calendar: str, now: datetime) -> list[Event]:
-    """What has not begun yet, or only just. The next one first."""
-    events = [event for event in house.calendars.get(calendar, ()) if now < (event.start if event.all_day else event.start + STARTED)]
+    """What has not begun yet, or only just, and what belongs to the whole day. The next one first."""
+    events = [event for event in house.calendars.get(calendar, ()) if now < (event.end if event.all_day else event.start + STARTED)]
     return sorted(events, key=lambda event: (event.start, event.title))
 
 
@@ -96,22 +98,23 @@ def _starts(titles: list[str], start: datetime, now: datetime) -> Cells:
 def _one(event: Event, now: datetime) -> Cells:
     local = event.start.astimezone(now.tzinfo)
     when = _day(local.date(), now.date()) + ("" if event.all_day else f" at {_clock(local)}")
-    return _fitting("", [event.title], f"\n\n{when}\n{_until(event.start, now)}")
+    return _fitting("", [event.title], f"\n\n{when}\n{_until(event.start, now)}".rstrip())
 
 
 def _table(events: list[Event], now: datetime) -> Cells:
-    """A line for each day, and under it a line for each event. What does not fit is counted."""
+    """A line for each day, and under it a line for each event, or two for a long title. What does not fit is counted."""
     times = {event: "" if event.all_day else f"{_clock(event.start.astimezone(now.tzinfo), short=True)} " for event in events[: ROWS - 1]}
     wide = max(map(len, times.values()))
+    if any(len(plain(event.title)) >= COLUMNS - (wide if when else 0) for event, when in times.items()):
+        wide = 0  # no columns, the words need the room
     rows, day, told = list[str](), None, 0
     for event, when in times.items():
-        date = event.start.astimezone(now.tzinfo).date()
-        head = [] if date == day else [_day(date, now.date())]
+        date = max(event.start.astimezone(now.tzinfo).date(), now.date())
+        lines = [*([] if date == day else [_day(date, now.date())]), *_in_two(f" {when:<{wide}}" if when else " ", event.title)]
         room = ROWS - (told + 1 < len(events))  # the last line says how many more there are
-        if len(rows) + len(head) + 1 > room:
+        if len(rows) + len(lines) > room:
             break
-        left = f" {when:<{wide}}" if when else " "
-        rows += [*head, left + _short(event.title, COLUMNS - len(left))]
+        rows += lines
         day, told = date, told + 1
     if told < len(events):
         rows.append(f" +{len(events) - told} more")
@@ -119,14 +122,24 @@ def _table(events: list[Event], now: datetime) -> Cells:
 
 
 def _fitting(before: str, titles: list[str], after: str, frame: str = "") -> Cells:
-    """The titles in full if they fit. If not, each loses its last words, as many as it must."""
-    titles = [plain(title) or "Something" for title in titles]
+    """The titles in full if they fit, rather without the empty lines than cut. If not, each loses its last words, as many as it must."""
     for width in (99, 40, 30, 20, 12):
-        try:
-            return words(before + "\n".join(_short(title, width) for title in titles) + after, frame)
-        except DoesNotFit:
-            continue
+        text = before + "\n".join(_short(title, width) for title in titles) + after
+        for lines in (text, text.replace("\n\n", "\n")):
+            try:
+                return words(lines, frame)
+            except DoesNotFit:
+                continue
     return words(f"{before}{len(titles)} events{after}", frame)
+
+
+def _in_two(left: str, title: str) -> list[str]:
+    """A long title goes on in a second line. Only one that is too long for both is cut."""
+    title, room = plain(title) or "Something", COLUMNS - len(left)
+    if len(title) <= room:
+        return [left + title]
+    end = max(title.rfind(" ", 0, room + 1), 0)
+    return [left + title[:end], "  " + _short(title[end:].strip(), COLUMNS - 2)]
 
 
 def _short(title: str, width: int) -> str:

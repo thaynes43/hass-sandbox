@@ -124,12 +124,12 @@ def test_only_the_next_days() -> None:
     assert said(Agenda(house, "family", "Family", timedelta(days=10)), MORNING) == ["FAR.AWAY", "TUE.JAN.13.AT.7:00.AM", "IN.8.DAYS"]
 
 
-def test_a_long_title_loses_whole_words_and_says_so() -> None:
+def test_a_very_long_title_loses_whole_words_and_says_so() -> None:
     house = family(event("Parent teacher conference about the spring concert and the summer trip to the lake with everybody", MORNING + 5 * HOUR))
     assert said(Agenda(house, "family", "Family"), MORNING)[-1] == "IN.5.HOURS"
     assert any(row.endswith(",,") for row in said(Agenda(house, "family", "Family"), MORNING))
     house = family(event("Parent teacher conference", MORNING + HOUR), event("Chess", MORNING + 2 * HOUR))
-    assert said(Agenda(house, "family", "Family"), MORNING)[1] == "8AM.PARENT.TEACHER,,"
+    assert said(Agenda(house, "family", "Family"), MORNING)[1:3] == ["8AM.PARENT.TEACHER", "CONFERENCE"]
 
 
 def test_signs_that_the_board_does_not_have() -> None:
@@ -183,9 +183,28 @@ def test_a_birthday_is_shown_on_its_day_and_not_only_before() -> None:
     assert said(Agenda(house, "family", "Family"), MORNING + 24 * HOUR) == []
 
 
-def test_a_long_title_loses_whole_words_and_two_dots_say_so() -> None:
-    house = family(event("Library books back", MORNING + HOUR), event("Swimmingcompetition", MORNING + 2 * HOUR))
-    assert said(Agenda(house, "family", "Family"), MORNING) == ["TODAY", "8AM.LIBRARY.BOOKS,,", "9AM.SWIMMINGCOMPETI,,"]
+def test_what_belongs_to_the_whole_day_stands_first_under_today() -> None:
+    house = family(event("Chess club", MORNING + HOUR), event("Grandma’s birthday", MIDNIGHT, 24 * HOUR, all_day=True),
+                   event("Book fair", MIDNIGHT - 24 * HOUR, 72 * HOUR, all_day=True), event("Zoo", MIDNIGHT - 24 * HOUR, 24 * HOUR, all_day=True))  # fmt: skip
+    assert said(Agenda(house, "family", "Family"), MORNING) == ["TODAY", "BOOK.FAIR", "GRANDMA'S.BIRTHDAY", "8AM.CHESS.CLUB"]
+
+
+def test_a_long_title_gets_the_room_of_the_columns_then_a_second_line_and_only_then_is_cut() -> None:
+    piano = event("Piano", MORNING + 8.5 * HOUR)
+    assert said(Agenda(family(event("Library", MORNING + HOUR), piano), "family", "Family"), MORNING) == ["TODAY", "8AM....LIBRARY", "3:30PM.PIANO"]
+    assert said(Agenda(family(event("Library books", MORNING + HOUR), piano), "family", "Family"), MORNING) == ["TODAY", "8AM....LIBRARY.BOOKS", "3:30PM.PIANO"]
+    assert said(Agenda(family(event("Library books back", MORNING + HOUR), piano), "family", "Family"), MORNING) == [
+        "TODAY", "8AM.LIBRARY.BOOKS", "BACK", "3:30PM.PIANO"]
+    long = event("Swimming competition of all the schools in town", MORNING + HOUR)
+    assert said(Agenda(family(long, piano), "family", "Family"), MORNING) == ["TODAY", "8AM.SWIMMING", "COMPETITION.OF.ALL,,", "3:30PM.PIANO"]
+    assert said(Agenda(family(event("Swimmingcompetition", MORNING + HOUR), piano), "family", "Family"), MORNING) == [
+        "TODAY", "8AM", "SWIMMINGCOMPETITION", "3:30PM.PIANO"]
+
+
+def test_a_reminder_rather_loses_its_empty_line_than_a_word() -> None:
+    house = family(event("Library books and gym shoes", MORNING + HOUR / 2))
+    assert said(Reminder(house, "family", "Family"), MORNING) == [
+        "o" * 22, "o...LIBRARY.BOOKS....o", "o...AND.GYM.SHOES....o", "o.....AT.7:30.AM.....o", "o.....IN.30.MIN......o", "o" * 22]
 
 
 def test_an_hour_in_the_day_is_no_birthday_and_a_birthday_does_not_start_soon() -> None:
@@ -213,7 +232,7 @@ def test_the_weather() -> None:
 
 def test_the_weather_is_never_old_and_has_its_time() -> None:
     house = House(Weather("Clear", 68, 72, 55, 45, 8.0, MORNING))
-    source = WeatherSource(house, [(time(7, 15), time(10))])
+    source = WeatherSource(house, [(time(7, 15), time(10))], 60)
     day = Day([Clock(), source])
     assert day.run(14.75) == "clock"
     day.run(0.25)
@@ -243,16 +262,17 @@ def test_the_weather_of_the_afternoon_is_known_in_the_morning_to_come() -> None:
 def test_nothing_from_a_shelf_comes_again_before_all_have_been_there() -> None:
     shelf = Shelf("messages", "Messages", lambda: THINGS, minutes=10)
     day = Day([Clock(), shelf], {"messages": Setting(rest=timedelta(minutes=80))})
-    day.run(10 * 90 + 5)
-    ups = [key for _, key, _ in day.went_up if key and key != "clock"]
-    assert len(ups) == 10 and len(set(ups[:5])) == len(set(ups[5:])) == 5
+    day.run(24 * 60)
+    ups = [(minute, key) for minute, key, _ in day.went_up if key and key != "clock"]
+    first, second = [key for minute, key in ups if minute < 18 * 60], [key for minute, key in ups if minute >= 18 * 60]
+    assert len(first) == len(set(first)) == 5 and second == first[: len(second)] and second
 
 
-def test_the_same_thing_does_not_come_again_within_six_hours() -> None:
+def test_nothing_from_a_shelf_comes_twice_in_a_day() -> None:
     day = Day([Clock(), Shelf("messages", "Messages", lambda: THINGS[:1], minutes=10)])
-    day.run(12 * 60)
+    day.run(20 * 60)
     ups = [minute for minute, key, _ in day.went_up if key != "clock"]
-    assert len(ups) == 2 and ups[1] - ups[0] >= 360
+    assert len(ups) == 2 and 18 * 60 <= ups[1] - ups[0] <= 19 * 60
 
 
 def test_the_order_is_another_one_on_another_day() -> None:
