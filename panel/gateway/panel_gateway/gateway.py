@@ -102,6 +102,7 @@ class _Queued:
     asked: Ask | None = None  # what every display shows of a lock command, once it was sent
     silent: bool = False  # nobody answered it: neither HA with a failure nor the target
     due: float | None = None  # when it is too old to go out
+    overtaken: bool = False  # a door motion that still waited here when that door's Stop was given
     number: int = field(default_factory=itertools.count().__next__)
 
     @property
@@ -937,6 +938,18 @@ class Session:
         ):
             self.deny("volume_pending" if call.volume_level is not None else "target_pending")
             return await self._send(p.result(cmd.request_id, "rejected"))
+        if item.door_stop:
+            # It waits for no other command and for no place in the line: HA may take 5 seconds to answer each of
+            # them, and the door moves on. A motion of that door that is still in the line, here or at another
+            # display, was given before it. It never goes out any more, whatever becomes of the Stop. One that
+            # was sent is past the check of this mark.
+            assert target is not None
+            for session in self.gw._sessions:
+                for prior in session._reserved_targets.get(target, ()):
+                    prior.overtaken = prior.overtaken or item.stops(prior)
+            self._reserved_targets.setdefault(target, []).append(item)
+            self._spawn(self._carry_out(item))
+            return
         try:
             self._queue.put_nowait(item)
             if target is not None:
@@ -948,11 +961,12 @@ class Session:
     def _check_command(self, cmd: p.Command) -> tuple[str | None, str, ServiceCall | None]:
         if not self.gw.first_use(self.identity.display_id, cmd.request_id):
             return "duplicate_request", "rejected", None
-        if not self._commands.take():
+        action = self.gw.config.policy.actions.get(cmd.action_id)
+        # The presses before it do not cost a door its Stop. Only one can be under way for each door.
+        if not self._commands.take() and not (action is not None and cmd.action_id == action.feature + ".stop_door"):
             return "command_rate", "rejected", None
         if cmd.epoch != self.epoch:
             return "stale_epoch", "rejected", None
-        action = self.gw.config.policy.actions.get(cmd.action_id)
         if action is None or cmd.action_id not in self.profile.actions:
             return "action_not_allowed", "rejected", None
         assert self.view_id is not None
@@ -1018,21 +1032,23 @@ class Session:
 
     async def _dispatcher(self) -> None:
         while not self._closed:
-            item = await self._queue.get()
-            try:
-                await self._dispatch(item)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # noqa: BLE001 - one command never ends the session
-                log.info(
-                    "command error kind=%s display=%s",
-                    type(exc).__name__,
-                    self.identity.display_id,
-                )
-                await self._answer(item, "error")
-            finally:
-                if not item.confirming:
-                    self._release_target(item)
+            await self._carry_out(await self._queue.get())
+
+    async def _carry_out(self, item: _Queued) -> None:
+        try:
+            await self._dispatch(item)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - one command never ends the session
+            log.info(
+                "command error kind=%s display=%s",
+                type(exc).__name__,
+                self.identity.display_id,
+            )
+            await self._answer(item, "error")
+        finally:
+            if not item.confirming:
+                self._release_target(item)
 
     def _release_target(self, item: _Queued) -> None:
         if (target := item.reserved_target) is not None:
@@ -1068,10 +1084,10 @@ class Session:
             return await self._answer(item, "interrupted")
         # A previously queued motion must not restart a stopped door or shade
         # while the Stop is still awaiting its own correlated observation.
-        if (target := item.reserved_target) is not None and any(
+        if item.overtaken or ((target := item.reserved_target) is not None and any(
             prior.ends(item) for session in self.gw._sessions
             for prior in session._reserved_targets.get(target, ())
-        ):
+        )):
             self.deny("target_pending")
             return await self._answer(item, "rejected")
         if item.epoch != self.epoch:
@@ -1125,6 +1141,8 @@ class Session:
         except UpstreamError as exc:
             item.silent = str(exc) in ("timeout", "disconnected")
             log.info("command error kind=%s display=%s", exc, self.identity.display_id)
+            if item.interrupted:  # A Stop was faster than this answer, and the door has reported that it stands.
+                return await self._answer(item, "interrupted")
             # A thermostat may report minutes later, so its display waits on after an "error". Not after a no.
             refused = call.domain == "climate" and not item.silent
             return await self._answer(item, "rejected" if refused else "error")

@@ -355,11 +355,11 @@ async def test_a_display_cannot_make_its_command_younger_than_the_gateway_knows(
         assert results(client.drain())[-1:] == [("old", "rejected")] and services(h) == []
 
 
-@pytest.mark.parametrize("second", ["open", "stop"])
+@pytest.mark.parametrize("second", ["open", "close"])
 @async_test
-async def test_a_command_that_waits_here_goes_out_in_time_and_only_a_stop_goes_out_later(second: str) -> None:
-    """HA takes its time with the command before it, and the link is fine."""
-    for wait, goes in ((2.5, True), (3.5, second == "stop")):
+async def test_a_command_that_waits_here_goes_out_only_in_time(second: str) -> None:
+    """HA takes its time with the command before it, and the link is fine. Only a Stop does not wait here."""
+    for wait, goes in ((2.5, True), (3.5, False)):
         h = rig(second)
         h.ha.states[LOCK] = "locked"
         async with h:
@@ -406,8 +406,8 @@ async def test_a_stop_is_refused_once_the_display_may_have_said_that_the_link_is
 
 @pytest.mark.parametrize("report", ["open", "closed", "unavailable", "unknown"])
 @async_test
-async def test_a_late_stop_that_waits_here_does_not_go_out_once_the_door_reports_no_motion(report: str) -> None:
-    """3.5 s after Confirm: a door that still reports motion gets it, whichever way it moves now."""
+async def test_stop_goes_out_once_and_at_once_and_only_while_the_door_reports_motion(report: str) -> None:
+    """HA takes 3.5 s with the command before it. Whatever the door does in that time brings no second Stop."""
     for state, goes in ((report, False), ("opening", True), ("closing", True)):
         h = rig("stop")
         h.ha.states[LOCK] = "locked"
@@ -416,10 +416,15 @@ async def test_a_late_stop_that_waits_here_does_not_go_out_once_the_door_reports
             await w.until(11)
             h.ha.hold_acks = True
             w.press("unlock")
-            w.press("stop")
-            await w.until(13)
+            await w.until(11.5)
             h.ha.set_state(DOOR, state)
-            await w.until(14.5)
+            await w.until(12)
+            w.press("stop")
+            await w.until(12.1)
+            assert services(h) == ["unlock"] + ["stop_cover"] * goes, state
+            for later in (report, "opening"):
+                h.ha.set_state(DOOR, later)
+                await w.until(w.now + 1)
             h.ha.release_acks()
             await h.clock.advance(0.5)
             assert services(h) == ["unlock"] + ["stop_cover"] * goes, state
