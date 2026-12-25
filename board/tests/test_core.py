@@ -403,8 +403,7 @@ def test_show_now_at_night_does_not_turn_up_in_the_morning() -> None:
     day = Day([clock()], sleep=(time(1), time(6, 45)))
     day.run(19 * 60)
     day.state = show(day.state, message("joke", hours=48))
-    day.run(5 * 60)
-    assert [key for minute, key, _ in day.went_up if minute > 20 * 60] == ["clock"]
+    assert day.run(4 * 60 + 45) == "clock"
 
 
 # Taking turns (35, 38) and calm
