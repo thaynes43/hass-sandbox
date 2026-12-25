@@ -157,45 +157,19 @@ Use AppDaemon's `listen_state()` + `run_in()` for rotation and countdown timers.
 
 ## Step 4: Handle refresh pushes correctly (CRITICAL)
 
-**If your automation pushes multiple frames during a single display cycle** (periodic refreshes, rotation, countdown updates), you MUST check `is_displayed()` before each refresh push. This prevents stale frames from accumulating in the pending queue when another frame displaces yours.
-
-### When to use `is_displayed()`
-
-| Push type | Needs check? | Why |
-|-----------|-------------|-----|
-| Initial push (first frame after timer fires) | **No** | This is a new frame entering the queue normally |
-| Random interval fire (`_on_random_fire`) | **No** | Single fire, then reschedules — no refresh cycle |
-| Periodic refresh (weather 15-min update) | **YES** | Pushes stale frames if displaced |
-| Rotation timer (calendar next event) | **YES** | Queues stale rotation frames if displaced |
-| Countdown update (calendar time text) | **YES** | Queues identical frames if displaced |
-| Same-source update (clock every N min) | **No** | Same-source dedup keeps pending at 1 |
-
-### How to use it
+Does your automation push again while its frame is up (a refresh, a rotation, a countdown)? Then each frame is the newest state of one lasting thing. Say so, and push without asking whether it is displayed:
 
 ```python
-async def _refresh_my_content(self) -> None:
-    """Periodic refresh during display cycle."""
-    # REQUIRED: stop refreshing if we lost the board
-    if not self.is_displayed():
-        self.log("No longer displayed — stopping refresh", level="INFO")
-        return  # Don't push, don't schedule next refresh
-
-    # ... generate and push updated frame ...
-    self.push_frame(grid, ttl_s=remaining_ttl, ...)
-
-    # Schedule next refresh
-    await self._schedule_next_refresh()
+class YourAutomationApp(hass.Hass, VestaboardAutomation):
+    renews_itself = True
 ```
 
-### Why this matters
+The controller then puts each push where the thing is: on the board, or into the frame that waits or was displaced. Without it, the displaced frame comes back as it was drawn, with an old time or countdown.
 
-Without the check, this happens:
-1. Your automation displays a frame with TTL=60m
-2. At 15 minutes, a force-push (weather, urgent calendar) takes the board
-3. Your refresh timer fires at 15-minute intervals, pushing frames with `override_ttl=False`
-4. Those frames go to the **pending queue** (not same-source update, because you're not displayed)
-5. Same-source dedup keeps it to 1 pending frame, BUT the frame has a full remaining TTL
-6. Hours later, when everything ahead of it expires, your stale frame gets promoted to the board
+- Do **not** set it for items (a picture, a message). A new item would overwrite an older one that was interrupted.
+- Push the **whole** TTL with each refresh. The queue counts it from the first frame.
+- Set `max_age_s` to the time after which the content is no longer true. It is dropped then, wherever it is.
+- Do not ask for the displayed source with `get_state()` in a coroutine: there it returns a task and not the value.
 
 ## Step 5: Add YAML entries
 
@@ -243,7 +217,7 @@ Add tests in `appdaemon/tests/test_your_automation.py`. At minimum:
 - Config schema has required fields
 - Registration fires the correct event
 - Enable/disable starts/stops timers
-- **If using refresh pushes**: test that `is_displayed()` returning False stops the refresh cycle
+- **If using refresh pushes**: test that a displaced frame comes back up to date (see `test_vestaboard_stays_true.py`)
 
 ## Step 8: Update documentation map
 
@@ -276,7 +250,7 @@ appdaemon -c appdaemon 2>&1 | tee audit-log-capture.txt
 - [ ] `generate_frame()` implemented, returns 6×22 grid or `blank_grid()`
 - [ ] `get_config_schema()` returns field definitions
 - [ ] Timers NOT started in `initialize()` — deferred to config event
-- [ ] `is_displayed()` check in all refresh/rotation/countdown push paths
+- [ ] `renews_itself = True` if it refreshes, rotates or counts down, and `max_age_s` if its content gets old
 - [ ] `apps-prod.yaml` entry with `disable: true`
 - [ ] `apps-dev.yaml` entry (no `disable`)
 - [ ] README.md with all required sections

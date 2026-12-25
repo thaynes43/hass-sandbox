@@ -10,6 +10,8 @@ interface PendingCommand {
   status: 'pending' | 'accepted'
   overlay: Model
   timer: ReturnType<typeof setTimeout>
+  /** The Stop of a garage door that HA took 3 s ago. If the door still moves, another one may go out. */
+  again?: boolean
 }
 
 /** An explicit grant must also match the projected device and its view. */
@@ -87,11 +89,18 @@ export class CommandDesk {
     if (epoch === null) return null
     const grants = this.#host.grants()
     const [item] = actionId.split('.')
+    let before: PendingCommand | undefined
     for (const entry of this.#pending.values()) {
+      if (entry.actionId === actionId && entry.again) {
+        before = entry
+        continue
+      }
       if (entry.actionId === actionId) return null
       if (grants && entry.actionId.split('.')[0] === item &&
           !stops(grantedOperation ?? '', entry.actionId)) return null
     }
+    // The new Stop takes the place of the one before it, here as at the gateway.
+    if (before) this.#pending.delete(before.requestId)
     // What became of the last command to a device is no word on the new one.
     if ([this.#feedback?.actionId, this.#activated].some(id => id?.split('.')[0] === item)) this.clear()
     const requestId = this.#host.newRequestId()
@@ -150,6 +159,11 @@ export class CommandDesk {
     switch (message.status) {
       case 'accepted':
         entry.status = 'accepted'
+        if (/\.stop_door$/.test(entry.actionId)) setTimeout(() => {
+          if (!this.#pending.has(entry.requestId)) return
+          entry.again = true
+          this.#host.publish()
+        }, 3000)
         break
       case 'confirmed':
         // A confirmation says the value was observed at some point after
@@ -211,14 +225,16 @@ export class CommandDesk {
   }
 
   /** What the session's state says of the commands. */
-  report({ model, epoch }: ReadOnlySessionState): Pick<SessionState, 'display' | 'pendingActions' | 'feedback' | 'activated'> {
+  report({ model, epoch }: ReadOnlySessionState): Pick<SessionState, 'display' | 'pendingActions' | 'again' | 'feedback' | 'activated'> {
     let display = model
     const pendingActions: string[] = []
+    const again: string[] = []
     for (const entry of this.#pending.values()) {
       pendingActions.push(entry.actionId)
+      if (entry.again) again.push(entry.actionId)
       if (display && entry.epoch === epoch) display = { ...display, ...entry.overlay }
     }
-    return { display, pendingActions, feedback: this.#feedback, ...(this.#activated && { activated: this.#activated }) }
+    return { display, pendingActions, ...(again.length && { again }), feedback: this.#feedback, ...(this.#activated && { activated: this.#activated }) }
   }
 }
 
