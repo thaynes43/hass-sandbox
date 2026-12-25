@@ -199,6 +199,28 @@ async def test_a_dismissal_that_takes_too_long_still_gives_the_pause_back(monkey
 
 
 @async_test
+async def test_a_confirmed_dismissal_is_told_before_a_slow_publisher_shows_the_rotation(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert card_http._REQUEST_SECONDS + card_http._REPLY_SECONDS < 16, "the display gives up then (client, card-actions.ts)"
+    monkeypatch.setattr(card_http, "_REPLY_SECONDS", 0.1)
+    async with House() as r:
+        _, epoch = await r.display_epoch()
+        request = r.clear(epoch)
+        await r.sent(3)
+        toggle = r.toggle
+        monkeypatch.setattr(r, "toggle", lambda: None)
+        reply = await request
+        assert reply.status_code == 200 and reply.json()["confirmed"] is True
+        assert r.names == "ac" and r.paused is True
+        assert (await r.clear(epoch)).status_code == 429, "the pause is still to be given back"
+        toggle()
+        r.publish()
+        async with asyncio.timeout(5):
+            while (await r.clear(epoch)).status_code == 429:
+                await asyncio.sleep(0.01)
+        assert r.commands == [*TURNS, "toggle_pause"] and r.paused is False
+
+
+@async_test
 async def test_a_pause_that_cannot_be_given_back_is_logged_without_names(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
 ) -> None:

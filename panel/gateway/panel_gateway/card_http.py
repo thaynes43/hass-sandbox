@@ -47,6 +47,9 @@ _MAX_BODY = 65_536
 _REQUEST_SECONDS = 12
 # How long giving something back may take, with HA away in between.
 _SETTLE_SECONDS = 30
+# How long the reply waits for that. A display gives a request up after 16 seconds, and then takes even a confirmed
+# one for lost.
+_REPLY_SECONDS = 2
 _MAX_RESPONSE = 524_288
 _ID = re.compile(r"[a-z0-9_]+")
 _ENTITY = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
@@ -306,7 +309,8 @@ def mount_card_actions(
                 task = asyncio.create_task(settle(ctx, slot))
                 settling.add(task)
                 task.add_done_callback(settling.discard)
-                await asyncio.shield(task)
+                # Mostly it is done by then, so the display's own next request finds its turn free.
+                await asyncio.wait({task}, timeout=_REPLY_SECONDS)
             elif single:
                 busy.remove(slot)
 

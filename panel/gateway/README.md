@@ -920,8 +920,8 @@ supplies an entity ID, upstream URL or service name.
   thing that outlives a display. A card has to declare for it what it may send
   (`RETURNS`), and it sees no view then, so HA is asked for the publisher's state first.
   Without an answer nothing is sent, and a pause that somebody set meanwhile stays:
-  its resume time is another one. The next `notice` request waits its turn until then,
-  for at most 30 seconds.
+  its resume time is another one. The next `notice` request is refused as busy until
+  then, for at most 30 seconds. The reply waits for it no longer than 2 seconds.
 - Verified kitchen timer and alarm pairs carry a numeric `timerSlot` from
   one to three. A complete, unique timer, name and alarm set is required.
   With Home controls enabled, authorized walls in rooms can receive
