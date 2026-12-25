@@ -115,8 +115,10 @@ async def link(house: House, client: Any, request: asyncio.Task[Any]) -> None:
 
 
 async def page(house: House, client: Any, request: asyncio.Task[Any]) -> None:
-    """The request goes with the page, and a server may end it for that."""
+    """The request goes with the page, and a server may end it for that, also while the pause is given back."""
     await client.disconnect()
+    request.cancel()
+    await settle()
     request.cancel()
 
 
@@ -147,18 +149,25 @@ async def test_the_displays_turn_again_however_the_one_that_asked_leaves(after: 
         assert reply.status_code == (409 if after == 3 else 200) and r.paused is False
 
 
+@pytest.mark.parametrize("already", [False, True])
 @async_test
-async def test_the_connection_to_home_assistant_may_be_a_new_one_by_then() -> None:
+async def test_the_connection_to_home_assistant_may_be_a_new_one_by_then(
+    already: bool, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(card_http, "_SETTLE_SECONDS", 3)
     async with House() as r:
-        _, epoch = await r.display_epoch()
+        client, epoch = await r.display_epoch()
         request = r.clear(epoch)
         await r.sent(2)
+        if already:  # the pause is about to be given back
+            await room(r, client, request)
         r.ha.connections[0].drop()
         await settle()
         assert not request.done() and r.gateway.upstream.available is False
         await r.clock.advance(5)
         assert (await request).status_code == 504
         assert r.commands == ["toggle_pause", "next", "toggle_pause"] and r.paused is False
+        assert not caplog.records, "it has seen on the new one that the displays turn"
 
 
 @async_test
@@ -206,6 +215,8 @@ async def test_only_what_a_card_declares_outlives_its_display_and_it_sees_no_vie
         for held, code in ((ctx, "unavailable"), (after, "rejected")):
             with pytest.raises(ValueError, match=code):
                 await held.call("light", "turn_on", LAMP, {"brightness": 40})
+            with pytest.raises(ValueError, match=code):
+                await held.call("script", "other_relay", None, {})
         with pytest.raises(ValueError, match="unavailable"):
             await ctx.peek(frozenset({LAMP}))
         assert (await after.peek(frozenset({LAMP})))[LAMP][0] == "on"
@@ -218,6 +229,7 @@ async def test_only_what_a_card_declares_outlives_its_display_and_it_sees_no_vie
 
     declared, silent = module(take), module(take)
     declared.RETURNS = frozenset({("script", "fixture_relay")})
+    declared.SERVICES |= {("script", "other_relay")}
     async with Cards(board=declared) as r:
         _, epoch = await r.display_epoch()
         assert (await r.request(epoch)).status_code == 200
