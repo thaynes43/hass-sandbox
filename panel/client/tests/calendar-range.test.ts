@@ -189,6 +189,39 @@ test('a read left over from before a break holds up nobody, and a change does un
   await next
 })
 
+test('a change goes out beside a reading that is slow, once, and waits only for another change', async () => {
+  let epoch: number | undefined = 5
+  const sent: unknown[] = []
+  const answers: (() => void)[] = []
+  const sheet = calendarSession(() => epoch, <T>(_: string, __: number, body: Record<string, unknown>) => new Promise<T>(resolve => {
+    sent.push(body.op)
+    answers.push(() => resolve(page as T))
+  }))
+  const first = sheet.request({ op: 'read' })
+  answers[0]()
+  await first
+  const slow = sheet.request({ op: 'read' })
+  // The sheet closes as soon as the answer to the question is given, so the change has to be on its way by then.
+  await sheet.idle(true)
+  const change = assert.rejects(sheet.request({ op: 'delete' }), /unavailable/)
+  assert.deepEqual(sent, ['read', 'read', 'delete'])
+  for (const op of ['delete', 'read']) await assert.rejects(sheet.request({ op }), /busy/)
+  // The reading ends first. The change is still the one that the next has to wait for.
+  answers[1]()
+  await slow
+  for (const op of ['delete', 'read']) await assert.rejects(sheet.request({ op }), /busy/)
+  epoch = undefined
+  sheet.lost()
+  epoch = 6
+  let settled = false
+  const wait = sheet.idle(true).then(() => { settled = true })
+  await new Promise(resolve => setTimeout(resolve))
+  assert.equal(settled, false, 'a change from before a break holds up the next one')
+  answers[2]()
+  await Promise.all([change, wait])
+  assert.deepEqual(sent, ['read', 'read', 'delete'])
+})
+
 test('rapid taps have one dispatch and an old reply cannot enable a new epoch', async () => {
   let epoch = 8
   let calls = 0

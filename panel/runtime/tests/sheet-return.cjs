@@ -564,7 +564,7 @@ async function run() {
       await key('countdown-remove').tap()
     }, () => at('countdown-confirm-delete'), () => key('countdown-confirm-delete').tap())
     await leave()
-    await twice('notifications', 'dismiss', () => key('notice-dismiss').tap(),
+    await twice('notifications', 'clear', () => key('notice-dismiss').tap(),
       () => at('notice-confirm'), () => key('notice-dismiss-confirm').tap())
     await leave()
     await send('week beat')

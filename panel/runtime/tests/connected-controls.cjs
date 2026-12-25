@@ -558,7 +558,7 @@ const SCENES = { pictures, ...homeScenes }
  */
 const HALVES = [
   ['pictures', 'board', 'shelves', 'faultyBoard', 'countdown', 'timer', 'alarm', 'notices', 'lateNotice'],
-  ['movies', 'calendar', 'calendarBreak', 'lunch', 'schedule', 'music', 'musicViewer', 'health'],
+  ['movies', 'calendar', 'calendarLate', 'calendarBreak', 'lunch', 'schedule', 'music', 'musicViewer', 'health'],
 ]
 assert.deepEqual(HALVES.flat().toSorted(), Object.keys(SCENES).toSorted(), 'each scene of Home is in exactly one half')
 

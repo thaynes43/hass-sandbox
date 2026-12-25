@@ -2,32 +2,24 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { compile } from 'svelte/compiler'
-import { noticeControl, OFF, type ControlView, type Live } from '../src/core/notice-control.ts'
+import { noticeControl, OFF, type ControlView } from '../src/core/notice-control.ts'
 import { faultText } from '../src/core/notice-tile.ts'
+import type { Notice } from '../src/core/notice-view.ts'
 
-const TOKEN = 'a'.repeat(32)
-const OTHER = 'b'.repeat(32)
-const A: Live = { paused: false, text: 'Sample one', createdAt: 100 }
-const B: Live = { paused: false, text: 'Sample two', createdAt: 200 }
+const A: Notice = { text: 'Sample one', active: true, createdAt: 100 }
+const B: Notice = { text: 'Sample two', active: false, createdAt: 200 }
 
 /** The server's side of the contract, with one shared rotation. */
 function desk(paused = false) {
-  const server = {
-    paused, live: A, dismissible: true, sent: [] as Record<string, unknown>[], fail: {} as Record<string, string>,
-    /** Runs as a request arrives, before it is answered. */
-    arrives: (() => {}) as (body: Record<string, unknown>) => void,
-  }
+  const server = { paused, sent: [] as Record<string, unknown>[], fail: {} as Record<string, string> }
   const views: ControlView[] = []
   let dismissed = 0
   const control = noticeControl(async (body) => {
     server.sent.push(body)
-    server.arrives(body)
     const code = server.fail[String(body.op)]
     if (code) throw new Error(code)
     if (body.op === 'pause') server.paused = body.paused === true
-    const notice = body.op === 'dismiss' ? null
-      : { token: server.live === A ? TOKEN : OTHER, text: server.live.text, createdAt: server.live.createdAt, dismissible: server.paused && server.dismissible }
-    return { paused: server.paused, resumeAt: null, count: 2, notice }
+    return { paused: server.paused, resumeAt: null, count: 2, notice: null }
   }, (view) => views.push(view), () => (dismissed += 1))
   return { server, control, views, last: () => views.at(-1) ?? OFF, dismissed: () => dismissed, ops: () => server.sent.map((body) => body.op === 'pause' ? `pause:${body.paused}` : body.op) }
 }
@@ -66,7 +58,7 @@ test('a failed or unreadable first read leaves the sheet read only', async () =>
   await assert.rejects(d.control.open(), /unavailable/, 'the sheet asks again')
   assert.deepEqual(d.last(), OFF)
   await d.control.setPaused(true)
-  await d.control.arm(A)
+  d.control.arm(A)
   await d.control.confirm()
   assert.deepEqual(d.ops(), ['read'])
 })
@@ -82,113 +74,85 @@ test('pause and resume ask for a state, once, and a failure is worded and not re
   assert.match(d.last().note, /Not confirmed/)
 })
 
-test('one tap never dismisses: it holds rotation and names the notice, and the second tap sends that token', async () => {
+test('the question sends nothing, and the second tap sends the notice it names, once', async () => {
   const d = await opened()
-  await d.control.arm(A)
-  assert.deepEqual(d.ops(), ['read', 'pause:true'])
-  assert.equal(d.last().phase, 'confirm')
-  assert.equal(d.last().target?.text, 'Sample one')
+  d.control.arm(A)
+  assert.deepEqual(d.ops(), [])
+  assert.deepEqual(d.last(), { phase: 'confirm', target: A, note: '' })
   await Promise.all([d.control.confirm(), d.control.confirm()])
-  assert.deepEqual(d.server.sent[2], { op: 'dismiss', notice: TOKEN })
-  // Rotation was paused only for this, so it turns again.
-  assert.deepEqual(d.ops(), ['read', 'pause:true', 'dismiss', 'pause:false'])
+  assert.deepEqual(d.server.sent, [{ op: 'clear', text: 'Sample one', createdAt: 100 }])
   assert.equal(d.dismissed(), 1)
   assert.deepEqual(d.last(), { phase: 'ready', target: null, note: 'Dismissed on every display.' })
-})
-
-test('a pause someone else made is left alone', async () => {
-  const d = await opened(true)
-  await d.control.arm(A)
+  // One without a time is named without it.
+  d.control.arm({ text: 'Sample three', active: true })
   await d.control.confirm()
-  assert.deepEqual(d.ops(), ['read', 'dismiss'])
-  assert.equal(d.server.paused, true)
+  assert.deepEqual(d.server.sent[1], { op: 'clear', text: 'Sample three', createdAt: null })
 })
 
-test('keep, and closing the sheet, undo only the pause made for the question', async () => {
-  for (const leave of ['keep', 'close'] as const) {
-    const d = await opened()
-    await d.control.arm(A)
-    await d.control[leave]()
-    assert.deepEqual(d.ops(), ['read', 'pause:true', 'pause:false'], leave)
-    await d.control.confirm()
-    assert.ok(!d.ops().includes('dismiss'))
+// It used to pause every display for its question. Closed too early or towards a room, the sheet could not take that back.
+test('a question that is closed, kept or taken back leaves no display standing', async () => {
+  for (const leave of [
+    (d: ReturnType<typeof desk>) => d.control.keep(), (d: ReturnType<typeof desk>) => d.control.close(),
+    (d: ReturnType<typeof desk>) => d.control.follow([B]),
+  ]) {
+    for (const paused of [false, true]) {
+      const d = await opened(paused)
+      d.control.arm(A)
+      leave(d)
+      assert.deepEqual([d.ops(), d.server.paused], [[], paused])
+    }
   }
 })
 
-test('closing while rotation is being held never leaves it paused or asks a question', async () => {
+test('only a question can be answered', async () => {
   const d = await opened()
-  d.server.arrives = (body) => { if (body.op === 'pause' && body.paused) void d.control.close() }
-  await d.control.arm(A)
-  assert.deepEqual(d.ops(), ['read', 'pause:true', 'pause:false'])
-  assert.ok(!d.views.some((view) => view.phase === 'confirm'))
-})
-
-test('a display that moved before it was held is not asked about', async () => {
-  const d = await opened()
-  d.server.arrives = (body) => { if (body.op === 'pause') d.server.live = B }
-  await d.control.arm(A)
-  assert.equal(d.last().phase, 'ready')
-  assert.match(d.last().note, /changed first/)
-  assert.deepEqual(d.ops(), ['read', 'pause:true', 'pause:false'])
-})
-
-test('two notices with the same words are not taken for each other', async () => {
-  const d = await opened(true)
-  await d.control.arm({ ...A, createdAt: 101 })
-  assert.equal(d.last().phase, 'ready')
-  assert.deepEqual(d.ops(), ['read'])
-})
-
-test('a notice about to end is not offered for dismissal', async () => {
-  const d = await opened(true)
-  d.server.dismissible = false
-  await d.control.arm(A)
-  assert.equal(d.last().phase, 'ready')
-  assert.match(d.last().note, /about to end/)
-})
-
-test('another display changing the notice takes the question back', async () => {
-  const d = await opened()
-  await d.control.follow(A)
-  await d.control.arm(A)
-  // The feed trails the pause: still turning, then paused. Neither is a change of notice.
-  await d.control.follow(A)
-  await d.control.follow({ ...A, paused: true })
-  assert.equal(d.last().phase, 'confirm')
-  await d.control.follow({ ...B, paused: true })
-  assert.equal(d.last().phase, 'ready')
-  assert.match(d.last().note, /nothing was dismissed/)
   await d.control.confirm()
-  assert.deepEqual(d.ops(), ['read', 'pause:true', 'pause:false'])
+  d.control.arm(A)
+  d.control.arm(B)
+  assert.equal(d.last().target, A, 'a second press does not change the notice under the first')
+  await d.control.setPaused(true)
+  d.control.keep()
+  await d.control.confirm()
+  assert.deepEqual(d.ops(), [])
+  assert.deepEqual(d.last(), { phase: 'ready', target: null, note: '' })
 })
 
-test('another display resuming takes the question back and is not overruled', async () => {
+test('a dismissal goes out once although the sheet closes, and then tells nobody', async () => {
   const d = await opened()
-  await d.control.arm(A)
-  await d.control.follow({ ...A, paused: true })
-  await d.control.follow(A)
+  d.control.arm(A)
+  const sent = d.control.confirm()
+  d.control.close()
+  const { length } = d.views
+  await sent
+  assert.deepEqual(d.ops(), ['clear'])
+  assert.deepEqual([d.dismissed(), d.views.length], [0, length])
+})
+
+test('the question stays while the displays turn, and goes with its notice', async () => {
+  const d = await opened()
+  d.control.follow([A, B])
+  d.control.arm(A)
+  d.control.follow([{ ...A, active: false }, { ...B, active: true }])
+  assert.equal(d.last().phase, 'confirm')
+  // The same words from another time are another notice.
+  d.control.follow([{ ...A, createdAt: 101 }, B])
   assert.equal(d.last().phase, 'ready')
-  assert.deepEqual(d.ops(), ['read', 'pause:true'])
+  assert.match(d.last().note, /no longer there, so nothing was dismissed/)
+  await d.control.confirm()
+  assert.deepEqual(d.ops(), [])
 })
 
 test('a refused or unconfirmed dismissal is said, never repeated and never called done', async () => {
   for (const code of ['conflict', 'unconfirmed', 'busy', 'unavailable']) {
     const d = await opened()
-    d.server.fail.dismiss = code
-    await d.control.arm(A)
+    d.server.fail.clear = code
+    d.control.arm(A)
     await d.control.confirm()
-    assert.deepEqual(d.ops(), ['read', 'pause:true', 'dismiss', 'pause:false'], code)
-    assert.equal(d.last().note, faultText(new Error(code)))
+    assert.deepEqual(d.ops(), ['clear'], code)
+    if (code === 'conflict') assert.match(d.last().note, /^Nothing was dismissed\./)
+    else assert.equal(d.last().note, faultText(new Error(code)))
     assert.equal(d.dismissed(), 0)
   }
-})
-
-test('a rotation that could not be resumed is not hidden behind the result', async () => {
-  const d = await opened()
-  await d.control.arm(A)
-  d.server.fail.pause = 'unconfirmed'
-  await d.control.confirm()
-  assert.equal(d.last().note, 'Dismissed on every display. Rotation may still be paused.')
 })
 
 const read = (name: string) => readFileSync(new URL(`../src/views/${name}.svelte`, import.meta.url), 'utf8')
@@ -206,7 +170,7 @@ test('each session has actions of its own in the sheet, beside one list only', (
   const source = read('NoticeDetail')
   assert.doesNotMatch(source, /[eE]poch/)
   assert.match(source, /const keys = import\.meta\.env\.VITE_PANEL_CONTROLS === '1' \? sheetKeys\(link\) : undefined/)
-  assert.match(source, /\{#if import\.meta\.env\.VITE_PANEL_CONTROLS === '1' && controlled && \$keys\}\s*\{@const onDisplay = [^}]+\}\s*\{#key \$keys\}\s*<NoticeActions\s+keys=\{\$keys\}/)
+  assert.match(source, /\{#if import\.meta\.env\.VITE_PANEL_CONTROLS === '1' && controlled && \$keys\}\s*\{#key \$keys\}\s*<NoticeActions\s+keys=\{\$keys\}/)
   assert.match(read('NoticeActions'), /const \{ epoch \} = untrack\(\(\) => keys\)/)
   assert.match(read('NoticeActions'), /if \(cardEpoch\(\) !== epoch\) throw new Error\('unavailable'\)/)
 })
