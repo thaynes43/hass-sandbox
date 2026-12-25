@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>One day on the board</title>
+<style>
+  :root { --clock: #8a94a6; --turn: #7c5cd6; --time: #e0a21a; --person: #2f9e5b; --soon: #e8743b; --ink: #20242c; --soft: #667085; --page: #eef0f4; }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: var(--page); color: var(--ink); font: 16px/1.4 system-ui, sans-serif; padding: 28px clamp(16px, 3vw, 48px) 60px; }
+  h1 { font-size: 30px; letter-spacing: -.02em; }
+  h2 { font-size: 21px; margin: 40px 0 14px; }
+  .soft { color: var(--soft); }
+  .now { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(280px, 1fr); gap: 28px; margin: 20px 0 22px; }
+  @media (max-width: 900px) { .now { grid-template-columns: 1fr; } }
+  .board { display: grid; grid-template: repeat(6, minmax(0, 1fr)) / repeat(22, minmax(0, 1fr)); gap: 1.5cqw .55cqw; padding: 3%; background: #101112; border-radius: 14px; aspect-ratio: 22 / 11; }
+  .hold { container-type: inline-size; }
+  .board span { display: grid; place-items: center; border-radius: 12%; background: #26282b linear-gradient(#fff1, #fff0 48%, #0006 48%, #0006 52%, #0001 52%); color: #fff; font: 600 4.6cqw/1 system-ui, sans-serif; }
+  .board.turning span.new { animation: turn .28s; }
+  @keyframes turn { from { transform: scaleY(.1); } }
+  @media (prefers-reduced-motion: reduce) { .board.turning span.new { animation: none; } }
+  .board.dark { opacity: .35; }
+  .side { display: flex; flex-direction: column; gap: 14px; }
+  .side time { font-size: 56px; font-weight: 650; letter-spacing: -.03em; line-height: 1; font-variant-numeric: tabular-nums; }
+  .side .what { font-size: 25px; font-weight: 600; line-height: 1.2; }
+  .side .why { font-size: 18px; }
+  .act { background: #dff3e6; color: #14532d; border-radius: 10px; padding: 8px 12px; font-weight: 550; }
+  .act:empty { display: none; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; border-top: 1px solid #d5d9e2; padding-top: 14px; }
+  dt { color: var(--soft); white-space: nowrap; }
+  dd:empty::before { content: "–"; color: var(--soft); }
+  .keys { display: flex; gap: 10px; margin-top: auto; }
+  button { font: 600 18px/1 system-ui, sans-serif; min-height: 56px; padding: 0 22px; border: 0; border-radius: 14px; background: #fff; color: var(--ink); box-shadow: 0 1px 3px #0002; cursor: pointer; flex: 1; }
+  button.main { background: var(--ink); color: #fff; }
+  .line { position: relative; height: 46px; border-radius: 10px; overflow: hidden; background: #fff; }
+  .line i { position: absolute; top: 0; bottom: 0; }
+  .marks { position: relative; height: 20px; }
+  .marks b { position: absolute; transform: translateX(-50%); color: #14532d; font-size: 15px; line-height: 20px; }
+  .hours { position: relative; height: 24px; color: var(--soft); font-size: 13px; }
+  .hours span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+  @media (max-width: 900px) { .hours span:nth-child(even) { display: none; } }
+  input[type=range] { width: 100%; height: 32px; margin: 0; accent-color: var(--ink); }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 20px; font-size: 14px; }
+  .legend i { display: inline-block; width: 13px; height: 13px; border-radius: 4px; margin-right: 7px; vertical-align: -1px; }
+  .all { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 18px; align-items: start; }
+  .all a { background: #fff; border-radius: 14px; padding: 12px; color: inherit; text-decoration: none; border-top: 6px solid var(--c); display: block; }
+  .all .hold { margin-bottom: 9px; }
+  .all .board { border-radius: 8px; }
+  .all b { display: block; }
+  .all small { font-size: 14px; }
+</style>
+<h1>One day on the board</h1>
+<p class="soft" id="about"></p>
+<section class="now">
+  <div class="hold"><div class="board" id="board" role="img"></div></div>
+  <div class="side">
+    <time id="time"></time>
+    <div><div class="what" id="what"></div><div class="why" id="why"></div><div class="soft" id="from"></div></div>
+    <div class="act" id="act"></div>
+    <dl><dt>Comes back</dt><dd id="back"></dd><dt>Waits</dt><dd id="line"></dd><dt>Then</dt><dd id="coming"></dd></dl>
+    <div class="keys"><button id="before">Before</button><button class="main" id="play">Play</button><button id="next">Next</button></div>
+  </div>
+</section>
+<div class="marks" id="marks"></div>
+<div class="line" id="day"></div>
+<input type="range" id="at" min="0" step="0.25" aria-label="Time of day">
+<div class="hours" id="hours"></div>
+<p class="legend" id="legend"></p>
+<h2>Everything that went up</h2>
+<div class="all" id="all"></div>
+<script id="data" type="application/json">DATA</script>
+<script>
+  const day = JSON.parse(document.getElementById('data').textContent), moments = day.moments
+  const id = name => document.getElementById(name)
+  const colours = { r: '#da291c', o: '#fa7400', y: '#fcb81b', g: '#1f9a44', b: '#2083d5', v: '#702f8a', w: '#fff', k: '#000' }
+  const levels = [['Asleep', '#1c2230'], ['Clock', 'var(--clock)'], ['Takes turns', 'var(--turn)'], ['Has its time', 'var(--time)'], ['Sent by a person', 'var(--person)'], ['Starts soon', 'var(--soon)']]
+  const colour = moment => levels[moment.awake ? moment.level ?? 0 : 0][1]
+  const make = (parent, tag, text, style) => { const made = parent.appendChild(document.createElement(tag)); made.textContent = text ?? ''; if (style) made.style.cssText = style; return made }
+  const place = minute => 100 * minute / day.minutes + '%'
+  function flaps(board, cells) {
+    const old = board.dataset.cells ?? ''
+    board.dataset.cells = cells
+    board.classList.toggle('turning', !!old)
+    while (board.children.length < 132) make(board, 'span')
+    ;[...cells].forEach((sign, n) => {
+      const flap = board.children[n], tile = colours[sign]
+      flap.textContent = tile ? '' : sign
+      flap.style.backgroundColor = tile ?? ''
+      flap.className = ''
+      if (old && old[n] !== sign) { void flap.offsetWidth; flap.className = 'new' }
+    })
+  }
+  const clock = minute => { const all = Math.floor(day.start + minute) % 1440, hour = Math.floor(all / 60); return `${hour % 12 || 12}:${String(all % 60).padStart(2, '0')} ${hour < 12 ? 'AM' : 'PM'}` }
+  const ups = moments.filter((moment, n) => !n || moment.key !== moments[n - 1].key || moment.awake !== moments[n - 1].awake)
+  const last = (list, minute) => list.findLastIndex(moment => moment.at <= minute)
+  function show(minute) {
+    const moment = moments[last(moments, minute)], up = ups[last(ups, minute)], next = ups[last(ups, minute) + 1]
+    const plan = moments[moments.findLastIndex(one => one.at <= minute && one.coming)]
+    const acted = moments.findLast(one => one.act && one.at <= minute && one.at > minute - 6)
+    id('at').value = minute
+    flaps(id('board'), moment.cells)
+    id('board').classList.toggle('dark', !moment.awake)
+    id('board').setAttribute('aria-label', moment.awake ? moment.title : 'The board sleeps')
+    id('time').textContent = clock(minute)
+    id('what').textContent = moment.awake ? moment.title : 'Asleep'
+    id('why').textContent = moment.why + (moment.awake && moment.about ? ` · ${moment.about}` : '')
+    id('from').textContent = `${clock(up.at)} to ${next ? clock(next.at) : clock(day.minutes)}`
+    id('act').textContent = acted?.act ?? ''
+    id('back').textContent = moment.back.map(([title, left]) => left ? `${title}, ${left} min left` : title).join('; ')
+    id('line').textContent = moment.line.join('; ')
+    id('coming').textContent = plan.coming.filter(([at]) => at > minute).slice(0, 3).map(([at, title]) => `${clock(at)} ${title}`).join(', ')
+  }
+  id('about').textContent = day.about
+  id('at').max = day.minutes
+  ups.forEach((up, n) => {
+    const end = ups[n + 1]?.at ?? day.minutes
+    make(id('day'), 'i', '', `left:${place(up.at)};width:${place(end - up.at)};background:${colour(up)}`).title = up.title
+    if (!up.awake || up.level === 1) return
+    const card = make(id('all'), 'a', '', `--c:${colour(up)}`)
+    card.href = '#board'
+    card.onclick = () => { stop(); show(up.at) }
+    // What turns while it hangs there, as the answer of a riddle does, is seen twice.
+    const later = up.level === 2 ? moments.findLast(one => one.key === up.key && one.at < end).cells : up.cells
+    for (const cells of new Set([up.cells, later])) {
+      const hold = make(card, 'div'), board = make(hold, 'div')
+      hold.className = 'hold'; board.className = 'board'; flaps(board, cells)
+    }
+    make(card, 'b', up.title)
+    make(card, 'small', `${clock(up.at)} to ${clock(end)}`)
+    make(make(card, 'div'), 'small', up.why).className = 'soft'
+  })
+  moments.filter(moment => moment.act).forEach(moment => { make(id('marks'), 'b', '▼', `left:${place(moment.at)}`).title = moment.act })
+  for (let hour = Math.ceil(day.start / 60); hour * 60 <= day.start + day.minutes; hour += 2) make(id('hours'), 'span', clock(hour * 60 - day.start).replace(':00', ''), `left:${place(hour * 60 - day.start)}`)
+  levels.forEach(([name, tone]) => { const one = make(id('legend'), 'span'); make(one, 'i', '', `background:${tone}`); one.append(name) })
+  make(id('legend'), 'span').textContent = '▼ somebody did something'
+  let timer
+  const at = () => +id('at').value
+  const stop = () => { clearInterval(timer); timer = 0; id('play').textContent = 'Play' }
+  id('at').oninput = () => { stop(); show(at()) }
+  id('next').onclick = () => { stop(); show((ups.find(up => up.at > at()) ?? ups.at(-1)).at) }
+  id('before').onclick = () => { stop(); show((ups.findLast(up => up.at < at()) ?? ups[0]).at) }
+  id('play').onclick = () => {
+    if (timer) return stop()
+    id('play').textContent = 'Stop'
+    timer = setInterval(() => at() >= day.minutes ? stop() : show(at() + 1), 90)
+  }
+  show(+new URLSearchParams(location.search).get('at') || ups[1].at)
+</script>
+</html>

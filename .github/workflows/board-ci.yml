@@ -33,5 +33,5 @@ jobs:
           enable-cache: false
       - run: uv sync --locked
       - run: uv run --locked ruff check .
-      - run: uv run --locked mypy boardkeeper tests
+      - run: uv run --locked mypy boardkeeper preview tests
       - run: uv run --locked pytest

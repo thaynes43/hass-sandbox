@@ -48,12 +48,17 @@ A source is one class with `key`, `name` and two methods (`boardkeeper/card.py`)
 
 The same `key` of a card is the same thing: it has its time once. A card that names a time of day must be drawn anew in `draw`.
 
+## Look at a day
+
+`uv run --locked python -m preview day.html` plays a made-up day of a made-up family and writes it as one page: the board at
+every moment, why it shows that, what comes back and what comes next. Open it in any browser. The same command gives the same page.
+
 ## Work on it
 
 ```bash
 cd board
 uv sync --locked
-uv run --locked ruff check . && uv run --locked mypy boardkeeper tests && uv run --locked pytest
+uv run --locked ruff check . && uv run --locked mypy boardkeeper preview tests && uv run --locked pytest
 ```
 
 This repository is public. No names, no calendar entries and no pictures of a real board belong in here, in tests either.

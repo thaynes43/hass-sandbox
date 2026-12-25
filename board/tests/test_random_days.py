@@ -34,8 +34,8 @@ def test_a_random_day(seed: int) -> None:
             day.state = remove(day.state, day.state.shown.card.key)
         elif chance < 0.003:
             day.state = show(day.state, message("look", at=day.now))
-        elif chance < 0.0035 and day.state.line:
-            day.state = show_next(day.state, day.state.line[-1].card.key)
+        elif chance < 0.0035 and (waits := (*day.state.interrupted, *day.state.line)):
+            day.state = show_next(day.state, dice.choice(waits).card.key)
         day.took = dice.random() > 0.01
         before = day.state
         day.look(day.now + TICK)
@@ -62,10 +62,10 @@ def test_a_random_day(seed: int) -> None:
             assert held.hung <= timedelta(minutes=REMINDER_MINUTES) or after.why is Why.STAYS
         if before.shown is None or before.shown.card.key != card.key:
             assert held.left is None or not held.hung or held.left >= WORTH_IT, "it is not worth it"
-            new_turn = card.level is Level.TURN and not held.hung and not held.called and sources[0].key == "clock"
+            new_turn = card.level is Level.TURN and not held.hung and sources[0].key == "clock"
             assert not new_turn or quiet >= CALM, "the clock had no time"
-            above = before.shown and before.awake and before.shown.rank >= held.rank and before.shown.card.fresh_until > after.at
+            above = before.shown and before.awake and before.shown.card.level >= card.level and before.shown.card.fresh_until > after.at
             if above and before.shown and before.shown.card.key not in gone:
-                assert after.why is Why.SENT or before.shown.hung + TICK >= timedelta(minutes=before.shown.card.minutes or 10**6)
+                assert after.why in (Why.SENT, Why.CALLED) or before.shown.hung + TICK >= timedelta(minutes=before.shown.card.minutes or 10**6)
         quiet = timedelta(0) if card.level is Level.TURN else quiet
         quiet += TICK if card.level is Level.CLOCK else timedelta(0)

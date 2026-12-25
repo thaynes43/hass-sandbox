@@ -6,7 +6,7 @@ import ast
 from pathlib import Path
 
 PROGRAM = Path(__file__).resolve().parents[1] / "boardkeeper"
-ALLOWED = {"__future__", "boardkeeper", "collections", "dataclasses", "datetime", "enum", "typing"}
+ALLOWED = {"__future__", "boardkeeper", "calendar", "collections", "dataclasses", "datetime", "enum", "typing"}
 
 
 def modules() -> list[Path]:

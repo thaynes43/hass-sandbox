@@ -11,7 +11,8 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
 
-from boardkeeper.card import EMPTY, Card, Cells, Level, Setting, Source
+from boardkeeper.card import Card, Level, Setting, Source
+from boardkeeper.flaps import EMPTY, Cells
 
 #: By itself nothing interrupts a card that has just gone up.
 FIRST_LOOK = timedelta(minutes=1)
@@ -54,12 +55,6 @@ class Held:
     hung: timedelta = timedelta(0)
     #: The same since it last went up.
     this_time: timedelta = timedelta(0)
-    #: Somebody stands there and has asked for it. Nothing is more important.
-    called: bool = False
-
-    @property
-    def rank(self) -> int:
-        return max(Level) + 1 if self.called else self.card.level
 
     @property
     def left(self) -> timedelta | None:
@@ -113,7 +108,8 @@ def step(state: State, now: datetime, board: Board, sources: Sequence[Source], s
     state = replace(_count(state, now, board), faults={})
     if not board.awake:
         return replace(_night(state) if state.awake else state, awake=False, why=Why.ASLEEP)
-    state = replace(state, awake=True)
+    if not state.awake:
+        state = replace(state, awake=True, why=Why.NOTHING if state.shown is None else _why(state.shown))
     if state.shown is not None and state.shown.over:
         state = _ended(state, state.shown.card)  # it may hang on, but its rest begins
     by_key = {source.key: source for source in sources}
@@ -142,23 +138,26 @@ def send(state: State, card: Card, wait: bool = False) -> State:
     held = Held(card)
     if wait:
         return replace(state, line=(*state.line, held))
-    if state.shown is not None and state.shown.rank > card.level:
+    if state.shown is not None and state.shown.card.level > card.level:
         return replace(state, interrupted=(*state.interrupted, held))  # the next one
     return _up(state, held, Why.SENT)
 
 
 def show(state: State, card: Card, minutes: float = 1) -> State:
-    """Somebody wants to see it now. It beats everything, for a short time. Nobody waits for it until the next morning."""
+    """Somebody stands there and wants to see it. It goes up over everything and then counts as sent by a person.
+
+    It has its own key, so the card can still have its turn. Nobody waits for it until the next morning.
+    """
     key, until = f"{card.key}:shown {state.at.isoformat()}", state.at + 2 * timedelta(minutes=minutes)
-    card = replace(card, key=key, minutes=minutes, fresh_until=min(card.fresh_until, until))
-    return _up(state, Held(card, called=True), Why.CALLED)
+    card = replace(card, key=key, minutes=minutes, level=Level.PERSON, fresh_until=min(card.fresh_until, until))
+    return _up(state, Held(card), Why.CALLED)
 
 
 def show_next(state: State, key: str) -> State:
     """What waits or was interrupted goes up now and keeps the rest of its time."""
     for held in (*state.interrupted, *state.line):
         if held.card.key == key:
-            return _up(_without(state, key), replace(held, called=True), Why.CALLED)
+            return _up(_without(state, key), held, Why.CALLED)
     return state
 
 
@@ -186,6 +185,10 @@ def remove(state: State, key: str) -> State:
 
 def _key(state: State) -> str | None:
     return None if state.shown is None else state.shown.card.key
+
+
+def _why(held: Held) -> Why:
+    return Why.BACK if held.hung else _WHY[held.card.level]
 
 
 def _count(state: State, now: datetime, board: Board) -> State:
@@ -241,7 +244,6 @@ def _draw(state: State, held: Held, by_key: Mapping[str, Source]) -> tuple[State
 def _offers(state: State, sources: Sequence[Source], settings: Mapping[str, Setting]) -> tuple[list[Held], State]:
     """What the sources have for this moment. The one that has waited longest comes first."""
     offers: list[Held] = []
-    there = {held.card.key for held in (*state.interrupted, *state.line)} | {_key(state)}
     for source in sorted(sources, key=lambda source: state.last.get(source.key, datetime.min.replace(tzinfo=state.at.tzinfo))):
         setting = settings.get(source.key, Setting())
         if not setting.allows(state.at, state.last.get(source.key)):
@@ -251,12 +253,10 @@ def _offers(state: State, sources: Sequence[Source], settings: Mapping[str, Sett
         except Exception as error:  # noqa: BLE001
             state = _fault(state, source, error)
             continue
-        if card is None or card.source != source.key or card.key in state.done or card.key in there or card.fresh_until <= state.at:
+        if card is None or card.source != source.key or card.key in state.done or card.fresh_until <= state.at:
             continue
         minutes = setting.minutes if setting.minutes is not None else card.minutes
-        if card.level is Level.CLOCK:
-            minutes = None
-        elif card.level is Level.REMINDER:
+        if card.level is Level.REMINDER:
             minutes = min(minutes or REMINDER_MINUTES, REMINDER_MINUTES)
         offers.append(Held(replace(card, minutes=minutes)))
     return offers, state
@@ -267,27 +267,20 @@ def _choose(state: State, offers: list[Held], by_key: Mapping[str, Source]) -> S
     clock = any(held.card.level is Level.CLOCK for held in offers) or (shown is not None and shown.card.level is Level.CLOCK)
     if clock and state.calm < CALM:
         offers = [held for held in offers if held.card.level is not Level.TURN]
-    if shown is not None and not shown.over:
-        # By itself only something more important gets past it, and not in its first minute. A line is there to wait.
-        offers = [held for held in offers if held.rank > shown.rank]
-        if shown.card.level is not Level.CLOCK:
-            if shown.this_time < FIRST_LOOK or not offers:
-                return state
-            best = max(offers, key=lambda held: held.rank)
-            return _up(state, best, _WHY[best.card.level])
     # Of the same level: what was interrupted, the latest first, then the line, then the sources.
-    waiting = [(held, Why.BACK if held.hung else _WHY[held.card.level]) for held in reversed(state.interrupted)]
-    waiting += [(held, _WHY[held.card.level]) for held in (*state.line, *offers)]
-    for held, why in sorted(waiting, key=lambda one: -one[0].rank):
-        if shown is not None and not shown.over and held.rank <= shown.rank:
-            break
+    line = state.line
+    if shown is not None and not shown.over and shown.card.level is not Level.CLOCK:
+        if shown.this_time < FIRST_LOOK:
+            return state
+        line = ()  # it is there to wait
+    for held in sorted((*reversed(state.interrupted), *line, *offers), key=lambda held: -held.card.level):
+        if shown is not None and not shown.over and held.card.level <= shown.card.level:
+            return state
         state, drawn = _draw(_without(state, held.card.key), held, by_key)
         if drawn is not None:
-            return _up(state, drawn, why)
+            return _up(state, drawn, _why(held))
         state = _ended(state, held.card)
-    if shown is not None and shown.over:
-        return replace(state, why=Why.STAYS)
-    return state if shown is not None else replace(state, why=Why.NOTHING)
+    return state if shown is None or not shown.over else replace(state, why=Why.STAYS)
 
 
 def _up(state: State, held: Held, why: Why) -> State:
@@ -297,7 +290,7 @@ def _up(state: State, held: Held, why: Why) -> State:
         if shown.over or shown.card.level is Level.CLOCK or not shown.worth_it:
             state = _finish(state)
         else:
-            state = replace(state, interrupted=(*state.interrupted, replace(shown, this_time=timedelta(0), called=False)))
+            state = replace(state, interrupted=(*state.interrupted, replace(shown, this_time=timedelta(0))))
     calm = timedelta(0) if held.card.level is Level.TURN else state.calm
     return replace(state, shown=replace(held, this_time=timedelta(0)), why=why, calm=calm)
 
