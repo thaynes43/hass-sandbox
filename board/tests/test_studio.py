@@ -354,6 +354,18 @@ def test_two_programs_at_once_count_what_the_other_had() -> None:
     assert disk[-1].ideas == (Idea("message", "cats"),)
 
 
+def test_who_is_ready_later_keeps_what_the_other_had_meanwhile() -> None:
+    disk, asks = list[Known](), [Told(words("Hello"), dollars=0.02) for _ in range(2)]
+    first, second = (Studio(ai, Memory(disk.append, lambda: MORNING, load=lambda: disk[-1] if disk else None)) for ai in asks)
+
+    def meanwhile() -> None:
+        second.make(MESSAGE, "cats")
+
+    asks[0].during = meanwhile
+    first.make(MESSAGE, "dogs")
+    assert disk[-1].requests == {"message people": 2} and disk[-1].dollars == {PEOPLE: pytest.approx(0.04)}
+
+
 def test_what_is_saved_must_be_known_before_anything_is_asked() -> None:
     ai = Told(words("Hello"))
 

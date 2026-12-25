@@ -20,6 +20,8 @@ _DAY = re.compile(
 _LINE = re.compile(rf" (?:{_HOUR} +)?(?P<title>\S.*)")
 #: This is on a card for which there are too many titles.
 _MANY = re.compile(r"\d+ EVENTS")
+#: These are in every other title and say nothing about it.
+_SMALL = frozenset(["A", "AN", "AND", "AT", "FOR", "FROM", "IN", "OF", "ON", "THE", "TO", "WITH"])
 _SLEEPS = re.compile(r"(?P<nights>\d+) sleeps?: (?P<title>.+)")
 
 
@@ -45,14 +47,14 @@ def _words(text: str) -> list[str]:
 
 
 def same(one: Said, other: Said) -> bool:
-    """All words of the shorter one, on the same day. The old one has a title made shorter if it is longer than a row, and then half of them are
-    enough at the same hour."""
+    """All words of the shorter one, on the same day. The old one has a title made shorter if it is longer than a row, and then three of four are
+    enough at the same hour. Half of them would not be: two events of one child have the name in common."""
     if one.day and other.day and one.day != other.day:
         return False
     few, many = sorted((one.words, other.words), key=len)
-    there = sum(any(_alike(word, another) for another in many) for word in few)
+    there = {word for word in few if any(_alike(word, another) for another in many)}
     made_shorter = one.at is not None and one.at == other.at and max(len(one.text), len(other.text)) > COLUMNS
-    return len(few) > 0 and (len(few) == there or (made_shorter and 2 * there >= len(few)))
+    return len(few) > 0 and (few == there or (made_shorter and 0 < 0.75 * len(few - _SMALL) <= len(there - _SMALL)))
 
 
 def in_full(one: Said, other: Said) -> Said | None:

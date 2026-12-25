@@ -161,6 +161,8 @@ def test_the_day_and_the_hour_say_it_too() -> None:
     assert same(Said("CHESS", MONDAY, FOUR), Said("CHESS", MONDAY, time(17)))  # that is another hour of the same
     short, long = Said("HOT TUB FILTER CLEAN", MONDAY, FOUR), Said("CLEAN THE FILTERS OF THE TUB AND RINSE", MONDAY, FOUR)
     assert same(short, long) and not same(short, Said(long.text, MONDAY, time(17))) and not same(Said(short.text, MONDAY), Said(long.text, MONDAY))
+    assert not same(Said("ROBO CHESS CLUB FINAL", MONDAY, FOUR), Said("ROBO CHESS CLUB PARTY", MONDAY, FOUR))  # both fit in a row, so neither is made shorter
+    assert same(Said("CLEAN IN A TUB", MONDAY, FOUR), long) and not same(Said("WITH THE", MONDAY, FOUR), long)  # small words neither count nor are they asked for
     assert not same(Said("!", MONDAY), Said("CHESS", MONDAY))  # nobody can say what it is, so it is named
 
 

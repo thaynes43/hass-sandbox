@@ -377,6 +377,8 @@ def test_nobody_knows_begins_after_the_last_card_and_not_before_it(path: str) ->
     store.wrote("old", Hung(MORNING + timedelta(seconds=30), "a", "a", "A", "", "", EMPTY))
     store.missed("old", MORNING, MORNING + timedelta(hours=3))
     assert [(one.at - MORNING, one.why) for one in store.hung("old", MORNING, MORNING + timedelta(hours=4))] == [(timedelta(seconds=30), ""), (timedelta(seconds=30), AWAY)]
+    store.missed("old", MORNING, MORNING + timedelta(hours=4))  # a second start before anybody has looked
+    assert len(store.hung("old", MORNING, MORNING + timedelta(hours=5))) == 2
     store.missed("new", MORNING, MORNING + timedelta(hours=3))
     assert [one.at for one in store.hung("new", MORNING, MORNING + timedelta(hours=4))] == [MORNING]
 
@@ -385,8 +387,10 @@ def test_nobody_knows_begins_after_the_last_card_and_not_before_it(path: str) ->
 def test_who_must_know_does_not_wait_for_ever(path: str, monkeypatch: pytest.MonkeyPatch) -> None:
     store = Store(path)
     monkeypatch.setattr(store_module, "SURE", 0.05)
+    began = monotonic()
     with store._disk, pytest.raises(OSError, match="no answer"):
         store.surely("today", {"cost": 1})
+    assert monotonic() - began < 2
 
 
 def test_a_disk_that_is_known_to_give_no_answer_is_not_waited_for(path: str, monkeypatch: pytest.MonkeyPatch) -> None:
