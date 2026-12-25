@@ -557,7 +557,7 @@ const SCENES = { pictures, ...homeScenes }
  * this order. A new scene goes to the half that ends first: each says how long its scenes took.
  */
 const HALVES = [
-  ['pictures', 'board', 'shelves', 'faultyBoard', 'countdown', 'timer', 'alarm', 'notices', 'lateNotice'],
+  ['pictures', 'board', 'shelves', 'faultyBoard', 'countdown', 'timer', 'alarm', 'notices', 'lateNotice', 'leaving'],
   ['movies', 'calendar', 'calendarLate', 'calendarBreak', 'lunch', 'schedule', 'music', 'musicViewer', 'health'],
 ]
 assert.deepEqual(HALVES.flat().toSorted(), Object.keys(SCENES).toSorted(), 'each scene of Home is in exactly one half')

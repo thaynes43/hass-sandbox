@@ -198,7 +198,7 @@ test('the music views compile without warnings and reach nothing but the card ro
   // Each surface may act only while it is in front, and only in the session it was admitted to: music-connection.test.ts.
   for (const name of ['MusicControls', 'SpeakerRows']) assert.match(view(name), /onMount\(sheet\.open\)/, name)
   assert.match(view('MusicTrack'), /window\.clearInterval\(timer\)/)
-  assert.match(readFileSync(join(client, 'src/core/music-home.ts'), 'utf8'), /assistant\.get\(\) \? undefined : tileEpoch\(\)/)
+  assert.match(readFileSync(join(client, 'src/core/music-home.ts'), 'utf8'), /assistant\.get\(\) \? undefined : stands\(sent\?\.epoch\) \? sent!\.epoch : tileEpoch\(\)/)
   assert.match(view('VolumeSlider'), /onpointercancel=\{cancel\} onlostpointercapture=\{cancel\} onblur=\{cancel\}/)
   assert.match(view('VolumeSlider'), /const cancel = \(\) => step\(drag => drag\.cancel\(\)\)/)
   assert.ok(view('VolumeSlider').includes('<span class="volume-fill" style:width="{shown}%"></span>'))
