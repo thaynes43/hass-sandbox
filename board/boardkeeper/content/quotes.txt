@@ -1,0 +1,135 @@
+# Author, book, quote. Each one was looked up word for word in the text of the book at Project Gutenberg. The authors are
+# out of copyright. Only words that say who speaks are left out.
+Lewis Carroll | Alice's Adventures in Wonderland | Everything's got a moral, if only you can find it.
+Lewis Carroll | Alice's Adventures in Wonderland | Begin at the beginning, and go on till you come to the end: then stop.
+Lewis Carroll | Alice's Adventures in Wonderland | Everything's curious today.
+Lewis Carroll | Alice's Adventures in Wonderland | It's no use going back to yesterday, because I was a different person then.
+Lewis Carroll | Alice's Adventures in Wonderland | Curiouser and curiouser!
+Lewis Carroll | Alice's Adventures in Wonderland | It's always six o'clock now.
+Lewis Carroll | Alice's Adventures in Wonderland | There ought to be a book written about me, that there ought!
+Lewis Carroll | Alice's Adventures in Wonderland | Oh, I've had such a curious dream!
+Lewis Carroll | Alice's Adventures in Wonderland | I think I could, if I only knew how to begin.
+Lewis Carroll | Alice's Adventures in Wonderland | I'm glad they've begun asking riddles.
+Lewis Carroll | Through the Looking-Glass | Jam to-morrow and jam yesterday - but never jam to-day.
+Lewis Carroll | Through the Looking-Glass | Sometimes I've believed as many as six impossible things before breakfast.
+Lewis Carroll | Through the Looking-Glass | It's a poor sort of memory that only works backwards.
+Lewis Carroll | Through the Looking-Glass | Always speak the truth - think before you speak - and write it down afterwards.
+Lewis Carroll | Through the Looking-Glass | If you'll believe in me, I'll believe in you.
+Lewis Carroll | Through the Looking-Glass | I'm a great hand at inventing things.
+Lewis Carroll | Through the Looking-Glass | Something's going to happen!
+Lewis Carroll | Through the Looking-Glass | Look up, speak nicely, and don't twiddle your fingers all the time.
+Lewis Carroll | Through the Looking-Glass | I can read words of one letter!
+Lewis Carroll | Through the Looking-Glass | It takes all the running you can do, to keep in the same place.
+Lewis Carroll | Through the Looking-Glass | The great art of riding, as I was saying, is - to keep your balance properly.
+Aesop | The Fables of Aesop, told by Joseph Jacobs | Little friends may prove great friends.
+Aesop | The Fables of Aesop, told by Joseph Jacobs | Plodding wins the race.
+Aesop | The Fables of Aesop, told by Joseph Jacobs | It is easy to be brave from a safe distance.
+Aesop | The Fables of Aesop, told by Joseph Jacobs | Kindness effects more than severity.
+Aesop | The Fables of Aesop, told by Joseph Jacobs | Example is the best precept.
+Aesop | The Fables of Aesop, told by Joseph Jacobs | Wit has always an answer ready.
+Aesop | The Fables of Aesop, told by Joseph Jacobs | Union gives strength.
+Aesop | The Fables of Aesop, told by Joseph Jacobs | Do not count your chickens before they are hatched.
+Aesop | The Fables of Aesop, told by Joseph Jacobs | One cannot be first in everything.
+Aesop | The Fables of Aesop, told by Joseph Jacobs | Please all, and you will please none.
+Aesop | The Fables of Aesop, told by Joseph Jacobs | It is not only fine feathers that make fine birds.
+Aesop | The Fables of Aesop, told by Joseph Jacobs | Little by little does the trick.
+Aesop | The Fables of Aesop, told by Joseph Jacobs | Love can tame the wildest.
+Kenneth Grahame | The Wind in the Willows | It takes all sorts to make a world.
+Kenneth Grahame | The Wind in the Willows | This has been a wonderful day!
+Kenneth Grahame | The Wind in the Willows | The whole world before you, and a horizon that's always changing!
+Kenneth Grahame | The Wind in the Willows | Here to-day, up and off to somewhere else to-morrow!
+Kenneth Grahame | The Wind in the Willows | Always good-tempered, always glad to see you, always sorry when you go!
+Kenneth Grahame | The Wind in the Willows | Isn't it jolly to feel the sun again, soaking into one's bones!
+Kenneth Grahame | The Wind in the Willows | I always come out on top!
+Kenneth Grahame | The Wind in the Willows | It's my world, and I don't want any other.
+Margery Williams | The Velveteen Rabbit | Once you are real you can't become unreal again. It lasts for always.
+Margery Williams | The Velveteen Rabbit | When you are real you don't mind being hurt.
+Margery Williams | The Velveteen Rabbit | Once you are real you can't be ugly, except to people who don't understand.
+Margery Williams | The Velveteen Rabbit | Run and play, little rabbit!
+F. H. Burnett | The Secret Garden | Where you tend a rose, my lad, a thistle cannot grow.
+F. H. Burnett | The Secret Garden | The beginning is just to say nice things are going to happen until you make them happen.
+F. H. Burnett | The Secret Garden | Of course there must be lots of magic in the world.
+F. H. Burnett | The Secret Garden | Might I have a bit of earth?
+F. H. Burnett | The Secret Garden | Everything is made out of magic.
+F. H. Burnett | The Secret Garden | The sun is shining - the sun is shining. That is the magic.
+F. H. Burnett | A Little Princess | To be kind is worth a great deal to other people.
+F. H. Burnett | A Little Princess | There's nothing so strong as rage, except what makes you hold it in - that's stronger.
+F. H. Burnett | A Little Princess | Something always happens just before things get to the very worst.
+F. H. Burnett | A Little Princess | Everything's a story.
+F. H. Burnett | A Little Princess | Your hands are born open, and so is your heart.
+L. Frank Baum | The Wonderful Wizard of Oz | There is no place like home.
+L. Frank Baum | The Wonderful Wizard of Oz | True courage is in facing danger when you are afraid.
+L. Frank Baum | The Wonderful Wizard of Oz | Experience is the only thing that brings knowledge.
+L. Frank Baum | The Wonderful Wizard of Oz | All you need is confidence in yourself.
+L. Frank Baum | The Wonderful Wizard of Oz | Happiness is the best thing in the world.
+L. M. Montgomery | Anne of Green Gables | Tomorrow is a new day with no mistakes in it yet.
+L. M. Montgomery | Anne of Green Gables | I'm so glad I live in a world where there are Octobers.
+L. M. Montgomery | Anne of Green Gables | Kindred spirits are not so scarce as I used to think.
+L. M. Montgomery | Anne of Green Gables | It's delightful to have ambitions.
+L. M. Montgomery | Anne of Green Gables | Isn't it splendid to think of all the things there are to find out about?
+L. M. Montgomery | Anne of Green Gables | Dear old world, you are very lovely, and I am glad to be alive in you.
+L. M. Montgomery | Anne of Green Gables | Looking forward to things is half the pleasure of them.
+L. M. Montgomery | Anne of Green Gables | There's such a lot of different Annes in me.
+L. M. Montgomery | Anne of Green Gables | Next to trying and winning, the best thing is trying and failing.
+L. M. Montgomery | Anne of Green Gables | You can nearly always enjoy things if you make up your mind firmly that you will.
+Louisa May Alcott | Little Women | I'm not afraid of storms, for I'm learning how to sail my ship.
+Louisa May Alcott | Little Women | Love is a great beautifier.
+Louisa May Alcott | Little Women | I like good strong words that mean something.
+Louisa May Alcott | Little Women | I'd rather take coffee than compliments just now.
+Louisa May Alcott | Little Women | Have regular hours for work and play.
+R. W. Emerson | Essays, First Series | The only way to have a friend is to be one.
+R. W. Emerson | Essays, First Series | Nothing great was ever achieved without enthusiasm.
+R. W. Emerson | Essays, First Series | A friend may well be reckoned the masterpiece of nature.
+H. D. Thoreau | Walden | The sun is but a morning star.
+H. D. Thoreau | Walden | Time is but the stream I go a-fishing in.
+H. D. Thoreau | Walden | Heaven is under our feet as well as over our heads.
+H. D. Thoreau | Walden | Things do not change; we change.
+H. D. Thoreau | Walden | Goodness is the only investment that never fails.
+H. D. Thoreau | Walden | I had three chairs in my house; one for solitude, two for friendship, three for society.
+J. M. Barrie | Peter Pan | Second to the right, and straight on till morning.
+J. M. Barrie | Peter Pan | You just think lovely wonderful thoughts, and they lift you up in the air.
+J. M. Barrie | Peter Pan | I'm a little bird that has broken out of the egg.
+Rudyard Kipling | The Jungle Book | Run and find out.
+Rudyard Kipling | Just So Stories | I am the Cat who walks by himself, and all places are alike to me.
+Rudyard Kipling | Just So Stories | The great grey-green, greasy Limpopo River, all set about with fever-trees.
+Rudyard Kipling | Just So Stories | I keep six honest serving-men; (they taught me all I knew).
+R. L. Stevenson | Treasure Island | Pieces of eight! Pieces of eight!
+E. Nesbit | The Railway Children | Everything has an end, and you get to it if you only keep all on.
+E. Nesbit | The Railway Children | Everyone in the world is friends if you can only get them to see you don't want to be un-friends.
+E. Nesbit | Five Children and It | Grown-up people find it very difficult to believe really wonderful things.
+Mark Twain | The Adventures of Tom Sawyer | Does a boy get a chance to whitewash a fence every day?
+Mark Twain | The Adventures of Tom Sawyer | Play consists of whatever a body is not obliged to do.
+Eleanor H. Porter | Pollyanna | Just breathing isn't living!
+Eleanor H. Porter | Pollyanna | The game was to just find something about everything to be glad about.
+Anna Sewell | Black Beauty | If a thing is right it can be done.
+Anna Sewell | Black Beauty | Do your best wherever it is, and keep up your good name.
+Voltaire | Candide | Let us cultivate our garden.
+Shakespeare | A Midsummer Night's Dream | Though she be but little, she is fierce.
+Shakespeare | As You Like It | All the world's a stage.
+Shakespeare | Hamlet | This above all: to thine own self be true.
+Shakespeare | The Tempest | We are such stuff as dreams are made on.
+Shakespeare | Much Ado About Nothing | There was a star danced, and under that was I born.
+Shakespeare | The Merchant of Venice | How far that little candle throws his beams!
+Shakespeare | Twelfth Night | If music be the food of love, play on.
+Shakespeare | Hamlet | Brevity is the soul of wit.
+Shakespeare | All's Well That Ends Well | Love all, trust a few, do wrong to none.
+Shakespeare | The Winter's Tale | A merry heart goes all the day.
+Shakespeare | Troilus and Cressida | One touch of nature makes the whole world kin.
+R. L. Stevenson | A Child's Garden of Verses | The world is so full of a number of things, I'm sure we should all be as happy as kings.
+R. L. Stevenson | A Child's Garden of Verses | How do you like to go up in a swing, up in the air so blue?
+R. L. Stevenson | A Child's Garden of Verses | The friendly cow all red and white, I love with all my heart.
+R. L. Stevenson | A Child's Garden of Verses | I have a little shadow that goes in and out with me.
+Emily Dickinson | Poems | Hope is the thing with feathers.
+Emily Dickinson | Poems | I'm nobody! Who are you?
+Emily Dickinson | Poems | The pedigree of honey does not concern the bee.
+Emily Dickinson | Poems | There is no frigate like a book.
+Emily Dickinson | Poems | We never know how high we are till we are called to rise.
+Emily Dickinson | Poems | I'll tell you how the sun rose, - a ribbon at a time.
+Emily Dickinson | Poems | If I can stop one heart from breaking, I shall not live in vain.
+Edward Lear | Nonsense Books | They danced by the light of the moon.
+Edward Lear | Nonsense Books | Far and few, far and few, are the lands where the Jumblies live.
+Edward Lear | Nonsense Books | They dined on mince and slices of quince.
+Charles Dickens | A Christmas Carol | I am as light as a feather, I am as happy as an angel.
+Charles Dickens | A Christmas Carol | There is nothing in the world so irresistibly contagious as laughter and good-humour.
+Charles Dickens | Our Mutual Friend | No one is useless in this world who lightens the burden of it for any one else.
+George Eliot | Middlemarch | What do we live for, if it is not to make life less difficult to each other?

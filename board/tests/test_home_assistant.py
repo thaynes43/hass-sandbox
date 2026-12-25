@@ -5,25 +5,36 @@ from __future__ import annotations
 import json
 import threading
 from collections.abc import Iterator
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
 
 import pytest
 
 from boardkeeper.home_assistant import HomeAssistant
-from boardkeeper.house import House
+from boardkeeper.house import House, Menu, SchoolDay
 from boardkeeper.sources.calendar import Agenda
 from tests.day import MORNING
 
 STATE = {"state": "partlycloudy", "attributes": {"temperature": 67.6, "humidity": 45, "wind_speed": 8.2}}
 FORECAST = {"service_response": {"weather.home": {"forecast": [
     {"datetime": "2026-01-04T17:00:00+00:00", "temperature": 1, "templow": 1},
-    {"datetime": "2026-01-05T17:00:00+00:00", "temperature": 72, "templow": 55.4}]}}}
+    {"datetime": "2026-01-05T17:00:00+00:00", "temperature": 72, "templow": 55.4, "condition": "snowy-rainy"}]}}}
 EVENTS = [
     {"summary": "Chess club", "start": {"dateTime": "2026-01-05T16:00:00-05:00"}, "end": {"dateTime": "2026-01-05T17:00:00-05:00"}},
     {"start": {"date": "2026-01-06"}, "end": {"date": "2026-01-07"}},
 ]
+
+
+MENUS = {"state": "ok", "attributes": {"schools": [
+    {"name": "Ours", "days": [
+        {"day": 5, "month": 1, "year": 2026, "items": [{"name": "Tacos", "role": "option"}, {"name": "Milk", "role": "includes"}]},
+        {"day": 6, "month": 1, "year": 2026, "items": [], "notice": "NO SCHOOL"}]},
+    {"name": "Also ours", "days": [{"day": 5, "month": 1, "year": 2026, "items": [{"name": "Soup", "role": "option"}]}]},
+    {"name": "Another", "days": [{"day": 5, "month": 1, "year": 2026, "items": [{"name": "Stew", "role": "option"}]}]}]}}
+SCHOOL = {"state": "ok", "attributes": {
+    "dates": {"2026-01-05": 1, "2026-01-06": 2}, "closures": {"2026-01-07": "Founders Day-No School"}, "notes": {"2026-01-06": "Early Release- Star Day"},
+    "days": {"2026-01-05": [{"class": "Music", "teacher": "Nobody needs to know"}]}}}
 
 
 class House_(HTTPServer):
@@ -57,7 +68,7 @@ def server() -> Iterator[House_]:
 
     server = House_(("127.0.0.1", 0), Answer)
     server.asked, server.raw = [], {}
-    server.answers = {"/api/states/weather.home": STATE, "/api/services/weather/get_forecasts": FORECAST, "/api/calendars/calendar.family": EVENTS}
+    server.answers = {"/api/states/weather.home": STATE, "/api/states/sensor.menus": MENUS, "/api/states/sensor.school": SCHOOL, "/api/services/weather/get_forecasts": FORECAST, "/api/calendars/calendar.family": EVENTS}
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield server
     server.shutdown()
@@ -65,7 +76,8 @@ def server() -> Iterator[House_]:
 
 
 def reader(server: House_) -> HomeAssistant:
-    return HomeAssistant(f"http://127.0.0.1:{server.server_port}/", "test-token", "weather.home", {"family": "calendar.family"})
+    return HomeAssistant(f"http://127.0.0.1:{server.server_port}/", "test-token", "weather.home", {"family": "calendar.family"},
+                         "sensor.school", "sensor.menus", ("Ours", "Also ours"))  # fmt: skip
 
 
 def test_it_reads_the_weather_and_the_calendar(server: House_) -> None:
@@ -77,6 +89,59 @@ def test_it_reads_the_weather_and_the_calendar(server: House_) -> None:
     assert (chess.title, chess.start, chess.all_day) == ("Chess club", MORNING.replace(hour=16), False)
     assert (all_day.title, all_day.start, all_day.end - all_day.start, all_day.all_day) == (
         "Something", MORNING.replace(day=6, hour=0), timedelta(days=1), True)
+
+
+def test_it_reads_what_the_day_will_bring_the_days_of_the_school_and_the_menus_of_ours(server: House_) -> None:
+    house = House()
+    reader(server).read(house, MORNING)
+    assert house.weather and house.weather.today == "Snow and rain"
+    assert house.school == {
+        date(2026, 1, 5): SchoolDay(True), date(2026, 1, 6): SchoolDay(True, "Early Release- Star Day"), date(2026, 1, 7): SchoolDay(False, "Founders Day-No School")}
+    assert house.menus == {"Ours": {date(2026, 1, 5): Menu(("Tacos",)), date(2026, 1, 6): Menu((), "NO SCHOOL")}, "Also ours": {date(2026, 1, 5): Menu(("Soup",))}}
+    server.answers["/api/states/sensor.menus"] = {"state": "ok", "attributes": {"schools": None}}  # it is still being read
+    server.answers["/api/states/sensor.school"] = {"state": "unknown", "attributes": {"friendly_name": "School"}}
+    assert reader(server).read(house, MORNING) == [] and len(house.school) == 3 and len(house.menus) == 2
+
+
+def test_a_day_that_is_open_and_closed_at_once_is_neither(server: House_) -> None:
+    house = House()
+    server.answers["/api/states/sensor.school"] = {"attributes": {"dates": {"2026-01-05": 1, "2026-01-06": 2}, "closures": {"2026-01-06": "No School"}}}
+    reader(server).read(house, MORNING)
+    assert house.school == {date(2026, 1, 5): SchoolDay(True)}
+
+
+def test_without_the_hours_the_day_is_still_known(server: House_) -> None:
+    house = House()
+    server.answers["/api/states/weather.home"] = {"state": "sunny", "attributes": {"supported_features": 3}}
+    ask = reader(server)
+    forecast, asked = ask._forecast, []
+
+    def half(kind: str, now: datetime) -> Any:
+        asked.append(kind)
+        return [(now, "nonsense")] if kind == "hourly" else forecast(kind, now)
+
+    ask._forecast = half  # type: ignore[method-assign]
+    assert ask.read(house, MORNING) == ["weather by the hour: AttributeError"] and asked == ["daily", "hourly"]
+    assert house.weather and house.weather.today == "Snow and rain" and not house.weather.by_hour
+
+
+def test_it_asks_for_the_hours_only_where_there_are_some(server: House_) -> None:
+    house, hours = House(), [("16:00", "rainy"), ("18:00", "cloudy"), ("19:00", "pouring"), ("20:00", "rainy")]
+    server.answers["/api/services/weather/get_forecasts"] = {"service_response": {"weather.home": {"forecast": [
+        {"datetime": f"2026-01-05T{hour}:00+00:00", "condition": sky} for hour, sky in hours]}}}
+    reader(server).read(house, MORNING.replace(hour=12))
+    assert house.weather and house.weather.wet is None and len([path for _, path, _ in server.asked if "forecasts" in path]) == 1
+    server.answers["/api/states/weather.home"] = {"state": "partlycloudy", "attributes": {"supported_features": 3}}
+    reader(server).read(house, MORNING.replace(hour=12))
+    assert house.weather and house.weather.wet == (MORNING.replace(hour=14), "Heavy rain")
+    reader(server).read(house, MORNING.replace(hour=16))
+    assert house.weather and house.weather.wet is None and not house.weather.by_hour  # nobody knows what comes until midnight
+    server.answers["/api/services/weather/get_forecasts"]["service_response"]["weather.home"]["forecast"] += [
+        {"datetime": "2026-01-06T00:00:00+00:00", "condition": "snowy"}, {"datetime": "2026-01-06T05:00:00+00:00", "condition": "rainy"}]
+    reader(server).read(house, MORNING.replace(hour=16))
+    assert house.weather and house.weather.wet == (MORNING.replace(hour=19), "Snowy")
+    reader(server).read(house, MORNING.replace(hour=20))
+    assert house.weather and house.weather.wet is None and house.weather.by_hour
 
 
 @pytest.mark.parametrize("stamp", ["2026-01-05T00:00:00+00:00", "2026-01-05T05:00:00+00:00", "2026-01-06T03:00:00+00:00", "2026-01-05T06:00:00-05:00", "2026-01-05T00:00:00-05:00"])
@@ -100,9 +165,9 @@ def test_without_an_answer_the_house_keeps_what_it_knew(server: House_) -> None:
     ask = reader(server)
     ask.read(house, MORNING)
     server.answers = {"/api/states/weather.home": {"state": "unavailable", "attributes": {}}}
-    assert ask.read(house, MORNING + timedelta(hours=3)) == ["family: HTTPError"]
+    assert ask.read(house, MORNING + timedelta(hours=3)) == ["school: HTTPError", "menus: HTTPError", "family: HTTPError"]
     assert house.weather and house.weather.at == MORNING
-    assert len(house.calendars["family"]) == 2
+    assert len(house.calendars["family"]) == 2 and len(house.school) == 3 and len(house.menus) == 2
 
 
 @pytest.mark.parametrize("raw", [
@@ -114,7 +179,7 @@ def test_an_answer_that_breaks_off_takes_no_other_along(server: House_, raw: byt
     house, ask = House(), reader(server)
     ask.calendars = {"broken": "calendar.broken", "family": "calendar.family"}
     missing = ask.read(house, MORNING)
-    assert [line.split(":")[0] for line in missing] == ["weather", "broken"] and len(house.calendars["family"]) == 2
+    assert [line.split(":")[0] for line in missing] == ["weather", "school", "menus", "broken"] and len(house.calendars["family"]) == 2
 
 
 @pytest.mark.parametrize("path, told", [
@@ -146,5 +211,5 @@ def test_what_is_a_little_odd_about_an_event_is_put_right(server: House_) -> Non
 def test_an_answer_that_makes_no_sense_breaks_nothing(server: House_) -> None:
     server.answers = {"/api/states": {"unexpected": 1}, "/api/calendars": [{"summary": "x"}]}
     house = House()
-    assert reader(server).read(house, MORNING) == ["weather: KeyError", "family: KeyError"]
+    assert reader(server).read(house, MORNING) == ["weather: KeyError", "school: KeyError", "menus: KeyError", "family: KeyError"]
     assert house.weather is None and house.calendars == {}

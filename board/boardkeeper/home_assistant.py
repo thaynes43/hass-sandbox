@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime, time, timedelta
 from http.client import HTTPException
 from typing import Any
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
-from boardkeeper.house import Event, House, Weather
+from boardkeeper.house import WET, Event, House, Menu, SchoolDay, Weather
 
 _SKY = {
     "clear-night": "Clear", "partlycloudy": "Partly cloudy", "pouring": "Heavy rain", "snowy-rainy": "Snow and rain", "fog": "Foggy",
@@ -18,22 +18,37 @@ _SKY = {
 }  # fmt: skip
 #: The one request that is not a plain question. Home Assistant gives a forecast only as the answer of an action.
 _FORECAST = "/api/services/weather/get_forecasts?return_response"
+#: What a weather entity says about itself if it has a forecast for each hour.
+_BY_HOUR = 2
 #: No answer, half of one, or one that makes no sense.
 _BROKEN = (OSError, HTTPException, ValueError, LookupError, TypeError, AttributeError, ArithmeticError)
 
 
 class HomeAssistant:
-    def __init__(self, address: str, token: str, weather: str, calendars: Mapping[str, str], ahead: timedelta = timedelta(days=8)) -> None:
-        #: *calendars* are the names in this program and the entities there.
-        self.address, self.token, self.weather, self.calendars, self.ahead = address.rstrip("/"), token, weather, calendars, ahead
+    def __init__(self, address: str, token: str, weather: str, calendars: Mapping[str, str], school: str = "",
+                 menus: str = "", schools: Sequence[str] = (), ahead: timedelta = timedelta(days=22)) -> None:  # fmt: skip
+        #: *calendars* are the names in this program and the entities there. *school* is the entity with the days of the school, and
+        #: *menus* the one with the menus. Of these it reads those of the *schools* of this house.
+        self.address, self.token, self.weather, self.calendars = address.rstrip("/"), token, weather, calendars
+        self.school, self.menus, self.schools, self.ahead = school, menus, schools, ahead
 
     def read(self, house: House, now: datetime) -> list[str]:
         """Brings the house up to date and says what gave no answer. Of that the house keeps what it knew."""
-        missing = []
+        missing = list[str]()
         try:
-            house.weather = self._weather(now) or house.weather
+            house.weather = self._weather(now, missing) or house.weather
         except _BROKEN as error:
             missing.append(f"weather: {type(error).__name__}")
+        if self.school:
+            try:
+                house.school = self._school() or house.school
+            except _BROKEN as error:
+                missing.append(f"school: {type(error).__name__}")
+        if self.menus:
+            try:
+                house.menus = self._menus() or house.menus
+            except _BROKEN as error:
+                missing.append(f"menus: {type(error).__name__}")
         for name, entity in self.calendars.items():
             try:
                 house.calendars = {**house.calendars, name: self._events(entity, now)}
@@ -41,19 +56,47 @@ class HomeAssistant:
                 missing.append(f"{name}: {type(error).__name__}")
         return missing
 
-    def _weather(self, now: datetime) -> Weather | None:
+    def _weather(self, now: datetime, missing: list[str]) -> Weather | None:
         told = self._ask(f"/api/states/{quote(self.weather)}")
         if told["state"] in ("unavailable", "unknown"):
             return None
         about, sky = told["attributes"], told["state"]
-        today: Mapping[str, Any] = {}
-        answer = self._ask(_FORECAST, {"entity_id": self.weather, "type": "daily"})["service_response"]
-        for day in answer.get(self.weather, {}).get("forecast", []):
-            if _date(datetime.fromisoformat(day["datetime"]), now) == now.date():
-                today = day
+        today = next((day for at, day in self._forecast("daily", now) if _date(at, now) == now.date()), {})
+        hours = list[tuple[datetime, str]]()
+        if about.get("supported_features", 0) & _BY_HOUR:
+            try:
+                hours = [(at.astimezone(now.tzinfo), _sky(hour.get("condition") or "")) for at, hour in self._forecast("hourly", now)]
+            except _BROKEN as error:
+                missing.append(f"weather by the hour: {type(error).__name__}")  # what is known of the day is still worth something
+        wet = next(((at, sky) for at, sky in hours if now < at and at.date() == now.date() and sky in WET), None)
         return Weather(
-            _SKY.get(sky, sky.replace("-", " ").capitalize()), _whole(about.get("temperature")), _whole(today.get("temperature")),
-            _whole(today.get("templow")), _whole(about.get("humidity")), _number(about.get("wind_speed")), now)  # fmt: skip
+            _sky(sky), _whole(about.get("temperature")), _whole(today.get("temperature")), _whole(today.get("templow")),
+            _whole(about.get("humidity")), _number(about.get("wind_speed")), now, _sky(today.get("condition") or ""), wet,
+            by_hour=any(at.date() > now.date() for at, _ in hours))  # fmt: skip
+
+    def _forecast(self, kind: str, now: datetime) -> list[tuple[datetime, Mapping[str, Any]]]:
+        answer = self._ask(_FORECAST, {"entity_id": self.weather, "type": kind})["service_response"]
+        parts = answer.get(self.weather, {}).get("forecast", [])
+        return [(_time(part["datetime"], now), part) for part in parts]
+
+    def _school(self) -> dict[date, SchoolDay]:
+        """Two lists of days: those with school and those without. There is more in it, with names, and nobody here needs that."""
+        told = self._ask(f"/api/states/{quote(self.school)}")["attributes"]
+        there, closed, notes = (told.get(name) or {} for name in ("dates", "closures", "notes"))
+        days = [(day, SchoolDay(True, notes.get(day) or "")) for day in there] + [(day, SchoolDay(False, about or "")) for day, about in closed.items()]
+        return {date.fromisoformat(day): about for day, about in days if not (day in there and day in closed)}
+
+    def _menus(self) -> dict[str, dict[date, Menu]]:
+        """A menu names what one can choose, and what there is every day. Only the choice is worth a line."""
+        schools = self._ask(f"/api/states/{quote(self.menus)}")["attributes"].get("schools") or []
+        return {
+            school["name"]: {
+                date(day["year"], day["month"], day["day"]): Menu(
+                    tuple(item["name"] for item in day["items"] if item.get("role") == "option"), day.get("notice") or "")
+                for day in school["days"]
+            }
+            for school in schools if school["name"] in self.schools
+        }  # fmt: skip
 
     def _events(self, entity: str, now: datetime) -> tuple[Event, ...]:
         midnight = datetime.combine(now.date(), time(), now.tzinfo)
@@ -75,8 +118,17 @@ def _event(told: Mapping[str, Any], now: datetime) -> Event:
 def _moment(told: Mapping[str, str], now: datetime) -> datetime:
     if "date" in told:
         return datetime.combine(date.fromisoformat(told["date"]), time(), now.tzinfo)
-    at = datetime.fromisoformat(told["dateTime"])
-    return at if at.tzinfo else at.replace(tzinfo=now.tzinfo)  # without a zone it is the time of the house
+    return _time(told["dateTime"], now)
+
+
+def _time(text: str, now: datetime) -> datetime:
+    """Without a zone it is the time of the house."""
+    at = datetime.fromisoformat(text)
+    return at if at.tzinfo else at.replace(tzinfo=now.tzinfo)
+
+
+def _sky(word: str) -> str:
+    return _SKY.get(word, word.replace("-", " ").capitalize())
 
 
 def _date(at: datetime, now: datetime) -> date:

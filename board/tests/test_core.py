@@ -723,6 +723,15 @@ def test_a_clock_that_is_put_right_stops_nothing(wrong: timedelta) -> None:
     assert [(minute, (key or "").split()[0]) for minute, key, _ in day.went_up] == [(29, "clock"), (34, "joke")]
 
 
+@pytest.mark.parametrize("back", [timedelta(seconds=1), timedelta(minutes=50)])
+def test_a_clock_that_is_put_right_a_little_brings_nothing_back_that_is_over(back: timedelta) -> None:
+    day = Day([clock(), Told("visit", minutes=10)])  # its card is good for a week
+    day.run(30)
+    day.look(day.now - back)
+    day.run(26 * 60)
+    assert [key for _, key, _ in day.went_up].count("visit") == 1
+
+
 @pytest.mark.parametrize("night", [datetime(2026, 3, 8, 1, 45, tzinfo=ZONE), datetime(2026, 11, 1, 1, 45, tzinfo=ZONE)])
 def test_summer_time_takes_nothing_and_gives_nothing(night: datetime) -> None:
     real = night.astimezone(UTC)

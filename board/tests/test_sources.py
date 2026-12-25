@@ -12,10 +12,15 @@ import pytest
 from boardkeeper.card import Level, Seen, Setting, Source
 from boardkeeper.core import State, ahead, show
 from boardkeeper.flaps import EMPTY, picture, plain, words
-from boardkeeper.house import Event, House, Weather
+from boardkeeper.house import WET, Event, House, Menu, SchoolDay, Weather
+from boardkeeper.sources.birthday import Birthday
 from boardkeeper.sources.calendar import Agenda, Reminder, Today
 from boardkeeper.sources.clock import Clock
+from boardkeeper.sources.quote import Quote
+from boardkeeper.sources.riddle import Riddle
+from boardkeeper.sources.school import School
 from boardkeeper.sources.shelf import Shelf, Thing, longest_ago
+from boardkeeper.sources.sleeps import Sleeps
 from boardkeeper.sources.weather import Weather as WeatherSource
 from tests.day import MORNING, Day, message
 from tests.test_flaps import rows
@@ -31,6 +36,11 @@ MAKERS: list[Callable[[House], Source]] = [
     lambda house: Today(house, "family", "Family"),
     lambda house: Reminder(house, "family", "Family"),
     lambda house: Shelf("messages", "Messages", lambda: THINGS),
+    lambda house: Riddle(),
+    lambda house: Quote(),
+    lambda house: School(house, "family", time(8, 5), {"Lunch": "ours"}),
+    lambda house: Birthday(house, "family", "Family"),
+    lambda house: Sleeps(house, "family"),
 ]
 
 
@@ -50,7 +60,7 @@ def said(source: Source, now: datetime, seen: Seen | None = None) -> list[str]:
 @pytest.mark.parametrize("make", MAKERS)
 def test_what_every_source_promises(make: Callable[[House], Source]) -> None:
     dice = random.Random(1)
-    titles = ["Chess", "A very long title with many words that nobody can read in one go", "Zorblë 🦷", "", "🎄", "x" * 60, "Sir Quacks, 2nd & 3rd"]
+    titles = ["Chess", "A very long title with many words that nobody can read in one go", "Zorblë 🦷", "", "🎄", "x" * 60, "Sir Quacks, 2nd & 3rd", "Robo’s 7th birthday", "Grandpa’s birthday", f"{'Robo-' * 5}’s 12th birthday!"]
     house = House()
     source = make(house)
     offered = 0
@@ -61,10 +71,15 @@ def test_what_every_source_promises(make: Callable[[House], Source]) -> None:
         house.forget(now)
         if number > 100 and number % 10 == 0:
             house.weather = Weather(dice.choice(["Clear", "Snow and rain", "Severe weather", "Something else"]), dice.randint(-30, 110),
-                                    dice.choice([None, 100]), dice.choice([None, -20]), dice.choice([None, 100]), dice.choice([None, 3.0, 40.0]), now)
+                                    dice.choice([None, 100]), dice.choice([None, -20]), dice.choice([None, 100]), dice.choice([None, 3.0, 40.0]), now,
+                                    dice.choice(["", "Clear", *WET]), dice.choice([None, (now + timedelta(minutes=dice.randint(-60, 900)), dice.choice([*WET]))]))
             house.calendars = {"family": tuple(
                 event(dice.choice(titles), now + timedelta(minutes=dice.randint(-600, 4000)), all_day=dice.random() < 0.2)
                 for _ in range(dice.randint(0, 9)))}
+            house.school = {now.date() + timedelta(days=away): SchoolDay(dice.random() < 0.7, dice.choice(["", "", "Early release", "x" * 40]))
+                            for away in range(4) if dice.random() < 0.8}  # fmt: skip
+            house.menus = {"ours": {now.date() + timedelta(days=away): Menu(
+                tuple(dice.sample(titles, dice.randint(0, 3))), dice.choice(["", "", "No school"])) for away in range(2)}}
         card = source.offer(now, {})
         assert source.name
         if card is None:
@@ -72,15 +87,15 @@ def test_what_every_source_promises(make: Callable[[House], Source]) -> None:
         offered += 1
         assert card.source == source.key and card.title and card.about
         assert card.fresh_until > now
-        assert isinstance(source, Clock | Shelf) or now < ends.setdefault(card.key, card.fresh_until), "the same thing twice"
+        assert isinstance(source, Clock | Shelf | Riddle) or now < ends.setdefault(card.key, card.fresh_until), "the same thing twice"
         again = source.offer(now, {})
         assert again and (again.key, again.cells) == (card.key, card.cells), "the same moment, the same card"
         assert source.draw(card, now, timedelta(0)) == card.cells, "what is offered is what is drawn"
         source.draw(card, card.fresh_until - timedelta(seconds=1), timedelta(0))
         assert levels.setdefault(card.key, card.level) is card.level, "something more important has its own name"
-        known, house.weather, house.calendars = (house.weather, house.calendars), None, {}
+        known, house.weather, house.calendars, house.school, house.menus = (house.weather, house.calendars, house.school, house.menus), None, {}, {}, {}
         source.draw(card, now, timedelta(0))  # it must not fail when the house suddenly knows nothing
-        house.weather, house.calendars = known
+        house.weather, house.calendars, house.school, house.menus = known
     assert offered
 
 
@@ -179,7 +194,7 @@ def test_a_reminder_counts_the_minutes_and_comes_once() -> None:
     day = Day([Clock(), Reminder(house, "family", "Family")])
     assert day.run(29.75) == "clock"
     day.run(0.25)
-    assert day.state.shown and day.state.shown.card.title == "Chess club" and day.state.shown.card.about == "Starts at 8:00 AM"
+    assert day.state.shown and day.state.shown.card.title == "Chess club" and day.state.shown.card.about == "At 8:00 AM"
     assert rows(day.state.cells)[4] == "o.....IN.30.MIN......o"
     day.run(2)
     assert rows(day.state.cells)[4] == "o.....IN.28.MIN......o"
@@ -211,11 +226,11 @@ def test_what_starts_together_is_one_reminder_and_the_next_one_is_not_forgotten(
     assert [round(minute) for minute, _, _ in day.went_up] == [0, 30, 35, 40, 45]
 
 
-def test_a_birthday_is_shown_on_its_day_and_not_only_before() -> None:
-    house = family(event("Grandpa’s birthday", MIDNIGHT + 24 * HOUR, 24 * HOUR, all_day=True))
-    assert said(Agenda(house, "family", "Family"), MORNING) == ["GRANDPA'S.BIRTHDAY", "TOMORROW"]
+def test_what_belongs_to_the_whole_day_is_shown_on_its_day_and_not_only_before() -> None:
+    house = family(event("Grandpa’s visit", MIDNIGHT + 24 * HOUR, 24 * HOUR, all_day=True))
+    assert said(Agenda(house, "family", "Family"), MORNING) == ["GRANDPA'S.VISIT", "TOMORROW"]
     assert said(Today(house, "family", "Family"), MORNING) == []
-    assert said(Today(house, "family", "Family"), MORNING + 24 * HOUR) == ["TODAY", "GRANDPA'S.BIRTHDAY"]
+    assert said(Today(house, "family", "Family"), MORNING + 24 * HOUR) == ["TODAY", "GRANDPA'S.VISIT"]
     assert said(Today(house, "family", "Family"), MORNING + 38 * HOUR) == []
     assert said(Agenda(house, "family", "Family"), MORNING + 24 * HOUR) == []
 
@@ -266,6 +281,24 @@ def test_the_weather() -> None:
     source = WeatherSource(House(Weather("Partly cloudy", 68, 72, 55, 45, 8.0, MORNING)))
     assert said(source, MORNING.replace(minute=30)) == [
         "yyyyyyyyyyyyyyyyyyyyyy", "PARTLY.CLOUDY", "NOW.o68°", "HI.o72°..LO.y55°", "WIND.yy..HUMID.45%", "yyyyyyyyyyyyyyyyyyyyyy"]
+
+
+def test_rain_that_is_still_to_come_is_told_before_anybody_leaves() -> None:
+    at_two = MORNING.replace(hour=14)
+    house = House(Weather("Partly cloudy", 38, 57, 38, 60, 9.0, MORNING, "Rainy", (at_two, "Rainy")))
+    band = "y" * 22
+    assert said(WeatherSource(house), MORNING.replace(minute=30)) == [
+        band, "PARTLY.CLOUDY.b38°", "bb.RAIN.FROM.2PM.bb", "HI.y57°..LO.b38°", "WIND.yy..HUMID.60%", band]
+    source = WeatherSource(house, [(time(7), time(20))])
+    assert said(source, at_two)[2] == "bb.RAIN.TODAY.bb"  # it should have begun, and it has not
+    for sky, today, wet, line in [("Rainy", "Rainy", (at_two, "Rainy"), "NOW.b38°"), ("Clear", "Clear", None, "NOW.b38°"), ("Clear", "Snowy", None, "bb.SNOW.TODAY.bb"),
+                                  ("Clear", "", (at_two.replace(hour=22), "Snow and rain"), "SNOW,.RAIN.FROM.10PM")]:  # fmt: skip
+        house.weather = Weather(sky, 38, 57, 38, 60, 9.0, MORNING, today, wet)
+        assert said(source, MORNING)[2] == line
+    house.weather = Weather("Clear", 38, 57, 38, 60, 9.0, MORNING, "Rainy", by_hour=True)  # it has rained, and no more comes
+    assert said(source, MORNING)[2] == "NOW.b38°"
+    house.weather = Weather("Something nobody knows", 38, 57, 38, 60, 9.0, MORNING, "Rainy")
+    assert said(source, MORNING)[1:3] == ["SOMETHING.NOBODY.KNOWS", "bb.RAIN.TODAY.bb"]
 
 
 @pytest.mark.parametrize("sky, colour", [("Sunny", "y"), ("Severe weather", "r"), ("Rainy", "b"), ("Something new", "o")])
