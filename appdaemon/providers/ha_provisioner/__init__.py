@@ -11,6 +11,7 @@ from .exposure_client import (
     ExposureChange,
 )
 from .ha_admin_client import HaAdminClient
+from .ha_direct_client import HaDirectClient, HaDirectError
 from .local_file_check import (
     STATUS_UNREACHABLE,
     build_local_url,
@@ -22,6 +23,8 @@ from .provisioner import HAProvisioner
 __all__ = [
     "HAProvisioner",
     "HaAdminClient",
+    "HaDirectClient",
+    "HaDirectError",
     "AssistExposureClient",
     "ExposureChange",
     "CONVERSATION_ASSISTANT",
