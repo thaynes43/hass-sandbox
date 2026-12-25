@@ -64,7 +64,7 @@ const regressions = [
   ['an embedded calendar event', 'src/views/CalendarBrowser.svelte', '</article>', '<iframe></iframe></article>', /R11.*CalendarBrowser.*<iframe>/],
   ['a submission target in the calendar editor', 'src/views/CalendarEditor.svelte', 'type="date"', 'type="date" formaction="/submit"', /R11.*CalendarEditor.*<input>/],
   ['a file input in the calendar editor', 'src/views/CalendarEditor.svelte', 'type="date"', 'type="file"', /R11.*CalendarEditor.*<input>/],
-  ['a repeat count in a pattern', 'src/views/PhotoFilter.svelte', 'pattern="[0-9][0-9]-', 'pattern="[0-9]{2}-', /R11.*PhotoFilter.*pattern/],
+  ['a repeat count in a pattern', 'src/views/PhotoForm.svelte', 'pattern="[0-9][0-9]-', 'pattern="[0-9]{2}-', /R11.*PhotoForm.*pattern/],
   ['a pattern with a range of counts', 'src/views/CalendarEditor.svelte', 'type="date"', 'type="date" pattern="[0-9]{1,2}"', /R11.*CalendarEditor.*pattern/],
   ['a dynamic calendar input type', 'src/views/CalendarBrowser.svelte', 'type="date"', 'type={kind}', /R11.*CalendarBrowser.*<input>/],
   ['a text field in the Lunch selector', 'src/views/LunchDetail.svelte', '</script>', '</script><input type="text" />', /R11.*LunchDetail.*<input>/],

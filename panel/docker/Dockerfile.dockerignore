@@ -64,6 +64,7 @@
 !panel/gateway/panel_gateway/rating_logos.py
 !panel/gateway/panel_gateway/photo_http.py
 !panel/gateway/panel_gateway/photo_config.py
+!panel/gateway/panel_gateway/photo_form.py
 !panel/gateway/panel_gateway/photo_settings.py
 !panel/gateway/panel_gateway/photo_frame.py
 !panel/gateway/panel_gateway/yard_frame.py

@@ -324,11 +324,11 @@ const twice = (wall, key, options) => quick(wall, key, { ...options, taps: 2 })
 const BURSTS = [{ taps: 3, gap: 300 }, { taps: 4, gap: 150 }, { taps: 6, gap: 300 }]
 
 /** Photo settings: a key that is gone after the first tap leaves its place to one that does something else. */
-async function tapsInPhotos(wall) {
+async function tapsInPhotos(wall, form) {
   const { id, page } = wall
   const people = ['Ada', 'Ben', 'Cleo', 'Dora', 'Emil'], posts = []
   const settings = {
-    revision: 'a'.repeat(64), status: 'idle', active: 0, empty: [], viewer: { paused: false, interval: 30, resume: 600 }, people, albums: [],
+    revision: 'a'.repeat(64), status: 'idle', active: 0, empty: [], viewer: { paused: false, interval: 30, resume: 600 }, form, people, albums: [],
     fetched: { at: '2026-11-03T17:15:20Z', text: '12 photos' },
     config: {
       filters: ['Beach', 'Lake', 'Snow'].map(name => ({ name, selection: 'all_photos' })), num_photos: 10, update_interval_minutes: 60,
@@ -491,9 +491,9 @@ async function tapsOnFilm(wall) {
   })
 }
 
-async function tapsInForms(wall, send) {
+async function tapsInForms(wall, send, photoForm) {
   await send('week new_album') // the card of photos comes with an album
-  await tapsInPhotos(wall)
+  await tapsInPhotos(wall, photoForm)
   await tapsOnBoard(wall)
 }
 

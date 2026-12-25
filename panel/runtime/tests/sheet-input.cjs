@@ -294,7 +294,7 @@ async function run(chosen) {
       const { name, body } = route.request().postDataJSON()
       return answered(route, READS.includes(body.op), answers[name] ? { json: answers[name](body) } : { status: 403, body: '' })
     })
-    await page.route('**/assets/photo-settings', route => answered(route, !route.request().postDataJSON()?.op, { json: photos }))
+    await page.route('**/assets/photo-settings', route => answered(route, !route.request().postDataJSON()?.op, { json: { ...photos, form: controls.photoForm } }))
     await page.route('**/assets/calendar-view', route => route.fulfill({ json: answers.calendar() }))
 
     const id = name => page.getByTestId(name)

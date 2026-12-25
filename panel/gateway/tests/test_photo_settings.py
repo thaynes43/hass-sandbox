@@ -10,6 +10,7 @@ from typing import Any, cast
 import pytest
 
 from panel_gateway.gateway import Gateway
+from panel_gateway.photo_form import PHOTO_FORM
 from panel_gateway.photo_reference import PHOTO_PICKER, photo_revision
 from panel_gateway.photo_settings import FETCHER, PUBLISHERS, VIEWER, PhotoSettings
 from panel_gateway.upstream import UpstreamError
@@ -88,6 +89,7 @@ def test_read_is_sanitized_and_revision_tracks_only_configuration(
     photos, gateway = service
     first = photos.read()
     assert first["viewer"] == {"paused": False, "interval": 30, "resume": 600}
+    assert first["form"] == PHOTO_FORM
     assert first["status"] == "idle" and len(first["revision"]) == 64
     assert "image_url" not in repr(first) and "/local/" not in repr(first)
     gateway.upstream.attributes[VIEWER]["interval_seconds"] = 45
