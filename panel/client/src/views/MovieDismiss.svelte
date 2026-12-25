@@ -19,8 +19,7 @@
 
   onMount(() => {
     keep.focus({ preventScroll: true })
-    // What was confirmed goes out, whatever covers Home next.
-    return () => { if (!sending) requests?.close() }
+    return () => requests?.close()
   })
 
   async function dismiss() {

@@ -1633,6 +1633,9 @@ async function leaving(wall, send, room) {
         await uncover()
       }
     }
+    // The card follows the displays again, as whoever comes next finds it.
+    await button(id('group-notifications'), 'Play').tap()
+    await button(id('group-notifications'), 'Pause').waitFor()
   } finally {
     await page.unroute(endpoint, intercept)
   }
