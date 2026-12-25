@@ -18,8 +18,9 @@ from boardkeeper.flaps import EMPTY, Cells
 LONGEST = timedelta(minutes=1)
 #: By itself nothing interrupts a card that has just gone up.
 FIRST_LOOK = timedelta(minutes=1)
-#: With less than this left a card does not come back.
+#: With less than this left a card does not come back. Of what came by itself, three quarters of its time are also enough.
 WORTH_IT = timedelta(minutes=2)
+ENOUGH = 3 / 4
 #: So long the clock has the board between two cards that take turns.
 CALM = timedelta(minutes=10)
 #: A reminder holds the board no longer than this.
@@ -75,7 +76,10 @@ class Held:
 
     @property
     def worth_it(self) -> bool:
-        return not self.hung or self.left is None or self.left >= WORTH_IT
+        if not self.hung or self.left is None:
+            return True
+        by_itself = self.card.level < Level.PERSON
+        return self.left >= WORTH_IT and not (by_itself and self.hung >= ENOUGH * (self.hung + self.left))
 
 
 @dataclass(frozen=True)

@@ -406,6 +406,15 @@ def test_with_less_than_two_minutes_left_it_does_not_come_back() -> None:
         assert day.run(10.25) == ("hello" if back else "clock")
 
 
+@pytest.mark.parametrize("level", [Level.TURN, Level.ITS_TIME])
+@pytest.mark.parametrize("hung, back", [(22.25, True), (22.75, False)])
+def test_what_came_by_itself_and_was_seen_for_three_quarters_of_its_time_does_not_come_back(level: Level, hung: float, back: bool) -> None:
+    day = Day([clock(), Told("card", level, 30)], state=State(MORNING, calm=timedelta(minutes=10)))
+    assert day.run(hung) == "card"
+    day.send(message("hello", 5))
+    assert day.run(5) == ("card" if back else "clock")
+
+
 def test_what_comes_back_is_drawn_for_this_moment() -> None:
     day = Day([Told("weather", Level.ITS_TIME, 60, drawn=lambda _card, now, _hung: flaps(1 + now.minute // 5))])
     day.run(5)

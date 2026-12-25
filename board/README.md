@@ -30,12 +30,13 @@ a reminder gets past it.
 
 ## The rules, each with a test
 
-- What was interrupted comes back with the rest of its time if that is two minutes or more: the most important first,
-  then the latest.
+- What was interrupted comes back with the rest of its time if that is two minutes or more. What came by itself and was there
+  for three quarters of its time was seen, and does not come back. The most important comes first, then the latest.
 - It comes back as it is then and not as it was.
 - Time counts only while a card really hangs on an awake board. Drawing it again gives no more time, and a program that stood
   still uses nothing up.
 - Each card has an end. After it, it is not shown, wherever it waits.
+- Nothing from a list comes twice in a day, and nothing comes again before all of the list has been there.
 - By itself nothing interrupts a card in its first minute. A person may.
 - While the board sleeps nothing is asked, made or used up. What people sent is there in the morning. What was to
   stay for the day is not.
