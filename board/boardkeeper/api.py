@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from datetime import datetime, time, timedelta
 from hmac import compare_digest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -12,7 +13,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from boardkeeper.ai.desk import Desk
-from boardkeeper.ai.memory import IDEAS, clean
+from boardkeeper.ai.memory import IDEAS, Unsaved, clean
 from boardkeeper.ai.memory import LONGEST as LONGEST_IDEA
 from boardkeeper.ai.studio import MESSAGE, PICTURE, Kind
 from boardkeeper.card import SHOWN, Card, Level, Setting
@@ -144,12 +145,14 @@ class Api:
         idea = clean(_word(told, "idea"))
         if not idea:
             raise Not(f"An idea is one line of at most {LONGEST_IDEA} letters.")
-        if not self.desk.studio.memory.keep(_kind(told).name, idea, by_itself):
-            raise Not(f"There are {IDEAS} ideas already. Take one away first.")
+        with _saves():
+            if not self.desk.studio.memory.keep(_kind(told).name, idea, by_itself):
+                raise Not(f"There are {IDEAS} ideas already. Take one away first.")
         return self.ai()
 
     def forget(self, told: _Told) -> _Told:
-        self.desk.studio.memory.forget(_kind(told).name, _word(told, "idea"))
+        with _saves():
+            self.desk.studio.memory.forget(_kind(told).name, _word(told, "idea"))
         return self.ai()
 
 
@@ -262,6 +265,14 @@ def _ours(told: _Told) -> str:
     if key.startswith(THEIRS):
         raise Not("This one is kept by the other program. Change it there.")
     return key
+
+
+@contextmanager
+def _saves() -> Iterator[None]:
+    try:
+        yield
+    except Unsaved as error:
+        raise Not("The board cannot save anything right now. Try again later.") from error
 
 
 def _kind(told: _Told) -> Kind:

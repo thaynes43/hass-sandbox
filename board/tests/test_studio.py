@@ -13,7 +13,7 @@ import pytest
 
 from boardkeeper.ai import LOOKS, SPARE, WRITES, Answer, Model, NoAnswer, Question, Refused
 from boardkeeper.ai.memory import DAY, IDEAS, ITSELF, LONGEST, PEOPLE, REQUEST, Bill, Idea, Known, Memory, known, told
-from boardkeeper.ai.studio import MESSAGE, PICTURE, SECONDS, Kind, Nothing, Stopped, Studio
+from boardkeeper.ai.studio import MESSAGE, PICTURE, REASONS, SECONDS, Kind, Nothing, Stopped, Studio
 from boardkeeper.flaps import picture
 from tests.day import MORNING
 from tests.test_flaps import rows
@@ -256,9 +256,13 @@ def test_a_day_has_a_number_of_requests_and_what_comes_by_itself_has_its_own() -
     make, _, clock, _ = studio(words("Hello"))
     make.memory.known = Known(day=MORNING.date(), requests={"message people": 59, "message itself": 20})
     assert (make.left(MESSAGE), make.left(MESSAGE, by_itself=True)) == (1, 0)
-    assert why_not(lambda: make.make(MESSAGE, "a joke", by_itself=True)) == "limit"
+    assert why_not(lambda: make.make(MESSAGE, "a joke", by_itself=True)) == "message"
     make.make(MESSAGE, "a joke")
-    assert why_not(lambda: make.make(MESSAGE, "another joke")) == "limit"
+    assert why_not(lambda: make.make(MESSAGE, "another joke")) == "message" and "still draws" in REASONS["message"]
+    make.memory.known = Known(day=MORNING.date(), requests={"message people": 1, "picture people": 30})
+    assert why_not(lambda: make.make(PICTURE, "a thing nobody has")) == "picture" and "still writes" in REASONS["picture"]
+    make.memory.known = Known(day=MORNING.date(), requests={"message people": 60, "picture people": 30})
+    assert why_not(lambda: make.make(PICTURE, "a thing nobody has")) == "limit"
     clock.day += timedelta(days=1)
     assert make.left(MESSAGE) == 60 and make.left(MESSAGE, by_itself=True) == 20
 
@@ -332,9 +336,45 @@ def test_what_cannot_be_saved_is_not_asked() -> None:
         raise OSError("no room")
 
     ai = Told(words("Hello"))
-    with pytest.raises(OSError):
-        Studio(ai, Memory(full, lambda: MORNING)).make(MESSAGE, "a joke")
-    assert not ai.asked
+    make = Studio(ai, Memory(full, lambda: MORNING))
+    for _ in range(3):  # and a try that came to nothing costs nothing
+        assert why_not(lambda: make.make(MESSAGE, "a joke")) == "unsaved" and "did not ask" in REASONS["unsaved"]
+    assert not ai.asked and make.memory.known == Known()
+
+
+def test_two_programs_at_once_count_what_the_other_had() -> None:
+    """A new one and the one before it, for a moment."""
+    disk = list[Known]()
+    both = [Studio(Told(words("Hello"), dollars=0.02), Memory(disk.append, lambda: MORNING, load=lambda: disk[-1] if disk else None)) for _ in range(2)]
+    for number in range(20):
+        both[number % 2].make(MESSAGE, f"joke {number}")
+    assert disk[-1].requests == {"message people": 20} and disk[-1].dollars == {PEOPLE: pytest.approx(0.4)} and both[0].left(MESSAGE) >= both[1].left(MESSAGE) == 40
+    both[0].memory.keep("message", "cats")
+    both[1].memory.forget("message", "dogs")
+    assert disk[-1].ideas == (Idea("message", "cats"),)
+
+
+def test_what_is_saved_must_be_known_before_anything_is_asked() -> None:
+    ai = Told(words("Hello"))
+
+    def silent() -> Known:
+        raise OSError("no answer")
+
+    make = Studio(ai, Memory(lambda known: None, lambda: MORNING, load=silent))
+    assert why_not(lambda: make.make(MESSAGE, "a joke")) == "unsaved" and not ai.asked
+
+
+def test_the_log_says_why_there_was_no_answer(caplog: pytest.LogCaptureFixture) -> None:
+    make, _, _, _ = studio(Refused("401 Unauthorized"))
+    assert why_not(lambda: make.make(MESSAGE, "a wish that is nobody's business")) == "down"
+    assert caplog.messages == ["The AI gave no answer: 401 Unauthorized"]
+
+    def wrong_key(text: str) -> bool:
+        raise Refused("401 Unauthorized")
+
+    caplog.clear()
+    assert why_not(lambda: Studio(Told(unfit=wrong_key), Memory(lambda known: None, lambda: MORNING)).make(MESSAGE, "a joke")) == "down"
+    assert caplog.messages == ["The AI gave no answer: nobody can say whether it is fit: 401 Unauthorized"]
 
 
 def test_a_model_that_is_not_to_be_had_any_more_is_replaced_and_a_wrong_key_is_not() -> None:

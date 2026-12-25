@@ -23,6 +23,8 @@ from boardkeeper.sources.shelf import Thing
 KEPT = timedelta(days=90)
 #: In seconds: so long nobody worries about the disk, and so long after a failure it is tried again, or while the program ends.
 PATIENCE, AGAIN, SOON = 10.0, 5.0, 0.2
+#: Somebody stands there and waits for what must be written at once, so this is shorter.
+SURE = 5.0
 SILENT = "the disk gives no answer"
 _STATE = "state"
 
@@ -139,10 +141,10 @@ class Store(Past):
         if not self._writer.is_alive():
             self._db.close()
 
-    def flush(self) -> None:
+    def flush(self, seconds: float | None = None) -> None:
         """Until all is written, but not for ever."""
         with self._news:
-            self._news.wait_for(lambda: not self._waiting or self._error, PATIENCE)
+            self._news.wait_for(lambda: not self._waiting or self._error, PATIENCE if seconds is None else seconds)
 
     def trouble(self) -> str:
         """Why nothing can be written now, or what is lost. Empty if all is well."""
@@ -221,15 +223,22 @@ class Store(Past):
 
     def surely(self, name: str, told: Any) -> None:
         """Like `tell`, but when this comes back it is on the disk. An error if the disk does not take it in time."""
+        if self.trouble() == SILENT:
+            raise OSError(SILENT)
         self.tell(name, told)
-        self.flush()
-        if not self._disk.acquire(timeout=PATIENCE):
-            raise OSError("the disk gives no answer")
+        self.flush(SURE)
+        if self.on_disk(name) != json.loads(json.dumps(told)):
+            raise OSError("the disk did not take it")
+
+    def on_disk(self, name: str) -> Any:
+        """The fact as it is there now, also if another program has written it. An error if the disk gives no answer."""
+        if not self._disk.acquire(timeout=0 if self.trouble() == SILENT else SURE):
+            raise OSError(SILENT)
         try:
-            if self._db.execute("select told from facts where name = ?", (name,)).fetchone() != (json.dumps(told),):
-                raise OSError("the disk did not take it")
+            found = self._db.execute("select told from facts where name = ?", (name,)).fetchone()
         finally:
             self._disk.release()
+        return found and json.loads(found[0])
 
     # The state of the board.
 

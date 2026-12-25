@@ -11,13 +11,16 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import date
+from logging import getLogger
 from threading import Lock
 from time import monotonic
 from typing import Any
 from weakref import WeakValueDictionary
 
 from boardkeeper.ai import AI, LOOKS, SPARE, WRITES, Model, NoAnswer, Piece, Question, Refused, pictures, words
-from boardkeeper.ai.memory import ITSELF, PEOPLE, Bill, Memory, NoMore, same
+from boardkeeper.ai.memory import ITSELF, PEOPLE, Bill, Memory, NoMore, Unsaved, same
+
+_log = getLogger(__name__)
 
 #: The whole of a request in seconds. A round needs at least so much of it, and so much stays for what comes after the answer.
 SECONDS, _ROUND, _AFTER = 70.0, 20.0, 8.0
@@ -61,6 +64,9 @@ PICTURE = Kind(
 #: Why there is nothing, in words for people.
 REASONS = {
     "limit": "The AI has made enough for today and is back tomorrow. Our pictures, a surprise and your own words still work.",
+    "message": "The AI has written enough for today and writes again tomorrow. It still draws pictures.",
+    "picture": "The AI has drawn enough for today and draws again tomorrow. It still writes messages.",
+    "unsaved": "The board cannot save anything right now, so it did not ask the AI. Our pictures, a surprise and your own words still work.",
     "unsuitable": "That is nothing for the family board. Try another idea.",
     "unfit": "Nothing came that fits on the board. Try again.",
     "down": "The AI did not answer. Try again.",
@@ -145,7 +151,7 @@ class Studio:
         if self.ai is None:
             raise Nothing("off")
         if not self.left(kind, by_itself):
-            raise Nothing("limit")
+            raise self._enough(kind, by_itself)
         if any(self._unfit(self.ai, [wish], ends)):
             raise Nothing("unsuitable", "the wish")
         try:
@@ -153,9 +159,15 @@ class Studio:
                 pieces = self._rounds(self.ai, kind, wish, readings, stopped, ends, bill)
                 return self._best_first(self.ai, wish, pieces, ends, bill) if kind.looks and len(pieces) > 1 else pieces
         except NoMore as error:
-            raise Nothing("limit", str(error)) from error
+            raise self._enough(kind, by_itself) from error
+        except Unsaved as error:
+            raise Nothing("unsaved") from error
         except (NoAnswer, Refused) as error:
-            raise Nothing("down", str(error)) from error
+            raise _down(str(error)) from error
+
+    def _enough(self, kind: Kind, by_itself: bool) -> Nothing:
+        """For today. Is it all, or only this kind?"""
+        return Nothing(kind.name if any(self.left(other, by_itself) for other in (MESSAGE, PICTURE) if other.name != kind.name) else "limit")
 
     def _rounds(self, ai: AI, kind: Kind, wish: str, readings: str, stopped: Callable[[], bool], ends: float, bill: Bill) -> list[Piece]:
         """One answer, and a second one if nothing in the first fits the board."""
@@ -197,7 +209,13 @@ class Studio:
         try:
             return ai.unfit(texts, min(10.0, max(1.0, ends - self.clock())))
         except (NoAnswer, Refused) as error:
-            raise Nothing("down", f"nobody can say whether it is fit: {error}") from error
+            raise _down(f"nobody can say whether it is fit: {error}") from error
+
+
+def _down(why: str) -> Nothing:
+    """People hear only that there was no answer. Who looks after the program finds in its log that the key is wrong."""
+    _log.warning("The AI gave no answer: %s", why)
+    return Nothing("down", why)
 
 
 class _Turn:

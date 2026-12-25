@@ -50,6 +50,10 @@ class NoMore(Exception):
     """Enough for today."""
 
 
+class Unsaved(Exception):
+    """It cannot be written down now, so it was not done."""
+
+
 class Bill:
     """What a request has cost so far. A question counts with the most that it can cost before it goes out, and less only if it is known."""
 
@@ -102,9 +106,11 @@ def known(told: Mapping[str, Any]) -> Known:
 
 
 class Memory:
-    def __init__(self, save: Callable[[Known], None], now: Callable[[], datetime], known: Known | None = None, dollars: Mapping[str, float] = DAY) -> None:
+    def __init__(self, save: Callable[[Known], None], now: Callable[[], datetime], known: Known | None = None, dollars: Mapping[str, float] = DAY,
+                 load: Callable[[], Known | None] = lambda: None) -> None:  # fmt: skip
         #: *now* is the time of the house: a new day begins at its midnight. *dollars* are the most for a day, for each who asks.
-        self.save, self.now, self.known, self.dollars = save, now, known or Known(), dollars
+        #: *load* is what is saved now. For a moment a new program and the one before it can both be there, and each counts what the other had.
+        self.save, self.now, self.known, self.dollars, self.load = save, now, known or Known(), dollars, load
         self._lock = RLock()
 
     # Ideas, the newest first.
@@ -114,7 +120,7 @@ class Memory:
 
     def keep(self, kind: str, text: str, by_itself: bool | None = None) -> bool:
         """Saves an idea, or changes whether it comes by itself. No if there is no room."""
-        with self._lock:
+        with self._change():
             ideas, text = list(self.known.ideas), clean(text)
             place = next((n for n, idea in enumerate(ideas) if (idea.kind, same(idea.text)) == (kind, same(text))), None)
             if not text or (place is None and len(self.ideas(kind)) >= IDEAS):
@@ -127,7 +133,7 @@ class Memory:
             return True
 
     def forget(self, kind: str, text: str) -> None:
-        with self._lock:
+        with self._change():
             self._keep(replace(self.known, ideas=tuple(idea for idea in self.known.ideas if (idea.kind, same(idea.text)) != (kind, same(text)))))
 
     # What was made.
@@ -136,7 +142,7 @@ class Memory:
         return self.known.lately.get(same(wish), ())
 
     def made(self, wish: str, title: str) -> None:
-        with self._lock:
+        with self._change():
             others = {key: titles for key, titles in self.known.lately.items() if key != same(wish)}
             wishes = [*others.items(), (same(wish), (*self.lately(wish), title)[-_LATELY:])]  # what nobody asks for goes first
             self._keep(replace(self.known, lately=dict(wishes[-_WISHES:])))
@@ -152,7 +158,7 @@ class Memory:
     def request(self, who: str, what: str, most: int) -> Iterator[Bill]:
         """A request. It counts with the most that it may cost before it goes out, and what is left over comes back. So neither two at
         once nor a stop in the middle of one gets past the limit."""
-        with self._lock:
+        with self._change():
             today, name = self._today(), f"{what} {who}"
             spent, count = today.dollars.get(who, 0.0), today.requests.get(name, 0)
             if not self.left(who, what, most):
@@ -162,7 +168,7 @@ class Memory:
         try:
             yield bill
         finally:
-            with self._lock, suppress(Exception):  # if it cannot be saved, it stays with the most
+            with suppress(Exception), self._change():  # if it cannot be saved, it stays with the most
                 if self.known.day == today.day:  # a new day begins with nothing
                     spent, count = max(0.0, self.known.dollars[who] - REQUEST + bill.spent), self.known.requests[name] - (not bill.asked)
                     self._keep(replace(self.known, dollars={**self.known.dollars, who: round(spent, 6)}, requests={**self.known.requests, name: count}))
@@ -173,6 +179,19 @@ class Memory:
         same_day = known.day is not None and timedelta(0) <= known.day - day <= timedelta(days=1)
         return known if same_day else replace(known, day=day, dollars={}, requests={})
 
+    @contextmanager
+    def _change(self) -> Iterator[None]:
+        """One after the other, and from what is saved now."""
+        with self._lock:
+            try:
+                self.known = self.load() or self.known
+            except Exception as error:
+                raise Unsaved from error
+            yield
+
     def _keep(self, known: Known) -> None:
-        self.save(known)
+        try:
+            self.save(known)
+        except Exception as error:
+            raise Unsaved from error
         self.known = known

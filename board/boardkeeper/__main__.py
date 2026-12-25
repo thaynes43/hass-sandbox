@@ -17,7 +17,7 @@ def main() -> None:
     token, home_token = environ["BOARD_TOKEN"], environ["HA_TOKEN"]
     if len(token) < 20:
         raise SystemExit("BOARD_TOKEN is too short to be a secret")
-    plan, key = read(Path(environ["BOARD_PLAN"]).read_text()), environ.get("AI_KEY")
+    plan, key = read(Path(environ["BOARD_PLAN"]).read_text()), environ.get("AI_KEY", "").strip()
     service = Service(plan, environ["BOARD_FILE"], home_token, ai=OpenAI(plan.ai.address, key) if plan.ai and key else None)
     for sign in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sign, lambda *_: service.stop.set())

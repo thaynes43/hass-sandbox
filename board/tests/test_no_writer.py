@@ -17,7 +17,7 @@ MORE = {
     "home_assistant.py": {"http.client.HTTPException", "urllib.parse.quote", "urllib.parse.urlencode"},
     "ai/openai.py": {"base64.b64encode", "http.client.HTTPException", "json", "urllib.error.HTTPError"},
     "ai/pictures.py": {"itertools.pairwise", "json", "struct.pack"},
-    "ai/studio.py": {"contextlib.suppress", "json", "threading.Lock", "time.monotonic", "weakref.WeakValueDictionary"},
+    "ai/studio.py": {"contextlib.suppress", "json", "logging.getLogger", "threading.Lock", "time.monotonic", "weakref.WeakValueDictionary"},
     "ai/memory.py": {"contextlib.contextmanager", "contextlib.suppress", "threading.RLock"},
     "ai/stock.py": {"contextlib.suppress", "threading.Lock"},
     "ai/desk.py": {"itertools.count", "logging.getLogger", "threading.Lock", "threading.Thread"},
@@ -26,7 +26,7 @@ MORE = {
         "json", "math", "pathlib.Path", "sqlite3", "threading.Condition", "threading.Lock", "threading.RLock", "threading.Thread", "time.monotonic", "time.sleep"},
     "keeper.py": {"itertools.pairwise", "logging.INFO", "logging.WARNING", "logging.getLogger", "threading.RLock", "uuid.uuid4"},
     "api.py": {
-        "hmac.compare_digest", "http.server.BaseHTTPRequestHandler", "http.server.ThreadingHTTPServer", "json", "logging.getLogger", "urllib.parse.parse_qs",
+        "contextlib.contextmanager", "hmac.compare_digest", "http.server.BaseHTTPRequestHandler", "http.server.ThreadingHTTPServer", "json", "logging.getLogger", "urllib.parse.parse_qs",
         "urllib.parse.urlsplit"},
     "old_board.py": {"json"},
     "compare.py": {"itertools.groupby", "os.environ", "pathlib.Path", "sys", "zoneinfo.ZoneInfo"},

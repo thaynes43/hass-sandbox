@@ -35,8 +35,8 @@ TOKEN = "a-made-up-token-for-tests"
 
 class Panel:
     def __init__(self, home: Home, make: Studio | None = None) -> None:
-        self.home, self.lives = home, True
-        self.server = serve(Api(home.keeper, Desk(make or studio()[0])), TOKEN, 0, lambda: self.lives, "127.0.0.1")
+        self.home, self.lives, self.make = home, True, make or studio()[0]
+        self.server = serve(Api(home.keeper, Desk(self.make)), TOKEN, 0, lambda: self.lives, "127.0.0.1")
         Thread(target=self.server.serve_forever, args=(0.01,), daemon=True).start()
 
     def raw(self, way: str, path: str, body: bytes = b"", token: str | None = TOKEN, **more: str) -> tuple[int, Any]:
@@ -275,6 +275,14 @@ def test_a_wish_gets_a_number_at_once_and_with_it_the_piece(asks: tuple[Panel, A
     assert panel.tell("/v1/message", words=piece["words"], frame=piece["frame"], minutes=5)[1]["cells"] == piece["cells"]
 
 
+def test_a_quote_has_who_said_it(asks: tuple[Panel, Any]) -> None:
+    panel, ai = asks
+    ai.answers = [wrote("Be kind", source="Robo, a film")]
+    where = f"/v1/ai/made?number={panel.tell('/v1/ai/make', kind='message', wish='a quote')[1]['number']}"
+    until(lambda: not panel.ask(where)["working"])
+    assert panel.ask(where)["piece"]["by"] == "Robo, a film"
+
+
 def test_who_stops_it_hears_no_more_of_it(asks: tuple[Panel, Any]) -> None:
     panel, ai = asks
     go = Event()
@@ -297,6 +305,17 @@ def test_ideas_and_what_is_left_for_today(asks: tuple[Panel, Any]) -> None:
         panel.tell("/v1/ai/keep", kind="picture", idea=f"idea {number}")
     assert panel.tell("/v1/ai/keep", kind="picture", idea="one more") == (409, {"why_not": "There are 24 ideas already. Take one away first."})
     assert panel.tell("/v1/ai/keep", kind="picture", idea="x" * (LONGEST_IDEA + 1)) == (409, {"why_not": "An idea is one line of at most 120 letters."})
+
+
+def test_an_idea_that_cannot_be_saved_is_an_answer_and_no_fault(asks: tuple[Panel, Any]) -> None:
+    panel, _ = asks
+
+    def full(known: object) -> None:
+        raise OSError("full")
+
+    panel.make.memory.save = full
+    for path in ("keep", "forget"):
+        assert panel.tell(f"/v1/ai/{path}", kind="message", idea="cats") == (409, {"why_not": "The board cannot save anything right now. Try again later."})
 
 
 @pytest.mark.parametrize("path, about", [
