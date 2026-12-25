@@ -69,6 +69,8 @@ Each displayed event shows a dynamic countdown that updates at varying intervals
 | -5 → -30 min | Every 5 min | "5 MIN AGO", "10 MIN AGO" |
 | > -30 min | Every 15 min | "45 MIN AGO", "60 MIN AGO" |
 
+An all-day event says "TODAY" from midnight on.
+
 The first update when > 30 min out is aligned so `remaining_minutes % 15 == 0`, giving clean values like "90 MIN" → "75 MIN". This means the first wait may be longer than 15 minutes.
 
 Countdown updates re-push the frame with the same source, so the controller replaces the displayed frame without requiring a TTL override. If another frame has displaced it, the update goes into the displaced frame, which then comes back with the right countdown. After "NOW", an update only does that: "5 MIN AGO" is no reason to go up again. The card ends for good at the start of the last event plus `ttl_minutes`.

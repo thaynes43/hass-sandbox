@@ -110,11 +110,13 @@ def _build_overflow_grid(overflow_count: int) -> list[list[int]]:
 # Countdown formatting
 # ---------------------------------------------------------------------------
 
-def _format_countdown(total_seconds: int) -> str:
+def _format_countdown(total_seconds: int, all_day: bool = False) -> str:
     """Format a countdown string based on seconds until/since event start.
 
     Positive = future, negative = past, zero = now.
     """
+    if all_day and -86400 < total_seconds <= 0:
+        return "TODAY"
     if -300 < total_seconds <= 0:
         # Within 5 minutes after start
         return "NOW"
@@ -751,7 +753,7 @@ class CalendarSummaryApp(hass.Hass, VestaboardAutomation):
             start_dt = _parse_dt(event.get("start_time_str", ""))
             seconds_until = int((start_dt - now).total_seconds()) if start_dt else event.get("seconds_until", 0)
             event_time = _format_event_time(start_dt)
-            countdown = _format_countdown(seconds_until)
+            countdown = _format_countdown(seconds_until, event.get("is_all_day", False))
             display_name = self._get_display_name(event, asleep=await self._board_sleeps())
             grid = _build_event_grid(display_name, event_time, countdown)
             event_label = event["summary"]
@@ -854,7 +856,7 @@ class CalendarSummaryApp(hass.Hass, VestaboardAutomation):
         now = datetime.now(tz=timezone.utc)
         seconds_until = int((start_dt - now).total_seconds())
         event_time = _format_event_time(start_dt)
-        countdown = _format_countdown(seconds_until)
+        countdown = _format_countdown(seconds_until, event.get("is_all_day", False))
 
         # Skip push if the countdown text hasn't changed (e.g. still "20 HRS")
         last = getattr(self, "_last_countdown_text", None)

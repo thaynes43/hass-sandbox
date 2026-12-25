@@ -103,7 +103,7 @@ def weather_on(house: House, minutes: int = 120) -> Any:
     return weather
 
 
-def calendar_on(house: House, *events: tuple[str, int], **args: Any) -> Any:
+def calendar_on(house: House, *events: tuple[str, int], all_day: tuple[str, ...] = (), **args: Any) -> Any:
     """A calendar with events in so many minutes from now."""
     calendar = house.automation(calendar_summary_app.CalendarSummaryApp, "calendar_summary_family", calendar_entity="calendar.x",
                                 ttl_minutes=30, cooldown_min_minutes=600, cooldown_max_minutes=600, **args)
@@ -112,8 +112,8 @@ def calendar_on(house: House, *events: tuple[str, int], **args: Any) -> Any:
     starts = [(name, datetime.fromtimestamp(house.now, timezone.utc) + timedelta(minutes=minutes)) for name, minutes in events]
 
     async def upcoming(_entity: str, now: datetime, _hours: float) -> list[dict]:
-        return [{"summary": name, "start_time_str": start.isoformat(), "seconds_until": int((start - now).total_seconds())}
-                for name, start in starts]
+        return [{"summary": name, "start_time_str": start.isoformat(), "seconds_until": int((start - now).total_seconds()),
+                 "is_all_day": name in all_day} for name, start in starts]
 
     calendar._fetch_upcoming_events = upcoming
     return calendar
@@ -200,6 +200,22 @@ def test_an_event_that_has_begun_is_true_and_ends(house: House) -> None:
     asyncio.run(story())
 
 
+def test_a_birthday_says_today_in_the_morning(house: House) -> None:
+    async def story() -> None:
+        calendar = calendar_on(house, ("Birthday", 20), all_day=("Birthday",))
+        await calendar._run_cycle()
+        await house.minutes(10)
+        house.sleeps = True
+        for _ in range(7 * 12):
+            await calendar._run_cycle()
+            await house.minutes(5)
+        house.sleeps = False
+        await house.minutes(5)
+        assert "BIRTHDAY" in house.shown and house.shown.endswith("TODAY")
+
+    asyncio.run(story())
+
+
 def test_an_event_that_has_begun_does_not_come_again(house: House) -> None:
     async def story() -> None:
         calendar = calendar_on(house, ("Ballet", 40), reminder_threshold_minutes=5)
@@ -246,6 +262,11 @@ def test_the_last_of_several_events_counts_on(house: House) -> None:
 @pytest.mark.parametrize("seconds, text", [(0, "NOW"), (-299, "NOW"), (-300, "5 MIN AGO"), (-3600, "1 HR AGO"), (59, "1 MIN"), (3600, "1 HR")])
 def test_the_words_of_a_countdown(seconds: int, text: str) -> None:
     assert calendar_summary_app._format_countdown(seconds) == text
+
+
+@pytest.mark.parametrize("seconds, text", [(3600, "1 HR"), (0, "TODAY"), (-86399, "TODAY"), (-86400, "24 HRS AGO")])
+def test_the_words_for_an_all_day_event(seconds: int, text: str) -> None:
+    assert calendar_summary_app._format_countdown(seconds, all_day=True) == text
 
 
 @pytest.mark.parametrize("seconds, wait", [(0, 60), (-60, 240), (-240, 60), (-299, 30), (-300, 300)])
