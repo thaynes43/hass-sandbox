@@ -718,7 +718,7 @@ unknown `type` or fails a field check is dropped and counted (Diagnostics,
 | Frame | When |
 | --- | --- |
 | `{"type":"hello","version":1,"viewId":"home","requestId","build"}` | First frame on every connection. `viewId` is always `home`. `build` is the version of the running page, which the gateway writes to its log. After a close with 4400 it is left out, because a gateway from before this field refuses it. |
-| `{"type":"view","viewId","requestId"}` | On navigation to a route with a gateway view, on a diff gap, and straight after `hello` when the current route's view is not `home`. A new request ID every time. Navigating to the view already requested sends nothing. |
+| `{"type":"view","viewId","requestId","given"}` | On navigation to a route with a gateway view, on a diff gap, and straight after `hello` when the current route's view is not `home`. A new request ID every time. Navigating to the view already requested sends nothing. `given` is there only while commands of cards have not ended: their numbers, at most 32 (see "Leaving a view"). |
 | `{"type":"command","requestId","epoch","actionId","args"}` | At the tap, only while controls are enabled. `epoch` is the active epoch. Never queued, retried or replayed. A door or lock command also has `heard`, how many ms ago the last heartbeat or snapshot was read, if the snapshot says `heard: true`. The gateway refuses such a command when it comes more than about 3 s after the tap. |
 | `{"type":"heartbeat","id","available"}` | Echo of each gateway heartbeat with the same `id` and `available`. |
 | `{"type":"telemetry","metrics"}` | At most once per 60 s, only on a live session, and only with the six gateway fields listed under Telemetry. |
@@ -737,13 +737,18 @@ latest request has been accepted, the gateway reports upstream available,
 liveness is not lost, and no outage has been reported since that snapshot. A
 refused tap sends nothing.
 
-**Leaving a view.** The gateway takes a card's command only while its display is on the view it
-was given on, and some need a moment there: a timer is read first, a dismissed notice is turned to,
-a calendar event is looked up. `session.finish(command)` therefore keeps the next `view` back until
-that command has ended, for at most 3 seconds (`leaveMs`). For the page the change has begun at once:
-the room is on screen and waits for its readings, and nothing new can be given on the view it left.
-Only `session.leaving` still names that epoch, for what was pressed before (`pressEpoch` in
-`core/card-actions.ts`). A sheet that opens over Home stops none of those presses either.
+**Leaving a view.** The next view is asked for at once, whatever is still on its way. So nothing
+holds up the Stop of a door that is opened next. What was given on the view before still ends:
+
+- Every command of a card gets a number (`session.give`), and each of its requests carries it in
+  the header `X-Panel-Command`. Some commands take more than one: a timer is read first, and a
+  notice is turned to before it is dismissed.
+- The `view` frame names the numbers that have not ended. The gateway takes the requests of these,
+  and of no others, for up to 10 s after the change. Its README has the rules ("Leaving a view").
+- `session.keeps(epoch)` says for the same time whether a command begun on that epoch may go on.
+  Nothing new can be given on a view that was left. A lost link ends all of it.
+- A result that comes after the change shows nowhere. A sheet that opens over Home changes no view
+  and stops none of these commands.
 
 **Upstream recovery.** The gateway reports a lost Home Assistant with a
 heartbeat `available:false`, then `available:true`, then a snapshot of the

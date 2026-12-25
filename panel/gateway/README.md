@@ -87,7 +87,7 @@ limit in characters and in UTF-8 bytes, up to 4096.
 | Message | Shape |
 | --- | --- |
 | hello | `{type:"hello",version:1,viewId,requestId,build?}` (must be the first message, within 5 s). `build` is the version of the client, for the log only: `Panel connected: build 0.22.0+0a1b2c3d4e5f, control display` (or `viewer`), one line per connection, without an address or a name. A client that names none is `build not named` |
-| view | `{type:"view",viewId,requestId}` |
+| view | `{type:"view",viewId,requestId,given?}`. `given` holds the numbers of the card commands that have not ended on the view it leaves, at most 32 (see "Leaving a view") |
 | heartbeat | `{type:"heartbeat",id,available}` (echo of a gateway probe) |
 | command | `{type:"command",requestId,epoch,actionId,args,heard?}`. `heard` comes with door and lock commands only: how many ms ago the display read the last heartbeat or snapshot |
 | telemetry | `{type:"telemetry",metrics}` (fixed numeric allowlist below) |
@@ -204,10 +204,26 @@ refused unless the request says that the display `asked` first.
   epoch, the profile, HA availability, the upstream generation, the view's
   scope and the target again, and the upstream refuses a call bound to an earlier generation,
   to an entity whose first event it has not received, or to a target HA has not
-  reported or reports unavailable, before sending it. This is how a command that
-  waited becomes `rejected` after navigation. The fixed target
+  reported or reports unavailable, before sending it. The fixed target
   is resolved server-side. The upstream refuses any `(domain, service, entity)`
   outside the declared set before sending anything.
+- **Leaving a view.** A display opens the next view at once and waits for nothing. What was
+  given on the view before still ends by itself (`Session._leave`), within these limits:
+  - Lamps, fans, switches, shades and speakers: a command that waited for its turn goes out up
+    to 5 s after the change, and is `rejected` later. A shade's Stop has 10 s, as it only ends
+    something.
+  - Open, Close, Lock and Unlock never go out after it. They are `rejected` at once.
+  - Commands of the cards of Home: 10 s. The display counts them, and each request that belongs
+    to one names its number in the header `X-Panel-Command`. With `view` it says in `given` which
+    have not ended. Only a request with one of these numbers may still name the epoch it left, one
+    at a time. Once one has gone out, its number is spent. A request whose body the gateway had
+    read before the change goes on, named or not.
+  - This gives no new right. The display could give all of them until then, only a control display
+    can, and every other check stays. A new command for a view that was left is refused.
+  - What such a command needs of HA stays subscribed until it has ended. It ends early with the
+    display's connection or a new connection to HA.
+  - One that is not done after the change leaves a line in the log, `Given before leaving, not
+    done`, with the kind and the reason, and no name.
 - **Which commands wait for each other.** HA carries out calls side by side and may
   take 5 s to answer one. So one slow device holds up no other. Among the commands of
   one display (`_Queued.follows`):
