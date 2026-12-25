@@ -341,10 +341,14 @@ async def test_no_door_and_no_lock_moves_for_somebody_who_has_left(command: Any,
         display = await wall(h, view=GARAGE_ROOM)
         await display.give((LAMP, "set", ON), command)
         await away(display)
+        # It is known now, and nobody else has to wait for it with that door.
+        assert notes(caplog) == [("door" if command[0] == DOOR else "lock") + ", stale_epoch_at_dispatch"]
+        other = await wall(h, SECOND, view=GARAGE_ROOM)
+        await other.give(command)
+        assert sent(h) == [LAMP, command[0]]
         await answer(h, LAMP)
         await h.clock.advance(1)
-        assert sent(h) == [LAMP]
-        assert notes(caplog) == [("door" if command[0] == DOOR else "lock") + ", stale_epoch_at_dispatch"]
+        assert sent(h) == [LAMP, command[0]]
 
 
 @async_test

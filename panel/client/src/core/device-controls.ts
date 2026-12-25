@@ -69,7 +69,8 @@ export function entryButtons(controls: DeviceControls | undefined, entry: Entry)
   // A door that is to turn round still moves the first way.
   const asked = buttons.filter(b => b.action?.pending)
   const pending = stop ?? asked.find(b => !b.moving) ?? asked[0]
-  const result = buttons.find(b => b.action?.note) ?? pending
+  // While a Stop is on its way, it has the word. What became of the movement can be read after that.
+  const result = stop ?? buttons.find(b => b.action?.note) ?? pending
   // The command gave up waiting, but the house has not: every display still reads Unlocking.
   const waits = entry.pending && moving && !pending && (!result || SILENCE.has(result.action!.note))
   const feedback = waits ? { verb: moving.verb, pending: !result, note: result ? 'Not confirmed yet' : '' } :

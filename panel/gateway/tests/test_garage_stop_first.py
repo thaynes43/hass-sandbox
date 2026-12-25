@@ -94,6 +94,9 @@ async def test_a_motion_given_before_the_stop_never_follows_it(stop: str, by_the
         await (other if by_the_other else client).send(command(other_epoch if by_the_other else epoch, "stop", STOP))
         await h.clock.advance(0)
         assert services(h) == ["lock", "stop_cover"]
+        # It never goes out any more, so it is answered now and not after the lock.
+        said = dict(results(client.drain()))
+        assert said["turn"] == "interrupted" and "slow" not in said
         if stop == "confirmed":
             h.ha.set_state(DOOR, "open", "ctx-stop")
         elif stop == "refused":
@@ -103,8 +106,7 @@ async def test_a_motion_given_before_the_stop_never_follows_it(stop: str, by_the
         h.ha.release_acks()
         await h.clock.advance(0)
         said = dict(results(client.drain()))
-        assert said["slow"] == "accepted"
-        assert said["turn"] == ("interrupted" if stop == "confirmed" else "rejected")
+        assert said["slow"] == "accepted" and "turn" not in said
         assert services(h) == ["lock", "stop_cover"], "whoever pressed Stop last wants no door that moves"
 
 

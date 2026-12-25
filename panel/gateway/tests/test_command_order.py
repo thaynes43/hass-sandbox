@@ -233,10 +233,34 @@ async def test_a_movement_given_before_the_stop_never_follows_it(by_the_other: b
         await first.give((GROUP, "set", ON), (SHADE, "shade_close"))
         await (second if by_the_other else first).give((SHADE, "shade_stop"))
         assert sent(h) == [GROUP, SHADE]
+        # It is answered at once and gives up its place, or its keys would stay off until the lamps have answered.
+        assert ((SHADE, "shade_close"), "interrupted") in first.said()
         await answer(h, SHADE, success=False)  # whatever becomes of the Stop
+        first.said()
+        await first.give((SHADE, "shade_close"))
+        assert not first.said(), "that is taken again"
         await answer(h, GROUP)
-        assert [call["service"] for call in h.ha.service_calls] == ["turn_on", "stop_cover"]
-        assert ((SHADE, "shade_close"), "rejected") in first.said()
+        assert [call["service"] for call in h.ha.service_calls] == ["turn_on", "stop_cover", "close_cover"]
+
+
+@async_test
+async def test_shades_start_in_turn_so_that_a_stop_can_pass_them() -> None:
+    """They share one hub, and HA gives it one command at a time. Behind that line a Stop could pass nobody."""
+    async with house() as h:
+        first, second = await wall(h), await wall(h, SECOND)
+        await first.give((SHADE, "shade_close"), (OTHER_SHADE, "shade_close"), (LAMP, "set", ON))
+        assert sent(h) == [SHADE, LAMP], "nothing else waits for them"
+        await first.give((OTHER_SHADE, "shade_stop"))
+        assert [(call["target"]["entity_id"], call["service"]) for call in h.ha.service_calls[2:]] == [(OTHER_SHADE, "stop_cover")]
+        await answer(h, SHADE)
+        assert len(sent(h)) == 3, "the second one never starts"
+    async with house() as h:
+        first, second = await wall(h), await wall(h, SECOND)
+        await first.give((SHADE, "shade_close"), (OTHER_SHADE, "shade_close"))
+        await answer(h, SHADE)
+        assert sent(h) == [SHADE, OTHER_SHADE], "without a Stop it is its turn now"
+        await second.give((SHADES[2], "shade_stop"))
+        assert sent(h)[2:] == [SHADES[2]]
 
 
 @pytest.mark.parametrize(("waiting", "stopped"), [(SCENE, SHADE), (ALL_SHADES, SHADE), (SHADE, ALL_SHADES)])

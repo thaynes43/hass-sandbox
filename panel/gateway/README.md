@@ -217,6 +217,9 @@ refused unless the request says that the display `asked` first.
     those devices. A group is an entity whose attributes `entity_id`, `group_entities`
     or `group_members` list others. The gateway notes that they do, and keeps no names.
     A kind of entity that it does not know counts as a scene.
+  - A movement of a shade waits for those of other shades before it. They share one hub,
+    and HA gives that hub one command at a time. In this line their Stop can still pass
+    them, and in HA's it could not.
   - Open, Close, Lock and Unlock wait for everything before them, and nothing waits for
     them. A movement that comes late is worse than one that does not come.
   - The rate limit stays, and with it the number of calls that HA gets. No display has
@@ -226,18 +229,20 @@ refused unless the request says that the display `asked` first.
 - **The Stop of a shade waits for no answer either.** It goes out at once, also with a
   full line and after a burst of presses. A second one for the same shade within 1 s
   counts as any other press. A movement of that shade that still waits, on any display,
-  never goes out any more. Two things given before the Stop on its display can still
+  never goes out any more, and ends as `interrupted` at once. Two things given before the Stop on its display can still
   move the shade and are wanted for others: a scene, and a movement of a group or, for
-  the Stop of a group, of any shade. While such a one has not left yet, the Stop goes
-  right after it. If it went first, the shade would start behind it.
+  the Stop of a group, of any shade. While such a one has not left yet, the Stop waits
+  until HA has answered it. If it went first, the shade would start behind it. HA starts
+  the members of a group a moment after the call, so a Stop that follows on its heels
+  could still pass them.
 - **The Stop of a garage door waits for no other command.** HA may take 5 s to answer
   each command, and the door moves on. So this Stop takes no place in the line and
   goes out at once. Neither a full line nor the rate limit refuses it. Every other
   check above stays, at intake and just before it goes out, and each door takes one
   Stop at a time. It also goes out when the display leaves the view in the same moment.
   A motion of that door that still waits in the line of any display
-  was given before the Stop. It is never sent, whatever becomes of the Stop:
-  `interrupted` once the Stop is confirmed, otherwise `rejected`. All other commands,
+  was given before the Stop. It is never sent, whatever becomes of the Stop, and ends as
+  `interrupted` at once. All other commands,
   Open, Close, Lock and Unlock included, keep their place.
   A door may also not heed a Stop that HA took: HA's present report still shows it
   moving 3 s later. Then the next Stop replaces that one, which ends as `error`.

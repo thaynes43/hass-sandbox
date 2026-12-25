@@ -119,13 +119,13 @@ class _Queued:
     asked: Ask | None = None  # what every display shows of a lock command, once it was sent
     silent: bool = False  # nobody answered it: neither HA with a failure nor the target
     due: float | None = None  # when it is too old to go out
-    overtaken: bool = False  # a door motion that still waited here when that door's Stop was given
+    overtaken: bool = False  # a door's or a shade's motion that still waited here when its Stop was given
     taken: float | None = None  # when HA took it
     replaced: bool = False  # a door's Stop that did not end the motion, once another one was given
     group: bool = False  # HA lists several devices behind its target
-    after: tuple[_Queued, ...] = ()  # what was given before it on this display and goes first
+    after: set[_Queued] = field(default_factory=set)  # what was given before it on this display and has to end first
+    turn: asyncio.Event = field(default_factory=asyncio.Event)  # nothing of that is left, or it never goes out
     sent: float | None = None  # when it went to HA
-    done: asyncio.Event = field(default_factory=asyncio.Event)  # HA has answered it, or it does not go out
     refusal: str = "no answer"  # why it was not done, for the log
     left: bool = False  # the display has left the view since
     number: int = field(default_factory=itertools.count().__next__)
@@ -182,16 +182,19 @@ class _Queued:
         """Whether that one, given before on the same display, has to have its answer before this one goes out.
 
         One device gets its commands in the order they were given, also when a scene or a group is among them. A door
-        or a lock waits for everything. HA carries out the others side by side, so nobody waits for a slow device.
+        or a lock waits for everything. HA carries out the others side by side, so nobody waits for a slow device. Only
+        the shades share one hub, and HA gives that one command at a time. Here a Stop can still pass them, but not there.
         """
         if self.door_stop or prior.door_stop:
             return False
         if self.shade_stop:
             # It waits for nobody's answer. But a movement that is still in the line would start behind it. The
             # shade's own ones never go out any more. For a scene, or where a group is concerned, it goes last.
-            return prior.sent is None and not prior.overtaken and (
+            return prior.sent is None and (
                 prior.scene or (prior.shade_motion and (prior.group or self.group))
             )
+        if self.shade_motion and prior.shade_motion:
+            return True
         return self.many or self.entry or prior.many or self.action.feature == prior.action.feature or (
             self.call is not None and prior.call is not None and self.call.entity_id == prior.call.entity_id
         )
@@ -815,6 +818,8 @@ class Session:
         self._spent.clear()
         for work in under_way:
             work.left = True
+            if isinstance(work, _Queued) and work.entry:
+                work.turn.set()  # If it still waits, it never goes out, and its door is free for others.
         if left.given or under_way:
             self._left[epoch] = left
             self._spawn(self._let_go(epoch, left))
@@ -1119,7 +1124,9 @@ class Session:
             assert target is not None
             for session in self.gw._sessions:
                 for prior in session._reserved_targets.get(target, ()):
-                    prior.overtaken = prior.overtaken or item.stops(prior)
+                    if item.stops(prior):
+                        prior.overtaken = True
+                        prior.turn.set()  # it is answered now
                     if item.repeats(prior, now):
                         prior.replaced = True
                         session.upstream_changed()
@@ -1128,7 +1135,9 @@ class Session:
         elif sum(not (prior.door_stop or prior.shade_stop) for prior in self._line) > self.limits.command_queue:
             self.deny("command_queue_full")
             return await self._send(p.result(cmd.request_id, "rejected"))
-        item.after = tuple(prior for prior in self._line if item.follows(prior))
+        item.after = {prior for prior in self._line if item.follows(prior)}
+        if not item.after:
+            item.turn.set()
         self._line.append(item)
         if target is not None:
             self._reserved_targets.setdefault(target, []).append(item)
@@ -1216,8 +1225,7 @@ class Session:
 
     async def _carry_out(self, item: _Queued) -> None:
         try:
-            for prior in item.after:
-                await prior.done.wait()
+            await item.turn.wait()
             await self._dispatch(item)
         except asyncio.CancelledError:
             raise
@@ -1229,9 +1237,11 @@ class Session:
             )
             await self._answer(item, "error")
         finally:
-            item.after = ()
-            item.done.set()
             self._line.remove(item)
+            for later in self._line:
+                later.after.discard(item)
+                if not later.after:
+                    later.turn.set()
             if (left := self._left.get(item.epoch)) is not None:
                 left.drop(item)
             if item.left and item.answer in ("rejected", "error"):
@@ -1274,14 +1284,14 @@ class Session:
         # Re-check policy and connection state at dispatch, before any service call.
         if self._closed:
             return
-        if item.interrupted:
+        if item.interrupted or item.overtaken:
             return await self._answer(item, "interrupted")
         # A previously queued motion must not restart a stopped door or shade
         # while the Stop is still awaiting its own correlated observation.
-        if item.overtaken or ((target := item.reserved_target) is not None and any(
+        if (target := item.reserved_target) is not None and any(
             prior.ends(item) for session in self.gw._sessions
             for prior in session._reserved_targets.get(target, ())
-        )):
+        ):
             return await self._refuse(item, "target_pending")
         # After a stall of the link, a door's Stop and the change of view behind it can arrive together. It was
         # given on the view that shows the door, and it waited for nothing here. No door or lock starts to move for

@@ -166,7 +166,7 @@ async def test_queued_motion_cannot_restart_a_door_during_another_displays_stop(
         await h.clock.advance(0)
         h.ha.release_acks()
         await h.clock.advance(0)
-        assert results(first.drain()) == [("held", "accepted"), ("queued", "rejected")]
+        assert results(first.drain()) == [("queued", "interrupted"), ("held", "accepted")]
         assert [msg["service"] for msg in h.ha.service_calls] == ["lock", "stop_cover"]
 
 
