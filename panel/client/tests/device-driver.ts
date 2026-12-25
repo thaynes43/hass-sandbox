@@ -18,7 +18,8 @@ const session = new PanelSession({
   initialViewId: active,
   newRequestId: () => 'devices-' + ++request,
 })
-const bind = () => bindRoom(active, (id, args) => session.command(id, args))
+let granted = false
+const bind = () => bindRoom(active, (id, args) => granted ? session.sendGranted(id, args) : session.command(id, args))
 let room = bind()
 const cache: EntryCache = new WeakMap()
 function project(state = read(session.state)) {
@@ -45,6 +46,8 @@ Object.assign(window, {
     drain: () => net.last.sent.splice(0),
     receive: (frames: unknown[]) => frames.forEach(frame => net.last.push(frame)),
     drop: () => net.last.drop(),
+    /** From now on it sends as the panel does, so a Stop goes out beside what it stops. */
+    grant() { granted = true },
     visit(view: string) {
       detail.set(null)
       room.clear()
