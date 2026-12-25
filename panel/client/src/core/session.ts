@@ -129,6 +129,8 @@ export interface SessionState extends ReadOnlySessionState {
   display: Model | null
   controlsEnabled: boolean
   pendingActions: readonly string[]
+  /** Those of them that may be given once more: a garage door's Stop, if the door does not heed it. */
+  again?: readonly string[]
   feedback: Feedback | null
   /** Confirmed scene activation says nothing about subsequent shade movement. */
   activated?: string

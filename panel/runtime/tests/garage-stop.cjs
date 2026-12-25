@@ -193,6 +193,7 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
     await thereAndBack(place)
     await goesOn(place)
     await guarded(place)
+    await unheeded(place)
     await unsent(place)
     await inTurn(place)
     await hammerDoor(place)
@@ -614,6 +615,45 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
     await send('controls confirm')
     await act(place, 'close_door').waitFor()
     await slidOff(place)
+    await page.clock.resume()
+  }
+
+  /** The house takes the Stop and the door goes on. Whoever pressed it reads that, and can stop it once more. */
+  async function unheeded(place) {
+    const says = place.sheet.getByRole('status'), goes = 'Still moving. Stop again, or use the wall button.'
+    await reading(place, 'opening', 20)
+    await freeze()
+    await settles(place)
+    await pass(HOLD + 100)
+    const from = await mark()
+    let at = 20
+    for (const n of [1, 2]) {
+      const label = `${place.name}, Stop ${n} of a door that goes on`
+      await wall.observed.pace()
+      await act(place, 'stop_door').tap()
+      await pass(GUARD)
+      assert.equal(await question(place).innerText(), 'Confirm stop')
+      await question(place).tap()
+      await reached(from.calls.length + n, label)
+      const taken = performance.now()
+      await says.filter({ hasText: /^Stop · Waiting for response…$/ }).waitFor()
+      at = await travel(place, 'opening', at, 1, 2500)
+      assert.deepEqual([await says.innerText(), await place.sheet.locator('.entry-buttons button:enabled').count()],
+        ['Stop · Waiting for response…', 0], label + ': the first seconds')
+      at = await travel(place, 'opening', at, 1, 1000)
+      await says.filter({ hasText: goes }).waitFor()
+      for (const [width, height] of [[1920, 1080], [1280, 720]]) {
+        await page.setViewportSize({ width, height })
+        assert.ok(await says.evaluate(node => node.scrollHeight <= node.clientHeight && node.scrollWidth <= node.clientWidth), `${label}: all of it can be read at ${width}`)
+      }
+      assert.deepEqual(await place.sheet.locator('.entry-buttons button:enabled').evaluateAll(all => all.map(key => key.dataset.op)), ['stop_door'], label)
+      // The gateway counts the same three seconds, on the real clock.
+      await delay(Math.max(0, 3100 - (performance.now() - taken)))
+      await nothing({ commands: from.commands + n, calls: [...from.calls, ...Array(n).fill('stop_cover')] }, label + ': by itself')
+    }
+    await send('controls confirm')
+    await act(place, 'close_door').waitFor()
+    assert.equal(await says.innerText(), '', 'it stands, and nothing more is said')
     await page.clock.resume()
   }
 

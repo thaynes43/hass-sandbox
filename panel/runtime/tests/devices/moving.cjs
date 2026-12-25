@@ -200,6 +200,25 @@ async function check({ page, id, detail, keys, grants, exchange, quiet, touch, o
   held = Number(await slide(tile('speaker'), [20, 40, 55], [loud(0.45), loud(0.7, 'paused')], shown('speaker')))
   await lands('volume', { percent: held }, ['volume_set', { volume_level: held / 100 }], loud(held / 100))
   await pressed(`entry-${keys.shade}-shade_stop`, 'shade_stop', ['stop_cover', null], at(35, 'open'))
+  // On its way down to tilt it is stopped. Until that is answered every key of it is off, and the tile says why. Then it
+  // says where the shade stands, not where it was going.
+  const says = () => tile('shade').locator('.value').innerText()
+  const ways = ['shade_open', 'shade_stop', 'shade_close', 'key_tilt_open', 'key_tilt_close'].map(op => id(`entry-${keys.shade}-${op}`))
+  const free = () => Promise.all(ways.map(key => key.isEnabled()))
+  await page.evaluate(() => window.driver.grant())
+  await quiet([stands('open', 80, 0)])
+  for (const [key, words, enabled] of [
+    [ways[3], 'Coming down to tilt…', [false, true, false, false, false]], [ways[1], 'Waiting for response…', [false, false, false, false, false]],
+  ]) {
+    await tap(key)
+    await touch('touchEnd')
+    assert.deepEqual([await says(), await free()], [words, enabled])
+    assert.ok(await tile('shade').locator('.value').evaluate(el => el.scrollWidth <= el.clientWidth), words + ' has room')
+    await exchange()
+    await page.clock.runFor(300) // another key of the tile waits 250 ms
+    sent++
+  }
+  assert.deepEqual([await says(), await free()], ['Open · 80%', [true, true, true, true, true]])
   await slide(tile('lamp'), [30, 60], [lit(90)], shown('lamp'))
   await quiet([{ device: 'lamp', s: 'unavailable' }])
   await dropped('Not sent · Unavailable')
@@ -211,7 +230,7 @@ async function check({ page, id, detail, keys, grants, exchange, quiet, touch, o
   await page.evaluate(() => window.driver.drop())
   await page.getByText('Not sent · Connection lost', { exact: true }).waitFor()
   await touch('touchEnd')
-  assert.deepEqual(await page.evaluate(() => window.driver.drain()), [])
+  assert.deepEqual((await page.evaluate(() => window.driver.drain())).filter(({ type }) => type !== 'heartbeat'), [])
   return sent
 }
 
