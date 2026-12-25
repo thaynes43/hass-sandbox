@@ -622,7 +622,7 @@ async function unwritten(wall, pass, send) {
   let chosen, sends = 0, arrives, held, reads = 0
   const house = async (...words) => { for (const word of words) await send('board ' + word); await pass(0) }
   /** The controller chooses what was sent. */
-  const takes = (frame, more) => { chosen = { rev: 'bcdef0123'[sends++].repeat(24), source: 'user', frame, manual: true, sleeping: false, waits: '', ...more } }
+  const takes = (frame, more) => { chosen = { rev: String(++sends).padStart(24, 'b'), source: 'user', frame, manual: true, sleeping: false, waits: '', ...more } }
   await house('update')
   // The house shows this one from here on, so sending it leaves nothing to tell the preview from the board.
   const { boardFrame: own } = observed.messages('received', 'diff').findLast(({ changes }) => changes.board_status).changes.board_status
@@ -843,16 +843,31 @@ async function unwritten(wall, pass, send) {
   await pass(3000)
   assert.equal(left, 1, 'it is sent once, though the popup is closed')
 
-  // A clear no of the gateway stays one, and nothing is sent again by itself.
+  // A clear no of the gateway stays one, and nothing is sent again by itself. Mostly another display was quicker, so the board changes just then.
+  const BUSY = 'Busy. Try again.'
+  let ours
   chosen = clock
-  arrives = () => { left++; return 429 }
+  arrives = ({ frame }) => { ours = frame; return 429 }
   await checkCard(wall, 'board', 'board', reply, async calls => {
     await button(id('board-studio'), 'Synthetic drawing').tap()
     await button(compose, 'Send to board').tap()
-    await until('Busy. Try again.', [THERE, UNSEEN])
+    await until(BUSY, [THERE, UNSEEN])
+    takes('d'.repeat(3).padEnd(132))
+    await house('idle', 'update')
     await pass(14_000)
-    await says('Busy. Try again.')
+    await says(BUSY)
     assert.equal(sent(calls), 1)
+    // Somebody else has put the same there, later or at the same moment. Then there is nothing to try again.
+    takes(ours)
+    await house('idle', 'update')
+    await note.getByText(BUSY).waitFor({ state: 'detached' })
+    chosen = clock
+    await house('idle', 'update')
+    await pass(1000)
+    arrives = ({ frame }) => { takes(frame); return 429 }
+    await button(compose, 'Send to board').tap()
+    await note.getByText('Sending…').waitFor({ state: 'detached' })
+    assert.deepEqual([await note.getByText(BUSY).count(), sent(calls)], [0, 2])
   })
 }
 

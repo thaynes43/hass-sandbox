@@ -38,7 +38,7 @@
   let busy = $state.raw('')
   let busyTab = $state.raw('')
   // Of a send: `of` is the draft, and what is changed after that is not on the board. `rev` is what the board showed at the end.
-  let note = $state.raw<{ text: string; bad: boolean; tab: string; of?: string; rev?: string } | undefined>()
+  let note = $state.raw<{ text: string; bad: boolean; tab: string; of?: string; no?: boolean; rev?: string } | undefined>()
   const titles: Record<string, string> = { pic: 'Pictures', message: 'Words', art: 'Paint', library: 'Library', schedule: 'Automations' }
   let open = true
   $effect(() => () => { open = false })
@@ -89,8 +89,9 @@
   // Sent with the cells of every tab: only a message can have live values.
   const live = $derived(tab === 'message' && !ai && layout.live ? { live: { text, every } } : undefined)
   const draft = $derived(ai ? made?.frame : tab === 'message' ? mine?.cells === layout.frame && !live ? mine.item.frame : layout.frame : tab === 'art' ? art : tab === 'pic' ? chosen : picked?.frame)
-  /** What is told of a send ends when the board shows something else. Until then the last reading knows whether it hangs there. */
-  const told = $derived(!note?.rev ? note : note.rev !== read.board.rev ? undefined : read.board.waits && !note.bad ? { ...note, text: read.board.waits, bad: stuck(read) } : note)
+  /** What is told of a send ends when the board shows something else. Until then the last reading knows whether it hangs there. A refusal
+   * says nothing of the board: its reason ends when somebody else has put the same there. */
+  const told = $derived(!note?.rev || note.no && note.of !== read.board.frame ? note : note.rev !== read.board.rev ? undefined : read.board.waits && !note.bad ? { ...note, text: read.board.waits, bad: stuck(read) } : note)
   const visibleNote = $derived(told?.text && told.tab === tab && (told.bad || (told.of ?? draft) === draft) ? told : undefined)
   const empty = $derived(tab === 'message' && !ai ? !text.trim() : !draft || draft === BLANK && !(tab === 'library' && picked?.live))
   const ready = $derived(!empty && !!minutes && !(tab === 'message' && !ai && layout.over))
@@ -139,7 +140,8 @@
     busy = ''
     // It was taken if the last reading has it, whether it hangs there already or not.
     const taken = outcome.done || sends && outcome.code === 'unconfirmed' && (seen as Seen)(read)
-    note = { text: taken ? done : explain(outcome.code, body.op, body.live), bad: !taken, tab: origin, ...sends && { of, rev: read.board.rev } }
+    const no = !taken && outcome.code !== 'unconfirmed'
+    note = { text: taken ? done : explain(outcome.code, body.op, body.live), bad: !taken, tab: origin, ...sends && { of, no, rev: no ? body.rev as string : read.board.rev } }
     return outcome.done
   }
 
