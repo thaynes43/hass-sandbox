@@ -46,7 +46,7 @@ from datetime import datetime
 from types import ModuleType
 from typing import Any, Protocol
 
-from panel_gateway import board_ideas
+from panel_gateway import board_ideas, board_status
 from panel_gateway.board_frame import (
     CELLS,
     CODE_TO_CHAR,
@@ -114,7 +114,7 @@ TARGETS: frozenset[str] = frozenset()
 # The configuration app mirrors the controller, so its one sensor, already mapped for the
 # Board's display, is enough.
 FIELDS: dict[str, frozenset[str]] = {
-    CONFIGURATION: frozenset({"library", "creators", "current_frame", "current_frame_id", "current_source", "sleeping", "automations", "ai_art_preview", "ai_studio"}),
+    CONFIGURATION: frozenset({"library", "creators", "current_frame", "current_frame_id", "current_frame_write", "current_source", "sleeping", "automations", "ai_art_preview", "ai_studio"}),
 }
 # The largest raw value this module will read, in characters of JSON.
 FIELD_LIMITS: dict[str, int] = {"library": 524_288, "creators": 4096, "automations": 131_072, "ai_art_preview": 4096, "ai_studio": 65_536}
@@ -461,12 +461,18 @@ def _read(ctx: CardContext) -> dict[str, Any]:
     for kind, name in board_ideas.AUTOS.items():
         if desk and (auto := autos.get(name)):
             desk[kind]["when"] = board_ideas.by_itself(kind, auto.kind.name, auto.on, auto.next, ctx.now)
+    # Why the frame does not hang there yet, whoever chose it. Empty once the board has it, and with an AppDaemon before 1.33.1,
+    # which does not tell. Of that one only the sleep is known, which may have begun before the frame or after it.
+    state = published.get("current_frame_write")
+    waits = board_status.WAITS.get(state, "") if isinstance(state, str) else ""
+    if board.sleeping and state != "written":
+        waits = board_status.WAITS["asleep"] if waits else board_ideas.ASLEEP
     warn = board_ideas.ASLEEP if board.sleeping else board_ideas.SHORTER if board.manual and not desk else ""
     return {
         "board": {
             "rev": board.rev, "frame": board.frame, "sleeping": board.sleeping,
             "source": _SOURCES.get(board.source, "other"),
-            "manual": board.manual, "warn": warn,
+            "manual": board.manual, "warn": warn, "waits": waits,
         },
         "library": counts,
         "creators": _creators(published),
@@ -741,7 +747,8 @@ _KEYS: dict[str, frozenset[str]] = {
 }
 # These can say what live values the cells were made from. Without it they have none.
 _WITH_LIVE = frozenset({"send", "save", "edit", "saved"})
-_SHARED = frozenset({"readings", "library", "ideas"})  # these only read, so a second display does not wait
+# These only read, and may wait for Home Assistant meanwhile. No other display waits for them, and no change is refused.
+_SHARED = frozenset({"readings", "library", "ideas", "saved"})
 
 
 def _studio(published: Mapping[str, Any]) -> dict[str, Any] | None:

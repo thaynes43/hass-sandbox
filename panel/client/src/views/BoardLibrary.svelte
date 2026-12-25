@@ -5,6 +5,7 @@
 
 <script lang="ts">
   import { inLibrary, unread, type Ask, type BoardItem, type BoardKind, type BoardPage, type BoardRead } from '../core/board-actions.ts'
+  import { ending } from '../core/opening.ts'
   import type { Model } from '../core/protocol.ts'
   import BoardFrame from './BoardFrame.svelte'
   import BoardTap from './BoardTap.svelte'
@@ -58,7 +59,14 @@
     turnTo(0)
   }
   async function change(what: string, op: string, item: BoardItem, seen: () => Promise<boolean>, done: string) {
-    if (await run(what, { op, item: item.item }, seen, done)) pick(undefined)
+    if (await run(what, { op, item: item.item }, seen, done)) {
+      ending(1000) // another item lies where the keys were
+      pick(undefined)
+    }
+  }
+  function choose(item: BoardItem) {
+    if (!picked) ending(1000) // the keys come up over the lower items
+    pick(item)
   }
 </script>
 
@@ -92,7 +100,7 @@
   {/if}
   <div class="items" data-testid="board-library">
     {#each list.items as item (item.item)}
-      <button type="button" class="item" aria-pressed={picked?.item === item.item} onclick={() => pick(item)}>
+      <button type="button" class="item" aria-pressed={picked?.item === item.item} onclick={() => choose(item)}>
         {#if item.frame}<BoardFrame frame={item.frame} />{/if}
         <span class="ell">{item.name}</span>
         <span class="muted">{item.note}</span>

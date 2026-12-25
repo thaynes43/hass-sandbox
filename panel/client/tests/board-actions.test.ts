@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  answered, explain, failure, inLibrary, isSet, keptIdea, readBoard, serial, settingsChanges, settingsProblem, settle, showsAuto, showsSent, SLOW, unread,
+  answered, explain, failure, inLibrary, isSet, keptIdea, readBoard, serial, settingsChanges, settingsProblem, settle, showsAuto, showsSent, stuck, SLOW, unread,
   type BoardField, type BoardRead, type Setting,
 } from '../src/core/board-actions.ts'
 import { BLANK, cellAt, CHARACTERS, layoutText, paint } from '../src/core/board-text.ts'
@@ -100,6 +100,12 @@ test('only a reading that shows the change is success', () => {
   assert.equal(showsAuto(before, 'clock')(read({ frame: HELLO })), true)
   assert.equal(showsAuto(before, 'weather')(read({ frame: HELLO })), false)
   assert.equal(showsAuto(before, 'weather')(read({ source: 'weather' })), true)
+  // The controller has chosen it, whether the board has taken it or not. That it has not is a fault, but for a board that sleeps.
+  for (const [waits, sleeping, wrong] of [['The board does not answer.', false, true], ['It shows later.', true, false], ['', false, false], [undefined, false, false]] as const) {
+    const now = read({ manual: true, frame: HELLO, waits, sleeping })
+    assert.deepEqual([showsSent(before, HELLO)(now), stuck(now)], [true, wrong])
+    assert.deepEqual([showsSent(before, HELLO)(read({ waits, sleeping })), stuck(read({ waits, sleeping }))], [false, wrong], 'another one waits')
+  }
   assert.equal(isSet('weather', { time_list: ['15:00', '07:30'], ttl_minutes: 60 }, true)(before), true)
   assert.equal(isSet('weather', {}, false)(before), false)
   assert.equal(isSet('clock', {})(before), false)
@@ -259,7 +265,7 @@ test('a name or design already saved is not reported as a change made elsewhere'
   assert.equal(explain(undefined, 'save'), explain())
 })
 
-test('requests run one at a time and a failure does not hold the next', async () => {
+test('changes run one at a time and a failure does not hold the next', async () => {
   let open = 0
   const order: unknown[] = []
   const ask = serial(async body => {
@@ -273,6 +279,36 @@ test('requests run one at a time and a failure does not hold the next', async ()
   const results = await Promise.allSettled(['a', 'b', 'c'].map(op => ask({ op })))
   assert.deepEqual(results.map(({ status }) => status), ['fulfilled', 'rejected', 'fulfilled'])
   assert.deepEqual(order, ['a', 'b', 'c'])
+})
+
+test('a change leaves at once, whatever is being read, and readings keep their order', async () => {
+  const sent: unknown[] = []
+  const ends: Record<string, () => void> = {}
+  const ask = serial(body => {
+    sent.push(body.op)
+    return new Promise(resolve => ends[body.op as string] = () => resolve(body.op))
+  })
+  const order: unknown[] = []
+  const asked = (op: string) => ask({ op }).then(op => order.push(op))
+  const turn = () => new Promise(resolve => setTimeout(resolve, 0))
+  for (const op of ['read', 'library', 'readings', 'ideas', 'send', 'save']) void asked(op)
+  // Nobody has answered the first reading so far.
+  await turn()
+  assert.deepEqual(sent, ['read', 'send'])
+  ends.send()
+  await turn()
+  assert.deepEqual(sent, ['read', 'send', 'save'], 'one change waits for another')
+  ends.save()
+  await turn()
+  // What began before a change is answered before the first reading after it, so nothing old comes in later.
+  void asked('saved')
+  for (const op of ['read', 'library', 'readings', 'ideas', 'saved']) {
+    await turn()
+    assert.equal(sent.at(-1), op === 'read' ? 'save' : op)
+    ends[op]()
+  }
+  await turn()
+  assert.deepEqual(order, ['send', 'save', 'read', 'library', 'readings', 'ideas', 'saved'])
 })
 
 test('a reading waits for another screen, and a write never does', async () => {

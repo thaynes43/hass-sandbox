@@ -20,6 +20,14 @@ BOARD_FIELDS = {
     "sleep_end": "wake",
     "queue_sequence": "sequence",
     "automations": "scheduled",
+    "current_frame_write": "waits",
+}
+
+# Why the frame the controller has chosen does not hang on the board. It tries again after 5 seconds, and then ever later.
+# "written" needs no words, and an AppDaemon before 1.33.1 does not tell.
+WAITS = {
+    "trying": "The board does not answer. It is tried again by itself.",
+    "asleep": "It shows when the board wakes, if its time has not ended.",
 }
 
 _AUTOMATIONS = {
@@ -105,6 +113,8 @@ def board_field(key: str, raw: object, updated: object = None) -> BoardField | N
     ):
         hour = int(raw[:2])
         value = f"{hour % 12 or 12}:{raw[3:5]} {'AM' if hour < 12 else 'PM'}"
+    elif key == "current_frame_write" and isinstance(raw, str):
+        value = WAITS.get(raw)
     elif isinstance(raw, list) and len(raw) <= _MAX_ROWS:
         if key == "queue_sequence":
             value = _sequence(raw, updated)
