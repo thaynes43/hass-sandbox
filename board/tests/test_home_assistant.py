@@ -79,7 +79,7 @@ def test_it_reads_the_weather_and_the_calendar(server: House_) -> None:
         "Something", MORNING.replace(day=6, hour=0), timedelta(days=1), True)
 
 
-@pytest.mark.parametrize("stamp", ["2026-01-05T00:00:00+00:00", "2026-01-05T05:00:00+00:00", "2026-01-05T06:00:00-05:00", "2026-01-05T00:00:00-05:00"])
+@pytest.mark.parametrize("stamp", ["2026-01-05T00:00:00+00:00", "2026-01-05T05:00:00+00:00", "2026-01-06T03:00:00+00:00", "2026-01-05T06:00:00-05:00", "2026-01-05T00:00:00-05:00"])
 def test_a_forecast_belongs_to_the_day_that_is_written_on_it(server: House_, stamp: str) -> None:
     today = datetime.fromisoformat(stamp)
     server.answers["/api/services/weather/get_forecasts"] = {"service_response": {"weather.home": {"forecast": [
@@ -118,7 +118,8 @@ def test_an_answer_that_breaks_off_takes_no_other_along(server: House_, raw: byt
 
 
 @pytest.mark.parametrize("path, told", [
-    ("/api/states/weather.home", {"state": "sunny", "attributes": None}), ("/api/services", {"service_response": []}),
+    ("/api/states/weather.home", {"state": "sunny", "attributes": None}), ("/api/states/weather.home", {"state": "sunny", "attributes": {"temperature": "inf"}}),
+    ("/api/services", {"service_response": []}),
     ("/api/services", {"service_response": {"weather.home": {"forecast": None}}})])
 def test_weather_that_makes_no_sense_takes_no_calendar_along(server: House_, path: str, told: Any) -> None:
     server.answers = {path: told, **{old: answer for old, answer in server.answers.items() if not old.startswith(path)}}

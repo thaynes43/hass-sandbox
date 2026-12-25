@@ -19,7 +19,7 @@ _SKY = {
 #: The one request that is not a plain question. Home Assistant gives a forecast only as the answer of an action.
 _FORECAST = "/api/services/weather/get_forecasts?return_response"
 #: No answer, half of one, or one that makes no sense.
-_BROKEN = (OSError, HTTPException, ValueError, LookupError, TypeError, AttributeError)
+_BROKEN = (OSError, HTTPException, ValueError, LookupError, TypeError, AttributeError, ArithmeticError)
 
 
 class HomeAssistant:

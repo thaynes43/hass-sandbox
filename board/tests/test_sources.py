@@ -247,6 +247,7 @@ def test_a_reminder_rather_loses_its_empty_line_than_a_word() -> None:
 def test_an_hour_in_the_day_is_no_birthday_and_a_birthday_does_not_start_soon() -> None:
     house = family(event("Chess club", MORNING - HOUR, 3 * HOUR), event("Grandpa’s birthday", MIDNIGHT + 24 * HOUR, 24 * HOUR, all_day=True))
     assert said(Today(house, "family", "Family"), MORNING) == []
+    assert said(Today(family(event("Chess club", MORNING)), "family", "Family"), MORNING + HOUR / 10) == []  # it has only just begun
     assert said(Reminder(house, "family", "Family"), MIDNIGHT + 24 * HOUR - HOUR / 4) == []
 
 
