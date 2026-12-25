@@ -10,11 +10,13 @@ runtime by the dashboard card via HA events.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
 import sys
 import tempfile
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -26,6 +28,7 @@ sys.path.append(str(Path(__file__).resolve().parents[2]))
 import hassapi as hass
 
 from immich_fetcher.models import FetcherConfig
+from providers.file_worker import FileWorker, StorageStuck
 from providers.photo_providers.immich_data_provider import ImmichDataProvider
 from providers.photo_providers.types import PhotoFilter, PhotoProvider
 from providers.secrets import resolve_arg_secret
@@ -55,6 +58,8 @@ class ImmichFetcherApp(hass.Hass):
             base_url=str(resolve_arg_secret(args, "immich_url", required=True)),
             api_key_env=args["immich_api_key_env"],
         )
+        # Writes the photos. Never on the event loop, where a dead share would stop every app.
+        self._files = FileWorker()
         # Metadata caches are refreshed on startup and periodically while running.
         self._people_available: List[str] = []  # names ranked by photo count
         self._albums_available: List[Dict[str, Any]] = []
@@ -426,6 +431,10 @@ class ImmichFetcherApp(hass.Hass):
             self.log("No filters configured, skipping fetch", level="WARNING")
             return
 
+        if self._files.stuck:
+            self._report_stuck_storage("the last write still has not come back")
+            return
+
         idx = self._active_filter_index % len(self._config.filters)
         if respect_paused:
             unpaused_idx = self._next_unpaused_index(idx)
@@ -508,12 +517,24 @@ class ImmichFetcherApp(hass.Hass):
 
             self.fire_event("immich_fetcher_batch_ready", count=count, filter=pf.name)
 
+        except StorageStuck as exc:
+            self._report_stuck_storage(str(exc))
         except Exception as exc:
             self._status = "error"
             self._empty_filter_names.add(pf.name)
             self.log(f"Fetch failed for filter '{pf.name}': {exc}", level="ERROR")
             self._advance_filter_index()
             self._publish_sensor()
+
+    def _report_stuck_storage(self, reason: str) -> None:
+        """Nothing is wrong with the filter, so it keeps its turn."""
+        self._status = "error"
+        self.log(
+            f"No new photos, {self._output_dir} does not answer: {reason}. "
+            "The photos there stay, and the next fetch tries again",
+            level="WARNING",
+        )
+        self._publish_sensor()
 
     def _advance_filter_index(self) -> None:
         if self._config.filters:
@@ -542,33 +563,50 @@ class ImmichFetcherApp(hass.Hass):
         )
 
     async def _download_assets(self, asset_ids: List[str]) -> int:
-        """Download preview JPEGs to output_dir, replacing existing files."""
-        self._clear_output_dir()
-        downloaded = 0
+        """Download preview JPEGs and put them in output_dir in place of the photos there."""
+        photos: Dict[str, bytes] = {}
         for i, aid in enumerate(asset_ids):
             try:
-                data = await self._provider.download_photo(aid)
-                filename = f"photo_{i:04d}.jpg"
-                filepath = os.path.join(self._output_dir, filename)
-                with open(filepath, "wb") as f:
-                    f.write(data)
-                downloaded += 1
+                photos[f"photo_{i:04d}.jpg"] = await self._provider.download_photo(aid)
             except Exception as exc:
                 self.log(
                     f"Failed to download asset {aid}: {exc}",
                     level="WARNING",
                 )
-        return downloaded
+        if not photos:
+            raise RuntimeError(f"none of {len(asset_ids)} photos could be downloaded")
 
-    def _clear_output_dir(self) -> None:
-        """Remove existing image files from output_dir."""
+        given_up = threading.Event()
         try:
-            for fname in os.listdir(self._output_dir):
-                ext = os.path.splitext(fname)[1].lower()
-                if ext in _IMAGE_EXTENSIONS:
-                    os.remove(os.path.join(self._output_dir, fname))
-        except FileNotFoundError:
-            pass
+            await self._files.run(self._write_photos, photos, given_up)
+        except BaseException:
+            given_up.set()
+            raise
+        return len(photos)
+
+    def _write_photos(self, photos: Dict[str, bytes], given_up: threading.Event) -> None:
+        """Replace the photos in output_dir. Runs in the file worker.
+
+        All of them are written before the first old one goes, so a share that fails or stops
+        answering on the way leaves the old photos as they are. Nobody takes a name that ends in
+        ``.tmp`` for a photo.
+        """
+        for name, data in photos.items():
+            with open(self._temporary_path(name), "wb") as f:
+                f.write(data)
+            if given_up.is_set():  # the share answers again, but this fetch has already failed
+                return
+        for name in photos:
+            os.replace(self._temporary_path(name), os.path.join(self._output_dir, name))
+        for name in os.listdir(self._output_dir):
+            is_photo = os.path.splitext(name)[1].lower() in _IMAGE_EXTENSIONS
+            left_over = name.startswith(".photo_") and name.endswith(".tmp")
+            if (is_photo and name not in photos) or left_over:
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(os.path.join(self._output_dir, name))
+
+    def _temporary_path(self, name: str) -> str:
+        return os.path.join(self._output_dir, f".{name}.tmp")
 
     # ------------------------------------------------------------------
     # Command handler (all card interactions come through the relay script)

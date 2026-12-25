@@ -24,6 +24,7 @@ from calendar_from_schedule_app.calendar_sync import refresh_uids, sync_calendar
 from calendar_from_schedule_app.event_generator import generate_events
 from calendar_from_schedule_app.schedule_parser import compute_file_hash, load_schedule
 from calendar_from_schedule_app.sync_state import load_sync_state, save_sync_state
+from providers.file_worker import FileWorker, StorageStuck
 from providers.secrets import resolve_arg_secret, resolve_secret
 
 logger = logging.getLogger(__name__)
@@ -49,6 +50,8 @@ class CalendarScheduleApp(hass.Hass):
 
         self._schedule_path = schedule_path
         self._state_path = state_path
+        # Every file call below: on the event loop a dead share would stop every app.
+        self._files = FileWorker()
 
         self.run_in(self._deferred_start, 2)
 
@@ -57,7 +60,13 @@ class CalendarScheduleApp(hass.Hass):
 
     async def _async_startup(self) -> None:
         # Verify schedule file exists
-        if not os.path.exists(self._schedule_path):
+        try:
+            found = await self._files.run(os.path.exists, self._schedule_path)
+        except StorageStuck as exc:
+            # The periodic sync has to start all the same. It finds out when the share is back.
+            self.log(f"Cannot look for {self._schedule_path}: {exc}", level="WARNING")
+            found = True
+        if not found:
             self.log(
                 f"Schedule file not found: {self._schedule_path}. "
                 "Ensure the file is copied to the schedule directory.",
@@ -93,10 +102,10 @@ class CalendarScheduleApp(hass.Hass):
     async def _do_sync(self) -> None:
         try:
             # Load current state
-            sync_state = load_sync_state(self._state_path)
+            sync_state = await self._files.run(load_sync_state, self._state_path)
 
             # Check file hash
-            current_hash = compute_file_hash(self._schedule_path)
+            current_hash = await self._files.run(compute_file_hash, self._schedule_path)
             horizon_end = date.today() + timedelta(days=self._horizon_days)
             horizon_str = horizon_end.isoformat()
 
@@ -116,7 +125,7 @@ class CalendarScheduleApp(hass.Hass):
                 )
 
             # Load and generate
-            schedule = load_schedule(self._schedule_path)
+            schedule = await self._files.run(load_schedule, self._schedule_path)
             desired_events = generate_events(schedule, horizon_end)
             self.log(f"Generated {len(desired_events)} events through {horizon_str}")
 
@@ -149,12 +158,14 @@ class CalendarScheduleApp(hass.Hass):
                 )
 
             # Persist state
-            save_sync_state(new_state, self._state_path)
+            await self._files.run(save_sync_state, new_state, self._state_path)
             self.log(
                 f"Sync complete: {len(new_state.events)} events tracked, "
                 f"horizon={horizon_str}"
             )
 
+        except StorageStuck as exc:
+            self.log(f"Sync stopped, the next one tries again: {exc}", level="WARNING")
         except Exception:
             self.log("Sync failed", level="ERROR")
             self.log(self._format_traceback(), level="ERROR")

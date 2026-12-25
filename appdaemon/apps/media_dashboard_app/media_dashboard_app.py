@@ -15,7 +15,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 # AppDaemon only adds `appdaemon/apps` to sys.path.  Providers live at
 # `appdaemon/providers`, so append the AppDaemon root directory.
@@ -23,6 +23,7 @@ sys.path.append(str(Path(__file__).resolve().parents[2]))
 
 import hassapi as hass
 
+from providers.file_worker import FileWorker, StorageStuck
 from providers.media_providers.mdblist_client import MdbListClient
 from providers.media_providers.tautulli_fetcher import TautulliFetcher
 from providers.media_providers.tmdb_fetcher import TmdbFetcher
@@ -320,11 +321,13 @@ class MediaDashboardApp(hass.Hass):
         self._load_preferences()
 
         # --- Instantiate fetchers ---
+        self._files = FileWorker()
         self._tautulli = TautulliFetcher(
             base_url=self._tautulli_url,
             api_key_env=self._tautulli_api_key_env,
             poster_dir=self._poster_dir,
             poster_width=self._poster_width,
+            files=self._files,
         )
         self._tmdb = TmdbFetcher(
             api_key_env=self._tmdb_api_key_env,
@@ -333,6 +336,7 @@ class MediaDashboardApp(hass.Hass):
             popularity_threshold=self._popularity_threshold,
             vote_count_threshold=self._vote_count_threshold,
             genre_filter=self._genre_filter if self._genre_filter else None,
+            files=self._files,
         )
         self._serpapi = SerpApiFetcher(
             api_key_env=self._serpapi_api_key_env,
@@ -469,6 +473,16 @@ class MediaDashboardApp(hass.Hass):
     # Refresh methods (stale-retention pattern)
     # ------------------------------------------------------------------
 
+    async def _in_worker(self, work: Callable[..., None], *args: Any) -> None:
+        """Run what reads or writes files on /media, which would stop every app on the event loop.
+
+        When the share does not answer, what was published last stays.
+        """
+        try:
+            await self._files.run(work, *args)
+        except StorageStuck as exc:
+            self.log(f"{work.__name__} given up: {exc}", level="WARNING")
+
     async def _refresh_tautulli(self) -> None:
         """Fetch recently-added from Tautulli; retain last-good on failure."""
         self.log("Refreshing Tautulli data", level="DEBUG")
@@ -485,7 +499,7 @@ class MediaDashboardApp(hass.Hass):
             self._categories["plex_shows"] = self._rank_items(shows, "plex_shows")
             self._fetch_status["tautulli"] = "ok"
             self._sync_posters()
-            self._publish_sensor()
+            await self._in_worker(self._publish_sensor)
             self.log(
                 f"Tautulli refresh complete: {len(result.items)} items",
                 level="INFO",
@@ -496,7 +510,7 @@ class MediaDashboardApp(hass.Hass):
                 level="ERROR",
             )
             self._fetch_status["tautulli"] = "error"
-            self._publish_sensor()
+            await self._in_worker(self._publish_sensor)
 
     async def _refresh_tmdb(self) -> None:
         """Fetch in-theaters and coming-soon from TMDb; retain last-good on failure."""
@@ -517,13 +531,13 @@ class MediaDashboardApp(hass.Hass):
             # Keep the full TMDb result; the published row is composed from it
             # against the showtime cache so the flags survive this refresh.
             self._tmdb_in_theaters_pool = list(theaters_result.items)
-            self._compose_in_theaters()
+            await self._files.run(self._compose_in_theaters)
             self._categories["coming_soon"] = self._rank_items(
                 coming_result.items, "coming_soon"
             )
             self._fetch_status["tmdb"] = "ok"
             self._sync_posters()
-            self._publish_sensor()
+            await self._in_worker(self._publish_sensor)
             self.log(
                 f"TMDb refresh complete: "
                 f"{len(theaters_result.items)} in_theaters, "
@@ -536,7 +550,7 @@ class MediaDashboardApp(hass.Hass):
                 level="ERROR",
             )
             self._fetch_status["tmdb"] = "error"
-            self._publish_sensor()
+            await self._in_worker(self._publish_sensor)
 
     async def _refresh_showtimes(self, force: bool = False) -> None:
         """Fetch showtimes from SerpApi; retain cached version on failure.
@@ -554,11 +568,16 @@ class MediaDashboardApp(hass.Hass):
 
         if not force:
             today = datetime.date.today().isoformat()
-            cached = self._read_showtime_cache()
+            try:
+                cached = await self._files.run(self._read_showtime_cache)
+            except StorageStuck as exc:
+                # Not without the daily guard: then every try could cost searches.
+                self.log(f"Showtimes not refreshed: {exc}", level="WARNING")
+                return
             if cached is not None and cached.date == today:
                 self._compose_in_theaters(cached)
                 self._fetch_status["serpapi"] = "ok"
-                self._publish_sensor()
+                await self._in_worker(self._publish_sensor)
                 self.log(
                     f"Showtimes already cached for {today} "
                     f"({len(cached.films)} films) — skipped SerpApi fetch",
@@ -581,12 +600,12 @@ class MediaDashboardApp(hass.Hass):
                     level="ERROR",
                 )
                 self._fetch_status["serpapi"] = "error"
-                self._compose_in_theaters(self._showtime_cache)
-                self._publish_sensor()
+                await self._files.run(self._compose_in_theaters, self._showtime_cache)
+                await self._in_worker(self._publish_sensor)
                 return
 
             # Write cache to disk
-            self._write_showtime_cache(cache)
+            await self._in_worker(self._write_showtime_cache, cache)
 
             # Compose against the cache we just fetched, not a re-read: a failed
             # write is logged and swallowed, and the row must not silently fall
@@ -594,7 +613,7 @@ class MediaDashboardApp(hass.Hass):
             self._compose_in_theaters(cache)
 
             self._fetch_status["serpapi"] = "ok"
-            self._publish_sensor()
+            await self._in_worker(self._publish_sensor)
             self.log(
                 f"Showtime refresh complete: {len(cache.films)} films",
                 level="INFO",
@@ -605,7 +624,7 @@ class MediaDashboardApp(hass.Hass):
                 level="ERROR",
             )
             self._fetch_status["serpapi"] = "error"
-            self._publish_sensor()
+            await self._in_worker(self._publish_sensor)
 
     def _theater_list_text(self) -> str:
         """Configured theater names as user-facing prose ("A or B")."""
@@ -939,6 +958,9 @@ class MediaDashboardApp(hass.Hass):
                     level="WARNING",
                 )
 
+        await self._in_worker(self._publish_detail_with_showtimes, item)
+
+    def _publish_detail_with_showtimes(self, item: MediaItem) -> None:
         # Read showtime cache from disk — only for in_theaters items
         showtimes: dict = {"entries": []}
         if item.id in {i.id for i in self._categories.get("in_theaters", [])}:

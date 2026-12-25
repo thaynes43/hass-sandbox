@@ -23,6 +23,7 @@ from typing import Any, Callable, Optional
 from weakref import WeakValueDictionary
 
 from providers.ai_providers.multimodal_text_provider import ExternalDataGenError
+from providers.file_worker import FileWorker, StorageStuck
 
 from vestaboard_apps._shared.ai_spending import AiSpending, Bill
 from vestaboard_apps._shared.ai_store import AiStore, clean_idea, idea_id
@@ -81,6 +82,8 @@ class AiMaker(VestaboardAutomation):
     #: A round needs at least this much of it, and this much stays for what comes after the answer.
     _ROUND_S = 20
     _AFTER_S = 8
+    #: The files are small, and somebody waits. A share that takes longer than this has stopped.
+    _FILE_S = 10
     #: Requests at a time that somebody waits for, and with those that were cancelled.
     _AT_ONCE = 2
     _AT_ONCE_WITH_CANCELLED = 4
@@ -127,6 +130,7 @@ class AiMaker(VestaboardAutomation):
         # As they are in the YAML. The settings that the card and the panel change are merged into
         # ``self.args`` later, and nobody may raise a limit or change the model that way.
         self._settings = dict(self.args or {})
+        self._files = FileWorker(self._FILE_S)
         self._store = AiStore(self._settings.get("ai_state_path"), lambda text, level: self.log(text, level=level))
         self._spending = AiSpending(
             self._settings.get("ai_spending_path"), lambda text, level: self.log(text, level=level)
@@ -218,12 +222,47 @@ class AiMaker(VestaboardAutomation):
     def _tell_result(self, request: str, result: dict[str, Any]) -> None:
         self._tell("ai_result", {"request_id": request, **result})
 
-    def _tell_desk(self) -> None:
-        """The saved ideas, and how many requests are left for people today."""
+    def _tell_desk(self, spent: Optional[float] = None) -> None:
+        """The saved ideas, and how many requests are left for people today.
+
+        *spent* is what all AI apps spent today. Without it the file is read here, in the app's own thread.
+        """
         left = max(0, self._limit(False) - self._store.used(False))
-        if self._spending.today() + self.REQUEST_DOLLARS > self._daily_dollars():
+        if (self._spending.today() if spent is None else spent) + self.REQUEST_DOLLARS > self._daily_dollars():
             left = 0
         self._tell("ai_desk", {"ideas": self._store.ideas, "left": left})
+
+    # ------------------------------------------- files, off the event loop
+
+    # A request runs on AppDaemon's event loop, and the files are on a network share. When that does
+    # not answer, one file call on the loop would stop every app.
+
+    async def _in_worker(self, work: Callable[..., Any], *args: Any) -> Any:
+        """What *work* returns. Without its files, which hold the limits, the app makes nothing."""
+        try:
+            return await self._files.run(work, *args)
+        except StorageStuck as exc:
+            raise AiFailed("down", str(exc)) from exc
+
+    async def _save(self, change: Callable[..., None], *args: Any) -> None:
+        """The same for a change that no result has to wait for."""
+        try:
+            await self._files.run(change, *args)
+        except StorageStuck as exc:
+            self.log(f"AI {self.kind}: {change.__name__} is not saved: {exc}", level="WARNING")
+
+    async def _spent_today(self) -> float:
+        try:
+            return await self._files.run(self._spending.today)
+        except StorageStuck:
+            return math.inf  # as when the file cannot be read
+
+    async def _tell_desk_anew(self) -> None:
+        try:
+            spent = await self._files.run(self._spending.today)
+        except StorageStuck:
+            return  # the panel keeps the count it has. With none left it would take no more requests
+        self._tell_desk(spent)
 
     # --------------------------------------------------- when nobody typed one
 
@@ -237,7 +276,8 @@ class AiMaker(VestaboardAutomation):
     async def pick_topic(self) -> tuple[str, str]:
         """One of the app's topics or of the saved ideas that run by themselves, and its readings."""
         ideas = [(idea["text"], []) for idea in self._store.ideas if idea["by_itself"]]
-        topic, entities = random.choice([*self.topics(), *ideas] or [(self.any_topic, [])])
+        topics = await self._in_worker(self.topics)
+        topic, entities = random.choice([*topics, *ideas] or [(self.any_topic, [])])
         if not entities:
             return topic, ""
 
@@ -284,7 +324,7 @@ class AiMaker(VestaboardAutomation):
             try:
                 results = await self._paid(topic, data, by_itself, stopped, ends)
             finally:
-                self._tell_desk()  # the count has changed, also when it came to nothing
+                await self._tell_desk_anew()  # the count has changed, also when it came to nothing
             # What was paid for is kept when somebody cancelled in the meantime.
             cancelled = stopped()
             made, spares = results[0], results if cancelled else results[1:]
@@ -295,7 +335,7 @@ class AiMaker(VestaboardAutomation):
                     del self._spares[next(iter(self._spares))]
             if cancelled:
                 raise AiStopped
-        self._store.remember(topic, made["title"])
+        await self._save(self._store.remember, topic, made["title"])
         return made
 
     def _ready_or_spare(self, topic: str, by_itself: bool) -> Optional[dict]:
@@ -328,11 +368,11 @@ class AiMaker(VestaboardAutomation):
         if any(await self._flagged([topic], ends)):
             raise AiFailed("unsuitable", "topic")
         try:
-            day = self._spending.hold(self.REQUEST_DOLLARS, self._daily_dollars())
+            day = await self._in_worker(self._spending.hold, self.REQUEST_DOLLARS, self._daily_dollars())
         except OSError as exc:
             raise AiFailed("off", f"cannot save what is spent: {exc!r}") from exc
         if not day:
-            raise AiFailed("limit", f"${self._spending.today():.2f} of ${self._daily_dollars():.2f} spent today")
+            raise AiFailed("limit", f"${await self._spent_today():.2f} of ${self._daily_dollars():.2f} spent today")
         bill = Bill(self.REQUEST_DOLLARS)
         try:
             return await self._rounds(topic, data, by_itself, stopped, ends, bill)
@@ -341,10 +381,10 @@ class AiMaker(VestaboardAutomation):
             bill.spent = self.REQUEST_DOLLARS
             raise
         finally:
-            self._spending.settle(day, self.REQUEST_DOLLARS, bill.spent)
+            await self._save(self._spending.settle, day, self.REQUEST_DOLLARS, bill.spent)
             self.log(
                 f"AI {self.kind} for {topic!r} cost ${bill.spent:.4f}, today all together "
-                f"${self._spending.today():.2f} of ${self._daily_dollars():.2f}",
+                f"${await self._spent_today():.2f} of ${self._daily_dollars():.2f}",
                 level="INFO",
             )
 
@@ -367,25 +407,24 @@ class AiMaker(VestaboardAutomation):
                 break
             if number == 1:
                 # Counted before the wait, so a second request cannot slip past the limit.
-                if self._store.used(by_itself) >= limit:
+                if not await self._in_worker(self._store.take, by_itself, limit):
                     raise AiFailed("limit", f"{limit} requests")
-                self._store.count(by_itself)
             asked = {"topic": topic, "today": f"{date.today():%A, %d %B %Y}"}
             asked.update({name: value for name, value in (("data", data), ("recent", recent), ("problems", problems)) if value})
             try:
                 answer = await self.run_in_executor(self._ask, json.dumps(asked, ensure_ascii=False), left, bill)
             except _NoRoom as exc:
                 if number == 1:
-                    self._store.count(by_itself, -1)
+                    await self._save(self._store.count, by_itself, -1)
                     raise AiFailed("off", str(exc)) from exc
                 self.log(f"No second round for {topic!r}: {exc}", level="INFO")
                 break
             except ExternalDataGenError as exc:
                 if number == 1 and exc.status is not None:
-                    self._store.count(by_itself, -1)  # refused, so it cost nothing
+                    await self._save(self._store.count, by_itself, -1)  # refused, so it cost nothing
                 raise AiFailed("down", str(exc)[:300]) from exc
             except ValueError as exc:
-                self._store.count(by_itself, -1)
+                await self._save(self._store.count, by_itself, -1)
                 raise AiFailed("off", str(exc)) from exc
             if answer.get("unsuitable") is True:
                 raise AiFailed("unsuitable", "refused by the model")

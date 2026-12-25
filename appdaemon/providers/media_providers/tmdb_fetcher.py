@@ -14,7 +14,10 @@ from __future__ import annotations
 import logging
 import os
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Dict, List, Optional
+
+from providers.file_worker import FileWorker, StorageStuck
 
 from .tmdb_client import TmdbClient
 from .types import FetchResult, MediaItem
@@ -32,6 +35,7 @@ class TmdbFetcher:
         popularity_threshold: Minimum TMDb popularity score. Default 10.0.
         vote_count_threshold: Minimum vote count to include. Default 50.
         genre_filter: Optional list of genre strings; empty list = allow all.
+        files: Where the posters are written, because ``poster_dir`` may be a network folder.
     """
 
     def __init__(
@@ -42,11 +46,13 @@ class TmdbFetcher:
         popularity_threshold: float = 10.0,
         vote_count_threshold: int = 50,
         genre_filter: Optional[List[str]] = None,
+        files: Optional[FileWorker] = None,
     ) -> None:
         from providers.secrets import resolve_secret
 
         self._api_key = resolve_secret(api_key_env)
         self._poster_dir = poster_dir
+        self._files = files or FileWorker()
         self._poster_size = f"w{poster_width}"
         self._popularity_threshold = popularity_threshold
         self._vote_count_threshold = vote_count_threshold
@@ -318,7 +324,7 @@ class TmdbFetcher:
 
         Files are saved to ``{poster_dir}/tmdb-{id}.jpg``.  Existing files
         younger than 24 hours are skipped.  Failures per-item are logged and
-        do not abort the batch.
+        do not abort the batch.  A folder that does not answer does (``StorageStuck``).
 
         Args:
             items: List of MediaItem objects.  ``item.local_poster`` is set on
@@ -327,7 +333,7 @@ class TmdbFetcher:
         Returns:
             Count of posters actually downloaded (not skipped).
         """
-        os.makedirs(self._poster_dir, exist_ok=True)
+        await self._files.run(os.makedirs, self._poster_dir, exist_ok=True)
         downloaded = 0
 
         async with self._create_client() as client:
@@ -339,8 +345,8 @@ class TmdbFetcher:
                 dest = os.path.join(self._poster_dir, fname)
 
                 # Skip if file exists and is < 24h old
-                if os.path.exists(dest):
-                    age_s = _file_age_seconds(dest)
+                if await self._files.run(os.path.exists, dest):
+                    age_s = await self._files.run(_file_age_seconds, dest)
                     if age_s < 86400:
                         item.local_poster = fname
                         logger.debug(
@@ -354,8 +360,7 @@ class TmdbFetcher:
                     data = await client.download_poster(
                         item.poster_path, size=self._poster_size
                     )
-                    with open(dest, "wb") as fh:
-                        fh.write(data)
+                    await self._files.run(Path(dest).write_bytes, data)
                     item.local_poster = fname
                     downloaded += 1
                     logger.debug(
@@ -363,6 +368,8 @@ class TmdbFetcher:
                         fname,
                         len(data),
                     )
+                except StorageStuck:
+                    raise
                 except Exception as exc:
                     logger.warning(
                         "TmdbFetcher.download_posters: failed for %s: %s",
