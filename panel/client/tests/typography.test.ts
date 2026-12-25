@@ -85,6 +85,10 @@ test('the healthy checks are muted and every check that needs a look takes the f
     assert.equal(value(`.checkers :is([data-state='warning'], [data-state='degraded'], [data-state='critical'])`, 'color'), 'var(--ink)', state)
   }
   assert.equal(value(".checkers [data-state='critical']", 'font-weight'), '600')
+  // On Christmas's gold plate the name and how long it has lasted are equally bold (OP1521).
+  for (const words of ['', ' .failing']) {
+    assert.equal(value(`[data-palette='christmas'] .checkers [data-state='critical']${words}`, 'font-weight'), '700')
+  }
 })
 
 test('Christmas keeps its brass rim and the other palettes share a quieter one', () => {
