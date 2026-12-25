@@ -1,7 +1,7 @@
 import { boardSleep, span, type Entry } from './view-model.ts'
 
 interface Slot { source: string; at?: number; zone?: string }
-interface Status { source?: string; expires?: number; sleeping?: boolean; wake?: string; sequence?: Slot[]; scheduled?: Slot[] }
+interface Status { source?: string; expires?: number; sleeping?: boolean; wake?: string; waits?: string; sequence?: Slot[]; scheduled?: Slot[] }
 
 const homeTime = new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
@@ -17,6 +17,8 @@ export function boardDetail(raw: unknown) {
     source: status.source,
     expires: (status.expires ?? 0) * 1000,
     sleep: boardSleep({ ...status }),
+    /** Why the frame does not hang on the board yet, and nothing once it does. */
+    waits: status.waits,
     sequence: status.sequence?.map(({ source, zone, at = 0 }) => ({ source, at: at * 1000, zone: zone === 'fallback' ? 'Fallback' : 'Pending' })),
     scheduled: status.scheduled?.map(({ source, at = 0 }) => ({ source, at: at * 1000, zone: '' })).sort((a, b) => a.at - b.at),
   }

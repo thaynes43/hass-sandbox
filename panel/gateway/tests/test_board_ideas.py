@@ -16,6 +16,7 @@ import pytest
 from panel_gateway import board_actions as board
 from panel_gateway import board_ideas as ideas
 from panel_gateway.board_frame import CELLS, valid_frame
+from panel_gateway.board_status import WAITS
 from panel_gateway.calendar_feed import HOME_ZONE
 from tests.test_board_actions import (
     APPS,
@@ -220,10 +221,16 @@ def test_a_reading_says_when_the_board_has_not_taken_the_frame_yet() -> None:
     ctx = Context()
     before = ask(ctx, op="read")["board"]
     assert before["waits"] == "", "an AppDaemon before 1.33.1 does not tell"
-    for told, waits in (("trying", ideas.WAITS), ("written", ""), ("asleep", ""), (None, ""), (["trying"], "")):
-        ctx.published["current_frame_write"] = told
+    for told, waits, asleep in (
+        ("trying", WAITS["trying"], WAITS["asleep"]), ("asleep", WAITS["asleep"], WAITS["asleep"]), ("written", "", ""),
+        # Nobody knows whether this one hung there before the board fell asleep.
+        (None, "", ideas.ASLEEP), (["trying"], "", ideas.ASLEEP), ("other", "", ideas.ASLEEP),
+    ):
+        ctx.published |= {"current_frame_write": told, "sleeping": False}
         # Nothing else changes, so a display that knows the message goes on as before and a send is not refused.
         assert ask(ctx, op="read")["board"] == {**before, "waits": waits}
+        ctx.published["sleeping"] = True
+        assert ask(ctx, op="read")["board"]["waits"] == asleep
 
 
 @pytest.mark.parametrize("raw", [None, "", "{", "[]", "null", "x" * 65_537])

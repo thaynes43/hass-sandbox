@@ -12,8 +12,8 @@
   /* global HTMLTextAreaElement, HTMLInputElement, Event, setInterval, clearInterval */
   import { tick, untrack } from 'svelte'
   import {
-    answered, explain, failure, inLibrary, keptIdea, QUICK, reading, settle, showsSent, unread,
-    type Ask, type BoardItem, type BoardKind, type BoardPick, type BoardRead,
+    answered, explain, failure, inLibrary, keptIdea, QUICK, reading, settle, showsSent, stuck, unread,
+    type Ask, type BoardItem, type BoardKind, type BoardPick, type BoardRead, type Seen,
   } from '../core/board-actions.ts'
   import type { Model } from '../core/protocol.ts'
   import { ending } from '../core/opening.ts'
@@ -28,17 +28,17 @@
   // Everything that writes to the board. It is mounted from the first reading on, also while the connection is away,
   // and each change is one request followed by readings. Every session brings another `first`,
   // and until then the changes are `paused`.
-  let { ask, first, tab, offline, paused, now, source, shown, blank: why, go }: {
+  let { ask, first, tab, offline, paused, now, source, waits, shown, blank: why, go }: {
     ask: Ask; first: BoardRead; tab: string; offline: boolean; paused?: boolean; now: number; go?: (tab: string) => void
-    /** What hangs on the wall: from whom, its cells, and why it has none. */
-    source?: string; shown?: string; blank?: string
+    /** What the wall shows: from whom, why it does not hang there yet, its cells, and why it has none. */
+    source?: string; waits?: string; shown?: string; blank?: string
   } = $props()
   let read = $derived(first)
   const start = untrack(() => first)
   let busy = $state.raw('')
   let busyTab = $state.raw('')
-  // `of` is the draft that was sent: what is changed after that is not on the board.
-  let note = $state.raw<{ text: string; bad: boolean; tab: string; of?: string } | undefined>()
+  // Of a send: `of` is the draft, and what is changed after that is not on the board. `rev` is what the board showed at the end.
+  let note = $state.raw<{ text: string; bad: boolean; tab: string; of?: string; rev?: string } | undefined>()
   const titles: Record<string, string> = { pic: 'Pictures', message: 'Words', art: 'Paint', library: 'Library', schedule: 'Automations' }
   let open = true
   $effect(() => () => { open = false })
@@ -89,10 +89,12 @@
   // Sent with the cells of every tab: only a message can have live values.
   const live = $derived(tab === 'message' && !ai && layout.live ? { live: { text, every } } : undefined)
   const draft = $derived(ai ? made?.frame : tab === 'message' ? mine?.cells === layout.frame && !live ? mine.item.frame : layout.frame : tab === 'art' ? art : tab === 'pic' ? chosen : picked?.frame)
-  const visibleNote = $derived(note?.tab === tab && (note.of ?? draft) === draft ? note : undefined)
+  /** What is told of a send ends when the board shows something else. Until then the last reading knows whether it hangs there. */
+  const told = $derived(!note?.rev ? note : note.rev !== read.board.rev ? undefined : read.board.waits && !note.bad ? { ...note, text: read.board.waits, bad: stuck(read) } : note)
+  const visibleNote = $derived(told?.text && told.tab === tab && (told.bad || (told.of ?? draft) === draft) ? told : undefined)
   const empty = $derived(tab === 'message' && !ai ? !text.trim() : !draft || draft === BLANK && !(tab === 'library' && picked?.live))
   const ready = $derived(!empty && !!minutes && !(tab === 'message' && !ai && layout.over))
-  /** The preview shows what the board has. */
+  /** The preview shows what the controller has chosen for the board. */
   const hangs = $derived(tab !== 'art' && empty && !picked || draft === shown)
   async function refresh() {
     const next = await reading(ask)
@@ -113,8 +115,8 @@
   $effect(() => {
     if (tab !== 'library') pick(undefined)
   })
-  // Read again for each tab and whenever the live reading names another source, so the warnings
-  // and the revision a send is checked against are for the board as it is now. What it starts with is new already.
+  // Read again for each tab, and with each report of the house about the board (`source` is a part of it), so what is told of a
+  // send, the warnings and the revision a send is checked against are for the board as it is now. What it starts with is new already.
   let begun = false
   $effect(() => {
     void source
@@ -122,36 +124,37 @@
     begun = true
   })
 
-  async function run(what: string, body: Model, seen: (read: BoardRead) => boolean | Promise<boolean>, done: string, waits = QUICK) {
+  async function run(what: string, body: Model, seen: (read: BoardRead) => boolean | Promise<boolean>, done: string, pauses = QUICK) {
     if (locked) return false
     const origin = tab
     busyTab = origin
     busy = what
     note = undefined
-    const of = /^send/.test(body.op as string) && draft || undefined
-    const outcome = await settle(ask, body, seen, waits, () => open)
+    const of = draft || undefined
+    const sends = /^s(end|how)/.test(body.op as string)
+    const outcome = await settle(ask, body, async next => await seen(next) && !(sends && stuck(next)), pauses, () => open)
     // Once the popup is closed only a refusal is certain.
     if (!open) return outcome.done || outcome.code === 'unconfirmed' ? undefined : false
     if (outcome.read) read = outcome.read
     busy = ''
-    note = outcome.done ? done ? { text: done, bad: false, tab: origin, of } : undefined : { text: outcome.code === 'unconfirmed' && /^s(end|how)/.test(body.op as string) && read.board.waits || explain(outcome.code, body.op, body.live), bad: true, tab: origin }
+    // It was taken if the last reading has it, whether it hangs there already or not.
+    const taken = outcome.done || sends && outcome.code === 'unconfirmed' && (seen as Seen)(read)
+    note = { text: taken ? done : explain(outcome.code, body.op, body.live), bad: !taken, tab: origin, ...sends && { of, rev: read.board.rev } }
     return outcome.done
   }
-
-  const landed = $derived(read.board.sleeping ? 'Accepted. It shows when the board wakes, if its time has not ended.' : 'It is on the board now.')
 
   async function send() {
     const { rev } = read.board
     const of = ai && kind
     if (tab === 'library' && picked?.live) {
-      void run('Sending…', { op: 'send_saved', rev, item: picked.item, minutes }, showsSent(read), landed)
+      void run('Sending…', { op: 'send_saved', rev, item: picked.item, minutes }, showsSent(read), 'It is on the board now.')
     } else if (draft) {
       const cells = draft
       const mark = (sent: boolean) => { if (of && wishes[of]?.made?.frame === cells) wishes = { ...wishes, [of]: { ...wishes[of]!, sent } } }
       // Marked at once, for whoever closes the popup before the answer.
       mark(true)
       // The board fills in live values itself, so what it shows can differ from the preview.
-      if (await run('Sending…', { op: 'send', rev, frame: cells, minutes, stay, ...live }, showsSent(read, live ? undefined : cells), landed) === false) mark(false)
+      if (await run('Sending…', { op: 'send', rev, frame: cells, minutes, stay, ...live }, showsSent(read, live ? undefined : cells), 'It is on the board now.') === false) mark(false)
     }
   }
   async function save() {
@@ -186,8 +189,8 @@
     const was = others.findLast(({ tab: of }) => of === tab)
     if (!was) return
     steps = [now, ...others.filter(step => step !== was)]
-    // Another item has another name. For the same one, what somebody typed there stays.
-    if (was.form.old !== now.form.old) forms = { ...forms, [tab]: was.form }
+    // Another item has another name. For the same one, what somebody typed there stays, unless it is gone.
+    if (was.form.old !== now.form.old || !now.form.name) forms = { ...forms, [tab]: was.form }
     if (tab === 'art') art = JSON.parse(was.draft)
     else {
       aside()
@@ -356,9 +359,8 @@
   })
   // Once it is read why there is no picture, the preview shows the board again. That it was sent is no news later.
   $effect(() => {
-    const over = made?.why ? () => back({ over: made.over }) : note?.of !== undefined ? () => note = undefined : undefined
-    if (!over) return
-    const timer = setTimeout(over, 10_000)
+    // The flaps are read back every 15 seconds. Sooner, the line would say of what was sent that it is not there yet.
+    const timer = made?.why ? setTimeout(() => back({ over: made.over }), 10_000) : told?.rev && !told.bad ? setTimeout(() => note = undefined, 20_000) : undefined
     return () => clearTimeout(timer)
   })
   // The lists are there at once from the last time, and each session brings them anew.
@@ -396,10 +398,9 @@
   <div class="choices told" role="status" data-testid="board-note">
     {#if busy}<p>{busyTab !== tab ? (titles[busyTab] ?? 'Board') + ': ' : ''}{busy}</p>
     {:else if visibleNote}<p class:warn={visibleNote.bad} class:tint={!visibleNote.bad} class:state={!visibleNote.bad}>{visibleNote.text}</p>
-      {#if visibleNote.bad}<button type="button" class="chip" disabled={locked} onclick={refresh}>Check again</button>{/if}
     {:else if offline}<p class="warn">Offline. Changes are paused.</p>
     {:else if tab !== 'schedule'}
-      <p class="state" class:tint={draft && !hangs}>{works ? (kind === 'picture' ? 'AI is drawing' : 'AI is writing') + (ai!.old ? ' another one' : '') : made?.why ? made.head ?? 'That did not work' : hangs ? 'On the board now' : empty ? 'Paint with your finger' : 'Not on the board yet'}</p>
+      <p class="state" class:tint={draft && !hangs}>{works ? (kind === 'picture' ? 'AI is drawing' : 'AI is writing') + (ai!.old ? ' another one' : '') : made?.why ? made.head ?? 'That did not work' : hangs ? waits || 'On the board now' : empty ? 'Paint with your finger' : 'Not on the board yet'}</p>
       <span class:muted={!made?.fault} class:warn={made?.fault}>{works ? ai!.old && soon : made?.fault ?? (made?.why ? '' : hangs ? source : made?.from)}</span>
     {/if}
     {#each ['picture', 'message'] as const as of (of)}
@@ -408,6 +409,8 @@
         <button type="button" class="chip" onclick={() => { anew(of); set(of, true); jump(of === 'picture' ? 'pic' : of) }}><Icon path={SPARK} />{!other.made ? 'AI makes a' : other.made.why ? 'No AI' : 'See the AI'} {of}</button>
       {/if}
     {/each}
+    <!-- At the end: it goes by itself once the board has the frame, and no other key may come up there. -->
+    {#if visibleNote?.bad}<button type="button" class="chip" disabled={locked} onclick={refresh}>Check again</button>{/if}
   </div>
 {/snippet}
 

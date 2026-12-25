@@ -46,7 +46,7 @@ from datetime import datetime
 from types import ModuleType
 from typing import Any, Protocol
 
-from panel_gateway import board_ideas
+from panel_gateway import board_ideas, board_status
 from panel_gateway.board_frame import (
     CELLS,
     CODE_TO_CHAR,
@@ -461,14 +461,18 @@ def _read(ctx: CardContext) -> dict[str, Any]:
     for kind, name in board_ideas.AUTOS.items():
         if desk and (auto := autos.get(name)):
             desk[kind]["when"] = board_ideas.by_itself(kind, auto.kind.name, auto.on, auto.next, ctx.now)
+    # Why the frame does not hang there yet, whoever chose it. Empty once the board has it, and with an AppDaemon before 1.33.1,
+    # which does not tell. Of that one only the sleep is known, which may have begun before the frame or after it.
+    state = published.get("current_frame_write")
+    waits = board_status.WAITS.get(state, "") if isinstance(state, str) else ""
+    if board.sleeping and state != "written":
+        waits = board_status.WAITS["asleep"] if waits else board_ideas.ASLEEP
     warn = board_ideas.ASLEEP if board.sleeping else board_ideas.SHORTER if board.manual and not desk else ""
     return {
         "board": {
             "rev": board.rev, "frame": board.frame, "sleeping": board.sleeping,
             "source": _SOURCES.get(board.source, "other"),
-            "manual": board.manual, "warn": warn,
-            # Empty once the board has the frame, while it sleeps, and with an AppDaemon before 1.33.1, which does not tell.
-            "waits": board_ideas.WAITS if published.get("current_frame_write") == "trying" else "",
+            "manual": board.manual, "warn": warn, "waits": waits,
         },
         "library": counts,
         "creators": _creators(published),

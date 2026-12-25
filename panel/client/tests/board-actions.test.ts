@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  answered, explain, failure, inLibrary, isSet, keptIdea, readBoard, serial, settingsChanges, settingsProblem, settle, showsAuto, showsSent, SLOW, unread,
+  answered, explain, failure, inLibrary, isSet, keptIdea, readBoard, serial, settingsChanges, settingsProblem, settle, showsAuto, showsSent, stuck, SLOW, unread,
   type BoardField, type BoardRead, type Setting,
 } from '../src/core/board-actions.ts'
 import { BLANK, cellAt, CHARACTERS, layoutText, paint } from '../src/core/board-text.ts'
@@ -100,10 +100,11 @@ test('only a reading that shows the change is success', () => {
   assert.equal(showsAuto(before, 'clock')(read({ frame: HELLO })), true)
   assert.equal(showsAuto(before, 'weather')(read({ frame: HELLO })), false)
   assert.equal(showsAuto(before, 'weather')(read({ source: 'weather' })), true)
-  // The controller has chosen it and the board has not taken it yet. A gateway that does not say so changes nothing.
-  for (const [waits, there] of [['The board does not answer.', false], ['', true], [undefined, true]] as const) {
-    assert.equal(showsSent(before, HELLO)(read({ manual: true, frame: HELLO, waits })), there)
-    assert.equal(showsAuto(before, 'weather')(read({ source: 'weather', waits })), there)
+  // The controller has chosen it, whether the board has taken it or not. That it has not is a fault, but for a board that sleeps.
+  for (const [waits, sleeping, wrong] of [['The board does not answer.', false, true], ['It shows later.', true, false], ['', false, false], [undefined, false, false]] as const) {
+    const now = read({ manual: true, frame: HELLO, waits, sleeping })
+    assert.deepEqual([showsSent(before, HELLO)(now), stuck(now)], [true, wrong])
+    assert.deepEqual([showsSent(before, HELLO)(read({ waits, sleeping })), stuck(read({ waits, sleeping }))], [false, wrong], 'another one waits')
   }
   assert.equal(isSet('weather', { time_list: ['15:00', '07:30'], ttl_minutes: 60 }, true)(before), true)
   assert.equal(isSet('weather', {}, false)(before), false)

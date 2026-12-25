@@ -11,7 +11,7 @@ export interface BoardField { key: string; label: string; min?: number; max?: nu
 /** `next` is in seconds. */
 export interface BoardAuto { auto: string; name: string; about: string; frame: string | null; rev: string; on: boolean; next: number | null; settings: Record<string, Setting>; fields: BoardField[] }
 export interface BoardRead {
-  /** `warn` says why a send will not behave as expected. `waits` is there while the board has not taken the frame yet, and says so. */
+  /** `warn` says why a send will not behave as expected. `waits` is there while the frame does not hang on the board yet, and says why. */
   board: { rev: string; source: string; frame: string | null; sleeping: boolean; manual: boolean; warn?: string; waits?: string }
   library: { message: number; art: number } | null
   creators: string[]
@@ -102,13 +102,15 @@ export function settingsChanges(auto: BoardAuto, draft: Record<string, Setting>)
 }
 
 // Whether a later reading shows the change. None of these accepts the relay's own answer.
-type Seen = (read: BoardRead) => boolean
+export type Seen = (read: BoardRead) => boolean
+/** The board does not take what the controller has chosen. While it sleeps nothing is wrong with that. */
+export const stuck = ({ board }: BoardRead) => !!board.waits && !board.sleeping
 /** After another message by hand only a new revision is proof: a live one gets new cells and stays the same message. */
 export const showsSent = ({ board: before }: BoardRead, frame?: string): Seen =>
-  ({ board }) => !board.waits && board.manual && !!board.frame && (frame === undefined || board.frame === frame)
+  ({ board }) => board.manual && !!board.frame && (frame === undefined || board.frame === frame)
     && (!before.manual || board.rev !== before.rev && board.sleeping === before.sleeping)
 export const showsAuto = (before: BoardRead, auto: string): Seen =>
-  ({ board }) => !board.waits && board.source === auto && (before.board.source !== auto || board.frame !== before.board.frame)
+  ({ board }) => board.source === auto && (before.board.source !== auto || board.frame !== before.board.frame)
 /** A saved idea and whether it also runs by itself. The app does not look at capitals either. */
 export const keptIdea = ({ ai }: BoardRead, kind: AiKind, idea: string) =>
   Object.entries(ai[kind]?.kept ?? {}).find(([text]) => text.toLowerCase() === idea.toLowerCase())

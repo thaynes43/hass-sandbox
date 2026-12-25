@@ -1,10 +1,11 @@
 <script lang="ts">
+  /* global addEventListener, removeEventListener */
   import Icon from '../shell/Icon.svelte'
   import { devicePress } from './device-press.ts'
 
   // One write button. It acts on what was shown when it was pressed. With `confirm`, the first
   // tap only changes the label, and the change lapses after a few seconds or on leaving it.
-  // The question comes up under the finger that asked for it, so it takes no answer in its first second.
+  // The question comes up under the finger that asked for it, so it takes no answer before the finger has been off it for a second.
   let { act, confirm, disabled, main, label, text, path }: {
     act: () => void; confirm?: string; disabled?: boolean; main?: boolean; label?: string; text: string
     /** An outline in front of the words. */
@@ -37,8 +38,19 @@
     if (disabled) armed = 0
     if (!armed) return
     // It is not `disabled` meanwhile: the browser may take the focus away from such a key, and leaving it ends the question.
-    const timer = armed === 1 ? setTimeout(() => armed = 2, 1000) : setTimeout(() => armed = 0, 3000)
-    return () => clearTimeout(timer)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const start = () => {
+      clearTimeout(timer)
+      timer = armed === 1 ? setTimeout(() => armed = 2, 1000) : setTimeout(() => armed = 0, 3000)
+    }
+    start()
+    // Each press starts the time anew, so whoever taps on and on never answers. Heard at the window: a press that comes too
+    // early (opening.ts) never reaches the key.
+    addEventListener('pointerdown', start, true)
+    return () => {
+      clearTimeout(timer)
+      removeEventListener('pointerdown', start, true)
+    }
   })
 </script>
 

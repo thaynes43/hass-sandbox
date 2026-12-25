@@ -416,6 +416,9 @@ flap, which nobody can see on this board, are one tap away. The board stands on 
 there now, or what was chosen, in a dashed line with the words "Not on the board yet". Send to board
 is always in the same place. Its time is on the key beside it and opens there. "It is on the board now." is said once
 the board has taken the frame. If it does not answer, that is said instead, and the controller tries again by itself.
+The words follow the house: they change when the board takes the frame, and end when it shows something else. Whatever
+else says "On the board now" gives the reason too while the controller's frame does not hang there. When Home Assistant
+reads the flaps back, the panel shows those, and they do hang there.
 
 AI draws or writes for an idea, such as `Random film quote`, and only shows it. A person sends it. While it
 works a few colors run over the board, everything else goes on working, and on another tab or after the
@@ -565,7 +568,8 @@ that row in its `aria-label` ("Cancel Printer"), or the next row's key takes the
 A key that folds something, or asks its own question, and keeps its name calls `ending()`. The Board calls `ending(1000)`
 where a slow second tap would replace, move or send something: after Edit and every other jump to another tab, when the
 keys of a saved item come up and when they go. That holds for the place alone, so any other key works at once. A key of
-the Board that turns into its question ("Delete for good?") is closed as a whole for the same second. The rows of a
+the Board that turns into its question ("Delete for good?") is closed as a whole for the same second, and each further tap starts
+that second anew: whoever taps on and on never answers it. The rows of a
 door or a lock (`entry-…` in `EntryControls.svelte`) have an order of their own, and the rule leaves them alone.
 All of it is in `core/opening.ts`.
 
