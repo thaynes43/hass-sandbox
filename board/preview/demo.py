@@ -83,6 +83,29 @@ _BOAT = picture([
     "bbbbbbrrrrrrrrrrrrbbbb",
     "vvvvvvvrrrrrrrrrrvvvvv",
 ])  # fmt: skip
+_FISH = picture([
+    "bbbbbbbbbbbbbbbbbbbbbb",
+    "bbbbbboooooooobbbboobb",
+    "bbbbowoooooooooobooobb",
+    "bbbboooooyyoooooooobbb",
+    "bbbbboooooooooobbooobb",
+    "ggbbbbbooooobbbbbgoobb",
+])  # fmt: skip
+_MOON = picture([
+    ".....yyyy.......w.....",
+    "...yyyy...............",
+    "..yyyy.....w.......w..",
+    "..yyyy................",
+    "...yyyy.........w.....",
+    ".....yyyy.............",
+])  # fmt: skip
+
+
+_PICTURES = {"Rainbow": _RAINBOW, "Heart": _HEART, "Sailing boat": _BOAT, "Fish": _FISH, "Moon": _MOON}
+_MESSAGES = {
+    "Be kind": words("Be kind"), "You are my sunshine": words("You are\nmy sunshine", "y"), "Have a great day": words("Have a\ngreat day!", "g"),
+    "Somebody loves you": words("Somebody\nloves you", "v"),
+}  # fmt: skip
 
 
 def _minutes_to(now: datetime, then: time) -> int:
@@ -106,7 +129,7 @@ def house(day: date) -> House:
         return Event(title, begin, begin + timedelta(hours=long if start else 24), all_day=not start)
 
     return House(calendars={
-        "family": (event("Chess club", 0, 16), event("Library books back", 1, 8), event("Piano", 1, 15, 30), event("Swimming", 2, 10),
+        "family": (event("Chess club", 0, 16), event("Library book", 1, 8), event("Piano", 1, 15, 30), event("Swimming", 2, 10),
                    event("Grandpa’s birthday", 0), event("Dentist", 4, 9, 15), event("Trip to the zoo", 5, 9)),
         "chores": (event("Water the plants", 0, 18),),
     })  # fmt: skip
@@ -127,8 +150,8 @@ def sources(house: House) -> list[Source]:
         Reminder(house, "family", "Family"),
         Agenda(house, "chores", "Chores"),
         Reminder(house, "chores", "Chores"),
-        Shelf("pictures", "Pictures", lambda: _things({"Rainbow": _RAINBOW, "Heart": _HEART, "Sailing boat": _BOAT})),
-        Shelf("messages", "Messages", lambda: _things({"Be kind": words("Be kind"), "You are my sunshine": words("You are\nmy sunshine", "y")})),
+        Shelf("pictures", "Pictures", lambda: _things(_PICTURES)),
+        Shelf("messages", "Messages", lambda: _things(_MESSAGES)),
         # Ideas that have no source of their own yet.
         MadeUp("bus", "School bus", "Before school", its_time, time(7, 25), time(7, 55), 30, _bus),
         MadeUp("quote", "Quote of the day", "One a day", turn, time(9), time(22), 40, _said("Many hands\nmake light work")),
