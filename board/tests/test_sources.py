@@ -149,6 +149,12 @@ def test_a_reminder_counts_the_minutes_and_comes_once() -> None:
     assert day.run(4) == "clock" and day.run(60) == "clock"
 
 
+def test_no_word_in_a_title_is_taken_for_a_mark_of_the_program() -> None:
+    day = Day([Clock(), Reminder(family(event("Film shown outside", MORNING + HOUR)), "family", "Family")])
+    assert "Film shown outside" in str(day.run(30))
+    assert day.run(4.75) != "clock" and day.run(60) == "clock"
+
+
 def test_a_reminder_of_an_event_that_was_moved_goes_and_comes_again_at_its_time() -> None:
     house = family(event("Chess club", MORNING + HOUR))
     day = Day([Clock(), Reminder(house, "family", "Family")])

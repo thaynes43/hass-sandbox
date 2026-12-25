@@ -21,8 +21,9 @@ class Level(IntEnum):
     REMINDER = 5  #: something starts soon
 
 
-#: What somebody looked at has the key of the card, this, and when. It is not the turn of its source.
-SHOWN = " shown "
+#: What somebody looked at has the key of the card, this, and when. It is not the turn of its source. A key may have the title
+#: of an event in it, so this begins with a sign that nobody can write.
+SHOWN = "\x1fshown "
 
 
 @dataclass(frozen=True)
