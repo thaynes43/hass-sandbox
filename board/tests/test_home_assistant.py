@@ -13,6 +13,7 @@ import pytest
 
 from boardkeeper.home_assistant import HomeAssistant
 from boardkeeper.house import House
+from boardkeeper.sources.calendar import Agenda
 from tests.day import MORNING
 
 STATE = {"state": "partlycloudy", "attributes": {"temperature": 67.6, "humidity": 45, "wind_speed": 8.2}}
@@ -28,6 +29,8 @@ EVENTS = [
 class House_(HTTPServer):
     asked: list[tuple[str, str, str | None]]
     answers: dict[str, Any]
+    #: Bytes that are no good answer.
+    raw: dict[str, bytes]
 
 
 @pytest.fixture
@@ -38,6 +41,10 @@ def server() -> Iterator[House_]:
         def do_GET(self) -> None:
             self.server.asked.append((self.command, self.path, self.headers["Authorization"]))
             self.rfile.read(int(self.headers["Content-Length"] or 0))
+            for path, raw in self.server.raw.items():
+                if self.path.startswith(path):
+                    self.wfile.write(raw)
+                    return
             found = next((answer for path, answer in self.server.answers.items() if self.path.startswith(path)), None)
             self.send_response(200 if found is not None else 500)
             self.end_headers()
@@ -49,7 +56,7 @@ def server() -> Iterator[House_]:
             pass
 
     server = House_(("127.0.0.1", 0), Answer)
-    server.asked = []
+    server.asked, server.raw = [], {}
     server.answers = {"/api/states/weather.home": STATE, "/api/services/weather/get_forecasts": FORECAST, "/api/calendars/calendar.family": EVENTS}
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield server
@@ -96,6 +103,43 @@ def test_without_an_answer_the_house_keeps_what_it_knew(server: House_) -> None:
     assert ask.read(house, MORNING + timedelta(hours=3)) == ["family: HTTPError"]
     assert house.weather and house.weather.at == MORNING
     assert len(house.calendars["family"]) == 2
+
+
+@pytest.mark.parametrize("raw", [
+    b'HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n[{"sum', b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n50\r\n[{", b"hello\r\n\r\n", b"",
+    b"HTTP/1.1 200 OK\r\n\r\nnull"])
+def test_an_answer_that_breaks_off_takes_no_other_along(server: House_, raw: bytes) -> None:
+    """So does Home Assistant while it starts again."""
+    server.raw = {"/api/states": raw, "/api/calendars/calendar.broken": raw}
+    house, ask = House(), reader(server)
+    ask.calendars = {"broken": "calendar.broken", "family": "calendar.family"}
+    missing = ask.read(house, MORNING)
+    assert [line.split(":")[0] for line in missing] == ["weather", "broken"] and len(house.calendars["family"]) == 2
+
+
+@pytest.mark.parametrize("path, told", [
+    ("/api/states/weather.home", {"state": "sunny", "attributes": None}), ("/api/services", {"service_response": []}),
+    ("/api/services", {"service_response": {"weather.home": {"forecast": None}}})])
+def test_weather_that_makes_no_sense_takes_no_calendar_along(server: House_, path: str, told: Any) -> None:
+    server.answers = {path: told, **{old: answer for old, answer in server.answers.items() if not old.startswith(path)}}
+    house = House()
+    assert len(reader(server).read(house, MORNING)) == 1 and house.weather is None and len(house.calendars["family"]) == 2
+
+
+def test_a_number_that_is_written_as_a_word_is_a_number(server: House_) -> None:
+    server.answers["/api/states/weather.home"] = {"state": "sunny", "attributes": {"temperature": "67.6", "wind_speed": "8.2"}}
+    house = House()
+    assert reader(server).read(house, MORNING) == []
+    assert house.weather and (house.weather.now, house.weather.wind) == (68, 8.2)
+
+
+def test_what_is_a_little_odd_about_an_event_is_put_right(server: House_) -> None:
+    server.answers["/api/calendars/calendar.family"] = [
+        {"summary": 5, "start": {"dateTime": "2026-01-05T16:00:00"}, "end": {"dateTime": "2026-01-05T17:00:00"}}]
+    house = House()
+    assert reader(server).read(house, MORNING) == []
+    event, = house.calendars["family"]
+    assert (event.title, event.start) == ("5", MORNING.replace(hour=16)) and Agenda(house, "family", "Family").offer(MORNING, {})
 
 
 def test_an_answer_that_makes_no_sense_breaks_nothing(server: House_) -> None:

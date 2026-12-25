@@ -8,7 +8,7 @@ from pathlib import Path
 PROGRAM = Path(__file__).resolve().parents[1] / "boardkeeper"
 ALLOWED = {"__future__", "boardkeeper", "calendar", "collections", "dataclasses", "datetime", "enum", "typing", "unicodedata", "zlib"}
 #: The one that asks Home Assistant.
-ASKS = {"home_assistant.py": {"json", "urllib"}}
+ASKS = {"home_assistant.py": {"http", "json", "urllib"}}
 
 
 def modules() -> list[Path]:

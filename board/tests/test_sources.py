@@ -4,17 +4,18 @@ from __future__ import annotations
 
 import random
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime, time, timedelta
 
 import pytest
 
 from boardkeeper.card import Level, Seen, Setting, Source
-from boardkeeper.core import ahead, show
+from boardkeeper.core import State, ahead, show
 from boardkeeper.flaps import EMPTY, picture, plain, words
 from boardkeeper.house import Event, House, Weather
 from boardkeeper.sources.calendar import Agenda, Reminder, Today
 from boardkeeper.sources.clock import Clock
-from boardkeeper.sources.shelf import Shelf, Thing
+from boardkeeper.sources.shelf import Shelf, Thing, longest_ago
 from boardkeeper.sources.weather import Weather as WeatherSource
 from tests.day import MORNING, Day, message
 from tests.test_flaps import rows
@@ -132,9 +133,45 @@ def test_a_very_long_title_loses_whole_words_and_says_so() -> None:
     assert said(Agenda(house, "family", "Family"), MORNING)[1:3] == ["8AM.PARENT.TEACHER", "CONFERENCE"]
 
 
+def test_a_title_of_more_than_one_line_is_one_title() -> None:
+    house = family(event("Dinner\nat the lake", MORNING + HOUR / 2), event("Chess", MORNING + 2 * HOUR), event("Book\r\nfair", MIDNIGHT, 24 * HOUR, all_day=True))
+    assert said(Agenda(house, "family", "Family"), MORNING) == ["TODAY", "BOOK.FAIR", "7:30AM.DINNER.AT.THE", "LAKE", "9AM.CHESS"]
+    assert said(Today(house, "family", "Family"), MORNING) == ["TODAY", "BOOK.FAIR"]
+    assert said(Reminder(house, "family", "Family"), MORNING)[1] == "o.DINNER.AT.THE.LAKE.o"
+
+
+def test_an_event_that_is_there_twice_is_told_once() -> None:
+    swimming, chess = event("Swimming", MORNING + HOUR), event("Chess", MORNING + 2 * HOUR)
+    assert said(Agenda(family(swimming, swimming, chess), "family", "Family"), MORNING) == ["TODAY", "8AM.SWIMMING", "9AM.CHESS"]
+    assert said(Agenda(family(swimming, swimming), "family", "Family"), MORNING)[0] == "SWIMMING"
+    assert said(Reminder(family(swimming, swimming), "family", "Family"), MORNING + HOUR / 2)[1] == "o......SWIMMING......o"
+    fair = event("Book fair", MIDNIGHT, 24 * HOUR, all_day=True)
+    assert said(Today(family(fair, fair), "family", "Family"), MORNING) == ["TODAY", "BOOK.FAIR"]
+
+
+def test_one_long_word_leaves_no_empty_line() -> None:
+    for title in ("Swimmingcompetitionwithall", "Swimmingcompetitionwithall schools"):
+        house = family(event(title, MIDNIGHT, 24 * HOUR, all_day=True), event("Chess", MORNING + HOUR))
+        assert said(Agenda(house, "family", "Family"), MORNING) == ["TODAY", "SWIMMINGCOMPETITION,,", "8AM.CHESS"]
+    assert said(Today(family(event("- " + "x" * 40, MIDNIGHT, 24 * HOUR, all_day=True)), "family", "Family"), MORNING)[1].startswith("-.XXX")
+
+
 def test_signs_that_the_board_does_not_have() -> None:
+    assert plain("Ærø Łódź Đà Straße œuvre") == "AERO LODZ DA STRASSE OEUVRE"
     assert plain("Zorblë’s 🦷 check—up") == "ZORBLE'S CHECK-UP"
     assert said(Agenda(family(event("🎄", MORNING + HOUR)), "family", "Family"), MORNING)[0] == "SOMETHING"
+
+
+@pytest.mark.parametrize("later", [0, 1, 20])
+def test_a_look_at_a_reminder_before_its_time_does_not_use_it_up(later: float) -> None:
+    house = family(event("Chess", MORNING + 3 * HOUR))
+    day = Day([Clock(), Reminder(house, "family", "Family")])
+    day.run(5)
+    coming = [state.shown.card for state in ahead(day.state, MORNING + 4 * HOUR, day.awake, day.sources, {}) if state.shown]
+    day.state = show(day.state, next(card for card in coming if card.level is Level.REMINDER))
+    day.look(day.now + timedelta(seconds=later))
+    day.run(3 * 60)
+    assert [round(minute) for minute, key, _ in day.went_up if key and key.startswith("reminder")] == [150]
 
 
 def test_a_reminder_counts_the_minutes_and_comes_once() -> None:
@@ -230,6 +267,11 @@ def test_the_weather() -> None:
         "yyyyyyyyyyyyyyyyyyyyyy", "PARTLY.CLOUDY", "NOW.o68°", "HI.o72°..LO.y55°", "WIND.yy..HUMID.45%", "yyyyyyyyyyyyyyyyyyyyyy"]
 
 
+@pytest.mark.parametrize("sky, colour", [("Sunny", "y"), ("Severe weather", "r"), ("Rainy", "b"), ("Something new", "o")])
+def test_the_colour_of_the_sky(sky: str, colour: str) -> None:
+    assert said(WeatherSource(House(Weather(sky, 68, 72, 55, 45, 8.0, MORNING))), MORNING.replace(minute=30))[0] == colour * 22
+
+
 def test_the_weather_is_never_old_and_has_its_time() -> None:
     house = House(Weather("Clear", 68, 72, 55, 45, 8.0, MORNING))
     source = WeatherSource(house, [(time(7, 15), time(10))], 60)
@@ -282,10 +324,40 @@ def test_the_order_is_another_one_on_another_day() -> None:
     assert len(first) == 5
 
 
-def test_a_thing_that_shows_nothing_does_not_stop_the_shelf() -> None:
+@pytest.mark.parametrize("before", [False, True])
+def test_a_thing_that_shows_nothing_does_not_stop_the_shelf(before: bool) -> None:
+    """Also if it was there before, and longer ago than all others."""
     things = [Thing(str(number), str(number), EMPTY if number else words("something")) for number in range(6)]
     day = Day([Clock(), Shelf("messages", "Messages", lambda: things)])
+    day.state = replace(day.state, seen={f"messages {number}": MORNING - (30 + number) * HOUR for number in range(6)} if before else {})
     assert day.run(15) == "messages 0"
+
+
+def test_of_all_that_may_come_again_the_one_that_was_there_longest_ago_comes_first() -> None:
+    names = "abcdefgh"
+    for first in range(8):
+        order = names[first:] + names[:first]
+        seen = {name: MORNING + number * HOUR for number, name in enumerate(order)}
+        assert longest_ago(names, MORNING + 60 * HOUR, seen) == order[0]
+        assert longest_ago(names + "z", MORNING + 60 * HOUR, seen) == "z"
+
+
+def test_a_message_from_the_shelf_does_not_come_back_after_half_a_day() -> None:
+    for hours, back in ((5, True), (7, False)):
+        day = Day([Clock(), Shelf("messages", "Messages", lambda: THINGS)])
+        there = day.run(12)
+        assert there and there.startswith("messages")
+        day.send(message("party", hours * 60))
+        assert (day.run(hours * 60 + 1) == there) is back
+
+
+def test_a_shelf_comes_again_within_a_day_after_the_clock_was_put_back() -> None:
+    day = Day([Clock(), Shelf("messages", "Messages", lambda: THINGS)], state=State(MORNING + 72 * HOUR))
+    day.run(5 * 60)
+    day.look(MORNING)
+    day.went_up.clear()
+    day.run(24 * 60)
+    assert [key for _, key, _ in day.went_up if key and key.startswith("messages")]
 
 
 def test_what_somebody_looked_at_counts_as_seen_and_is_drawn_as_it_is_on_the_shelf() -> None:

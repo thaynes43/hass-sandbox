@@ -221,7 +221,8 @@ def _count(state: State, now: datetime, board: Board) -> State:
     at, shown = now.astimezone(UTC), state.shown
     passed = min(max(at - state.at, timedelta(0)), LONGEST)
     if at < state.at:  # somebody has put the clock right
-        state = replace(state, last={key: min(last, at) for key, last in state.last.items()})
+        last, seen = ({key: min(then, at) for key, then in times.items()} for times in (state.last, state.seen))
+        state = replace(state, last=last, seen=seen, done={key: min(until, at + timedelta(days=1)) for key, until in state.done.items()})
     state = replace(state, at=at)
     if shown is None or not (state.awake and board.awake and board.took):
         return state
@@ -277,7 +278,7 @@ def _offers(state: State, now: datetime, sources: Sequence[Source], settings: Ma
     """What the sources have for this moment. The one that has waited longest comes first."""
     offers: list[Held] = []
     # What is over for now counts as seen, even if it never hung there, or a list would offer it again and again.
-    seen = {**dict.fromkeys(state.done, state.at), **state.seen}
+    seen = {**state.seen, **dict.fromkeys(state.done, state.at)}
     for source in sorted(sources, key=lambda source: state.last.get(source.key, datetime.min.replace(tzinfo=UTC))):
         try:
             if held := _offer(state, now, source, settings.get(source.key, Setting()), seen):
@@ -346,7 +347,7 @@ def _ended(state: State, held: Held) -> State:
     if card.level is Level.CLOCK or card.key in state.done:
         return state
     state = replace(state, done={**state.done, card.key: card.fresh_until})
-    if not held.hung:
+    if not held.hung or (SHOWN in card.key and not held.over):  # a look that was cut short is none
         return state
     seen = {key: at for key, at in state.seen.items() if state.at - at < MEMORY} | {card.thing: state.at}
     return replace(state, seen=seen, last=state.last if SHOWN in card.key else {**state.last, card.source: state.at})

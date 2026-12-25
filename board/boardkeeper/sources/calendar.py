@@ -54,7 +54,7 @@ class Today:
         return self._face(now)
 
     def _face(self, now: datetime) -> Cells | None:
-        titles = [event.title for event in self.house.calendars.get(self.calendar, ()) if event.all_day and event.start <= now < event.end]
+        titles = list(dict.fromkeys(event.title for event in _ahead(self.house, self.calendar, now) if event.all_day and event.start <= now))
         return _fitting("Today\n\n", titles, "") if titles else None
 
 
@@ -87,7 +87,7 @@ class Reminder:
 def _ahead(house: House, calendar: str, now: datetime) -> list[Event]:
     """What has not begun yet, or only just, and what belongs to the whole day. The next one first."""
     events = [event for event in house.calendars.get(calendar, ()) if now < (event.end if event.all_day else event.start + STARTED)]
-    return sorted(events, key=lambda event: (event.start, event.title))
+    return sorted(dict.fromkeys(events), key=lambda event: (event.start, event.title))
 
 
 def _starts(titles: list[str], start: datetime, now: datetime) -> Cells:
@@ -105,7 +105,7 @@ def _table(events: list[Event], now: datetime) -> Cells:
     """A line for each day, and under it a line for each event, or two for a long title. What does not fit is counted."""
     times = {event: "" if event.all_day else f"{_clock(event.start.astimezone(now.tzinfo), short=True)} " for event in events[: ROWS - 1]}
     wide = max(map(len, times.values()))
-    if any(len(plain(event.title)) >= COLUMNS - (wide if when else 0) for event, when in times.items()):
+    if any(len(_line(event.title)) >= COLUMNS - (wide if when else 0) for event, when in times.items()):
         wide = 0  # no columns, the words need the room
     rows, day, told = list[str](), None, 0
     for event, when in times.items():
@@ -135,20 +135,25 @@ def _fitting(before: str, titles: list[str], after: str, frame: str = "") -> Cel
 
 def _in_two(left: str, title: str) -> list[str]:
     """A long title goes on in a second line. Only one that is too long for both is cut."""
-    title, room = plain(title) or "Something", COLUMNS - len(left)
-    if len(title) <= room:
-        return [left + title]
+    title, room = _line(title), COLUMNS - len(left)
+    if len(title) <= room or (not left.strip() and " " not in title[: room + 1]):
+        return [left + _short(title, room)]
     end = max(title.rfind(" ", 0, room + 1), 0)
     return [left + title[:end], "  " + _short(title[end:].strip(), COLUMNS - 2)]
 
 
+def _line(title: str) -> str:
+    """What somebody wrote, in one line."""
+    return " ".join(plain(title).split()) or "Something"
+
+
 def _short(title: str, width: int) -> str:
     """Whole words only, and two dots say that there was more."""
-    title = plain(title) or "Something"
+    title = _line(title)
     if len(title) <= width:
         return title
     start = title[: width - 1].rsplit(" ", 1)[0] if " " in title[: width - 1] else title[: width - 2]
-    return start.rstrip(" ,.-&(:;") + ".."
+    return (start.rstrip(" ,.-&(:;") or title[: width - 2]) + ".."
 
 
 def _day(day: date, today: date) -> str:

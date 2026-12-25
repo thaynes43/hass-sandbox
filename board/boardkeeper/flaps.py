@@ -22,6 +22,10 @@ COLOURS = {letter: number for number, letter in enumerate("roygbvwk", 63)}
 _THERE = {*SIGNS.values(), *COLOURS.values()}
 
 
+#: Letters that do not fall apart into one of ours and an accent.
+_LETTERS = str.maketrans({"Ø": "O", "Ł": "L", "Đ": "D", "Ð": "D", "Þ": "TH", "Æ": "AE", "Œ": "OE", "Ħ": "H", "Ŋ": "N"})
+
+
 class DoesNotFit(ValueError):
     """The words are too many for the board. Nothing is cut off in silence."""
 
@@ -38,7 +42,7 @@ def cells(rows: Sequence[Sequence[int]]) -> Cells:
 
 def plain(text: str) -> str:
     """Words from outside with signs that have a flap: É becomes E, and what the board cannot show is left out."""
-    text = unicodedata.normalize("NFKD", _straight(text))
+    text = unicodedata.normalize("NFKD", _straight(text).translate(_LETTERS))
     known = (sign if sign in SIGNS or sign == "\n" else "" if unicodedata.combining(sign) else " " for sign in text)
     return "\n".join(" ".join(line.split()) for line in "".join(known).split("\n"))
 

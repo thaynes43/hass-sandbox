@@ -10,8 +10,8 @@ from boardkeeper.flaps import COLUMNS, Cells, picture
 from boardkeeper.house import House
 
 _SKY = {
-    "CLEAR": "y", "PARTLY CLOUDY": "y", "CLOUDY": "w", "FOGGY": "w", "WINDY": "w", "RAINY": "b", "HEAVY RAIN": "b", "SNOWY": "w",
-    "SNOW AND RAIN": "w", "HAIL": "w", "THUNDERSTORM": "v",
+    "SUNNY": "y", "CLEAR": "y", "PARTLY CLOUDY": "y", "CLOUDY": "w", "FOGGY": "w", "WINDY": "g", "RAINY": "b", "HEAVY RAIN": "b", "SNOWY": "w",
+    "SNOW AND RAIN": "w", "HAIL": "w", "THUNDERSTORM": "v", "SEVERE WEATHER": "r",
 }  # fmt: skip
 
 
