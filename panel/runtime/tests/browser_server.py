@@ -704,6 +704,15 @@ async def main() -> None:
                                 # Home Assistant reports when an image last changed as its state.
                                 key = BOARD_IMAGE
                                 value = "2025-01-01T11:58:42.123456+00:00"
+                            elif args[0] in ("flaps", "blind"):
+                                # What Home Assistant reads back from the board, or that it cannot.
+                                key = BOARD_SHOWN
+                                records.setdefault(key, {"a": {}})
+                                value = "\n".join(["FLAPS".ljust(22), *[" " * 22] * 5]) if args[0] == "flaps" else "unavailable"
+                            elif args[0] in ("trying", "asleep", "written"):
+                                # Whether the board has the frame. The controller says so after each try.
+                                change = {"a": {"current_frame_write": args[0]}}
+                                record["a"].update(change["a"])
                             else:
                                 attr = {
                                     "update": board_frame(updated=True),

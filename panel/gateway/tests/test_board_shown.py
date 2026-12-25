@@ -8,6 +8,7 @@ import pytest
 
 from panel_gateway.board_frame import CELLS
 from panel_gateway.board_shown import SHOWN, board_item, shown_frame
+from panel_gateway.board_status import WAITS
 from panel_gateway.connected import load_policy
 from tests.harness import Harness, async_test, of_type
 from tests.test_board_frame import BOARD, HI_CELLS, OTHER_BOARD, _policy, _published
@@ -56,6 +57,23 @@ async def test_home_shows_the_flaps_and_falls_back_to_the_controllers_frame() ->
 
         assert await seen("unavailable") == HI_CELLS
         assert await seen(TEXT.replace("72", "73")) == FLAPS.replace("72", "73")
+        # Why the controller's frame does not hang there yet is told beside that frame alone, and that it is written always.
+        async def waits(change: dict[str, Any]) -> str | None:
+            h.ha.push_raw_event({"c": {BOARD: change}})
+            await h.clock.advance(0)
+            (diff,) = of_type(client.drain(), "diff")
+            words: str | None = diff["changes"]["board"]["boardStatus"].get("waits")
+            return words
+
+        assert await waits({"+": {"a": {"current_frame_write": "trying"}}}) == ""
+        h.ha.set_state(SHOWN, "unavailable")
+        await h.clock.advance(0)
+        (blind,) = of_type(client.drain(), "diff")
+        assert (blind["changes"]["board"]["boardFrame"], blind["changes"]["board"]["boardStatus"]["waits"]) == (HI_CELLS, WAITS["trying"])
+        h.ha.set_state(SHOWN, TEXT)
+        await h.clock.advance(0)
+        client.drain()
+        assert await waits({"+": {"a": {"current_frame_write": "written"}}}) is None
         h.ha.set_state(BOARD, "error")
         await h.clock.advance(0)
         (away,) = of_type(client.drain(), "diff")

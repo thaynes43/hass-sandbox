@@ -22,7 +22,7 @@
     ? 'Changed on another screen. Open these again.' : opened ? settingsProblem(opened.fields, draft) : '')
 
   function open(auto: BoardAuto | undefined) {
-    ending() // the keys around the settings move
+    ending(1000) // the keys around the settings move
     opened = auto
     draft = auto ? { ...auto.settings } : {}
   }

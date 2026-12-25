@@ -61,20 +61,20 @@ test('an idle Board can report a schedule independently of its frame', () => {
 
 test('Board detail words the zones, orders what is scheduled and has times in milliseconds', () => {
   const summary = {
-    source: 'Calendar clock', sleeping: true, wake: '7:30 AM', expires: 1735800900,
+    source: 'Calendar clock', sleeping: true, wake: '7:30 AM', waits: 'It shows later.', expires: 1735800900,
     sequence: [{ source: 'Weather', zone: 'fallback', at: 1735800120, name: 'private' }],
     scheduled: [{ source: 'AI art', at: 1735800900 }, { source: 'Manual', at: 1735800060 }],
   }
   assert.deepEqual(boardDetail(raw({ boardStatus: summary })), {
-    source: 'Calendar clock', expires: 1735800900000, sleep: 'Sleeping until 7:30 AM',
+    source: 'Calendar clock', expires: 1735800900000, sleep: 'Sleeping until 7:30 AM', waits: 'It shows later.',
     sequence: [{ source: 'Weather', zone: 'Fallback', at: 1735800120000 }],
     scheduled: [{ source: 'Manual', at: 1735800060000, zone: '' }, { source: 'AI art', at: 1735800900000, zone: '' }],
   })
   // A frame waiting for its turn has no time. A board that reports nothing has no lists, which is not the same as empty ones.
   assert.deepEqual(boardDetail(raw({ boardStatus: { sequence: [{ source: 'Manual', zone: 'pending' }], scheduled: [] } })),
-    { source: undefined, expires: 0, sleep: '', sequence: [{ source: 'Manual', zone: 'Pending', at: 0 }], scheduled: [] })
+    { source: undefined, expires: 0, sleep: '', waits: undefined, sequence: [{ source: 'Manual', zone: 'Pending', at: 0 }], scheduled: [] })
   for (const nothing of [undefined, null, raw()]) {
-    assert.deepEqual(boardDetail(nothing), { source: undefined, expires: 0, sleep: '', sequence: undefined, scheduled: undefined })
+    assert.deepEqual(boardDetail(nothing), { source: undefined, expires: 0, sleep: '', waits: undefined, sequence: undefined, scheduled: undefined })
   }
   assert.match(boardTime(60001, 0, false), /1:01 left/)
   assert.match(boardTime(3600000, 0, false), /1:00:00 left/)

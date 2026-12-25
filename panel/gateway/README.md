@@ -547,7 +547,9 @@ suppressed during sleep. So Home also reads `sensor.vestaboard_message`, what HA
 integration reads back from the board every 15 seconds: 6 lines of 22 characters
 that become `boardFrame` when they are exactly one board. This one fixed entity needs
 no binding. It belongs to a Home that binds the publisher, and Home never waits for it:
-while it is missing or unreadable, `boardFrame` is the controller's frame.
+while it is missing or unreadable, `boardFrame` is the controller's frame. Only beside that one
+does `boardStatus` say in `waits` why it does not hang there yet. Beside flaps that were read `waits` is
+empty, and it goes when the board has taken the controller's frame, so a display hears of that too.
 
 **AI and suggestions on the Board** (`board_ideas.py`). The lists are the same for every home, so the
 display asks for them once per session with `ideas`. A drawing belongs to all months or to its season.
@@ -568,7 +570,9 @@ left out with a warning in the log, and the rest of the Board goes on. `over` sa
 automation may not use, and beside one that it may (when it writes next, or that it is off). Nothing goes from AI to the board: the display sends the cells it showed, like any others.
 Without the app's desk (AppDaemon before 1.33.0) `ai` is `{off}` with one sentence. `art`, `art_clear` and
 `message` are what the display asked for until then, and stay for a page that has not loaded anew. `warn` in `board` is
-the one thing to know before sending: the board sleeps, or an older app gives a second frame less time.
+the one thing to know before sending: the board sleeps, or an older app gives a second frame less time. `waits` says why the
+frame that the controller has chosen does not hang on the board yet: it does not answer, or it sleeps. It is empty once the board
+has the frame. An AppDaemon before 1.33.1 does not tell, and then only the sleep is known.
 
 **Live values on the Board** (`board_readings.py`). A message from a control display can
 name readings: `SHED [Shed temperature]`. The list is made from the bindings, so it is what

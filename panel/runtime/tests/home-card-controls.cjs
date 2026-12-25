@@ -93,7 +93,7 @@ async function checkCard(wall, name, group, reply, exercise) {
       beside.push(payload)
       return route.fulfill({ json: { players: [] } })
     }
-    if (payload.body.op === 'ideas') return wall.withholds-- > 0 ? route.fulfill({ status: 429, body: '' }) : route.fulfill({ json: SUGGESTED })
+    if (payload.body.op === 'ideas') return wall.withholds-- > 0 ? route.fulfill({ status: 429, body: '' }) : route.fulfill({ json: wall.suggests ?? SUGGESTED })
     calls.push({ method: request.method(), epoch: request.headers()['x-panel-epoch'], payload })
     const result = await reply(payload.body)
     await route.fulfill(typeof result === 'number' ? { status: result, body: '' } : { json: result })
@@ -456,11 +456,13 @@ async function makers(wall, pass) {
         await compose.getByText(/^AI is (drawing|writing)$/).waitFor()
         await button(studio, ready).tap()
         await note.getByText('Not on the board yet').waitFor()
-        const keys = await places()
+        // The key that leads to it keeps its size, so its line and what stands beside it stay too.
+        const lead = () => note.getByRole('button', { name: name === 'Words' ? /message$/ : /picture$/ }).boundingBox()
+        const keys = await places(), was = await lead()
         assert.equal(keys.length, 2)
         end(answer)
         await note.getByRole('button', { name: news }).waitFor()
-        assert.deepEqual(await places(), keys, name)
+        assert.deepEqual([await places(), await lead()], [keys, was], name)
       }
     }
     await tab('Pictures').tap()
@@ -599,13 +601,489 @@ async function newWords(wall, pass) {
     await id('board-text').fill('SOMETHING ELSE')
     await note.getByText('Not on the board yet').waitFor()
     assert.equal(await note.getByText('It is on the board now.').count(), 0)
-    // The news is told for ten seconds. After that the line says what is so then.
+    // The news is told for twenty seconds, and by then the flaps are read back. After that the line says what is so then.
     await button(compose, 'Send to board').tap()
     await note.getByText('It is on the board now.').waitFor()
-    await pass(12_000)
+    await pass(18_000)
+    assert.equal(await note.getByText('It is on the board now.').count(), 1)
+    await pass(4000)
     assert.equal(await note.getByText('It is on the board now.').count(), 0)
   })
 }
+
+/**
+ * Everything the Board says of what hangs there, while the controller has chosen a frame and the board does not take it. The
+ * house tells that to every display, and each reading tells it too. `chosen` is what the controller has, by whom and why it waits.
+ */
+async function unwritten(wall, pass, send) {
+  const { id, observed, page } = wall
+  const NONE = 'The board does not answer. It is tried again by itself.', LATER = 'It shows when the board wakes, if its time has not ended.'
+  const THERE = 'It is on the board now.', UNSEEN = 'No change seen yet. Check the board before trying again.'
+  const others = 'c'.repeat(3).padEnd(132), clock = { rev: 'a'.repeat(24), source: 'clock', frame: others, manual: false, sleeping: false, waits: '' }
+  let chosen, sends = 0, arrives, held, reads = 0
+  const house = async (...words) => { for (const word of words) await send('board ' + word); await pass(0) }
+  /** The controller chooses what was sent. */
+  const takes = (frame, more) => { chosen = { rev: String(++sends).padStart(24, 'b'), source: 'user', frame, manual: true, sleeping: false, waits: '', ...more } }
+  await house('update')
+  // The house shows this one from here on, so sending it leaves nothing to tell the preview from the board.
+  const { boardFrame: own } = observed.messages('received', 'diff').findLast(({ changes }) => changes.board_status).changes.board_status
+  const item = { item: 'e'.repeat(24), name: 'Synthetic rule', by: 'Guest', rating: 3, note: '', frame: own, words: null, live: null }
+  const auto = { auto: 'clock', name: 'Synthetic clock', about: 'Shows the time.', frame: null, rev: 'c'.repeat(24), on: true, next: null, settings: {}, fields: [] }
+  const reply = body => {
+    if (/^s(end|how)/.test(body.op)) return arrives(body) ?? { requested: true }
+    if (body.op === 'saved') return { saved: true }
+    if (body.op === 'library') return { page: 0, pages: 1, items: [item], filters: [] }
+    const now = { board: chosen, grants: ['send', 'library', 'schedule'], creators: ['Guest'], library: { message: 1, art: 0 }, autos: [auto], ai: desk }
+    if (!held) return now
+    reads++
+    return held.then(() => now)
+  }
+  const note = id('board-note'), compose = id('board-compose'), tab = name => button(id('board-tabs'), name), check = button(note, 'Check again')
+  const says = words => note.getByText(words, { exact: true }).waitFor()
+  /** What the line says from now on until it says the words. Nothing on the way there may be wrong. */
+  const until = async (words, never) => {
+    for (let seconds = 0; seconds < 14 && !await note.getByText(words, { exact: true }).count(); seconds++) {
+      for (const wrong of never) assert.equal(await page.getByText(wrong, { exact: true }).count(), 0, wrong)
+      await pass(1000)
+    }
+    await says(words)
+  }
+  const sendOwn = async () => {
+    await tab('Library').tap()
+    await id('board-library').getByRole('button', { name: item.name }).tap()
+    await button(compose, 'Send to board').tap()
+  }
+
+  // Ours is the one that waits. The words go by themselves once the board has it, and nobody has to tap for that.
+  chosen = clock
+  arrives = ({ frame }) => { takes(frame, { waits: NONE }) }
+  await checkCard(wall, 'board', 'board', reply, async () => {
+    await tab('Library').waitFor()
+    await sendOwn()
+    await house('trying')
+    // A write takes a moment. Only what goes on for longer is a fault.
+    await pass(5000)
+    await says('Sending…')
+    await until(NONE, [THERE, UNSEEN, 'On the board now'])
+    assert.equal(await note.locator('.warn').count(), 1)
+    chosen = { ...chosen, waits: '' }
+    await house('written')
+    await says(THERE)
+    assert.deepEqual([await check.count(), await note.locator('.warn').count()], [0, 0])
+    await pass(22_000)
+    await says('On the board now')
+  })
+
+  // A look on demand tells what is so then, even if the house is slow to report it.
+  chosen = clock
+  await checkCard(wall, 'board', 'board', reply, async () => {
+    await tab('Library').waitFor()
+    await sendOwn()
+    await house('trying')
+    await until(NONE, [THERE])
+    await check.tap()
+    await pass(0)
+    await says(NONE)
+    chosen = { ...chosen, waits: '' }
+    await check.tap()
+    await says(THERE)
+    // Something else is there by then: nothing more is told of the first one.
+    chosen = { ...clock, rev: '9'.repeat(24) }
+    await house('idle', 'update')
+    await tab('Automations').tap()
+    await tab('Library').tap()
+    await pass(0)
+    assert.equal(await page.getByText(THERE).count(), 0)
+  })
+
+  // On another tab, in the small board, in Queue and after a new start of the popup it says the same.
+  chosen = { ...clock, waits: NONE }
+  await checkCard(wall, 'board', 'board', reply, async () => {
+    const small = id('board-live')
+    await says(NONE)
+    await tab('Automations').tap()
+    await small.getByText('Not on the board yet').waitFor()
+    await tab('Queue').tap()
+    await id('board-detail').getByText(NONE).waitFor()
+    for (const name of ['Queue', 'Automations', 'Words', 'Library', 'Pictures']) {
+      await tab(name).tap()
+      await pass(0)
+      assert.equal(await page.getByText('On the board now').count(), 0, name)
+    }
+    chosen = clock
+    await house('written')
+    await says('On the board now')
+    await tab('Automations').tap()
+    await small.getByText('On the board now').waitFor()
+  })
+
+  // Home Assistant reads the flaps back. Then the popup shows those, and they do hang there. What was sent is told as before.
+  chosen = { ...clock, waits: NONE }
+  arrives = ({ frame }) => { takes(frame, { waits: NONE }) }
+  await house('trying', 'flaps')
+  await checkCard(wall, 'board', 'board', reply, async () => {
+    await says('On the board now')
+    await tab('Automations').tap()
+    await id('board-live').getByText('On the board now').waitFor()
+    await id('board-live').getByRole('img', { name: 'FLAPS' }).waitFor()
+    await sendOwn()
+    await until(NONE, [THERE, UNSEEN])
+    await id('board-live').getByText('On the board now').waitFor()
+    chosen = { ...chosen, waits: '' }
+    await house('written')
+    await says(THERE)
+  })
+  await house('blind')
+
+  // An older frame waits and the message was lost, or something else that waits too took its place. Neither is ours to be tried again.
+  for (const [why, meets] of [
+    ['lost', () => 504],
+    ['replaced', ({ frame }) => { takes(frame, { waits: NONE }); setTimeout(() => { chosen = { ...clock, rev: '8'.repeat(24), waits: NONE } }, 0) }],
+  ]) {
+    chosen = { ...clock, waits: NONE }
+    arrives = meets
+    await house('trying')
+    await checkCard(wall, 'board', 'board', reply, async () => {
+      await button(id('board-studio'), 'Synthetic drawing').tap()
+      await button(compose, 'Send to board').tap()
+      await until(UNSEEN, [THERE, NONE])
+      await check.tap()
+      await pass(0)
+      await says(UNSEEN)
+      // It came after all, long after anybody looked for it.
+      takes('b'.repeat(3).padEnd(132))
+      await check.tap()
+      await note.getByText(UNSEEN).waitFor({ state: 'detached' })
+      assert.equal(await note.getByText(NONE).count(), 0, why)
+    })
+  }
+
+  // It falls asleep between the tap and the write. That is no fault, and it is not on the board either.
+  chosen = clock
+  arrives = ({ frame }) => { takes(frame, { waits: NONE }) }
+  await house('written')
+  await checkCard(wall, 'board', 'board', reply, async () => {
+    await tab('Library').waitFor()
+    await sendOwn()
+    await house('trying')
+    for (let seconds = 0; seconds < 3; seconds++) await pass(1000)
+    chosen = { ...chosen, rev: '7'.repeat(24), sleeping: true, waits: LATER }
+    await house('asleep')
+    await until(LATER, [THERE, NONE])
+    assert.equal(await note.locator('.warn').count(), 0)
+    await pass(22_000)
+    assert.deepEqual([await note.getByText(LATER).count(), await page.getByText('On the board now').count()], [1, 0])
+    await house('written')
+  })
+
+  // An automation for 30 seconds is told in the same way.
+  chosen = clock
+  arrives = () => { chosen = { ...clock, rev: '6'.repeat(24), frame: own, waits: NONE } }
+  await checkCard(wall, 'board', 'board', reply, async () => {
+    await tab('Automations').tap()
+    const show = button(id('board-automations'), 'Show Synthetic clock for 30 seconds')
+    await show.tap()
+    await pass(1200)
+    await button(id('board-automations'), 'Replace the board now?').or(show).tap()
+    await until(NONE, ['Synthetic clock is showing for 30 seconds.', UNSEEN])
+    chosen = { ...chosen, waits: '' }
+    await house('trying', 'written')
+    await says('Synthetic clock is showing for 30 seconds.')
+    // It is not said for longer than it is true, even if the same automation goes on showing.
+    await pass(22_000)
+    assert.equal(await note.getByText('Synthetic clock is showing for 30 seconds.').count(), 0)
+  })
+
+  // A reading that nobody answers holds back nothing that somebody taps. When it is answered at last, it tells of the time before.
+  const sent = calls => calls().filter(({ op }) => op === 'send').length
+  /** Readings are answered from the moment on that the returned key is called, each with what was so when it was asked. */
+  const hold = () => { let free; reads = 0; held = new Promise(end => { free = end }); return () => { held = undefined; free() } }
+  const pickWhileReading = async () => {
+    await button(id('board-studio'), 'Synthetic drawing').waitFor()
+    await tab('Words').tap()
+    for (let tries = 0; tries < 40 && !reads; tries++) await page.waitForTimeout(25)
+    assert.equal(reads, 1, 'or this proves nothing')
+    await tab('Pictures').tap()
+    await button(id('board-studio'), 'Synthetic drawing').tap()
+    await button(compose, 'Send to board').tap()
+  }
+  chosen = clock
+  arrives = ({ frame }) => { takes(frame) }
+  await checkCard(wall, 'board', 'board', reply, async calls => {
+    await tab('Library').waitFor()
+    const free = hold()
+    await pickWhileReading()
+    await page.waitForTimeout(300)
+    assert.equal(sent(calls), 1, 'it leaves at once')
+    await pass(6000)
+    await says('Sending…')
+    const now = chosen
+    chosen = clock // the readings after it do not show it yet
+    free()
+    for (let seconds = 0; seconds < 3; seconds++) {
+      await pass(1000)
+      assert.equal(await note.innerText(), 'Sending…', 'an old reading says nothing of what was sent after it')
+    }
+    chosen = now
+    await until(THERE, [UNSEEN, NONE])
+    assert.equal(sent(calls), 1)
+  })
+
+  // Whoever closes the popup right after the tap has sent it all the same.
+  let left = 0
+  chosen = clock
+  arrives = ({ frame }) => { left++; takes(frame) }
+  let free
+  await checkCard(wall, 'board', 'board', reply, async () => {
+    await tab('Library').waitFor()
+    free = hold()
+    await pickWhileReading()
+  })
+  await pass(3000)
+  free()
+  await pass(3000)
+  assert.equal(left, 1, 'it is sent once, though the popup is closed')
+
+  // A clear no of the gateway stays one, and nothing is sent again by itself. Mostly another display was quicker, so the board changes just then.
+  const BUSY = 'Busy. Try again.'
+  let ours
+  chosen = clock
+  arrives = ({ frame }) => { ours = frame; return 429 }
+  await checkCard(wall, 'board', 'board', reply, async calls => {
+    await button(id('board-studio'), 'Synthetic drawing').tap()
+    await button(compose, 'Send to board').tap()
+    await until(BUSY, [THERE, UNSEEN])
+    takes('d'.repeat(3).padEnd(132))
+    await house('idle', 'update')
+    await pass(14_000)
+    await says(BUSY)
+    assert.equal(sent(calls), 1)
+    // Somebody else has put the same there, later or at the same moment. Then there is nothing to try again.
+    takes(ours)
+    await house('idle', 'update')
+    await note.getByText(BUSY).waitFor({ state: 'detached' })
+    chosen = clock
+    await house('idle', 'update')
+    await pass(1000)
+    arrives = ({ frame }) => { takes(frame); return 429 }
+    await button(compose, 'Send to board').tap()
+    await note.getByText('Sending…').waitFor({ state: 'detached' })
+    assert.deepEqual([await note.getByText(BUSY).count(), sent(calls)], [0, 2])
+  })
+}
+
+/**
+ * A child taps twice, and the second tap comes later than the panel's own time for a double tap. Whatever the first one has
+ * put under the finger takes none in its first second. This is the Board for that, with so many ideas for AI that one lies
+ * wherever a key of the library was. `pass` moves the clock of the page on, with a report from the house. Between two taps there is none.
+ */
+async function tappedAgain(wall, pass, count, exercise) {
+  const { id, page } = wall, path = 'M4 4h9v9z'
+  const item = (letter, name, words) => ({ item: letter.repeat(24), name, by: 'Guest', rating: 3, note: '', live: null,
+    frame: words ? name.toUpperCase().padEnd(132) : 'e'.repeat(3).padEnd(132), words: words ? { text: name, border: '' } : null })
+  const list = 'abcdef01'.slice(0, count).split('')
+  const items = { message: list.map((letter, at) => item(letter, 'Synthetic rule ' + at, true)), art: list.map((letter, at) => item(letter, 'Synthetic art ' + at)) }
+  const auto = { auto: 'clock', name: 'Synthetic clock', about: 'Shows the time.', frame: null, rev: 'c'.repeat(24), on: true, next: null, settings: {}, fields: [] }
+  wall.suggests = { ...SUGGESTED, ideas: { ...SUGGESTED.ideas, message: Array.from({ length: 24 }, (_, at) => ['Synthetic idea ' + at, path]) } }
+  await checkCard(wall, 'board', 'board', body => body.op === 'library' ? { page: 0, pages: 1, items: items[body.category], filters: [] } : body.op === 'saved' ? { saved: true }
+    : body.op !== 'read' ? { requested: true } : { board: { rev: 'a'.repeat(24), source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false },
+      grants: ['send', 'library', 'schedule'], creators: ['Guest'], library: { message: count, art: count }, autos: [auto], ai: desk }, calls => {
+    const studio = id('board-studio'), tab = name => button(id('board-tabs'), name)
+    return exercise({
+      studio, tab, compose: id('board-compose'), words: id('board-text'), undo: button(studio, 'Undo'),
+      /** What was asked for, once a request of the last tap would be here. */
+      async sent() { await pass(0); return calls().map(body => body.op).filter(op => !/^(read|library|saved)$/.test(op)) },
+      /** What a finger finds there: the name of a key, and what it is part of. */
+      under: place => page.evaluate(([x, y]) => {
+        const key = document.elementFromPoint(x, y)?.closest('button')
+        return [key?.innerText.replace(/\s+/g, ' ').trim(), key?.parentElement.classList[0]]
+      }, place),
+      /** Taps a key and says where, so the next finger finds the same place. */
+      async first(key, [across, down] = [0.5, 0.5]) {
+        const { x, y, width, height } = await key.boundingBox(), place = [x + width * across, y + height * down]
+        await page.touchscreen.tap(...place)
+        return place
+      },
+      // In real time: the browser takes some quick taps for double taps of its own and gives no click for them.
+      async again(place, after = 700) {
+        await page.waitForFunction(after => performance.now() >= window.__tapped + after, after)
+        await page.touchscreen.tap(...place)
+      },
+      async choose(name) {
+        await tab('Library').tap()
+        await studio.getByRole('group', { name: 'Library', exact: true }).getByRole('button', { name: /art/.test(name) ? 'Artwork' : 'Messages' }).tap()
+        return id('board-library').getByRole('button', { name })
+      },
+    })
+  })
+  wall.suggests = undefined
+}
+
+/** The question of a key, the keys of an item, and the item that comes up where another one was moved away. */
+const secondTaps = (wall, pass) => tappedAgain(wall, pass, 8, async ({ studio, tab, words, sent, under, first, again, choose }) => {
+  const { id, page } = wall, chosen = button(studio, 'Edit')
+  // One draft that is there twice is one step, so no "Undo" does nothing.
+  const seen = []
+  await tab('Words').tap()
+  await words.fill('Own words')
+  for (const key of ['Synthetic words', 'Undo', 'Synthetic words', 'Undo', 'Undo', 'Undo', 'Undo']) {
+    await button(studio, key).tap()
+    seen.push(await words.inputValue())
+  }
+  assert.deepEqual(seen, Array.from({ length: 7 }, (_, at) => at % 2 ? 'Own words' : 'READY WORDS'))
+
+  // The question is another key than the one that asked it, also when it comes up in its place.
+  for (const [width, height, name, key, question, op] of [
+    [1920, 1080, 'Library', 'Delete Synthetic rule 1', 'Delete for good?', 'delete'],
+    [1920, 1080, 'Automations', 'Show Synthetic clock for 30 seconds', 'Replace the board now?', 'show'],
+    [1280, 720, 'Automations', 'Show Synthetic clock for 30 seconds', 'Replace the board now?', 'show'],
+    [1280, 720, 'Automations', 'Turn off Synthetic clock', 'Turn off and remove?', 'toggle'],
+  ]) {
+    await page.setViewportSize({ width, height })
+    if (name === 'Library') await (await choose('Synthetic rule 1')).tap()
+    else await tab(name).tap()
+    await pass(1000)
+    const before = await sent(), place = await first(button(studio, key)), answer = button(studio, question)
+    await answer.waitFor()
+    assert.equal((await under(place))[0], question, 'or this proves nothing')
+    await again(place)
+    const closed = await answer.getAttribute('aria-disabled', { timeout: 500 }).catch(() => 'gone')
+    assert.deepEqual([await sent(), closed], [before, 'true'], `${question} takes no answer from a finger that did not read it, and looks closed for as long`)
+    await page.clock.runFor(300)
+    await answer.and(page.locator(':not([aria-disabled])')).tap()
+    await page.waitForFunction(() => !document.querySelector('[data-testid=board-studio] .fail'))
+    assert.deepEqual(await sent(), [...before, op], question)
+    await id('board-note').getByText(/^(Deleting|Showing|Turning off)…$/).waitFor()
+    for (let seconds = 0; seconds < 20 && await id('board-note').getByText('…').count(); seconds++) await pass(500)
+  }
+
+  // Whoever taps on and on never answers it, however long. A tap after a pause does.
+  for (const [width, height, name, key, question, op, every] of [
+    [1920, 1080, 'Library', 'Delete Synthetic rule 1', 'Delete for good?', 'delete', 150],
+    [1920, 1080, 'Library', 'Delete Synthetic rule 1', 'Delete for good?', 'delete', 300],
+    [1280, 720, 'Automations', 'Show Synthetic clock for 30 seconds', 'Replace the board now?', 'show', 300],
+  ]) {
+    await page.setViewportSize({ width, height })
+    if (name === 'Library') await (await choose('Synthetic rule 1')).tap()
+    else await tab(name).tap()
+    await pass(1000)
+    const before = await sent(), place = await first(button(studio, key)), answer = button(studio, question)
+    await answer.waitFor()
+    assert.equal((await under(place))[0], question, 'or this proves nothing')
+    // By the clock: the browser gives no click for some of these taps, and each counts from its press.
+    const tap = after => page.waitForTimeout(after).then(() => page.touchscreen.tap(...place))
+    for (const end = Date.now() + 3000; Date.now() < end;) await tap(every)
+    const closed = await answer.getAttribute('aria-disabled', { timeout: 500 }).catch(() => 'gone')
+    assert.deepEqual([await sent(), closed], [before, 'true'], `${question} tapped every ${every} ms`)
+    await tap(1200)
+    assert.deepEqual(await sent(), [...before, op])
+    for (let seconds = 0; seconds < 20 && await id('board-note').getByText('…').count(); seconds++) await pass(500)
+  }
+
+  // The keys of an item come up over the lower ones.
+  const before = await sent(), place = await first(await choose('Synthetic rule 5'), [0.5, 0.3])
+  await chosen.waitFor()
+  assert.equal((await under(place))[1], 'chosen', 'or this proves nothing')
+  await again(place)
+  assert.deepEqual([await sent(), await chosen.count(), await studio.locator('.fail').count()], [before, 1, 0], 'the second tap on an item does nothing to it')
+
+  // What was moved is gone from there, and the item that comes up in its place is not chosen by the same finger.
+  await (await choose('Synthetic rule 1')).tap()
+  await pass(1000)
+  const moved = await first(button(studio, 'Move to Artwork'))
+  for (let steps = 0; steps < 40 && await chosen.count(); steps++) await pass(100)
+  assert.equal((await under(moved))[1], 'items', 'or this proves nothing')
+  await page.touchscreen.tap(...moved)
+  await sent()
+  assert.equal(await chosen.count(), 0, 'the second tap on Move chooses no other item')
+  await again(moved, 1100)
+  await chosen.waitFor()
+  assert.deepEqual(await sent(), [...before, 'move'])
+})
+
+/**
+ * "Edit" goes to another tab. Whatever lies there would replace the item, or cost something, and "Undo" had somebody's own draft.
+ * With one item its keys stand high, over the most keys of the other tab.
+ */
+const ownDrafts = (wall, pass) => tappedAgain(wall, pass, 1, async ({ studio, tab, compose, words, undo, sent, first, again, choose }) => {
+  const { id, page } = wall, canvas = id('board-draw')
+  const painted = () => canvas.locator('[data-testid=board-frame] > span').evaluateAll(cells => cells.map(cell => cell.dataset.color ?? ' ').join(''))
+  const kinds = {
+    words: ['Words', 'Synthetic rule 0', () => words.inputValue(), async at => { await words.fill('Own words ' + at) }],
+    painting: ['Paint', 'Synthetic art 0', painted, async at => {
+      await button(studio, 'Red').tap()
+      await canvas.tap({ position: { x: 12 + 30 * (at % 12), y: at < 12 ? 12 : 150 } })
+    }],
+  }
+  const met = new Set()
+  let drafts = 0
+  for (const [width, height] of [[1920, 1080], [1280, 720]]) {
+    await page.setViewportSize({ width, height })
+    for (const [kind, [to, item, draft, make]] of Object.entries(kinds)) for (const name of ['Edit', 'Edit a copy']) {
+      let at = [0.5, 0.5]
+      for (const after of [0, 450, 700]) {
+        await tab(to).tap()
+        await make(drafts++)
+        const own = await draft(), key = button(studio, name)
+        await (await choose(item)).tap()
+        await key.waitFor()
+        await pass(1000)
+        const box = await key.boundingBox(), place = await first(key, at), before = await sent()
+        await (kind === 'words' ? words : canvas).waitFor()
+        const opened = await draft()
+        assert.notEqual(opened, own)
+        // Once with one tap: where does another key come up, best of all "Clear"?
+        if (!after) {
+          const keys = await page.evaluate(({ x, y, width, height }) => [0.1, 0.3, 0.5, 0.7, 0.9].flatMap(down => [0.3, 0.5, 0.7].flatMap(across => {
+            const key = document.elementFromPoint(x + width * across, y + height * down)?.closest('button:enabled')
+            return key ? [[key.innerText.trim() || key.ariaLabel, [across, down]]] : []
+          })), box)
+          const [lies, where] = keys.find(([name]) => name === 'Clear') ?? keys[0] ?? []
+          if (where) met.add(lies.replace(/ \d+$/, '')), at = where
+        } else await again(place, after)
+        const said = [width, kind, name, after].join(' ')
+        assert.deepEqual([await sent(), await draft()], [before, opened], said)
+        // Any other key works at once.
+        await undo.tap()
+        assert.equal(await draft(), own, said)
+      }
+    }
+  }
+  assert.ok(met.has('Synthetic idea') && met.has('Clear'), 'or this proves nothing: ' + [...met])
+
+  // The name that was typed under "Save…" comes back with its words.
+  await tab('Words').tap()
+  await words.fill('Own words with a name')
+  const naming = compose.getByLabel('Name in the library')
+  await button(compose, 'Save…').tap()
+  await naming.fill('Synthetic name')
+  await (await choose('Synthetic rule 0')).tap()
+  await button(studio, 'Edit a copy').tap()
+  await words.waitFor()
+  await undo.tap()
+  assert.deepEqual([await words.inputValue(), await naming.inputValue()], ['Own words with a name', 'Synthetic name'])
+  await naming.fill('')
+  await button(compose, 'Save…').tap()
+
+  // What is tapped on purpose takes them away no more than that: each "Undo" goes one step further back, and round to the first again.
+  await tab('Words').tap()
+  await words.fill('Own words')
+  await (await choose('Synthetic rule 0')).tap()
+  await button(studio, 'Edit').tap()
+  await button(studio, 'Synthetic idea 0').tap()
+  await id('board-note').getByText('AI is writing').waitFor()
+  await button(studio, 'Synthetic words').tap()
+  await tab('Paint').tap()
+  for (const x of [8, 60]) await canvas.tap({ position: { x, y: 100 } })
+  await tab('Words').tap()
+  const back = []
+  while (back.length < 9 && back.at(-1) !== 'Own words') {
+    await undo.tap()
+    back.push(await words.inputValue())
+  }
+  assert.deepEqual(back.slice(-2), ['Synthetic rule 0', 'Own words'])
+  await compose.getByText('Changes “').waitFor({ state: 'detached' })
+})
 
 /** A tap on the list that is shown already never empties it: it goes back to the first page, and the filter stays. */
 async function shelves(wall) {
@@ -2209,5 +2687,5 @@ const homeScenes = {
   health: (wall, spectator, send) => health(wall, send),
 }
 
-module.exports = { checkCard, chime, flickCloses, flickKeeps, homeScenes, makers, musicRoot, newWords, single, speaker, swipeUp }
+module.exports = { checkCard, chime, flickCloses, flickKeeps, homeScenes, makers, musicRoot, newWords, ownDrafts, secondTaps, single, speaker, swipeUp, unwritten }
 if (require.main === module) throw new Error('This file checks nothing by itself. Run: node panel/runtime/tests/connected-controls.cjs home')

@@ -56,3 +56,7 @@ def overlay_board(model: dict[str, Any], item: str | None, optional: Mapping[str
     row = model.get(item) if item is not None else None
     if row is not None and row["state"] == "ok" and SHOWN in optional and (frame := shown_frame(optional[SHOWN][0])) is not None:
         row["boardFrame"] = frame
+        # These flaps do hang there, whatever the controller has chosen since. Emptied and not left out: it goes with the
+        # write, and so a display hears of that.
+        if "waits" in (status := row.get("boardStatus", {})):
+            row["boardStatus"] = {**status, "waits": ""}
