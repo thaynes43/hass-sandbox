@@ -7,7 +7,8 @@ from datetime import date, datetime, time, timedelta
 import pytest
 
 from boardkeeper.card import Card, Level
-from boardkeeper.house import Event, House, Menu, SchoolDay, Weather
+from boardkeeper.core import State
+from boardkeeper.house import Event, House, Menu, SchoolDay, Unread, Weather
 from boardkeeper.sources.birthday import Birthday
 from boardkeeper.sources.calendar import Today
 from boardkeeper.sources.clock import Clock
@@ -21,10 +22,10 @@ from tests.test_flaps import rows
 DAYS = timedelta(days=1)
 MIDNIGHT = MORNING.replace(hour=0)
 #: A Monday, 25 minutes before it is time to leave.
-NOW = datetime(2026, 1, 5, 7, 40, tzinfo=MORNING.tzinfo)
+NOW = datetime(2026, 1, 5, 7, 5, tzinfo=MORNING.tzinfo)
 EVENING = NOW.replace(hour=19, minute=0)
 TODAY, OPEN, OFF = NOW.date(), SchoolDay(True), SchoolDay(False, "No School")
-LEAVE = "MONDAY......LEAVE.8:05"
+LEAVE = "MONDAY......LEAVE.7:30"
 SOCCER = Event("Soccer", NOW.replace(hour=16, minute=0), NOW.replace(hour=17))
 BOOK = Event("Library book", MIDNIGHT, MIDNIGHT + DAYS, True)
 PIANO = Event("Piano", NOW.replace(hour=15, minute=0) + DAYS, NOW.replace(hour=16) + DAYS)
@@ -42,7 +43,7 @@ def school(*days: SchoolDay | None, events: tuple[Event, ...] = (), weather: Wea
            ours: dict[date, Menu] | None = None, other: dict[date, Menu] | None = None) -> School:  # fmt: skip
     """The days from today on, None for one that the calendar of the school does not know. *ours* is the menu of the school with the lunch."""
     known = {TODAY + away * DAYS: day for away, day in enumerate(days) if day}
-    return School(House(weather, {"family": events}, known, {"ours": ours or {}, "other": other or {}}), "family", time(8, 5), {"Lunch": "ours"}, early)
+    return School(House(weather, {"family": events}, known, {"ours": ours or {}, "other": other or {}}), "family", time(7, 30), {"Lunch": "ours"}, early)
 
 
 def said(card: Card | None) -> list[str]:
@@ -58,14 +59,14 @@ def test_a_school_day_at_a_glance() -> None:
     house = school(OPEN, events=(SOCCER, BOOK, PIANO), weather=Weather("Clear", 50, 60, 40, 50, 3, NOW, "Rainy"), ours=menu("Star Puffs, Leaves", "Moss Box"))
     card = house.offer(NOW, {})
     assert said(card) == [LEAVE, "g.LUNCH.....STAR.PUFFS", "o.WEAR.....RAIN.JACKET", "b.........LIBRARY.BOOK", "y.4PM...........SOCCER"]
-    assert card and card.level is Level.ITS_TIME and card.fresh_until == NOW.replace(hour=8, minute=5)
+    assert card and card.level is Level.ITS_TIME and card.fresh_until == NOW.replace(hour=7, minute=30)
 
 
 def test_it_is_gone_when_it_is_time_to_leave() -> None:
-    day = Day([Clock(), school(OPEN)])
-    assert day.run(34.75) == "clock"
+    day = Day([Clock(), school(OPEN)], state=State(MORNING - timedelta(minutes=30)))
+    assert day.run(29.75) == "clock"
     assert day.run(0.25) != "clock" and day.run(29.75) != "clock"
-    assert day.now.time() == time(8, 4, 45)
+    assert day.now.time() == time(7, 29, 45)
     assert day.run(0.25) == "clock"
 
 
@@ -85,7 +86,7 @@ def test_a_book_fair_of_three_days_is_named_on_each_of_them() -> None:
 
 def test_a_school_day_is_one_without_lunch_weather_and_events_too() -> None:
     card = school(OPEN).offer(NOW, {})
-    assert told(card) == ["MONDAY      LEAVE 8:05", "HAVE A GOOD DAY!"] and card and "GOOD" in rows(card.cells)[3]
+    assert told(card) == ["MONDAY      LEAVE 7:30", "HAVE A GOOD DAY!"] and card and "GOOD" in rows(card.cells)[3]
     assert school(OPEN, OPEN).offer(EVENING, {}) is None  # there is nothing to say about tomorrow
 
 
@@ -206,14 +207,14 @@ def test_an_early_release_is_said_clearly_and_without_a_time_that_nobody_knows()
     "Early Release", "early release.", "Early Release Day", "Early Dismissal!", "Half day", "Early Release- Star Day", "Early Release: Moon party", "Early Release (Star Day)",
     "Early\nRelease - Star Day"])
 def test_an_early_release_may_have_a_reason(note: str) -> None:
-    assert told(school(SchoolDay(True, note)).offer(NOW, {}))[:2] == ["MONDAY      LEAVE 8:05", "EARLY RELEASE"]
+    assert told(school(SchoolDay(True, note)).offer(NOW, {}))[:2] == ["MONDAY      LEAVE 7:30", "EARLY RELEASE"]
 
 
 def test_when_school_ends_is_said_if_somebody_has_set_it() -> None:
-    assert told(school(SchoolDay(True, "Early Release - Star Day"), early=time(12, 30)).offer(NOW, {}))[:2] == ["MONDAY      LEAVE 8:05", "OUT EARLY AT 12:30"]
+    assert told(school(SchoolDay(True, "Early Release - Star Day"), early=time(12, 30)).offer(NOW, {}))[:2] == ["MONDAY      LEAVE 7:30", "OUT EARLY AT 12:30"]
     assert "OUT" not in "".join(told(school(OPEN, early=time(12, 30)).offer(NOW, {})))
     for early in (None, time(12, 30)):
-        assert told(school(SchoolDay(True, "Early Release - 11:30"), early=early).offer(NOW, {}))[:2] == ["MONDAY      LEAVE 8:05", "EARLY RELEASE - 11:30"]
+        assert told(school(SchoolDay(True, "Early Release - 11:30"), early=early).offer(NOW, {}))[:2] == ["MONDAY      LEAVE 7:30", "EARLY RELEASE - 11:30"]
 
 
 @pytest.mark.parametrize("note, words", [("2 hour delay", "2 HOUR DELAY"), ("School starts early", "SCHOOL STARTS EARLY"), ("Star Day, wear blue", "STAR DAY, WEAR BLUE"), ("Star picture day", "STAR PICTURE DAY"),
@@ -294,8 +295,21 @@ def test_only_what_comes_before_school_is_over(today: str, sky: str, wet: tuple[
 
 def test_nothing_that_is_less_important_covers_the_school_card_before_it_is_time_to_leave() -> None:
     source = school(OPEN, events=(all_day("Robo’s 7th birthday"), all_day("Book fair")), weather=Weather("Clear", 50, 60, 40, 50, 3, NOW, "Rainy"))
-    house = source.house
+    source.leave, house = time(8, 10), source.house
     day = Day([Clock(), WeatherSource(house), Birthday(house, "family", "Family"), Today(house, "family", "Family"), Quote(), Riddle(), source])
-    day.run(64.75)
-    assert day.went_up[-1][0] == 35 and str(day.shown).startswith("school")
-    assert [str(key).split()[0] for minute, key, _ in day.went_up if minute < 35] == ["birthday", "weather", "birthday"]
+    day.run(69.75)
+    assert day.went_up[-1][0] == 40 and str(day.shown).startswith("school")
+    assert [str(key).split()[0] for minute, key, _ in day.went_up if minute < 40] == ["birthday", "weather", "birthday"]
+
+
+@pytest.mark.parametrize("unread, day, error", [
+    ("school", OPEN, True), ("family", OPEN, True), ("menus", OPEN, False), ("weather", OPEN, False), ("menus", SchoolDay(False, "Star Day"), True)])
+def test_what_nobody_has_read_yet_is_unknown_and_not_over(unread: str, day: SchoolDay, error: bool) -> None:
+    """After a new start: when to leave needs the calendars, and that there is no school needs the kitchen too. Without the rest it says less."""
+    source = school(day)
+    source.house.unread = frozenset({unread})
+    if error:
+        with pytest.raises(Unread):
+            source.offer(NOW, {})
+    else:
+        assert "LEAVE 7:30" in told(source.offer(NOW, {}))[0]

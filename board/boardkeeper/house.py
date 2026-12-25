@@ -67,6 +67,10 @@ class Menu:
     notice: str = ""
 
 
+class Unread(Exception):
+    """Nobody has read it since the start, so nobody knows whether a card about it is still true."""
+
+
 @dataclass
 class House:
     """Nothing is known at first, and every source must live with that."""
@@ -77,6 +81,13 @@ class House:
     school: Mapping[date, SchoolDay] = field(default_factory=dict)
     #: The menus of the schools of this house, under the name of each.
     menus: Mapping[str, Mapping[date, Menu]] = field(default_factory=dict)
+    #: What somebody will read and has not read yet: "weather", "school", "menus" and the names of the calendars.
+    unread: frozenset[str] = frozenset()
+
+    def needs(self, *names: str) -> None:
+        """An error if one of these was not read yet. After a new start a card about it then waits, and is not over for good."""
+        if missing := self.unread.intersection(names):
+            raise Unread(", ".join(sorted(missing)))
 
     def forget(self, now: datetime) -> None:
         """Before every step: weather of two hours ago is no weather. A source does not judge it, because it is also asked about later."""

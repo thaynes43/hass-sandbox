@@ -1,0 +1,54 @@
+# What a board needs to know of its house. All names are made up.
+# The token of Home Assistant and the one for the API come from the environment, never from here.
+
+zone = "America/New_York"
+quiet = [22:00:00, 06:00:00]        # the board sleeps
+fun = ["riddle", "drawings", "messages"]   # what a surprise may come from
+
+[home_assistant]
+address = "http://home-assistant:8123"
+weather = "weather.home"            # one with a forecast for each hour can say "rain from 2PM"
+school = "sensor.school_days"       # the days of the school: dates, closures, notes
+menus = "sensor.school_menus"
+# schools = ["Hillside", "Lakeside"]  # all schools of the house, if there are more than those with a lunch below
+old = "sensor.old_board"            # what another program shows, to lay both side by side
+old_library = "sensor.old_board_settings"
+
+[calendars.family]
+entity = "calendar.family"
+name = "Family"
+gives = ["agenda", "today", "reminder", "birthday", "sleeps"]
+
+[calendars.chores]
+entity = "calendar.chores"
+name = "Chores"
+gives = ["agenda", "reminder"]
+
+[school]
+calendar = "family"
+leave = 07:30:00
+lunch = { "Lunch" = "Hillside" }    # the word on the board, and the name of the school in the menus
+# early = 12:30:00                  # when school ends on a day with an early release
+
+# How often and how long, for each source: on, minutes, rest (minutes between two), hours.
+[settings."agenda family"]
+rest = 180
+hours = [09:00:00, 21:00:00]
+
+[settings."agenda chores"]
+rest = 360
+hours = [09:00:00, 17:00:00]
+
+[settings.drawings]
+rest = 120
+
+[settings.messages]
+rest = 120
+
+[settings.riddle]
+rest = 180
+hours = [15:30:00, 20:00:00]
+
+[settings."sleeps family"]
+rest = 180
+hours = [12:00:00, 20:00:00]

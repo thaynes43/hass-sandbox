@@ -8,11 +8,12 @@ from zoneinfo import ZoneInfo
 
 from boardkeeper.card import Card, Level, Setting, Source
 from boardkeeper.core import State, send, surprise
-from boardkeeper.flaps import Cells, picture, words
+from boardkeeper.flaps import Cells, words
 from boardkeeper.house import Event, House, Menu, SchoolDay, Weather
 from boardkeeper.sources.birthday import Birthday
 from boardkeeper.sources.calendar import Agenda, Reminder, Today
 from boardkeeper.sources.clock import Clock
+from boardkeeper.sources.drawings import Drawings
 from boardkeeper.sources.quote import Quote
 from boardkeeper.sources.riddle import Riddle
 from boardkeeper.sources.school import School
@@ -21,51 +22,8 @@ from boardkeeper.sources.sleeps import Sleeps
 from boardkeeper.sources.weather import Weather as WeatherSource
 
 ZONE = ZoneInfo("America/New_York")
-SLEEP = (time(1), time(6, 45))
+SLEEP = (time(22), time(6))
 
-_RAINBOW = picture([
-    "bbbbbbrrrrrrrrrrbbbbbb",
-    "bbbbrroooooooooorrbbbb",
-    "bbbroooyyyyyyyyooorbbb",
-    "bbrooyyyggggggyyyoorbb",
-    "bwwwoyyggbbbbggyyowwwb",
-    "wwwwwyggbbbbbbggywwwww",
-])  # fmt: skip
-_HEART = picture([
-    ".....rrrr....rrrr.....",
-    "...rrrrrrrrrrrrrrrr...",
-    "...rrrrrrrrrrrrrrrr...",
-    ".....rrrrrrrrrrrr.....",
-    "........rrrrrr........",
-    "..........rr..........",
-])  # fmt: skip
-_BOAT = picture([
-    "bbbbbbbbbbwbbbbbbbyybb",
-    "bbbbbbbbbbwwbbbbbbyybb",
-    "bbbbbbbbbbwwwwbbbbbbbb",
-    "bbbbbbbbbbwwwwwwbbbbbb",
-    "bbbbbbrrrrrrrrrrrrbbbb",
-    "vvvvvvvrrrrrrrrrrvvvvv",
-])  # fmt: skip
-_FISH = picture([
-    "bbbbbbbbbbbbbbbbbbbbbb",
-    "bbbbbboooooooobbbboobb",
-    "bbbbowoooooooooobooobb",
-    "bbbboooooyyoooooooobbb",
-    "bbbbboooooooooobbooobb",
-    "ggbbbbbooooobbbbbgoobb",
-])  # fmt: skip
-_MOON = picture([
-    ".....yyyy.......w.....",
-    "...yyyy...............",
-    "..yyyy.....w.......w..",
-    "..yyyy................",
-    "...yyyy.........w.....",
-    ".....yyyy.............",
-])  # fmt: skip
-
-
-_PICTURES = {"Rainbow": _RAINBOW, "Heart": _HEART, "Sailing boat": _BOAT, "Fish": _FISH, "Moon": _MOON}
 _MESSAGES = {
     "Be kind": words("Be kind"), "You are my sunshine": words("You are\nmy sunshine", "y"), "Have a great day": words("Have a\ngreat day!", "g"),
     "Somebody loves you": words("Somebody\nloves you", "v"),
@@ -113,7 +71,7 @@ def sources(house: House) -> list[Source]:
         Reminder(house, "family", "Family"),
         Agenda(house, "chores", "Chores"),
         Reminder(house, "chores", "Chores"),
-        Shelf("pictures", "Pictures", lambda: _things(_PICTURES)),
+        Drawings(),
         Shelf("messages", "Messages", lambda: _things(_MESSAGES)),
         Riddle(),
         School(house, "family", time(8), {"Lunch": "ours"}),
@@ -124,14 +82,14 @@ def sources(house: House) -> list[Source]:
 SETTINGS = {
     "agenda family": Setting(rest=timedelta(hours=3), hours=(time(9), time(21))),
     "agenda chores": Setting(rest=timedelta(hours=6), hours=(time(9), time(17))),
-    "pictures": Setting(rest=timedelta(hours=2)),
+    "drawings": Setting(rest=timedelta(hours=2)),
     "messages": Setting(rest=timedelta(hours=2)),
     "sleeps family": Setting(rest=timedelta(hours=3), hours=(time(12), time(20))),
     "riddle": Setting(rest=timedelta(hours=3), hours=(time(15, 30), time(20))),
 }
 
 #: What a surprise may come from.
-FUN = ("riddle", "pictures", "messages")
+FUN = ("riddle", "drawings", "messages")
 
 #: What a person does, and at what time.
 Act = tuple[datetime, str, Callable[[State], State]]

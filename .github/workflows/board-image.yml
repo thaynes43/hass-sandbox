@@ -1,0 +1,69 @@
+name: Board Image
+
+# Builds the image of boardkeeper and tries it without a network. Only main publishes it. Nothing here starts it anywhere.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "board/**"
+      - ".github/workflows/board-image.yml"
+  push:
+    branches: [main]
+    paths:
+      - "board/**"
+      - ".github/workflows/board-image.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: board-image-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  try:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - &build
+        name: Build
+        env:
+          DOCKER_BUILDKIT: "1"
+        run: |
+          docker build --pull \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -f board/docker/Dockerfile -t boardkeeper board
+      - &try
+        name: Try it
+        run: board/docker/smoke.sh boardkeeper
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *build
+      - *try
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish what was tried, and say its digest
+        run: |
+          set -euo pipefail
+          version=$(sed -nE 's/^version = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' board/pyproject.toml)
+          target="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/boardkeeper:${version:?}-${GITHUB_SHA}"
+          docker tag boardkeeper "$target"
+          digest=$(bash panel/docker/push.sh "$target")
+          echo "$target@$digest" | tee -a "$GITHUB_STEP_SUMMARY"

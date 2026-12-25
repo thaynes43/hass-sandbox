@@ -88,6 +88,7 @@ class Reminder:
 
 def _ahead(house: House, calendar: str, now: datetime) -> list[Event]:
     """What has not begun yet, or only just, and what belongs to the whole day. The next one first."""
+    house.needs(calendar)
     events = [event for event in house.calendars.get(calendar, ()) if now < (event.end if event.all_day else event.start + STARTED)]
     return sorted(dict.fromkeys(events), key=lambda event: (event.start, event.title))
 

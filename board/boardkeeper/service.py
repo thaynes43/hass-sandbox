@@ -1,0 +1,118 @@
+"""The program as it runs: it keeps the board, reads the house, and answers the panel. Each of these goes on if another one fails.
+
+It writes down what it wants to hang there. It has no way to tell a real board.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import datetime
+from logging import getLogger
+from threading import Event, Thread
+from time import monotonic
+
+from boardkeeper import old_board
+from boardkeeper.api import Api, serve
+from boardkeeper.errors import named
+from boardkeeper.home_assistant import HomeAssistant
+from boardkeeper.house import House
+from boardkeeper.keeper import Keeper
+from boardkeeper.plan import Plan
+from boardkeeper.store import Store
+
+#: In seconds: between two steps, two looks at the house, and two at what the other program shows and has saved.
+STEP, HOUSE, OLD, LIBRARY = 5.0, 300.0, 30.0, 3600.0
+#: So long the first step waits for the first look at the house.
+FIRST = 30.0
+#: After a power cut everything starts at once, and the house needs some minutes. For so long after the start, what gave no answer is asked
+#: again soon.
+EARLY, SOON = 900.0, 10.0
+#: If no step was taken for so long, something is wrong and the program should be started again.
+STUCK = 120.0
+#: If somebody who reads has waited for so long, the board says so and goes on with what it knows.
+SLOW, SILENT = 120.0, "no answer for a while"
+
+_log = getLogger(__name__)
+
+
+class Service:
+    def __init__(self, plan: Plan, path: str, home_token: str, clock: Callable[[], datetime] | None = None, reader: HomeAssistant | None = None) -> None:
+        self.plan, self.store = plan, Store(path)
+        self.clock = clock or (lambda: datetime.now(plan.zone))
+        self.reader = reader or plan.reader(home_token)
+        self.house = House(unread=self.reader.reads())
+        self.keeper = Keeper(self.store, self.house, plan.sources(self.house, self.store), plan.settings, plan.quiet, self.clock, plan.fun)
+        self.stop, self._looked = Event(), Event()
+        self._started = self._stepped = monotonic()
+        self._began: dict[str, float] = {}
+
+    # What goes on, each for itself.
+
+    def step(self) -> None:
+        for who, began in list(self._began.items()):
+            if monotonic() - began > SLOW:
+                self.keeper.fault(who, SILENT)
+        self.keeper.tick()
+        self._stepped = monotonic()
+
+    def read_house(self) -> None:
+        """What gives no answer keeps what was known. Too old weather is thrown away by the house itself."""
+        missing = dict(what.split(": ", 1) for what in self.reader.read(self.house, self.clock()))
+        for name in {*missing, *(who.removeprefix("read ") for who in self.keeper.broken() if who.startswith("read "))}:
+            self.keeper.fault(f"read {name}", missing.get(name, ""))
+
+    def _look(self) -> bool:
+        """No if there is something that nobody has read since the start."""
+        try:
+            self.read_house()
+        finally:
+            self._looked.set()
+        return not self.house.unread
+
+    def read_old(self) -> None:
+        old_board.look(self.reader.about(self.plan.old), self.store, self.clock())
+
+    def read_library(self) -> None:
+        old_board.library(self.reader.about(self.plan.old_library), self.store, self.clock())
+
+    def alive(self) -> bool:
+        return monotonic() - self._stepped < STUCK
+
+    def run(self, token: str, port: int) -> None:
+        """Until somebody sets `stop`."""
+        tasks: list[tuple[str, Callable[[], bool | None], float]] = [("house", self._look, HOUSE)]
+        tasks += [("old", self.read_old, OLD)] if self.plan.old else []
+        tasks += [("library", self.read_library, LIBRARY)] if self.plan.old_library else []
+        server = serve(Api(self.keeper), token, port, self.alive)
+        workers = [Thread(target=self._again, args=task, daemon=True) for task in tasks] + [Thread(target=server.serve_forever, daemon=True)]
+        for worker in workers:
+            worker.start()
+        _log.info("The board is kept. Nothing is written to a real one.")
+        try:
+            # First the house, because until then nobody knows whether what hung there before the start is still true.
+            until = monotonic() + FIRST
+            while not (self._looked.is_set() or self.stop.is_set()) and monotonic() < until:
+                self._looked.wait(0.1)
+            self._again("step", self.step, STEP)
+        finally:
+            self._try("save", self.keeper.save)
+            server.shutdown()
+            server.server_close()
+            self.store.close()
+
+    def _again(self, who: str, does: Callable[[], bool | None], seconds: float) -> None:
+        while not self.stop.is_set():
+            soon = not self._try(who, does) and monotonic() - self._started < EARLY
+            self.stop.wait(min(seconds, SOON) if soon else seconds)
+
+    def _try(self, who: str, does: Callable[[], bool | None]) -> bool:
+        """No if it failed, or says so itself."""
+        self._began[who], well = monotonic(), False
+        try:
+            well = does() is not False
+            fault = ""
+        except Exception as error:  # noqa: BLE001 - the others go on, and this one tries it again
+            fault = named(error)
+        del self._began[who]
+        self.keeper.fault(who, fault)
+        return well
