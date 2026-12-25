@@ -229,6 +229,7 @@ class CalendarSummaryApp(hass.Hass, VestaboardAutomation):
     """
 
     automation_type = "calendar_summary"
+    renews_itself = True
     display_name = "Calendar Summary"
     display_description = "Displays upcoming events from a calendar on your board."
     default_ttl_s = None
@@ -665,11 +666,6 @@ class CalendarSummaryApp(hass.Hass, VestaboardAutomation):
         if not self._current_events:
             return
 
-        # Stop rotating if we're no longer displayed
-        if not self.is_displayed():
-            self.log("No longer displayed — stopping rotation", level="INFO")
-            return
-
         total_slots = len(self._current_events) + (1 if self._current_overflow > 0 else 0)
         self._current_event_index = (self._current_event_index + 1) % total_slots
         self._rotations_done = getattr(self, "_rotations_done", 0) + 1
@@ -743,7 +739,7 @@ class CalendarSummaryApp(hass.Hass, VestaboardAutomation):
             seconds_until = int((start_dt - now).total_seconds()) if start_dt else event.get("seconds_until", 0)
             event_time = _format_event_time(start_dt)
             countdown = _format_countdown(seconds_until)
-            display_name = self._get_display_name(event)
+            display_name = self._get_display_name(event, asleep=await self._board_sleeps())
             grid = _build_event_grid(display_name, event_time, countdown)
             event_label = event["summary"]
 
@@ -832,11 +828,6 @@ class CalendarSummaryApp(hass.Hass, VestaboardAutomation):
         if self._current_overflow > 0 and self._current_event_index >= len(self._current_events):
             return
 
-        # Stop countdown updates if we're no longer displayed
-        if not self.is_displayed():
-            self.log("No longer displayed — stopping countdown updates", level="INFO")
-            return
-
         event = self._current_events[self._current_event_index]
         start_dt = _parse_dt(event.get("start_time_str", ""))
         if start_dt is None:
@@ -858,7 +849,7 @@ class CalendarSummaryApp(hass.Hass, VestaboardAutomation):
             return
         self._last_countdown_text = countdown
 
-        display_name = self._get_display_name(event)
+        display_name = self._get_display_name(event, asleep=await self._board_sleeps())
         grid = _build_event_grid(display_name, event_time, countdown)
 
         self.log(
@@ -900,7 +891,11 @@ class CalendarSummaryApp(hass.Hass, VestaboardAutomation):
         "Return ONLY the summary text, nothing else."
     )
 
-    def _get_display_name(self, event: dict) -> str:
+    async def _board_sleeps(self) -> bool:
+        state = self.get_state("sensor.vestaboard_controller_status", attribute="sleeping")
+        return (await state if hasattr(state, "__await__") else state) is True
+
+    def _get_display_name(self, event: dict, asleep: bool = False) -> str:
         """Get a board-friendly display name for an event.
 
         If an AI provider is configured and the event name is longer than
@@ -918,8 +913,8 @@ class CalendarSummaryApp(hass.Hass, VestaboardAutomation):
         if raw_name in self._summary_cache:
             return self._summary_cache[raw_name]
 
-        # No AI provider — use raw name
-        if self._ai_provider is None:
+        # No AI provider, or nobody would see what it is paid for — use raw name
+        if self._ai_provider is None or asleep:
             return raw_name
 
         # Build input with title + description if available

@@ -58,6 +58,9 @@ class BoardFrame:
         own_time: If True, its time starts anew when it takes the place of a
             frame of the same source.  An automation that updates its frame
             leaves this off, so it cannot hold the board forever.
+        renews: If True, this is the newest state of one lasting thing (the
+            time, the weather, a countdown), not a new item.  Whatever of the
+            same source still waits or was interrupted gets its cells.
     """
 
     frame_id: str
@@ -74,6 +77,7 @@ class BoardFrame:
     refresh_interval_minutes: Optional[int] = field(default=None)
     remaining_ttl_s: Optional[float] = field(default=None)
     own_time: bool = field(default=False)
+    renews: bool = field(default=False)
 
 
 @dataclass
@@ -191,6 +195,12 @@ class FrameQueue:
         # Step 1: Prune expired frames everywhere
         dropped += self._prune_expired(now)
 
+        # What was interrupted must not come back with an old time or countdown.
+        if frame.renews:
+            for old in self._fallback + self._pending:
+                if old.source == frame.source:
+                    old.characters, old.created_at, old.max_age_s = frame.characters, frame.created_at, frame.max_age_s
+
         # Step 2: Decide whether to display now or queue
         # Same-source frames always replace the displayed frame (e.g. clock updates)
         same_source = (
@@ -263,6 +273,10 @@ class FrameQueue:
                 dropped_frames=dropped,
                 reason=reason,
             )
+
+        # It is up to date where it is, and comes back from there with the rest of its time.
+        if frame.renews and any(f.source == frame.source for f in self._fallback):
+            return FrameQueueAction(display_frame=None, dropped_frames=dropped, reason="renewed the interrupted frame")
 
         # Step 3: Queue behind active TTL (FIFO, same-source dedup)
         existing_idx = next(
@@ -441,6 +455,11 @@ class FrameQueue:
             pending=list(self._pending),  # FIFO order (index 0 = next up)
             fallback_stack=list(self._fallback),  # FIFO order (index 0 = next up)
         )
+
+    def stand_still(self, seconds: float, now: float) -> None:
+        """The board slept for *seconds*. Nobody saw the shown frame, so they are not taken off its time."""
+        if self._displayed is not None and self._displayed.displayed_at is not None:
+            self._displayed.displayed_at = min(now, self._displayed.displayed_at + seconds)
 
     def clear(self) -> FrameQueueAction:
         """Empty the queue entirely, returning all dropped frames."""

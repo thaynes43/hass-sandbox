@@ -70,6 +70,7 @@ class CalendarClockApp(hass.Hass, VestaboardAutomation):
     """Automation that renders a calendar + clock frame every minute."""
 
     automation_type = "calendar_clock"
+    renews_itself = True
     display_name = "Calendar Clock"
     display_description = "Shows the current time and date on your board."
     default_ttl_s = None

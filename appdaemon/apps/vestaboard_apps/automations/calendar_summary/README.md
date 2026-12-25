@@ -71,7 +71,7 @@ Each displayed event shows a dynamic countdown that updates at varying intervals
 
 The first update when > 30 min out is aligned so `remaining_minutes % 15 == 0`, giving clean values like "90 MIN" → "75 MIN". This means the first wait may be longer than 15 minutes.
 
-Countdown updates re-push the frame with the same source, so the controller replaces the displayed frame without requiring a TTL override.
+Countdown updates re-push the frame with the same source, so the controller replaces the displayed frame without requiring a TTL override. If another frame has displaced it, the update goes into the displaced frame, which then comes back with the right countdown.
 
 ### Frame layout (6×22 grid)
 
@@ -146,7 +146,7 @@ None. The controller provisions all shared entities.
 | `ha_url_env` | Yes | — | Env var name holding the HA base URL (needed for calendar REST API) |
 | `ha_token_env` | Yes | — | Env var name holding the HA long-lived access token |
 | `check_interval_s` | No | `300` | How often (seconds) to poll the calendar entity regardless of state changes |
-| `ai_provider_conf` | No | — | AI provider capability bundle for summarizing long calendar event names. If omitted, event names are used as-is. |
+| `ai_provider_conf` | No | — | AI provider capability bundle for summarizing long calendar event names. If omitted, event names are used as-is, and also while the board sleeps, so that no request is paid for then. |
 
 ### UI-editable config (stored in controller's `automation_config_path`)
 
