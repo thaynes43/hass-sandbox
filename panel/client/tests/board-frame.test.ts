@@ -265,8 +265,8 @@ test('the board is 22 by 6 separate flaps that fill their space in its real shap
   const fit = /^min\(100cqw \/ ([\d.]+), 100cqh \/ ([\d.]+)\)$/.exec(flap['--flap'])
   assert.ok(Math.abs(Number(fit?.[1]) - COLUMNS * columns) < 0.05)
   assert.ok(Math.abs(Number(fit?.[2]) - ROWS * rows) < 0.05)
-  // The editors size the board from the height they have, by the same shape.
-  const studio = Number(/100cqh \* ([\d.]+)\)/.exec(read('../src/views/BoardStudio.svelte'))?.[1])
+  // The popup sizes the board from the height it has, by the same shape, less the room for its frame and mark.
+  const studio = Number(/100cqh \* ([\d.]+) - 56px\)/.exec(read('../src/views/BoardDetail.svelte'))?.[1])
   assert.ok(Math.abs(studio - Number(fit?.[1]) / Number(fit?.[2])) < 0.001)
 
   // The colours of the physical flaps, as the board's own integration draws them.

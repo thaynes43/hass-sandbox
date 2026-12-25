@@ -382,7 +382,7 @@ async function tapsInPhotos(wall) {
 async function tapsOnBoard(wall) {
   const rev = 'a'.repeat(24), sent = []
   await checkCard(wall, 'board', 'board', ({ op }) => (op === 'read' || sent.push(op), {
-    board: { rev, source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false }, library: null, creators: ['Guest'], art: null, grants: ['schedule'],
+    board: { rev, source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false }, library: null, creators: ['Guest'], ai: { off: 'Synthetic: no AI here.' }, grants: ['schedule'],
     autos: ['Weather', 'Art library', 'Rotation', 'Lunch', 'Quotes', 'Birthdays'].map(name => ({
       auto: name.toLowerCase().replace(' ', '-'), name, about: 'Made-up words.', frame: 'TEST'.padEnd(132), rev, on: sent.length % 2 === 0, next: 0,
       settings: { time_list: ['07:30', '12:00', '18:45'], ttl_minutes: 15 },
@@ -449,10 +449,13 @@ async function tapsOnRings(wall, send) {
   }
   const stops = id('group-timers').locator('[data-op="stop"]')
   await stops.nth(2).waitFor()
-  await twice(wall, stops.first(), { between: nextRow(wall, stops, 2) })
-  assert.deepEqual([stopped, await stops.count()], [[1], 2], 'Stop twice stops one of three timers without a name')
+  // Nobody silences the next timer without having seen it: that takes a tap after a pause.
+  for (const [left, burst] of [[2, { taps: 6, gap: 300 }], [1, { taps: 4, gap: 150 }]]) {
+    await quick(wall, stops.first(), { ...burst, between: nextRow(wall, stops, left) })
+    assert.deepEqual([stopped, await stops.count()], [[1, 2, 3].slice(0, 3 - left), left], `Stop stops one of three timers without a name: ${JSON.stringify(burst)}`)
+  }
   await page.unroute(pattern, answer)
-  for (const slot of [2, 3]) await send('week silence ' + slot)
+  await send('week silence 3')
 }
 
 /** Two checks wait for their repair, and each row has a "Cancel". */

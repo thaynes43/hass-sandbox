@@ -12,6 +12,7 @@ This module is the orchestration layer.  Business logic lives in:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from datetime import datetime  # noqa: F401 — tests patch this at this module path
@@ -25,6 +26,7 @@ sys.path.append(str(Path(__file__).resolve().parents[3]))  # adds appdaemon/
 import hassapi as hass
 
 from providers.secrets import resolve_arg_secret
+from providers.vestaboard.character_encoding import blank_grid, decode_grid
 from providers.vestaboard.vestaboard_client import VestaboardClient
 
 from vestaboard_apps._shared.frame_queue import FrameQueue
@@ -55,6 +57,7 @@ class VestaboardControllerApp(hass.Hass):
 
     SENSOR_ENTITY = "sensor.vestaboard_controller_status"
     RELAY_SCRIPT_ID = "vestaboard_controller_relay"
+    CLEARED = "clear_board"
     COMMAND_EVENT = "vestaboard_controller_command"
 
     # ------------------------------------------------------------------
@@ -124,6 +127,9 @@ class VestaboardControllerApp(hass.Hass):
         self._external_board_frame: Optional[list[list[int]]] = None
         self._last_template_refresh: Optional[float] = None
         self._was_sleeping: bool = False
+        self._board_lock = asyncio.Lock()
+        self._writers = 0  # with those that wait: the lock itself looks free while it goes from one to the next
+        self._told: tuple = ()  # what the sensor last said about the writes
 
         self.log(
             f"VestaboardControllerApp initializing — ip={self._vb_ip!r} "
@@ -457,8 +463,32 @@ class VestaboardControllerApp(hass.Hass):
                             level="DEBUG",
                         )
 
+        await self._write_again(now, sleeping)
+
         if sleep_changed:
             self._publish_status()
+
+    async def _write_again(self, now: float, sleeping: bool) -> None:
+        """Write what should hang there now once more, when the board did not take it the last time."""
+        if sleeping:
+            # Waking up writes the displayed frame. That the board was cleared has to be kept until then.
+            if self._board_io.waits_for != self.CLEARED:
+                self._board_io.stop_retry()
+            return
+        # A write that still waits for the board says by itself how it ended.
+        if self._writers or not self._board_io.retry_due(now):
+            return
+        displayed = self._queue._displayed
+        if displayed is None:
+            if self._board_io.waits_for == self.CLEARED:
+                await self._write_to_board(blank_grid(), source=self.CLEARED)
+            else:
+                self._board_io.stop_retry()  # its time is over
+            return
+        # The values of now, not those of the write that failed.
+        await self._fill_live_values(displayed)
+        if self._queue._displayed is displayed and not self._writers:
+            await self._write_to_board(displayed.characters, source=displayed.source)
 
     async def _fill_live_values(self, frame: BoardFrame) -> bool:
         """Fill in the current values of a live frame. Returns whether its cells changed.
@@ -501,8 +531,7 @@ class VestaboardControllerApp(hass.Hass):
 
     async def _write_to_board(self, characters: list[list[int]], source: str = "unknown") -> None:
         """Write a frame to the physical Vestaboard."""
-        if self._board_io.is_sleeping():
-            self.log("Board write suppressed — sleep window active", level="DEBUG")
+        if self._suppressed(source):
             return
         if not self._vb_ip or not self._vb_api_key:
             self.log(
@@ -510,23 +539,66 @@ class VestaboardControllerApp(hass.Hass):
                 level="WARNING",
             )
             return
+        # One after the other: a slow write must not put an older frame over a newer one.
+        waited, self._writers = self._writers > 0, self._writers + 1
         try:
-            async with VestaboardClient(
-                ip=self._vb_ip, api_key=self._vb_api_key
-            ) as client:
-                ok = await client.write_frame(characters)
-            self._board_io.last_write_ok = ok
+            await self._write_in_turn(characters, source, waited)
+        finally:
+            self._writers -= 1
+        # Not with every try, only when something else is so.
+        if self._writes() != self._told:
+            self._publish_status()
+
+    async def _write_in_turn(self, characters: list[list[int]], source: str, waited: bool) -> None:
+        async with self._board_lock:
+            # Much can have changed since this write was asked for. It brings what should hang there now, and the
+            # others that waited with it have nothing left to do.
+            if self._suppressed(source):
+                return
+            displayed = self._queue._displayed
+            if displayed:
+                characters, source = displayed.characters, displayed.source
+            elif source != self.CLEARED:
+                return
+            written = displayed.frame_id if displayed else self.CLEARED
+            if waited and self._board_io.settled(written, characters):
+                return
+            self._board_io.begin(written)
+            try:
+                async with VestaboardClient(
+                    ip=self._vb_ip, api_key=self._vb_api_key
+                ) as client:
+                    ok = await client.write_frame(characters)
+                    reason = client.last_error
+            except Exception as exc:
+                ok, reason = False, repr(exc)
             if ok:
-                from providers.vestaboard.character_encoding import decode_grid
+                outage = self._board_io.write_worked(characters, time.time())
                 self.log(
-                    f"Board write successful (source={source!r}):\n{decode_grid(characters)}",
+                    f"Board write successful (source={source!r}){outage}:\n{decode_grid(characters)}",
                     level="INFO",
                 )
             else:
-                self.log(f"Board write returned non-2xx response (source={source!r})", level="WARNING")
-        except Exception as exc:
-            self._board_io.last_write_ok = False
-            self.log(f"Board write failed (source={source!r}): {exc!r}", level="ERROR")
+                first = self._board_io.write_failed(time.time())
+                # One line for an outage, and one when it is over.
+                self.log(
+                    f"Board write failed (source={source!r}): {reason}"
+                    ". What should hang there is tried again until it does.",
+                    level="WARNING" if first else "DEBUG",
+                )
+
+    def _suppressed(self, source: str) -> bool:
+        """Whether the board sleeps. Waking up writes the displayed frame, and clears a board that was cleared."""
+        if not self._board_io.is_sleeping():
+            return False
+        self.log("Board write suppressed — sleep window active", level="DEBUG")
+        if source == self.CLEARED and self._queue._displayed is None:
+            self._board_io.wait_for(self.CLEARED, time.time())
+        return True
+
+    def _writes(self) -> tuple:
+        displayed = self._queue._displayed
+        return self._board_io.last_write_ok, self._board_io.write_state(displayed.characters) if displayed else None
 
     async def _read_board_state(self) -> None:
         """Read the current frame from the physical Vestaboard and cache it."""
@@ -583,6 +655,7 @@ class VestaboardControllerApp(hass.Hass):
         """Publish current queue state to the status sensor entity."""
         now = time.time()
         state = self._queue.get_state(now)
+        self._told = self._writes()
 
         sensor_state, attributes = StatusPublisher.build_attributes(
             queue_state=state,

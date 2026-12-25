@@ -31,7 +31,8 @@ keys that somebody presses quickly on purpose: only those get both taps. In list
 the tap, ringing timers and waiting repairs, the next row may not take the second one, and a film's
 "Dismiss" may not answer its own question. A child taps three, four or six times: on the dock, on
 "Close", on keys that ask first and on "Cancel" of such a question only the first tap counts,
-and then a slow one. After a double tap that
+and then a slow one. Of three ringing timers such taps on "Stop" stop one: nobody silences the
+next one unseen. After a double tap that
 opens or closes something, the very next tap on another key has to count (`double-tap.cjs`).
 Then it taps the arrows of the countdowns, the calendar and the films on Home again and again at
 one place, 500 and 200 ms apart. Each stays under the finger. A tap on the rim of a card opens
@@ -97,7 +98,10 @@ The test leaves live Home card actions disabled, except in the part `cards`. Sep
 runtime tests cover the gateway policy. That part has the actions on, and a second
 speaker. In the kitchen's room the wall moves a track and lets the speakers play together,
 one command each, while the spectator sees the track run and has nothing to hold. Then the display whose tracker reports the wall's address sounds
-a ring by itself, and stops doing so when the tracker names another address.
+a ring by itself, and stops doing so when the tracker names another address. Beside it two displays on a clock that is
+moved on ask AI for the Board. One gets pictures: another one, a failure, the ten seconds its reason stays, a saved idea, and
+the keys that close when today's count is used up. The other gets words after Edit, saves them as new, and sees when a
+sent draft is no longer the one on the board. The replies are made up.
 All command gestures, including deliberate denied probes, wait at least 550 ms
 after that display's last observed outbound command. The real gateway limits
 remain active. The fan reports six speed steps: Home selects 16%, End selects 100%.

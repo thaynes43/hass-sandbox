@@ -1,10 +1,13 @@
 <script lang="ts">
+  import Icon from '../shell/Icon.svelte'
   import { devicePress } from './device-press.ts'
 
   // One write button. It acts on what was shown when it was pressed. With `confirm`, the first
   // tap only changes the label, and the change lapses after a few seconds or on leaving it.
-  let { act, confirm, disabled, main, label, text }: {
+  let { act, confirm, disabled, main, label, text, path }: {
     act: () => void; confirm?: string; disabled?: boolean; main?: boolean; label?: string; text: string
+    /** An outline in front of the words. */
+    path?: string
   } = $props()
   let armed = $state.raw(false)
   const { press, move, cancel, keyPress, invoke } = devicePress()
@@ -40,4 +43,4 @@
   aria-label={armed ? confirm : label}
   onpointerdown={event => press(event, action())} onpointermove={move} onpointercancel={cancel}
   onkeydown={event => keyPress(event, action())} onblur={event => { cancel(event); armed = false }}
-  onclick={event => invoke(event, action())}>{armed ? confirm : text}</button>
+  onclick={event => invoke(event, action())}>{#if path}<Icon {path} />{/if}{armed ? confirm : text}</button>
