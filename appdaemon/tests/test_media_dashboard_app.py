@@ -1501,7 +1501,7 @@ class TestComposeInTheaters:
             ShowtimeCache(date=_today_iso(), films={"playing movie": [_entry(0)]}),
         )
 
-        app._compose_in_theaters()
+        app._compose_in_theaters(app._read_showtime_cache())
 
         assert [i.id for i in app._categories["in_theaters"]] == ["tmdb-1"]
         assert app._tmdb_in_theaters_pool[0].has_showtimes is True
@@ -1523,7 +1523,7 @@ class TestComposeInTheaters:
             ),
         )
 
-        app._compose_in_theaters()
+        app._compose_in_theaters(app._read_showtime_cache())
 
         assert sorted(i.id for i in app._categories["in_theaters"]) == [
             "tmdb-1",
@@ -1540,7 +1540,7 @@ class TestComposeInTheaters:
             ShowtimeCache(date=_today_iso(), films={"now playing movie": [_entry(0)]}),
         )
 
-        app._compose_in_theaters()
+        app._compose_in_theaters(app._read_showtime_cache())
 
         assert [i.id for i in app._categories["in_theaters"]] == ["tmdb-1"]
 
@@ -1557,7 +1557,7 @@ class TestComposeInTheaters:
             ),
         )
 
-        app._compose_in_theaters()
+        app._compose_in_theaters(app._read_showtime_cache())
 
         assert [i.id for i in app._categories["in_theaters"]] == ["tmdb-1"]
         assert all(not i.has_showtimes for i in app._tmdb_in_theaters_pool)
@@ -1572,7 +1572,7 @@ class TestComposeInTheaters:
         )
         app.log.reset_mock()  # drop the init-time MDbList warning
 
-        app._compose_in_theaters()
+        app._compose_in_theaters(app._read_showtime_cache())
 
         warnings = [
             c[0][0]
@@ -1612,7 +1612,7 @@ class TestComposeInTheaters:
             ]
         )
 
-        app._compose_in_theaters()
+        app._compose_in_theaters(app._read_showtime_cache())
 
         assert [i.id for i in app._categories["in_theaters"]] == ["tmdb-1"]
         assert all(not i.has_showtimes for i in app._tmdb_in_theaters_pool)
@@ -1630,7 +1630,7 @@ class TestComposeInTheaters:
             ShowtimeCache(date=_date_iso(-3), films={"now playing movie": [_entry(0)]}),
         )
 
-        app._compose_in_theaters()
+        app._compose_in_theaters(app._read_showtime_cache())
 
         assert app._tmdb_in_theaters_pool[0].has_showtimes is False
         assert [i.id for i in app._categories["in_theaters"]] == ["tmdb-1"]
@@ -1705,7 +1705,7 @@ class TestComposeInTheaters:
         app._write_showtime_cache(
             ShowtimeCache(date=_today_iso(), films={"playing movie": [_entry(0)]})
         )
-        app._compose_in_theaters()  # loads the good cache into memory
+        app._compose_in_theaters(app._read_showtime_cache())  # loads the good cache into memory
         app._serpapi.fetch_showtimes = AsyncMock(
             return_value=ShowtimeCache(date=_today_iso(), films={})
         )
@@ -1753,7 +1753,7 @@ class TestComposeInTheaters:
             ShowtimeCache(date=_today_iso(), films={"playing movie": [_entry(0)]}),
         )
 
-        app._compose_in_theaters()
+        app._compose_in_theaters(app._read_showtime_cache())
         app._publish_sensor()
 
         assert app.set_state.call_args[1]["attributes"]["in_theaters_source"] == (
@@ -1765,7 +1765,7 @@ class TestComposeInTheaters:
             [_make_item("tmdb-1", "Playing Movie", release_type="in_theaters")]
         )
 
-        app._compose_in_theaters()
+        app._compose_in_theaters(app._read_showtime_cache())
         app._publish_sensor()
 
         assert app.set_state.call_args[1]["attributes"]["in_theaters_source"] == (
@@ -1778,7 +1778,7 @@ class TestComposeInTheaters:
             ShowtimeCache(date=_today_iso(), films={"absoliutus blogis": [_entry(0)]}),
         )
 
-        app._compose_in_theaters()
+        app._compose_in_theaters(app._read_showtime_cache())
         app._publish_sensor()
 
         assert app.set_state.call_args[1]["attributes"]["in_theaters_source"] == (
@@ -1834,7 +1834,7 @@ class TestComposeInTheaters:
             ShowtimeCache(date=_today_iso(), films={"playing movie": [_entry(0)]}),
         )
 
-        app._compose_in_theaters()
+        app._compose_in_theaters(app._read_showtime_cache())
         app._publish_sensor()
 
         attrs = app.set_state.call_args[1]["attributes"]
@@ -1845,7 +1845,7 @@ class TestComposeInTheaters:
             [_make_item("tmdb-1", "Playing Movie", release_type="in_theaters")]
         )
 
-        app._compose_in_theaters()
+        app._compose_in_theaters(app._read_showtime_cache())
         app._publish_sensor()
 
         attrs = app.set_state.call_args[1]["attributes"]
@@ -1863,7 +1863,7 @@ class TestComposeInTheaters:
             },
         )
 
-        app._compose_in_theaters()
+        app._compose_in_theaters(app._read_showtime_cache())
 
         messages = [c[0][0] for c in app.log.call_args_list if c[0]]
         assert any(
@@ -1879,7 +1879,7 @@ class TestComposeInTheaters:
             [_make_item("tmdb-1", "Now Playing Movie", release_type="in_theaters")]
         )
 
-        app._compose_in_theaters()
+        app._compose_in_theaters(app._read_showtime_cache())
 
         messages = [c[0][0] for c in app.log.call_args_list if c[0]]
         assert any(
@@ -1941,6 +1941,7 @@ class TestShare:
         app = self._app(tmp_path)
         _run(app._refresh_all())
         shown = [item.id for item in app._categories["plex_movies"]]
+        app._showtime_cache = None  # as after a restart
         app.set_state.reset_mock()
         app._files._time_limit_s = 0.05
 
@@ -1962,3 +1963,24 @@ class TestShare:
         _run(app._refresh_all())
         assert app._fetch_status["tautulli"] == app._fetch_status["tmdb"] == "ok"
         assert app.set_state.called
+
+    def test_a_read_that_comes_back_late_does_not_undo_what_came_after_it(self, tmp_path, share):
+        app = self._app(tmp_path)
+        app._write_showtime_cache(ShowtimeCache(date=_date_iso(-1), films={}))
+        app._files._time_limit_s = 0.05
+
+        async def scenario() -> None:
+            share.stops("showtime-cache")
+            await app._refresh_tmdb()
+            await app._refresh_showtimes(force=True)
+            share.answers()
+            while app._files.stuck:
+                await asyncio.sleep(0.005)
+            assert app._read_showtime_cache().date == _date_iso(-1), "the write was given up"
+            await app._refresh_tmdb()
+            await app._refresh_showtimes()
+
+        _run(scenario())
+        assert app._serpapi.fetch_showtimes.await_count == 1, "today's searches are paid for"
+        assert app._showtime_cache.date == _today_iso()
+        assert [item.has_showtimes for item in app._categories["in_theaters"]] == [True]

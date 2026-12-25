@@ -295,7 +295,7 @@ State: selected item ID (e.g., `tmdb-11111`), or `none` when nothing is selected
 | `in_theaters` | On TMDb's US now-playing list |
 | `trending` | Only trending this week — streaming hits and months-old releases live here too |
 
-The app keeps that pool in memory (`_tmdb_in_theaters_pool`) and `_compose_in_theaters(cache=None)` builds the published row from it against the showtime cache. Both the TMDb refresh and the showtime refresh (its cached-skip path *and* its fetched path) call it, so a TMDb refresh can no longer drop the `has_showtimes` flags the showtime refresh set. The showtime refresh passes the cache it just fetched or read; only the TMDb refresh re-reads the file, so a failed cache write (logged and swallowed) cannot make the row fall back to a stale or missing file.
+The app keeps that pool in memory (`_tmdb_in_theaters_pool`) and `_compose_in_theaters(cache)` builds the published row from it against the showtime cache. Both the TMDb refresh and the showtime refresh (its cached-skip path *and* its fetched path) call it, so a TMDb refresh can no longer drop the `has_showtimes` flags the showtime refresh set. The showtime refresh passes the cache it just fetched. Otherwise both take the cache in memory, and read the file only when there is none yet (after a restart). So a failed cache write (logged and swallowed) cannot make the row fall back to a stale or missing file.
 
 Two tiers:
 
@@ -328,7 +328,7 @@ It is deliberately not a substring test, and the compact form is never used for 
 
 ## Showtime Caching
 
-Showtimes are batch-fetched daily and cached to `{media_fs_root}/{showtime_cache_subdir}/showtime-cache.json`. The app also keeps the cache it last composed against in memory (`_showtime_cache`), and `get_detail` serves from that — no API call *and* no disk read on user interaction, and the popup can never disagree with the row it was opened from. SerpApi is queried once per calendar day (one search per configured theater), and the on-disk cache date is the guard, so restarts and card refreshes do not spend quota.
+Showtimes are batch-fetched daily and cached to `{media_fs_root}/{showtime_cache_subdir}/showtime-cache.json`. The app also keeps the cache it last composed against in memory (`_showtime_cache`), and `get_detail` serves from that — no API call *and* no disk read on user interaction, and the popup can never disagree with the row it was opened from. SerpApi is queried once per calendar day (one search per configured theater), and the date of the cache, in memory or else on disk, is the guard, so restarts and card refreshes do not spend quota.
 
 ### Locale
 
