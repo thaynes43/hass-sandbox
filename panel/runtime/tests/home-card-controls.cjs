@@ -1380,26 +1380,113 @@ async function chime(wall, spectator, send) {
   await id('timer3-tile-stop').waitFor({ state: 'detached' })
 }
 
-async function notices(wall) {
-  const { id } = wall
-  const notice = { text: 'Recycling day', token: 'd'.repeat(32), dismissible: true }
-  let paused = false
-  await checkCard(wall, 'notice', 'notifications', body => {
+/**
+ * The question sends nothing, so it holds no display. It stays with its notice while the displays turn, and however the
+ * sheet is closed under it, they go on turning. The answer names the notice as Home's own button does.
+ */
+async function notices(wall, spectator, send, { room }) {
+  const { id, page } = wall
+  let paused = false, status = 409, gone
+  const reply = async body => {
     if (body.op === 'pause') paused = body.paused
-    if (body.op === 'dismiss') return 409
-    return { paused, notice }
-  }, async calls => {
-    const hold = { op: 'pause', paused: true }
-    const release = { op: 'pause', paused: false }
-    await id('notice-dismiss').tap()
-    await id('notice-confirm').getByText(notice.text).waitFor()
-    assert.deepEqual(calls(), [read, read, hold])
-    await single(id('notice-keep'))
+    if (body.op === 'clear' && status) return status
+    if (body.op === 'clear') await gone?.()
+    return { paused, notice: { text: 'Recycling day', token: 'd'.repeat(32), dismissible: true } }
+  }
+  const clear = { op: 'clear', text: 'Recycling day', createdAt: null }
+  const question = id('notice-confirm').getByText('Recycling day')
+  const shown = id('notice-detail').locator('[aria-hidden=false]').getByTestId('notice-text')
+  const following = () => id('notice-detail').locator('article').getAttribute('data-view')
+  const note = words => id('notice-action-note').filter({ hasText: words }).waitFor()
+  const ask = async () => {
     await single(id('notice-dismiss'))
-    await id('notice-dismiss-confirm').tap()
-    await id('notice-action-note').filter({ hasText: 'The display changed first, so nothing was sent.' }).waitFor()
-    assert.deepEqual(calls(), [read, read, hold, release, read, hold, { op: 'dismiss', notice: notice.token }, release])
+    await question.waitFor()
+  }
+  await checkCard(wall, 'notice', 'notifications', reply, async calls => {
+    await ask()
+    assert.equal(await following(), 'live', 'a question alone holds nothing')
+    await send('week rotate')
+    // Playwright sees it once the display has: the note of the picture tells that another one is on the displays now.
+    await id('notice-detail').locator('[aria-hidden=false]').getByTestId('notice-inactive').waitFor()
+    assert.deepEqual([await question.count(), await shown.innerText(), await following()], [1, 'Recycling day', 'browse'])
+    await single(id('notice-dismiss-confirm'))
+    await note('Nothing was dismissed. The display changed first, or this notice is about to end.')
+    assert.deepEqual(calls(), [read, clear])
+    await shown.filter({ hasText: 'Delivery expected' }).waitFor()
+    await send('week notice_restore')
+    await shown.filter({ hasText: 'Recycling day' }).waitFor()
+    await ask()
+    await single(id('notice-keep'))
+    await question.waitFor({ state: 'detached' })
+    // The notice goes while the question stands. The sheet says so in one place.
+    await ask()
+    await send('week notice_drop')
+    await note('This notice is no longer there, so nothing was dismissed.')
+    assert.equal(await id('notice-lost').count(), 0)
+    await send('week notice_restore')
+    await shown.filter({ hasText: 'Recycling day' }).waitFor()
+    assert.deepEqual(calls(), [read, clear])
+    // The notice leaves the list before the answer comes. That is what was asked for, and no loss.
+    status = undefined
+    let lost
+    gone = async () => {
+      await send('week notice_drop')
+      await id('notice-position').filter({ hasText: 'of 2' }).waitFor()
+      lost = await id('notice-lost').count()
+    }
+    await ask()
+    await single(id('notice-dismiss-confirm'))
+    await note('Dismissed on every display.')
+    assert.deepEqual([calls(), lost, await id('notice-lost').count()], [[read, clear, clear], 0, 0])
+    gone = undefined
+    await send('week notice_restore')
+    await shown.filter({ hasText: 'Recycling day' }).waitFor()
+    for (const [how, close] of Object.entries({
+      Close: () => back(wall), 'a tap beside it': () => page.locator('main > .scrim').tap({ position: { x: 8, y: 8 } }),
+      'a swipe': () => flickCloses(wall), 'a swipe from its handle': () => flickCloses(wall, true),
+    })) {
+      await ask()
+      const { length } = calls()
+      await close()
+      await id('detail').waitFor({ state: 'detached' })
+      await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+      assert.deepEqual([paused, calls().slice(length)], [false, []], `closed by ${how}, the question leaves the displays turning`)
+      await id('group-notifications').tap()
+    }
   })
+  // On the way to a room no request of Home counts any more. An answer that was given goes out before that, once.
+  const sent = []
+  const intercept = async route => {
+    const { name, body } = route.request().postDataJSON()
+    if (name === 'notice') sent.push(body)
+    return route.fulfill({ json: name === 'notice' ? await reply(body) : { players: [] } })
+  }
+  await page.route(endpoint, intercept)
+  for (const answers of [false, true]) {
+    sent.length = 0
+    await id('group-notifications').tap()
+    await ask()
+    if (answers) await single(id('notice-dismiss-confirm'))
+    await page.evaluate(to => { location.hash = '#/' + to }, room)
+    await id('panel-room').waitFor()
+    await id('panel-room').getByTestId('back').tap()
+    await id('group-notifications').waitFor()
+    await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+    assert.deepEqual([paused, sent], [false, answers ? [read, clear] : [read]], 'a room opens over the question')
+  }
+  // With the link goes the question. The sheet then follows the displays again.
+  await id('group-notifications').tap()
+  await ask()
+  await send('week rotate')
+  await id('notice-live').waitFor()
+  await send('disconnect')
+  await question.waitFor({ state: 'detached' })
+  await shown.filter({ hasText: 'Delivery expected' }).waitFor()
+  await id('notice-dismiss').waitFor()
+  await back(wall)
+  await send('week notice_restore')
+  await page.unroute(endpoint, intercept)
+  return 1
 }
 
 // Home's button means the notice on screen. The publisher's newest can still be waiting for its picture.
@@ -1873,6 +1960,90 @@ async function calendarWeek({ id, page }) {
   await id('calendar-day-2028-02-29').tap()
   await browser.getByRole('heading', { name: 'Tue, Feb 29, 2028' }).waitFor()
   await button(browser, 'Back to week').tap()
+}
+
+/**
+ * A minute after the last one, the calendar reads its dates again by itself. That reading can take long. What somebody
+ * confirms meanwhile goes out at once, so it is not lost with the sheet, and the late answer brings no deleted event back.
+ */
+async function calendarLate(wall) {
+  const { id, page } = wall
+  const event = {
+    title: 'Family picnic', location: '', notes: '', start: '2028-02-29', end: '2028-03-01', day: 'Tue, Feb 29, 2028', when: 'All day',
+    rank: 0, recurring: false, repeat: '', rule: '', revision: 'b'.repeat(32), edit: true, remove: true,
+  }
+  let events = [event], held
+  const month = () => calendarPage({
+    start: '2028-01-30', end: '2028-03-05', scopes: [], repeats: [['', 'Never']], weekdays: [], ends: [], into: [['family', 'Family']],
+    calendars: [{ source: 'family', label: 'Family', available: true, create: true, revision: event.revision, events }],
+  })
+  const browser = id('calendar-browser'), editor = id('calendar-editor'), confirm = id('calendar-submit')
+  const day = id('calendar-day-2028-02-29'), row = button(browser, 'Family picnic')
+  await page.evaluate(() => { window.__now = Date.now })
+  let minutes = 0
+  /** The page's clock is a minute further, and its next reading begins. The link goes by the time that really passes. */
+  const quiet = async (calls, asked = calls().length) => {
+    let answer
+    held = new Promise(resolve => { answer = resolve })
+    await page.evaluate(late => {
+      Date.now = () => window.__now() + late
+      document.dispatchEvent(new Event('visibilitychange'))
+    }, ++minutes * 61_000)
+    for (let n = 0; calls().length === asked && n < 40; n++) await page.waitForTimeout(50)
+    assert.equal(calls().slice(asked).map(body => body.op).join(), 'read', 'the quiet reading is on its way')
+    held = undefined
+    return answer
+  }
+  const steps = {
+    create: async () => {
+      await button(browser, '+ Add event').tap()
+      await editor.getByLabel('Title', { exact: true }).fill('School fair')
+    },
+    edit: async () => {
+      await day.tap()
+      await row.tap()
+      await button(editor, 'Edit').tap()
+      await editor.getByLabel('Title', { exact: true }).fill('School fair')
+    },
+    delete: async () => {
+      await day.tap()
+      await row.tap()
+      await button(editor, 'Delete…').tap()
+    },
+  }
+  try {
+    await checkCard(wall, 'calendar', 'calendar', async body => {
+      if (body.op !== 'read') return { confirmed: true, text: 'Done.' }
+      const before = month()
+      await held
+      return before
+    }, async calls => {
+      await day.waitFor()
+      for (const [op, fill] of Object.entries(steps)) {
+        const answer = await quiet(calls), before = calls().length
+        await fill()
+        await single(confirm)
+        // The finger is on its way to "Close" already.
+        await back(wall)
+        assert.deepEqual(calls().slice(before).map(body => body.op).filter(op => op !== 'read'), [op], `${op} goes out once although the sheet closes`)
+        answer()
+        await id('calendar-open').tap()
+        await day.waitFor()
+      }
+      const answer = await quiet(calls), late = page.waitForResponse(endpoint)
+      await steps.delete()
+      events = []
+      await single(confirm)
+      await browser.getByText('Done.', { exact: true }).waitFor()
+      await row.waitFor({ state: 'detached' })
+      answer()
+      await (await late).finished()
+      await page.waitForTimeout(200)
+      assert.equal(await row.count(), 0, 'an answer from before the change shows nothing')
+    })
+  } finally {
+    await page.evaluate(() => { Date.now = window.__now })
+  }
 }
 
 /** A lost connection, as at a rollout. The sheet and a form stay, and nothing goes out by itself. */
@@ -2680,7 +2851,7 @@ async function schedule({ id }) {
 const homeScenes = {
   board, shelves, faultyBoard, countdown, timer, alarm, notices,
   lateNotice: (wall, spectator, send) => lateNotice(wall, send),
-  movies, calendar, calendarBreak,
+  movies, calendar, calendarLate, calendarBreak,
   lunch: (wall, spectator, send) => lunch(wall, send),
   schedule, music,
   musicViewer: (wall, spectator) => musicViewer(spectator),

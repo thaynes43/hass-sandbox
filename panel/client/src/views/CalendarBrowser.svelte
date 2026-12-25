@@ -74,8 +74,10 @@
   $effect(() => {
     if (now - read < 60_000 || !live || wanted || pending || opened) return
     read = now
+    const before = own
     void ask(span()).then(next => {
-      if (!pending && !next.text && JSON.stringify(next) !== JSON.stringify(own)) own = next
+      // A change does not wait for this. An answer from before it may still show what was deleted.
+      if (!pending && !wanted && own === before && !next.text && JSON.stringify(next) !== JSON.stringify(own)) own = next
     }, () => {})
   })
   /** The gateway answers in words instead when it does not show these dates. In a week it leaves no room for a hidden calendar. */
@@ -248,7 +250,7 @@
     if (pending || !opened || !session.live()) return
     pending = true
     notice = ''
-    await session.idle()
+    await session.idle(true)
     const asked = JSON.stringify(body)
     const reply = await session.request<{ confirmed: boolean; text: string; open?: boolean }>({ ...body, ...(asked === unsure && { again: true }) })
       .catch(() => ({ confirmed: false, open: true, text: 'Not confirmed. Check the calendar, then try again.' }))

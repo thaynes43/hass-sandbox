@@ -75,7 +75,9 @@ left out, not guessed.
   by a day while a day is open. **Today** returns to the current one. The calendar
   icon is **Date range**: 1–42 days as a grid, with the two dates as its heading. Dates
   older than a minute are read again by themselves, so **Refresh** appears only
-  after a read that failed. The gateway places the events and names the dates
+  after a read that failed. A change does not wait for such a read. It goes out at once,
+  also when the sheet closes right after it, and an answer from before it is not shown.
+  The gateway places the events and names the dates
   (`calendar_layout.py`). `src/core/calendar-range.ts` only fits them to the screen.
 - **After a lost connection** the dates are read again by themselves. An open
   form stays as it was typed. Its button waits until the new connection has
@@ -152,7 +154,10 @@ additional events. All test events are made up.
   shows the publisher's idle picture. It never shows a bare count. Dismiss always
   means the notice on screen, also while a newer one still waits for its picture.
   The pop-up turns the same way, for that reader alone. Back to live follows
-  rotation again, and so does a removed selection.
+  rotation again, and so does a removed selection. **Dismiss…** in the pop-up asks
+  first, and the pop-up stays at that notice while the displays turn. The question
+  sends nothing, so they go on turning however the pop-up is closed under it. The
+  answer is one request, the same as that of the bin on Home (`clear`).
   A missing image leaves the full caption available.
 - `views/Carousel.svelte` is the one way to turn pictures on Home. The picture
   follows the finger, and the next one is fetched and decoded before it can
