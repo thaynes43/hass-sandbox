@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from boardkeeper.card import COLUMNS, EMPTY, ROWS, Card, Cells, Level, Setting
+from boardkeeper.card import COLUMNS, ROWS, Card, Cells, Level, Setting
 from boardkeeper.core import Board, State, send, step
 
 ZONE = ZoneInfo("America/New_York")
@@ -32,6 +32,7 @@ class Told:
     every: float | None = None
     name: str = "A source"
     asked: int = 0
+    cells: Cells = ((2,) * COLUMNS,) * ROWS
     drawn: Callable[[Card, datetime, timedelta], Cells | None] | None = None
 
     def offer(self, now: datetime) -> Card | None:
@@ -40,7 +41,7 @@ class Told:
         if not self.between[0] <= minute < self.between[1]:
             return None
         number = "" if self.every is None else f" {int(minute // self.every)}"
-        return Card(self.key + number, self.key, self.key.title(), "for a test", EMPTY, self.level,
+        return Card(self.key + number, self.key, self.key.title(), "for a test", self.cells, self.level,
                     MORNING + timedelta(minutes=self.between[1]), self.minutes)
 
     def draw(self, card: Card, now: datetime, hung: timedelta) -> Cells | None:
@@ -48,7 +49,7 @@ class Told:
 
 
 def clock() -> Told:
-    return Told("clock", Level.CLOCK, None, drawn=lambda _card, now, _hung: flaps(now.minute // 5))
+    return Told("clock", Level.CLOCK, None, (-(10**7), 10**7), drawn=lambda _card, now, _hung: flaps(1 + now.minute // 5))
 
 
 def message(key: str, minutes: float | None = 30, hours: float = 24, at: datetime = MORNING) -> Card:
@@ -68,7 +69,7 @@ class Day:
 
     @property
     def now(self) -> datetime:
-        return self.state.at
+        return self.state.at.astimezone(ZONE)
 
     @property
     def minute(self) -> float:

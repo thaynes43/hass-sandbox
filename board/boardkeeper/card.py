@@ -89,6 +89,10 @@ class Setting:
     #: From and to. None is all day.
     hours: tuple[time, time] | None = None
 
+    def __post_init__(self) -> None:
+        if (self.minutes is not None and self.minutes <= 0) or self.rest < timedelta(0):
+            raise ValueError("a source has some time, and no rest is the least")
+
     def allows(self, now: datetime, last: datetime | None) -> bool:
         if not self.on or (last is not None and now - last < self.rest):
             return False
