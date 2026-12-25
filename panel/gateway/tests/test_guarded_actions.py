@@ -184,7 +184,8 @@ async def test_eligible_command_dispatches_and_confirms() -> None:
 
 
 async def _queue_behind_held_switch(h: Harness) -> Any:
-    """Block the dispatcher on an unguarded switch call, then queue an eligible lamp command."""
+    """An unguarded call for a group without an answer yet, and an eligible lamp command that waits for it."""
+    h.ha.make_group(ROOM_SWITCH)
     h.ha.hold_acks = True
     c, epoch = await open_room(h)
     await c.send(cmd(epoch, "switch.set", True, "c-switch"))

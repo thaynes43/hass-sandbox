@@ -72,6 +72,8 @@ class TokenBucket:
         return False
 
 
+# One entity of these is one device, unless HA lists others behind it. Anything else may reach several, like a scene.
+_DEVICES = frozenset({"light", "switch", "fan", "cover", "media_player", "climate", "lock"})
 _SHADE_MOTIONS = frozenset({"shade_open", "shade_close", "position", "tilt", "key_tilt_open", "key_tilt_close"})
 
 
@@ -87,9 +89,13 @@ def _stops_door(action: ActionSpec, call: ServiceCall | None) -> bool:
 # right for an opener with a real Stop. Its controller sends a Stop of its own, and nothing while it sees no motion.
 # Where "stop" is a press of the wall button, a second one would start a door that has stopped by now.
 _STOP_AGAIN_SECONDS = 3.0
+# A shade takes its Stop whether it reports a motion or not. So a second one within this time counts as any other press.
+_SHADE_STOP_SECONDS = 1.0
+# An answer of HA that takes this long is worth a line in the log.
+_SLOW_SECONDS = 1.0
 
 
-@dataclass
+@dataclass(eq=False)
 class _Queued:
     request_id: str
     epoch: int
@@ -108,9 +114,13 @@ class _Queued:
     asked: Ask | None = None  # what every display shows of a lock command, once it was sent
     silent: bool = False  # nobody answered it: neither HA with a failure nor the target
     due: float | None = None  # when it is too old to go out
-    overtaken: bool = False  # a door motion that still waited here when that door's Stop was given
+    overtaken: bool = False  # a door's or a shade's motion that still waited here when its Stop was given
     taken: float | None = None  # when HA took it
     replaced: bool = False  # a door's Stop that did not end the motion, once another one was given
+    group: bool = False  # HA lists several devices behind its target
+    after: set[_Queued] = field(default_factory=set)  # what was given before it on this display and has to end first
+    turn: asyncio.Event = field(default_factory=asyncio.Event)  # nothing of that is left, or it never goes out
+    sent: float | None = None  # when it went to HA
     number: int = field(default_factory=itertools.count().__next__)
 
     @property
@@ -137,6 +147,41 @@ class _Queued:
         return (
             self.call is not None and self.call.domain == "cover"
             and self.action.action_id.removeprefix(self.action.feature + ".") in _SHADE_MOTIONS
+        )
+
+    @property
+    def scene(self) -> bool:
+        return self.call is None or self.call.domain not in _DEVICES
+
+    @property
+    def many(self) -> bool:
+        """Whether it reaches several devices, and the gateway cannot tell which ones."""
+        return self.scene or self.group
+
+    @property
+    def entry(self) -> bool:
+        """Open, Close, Lock and Unlock."""
+        return self.door_motion or (self.call is not None and self.call.domain == "lock")
+
+    def follows(self, prior: _Queued) -> bool:
+        """Whether that one, given before on the same display, has to have its answer before this one goes out.
+
+        One device gets its commands in the order they were given, also when a scene or a group is among them. A door
+        or a lock waits for everything. HA carries out the others side by side, so nobody waits for a slow device. Only
+        the shades share one hub, and HA gives that one command at a time. Here a Stop can still pass them, but not there.
+        """
+        if self.door_stop or prior.door_stop:
+            return False
+        if self.shade_stop:
+            # It waits for nobody's answer. But a movement that is still in the line would start behind it. The
+            # shade's own ones never go out any more. For a scene, or where a group is concerned, it goes last.
+            return prior.sent is None and (
+                prior.scene or (prior.shade_motion and (prior.group or self.group))
+            )
+        if self.shade_motion and prior.shade_motion:
+            return True
+        return self.many or self.entry or prior.many or self.action.feature == prior.action.feature or (
+            self.call is not None and prior.call is not None and self.call.entity_id == prior.call.entity_id
         )
 
     def stops(self, motion: _Queued) -> bool:
@@ -283,6 +328,7 @@ class Gateway:
         self._epochs = itertools.count(1)
         self._sessions: set[Session] = set()
         self._seen: dict[str, OrderedDict[str, None]] = {}
+        self.shades_stopped: dict[str, float] = {}  # per feature, when a display last gave it a Stop
         self.denials: dict[str, int] = {}
         self.telemetry: dict[str, dict[str, float]] = {
             name: {"count": 0, "sum": 0.0, "max": 0.0} for name in p.TELEMETRY_FIELDS
@@ -511,7 +557,7 @@ class Session:
         self._last_telemetry: float | None = None
         self._inbound = TokenBucket(gw.clock, limits.inbound_burst, limits.inbound_per_second)
         self._commands = TokenBucket(gw.clock, limits.command_burst, limits.command_per_second)
-        self._queue: asyncio.Queue[_Queued] = asyncio.Queue(maxsize=limits.command_queue)
+        self._line: list[_Queued] = []  # what HA has not answered yet, in the order it was given
         self._tasks: set[asyncio.Task[None]] = set()
         # Other sessions may target this same entity. Disconnect removes this session.
         self._reserved_targets: dict[str, list[_Queued]] = {}
@@ -607,7 +653,6 @@ class Session:
             self._open(hello.view_id, hello.request_id)
             self._spawn(self._heartbeat())
             self._spawn(self._pump())
-            self._spawn(self._dispatcher())
             while not self._closed:
                 text = await self._receive_text()
                 if text is None:
@@ -937,6 +982,7 @@ class Session:
         # Check and reserve without yielding. The reservation covers time
         # waiting in the queue as well as dispatch and confirmation.
         item = _Queued(cmd.request_id, cmd.epoch, self.generation, action, cmd.args, call, self._state(action, call))
+        item.group = self.gw.upstream.is_group(call.entity_id)
         if action.timely and cmd.heard is not None and not item.door_stop:
             item.due = self._read + cmd.heard / 1000 + self.limits.press_age
         target, now = item.reserved_target, self.gw.clock.now()
@@ -951,35 +997,38 @@ class Session:
         ):
             self.deny("volume_pending" if call.volume_level is not None else "target_pending")
             return await self._send(p.result(cmd.request_id, "rejected"))
-        if item.door_stop:
-            # It waits for no other command and for no place in the line: HA may take 5 seconds to answer each of
-            # them, and the door moves on. A motion of that door that is still in the line, here or at another
-            # display, was given before it. It never goes out any more, whatever becomes of the Stop. One that
-            # was sent is past the check of this mark.
+        if item.door_stop or item.shade_stop:
+            # It takes no place in the line: HA may take 5 seconds to answer each command, and the door or the shade
+            # moves on. A motion of it that is still in the line, here or at another display, was given before it.
+            # That one never goes out any more, whatever becomes of the Stop. One that was sent is past the check
+            # of this mark.
             assert target is not None
             for session in self.gw._sessions:
                 for prior in session._reserved_targets.get(target, ()):
-                    prior.overtaken = prior.overtaken or item.stops(prior)
+                    if item.stops(prior):
+                        prior.overtaken = True
+                        prior.turn.set()  # it is answered now
                     if item.repeats(prior, now):
                         prior.replaced = True
                         session.upstream_changed()
-            self._reserved_targets.setdefault(target, []).append(item)
-            self._spawn(self._carry_out(item))
-            return
-        try:
-            self._queue.put_nowait(item)
-            if target is not None:
-                self._reserved_targets.setdefault(target, []).append(item)
-        except asyncio.QueueFull:
+            if item.shade_stop:
+                self.gw.shades_stopped[action.feature] = now
+        elif sum(not (prior.door_stop or prior.shade_stop) for prior in self._line) > self.limits.command_queue:
             self.deny("command_queue_full")
-            await self._send(p.result(cmd.request_id, "rejected"))
+            return await self._send(p.result(cmd.request_id, "rejected"))
+        item.after = {prior for prior in self._line if item.follows(prior)}
+        if not item.after:
+            item.turn.set()
+        self._line.append(item)
+        if target is not None:
+            self._reserved_targets.setdefault(target, []).append(item)
+        self._spawn(self._carry_out(item))
 
     def _check_command(self, cmd: p.Command) -> tuple[str | None, str, ServiceCall | None]:
         if not self.gw.first_use(self.identity.display_id, cmd.request_id):
             return "duplicate_request", "rejected", None
         action = self.gw.config.policy.actions.get(cmd.action_id)
-        # The presses before it do not cost a door its Stop. Only one can be under way for each door.
-        if not self._commands.take() and not (action is not None and cmd.action_id == action.feature + ".stop_door"):
+        if not self._commands.take() and not (action is not None and self._may_stop(action)):
             return "command_rate", "rejected", None
         if cmd.epoch != self.epoch:
             return "stale_epoch", "rejected", None
@@ -1015,6 +1064,15 @@ class Session:
             return "target_ineligible", "rejected", None  # the opted-in rule refuses HA's latest value
         return None, "accepted", call
 
+    def _may_stop(self, action: ActionSpec) -> bool:
+        """The presses before it do not cost a door or a shade its Stop. Only one can be under way for each of them."""
+        if action.action_id == action.feature + ".stop_door":
+            return True
+        last = self.gw.shades_stopped.get(action.feature)
+        return action.action_id == action.feature + ".shade_stop" and (
+            last is None or self.gw.clock.now() - last >= _SHADE_STOP_SECONDS
+        )
+
     def _late(self, action: ActionSpec, heard: float | None = None) -> bool:
         """Whether a door or lock command may have been held up on its way from the display.
 
@@ -1046,12 +1104,9 @@ class Session:
             self.gw.locks.mark(entity, value)
         return action.admits(args, value)
 
-    async def _dispatcher(self) -> None:
-        while not self._closed:
-            await self._carry_out(await self._queue.get())
-
     async def _carry_out(self, item: _Queued) -> None:
         try:
+            await item.turn.wait()
             await self._dispatch(item)
         except asyncio.CancelledError:
             raise
@@ -1063,6 +1118,11 @@ class Session:
             )
             await self._answer(item, "error")
         finally:
+            self._line.remove(item)
+            for later in self._line:
+                later.after.discard(item)
+                if not later.after:
+                    later.turn.set()
             if not item.confirming:
                 self._release_target(item)
 
@@ -1096,23 +1156,25 @@ class Session:
         # Re-check policy and connection state at dispatch, before any service call.
         if self._closed:
             return
-        if item.interrupted:
+        if item.interrupted or item.overtaken:
             return await self._answer(item, "interrupted")
         # A previously queued motion must not restart a stopped door or shade
         # while the Stop is still awaiting its own correlated observation.
-        if item.overtaken or ((target := item.reserved_target) is not None and any(
+        if (target := item.reserved_target) is not None and any(
             prior.ends(item) for session in self.gw._sessions
             for prior in session._reserved_targets.get(target, ())
-        )):
+        ):
             self.deny("target_pending")
             return await self._answer(item, "rejected")
-        if item.epoch != self.epoch:
+        # After a stall of the link, a door's Stop and the change of view behind it can arrive together. It was
+        # given on the view that shows the door, and it waited for nothing here.
+        if item.epoch != self.epoch and not item.door_stop:
             self.deny("stale_epoch_at_dispatch")
             return await self._answer(item, "rejected")
         if item.action.action_id not in self.profile.actions:
             self.deny("action_not_allowed")
             return await self._answer(item, "rejected")
-        # It waited for the command before it. The display may be gone since, or whoever pressed.
+        # It waited for the commands before it. The display may be gone since, or whoever pressed.
         if self._late(item.action) or (item.due is not None and self.gw.clock.now() >= item.due):
             self.deny("late_command_at_dispatch")
             return await self._answer(item, "rejected")
@@ -1145,6 +1207,7 @@ class Session:
                 item.initial_value = feature.value(self.gw.upstream.states, self.gw.upstream.attributes)
 
             def sending() -> None:
+                item.sent = self.gw.clock.now()
                 # Every display shows this as asked of the lock. A command that is still queued,
                 # or is refused before it leaves, is news only to the display that made it.
                 if call.domain == "lock":
@@ -1152,11 +1215,13 @@ class Session:
 
             dispatch = await self.gw.upstream.call_service(call, item.generation, sending)
             item.taken = self.gw.clock.now()
+            self._time(item, call, "answered")
         except PolicyError as exc:
             self.deny(str(exc))
             return await self._answer(item, "rejected")
         except UpstreamError as exc:
             item.silent = str(exc) in ("timeout", "disconnected")
+            self._time(item, call, "gave no answer" if item.silent else "refused")
             log.info("command error kind=%s display=%s", exc, self.identity.display_id)
             if item.interrupted:  # A Stop was faster than this answer, and the door has reported that it stands.
                 return await self._answer(item, "interrupted")
@@ -1166,6 +1231,15 @@ class Session:
         await self._answer(item, "accepted")
         self._spawn(self._confirm(item, call.entity_id, dispatch))
         item.confirming = True
+
+    def _time(self, item: _Queued, call: ServiceCall, what: str) -> None:
+        """One line for a slow answer, with the kind of device and the time only."""
+        if item.sent is None or (seconds := self.gw.clock.now() - item.sent) < _SLOW_SECONDS:
+            return
+        kind = call.domain
+        if kind == "cover":
+            kind = "door" if item.door_stop or item.door_motion else "shade"
+        pod_log.info("House slow: %s %s after %.1f s", kind + (" group" if item.group else ""), what, seconds)
 
     async def _confirm(self, item: _Queued, entity_id: str, dispatch: Dispatch) -> None:
         try:
