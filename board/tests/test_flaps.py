@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from boardkeeper.flaps import COLOURS, COLUMNS, EMPTY, ROWS, SIGNS, Cells, DoesNotFit, picture, words
+from boardkeeper.flaps import COLOURS, COLUMNS, EMPTY, ROWS, SIGNS, Cells, DoesNotFit, picture, words, wrap
 from boardkeeper.sources.clock import Clock
 from tests.day import MORNING
 
@@ -25,6 +25,8 @@ def test_words_stand_in_the_middle() -> None:
 def test_lines_have_about_the_same_length() -> None:
     said = [row.strip(".") for row in rows(words("a long line of words, and the end")) if row.strip(".")]
     assert said == ["A.LONG.LINE.OF", "WORDS,.AND.THE.END"]
+    assert wrap("if I can stop one heart from breaking, I shall not live in vain.") == [
+        "if I can stop", "one heart from", "breaking, I shall", "not live in vain."]
 
 
 def test_a_frame_covers_no_letter() -> None:
