@@ -8,7 +8,7 @@ from datetime import datetime, time, timedelta
 
 import pytest
 
-from boardkeeper.card import Seen, Setting, Source
+from boardkeeper.card import Level, Seen, Setting, Source
 from boardkeeper.core import ahead, show
 from boardkeeper.flaps import picture, plain, words
 from boardkeeper.house import Event, House, Weather
@@ -54,6 +54,7 @@ def test_what_every_source_promises(make: Callable[[House], Source]) -> None:
     source = make(house)
     offered = 0
     ends: dict[str, datetime] = {}
+    levels: dict[str, Level] = {}
     for number in range(4000):
         now = MIDNIGHT + timedelta(minutes=7 * number)
         house.forget(now)
@@ -75,6 +76,10 @@ def test_what_every_source_promises(make: Callable[[House], Source]) -> None:
         assert again and (again.key, again.cells) == (card.key, card.cells), "the same moment, the same card"
         assert source.draw(card, now, timedelta(0)) == card.cells, "what is offered is what is drawn"
         source.draw(card, card.fresh_until - timedelta(seconds=1), timedelta(0))
+        assert levels.setdefault(card.key, card.level) is card.level, "something more important has its own name"
+        known, house.weather, house.calendars = (house.weather, house.calendars), None, {}
+        source.draw(card, now, timedelta(0))  # it must not fail when the house suddenly knows nothing
+        house.weather, house.calendars = known
     assert offered
 
 

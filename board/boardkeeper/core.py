@@ -120,7 +120,7 @@ def step(state: State, now: datetime, board: Board, sources: Sequence[Source], s
     if not state.awake:
         state = replace(state, awake=True, why=Why.NOTHING if state.shown is None else _why(state.shown))
     if state.shown is not None and state.shown.over:
-        state = _ended(state, state.shown.card)  # it may hang on, but its rest begins
+        state = _ended(state, state.shown)  # it may hang on, but its rest begins
     by_key = {source.key: source for source in sources}
     state = _fresh(state, now, by_key, settings)
     offers, state = _offers(state, now, sources, settings)
@@ -171,10 +171,10 @@ def show(state: State, card: Card, minutes: float = 1) -> State:
 
 
 def show_next(state: State, key: str) -> State:
-    """What waits or was interrupted goes up now and keeps the rest of its time."""
+    """What waits or was interrupted goes up now and keeps the rest of its time. It counts as sent by a person, too."""
     for held in (*state.interrupted, *state.line):
         if held.card.key == key:
-            return _up(_without(state, key), held, Why.CALLED)
+            return _up(_without(state, key), replace(held, card=replace(held.card, level=Level.PERSON)), Why.CALLED)
     return state
 
 
@@ -193,7 +193,7 @@ def remove(state: State, key: str) -> State:
         return _finish(state)
     for held in (*state.interrupted, *state.line):
         if held.card.key == key:
-            state = _ended(_without(state, key), held.card)
+            state = _ended(_without(state, key), held)
     return state
 
 
@@ -239,8 +239,8 @@ def _fresh(state: State, now: datetime, by_key: Mapping[str, Source], settings: 
     """Nothing hangs or waits that is not true any more, or whose source is gone or was switched off."""
 
     def stays(held: Held) -> bool:
-        there = held.card.source in by_key or held.card.level is Level.PERSON
-        return there and held.card.fresh_until > state.at and settings.get(held.card.source, Setting()).on
+        wanted = held.card.source in by_key and settings.get(held.card.source, Setting()).on
+        return held.card.fresh_until > state.at and (wanted or held.card.level is Level.PERSON)
 
     if state.shown is not None and not stays(state.shown):
         state = _finish(state)
@@ -259,7 +259,7 @@ def _draw(state: State, now: datetime, held: Held, by_key: Mapping[str, Source])
     if source is None:
         return state, held
     try:
-        drawn = source.draw(held.card, now, held.hung)
+        drawn = source.draw(replace(held.card, key=held.card.thing), now, held.hung)
         return state, None if drawn is None or drawn == EMPTY else replace(held, card=replace(held.card, cells=drawn))
     except Exception as error:  # noqa: BLE001 - one source must not stop the board
         return _fault(state, source, error), None
@@ -307,7 +307,7 @@ def _choose(state: State, now: datetime, offers: list[Held], by_key: Mapping[str
         if drawn is not None:
             return _up(_without(state, held.card.key), drawn, _why(held))
         if held.card.source not in state.faults:  # if it failed, it may come back
-            state = _ended(_without(state, held.card.key), held.card)
+            state = _ended(_without(state, held.card.key), held)
     return state if shown is None or not shown.over else replace(state, why=Why.STAYS)
 
 
@@ -327,16 +327,19 @@ def _leave(state: State) -> State:
 
 def _finish(state: State) -> State:
     """What hangs there goes and does not come back."""
-    return state if state.shown is None else replace(_ended(state, state.shown.card), shown=None, why=Why.NOTHING)
+    return state if state.shown is None else replace(_ended(state, state.shown), shown=None, why=Why.NOTHING)
 
 
-def _ended(state: State, card: Card) -> State:
-    """It has had its time. The clock never has."""
+def _ended(state: State, held: Held) -> State:
+    """It is over and does not come again. If it has hung there it was seen, and its source rests. The clock never ends."""
+    card = held.card
     if card.level is Level.CLOCK or card.key in state.done:
         return state
-    last = state.last if SHOWN in card.key else {**state.last, card.source: state.at}
+    state = replace(state, done={**state.done, card.key: card.fresh_until})
+    if not held.hung:
+        return state
     seen = {key: at for key, at in state.seen.items() if state.at - at < MEMORY} | {card.thing: state.at}
-    return replace(state, done={**state.done, card.key: card.fresh_until}, last=last, seen=seen)
+    return replace(state, seen=seen, last=state.last if SHOWN in card.key else {**state.last, card.source: state.at})
 
 
 def _without(state: State, key: str) -> State:
@@ -349,7 +352,7 @@ def _keep(state: State, stays: Callable[[Held], bool]) -> State:
     """Only what may stay. What goes and has hung there has had its time."""
     for held in state.interrupted:
         if held.hung and not stays(held):
-            state = _ended(state, held.card)
+            state = _ended(state, held)
     return replace(state, interrupted=tuple(filter(stays, state.interrupted)), line=tuple(filter(stays, state.line)))
 
 

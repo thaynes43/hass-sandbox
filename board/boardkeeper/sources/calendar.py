@@ -23,7 +23,7 @@ class Agenda:
         cells = self._face(now)
         if cells is None:
             return None
-        return Card(f"{self.key} {now:%Y-%m-%d %H}", self.key, self.name, "From the calendar", cells, Level.TURN, now + timedelta(hours=12), 30)
+        return Card(f"{self.key} {now:%Y-%m-%d %H}", self.key, f"{self.name}: what comes", "From the calendar", cells, Level.TURN, now + timedelta(hours=12), 30)
 
     def draw(self, card: Card, now: datetime, hung: timedelta) -> Cells | None:
         return self._face(now)
@@ -46,7 +46,7 @@ class Today:
         if cells is None or not start <= now.time() < end:
             return None
         until = datetime.combine(now.date(), end, now.tzinfo)
-        return Card(f"{self.key} {now:%Y-%m-%d}", self.key, self.name, "It is today", cells, Level.ITS_TIME, until, 60)
+        return Card(f"{self.key} {now:%Y-%m-%d}", self.key, f"{self.name}: today", "The whole day", cells, Level.ITS_TIME, until, 60)
 
     def draw(self, card: Card, now: datetime, hung: timedelta) -> Cells | None:
         return self._face(now)
@@ -71,7 +71,7 @@ class Reminder:
         return None
 
     def draw(self, card: Card, now: datetime, hung: timedelta) -> Cells | None:
-        found = self._soon(now).get(card.thing)
+        found = self._soon(now).get(card.key)
         return _starts(found[1], found[0], now) if found else None
 
     def _soon(self, now: datetime) -> dict[str, tuple[datetime, list[str]]]:

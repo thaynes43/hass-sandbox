@@ -182,6 +182,37 @@ def test_show_now_beats_even_a_reminder_for_a_minute() -> None:
         assert day.run(4) != "bus" or minutes == 1
 
 
+def test_one_can_look_at_a_source_that_is_switched_off() -> None:
+    joke = Told("joke")
+    day = Day([clock(), joke], {"joke": Setting(on=False)})
+    assert day.run(20) == "clock"
+    card = joke.offer(day.now, {})
+    assert card is not None
+    day.state = show(day.state, card, 5)
+    assert day.run(4.75) != "clock"
+    assert day.run(0.25) == "clock"
+
+
+def test_a_source_knows_its_card_when_somebody_looks_at_it() -> None:
+    joke = Told("joke", drawn=lambda card, _now, _hung: flaps(3) if card.key == "joke" else None)
+    day = Day([clock(), joke])
+    card = joke.offer(day.now, {})
+    assert card is not None
+    day.state = show(day.state, card, 5)
+    day.run(1)
+    assert day.state.cells == flaps(3)
+
+
+def test_a_picture_that_was_called_back_stays_before_the_message_it_covers() -> None:
+    day = Day([Told("picture", minutes=30)])
+    day.run(5)
+    day.send(message("hello", 60))
+    day.run(5)
+    day.state = show_next(day.state, "picture")
+    assert day.run(24.75) == "picture"
+    assert day.run(0.25) == "hello"
+
+
 def test_what_is_looked_at_twice_hangs_there_once() -> None:
     day = Day([clock()])
     riddle = message("riddle")
@@ -451,7 +482,7 @@ def test_what_the_night_ended_does_not_come_first_in_the_morning() -> None:
     day.run(50)
     day.send(message("good night", 30))
     day.run(120)
-    assert [key for _, key, _ in day.went_up] == ["clock", "one", "good night", None, "good night", "clock", "two"]
+    assert [key for _, key, _ in day.went_up] == ["clock", "one", "good night", "clock", "two"]
 
 
 def test_what_the_night_interrupted_is_chosen_anew() -> None:
@@ -490,6 +521,21 @@ def test_the_one_that_waited_longest_comes_first() -> None:
     day = Day([Told("one", minutes=10, every=1), Told("two", minutes=10, every=1)])
     day.run(35)
     assert [(minute, (key or "").split()[0]) for minute, key, _ in day.went_up] == [(0, "one"), (10, "two"), (20, "one"), (30, "two")]
+
+
+def test_a_card_that_never_hung_there_starts_no_rest() -> None:
+    offered = Told("event", Level.ITS_TIME, 30, every=5, drawn=lambda card, _now, _hung: None if card.key == "event 0" else flaps(2))
+    day = Day([clock(), offered], {"event": Setting(rest=timedelta(hours=5))})
+    day.run(6)
+    assert [(minute, key) for minute, key, _ in day.went_up] == [(0, "clock"), (5, "event 1")]
+
+
+def test_what_ends_while_it_is_interrupted_has_had_its_turn() -> None:
+    day = Day([clock(), Told("weather", Level.ITS_TIME, 30, between=(0, 40)), Told("weather later", Level.ITS_TIME, 30, between=(60, 200))])
+    day.run(25)
+    day.send(message("hello", 20))
+    day.run(20)
+    assert set(day.state.seen) == {"weather", "hello"} and "weather" in day.state.last
 
 
 def test_the_rest_begins_when_the_time_is_over_even_if_the_card_hangs_on() -> None:

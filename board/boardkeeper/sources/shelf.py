@@ -34,7 +34,7 @@ class Shelf:
 
     def draw(self, card: Card, now: datetime, hung: timedelta) -> Cells | None:
         """As it is on the shelf now. What was taken away is over."""
-        return next((thing.cells for thing in self.things() if self._key(thing) == card.thing), None)
+        return next((thing.cells for thing in self.things() if self._key(thing) == card.key), None)
 
     def _key(self, thing: Thing) -> str:
         return f"{self.key} {thing.key}"
