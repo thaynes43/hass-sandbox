@@ -11,6 +11,7 @@ from functools import partial
 from logging import getLogger
 from threading import Event, Thread
 from time import monotonic
+from typing import Any
 
 from boardkeeper import old_board
 from boardkeeper.ai import AI
@@ -54,7 +55,8 @@ class Service:
         self.clock = clock or (lambda: datetime.now(plan.zone))
         self.reader = reader or plan.reader(home_token)
         self.house = House(unread=self.reader.reads())
-        self.studio = Studio(ai, Memory(lambda known: self.store.surely(_MEMORY, told(known)), self.clock, self._known()))
+        self.studio = Studio(ai, Memory(
+            lambda known: self.store.surely(_MEMORY, told(known)), self.clock, _known(self.store.fact(_MEMORY)), load=lambda: _known(self.store.on_disk(_MEMORY))))
         self.desk, sources = Desk(self.studio), plan.sources(self.house, self.store, self.studio)
         self.stocks = [source for source in sources if isinstance(source, Stock)]
         self.keeper = Keeper(self.store, self.house, sources, plan.settings, plan.quiet, self.clock, plan.fun)
@@ -63,13 +65,6 @@ class Service:
         self.stop, self._looked = Event(), Event()
         self._started = self._stepped = monotonic()
         self._began: dict[str, float] = {}
-
-    def _known(self) -> Known | None:
-        try:
-            return known(kept) if (kept := self.store.fact(_MEMORY)) else None
-        except (LookupError, TypeError, ValueError) as error:  # an older program may have kept it in another way
-            _log.warning("The AI has forgotten its ideas: %s", named(error))
-            return None
 
     # What goes on, each for itself.
 
@@ -110,7 +105,7 @@ class Service:
             try:
                 stock.make(now, state.seen)
             finally:
-                self.keeper.fault(stock.key, "the AI gave no answer" if stock.reason == "down" else "")
+                self.keeper.fault(stock.key, {"down": "the AI gave no answer", "unsaved": "nobody could write down what it costs"}.get(stock.reason, ""))
 
     def alive(self) -> bool:
         return monotonic() - self._stepped < STUCK
@@ -154,3 +149,11 @@ class Service:
         del self._began[who]
         self.keeper.fault(who, fault)
         return well
+
+
+def _known(kept: Any) -> Known | None:
+    try:
+        return known(kept) if kept else None
+    except (LookupError, TypeError, ValueError) as error:  # an older program may have kept it in another way
+        _log.warning("The AI has forgotten its ideas: %s", named(error))
+        return None

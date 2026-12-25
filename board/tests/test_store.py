@@ -382,7 +382,26 @@ def test_nobody_knows_begins_after_the_last_card_and_not_before_it(path: str) ->
 
 
 @pytest.mark.usefixtures("quick")
-def test_who_must_know_does_not_wait_for_ever(path: str) -> None:
+def test_who_must_know_does_not_wait_for_ever(path: str, monkeypatch: pytest.MonkeyPatch) -> None:
     store = Store(path)
+    monkeypatch.setattr(store_module, "SURE", 0.05)
     with store._disk, pytest.raises(OSError, match="no answer"):
         store.surely("today", {"cost": 1})
+
+
+def test_a_disk_that_is_known_to_give_no_answer_is_not_waited_for(path: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = Store(path)
+    monkeypatch.setattr(store, "trouble", lambda: SILENT)
+    began = monotonic()
+    with store._disk:
+        for act in (lambda: store.surely("today", 1), lambda: store.on_disk("today")):
+            with pytest.raises(OSError, match="no answer"):
+                act()
+    assert monotonic() - began < 1 and store.fact("today") is None
+
+
+def test_a_fact_that_another_program_has_written_is_seen(path: str) -> None:
+    store, other = Store(path), Store(path)
+    assert store.on_disk("today") is None
+    other.surely("today", {"cost": 1})
+    assert store.fact("today") is None and store.on_disk("today") == {"cost": 1}

@@ -21,6 +21,7 @@ import pytest
 from boardkeeper import service
 from boardkeeper.ai import NoAnswer
 from boardkeeper.ai.memory import Known
+from boardkeeper.ai.studio import MESSAGE
 from boardkeeper.card import Setting
 from boardkeeper.house import House
 from boardkeeper.keeper import OWN
@@ -355,7 +356,18 @@ def test_what_cannot_be_written_down_is_not_asked(lively: Callable[..., Service]
 
     monkeypatch.setattr(program.store, "surely", full)
     lives(program, lambda: program.keeper.broken().get("ai message"))
-    assert not ai.asked and title(program)
+    assert not ai.asked and title(program) and program.keeper.broken()["ai message"] == "nobody could write down what it costs"
+
+
+def test_the_program_before_this_one_may_still_be_there(lively: Callable[..., Service]) -> None:
+    """Each of them reads what today has cost before it asks."""
+    both = [lively(Pretends(wrote("A cat can sleep"), dollars=0.01)) for _ in range(2)]
+    for number in range(6):
+        both[number % 2].studio.make(MESSAGE, f"cats {number}")
+    assert [program.studio.memory.known.requests["message people"] for program in both] == [5, 6]
+    both[0].store.tell("ai memory", {"ideas": [["cats"]]})  # nobody can read that, so what this one knows itself still counts
+    both[1].studio.make(MESSAGE, "cats and dogs")
+    assert both[1].studio.memory.known.requests["message people"] == 7
 
 
 def test_a_memory_that_nobody_can_read_begins_with_nothing(lively: Callable[..., Service]) -> None:
@@ -379,7 +391,7 @@ def test_the_key_comes_from_the_environment(tmp_path: Path, monkeypatch: pytest.
     for name, value in {"BOARD_TOKEN": TOKEN, "HA_TOKEN": HOME_TOKEN, "BOARD_PLAN": str(tmp_path / "plan.toml"), "BOARD_FILE": str(tmp_path / "board.db")}.items():
         monkeypatch.setenv(name, value)
     monkeypatch.delenv("AI_KEY", raising=False)
-    for key in (None, "", "test-key"):
+    for key in (None, " \n", "test-key\n"):
         if key is not None:
             monkeypatch.setenv("AI_KEY", key)
         program.main()

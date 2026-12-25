@@ -116,7 +116,8 @@ because nobody sees what it would pay for.
   answer brings up to four messages or three pictures.
 - **What it may cost:** five cents a request with everything that belongs to it. In a day $1.00 for what people ask, 60 messages and 30 pictures, and
   $0.50 for what comes by itself, 20 of each. Neither can use what is for the other. A request counts with the most it can cost before it goes out,
-  and less only if the AI refused it or said the price. What cannot be written down is not asked.
+  and less only if the AI refused it or said the price. What cannot be written down is not asked. What the day has cost is read from the disk before
+  each request, because for a moment a new program and the one before it can both be there.
 - **When its share is used up** nothing comes by itself any more, and the other sources go on as always. Whoever asks for something hears that it is
   back tomorrow and what still works.
 - **Fit for a family:** the wish and each piece go through a check of their own, and a list of words stays out whatever anybody says, also in titles
@@ -171,7 +172,7 @@ JSON over HTTP, each request with `Authorization: Bearer …`. Only `/healthz` n
 | `POST /v1/show`, `/v1/remove` | `card`: what waits goes up now, or goes away |
 | `POST /v1/earlier` | `card`, and `over`, the one before it on the screen. If somebody else was faster nothing moves |
 | `POST /v1/source`, `/v1/quiet` | the settings of a `source`, or when the board sleeps. `was` is what the person saw and `is` what it shall be |
-| `GET /v1/ai` | whether there is an AI, and for messages and pictures how many requests people have left today and their ideas |
+| `GET /v1/ai` | whether there is an AI, and for messages and pictures their ideas and how many requests people have left today, at most |
 | `POST /v1/ai/make` | `kind` (`message` or `picture`) and `wish`. The answer has a `number` at once |
 | `GET /v1/ai/made?number=1` | `working`, or the `piece`, or in `why_not` why there is none. It hangs nowhere until somebody sends it |
 | `POST /v1/ai/stop` | `number`: nobody waits for it any more |
