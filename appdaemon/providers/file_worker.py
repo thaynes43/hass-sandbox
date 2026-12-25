@@ -37,7 +37,11 @@ class FileWorker:
 
     @property
     def stuck(self) -> bool:
-        """Whether the last call still has not come back."""
+        """Whether a call that took too long still has not come back."""
+        return not self._turn.locked() and self._unanswered
+
+    @property
+    def _unanswered(self) -> bool:
         return self._call is not None and not self._call.done()
 
     async def run(self, work: Callable[..., T], *args: Any, **kwargs: Any) -> T:
@@ -46,7 +50,7 @@ class FileWorker:
         A call that took too long is not undone: it ends when the share answers again.
         """
         async with self._turn:
-            if self.stuck:
+            if self._unanswered:
                 raise StorageStuck("an earlier file call still has not come back")
             self._call = call = Future()
 

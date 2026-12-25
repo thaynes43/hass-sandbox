@@ -80,8 +80,11 @@ def test_a_call_that_never_returns_leaves_the_loop_running_and_gets_no_company()
         released, others = threading.Event(), []
         files = FileWorker(0.05)
         async with Clock() as clock:
+            first = asyncio.create_task(files.run(released.wait, 2))
+            await until(_workers)
+            assert not files.stuck, "it still has time"
             with pytest.raises(StorageStuck):
-                await files.run(released.wait, 2)
+                await first
             assert clock.ticks > 3
         assert files.stuck and _workers() == 1
         for _ in range(3):
