@@ -160,6 +160,21 @@ async def test_one_that_has_gone_out_is_named_in_vain(under_way: bool) -> None:
         assert (await r.send(epoch, 4), r.calls) == (403, 1)
 
 
+@pytest.mark.parametrize("gone", [False, True])
+@async_test
+async def test_a_reading_that_ends_makes_no_number_free(gone: bool) -> None:
+    """Neither one that was not named, nor one that has gone out before."""
+    async with Home() as r:
+        client, epoch = await r.display_epoch()
+        if gone:
+            assert await r.send(epoch, 4) == 200
+        reading = await r.begin(epoch, 4, "read")
+        await client.send(leave(4, 5) if gone else leave(5))
+        r.gate.set()
+        assert await reading == 200, "it was under way, so it goes on"
+        assert ([await r.send(epoch, given) for given in (4, 5)], r.calls) == ([403, 200], 1 + gone)
+
+
 @pytest.mark.parametrize("before", [False, True])
 @async_test
 async def test_one_that_did_not_go_out_may_be_tried_again(before: bool, caplog: pytest.LogCaptureFixture) -> None:

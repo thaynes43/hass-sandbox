@@ -247,7 +247,7 @@ class _Left:
     view_id: str
     generation: int
     at: float
-    given: set[int]  # commands of cards that have not gone out: each may, once
+    given: set[int]  # commands of cards that were named and have not gone out: each may, once
     under_way: set[CardWork | _Queued]
     ended: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -813,8 +813,7 @@ class Session:
             return
         cards = {work for work in self._cards if work.epoch == epoch and (work.card or work.given in given)}
         under_way: set[CardWork | _Queued] = {*cards, *(item for item in self._line if item.epoch == epoch)}
-        held = {work.given for work in cards}
-        left = _Left(self.view_id, self.generation, self.gw.clock.now(), set(given - held - set(self._spent)), under_way)
+        left = _Left(self.view_id, self.generation, self.gw.clock.now(), set(given - set(self._spent)), under_way)
         for work in under_way:
             work.left = True
             if isinstance(work, _Queued) and work.entry:
@@ -839,7 +838,10 @@ class Session:
 
     def takes(self, epoch: int, given: int | None) -> bool:
         """Whether a request of a card may name this epoch: the present one, or one left with this very command."""
-        return self.epoch == epoch or ((left := self._behind(epoch)) is not None and given in left.given)
+        return self.epoch == epoch or (
+            (left := self._behind(epoch)) is not None and given in left.given
+            and not any(isinstance(work, CardWork) and work.given == given for work in left.under_way)  # one at a time
+        )
 
     def begin(self, epoch: int, given: int | None) -> CardWork:
         """The caller has asked ``takes`` in the same step."""
@@ -848,8 +850,7 @@ class Session:
         assert view_id is not None
         work = CardWork(epoch, view_id, given, left is not None)
         self._cards.add(work)
-        if left is not None and given is not None:
-            left.given.discard(given)  # one at a time
+        if left is not None:
             left.under_way.add(work)
         return work
 
@@ -857,8 +858,8 @@ class Session:
         """A command that did not go out may be tried again."""
         self._cards.discard(work)
         if (left := self._left.get(work.epoch)) is not None:
-            if work in left.under_way and work.given is not None and not sent:
-                left.given.add(work.given)
+            if sent and work.given is not None:
+                left.given.discard(work.given)
             left.drop(work)
         elif sent and work.given is not None:
             self._spent.append(work.given)

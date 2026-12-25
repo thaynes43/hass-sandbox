@@ -225,8 +225,9 @@ refused unless the request says that the display `asked` first.
     can, and every other check stays. A new command for a view that was left is refused.
   - What such a command needs of HA stays subscribed until it has ended. It ends early with the
     display's connection or a new connection to HA.
-  - One that is not done after the change leaves a line in the log, `Given before leaving, not
-    done`, with the kind and the reason, and no name.
+  - Each try after the change that comes to nothing leaves a line in the log, `Given before
+    leaving, not done`, with the kind and the reason, and no name. So a command that found its card
+    busy first, and then got through, leaves one as well.
 - **Which commands wait for each other.** HA carries out calls side by side and may
   take 5 s to answer one. So one slow device holds up no other. Among the commands of
   one display (`_Queued.follows`):
