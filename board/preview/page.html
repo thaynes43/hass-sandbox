@@ -50,7 +50,7 @@
   .all .board { border-radius: 9px; }
   .all b { font-size: 19px; line-height: 1.25; }
   .all p { color: var(--soft); }
-  .all .stops { display: inline-block; background: var(--c); color: #fff; border-radius: 8px; padding: 2px 10px; margin-top: 4px; font-weight: 600; }
+  .all .stops { display: inline-block; background: #fff; border: 2px solid var(--c); border-radius: 8px; padding: 1px 10px; margin-top: 5px; font-weight: 550; }
 </style>
 <h1>One day on the board</h1>
 <p class="soft" id="about"></p>
@@ -145,8 +145,8 @@
     }
     make(shown, 'b', up.title)
     make(shown, 'p', about(up, ups[n - 1]))
-    const stopped = ups[n - 1], stops = stopped && up.back.length > stopped.back.length && up.back[0][0] === stopped.title
-    if (stops) make(shown, 'span', `“${stopped.title}” waits and comes back`).className = 'stops'
+    const stopped = ups[n - 1], returns = stopped && up.back[0]?.[0] === stopped.title && ups.slice(n + 1).find(one => one.key === stopped.key)
+    if (returns) make(shown, 'span', `“${stopped.title}” makes room and comes back at ${clock(returns.at)}`).className = 'stops'
   })
   moments.filter(moment => moment.act).forEach(moment => { make(id('marks'), 'b', '▼', `left:${place(moment.at)}`).title = moment.act })
   for (let hour = Math.ceil(day.start / 60); hour * 60 <= day.start + day.minutes; hour += 2) make(id('hours'), 'span', clock(hour * 60 - day.start).replace(':00', ''), `left:${place(hour * 60 - day.start)}`)
