@@ -106,10 +106,10 @@ class StatusPublisher:
         # with estimated display times based on cumulative TTLs.
         queue_sequence: list[dict[str, Any]] = []
         # Its time stands still while the board sleeps.
-        remaining_s, sleeps_s = queue_state.displayed_ttl_remaining_s, board_io.sleeps_for_s()
+        remaining_s = queue_state.displayed_ttl_remaining_s
         if remaining_s is not None:
-            remaining_s += sleeps_s
-        cumulative_s = remaining_s or float(sleeps_s)
+            remaining_s += board_io.sleeps_for_s()
+        cumulative_s = remaining_s or 0.0
         seq_num = 1
 
         # Fallback frames first (FIFO — index 0 is next)

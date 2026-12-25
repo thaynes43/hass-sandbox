@@ -414,14 +414,15 @@ class FrameQueue:
             self._fallback.append(displaced)
 
         next_frame.displayed_at = now
-        # If frame was displaced mid-TTL, use the remaining TTL instead of original
+        # If frame was displaced mid-TTL, it goes on where it was. The start moves and not the TTL,
+        # because the next update of the same source brings the whole TTL and keeps this start.
         if next_frame.remaining_ttl_s is not None:
             self._log(
                 f"[FrameQueue] tick → re-promoting with remaining_ttl_s="
                 f"{next_frame.remaining_ttl_s:.1f} (original ttl_s={next_frame.ttl_s}) | "
                 f"frame={next_frame.frame_id} source={next_frame.source!r}"
             )
-            next_frame.ttl_s = int(next_frame.remaining_ttl_s)
+            next_frame.displayed_at -= next_frame.ttl_s - next_frame.remaining_ttl_s
             next_frame.remaining_ttl_s = None  # consumed
         self._displayed = next_frame
 

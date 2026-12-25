@@ -92,7 +92,7 @@ def clock_on(house: House) -> None:
     every_five({})
 
 
-def weather_on(house: House, minutes: int = 120) -> None:
+def weather_on(house: House, minutes: int = 120) -> Any:
     weather = house.automation(WeatherScheduleApp, "weather_schedule", ttl_minutes=minutes, force_push=True)
 
     async def report(**_: Any) -> list[list[int]]:
@@ -100,6 +100,7 @@ def weather_on(house: House, minutes: int = 120) -> None:
 
     weather.generate_frame = report
     weather._on_daily_fire({})
+    return weather
 
 
 def calendar_on(house: House, *events: tuple[str, int], **args: Any) -> Any:
@@ -131,6 +132,12 @@ def test_the_clock_that_comes_back_shows_the_time_it_is(house: House) -> None:
         assert at == 40
         right = {Moment.fromtimestamp(START + minute * MINUTE).strftime("%I:%M %p") for minute in range(at - 5, at + 1)}
         assert any(text in shown for text in right), shown
+        # Its hour goes on where it was: 10 minutes were over, 50 are left, and its updates do not make them more.
+        house.item("A TREE", "art_from_library")
+        await house.minutes(89 - house.minute)
+        assert "A TREE" not in house.shown
+        await house.minutes(2)
+        assert house.shown == "A TREE"
 
     asyncio.run(story())
 
@@ -181,6 +188,22 @@ def test_the_weather_has_its_whole_time(house: House) -> None:
         assert house.shown == "A TREE"
         await house.minutes(60)
         assert not [shown for at, shown in house.writes if at > 121 and "WEATHER" in shown]
+
+    asyncio.run(story())
+
+
+def test_a_report_that_gets_no_update_does_not_come_back_after_its_window(house: House) -> None:
+    async def story() -> None:
+        weather = weather_on(house, minutes=60)
+        await house.minutes(5)
+
+        async def no_answer(**_: Any) -> None:
+            raise OSError("no weather")
+
+        weather.generate_frame = no_answer
+        await house.push("DINNER AT SIX", ttl_minutes=90)
+        await house.minutes(100)
+        assert "WEATHER" not in house.shown
 
     asyncio.run(story())
 
