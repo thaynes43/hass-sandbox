@@ -567,7 +567,7 @@ class MediaDashboardApp(hass.Hass):
         configured theater*, and showtimes change at most once a day.  To
         stay inside the SerpApi monthly quota across pod restarts and
         dashboard "refresh" commands, skip the network fetch entirely when
-        the on-disk cache already holds today's date — unless ``force`` (an
+        the cache (in memory, or else on disk) holds today's date — unless ``force`` (an
         explicit, user-initiated showtimes refresh) is set.  The cache lives
         on the persistent /media volume, so the guard survives restarts and
         caps automatic usage at one fetch per calendar day.

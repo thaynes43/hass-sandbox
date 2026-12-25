@@ -328,7 +328,7 @@ It is deliberately not a substring test, and the compact form is never used for 
 
 ## Showtime Caching
 
-Showtimes are batch-fetched daily and cached to `{media_fs_root}/{showtime_cache_subdir}/showtime-cache.json`. The app also keeps the cache it last composed against in memory (`_showtime_cache`), and `get_detail` serves from that — no API call *and* no disk read on user interaction, and the popup can never disagree with the row it was opened from. SerpApi is queried once per calendar day (one search per configured theater), and the on-disk cache date is the guard, so restarts and card refreshes do not spend quota.
+Showtimes are batch-fetched daily and cached to `{media_fs_root}/{showtime_cache_subdir}/showtime-cache.json`. The app also keeps the cache it last composed against in memory (`_showtime_cache`), and `get_detail` serves from that — no API call *and* no disk read on user interaction, and the popup can never disagree with the row it was opened from. SerpApi is queried once per calendar day (one search per configured theater), and the date of the cache, in memory or else on disk, is the guard, so restarts and card refreshes do not spend quota.
 
 ### Locale
 
