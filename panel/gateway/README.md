@@ -208,6 +208,14 @@ refused unless the request says that the display `asked` first.
   behind an in-flight one becomes `rejected` after navigation. The fixed target
   is resolved server-side. The upstream refuses any `(domain, service, entity)`
   outside the declared set before sending anything.
+- **The Stop of a garage door waits for no other command.** HA may take 5 s to answer
+  each command, and the door moves on. So this Stop takes no place in the queue and
+  goes out at once. Neither a full queue nor the rate limit refuses it. Every other
+  check above stays, at intake and just before it goes out, and each door takes one
+  Stop at a time. A motion of that door that still waits in the queue of any display
+  was given before the Stop. It is never sent, whatever becomes of the Stop:
+  `interrupted` once the Stop is confirmed, otherwise `rejected`. All other commands,
+  Open, Close, Lock and Unlock included, keep their place.
 - **Results.** The HA acknowledgement produces `accepted`. `confirmed` needs,
   within 3 s (or the action's own `confirm_timeout`: 5 s for a player's Play)
   and on the same HA connection, a state event for the target
@@ -249,10 +257,9 @@ refused unless the request says that the display `asked` first.
     refuses the command. A client from before the field sends none and keeps the 7 s. The
     client sends it only if the snapshot says `heard: true`: a gateway from before the
     field, after a rollback, would refuse every command with it.
-  - *Stop keeps the 7 s.* `heard` does not count for the Stop of a garage door, whether a
-    stall holds it up on its way or it waits here for Home Assistant's answer to the
-    command before it. A late Stop can only end a motion, never begin one, and it goes
-    out only while the door reports motion.
+  - *Stop keeps the 7 s.* `heard` does not count for the Stop of a garage door that a
+    stall holds up on its way. A late Stop can only end a motion, never begin one, and it
+    goes out only while the door reports motion. Here it waits for nothing.
   - *A slow display.* It loses no press as long as it reads and answers a heartbeat within
     2 s. After that a press is refused until it has read the next one, and the display
     says "Nothing was sent", as for every refused door or lock command. The log has

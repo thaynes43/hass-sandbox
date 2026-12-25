@@ -9,6 +9,7 @@ import pytest
 from panel_gateway.connected import PROFILE_ID
 from panel_gateway.lan_controls import CONTROL_PROFILE_ID, compile_lan_controls
 from panel_gateway.policy import PolicyError, ServiceCall
+from tests.fakes import settle
 from tests.harness import async_test, of_type
 from tests.test_entry_commands import DOOR, LOCK, entries
 from tests.test_lan_controls import (
@@ -170,19 +171,24 @@ async def test_queued_motion_cannot_restart_a_door_during_another_displays_stop(
 
 
 @async_test
-async def test_queued_stop_is_rechecked_at_dispatch() -> None:
+async def test_stop_is_judged_again_just_before_it_goes_out(monkeypatch: pytest.MonkeyPatch) -> None:
     async with harness("opening") as h:
         client = await h.display(view="home")
         epoch = of_type(client.drain(), "snapshot")[-1]["epoch"]
-        h.ha.hold_acks = True
-        await client.send(command(epoch, "held", grant(LOCK, "home")["key"] + ".lock"))
-        await client.send(command(epoch, "queued"))
-        h.ha.set_state(DOOR, "open")
+        (session,) = h.gateway._sessions
+        goes_out = session._carry_out
+
+        async def once_the_door_rests(item: Any) -> None:
+            h.ha.set_state(DOOR, "open")
+            await settle()
+            await goes_out(item)
+
+        monkeypatch.setattr(session, "_carry_out", once_the_door_rests)
+        await client.send(command(epoch, "stop"))
         await h.clock.advance(0)
-        h.ha.release_acks()
-        await h.clock.advance(0)
-        assert results(client.drain()) == [("held", "accepted"), ("queued", "rejected")]
-        assert [msg["service"] for msg in h.ha.service_calls] == ["lock"]
+        assert results(client.drain()) == [("stop", "rejected")]
+        assert h.gateway.denials["target_ineligible_at_dispatch"] == 1
+        assert not h.ha.service_calls and not session._reserved_targets
 
 
 @pytest.mark.parametrize("moving", ["opening", "closing"])
