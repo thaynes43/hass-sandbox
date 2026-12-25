@@ -718,7 +718,7 @@ unknown `type` or fails a field check is dropped and counted (Diagnostics,
 | Frame | When |
 | --- | --- |
 | `{"type":"hello","version":1,"viewId":"home","requestId","build"}` | First frame on every connection. `viewId` is always `home`. `build` is the version of the running page, which the gateway writes to its log. After a close with 4400 it is left out, because a gateway from before this field refuses it. |
-| `{"type":"view","viewId","requestId","given"}` | On navigation to a route with a gateway view, on a diff gap, and straight after `hello` when the current route's view is not `home`. A new request ID every time. Navigating to the view already requested sends nothing. `given` is there only while commands of cards have not ended: their numbers, at most 32 (see "Leaving a view"). |
+| `{"type":"view","viewId","requestId","given"}` | On navigation to a route with a gateway view, on a diff gap, and straight after `hello` when the current route's view is not `home`. A new request ID every time. Navigating to the view already requested sends nothing. `given` is there only while commands of cards have not ended: their numbers, at most 32 (see "Leaving a view"). It is left out unless the last snapshot said `given: true`, because an older gateway refuses it. |
 | `{"type":"command","requestId","epoch","actionId","args"}` | At the tap, only while controls are enabled. `epoch` is the active epoch. Never queued, retried or replayed. A door or lock command also has `heard`, how many ms ago the last heartbeat or snapshot was read, if the snapshot says `heard: true`. The gateway refuses such a command when it comes more than about 3 s after the tap. |
 | `{"type":"heartbeat","id","available"}` | Echo of each gateway heartbeat with the same `id` and `available`. |
 | `{"type":"telemetry","metrics"}` | At most once per 60 s, only on a live session, and only with the six gateway fields listed under Telemetry. |
@@ -747,6 +747,8 @@ holds up the Stop of a door that is opened next. What was given on the view befo
   and of no others, for up to 10 s after the change. Its README has the rules ("Leaving a view").
 - `session.keeps(epoch)` says for the same time whether a command begun on that epoch may go on.
   Nothing new can be given on a view that was left. A lost link ends all of it.
+- A gateway from before this, after a rollback, is told nothing, and then `keeps` is never true. A
+  command that still needs a request when the view changes is not sent there.
 - A result that comes after the change shows nowhere. A sheet that opens over Home changes no view
   and stops none of these commands.
 

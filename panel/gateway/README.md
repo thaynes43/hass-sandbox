@@ -96,7 +96,7 @@ limit in characters and in UTF-8 bytes, up to 4096.
 
 | Message | Shape |
 | --- | --- |
-| snapshot | `{type:"snapshot",requestId,viewId,epoch,seq:0,available,model,schemaVersion:1,grants?,heard?,cards?}`. `heard: true` comes with `grants` and says that a command may carry that field |
+| snapshot | `{type:"snapshot",requestId,viewId,epoch,seq:0,available,model,schemaVersion:1,grants?,heard?,given?,cards?}`. `heard: true` and `given: true` come with `grants` and say that a command and a `view` may carry these fields |
 | diff | `{type:"diff",epoch,seq,changes,removed}` (keys are top-level model keys) |
 | heartbeat | `{type:"heartbeat",id,available}` |
 | result | `{type:"result",requestId,status}` with status `accepted`, `confirmed`, `rejected` or `error` |
@@ -218,6 +218,9 @@ refused unless the request says that the display `asked` first.
     have not ended. Only a request with one of these numbers may still name the epoch it left, one
     at a time. Once one has gone out, its number is spent. A request whose body the gateway had
     read before the change goes on, named or not.
+  - A display sends `given` only if the snapshot says `given: true`. A gateway from before it,
+    after a rollback, would refuse the `view` and with it the link. There a command that has not
+    got through when the view changes is lost, as it was then.
   - This gives no new right. The display could give all of them until then, only a control display
     can, and every other check stays. A new command for a view that was left is refused.
   - What such a command needs of HA stays subscribed until it has ended. It ends early with the

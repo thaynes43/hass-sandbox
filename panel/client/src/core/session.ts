@@ -224,6 +224,8 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
   /** When the last heartbeat or snapshot was read, on the clock that nobody sets. */
   #heardAt = 0
   #tells = false
+  /** This gateway finishes what was given before its view is left. An older one refuses to be told. */
+  #finishes = false
   #downSince: number | null
   #failedAttempts = 0
 
@@ -384,7 +386,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
   #requestView(): void {
     this.onAuthorityInvalidated?.()
     // The gateway takes at most 32.
-    const given = [...this.#given].slice(0, 32)
+    const given = this.#finishes ? [...this.#given].slice(0, 32) : []
     this.#given.clear()
     if (given.length) this.#left.set(this.epoch!, this.#now())
     const requestId = this.newRequestId()
@@ -564,6 +566,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
     this.#epochFloor = message.epoch
     this.epoch = message.epoch
     this.#tells = !!message.heard
+    this.#finishes = !!message.given
     this.#seq = 0
     this.#viewId = message.viewId
     this.#model = message.model

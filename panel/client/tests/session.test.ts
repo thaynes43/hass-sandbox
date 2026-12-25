@@ -167,8 +167,10 @@ test('navigating to the view that is already live sends nothing', () => {
 const LEFT_MS = 10_000
 const settled = async () => { for (let n = 0; n < 5; n++) await Promise.resolve() }
 /** A live Home, on which commands are given and end when the test says so. */
-function giving() {
-  const ctx = live()
+function giving(finishes: object = { given: true }) {
+  const ctx = boot()
+  ctx.net.last.open()
+  ctx.net.last.push({ ...snapshot('r1', 'home', 1), ...finishes })
   const ends: ((fault?: string) => void)[] = []
   const give = () => {
     ctx.session.give(() => new Promise<void>((resolve, reject) => ends.push(fault => fault ? reject(new Error(fault)) : resolve()))).catch(() => {})
@@ -189,14 +191,14 @@ test('the next view is asked for at once, and names what was given on this one a
   assert.deepEqual([state().phase, state().controlsEnabled, session.keeps(1)], ['syncing', false, true])
   // They are named once: the gateway knows them now.
   session.setView('rooms')
-  net.last.push(snapshot('r3', 'rooms', 2))
+  net.last.push({ ...snapshot('r3', 'rooms', 2), given: true })
   session.setView('home')
   assert.deepEqual(asked().slice(1).map(message => 'given' in message), [false, false])
   assert.deepEqual([session.keeps(1), session.keeps(2)], [true, false], 'nothing was given in the other one')
   ends[1]()
   give()
   await settled()
-  net.last.push(snapshot('r4', 'home', 3))
+  net.last.push({ ...snapshot('r4', 'home', 3), given: true })
   session.setView('rooms')
   assert.deepEqual(asked().at(-1), { ...kitchen, viewId: 'rooms', requestId: 'r5', given: [5] })
 })
@@ -229,6 +231,25 @@ test('the epoch of a view that was left is kept for ten seconds, and not beyond 
   mock.timers.tick(1000)
   cut.net.last.open()
   assert.deepEqual(cut.asked(), [{ ...kitchen, requestId: 'r4' }], 'the next link knows of no command')
+})
+
+test('a gateway from before this is not told of any command, and none is taken for kept', () => {
+  // It would refuse the request for the view, and with it the link.
+  for (const older of [{}, { given: 1 }]) {
+    const { session, asked, give } = giving(older)
+    give()
+    session.setView('rooms/kitchen')
+    assert.deepEqual([asked(), session.keeps(1)], [[kitchen], false])
+  }
+  // A rollback comes with a new link. What the last gateway said does not hold for it.
+  const { net, session, give, asked } = giving()
+  net.last.handlers.onClose()
+  mock.timers.tick(1000)
+  net.last.open()
+  net.last.push(snapshot('r2', 'home', 1))
+  give()
+  session.setView('rooms/kitchen')
+  assert.deepEqual([asked(), session.keeps(1)], [[{ ...kitchen, requestId: 'r3' }], false])
 })
 
 test('what a device command came to after its view was left counts as no lost frame', () => {

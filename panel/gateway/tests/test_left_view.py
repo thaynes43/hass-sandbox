@@ -342,6 +342,16 @@ async def test_a_request_names_its_command_by_a_whole_number(name: str) -> None:
         assert r.calls == 0
 
 
+@async_test
+async def test_only_a_display_that_may_act_is_told_that_it_can_name_them() -> None:
+    """A display names them to no other gateway: after a rollback an older one would refuse the request for the view."""
+    async with Home() as r:
+        wall, viewer = [(await r.display_epoch(address))[0] for address in ("192.168.77.11", "192.168.77.13")]
+        for client, told in ((wall, True), (viewer, None)):
+            await client.send(leave(to=ROOM))
+            assert of_type(client.drain(), "snapshot")[-1].get("given") is told
+
+
 # --- devices ---------------------------------------------------------------------------------
 
 
