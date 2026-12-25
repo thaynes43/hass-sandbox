@@ -344,3 +344,35 @@ def until(what: Callable[[], object], seconds: float = 20) -> None:
     while not what():
         assert monotonic() < end, "it did not come"
         sleep(0.01)
+
+
+def test_what_must_be_on_the_disk_is_there_when_it_comes_back(path: str) -> None:
+    store = Store(path)
+    store.surely("today", {"cost": 1})
+    with sqlite3.connect(path) as other:
+        assert other.execute("select told from facts where name = 'today'").fetchall() == [('{"cost": 1}',)]
+
+
+@pytest.mark.usefixtures("quick")
+def test_what_the_disk_does_not_take_is_an_error_for_who_must_know(path: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = Store(path)
+    disk = Disk(store, monkeypatch)
+    disk.full = True
+    with pytest.raises(OSError, match="did not take it"):
+        store.surely("today", {"cost": 1})
+    disk.full = False
+    disk.answers.clear()
+    with pytest.raises(OSError, match="the disk"):
+        store.surely("today", {"cost": 2})
+    disk.answers.set()
+    until(lambda: not store.trouble())
+    store.surely("today", {"cost": 3})
+    store.close()
+    assert Store(path).fact("today") == {"cost": 3}
+
+
+@pytest.mark.usefixtures("quick")
+def test_who_must_know_does_not_wait_for_ever(path: str) -> None:
+    store = Store(path)
+    with store._disk, pytest.raises(OSError, match="no answer"):
+        store.surely("today", {"cost": 1})

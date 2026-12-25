@@ -99,8 +99,12 @@ Something on the board that is not true is a fault here. So the card rather says
 
 ## What the AI does
 
-`boardkeeper/ai` writes messages and draws pictures. Only `ai/openai.py` asks it, and no test asks a real one. **It is not part of the program that runs
-yet**, so there is no key and it costs nothing.
+`boardkeeper/ai` writes messages and draws pictures. Only `ai/openai.py` asks it, and no test asks a real one. **Without `AI_KEY` in the environment nothing
+is asked and it costs nothing.** All else goes on, also our own drawings for whoever wishes for one of them. A board in the shadow should have no key,
+because nobody sees what it would pay for.
+
+- **What leaves the house** for it: the topic or the wish, the date, the titles of what was made for it lately, and the values that the plan names. Never
+  the calendar, the school or who asked.
 
 - **It never holds up the board.** A source must answer at once. So one piece is made ahead (`ai/stock.py`), and only when the same calculation that
   keeps the board says that this source has the next turn within five minutes. Nothing is made that nobody will see: not at night, not while another
@@ -134,6 +138,7 @@ reasons, but no titles, because these may be from a calendar.
 | `BOARD_TOKEN` | who may ask and tell, 20 signs at least |
 | `HA_TOKEN` | for Home Assistant. It is only asked: states, calendars and the forecast |
 | `BOARD_PORT` | 8000 if nobody says anything else |
+| `AI_KEY` | for the AI in the plan. It can be left out |
 
 It keeps the state of the board, when each card was seen, what people changed, the shelf, and 90 days of what hung there. A stop loses
 nothing if the disk takes it within ten seconds, and a crash loses one minute at most. A file that is broken is put aside with `.broken` at the
@@ -166,9 +171,14 @@ JSON over HTTP, each request with `Authorization: Bearer …`. Only `/healthz` n
 | `POST /v1/show`, `/v1/remove` | `card`: what waits goes up now, or goes away |
 | `POST /v1/earlier` | `card`, and `over`, the one before it on the screen. If somebody else was faster nothing moves |
 | `POST /v1/source`, `/v1/quiet` | the settings of a `source`, or when the board sleeps. `was` is what the person saw and `is` what it shall be |
+| `GET /v1/ai` | whether there is an AI, and for messages and pictures how many requests people have left today and their ideas |
+| `POST /v1/ai/make` | `kind` (`message` or `picture`) and `wish`. The answer has a `number` at once |
+| `GET /v1/ai/made?number=1` | `working`, or the `piece`, or in `why_not` why there is none. It hangs nowhere until somebody sends it |
+| `POST /v1/ai/stop` | `number`: nobody waits for it any more |
+| `POST /v1/ai/keep`, `/v1/ai/forget` | `kind` and `idea`. `by_itself` is whether the idea also has its turn when nobody asks |
 | `POST /v1/shelf/put`, `/v1/shelf/take` | saves something under a `key`, or takes it away. `was` is the thing that the person saw there, or null for a new one |
 
-After each `POST` the answer is the board as it is then. What cannot be done has a reason in `why_not` that one can show to a person.
+After each `POST` the answer is the board as it is then, with the number or the ideas if it was about these. What cannot be done has a reason in `why_not` that one can show to a person.
 409 also means that somebody else was faster, so two displays never undo each other.
 
 ### Its image

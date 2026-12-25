@@ -46,9 +46,9 @@ class _Made:
 
 
 class Stock:
-    def __init__(self, studio: Studio, kind: Kind, house: House, name: str, topics: Callable[[], Sequence[Topic]], minutes: float = 30,
-                 save: Callable[[Any], None] = lambda told: None, kept: Any = None) -> None:  # fmt: skip
-        #: *topics* are the wishes of the house and the ideas of people that come by themselves. If there is none the AI may choose.
+    def __init__(self, studio: Studio, kind: Kind, house: House, name: str, topics: Sequence[Topic] = (),
+                 save: Callable[[Any], None] = lambda told: None, kept: Any = None, minutes: float = 30) -> None:  # fmt: skip
+        #: *topics* are those of the house. The ideas of people that come by themselves are added. If there is none the AI may choose.
         #: *save* keeps the piece, so that a new start does not pay for another one. *kept* is what was saved last.
         self.key, self.name, self.studio, self.kind, self.house, self.topics = f"ai {kind.name}", name, studio, kind, house, topics
         self.minutes, self.save = minutes, save
@@ -66,7 +66,8 @@ class Stock:
         if made is None or made.key in seen or made.until <= now:
             return None
         by = f"{made.piece.by}. " if made.piece.by else ""
-        return Card(made.key, self.key, made.piece.title, f"{by}An AI made it, about: {made.topic.text}", made.piece.cells, Level.TURN, made.until, self.minutes)
+        who = "One of our own drawings" if made.piece.ours else "An AI made it"
+        return Card(made.key, self.key, made.piece.title, f"{by}{who}, about: {made.topic.text}", made.piece.cells, Level.TURN, made.until, self.minutes)
 
     def draw(self, card: Card, now: datetime, hung: timedelta) -> Cells | None:
         return card.cells
@@ -107,7 +108,8 @@ class Stock:
     def _next(self, now: datetime, seen: Seen) -> tuple[Topic, str]:
         """The topic that was not there for the longest time, with its values. One that has just come to nothing waits as well."""
         ready = list[tuple[datetime, int, Topic, str]]()
-        for place, topic in enumerate(self.topics()):
+        ideas = [Topic(idea.text) for idea in self.studio.memory.ideas(self.kind.name) if idea.by_itself]
+        for place, topic in enumerate([*self.topics, *ideas]):
             told = [(name, self.house.values.get(name)) for name in topic.values]
             if all(value for _, value in told) and not (told and now < self._no_values):
                 times = [at for key, at in seen.items() if key.startswith(self._key(topic))]
@@ -141,10 +143,10 @@ def _told(made: _Made) -> dict[str, Any]:
     piece, topic = made.piece, made.topic
     return {
         "key": made.key, "until": made.until.isoformat(), "topic": topic.text, "values": topic.values, "title": piece.title, "cells": piece.cells,
-        "text": piece.text, "frame": piece.frame, "by": piece.by,
+        "text": piece.text, "frame": piece.frame, "by": piece.by, "ours": piece.ours,
     }  # fmt: skip
 
 
 def _made(told: Mapping[str, Any]) -> _Made:
-    piece = Piece(told["title"], cells(told["cells"]), told["text"], told["frame"], told["by"])
+    piece = Piece(told["title"], cells(told["cells"]), told["text"], told["frame"], told["by"], told["ours"])
     return _Made(told["key"], Topic(told["topic"], tuple(told["values"])), piece, datetime.fromisoformat(told["until"]))

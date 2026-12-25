@@ -196,6 +196,18 @@ class Store:
         self._facts[name] = told
         self._later(name, lambda db: _tell(db, name, text))
 
+    def surely(self, name: str, told: Any) -> None:
+        """Like `tell`, but when this comes back it is on the disk. An error if the disk does not take it in time."""
+        self.tell(name, told)
+        self.flush()
+        if not self._disk.acquire(timeout=PATIENCE):
+            raise OSError("the disk gives no answer")
+        try:
+            if self._db.execute("select told from facts where name = ?", (name,)).fetchone() != (json.dumps(told),):
+                raise OSError("the disk did not take it")
+        finally:
+            self._disk.release()
+
     # The state of the board.
 
     def state(self) -> State | None:

@@ -398,3 +398,15 @@ def test_a_clock_that_is_put_back_does_not_stop_it(home: Home) -> None:
     assert kept and timedelta(0) <= home.now - kept.at <= SAVE
     home.start()
     assert home.shown == "Quote"
+
+
+def test_whether_a_source_has_its_turn_soon(tmp_path: Path) -> None:
+    home = Home(tmp_path, [clock(), Told("quote", every=60)], settings={"quote": Setting()}, quiet=(time(22), time(6)))
+    home.run(1)
+    quote = home.sources[1]
+    assert [home.keeper.soon(quote, minutes * MINUTE) for minutes in (5, 9, 11)] == [False, False, True]
+    home.keeper.change("quote", Setting(), Setting(on=False))
+    assert not home.keeper.soon(quote, 11 * MINUTE)
+    home.keeper.change("quote", Setting(on=False), Setting())
+    home.keeper.set_quiet((time(22), time(6)), (time(7, 5), time(8)))
+    assert not home.keeper.soon(quote, 11 * MINUTE)

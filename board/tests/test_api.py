@@ -9,11 +9,15 @@ from http.client import HTTPConnection
 from pathlib import Path
 from socket import SO_LINGER, SOL_SOCKET, create_connection
 from struct import pack
-from threading import Thread
+from threading import Event, Thread
 from typing import Any
 
 import pytest
 
+from boardkeeper.ai.desk import Desk
+from boardkeeper.ai.memory import IDEAS
+from boardkeeper.ai.memory import LONGEST as LONGEST_IDEA
+from boardkeeper.ai.studio import REASONS, Studio
 from boardkeeper.api import LONGEST, Api, serve
 from boardkeeper.card import Level, Setting, Source
 from boardkeeper.flaps import words
@@ -22,14 +26,17 @@ from boardkeeper.sources.drawings import Drawings
 from boardkeeper.store import Hung
 from tests.day import MORNING, Told, clock, flaps
 from tests.test_keeper import Home
+from tests.test_store import until
+from tests.test_studio import studio
+from tests.test_studio import words as wrote
 
 TOKEN = "a-made-up-token-for-tests"
 
 
 class Panel:
-    def __init__(self, home: Home) -> None:
+    def __init__(self, home: Home, make: Studio | None = None) -> None:
         self.home, self.lives = home, True
-        self.server = serve(Api(home.keeper), TOKEN, 0, lambda: self.lives, "127.0.0.1")
+        self.server = serve(Api(home.keeper, Desk(make or studio()[0])), TOKEN, 0, lambda: self.lives, "127.0.0.1")
         Thread(target=self.server.serve_forever, args=(0.01,), daemon=True).start()
 
     def raw(self, way: str, path: str, body: bytes = b"", token: str | None = TOKEN, **more: str) -> tuple[int, Any]:
@@ -236,3 +243,78 @@ def test_an_error_is_no_silence(panel: Panel, monkeypatch: pytest.MonkeyPatch, c
     monkeypatch.setattr(panel.home.keeper, "next", fails)
     assert panel.raw("GET", "/v1/board?with=secret") == (500, {"why_not": "The board does not work right now."})
     assert "No answer to /v1/board: RuntimeError in test_api.py, line " in caplog.text and "secret" not in caplog.text and "Dinner" not in caplog.text
+
+
+# The AI
+
+
+@pytest.fixture
+def asks(tmp_path: Path) -> Iterator[tuple[Panel, Any]]:
+    """A panel at a board with an AI that only pretends."""
+    make, ai, _, _ = studio(wrote("A cat can sleep\nall day", "A dog can not", border="red"))
+    panel = Panel(Home(tmp_path), make)
+    yield panel, ai
+    panel.server.shutdown()
+    panel.server.server_close()
+
+
+def test_a_wish_gets_a_number_at_once_and_with_it_the_piece(asks: tuple[Panel, Any]) -> None:
+    panel, ai = asks
+    go = Event()
+    ai.during = lambda: go.wait(10)
+    code, told = panel.tell("/v1/ai/make", kind="message", wish="cats")
+    assert code == 200 and "shown" in told and panel.tell("/v1/ai/make", kind="message", wish="CATS")[1]["number"] == told["number"]
+    where = f"/v1/ai/made?number={told['number']}"
+    assert panel.ask(where) == {"working": True, "piece": None, "why_not": ""}
+    go.set()
+    until(lambda: not panel.ask(where)["working"])
+    piece = panel.ask(where)["piece"]
+    assert (piece["words"], piece["frame"], piece["title"]) == ("A cat can sleep\nall day", "r", "A cat can sleep all day") and len(ai.asked) == 1
+    assert panel.home.shown == ""  # it is an answer, and nothing on the board
+    assert panel.tell("/v1/message", words=piece["words"], frame=piece["frame"], minutes=5)[1]["cells"] == piece["cells"]
+
+
+def test_who_stops_it_hears_no_more_of_it(asks: tuple[Panel, Any]) -> None:
+    panel, ai = asks
+    go = Event()
+    ai.during = lambda: go.wait(10)
+    number = panel.tell("/v1/ai/make", kind="message", wish="cats")[1]["number"]
+    assert panel.tell("/v1/ai/stop", number=number)[0] == 200
+    go.set()
+    assert panel.ask(f"/v1/ai/made?number={number}") == {"working": False, "piece": None, "why_not": "Stopped."}
+
+
+def test_ideas_and_what_is_left_for_today(asks: tuple[Panel, Any]) -> None:
+    panel, _ = asks
+    assert panel.ask("/v1/ai") == {"on": True, "kinds": [{"kind": "message", "left": 60, "ideas": []}, {"kind": "picture", "left": 30, "ideas": []}]}
+    told = panel.tell("/v1/ai/keep", kind="message", idea=" Random  film quote")[1]
+    assert told["kinds"][0]["ideas"] == [{"idea": "Random film quote", "by_itself": False}] and "shown" in told
+    told = panel.tell("/v1/ai/keep", kind="message", idea="random film quote", by_itself=True)[1]
+    assert told["kinds"][0]["ideas"] == [{"idea": "Random film quote", "by_itself": True}] == panel.ask("/v1/ai")["kinds"][0]["ideas"]
+    assert panel.tell("/v1/ai/forget", kind="message", idea="Random film quote")[1]["kinds"][0]["ideas"] == []
+    for number in range(IDEAS):
+        panel.tell("/v1/ai/keep", kind="picture", idea=f"idea {number}")
+    assert panel.tell("/v1/ai/keep", kind="picture", idea="one more") == (409, {"why_not": "There are 24 ideas already. Take one away first."})
+    assert panel.tell("/v1/ai/keep", kind="picture", idea="x" * (LONGEST_IDEA + 1)) == (409, {"why_not": "An idea is one line of at most 120 letters."})
+
+
+@pytest.mark.parametrize("path, about", [
+    ("make", {"kind": "film", "wish": "cats"}), ("make", {"kind": ["message"], "wish": "cats"}), ("make", {"kind": "message", "wish": 5}), ("make", {"kind": "message"}),
+    ("keep", {"kind": "message", "idea": "cats", "by_itself": 1}), ("keep", {"idea": "cats"}), ("forget", {"kind": "message"}), ("stop", {})])
+def test_what_makes_no_sense_is_no_wish(asks: tuple[Panel, Any], path: str, about: dict[str, Any]) -> None:
+    panel, ai = asks
+    assert panel.tell(f"/v1/ai/{path}", **about)[0] == 400 and not ai.asked and panel.ask("/v1/ai")["kinds"][0]["ideas"] == []
+
+
+def test_without_a_key_it_says_so_and_a_drawing_of_our_own_comes_all_the_same(tmp_path: Path) -> None:
+    make = studio()[0]
+    make.ai = None
+    panel = Panel(Home(tmp_path), make)
+    assert panel.ask("/v1/ai")["on"] is False and [kind["left"] for kind in panel.ask("/v1/ai")["kinds"]] == [0, 0]
+    for wish, piece, why_not in (("quantum physics", False, REASONS["off"]), ("a cat", True, "")):
+        where = f"/v1/ai/made?number={panel.tell('/v1/ai/make', kind='picture', wish=wish)[1]['number']}"
+        until(lambda where=where: not panel.ask(where)["working"])  # type: ignore[misc]
+        assert (panel.ask(where)["piece"] is not None, panel.ask(where)["why_not"]) == (piece, why_not)
+    assert panel.ask("/v1/ai/made?number=77")["why_not"] == REASONS["down"]
+    panel.server.shutdown()
+    panel.server.server_close()

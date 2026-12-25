@@ -20,7 +20,7 @@ REQUEST = 0.05
 #: Who asks: somebody, or nobody. Each has dollars of its own for a day, so what comes by itself never takes any from a child.
 PEOPLE, ITSELF = "people", "itself"
 DAY: Mapping[str, float] = {PEOPLE: 1.00, ITSELF: 0.50}
-#: An idea is one line of so many signs, and so many can be saved.
+#: An idea is one line of so many signs, and so many can be saved of each kind.
 LONGEST, IDEAS = 120, 24
 #: So much of what was made for a wish is kept, and for so many wishes.
 _LATELY, _WISHES = 25, 60
@@ -28,6 +28,8 @@ _LATELY, _WISHES = 25, 60
 
 @dataclass(frozen=True)
 class Idea:
+    #: What it is for: "message" or "picture".
+    kind: str
     text: str
     #: Whether it also has its turn when nobody asks for it.
     by_itself: bool = False
@@ -88,14 +90,14 @@ def same(text: str) -> str:
 def told(known: Known) -> dict[str, Any]:
     """As it is kept."""
     return {
-        "ideas": [[idea.text, idea.by_itself] for idea in known.ideas], "lately": [[wish, *titles] for wish, titles in known.lately.items()],
+        "ideas": [[idea.kind, idea.text, idea.by_itself] for idea in known.ideas], "lately": [[wish, *titles] for wish, titles in known.lately.items()],
         "day": known.day and known.day.isoformat(), "dollars": dict(known.dollars), "requests": dict(known.requests),
     }  # fmt: skip
 
 
 def known(told: Mapping[str, Any]) -> Known:
     return Known(
-        tuple(Idea(text, by_itself) for text, by_itself in told["ideas"]), {wish: tuple(titles) for wish, *titles in told["lately"]},
+        tuple(Idea(kind, text, by_itself) for kind, text, by_itself in told["ideas"]), {wish: tuple(titles) for wish, *titles in told["lately"]},
         date.fromisoformat(told["day"]) if told["day"] else None, told["dollars"], told["requests"])  # fmt: skip
 
 
@@ -107,23 +109,26 @@ class Memory:
 
     # Ideas, the newest first.
 
-    def keep(self, text: str, by_itself: bool | None = None) -> bool:
+    def ideas(self, kind: str) -> list[Idea]:
+        return [idea for idea in self.known.ideas if idea.kind == kind]
+
+    def keep(self, kind: str, text: str, by_itself: bool | None = None) -> bool:
         """Saves an idea, or changes whether it comes by itself. No if there is no room."""
         with self._lock:
             ideas, text = list(self.known.ideas), clean(text)
-            place = next((n for n, idea in enumerate(ideas) if same(idea.text) == same(text)), None)
-            if not text or (place is None and len(ideas) >= IDEAS):
+            place = next((n for n, idea in enumerate(ideas) if (idea.kind, same(idea.text)) == (kind, same(text))), None)
+            if not text or (place is None and len(self.ideas(kind)) >= IDEAS):
                 return False
             if place is None:
-                ideas.insert(0, Idea(text, bool(by_itself)))
+                ideas.insert(0, Idea(kind, text, bool(by_itself)))
             elif by_itself is not None:
                 ideas[place] = replace(ideas[place], by_itself=by_itself)
             self._keep(replace(self.known, ideas=tuple(ideas)))
             return True
 
-    def forget(self, text: str) -> None:
+    def forget(self, kind: str, text: str) -> None:
         with self._lock:
-            self._keep(replace(self.known, ideas=tuple(idea for idea in self.known.ideas if same(idea.text) != same(text))))
+            self._keep(replace(self.known, ideas=tuple(idea for idea in self.known.ideas if (idea.kind, same(idea.text)) != (kind, same(text)))))
 
     # What was made.
 

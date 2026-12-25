@@ -30,6 +30,18 @@ leave = 07:30:00
 lunch = { "Lunch" = "Hillside" }    # the word on the board, and the name of the school in the menus
 # early = 12:30:00                  # when school ends on a day with an early release
 
+# What an AI writes and draws by itself. Its key comes from the environment, and without one nothing is asked.
+[ai]
+address = "https://api.openai.com"
+messages = ["a joke that a child can tell", "a true and surprising fact about an animal"]
+pictures = ["something that fits this month"]
+
+[ai.about]                          # a message with values of the house in it. If one of them is not known there is none
+"the pool" = ["Water"]
+
+[ai.values]
+"Water" = "sensor.pool_water"
+
 # How often and how long, for each source: on, minutes, rest (minutes between two), hours.
 [settings."agenda family"]
 rest = 180
@@ -52,3 +64,9 @@ hours = [15:30:00, 20:00:00]
 [settings."sleeps family"]
 rest = 180
 hours = [12:00:00, 20:00:00]
+
+[settings."ai message"]
+rest = 180
+
+[settings."ai picture"]
+rest = 180

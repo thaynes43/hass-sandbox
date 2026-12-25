@@ -203,7 +203,7 @@ def our_own(wish: str) -> Piece | None:
     wanted = _bare(wish)
     for one in drawings() if wanted else ():
         if wanted in [_bare(name) for name in (one.name, *one.words)]:
-            return Piece(one.name, picture(one.rows))
+            return Piece(one.name, picture(one.rows), ours=True)
     return None
 
 

@@ -19,6 +19,8 @@ from typing import Any
 import pytest
 
 from boardkeeper import service
+from boardkeeper.ai import NoAnswer
+from boardkeeper.ai.memory import Known
 from boardkeeper.card import Setting
 from boardkeeper.house import House
 from boardkeeper.keeper import OWN
@@ -29,6 +31,8 @@ from tests.day import MORNING, ZONE, flaps
 from tests.test_home_assistant import FORECAST, STATE
 from tests.test_old_board import saved, shows
 from tests.test_store import until
+from tests.test_studio import Told as Pretends
+from tests.test_studio import words as wrote
 
 TOKEN, HOME_TOKEN = "a-made-up-token-for-tests", "another-made-up-token"
 PLAN = """
@@ -234,6 +238,125 @@ def test_a_house_that_gives_no_answer_at_all_does_not_hold_up_the_board(home: Fa
     answer.set()
     kept = made(home, tmp_path).store.state()
     assert kept and kept.at == program.keeper.state.at  # what is not saved at each step is saved at the end
+
+
+AI_PLAN = """
+[ai]
+address = "http://127.0.0.1:1"
+messages = ["cats"]
+[settings]
+quote = { on = false }
+riddle = { on = false }
+drawings = { on = false }
+messages = { on = false }
+"ai picture" = { on = false }
+[settings."ai message"]
+minutes = 5
+"""
+
+
+@pytest.fixture
+def lively(home: Fake, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., Service]:
+    """The program with an AI that only pretends. A minute of the board is over at each look at the clock of this machine, or almost."""
+    monkeypatch.setattr(service, "STEP", 0.002)
+    monkeypatch.setattr(service, "MAKE", 0.002)
+
+    def program(ai: Pretends | None, plan: str = AI_PLAN, minute: float = 0.02) -> Service:
+        start = monotonic()
+        return Service(read(PLAN.format(address=home.address) + plan), str(tmp_path / "board.db"), HOME_TOKEN,
+                       lambda: MORNING + timedelta(minutes=(monotonic() - start) / minute), ai=ai)  # fmt: skip
+
+    return program
+
+
+def lives(program: Service, *until_then: Callable[[], object]) -> None:
+    running = Thread(target=program.run, args=(TOKEN, 0), daemon=True)
+    running.start()
+    for one in until_then:
+        until(one)
+    program.stop.set()
+    running.join(5)
+    assert not running.is_alive()
+
+
+def test_what_the_ai_makes_hangs_there_when_its_turn_comes(lively: Callable[..., Service]) -> None:
+    program = lively(Pretends(wrote("A cat can sleep")))
+    lives(program, lambda: title(program) == "A cat can sleep")
+    assert "ai message" not in program.keeper.broken()
+    again = lively(None)  # what is paid for, and what it has cost, is known after a new start, also if there is no key any more
+    assert again.studio.memory.known.requests["message itself"] >= 1 and again.studio.memory.known.dollars["itself"] > 0
+    assert again.stocks[0]._made == program.stocks[0]._made and again.stocks[0]._made
+
+
+def test_an_ai_that_gives_no_answer_is_a_fault_and_the_board_goes_on(lively: Callable[..., Service]) -> None:
+    ai = Pretends(NoAnswer("late"))
+    program = lively(ai)
+
+    def fault() -> bool:
+        there = program.keeper.broken().get("ai message") == "the AI gave no answer" and title(program) != ""
+        ai.answers = [wrote("A cat can sleep")] if there else ai.answers
+        return there
+
+    lives(program, fault, lambda: title(program) == "A cat can sleep")
+    assert "ai message" not in program.keeper.broken()
+
+
+@pytest.mark.parametrize("plan, key", [(AI_PLAN, False), ("", True), (AI_PLAN + "on = false\n", True)])
+def test_nothing_is_asked_without_a_key_or_a_wish_for_it(lively: Callable[..., Service], plan: str, key: bool) -> None:
+    ai = Pretends(wrote("A cat can sleep"))
+    program = lively(ai if key else None, plan)
+    end = MORNING + timedelta(minutes=30)
+    lives(program, lambda: program.keeper.state.at > end)
+    assert not ai.asked and not any(who.startswith(("ai", "make")) for who in program.keeper.broken())
+
+
+def test_without_a_key_nothing_comes_from_the_ai_also_not_what_would_cost_nothing(lively: Callable[..., Service]) -> None:
+    """A card of the source "AI pictures" would tell a family that there is one."""
+    program, end = lively(None, '[ai]\naddress = "a"\npictures = ["a cat"]\n[settings."ai picture"]\nminutes = 5\n', 0.005), MORNING + timedelta(hours=8)
+    lives(program, lambda: program.keeper.state.at > end)
+    assert "ai picture" not in program.keeper.state.last
+
+
+def test_what_cannot_be_written_down_is_not_asked(lively: Callable[..., Service], monkeypatch: pytest.MonkeyPatch) -> None:
+    ai = Pretends(wrote("A cat can sleep"))
+    program = lively(ai)
+
+    def full(name: str, told: object) -> None:
+        raise OSError("full")
+
+    monkeypatch.setattr(program.store, "surely", full)
+    lives(program, lambda: program.keeper.broken().get("ai message"))
+    assert not ai.asked and title(program)
+
+
+def test_a_memory_that_nobody_can_read_begins_with_nothing(lively: Callable[..., Service]) -> None:
+    program = lively(None)
+    program.store.tell("ai memory", {"ideas": [["cats"]]})
+    program.store.close()
+    assert lively(None).studio.memory.known == Known()
+
+
+def test_the_key_comes_from_the_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from boardkeeper import __main__ as program
+
+    found = list[Any]()
+
+    class Only(Service):
+        def run(self, token: str, port: int) -> None:
+            found.append(self.studio.ai)
+
+    monkeypatch.setattr(program, "Service", Only)
+    (tmp_path / "plan.toml").write_text(PLAN + AI_PLAN)
+    for name, value in {"BOARD_TOKEN": TOKEN, "HA_TOKEN": HOME_TOKEN, "BOARD_PLAN": str(tmp_path / "plan.toml"), "BOARD_FILE": str(tmp_path / "board.db")}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv("AI_KEY", raising=False)
+    for key in (None, "", "test-key"):
+        if key is not None:
+            monkeypatch.setenv("AI_KEY", key)
+        program.main()
+    (tmp_path / "plan.toml").write_text(PLAN)
+    program.main()
+    assert found[:2] == [None, None] and (found[2].address, found[2].key) == ("http://127.0.0.1:1", "test-key") and found[3] is None
 
 
 def test_the_program_itself(home: Fake, tmp_path: Path) -> None:

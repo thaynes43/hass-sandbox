@@ -45,7 +45,7 @@ def living(*answers: Any, topics: tuple[Topic, ...] = (Topic("a joke"),), house:
            others: tuple[Source, ...] = ()) -> tuple[Living, Told]:  # fmt: skip
     ai, day = Told(*answers), Living([clock()], sleep=sleep)
     studio = Studio(ai, Memory(lambda known: None, lambda: day.now))
-    day.stock = Stock(studio, MESSAGE, house or House(), "AI messages", lambda: topics)
+    day.stock = Stock(studio, MESSAGE, house or House(), "AI messages", topics)
     day.sources = [clock(), day.stock, *others]
     day.settings = {day.stock.key: setting or Setting(rest=3 * HOUR)}
     return day, ai
@@ -138,16 +138,35 @@ def test_nothing_is_asked_for_if_something_more_important_comes_first() -> None:
     assert not ai.asked
 
 
+def test_a_drawing_of_our_own_is_not_said_to_be_from_the_ai() -> None:
+    day, ai = living()
+    kept = list[Any]()
+    stock = Stock(day.stock.studio, PICTURE, House(), "AI pictures", (Topic("a cat"),), kept.append)
+    stock.make(MORNING, {})
+    again = Stock(day.stock.studio, PICTURE, House(), "AI pictures", kept=json.loads(json.dumps(kept[-1])))
+    for one in (stock, again):
+        card = one.offer(MORNING, {})
+        assert card and card.about == "One of our own drawings, about: a cat" and not ai.asked
+
+
+def test_an_idea_that_comes_by_itself_has_its_turn_with_the_topics_of_the_house() -> None:
+    day, ai = living(*(words(f"Piece {n}") for n in range(5)), topics=(Topic("cats"),), setting=Setting())
+    memory = day.stock.studio.memory
+    assert memory.keep("message", "dogs", by_itself=True) and memory.keep("message", "birds") and memory.keep("picture", "bees", by_itself=True)
+    day.run(150)
+    assert {json.loads(question.about)["topic"] for _, question, _ in ai.asked} == {"cats", "dogs"}
+
+
 def test_a_new_start_does_not_pay_for_another_one() -> None:
     kept = list[Any]()
     day, _ = living(words("Hello there", border="red", source="Robo, a film"))
     day.stock.save = kept.append
     day.stock.make(MORNING, {})
     before = day.stock.offer(MORNING, {})
-    again = Stock(day.stock.studio, MESSAGE, House(), "AI messages", lambda: (), kept=json.loads(json.dumps(kept[-1])))
+    again = Stock(day.stock.studio, MESSAGE, House(), "AI messages", kept=json.loads(json.dumps(kept[-1])))
     assert before and again.offer(MORNING, {}) == before and not again.wants(day.state, MORNING, lambda one: True)
     for broken in (None, {}, {**kept[-1], "cells": [[1]]}, {**kept[-1], "until": "soon"}, [1]):
-        assert Stock(day.stock.studio, MESSAGE, House(), "AI messages", lambda: (), kept=broken).offer(MORNING, {}) is None
+        assert Stock(day.stock.studio, MESSAGE, House(), "AI messages", kept=broken).offer(MORNING, {}) is None
 
 
 def test_after_a_failure_it_waits_for_an_hour() -> None:
