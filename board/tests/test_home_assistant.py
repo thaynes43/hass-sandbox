@@ -32,6 +32,7 @@ MENUS = {"state": "ok", "attributes": {"schools": [
         {"day": 6, "month": 1, "year": 2026, "items": [], "notice": "NO SCHOOL"}]},
     {"name": "Also ours", "days": [{"day": 5, "month": 1, "year": 2026, "items": [{"name": "Soup", "role": "option"}]}]},
     {"name": "Another", "days": [{"day": 5, "month": 1, "year": 2026, "items": [{"name": "Stew", "role": "option"}]}]}]}}
+WATER: dict[str, Any] = {"state": "71.5", "attributes": {"unit_of_measurement": "°F"}}
 SCHOOL = {"state": "ok", "attributes": {
     "dates": {"2026-01-05": 1, "2026-01-06": 2}, "closures": {"2026-01-07": "Founders Day-No School"}, "notes": {"2026-01-06": "Early Release- Star Day"},
     "days": {"2026-01-05": [{"class": "Music", "teacher": "Nobody needs to know"}]}}}
@@ -68,8 +69,8 @@ def server() -> Iterator[House_]:
 
     server = House_(("127.0.0.1", 0), Answer)
     server.asked, server.raw = [], {}
-    server.answers = {"/api/states/weather.home": STATE, "/api/states/sensor.menus": MENUS, "/api/states/sensor.school": SCHOOL, "/api/services/weather/get_forecasts": FORECAST, "/api/calendars/calendar.family": EVENTS}
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    server.answers = {"/api/states/weather.home": STATE, "/api/states/sensor.menus": MENUS, "/api/states/sensor.school": SCHOOL, "/api/states/sensor.water": WATER, "/api/services/weather/get_forecasts": FORECAST, "/api/calendars/calendar.family": EVENTS}
+    threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
     yield server
     server.shutdown()
     server.server_close()
@@ -77,7 +78,7 @@ def server() -> Iterator[House_]:
 
 def reader(server: House_) -> HomeAssistant:
     return HomeAssistant(f"http://127.0.0.1:{server.server_port}/", "test-token", "weather.home", {"family": "calendar.family"},
-                         "sensor.school", "sensor.menus", ("Ours", "Also ours"))  # fmt: skip
+                         "sensor.school", "sensor.menus", ("Ours", "Also ours"), {"Water": "sensor.water"})  # fmt: skip
 
 
 def test_it_reads_the_weather_and_the_calendar(server: House_) -> None:
@@ -122,6 +123,17 @@ def test_a_school_with_no_days_and_a_kitchen_with_no_menus_were_read(server: Hou
     server.answers["/api/states/sensor.school"] = {"state": "ok", "attributes": {"dates": {}, "closures": {}}}
     house = House(unread=reader(server).reads())
     assert reader(server).read(house, MORNING) == [] and house.unread == set() and house.school == {} == house.menus
+
+
+def test_a_value_has_its_unit_and_an_old_one_is_no_value(server: House_) -> None:
+    house, ask = House(), reader(server)
+    ask.read(house, MORNING)
+    assert house.values == {"Water": "71.5 °F"}
+    server.answers["/api/states/sensor.water"] = {"state": "unavailable", "attributes": {}}
+    assert ask.read(house, MORNING) == [] and house.values == {}
+    ask.values = {"Water": "sensor.water", "Door": "sensor.door", "Nobody": "sensor.nobody"}
+    server.answers |= {"/api/states/sensor.water": WATER, "/api/states/sensor.door": {"state": "closed", "attributes": {}}}
+    assert ask.read(house, MORNING) == ["Nobody: HTTPError"] and house.values == {"Water": "71.5 °F", "Door": "closed"}
 
 
 def test_a_day_that_is_open_and_closed_at_once_is_neither(server: House_) -> None:
@@ -186,7 +198,7 @@ def test_without_an_answer_the_house_keeps_what_it_knew(server: House_) -> None:
     ask = reader(server)
     ask.read(house, MORNING)
     server.answers = {"/api/states/weather.home": {"state": "unavailable", "attributes": {}}}
-    assert ask.read(house, MORNING + timedelta(hours=3)) == ["school: HTTPError", "menus: HTTPError", "family: HTTPError"]
+    assert ask.read(house, MORNING + timedelta(hours=3)) == ["school: HTTPError", "menus: HTTPError", "Water: HTTPError", "family: HTTPError"]
     assert house.weather and house.weather.at == MORNING
     assert len(house.calendars["family"]) == 2 and len(house.school) == 3 and len(house.menus) == 2
 
@@ -200,7 +212,7 @@ def test_an_answer_that_breaks_off_takes_no_other_along(server: House_, raw: byt
     house, ask = House(), reader(server)
     ask.calendars = {"broken": "calendar.broken", "family": "calendar.family"}
     missing = ask.read(house, MORNING)
-    assert [line.split(":")[0] for line in missing] == ["weather", "school", "menus", "broken"] and len(house.calendars["family"]) == 2
+    assert [line.split(":")[0] for line in missing] == ["weather", "school", "menus", "Water", "broken"] and len(house.calendars["family"]) == 2
 
 
 @pytest.mark.parametrize("path, told", [
@@ -232,5 +244,5 @@ def test_what_is_a_little_odd_about_an_event_is_put_right(server: House_) -> Non
 def test_an_answer_that_makes_no_sense_breaks_nothing(server: House_) -> None:
     server.answers = {"/api/states": {"unexpected": 1}, "/api/calendars": [{"summary": "x"}]}
     house = House()
-    assert reader(server).read(house, MORNING) == ["weather: KeyError", "school: KeyError", "menus: KeyError", "family: KeyError"]
+    assert reader(server).read(house, MORNING) == ["weather: KeyError", "school: KeyError", "menus: KeyError", "Water: KeyError", "family: KeyError"]
     assert house.weather is None and house.calendars == {}

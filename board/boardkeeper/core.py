@@ -148,6 +148,13 @@ def ahead(
             yield state
 
 
+def soon(state: State, until: datetime, awake: Callable[[datetime], bool], sources: Sequence[Source], settings: Mapping[str, Setting], one: Source) -> bool:
+    """Whether the next card that goes up before *until* would be that of *one*, which stands for the source with its key."""
+    sources = [one if source.key == one.key else source for source in sources]
+    later = next(ahead(state, until, awake, sources, settings), None)
+    return later is not None and later.awake and later.shown is not None and later.shown.card.source == one.key
+
+
 # What people do. First a step to this moment, so that the time before belongs to what hung there. Then one of these, and a step again.
 
 

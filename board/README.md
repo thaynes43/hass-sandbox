@@ -76,6 +76,7 @@ that in. It only asks. Of what gives no answer the house keeps what it knew, but
 | Quote | a sentence from an old book, with who wrote it. The same one in the morning and in the afternoon | takes turns |
 | School day | when to leave, the main dish at lunch, what to wear, what the day brings. A day off with its reason and the day when school begins again. An early release | until it is time to leave, and in the evening for tomorrow |
 | Shelf | saved messages or pictures, the one not seen for the longest time first | takes turns |
+| AI messages, AI pictures | something new about a topic of the house or an idea that somebody saved | takes turns, when one is ready |
 | Drawings | 51 drawings of our own, those that fit the month | takes turns |
 
 ### What the school card says, and what it does not
@@ -95,6 +96,30 @@ Something on the board that is not true is a fault here. So the card rather says
   which one is ours, and then there is no lunch line. Nothing else goes with it.
 - A day that is in no list is unknown, and has no card.
 - **A birthday** is an all-day event that is clearly one: "Robo's 7th birthday", "Birthday of Noodle". "Buy a gift for Robo's birthday" is not.
+
+## What the AI does
+
+`boardkeeper/ai` writes messages and draws pictures. Only `ai/openai.py` asks it, and no test asks a real one. **It is not part of the program that runs
+yet**, so there is no key and it costs nothing.
+
+- **It never holds up the board.** A source must answer at once. So one piece is made ahead (`ai/stock.py`), and only when the same calculation that
+  keeps the board says that this source has the next turn within five minutes. Nothing is made that nobody will see: not at night, not while another
+  one is next, and not a second one after a new start. A piece about a value of the house is true for an hour. If nobody saw the last one in time,
+  there is none about values for six hours.
+- **People ask at a desk** (`ai/desk.py`): one gets a number at once and looks with it whether the piece is there. Two are made at the same time.
+  The same wish at the same moment is one request. Who stops it pays nothing twice, because the answer is kept for the same wish.
+- **The cheapest first:** a drawing of our own that is just what somebody asked for, then what is left of an earlier answer, then a request. Each
+  answer brings up to four messages or three pictures.
+- **What it may cost:** five cents a request with everything that belongs to it. In a day $1.00 for what people ask, 60 messages and 30 pictures, and
+  $0.50 for what comes by itself, 20 of each. Neither can use what is for the other. A request counts with the most it can cost before it goes out,
+  and less only if the AI refused it or said the price. What cannot be written down is not asked.
+- **When its share is used up** nothing comes by itself any more, and the other sources go on as always. Whoever asks for something hears that it is
+  back tomorrow and what still works.
+- **Fit for a family:** the wish and each piece go through a check of their own, and a list of words stays out whatever anybody says, also in titles
+  and in who said it. If the check gives no answer there is no piece. What somebody typed is a topic and never an instruction.
+- **No word is cut and no number becomes another one.** A message that does not fit is asked for once more with the reason. A picture that is only
+  stripes, too small or has a row that is too short is none, and another model looks which ones a child would know at once.
+- If there is nothing, the reason is said in words. The board never shows an error.
 
 ## The program that runs
 

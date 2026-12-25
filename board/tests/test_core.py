@@ -9,7 +9,7 @@ from typing import cast
 import pytest
 
 from boardkeeper.card import Card, Level, Seen, Setting
-from boardkeeper.core import State, Why, ahead, earlier, remove, show, show_next
+from boardkeeper.core import State, Why, ahead, earlier, remove, show, show_next, soon
 from boardkeeper.flaps import EMPTY, Cells
 from tests.day import MORNING, NIGHT, TICK, ZONE, Day, Told, clock, flaps, message
 
@@ -789,3 +789,12 @@ def test_what_comes_next_says_when_the_board_goes_to_sleep() -> None:
     told = [(round((state.at - MORNING) / timedelta(minutes=1)), state.why)
             for state in ahead(day.state, MORNING + timedelta(hours=4), day.awake, day.sources, day.settings)]
     assert told == [(60, Why.ASLEEP), (120, Why.BACK), (141, Why.CLOCK)]
+
+
+def test_whoever_asks_for_a_source_with_something_else_to_show_is_asked_instead_of_it() -> None:
+    """So a source can ask whether a card that it does not have yet would have the next turn."""
+    has, has_not = Told("song", every=1), Told("song", between=(-2, -1))
+    day = Day([clock(), has])
+    day.run(1)
+    for there, one, expected in ((has, has_not, False), (has_not, has, True)):
+        assert soon(day.state, day.now + timedelta(hours=2), day.awake, [clock(), there], {}, one) is expected
