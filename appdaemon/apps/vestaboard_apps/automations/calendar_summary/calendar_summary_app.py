@@ -115,10 +115,10 @@ def _format_countdown(total_seconds: int) -> str:
 
     Positive = future, negative = past, zero = now.
     """
-    if -300 <= total_seconds <= 0:
+    if -300 < total_seconds <= 0:
         # Within 5 minutes after start
         return "NOW"
-    if total_seconds < -300:
+    if total_seconds <= -300:
         # Past event — show elapsed time
         elapsed_min = abs(total_seconds) // 60
         if elapsed_min < 60:
@@ -165,7 +165,7 @@ def _next_countdown_update_seconds(seconds_until: int) -> int:
         return min(60, seconds_until)
     if seconds_until > -5 * 60:
         # Show NOW until -5 min
-        return abs(seconds_until) + 5 * 60 if seconds_until < 0 else 60
+        return max(30, 5 * 60 + seconds_until) if seconds_until < 0 else 60
     if seconds_until > -30 * 60:
         # Every 5 minutes in the past
         elapsed_min = abs(seconds_until) / 60
@@ -281,6 +281,7 @@ class CalendarSummaryApp(hass.Hass, VestaboardAutomation):
         self._current_events: list[dict] = []
         self._current_event_index: int = 0
         self._is_urgent: bool = False
+        self._ends_at: Optional[datetime] = None
 
         # AI provider for summarizing long event names (optional)
         self._ai_provider = None
@@ -502,10 +503,7 @@ class CalendarSummaryApp(hass.Hass, VestaboardAutomation):
                 f"(entity={entity_id!r})",
                 level="INFO",
             )
-            # Cancel any running rotation/countdown
-            self._cancel_rotation_timer()
-            self._cancel_countdown_timer()
-            self._current_events = []
+            await self._nothing_ahead(now)
             self._next_fire_time = None
             self._notify_next_fire_time()
             return
@@ -532,9 +530,7 @@ class CalendarSummaryApp(hass.Hass, VestaboardAutomation):
                 f"(entity={entity_id!r})",
                 level="INFO",
             )
-            self._cancel_rotation_timer()
-            self._cancel_countdown_timer()
-            self._current_events = []
+            await self._nothing_ahead(now)
             return
 
         # Partition into urgent vs upcoming
@@ -642,7 +638,8 @@ class CalendarSummaryApp(hass.Hass, VestaboardAutomation):
         self._force_push = force_push and is_urgent
         self._should_expire = should_expire
         self._ttl_s = ttl_s
-        self._max_age_s = max_age_s
+        # A moment and not a length: the updates that follow do not move it.
+        self._ends_at = None if max_age_s is None else now + timedelta(seconds=max_age_s)
 
         # Cancel existing timers and start fresh
         self._cancel_rotation_timer()
@@ -656,6 +653,22 @@ class CalendarSummaryApp(hass.Hass, VestaboardAutomation):
         # Urgent events skip cooldown — they need to hold the board.
         if not is_urgent:
             await self._start_cooldown()
+
+    async def _nothing_ahead(self, now: datetime) -> None:
+        """No event is ahead any more. A card that shows one that has begun goes on counting, so it stays true."""
+        self._cancel_rotation_timer()
+        shown = self._current_events[self._current_event_index:][:1]
+        start_dt = _parse_dt(shown[0].get("start_time_str", "")) if shown else None
+        if start_dt is not None and start_dt <= now:
+            if self._countdown_handle is None:
+                await self._schedule_countdown_update()
+            return
+        self._cancel_countdown_timer()
+        self._current_events = []
+
+    def _seconds_left(self) -> Optional[int]:
+        """Until the events of this cycle are over for the board, None if that is not known."""
+        return None if self._ends_at is None else int((self._ends_at - datetime.now(tz=timezone.utc)).total_seconds())
 
     # ------------------------------------------------------------------
     # Rotation
@@ -753,7 +766,7 @@ class CalendarSummaryApp(hass.Hass, VestaboardAutomation):
         self.push_frame(
             grid,
             ttl_s=self._ttl_s,
-            max_age_s=self._max_age_s,
+            max_age_s=self._seconds_left(),
             override_ttl=self._force_push,
             should_expire=self._should_expire,
         )
@@ -802,8 +815,8 @@ class CalendarSummaryApp(hass.Hass, VestaboardAutomation):
         seconds_until = int((start_dt - now).total_seconds())
         update_in = _next_countdown_update_seconds(seconds_until)
 
-        # Don't schedule an update past the rotation time
-        if hasattr(self, "_display_time_s") and update_in >= self._display_time_s:
+        # Don't schedule an update past the rotation time, if another event follows
+        if self._rotation_handle is not None and update_in >= self._display_time_s:
             self.log(
                 f"Countdown update ({update_in}s) would exceed display_time "
                 f"({self._display_time_s}s) — skipping",
@@ -826,6 +839,11 @@ class CalendarSummaryApp(hass.Hass, VestaboardAutomation):
         if not self._current_events:
             return
         if self._current_overflow > 0 and self._current_event_index >= len(self._current_events):
+            return
+
+        left_s = self._seconds_left()
+        if left_s is not None and left_s <= 0:
+            self._current_events = []
             return
 
         event = self._current_events[self._current_event_index]
@@ -862,9 +880,11 @@ class CalendarSummaryApp(hass.Hass, VestaboardAutomation):
         self.push_frame(
             grid,
             ttl_s=self._ttl_s if hasattr(self, "_ttl_s") else None,
-            max_age_s=self._max_age_s if hasattr(self, "_max_age_s") else None,
+            max_age_s=left_s,
             override_ttl=False,
             should_expire=self._should_expire if hasattr(self, "_should_expire") else False,
+            # "5 MIN AGO" is no reason to go up again.
+            only_renews=seconds_until < 0,
         )
 
         # Schedule the next countdown update

@@ -1486,8 +1486,9 @@ class TestRemainingTTL:
 
 
 def newest(source: str, code: int, at: float, **more) -> BoardFrame:
+    only_renews = more.pop("only_renews", False)
     frame = make_frame(source=source, created_at=at, **more)
-    frame.characters, frame.renews = [[code] * 22 for _ in range(6)], True
+    frame.characters, frame.renews, frame.only_renews = [[code] * 22 for _ in range(6)], True, only_renews
     return frame
 
 
@@ -1513,6 +1514,22 @@ class TestRenews:
         q.push(newest("calendar", 1, 1001.0, ttl_s=60), now=1001.0)
         q.push(newest("calendar", 2, 1100.0, ttl_s=60, override_ttl=True), now=1100.0)
         assert [f.characters[0][0] for f in q.get_state(1100.0).pending] == [2]
+
+
+    def test_what_only_renews_does_not_come_by_itself(self):
+        q = make_queue()
+        assert q.push(newest("calendar", 1, 1000.0, ttl_s=60, only_renews=True), now=1000.0).display_frame is None
+        q.push(make_frame(source="user", ttl_s=300, created_at=1001.0), now=1001.0)
+        q.push(newest("calendar", 1, 1002.0, ttl_s=60, only_renews=True), now=1002.0)
+        assert not q.get_state(1002.0).pending
+
+    def test_what_only_renews_does_so_on_the_board_and_in_the_line(self):
+        q = make_queue()
+        q.push(newest("calendar", 1, 1000.0, ttl_s=60), now=1000.0)
+        assert q.push(newest("calendar", 2, 1010.0, ttl_s=60, only_renews=True), now=1010.0).display_frame.characters[0][0] == 2
+        q.push(make_frame(source="user", ttl_s=300, override_ttl=True, created_at=1020.0), now=1020.0)
+        q.push(newest("calendar", 3, 1030.0, ttl_s=60, only_renews=True), now=1030.0)
+        assert [f.characters[0][0] for f in q.get_state(1030.0).fallback_stack] == [3]
 
 
 class TestStandStill:

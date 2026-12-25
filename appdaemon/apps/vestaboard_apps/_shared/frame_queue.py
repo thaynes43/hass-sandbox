@@ -61,6 +61,8 @@ class BoardFrame:
         renews: If True, this is the newest state of one lasting thing (the
             time, the weather, a countdown), not a new item.  Whatever of the
             same source still waits or was interrupted gets its cells.
+        only_renews: If True, it does nothing more than that.  If nothing of
+            its source is there any more, it is not a reason to come back.
     """
 
     frame_id: str
@@ -78,6 +80,7 @@ class BoardFrame:
     remaining_ttl_s: Optional[float] = field(default=None)
     own_time: bool = field(default=False)
     renews: bool = field(default=False)
+    only_renews: bool = field(default=False)
 
 
 @dataclass
@@ -207,6 +210,8 @@ class FrameQueue:
             self._displayed is not None
             and self._displayed.source == frame.source
         )
+        if frame.only_renews and not same_source:
+            return FrameQueueAction(display_frame=None, dropped_frames=dropped, reason="only renews what is there")
         should_display_now = (
             frame.override_ttl
             or self._displayed is None

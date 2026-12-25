@@ -177,6 +177,82 @@ def test_a_reminder_still_interrupts_and_what_it_covered_comes_back(house: House
     asyncio.run(story())
 
 
+def test_an_event_that_has_begun_is_true_and_ends(house: House) -> None:
+    async def story() -> None:
+        calendar = calendar_on(house, ("Ballet", 3 * 60))
+        await calendar._run_cycle()
+        await house.minutes(5)
+        await house.push("DINNER AT SIX", ttl_minutes=170)  # until 175: the countdown is renewed many times meanwhile
+        house.item("A TREE", "art_from_library", minutes=300)
+        await house.minutes(171)
+        assert "BALLET" in house.shown and "MIN" in house.shown
+        await house.push("SHOES ON", ttl_minutes=20)  # until 196
+        await house.minutes(5)
+        await calendar._run_cycle()  # it has begun, and nothing else is ahead
+        await house.minutes(16)
+        assert "15 MIN AGO" in house.shown
+        # The end is the start and the time of a card, 210. No update moves it.
+        await house.minutes(14)
+        assert house.shown == "A TREE"
+        await house.minutes(200)
+        assert not [shown for at, shown in house.writes if at > 210 and "BALLET" in shown]
+
+    asyncio.run(story())
+
+
+def test_an_event_that_has_begun_does_not_come_again(house: House) -> None:
+    async def story() -> None:
+        calendar = calendar_on(house, ("Ballet", 40), reminder_threshold_minutes=5)
+        await calendar._run_cycle()
+        await house.minutes(41)
+        assert "NOW" in house.shown
+        await calendar._run_cycle()
+        # The card is up from 30 to 60. The updates from then on bring no new one.
+        await house.minutes(100)
+        ago = [(at, shown) for at, shown in house.writes if "AGO" in shown]
+        assert ago[0][0] == 45 and "5 MIN AGO" in ago[0][1] and ago[-1][0] == 55
+        assert calendar._countdown_handle is None  # and nothing goes on counting
+
+    asyncio.run(story())
+
+
+def test_more_events_are_not_announced_when_they_are_over(house: House) -> None:
+    async def story() -> None:
+        events = ("Ballet", 90), ("Piano", 100), ("Swimming", 110)
+        await calendar_on(house, *events, rotation_floor_minutes=15)._run_cycle()
+        await house.minutes(16)
+        assert "+2 MORE" in house.shown
+        await house.push("DINNER AT SIX", ttl_minutes=130)  # until 146, and the last event and 30 minutes are 140
+        await house.minutes(200)
+        assert not [shown for at, shown in house.writes if at > 16 and "MORE" in shown]
+
+    asyncio.run(story())
+
+
+def test_the_last_of_several_events_counts_on(house: House) -> None:
+    async def story() -> None:
+        # Three events in 30 minutes are ten minutes for each, shorter than the 15 minutes between two updates.
+        events = ("Ballet", 200), ("Piano", 230), ("Swimming", 260)
+        await calendar_on(house, *events, rotation_floor_minutes=5)._run_cycle()
+        await house.minutes(21)
+        assert "SWIMMING" in house.shown and "4 HRS" in house.shown
+        await house.push("DINNER AT SIX", ttl_minutes=120)
+        await house.minutes(121)
+        assert "SWIMMING" in house.shown and "2 HRS" in house.shown
+
+    asyncio.run(story())
+
+
+@pytest.mark.parametrize("seconds, text", [(0, "NOW"), (-299, "NOW"), (-300, "5 MIN AGO"), (-3600, "1 HR AGO"), (59, "1 MIN"), (3600, "1 HR")])
+def test_the_words_of_a_countdown(seconds: int, text: str) -> None:
+    assert calendar_summary_app._format_countdown(seconds) == text
+
+
+@pytest.mark.parametrize("seconds, wait", [(0, 60), (-60, 240), (-240, 60), (-299, 30), (-300, 300)])
+def test_when_now_is_over(seconds: int, wait: int) -> None:
+    assert calendar_summary_app._next_countdown_update_seconds(seconds) == wait
+
+
 def test_the_weather_has_its_whole_time(house: House) -> None:
     async def story() -> None:
         weather_on(house, minutes=120)
@@ -219,6 +295,37 @@ def test_a_weather_report_comes_back_fresh_or_not_at_all(house: House, covered: 
         assert bool(later) is back
         assert all(at - made <= 1 for at, made in later[1:]) and all(at - made <= 15 for at, made in later[:1])
         assert all(at <= 120 for at, _ in later)
+
+    asyncio.run(story())
+
+
+def test_show_now_does_not_take_the_end_from_an_interrupted_report(house: House) -> None:
+    async def story() -> None:
+        weather = weather_on(house, minutes=120)
+        await house.minutes(20)
+        await house.push("DINNER AT SIX", ttl_minutes=240)
+        await house.minutes(90)
+        await weather._handle_generate_request({"_preview_short_ttl": True}, preview_only=False)
+        await house.minutes(1)
+        assert [at for at, shown in house.writes if shown == "WEATHER 110"] == [110]
+        await house.minutes(200)
+        assert not [shown for at, shown in house.writes if at > 111 and "WEATHER" in shown]
+
+    asyncio.run(story())
+
+
+def test_show_now_of_a_calendar_leaves_the_interrupted_event_alone(house: House) -> None:
+    async def story() -> None:
+        calendar = calendar_on(house, ("Ballet", 25), ("Piano", 28), reminder_threshold_minutes=30)
+        await calendar._run_cycle()
+        await house.minutes(16)
+        assert "PIANO" in house.shown
+        await house.push("DINNER AT SIX", ttl_minutes=60)
+        calendar._current_events = []  # so that the preview begins with the first event again
+        await calendar._handle_generate_request({"_preview_short_ttl": True}, preview_only=False)
+        await house.settle()
+        assert "BALLET" in house.shown
+        assert ["PIANO" in decode_grid(frame.characters) for frame in house.app._queue._fallback] == [True, False]
 
     asyncio.run(story())
 
