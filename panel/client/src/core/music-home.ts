@@ -43,10 +43,8 @@ export function homeMusic(home: string, show: (view: Sheet, told: string) => voi
     },
     /** `since` is when it was pressed, and `same` whether the track is still the one that was shown then. */
     press(player: Player, op: Operation, percent: number | undefined, since: number, same: () => boolean) {
-      const to = player.id ? sheet : ready()
-      const mine = sent = finish(player.id ? to.act(player, op, percent, since) : to.first(op, percent, since, same)).finally(() => {
+      const mine = sent = finish(player.id ? sheet.act(player, op, percent, since) : ready().first(op, percent, since, same)).finally(() => {
         if (sent === mine) sent = undefined
-        to.sync()
       })
     },
     launcher: () => ready().address(),

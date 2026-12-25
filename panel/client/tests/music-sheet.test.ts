@@ -828,6 +828,18 @@ test('a press that was refused for its reading waits for the next one, and not f
   }
 })
 
+test('the second try goes by a reading that began after the refusal, not by one that was under way', async () => {
+  const { sheet, input, writes, change, pass } = touched()
+  await settled()
+  Object.assign(input, { slow: 1000, writeErrors: ['conflict'] })
+  void sheet.read()
+  void sheet.act(view(sheet).current!, 'volume', 70)
+  await pass(1000)
+  change({})
+  await pass(1000)
+  assert.deepEqual(writes().map(({ revision }) => revision), [first.revision, input.players[0].revision])
+})
+
 test('a press that still waits when its session goes says that it was not sent, and one that left does not', async () => {
   for (const waits of [true, false]) {
     const { sheet, input, writes } = touched({ slow: waits ? 2000 : 0 })

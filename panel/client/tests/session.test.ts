@@ -205,21 +205,27 @@ test('a view does not wait long for a command, nor for one of an earlier view', 
   assert.deepEqual(asked(), [])
   mock.timers.tick(1)
   assert.deepEqual([asked(), session.leaving], [[kitchen], undefined])
+  // The gateway has left Home, so what is still on its way there holds nothing back.
+  session.setView('rooms')
+  assert.deepEqual([asked().length, session.leaving], [2, undefined])
   end()
   await settled()
-  assert.equal(asked().length, 1)
-  net.last.push(snapshot('r2', 'rooms/kitchen', 2))
+  assert.equal(asked().length, 2)
+  net.last.push(snapshot('r3', 'rooms', 2))
   session.setView('home')
-  assert.equal(asked().length, 2, 'without a command it waits for nothing')
+  assert.equal(asked().length, 3, 'without a command it waits for nothing')
 })
 
 test('of the views asked for while a command ends only the last is requested, also when that is the first again', async () => {
   for (const last of ['rooms', 'home']) {
-    const { session, asked, end, state } = giving()
+    const { net, session, asked, end, state } = giving()
     let also = () => {}
     void session.finish(new Promise<void>(resolve => { also = resolve }))
     session.setView('rooms/kitchen')
     session.setView(last)
+    // What the gateway says of Home by itself is not the answer to the view asked for now.
+    net.last.push(snapshot('r1', 'home', 2, true))
+    assert.deepEqual([state().phase, session.leaving], ['syncing', 1])
     end()
     await settled()
     assert.deepEqual(asked(), [], 'the other command is still on its way')
@@ -230,7 +236,20 @@ test('of the views asked for while a command ends only the last is requested, al
   }
 })
 
-test('a broken link ends the wait, and the next connection asks for the view itself', async () => {
+test('a broken link ends the wait, also for whoever came back to Home', () => {
+  const { net, session } = giving()
+  session.setView('rooms/kitchen')
+  session.setView('home')
+  net.last.handlers.onClose()
+  mock.timers.tick(1000)
+  net.last.open()
+  net.last.push(snapshot('r2', 'home', 1))
+  assert.equal(session.leaving, undefined)
+  mock.timers.tick(LEAVE_MS)
+  assert.deepEqual(net.last.sent.map(frame => frame.type), ['hello'])
+})
+
+test('after a broken link the next connection asks for the view itself', async () => {
   const { net, session, end } = giving()
   session.setView('rooms/kitchen')
   net.last.handlers.onClose()
