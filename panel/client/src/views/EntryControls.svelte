@@ -157,7 +157,7 @@
         <button type="button" class="chip" data-op={button.op}
           data-testid={button === (row.next ?? row.busy) ? 'entry-action' : undefined}
           disabled={!button.action?.enabled} aria-disabled={held && button.op !== 'stop_door'} aria-busy={button === row.busy}
-          class:busy={button === row.busy} class:current={button.current && button !== row.busy} onclick={event => arm(event, button.op)}>
+          class:primary={row.again && button.op === 'stop_door'} class:busy={button === row.busy} class:current={button.current && button !== row.busy} onclick={event => arm(event, button.op)}>
           <Icon name={button.icon} />{button.verb}
         </button>
         {/if}
