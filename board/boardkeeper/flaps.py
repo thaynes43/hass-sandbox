@@ -30,6 +30,10 @@ class DoesNotFit(ValueError):
     """The words are too many for the board. Nothing is cut off in silence."""
 
 
+class NoFlap(ValueError):
+    """The board has no flap for a sign. *args* are those signs."""
+
+
 def cells(rows: Sequence[Sequence[int]]) -> Cells:
     """Six rows of 22 flaps, or an error."""
     made = tuple(tuple(row) for row in rows)
@@ -73,7 +77,7 @@ def words(text: str, frame: str = "") -> Cells:
     rows, columns = ROWS - 2 * edge, COLUMNS - 2 * edge
     text = _straight(text)
     if missing := {sign for sign in text if sign != "\n"} - SIGNS.keys():
-        raise ValueError(f"there is no flap for {''.join(sorted(missing))}")
+        raise NoFlap("".join(sorted(missing)))
     lines = wrap(text, columns)
     if len(lines) > rows:
         raise DoesNotFit(text)

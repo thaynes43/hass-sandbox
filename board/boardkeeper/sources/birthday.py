@@ -58,6 +58,7 @@ class Birthday:
         return self._face(now, int(card.key.rsplit(" ", 1)[1]))
 
     def _titles(self, now: datetime) -> list[str]:
+        self.house.needs(self.calendar)
         events = self.house.calendars.get(self.calendar, ())
         return [event.title for event in events if event.all_day and event.start <= now < event.end and birthday(event.title)]
 

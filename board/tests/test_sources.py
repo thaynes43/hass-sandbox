@@ -9,13 +9,14 @@ from datetime import datetime, time, timedelta
 
 import pytest
 
-from boardkeeper.card import Level, Seen, Setting, Source
+from boardkeeper.card import Card, Level, Seen, Setting, Source
 from boardkeeper.core import State, ahead, show
 from boardkeeper.flaps import EMPTY, picture, plain, words
-from boardkeeper.house import WET, Event, House, Menu, SchoolDay, Weather
+from boardkeeper.house import WET, Event, House, Menu, SchoolDay, Unread, Weather
 from boardkeeper.sources.birthday import Birthday
 from boardkeeper.sources.calendar import Agenda, Reminder, Today
 from boardkeeper.sources.clock import Clock
+from boardkeeper.sources.drawings import Drawings
 from boardkeeper.sources.quote import Quote
 from boardkeeper.sources.riddle import Riddle
 from boardkeeper.sources.school import School
@@ -36,9 +37,10 @@ MAKERS: list[Callable[[House], Source]] = [
     lambda house: Today(house, "family", "Family"),
     lambda house: Reminder(house, "family", "Family"),
     lambda house: Shelf("messages", "Messages", lambda: THINGS),
+    lambda house: Drawings(),
     lambda house: Riddle(),
     lambda house: Quote(),
-    lambda house: School(house, "family", time(8, 5), {"Lunch": "ours"}),
+    lambda house: School(house, "family", time(7, 30), {"Lunch": "ours"}),
     lambda house: Birthday(house, "family", "Family"),
     lambda house: Sleeps(house, "family"),
 ]
@@ -416,3 +418,16 @@ def test_what_is_taken_off_the_shelf_leaves_the_board() -> None:
     assert day.run(15) == "pictures one"
     things.clear()
     assert day.run(0.25) == "clock"
+
+
+@pytest.mark.parametrize("source, about", [
+    (lambda house: Agenda(house, "family", "Family"), "family"), (lambda house: Today(house, "family", "Family"), "family"), (lambda house: Reminder(house, "family", "Family"), "family"),
+    (lambda house: Birthday(house, "family", "Family"), "family"), (lambda house: Sleeps(house, "family"), "family"), (WeatherSource, "weather")])
+def test_what_nobody_has_read_yet_is_unknown_and_not_over(source: Callable[[House], Source], about: str) -> None:
+    """After a new start. A source that says "nothing" ends its card for good, and an error does not."""
+    house, card = House(unread=frozenset({about})), Card("a 2026-01-05 0", "a", "A", "", words("A"), Level.TURN, MORNING + HOUR)
+    for ask in (lambda: source(house).offer(MORNING.replace(hour=7, minute=15), {}), lambda: source(house).draw(card, MORNING, timedelta(0))):
+        with pytest.raises(Unread):
+            ask()
+    house.unread = frozenset({"another"})
+    assert source(house).offer(MORNING.replace(hour=7, minute=15), {}) is None

@@ -40,6 +40,7 @@ class Weather:
         return self._face(now)
 
     def _face(self, now: datetime) -> Cells | None:
+        self.house.needs("weather")
         weather = self.house.weather
         if weather is None:
             return None
