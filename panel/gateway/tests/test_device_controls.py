@@ -392,6 +392,20 @@ async def test_shade_stop_works_while_ha_reports_only_an_end_state(state: str) -
 
 
 @async_test
+async def test_a_shades_stop_waits_for_no_other_command() -> None:
+    h = harness()
+    h.ha.states[SHADE] = "closing"
+    h.ha.make_group(PLAYER, "group_members")
+    async with h:
+        client = await h.display()
+        snap = of_type(client.drain(), "snapshot")[-1]
+        h.ha.hold_acks = True
+        await client.send(intent(snap["epoch"], PLAYER, "play", {}, request="play"))
+        await client.send(intent(snap["epoch"], SHADE, "shade_stop", {}, request="stop"))
+        assert [call["service"] for call in h.ha.service_calls] == ["media_play", "stop_cover"]
+
+
+@async_test
 async def test_stop_on_a_moving_shade_still_waits_for_its_own_observation() -> None:
     h = harness()
     h.ha.states[SHADE] = "closing"

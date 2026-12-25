@@ -502,6 +502,7 @@ async def test_stop_reaches_a_shade_that_does_not_report_the_move_the_panel_star
 @async_test
 async def test_a_move_still_queued_when_another_display_stops_the_shade_never_starts() -> None:
     async with harness() as h:
+        h.ha.make_group(LAMP)
         first, second = await h.display(view=ROOM), await h.display(SECOND, view=ROOM)
         epochs = [of_type(display.drain(), "snapshot")[-1]["epoch"] for display in (first, second)]
         h.ha.apply_service_calls, h.ha.hold_acks = False, True
