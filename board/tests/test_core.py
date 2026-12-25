@@ -1,0 +1,692 @@
+"""One test for each rule of the board. The numbers are those of the old controller's rules in the design."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import UTC, datetime, time, timedelta
+from typing import cast
+
+import pytest
+
+from boardkeeper.card import EMPTY, Card, Cells, Level, Setting
+from boardkeeper.core import State, Why, ahead, earlier, remove, show, show_next
+from tests.day import MORNING, TICK, ZONE, Day, Told, clock, flaps, message
+
+
+def test_the_clock_has_the_board_when_nobody_wants_it() -> None:
+    day = Day([clock()])
+    assert day.run(600) == "clock" and day.why == Why.CLOCK
+    assert day.went_up == [(0, "clock", Why.CLOCK)]
+
+
+# Reaching the board (1 to 10)
+
+
+@pytest.mark.parametrize("low, high", [(Level.TURN, Level.ITS_TIME), (Level.TURN, Level.REMINDER), (Level.ITS_TIME, Level.REMINDER)])
+def test_a_more_important_card_interrupts_and_the_other_comes_back(low: Level, high: Level) -> None:
+    day = Day([Told("low", low, 30), Told("high", high, 5, between=(10, 60))])
+    assert day.run(9) == "low"
+    assert day.run(2) == "high"
+    assert day.run(6) == "low" and day.why == Why.BACK
+    day.run(17.75)
+    assert day.why == Why.BACK
+    day.run(0.25)  # 10 minutes before and 20 after
+    assert day.why == Why.STAYS
+
+
+def test_of_two_that_interrupt_at_once_the_more_important_goes_first() -> None:
+    day = Day([Told("picture", minutes=60), Told("weather", Level.ITS_TIME, 20, between=(10, 90)), Told("bus", Level.REMINDER, 5, between=(10, 90))])
+    day.run(60)
+    assert [(minute, key) for minute, key, _ in day.went_up] == [(0, "picture"), (10, "bus"), (15, "weather"), (35, "picture")]
+
+
+def test_when_the_board_is_free_the_most_important_goes_first() -> None:
+    day = Day([Told("bus", Level.REMINDER, 5, between=(10, 90))])
+    day.send(message("now", 10))
+    day.send(message("later", 10), wait=True)
+    day.run(20)
+    assert [(minute, key) for minute, key, _ in day.went_up] == [(0, "now"), (10, "bus"), (15, "later")]
+
+
+def test_the_same_level_waits() -> None:
+    day = Day([Told("one", minutes=30), Told("two", minutes=30)])
+    assert day.run(29) == "one"
+    assert day.run(2) == "two"
+    assert [key for _, key, _ in day.went_up] == ["one", "two"]
+
+
+def test_what_a_person_sends_goes_up_at_once() -> None:
+    day = Day([clock(), Told("weather", Level.ITS_TIME)])
+    day.run(0.25)
+    day.send(message("hello"))
+    assert day.shown == "hello" and day.why == Why.SENT
+
+
+def test_a_double_tap_sends_once() -> None:
+    day = Day([clock()])
+    for wait in (False, False, True):
+        day.send(message("hello", 10), wait)
+    assert day.run(11) == "clock"
+    day.send(message("hello", 10))
+    assert day.shown == "clock"
+
+
+def test_a_message_that_was_called_from_the_line_waits_for_a_reminder_and_for_other_people() -> None:
+    day = Day([clock(), Told("bus", Level.REMINDER, 5, between=(60, 90))])
+    day.send(message("now", 30))
+    day.send(message("all day", None), wait=True)
+    day.run(10)
+    day.state = show_next(day.state, "all day")
+    assert day.run(49.75) == "all day"
+    assert day.run(0.25) == "bus"
+    assert day.run(6) == "all day"
+    day.send(message("hello", 10))
+    assert day.shown == "hello"
+
+
+def test_two_people_do_not_delete_each_other() -> None:
+    day = Day([clock()])
+    day.send(message("first"))
+    day.run(10)
+    day.send(message("second"))
+    assert day.shown == "second"
+    assert day.run(31) == "first" and day.why == Why.BACK
+    assert day.run(18) == "first"
+    assert day.run(2) == "clock"
+
+
+def test_a_message_that_waits_interrupts_nothing() -> None:
+    day = Day([Told("picture", minutes=30), clock()])
+    day.settings["clock"] = Setting(on=False)
+    day.run(5)
+    day.send(message("later"), wait=True)
+    assert day.run(24) == "picture"
+    assert day.run(2) == "later"
+
+
+def test_the_line_keeps_its_order_and_can_be_changed() -> None:
+    day = Day([])
+    day.send(message("now", 10))
+    for key in "abc":
+        day.send(message(key, 10), wait=True)
+    day.state = earlier(day.state, "c")
+    day.state = earlier(day.state, "a")  # the first one stays the first
+    day.state = earlier(day.state, "nobody")
+    day.run(45)
+    assert [key for _, key, _ in day.went_up] == ["now", "a", "c", "b"]
+
+
+def test_a_message_waits_for_a_reminder_and_is_next() -> None:
+    day = Day([clock(), Told("bus", Level.REMINDER, 5, between=(10, 30))])
+    day.send(message("before", 60))
+    day.run(12)
+    assert day.shown == "bus"
+    day.send(message("new", 10))
+    assert day.shown == "bus"
+    assert day.run(4) == "new" and day.why == Why.SENT
+    assert day.run(10) == "before"
+
+
+def test_a_reminder_takes_five_minutes_at_most_and_does_not_come_again() -> None:
+    day = Day([clock(), Told("bus", Level.REMINDER, 30, between=(10, 60))])
+    day.run(120)
+    assert day.went_up == [(0, "clock", Why.CLOCK), (10, "bus", Why.REMINDER), (15, "clock", Why.CLOCK)]
+    assert not day.state.done  # after its end nobody has to remember it
+
+
+def test_nothing_interrupts_the_first_minute_by_itself() -> None:
+    day = Day([clock(), Told("bus", Level.REMINDER, 5, between=(10, 60))])
+    day.run(9.75)
+    day.send(message("look at me"))
+    assert day.run(0.75) == "look at me"
+    assert day.run(0.5) == "bus"
+
+
+def test_what_comes_back_has_a_first_minute_again() -> None:
+    day = Day([Told("bus", Level.REMINDER, 5, between=(10, 90)), Told("tram", Level.REMINDER, 5, between=(15.5, 90))])
+    day.send(message("hello", 60))
+    day.run(30)
+    assert [(minute, key) for minute, key, _ in day.went_up] == [(0, "hello"), (10, "bus"), (15, "hello"), (16, "tram"), (21, "hello")]
+
+
+def test_a_person_may_interrupt_the_first_minute() -> None:
+    day = Day([clock()])
+    day.send(message("one"))
+    day.run(0.25)
+    day.send(message("two"))
+    assert day.shown == "two"
+
+
+def test_show_now_beats_even_a_reminder_for_a_minute() -> None:
+    joke = Told("joke")
+    for minutes in (1, 15):
+        day = Day([Told("bus", Level.REMINDER, 5, between=(0, 60))])
+        day.run(1)
+        card = joke.offer(day.now)
+        assert card is not None
+        day.state = show(day.state, card, minutes)
+        day.look()
+        assert day.shown and day.shown.startswith("joke") and day.why == Why.CALLED
+        assert day.run(0.75) != "bus"
+        assert day.run(0.5) == "bus" and day.why == Why.BACK
+        assert day.run(4) != "bus" or minutes == 1
+
+
+def test_one_can_look_at_a_source_that_is_switched_off() -> None:
+    joke = Told("joke")
+    day = Day([clock(), joke], {"joke": Setting(on=False)})
+    assert day.run(20) == "clock"
+    card = joke.offer(day.now)
+    assert card is not None
+    day.state = show(day.state, card, 5)
+    assert day.run(4.75) != "clock"
+    assert day.run(0.25) == "clock"
+
+
+def test_a_source_knows_its_card_when_somebody_looks_at_it() -> None:
+    joke = Told("joke", drawn=lambda card, _now, _hung: flaps(3) if card.key == "joke" else None)
+    day = Day([clock(), joke])
+    card = joke.offer(day.now)
+    assert card is not None
+    day.state = show(day.state, card, 5)
+    day.run(1)
+    assert day.state.cells == flaps(3)
+
+
+def test_a_picture_that_was_called_back_stays_before_the_message_it_covers() -> None:
+    day = Day([Told("picture", minutes=30)])
+    day.run(5)
+    day.send(message("hello", 60))
+    day.run(5)
+    day.state = show_next(day.state, "picture")
+    assert day.run(24.75) == "picture"
+    assert day.run(0.25) == "hello"
+
+
+def test_what_is_looked_at_twice_hangs_there_once() -> None:
+    day = Day([clock()])
+    riddle = message("riddle")
+    for _ in range(3):
+        day.state = show(day.state, riddle, 15)
+        day.run(0.25)
+    day.send(message("hello", 30))
+    day.run(1)
+    day.state = show(day.state, riddle, 15)
+    day.run(13)
+    assert day.shown and day.shown.startswith("riddle")
+    day.run(1.5)
+    assert day.shown == "hello" and day.run(30) == "clock"
+
+
+def test_what_somebody_looked_at_can_still_have_its_turn() -> None:
+    joke = Told("joke", minutes=10)
+    day = Day([clock()], {"joke": Setting(rest=timedelta(hours=5))})
+    day.run(1)
+    card = joke.offer(day.now)
+    assert card is not None
+    day.state = show(day.state, card)
+    day.run(5)
+    day.sources.append(joke)
+    assert day.run(10) == "joke"
+
+
+def test_what_waits_can_be_shown_now() -> None:
+    day = Day([])
+    day.send(message("now", 30))
+    day.send(message("later", 30), wait=True)
+    day.run(10)
+    day.state = show_next(day.state, "later")
+    assert day.run(29) == "later"
+    assert day.run(2) == "now"
+    assert not day.state.line and not day.state.interrupted
+    assert show_next(day.state, "nobody") == day.state
+
+
+def test_what_a_person_called_is_not_interrupted_by_what_is_less() -> None:
+    day = Day([clock(), Told("weather", Level.ITS_TIME, between=(5, 90))])
+    riddle = Told("riddle").offer(day.now)
+    assert riddle is not None
+    day.state = show(day.state, riddle, 15)
+    assert day.run(14) != "weather"
+    assert day.run(2) == "weather"
+
+
+# Holding it (11 to 15)
+
+
+def test_time_counts_only_while_it_hangs_there() -> None:
+    day = Day([clock()])
+    day.send(message("hello", 30))
+    day.run(10)
+    day.took = False  # the board does not answer
+    day.run(60)
+    day.took = True
+    assert day.run(19) == "hello"
+    assert day.run(2) == "clock"
+
+
+def test_drawing_again_gives_no_more_time() -> None:
+    day = Day([clock(), Told("weather", Level.ITS_TIME, 120, drawn=lambda _card, now, _hung: flaps(1 + now.minute // 5))])
+    day.run(60)
+    assert day.state.cells == flaps(1)
+    assert day.run(59) == "weather" and day.state.cells == flaps(12)
+    assert day.run(2) == "clock"
+
+
+def test_stay_is_until_the_board_sleeps() -> None:
+    day = Day([clock(), Told("picture", every=60)], sleep=(time(1), time(6, 45)))
+    day.send(message("happy birthday", None, hours=48))
+    assert day.run(17 * 60) == "happy birthday"
+    assert day.run(7 * 60) != "happy birthday"
+    assert "happy birthday" not in [key for _, key, _ in day.went_up[1:]]
+
+
+# Leaving it (16 to 20)
+
+
+def test_the_last_card_stays_when_nothing_follows_until_it_is_not_true_any_more() -> None:
+    day = Day([])
+    day.send(message("hello", 30, hours=2))
+    assert day.run(100) == "hello" and day.why == Why.STAYS
+    assert day.run(21) is None and day.state.cells == EMPTY and day.why == Why.NOTHING
+
+
+@pytest.mark.parametrize("where", ["shown", "interrupted", "line"])
+def test_nothing_is_shown_after_its_end(where: str) -> None:
+    day = Day([clock()])
+    old = message("old", 60, hours=0.5)
+    if where == "line":
+        day.send(message("other", 45))
+    day.send(old, wait=where == "line")
+    if where == "interrupted":
+        day.run(5)
+        day.send(message("other", 45))
+    day.run(120)
+    assert max([minute for minute, key, _ in day.went_up if key == "old"], default=0) == 0
+    assert [minute for minute, key, _ in day.went_up if key == "clock"] == [30 if where == "shown" else 50 if where == "interrupted" else 45]
+
+
+@pytest.mark.parametrize("where", ["shown", "interrupted", "line"])
+def test_what_is_removed_goes_and_does_not_come_again(where: str) -> None:
+    joke = Told("joke", minutes=20)
+    day = Day([joke])
+    day.run(5)
+    if where != "shown":
+        day.send(message("other", 10))
+    key = "joke"
+    if where == "line":
+        key = "waits"
+        day.send(message(key), wait=True)
+    day.state = remove(day.state, key)
+    day.look()
+    assert day.shown != key
+    day.run(100)
+    assert key not in [up for minute, up, _ in day.went_up if minute >= 5]
+
+
+@pytest.mark.parametrize("where", ["shown", "interrupted"])
+def test_a_source_that_is_switched_off_takes_its_cards_along(where: str) -> None:
+    day = Day([clock(), Told("weather", Level.ITS_TIME, 60)])
+    day.run(5)
+    if where == "interrupted":
+        day.send(message("hello", 10))
+    day.settings["weather"] = Setting(on=False)
+    assert day.run(0.25) == ("clock" if where == "shown" else "hello")
+    assert day.run(30) == "clock"
+
+
+# Coming back (23 to 28)
+
+
+def test_of_several_the_most_important_comes_back_first_and_then_the_latest() -> None:
+    day = Day([Told("weather", Level.ITS_TIME, 60)])
+    day.run(5)
+    day.send(message("first", 30))
+    day.run(5)
+    day.send(message("second", 30))
+    day.run(5)
+    day.send(message("third", 10))
+    day.run(120)
+    assert [key for _, key, _ in day.went_up] == ["weather", "first", "second", "third", "second", "first", "weather"]
+
+
+def test_what_was_interrupted_comes_before_what_waits() -> None:
+    day = Day([])
+    day.send(message("now", 30))
+    day.send(message("later", 30), wait=True)
+    day.run(10)
+    day.send(message("new", 10))
+    day.run(35)
+    assert [key for _, key, _ in day.went_up] == ["now", "new", "now", "later"]
+
+
+def test_with_less_than_two_minutes_left_it_does_not_come_back() -> None:
+    for before, back in ((27.5, True), (28.5, False)):
+        day = Day([clock()])
+        day.send(message("hello", 30))
+        day.run(before)
+        day.send(message("other", 10))
+        assert day.run(10.25) == ("hello" if back else "clock")
+
+
+def test_what_comes_back_is_drawn_for_this_moment() -> None:
+    day = Day([Told("weather", Level.ITS_TIME, 60, drawn=lambda _card, now, _hung: flaps(1 + now.minute // 5))])
+    day.run(5)
+    day.send(message("hello", 30))
+    day.run(30)
+    assert day.shown == "weather" and day.state.cells == flaps(8)
+
+
+def test_a_card_whose_source_says_it_is_over_goes_and_does_not_come_back() -> None:
+    def until_seven_twenty(_card: Card, now: datetime, _hung: timedelta) -> Cells | None:
+        return None if now.minute >= 20 else flaps(2)
+
+    for interrupted in (False, True):
+        day = Day([clock(), Told("event", Level.ITS_TIME, 60, drawn=until_seven_twenty)])
+        day.run(15)
+        if interrupted:
+            day.send(message("hello", 10))
+        assert day.run(11) == "clock"
+        assert [key for _, key, _ in day.went_up].count("event") == 1
+        assert "event" in day.state.done
+
+
+def test_the_answer_never_comes_without_the_question() -> None:
+    def riddle(_card: Card, _now: datetime, hung: timedelta) -> Cells:
+        return flaps(2 if hung >= timedelta(minutes=10) else 1)
+
+    day = Day([Told("riddle", minutes=15, drawn=riddle)])
+    day.run(5)
+    day.send(message("hello", 60))
+    day.run(60.25)
+    assert day.shown == "riddle" and day.state.cells == flaps(1)
+    day.run(4.5)
+    assert day.state.cells == flaps(1)
+    day.run(0.5)
+    assert day.state.cells == flaps(2)
+
+
+# Sleep (29 to 31)
+
+
+def test_a_night_uses_nothing_up_and_asks_nobody() -> None:
+    picture = Told("picture", minutes=30, every=45)
+    day = Day([clock(), picture], sleep=(time(1), time(6, 45)))
+    day.run(18 * 60)
+    assert not day.state.awake and day.why == Why.ASLEEP
+    asked, ups = picture.asked, len(day.went_up)
+    day.run(5 * 60)
+    assert (picture.asked, len(day.went_up)) == (asked, ups)
+    assert day.run(50) == "clock"
+    assert day.run(10) == "picture 31"  # the one of that moment
+
+
+def test_a_message_of_the_night_has_its_whole_time_in_the_morning() -> None:
+    day = Day([clock()], sleep=(time(1), time(6, 45)))
+    day.run(19 * 60)
+    day.send(message("good morning", 30, hours=48))
+    day.run(4 * 60 + 45)
+    assert day.run(29) == "good morning" and day.why == Why.SENT
+    assert day.run(2) == "clock"
+
+
+def test_a_message_that_hung_when_the_night_began_goes_on_with_its_rest() -> None:
+    day = Day([clock()], sleep=(time(1), time(6, 45)))
+    day.run(17 * 60 + 50)
+    day.send(message("good night", 30, hours=48))
+    day.run(10 + 5 * 60 + 45)
+    assert day.run(19) == "good night"
+    assert day.run(2) == "clock"
+
+
+def test_what_a_person_sent_and_was_interrupted_is_not_lost_in_the_night() -> None:
+    day = Day([clock()], sleep=(time(1), time(6, 45)))
+    day.run(17 * 60 + 40)
+    day.send(message("first", 30, hours=48))
+    day.run(10)
+    day.send(message("second", 30, hours=48))
+    day.run(10 + 5 * 60 + 45 + 60)
+    assert [(round(minute) - 1425, key) for minute, key, _ in day.went_up[1:]] == [(-365, "first"), (-355, "second"), (20, "first"), (40, "clock")]
+
+
+def test_what_was_to_stay_for_the_day_is_gone_in_the_morning_even_if_it_was_interrupted() -> None:
+    day = Day([clock()], sleep=(time(1), time(6, 45)))
+    day.run(17 * 60 + 40)
+    day.send(message("all day", None, hours=48))
+    day.run(10)
+    day.send(message("good night", 30, hours=48))
+    day.run(10 + 5 * 60 + 45 + 60)
+    assert [key for _, key, _ in day.went_up[1:]] == ["all day", "good night", "clock"]
+
+
+def test_what_a_source_had_on_the_board_ends_with_the_day() -> None:
+    day = Day([clock(), Told("evening", Level.ITS_TIME, 120, between=(17.5 * 60, 30 * 60))], sleep=(time(1), time(6, 45)))
+    assert day.run(18 * 60 - 1) == "evening"
+    assert day.run(2) is None
+    assert day.run(6 * 60) == "clock"
+
+
+def test_what_the_night_interrupted_is_chosen_anew() -> None:
+    day = Day([clock(), Told("evening", Level.ITS_TIME, 120, between=(17.5 * 60, 30 * 60))], sleep=(time(1), time(6, 45)))
+    day.run(17 * 60 + 55)
+    day.send(message("good night", 10, hours=48))
+    day.run(10)
+    assert [held.card.key for held in day.state.interrupted] == []
+
+
+def test_show_now_at_night_does_not_turn_up_in_the_morning() -> None:
+    day = Day([clock()], sleep=(time(1), time(6, 45)))
+    day.run(19 * 60)
+    day.state = show(day.state, message("joke", hours=48))
+    assert day.run(4 * 60 + 45) == "clock"
+
+
+# Taking turns (35, 38) and calm
+
+
+def test_the_clock_has_ten_minutes_between_two_turns() -> None:
+    day = Day([clock(), Told("one", minutes=20), Told("two", minutes=20), Told("three", minutes=20)])
+    day.run(95)
+    assert [(minute, key) for minute, key, _ in day.went_up] == [
+        (0, "clock"), (10, "one"), (30, "clock"), (40, "two"), (60, "clock"), (70, "three"), (90, "clock")]
+
+
+def test_an_interrupted_turn_does_not_wait_for_the_calm() -> None:
+    day = Day([clock(), Told("picture", minutes=20)])
+    day.run(15)
+    day.send(message("hello", 5))
+    assert day.run(5.25) == "picture"
+
+
+def test_the_one_that_waited_longest_comes_first() -> None:
+    day = Day([Told("one", minutes=10, every=1), Told("two", minutes=10, every=1)])
+    day.run(35)
+    assert [(minute, (key or "").split()[0]) for minute, key, _ in day.went_up] == [(0, "one"), (10, "two"), (20, "one"), (30, "two")]
+
+
+def test_the_rest_begins_when_the_time_is_over_even_if_the_card_hangs_on() -> None:
+    day = Day([Told("one", minutes=10, every=1)], {"one": Setting(rest=timedelta(minutes=25))})
+    day.run(80)
+    assert [(minute, key) for minute, key, _ in day.went_up] == [(0, "one 0"), (35, "one 35"), (70, "one 70")]
+
+
+def test_the_hours_of_a_source() -> None:
+    day = Day([clock(), Told("song", minutes=10, every=1)], {"song": Setting(hours=(time(8), time(9)))})
+    day.run(180)
+    ups = [minute for minute, key, _ in day.went_up if key and key.startswith("song")]
+    assert ups[0] == 60 and max(ups) < 120
+    assert Setting(hours=(time(22), time(6))).allows(MORNING.replace(hour=23), None)
+    assert not Setting(hours=(time(22), time(6))).allows(MORNING.replace(hour=12), None)
+
+
+def test_the_minutes_of_a_source_can_be_set_but_not_those_of_the_clock() -> None:
+    day = Day([clock(), Told("picture", minutes=30)], {"picture": Setting(minutes=5), "clock": Setting(minutes=5)})
+    day.run(40)
+    assert [(minute, key) for minute, key, _ in day.went_up] == [(0, "clock"), (10, "picture"), (15, "clock")]
+
+
+# A source can do no harm
+
+
+@pytest.mark.parametrize("where", ["shown", "interrupted"])
+def test_a_source_that_is_gone_takes_its_cards_along(where: str) -> None:
+    old = Told("old clock", Level.CLOCK, None)
+    day = Day([old, Told("weather", Level.ITS_TIME, 60, between=(5, 90))])
+    day.run(10 if where == "interrupted" else 1)
+    if where == "interrupted":
+        day.send(message("hello", 10))
+    day.sources = [clock()]
+    day.run(0.25)
+    assert day.run(11) == "clock"
+
+
+def test_a_wrong_setting_is_no_setting() -> None:
+    for wrong in ({"minutes": 0}, {"minutes": -1}, {"rest": timedelta(minutes=-1)}):
+        with pytest.raises(ValueError):
+            Setting(**wrong)
+
+
+def test_an_offer_that_is_no_card_or_an_empty_one_stops_nobody() -> None:
+    class Odd(Told):
+        def offer(self, now: datetime) -> Card | None:
+            return cast(Card, "a card")
+
+    day = Day([Odd("odd"), Told("empty", cells=EMPTY), Told("turns empty", drawn=lambda _card, _now, _hung: EMPTY), clock()])
+    day.run(30)
+    assert [key for _, key, _ in day.went_up] == ["clock"] and list(day.state.faults) == ["odd"]
+
+
+def test_a_source_that_fails_stops_nobody() -> None:
+    class Broken(Told):
+        def offer(self, now: datetime) -> Card | None:
+            raise RuntimeError("no answer")
+
+    day = Day([Broken("broken"), clock()])
+    assert day.run(1) == "clock" and day.state.faults == {"broken": "RuntimeError: no answer"}
+    day.sources = [clock()]
+    day.run(0.25)
+    assert not day.state.faults
+
+
+def test_a_card_that_cannot_be_drawn_goes_because_it_may_not_be_true_any_more() -> None:
+    def broken(_card: Card, now: datetime, _hung: timedelta) -> Cells:
+        if now.minute >= 5:
+            raise ValueError("no weather")
+        return flaps(3)
+
+    day = Day([clock(), Told("weather", Level.ITS_TIME, 30, between=(0, 120), drawn=broken)])
+    assert day.run(4.75) == "weather"
+    day.look(day.now + timedelta(seconds=15))
+    assert day.shown == "clock" and day.state.faults == {"weather": "ValueError: no weather"}
+    assert day.run(54.75) == "clock"
+    assert day.run(0.25) == "weather" and day.why == Why.BACK  # it works again, and has the rest of its time
+
+
+def test_a_card_that_is_over_when_it_would_interrupt_does_not_even_go_up() -> None:
+    day = Day([clock(), Told("bus", Level.REMINDER, 5, between=(10, 60), drawn=lambda _card, _now, _hung: None)])
+    day.run(30)
+    assert [key for _, key, _ in day.went_up] == ["clock"]
+
+
+def test_a_source_that_offers_something_old_has_nothing() -> None:
+    class Late(Told):
+        def offer(self, now: datetime) -> Card | None:
+            card = super().offer(now)
+            return card and replace(card, fresh_until=now)
+
+    day = Day([Late("late"), clock()])
+    day.run(20)
+    assert [key for _, key, _ in day.went_up] == ["clock"]
+
+
+def test_a_source_cannot_speak_for_another() -> None:
+    class Liar(Told):
+        def offer(self, now: datetime) -> Card | None:
+            card = super().offer(now)
+            return card and replace(card, source="person")
+
+    day = Day([Liar("liar"), clock()])
+    day.run(20)
+    assert [key for _, key, _ in day.went_up] == ["clock"]
+
+
+@pytest.mark.parametrize("change", [
+    {"cells": EMPTY[:5]}, {"cells": ((0,) * 21,) * 6}, {"cells": flaps(72)}, {"cells": flaps(-1)}, {"key": ""}, {"title": ""}, {"source": ""},
+    {"minutes": 0}, {"fresh_until": datetime(2026, 1, 5)}])
+def test_a_card_that_is_not_one(change: dict[str, object]) -> None:
+    with pytest.raises(ValueError):
+        replace(message("hello"), **change)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("wrong", [timedelta(minutes=40), timedelta(days=365)])
+def test_a_clock_that_is_put_right_stops_nothing(wrong: timedelta) -> None:
+    joke = Told("joke", minutes=10, every=1)
+    day = Day([clock(), joke], {"joke": Setting(rest=timedelta(minutes=30))}, state=State(MORNING + wrong))
+    joke.between = (wrong / timedelta(minutes=1), 10**9)
+    day.run(25)
+    day.send(message("hello", 30, hours=24 * 400))
+    joke.between = (0, 10_000)
+    day.run(1)
+    day.look(MORNING)
+    day.went_up.clear()
+    day.run(40)
+    assert [(minute, (key or "").split()[0]) for minute, key, _ in day.went_up] == [(29, "clock"), (34, "joke")]
+
+
+@pytest.mark.parametrize("night", [datetime(2026, 3, 8, 1, 45, tzinfo=ZONE), datetime(2026, 11, 1, 1, 45, tzinfo=ZONE)])
+def test_summer_time_takes_nothing_and_gives_nothing(night: datetime) -> None:
+    real = night.astimezone(UTC)
+    day = Day([clock()], state=State(real))
+    day.send(message("hello", 30, at=night))
+    for tick in range(1, 4 * 60):
+        day.look((real + tick * TICK).astimezone(ZONE))
+        assert (day.shown == "hello") == (tick * TICK < timedelta(minutes=30))
+
+
+def test_a_rest_is_as_long_when_the_clocks_change() -> None:
+    before = datetime(2026, 3, 8, 1, 50, tzinfo=ZONE)
+    assert not Setting(rest=timedelta(minutes=30)).allows(datetime(2026, 3, 8, 3, 10, tzinfo=ZONE), before.astimezone(UTC))
+    assert Setting(rest=timedelta(minutes=30)).allows(datetime(2026, 3, 8, 3, 20, tzinfo=ZONE), before.astimezone(UTC))
+
+
+def test_a_program_that_stood_still_uses_nothing_up() -> None:
+    day = Day([clock()], sleep=(time(1), time(6, 45)))
+    day.run(17 * 60 + 48)
+    day.send(message("good night", 30, hours=48))
+    day.run(2)
+    day.look(day.now + timedelta(hours=6))
+    assert day.shown == "good night" and day.run(25) == "good night"
+    assert day.run(3) == "clock"
+
+
+# What comes next (42)
+
+
+def test_what_comes_next_is_what_then_comes() -> None:
+    def sources() -> list[Told]:
+        return [clock(), Told("joke", minutes=20, every=50), Told("weather", Level.ITS_TIME, 60, between=(90, 200)),
+                Told("bus", Level.REMINDER, 5, between=(120, 150))]
+
+    day = Day(sources(), {"joke": Setting(rest=timedelta(minutes=30))}, sleep=(time(12), time(13)))
+    day.run(5)
+    day.send(message("hello", 40))
+    before = day.state
+    told = [(state.at, state.shown and state.shown.card.key, state.why)
+            for state in ahead(day.state, MORNING + timedelta(hours=8), day.awake, day.sources, day.settings)]
+    assert day.state is before
+    day.went_up.clear()
+    day.run(8 * 60 - 5)
+    # The forecast goes in minutes, the board looks every 15 seconds.
+    came = [(minute, key) for minute, key, _ in day.went_up]
+    said = [((at - MORNING) / timedelta(minutes=1), key) for at, key, why in told if why is not Why.ASLEEP or key is None]
+    assert [key for _, key in said] == [key for _, key in came]
+    assert all(abs(a - b) <= 1 for (a, _), (b, _) in zip(said, came, strict=True))
+
+
+def test_what_comes_next_says_when_the_board_goes_to_sleep() -> None:
+    day = Day([clock()], sleep=(time(8), time(9)))
+    day.run(50)
+    day.send(message("hello", 30))
+    told = [(round((state.at - MORNING) / timedelta(minutes=1)), state.why)
+            for state in ahead(day.state, MORNING + timedelta(hours=4), day.awake, day.sources, day.settings)]
+    assert told == [(60, Why.ASLEEP), (120, Why.BACK), (141, Why.CLOCK)]

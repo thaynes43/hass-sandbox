@@ -1,0 +1,342 @@
+"""What hangs on the board, and why.
+
+A calculation and nothing else: a state and a moment go in, the next state comes out. It reads no clock, no file and no
+network, and it cannot write to a board.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
+from enum import StrEnum
+
+from boardkeeper.card import EMPTY, Card, Cells, Level, Setting, Source
+
+#: The most that one step counts. If it was longer the program stood still, and nobody knows what hung there.
+LONGEST = timedelta(minutes=1)
+#: By itself nothing interrupts a card that has just gone up.
+FIRST_LOOK = timedelta(minutes=1)
+#: With less than this left a card does not come back.
+WORTH_IT = timedelta(minutes=2)
+#: So long the clock has the board between two cards that take turns.
+CALM = timedelta(minutes=10)
+#: A reminder holds the board no longer than this.
+REMINDER_MINUTES = 5.0
+#: What somebody looked at has the key of the card, this, and when. It is not the turn of its source.
+SHOWN = " shown "
+
+
+class Why(StrEnum):
+    CLOCK = "Nothing else wants the board"
+    TURN = "It is its turn"
+    ITS_TIME = "It is the time for it"
+    SENT = "Somebody sent it"
+    REMINDER = "It starts soon"
+    CALLED = "Somebody wanted to see it now"
+    BACK = "It was interrupted and goes on"
+    STAYS = "Nothing else is there"
+    NOTHING = "There is nothing to show"
+    ASLEEP = "The board sleeps"
+
+
+_WHY = {
+    Level.CLOCK: Why.CLOCK,
+    Level.TURN: Why.TURN,
+    Level.ITS_TIME: Why.ITS_TIME,
+    Level.PERSON: Why.SENT,
+    Level.REMINDER: Why.REMINDER,
+}
+
+
+@dataclass(frozen=True)
+class Held:
+    """A card that hangs, was interrupted or waits."""
+
+    card: Card
+    #: How long it has really hung on an awake board, in all.
+    hung: timedelta = timedelta(0)
+    #: The same since it last went up.
+    this_time: timedelta = timedelta(0)
+
+    @property
+    def left(self) -> timedelta | None:
+        return None if self.card.minutes is None else timedelta(minutes=self.card.minutes) - self.hung
+
+    @property
+    def over(self) -> bool:
+        return self.left is not None and self.left <= timedelta(0)
+
+    @property
+    def worth_it(self) -> bool:
+        return not self.hung or self.left is None or self.left >= WORTH_IT
+
+
+@dataclass(frozen=True)
+class State:
+    #: Up to here the time has been counted. In UTC, which has no summer time.
+    at: datetime
+    shown: Held | None = None
+    why: Why = Why.NOTHING
+    #: The latest is the last.
+    interrupted: tuple[Held, ...] = ()
+    #: What people let wait, in their order.
+    line: tuple[Held, ...] = ()
+    #: What has had its time, and until when it could still be offered.
+    done: Mapping[str, datetime] = field(default_factory=dict)
+    #: When the last card of a source had had its time.
+    last: Mapping[str, datetime] = field(default_factory=dict)
+    #: How long the clock has hung since the last card that took a turn.
+    calm: timedelta = timedelta(0)
+    awake: bool = True
+    #: Sources that failed in this step, with their error.
+    faults: Mapping[str, str] = field(default_factory=dict)
+
+    @property
+    def cells(self) -> Cells:
+        return EMPTY if self.shown is None else self.shown.card.cells
+
+
+@dataclass(frozen=True)
+class Board:
+    awake: bool = True
+    #: Whether what is shown has really hung there since the last step. Not so while the board does not answer.
+    took: bool = True
+
+
+def step(state: State, now: datetime, board: Board, sources: Sequence[Source], settings: Mapping[str, Setting]) -> State:
+    """The state at *now*, which is the time of the house."""
+    state = replace(_count(state, now, board), faults={})
+    if not board.awake:
+        return replace(_night(state) if state.awake else state, awake=False, why=Why.ASLEEP)
+    if not state.awake:
+        state = replace(state, awake=True, why=Why.NOTHING if state.shown is None else _why(state.shown))
+    if state.shown is not None and state.shown.over:
+        state = _ended(state, state.shown.card)  # it may hang on, but its rest begins
+    by_key = {source.key: source for source in sources}
+    state = _fresh(state, now, by_key, settings)
+    offers, state = _offers(state, now, sources, settings)
+    return _choose(state, now, offers, by_key)
+
+
+def ahead(
+    state: State, until: datetime, awake: Callable[[datetime], bool], sources: Sequence[Source], settings: Mapping[str, Setting]
+) -> Iterator[State]:
+    """The same calculation, run forward in minutes. It gives each state in which another card goes up."""
+    while state.at < until:
+        before = state
+        now = (state.at + timedelta(minutes=1)).astimezone(until.tzinfo)
+        state = step(state, now, Board(awake(now)), sources, settings)
+        if _key(state) != _key(before) or state.awake != before.awake:
+            yield state
+
+
+# What people do. First a step to this moment, so that the time before belongs to what hung there. Then one of these, and a step again.
+
+
+def send(state: State, card: Card, wait: bool = False) -> State:
+    """Something from a person. It goes up at once, or it waits until the board is free."""
+    if card.key in state.done or card.key in [held.card.key for held in _all(state)]:
+        return state  # the same key is the same thing, as after a double tap
+    held = Held(card)
+    if wait:
+        return replace(state, line=(*state.line, held))
+    if state.shown is not None and state.shown.card.level > card.level:
+        return replace(state, interrupted=(*state.interrupted, held))  # the next one
+    return _up(state, held, Why.SENT)
+
+
+def show(state: State, card: Card, minutes: float = 1) -> State:
+    """Somebody stands there and wants to see it. It goes up over everything and then counts as sent by a person.
+
+    It has its own key, so the card can still have its turn. Nobody waits for it until the next morning.
+    """
+    for held in _all(state):
+        if held.card.key.startswith(card.key + SHOWN):  # tapped again
+            return state if held is state.shown else show_next(state, held.card.key)
+    key, until = f"{card.key}{SHOWN}{state.at.isoformat()}", state.at + 2 * timedelta(minutes=minutes)
+    card = replace(card, key=key, minutes=minutes, level=Level.PERSON, fresh_until=min(card.fresh_until, until))
+    return _up(state, Held(card), Why.CALLED)
+
+
+def show_next(state: State, key: str) -> State:
+    """What waits or was interrupted goes up now and keeps the rest of its time. It counts as sent by a person, too."""
+    for held in (*state.interrupted, *state.line):
+        if held.card.key == key:
+            return _up(_without(state, key), replace(held, card=replace(held.card, level=Level.PERSON)), Why.CALLED)
+    return state
+
+
+def earlier(state: State, key: str) -> State:
+    """One place forward in the line."""
+    line = list(state.line)
+    place = next((n for n, held in enumerate(line) if held.card.key == key), 0)
+    if place:
+        line[place - 1], line[place] = line[place], line[place - 1]
+    return replace(state, line=tuple(line))
+
+
+def remove(state: State, key: str) -> State:
+    """It goes, wherever it is, and does not come again."""
+    if state.shown is not None and state.shown.card.key == key:
+        return _finish(state)
+    for held in (*state.interrupted, *state.line):
+        if held.card.key == key:
+            state = _ended(_without(state, key), held.card)
+    return state
+
+
+# The steps of the calculation.
+
+
+def _key(state: State) -> str | None:
+    return None if state.shown is None else state.shown.card.key
+
+
+def _why(held: Held) -> Why:
+    return Why.BACK if held.hung else _WHY[held.card.level]
+
+
+def _all(state: State) -> tuple[Held, ...]:
+    return (*(() if state.shown is None else (state.shown,)), *state.interrupted, *state.line)
+
+
+def _count(state: State, now: datetime, board: Board) -> State:
+    """Time belongs to a card only while the board is awake and has taken it."""
+    at, shown = now.astimezone(UTC), state.shown
+    passed = min(max(at - state.at, timedelta(0)), LONGEST)
+    if at < state.at:  # somebody has put the clock right
+        state = replace(state, last={key: min(last, at) for key, last in state.last.items()})
+    state = replace(state, at=at)
+    if shown is None or not (state.awake and board.awake and board.took):
+        return state
+    shown = replace(shown, hung=shown.hung + passed, this_time=shown.this_time + passed)
+    return replace(state, shown=shown, calm=state.calm + passed if shown.card.level is Level.CLOCK else state.calm)
+
+
+def _night(state: State) -> State:
+    """The board goes to sleep. What a person sent goes on in the morning with the rest of its time, unless it was to stay
+    for the day. All else is chosen anew in the morning."""
+    if state.shown is not None and (state.shown.card.level is not Level.PERSON or state.shown.card.minutes is None):
+        state = _finish(state)
+    keep = tuple(held for held in state.interrupted if held.card.level is Level.PERSON and held.card.minutes is not None)
+    return replace(state, interrupted=keep, calm=timedelta(0))
+
+
+def _fresh(state: State, now: datetime, by_key: Mapping[str, Source], settings: Mapping[str, Setting]) -> State:
+    """Nothing hangs or waits that is not true any more, or whose source is gone or was switched off."""
+
+    def stays(held: Held) -> bool:
+        wanted = held.card.source in by_key and settings.get(held.card.source, Setting()).on
+        return held.card.fresh_until > state.at and (wanted or held.card.level is Level.PERSON)
+
+    if state.shown is not None and not stays(state.shown):
+        state = _finish(state)
+    if state.shown is not None:
+        source = state.shown.card.source
+        state, drawn = _draw(state, now, state.shown, by_key)
+        state = replace(state, shown=drawn) if drawn else _leave(state) if source in state.faults else _finish(state)
+    return replace(
+        state,
+        interrupted=tuple(held for held in state.interrupted if stays(held)),
+        line=tuple(held for held in state.line if stays(held)),
+        done={key: until for key, until in state.done.items() if until > state.at},
+    )
+
+
+def _draw(state: State, now: datetime, held: Held, by_key: Mapping[str, Source]) -> tuple[State, Held | None]:
+    """The card as it is now. None if its source says that it is over, or shows nothing, or fails: then nobody knows whether it
+    is true."""
+    source = by_key.get(held.card.source)
+    if source is None:
+        return state, held
+    try:
+        drawn = source.draw(replace(held.card, key=held.card.key.partition(SHOWN)[0]), now, held.hung)
+        return state, None if drawn is None or drawn == EMPTY else replace(held, card=replace(held.card, cells=drawn))
+    except Exception as error:  # noqa: BLE001 - one source must not stop the board
+        return _fault(state, source, error), None
+
+
+def _offers(state: State, now: datetime, sources: Sequence[Source], settings: Mapping[str, Setting]) -> tuple[list[Held], State]:
+    """What the sources have for this moment. The one that has waited longest comes first."""
+    offers: list[Held] = []
+    for source in sorted(sources, key=lambda source: state.last.get(source.key, datetime.min.replace(tzinfo=UTC))):
+        try:
+            if held := _offer(state, now, source, settings.get(source.key, Setting())):
+                offers.append(held)
+        except Exception as error:  # noqa: BLE001 - one source must not stop the board
+            state = _fault(state, source, error)
+    return offers, state
+
+
+def _offer(state: State, now: datetime, source: Source, setting: Setting) -> Held | None:
+    if not setting.allows(now, state.last.get(source.key)):
+        return None
+    card = source.offer(now)
+    if card is None or card.source != source.key or card.key in state.done or card.fresh_until <= state.at:
+        return None
+    minutes = setting.minutes if setting.minutes is not None else card.minutes
+    if card.level is Level.REMINDER:
+        minutes = min(minutes or REMINDER_MINUTES, REMINDER_MINUTES)
+    return Held(replace(card, minutes=minutes))
+
+
+def _choose(state: State, now: datetime, offers: list[Held], by_key: Mapping[str, Source]) -> State:
+    shown = state.shown
+    clock = any(held.card.level is Level.CLOCK for held in offers) or (shown is not None and shown.card.level is Level.CLOCK)
+    if clock and state.calm < CALM:
+        offers = [held for held in offers if held.card.level is not Level.TURN]
+    # Of the same level: what was interrupted, the latest first, then the line, then the sources.
+    line = state.line
+    if shown is not None and not shown.over and shown.card.level is not Level.CLOCK:
+        if shown.this_time < FIRST_LOOK:
+            return state
+        line = ()  # it is there to wait
+    for held in sorted((*reversed(state.interrupted), *line, *offers), key=lambda held: -held.card.level):
+        if shown is not None and not shown.over and held.card.level <= shown.card.level:
+            return state
+        state, drawn = _draw(state, now, held, by_key)
+        if drawn is not None:
+            return _up(_without(state, held.card.key), drawn, _why(held))
+        if held.card.source not in state.faults:  # if it failed, it may come back
+            state = _ended(_without(state, held.card.key), held.card)
+    return state if shown is None or not shown.over else replace(state, why=Why.STAYS)
+
+
+def _up(state: State, held: Held, why: Why) -> State:
+    state = _leave(state)
+    calm = timedelta(0) if held.card.level is Level.TURN else state.calm
+    return replace(state, shown=replace(held, this_time=timedelta(0)), why=why, calm=calm)
+
+
+def _leave(state: State) -> State:
+    """What hangs there goes. It comes back later if it still has time."""
+    shown = state.shown
+    if shown is None or shown.over or shown.card.level is Level.CLOCK or not shown.worth_it:
+        return _finish(state)
+    return replace(state, shown=None, why=Why.NOTHING, interrupted=(*state.interrupted, shown))
+
+
+def _finish(state: State) -> State:
+    """What hangs there goes and does not come back."""
+    return state if state.shown is None else replace(_ended(state, state.shown.card), shown=None, why=Why.NOTHING)
+
+
+def _ended(state: State, card: Card) -> State:
+    """It has had its time. The clock never has."""
+    if card.level is Level.CLOCK or card.key in state.done:
+        return state
+    last = state.last if SHOWN in card.key else {**state.last, card.source: state.at}
+    return replace(state, done={**state.done, card.key: card.fresh_until}, last=last)
+
+
+def _without(state: State, key: str) -> State:
+    return replace(
+        state,
+        interrupted=tuple(held for held in state.interrupted if held.card.key != key),
+        line=tuple(held for held in state.line if held.card.key != key),
+    )
+
+
+def _fault(state: State, source: Source, error: Exception) -> State:
+    return replace(state, faults={**state.faults, source.key: f"{type(error).__name__}: {error}"})
