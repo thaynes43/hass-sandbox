@@ -1529,7 +1529,7 @@ async function lateNotice(wall, send) {
 
 /**
  * What was pressed on Home goes out once, whatever covers Home before its turn comes: another sheet, or a room. The
- * gateway takes a card's command only while its display is on Home, so the room is asked for after it.
+ * room is asked for at once. From then on the gateway takes only the commands that the display has named with that.
  */
 async function leaving(wall, send, room) {
   const { id, page, observed } = wall
@@ -1558,13 +1558,14 @@ async function leaving(wall, send, room) {
     movie: ({ op }) => op === 'detail' ? { key: film.key, facts: {}, showtimes: { note: '', days: [] } }
       : { titles: films, hidden: [], updated: null, actions: ['detail', 'like', 'dismiss'] },
   }
-  const views = () => observed.messages('sent', 'view').length
+  const views = () => observed.messages('sent', 'view')
   let sent = [], slow = [], rooms
   const intercept = async route => {
-    const { name, body } = route.request().postDataJSON()
+    const { name, body } = route.request().postDataJSON(), number = Number(route.request().headers()['x-panel-command'])
+    const [left] = views().slice(rooms)
+    if (left && !left.given?.includes(number)) return route.fulfill({ status: 403 })
+    if (!['read', 'detail'].includes(body.op)) sent.push(name + ' ' + body.op)
     if (slow[0] === body.op) await page.waitForTimeout(slow[1])
-    // Once the room is asked for, the gateway refuses what comes and stops what it has not passed on.
-    if (!['read', 'detail'].includes(body.op)) sent.push(name + ' ' + body.op + (views() === rooms ? '' : ' too late'))
     await route.fulfill({ json: answer[name](body) })
   }
   const covers = {
@@ -1573,9 +1574,12 @@ async function leaving(wall, send, room) {
       await id('detail').waitFor()
       return () => back(wall)
     },
-    async room() {
+    async room(press) {
       const { epoch } = observed.current()
       await page.evaluate(to => { location.hash = '#/' + to }, room)
+      await observed.wait('sent', message => message.type === 'view' && views().indexOf(message) >= rooms, 'the room asked for')
+      // A Like goes out and is answered while the details still load. All the others have not ended yet.
+      assert.equal(!!views()[rooms].given, press !== 'movie like', press + ' and the room')
       return async () => {
         await observed.wait('received', message => message.type === 'snapshot' && message.viewId === room && message.epoch > epoch, 'the room after it')
         await wall.visit('home')
@@ -1631,9 +1635,9 @@ async function leaving(wall, send, room) {
       for (const [cover, go] of Object.entries(covers).slice(/timer|like|calendar|^notice clear/.test(expected) ? 1 : 0)) {
         sent = []
         slow = late
-        rooms = views()
+        rooms = views().length
         await press()
-        const uncover = await go()
+        const uncover = await go(expected)
         for (let wait = 0; sent.length < expected.split(',').length && wait < 40; wait++) await page.waitForTimeout(100)
         assert.equal(sent.join(), expected, `${cover} opened meanwhile`)
         slow = []
