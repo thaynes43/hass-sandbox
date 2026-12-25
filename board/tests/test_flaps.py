@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from boardkeeper.flaps import COLOURS, COLUMNS, EMPTY, ROWS, SIGNS, Cells, DoesNotFit, picture, sheet, words, wrap
+from boardkeeper.flaps import COLOURS, COLUMNS, EMPTY, ROWS, SIGNS, Cells, DoesNotFit, picture, plain, sheet, words, wrap
 from boardkeeper.sources.clock import Clock
 from tests.day import MORNING
 
@@ -101,3 +101,9 @@ def test_the_clock_shows_every_day_of_every_month() -> None:
         days = (datetime(now.year + now.month // 12, now.month % 12 + 1, 1) - datetime(now.year, now.month, 1)).days
         assert sum(sign in "roygbvw" for sign in left) == days, now
         assert len(face) == ROWS and len(face[0]) == COLUMNS
+
+
+@pytest.mark.parametrize("text, told", [
+    ("1½ cups", "1 1/2 CUPS"), ("½ cup", "1/2 CUP"), ("5² = 25", "5 2 = 25"), ("H₂O", "H2O"), ("Room ②", "ROOM 2"), ("10⁶", "10 6"), ("３ cats", "3 CATS")])
+def test_a_number_from_outside_never_becomes_another_one(text: str, told: str) -> None:
+    assert plain(text) == told

@@ -81,6 +81,8 @@ class House:
     school: Mapping[date, SchoolDay] = field(default_factory=dict)
     #: The menus of the schools of this house, under the name of each.
     menus: Mapping[str, Mapping[date, Menu]] = field(default_factory=dict)
+    #: Single values under their names, with their unit, such as "Water": "71 °F". One that nobody knows now is not there.
+    values: Mapping[str, str] = field(default_factory=dict)
     #: What somebody will read and has not read yet: "weather", "school", "menus" and the names of the calendars.
     unread: frozenset[str] = frozenset()
 
