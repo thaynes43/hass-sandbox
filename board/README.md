@@ -91,9 +91,10 @@ Something on the board that is not true is a fault here. So the card rather says
   school, such as a delay, stands there in its own words, and then nobody is told when to leave.
 - **A snow day that no calendar mentions** only a person can know. Whoever says "No school today" (`POST /v1/no_school`) takes the time to leave away,
   whatever calendar, menus and notes say. NO SCHOOL TODAY goes up at once and over everything, also if the card is switched off or rests, and if the
-  board sleeps, as soon as it wakes. It stays for half an hour and is there again before it would be time to leave. A second word takes it
-  back, and then the time to leave is there at once. At midnight it is over by itself. It is about this day only: who says it in the evening says
-  nothing about tomorrow, and the card for tomorrow never changes with it. There is no key for it on the panel yet.
+  board sleeps, as soon as it wakes. It stays for half an hour. Before it would be time to leave the card has its own turn and
+  says it again, if it is switched on and does not rest. A second word takes it back, and then the time to leave is there at once. At midnight it is
+  over by itself. It is about this day only: who says it in the evening says nothing about tomorrow, and the card for tomorrow never changes with it.
+  There is no key for it on the panel yet.
 - **The calendar belongs to one school.** Where children of the house go to several, it is right for the others only as far as they keep the
   same days. Their menus are a second opinion, but only on days with a menu.
 - **Lunch** is the first of the choices up to its first comma. A menu for several buildings ("A/B Puffs", "Hillside: Puffs") does not say

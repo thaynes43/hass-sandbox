@@ -259,6 +259,10 @@ def test_what_is_not_true_any_more_waits_nowhere(tmp_path: Path) -> None:
     for on in (True, False, True):
         snow.keeper.no_school(on)
         assert not snow.keeper.state.interrupted
+    snow.keeper.no_school(False)
+    snow.keeper.message(words("Snow! Snow! Snow!"), "Snow", 3)
+    snow.keeper.no_school(True)  # the time to leave was interrupted, and only the message goes on
+    assert [held.card.title for held in snow.keeper.state.interrupted] == ["Snow"]
     snow.run(16 * 60)
     snow.now = MORNING - 90 * MINUTE + DAYS
     snow.keeper.no_school(True)
@@ -330,3 +334,12 @@ def test_what_nobody_can_read_is_forgotten(tmp_path: Path) -> None:
     store.close()
     snow = Snow(tmp_path)
     assert snow.keeper.no_school_today() is False and leaves(snow.words) and "setting no school" in snow.keeper.broken()
+
+
+def test_a_card_whose_word_nobody_can_read_goes(tmp_path: Path) -> None:
+    """At noon it does not turn into the time to leave."""
+    snow = Snow(tmp_path, now=MORNING.replace(hour=12))
+    snow.keeper.no_school(True)
+    snow.keeper.store.tell("no school", {"at": "yesterday"})
+    snow.restart()
+    assert snow.words not in (NO_SCHOOL, []) and not leaves(snow.words)
