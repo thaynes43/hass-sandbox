@@ -66,9 +66,10 @@ class House(Wall):
         for _ in range(count * MINUTE // TICK):
             await self.wait(TICK)
             for timer in [timer for timer in self.timers if timer[0] <= self.now]:
-                self.timers.remove(timer)
-                timer[1]({})
-            await self.settle()
+                if timer in self.timers:  # the one before may have cancelled it
+                    self.timers.remove(timer)
+                    timer[1]({})
+                    await self.settle()
 
     def item(self, text: str, source: str, minutes: int = 30, **more: Any) -> None:
         """A picture or a message of an automation, each a new one."""
@@ -255,6 +256,72 @@ def test_the_last_of_several_events_counts_on(house: House) -> None:
         await house.push("DINNER AT SIX", ttl_minutes=120)
         await house.minutes(121)
         assert "SWIMMING" in house.shown and "2 HRS" in house.shown
+
+    asyncio.run(story())
+
+
+def test_a_calendar_that_gives_no_answer_for_a_moment(house: House) -> None:
+    async def story() -> None:
+        calendar = calendar_on(house, ("Ballet", 400))
+        calendar.args.update(cooldown_min_minutes=240, cooldown_max_minutes=240)
+        upcoming = calendar._fetch_upcoming_events
+        await calendar._run_cycle()
+        await house.push("DINNER AT SIX", ttl_minutes=160)
+        await house.minutes(60)
+
+        async def nothing(*_: Any) -> list[dict]:
+            return []
+
+        calendar._fetch_upcoming_events = nothing
+        await calendar._run_cycle()
+        await house.minutes(101)
+        assert "BALLET" in house.shown and "4 HRS" in house.shown
+        await house.minutes(60)  # its time is over, and no update brings it up again
+        assert not [shown for at, shown in house.writes if at > 191 and "BALLET" in shown]
+        calendar._fetch_upcoming_events = upcoming
+        await house.minutes(20)  # until 241, when its rest is over
+        await calendar._run_cycle()
+        await house.minutes(1)
+        assert "BALLET" in house.shown and "3 HRS" in house.shown
+        await house.minutes(90)  # and as before, the updates of a single event bring it up again: "1 HR" at 325
+        assert [shown for at, shown in house.writes if at > 275 and "BALLET" in shown]
+
+    asyncio.run(story())
+
+
+#: How often each event went up in twelve hours and for how many minutes, in this same scene with the code of 1.33.1.
+BEFORE = {False: {"BALLET": (6, 65), "PIANO": (6, 60), "SWIMMING": (6, 595)}, True: {"BALLET": (4, 44), "PIANO": (5, 44), "SWIMMING": (6, 92)}}
+
+
+@pytest.mark.parametrize("clock", [False, True])
+def test_each_of_three_events_hangs_as_often_as_before(house: House, clock: bool) -> None:
+    async def story() -> None:
+        if clock:
+            clock_on(house)
+        calendar = calendar_on(house, ("Ballet", 1001), ("Piano", 1106), ("Swimming", 1213),
+                               rotation_floor_minutes=10, time_before_event_hours=24)
+        calendar.args.update(cooldown_min_minutes=133, cooldown_max_minutes=133)
+        # In the house no two of them act in the same second: here the clock at :00, the poll at :15, the rotation at :30.
+        own = calendar.run_in
+        calendar.run_in = lambda callback, seconds, **more: own(callback, seconds + TICK * (callback == calendar._on_rotation_timer), **more)
+
+        def poll(_: dict) -> None:
+            asyncio.ensure_future(calendar._run_cycle())
+            own(poll, 5 * MINUTE)
+
+        await house.wait(TICK)
+        poll({})
+        await house.settle()
+        hangs: dict[str, tuple[int, int]] = {}
+        last = ""
+        for _ in range(12 * 60):
+            await house.minutes(1)
+            now = next((name for name in BEFORE[clock] if name in house.shown), "")
+            if now:
+                often, long = hangs.get(now, (0, 0))
+                hangs[now] = often + (now != last), long + 1
+            last = now
+        assert hangs == BEFORE[clock]
 
     asyncio.run(story())
 
@@ -452,6 +519,7 @@ def test_no_title_is_paid_for_while_the_board_sleeps(house: House) -> None:
         await house.minutes(60)
         assert not asked
         house.sleeps = False
+        await calendar._run_cycle()
         await house.minutes(60)
         assert len(asked) == 1 and "FISH TANK FILTER" in house.shown
 
