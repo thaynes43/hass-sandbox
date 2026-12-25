@@ -172,6 +172,37 @@ def test_show_now_beats_even_a_reminder_for_a_minute() -> None:
         assert day.run(4) != "bus" or minutes == 1
 
 
+def test_one_can_look_at_a_source_that_is_switched_off() -> None:
+    joke = Told("joke")
+    day = Day([clock(), joke], {"joke": Setting(on=False)})
+    assert day.run(20) == "clock"
+    card = joke.offer(day.now)
+    assert card is not None
+    day.state = show(day.state, card, 5)
+    assert day.run(4.75) != "clock"
+    assert day.run(0.25) == "clock"
+
+
+def test_a_source_knows_its_card_when_somebody_looks_at_it() -> None:
+    joke = Told("joke", drawn=lambda card, _now, _hung: flaps(3) if card.key == "joke" else None)
+    day = Day([clock(), joke])
+    card = joke.offer(day.now)
+    assert card is not None
+    day.state = show(day.state, card, 5)
+    day.run(1)
+    assert day.state.cells == flaps(3)
+
+
+def test_a_picture_that_was_called_back_stays_before_the_message_it_covers() -> None:
+    day = Day([Told("picture", minutes=30)])
+    day.run(5)
+    day.send(message("hello", 60))
+    day.run(5)
+    day.state = show_next(day.state, "picture")
+    assert day.run(24.75) == "picture"
+    assert day.run(0.25) == "hello"
+
+
 def test_what_is_looked_at_twice_hangs_there_once() -> None:
     day = Day([clock()])
     riddle = message("riddle")
