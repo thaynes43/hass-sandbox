@@ -29,6 +29,7 @@ MORE = {
         "hmac.compare_digest", "http.server.BaseHTTPRequestHandler", "http.server.ThreadingHTTPServer", "json", "logging.getLogger", "urllib.parse.parse_qs",
         "urllib.parse.urlsplit"},
     "old_board.py": {"json"},
+    "compare.py": {"itertools.groupby", "os.environ", "pathlib.Path", "sys", "zoneinfo.ZoneInfo"},
     "plan.py": {"functools.partial", "tomllib", "zoneinfo.ZoneInfo"},
     "service.py": {"functools.partial", "logging.getLogger", "threading.Event", "threading.Thread", "time.monotonic"},
     "__main__.py": {"logging", "os.environ", "pathlib.Path", "signal"},

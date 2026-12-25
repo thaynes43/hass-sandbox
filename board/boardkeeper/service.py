@@ -58,6 +58,8 @@ class Service:
         self.desk, sources = Desk(self.studio), plan.sources(self.house, self.store, self.studio)
         self.stocks = [source for source in sources if isinstance(source, Stock)]
         self.keeper = Keeper(self.store, self.house, sources, plan.settings, plan.quiet, self.clock, plan.fun)
+        #: When somebody has seen the old board last. Before a start nobody has.
+        self._saw_old = self.keeper.state.at
         self.stop, self._looked = Event(), Event()
         self._started = self._stepped = monotonic()
         self._began: dict[str, float] = {}
@@ -93,7 +95,10 @@ class Service:
         return not self.house.unread
 
     def read_old(self) -> None:
-        old_board.look(self.reader.about(self.plan.old), self.store, self.clock())
+        told, now = self.reader.about(self.plan.old), self.clock()
+        self.store.missed(old_board.OLD, self._saw_old, now)
+        old_board.look(told, self.store, now)
+        self._saw_old = now
 
     def read_library(self) -> None:
         old_board.library(self.reader.about(self.plan.old_library), self.store, self.clock())

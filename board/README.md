@@ -181,6 +181,22 @@ JSON over HTTP, each request with `Authorization: Bearer …`. Only `/healthz` n
 After each `POST` the answer is the board as it is then, with the number or the ideas if it was about these. What cannot be done has a reason in `why_not` that one can show to a person.
 409 also means that somebody else was faster, so two displays never undo each other.
 
+### Two days side by side
+
+`python -m boardkeeper.compare 2026-01-05` says what the old program showed on a day and what this one would have shown: first what of that a
+family would notice, then the weather of both, how the time was spent, and the whole day in two columns. Without a day it is today. It reads the
+file, also while the program runs, and changes nothing. It needs no token.
+
+- **Events** are read from the cards themselves (`said.py`), with their day and their hour. It names each one that only one of the two told of,
+  each one with another hour, and each one that only one of them told of in the last half hour before it.
+- **Weather** is there to be read. Only a person can say whether "Rainy, now 56°" and "Rain from 2PM" say the same.
+- **Quotes, pictures and saved messages** take turns by chance in both, so another one is no difference. One that stays for two hours is.
+- **What somebody sent** goes to the old one only, and this one cannot know it. It says so.
+- **A time in which nobody looked** is said to be one, and nothing in it is laid side by side. But if the old program hangs, its last card goes on here, because Home Assistant goes on
+  telling it.
+
+What it writes has the calendar of the house in it. It belongs to the people who live there, and in no pull request.
+
 ### Its image
 
 `board/docker/Dockerfile` has the program and Python and nothing else. `.github/workflows/board-image.yml` tries each one without a network and

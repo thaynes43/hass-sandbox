@@ -26,6 +26,10 @@ class Level(IntEnum):
 SHOWN = "\x1fshown "
 
 
+#: Between the titles of a card that tells of several things. "Rock and roll" is one.
+BETWEEN = " · "
+
+
 @dataclass(frozen=True)
 class Card:
     #: The same key is the same thing. What has had its time does not come again.

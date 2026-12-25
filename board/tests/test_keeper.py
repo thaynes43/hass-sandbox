@@ -19,7 +19,7 @@ from boardkeeper.house import House, Weather
 from boardkeeper.keeper import OWN, SAVE, Keeper, setting, told_setting
 from boardkeeper.sources.drawings import Drawings
 from boardkeeper.sources.shelf import Shelf, Thing
-from boardkeeper.store import SILENT, Hung, Store
+from boardkeeper.store import AWAY, SILENT, Hung, Store
 from tests.day import MORNING, NIGHT, Told, clock
 from tests.test_store import Disk, until
 
@@ -410,3 +410,24 @@ def test_whether_a_source_has_its_turn_soon(tmp_path: Path) -> None:
     home.keeper.change("quote", Setting(on=False), Setting())
     home.keeper.set_quiet((time(22), time(6)), (time(7, 5), time(8)))
     assert not home.keeper.soon(quote, 11 * MINUTE)
+
+
+@pytest.mark.parametrize("minutes, missed", [(4, False), (6, True)])
+def test_what_nobody_wrote_down_is_not_said_to_have_hung_there(tmp_path: Path, minutes: float, missed: bool) -> None:
+    home = Home(tmp_path, [clock()])
+    home.run(3)
+    home.keeper.save()
+    home.now += minutes * MINUTE
+    home.start()
+    home.run(1)
+    assert [(one.why, (one.at - MORNING) / MINUTE) for one in home.hung()][1:] == ([(AWAY, 3), (Why.CLOCK, 3 + minutes + 0.25)] if missed else [])
+
+
+def test_a_board_with_nothing_on_it_is_written_down_after_a_time_that_nobody_knows(tmp_path: Path) -> None:
+    home = Home(tmp_path, [])
+    home.run(3)
+    home.keeper.save()
+    home.now += 10 * MINUTE
+    home.start()
+    home.run(1)
+    assert [one.why for one in home.hung()] == [Why.NOTHING, AWAY, Why.NOTHING]

@@ -6,7 +6,7 @@ import re
 from collections.abc import Sequence
 from datetime import datetime, time, timedelta
 
-from boardkeeper.card import Card, Level, Seen
+from boardkeeper.card import BETWEEN, Card, Level, Seen
 from boardkeeper.flaps import COLUMNS, Cells, plain, sheet
 from boardkeeper.house import House
 from boardkeeper.letters import large
@@ -51,7 +51,7 @@ class Birthday:
         for number, (start, end) in enumerate(self.times):
             if start <= now.time() < end and (cells := self._face(now, number)):
                 key, until = f"{self.key} {now:%Y-%m-%d} {number}", datetime.combine(now.date(), end, now.tzinfo)
-                return Card(key, self.key, " and ".join(dict.fromkeys(self._titles(now))), "Today is the day", cells, Level.ITS_TIME, until, self.minutes)
+                return Card(key, self.key, BETWEEN.join(dict.fromkeys(self._titles(now))), "Today is the day", cells, Level.ITS_TIME, until, self.minutes)
         return None
 
     def draw(self, card: Card, now: datetime, hung: timedelta) -> Cells | None:

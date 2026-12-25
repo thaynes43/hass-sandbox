@@ -173,7 +173,7 @@ def test_two_birthdays_on_one_day_are_one_card() -> None:
 def test_the_same_birthday_in_two_calendars_is_one(titles: tuple[str, ...]) -> None:
     card = Birthday(born(*titles), "family", "Family").offer(MORNING, {})
     assert card and [row.strip("v.") for row in rows(card.cells)[3:5]] == ["HAPPY.7TH.BIRTHDAY", "R.O.B.O"]
-    assert card.title == " and ".join(dict.fromkeys(titles))
+    assert card.title == " · ".join(dict.fromkeys(titles))
 
 
 def test_a_name_without_room_leaves_words_that_are_right_on_every_face() -> None:

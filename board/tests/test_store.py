@@ -18,10 +18,10 @@ from boardkeeper import store as store_module
 from boardkeeper.card import Card, Level
 from boardkeeper.core import State, show, surprise
 from boardkeeper.errors import Not
-from boardkeeper.flaps import words
+from boardkeeper.flaps import EMPTY, words
 from boardkeeper.sources.drawings import Drawings
 from boardkeeper.sources.shelf import Thing
-from boardkeeper.store import KEPT, SILENT, Hung, Store
+from boardkeeper.store import AWAY, KEPT, SILENT, Hung, Store
 from tests.day import MORNING, Day, Told, clock, flaps, message
 
 MINUTE = timedelta(minutes=1)
@@ -369,6 +369,16 @@ def test_what_the_disk_does_not_take_is_an_error_for_who_must_know(path: str, mo
     store.surely("today", {"cost": 3})
     store.close()
     assert Store(path).fact("today") == {"cost": 3}
+
+
+def test_nobody_knows_begins_after_the_last_card_and_not_before_it(path: str) -> None:
+    """The time of the last look is saved once a minute, and a card at once."""
+    store = Store(path)
+    store.wrote("old", Hung(MORNING + timedelta(seconds=30), "a", "a", "A", "", "", EMPTY))
+    store.missed("old", MORNING, MORNING + timedelta(hours=3))
+    assert [(one.at - MORNING, one.why) for one in store.hung("old", MORNING, MORNING + timedelta(hours=4))] == [(timedelta(seconds=30), ""), (timedelta(seconds=30), AWAY)]
+    store.missed("new", MORNING, MORNING + timedelta(hours=3))
+    assert [one.at for one in store.hung("new", MORNING, MORNING + timedelta(hours=4))] == [MORNING]
 
 
 @pytest.mark.usefixtures("quick")
