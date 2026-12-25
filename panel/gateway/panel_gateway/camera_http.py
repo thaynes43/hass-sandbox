@@ -136,18 +136,19 @@ def _named_epoch(request: Request) -> int:
     return int(raw)
 
 
-def _session_for(request: Request, gateway: Gateway, epoch: int) -> Session:
+def _session_for(request: Request, gateway: Gateway, epoch: int, given: int | None = None) -> Session:
     """The one live session of the caller's ingress identity at ``epoch``.
 
     Epochs come from one gateway-wide counter, so browsers behind one address never
-    share one. Anything but exactly one match (none, or a collision) is refused.
+    share one. Anything but exactly one match (none, or a collision) is refused. ``given`` names a command of a card
+    that was begun before the display left the view of that epoch.
     """
     identity = gateway.config.via_ingress(request.headers.getlist("x-forwarded-for"))
     if identity is None:
         raise _Refused(403)
     live = [
         s for s in gateway._sessions
-        if s.identity == identity and s.epoch == epoch and not s._closed
+        if s.identity == identity and s.takes(epoch, given) and not s._closed
     ]
     if len(live) != 1:
         raise _Refused(403)

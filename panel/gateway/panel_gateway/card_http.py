@@ -20,6 +20,7 @@ from starlette.routing import Route
 
 from panel_gateway.calendar_feed import calendar_sources
 from panel_gateway.camera_http import (
+    _DECIMAL,
     CameraRefused,
     _deny,
     _Endpoint,
@@ -32,7 +33,14 @@ from panel_gateway.camera_http import (
 )
 from panel_gateway.card_context import CardContext
 from panel_gateway.connected import PROFILE_ID, ConnectedFeature, kitchen_alarm_pairs
-from panel_gateway.gateway import Gateway, TokenBucket
+from panel_gateway.gateway import (
+    NOT_DONE,
+    CardWork,
+    Gateway,
+    Session,
+    TokenBucket,
+    pod_log,
+)
 from panel_gateway.lan_controls import CONTROL_PROFILE_ID
 from panel_gateway.room_power import item_key
 from panel_gateway.upstream import Upstream
@@ -42,6 +50,7 @@ PATH = "/assets/card-actions"
 CALENDAR_VIEW_PATH = "/assets/calendar-view"
 _NAMES = frozenset({"board", "timer", "notice", "movie", "countdown", "calendar", "music", "climate", "lunch", "health"})
 _STATUS = {"rejected": 422, "unavailable": 503, "busy": 429, "conflict": 409, "unconfirmed": 504}
+_REASONS = {403: "no longer allowed"} | {status: reason for reason, status in _STATUS.items()}
 _HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 _MAX_BODY = 65_536
 _REQUEST_SECONDS = 12
@@ -124,6 +133,16 @@ def _speaker(gateway: Gateway, music: _Handler, view_id: str) -> _Handler | None
     of that sheet, so those are read and moved as well, but only as its partners."""
     own = _granted(gateway, music, view_id, ("media_player", "media"), "volume")
     return replace(music, handle=partial(music.handle, own=own)) if own else None
+
+
+def _given(request: Request) -> int | None:
+    """The command that a request belongs to, by the display's own count. It is named again when the display leaves."""
+    raw = _one(request, "x-panel-command")
+    if raw is None:
+        return None
+    if not _DECIMAL.fullmatch(raw):
+        raise CameraRefused(400)
+    return int(raw)
 
 
 async def _body(request: Request) -> tuple[str, dict[str, Any]]:
@@ -226,11 +245,26 @@ def mount_card_actions(
         try:
             _same_origin(request, gateway, origin_required=True)
             epoch = _named_epoch(request)
-            session = _session_for(request, gateway, epoch)
+            given = None if calendar_view else _given(request)
+            session = _session_for(request, gateway, epoch, given)
+        except CameraRefused as exc:
+            return _deny(exc.status)
+        work = session.begin(epoch, given)
+        sent = asyncio.Event()
+        try:
+            reply = await answer(request, session, work, sent, calendar_view=calendar_view)
+            if work.left and given is not None and reply.status_code != 200:
+                pod_log.info(NOT_DONE, (work.card or "a") + " card", _REASONS.get(reply.status_code, reply.status_code))
+            return reply
+        finally:
+            session.end(work, sent=sent.is_set())
+
+    async def answer(request: Request, session: Session, work: CardWork, sent: asyncio.Event, *, calendar_view: bool) -> Response:
+        try:
             generation = upstream.generation
             active = True
             # Every card stands on Home. Only a thermostat and a speaker act from their room as well.
-            place = "home" if calendar_view or session.view_id not in acting else session.view_id
+            place = "home" if calendar_view or work.view_id not in acting else work.view_id
             scope = gateway.config.policy.view_entities(place)
 
             def valid() -> bool:
@@ -239,9 +273,9 @@ def mount_card_actions(
                     active and gateway.config.lan_controls is not None
                     and session.identity.profile_id == profile
                     and (profile == CONTROL_PROFILE_ID or (calendar_view and profile == PROFILE_ID))
-                    and session in gateway._sessions and not session._closed and session.ready
-                    and session.view_id == place and session.epoch == epoch
-                    and session.generation == generation == upstream.generation and upstream.scope_ready(scope)
+                    and session in gateway._sessions and not session._closed
+                    and work.view_id == place and session.backs(work)
+                    and generation == upstream.generation and upstream.scope_ready(scope)
                 )
 
             if not valid():
@@ -249,6 +283,7 @@ def mount_card_actions(
             if not (view_requests if calendar_view else requests).take():
                 return _deny(429)
             name, body = await _body(request)
+            work.card = name
         except CameraRefused as exc:
             return _deny(exc.status)
         except (ValueError, RecursionError, TimeoutError, ClientDisconnect):
@@ -280,7 +315,7 @@ def mount_card_actions(
             sources = view_sources
         ctx = CardContext(
             upstream, generation, valid, sources, handler.fields, handler.services, handler.targets,
-            _restricted=calendar_view or name in {"music", "climate"},
+            _restricted=calendar_view or name in {"music", "climate"}, _sent=sent,
             _returns=handler.returns if single else frozenset(), _enabled=lambda: gateway.config.lan_controls is not None,
         )
         if single:

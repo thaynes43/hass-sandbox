@@ -106,10 +106,6 @@ class House(Cards):
         return asyncio.create_task(self.request(epoch, address=address, raw=json.dumps({"name": "notice", "body": body}).encode()))
 
 
-async def room(house: House, client: Any, request: asyncio.Task[Any]) -> None:
-    await client.send({"type": "view", "viewId": ROOM, "requestId": "leave"})
-
-
 async def link(house: House, client: Any, request: asyncio.Task[Any]) -> None:
     await client.disconnect()
 
@@ -122,7 +118,7 @@ async def page(house: House, client: Any, request: asyncio.Task[Any]) -> None:
     request.cancel()
 
 
-@pytest.mark.parametrize("leave", [room, link, page])
+@pytest.mark.parametrize("leave", [link, page])
 @pytest.mark.parametrize("after", [1, 2, 3])
 @async_test
 async def test_the_displays_turn_again_however_the_one_that_asked_leaves(after: int, leave: Callable[..., Any]) -> None:
@@ -149,6 +145,19 @@ async def test_the_displays_turn_again_however_the_one_that_asked_leaves(after: 
         assert reply.status_code == (409 if after == 3 else 200) and r.paused is False
 
 
+@pytest.mark.parametrize("after", [1, 2, 3])
+@async_test
+async def test_a_display_that_opens_a_room_leaves_its_dismissal_to_the_gateway(after: int) -> None:
+    async with House() as r:
+        client, epoch = await r.display_epoch()
+        request = r.clear(epoch)
+        await r.sent(after)
+        await client.send({"type": "view", "viewId": ROOM, "requestId": "leave"})
+        reply = await request
+        assert reply.status_code == 200 and reply.json()["confirmed"] is True
+        assert (r.commands, r.names, r.paused) == ([*TURNS, "toggle_pause"], "ac", False)
+
+
 @pytest.mark.parametrize("already", [False, True])
 @async_test
 async def test_the_connection_to_home_assistant_may_be_a_new_one_by_then(
@@ -160,7 +169,8 @@ async def test_the_connection_to_home_assistant_may_be_a_new_one_by_then(
         request = r.clear(epoch)
         await r.sent(2)
         if already:  # the pause is about to be given back
-            await room(r, client, request)
+            await link(r, client, request)
+            await r.sent(3)
         peek, asked = r.gateway.upstream.peek, 0
 
         def count(entities: frozenset[str], generation: int) -> Any:
@@ -232,7 +242,7 @@ async def test_a_pause_that_cannot_be_given_back_is_logged_without_names(
         await r.sent(1)
         r.publisher.cancel()
         monkeypatch.setattr(r.ha, "attributes", {})  # nobody knows what the publisher shows
-        await room(r, client, request)
+        await link(r, client, request)
         with caplog.at_level(logging.WARNING, logger="panel_gateway.card_http"):
             assert (await request).status_code == 504
         assert r.commands == ["toggle_pause"]

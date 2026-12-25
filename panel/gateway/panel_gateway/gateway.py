@@ -8,7 +8,7 @@ import itertools
 import json
 import logging
 import random
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -91,6 +91,11 @@ def _stops_door(action: ActionSpec, call: ServiceCall | None) -> bool:
 _STOP_AGAIN_SECONDS = 3.0
 # A shade takes its Stop whether it reports a motion or not. So a second one within this time counts as any other press.
 _SHADE_STOP_SECONDS = 1.0
+# What was given on a view goes on when the display leaves it. A command of a card may go out this long after that,
+# and one for a device, which starts something that nobody watches any more, only this long.
+_CARD_SECONDS = 10.0
+_DEVICE_SECONDS = 5.0
+NOT_DONE = "Given before leaving, not done: %s, %s"  # the kind of device or card, and why. No name.
 # An answer of HA that takes this long is worth a line in the log.
 _SLOW_SECONDS = 1.0
 
@@ -121,6 +126,8 @@ class _Queued:
     after: tuple[_Queued, ...] = ()  # what was given before it on this display and goes first
     sent: float | None = None  # when it went to HA
     done: asyncio.Event = field(default_factory=asyncio.Event)  # HA has answered it, or it does not go out
+    refusal: str = "no answer"  # why it was not done, for the log
+    left: bool = False  # the display has left the view since
     number: int = field(default_factory=itertools.count().__next__)
 
     @property
@@ -162,6 +169,14 @@ class _Queued:
     def entry(self) -> bool:
         """Open, Close, Lock and Unlock."""
         return self.door_motion or (self.call is not None and self.call.domain == "lock")
+
+    @property
+    def kind(self) -> str:
+        """What kind of device it is for, for the log."""
+        kind = "device" if self.call is None else self.call.domain
+        if kind == "cover":
+            kind = "door" if self.door_stop or self.door_motion else "shade"
+        return kind + (" group" if self.group else "")
 
     def follows(self, prior: _Queued) -> bool:
         """Whether that one, given before on the same display, has to have its answer before this one goes out.
@@ -206,6 +221,37 @@ class _Queued:
         if self.call is None or (self.call.volume_level is None and not self.action.reserve_target):
             return None
         return self.call.entity_id
+
+
+@dataclass(eq=False)
+class CardWork:
+    """One request of a card."""
+
+    epoch: int
+    view_id: str
+    given: int | None  # the command it belongs to, by the display's own count. A plain reading belongs to none.
+    left: bool = False  # the display has left the view since that command was given
+    card: str = ""  # known once its body has been read
+
+
+@dataclass(eq=False)
+class _Left:
+    """A view that the display has left before everything given on it had ended.
+
+    It backs only that, and nothing new. What such a command needs of HA stays subscribed as long.
+    """
+
+    view_id: str
+    generation: int
+    at: float
+    given: set[int]  # commands of cards that have not gone out: each may, once
+    under_way: set[CardWork | _Queued]
+    ended: asyncio.Event = field(default_factory=asyncio.Event)
+
+    def drop(self, work: CardWork | _Queued) -> None:
+        self.under_way.discard(work)
+        if not (self.given or self.under_way):
+            self.ended.set()
 
 
 class Gateway:
@@ -389,9 +435,10 @@ class Gateway:
     def scope(self) -> frozenset[str]:
         """Entities the authorised, active views of connected displays need right now."""
         scope = frozenset(e for s in self._sessions if s.view_id is not None for e in s._view_scope())
+        scope |= frozenset(e for s in self._sessions for v in s.left_views() for e in self.config.policy.view_entities(v))
         # A speaker's sheet, on Home or in its room, tells and moves the others that it can play together with.
         if self._home_players and self.config.lan_controls is not None and any(
-            (s.view_id == "home" or "music" in self.room_cards.get(s.view_id or "", ()))
+            any(v == "home" or "music" in self.room_cards.get(v or "", ()) for v in (s.view_id, *s.left_views()))
             and not s._closed and s.identity.profile_id == s.profile.profile_id == "lan-room-controls"
             for s in self._sessions
         ):
@@ -421,7 +468,7 @@ class Gateway:
     async def refresh_scope(self) -> None:
         scope = self.scope()
         # Rooms can bind the same entities. Only an active Home view needs their detail.
-        home = self.home_active
+        home = self.home_active or any("home" in s.left_views() for s in self._sessions)
         if self.calendar is not None:
             self.calendar.set_scope(scope if home else frozenset())
         # They share one subscription. The board stays in it, so that a change of view does not drop a lock's request.
@@ -555,6 +602,9 @@ class Session:
         self._inbound = TokenBucket(gw.clock, limits.inbound_burst, limits.inbound_per_second)
         self._commands = TokenBucket(gw.clock, limits.command_burst, limits.command_per_second)
         self._line: list[_Queued] = []  # what HA has not answered yet, in the order it was given
+        self._cards: set[CardWork] = set()  # requests of cards under way
+        self._spent: deque[int] = deque(maxlen=p.MAX_GIVEN)  # commands of cards that went out on this view
+        self._left: dict[int, _Left] = {}  # by the epoch that each view had
         self._tasks: set[asyncio.Task[None]] = set()
         # Other sessions may target this same entity. Disconnect removes this session.
         self._reserved_targets: dict[str, list[_Queued]] = {}
@@ -681,6 +731,7 @@ class Session:
             if not self._view_allowed(msg.view_id):
                 self.deny("view_not_allowed")
                 return await self.close(p.CLOSE_FORBIDDEN)
+            self._leave(msg.given)
             self._open(msg.view_id, msg.request_id)
         elif isinstance(msg, p.HeartbeatEcho):
             if msg.probe_id in self._probes:
@@ -747,6 +798,72 @@ class Session:
 
     def _view_allowed(self, view_id: str) -> bool:
         return p.valid_view_id(view_id) and view_id in self.gw.config.policy.views and view_id in self.profile.views
+
+    # -- commands given on a view that was left --------------------------------------
+
+    def _leave(self, given: frozenset[int]) -> None:
+        """Let what was given on this view end by itself. ``given`` names the commands of cards that have not ended for
+        the display. It could give them until now, so this grants it nothing. One of them that is not here yet, or
+        that first has to read, may still come, and no other. Nor does a request that has not yet said what it wants."""
+        epoch = self.epoch
+        if epoch is None or self.view_id is None or self.generation is None or not self.ready or not self._may_act():
+            return
+        cards = {work for work in self._cards if work.epoch == epoch and (work.card or work.given in given)}
+        under_way: set[CardWork | _Queued] = {*cards, *(item for item in self._line if item.epoch == epoch)}
+        held = {work.given for work in cards}
+        left = _Left(self.view_id, self.generation, self.gw.clock.now(), set(given - held - set(self._spent)), under_way)
+        self._spent.clear()
+        for work in under_way:
+            work.left = True
+        if left.given or under_way:
+            self._left[epoch] = left
+            self._spawn(self._let_go(epoch, left))
+
+    async def _let_go(self, epoch: int, left: _Left) -> None:
+        with contextlib.suppress(TimeoutError):
+            await wait_for(self.gw.clock, left.ended.wait(), _CARD_SECONDS)
+        del self._left[epoch]
+        await self.gw.refresh_scope()
+
+    def left_views(self) -> list[str]:
+        return [left.view_id for left in self._left.values()]
+
+    def _behind(self, epoch: int) -> _Left | None:
+        """The view of that epoch, if it was left and still stands behind what was given on it."""
+        left = self._left.get(epoch)
+        return left if left is not None and left.generation == self.gw.upstream.generation else None
+
+    def takes(self, epoch: int, given: int | None) -> bool:
+        """Whether a request of a card may name this epoch: the present one, or one left with this very command."""
+        return self.epoch == epoch or ((left := self._behind(epoch)) is not None and given in left.given)
+
+    def begin(self, epoch: int, given: int | None) -> CardWork:
+        """The caller has asked ``takes`` in the same step."""
+        left = self._left.get(epoch)
+        view_id = self.view_id if left is None else left.view_id
+        assert view_id is not None
+        work = CardWork(epoch, view_id, given, left is not None)
+        self._cards.add(work)
+        if left is not None and given is not None:
+            left.given.discard(given)  # one at a time
+            left.under_way.add(work)
+        return work
+
+    def end(self, work: CardWork, *, sent: bool) -> None:
+        """A command that did not go out may be tried again."""
+        self._cards.discard(work)
+        if (left := self._left.get(work.epoch)) is not None:
+            if work in left.under_way and work.given is not None and not sent:
+                left.given.add(work.given)
+            left.drop(work)
+        elif sent and work.given is not None:
+            self._spent.append(work.given)
+
+    def backs(self, work: CardWork) -> bool:
+        """Whether the view that this request was made on still stands behind it."""
+        if work.epoch == self.epoch:
+            return self.ready and self.view_id == work.view_id and self.generation == self.gw.upstream.generation
+        return (left := self._behind(work.epoch)) is not None and work in left.under_way
 
     # -- state stream ----------------------------------------------------------------
 
@@ -1115,6 +1232,10 @@ class Session:
             item.after = ()
             item.done.set()
             self._line.remove(item)
+            if (left := self._left.get(item.epoch)) is not None:
+                left.drop(item)
+            if item.left and item.answer in ("rejected", "error"):
+                pod_log.info(NOT_DONE, item.kind, item.refusal)
             if not item.confirming:
                 self._release_target(item)
 
@@ -1129,6 +1250,11 @@ class Session:
                     session.upstream_changed()
             if item.asked is not None:
                 self.gw.locks.answer(target, item.asked, None if item.silent else item.answer)
+
+    async def _refuse(self, item: _Queued, reason: str, status: str = "rejected") -> None:
+        self.deny(reason)
+        item.refusal = reason
+        await self._answer(item, status)
 
     async def _answer(self, item: _Queued, status: str) -> None:
         item.answer = status
@@ -1156,44 +1282,41 @@ class Session:
             prior.ends(item) for session in self.gw._sessions
             for prior in session._reserved_targets.get(target, ())
         )):
-            self.deny("target_pending")
-            return await self._answer(item, "rejected")
+            return await self._refuse(item, "target_pending")
         # After a stall of the link, a door's Stop and the change of view behind it can arrive together. It was
-        # given on the view that shows the door, and it waited for nothing here.
-        if item.epoch != self.epoch and not item.door_stop:
-            self.deny("stale_epoch_at_dispatch")
-            return await self._answer(item, "rejected")
+        # given on the view that shows the door, and it waited for nothing here. No door or lock starts to move for
+        # somebody who has left its view. Anything else does, but not much later. A shade's Stop only ends something.
+        left = None if item.epoch == self.epoch else self._left.get(item.epoch)
+        if item.epoch != self.epoch and not item.door_stop and (left is None or item.entry or not (
+            item.shade_stop or self.gw.clock.now() - left.at < _DEVICE_SECONDS
+        )):
+            return await self._refuse(item, "stale_epoch_at_dispatch")
         if item.action.action_id not in self.profile.actions:
-            self.deny("action_not_allowed")
-            return await self._answer(item, "rejected")
+            return await self._refuse(item, "action_not_allowed")
         # It waited for the commands before it. The display may be gone since, or whoever pressed.
         if self._late(item.action) or (item.due is not None and self.gw.clock.now() >= item.due):
-            self.deny("late_command_at_dispatch")
-            return await self._answer(item, "rejected")
+            return await self._refuse(item, "late_command_at_dispatch")
         if not self.gw.upstream.available:
-            self.deny("upstream_unavailable")
-            return await self._answer(item, "error")
-        if item.generation != self.gw.upstream.generation or item.generation != self.generation:
-            self.deny("stale_generation_at_dispatch")
-            return await self._answer(item, "rejected")
-        if not self._scope_ready():
-            self.deny("scope_not_ready_at_dispatch")
-            return await self._answer(item, "error")
+            return await self._refuse(item, "upstream_unavailable", "error")
+        if item.generation != self.gw.upstream.generation or (left is None and item.generation != self.generation):
+            return await self._refuse(item, "stale_generation_at_dispatch")
+        if not (self._scope_ready() if left is None else self.gw.upstream.scope_ready(
+            self.gw.config.policy.view_entities(left.view_id)
+        )):
+            return await self._refuse(item, "scope_not_ready_at_dispatch", "error")
         try:
             call = item.action.service_call(item.args)
             if item.call is not None and item.call != call:
                 raise PolicyError("call_changed")
             if not self.gw.upstream.controllable(call.entity_id, allow_unknown=item.action.allow_unknown):
-                self.deny("target_unavailable_at_dispatch")
-                return await self._answer(item, "rejected")
+                return await self._refuse(item, "target_unavailable_at_dispatch")
             # No await between this check and the call being sent: a change queued while
             # the command waited is judged here, on HA's latest state.
             state = self._state(item.action, call)
             if (item.action.same_state and state != item.state) or not item.action.permits(item.args, state) or not (
                 self._admits(item.action, item.args)
             ):
-                self.deny("target_ineligible_at_dispatch")
-                return await self._answer(item, "rejected")
+                return await self._refuse(item, "target_ineligible_at_dispatch")
             if item.action.confirm_observation is not None or item.action.settled is not None:
                 feature = self.gw.config.policy.features[item.action.feature]
                 item.initial_value = feature.value(self.gw.upstream.states, self.gw.upstream.attributes)
@@ -1207,13 +1330,13 @@ class Session:
 
             dispatch = await self.gw.upstream.call_service(call, item.generation, sending)
             item.taken = self.gw.clock.now()
-            self._time(item, call, "answered")
+            self._time(item, "answered")
         except PolicyError as exc:
-            self.deny(str(exc))
-            return await self._answer(item, "rejected")
+            return await self._refuse(item, str(exc))
         except UpstreamError as exc:
+            item.refusal = str(exc)
             item.silent = str(exc) in ("timeout", "disconnected")
-            self._time(item, call, "gave no answer" if item.silent else "refused")
+            self._time(item, "gave no answer" if item.silent else "refused")
             log.info("command error kind=%s display=%s", exc, self.identity.display_id)
             if item.interrupted:  # A Stop was faster than this answer, and the door has reported that it stands.
                 return await self._answer(item, "interrupted")
@@ -1224,14 +1347,11 @@ class Session:
         self._spawn(self._confirm(item, call.entity_id, dispatch))
         item.confirming = True
 
-    def _time(self, item: _Queued, call: ServiceCall, what: str) -> None:
+    def _time(self, item: _Queued, what: str) -> None:
         """One line for a slow answer, with the kind of device and the time only."""
         if item.sent is None or (seconds := self.gw.clock.now() - item.sent) < _SLOW_SECONDS:
             return
-        kind = call.domain
-        if kind == "cover":
-            kind = "door" if item.door_stop or item.door_motion else "shade"
-        pod_log.info("House slow: %s %s after %.1f s", kind + (" group" if item.group else ""), what, seconds)
+        pod_log.info("House slow: %s %s after %.1f s", item.kind, what, seconds)
 
     async def _confirm(self, item: _Queued, entity_id: str, dispatch: Dispatch) -> None:
         try:

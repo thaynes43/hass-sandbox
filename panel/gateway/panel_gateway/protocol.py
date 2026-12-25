@@ -23,6 +23,8 @@ CLOSE_BUSY = 1013
 
 _ID = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
 # As ``buildVersion`` in the client's vite.config.ts makes it, in every kind of build. It goes to the log, so no other word may.
+# A view request names no more unfinished commands than this.
+MAX_GIVEN = 32
 _BUILD = re.compile(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(\+[0-9a-f]{12})?")
 _VIEW = re.compile(r"^[a-z0-9][a-z0-9/_-]{0,63}$")
 
@@ -56,6 +58,8 @@ class Hello:
 class View:
     view_id: str
     request_id: str
+    # Commands of cards that the display has begun on the view it leaves, and that have not ended.
+    given: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -128,10 +132,13 @@ def parse(text: str, max_bytes: int) -> ClientMessage:
             raise ProtocolError("version", CLOSE_UNSUPPORTED)
         return Hello(msg["version"], msg["viewId"], msg["requestId"], build or None)
     if kind == "view":
+        given = msg.pop("given", [])
         _keys(msg, {"type", "viewId", "requestId"})
         if not is_id(msg["requestId"]) or not isinstance(msg["viewId"], str):
             raise ProtocolError("view_fields")
-        return View(msg["viewId"], msg["requestId"])
+        if not isinstance(given, list) or len(given) > MAX_GIVEN or not all(_is_pos_int(number) for number in given):
+            raise ProtocolError("view_fields")
+        return View(msg["viewId"], msg["requestId"], frozenset(given))
     if kind == "heartbeat":
         _keys(msg, {"type", "id", "available"})
         if not is_id(msg["id"]) or type(msg["available"]) is not bool:
