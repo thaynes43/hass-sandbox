@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { afterEach, beforeEach, mock, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import type { Sheet } from '../src/core/music-sheet.ts'
+import type { Player, Sheet } from '../src/core/music-sheet.ts'
 
 // Where a speaker may be asked from, and in which session. The shell is a stand-in, and every reading is made up.
 registerHooks({
@@ -151,6 +151,89 @@ test("a room's answer keeps the other speakers of the last one", async () => {
   await settle()
   room.close()
   assert.deepEqual(sheets.lastPlayers.map(({ label, state }) => [label, state]), [['Speaker a', 'paused'], ['Speaker b', 'playing']])
+})
+
+test('a press that was not sent is told to whoever comes back to Home, for some seconds', async () => {
+  const session = runtime.session as unknown as { left?: boolean }
+  const answer = globalThis.fetch
+  let slow = 0
+  mock.method(globalThis, 'fetch', async (...asked: Parameters<typeof fetch>) => {
+    if (slow) await new Promise(resolve => setTimeout(resolve, slow))
+    return answer(...asked)
+  })
+  mock.timers.reset()
+  mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1000 })
+  const pass = async (seconds: number) => {
+    for (; seconds; seconds--) {
+      mock.timers.tick(1000)
+      await settle()
+    }
+  }
+  // Each reading is slow, or the first one alone takes too long. Somebody stays in the room, or never left Home.
+  for (const [each, room] of [[3000, 60], [6000, 60], [6000, 1], [6000, 0]]) {
+    calls = []
+    Object.assign(session, { left: false })
+    runtime.detail.set(null)
+    live({ viewId: 'home' })
+    slow = each
+    let says = ''
+    const home = homeMusic(own.id, (_, text) => { says = text })
+    home.press({ ...own, id: '' } as unknown as Parameters<typeof home.press>[0], 'pause', undefined, Date.now(), () => true)
+    if (room) {
+      runtime.route.set({ viewId: ROOM, kind: 'room' })
+      Object.assign(session, { left: true })
+      runtime.session.state.set({ viewId: 'home', requestedViewId: ROOM, phase: 'syncing', available: true, denied: null, stale: false, epoch: 7, grants: undefined, cards: [] })
+    }
+    await pass(4)
+    assert.equal(says, 'Pausing…')
+    await pass(2 + room)
+    slow = 0
+    if (room) {
+      Object.assign(session, { left: false })
+      live({ viewId: 'home', epoch: 9 })
+    }
+    await pass(room ? 7 : 6)
+    assert.deepEqual([says, calls.filter(({ body }) => body.body.op !== 'read').length], ['Not sent · try again', 0], `${each} ${room}`)
+    await pass(1)
+    assert.equal(says, '')
+    home.close()
+  }
+})
+
+test('the end of one press does not take the number of the next', async () => {
+  const answer = globalThis.fetch
+  let busy = false
+  players = [{ ...own, actions: ['pause', 'mute'] }]
+  mock.method(globalThis, 'fetch', async (...asked: Parameters<typeof fetch>) => {
+    const { body: { op } } = JSON.parse(String(asked[1]!.body))
+    if (op === 'read' && calls.length) await new Promise(resolve => setTimeout(resolve, 500))
+    const reply = await answer(...asked)
+    if (op !== 'mute' || !busy) return reply
+    busy = false
+    return new Response(null, { status: 429 })
+  })
+  runtime.detail.set(null)
+  live({ viewId: 'home' })
+  let player!: Player
+  const home = homeMusic(own.id, view => { player = view.current! })
+  await settle()
+  home.press(player, 'pause', undefined, Date.now(), () => true)
+  await settle()
+  // The first has gone out, and its card is still read. The second finds the speaker busy.
+  busy = true
+  home.press(player, 'mute', undefined, Date.now(), () => true)
+  await settle()
+  mock.timers.tick(500)
+  await settle()
+  runtime.route.set({ viewId: ROOM, kind: 'room' })
+  Object.assign(runtime.session, { left: true })
+  runtime.session.state.set({ viewId: 'home', requestedViewId: ROOM, phase: 'syncing', available: true, denied: null, stale: false, epoch: 7, grants: undefined, cards: [] })
+  for (let i = 0; i < 4; i++) {
+    mock.timers.tick(500)
+    await settle()
+  }
+  assert.deepEqual(calls.map(({ body }) => body.body.op).filter(op => op !== 'read'), ['pause', 'mute', 'mute'])
+  home.close()
 })
 
 test('a press on the card of Home goes out whatever covers Home before the first reading, and never for another session', async () => {

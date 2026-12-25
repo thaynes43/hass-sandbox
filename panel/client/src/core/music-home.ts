@@ -51,7 +51,9 @@ export function homeMusic(home: string, show: (view: Sheet, told: string) => voi
       void give(given => {
         const mine = sent = { given, epoch: tileEpoch() }
         return (player.id ? sheet.act(player, op, percent, since) : ready().first(op, percent, since, same)).finally(() => {
-          if (sent === mine) sent = undefined
+          if (sent !== mine) return
+          sent = undefined
+          sheet.sync()
         })
       })
     },

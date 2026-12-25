@@ -707,6 +707,40 @@ test('the first press shows at once, follows the first reading, and is sent exac
   assert.equal(writes().length, 1)
 })
 
+test('a reading that fails says nothing of a press that has not gone out', async () => {
+  for (const early of [true, false]) {
+    const { sheet, input, writes, pass } = touched(early ? { slow: 2000, readError: 'rejected' } : {})
+    await settled()
+    const said = new Set<string>()
+    // While it waits, the card says so and no note.
+    sheet.subscribe(({ pending, note }) => { if (note && !pending) said.add(note) })
+    if (early) void sheet.first('pause', undefined, 1000, () => true)
+    else {
+      // Refused for its reading, so it waits for the next one, which is lost.
+      Object.assign(input, { slow: 1000, writeErrors: ['conflict'], readError: 'unavailable' })
+      void sheet.act(view(sheet).current!, 'pause')
+      await settled()
+    }
+    await pass(early ? 2000 : 1000)
+    assert.deepEqual([[...said], view(sheet).pending], [[], 'pause'])
+    input.readError = ''
+    await pass(2000)
+    assert.deepEqual([[...said], view(sheet).pending, writes().length], [[], 'pause', early ? 1 : 2])
+  }
+})
+
+test('a press that has gone out ends its wait also when no reading comes back', async () => {
+  const { sheet, input, pass } = touched()
+  await settled()
+  input.readError = 'unavailable'
+  void sheet.act(view(sheet).current!, 'pause')
+  await settled()
+  await pass(5000)
+  assert.deepEqual([view(sheet).pending, view(sheet).note], ['pause', ''])
+  await pass(1000)
+  assert.deepEqual([view(sheet).pending, view(sheet).note], [undefined, 'No confirmation'])
+})
+
 test('a second tap while the first waits is not a second command', async () => {
   const { sheet, writes } = touched()
   void sheet.first('pause', undefined, 1000, () => true)
@@ -757,6 +791,8 @@ test('a first press ends with the session, the surface or the reading it was mad
   void lost.sheet.first('pause', undefined, 1000, () => true)
   await settled()
   assert.deepEqual([lost.writes(), view(lost.sheet).pending, view(lost.sheet).note, lost.sheet.ended()], [[], undefined, 'Controls unavailable', true])
+  await lost.pass(8000)
+  assert.equal(view(lost.sheet).note, '', 'the artist comes back')
 })
 
 test('the launch gets the address of a reading made for it, and none for another session', async () => {
