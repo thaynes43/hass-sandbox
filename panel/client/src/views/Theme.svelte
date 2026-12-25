@@ -35,10 +35,10 @@
       <Icon name="back" />Back
     </button>
     <h1 class="grow ell">Theme</h1>
-    <span class="muted" data-testid="theme-current">{themeLabel($theme)}</span>
+    <span class="muted">{themeLabel($theme)}</span>
   </div>
   {#if !$themeKept}
-    <p class="banner warn" role="status" data-testid="theme-unsaved">
+    <p class="banner warn" role="status">
       <Icon name="alert" /><span class="grow">This browser did not save the choice. It stays until the page is loaded again.</span>
     </p>
   {/if}

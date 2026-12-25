@@ -20,7 +20,7 @@
     <span class="reading" data-testid="timer-countdown-{entry.key}">{describe(entry, $now).value}</span>
   {:else}
     <!-- Fewer than three timers reported: what the others are doing is not known, so nothing is said to be off. -->
-    <span class="reading muted" data-testid="timer-glance-idle" data-slots={board.slots.length}>
+    <span class="reading muted" data-testid="timer-glance-idle">
       {board.quiet ? 'No timers running' : `${board.slots.length} of 3 timers reported`}
     </span>
   {/each}

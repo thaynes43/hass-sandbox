@@ -118,7 +118,7 @@
             <h2>{beat.entry.label}</h2>
             <!-- One line for both, so that the card keeps its height. -->
             {#if round}
-              <p class="stamp" role="status" data-testid="health-round">{round[0] < round[1] ? `${round[0]} of` : 'All'} {round[1]} checked again</p>
+              <p class="stamp" role="status">{round[0] < round[1] ? `${round[0]} of` : 'All'} {round[1]} checked again</p>
             {:else if beat.reading.detail}
               <p class="stamp">{beat.reading.detail}</p>
             {/if}
@@ -243,7 +243,7 @@
             <div class="grow">
               {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && warned}
                 <!-- In place of the other lines: below them it ends under the fold at 720p. -->
-                <p class="warned" role="alert" data-testid="health-warned">This check is not OK now, so the next one can {cure} at once: no countdown, no Cancel.</p>
+                <p class="warned" role="alert">This check is not OK now, so the next one can {cure} at once: no countdown, no Cancel.</p>
               {:else}
                 <p class="told">
                   {#if repair.status !== 'idle'}{@render sign(repair.status)}{/if}

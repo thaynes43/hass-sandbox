@@ -236,7 +236,7 @@
             {:else}<input type="datetime-local" bind:value={() => draft[key], text => change({ [key]: text })} disabled={fixed} />{/if}</label>
         {/each}
         <div class="row">
-          <button type="button" class="chip" data-testid="countdown-generate" disabled={disabled || !canGenerate}
+          <button type="button" class="chip" disabled={disabled || !canGenerate}
             onclick={() => selected ? submit({ op: 'generate', key: selected, prompt: draft.prompt }) : save(true)}>
             {current?.generating ? 'Generating…' : current ? 'Generate image' : 'Save and generate'}
           </button>

@@ -103,7 +103,7 @@
 
 <div class="card group kt" data-slot="home.timers" data-testid="group-timers" data-count={count}>
   <button type="button" class="kt-open" data-testid="timer-details" aria-label="Timers" onclick={open}></button>
-  <div class="kt-rows" class:kt-lone={lone} data-testid="timer-glance" data-rows={board.rows.length}>
+  <div class="kt-rows" class:kt-lone={lone} data-rows={board.rows.length}>
     {#each board.rows as row (row.slot)}
       {@const { slot } = row}
       {@const own = $panel?.slots[slot]}

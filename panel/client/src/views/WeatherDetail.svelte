@@ -30,7 +30,7 @@
       {#if source}<span class="muted by">{source}</span>{/if}
     </p>
     {#if hours.length}
-      <div class="card hours" role="list" aria-label="Next hours" data-testid="weather-hours">
+      <div class="card hours" role="list" aria-label="Next hours">
         {#each hours as hour (hour.at)}
           <p role="listitem">
             <span class="muted">{hour.at > now ? hour.hour : 'Now'}</span>

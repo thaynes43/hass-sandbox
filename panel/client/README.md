@@ -621,7 +621,7 @@ a meaning belongs into that rule; `tests/home-return.test.ts` says so when it is
 | `arrange`, `arrange-bar`, `arrange-undo`, `arrange-reset` | Arrange mode. Cards carry `data-arr` (`movable`, `picked`, `fixed`). |
 | `panel-state` (with `data-state`), `stale-banner` | `connecting`, `offline` or `unauthorized`, and the header notice. |
 | `clock`, `date`, `room-count`, `room-scroll` | Header clock and room details. |
-| `theme-open`, `theme`, `theme-close`, `theme-current`, `theme-unsaved` | The Theme button (`aria-expanded`), the picker, Back, the choice in words, and the notice when the browser did not save it. |
+| `theme-open`, `theme`, `theme-close` | The Theme button (`aria-expanded`), the picker and Back. |
 | `theme-noctis`, `theme-ha`, `theme-graphite`, `theme-everyday` | The palettes. The one in use has `aria-pressed="true"`. |
 | `mode-auto`, `mode-light`, `mode-dark` | The modes, marked the same way. |
 
@@ -976,7 +976,9 @@ only to the package. The Home and navigation limits stay fixed.
 The build leaves out what Svelte does only on pages that a server has
 rendered: the branches for hydration, and about 700 calls in the views that do
 nothing without it (`whileHydrating` in `vite.config.ts`). It reads those
-functions in the installed Svelte and stops if one of them may do more.
+functions in the installed Svelte and stops if one of them may do more. It also
+leaves out the list of slots that the compiler writes beside snippets (`mountOnly`),
+and stops if a view uses `<slot>` or `$$slots`.
 
 In each built file the templates of its views stand together (`templatesTogether`),
 because markup compresses best beside markup. The events that the views hear at the

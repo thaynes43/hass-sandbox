@@ -14,7 +14,7 @@ import { TELEMETRY_WIRE_LIMITS, parseServerMessage } from '../src/core/protocol.
 import { ROUTES, hrefFor, resolveRoute } from '../src/core/router.ts'
 import { PanelSession } from '../src/core/commands.ts'
 import { TelemetryCollector, toWireMetrics, type Metrics } from '../src/core/telemetry.ts'
-import { sanitizeMetrics } from '../src/core/telemetry-report.ts'
+import { reportText } from '../src/core/telemetry-report.ts'
 import {
   VersionWatcher,
   draftHold, heldFor,
@@ -206,25 +206,47 @@ test('a module that fails to load faults only its own slot and can be retried', 
   assert.deepEqual(read(good.state), { status: 'ready', module: { name: 'good' } })
 })
 
-// Telemetry sanitation
+// Telemetry
 
-test('telemetry keeps only allowlisted, finite, bounded integers', () => {
-  const metrics = sanitizeMetrics({
-    tapCount: 3.6,
-    tapP95Ms: -5,
-    tapMaxMs: 9e12,
-    longTaskCount: Number.NaN,
-    longTaskMaxMs: Number.POSITIVE_INFINITY,
-    heapUsedBytes: '12',
-    reconnectCount: 2,
-    url: 'http://example.invalid/',
-    entityId: 'light.fixture_lamp',
-    userAgent: 'x',
-    nested: { tapCount: 1 },
-  })
-  assert.deepEqual(metrics, { tapCount: 4, tapP95Ms: 0, tapMaxMs: 60_000, reconnectCount: 2 })
-  assert.deepEqual(sanitizeMetrics('tapCount'), {})
-  assert.deepEqual(sanitizeMetrics(null), {})
+/** One visit, recorded as the page does it, and the report that comes of it. */
+function visit({ tap = [], task = [], reconnect = [], heap = [] }: Partial<Record<'tap' | 'task' | 'reconnect' | 'heap', readonly unknown[]>>): Metrics {
+  const telemetry = new TelemetryCollector()
+  for (const ms of tap) telemetry.recordTap(ms as number)
+  for (const ms of task) telemetry.recordLongTask(ms as number)
+  for (const ms of reconnect) telemetry.recordReconnect(ms as number)
+  for (const bytes of heap) telemetry.recordHeap(bytes as number)
+  return telemetry.snapshot()
+}
+
+test('Diagnostics shows the ten aggregates in whole numbers, and nothing that is not a number from 0', () => {
+  const wrong = [-5, Number.NaN, Number.POSITIVE_INFINITY, '12', null, undefined, { tapCount: 1 }]
+  assert.equal(
+    reportText(visit({ tap: [3.6, ...wrong], task: wrong, reconnect: [0.4, ...wrong], heap: wrong })),
+    '{"tapCount":1,"tapP95Ms":4,"tapMaxMs":4,"longTaskCount":0,"longTaskMaxMs":0,"longTaskTotalMs":0,"reconnectCount":1,"reconnectMaxMs":0,"reconnectTotalMs":0}',
+  )
+  // A value above what the gateway takes is shown as it was measured.
+  assert.match(reportText(visit({ tap: [70_000.4], heap: [20_000_000.4] })), /"tapMaxMs":70000,.*"heapUsedBytes":20000000,/)
+  // Before the first report.
+  assert.equal(reportText({}), '{}')
+})
+
+test('what goes to the gateway stays the same number for number, also after Diagnostics has shown it', () => {
+  // The right side is what the release before the shorter Diagnostics sent for these visits.
+  for (const [seen, wire] of [
+    [{}, '{"longTaskCount":0,"reconnectCount":0}'],
+    [{ tap: [48.5, 12.4, 300.5] }, '{"tapMs":301,"longTaskCount":0,"reconnectCount":0}'],
+    [{ tap: Array.from({ length: 40 }, (_, i) => 40 - i) }, '{"tapMs":38,"longTaskCount":0,"reconnectCount":0}'],
+    [{ tap: [70_000], task: [60_000.4, 59.5] }, '{"tapMs":60000,"longTaskMs":60000,"longTaskCount":2,"reconnectCount":0}'],
+    [{ reconnect: [599_999.6, 0], heap: [31_000_000.5] }, '{"longTaskCount":0,"heapBytes":31000001,"reconnectCount":2,"reconnectMs":600000}'],
+    [{ task: [0], heap: [9e9] }, '{"longTaskMs":0,"longTaskCount":1,"heapBytes":4000000000,"reconnectCount":0}'],
+    [{ tap: [Number.NaN, -5, '12', Number.POSITIVE_INFINITY], task: [-0.1], reconnect: [null], heap: [-1] }, '{"longTaskCount":0,"reconnectCount":0}'],
+    [{ tap: [0.4], reconnect: [900_000, 1] }, '{"tapMs":0,"longTaskCount":0,"reconnectCount":2,"reconnectMs":600000}'],
+  ] as const) {
+    const report = visit(seen)
+    assert.equal(JSON.stringify(toWireMetrics(report)), wire)
+    reportText(report)
+    assert.equal(JSON.stringify(toWireMetrics(report)), wire)
+  }
 })
 
 test('the collector aggregates bounded samples and rate-limits reports', () => {
@@ -243,7 +265,7 @@ test('the collector aggregates bounded samples and rate-limits reports', () => {
 
   assert.equal(telemetry.flush(send), true)
   // The report as Diagnostics shows it.
-  const shown = sanitizeMetrics(sent[0])
+  const shown = JSON.parse(reportText(sent[0])) as Metrics
   assert.deepEqual(shown, {
     tapCount: 100,
     tapP95Ms: 95,
