@@ -43,9 +43,10 @@ while True:
 assert ask("/healthz", None) == (200, {"alive": True})
 assert ask("/v1/board", None)[0] == 401
 assert "store" not in told["faults"], told["faults"]
-assert told["shown"] or not told["awake"], told["why"]
 if sys.argv[1] == "first":
     assert ask("/v1/shelf/put", key="a", words="Be kind", was=None)[0] == 200
+    told = ask("/v1/quiet", was=told["quiet"], **{"is": None})[1]  # or at night nobody would see here that it can draw
+assert told["awake"] and told["shown"], "nothing is on the board"
 assert [thing["title"] for thing in ask("/v1/shelf")[1]["things"]] == ["Be kind"], "it has forgotten something"
 assert os.getuid() == 65532
 for place in ("/app/boardkeeper/x", "/x"):
