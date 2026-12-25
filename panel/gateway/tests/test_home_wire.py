@@ -177,7 +177,7 @@ def _notices(rows: Any) -> None:
 def _countdowns(rows: Any) -> None:
     assert 1 <= len(rows) <= 32 and sum(row["active"] is True for row in rows) <= 1
     for row in rows:
-        assert set(row) <= {"title", "text", "target", "active", "subtitle", "style", "art"} and type(row["active"]) is bool
+        assert set(row) <= {"title", "text", "target", "day", "time", "active", "subtitle", "style", "art"} and type(row["active"]) is bool
         _plain(row["title"], 80)
         _plain(row["text"], 40)
         assert row["text"] == row["text"].strip()
@@ -185,6 +185,10 @@ def _countdowns(rows: Any) -> None:
             _plain(row["subtitle"], 120)
         if row["target"]:
             assert _TARGET.fullmatch(row["target"]) and datetime.fromisoformat(row["target"])
+            # Its words. A display puts Today or Tomorrow in place of the day by its own clock.
+            assert re.fullmatch(r"[A-Z][a-z]{2}, [A-Z][a-z]{2} \d{1,2}(, \d{1,4})?", row["day"])
+        assert ("time" in row) is (bool(row["target"]) and not row["target"].endswith("T00:00"))
+        assert re.fullmatch(r" · \d{1,2}:\d\d [AP]M", row.get("time", " · 1:00 AM")) and ("day" in row) is bool(row["target"])
         _art(row)
         if (style := row.get("style")) is not None:
             assert {"size", "titleSize", "position", "color", "shadow"} <= set(style)

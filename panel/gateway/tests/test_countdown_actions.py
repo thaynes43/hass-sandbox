@@ -7,16 +7,27 @@ import json
 import random
 import re
 from copy import deepcopy
-from datetime import datetime
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from panel_gateway import photo_reference
+from panel_gateway import countdown_actions, photo_reference
 from panel_gateway.countdown_actions import FIELDS, SERVICES, TARGETS, handle
 from panel_gateway.countdown_rows import compact_countdowns
 
 SENSOR = "sensor.countdown_status"
+# What a display draws the form from. The display's tests and the browser checks read the same file.
+FORM = json.loads((Path(__file__).resolve().parents[2] / "client/tests/countdown/form.json").read_text())
+
+
+@pytest.fixture(autouse=True)
+def at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without a change to see, the gateway looks once and does not wait."""
+    monkeypatch.setattr(countdown_actions, "WAIT", 0)
+
+
 UID = "12345678-aaaa-4000-8000-123456789abc"
 OTHER = "12345678-aaaa-4000-8000-123456789def"
 
@@ -40,7 +51,8 @@ class Context:
         self.attributes = {SENSOR: self.attrs}
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.error = ""
-        self.checks = 10
+        self.checks = 20
+        self.now = datetime(2028, 1, 5, 17, tzinfo=UTC).timestamp()
 
     def valid(self) -> bool:
         self.checks -= 1
@@ -81,7 +93,8 @@ def test_editor_projection_and_private_boundaries() -> None:
     ctx.items.append(dict(entry(OTHER), private=True, title="Withheld"))
     ctx.items[0]["countdown_text"] = ""
     model = ctx.read()
-    assert set(model) == {"revision", "rows", "seconds", "canAdd"}
+    assert set(model) == {"revision", "rows", "seconds", "canAdd", *FORM}
+    assert json.loads(json.dumps({name: model[name] for name in FORM})) == FORM
     row, = model["rows"]
     assert row["expired"] and not row["generating"] and len(row["art"]) == 24
     assert row["draft"] == {
@@ -286,11 +299,12 @@ _OPAQUE = re.compile("[a-f0-9]{24}", re.ASCII)
 
 def _check_editor(model: dict[str, Any]) -> None:
     """What the editor takes as it comes."""
-    assert set(model) == {"revision", "seconds", "rows", "canAdd"} and type(model["canAdd"]) is bool
+    assert set(model) == {"revision", "seconds", "rows", "canAdd", *FORM} and type(model["canAdd"]) is bool
     assert _OPAQUE.fullmatch(model["revision"]) and type(model["seconds"]) is int and 1 <= model["seconds"] <= 120
     assert len(model["rows"]) <= 100 and len({row["key"] for row in model["rows"]}) == len(model["rows"])
     for row in model["rows"]:
-        assert set(row) - {"locked"} == {"key", "draft", "generating", "art", "expired", "remaining"}
+        assert set(row) - {"locked", "day", "time"} == {"key", "draft", "generating", "art", "expired", "remaining"}
+        assert ("day" in row) == bool(row["draft"]["target"]) >= ("time" in row)
         assert row.get("locked", "Too long to edit here") in ("Too long to edit here", "Cannot be shown here")
         assert _OPAQUE.fullmatch(row["key"]) and (row["art"] is None or _OPAQUE.fullmatch(row["art"]))
         assert type(row["generating"]) is bool and row["expired"] is (row["remaining"] == "")
@@ -357,6 +371,243 @@ def test_epoch_mapping_and_availability_checked_at_dispatch() -> None:
     with pytest.raises(ValueError, match="^unavailable$"):
         ctx.request(**body)
     assert not ctx.calls
+
+
+def published(draft: dict[str, Any], uid: str, **more: Any) -> dict[str, Any]:
+    """A draft as AppDaemon publishes it once it is saved. A new one has no picture yet."""
+    style = draft["style"]
+    return entry(uid) | {
+        "title": draft["title"], "subtitle": draft["subtitle"], "target_datetime": draft["target"], "image_prompt": draft["prompt"],
+        "text_style": {"font_size": style["size"], "title_size": style["titleSize"], "position_y": style["position"],
+                       "title_position_y": style["titlePosition"], "color": style["color"], "text_shadow": style["shadow"]},
+    } | more
+
+
+# Every field has a value here, and none is what a new countdown starts with.
+FULL = {
+    "title": "Winter trip", "subtitle": "To the lake", "target": "2031-06-12T18:15", "prompt": " Snow\nand stars ",
+    "style": {"size": 61, "titleSize": 31, "position": 41, "titlePosition": 21, "color": "#12ab9f", "shadow": False},
+}
+NEW = "12345678-aaaa-4000-8000-123456789aaa"
+NO_PICTURE = {"image_filename": "", "image_url": "", "image_version": ""}
+
+
+def house(op: str) -> tuple[Context, dict[str, Any], str]:
+    """Two countdowns, a change to the first or a new one, and what a display reads of it once it is made."""
+    ctx = Context()
+    ctx.items[:] = [published(FULL, UID), entry(OTHER)]
+    model = ctx.read()
+    key, revision = model["rows"][0]["key"], model["revision"]
+    draft = deepcopy(FULL) | {"title": "Longer trip"}
+    return ctx, {
+        "interval": {"op": "interval", "seconds": 45}, "delete": {"op": "delete", "key": key, "confirm": True},
+        "edit": {"op": "edit", "key": key, "draft": draft}, "generate": {"op": "generate", "key": key, "prompt": "Tall trees"},
+        "add": {"op": "add", "draft": draft, "generate": False}, "auto": {"op": "add", "draft": draft, "generate": True},
+    }[op] | {"revision": revision}, {
+        "interval": "Interval saved.", "delete": "Countdown removed.", "edit": "Countdown saved.", "add": "Countdown saved.",
+        "generate": "Generating image…", "auto": "Generating image…",
+    }[op]
+
+
+def make(ctx: Context, op: str) -> None:
+    """What AppDaemon publishes after the change of ``house``."""
+    draft = FULL | {"title": "Longer trip"}
+    if op == "interval":
+        ctx.attrs["rotation_interval_s"] = 45
+    elif op == "delete":
+        ctx.items[:] = ctx.items[1:]
+    elif op == "edit":
+        ctx.items[0] = published(draft, UID)
+    elif op == "generate":
+        ctx.items[0]["generating"] = True
+    else:
+        ctx.items.append(published(draft, NEW, **NO_PICTURE, generating=op == "auto"))
+
+
+def lost(body: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """The change as a display asks about it with its first reading after a lost link."""
+    return {name: value for name, value in body.items() if name != "revision"} | {"rows": [row["key"] for row in rows]}
+
+
+@pytest.mark.parametrize("op", ["interval", "delete", "edit", "add", "generate", "auto"])
+def test_a_change_is_told_as_made_once_the_publisher_shows_it(op: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx, body, words = house(op)
+    monkeypatch.setattr(countdown_actions, "WAIT", 5)
+    monkeypatch.setattr(countdown_actions, "POLL", 0.001)
+    ctx.checks = 10_000
+
+    async def exchange() -> dict[str, Any]:
+        answer = asyncio.create_task(handle(ctx, body))
+        await asyncio.sleep(0.02)
+        assert not answer.done(), "accepted is not made"
+        # A reading that fails meanwhile says nothing about the change.
+        ctx.states[SENSOR] = "unavailable"
+        await asyncio.sleep(0.02)
+        ctx.states[SENSOR] = "idle"
+        make(ctx, op)
+        return await answer
+
+    answer = asyncio.run(exchange())
+    # The answer is a whole reading as well, so the display need not ask again.
+    assert answer == {"requested": True, "said": words, **ctx.read()}
+    assert len(ctx.calls) == 1
+
+
+@pytest.mark.parametrize("op", ["interval", "delete", "edit", "add", "generate", "auto"])
+def test_a_change_that_nothing_shows_stays_unconfirmed(op: str) -> None:
+    ctx, body, _ = house(op)
+    assert ctx.request(**body) == {"requested": True}
+    assert len(ctx.calls) == 1
+
+
+@pytest.mark.parametrize("op", ["interval", "delete", "edit", "add"])
+def test_the_first_reading_after_a_lost_link_tells_what_became_of_a_change(op: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx, body, words = house(op)
+    sent = lost(body, ctx.read()["rows"])
+    # The gateway may have started again meanwhile. The rows keep their keys.
+    monkeypatch.setattr(photo_reference, "_KEY", b"another process")
+    assert ctx.request(op="read", sent=sent) == ctx.read(), "it was not made"
+    make(ctx, op)
+    assert ctx.request(op="read", sent=sent) == {**ctx.read(), "said": words}
+    assert not ctx.calls
+
+
+def test_after_a_lost_link_a_picture_is_never_told_as_new() -> None:
+    """A gateway that has started again gives every picture another name."""
+    ctx, body, _ = house("generate")
+    sent = lost(body, ctx.read()["rows"])
+    make(ctx, "generate")
+    ctx.items[0]["image_version"] = 200
+    assert "said" not in ctx.request(op="read", sent=sent)
+
+
+# What somebody else can do in the same moment, by the change that it must not be taken for.
+MEANWHILE: dict[str, list[Any]] = {
+    "interval": [lambda c: c.attrs.update(rotation_interval_s=46), lambda c: c.items.pop()],
+    "delete": [
+        lambda c: c.items.pop(), lambda c: c.items.clear(), lambda c: c.items.append(entry(NEW)),
+        # It was removed, and at the same time another one was added.
+        lambda c: c.items.__setitem__(0, entry(NEW)),
+    ],
+    "edit": [
+        lambda c: c.items.pop(0), lambda c: c.items.__setitem__(1, published(FULL | {"title": "Longer trip"}, OTHER)),
+        *[
+            lambda c, part=part: c.items.__setitem__(0, published(FULL | {"title": "Longer trip"} | part, UID))
+            for part in (
+                {"title": "Shorter trip"}, {"subtitle": "To the sea"}, {"target": "2031-06-12T18:16"}, {"prompt": "Snow\nand stars"},
+                *({"style": FULL["style"] | {name: value}} for name, value in (  # type: ignore[operator]
+                    ("size", 62), ("titleSize", 32), ("position", 42), ("titlePosition", 22), ("color", "#12ab9e"), ("shadow", True),
+                )),
+            )
+        ],
+    ],
+    "add": [
+        lambda c: c.items.append(entry(NEW)), lambda c: c.items.append(published(FULL, NEW)),
+        lambda c: c.items.extend([published(FULL | {"title": "Longer trip"}, NEW), entry(NEW[:-1] + "b")]),
+        # Another row took the same words, which it did not have before.
+        lambda c: c.items.__setitem__(1, published(FULL | {"title": "Longer trip"}, OTHER)),
+        lambda c: c.items.__setitem__(1, published(FULL | {"title": "Longer trip"}, NEW)),
+    ],
+}
+
+
+@pytest.mark.parametrize(("op", "other"), [(op, other) for op, others in MEANWHILE.items() for other in others])
+def test_what_somebody_else_does_never_reads_as_ones_own_change(op: str, other: Any) -> None:
+    ctx, body, _ = house(op)
+    sent = lost(body, ctx.read()["rows"])
+    call = ctx.call
+
+    async def crossed(*args: Any, **more: Any) -> dict[str, Any]:
+        other(ctx)
+        return await call(*args, **more)
+
+    ctx.call = crossed  # type: ignore[method-assign]
+    assert ctx.request(**body) == {"requested": True}, "in the answer"
+    assert "said" not in ctx.request(op="read", sent=sent), "in the first reading after a lost link"
+
+
+def test_a_countdown_like_the_new_one_does_not_prove_it() -> None:
+    ctx, body, _ = house("add")
+    ctx.items[1] = published(FULL | {"title": "Longer trip"}, OTHER)
+    model = ctx.read()
+    body["revision"] = model["revision"]
+    assert ctx.request(**body) == {"requested": True}
+    assert "said" not in ctx.request(op="read", sent=lost(body, model["rows"]))
+
+
+@pytest.mark.parametrize(("picture", "words"), [
+    ({**NO_PICTURE, "generating": True}, "Generating image…"), ({}, "New image reported."),
+    (NO_PICTURE, "Countdown saved. Image generation not confirmed."),
+])
+def test_a_new_countdown_tells_how_far_its_picture_is(picture: dict[str, Any], words: str) -> None:
+    ctx, body, _ = house("auto")
+    sent = lost(body, ctx.read()["rows"])
+    ctx.items.append(published(body["draft"], NEW, **picture))
+    assert ctx.request(op="read", sent=sent)["said"] == words
+
+
+@pytest.mark.parametrize("sent", [
+    None, [], "edit", {}, {"op": []}, {"op": "read"}, {"op": "save_countdown"}, {"rows": None}, {"rows": [1]}, {"rows": []}, {"extra": 1}, {"key": []},
+    # The change was refused, and that answer was lost: a text that is withheld, too long or missing, or no style.
+    {"draft": None}, {"draft": {}}, {"draft": FULL | {"title": "password: sample"}}, {"draft": FULL | {"title": ""}},
+    {"draft": FULL | {"prompt": "x" * 16_385}}, {"draft": FULL | {"target": "soon"}}, {"draft": FULL | {"style": {}}},
+])
+def test_an_odd_question_never_costs_the_reading(sent: Any) -> None:
+    ctx, body, _ = house("edit")
+    whole = lost(body, ctx.read()["rows"])
+    make(ctx, "edit")
+    assert ctx.request(op="read", sent=whole)["said"]
+    assert ctx.request(op="read", sent=whole | sent if isinstance(sent, dict) and sent else sent) == ctx.read()
+
+
+def test_a_session_that_ends_leaves_its_change_unconfirmed(monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx, body, _ = house("interval")
+    monkeypatch.setattr(countdown_actions, "WAIT", 5)
+    monkeypatch.setattr(countdown_actions, "POLL", 0)
+    ctx.checks = 6
+    with pytest.raises(ValueError, match="^unconfirmed$"):
+        ctx.request(**body)
+    assert len(ctx.calls) == 1
+
+
+def test_the_form_names_the_largest_value_that_is_taken() -> None:
+    ctx, body, _ = house("edit")
+    ctx.checks = 1000
+    form = ctx.read()
+    full = {"title": "x", "subtitle": "x", "prompt": "x"}
+    for field in form["fields"]:
+        name = field["key"]
+        if name == "target":
+            continue
+        ctx.request(**body | {"draft": FULL | {name: full[name] * field["length"]}})
+        with pytest.raises(ValueError, match="^rejected$"):
+            ctx.request(**body | {"draft": FULL | {name: full[name] * (field["length"] + 1)}})
+    for name, _, low, high, _ in form["sliders"]:
+        for value, taken in ((low, True), (high, True), (low - 1, False), (high + 1, False)):
+            draft = FULL | {"style": FULL["style"] | {name: value}}  # type: ignore[operator]
+            if taken:
+                ctx.request(**body | {"draft": draft})
+            else:
+                with pytest.raises(ValueError, match="^rejected$"):
+                    ctx.request(**body | {"draft": draft})
+    # A new countdown needs a title and a date, and nothing else of the form.
+    draft = form["fresh"] | {"title": "New", "target": "2031-06-12T18:15"}
+    assert ctx.request(op="add", draft=draft, generate=False, revision=body["revision"]) == {"requested": True}
+
+
+def test_the_rows_name_the_day_and_the_time_of_their_target() -> None:
+    ctx = Context()
+    ctx.items.append(entry(OTHER) | {"target_datetime": "2029-07-04T00:00"})
+    ctx.items.append(entry(NEW) | {"target_datetime": ""})
+    first = ctx.read()
+    assert [{name: row.get(name) for name in ("day", "time")} for row in first["rows"]] == [
+        {"day": "Tue, Feb 29", "time": " · 12:00 PM"}, {"day": "Wed, Jul 4, 2029", "time": None}, {"day": None, "time": None},
+    ]
+    # Another year changes the words, and not the draft that somebody has open.
+    ctx.now = datetime(2029, 1, 1, 6, tzinfo=UTC).timestamp()
+    later = ctx.read()
+    assert [row.get("day") for row in later["rows"]] == ["Tue, Feb 29, 2028", "Wed, Jul 4", None]
+    assert later["revision"] == first["revision"]
 
 
 def test_ambiguous_failure_has_no_details_or_replay() -> None:

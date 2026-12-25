@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
   import { cardRequest, link } from '../core/card-actions.ts'
-  import { countdownChannel, type Settings } from '../core/countdown-editor.ts'
+  import { countdownChannel, type Settings, type Unsure } from '../core/countdown-editor.ts'
   import { targetText } from '../core/countdown-sheet.ts'
   import type { Keys } from '../core/first-read.ts'
   import { now } from '../shell/runtime.ts'
@@ -12,7 +12,8 @@
     keys: Keys; available: boolean; managing: boolean; manage: (open: boolean) => void
   } = $props()
   const active = $derived((void $link, available && !keys.over))
-  const channel = $derived(countdownChannel(keys, cardRequest))
+  const unsure: Unsure = {}
+  const channel = $derived(countdownChannel(keys, cardRequest, unsure))
   // Until the read has said it, and while the connection is away, the button holds its place, grey: it would
   // push the sheet down later.
   let allowed = $derived((void keys, false))
@@ -49,7 +50,7 @@
 
 {#if managing && CountdownEditor && reading}
   {@render first()}
-  <CountdownEditor {reading} {channel} paused={!active || !allowed} when={target => targetText(target, $now)} close={() => manage(false)} />
+  <CountdownEditor {reading} {channel} paused={!active || !allowed} when={row => targetText({ ...row, ...row.draft }, $now)} close={() => manage(false)} />
 {:else if available && !refused}
   <div class="row">
     <button type="button" class="chip manage" data-testid="countdown-manage" disabled={!active || !allowed || opening} onclick={open}>

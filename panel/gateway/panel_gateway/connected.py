@@ -91,7 +91,7 @@ from panel_gateway.checker_rows import checker_rows, row_prefix
 from panel_gateway.climate_facts import FLOORS as _CLIMATE_FLOORS
 from panel_gateway.climate_facts import READS as _CLIMATE_READS
 from panel_gateway.climate_facts import climate_details, climate_reading
-from panel_gateway.countdown_rows import countdown_rows
+from panel_gateway.countdown_rows import add_target_words, countdown_rows
 from panel_gateway.lunch_week import lunch_menus, lunch_week
 from panel_gateway.media_track import TRACK_KEYS, track_row
 from panel_gateway.movie_rows import MovieListing, art_rows
@@ -977,6 +977,7 @@ def overlay_home(
     overlay_checker_rows(model, prefix, states, attributes)
     add_school_cards(model, now=now)
     add_sky(model, now)
+    add_target_words(model, now)
 
 
 def project_view(

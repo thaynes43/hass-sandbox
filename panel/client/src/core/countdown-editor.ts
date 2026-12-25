@@ -1,4 +1,4 @@
-import { civilTime, wall } from './civil.ts'
+import { wall } from './civil.ts'
 import { within, type Keys } from './first-read.ts'
 
 export interface CountdownStyle {
@@ -21,6 +21,9 @@ export interface Draft {
 export interface EditorRow {
   key: string
   draft: Draft
+  /** Its target as Home's rows have it. */
+  day?: string
+  time?: string
   remaining: string
   expired: boolean
   generating: boolean
@@ -34,6 +37,16 @@ export interface Settings {
   seconds: number
   rows: EditorRow[]
   canAdd: boolean
+  /** What a person writes, field by field. `length` is the most one request may carry. A text of several lines has `rows`, and the date neither. */
+  fields: { key: 'title' | 'subtitle' | 'target' | 'prompt'; label: string; rows?: number; length?: number }[]
+  /** The numbers of its style: name, words, least, most and unit. */
+  sliders: [key: 'size' | 'titleSize' | 'position' | 'titlePosition', label: string, min: number, max: number, unit: string][]
+  /** What a new one starts with. */
+  fresh: Draft
+  /** What became of a change, once the publisher shows it. */
+  said?: string
+  /** A change was sent before the link was lost, and nothing shows it. */
+  lost?: boolean
 }
 
 export type Change =
@@ -42,24 +55,6 @@ export type Change =
   | { op: 'edit'; key: string; draft: Draft }
   | { op: 'generate'; key: string; prompt: string }
   | { op: 'delete'; key: string; confirm: true }
-
-/** What one request may carry. The wall's own editor has no limit. */
-export const LINE_LIMIT = 255
-export const PROMPT_LIMIT = 16_384
-
-export const sliders = [
-  ['size', 'Countdown size', 20, 80, 'px'],
-  ['titleSize', 'Title size', 10, 40, 'px'],
-  ['position', 'Countdown position', 0, 100, '%'],
-  ['titlePosition', 'Title position', 0, 100, '%'],
-] as const
-
-export function newDraft(): Draft {
-  return {
-    title: '', subtitle: '', target: '', prompt: '',
-    style: { size: 50, titleSize: 24, color: '#ffd24a', position: 70, titlePosition: 8, shadow: true },
-  }
-}
 
 /** How far the home clock is ahead of UTC at a moment. */
 const homeOffset = (at: number) => wall(at) - at
@@ -73,87 +68,50 @@ export function previewText(target: string, now: number): string {
   return `${Math.floor(left / 1440)}D ${Math.floor(left / 60) % 24}H ${left % 60}M`
 }
 
-export function cleanDraft(draft: Draft): Draft {
-  return {
-    title: draft.title.trim(), subtitle: draft.subtitle.trim(), target: draft.target,
-    prompt: draft.prompt, style: { ...draft.style, color: draft.style.color.toLowerCase() },
-  }
-}
-
-function sameDraft(a: Draft, b: Draft): boolean {
-  return a.title === b.title && a.subtitle === b.subtitle && a.target === b.target && a.prompt === b.prompt &&
-    a.style.color === b.style.color && a.style.shadow === b.style.shadow &&
-    sliders.every(([name]) => a.style[name] === b.style[name])
-}
+export const cleanDraft = (draft: Draft): Draft => ({ ...draft, title: draft.title.trim(), subtitle: draft.subtitle.trim() })
 
 /** What the fields can still lack or exceed. The gateway checks every word, and alone knows a credential or an ID. */
-export function validDraft({ title, subtitle, target, prompt }: Draft): boolean {
-  return !!title.trim() && title.length <= LINE_LIMIT && subtitle.length <= LINE_LIMIT && prompt.length <= PROMPT_LIMIT &&
-    /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d$/.test(target) && civilTime(target.slice(0, 10)) !== null
-}
+export const validDraft = (draft: Draft, { fields }: Settings) => !!draft.title.trim() && draft.target.length === 16 &&
+  fields.every(({ key, length }) => !(draft[key].length > length!))
 
-export function changed(row: EditorRow, draft: Draft): boolean {
-  return !sameDraft(row.draft, cleanDraft(draft))
-}
-
-export type Observation = 'saved' | 'started' | 'image' | 'savedOnly'
-
-/** An ACK says nothing about AppDaemon. Match a changed, authoritative read.
- * An existing row with the same title as a new one never proves an add. */
-export function observed(before: Settings, after: Settings, change: Change): Observation | undefined {
-  if (before.revision === after.revision) return
-  if (change.op === 'interval') {
-    if (before.seconds !== change.seconds && after.seconds === change.seconds) return 'saved'
-    return
-  }
-  if (change.op === 'add') {
-    const added = after.rows.filter(row => !before.rows.some(old => row.key === old.key))
-    if (added.length !== 1 || after.rows.length !== before.rows.length + 1 ||
-        added[0].locked || !sameDraft(added[0].draft, change.draft)) return
-    if (!change.generate) return 'saved'
-    return added[0].generating ? 'started' : added[0].art ? 'image' : 'savedOnly'
-  }
-  const old = before.rows.find(row => row.key === change.key)
-  if (!old || old.generating) return
-  const row = after.rows.find(row => row.key === change.key)
-  if (change.op === 'delete') {
-    if (!row && after.rows.length === before.rows.length - 1 &&
-        after.rows.every(item => before.rows.some(prior => item.key === prior.key))) return 'saved'
-    return
-  }
-  if (!row || row.locked) return
-  if (change.op === 'edit') {
-    if (!sameDraft(old.draft, change.draft) && sameDraft(row.draft, change.draft)) return 'saved'
-    return
-  }
-  if (row.generating) return 'started'
-  if (row.art && row.art !== old.art) return 'image'
-}
+export const changed = (row: EditorRow, draft: Draft) => JSON.stringify(row.draft) !== JSON.stringify(cleanDraft(draft))
 
 type Request = (name: string, epoch: number, body: Record<string, unknown>) => Promise<unknown>
 export type EditorChannel = ReturnType<typeof countdownChannel>
 
+/** The change whose answer has not come, and the rows before it. It outlives its session. */
+export interface Unsure { sent?: Change & { rows: string[] } }
+
 /** One for each session of the open sheet. Once that is over nothing more is sent, also not by a next one that has the
  * same number, and no answer comes. */
-export function countdownChannel(keys: Keys, request: Request) {
+export function countdownChannel(keys: Keys, request: Request, unsure: Unsure = {}) {
   let pending = false
-  const exchange = (body: Record<string, unknown>) => within(keys, request('countdown', keys.over ? NaN : keys.epoch, body))
-  /** The gateway sends the whole editor with every field checked, or refuses. */
-  const read = () => exchange({ op: 'read' }) as Promise<Settings>
-  async function submit(before: Settings, change: Change, pause: () => Promise<void>) {
+  const exchange = (body: Record<string, unknown>) => within(keys, request('countdown', keys.over ? NaN : keys.epoch, body)) as Promise<Settings>
+  /** The gateway sends the whole editor with every field checked, or refuses. It also says what became of a change
+   * whose answer was lost. */
+  async function read(): Promise<Settings> {
+    const { sent } = unsure
+    const model = await exchange({ op: 'read', sent })
+    // An older gateway does not send the form.
+    if (!model.fields) throw new Error('unavailable')
+    // Another change may have gone out while this was on its way.
+    if (unsure.sent === sent) unsure.sent = undefined
+    return { ...model, lost: !!sent && !model.said }
+  }
+  /** Accepted means requested. The gateway waits until the publisher shows the change. Never replay a write on timeout. */
+  async function submit({ revision, rows }: Settings, change: Change) {
     if (pending) throw new Error('busy')
     pending = true
+    unsure.sent = { ...change, rows: rows.map(row => row.key) }
     try {
-      await exchange({ ...change, revision: before.revision })
-      // Accepted means requested. Only a reading proves it, and only those may repeat. Never replay a write on
-      // timeout. A reading that fails, as when another display has its turn, says nothing about the change.
-      for (let attempt = 0; attempt < 3; attempt++) {
-        if (attempt) await pause()
-        const model = await read().catch(() => before)
-        const result = observed(before, model, change)
-        if (result) return { model, result }
-      }
-      throw new Error('unconfirmed')
+      const model = await exchange({ ...change, revision })
+      if (!model.said) throw new Error('unconfirmed')
+      unsure.sent = undefined
+      return model
+    } catch (error) {
+      // A refusal leaves nothing to find out.
+      if ((error as Error).message === 'rejected') unsure.sent = undefined
+      throw error
     } finally {
       pending = false
     }

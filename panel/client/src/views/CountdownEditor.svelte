@@ -1,8 +1,8 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import {
-    changed, cleanDraft, failure, LINE_LIMIT, newDraft, observed, previewText, PROMPT_LIMIT, REFUSED, sliders, validDraft,
-    type Change, type CountdownStyle, type Draft, type EditorChannel, type EditorRow, type Observation, type Settings,
+    changed, cleanDraft, failure, previewText, REFUSED, validDraft,
+    type Change, type CountdownStyle, type Draft, type EditorChannel, type EditorRow, type Settings,
   } from '../core/countdown-editor.ts'
   import Icon from '../shell/Icon.svelte'
   import CountdownWords from './CountdownWords.svelte'
@@ -17,13 +17,13 @@
     /** Without a session nothing can be sent. What is typed stays, and goes on. */
     paused?: boolean
     /** A target in the words of the sheet. */
-    when: (target: string) => string | null
+    when: (row: EditorRow) => string
     close: () => void
   } = $props()
 
   let model = $state.raw(untrack(() => reading))
   let seconds = $state.raw(untrack(() => reading.seconds))
-  let draft = $state.raw<Draft>(newDraft())
+  let draft = $state.raw<Draft>(untrack(() => reading.fresh))
   let editing = $state.raw(false)
   let selected = $state.raw<string>()
   // A question ends with the session it was asked in, and so does whatever was on its way.
@@ -32,8 +32,6 @@
   let blocked = $state.raw(false)
   let notice = $state.raw('')
   let checks = $state.raw(0)
-  /** The change whose answer has not come. */
-  let unsure: Change | undefined
 
   const current = $derived(model.rows.find(row => row.key === selected))
   // A locked countdown has nothing to edit. The one thing to do with it is asked at once.
@@ -41,17 +39,17 @@
   const waiting = $derived(editing ? !!current?.generating : model.rows.some(row => row.generating))
   const fixed = $derived(busy || blocked || !!current?.generating)
   const disabled = $derived(fixed || paused)
-  const saveable = $derived(validDraft(draft) && (!current || changed(current, draft)))
+  const saveable = $derived(validDraft(draft, model) && (!current || changed(current, draft)))
   // A field that was typed in needs no mark, but the sliders do.
   const unsaved = $derived(editing ? !!current && changed(current, draft) : seconds !== model.seconds)
-  const canGenerate = $derived(!!draft.prompt.trim() && validDraft(draft))
+  const canGenerate = $derived(!!draft.prompt.trim() && validDraft(draft, model))
 
   const change = (part: Partial<Draft>) => { draft = { ...draft, ...part } }
   const restyle = (part: Partial<CountdownStyle>) => change({ style: { ...draft.style, ...part } })
 
   function edit(row?: EditorRow) {
     selected = row?.key
-    draft = row ? cleanDraft(row.draft) : newDraft()
+    draft = cleanDraft(row?.draft ?? model.fresh)
     editing = true
     confirming = false
     notice = ''
@@ -74,27 +72,20 @@
     const next = reading
     untrack(() => {
       if (next === model) return
-      const change = unsure
-      // After a restart every picture has another name, so a name says nothing about a new one.
-      const result = change && change.op !== 'generate' && observed(model, next, change)
       blocked = false
-      unsure = undefined
-      if (result) finish(change, { model: next, result })
+      if (next.said) finish(next)
       else {
         if (current?.locked) list()
-        if (take(next)) notice = current?.generating ? 'Generating image…' : change ? 'Change not confirmed. Check it, then try again.' : notice === REFUSED ? notice : ''
+        if (take(next)) notice = current?.generating ? 'Generating image…' : next.lost ? 'Change not confirmed. Check it, then try again.' : notice === REFUSED ? notice : ''
       }
     })
   })
 
-  function finish({ op }: Change, { model: next, result }: { model: Settings; result: Observation }) {
-    unsure = undefined
+  function finish(next: Settings, op?: Change['op']) {
     model = next
     checks = 0
     if (op !== 'generate') list()
-    notice = result === 'started' ? 'Generating image…' : result === 'image' ? 'New image reported.'
-      : result === 'savedOnly' ? 'Countdown saved. Image generation not confirmed.'
-      : op === 'interval' ? 'Interval saved.' : op === 'delete' ? 'Countdown removed.' : 'Countdown saved.'
+    notice = next.said!
   }
 
   /** Never silently rebases the user's retained draft onto someone else's edit. In the list the slider is one. */
@@ -119,7 +110,6 @@
       list()
       checks = 0
       blocked = false
-      unsure = undefined
     } catch {
       blocked = true
       notice = 'Settings unavailable. Close this view and reopen it when connected.'
@@ -161,16 +151,14 @@
   async function submit(change: Change) {
     if (disabled || (change.op === 'delete' && !asking)) return
     busy = true
-    unsure = change
     confirming = false
     notice = change.op === 'delete' ? 'Deleting…' : change.op === 'generate' ? 'Requesting image…' : 'Saving…'
     try {
-      finish(change, await channel.submit(model, change, () => new Promise(resolve => setTimeout(resolve, 1050))))
+      finish(await channel.submit(model, change), change.op)
     } catch (error) {
       notice = failure(error as Error)
-      // Preserve the draft, but require a fresh read after an ambiguous outcome. A refusal leaves nothing to find out.
+      // Preserve the draft, but require a fresh read after an ambiguous outcome.
       blocked = notice !== REFUSED
-      if (!blocked) unsure = undefined
     }
     busy = false
   }
@@ -217,7 +205,7 @@
             <span class="thumb">{#if row.art && !row.expired}<Photo revision={row.art} />{:else}<Icon name="countdown" />{/if}</span>
             <span class="grow">
               <span class="title">{named(row)}</span>
-              <span class="muted">{when(row.draft.target)}{row.draft.subtitle ? ' · ' + row.draft.subtitle : ''}</span>
+              <span class="muted">{when(row)}{row.draft.subtitle ? ' · ' + row.draft.subtitle : ''}</span>
             </span>
             <span>{row.generating ? 'Generating…' : row.expired ? 'Expired' : row.remaining}</span>
             <span class="{row.locked ? 'muted' : 'action'}">{row.locked ?? 'Edit'}</span>
@@ -232,7 +220,7 @@
   {:else if asking && selected && current}
     <div class="card stack confirm">
       <h2>Delete “{named(current)}” and its image?</h2>
-      <p>{current.draft.target ? when(current.draft.target) + ' · ' : ''}This cannot be undone.</p>
+      <p>{current.draft.target ? when(current) + ' · ' : ''}This cannot be undone.</p>
       <div class="row">
         <button class="chip" type="button" disabled={busy} onclick={() => { if (current.locked) list(); else confirming = false }}>Keep countdown</button>
         <button class="chip danger" type="button" data-testid="countdown-confirm-delete" disabled={disabled}
@@ -242,10 +230,11 @@
   {:else}
     <div class="fields scroll">
       <div class="card stack">
-        <label>Title<input type="text" maxlength={LINE_LIMIT} autocomplete="off" bind:value={() => draft.title, title => change({ title })} disabled={fixed} /></label>
-        <label>Subtitle<input type="text" maxlength={LINE_LIMIT} autocomplete="off" bind:value={() => draft.subtitle, subtitle => change({ subtitle })} disabled={fixed} /></label>
-        <label>Date and time · New York<input type="datetime-local" step="60" bind:value={() => draft.target, target => change({ target })} disabled={fixed} /></label>
-        <label>Image prompt<textarea rows="3" maxlength={PROMPT_LIMIT} autocomplete="off" bind:value={() => draft.prompt, prompt => change({ prompt })} disabled={fixed}></textarea></label>
+        {#each model.fields as { key, label, rows, length } (key)}
+          <label>{label}{#if rows}<textarea {rows} maxlength={length} autocomplete="off" bind:value={() => draft[key], text => change({ [key]: text })} disabled={fixed}></textarea>
+            {:else if length}<input type="text" maxlength={length} autocomplete="off" bind:value={() => draft[key], text => change({ [key]: text })} disabled={fixed} />
+            {:else}<input type="datetime-local" bind:value={() => draft[key], text => change({ [key]: text })} disabled={fixed} />{/if}</label>
+        {/each}
         <div class="row">
           <button type="button" class="chip" data-testid="countdown-generate" disabled={disabled || !canGenerate}
             onclick={() => selected ? submit({ op: 'generate', key: selected, prompt: draft.prompt }) : save(true)}>
@@ -258,7 +247,7 @@
         {#if current}
           <p class="muted">Generation uses the saved title and position. Save to keep prompt changes.</p>
         {/if}
-        {#if draft.title.trim() && draft.target && !validDraft(draft)}
+        {#if draft.title.trim() && draft.target && !validDraft(draft, model)}
           <p class="muted">Check the date and the length of the text.</p>
         {/if}
       </div>
@@ -269,7 +258,7 @@
             text: current && current.draft.target === draft.target && current.remaining ? current.remaining : previewText(draft.target, $now) }} />
         </div>
         <div class="controls">
-          {#each sliders as [key, title, min, max, unit] (key)}
+          {#each model.sliders as [key, title, min, max, unit] (key)}
             <label>{title} · {draft.style[key]}{unit}
               <input type="range" {min} {max} bind:value={() => draft.style[key], value => restyle({ [key]: value })} disabled={fixed} />
             </label>

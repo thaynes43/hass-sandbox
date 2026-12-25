@@ -8,6 +8,7 @@ const { once } = require('node:events')
 const { createInterface } = require('node:readline')
 const { chromium } = require('playwright')
 const { movingClock } = require('./page-clock.cjs')
+const countdownForm = require('../../client/tests/countdown/form.json')
 
 const hex = (value, length = 24) => String(value).repeat(length).slice(0, length)
 const month = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }).slice(0, 7)
@@ -26,13 +27,15 @@ reset()
 const forms = {
   countdown: {
     group: 'timers', read: ['read'], op: 'edit',
-    answer: (body, link) => body.op === 'read' ? { revision: hex(`${link}${house.changes.countdown}`), seconds: house.seconds, canAdd: true, rows: [
+    // Whether a change is in the rows, the gateway says at once, or with the first reading after a lost link.
+    answer: (body, link) => ({ ...countdownForm, ...forms.countdown.found(body.sent ?? body), revision: hex(`${link}${house.changes.countdown}`), seconds: house.seconds, canAdd: true, rows: [
       { key: hex('a'), remaining: '160D 2H 3M', expired: false, generating: false, art: null, draft: {
         title: house.title, subtitle: '', target: `${Number(month.slice(0, 4)) + 1}-06-02T09:15`, prompt: '',
         style: { size: 50, titleSize: 24, position: 70, titlePosition: 8, color: '#ffd24a', shadow: true },
       } },
       ...house.added.map((draft, at) => ({ key: hex(at + 1), remaining: '9D 1H 2M', expired: false, generating: false, art: null, draft })),
-    ] } : { requested: true },
+    ] }),
+    found: ({ op, draft, rows }) => (op === 'edit' ? draft.title === house.title : op === 'add' && (!rows || house.added.length === rows.length)) && { said: 'Countdown saved.' },
     fits: (body, link) => body.revision === hex(`${link}${house.changes.countdown}`) && (body.op === 'add' || body.key === hex('a')),
     save: body => { if (body.op === 'add') house.added.push(body.draft); else house.title = body.draft.title },
     other: () => { house.title = 'Road trip' },

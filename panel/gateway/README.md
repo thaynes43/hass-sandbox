@@ -488,6 +488,15 @@ address: every reader shows them as plain text. Only text that holds a credentia
 ID or a device address, or control characters, is withheld. The countdown editor has the same
 rule for all three texts. There such a row stays in the list, locked, and costs no other row. A
 locked row can be deleted, by its key and with the usual confirmation. No other command is taken for it.
+Beside a target stand its words: `day`, with the year when that is another one, and `time`, which midnight does not
+have. A display puts Today or Tomorrow in place of the day by its own clock, so both stay right without a link.
+
+The editor's reading also names its form: `fields` and `sliders` with their limits, and `fresh`, what a new countdown
+starts with. After a change the gateway waits up to 2.5 seconds until the publisher shows it, and answers with the new
+reading and `said`, what became of the change in words. Without `said` nothing has shown it, which is not a refusal.
+A display that lost the answer with the link sends the change once more as `sent` in its next reading, with the keys
+of the rows from before. That sends nothing to Home Assistant. A change that somebody else has made meanwhile is never
+taken for it, unless it is the very same one.
 
 For Home Movies, only the media dashboard status publisher supplies listings.
 An `ok` or `partial` report can add `movieRows` with category, title, optional

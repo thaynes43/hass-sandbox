@@ -13,12 +13,6 @@ import { describe, type Countdown, type Entry, type Reading } from './view-model
 export type { Countdown }
 export type CountdownEntry = Entry & { countdowns?: readonly Countdown[] }
 
-// The target's fields are formatted as UTC so the display's zone never shifts them.
-const day = { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' } as const
-const dayFormat = new Intl.DateTimeFormat(undefined, day)
-const yearFormat = new Intl.DateTimeFormat(undefined, { ...day, year: 'numeric' })
-const timeFormat = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', hour: 'numeric', minute: '2-digit' })
-
 export interface CountdownRow extends Countdown {
   /** Its place among the reported countdowns. */
   index: number
@@ -40,20 +34,9 @@ export interface CountdownSheet {
   count: string
 }
 
-/**
- * The target in words: Today or Tomorrow by the New York date, else the
- * weekday and date, with the year when it is not this year. Midnight has no
- * time of day. Empty when there is no target.
- */
-export function targetText(target: string, now: number): string {
-  if (!target) return ''
-  const at = Date.parse(target.slice(0, 10))
-  const here = new Date(localDay(now) * DAY_MS)
-  const ahead = (at - here.getTime()) / DAY_MS
-  const words =
-    ahead === 0 ? 'Today' : ahead === 1 ? 'Tomorrow' : (new Date(at).getUTCFullYear() === here.getUTCFullYear() ? dayFormat : yearFormat).format(at)
-  return target.endsWith('T00:00') ? words : `${words} · ${timeFormat.format(Date.parse(target + 'Z'))}`
-}
+/** The target in words: Today or Tomorrow by the New York date, else its day in the gateway's words. Its time stands behind. */
+export const targetText = ({ target, day = '', time = '' }: Pick<Countdown, 'target' | 'day' | 'time'>, now: number) =>
+  (['Today', 'Tomorrow'][Date.parse(target.slice(0, 10)) / DAY_MS - localDay(now)] ?? day) + time
 
 /** One sheet per entry, in the order given. Only `now` and the entries decide the result. */
 export function countdownSheets(entries: readonly Entry[], now: number): CountdownSheet[] {
@@ -61,7 +44,7 @@ export function countdownSheets(entries: readonly Entry[], now: number): Countdo
     const reading = describe(entry, now)
     // An unavailable entry has no current countdowns, whatever it still carries.
     const rows = (reading.tone !== 'na' && entry.countdowns || []).map((item, index): CountdownRow => ({
-      ...item, index, subtitle: item.subtitle?.trim(), when: targetText(item.target, now), now: item.text.toUpperCase() === 'NOW',
+      ...item, index, subtitle: item.subtitle?.trim(), when: targetText(item, now), now: item.text.toUpperCase() === 'NOW',
     }))
     return {
       entry,
