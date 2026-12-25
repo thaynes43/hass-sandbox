@@ -108,7 +108,7 @@ def test_what_gives_no_answer_is_a_fault_until_it_does(home: Fake, tmp_path: Pat
     assert program.keeper.broken() == {}
 
 
-def test_a_time_without_the_old_one_is_said_to_be_one(home: Fake, tmp_path: Path) -> None:
+def test_a_time_without_the_old_one_is_said_to_be_one(home: Fake, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     now = [MORNING]
     program = made(home, tmp_path, lambda: now[0])
     program.read_old()
@@ -127,13 +127,21 @@ def test_a_time_without_the_old_one_is_said_to_be_one(home: Fake, tmp_path: Path
         return [(one.why, (one.at - MORNING) / timedelta(minutes=1)) for one in program.store.hung(OLD, MORNING, MORNING + timedelta(days=1))]
 
     assert old(program) == [("", 0), (AWAY, 2), ("", 22)]
+    with monkeypatch.context() as broken:
+        broken.setattr("boardkeeper.old_board.look", lambda *about: 1 / 0)
+        for _ in range(3):  # nobody can read it, so nobody knows, and that is written down once
+            now[0] += timedelta(minutes=8)
+            with pytest.raises(ZeroDivisionError):
+                program.read_old()
+    program.read_old()
+    assert old(program)[3:] == [(AWAY, 22), ("", 46)]
     program.step()
     program.keeper.save()
     program.store.close()
     now[0] += timedelta(minutes=10)
     again = made(home, tmp_path, lambda: now[0])  # nobody has looked while it was away itself
     again.read_old()
-    assert old(again)[3:] == [(AWAY, 22), ("", 32)]
+    assert old(again)[5:] == [(AWAY, 46), ("", 56)]
 
 
 def test_one_that_fails_stops_no_other(home: Fake, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

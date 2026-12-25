@@ -120,22 +120,23 @@ class _Day:
 
     def _told_by_one(self) -> Iterator[str]:
         """What hung there already when the day began was a matter of the day before."""
-        for (whose, _), ours, theirs, (_, there) in zip(self.both, self.events, self.events[::-1], self.both[::-1], strict=True):
-            alone, later = list[tuple[Said, list[str]]](), list[str]()
+        for (whose, _), ours, theirs, (other_one, there) in zip(self.both, self.events, self.events[::-1], self.both[::-1], strict=True):
+            alone, later = list[tuple[Said, list[str], bool]](), list[str]()
             for one in ours:
-                if one.said.own and one.piece.hung.at >= self.start and not _known(one.said, ours, theirs) and not _unknown(there, one.piece.start, one.piece.start):
-                    said, times = one.said, [self._clock(one.piece.start)]
-                    for place, (other, before) in enumerate(alone):
+                if one.said.own and one.piece.hung.at >= self.start and not _known(one.said, ours, theirs):
+                    said, times, sure = one.said, [self._clock(one.piece.start)], not _unknown(there, one.piece.start, one.piece.start)
+                    for place, (other, before, sure_before) in enumerate(alone):
                         if found := in_full(other, said):
-                            alone[place] = found, before + times
+                            alone[place] = found, before + times, sure or sure_before
                             break
                     else:
-                        alone.append((said, times))
-            for said, times in alone:
+                        alone.append((said, times, sure))
+            for said, times, sure in alone:
+                doubt = "" if sure else f", but nobody knows what {other_one} showed then"
                 if said.day and said.day > self.today + timedelta(days=1):
-                    later.append(self._event(said))
+                    later.append(self._event(said) + doubt)
                 else:
-                    yield f"Only {whose} told of this: {self._event(said)}. It hung there at {', '.join(times)}"
+                    yield f"Only {whose} told of this: {self._event(said)}. It hung there at {', '.join(times)}{doubt}"
             if later:
                 yield f"Only {whose} told of what comes after tomorrow: {'; '.join(later)}"
 
@@ -192,7 +193,7 @@ class _Day:
                 if piece.name == NOTHING and piece.long >= CLOSE:
                     yield f"An empty board on {whose}: {self._clock(piece.start)}, {_long(piece.long)}"
                 if piece.name == GONE:
-                    yield f"Nobody knows what hung on {whose}, so nothing in this time is laid side by side: {self._clock(piece.start)}, {_long(piece.long)}"
+                    yield f"Nobody knows what hung on {whose}: {self._clock(piece.start)}, {_long(piece.long)}"
         yield from self._nights()
 
     def _nights(self) -> Iterator[str]:

@@ -24,7 +24,7 @@ HOUR = timedelta(hours=1)
 Card = tuple[str, str | Cells, str]
 CLOCK_OLD, CLOCK = ("calendar_clock", "Monday\n7:00 AM", ""), ("clock", "Monday\n7:00 AM", Why.CLOCK)
 RAIN_OLD, RAIN = ("weather_schedule", "Rain 50°F", ""), ("weather", "Rain from 2PM", Why.ITS_TIME)
-NOBODY_KNOWS = "Nobody knows what hung on the old one, so nothing in this time is laid side by side"
+NOBODY_KNOWS = "Nobody knows what hung on the old one"
 ASLEEP, NOTHING, GONE = ("", "", Why.ASLEEP), ("", "", Why.NOTHING), ("", "", AWAY)
 
 
@@ -82,6 +82,15 @@ def test_a_title_that_is_half_the_same_is_another_event(one: str, other: str) ->
     old, new = day((0, CLOCK_OLD), (8.5, was(one)), (8.6, CLOCK_OLD)), day((0, CLOCK), (8.5, remind(other)), (8.6, CLOCK))
     assert [line[:16] for line in noticed(old, new)] == ["Only the old one", "Only this one to"]
     assert len(noticed(day((0, CLOCK_OLD), (8.5, was(one)), (8.6, was(other)), (8.7, CLOCK_OLD)), day((0, CLOCK)))) == 2
+
+
+@pytest.mark.parametrize("one, other", [
+    ("Zoo with grandma and\nall of the cousins", "Clean the filters of.."), ("Dentist Robo", "Robo soccer practice with the blue team"),
+    ("Robo soccer practice", "Pickle soccer practice with the blue team")])
+def test_two_events_at_the_same_hour_are_two(one: str, other: str) -> None:
+    """Also if they have small words in common, or a child."""
+    old, new = day((0, CLOCK_OLD), (8.5, was(one)), (8.6, CLOCK_OLD)), day((0, CLOCK), (8.5, remind(other)), (8.6, CLOCK))
+    assert [line[:16] for line in noticed(old, new)] == ["Only the old one", "Only this one to"]
 
 
 def test_one_of_several_titles_is_no_other_event() -> None:
@@ -200,11 +209,16 @@ def test_an_empty_board_another_night_and_a_time_that_nobody_knows() -> None:
     assert noticed(day((0, CLOCK_OLD), (2, GONE), (2.2, CLOCK_OLD)), day((0, CLOCK))) == [f"{NOBODY_KNOWS}: 09:00, 12 min"]
 
 
-def test_nothing_is_said_of_a_time_that_nobody_knows() -> None:
-    """Also not that only one of them told of an event, reminded of it or had weather then."""
+def test_what_only_one_told_in_a_time_that_nobody_knows_is_named_with_this_doubt() -> None:
+    """But not that only one of them reminded of it or had weather then."""
     old = day((0, was("Chess club")), (0.5, CLOCK_OLD), (7, GONE), (9.5, CLOCK_OLD))
     new = day((0, CLOCK), (7, agenda("tomorrow", " 4PM Dentist")), (7.5, RAIN), (8, CLOCK), (8.5, remind("Chess club")), (8.6, CLOCK))
-    assert noticed(old, new) == [f"{NOBODY_KNOWS}: 14:00, 2 h 30"]
+    doubt = "but nobody knows what the old one showed then"
+    assert noticed(old, new) == [f"Only this one told of this: DENTIST, tomorrow at 16:00. It hung there at 14:00, {doubt}", f"{NOBODY_KNOWS}: 14:00, 2 h 30"]
+    twice = [*new[:5], *day((9.5, agenda("tomorrow", " 4PM Dentist", "wednesday", " Zoo")), (9.6, CLOCK))]
+    assert noticed(old, twice)[0] == "Only this one told of this: DENTIST, tomorrow at 16:00. It hung there at 14:00, 16:30"
+    assert noticed(old, [*new[:1], *day((7, agenda("wednesday", " Zoo", " 4PM Dentist"))), *new[2:]])[0] == (
+        f"Only this one told of what comes after tomorrow: ZOO, Wednesday 07 January, {doubt}; DENTIST, Wednesday 07 January at 16:00, {doubt}")
     before = [*new[:1], *day((6.9, agenda("tomorrow", " 4PM Dentist"))), *new[2:]]
     assert noticed(old, before) == ["Only this one told of this: DENTIST, tomorrow at 16:00. It hung there at 13:54", f"{NOBODY_KNOWS}: 14:00, 2 h 30"]
     after = [*new[:1], *new[4:], *day((9.5, agenda("tomorrow", " 4PM Dentist")), (9.6, CLOCK))]

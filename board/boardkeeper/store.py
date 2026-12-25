@@ -270,8 +270,9 @@ class Store(Past):
     def missed(self, who: str, since: datetime, now: datetime) -> None:
         """Nobody has looked since then, so what hung there last says nothing about this time. A card that went up is written at once and may be
         newer than *since*."""
-        since = max(since, last.at) if (last := self._last.get(who)) else since
-        if now - since > MISSED:
+        last = self._last.get(who)
+        since = max(since, last.at) if last else since
+        if now - since > MISSED and not (last and last.why == AWAY):
             self.wrote(who, Hung(since, "", "", "Nobody knows", "", AWAY, EMPTY))
 
     def wrote(self, who: str, hung: Hung) -> None:

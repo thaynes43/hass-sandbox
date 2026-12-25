@@ -193,7 +193,7 @@ file, also while the program runs, and changes nothing. It needs no token.
 - **Weather** is there to be read. Only a person can say whether "Rainy, now 56°" and "Rain from 2PM" say the same.
 - **Quotes, pictures and saved messages** take turns by chance in both, so another one is no difference. One that stays for two hours is.
 - **What somebody sent** goes to the old one only, and this one cannot know it. It says so.
-- **A time in which nobody looked** is said to be one, and nothing in it is laid side by side. But if the old program hangs, its last card goes on here, because Home Assistant goes on
+- **A time in which nobody looked** is said to be one, and an event that the other one told only then is named with this doubt. But if the old program hangs, its last card goes on here, because Home Assistant goes on
   telling it.
 
 What it writes has the calendar of the house in it. It belongs to the people who live there, and in no pull request.
