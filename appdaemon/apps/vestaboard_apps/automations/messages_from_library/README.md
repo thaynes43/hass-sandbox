@@ -35,6 +35,7 @@ On-demand:
 ## Dependencies
 
 - `providers.vestaboard.character_encoding` — character and color code constants, `text_to_grid`
+- `providers.file_worker.FileWorker` — reads the frame library off AppDaemon's event loop, with a time limit
 - `vestaboard_apps._shared.base.VestaboardAutomation` — controller registration and frame push API
 - `vestaboard_apps.vestaboard_configuration.frame_library.FrameLibrary` — frame library CRUD
 

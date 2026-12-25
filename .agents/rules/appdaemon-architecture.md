@@ -73,6 +73,7 @@ This ruleset captures major architectural decisions for AppDaemon apps in this p
   - `appdaemon/providers/ha_provisioner/` — HA entity provisioning (scripts, helpers).
   - `appdaemon/providers/photo_providers/` — Photo source provider plumbing (Immich; extensible for Google Photos, Apple Photos).
   - `appdaemon/providers/secrets.py` — Env-var secret resolution (`resolve_secret()`).
+  - `appdaemon/providers/file_worker.py` — File calls from async code, off the event loop (`appdaemon-coding-guidelines.md`).
 - The entire `providers/` tree is deployed into the Docker image and copied to `/conf/apps/providers/` at runtime, importable under prod's `/conf/apps` sys.path.
 
 Do **not** put shared libraries inside `appdaemon/apps/`. Only actual AppDaemon app modules belong there.

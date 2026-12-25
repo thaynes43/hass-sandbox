@@ -27,6 +27,7 @@ calendar_from_schedule_app/
 
 - `providers.ha_provisioner.ha_rest_client` — REST API calls to fetch existing calendar events with UIDs
 - `providers.secrets` — `resolve_secret()` for HA token resolution
+- `providers.file_worker.FileWorker` — reads the schedule and keeps the sync state off AppDaemon's event loop, with a time limit
 
 ## Self-provisioned entities
 

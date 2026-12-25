@@ -10,7 +10,10 @@ import logging
 import os
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, List, Optional
+
+from providers.file_worker import FileWorker, StorageStuck
 
 from .tautulli_client import TautulliClient
 from .types import FetchResult, MediaItem
@@ -29,6 +32,7 @@ class TautulliFetcher:
         api_key_env: Name of the environment variable that holds the Tautulli API key.
         poster_dir: Local directory where poster images will be saved.
         poster_width: Poster width in pixels (height derived at 1.5× ratio).
+        files: Where the posters are written, because ``poster_dir`` may be a network folder.
     """
 
     def __init__(
@@ -37,6 +41,7 @@ class TautulliFetcher:
         api_key_env: str,
         poster_dir: str,
         poster_width: int = 342,
+        files: Optional[FileWorker] = None,
     ) -> None:
         from providers.secrets import resolve_secret
 
@@ -44,6 +49,7 @@ class TautulliFetcher:
         self._api_key = resolve_secret(api_key_env)
         self._poster_dir = poster_dir
         self._poster_width = poster_width
+        self._files = files or FileWorker()
 
     # ------------------------------------------------------------------
     # Client factory
@@ -145,7 +151,7 @@ class TautulliFetcher:
         download is skipped.
 
         Individual download failures are logged as warnings and do not abort
-        the overall operation.
+        the overall operation.  A folder that does not answer does (``StorageStuck``).
 
         Args:
             items: List of :class:`MediaItem` objects to download posters for.
@@ -153,7 +159,7 @@ class TautulliFetcher:
         Returns:
             The number of posters actually downloaded (cache hits excluded).
         """
-        os.makedirs(self._poster_dir, exist_ok=True)
+        await self._files.run(os.makedirs, self._poster_dir, exist_ok=True)
         downloaded = 0
 
         for item in items:
@@ -162,7 +168,7 @@ class TautulliFetcher:
             item.local_poster = filename
             dest_path = os.path.join(self._poster_dir, filename)
 
-            if _is_recent_file(dest_path):
+            if await self._files.run(_is_recent_file, dest_path):
                 logger.debug(
                     "TautulliFetcher.download_posters: skipping recent poster %s",
                     filename,
@@ -173,8 +179,7 @@ class TautulliFetcher:
                 async with self._create_client() as client:
                     data = await client.download_poster(rating_key, width=self._poster_width)
 
-                with open(dest_path, "wb") as fh:
-                    fh.write(data)
+                await self._files.run(Path(dest_path).write_bytes, data)
 
                 downloaded += 1
                 logger.debug(
@@ -183,6 +188,8 @@ class TautulliFetcher:
                     len(data),
                 )
 
+            except StorageStuck:
+                raise
             except Exception as exc:
                 logger.warning(
                     "TautulliFetcher.download_posters: failed to download poster for %s: %s",

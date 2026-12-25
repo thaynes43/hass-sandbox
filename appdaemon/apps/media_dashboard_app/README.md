@@ -135,6 +135,7 @@ appdaemon/tests/
 | `providers.media_providers.types` | `MediaItem`, `FetchResult`, `ShowtimeCache`, `ShowtimeEntry`, `CinemaInfo` dataclasses |
 | `providers.ha_provisioner.HAProvisioner` | Creates relay script and sensors on startup |
 | `providers.secrets.resolve_arg_secret` | Resolves `_env`-suffix config keys to actual values at runtime |
+| `providers.file_worker.FileWorker` | Reads and writes posters and the showtime cache off AppDaemon's event loop, with a time limit |
 
 ## Upstream / Downstream Dependencies
 

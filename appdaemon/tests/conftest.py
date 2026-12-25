@@ -19,8 +19,13 @@ Keep the fixture. It is what makes the ``filterwarnings`` gate in
 ``pytest.ini`` trustworthy.
 """
 
+import asyncio
+import builtins
 import gc
 import inspect
+import io
+import os
+import threading
 from unittest.mock import DEFAULT, MagicMock
 
 import pytest
@@ -89,3 +94,71 @@ def closing_create_task(**kwargs) -> MagicMock:
     ``test_repairable_network_protocol_checker.py``.
     """
     return MagicMock(side_effect=_close_coroutine_args, **kwargs)
+
+
+class Share:
+    """A folder that can stop answering, as ``/media`` does when its server hangs.
+
+    It sees every file call below the folder, and which of them ran on an event loop.
+    """
+
+    def __init__(self, folder) -> None:
+        self._folder = str(folder)
+        self._answers = threading.Event()
+        self._answers.set()
+        self._only = ""
+        self.calls: list[tuple[str, str]] = []
+        self.on_the_loop: list[tuple[str, str]] = []
+        self.waiting = 0
+
+    def stops(self, only: str = "") -> None:
+        """From now on every call waits, or every one with *only* in its path."""
+        self._only = only
+        self._answers.clear()
+
+    def answers(self) -> None:
+        self._answers.set()
+
+    def watch(self, name: str, call):
+        def watched(path, *args, **kwargs):
+            if isinstance(path, (str, os.PathLike)) and os.fspath(path).startswith(self._folder):
+                self._seen(name, os.fspath(path))
+            return call(path, *args, **kwargs)
+
+        return watched
+
+    def _seen(self, name: str, path: str) -> None:
+        self.calls.append((name, path))
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            pass
+        else:
+            self.on_the_loop.append((name, path))
+        if not self._answers.is_set() and self._only in path:
+            self.waiting += 1
+            # A real one never comes back. This one does, so code that waits on the loop fails and does not hang.
+            self._answers.wait(2)
+            self.waiting -= 1
+
+
+@pytest.fixture
+def share(tmp_path, monkeypatch):
+    """``tmp_path`` as a :class:`Share`."""
+    seen = Share(tmp_path)
+    for name in ("listdir", "mkdir", "open", "remove", "rename", "replace", "stat", "unlink"):
+        monkeypatch.setattr(os, name, seen.watch(name, getattr(os, name)))
+    opened = seen.watch("open", io.open)
+    monkeypatch.setattr(builtins, "open", opened)
+    monkeypatch.setattr(io, "open", opened)
+    yield seen
+    seen.answers()
+
+
+async def until(true) -> None:
+    """Wait until *true()* holds."""
+    for _ in range(400):
+        if true():
+            return
+        await asyncio.sleep(0.005)
+    raise AssertionError("it never came to that")

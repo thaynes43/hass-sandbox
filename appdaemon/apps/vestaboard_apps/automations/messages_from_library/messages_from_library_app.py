@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import random
 from typing import Any, Optional
 
@@ -13,6 +12,7 @@ sys.path.append(str(Path(__file__).resolve().parents[4]))  # adds appdaemon/
 
 import hassapi as hass
 
+from providers.file_worker import FileWorker, StorageStuck
 from providers.vestaboard.character_encoding import (
     CHAR_TO_CODE,
     COLOR_CODES,
@@ -121,6 +121,8 @@ class MessagesFromLibraryApp(hass.Hass, VestaboardAutomation):
         self._frame_library: Optional[Any] = None
         self._selected: Optional[Any] = None
         self._frame_library_path: Optional[str] = (self.args or {}).get("frame_library_path")
+        # Reads the library. In the thread pool that all apps share, reads that hang would fill it.
+        self._files = FileWorker(10)
 
         self.register_with_controller()
         # Do NOT start interval here — wait for config event from controller
@@ -195,7 +197,10 @@ class MessagesFromLibraryApp(hass.Hass, VestaboardAutomation):
 
         library = self._get_frame_library()
         # Read for every message: people save, change and delete them meanwhile.
-        fresh = library is not None and await asyncio.to_thread(library.refresh)
+        try:
+            fresh = library is not None and await self._files.run(library.refresh)
+        except StorageStuck:
+            fresh = False
         self._selected = None  # after the wait, in which another message may have been selected
         if library is not None:
             if not fresh:

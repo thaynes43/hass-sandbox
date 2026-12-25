@@ -122,7 +122,8 @@ class CountdownApp(hass.Hass):
     async def _async_startup(self) -> None:
         """Provision relay, publish initial sensor, register listeners and timers."""
         await self._provision_relay()
-        self._publish_sensor()
+        # In the app's own thread: it reads the times of the images on /media, which may not answer.
+        self.run_in(self._on_countdown_tick, 0)
         self.listen_event(self._on_command, COMMAND_EVENT)
         self.run_every(self._on_countdown_tick, "now", self._countdown_refresh_s)
         # From a callback of its own: only there does run_every return the handle to cancel it by.

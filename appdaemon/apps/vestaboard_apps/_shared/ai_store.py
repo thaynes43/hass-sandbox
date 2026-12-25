@@ -39,7 +39,7 @@ class AiStore:
         self._today = today
         self._writable = True
         self._data: dict[str, Any] = {}
-        # Ideas are saved from the app's own thread, the rest from the event loop.
+        # Ideas are saved from the app's own thread, the rest from the file worker.
         self._lock = threading.RLock()
         self._load()
 
@@ -135,6 +135,14 @@ class AiStore:
             return 0
         count = day.get("by_itself" if by_itself else "asked")
         return count if type(count) is int else 0
+
+    def take(self, by_itself: bool, limit: int) -> bool:
+        """Count one more request, unless today's count has reached *limit*."""
+        with self._lock:
+            if self.used(by_itself) >= limit:
+                return False
+            self.count(by_itself)
+            return True
 
     def count(self, by_itself: bool, step: int = 1) -> None:
         with self._lock:
