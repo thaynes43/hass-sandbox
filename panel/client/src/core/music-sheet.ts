@@ -67,6 +67,7 @@ const WAIT_MS = 6000
 const LATE_MS = 5000
 const LATE = 'Not sent · try again'
 const CHANGED = 'Player changed · try again'
+const NONE = 'Controls unavailable'
 
 // The gateway and its frame-src policy pin the destination. Accept only a
 // canonical cross-origin HTTPS DNS root, never player metadata or a deep link.
@@ -138,21 +139,23 @@ export function musicSheet(
     asked = undefined
     clearTimeout(fade)
     model.set({ ...model.get(), pending: undefined, sending: false, wanted: undefined, choice: undefined, note: '', ...patch })
-    // The result makes way for the artist again.
-    if (patch.note) fade = setTimeout(() => model.set({ ...model.get(), note: '' }), 8000)
+    // The result makes way for the artist again, once it could be read.
+    if (patch.note && (closed || epoch !== undefined)) fade = setTimeout(() => model.set({ ...model.get(), note: '' }), 8000)
   }
 
   function sync() {
     const next = closed ? undefined : admission()
     if (next === epoch) return
+    const { current, note, sending: waits } = model.get()
+    // Pressed, and still waiting for a reading: it never left. Whoever comes back is told so, too.
+    const unsent = (waits && !sending) || note === LATE
     epoch = next
     visit++
     confirmUntil = 0
     sending = false
     reading = undefined
     clearTimeout(timer)
-    const { current } = model.get()
-    settle({ confirming: false, ...(current && { current: { ...current } }) })
+    settle({ confirming: false, note: unsent ? LATE : '', ...(current && { current: { ...current } }) })
     void read()
   }
 
@@ -173,7 +176,7 @@ export function musicSheet(
   function accept(reply: unknown) {
     const { players, launcher: raw } = reply as { players: Player[]; launcher?: unknown }
     // The gateway answers with whole speakers, each of them once. This only tells such an answer from any other.
-    if (!Array.isArray(players) || !players.every(player => player?.actions)) return close('Controls unavailable')
+    if (!Array.isArray(players) || !players.every(player => player?.actions)) return close(NONE)
     const before = model.get()
     const opening = players.find(p => p.id === openingKey || p.home === openingKey)
     const found = before.current ? players.find(p => p.id === before.current?.id) : opening
@@ -188,7 +191,7 @@ export function musicSheet(
     if (!confirming) confirmUntil = 0
     model.set({
       ...before, players, current: same ? before.current : found, confirming, launcher: launcherFor(raw, origin),
-      note: before.players.length ? before.note : '',
+      note: before.note === NONE ? '' : before.note,
     })
     if (!before.pending || !asked) return
     if (seen(before.pending, asked, found, before.wanted, before.choice, (now() - deadline + WAIT_MS) / 1000)) settle({})
@@ -216,8 +219,8 @@ export function musicSheet(
       // Another display can briefly hold the endpoint, and a reply can be lost.
       // Keep the last reading and ask again. The gateway refuses a stale press.
       const view = model.get()
-      if (view.pending && now() >= deadline) settle({ note: 'No confirmation' })
-      else if (!view.players.length) model.set({ ...view, note: 'Controls unavailable' })
+      if (asked && now() >= deadline) settle({ note: 'No confirmation' })
+      else if (!view.players.length) model.set({ ...view, note: NONE })
       timer = view.pending ? setTimeout(poll, 1000) : setTimeout(poll, 5000)
     }).finally(() => {
       if (reading !== task) return
@@ -275,7 +278,7 @@ export function musicSheet(
     // once more, except for a skip, which is relative to the track then playing.
     const absolute = !['next', 'previous', 'off'].includes(op)
     for (let retry = false; ; retry = true) {
-      const young = await inTime(since, reading)
+      const young = await inTime(since, retry ? reading : undefined)
       if (live() !== at) return
       if (!young) return settle({ note: LATE })
       // A reading that arrived since the press is newer. It is still this speaker.
@@ -335,11 +338,13 @@ export function musicSheet(
     const at = live()
     if (!at || model.get().sending) return
     settle({ pending: op, sending: true, wanted: percent, confirming: false })
-    const young = await inTime(since, latest())
-    if (closed) return settle({ note: 'Controls unavailable' })
+    let young = await inTime(since, latest())
+    // The one under way was the card's own, and the gateway may have refused it: this display has left Home meanwhile.
+    if (young && live() === at && !model.get().current) young = await inTime(since, read())
+    if (closed) return settle({ note: NONE })
     if (live() !== at) return
     const { current } = model.get()
-    const note = !young ? LATE : !current ? 'Controls unavailable' : !current.actions.includes(op) ? 'Not possible now'
+    const note = !young ? LATE : !current ? NONE : !current.actions.includes(op) ? 'Not possible now'
       : (op === 'next' || op === 'previous') && !same() ? CHANGED : ''
     settle({ note })
     if (current && !note) await act(current, op, percent, since)

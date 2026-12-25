@@ -297,6 +297,17 @@ for (const [initial, direction, moving] of [
   })
 }
 
+test('what the gateway still says of a command after its view was left is no lost frame', t => {
+  const { net, tile, change, session } = panel(t, garage, ['open_door', 'stop_door'])
+  change('opening', 20)
+  tile().controls.action(tile().entry, 'stop_door')!.invoke()
+  session.setView('rooms/primary')
+  for (const status of ['accepted', 'confirmed']) net.last.push({ type: 'result', requestId: 'r2', status })
+  assert.equal(read(session.state).stats.dropped, 0)
+  net.last.push({ type: 'result', requestId: 'r2', status: 'confirmed' })
+  assert.equal(read(session.state).stats.dropped, 1)
+})
+
 test('a door that goes on after its Stop was taken says so and takes another Stop, and only that', t => {
   const { net, tile, change, commands, session } = panel(t, garage, ['open_door', 'close_door', 'stop_door'])
   const on = () => tile().row!.buttons.filter(button => button.action?.enabled).map(button => button.op).join()
@@ -326,6 +337,10 @@ test('a door that goes on after its Stop was taken says so and takes another Sto
   // What the gateway says of the first one is no word on the second.
   net.last.push({ type: 'result', requestId: 'r2', status: 'error' })
   assert.deepEqual([tile().feedback, read(session.state).pendingActions], [{ verb: 'Stop', pending: true, note: '' }, [key + '.stop_door']])
+  assert.equal(read(session.state).stats.dropped, 0, 'it is no lost frame either')
+  net.last.push({ type: 'result', requestId: 'r2', status: 'error' })
+  net.last.push({ type: 'result', requestId: 'unknown', status: 'error' })
+  assert.equal(read(session.state).stats.dropped, 2, 'the same word twice is one, and so is one on what nobody asked for')
   net.last.push({ type: 'result', requestId: 'r3', status: 'accepted' })
   mock.timers.tick(3000)
   assert.equal(tile().row!.again, true)

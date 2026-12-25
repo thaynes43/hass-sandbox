@@ -14,7 +14,8 @@ The only call is ``script.dashboard_notify_relay`` with a fixed command:
 Requests are exactly ``{"op": "read"}``, ``{"op": "pause", "paused": <bool>}``,
 ``{"op": "dismiss", "notice": <token>}``, or ``show`` and ``clear`` with the ``text`` and
 ``createdAt`` of one notice as Home shows it. ``show`` pauses and puts that notice on every
-display. ``clear`` does the same, dismisses it and gives back a rotation it paused. A token or
+display. ``clear`` does the same, dismisses it and gives back a rotation it paused, also when
+its display goes to a room, loses its link or closes the page meanwhile. A token or
 those words name one notice, never a position. They are compared with the publisher's
 current list immediately before the call, with nothing awaited in between.
 
@@ -32,17 +33,21 @@ import json
 import math
 import re
 import secrets
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
-from typing import Any, Protocol
+from functools import partial
+from typing import Any, Protocol, Self
 
+from panel_gateway.card_context import Refused
 from panel_gateway.summaries import notification_paused, notification_rows
 
 SENSOR = "sensor.dashboard_notify_status"
 RELAY = ("script", "dashboard_notify_relay")
 
 SERVICES: frozenset[tuple[str, str]] = frozenset({RELAY})
+# A dismissal pauses every display. It lets them go again whatever became of the one that asked.
+RETURNS = SERVICES
 # The relay takes a command name, never a target.
 TARGETS: frozenset[str] = frozenset()
 # Beside ``notifications``, ``active_index`` and ``paused``, which Home already reads. The
@@ -81,9 +86,21 @@ class CardContext(Protocol):
     @property
     def now(self) -> float: ...
     def valid(self) -> bool: ...
+    def owe(self, give_back: Callable[[Self], Awaitable[None]]) -> None: ...
+    def afterwards(self) -> Self: ...
+    async def peek(self, entities: frozenset[str]) -> Mapping[str, tuple[str, Mapping[str, object]]]: ...
     async def call(
         self, domain: str, service: str, target: str | None, data: dict[str, Any], *, response: bool = False
     ) -> dict[str, Any]: ...
+
+
+@dataclass
+class Hold:
+    """The pause that one request asked for. Its resume time tells it from any that somebody sets later."""
+
+    asked: bool = False
+    seen: bool = False
+    resume_at: float | None = None
 
 
 @dataclass(frozen=True)
@@ -118,9 +135,10 @@ def _token(identifier: str, created: float, text: str, dismiss_key: str | None) 
 
 def read_notices(ctx: CardContext) -> Reading | None:
     """The publisher's list and rotation, or ``None`` when it is not mapped or any part is unusable."""
-    if SENSOR not in ctx.entities:
-        return None
-    state, attrs = ctx.states.get(SENSOR), ctx.attributes.get(SENSOR, {})
+    return _reading(ctx.states.get(SENSOR), ctx.attributes.get(SENSOR, {})) if SENSOR in ctx.entities else None
+
+
+def _reading(state: str | None, attrs: Mapping[str, Any]) -> Reading | None:
     items, index, paused = attrs.get("notifications"), attrs.get("active_index"), notification_paused(attrs)
     if not isinstance(items, list) or type(index) is not int or paused is None:
         return None
@@ -193,25 +211,35 @@ def _current(ctx: CardContext) -> Reading:
 async def _send(ctx: CardContext, command: str, payload: str = "{}") -> None:
     try:
         await ctx.call(*RELAY, None, {"command": command, "payload": payload})
+    except Refused:
+        raise
     except ValueError as error:
         code = str(error)
         # An unknown failure may have reached HA, so it never reads as refused.
         raise ValueError(code if code in _CODES else "unconfirmed") from None
 
 
-async def _pause(ctx: CardContext, wanted: bool) -> dict[str, Any]:
+async def _pause(ctx: CardContext, wanted: bool, hold: Hold | None = None) -> dict[str, Any]:
+    hold = hold or Hold()
     before = _current(ctx)
     if before.paused is not wanted:
         if wanted and not before.expiries:
             raise ValueError("conflict")  # nothing to hold
         ending = not wanted and before.resume_at is not None and abs(before.resume_at - ctx.now) <= RESUME_SOON
         if not ending:
-            await _send(ctx, "toggle_pause")
+            hold.asked = True
+            try:
+                await _send(ctx, "toggle_pause")
+            except ValueError as error:
+                # One that never left pauses nothing. Of the others nobody knows.
+                hold.asked = str(error) == "unconfirmed" and not isinstance(error, Refused)
+                raise
     for check in range(CHECKS + 1):
         if not ctx.valid():
             break
         after = read_notices(ctx)
         if after is not None and after.paused is wanted:
+            hold.seen, hold.resume_at = True, after.resume_at
             return {"confirmed": True, **_snapshot(after, ctx.now)}
         if check < CHECKS:
             await asyncio.sleep(CHECK_SECONDS)
@@ -254,9 +282,9 @@ def _named(ctx: CardContext, text: str, created: int | None) -> str:
     return str(found[0])
 
 
-async def _show(ctx: CardContext, text: str, created: int | None) -> dict[str, Any]:
+async def _show(ctx: CardContext, text: str, created: int | None, hold: Hold | None = None) -> dict[str, Any]:
     _named(ctx, text, created)
-    await _pause(ctx, True)
+    await _pause(ctx, True, hold)
     name, before = _named(ctx, text, created), _current(ctx)
     names = list(before.expiries)
     ahead = (names.index(name) - before.index) % len(names)
@@ -277,15 +305,44 @@ async def _show(ctx: CardContext, text: str, created: int | None) -> dict[str, A
 
 
 async def _clear(ctx: CardContext, text: str, created: int | None) -> dict[str, Any]:
-    rotating = not _current(ctx).paused
-    try:
-        shown = await _show(ctx, text, created)
-        # _dismiss reads the list again and compares this token and the publisher's key with it.
-        return await _dismiss(ctx, str(shown["notice"]["token"]))
-    finally:
-        if rotating:
-            with suppress(ValueError):  # the publisher also resumes by itself
-                await _pause(ctx, False)
+    hold = Hold()
+    ctx.owe(partial(_give_back, hold=hold))
+    shown = await _show(ctx, text, created, hold)
+    # _dismiss reads the list again and compares this token and the publisher's key with it.
+    return await _dismiss(ctx, str(shown["notice"]["token"]))
+
+
+async def _give_back(ctx: CardContext, *, hold: Hold) -> None:
+    """Lets the rotation go again that this request paused, and no other one.
+
+    The display may be in a room by now, or gone, and then no view tells the publisher's state. So HA is asked, and
+    without an answer nothing is sent. The one toggle leaves only while the pause seen is still the one that was asked
+    for: somebody else may have resumed it meanwhile, and may even have paused anew.
+    """
+    if not hold.asked:
+        return
+    sent, checks = False, 0
+    while checks <= CHECKS:
+        after = ctx.afterwards()
+        with suppress(ValueError):  # HA is away. The time limit of this whole step ends that.
+            state, attributes = (await after.peek(frozenset({SENSOR}))).get(SENSOR, ("", {}))
+            checks += 1
+            reading = _reading(state, attributes)
+            if reading is not None and reading.paused and not hold.seen:
+                hold.seen, hold.resume_at = True, reading.resume_at  # it had not shown yet
+            if reading is not None and hold.seen:
+                if not reading.paused or reading.resume_at != hold.resume_at:
+                    return
+                ending = reading.resume_at is not None and reading.resume_at - ctx.now <= RESUME_SOON
+                if not sent and not ending:
+                    sent, checks = True, 0
+                    try:
+                        await _send(after, "toggle_pause")
+                    except ValueError as error:
+                        sent = str(error) != "unavailable"  # that one never left
+        await asyncio.sleep(CHECK_SECONDS)
+    if sent or not hold.seen:  # The pause may also show later than this looks for it.
+        raise ValueError("unconfirmed")
 
 
 async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:

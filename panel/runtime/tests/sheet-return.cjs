@@ -251,17 +251,22 @@ async function run() {
     assert.equal(await id('movie-dismiss-yes').count(), 0, 'an open question ends with its session')
     await stays()
 
-    // A change that still waits its turn behind another request is never sent, and the sheet does not call it done.
-    let details
+    // A dismissal waits for no details. When its session goes before the answer, the sheet does not call it done, and
+    // nothing sends it again.
+    let details, dismissed
     display.slow.detail = new Promise(resolve => { details = resolve })
+    display.slow.dismiss = new Promise(resolve => { dismissed = resolve })
     asked.length = 0
     await display.restart(async () => {})
     for (let n = 0; !asked.some(call => call.op === 'detail') && n < 60; n++) await page.waitForTimeout(100)
     await id('movie-dismiss').tap()
     await id('movie-dismiss-yes').tap()
     await id('movie-tools').getByText('Sending…').waitFor()
+    for (let n = 0; !asked.some(call => call.op === 'dismiss') && n < 60; n++) await page.waitForTimeout(100)
+    assert.deepEqual(asked.filter(call => call.op === 'dismiss').map(call => call.epoch), [display.epoch()], 'it leaves while the details load')
     await display.restart()
     details()
+    dismissed()
     await id('movie-tools').getByText('Not confirmed. Check the list before trying again.').waitFor()
     await cinema().waitFor()
     await stays()
@@ -289,7 +294,7 @@ async function run() {
     await stays()
     await page.waitForTimeout(3000)
     assert.equal(asked.length, known, 'and asks for nothing')
-    assert.deepEqual(asked.map(call => call.op).filter(op => !['read', 'detail'].includes(op)), ['like'], 'nothing was sent twice, and no dismissal')
+    assert.deepEqual(asked.map(call => call.op).filter(op => !['read', 'detail'].includes(op)), ['dismiss', 'like'], 'nothing was sent twice')
     assert.deepEqual(display.faults, [])
     await display.context.close()
 

@@ -140,10 +140,10 @@ test('the question stays while the displays turn, and goes with its notice', asy
   d.control.follow([A, B])
   d.control.arm(A)
   d.control.follow([{ ...A, active: false }, { ...B, active: true }])
-  assert.equal(d.last().phase, 'confirm')
-  // The same words from another time are another notice.
+  assert.deepEqual([d.last().phase, d.dismissed()], ['confirm', 1])
+  // The same words from another time are another notice. Whoever stayed on this one is with the displays again.
   d.control.follow([{ ...A, createdAt: 101 }, B])
-  assert.equal(d.last().phase, 'ready')
+  assert.deepEqual([d.last().phase, d.dismissed()], ['ready', 2])
   assert.match(d.last().note, /no longer there, so nothing was dismissed/)
   await d.control.confirm()
   assert.deepEqual(d.ops(), [])

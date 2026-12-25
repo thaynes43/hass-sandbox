@@ -58,6 +58,8 @@ export interface Timings {
 export const GRACE_MS = 1000
 /** Home comes back with the readings it was left with. Older than this they are announced at once, without that second. */
 export const HELD_MS = 600_000
+/** How long the gateway takes a command that was given on a view after that was left. */
+const LEFT_MS = 10_000
 
 export const DEFAULT_TIMINGS: Timings = {
   backoffBaseMs: 250,
@@ -222,6 +224,8 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
   /** When the last heartbeat or snapshot was read, on the clock that nobody sets. */
   #heardAt = 0
   #tells = false
+  /** This gateway finishes what was given before its view is left. An older one refuses to be told. */
+  #finishes = false
   #downSince: number | null
   #failedAttempts = 0
 
@@ -235,6 +239,10 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
   #homeAt = -Infinity
   #recoveryTimer: Timer = null
   #livenessTimer: Timer = null
+  /** Commands of cards that have not ended, by number, and the epochs that were left with some. */
+  readonly #given = new Set<number>()
+  readonly #left = new Map<number, number>()
+  #count = 0
 
   protected constructor(
     options: SessionOptions,
@@ -283,6 +291,25 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
       this.publish()
     }, GRACE_MS)
     this.#requestView()
+  }
+
+  /**
+   * Runs a command of a card. Its number goes with each request that it needs. It keeps its epoch when the display
+   * leaves the view that it was given on: the gateway is told of it then, and lets it end.
+   */
+  async give<T>(command: (given: number) => Promise<T>): Promise<T> {
+    const given = ++this.#count
+    this.#given.add(given)
+    try {
+      return await command(given)
+    } finally {
+      this.#given.delete(given)
+    }
+  }
+
+  /** Whether the gateway may still take what was given in that epoch, though its view was left. It alone knows which. */
+  keeps(epoch: number): boolean {
+    return this.#now() - (this.#left.get(epoch) ?? -Infinity) < LEFT_MS
   }
 
   /** Call on link return, page show or wake. Safe to call at any time. */
@@ -358,13 +385,17 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
 
   #requestView(): void {
     this.onAuthorityInvalidated?.()
+    // The gateway takes at most 32.
+    const given = this.#finishes ? [...this.#given].slice(0, 32) : []
+    this.#given.clear()
+    if (given.length) this.#left.set(this.epoch!, this.#now())
     const requestId = this.newRequestId()
     this.#latestRequestId = requestId
     this.#awaitingSnapshot = true
     // The answer to this request is the authoritative snapshot being waited for.
     this.#recoveryTimer = cancel(this.#recoveryTimer)
     this.#armSyncDeadline()
-    this.#send({ type: 'view', viewId: this.#requestedViewId, requestId })
+    this.#send({ type: 'view', viewId: this.#requestedViewId, requestId, ...(given.length && { given }) })
     this.publish()
   }
 
@@ -381,6 +412,9 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
     }
     this.#attempting = false
     this.#open = false
+    this.#given.clear()
+    this.#left.clear()
+    this.#finishes = false // The next gateway can be an older one.
     const socket = this.#socket
     this.#socket = null
     closeQuietly(socket)
@@ -498,6 +532,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
       // re-enables controls, however many heartbeats report upstream back.
       this.recovering = true
       this.#recoveryTimer = cancel(this.#recoveryTimer)
+      this.#left.clear()
       this.onUnavailable?.('unavailable')
     } else if (this.recovering && !this.#awaitingSnapshot) {
       this.#armRecoveryDeadline()
@@ -532,6 +567,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
     this.#epochFloor = message.epoch
     this.epoch = message.epoch
     this.#tells = !!message.heard
+    this.#finishes = !!message.given
     this.#seq = 0
     this.#viewId = message.viewId
     this.#model = message.model

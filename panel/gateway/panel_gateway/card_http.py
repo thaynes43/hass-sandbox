@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, nullcontext
@@ -19,6 +20,7 @@ from starlette.routing import Route
 
 from panel_gateway.calendar_feed import calendar_sources
 from panel_gateway.camera_http import (
+    _DECIMAL,
     CameraRefused,
     _deny,
     _Endpoint,
@@ -31,17 +33,32 @@ from panel_gateway.camera_http import (
 )
 from panel_gateway.card_context import CardContext
 from panel_gateway.connected import PROFILE_ID, ConnectedFeature, kitchen_alarm_pairs
-from panel_gateway.gateway import Gateway, TokenBucket
+from panel_gateway.gateway import (
+    NOT_DONE,
+    CardWork,
+    Gateway,
+    Session,
+    TokenBucket,
+    pod_log,
+)
 from panel_gateway.lan_controls import CONTROL_PROFILE_ID
 from panel_gateway.room_power import item_key
 from panel_gateway.upstream import Upstream
 
+log = logging.getLogger(__name__)
 PATH = "/assets/card-actions"
 CALENDAR_VIEW_PATH = "/assets/calendar-view"
 _NAMES = frozenset({"board", "timer", "notice", "movie", "countdown", "calendar", "music", "climate", "lunch", "health"})
 _STATUS = {"rejected": 422, "unavailable": 503, "busy": 429, "conflict": 409, "unconfirmed": 504}
+_REASONS = {403: "no longer allowed"} | {status: reason for reason, status in _STATUS.items()}
 _HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 _MAX_BODY = 65_536
+_REQUEST_SECONDS = 12
+# How long giving something back may take, with HA away in between.
+_SETTLE_SECONDS = 30
+# How long the reply waits for that. A display gives a request up after 16 seconds, and then takes even a confirmed
+# one for lost.
+_REPLY_SECONDS = 2
 _MAX_RESPONSE = 524_288
 _ID = re.compile(r"[a-z0-9_]+")
 _ENTITY = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
@@ -55,6 +72,8 @@ class _Handler:
     targets: frozenset[str]
     # Operations that only read, and so need no turn.
     shared: frozenset[str] = frozenset()
+    # Services that give back what a request took, also when its display has gone.
+    returns: frozenset[tuple[str, str]] = frozenset()
 
     @classmethod
     def compile(cls, module: ModuleType) -> _Handler:
@@ -62,15 +81,16 @@ class _Handler:
         services = module.SERVICES
         targets = module.TARGETS
         shared: frozenset[str] = getattr(module, "SHARED", frozenset())
+        returns: frozenset[tuple[str, str]] = getattr(module, "RETURNS", frozenset())
         if (
             not callable(module.handle) or type(services) is not frozenset or type(targets) is not frozenset
-            or type(shared) is not frozenset
+            or type(shared) is not frozenset or type(returns) is not frozenset or not returns <= services
             or any(not _ID.fullmatch(d) or not _ID.fullmatch(s) for d, s in services)
             or any(not _ENTITY.fullmatch(e) for e in fields.keys() | targets)
             or any(type(keys) is not frozenset or not all(type(k) is str and k for k in keys) for keys in fields.values())
         ):
             raise ValueError("invalid card declaration")
-        return cls(module.handle, fields, services, targets, shared)
+        return cls(module.handle, fields, services, targets, shared, returns)
 
 
 class _Reports:
@@ -113,6 +133,16 @@ def _speaker(gateway: Gateway, music: _Handler, view_id: str) -> _Handler | None
     of that sheet, so those are read and moved as well, but only as its partners."""
     own = _granted(gateway, music, view_id, ("media_player", "media"), "volume")
     return replace(music, handle=partial(music.handle, own=own)) if own else None
+
+
+def _given(request: Request) -> int | None:
+    """The command that a request belongs to, by the display's own count. It is named again when the display leaves."""
+    raw = _one(request, "x-panel-command")
+    if raw is None:
+        return None
+    if not _DECIMAL.fullmatch(raw):
+        raise CameraRefused(400)
+    return int(raw)
 
 
 async def _body(request: Request) -> tuple[str, dict[str, Any]]:
@@ -188,6 +218,7 @@ def mount_card_actions(
     gateway.room_cards = {view_id: tuple(sorted(cards)) for view_id, cards in acting.items() if view_id != "home"}
     busy: set[str] = set()
     climate_turn = asyncio.Lock()
+    settling: set[asyncio.Task[None]] = set()
     requests = TokenBucket(gateway.clock, 16, 4)
     view_requests = TokenBucket(gateway.clock, 16, 4)
     viewer: _Handler | None = None
@@ -198,17 +229,42 @@ def mount_card_actions(
             viewer = _Handler(reader, {}, frozenset(), frozenset())
             view_sources = modules["calendar"].targets & frozenset(calendar_sources(gateway.config.policy))
 
+    async def settle(ctx: CardContext, slot: str) -> None:
+        """The next request waits for this one, or it would take what is about to be given back for its own."""
+        try:
+            async with asyncio.timeout(_SETTLE_SECONDS):
+                await ctx.settle()
+        except (ValueError, TimeoutError) as exc:
+            log.warning("nothing given back card=%s kind=%s", slot, type(exc).__name__)
+        finally:
+            busy.remove(slot)
+
     async def dispatch(request: Request, *, calendar_view: bool) -> Response:
         if request.method != "POST":
             return _deny(405, "POST")
         try:
             _same_origin(request, gateway, origin_required=True)
             epoch = _named_epoch(request)
-            session = _session_for(request, gateway, epoch)
+            given = _given(request)
+            session = _session_for(request, gateway, epoch, given)
+        except CameraRefused as exc:
+            return _deny(exc.status)
+        work = session.begin(epoch, given)
+        sent = asyncio.Event()
+        try:
+            reply = await answer(request, session, work, sent, calendar_view=calendar_view)
+            if work.left and given is not None and reply.status_code != 200:
+                pod_log.info(NOT_DONE, (work.card or "a") + " card", _REASONS.get(reply.status_code, reply.status_code))
+            return reply
+        finally:
+            session.end(work, sent=sent.is_set())
+
+    async def answer(request: Request, session: Session, work: CardWork, sent: asyncio.Event, *, calendar_view: bool) -> Response:
+        try:
             generation = upstream.generation
             active = True
             # Every card stands on Home. Only a thermostat and a speaker act from their room as well.
-            place = "home" if calendar_view or session.view_id not in acting else session.view_id
+            place = "home" if calendar_view or work.view_id not in acting else work.view_id
             scope = gateway.config.policy.view_entities(place)
 
             def valid() -> bool:
@@ -217,9 +273,9 @@ def mount_card_actions(
                     active and gateway.config.lan_controls is not None
                     and session.identity.profile_id == profile
                     and (profile == CONTROL_PROFILE_ID or (calendar_view and profile == PROFILE_ID))
-                    and session in gateway._sessions and not session._closed and session.ready
-                    and session.view_id == place and session.epoch == epoch
-                    and session.generation == generation == upstream.generation and upstream.scope_ready(scope)
+                    and session in gateway._sessions and not session._closed
+                    and work.view_id == place and session.backs(work)
+                    and generation == upstream.generation and upstream.scope_ready(scope)
                 )
 
             if not valid():
@@ -227,6 +283,7 @@ def mount_card_actions(
             if not (view_requests if calendar_view else requests).take():
                 return _deny(429)
             name, body = await _body(request)
+            work.card = name
         except CameraRefused as exc:
             return _deny(exc.status)
         except (ValueError, RecursionError, TimeoutError, ClientDisconnect):
@@ -258,12 +315,13 @@ def mount_card_actions(
             sources = view_sources
         ctx = CardContext(
             upstream, generation, valid, sources, handler.fields, handler.services, handler.targets,
-            _restricted=calendar_view or name in {"music", "climate"},
+            _restricted=calendar_view or name in {"music", "climate"}, _sent=sent,
+            _returns=handler.returns if single else frozenset(), _enabled=lambda: gateway.config.lan_controls is not None,
         )
         if single:
             busy.add(slot)
         try:
-            async with asyncio.timeout(12), turn:
+            async with asyncio.timeout(_REQUEST_SECONDS), turn:
                 result = await handler.handle(ctx, body)
             if not valid():
                 return _deny(504 if ctx.dispatched else 403)
@@ -281,7 +339,14 @@ def mount_card_actions(
             return _deny(504)
         finally:
             active = False
-            if single:
+            if ctx.owes:
+                # Neither the display that left nor the end of this very request stops it.
+                task = asyncio.create_task(settle(ctx, slot))
+                settling.add(task)
+                task.add_done_callback(settling.discard)
+                # Mostly it is done by then, so the display's own next request finds its turn free.
+                await asyncio.wait({task}, timeout=_REPLY_SECONDS)
+            elif single:
                 busy.remove(slot)
 
     # The route chooses the admission policy before the body is consumed.

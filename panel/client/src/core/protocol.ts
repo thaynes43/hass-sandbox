@@ -21,6 +21,8 @@ export interface ViewMessage {
   type: 'view'
   viewId: string
   requestId: string
+  /** The commands of cards that have not ended on the view that is left. */
+  given?: readonly number[]
 }
 export interface CommandMessage {
   type: 'command'
@@ -75,6 +77,8 @@ export interface SnapshotMessage {
   readonly cards?: readonly string[]
   /** This gateway takes `heard` in a command. */
   readonly heard?: true
+  /** This gateway takes `given` in a `view`, and finishes those commands. */
+  readonly given?: true
 }
 export interface DiffMessage {
   type: 'diff'
@@ -158,6 +162,7 @@ export function parseServerMessage(text: string): ServerMessage | null {
           schemaVersion: SCHEMA_VERSION,
           ...(grants === undefined ? {} : { grants }),
           ...(raw.heard === true ? { heard: true } : {}),
+          ...(raw.given === true ? { given: true } : {}),
           ...(Array.isArray(cards) && cards.length < 33 && cards.every(name => typeof name === 'string' && /^[a-z]{1,16}$/.test(name)) ? { cards } : {}),
         }
       }

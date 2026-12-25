@@ -119,15 +119,42 @@ test('a busy read is asked for once more; a busy write is not', async () => {
   assert.deepEqual([sent.length, pauses], [3, 1])
 })
 
-test('nothing waiting is sent after the sheet closes', async () => {
+test('no read that waits is sent after the sheet closes', async () => {
   const { sent, send } = wire()
   const requests = movieRequests(send, 7, noPause)
   const read = requests.read()
-  const write = requests.write({ op: 'dismiss', key: 'a' })
+  const detail = requests.detail('a', () => true)
   await settle()
   requests.close()
   sent[0].answer(lists)
   await read
-  assert.equal(await write, undefined)
+  assert.equal(await detail, undefined)
   assert.equal(sent.length, 1)
+})
+
+test('a write waits for no details, and older lists that come after its own are not shown', async () => {
+  const { sent, send } = wire()
+  const requests = movieRequests(send, 7, noPause)
+  void requests.detail('a', () => true)
+  await settle()
+  const write = requests.write({ op: 'dismiss', key: 'a' })
+  assert.deepEqual(sent.map(({ body }) => body.op), ['detail', 'dismiss'])
+  requests.close()
+  const newer = { ...lists }
+  sent[1].answer(newer)
+  assert.equal(await write, newer, 'also when its sheet has been closed')
+
+  const other = movieRequests(send, 7, noPause)
+  const read = other.read()
+  await settle()
+  const like = other.write({ op: 'like', key: 'a', on: true })
+  sent[3].answer(newer)
+  await like
+  await settle()
+  sent[2].answer(lists)
+  assert.equal(await read, undefined)
+  const again = other.read()
+  await settle()
+  sent[4].answer(newer)
+  assert.equal(await again, newer)
 })

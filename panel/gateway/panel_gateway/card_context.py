@@ -10,8 +10,8 @@ import asyncio
 import json
 import re
 import time
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from panel_gateway.upstream import Upstream, UpstreamError
@@ -62,6 +62,10 @@ class CardContext:
     _targets: frozenset[str]
     _restricted: bool = False
     _sent: asyncio.Event = field(default_factory=asyncio.Event)
+    # What this card declares in RETURNS. Most declare nothing.
+    _returns: frozenset[tuple[str, str]] = frozenset()
+    _enabled: Callable[[], bool] = lambda: False
+    _owed: list[Callable[[CardContext], Awaitable[None]]] = field(default_factory=list)
 
     @property
     def dispatched(self) -> bool:
@@ -69,6 +73,32 @@ class CardContext:
 
     def valid(self) -> bool:
         return self._valid() and self._upstream.generation == self._generation
+
+    def owe(self, give_back: Callable[[CardContext], Awaitable[None]]) -> None:
+        """Before a request takes something that every display shares: how to give it back.
+
+        It runs once after the request, however that ended, and before another display gets its turn. This is the
+        one thing that outlives the display, so it gets a context that no view stands behind: that one holds no
+        reading, ``peek`` asks HA, and it can send only what the card declares in ``RETURNS``.
+        """
+        if not self._returns:
+            raise ValueError("rejected")
+        self._owed.append(give_back)
+
+    @property
+    def owes(self) -> bool:
+        return bool(self._owed)
+
+    async def settle(self) -> None:
+        while self._owed:
+            await self._owed.pop()(self)
+
+    def afterwards(self) -> CardContext:
+        """The connection to HA can be a new one each time, so this is asked for anew at each step."""
+        return replace(
+            self, _valid=self._enabled, _generation=self._upstream.generation, _services=self._returns,
+            _sources=frozenset(), _fields={}, _targets=frozenset(), _owed=[],
+        )
 
     @property
     def now(self) -> float:

@@ -110,7 +110,7 @@
                   notices={sheet.notices}
                   {shown}
                   asks={(notice) => (asked = notice ? { key: entry.key, pin: pinAt([notice], 0) } : undefined)}
-                  ondismissed={() => place(entry.key, null)}
+                  ongone={() => place(entry.key, null)}
                 />
               {/key}
             {:else if sheet.paused}

@@ -707,6 +707,40 @@ test('the first press shows at once, follows the first reading, and is sent exac
   assert.equal(writes().length, 1)
 })
 
+test('a reading that fails says nothing of a press that has not gone out', async () => {
+  for (const early of [true, false]) {
+    const { sheet, input, writes, pass } = touched(early ? { slow: 2000, readError: 'rejected' } : {})
+    await settled()
+    const said = new Set<string>()
+    // While it waits, the card says so and no note.
+    sheet.subscribe(({ pending, note }) => { if (note && !pending) said.add(note) })
+    if (early) void sheet.first('pause', undefined, 1000, () => true)
+    else {
+      // Refused for its reading, so it waits for the next one, which is lost.
+      Object.assign(input, { slow: 1000, writeErrors: ['conflict'], readError: 'unavailable' })
+      void sheet.act(view(sheet).current!, 'pause')
+      await settled()
+    }
+    await pass(early ? 2000 : 1000)
+    assert.deepEqual([[...said], view(sheet).pending], [[], 'pause'])
+    input.readError = ''
+    await pass(2000)
+    assert.deepEqual([[...said], view(sheet).pending, writes().length], [[], 'pause', early ? 1 : 2])
+  }
+})
+
+test('a press that has gone out ends its wait also when no reading comes back', async () => {
+  const { sheet, input, pass } = touched()
+  await settled()
+  input.readError = 'unavailable'
+  void sheet.act(view(sheet).current!, 'pause')
+  await settled()
+  await pass(5000)
+  assert.deepEqual([view(sheet).pending, view(sheet).note], ['pause', ''])
+  await pass(1000)
+  assert.deepEqual([view(sheet).pending, view(sheet).note], [undefined, 'No confirmation'])
+})
+
 test('a second tap while the first waits is not a second command', async () => {
   const { sheet, writes } = touched()
   void sheet.first('pause', undefined, 1000, () => true)
@@ -757,6 +791,8 @@ test('a first press ends with the session, the surface or the reading it was mad
   void lost.sheet.first('pause', undefined, 1000, () => true)
   await settled()
   assert.deepEqual([lost.writes(), view(lost.sheet).pending, view(lost.sheet).note, lost.sheet.ended()], [[], undefined, 'Controls unavailable', true])
+  await lost.pass(8000)
+  assert.equal(view(lost.sheet).note, '', 'the artist comes back')
 })
 
 test('the launch gets the address of a reading made for it, and none for another session', async () => {
@@ -798,19 +834,59 @@ test('a press is not sent later than five seconds after it was made, however lat
   assert.equal(young.writes().length, 1)
 })
 
-test('a later press does not wait longer for a reading either, and a new one can follow', async () => {
+test('a press on a speaker that was read waits for no other reading, so nothing can come in between', async () => {
   const { sheet, input, writes, pass } = touched()
   await settled()
   input.slow = 15_000
   void sheet.read()
   void sheet.act(view(sheet).current!, 'next')
-  await pass(5000)
-  assert.deepEqual([writes(), view(sheet).pending, view(sheet).note], [[], undefined, 'Not sent · try again'])
-  await pass(10_000)
-  input.slow = 0
-  void sheet.act(view(sheet).current!, 'next')
   await settled()
+  input.epoch = undefined
+  sheet.sync()
   assert.equal(writes().length, 1)
+  await pass(15_000)
+  assert.deepEqual([writes().length, view(sheet).note], [1, ''])
+})
+
+test('a press that was refused for its reading waits for the next one, and not for longer than it is young', async () => {
+  for (const [slow, sent, note] of [[3000, 2, 'No confirmation'], [15_000, 1, 'Not sent · try again']] as const) {
+    const { sheet, input, writes, change, pass } = touched()
+    await settled()
+    Object.assign(input, { slow, writeErrors: ['conflict'] })
+    change({})
+    void sheet.act(view(sheet).current!, 'volume', 70)
+    let said = ''
+    for (let seconds = 0; seconds < 20 && !said; seconds++) {
+      await pass(1000)
+      said = view(sheet).note
+    }
+    assert.deepEqual([writes().length, said], [sent, note])
+  }
+})
+
+test('the second try goes by a reading that began after the refusal, not by one that was under way', async () => {
+  const { sheet, input, writes, change, pass } = touched()
+  await settled()
+  Object.assign(input, { slow: 1000, writeErrors: ['conflict'] })
+  void sheet.read()
+  void sheet.act(view(sheet).current!, 'volume', 70)
+  await pass(1000)
+  change({})
+  await pass(1000)
+  assert.deepEqual(writes().map(({ revision }) => revision), [first.revision, input.players[0].revision])
+})
+
+test('a press that still waits when its session goes says that it was not sent, and one that left does not', async () => {
+  for (const waits of [true, false]) {
+    const { sheet, input, writes } = touched({ slow: waits ? 2000 : 0 })
+    if (!waits) await settled()
+    void (waits ? sheet.first('pause', undefined, 1000, () => true) : sheet.act(view(sheet).current!, 'pause'))
+    input.slow = 2000
+    await settled()
+    input.epoch = 8
+    sheet.sync()
+    assert.deepEqual([writes().length, view(sheet).note, view(sheet).pending], waits ? [0, 'Not sent · try again', undefined] : [1, '', undefined])
+  }
 })
 
 test('Music Assistant does not open on a late answer', async () => {

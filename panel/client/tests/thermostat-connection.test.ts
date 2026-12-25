@@ -14,16 +14,17 @@ registerHooks({
     }
     if (pathname.endsWith('/shell/runtime.ts')) {
       return { format: 'module', shortCircuit: true, source: `import { writable } from '../core/store.ts'
-        export const session = { state: writable({}) }, view = writable({ entries: [] }), route = writable({}), detail = writable(null),
+        export const session = { state: writable({}), give: command => command(3) }, view = writable({ entries: [] }), route = writable({}), detail = writable(null),
           themeOpen = writable(false), arrange = writable({ on: false })` }
     }
-    if (pathname.endsWith('/core/card-epoch.ts')) {
+    if (/\/core\/card-(epoch|actions)\.ts$/.test(pathname)) {
       return { format: 'module-typescript', shortCircuit: true, source: readFileSync(fileURLToPath(url), 'utf8').replaceAll('import.meta.env.VITE_PANEL_CONTROLS', "'1'") }
     }
     return next(url, context)
   },
 })
 const { connectThermostats } = await import('../src/core/thermostat-connection.ts')
+const { cardRequest } = await import('../src/core/card-actions.ts')
 const runtime = await import('../src/shell/runtime.ts') as unknown as Record<string, { set(value: unknown): void } & { state: { set(value: unknown): void } }>
 const { controls } = await import('../src/shell/controls.ts') as unknown as { controls: { set(value: unknown): void } }
 
@@ -72,8 +73,9 @@ test('one command names the epoch, the thermostat and the value, on Home and in 
     link.place(entry(), 'temperature', 74)
     await settle()
     const { url, init } = calls.pop()!
-    assert.deepEqual([url, init.method, (init.headers as Record<string, string>)['X-Panel-Epoch'], JSON.parse(String(init.body))],
-      ['./assets/card-actions', 'POST', '7', { name: 'climate', body: { op: 'target', key: 'a', mode: 'heat', temperature: 74 } }])
+    const headers = init.headers as Record<string, string>
+    assert.deepEqual([url, init.method, headers['X-Panel-Epoch'], headers['X-Panel-Command'], JSON.parse(String(init.body))],
+      ['./assets/card-actions', 'POST', '7', '3', { name: 'climate', body: { op: 'target', key: 'a', mode: 'heat', temperature: 74 } }])
     link.close()
   }
 })
@@ -126,6 +128,22 @@ test('a sheet that closes sends what was pressed before, and its answer is no fa
   assert.equal(next.asked().note, '')
   assert.equal(asked().busy, true, 'the closed one says no more')
   next.link.close()
+})
+
+test('an answer belongs to the sheet that asked, as long as it is open', async () => {
+  live()
+  const ask = () => {
+    runtime.detail.set({ group: 'music' })
+    return cardRequest('music', 7, { op: 'read' })
+  }
+  assert.deepEqual(await ask(), { status: 'sent' })
+  for (const next of [{ group: 'music' }, null]) {
+    const asked = ask()
+    runtime.detail.set(next)
+    await assert.rejects(asked, { message: 'unconfirmed' })
+  }
+  assert.ok(calls.every(({ init }) => !('X-Panel-Command' in init.headers!)), 'a reading belongs to no command')
+  runtime.detail.set(null)
 })
 
 test('only a thermostat can be set, and a closed sheet follows the session no more', () => {
