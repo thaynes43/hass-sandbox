@@ -539,6 +539,19 @@ test('a single shade has open, stop and close on its tile, each only when it can
   assert.match(tile('open', 60), /Open · 60%/)
 })
 
+test('a shade says that it waits for the answer to its Stop, and for nothing else of its own', () => {
+  const { update } = room(MOVES, SHADES)
+  const tile = (...pending: string[]) => {
+    const moving = { ...SHADES, [SHADE]: { ...(SHADES[SHADE] as Model), state: 'opening', attributes: { current_position: 40, device_class: 'shade' } } }
+    const now = update(moving, { pendingActions: pending.map(op => `${SHADE}.${op}`) })
+    const html = render(DeviceTile, { props: { entry: now.get(SHADE), controls: now.controls } }).body
+    return [/class="value[^>]*>([^<]*)/.exec(html)?.[1], ...controlsOf(html).map(([, off]) => off)]
+  }
+  assert.deepEqual(tile(), ['Opening · 40%', true, false, false])
+  assert.deepEqual(tile('shade_open'), ['Opening · 40%', true, false, true])
+  assert.deepEqual(tile('shade_open', 'shade_stop'), ['Waiting for response…', true, true, true])
+})
+
 test('a speaker has its volume and play or pause on the tile, and slides from silent to full', () => {
   const speaker = (state: string): Model => ({ [SPEAKER]: { label: 'Made-up speaker', group: 'media', kind: 'media_player', state, attributes: { volume_level: 0.25 } } })
   const { calls, update } = room(['play', 'pause', 'volume'].map(op => SPEAKER + '.' + op), speaker('paused'))

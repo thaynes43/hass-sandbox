@@ -216,6 +216,12 @@ refused unless the request says that the display `asked` first.
   was given before the Stop. It is never sent, whatever becomes of the Stop:
   `interrupted` once the Stop is confirmed, otherwise `rejected`. All other commands,
   Open, Close, Lock and Unlock included, keep their place.
+  A door may also not heed a Stop that HA took: HA's present report still shows it
+  moving 3 s later. Then the next Stop replaces that one, which ends as `error`.
+  Nothing sends a Stop again by itself, and between two there are always 3 s. This rule
+  is only right for openers with a real Stop: their controller sends a Stop of its own,
+  and nothing while it sees no motion. Where "stop" is a press of the wall button, a
+  second press would start a door that has stopped by now.
 - **Results.** The HA acknowledgement produces `accepted`. `confirmed` needs,
   within 3 s (or the action's own `confirm_timeout`: 5 s for a player's Play)
   and on the same HA connection, a state event for the target

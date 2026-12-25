@@ -126,7 +126,7 @@
   }
 </script>
 
-{#snippet says()}{#if asked && choice}{choice.verb} {door ? garageName(entry) : entry.label}?{:else if told}{told}{:else if feedback}{feedback.verb} · {feedback.note || (late ? 'Not confirmed yet' : 'Waiting for response…')}{:else if !door}{known}{/if}{/snippet}
+{#snippet says()}{#if asked && choice}{choice.verb} {door ? garageName(entry) : entry.label}?{:else if told}{told}{:else if row?.again}Still moving. Stop again, or use the wall button.{:else if feedback}{feedback.verb} · {feedback.note || (late ? 'Not confirmed yet' : 'Waiting for response…')}{:else if !door}{known}{/if}{/snippet}
 {#snippet cancel(right?: boolean)}
   <button type="button" class="chip" data-testid="entry-cancel" class:right onclick={() => request = null}>Cancel</button>
 {/snippet}
