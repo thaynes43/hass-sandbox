@@ -170,11 +170,12 @@ def tidy(grid: list[list[int]]) -> int:
     The form of the answer asks for 22 letters. A model that has miscounted is done after 20, as in
     ``.....WBBWWWWBBW.....``, and what it must add is sometimes a color. That is waste when it stands apart in the last
     three columns, each of its rows was complete before it, and the rest of the picture is one piece. So a ball beside a
-    player, a tail, snow and stars stay.
+    player, a tail, snow and stars stay. The two upper rows are left alone: a sun or a moon hangs there, and a house that
+    is centered in what is left of the row has as much dark on both sides as well.
     """
     long = {r for r, row in enumerate(grid) if _TOO_LONG.fullmatch("".join("#" if cell else "." for cell in row))}
     shapes = _shapes(grid)
-    waste = [shape for shape in shapes if all(r in long and c >= COLS - 3 for r, c in shape)]
+    waste = [shape for shape in shapes if all(r > 1 and r in long and c >= COLS - 3 for r, c in shape)]
     if len(shapes) - len(waste) != 1:
         return 0
     for r, c in (flap for shape in waste for flap in shape):

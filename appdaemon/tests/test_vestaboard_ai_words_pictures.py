@@ -217,6 +217,14 @@ def test_flaps_that_only_fill_up_a_miscounted_row_are_left_out(picture, long):
         ".........OOO..........", "......ORRRRRRRO.......", "........RRRRR.........", "........BBBBBB........",
         "........OO...OOOWW....", ".......WWW.........WBW")),
     ("a ball farther away", (*HOUSE[:5], ".....WWWWOOWWWW....RBR")),
+    ("a sun over a house", (
+        ".........RR.........YY", ".......RRRRRR.......YY", ".....RRRRRRRRRR.......", "......WWWWWWWW........",
+        "......WBWWWWBW........", "......WWWOOWWW........")),
+    ("a moon over three rows", (
+        ".........G..........WW", "........GGG........W..", ".......GGGGG.......WWW", "......GGGGGGG.........",
+        ".....GGGGGGGGG........", ".........O............")),
+    ("a star beside a tree", (TREE[0], "........GGG........Y..", *TREE[2:])),
+    ("a star at the edge", (TREE[0], ".........GGG.........Y", *TREE[2:])),
     ("a ball over two rows", (*HOUSE[:4], ".....WWWWOOWWWW.....RR", "......WWWOOWWWW.....RR")),
     ("a bubble close to a fish", (
         "........BBBBBB........", "....BBBBBBBBBBBB......", "..BBBBBBBBBBBBBBBBB..W", "..BB.BBBBBBBBBBBB.....",
