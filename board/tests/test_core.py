@@ -210,9 +210,9 @@ def test_a_reminder_that_was_called_back_is_still_a_reminder() -> None:
     day.state = show(day.state, message("riddle"), 3)
     day.run(1)
     day.state = show_next(day.state, "event")
-    day.run(1)
+    day.run(0.5)
     day.send(message("hello", 30))
-    assert day.run(0.25) == "event" and day.run(2.5) == "event"
+    assert day.run(0.25) == "event" and day.run(3) == "event"
     assert day.run(0.5) == "hello"
 
 
