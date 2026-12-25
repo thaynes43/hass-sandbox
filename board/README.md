@@ -3,8 +3,8 @@
 A program that decides what hangs on a split-flap board of 6 rows and 22 columns: relevant things at the right time,
 nothing old, and what was interrupted comes back. Kid friendly is a rule here and not a theme.
 
-**State: being built.** It shows nothing on a real board and has no code that could. The AppDaemon controller under
-`appdaemon/apps/vestaboard_apps/` stays the only writer.
+**State: it can run in the shadow.** It reads the house, decides what would hang on the board and writes that down. It shows nothing on a
+real board and has no code that could. The AppDaemon controller under `appdaemon/apps/vestaboard_apps/` stays the only writer.
 
 ## How it thinks
 
@@ -76,6 +76,7 @@ that in. It only asks. Of what gives no answer the house keeps what it knew, but
 | Quote | a sentence from an old book, with who wrote it. The same one in the morning and in the afternoon | takes turns |
 | School day | when to leave, the main dish at lunch, what to wear, what the day brings. A day off with its reason and the day when school begins again. An early release | until it is time to leave, and in the evening for tomorrow |
 | Shelf | saved messages or pictures, the one not seen for the longest time first | takes turns |
+| Drawings | 51 drawings of our own, those that fit the month | takes turns |
 
 ### What the school card says, and what it does not
 
@@ -94,6 +95,61 @@ Something on the board that is not true is a fault here. So the card rather says
   which one is ours, and then there is no lunch line. Nothing else goes with it.
 - A day that is in no list is unknown, and has no card.
 - **A birthday** is an all-day event that is clearly one: "Robo's 7th birthday", "Birthday of Noodle". "Buy a gift for Robo's birthday" is not.
+
+## The program that runs
+
+`python -m boardkeeper` (`boardkeeper/service.py`) keeps the board, reads the house every five minutes and answers the panel. Each of these
+goes on if another one fails, and what fails is said once in the log and stands in the answer of `/v1/board`. The log has sources and
+reasons, but no titles, because these may be from a calendar.
+
+| From the environment | What it is |
+|---|---|
+| `BOARD_PLAN` | the file with what this house wants. `example.toml` has all there is, with made-up names. A name that nobody knows is an error |
+| `BOARD_FILE` | where it keeps what it knows (SQLite). Only one program may run with it, so stop the old one before the new one starts |
+| `BOARD_TOKEN` | who may ask and tell, 20 signs at least |
+| `HA_TOKEN` | for Home Assistant. It is only asked: states, calendars and the forecast |
+| `BOARD_PORT` | 8000 if nobody says anything else |
+
+It keeps the state of the board, when each card was seen, what people changed, the shelf, and 90 days of what hung there. A stop loses
+nothing if the disk takes it within ten seconds, and a crash loses one minute at most. A file that is broken is put aside with `.broken` at the
+end of its name, and what can never be written is given up. Both stand among the faults.
+
+**Nothing holds up the board.** What it needs to go on stands in memory. One thread writes to the disk and others read the house, so a full disk,
+a folder that never answers and a house that says nothing are only faults: the board goes on with what it knows and tries again. It needs no
+folder of another machine. Only a look at the past waits for the disk, and it gives up after some seconds.
+
+**After a power cut** the house may need some minutes longer than the board. Until something was read once nobody knows whether a card about it is
+still true, so such a card is taken down, waits, and comes back with the rest of its time. For a quarter of an hour what gave no answer is asked
+again every ten seconds.
+
+**In the shadow** it also writes down what the old program shows (`old` in the plan), so that a day of both can be laid side by side. The
+saved messages of the old one are taken over again and again (`old_library`), and the old one is not changed.
+
+### How the panel asks
+
+JSON over HTTP, each request with `Authorization: Bearer …`. Only `/healthz` needs none, and it says nothing but whether the board is kept.
+
+| | |
+|---|---|
+| `GET /v1/board` | what hangs there, since when, until when and why. What was interrupted, what waits, and the next cards with their times |
+| `GET /v1/sources` | each source with its settings, and which are fun |
+| `GET /v1/history?day=2026-01-05` | what hung there on a day. `&who=old` for the old program |
+| `GET /v1/shelf` | the saved messages and pictures |
+| `POST /v1/message` | `words` with an optional `frame`, or `cells` with a `title`. `minutes`, `wait`, and a `number` so that a double tap sends once |
+| `POST /v1/surprise`, `/v1/clear` | something fun, or an empty board for half an hour |
+| `POST /v1/look` | `source`: what this one has now, for a minute, also if it is switched off |
+| `POST /v1/show`, `/v1/remove` | `card`: what waits goes up now, or goes away |
+| `POST /v1/earlier` | `card`, and `over`, the one before it on the screen. If somebody else was faster nothing moves |
+| `POST /v1/source`, `/v1/quiet` | the settings of a `source`, or when the board sleeps. `was` is what the person saw and `is` what it shall be |
+| `POST /v1/shelf/put`, `/v1/shelf/take` | saves something under a `key`, or takes it away. `was` is the thing that the person saw there, or null for a new one |
+
+After each `POST` the answer is the board as it is then. What cannot be done has a reason in `why_not` that one can show to a person.
+409 also means that somebody else was faster, so two displays never undo each other.
+
+### Its image
+
+`board/docker/Dockerfile` has the program and Python and nothing else. `.github/workflows/board-image.yml` tries each one without a network and
+without rights (`docker/smoke.sh`), and only `main` publishes it. Publishing starts it nowhere.
 
 ## Look at a day
 

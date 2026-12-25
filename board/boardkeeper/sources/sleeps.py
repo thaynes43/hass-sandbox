@@ -39,6 +39,7 @@ class Sleeps:
         return _face(*found) if found else None
 
     def _nights(self, now: datetime) -> dict[str, tuple[int, str]]:
+        self.house.needs(self.calendar)
         nights = sorted(((event.start.astimezone(now.tzinfo).date() - now.date()).days, event.title)
                         for event in self.house.calendars.get(self.calendar, ()) if self._nice(event.title))  # fmt: skip
         soonest = dict[str, int]()

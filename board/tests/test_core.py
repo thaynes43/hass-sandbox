@@ -11,7 +11,7 @@ import pytest
 from boardkeeper.card import Card, Level, Seen, Setting
 from boardkeeper.core import State, Why, ahead, earlier, remove, show, show_next
 from boardkeeper.flaps import EMPTY, Cells
-from tests.day import MORNING, TICK, ZONE, Day, Told, clock, flaps, message
+from tests.day import MORNING, NIGHT, TICK, ZONE, Day, Told, clock, flaps, message
 
 
 def test_the_clock_has_the_board_when_nobody_wants_it() -> None:
@@ -307,10 +307,10 @@ def test_drawing_again_gives_no_more_time() -> None:
 
 
 def test_stay_is_until_the_board_sleeps() -> None:
-    day = Day([clock(), Told("picture", every=60)], sleep=(time(1), time(6, 45)))
+    day = Day([clock(), Told("picture", every=60)], sleep=NIGHT)
     day.send(message("happy birthday", None, hours=48))
-    assert day.run(17 * 60) == "happy birthday"
-    assert day.run(7 * 60) != "happy birthday"
+    assert day.run(17 * 60 + 20) == "happy birthday"
+    assert day.run(6 * 60 + 40) != "happy birthday"
     assert "happy birthday" not in [key for _, key, _ in day.went_up[1:]]
 
 
@@ -457,59 +457,59 @@ def test_the_answer_never_comes_without_the_question() -> None:
 
 def test_a_night_uses_nothing_up_and_asks_nobody() -> None:
     picture = Told("picture", minutes=30, every=45)
-    day = Day([clock(), picture], sleep=(time(1), time(6, 45)))
-    day.run(18 * 60)
+    day = Day([clock(), picture], sleep=NIGHT)
+    day.run(17.5 * 60)
     assert not day.state.awake and day.why == Why.ASLEEP
     asked, ups = picture.asked, len(day.went_up)
-    day.run(5 * 60)
+    day.run(5 * 60 + 20)
     assert (picture.asked, len(day.went_up)) == (asked, ups)
-    assert day.run(50) == "clock"
-    assert day.run(10) == "picture 31"  # the one of that moment
+    assert day.run(15) == "clock"
+    assert day.run(10) == "picture 30"  # the one of that moment
 
 
 def test_a_message_of_the_night_has_its_whole_time_in_the_morning() -> None:
-    day = Day([clock()], sleep=(time(1), time(6, 45)))
-    day.run(19 * 60)
+    day = Day([clock()], sleep=NIGHT)
+    day.run(18 * 60)
     day.send(message("good morning", 30, hours=48))
-    day.run(4 * 60 + 45)
+    day.run(5 * 60)
     assert day.run(29) == "good morning" and day.why == Why.SENT
     assert day.run(2) == "clock"
 
 
 def test_a_message_that_hung_when_the_night_began_goes_on_with_its_rest() -> None:
-    day = Day([clock()], sleep=(time(1), time(6, 45)))
-    day.run(17 * 60 + 50)
+    day = Day([clock()], sleep=NIGHT)
+    day.run(17 * 60 + 20)
     day.send(message("good night", 30, hours=48))
-    day.run(10 + 5 * 60 + 45)
+    day.run(10 + 5.5 * 60)
     assert day.run(19) == "good night"
     assert day.run(2) == "clock"
 
 
 def test_what_a_person_sent_and_was_interrupted_is_not_lost_in_the_night() -> None:
-    day = Day([clock()], sleep=(time(1), time(6, 45)))
-    day.run(17 * 60 + 40)
+    day = Day([clock()], sleep=NIGHT)
+    day.run(17 * 60 + 10)
     day.send(message("first", 30, hours=48))
     day.run(10)
     day.send(message("second", 30, hours=48))
-    day.run(10 + 5 * 60 + 45 + 60)
-    assert [(round(minute) - 1425, key) for minute, key, _ in day.went_up[1:]] == [(-365, "first"), (-355, "second"), (20, "first"), (40, "clock")]
+    day.run(10 + 5.5 * 60 + 60)
+    assert [(round(minute) - 1380, key) for minute, key, _ in day.went_up[1:]] == [(-350, "first"), (-340, "second"), (20, "first"), (40, "clock")]
 
 
 def test_what_was_to_stay_for_the_day_is_gone_in_the_morning_even_if_it_was_interrupted() -> None:
-    day = Day([clock()], sleep=(time(1), time(6, 45)))
-    day.run(17 * 60 + 40)
+    day = Day([clock()], sleep=NIGHT)
+    day.run(17 * 60 + 10)
     day.send(message("all day", None, hours=48))
     day.run(10)
     day.send(message("good night", 30, hours=48))
-    day.run(10 + 5 * 60 + 45 + 60)
+    day.run(10 + 5.5 * 60 + 60)
     assert [key for _, key, _ in day.went_up[1:]] == ["all day", "good night", "clock"]
 
 
 def test_what_a_source_had_on_the_board_ends_with_the_day() -> None:
-    day = Day([clock(), Told("evening", Level.ITS_TIME, 120, between=(17.5 * 60, 30 * 60))], sleep=(time(1), time(6, 45)))
-    assert day.run(18 * 60 - 1) == "evening"
+    day = Day([clock(), Told("evening", Level.ITS_TIME, 120, between=(17 * 60, 30 * 60))], sleep=NIGHT)
+    assert day.run(17.5 * 60 - 1) == "evening"
     assert day.run(2) is None
-    assert day.run(6 * 60) == "clock"
+    assert day.run(5.5 * 60) == "clock"
 
 
 def test_what_waits_in_line_at_night_was_never_seen_and_still_waits_in_the_morning() -> None:
@@ -542,18 +542,18 @@ def test_what_the_night_ended_does_not_come_first_in_the_morning() -> None:
 
 
 def test_what_the_night_interrupted_is_chosen_anew() -> None:
-    day = Day([clock(), Told("evening", Level.ITS_TIME, 120, between=(17.5 * 60, 30 * 60))], sleep=(time(1), time(6, 45)))
-    day.run(17 * 60 + 55)
+    day = Day([clock(), Told("evening", Level.ITS_TIME, 120, between=(17 * 60, 30 * 60))], sleep=NIGHT)
+    day.run(17 * 60 + 25)
     day.send(message("good night", 10, hours=48))
     day.run(10)
     assert [held.card.key for held in day.state.interrupted] == []
 
 
 def test_show_now_at_night_does_not_turn_up_in_the_morning() -> None:
-    day = Day([clock()], sleep=(time(1), time(6, 45)))
-    day.run(19 * 60)
+    day = Day([clock()], sleep=NIGHT)
+    day.run(18 * 60)
     day.state = show(day.state, message("joke", hours=48))
-    assert day.run(4 * 60 + 45) == "clock"
+    assert day.run(5 * 60) == "clock"
 
 
 # Taking turns (35, 38) and calm
@@ -749,11 +749,11 @@ def test_a_rest_is_as_long_when_the_clocks_change() -> None:
 
 
 def test_a_program_that_stood_still_uses_nothing_up() -> None:
-    day = Day([clock()], sleep=(time(1), time(6, 45)))
-    day.run(17 * 60 + 48)
+    day = Day([clock()], sleep=NIGHT)
+    day.run(17 * 60 + 18)
     day.send(message("good night", 30, hours=48))
     day.run(2)
-    day.look(day.now + timedelta(hours=6))
+    day.look(day.now + timedelta(hours=5, minutes=45))
     assert day.shown == "good night" and day.run(25) == "good night"
     assert day.run(3) == "clock"
 

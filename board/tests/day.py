@@ -14,6 +14,8 @@ from boardkeeper.flaps import COLUMNS, ROWS, Cells
 ZONE = ZoneInfo("America/New_York")
 MORNING = datetime(2026, 1, 5, 7, 0, tzinfo=ZONE)
 TICK = timedelta(seconds=15)
+#: When the board sleeps in a test: 17.5 hours after the morning, for 5.5 hours. So it is awake at midnight, when the date changes.
+NIGHT = time(0, 30), time(6)
 
 
 def flaps(code: int) -> Cells:

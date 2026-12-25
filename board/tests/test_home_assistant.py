@@ -103,6 +103,27 @@ def test_it_reads_what_the_day_will_bring_the_days_of_the_school_and_the_menus_o
     assert reader(server).read(house, MORNING) == [] and len(house.school) == 3 and len(house.menus) == 2
 
 
+def test_what_starts_with_the_house_is_there_before_it_knows_anything(server: House_) -> None:
+    """After a power cut: an entity that is there and says nothing was not read yet."""
+    house, good, ask = House(unread=reader(server).reads()), dict(server.answers), reader(server)
+    assert house.unread == {"weather", "school", "menus", "family"}
+    away = {"state": "unavailable", "attributes": {"restored": True, "friendly_name": "A name"}}
+    server.answers = {"/api/states": away, "/api/calendars": []}
+    assert ask.read(house, MORNING) == [] and house.unread == {"weather", "school", "menus"}
+    server.answers = {**good, "/api/states/sensor.menus": {"state": "ok", "attributes": {"schools": None}}}
+    assert ask.read(house, MORNING) == [] and house.unread == {"menus"}
+    server.answers = good
+    assert ask.read(house, MORNING) == [] and house.unread == set() and house.school and house.menus
+
+
+def test_a_school_with_no_days_and_a_kitchen_with_no_menus_were_read(server: House_) -> None:
+    """That is the summer, and no fault."""
+    server.answers["/api/states/sensor.menus"] = {"state": "ok", "attributes": {"schools": []}}
+    server.answers["/api/states/sensor.school"] = {"state": "ok", "attributes": {"dates": {}, "closures": {}}}
+    house = House(unread=reader(server).reads())
+    assert reader(server).read(house, MORNING) == [] and house.unread == set() and house.school == {} == house.menus
+
+
 def test_a_day_that_is_open_and_closed_at_once_is_neither(server: House_) -> None:
     house = House()
     server.answers["/api/states/sensor.school"] = {"attributes": {"dates": {"2026-01-05": 1, "2026-01-06": 2}, "closures": {"2026-01-06": "No School"}}}

@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import random
-from datetime import time, timedelta
+from datetime import timedelta
 
 import pytest
 
 from boardkeeper.card import Level, Setting
 from boardkeeper.core import CALM, REMINDER_MINUTES, WORTH_IT, Why, remove, show, show_next
-from tests.day import TICK, Day, Told, clock, message
+from tests.day import NIGHT, TICK, Day, Told, clock, message
 
 
 @pytest.mark.parametrize("seed", range(24))
@@ -21,7 +21,7 @@ def test_a_random_day(seed: int) -> None:
         start = dice.randint(0, 1000)
         sources.append(Told(f"s{number}", level, dice.choice([5, 20, 60]), (start, start + dice.randint(5, 600)), dice.choice([None, 30, 90])))
     settings = {source.key: Setting(rest=timedelta(minutes=dice.choice([0, 30, 120]))) for source in sources}
-    day = Day(sources, settings, sleep=(time(1), time(6, 45)))
+    day = Day(sources, settings, sleep=NIGHT)
     hung: dict[str, timedelta] = {}
     gone: set[str] = set()
     quiet = timedelta(0)

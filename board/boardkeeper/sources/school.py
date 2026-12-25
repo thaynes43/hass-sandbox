@@ -65,11 +65,13 @@ class School:
 
     def _open(self, day: date) -> bool | None:
         """None if nobody knows it for certain."""
+        self.house.needs("school", self.calendar)  # without weather and menus the card says less, and that is still true
         told = self.house.school.get(day)
         if told is None or self._doubt(day):
             return None
         if told.is_open:
             return True
+        self.house.needs("menus")
         # A kitchen that cooks, or one that has not said anything yet, and it is not certain that there is no school.
         cooks = any(not _says(_CLOSED, choice.split(",")[0]) for menu in self._menus(day) for choice in menu.choices)
         return None if cooks or not self.house.menus.keys() >= {*self.lunch.values()} else False

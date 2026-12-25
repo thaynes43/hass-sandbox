@@ -1,0 +1,286 @@
+"""All of it together: a small server on this machine that answers as Home Assistant does, and the program as it runs."""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import subprocess
+import sys
+from collections.abc import Callable, Iterator, Mapping
+from datetime import datetime, timedelta
+from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from threading import Event, Thread
+from time import monotonic, sleep
+from typing import Any
+
+import pytest
+
+from boardkeeper import service
+from boardkeeper.card import Setting
+from boardkeeper.house import House
+from boardkeeper.keeper import OWN
+from boardkeeper.old_board import OLD
+from boardkeeper.plan import read
+from boardkeeper.service import Service
+from tests.day import MORNING, ZONE, flaps
+from tests.test_home_assistant import FORECAST, STATE
+from tests.test_old_board import saved, shows
+from tests.test_store import until
+
+TOKEN, HOME_TOKEN = "a-made-up-token-for-tests", "another-made-up-token"
+PLAN = """
+zone = "America/New_York"
+[home_assistant]
+address = "{address}"
+weather = "weather.home"
+old = "sensor.old"
+old_library = "sensor.library"
+[calendars.family]
+entity = "calendar.family"
+name = "Family"
+gives = ["agenda", "reminder"]
+"""
+
+
+class Fake(HTTPServer):
+    asked: list[tuple[str, str]]
+    answers: dict[str, Any]
+
+    @property
+    def address(self) -> str:
+        return f"http://127.0.0.1:{self.server_port}"
+
+
+@pytest.fixture
+def home() -> Iterator[Fake]:
+    class Answer(BaseHTTPRequestHandler):
+        server: Fake
+
+        def do_GET(self) -> None:
+            self.rfile.read(int(self.headers["Content-Length"] or 0))
+            self.server.asked.append((self.command, self.path.split("?")[0]))
+            found = next((answer for path, answer in self.server.answers.items() if self.path.startswith(path)), None)
+            known = found is not None and self.headers["Authorization"] == f"Bearer {HOME_TOKEN}"
+            self.send_response(200 if known else 401)
+            self.end_headers()
+            self.wfile.write(json.dumps(found if known else {}).encode())
+
+        do_POST = do_GET
+
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+    server = Fake(("127.0.0.1", 0), Answer)
+    server.asked = []
+    server.answers = {
+        "/api/states/weather.home": STATE, "/api/services/weather/get_forecasts": FORECAST, "/api/calendars/calendar.family": [],
+        "/api/states/sensor.old": {"attributes": shows("a")}, "/api/states/sensor.library": {"attributes": saved("kind")}}
+    Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+def made(home: Fake, tmp_path: Path, clock: Callable[[], datetime] = lambda: MORNING) -> Service:
+    return Service(read(PLAN.format(address=home.address)), str(tmp_path / "board.db"), HOME_TOKEN, clock)
+
+
+def failed(program: Service) -> dict[str, str]:
+    """Who gave no answer. What the sources say about a house that nobody has read is only what follows from it."""
+    return {who: what for who, what in program.keeper.broken().items() if what != "Unread"}
+
+
+def test_what_gives_no_answer_is_a_fault_until_it_does(home: Fake, tmp_path: Path) -> None:
+    program, calendar = made(home, tmp_path), home.answers.pop("/api/calendars/calendar.family")
+    program.read_house()
+    assert program.keeper.broken() == {"read family": "HTTPError"} and program.house.weather
+    home.answers["/api/calendars/calendar.family"] = calendar
+    program.read_house()
+    assert program.keeper.broken() == {}
+
+
+def test_one_that_fails_stops_no_other(home: Fake, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("STEP", "HOUSE", "OLD", "LIBRARY"):
+        monkeypatch.setattr(service, name, 0.01)
+    home.answers["/api/states/sensor.old"] = {"attributes": {}}
+    program = made(home, tmp_path)
+    monkeypatch.setattr(program.reader, "read", lambda house, now: 1 / 0)
+    running = Thread(target=program.run, args=(TOKEN, 0), daemon=True)
+    running.start()
+    until(lambda: {who: what.split()[0] for who, what in failed(program).items()} == {"house": "ZeroDivisionError", "old": "KeyError"})
+    until(lambda: len(program.store.shelf()) == 1)
+    assert program.keeper.state.shown and program.alive()
+    program.stop.set()
+    running.join(5)
+    assert not running.is_alive()
+
+
+def test_it_is_not_alive_if_nobody_keeps_the_board(home: Fake, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    program, now = made(home, tmp_path), monotonic()
+    monkeypatch.setattr(service, "monotonic", lambda: now + service.STUCK + 1)
+    assert not program.alive()
+    program.step()
+    assert program.alive()
+
+
+def test_after_a_start_it_knows_the_house_before_it_judges_what_hung_there(home: Fake, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Else a card of the calendar would be over at each start, only because nobody has read the calendar yet."""
+    soon = MORNING + timedelta(minutes=20)
+    home.answers["/api/calendars/calendar.family"] = [
+        {"summary": "Chess club", "start": {"dateTime": soon.isoformat()}, "end": {"dateTime": (soon + timedelta(hours=1)).isoformat()}}]
+    monkeypatch.setattr(service, "STEP", 0.01)
+    for _ in range(2):
+        program = made(home, tmp_path)
+        running = Thread(target=program.run, args=(TOKEN, 0), daemon=True)
+        running.start()
+        steps = program.keeper.state
+        until(lambda before=steps, keeper=program.keeper: keeper.state is not before)  # type: ignore[misc]
+        program.stop.set()
+        running.join(5)
+    hung = made(home, tmp_path).store.hung(OWN, MORNING - timedelta(days=1), MORNING + timedelta(days=1))
+    assert [one.source for one in hung] == ["reminder family"]
+
+
+CHESS = {"summary": "Chess club", "start": {"dateTime": (MORNING + timedelta(minutes=20)).isoformat()}, "end": {"dateTime": (MORNING + timedelta(hours=1)).isoformat()}}
+
+
+@pytest.fixture
+def chess(home: Fake, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[], Service]:
+    """The board after a new start in the middle of a reminder. *home* is the house."""
+    for name in ("STEP", "SOON"):
+        monkeypatch.setattr(service, name, 0.02)
+    home.answers["/api/calendars/calendar.family"] = [CHESS]
+    program = made(home, tmp_path)
+    program.read_house()
+    program.step()
+    assert program.keeper.state.shown and program.keeper.state.shown.card.title == "Chess club"
+    program.keeper.save()
+    program.store.close()
+    return lambda: made(home, tmp_path)
+
+
+def title(program: Service) -> str:
+    return program.keeper.state.shown.card.title if program.keeper.state.shown else ""
+
+
+def test_after_a_power_cut_the_house_is_asked_again_soon_and_nothing_is_lost(home: Fake, chess: Callable[[], Service]) -> None:
+    """Both start together, and the house needs longer."""
+    answers, home.answers = home.answers, {}
+    program = chess()
+    running = Thread(target=program.run, args=(TOKEN, 0), daemon=True)
+    running.start()
+    until(lambda: title(program) == "Clock")
+    assert [held.card.title for held in program.keeper.state.interrupted] == ["Chess club"] and program.keeper.broken()["source reminder family"] == "Unread"
+    home.answers = answers
+    until(lambda: title(program) == "Chess club")
+    until(lambda: program.keeper.broken() == {} and program.store.shelf())  # the saved messages too, and not only after an hour
+    assert service.HOUSE == 300 and service.LIBRARY == 3600
+    asked = len(home.asked)
+    sleep(0.3)
+    assert len(home.asked) == asked  # now it has time
+    program.stop.set()
+    running.join(5)
+
+
+def test_what_never_answers_is_not_asked_so_often_for_ever(home: Fake, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(service, "SOON", 0.02)
+    monkeypatch.setattr(service, "EARLY", 0.2)
+    del home.answers["/api/calendars/calendar.family"]
+    program = made(home, tmp_path)
+    running = Thread(target=program.run, args=(TOKEN, 0), daemon=True)
+    running.start()
+    sleep(0.5)
+    asked = home.asked.count(("GET", "/api/calendars/calendar.family"))
+    sleep(0.2)
+    assert 2 < asked == home.asked.count(("GET", "/api/calendars/calendar.family"))
+    program.stop.set()
+    running.join(5)
+
+
+@pytest.mark.parametrize("act", [
+    lambda keeper: keeper.message(flaps(1), "A tap", 1), lambda keeper: keeper.set_quiet(None, None), lambda keeper: keeper.change("clock", Setting(), Setting(minutes=5))])
+def test_a_tap_before_the_house_is_known_takes_nothing_from_the_board(home: Fake, chess: Callable[[], Service], act: Callable[[Any], None]) -> None:
+    program = chess()
+    act(program.keeper)
+    assert "Chess club" in [held.card.title for held in program.keeper.state.interrupted] and title(program) in ("A tap", "Clock")
+    program.read_house()
+    program.keeper.clock = lambda: MORNING + timedelta(minutes=1)
+    program.step()
+    assert title(program) == "Chess club"
+
+
+def test_a_house_that_gives_no_answer_at_all_does_not_hold_up_the_board(home: Fake, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("FIRST", "SLOW", "STEP"):
+        monkeypatch.setattr(service, name, 0.2)
+    program, answer = made(home, tmp_path, lambda: datetime.now(ZONE)), Event()
+
+    def silent(house: House, now: datetime) -> list[str]:
+        answer.wait(30)
+        return []
+
+    monkeypatch.setattr(program.reader, "read", silent)
+    running = Thread(target=program.run, args=(TOKEN, 0), daemon=True)
+    running.start()
+    until(lambda: program.keeper.state.shown)
+    until(lambda: failed(program) == {"house": "no answer for a while"})
+    at = program.keeper.state.at
+    until(lambda: program.keeper.state.at > at)
+    program.stop.set()
+    running.join(5)
+    assert not running.is_alive() and not answer.is_set()
+    answer.set()
+    kept = made(home, tmp_path).store.state()
+    assert kept and kept.at == program.keeper.state.at  # what is not saved at each step is saved at the end
+
+
+def test_the_program_itself(home: Fake, tmp_path: Path) -> None:
+    (tmp_path / "plan.toml").write_text(PLAN.format(address=home.address))
+    with HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as free:
+        port = free.server_port
+    about: Mapping[str, str] = {
+        "BOARD_PLAN": str(tmp_path / "plan.toml"), "BOARD_FILE": str(tmp_path / "board.db"), "BOARD_PORT": str(port), "BOARD_TOKEN": TOKEN,
+        "HA_TOKEN": HOME_TOKEN, "PATH": os.environ["PATH"]}
+
+    def ask(path: str) -> Any:
+        try:
+            line = HTTPConnection("127.0.0.1", port, timeout=5)
+            line.request("GET", path, headers={"Authorization": f"Bearer {TOKEN}"})
+            return json.loads(line.getresponse().read())
+        except OSError:
+            return None
+
+    folder = Path(__file__).resolve().parents[1]
+    with subprocess.Popen([sys.executable, "-m", "boardkeeper"], cwd=folder, env=about, stderr=subprocess.PIPE, text=True) as program:
+        try:
+            until(lambda: (ask("/v1/board") or {}).get("shown"))
+            until(lambda: ask("/v1/shelf")["things"])
+            day = datetime.now().astimezone().date()
+            until(lambda: any(ask(f"/v1/history?who=old&day={day + timedelta(days=more)}")["hung"] for more in (-1, 0)))
+            assert ask("/healthz") == {"alive": True} and ask("/v1/board")["faults"] == {}
+        finally:
+            program.send_signal(signal.SIGTERM)
+            said = program.communicate(timeout=20)[1]
+    assert program.returncode == 0 and "The board is kept" in said and TOKEN not in said and HOME_TOKEN not in said
+    assert {way for way, path in home.asked if path != "/api/services/weather/get_forecasts"} == {"GET"}
+    store = made(home, tmp_path).store
+    assert store.state() is not None and store.last(OWN) and (old := store.last(OLD)) and old.cells == flaps(1)
+
+
+@pytest.mark.parametrize("missing", ["BOARD_TOKEN", "HA_TOKEN", "BOARD_PLAN", "BOARD_FILE"])
+def test_without_what_it_needs_it_does_not_start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, missing: str) -> None:
+    from boardkeeper.__main__ import main
+
+    (tmp_path / "plan.toml").write_text(PLAN)
+    for name, value in {"BOARD_TOKEN": TOKEN, "HA_TOKEN": HOME_TOKEN, "BOARD_PLAN": str(tmp_path / "plan.toml"), "BOARD_FILE": str(tmp_path / "board.db")}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv(missing)
+    with pytest.raises(KeyError, match=missing):
+        main()
+    monkeypatch.setenv("BOARD_TOKEN", "short")
+    monkeypatch.setenv("HA_TOKEN", HOME_TOKEN)
+    with pytest.raises(SystemExit, match="too short"):
+        main()
+    assert not (tmp_path / "board.db").exists()

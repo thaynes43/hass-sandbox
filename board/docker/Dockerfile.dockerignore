@@ -1,0 +1,4 @@
+# Only the program goes in.
+*
+!boardkeeper
+**/__pycache__
