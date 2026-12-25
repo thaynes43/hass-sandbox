@@ -58,6 +58,7 @@ class Api:
             "/v1/remove": lambda told: keeper.remove(_word(told, "card")),
             "/v1/earlier": lambda told: keeper.earlier(_word(told, "card"), _word(told, "over")),
             "/v1/quiet": lambda told: keeper.set_quiet(_hours(told, "was"), _hours(told, "is")),
+            "/v1/no_school": lambda told: keeper.no_school(_yes_or_no(told, "is")),
             "/v1/source": lambda told: keeper.change(_word(told, "source"), _setting(told, "was"), _setting(told, "is")),
             "/v1/shelf/put": self.put, "/v1/shelf/take": lambda told: keeper.store.take(_ours(told)),
             "/v1/ai/make": lambda told: {"number": desk.ask(_kind(told), _word(told, "wish"))}, "/v1/ai/stop": lambda told: desk.stop(_word(told, "number")),
@@ -85,7 +86,7 @@ class Api:
             return {"at": _iso(one.at), "awake": one.awake, "back": one.back, **(card(one.card) if one.card else {"card": "", "title": ""})}
 
         return {
-            "now": _iso(now), "awake": state.awake, "quiet": told_hours(keeper.quiet), "why": str(state.why), "cells": state.cells,
+            "now": _iso(now), "awake": state.awake, "quiet": told_hours(keeper.quiet), "no_school": keeper.no_school_today(), "why": str(state.why), "cells": state.cells,
             "shown": {**card(shown.card), "since": _iso(now - shown.this_time), "until": _iso(coming[0].at if coming else None)} if shown else None,
             "interrupted": [waits(held) for held in sorted(state.interrupted, key=lambda held: held.card.level)[::-1]],
             "line": [waits(held) for held in state.line], "next": [comes(one) for one in coming], "faults": keeper.broken(),
@@ -257,6 +258,12 @@ def _word(told: Mapping[str, Any], name: str) -> str:
     if not isinstance(word, str) or not word.strip() or len(word) > 1000:
         raise _Wrong(name)
     return word
+
+
+def _yes_or_no(told: _Told, name: str) -> bool:
+    if type(told[name]) is not bool:
+        raise _Wrong(name)
+    return bool(told[name])
 
 
 def _ours(told: _Told) -> str:
