@@ -7,8 +7,9 @@ from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from boardkeeper.card import COLUMNS, ROWS, Card, Cells, Level, Setting
+from boardkeeper.card import Card, Level, Setting
 from boardkeeper.core import Board, State, send, step
+from boardkeeper.flaps import COLUMNS, ROWS, Cells
 
 ZONE = ZoneInfo("America/New_York")
 MORNING = datetime(2026, 1, 5, 7, 0, tzinfo=ZONE)

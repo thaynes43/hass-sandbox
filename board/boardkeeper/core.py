@@ -11,7 +11,8 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
-from boardkeeper.card import EMPTY, Card, Cells, Level, Setting, Source
+from boardkeeper.card import Card, Level, Setting, Source
+from boardkeeper.flaps import EMPTY, Cells
 
 #: The most that one step counts. If it was longer the program stood still, and nobody knows what hung there.
 LONGEST = timedelta(minutes=1)
@@ -122,7 +123,10 @@ def step(state: State, now: datetime, board: Board, sources: Sequence[Source], s
 def ahead(
     state: State, until: datetime, awake: Callable[[datetime], bool], sources: Sequence[Source], settings: Mapping[str, Setting]
 ) -> Iterator[State]:
-    """The same calculation, run forward in minutes. It gives each state in which another card goes up."""
+    """The same calculation, run forward in minutes. It gives each state in which another card goes up.
+
+    *until* is a time of the house, as *now* is in a step.
+    """
     while state.at < until:
         before = state
         now = (state.at + timedelta(minutes=1)).astimezone(until.tzinfo)
@@ -160,10 +164,10 @@ def show(state: State, card: Card, minutes: float = 1) -> State:
 
 
 def show_next(state: State, key: str) -> State:
-    """What waits or was interrupted goes up now and keeps the rest of its time. It counts as sent by a person, too."""
+    """What waits or was interrupted goes up now and keeps the rest of its time. It counts as sent by a person, if not more."""
     for held in (*state.interrupted, *state.line):
         if held.card.key == key:
-            return _up(_without(state, key), replace(held, card=replace(held.card, level=Level.PERSON)), Why.CALLED)
+            return _up(_without(state, key), replace(held, card=replace(held.card, level=max(held.card.level, Level.PERSON))), Why.CALLED)
     return state
 
 
@@ -224,11 +228,15 @@ def _night(state: State) -> State:
 
 
 def _fresh(state: State, now: datetime, by_key: Mapping[str, Source], settings: Mapping[str, Setting]) -> State:
-    """Nothing hangs or waits that is not true any more, or whose source is gone or was switched off."""
+    """Nothing hangs or waits that is not true any more, or whose source is gone or was switched off.
+
+    One can look at a card of a source that is switched off.
+    """
 
     def stays(held: Held) -> bool:
-        wanted = held.card.source in by_key and settings.get(held.card.source, Setting()).on
-        return held.card.fresh_until > state.at and (wanted or held.card.level is Level.PERSON)
+        there = held.card.source in by_key or held.card.level is Level.PERSON
+        on = SHOWN in held.card.key or settings.get(held.card.source, Setting()).on
+        return there and on and held.card.fresh_until > state.at
 
     if state.shown is not None and not stays(state.shown):
         state = _finish(state)

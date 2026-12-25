@@ -42,7 +42,7 @@ a reminder gets past it.
   not its turn.
 - A source that fails stops nobody. A card that cannot be drawn goes, because nobody knows whether it is still true, and
   comes back when it can.
-- A source that is gone or switched off takes its cards along.
+- A source that is gone or switched off takes its cards along. One can still look at a card of a source that is switched off.
 - The same key is the same thing. It has its time once, and a double tap sends once.
 
 ## Write a source
@@ -54,12 +54,18 @@ A source is one class with `key`, `name` and two methods (`boardkeeper/card.py`)
 
 A `fresh_until` stays the same for the same `key`. A card that names a time of day must be drawn anew in `draw`.
 
+## Look at a day
+
+`uv run --locked python -m preview day.html` plays a made-up day of a made-up family and writes it as one page: the board at
+every moment, why it shows that, what comes back and what comes next, and below it everything that went up, with its time. Open it
+in any browser. The same command gives the same page.
+
 ## Work on it
 
 ```bash
 cd board
 uv sync --locked
-uv run --locked ruff check . && uv run --locked mypy boardkeeper tests && uv run --locked pytest
+uv run --locked ruff check . && uv run --locked mypy boardkeeper preview tests && uv run --locked pytest
 ```
 
 This repository is public. No names, no calendar entries and no pictures of a real board belong in here, in tests either.

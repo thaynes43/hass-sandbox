@@ -2,27 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from enum import IntEnum
 from typing import Protocol
 
-ROWS, COLUMNS = 6, 22
-
-Cells = tuple[tuple[int, ...], ...]
-
-EMPTY: Cells = ((0,) * COLUMNS,) * ROWS
-
-
-def cells(rows: Sequence[Sequence[int]]) -> Cells:
-    """Six rows of 22 flaps, or an error."""
-    made = tuple(tuple(row) for row in rows)
-    if len(made) != ROWS or any(len(row) != COLUMNS for row in made):
-        raise ValueError("the board has 6 rows of 22 flaps")
-    if any(not 0 <= flap <= 71 for row in made for flap in row):
-        raise ValueError("there is no such flap")
-    return made
+from boardkeeper.flaps import Cells, cells
 
 
 class Level(IntEnum):

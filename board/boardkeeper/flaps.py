@@ -1,0 +1,78 @@
+"""The board itself: 6 rows of 22 flaps, and how words and pictures get on it."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+ROWS, COLUMNS = 6, 22
+
+Cells = tuple[tuple[int, ...], ...]
+
+EMPTY: Cells = ((0,) * COLUMNS,) * ROWS
+
+#: What a flap can show. The gaps are flaps that do not exist.
+SIGNS = {
+    " ": 0,
+    **{letter: number for number, letter in enumerate("ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890!@#$()", 1)},
+    "-": 44, "+": 46, "&": 47, "=": 48, ";": 49, ":": 50, "'": 52, '"': 53, "%": 54, ",": 55, ".": 56, "/": 59, "?": 60, "°": 62,
+}  # fmt: skip
+#: Colours, as they are written in a picture: red, orange, yellow, green, blue, violet, white, black.
+COLOURS = {letter: number for number, letter in enumerate("roygbvwk", 63)}
+_THERE = {*SIGNS.values(), *COLOURS.values()}
+
+
+class DoesNotFit(ValueError):
+    """The words are too many for the board. Nothing is cut off in silence."""
+
+
+def cells(rows: Sequence[Sequence[int]]) -> Cells:
+    """Six rows of 22 flaps, or an error."""
+    made = tuple(tuple(row) for row in rows)
+    if len(made) != ROWS or any(len(row) != COLUMNS for row in made):
+        raise ValueError("the board has 6 rows of 22 flaps")
+    if missing := {flap for row in made for flap in row} - _THERE:
+        raise ValueError(f"there is no such flap: {sorted(missing)}")
+    return made
+
+
+def picture(rows: Sequence[str]) -> Cells:
+    """A picture or a table: small letters are colours, all else is written as it is, a dot is empty."""
+    return cells([[COLOURS[sign] if sign in COLOURS else 0 if sign == "." else SIGNS[sign] for sign in row] for row in rows])
+
+
+def words(text: str, frame: str = "") -> Cells:
+    """Words in the middle of the board, in lines of about the same length. *frame* is a colour for the edge.
+
+    A new line in the text is a new line on the board. A sign without a flap is an error and is not left out.
+    """
+    edge = 1 if frame else 0
+    rows, columns = ROWS - 2 * edge, COLUMNS - 2 * edge
+    text = text.upper().replace("’", "'").replace("“", '"').replace("”", '"').replace("–", "-").replace("—", "-")
+    if missing := {sign for sign in text if sign != "\n"} - SIGNS.keys():
+        raise ValueError(f"there is no flap for {''.join(sorted(missing))}")
+    lines = wrap(text, columns)
+    if len(lines) > rows:
+        raise DoesNotFit(text)
+    above = edge + (rows - len(lines)) // 2
+    grid = [[COLOURS[frame] if frame and (row in (0, ROWS - 1) or column in (0, COLUMNS - 1)) else 0 for column in range(COLUMNS)] for row in range(ROWS)]
+    for row, line in enumerate(lines, above):
+        left = edge + (columns - len(line)) // 2
+        grid[row][left : left + len(line)] = [SIGNS[sign] for sign in line]
+    return cells(grid)
+
+
+def wrap(text: str, columns: int = COLUMNS) -> list[str]:
+    """As few lines as possible, broken between words, and those of about the same length."""
+    return [line for part in text.split("\n") for line in _even(part.split(), columns)]
+
+
+def _even(words: list[str], columns: int) -> tuple[str, ...]:
+    #: For the words from each place on: how many lines, how uneven they are, and the lines.
+    best: list[tuple[int, int, tuple[str, ...]]] = [(0, 0, ())]
+    for first in reversed(range(len(words))):
+        starts = [(" ".join(words[first:end]), best[end - len(words) - 1]) for end in range(first + 1, len(words) + 1)]
+        fitting = [(1 + count, len(line) ** 2 + uneven, (line, *lines)) for line, (count, uneven, lines) in starts if len(line) <= columns]
+        if not fitting:
+            raise DoesNotFit(words[first])
+        best.insert(0, min(fitting))
+    return best[0][2] or ("",)
