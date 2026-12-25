@@ -216,6 +216,23 @@ test('a view does not wait long for a command, nor for one of an earlier view', 
   assert.equal(asked().length, 3, 'without a command it waits for nothing')
 })
 
+test('a command that never ends holds back one change of view, and none after it or on the next link', () => {
+  const { net, session, asked } = giving()
+  session.setView('rooms/kitchen')
+  mock.timers.tick(LEAVE_MS)
+  net.last.push(snapshot('r2', 'rooms/kitchen', 2))
+  session.setView('rooms/living-room')
+  assert.deepEqual(asked().map(({ viewId }) => viewId), ['rooms/kitchen', 'rooms/living-room'])
+
+  const broken = giving()
+  broken.net.last.handlers.onClose()
+  mock.timers.tick(1000)
+  broken.net.last.open()
+  broken.net.last.push(snapshot('r2', 'home', 1))
+  broken.session.setView('rooms/kitchen')
+  assert.deepEqual(broken.asked().map(({ viewId }) => viewId), ['rooms/kitchen'])
+})
+
 test('of the views asked for while a command ends only the last is requested, also when that is the first again', async () => {
   for (const last of ['rooms', 'home']) {
     const { net, session, asked, end, state } = giving()

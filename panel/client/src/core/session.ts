@@ -392,6 +392,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
   #requestView(): void {
     this.onAuthorityInvalidated?.()
     this.#leaveTimer = cancel(this.#leaveTimer)
+    this.#given.clear() // the gateway leaves their view now
     const requestId = this.newRequestId()
     this.#latestRequestId = requestId
     this.#awaitingSnapshot = true
@@ -415,6 +416,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
     }
     this.#attempting = false
     this.#open = false
+    this.#given.clear()
     const socket = this.#socket
     this.#socket = null
     closeQuietly(socket)

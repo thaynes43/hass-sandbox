@@ -616,6 +616,13 @@ def test_giving_back_sends_one_toggle_and_says_when_it_changed_nothing() -> None
     assert ctx.commands == ["toggle_pause", "next", "dismiss_if_current", "toggle_pause"] and ctx.paused is True
 
 
+def test_a_pause_that_shows_too_late_to_be_given_back_is_told() -> None:
+    ctx = Publisher("a", "b")
+    with pytest.raises(ValueError, match="unconfirmed"):
+        asyncio.run(na._give_back(ctx, hold=na.Hold(asked=True)))
+    assert ctx.commands == []
+
+
 def test_giving_back_tries_again_only_what_never_left() -> None:
     ctx = Publisher("a", "b", "c")
 

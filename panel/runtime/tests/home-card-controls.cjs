@@ -1614,6 +1614,13 @@ async function leaving(wall, send, room) {
       await single(id('calendar-submit'))
       await back(wall)
     }],
+    // The same key as "notice clear", from the sheet. The gateway holds the notice first and then clears it.
+    'notice clear': [['clear', 1500], async () => {
+      await id('group-notifications').tap()
+      await single(id('notice-dismiss'))
+      await single(id('notice-dismiss-confirm'))
+      await back(wall)
+    }],
   }
   await send('week pause')
   await page.locator('[data-testid="timer1-tile-add"]:enabled').waitFor()
@@ -1621,7 +1628,7 @@ async function leaving(wall, send, room) {
   try {
     for (const [expected, [late, press]] of Object.entries(presses)) {
       // A press in a sheet has that sheet closed over it already.
-      for (const [cover, go] of Object.entries(covers).slice(/timer|like|calendar/.test(expected) ? 1 : 0)) {
+      for (const [cover, go] of Object.entries(covers).slice(/timer|like|calendar|^notice clear/.test(expected) ? 1 : 0)) {
         sent = []
         slow = late
         rooms = views()

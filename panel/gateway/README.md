@@ -921,7 +921,9 @@ supplies an entity ID, upstream URL or service name.
   (`RETURNS`), and it sees no view then, so HA is asked for the publisher's state first.
   Without an answer nothing is sent, and a pause that somebody set meanwhile stays:
   its resume time is another one. The next `notice` request is refused as busy until
-  then, for at most 30 seconds. The reply waits for it no longer than 2 seconds.
+  then, for at most 30 seconds. The reply waits for it no longer than 2 seconds. A
+  pause that could not be given back, or that had not shown after about 12 s, stands
+  for its 10 minutes, and the log has `nothing given back`.
 - Verified kitchen timer and alarm pairs carry a numeric `timerSlot` from
   one to three. A complete, unique timer, name and alarm set is required.
   With Home controls enabled, authorized walls in rooms can receive

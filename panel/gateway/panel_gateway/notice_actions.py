@@ -341,7 +341,7 @@ async def _give_back(ctx: CardContext, *, hold: Hold) -> None:
                     except ValueError as error:
                         sent = str(error) != "unavailable"  # that one never left
         await asyncio.sleep(CHECK_SECONDS)
-    if sent:
+    if sent or not hold.seen:  # The pause may also show later than this looks for it.
         raise ValueError("unconfirmed")
 
 
