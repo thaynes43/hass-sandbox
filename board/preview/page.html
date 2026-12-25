@@ -146,7 +146,7 @@
     make(shown, 'b', up.title)
     make(shown, 'p', about(up, ups[n - 1]))
     const stopped = ups[n - 1], returns = stopped && up.back[0]?.[0] === stopped.title && ups.slice(n + 1).find(one => one.key === stopped.key)
-    if (returns) make(shown, 'span', `“${stopped.title}” makes room and comes back at ${clock(returns.at)}`).className = 'stops'
+    if (returns) make(shown, 'span', `“${stopped.title}” makes room and comes back at ${clock(returns.at).replace(' ', '\u00a0')}`).className = 'stops'
   })
   moments.filter(moment => moment.act).forEach(moment => { make(id('marks'), 'b', '▼', `left:${place(moment.at)}`).title = moment.act })
   for (let hour = Math.ceil(day.start / 60); hour * 60 <= day.start + day.minutes; hour += 2) make(id('hours'), 'span', clock(hour * 60 - day.start).replace(':00', ''), `left:${place(hour * 60 - day.start)}`)
