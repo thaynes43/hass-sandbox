@@ -177,6 +177,12 @@ def test_a_birthday_is_shown_on_its_day_and_not_only_before() -> None:
     assert said(Agenda(house, "family", "Family"), MORNING + 24 * HOUR) == []
 
 
+def test_an_hour_in_the_day_is_no_birthday_and_a_birthday_does_not_start_soon() -> None:
+    house = family(event("Chess club", MORNING - HOUR, 3 * HOUR), event("Grandma’s birthday", MIDNIGHT + 24 * HOUR, 24 * HOUR, all_day=True))
+    assert said(Today(house, "family", "Family"), MORNING) == []
+    assert said(Reminder(house, "family", "Family"), MIDNIGHT + 24 * HOUR - HOUR / 4) == []
+
+
 def test_a_calendar_comes_again_only_after_its_rest() -> None:
     """The old program put it up with every new text."""
     agenda = Agenda(family(event("Chess club", MORNING + 11 * HOUR)), "family", "Family")
