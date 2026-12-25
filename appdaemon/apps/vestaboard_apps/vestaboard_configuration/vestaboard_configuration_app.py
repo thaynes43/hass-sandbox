@@ -745,6 +745,8 @@ class VestaboardConfigurationApp(hass.Hass):
             "current_frame": displayed.get("characters") if displayed else None,
             # New with every message, and the same when a live one gets new values.
             "current_frame_id": displayed.get("frame_id") if displayed else None,
+            # "written", "trying" or "asleep". A controller before 1.33.1 does not say.
+            "current_frame_write": ca.get("displayed_write"),
             "current_source": ca.get("displayed_source", "none"),
             "current_ttl_expires": ttl_expires,
             "queue": queue_state.get("pending", []),
