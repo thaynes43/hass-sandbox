@@ -177,6 +177,9 @@ export interface CountdownStyle {
 }
 
 export interface Countdown {
+  /** The day of the target, and its time with a dot before it. Midnight has none. */
+  day?: string
+  time?: string
   title: string
   text: string
   target: string

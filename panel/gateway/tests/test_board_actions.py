@@ -48,7 +48,7 @@ class Context:
         self.library: list[Any] = [saved("id-one", "First"), saved("id-two", "Picture", OTHER, category="art", created_at=NOW)]
         self.published: dict[str, Any] = {
             "creators": ["Ada", "Someone", "Anonymous"],
-            "current_frame": json.dumps(grid(OTHER)), "current_frame_id": None, "current_source": "calendar_clock", "sleeping": False, "ai_art_preview": None, "ai_studio": None,
+            "current_frame": json.dumps(grid(OTHER)), "current_frame_id": None, "current_frame_write": None, "current_source": "calendar_clock", "sleeping": False, "ai_art_preview": None, "ai_studio": None,
             "automations": [
                 automation("calendar_clock", ttl_minutes=None, update_interval_minutes=1),
                 automation("art_from_library", frequency_min_minutes=60, frequency_max_minutes=240, min_stars=2),

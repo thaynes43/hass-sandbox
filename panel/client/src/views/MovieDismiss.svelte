@@ -37,7 +37,7 @@
   }
 </script>
 
-<div class="ask" role="alertdialog" aria-label="Dismiss {title.title}" data-testid="movie-tile-ask">
+<div class="ask" role="alertdialog" aria-label="Dismiss {title.title}">
   <Poster revision={title.art} />
   <p role="status">{note || (sending ? 'Dismissing…' : `Dismiss ${title.title}?`)}</p>
   <!-- Keep comes first and takes the focus, so a second tap on the cross cannot confirm. -->

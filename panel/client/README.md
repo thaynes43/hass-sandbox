@@ -75,7 +75,9 @@ left out, not guessed.
   by a day while a day is open. **Today** returns to the current one. The calendar
   icon is **Date range**: 1–42 days as a grid, with the two dates as its heading. Dates
   older than a minute are read again by themselves, so **Refresh** appears only
-  after a read that failed. The gateway places the events and names the dates
+  after a read that failed. A change does not wait for such a read. It goes out at once,
+  also when the sheet closes right after it, and an answer from before it is not shown.
+  The gateway places the events and names the dates
   (`calendar_layout.py`). `src/core/calendar-range.ts` only fits them to the screen.
 - **After a lost connection** the dates are read again by themselves. An open
   form stays as it was typed. Its button waits until the new connection has
@@ -152,7 +154,10 @@ additional events. All test events are made up.
   shows the publisher's idle picture. It never shows a bare count. Dismiss always
   means the notice on screen, also while a newer one still waits for its picture.
   The pop-up turns the same way, for that reader alone. Back to live follows
-  rotation again, and so does a removed selection.
+  rotation again, and so does a removed selection. **Dismiss…** in the pop-up asks
+  first, and the pop-up stays at that notice while the displays turn. The question
+  sends nothing, so they go on turning however the pop-up is closed under it. The
+  answer is one request, the same as that of the bin on Home (`clear`).
   A missing image leaves the full caption available.
 - `views/Carousel.svelte` is the one way to turn pictures on Home. The picture
   follows the finger, and the next one is fetched and decoded before it can
@@ -414,7 +419,12 @@ season first, and a line for what AI should draw. **Words** has ready messages w
 ideas for AI, and a line for one's own words. **Paint** has seven large colors; the letters and the black
 flap, which nobody can see on this board, are one tap away. The board stands on the left and shows what is
 there now, or what was chosen, in a dashed line with the words "Not on the board yet". Send to board
-is always in the same place. Its time is on the key beside it and opens there.
+is always in the same place. Its time is on the key beside it and opens there. "It is on the board now." is said once
+the board has taken the frame. If it does not answer, that is said instead, and the controller tries again by itself.
+What somebody taps leaves at once, also while a reading is slow, and also if the popup is closed right after the tap.
+The words follow the house: they change when the board takes the frame, and end when it shows something else. Whatever
+else says "On the board now" gives the reason too while the controller's frame does not hang there. When Home Assistant
+reads the flaps back, the panel shows those, and they do hang there.
 
 AI draws or writes for an idea, such as `Random film quote`, and only shows it. A person sends it. While it
 works a few colors run over the board, everything else goes on working, and on another tab or after the
@@ -435,7 +445,9 @@ Library, Automations and Queue stand back behind them and appear when the contro
 copy from Library to edit a draft, or Edit to change the item itself. Library can be sorted and filtered by creator
 and rating, and moves an item between Messages and Artwork. Sending the draft or
 saving it is a separate step. Save changes goes over the item only while its own text or drawing is
-open: what AI or a ready key brings is a new entry, and Undo has the item again. Pictures, Words and Paint each keep a name, creator and
+open: what AI or a ready key brings is a new entry, and Undo has the item again. Undo goes back one draft with each tap, for each
+tab on its own, and after the first it comes round to the last one again, so nothing that somebody wrote or painted is lost.
+Pictures, Words and Paint each keep a name, creator and
 rating of their own to save with, and a save that ends closes only its own form. The small
 board preview leads back to Queue. Paint supports single taps and strokes.
 
@@ -469,6 +481,8 @@ Tap a filter to edit its source, people, dates, or place. Use Preferences for
 batch size, timing, favorite people, and location aliases. Playback changes
 and explicit fetches apply immediately. Filter and preference edits wait for
 Save changes. The editor loads on demand and stores no settings on the device.
+Its fields, limits and words come from the gateway (`photo_form.py`), whose tests
+hold them against what it accepts. `PhotoForm.svelte` draws both pages from them.
 Other browsers can view the frame without access to the private settings.
 The previous photo stays until the next one is loaded and decoded, also when a
 new album starts. Under an open sheet the Home card rests and loads nothing.
@@ -555,11 +569,17 @@ The gateway serves one view at a time.
 
 **A quick second tap** counts only where the same key still lies under the finger. For 350 ms after a tap, and 40 px
 around it, a press on another key does nothing, and nor does one on the same key once it has another name ("Turn on"
-became "Turn off"). The time starts again when a sheet that the tap has closed is gone. A key's name is its `aria-label`,
-or its text without the numbers, so "+1 min", a step or "Next track" count however fast they are tapped.
+became "Turn off"). The time starts again when a sheet that the tap has closed is gone, and with each
+tap that is dropped, because a child taps on and on. From 1.6 seconds after the last tap that counted, one counts in any
+case. A key's name is its `aria-label`, or its text without the numbers, so "+1 min", a step or "Next track" count
+however fast they are tapped.
 A key drawn anew with the same name counts as the same key. So a key whose row goes with the tap needs the name of
 that row in its `aria-label` ("Cancel Printer"), or the next row's key takes the second tap.
-A key that folds something, or asks its own question, and keeps its name calls `ending()`. The rows of a
+A key that folds something, or asks its own question, and keeps its name calls `ending()`. The Board calls `ending(1000)`
+where a slow second tap would replace, move or send something: after Edit and every other jump to another tab, when the
+keys of a saved item come up and when they go. That holds for the place alone, so any other key works at once. A key of
+the Board that turns into its question ("Delete for good?") is closed as a whole for the same second, and each further tap starts
+that second anew: whoever taps on and on never answers it. The rows of a
 door or a lock (`entry-…` in `EntryControls.svelte`) have an order of their own, and the rule leaves them alone.
 All of it is in `core/opening.ts`.
 
@@ -617,7 +637,7 @@ a meaning belongs into that rule; `tests/home-return.test.ts` says so when it is
 | `arrange`, `arrange-bar`, `arrange-undo`, `arrange-reset` | Arrange mode. Cards carry `data-arr` (`movable`, `picked`, `fixed`). |
 | `panel-state` (with `data-state`), `stale-banner` | `connecting`, `offline` or `unauthorized`, and the header notice. |
 | `clock`, `date`, `room-count`, `room-scroll` | Header clock and room details. |
-| `theme-open`, `theme`, `theme-close`, `theme-current`, `theme-unsaved` | The Theme button (`aria-expanded`), the picker, Back, the choice in words, and the notice when the browser did not save it. |
+| `theme-open`, `theme`, `theme-close` | The Theme button (`aria-expanded`), the picker and Back. |
 | `theme-noctis`, `theme-ha`, `theme-graphite`, `theme-everyday` | The palettes. The one in use has `aria-pressed="true"`. |
 | `mode-auto`, `mode-light`, `mode-dark` | The modes, marked the same way. |
 
@@ -804,7 +824,8 @@ a viewer loses the draft with the form. The shared part is in `core/first-read.t
 - `FirstRead` asks in each session. What it reads never replaces a draft. It tells what became
   of a change whose answer was lost, and nothing is sent a second time without a tap. A change
   that was refused is not among those: its message stays with the draft.
-  - A countdown keeps its key when the gateway starts again, so `observed` compares the rows.
+  - A countdown keeps its key when the gateway starts again, so the first reading takes the change along as `sent`,
+    with the keys of the rows that were there. The gateway compares the rows and says what became of it (`said`).
     Its revision does not last, so a request that comes late from an old session is refused.
   - Lunch compares the list and the selection. A place in another list is another school.
   - Photos send the draft along as `check`. The gateway writes nothing and says `made` or `taken`.
@@ -971,7 +992,9 @@ only to the package. The Home and navigation limits stay fixed.
 The build leaves out what Svelte does only on pages that a server has
 rendered: the branches for hydration, and about 700 calls in the views that do
 nothing without it (`whileHydrating` in `vite.config.ts`). It reads those
-functions in the installed Svelte and stops if one of them may do more.
+functions in the installed Svelte and stops if one of them may do more. It also
+leaves out the list of slots that the compiler writes beside snippets (`mountOnly`),
+and stops if a view uses `<slot>` or `$$slots`.
 
 In each built file the templates of its views stand together (`templatesTogether`),
 because markup compresses best beside markup. The events that the views hear at the

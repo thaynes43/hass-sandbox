@@ -8,7 +8,7 @@ const { createInterface } = require('node:readline')
 const { setTimeout: delay } = require('node:timers/promises')
 const { chromium } = require('playwright')
 const { arrowsStand } = require('./arrows-stand.cjs')
-const { chime, flickCloses, flickKeeps, homeScenes, makers, musicRoot, newWords, single, speaker } = require('./home-card-controls.cjs')
+const { chime, flickCloses, flickKeeps, homeScenes, makers, musicRoot, newWords, ownDrafts, secondTaps, single, speaker, unwritten } = require('./home-card-controls.cjs')
 const { tapsAgain, tapsInForms, tapsInRoom, tapsOnClose, tapsOnDock, tapsOnFilm, tapsOnHome, tapsOnRepairs, tapsOnRings } = require('./double-tap.cjs')
 const { garageStop } = require('./garage-stop.cjs')
 const { linkLost, telling } = require('./link-lost.cjs')
@@ -321,12 +321,12 @@ async function readOnlyPhotos(display, status) {
   await closeDetail(display)
 }
 
-async function photoEditor(wall) {
+async function photoEditor(wall, form) {
   const pattern = '**/assets/photo-settings'
   const synthetic = {
     revision: 'a'.repeat(64), status: 'idle', active: 0, empty: [],
     viewer: { paused: false, interval: 30, resume: 600 },
-    people: ['Synthetic person'], albums: ['Synthetic album'],
+    form, people: ['Synthetic person'], albums: ['Synthetic album'],
     fetched: { at: '2026-11-03T17:15:20Z', text: '12 photos' }, // the time Home reports, so it is not read again
     config: {
       filters: [{ name: 'Synthetic filter', selection: 'all_photos', rating: 4 }],
@@ -530,7 +530,7 @@ async function both(browser, { origin, controls: { wallAgent, spectatorAgent } }
 }
 
 /** The read-only cameras and photos of Home stay as they are in the controls profile. */
-async function pictures(wall, spectator, send) {
+async function pictures(wall, spectator, send, { photoForm }) {
   await send('week new_album')
   for (const display of [wall, spectator]) {
     await display.page.waitForFunction(() => {
@@ -547,7 +547,7 @@ async function pictures(wall, spectator, send) {
   await readOnlyPhotos(spectator)
   await readOnlyPhotos(wall, 403)
   await readOnlyPhotos(wall, 404)
-  await photoEditor(wall)
+  await photoEditor(wall, photoForm)
   await photoPlayback(wall, spectator, send)
 }
 
@@ -558,7 +558,7 @@ const SCENES = { pictures, ...homeScenes }
  */
 const HALVES = [
   ['pictures', 'board', 'shelves', 'faultyBoard', 'countdown', 'timer', 'alarm', 'notices', 'lateNotice'],
-  ['movies', 'calendar', 'calendarBreak', 'lunch', 'schedule', 'music', 'musicViewer', 'health'],
+  ['movies', 'calendar', 'calendarLate', 'calendarBreak', 'lunch', 'schedule', 'music', 'musicViewer', 'health'],
 ]
 assert.deepEqual(HALVES.flat().toSorted(), Object.keys(SCENES).toSorted(), 'each scene of Home is in exactly one half')
 
@@ -582,7 +582,7 @@ const home = half => async (browser, fixture, send) => {
   })
   await both(browser, fixture, send, music, async (wall, spectator) => {
     let cuts = 0
-    for (const name of names) cuts += await timed(name, () => SCENES[name](wall, spectator, send)) ?? 0
+    for (const name of names) cuts += await timed(name, () => SCENES[name](wall, spectator, send, fixture.controls)) ?? 0
     // After all these sheets, and in one half a link that was cut, both displays still open a room.
     for (const each of [wall, spectator]) {
       await each.visit(room)
@@ -1118,7 +1118,7 @@ const wishes = scene => async (browser, { origin, controls: { wallAgent, garage 
       await report()
     }
   }
-  await scene(wall, pass)
+  await scene(wall, pass, send)
   assert.deepEqual(wall.observed.diagnostics().errors, [])
 }
 
@@ -1128,7 +1128,7 @@ const taps = (size, where) => async (browser, { origin, controls }, send) => {
   await wall.page.setViewportSize(size)
   if (where === 'room') await arrowsStand(wall, send), await tapsInRoom(wall, controls.media, send)
   else if (where === 'dock') await tapsOnDock(wall), await tapsOnClose(wall), await tapsAgain(wall, controls, send)
-  else await tapsOnHome(wall), await tapsInForms(wall, send), await tapsOnFilm(wall), await tapsOnRings(wall, send), await tapsOnRepairs(wall, send)
+  else await tapsOnHome(wall), await tapsInForms(wall, send, controls.photoForm), await tapsOnFilm(wall), await tapsOnRings(wall, send), await tapsOnRepairs(wall, send)
   assert.deepEqual(wall.observed.diagnostics().errors, [])
 }
 
@@ -1181,7 +1181,7 @@ const PARTS = {
   rooms: beside([check, keys(true), keys(false), stalled]),
   home: beside(HALVES.map((_, half) => home(half))),
   // The gateway names a chime, and a speaker in its room, only with the Home card actions, which `rooms` and `home` leave off.
-  cards: beside([cards, wishes(makers), wishes(newWords)], { PANEL_CARD_ACTIONS: '1' }),
+  cards: beside([cards, wishes(makers), wishes(newWords), wishes(unwritten), wishes(secondTaps), wishes(ownDrafts)], { PANEL_CARD_ACTIONS: '1' }),
   taps: beside(['room', 'home', 'dock'].flatMap(where => [[1280, 720], [1920, 1080]].map(([width, height]) => taps({ width, height }, where))), { PANEL_CARD_ACTIONS: '1' }),
 }
 

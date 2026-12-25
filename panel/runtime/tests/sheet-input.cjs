@@ -11,6 +11,7 @@ const { createInterface } = require('node:readline')
 const { chromium } = require('playwright')
 const { calendarPage, hours } = require('./calendar-page.cjs')
 const { chosenAgain, installKeys } = require('./chosen-again.cjs')
+const countdownForm = require('../../client/tests/countdown/form.json')
 
 const hex = (letter, length = 24) => letter.repeat(length)
 const day = n => new Date(Date.now() + n * 864e5).toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
@@ -42,7 +43,7 @@ const answers = {
         autos: [{ auto: 'weather', name: 'Weather', rev: hex('c'), on: true, next: 0, settings: { time_list: ['07:30', '12:00'], ttl_minutes: 15, should_expire: true },
           fields: [{ key: 'time_list', label: 'Show at' }, { key: 'ttl_minutes', label: 'Time on the board', min: 1, max: 1440, unit: 'min' }, { key: 'should_expire', label: 'Leave the board when time ends' }] }],
       },
-  countdown: () => ({ revision: hex('a'), seconds: 30, canAdd: true, rows: [
+  countdown: () => ({ ...countdownForm, revision: hex('a'), seconds: 30, canAdd: true, rows: [
     { key: hex('b'), draft: { title: 'Day trip', subtitle: 'Bring boots', target: `${+day(0).slice(0, 4) + 1}-06-02T09:15`, prompt: 'A lake at dawn', style }, remaining: '160D 2H 3M', expired: false, generating: false, art: null },
   ] }),
   timer: () => ({ slots: [
@@ -293,7 +294,7 @@ async function run(chosen) {
       const { name, body } = route.request().postDataJSON()
       return answered(route, READS.includes(body.op), answers[name] ? { json: answers[name](body) } : { status: 403, body: '' })
     })
-    await page.route('**/assets/photo-settings', route => answered(route, !route.request().postDataJSON()?.op, { json: photos }))
+    await page.route('**/assets/photo-settings', route => answered(route, !route.request().postDataJSON()?.op, { json: { ...photos, form: controls.photoForm } }))
     await page.route('**/assets/calendar-view', route => route.fulfill({ json: answers.calendar() }))
 
     const id = name => page.getByTestId(name)

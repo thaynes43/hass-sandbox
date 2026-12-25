@@ -147,7 +147,7 @@
       </div>
     {/if}
     {#each floors.sections as section (section.title)}
-      <section data-testid="climate-section">
+      <section>
         <h2>{section.title}</h2>
         {@render tiles(section.entries)}
       </section>

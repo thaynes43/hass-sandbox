@@ -1,0 +1,15 @@
+{
+  "fields": [
+    {"key": "title", "label": "Title", "length": 255},
+    {"key": "subtitle", "label": "Subtitle", "length": 255},
+    {"key": "target", "label": "Date and time · New York"},
+    {"key": "prompt", "label": "Image prompt", "rows": 3, "length": 16384}
+  ],
+  "sliders": [
+    ["size", "Countdown size", 20, 80, "px"],
+    ["titleSize", "Title size", 10, 40, "px"],
+    ["position", "Countdown position", 0, 100, "%"],
+    ["titlePosition", "Title position", 0, 100, "%"]
+  ],
+  "fresh": {"title": "", "subtitle": "", "prompt": "", "target": "", "style": {"color": "#ffd24a", "shadow": true, "size": 50, "titleSize": 24, "position": 70, "titlePosition": 8}}
+}

@@ -121,7 +121,7 @@ export class TelemetryCollector {
     this.#add('reconnect', ms)
   }
 
-  /** The aggregates as measured. telemetry-report.ts rounds and limits them for Diagnostics. */
+  /** The aggregates as measured. telemetry-report.ts rounds them for Diagnostics. */
   snapshot(): Metrics {
     const { taps, tap, longTask, reconnect, heap } = this.#seen
     const sorted = [...taps].sort((a, b) => a - b)

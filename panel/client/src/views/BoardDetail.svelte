@@ -66,7 +66,7 @@
     {/if}
     {#if tab && tab !== 'pic' && tab !== 'message'}
       <button type="button" class="live" data-testid="board-live" onclick={() => choose('')}>
-        <span class="grow"><span>{offline ? 'Last reported' : report.sleep || 'On the board now'}</span><span>{report.source ?? 'Unavailable'}</span></span>
+        <span class="grow"><span>{offline ? 'Last reported' : report.sleep || (report.waits ? 'Not on the board yet' : 'On the board now')}</span><span>{report.source ?? 'Unavailable'}</span></span>
         {#if frame}<BoardFrame {frame} />{/if}
       </button>
     {/if}
@@ -79,13 +79,13 @@
   {/if}
 {/if}
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && ask && first && Studio}
-  <Studio ask={lasting} {first} {tab} {offline} paused={!fresh} {now} source={report.source} shown={frame} blank={note} go={choose} />
+  <Studio ask={lasting} {first} {tab} {offline} paused={!fresh} {now} source={report.source} waits={report.waits} shown={frame} blank={note} go={choose} />
 {/if}
 {#if !(tab && Studio && tabs.length)}
 <div class="board-panel" data-testid="board-detail">
   <section class="card stack preview">
     <div class="choices">
-      <div class="grow"><p class="muted">{offline ? 'Last reported frame' : 'On the board now'}</p><h2 class="ell">{report.source ?? 'Unavailable'}</h2></div>
+      <div class="grow"><p class="muted">{offline ? 'Last reported frame' : report.waits || 'On the board now'}</p><h2 class="ell">{report.source ?? 'Unavailable'}</h2></div>
       <div class="end" data-testid="board-ttl"><p class="muted">Until</p><p>{boardTime(report.expires, now, offline) || 'No expiry reported'}</p></div>
     </div>
     <div class="hung"><BoardFrame {frame} {note} /></div>
@@ -133,7 +133,7 @@
   .board :global([aria-pressed='true']), .board :global([aria-checked='true']), .board :global([aria-expanded='true']) { background: var(--selected); color: var(--on-selected); }
   /* A chosen one is ringed as well; an open fold or settings row is not a choice and keeps the tint alone. */
   .board :global([aria-pressed='true']), .board :global([aria-checked='true']) { box-shadow: inset 0 0 0 2px var(--primary); }
-  .board :global(:disabled) { opacity: 0.55; }
+  .board :global(:is(:disabled, [aria-disabled='true'])) { opacity: 0.55; }
   /* What cannot be sent has no color that calls for a finger. */
   .board :global(.primary:disabled) { background: var(--muted); }
   .board :global(:is(.warn, .tint, .fail):not(.chip)) { padding: 6px 12px; border-radius: var(--control); }

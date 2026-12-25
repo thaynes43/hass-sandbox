@@ -11,8 +11,8 @@ export interface BoardField { key: string; label: string; min?: number; max?: nu
 /** `next` is in seconds. */
 export interface BoardAuto { auto: string; name: string; about: string; frame: string | null; rev: string; on: boolean; next: number | null; settings: Record<string, Setting>; fields: BoardField[] }
 export interface BoardRead {
-  /** `warn` says why a send will not behave as expected. */
-  board: { rev: string; source: string; frame: string | null; sleeping: boolean; manual: boolean; warn?: string }
+  /** `warn` says why a send will not behave as expected. `waits` is there while the frame does not hang on the board yet, and says why. */
+  board: { rev: string; source: string; frame: string | null; sleeping: boolean; manual: boolean; warn?: string; waits?: string }
   library: { message: number; art: number } | null
   creators: string[]
   /** The AI desk by kind, or `off`: the sentence that says why there is none. */
@@ -50,11 +50,13 @@ export interface BoardPage {
 export const isTime = (value: unknown): value is string => typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)
 
 /**
- * One request at a time, in order: the gateway refuses a second while one is open, here or on
- * another screen. Only a reading that was refused for that is asked again.
+ * Changes go one at a time, in order: the gateway refuses a second while one is open, here or on another screen. Readings
+ * have a line of their own, so what somebody taps never waits for one that is slow or was refused: the popup may be closed
+ * before its turn comes. In that line the order holds as well. What began before a change is answered before the first
+ * reading after it. Only a reading that was refused is asked again.
  */
 export function serial(ask: Ask, tick = second): Ask {
-  let last: Promise<unknown> = Promise.resolve()
+  const lines: Promise<unknown>[] = [Promise.resolve(), Promise.resolve()]
   async function patient(body: Model) {
     for (let tries = 4; ; tries -= 1) {
       try {
@@ -66,8 +68,9 @@ export function serial(ask: Ask, tick = second): Ask {
     }
   }
   return body => {
-    const next = last.then(() => patient(body))
-    last = next.catch(() => {})
+    const line = +/^(?:read|library|ideas|saved)/.test(body.op as string)
+    const next = lines[line].then(() => patient(body))
+    lines[line] = next.catch(() => {})
     return next
   }
 }
@@ -102,7 +105,9 @@ export function settingsChanges(auto: BoardAuto, draft: Record<string, Setting>)
 }
 
 // Whether a later reading shows the change. None of these accepts the relay's own answer.
-type Seen = (read: BoardRead) => boolean
+export type Seen = (read: BoardRead) => boolean
+/** The board does not take what the controller has chosen. While it sleeps nothing is wrong with that. */
+export const stuck = ({ board }: BoardRead) => !!board.waits && !board.sleeping
 /** After another message by hand only a new revision is proof: a live one gets new cells and stays the same message. */
 export const showsSent = ({ board: before }: BoardRead, frame?: string): Seen =>
   ({ board }) => board.manual && !!board.frame && (frame === undefined || board.frame === frame)

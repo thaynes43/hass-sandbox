@@ -9,6 +9,7 @@ const { createInterface } = require('node:readline')
 const { setTimeout: delay } = require('node:timers/promises')
 const { chromium } = require('playwright')
 const { calendarPage } = require('./calendar-page.cjs')
+const countdownForm = require('../../client/tests/countdown/form.json')
 
 const SLOWDOWN = 16
 const WORDS_MS = 2500
@@ -34,7 +35,7 @@ const answers = {
     library: { message: 0, art: 0 }, creators: ['Ada', 'Guest'], ai: { off: 'Synthetic: no AI here.' }, grants: ['send', 'library'], autos: [],
   }),
   lunch: () => ({ revision: hex('b', 32), months: [{ title: 'North', month, previous: true, next: false }] }),
-  countdown: () => ({ revision: hex('c'), seconds: 30, canAdd: true, rows: [] }),
+  countdown: () => ({ ...countdownForm, revision: hex('c'), seconds: 30, canAdd: true, rows: [] }),
   health: () => ({ actions: ['recheck'], repairs: {} }),
   // A display that may ask for the details of the open title. That is another request, and refused.
   movie: ({ op }) => op === 'read' && ({

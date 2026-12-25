@@ -488,6 +488,15 @@ address: every reader shows them as plain text. Only text that holds a credentia
 ID or a device address, or control characters, is withheld. The countdown editor has the same
 rule for all three texts. There such a row stays in the list, locked, and costs no other row. A
 locked row can be deleted, by its key and with the usual confirmation. No other command is taken for it.
+Beside a target stand its words: `day`, with the year when that is another one, and `time`, which midnight does not
+have. A display puts Today or Tomorrow in place of the day by its own clock, so both stay right without a link.
+
+The editor's reading also names its form: `fields` and `sliders` with their limits, and `fresh`, what a new countdown
+starts with. After a change the gateway waits up to 2.5 seconds until the publisher shows it, and answers with the new
+reading and `said`, what became of the change in words. Without `said` nothing has shown it, which is not a refusal.
+A display that lost the answer with the link sends the change once more as `sent` in its next reading, with the keys
+of the rows from before. That sends nothing to Home Assistant. A change that somebody else has made meanwhile is never
+taken for it, unless it is the very same one.
 
 For Home Movies, only the media dashboard status publisher supplies listings.
 An `ok` or `partial` report can add `movieRows` with category, title, optional
@@ -538,7 +547,9 @@ suppressed during sleep. So Home also reads `sensor.vestaboard_message`, what HA
 integration reads back from the board every 15 seconds: 6 lines of 22 characters
 that become `boardFrame` when they are exactly one board. This one fixed entity needs
 no binding. It belongs to a Home that binds the publisher, and Home never waits for it:
-while it is missing or unreadable, `boardFrame` is the controller's frame.
+while it is missing or unreadable, `boardFrame` is the controller's frame. Only beside that one
+does `boardStatus` say in `waits` why it does not hang there yet. Beside flaps that were read `waits` is
+empty, and it goes when the board has taken the controller's frame, so a display hears of that too.
 
 **AI and suggestions on the Board** (`board_ideas.py`). The lists are the same for every home, so the
 display asks for them once per session with `ideas`. A drawing belongs to all months or to its season.
@@ -559,7 +570,9 @@ left out with a warning in the log, and the rest of the Board goes on. `over` sa
 automation may not use, and beside one that it may (when it writes next, or that it is off). Nothing goes from AI to the board: the display sends the cells it showed, like any others.
 Without the app's desk (AppDaemon before 1.33.0) `ai` is `{off}` with one sentence. `art`, `art_clear` and
 `message` are what the display asked for until then, and stay for a page that has not loaded anew. `warn` in `board` is
-the one thing to know before sending: the board sleeps, or an older app gives a second frame less time.
+the one thing to know before sending: the board sleeps, or an older app gives a second frame less time. `waits` says why the
+frame that the controller has chosen does not hang on the board yet: it does not answer, or it sleeps. It is empty once the board
+has the frame. An AppDaemon before 1.33.1 does not tell, and then only the sleep is known.
 
 **Live values on the Board** (`board_readings.py`). A message from a control display can
 name readings: `SHED [Shed temperature]`. The list is made from the bindings, so it is what

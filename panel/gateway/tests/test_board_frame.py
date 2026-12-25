@@ -22,6 +22,7 @@ from panel_gateway.board_frame import (
     board_frame,
     valid_frame,
 )
+from panel_gateway.board_status import WAITS
 from panel_gateway.connected import load_policy, project_view
 from panel_gateway.policy import PolicyError
 from panel_gateway.upstream import upstream_value
@@ -227,6 +228,7 @@ def test_only_the_publisher_binding_retains_the_raw_key() -> None:
     policy = _policy(_item("board_input", "input_text.vestaboard_configuration_status", "board", label="Input"))
     assert policy.entity_attributes[BOARD] == {
         KEY, "current_source", "current_ttl_expires", "sleeping", "sleep_end", "queue_sequence", "automations",
+        "current_frame_write",
     }
     assert KEY not in policy.entity_attributes[OTHER_BOARD]
     assert KEY not in policy.entity_attributes["input_text.vestaboard_configuration_status"]
@@ -385,3 +387,9 @@ async def test_board_summary_follows_deltas_without_retaining_unapproved_fields(
         (diff,) = of_type(client.drain(), "diff")
         assert diff["changes"]["board"]["boardStatus"]["sequence"] == []
         assert diff["changes"]["board"]["boardStatus"]["scheduled"] == []
+        # Why the frame does not hang there yet goes away with the write, and nothing but the known words comes through.
+        for state, words in (("trying", WAITS["trying"]), ("written", None), ("asleep", WAITS["asleep"]), ("private", None), ("trying", WAITS["trying"]), (["trying"], None)):
+            h.ha.push_raw_event({"c": {BOARD: {"+": {"a": {"current_frame_write": state}}}}})
+            await h.clock.advance(0)
+            (diff,) = of_type(client.drain(), "diff")
+            assert diff["changes"]["board"]["boardStatus"].get("waits") == words

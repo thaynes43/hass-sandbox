@@ -24,6 +24,7 @@ from unittest.mock import patch
 import pytest
 
 from panel_gateway.board_shown import SHOWN
+from panel_gateway.board_status import WAITS
 from panel_gateway.checker_rows import _CHECKERS, _HIDDEN, PUBLISHER
 from panel_gateway.climate_facts import FLOORS, climate_reading
 from panel_gateway.connected import (
@@ -177,7 +178,7 @@ def _notices(rows: Any) -> None:
 def _countdowns(rows: Any) -> None:
     assert 1 <= len(rows) <= 32 and sum(row["active"] is True for row in rows) <= 1
     for row in rows:
-        assert set(row) <= {"title", "text", "target", "active", "subtitle", "style", "art"} and type(row["active"]) is bool
+        assert set(row) <= {"title", "text", "target", "day", "time", "active", "subtitle", "style", "art"} and type(row["active"]) is bool
         _plain(row["title"], 80)
         _plain(row["text"], 40)
         assert row["text"] == row["text"].strip()
@@ -185,6 +186,10 @@ def _countdowns(rows: Any) -> None:
             _plain(row["subtitle"], 120)
         if row["target"]:
             assert _TARGET.fullmatch(row["target"]) and datetime.fromisoformat(row["target"])
+            # Its words. A display puts Today or Tomorrow in place of the day by its own clock.
+            assert re.fullmatch(r"[A-Z][a-z]{2}, [A-Z][a-z]{2} \d{1,2}(, \d{1,4})?", row["day"])
+        assert ("time" in row) is (bool(row["target"]) and not row["target"].endswith("T00:00"))
+        assert re.fullmatch(r" · \d{1,2}:\d\d [AP]M", row.get("time", " · 1:00 AM")) and ("day" in row) is bool(row["target"])
         _art(row)
         if (style := row.get("style")) is not None:
             assert {"size", "titleSize", "position", "color", "shadow"} <= set(style)
@@ -231,9 +236,10 @@ def _movies(row: dict[str, Any]) -> None:
 def _board(row: dict[str, Any]) -> None:
     assert "boardFrame" not in row or re.fullmatch(r"[ A-Z0-9!@#$()+&=;:'\"%,./?a-h°-]{132}", row["boardFrame"])
     status = row.get("boardStatus", {})
-    assert set(status) <= {"source", "expires", "sleeping", "wake", "sequence", "scheduled"}
+    assert set(status) <= {"source", "expires", "sleeping", "wake", "waits", "sequence", "scheduled"}
     assert type(status.get("sleeping", False)) is bool and status.get("source", "Manual") in _BOARD_NAMES
     assert "wake" not in status or _CLOCK.fullmatch(status["wake"])
+    assert "waits" not in status or status["waits"] in ("", *WAITS.values())
     _whole(status.get("expires", 946_684_800), 946_684_800, _LAST)
     for name in ("sequence", "scheduled"):
         assert len(status.get(name, ())) <= 32
@@ -788,6 +794,7 @@ class _House:
             return {
                 "current_frame": self.pick([json.dumps(codes)]), "current_source": self.pick(["user", "weather_schedule", "secret_plan", "none"]),
                 "current_ttl_expires": self.pick(["2026-12-15T18:00:00Z", None]), "sleeping": self.pick([True, False]), "sleep_end": self.pick(["07:00", "23:59:00"]),
+                "current_frame_write": self.pick(["written", "trying", "asleep", "secret", None]),
                 "queue_sequence": self.rows(lambda: {"seq": 1, "zone": "pending", "source": "user", "est_display_in_s": self.pick([60], _NUMBERS)}, 1),
                 "automations": self.rows(lambda: {"id": self.pick(["weather_schedule", "secret"]), "enabled": self.pick([True, False]), "next_fire_time": self.pick([1_765_900_000, None], _NUMBERS)}),
             }

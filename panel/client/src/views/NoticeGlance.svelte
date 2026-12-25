@@ -99,7 +99,7 @@
       <div class="controls">
         <button type="button" class="clear" aria-label="Dismiss on every display" data-testid="notice-clear" disabled={note?.busy}
           onpointerdown={() => { sender?.wake(); aim = !card.held && Date.now() - turned < SETTLE_MS ? undefined : slide }} onclick={dismiss}><Icon name="trash" /></button>
-        {#if note?.key === slide.key}<span class="tag" role="status" data-testid="notice-note">{note.text}</span>{/if}
+        {#if note?.key === slide.key}<span class="tag" role="status">{note.text}</span>{/if}
       </div>
     {/if}
   </div>

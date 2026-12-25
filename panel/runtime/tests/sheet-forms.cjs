@@ -8,13 +8,14 @@ const { once } = require('node:events')
 const { createInterface } = require('node:readline')
 const { chromium } = require('playwright')
 const { movingClock } = require('./page-clock.cjs')
+const countdownForm = require('../../client/tests/countdown/form.json')
 
 const hex = (value, length = 24) => String(value).repeat(length).slice(0, length)
 const month = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }).slice(0, 7)
 const SCHOOLS = ['West', 'Selected school 1', 'East']
 
 /** What the house has saved. A change counts up for its form, whose next reading then has another revision. */
-let house
+let house, photoForm
 const reset = () => { house = { title: 'Day trip', added: [], schools: SCHOOLS.slice(0, 2), filter: 'Beach', seconds: 30, every: 30, after: 600, fetches: 0, changes: Object.fromEntries(['countdown', 'lunch', 'photos'].map(name => [name, (house?.changes[name] ?? 0) + 1])) } }
 reset()
 
@@ -26,13 +27,15 @@ reset()
 const forms = {
   countdown: {
     group: 'timers', read: ['read'], op: 'edit',
-    answer: (body, link) => body.op === 'read' ? { revision: hex(`${link}${house.changes.countdown}`), seconds: house.seconds, canAdd: true, rows: [
+    // Whether a change is in the rows, the gateway says at once, or with the first reading after a lost link.
+    answer: (body, link) => ({ ...countdownForm, ...forms.countdown.found(body.sent ?? body), revision: hex(`${link}${house.changes.countdown}`), seconds: house.seconds, canAdd: true, rows: [
       { key: hex('a'), remaining: '160D 2H 3M', expired: false, generating: false, art: null, draft: {
         title: house.title, subtitle: '', target: `${Number(month.slice(0, 4)) + 1}-06-02T09:15`, prompt: '',
         style: { size: 50, titleSize: 24, position: 70, titlePosition: 8, color: '#ffd24a', shadow: true },
       } },
       ...house.added.map((draft, at) => ({ key: hex(at + 1), remaining: '9D 1H 2M', expired: false, generating: false, art: null, draft })),
-    ] } : { requested: true },
+    ] }),
+    found: ({ op, draft, rows }) => (op === 'edit' ? draft.title === house.title : op === 'add' && (!rows || house.added.length === rows.length)) && { said: 'Countdown saved.' },
     fits: (body, link) => body.revision === hex(`${link}${house.changes.countdown}`) && (body.op === 'add' || body.key === hex('a')),
     save: body => { if (body.op === 'add') house.added.push(body.draft); else house.title = body.draft.title },
     other: () => { house.title = 'Road trip' },
@@ -74,10 +77,10 @@ const forms = {
     answer: ({ op, revision, config }) => ({
       ...(op === 'check' && revision !== hex(house.changes.photos, 64) && { draft: config.filters[0].name === house.filter ? 'made' : 'taken' }),
       revision: hex(house.changes.photos, 64), status: 'idle', active: 0, empty: [], viewer: { paused: false, interval: house.every, resume: house.after },
-      people: ['Bea', 'Cy'], albums: [], fetched: { at: null, text: '' },
+      form: photoForm, people: ['Bea', 'Cy'], albums: [], fetched: { at: null, text: '' },
       config: {
         filters: [{ name: house.filter, selection: 'all_photos', recurring_date_ranges: [{ start: '12-20', end: '01-05' }], rating: 4 }], num_photos: 10, update_interval_minutes: 60, download_quality: 'original',
-        location_aliases: {}, favorite_people: [], people_cutoff: 5, show_favorite_people_only: false,
+        location_aliases: { Cabin: { city: 'Example Town' }, Lake: { country: 'Example Land' } }, favorite_people: [], people_cutoff: 5, show_favorite_people_only: false,
       },
     }),
     fits: body => 'seconds' in body || body.revision === hex(house.changes.photos, 64),
@@ -126,6 +129,7 @@ async function run() {
   const read = async () => JSON.parse((await lines.next()).value)
   const send = command => { proc.stdin.write(command + '\n'); return read() }
   const { origin, controls } = await read()
+  photoForm = controls.photoForm
   const browser = await chromium.launch({ args: ['--disable-background-networking', '--mute-audio'] })
   const walls = []
   const each = act => Promise.all(walls.map(act))
@@ -545,7 +549,7 @@ async function run() {
     const city = sheet.getByRole('group', { name: 'Add a location alias', exact: true }).getByLabel('City', { exact: true })
     await favorite.selectOption('Bea')
     // The field is out of sight when somebody saves.
-    await city.scrollIntoViewIfNeeded()
+    await photos.id('photo-content').evaluate(form => { form.scrollTop = form.scrollHeight })
     await stops('Save changes', favorite, 'Bea')
     await key('Clear').tap()
     await city.fill('Example Town')

@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from panel_gateway.connected import fetch_time, photo_filter
 from panel_gateway.photo_config import photo_config, validate_config
+from panel_gateway.photo_form import PHOTO_FORM
 from panel_gateway.photo_reference import (
     PHOTO_OPTIONS_KEY,
     PHOTO_PICKER,
@@ -149,6 +150,7 @@ class PhotoSettings:
             raise ValueError("unavailable")
         return {
             **model,
+            "form": PHOTO_FORM,
             "revision": _revision(model["config"]),
             "viewer": {
                 "paused": paused,

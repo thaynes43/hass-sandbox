@@ -83,7 +83,7 @@
       <h2 id="room-edit-title" bind:this={title} tabindex="-1">Arrange {label}</h2>
       <p>Choose what appears. Move items within a heading, or move the whole heading.</p>
     </div>
-    <span class="shown-count" data-testid="room-edit-count">{visible} of {total} tiles</span>
+    <span class="shown-count">{visible} of {total} tiles</span>
   </header>
 
   <div class="edit-scroll" role="region" aria-label="Room items">

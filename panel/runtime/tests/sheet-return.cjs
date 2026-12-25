@@ -8,6 +8,7 @@ const { once } = require('node:events')
 const { createInterface } = require('node:readline')
 const { chromium } = require('playwright')
 const { movingClock } = require('./page-clock.cjs')
+const countdownForm = require('../../client/tests/countdown/form.json')
 
 const hex = (letter, length = 24) => letter.repeat(length)
 const day = ahead => new Date(Date.now() + ahead * 864e5).toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
@@ -17,7 +18,7 @@ const episode = hex('c', 32)
 const ASLEEP = 'Synthetic: the board is asleep.'
 let model = {}, onBoard, asleep = false
 const answers = {
-  countdown: () => ({ revision: hex('a'), seconds: 30, canAdd: true, rows: [{ key: hex('b'), remaining: '160D 2H 3M', expired: false, generating: false, art: null, draft: {
+  countdown: () => ({ ...countdownForm, revision: hex('a'), seconds: 30, canAdd: true, rows: [{ key: hex('b'), remaining: '160D 2H 3M', expired: false, generating: false, art: null, draft: {
     title: 'Day trip', subtitle: '', target: `${Number(month.slice(0, 4)) + 1}-06-02T09:15`, prompt: '',
     style: { size: 50, titleSize: 24, position: 70, titlePosition: 8, color: '#ffd24a', shadow: true },
   } }] }),
@@ -35,7 +36,7 @@ const answers = {
   ] }),
   board: ({ op, frame }) => op === 'send' ? { requested: !!(onBoard = frame) } : {
     board: { rev: hex('a'), source: onBoard ? 'user' : 'clock', frame: onBoard ?? ' '.repeat(132), sleeping: asleep, manual: !!onBoard, warn: asleep ? ASLEEP : '' },
-    grants: ['send'], autos: [], ai: { off: 'Synthetic: no AI here.' },
+    grants: ['send'], autos: [], ai: { picture: { asked: [], kept: {} }, message: { asked: [], kept: {} } },
   },
   music: () => ({ launcher: 'https://music.test/', players: [{ home: Object.keys(model).find(key => model[key].group === 'music'), id: `item_${hex('a')}`, revision: hex('1', 32), label: 'Kitchen', state: 'playing',
     title: 'Paper Sails', artist: 'Test Artist', percent: 25, muted: false, actions: ['volume', 'pause', 'off'] }] }),
@@ -356,14 +357,15 @@ async function run() {
       asleep = false
       assert.deepEqual([await words.inputValue(), await writer.still(), sends()], ['Half a message', 1, 0], 'the text is still there, and nothing went out by itself')
 
-      // It still waits its turn behind a reading when its session ends. Then it is never sent.
-      release = hold('read')
+      // It still waits its turn behind another change when its session ends. Then it is never sent.
+      release = hold('make')
       asked.length = 0
-      await id('board-tabs').getByRole('button', { name: 'Paint' }).tap()
+      await id('board-tabs').getByRole('button', { name: 'Pictures' }).tap()
+      await id('board-studio').getByLabel('Picture subject').fill('A made-up tree')
+      await id('board-studio').getByRole('button', { name: 'Draw it' }).tap()
       await id('board-tabs').getByRole('button', { name: 'Words' }).tap()
       await able.tap()
       await note.getByText('Sending…').waitFor()
-      slow.read = undefined
       const before = asked.length
       await writer.restart()
       await reads(before + 1)
@@ -372,11 +374,18 @@ async function run() {
       await able.waitFor()
       assert.deepEqual([sends(), await words.inputValue(), onBoard], [0, 'Half a message', undefined], 'a send of the session before')
 
-      // The session ends while it is being sent. The next one sees it on the board.
+      // It waits for no reading, however long one takes. The session ends while it is being sent. The next one sees it on the board.
+      const late = hold('read')
+      await id('board-tabs').getByRole('button', { name: 'Paint' }).tap()
+      await id('board-tabs').getByRole('button', { name: 'Words' }).tap()
       release = hold('send')
       await able.tap()
       await note.getByText('Sending…').waitFor()
+      for (let n = 0; !sends() && n < 20; n++) await page.waitForTimeout(100)
+      assert.equal(sends(), 1, 'it leaves while the board is being read')
+      slow.read = undefined
       await writer.restart()
+      late()
       release()
       await note.getByText('It is on the board now.').waitFor()
       assert.deepEqual([sends(), onBoard.trim()], [1, 'HALF A MESSAGE'], 'sent once')
@@ -563,7 +572,7 @@ async function run() {
       await key('countdown-remove').tap()
     }, () => at('countdown-confirm-delete'), () => key('countdown-confirm-delete').tap())
     await leave()
-    await twice('notifications', 'dismiss', () => key('notice-dismiss').tap(),
+    await twice('notifications', 'clear', () => key('notice-dismiss').tap(),
       () => at('notice-confirm'), () => key('notice-dismiss-confirm').tap())
     await leave()
     await send('week beat')

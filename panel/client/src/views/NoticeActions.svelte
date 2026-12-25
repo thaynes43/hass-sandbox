@@ -3,16 +3,19 @@
   import { devicePress } from './device-press.ts'
   import { cardEpoch, cardRequest } from '../core/card-actions.ts'
   import type { Keys } from '../core/first-read.ts'
-  import { noticeControl, OFF, type Live } from '../core/notice-control.ts'
+  import { noticeControl, OFF } from '../core/notice-control.ts'
+  import type { Notice } from '../core/notice-view.ts'
   import FirstRead from './FirstRead.svelte'
 
-  let { keys, live, count, onDisplay, ondismissed }: {
+  let { keys, paused, notices, shown, asks, ondismissed }: {
     /** There is one of these for each session, so a question asked in one is never answered in the next. */
     keys: Keys
-    live: Live
-    count: number
-    /** True while the notice being read is the one on every display. */
-    onDisplay: boolean
+    paused: boolean
+    /** The list as it is now, and the one of it that is being read. */
+    notices: readonly Notice[]
+    shown: Notice
+    /** Tells what the question on screen is about, and then that there is none any more. */
+    asks: (notice?: Notice | null) => void
     ondismissed: () => void
   } = $props()
 
@@ -24,18 +27,24 @@
       if (cardEpoch() !== epoch) throw new Error('unavailable')
       return cardRequest<unknown>('notice', epoch, body)
     },
-    (next) => (view = next),
+    (next) => {
+      if (next.target !== view.target) asks(next.target)
+      view = next
+    },
     () => ondismissed(),
   )
-  onDestroy(() => void control.close())
+  onDestroy(() => {
+    control.close()
+    asks()
+  })
 
   $effect(() => {
-    const now = live
-    untrack(() => void control.follow(now))
+    const now = notices
+    untrack(() => control.follow(now))
   })
 
   // Built as the finger lands, so a notice that changes before it lifts is not the one asked about.
-  const armFor = (seen: Live) => () => void control.arm(seen)
+  const armFor = (seen: Notice) => () => control.arm(seen)
 
   const working = $derived(view.phase === 'busy')
 </script>
@@ -57,20 +66,20 @@
 {/snippet}
 
 {#if view.phase !== 'off'}
-  <div class="actions" aria-busy={working} data-testid="notice-actions" data-phase={view.phase}>
+  <div class="actions" aria-busy={working}>
     {#if view.target}
       <p class="ask" role="alert" data-testid="notice-confirm">Dismiss “<span>{view.target.text}</span>” on every display?</p>
       {@render button('notice-dismiss-confirm', working ? 'Dismissing…' : 'Dismiss', () => void control.confirm(), true)}
-      {@render button('notice-keep', 'Keep', () => void control.keep())}
+      {@render button('notice-keep', 'Keep', () => control.keep())}
     {:else}
       <p class="ask muted" role="status" data-testid="notice-action-note">{working ? 'Updating…' : view.note}</p>
-      {#if live.paused}
+      {#if paused}
         {@render button('notice-resume', 'Resume rotation', () => void control.setPaused(false))}
-      {:else if count > 1}
+      {:else if notices.length > 1}
         {@render button('notice-pause', 'Pause rotation', () => void control.setPaused(true))}
       {/if}
-      {#if onDisplay}
-        {@render button('notice-dismiss', 'Dismiss…', armFor(live))}
+      {#if shown.active}
+        {@render button('notice-dismiss', 'Dismiss…', armFor(shown))}
       {/if}
     {/if}
   </div>

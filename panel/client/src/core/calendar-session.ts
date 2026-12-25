@@ -1,6 +1,7 @@
 /**
  * The calendar sheet's way to the gateway. It outlives a break of the connection, so a form stays as it was typed.
  * Each connection answers a read before it may carry a change, and nothing from before the break is sent by itself.
+ * As on the Board, a change never waits for a reading that is slow: the sheet may be closed before its turn comes.
  */
 export function calendarSession(epoch: () => number | undefined,
   send: <T>(name: string, epoch: number, body: Record<string, unknown>) => Promise<T>) {
@@ -15,7 +16,7 @@ export function calendarSession(epoch: () => number | undefined,
     const at = epoch()
     const before = breaks
     if (closed || at === undefined || (body.op !== 'read' && answered !== at)) throw new Error('unavailable')
-    if (pending) throw new Error('busy')
+    if (pending && (body.op === 'read' || !pending.read)) throw new Error('busy')
     let end = () => {}
     const mine = pending = { read: body.op === 'read', ended: new Promise<void>(resolve => end = resolve) }
     try {
@@ -32,8 +33,8 @@ export function calendarSession(epoch: () => number | undefined,
 
   return {
     live, request,
-    /** Ends with the request on its way. That can be a change from before a break. */
-    idle: async () => pending?.ended,
+    /** Ends with the request on its way, for a change only with another change. That can be one from before a break. */
+    idle: async (change = false) => change && pending?.read ? undefined : pending?.ended,
     /** The connection broke. Nobody waits for a read any more, whose answer can take 16 seconds. A change may still arrive. */
     lost(): void {
       answered = undefined

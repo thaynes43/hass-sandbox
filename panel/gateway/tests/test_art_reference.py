@@ -251,8 +251,10 @@ def test_eligible_rows_gain_only_an_opaque_art_and_their_lines_and_others_keep_t
         {"category": "in_theaters", "title": "Odd Poster", "year": "", "runtime": ""},
         {"category": "plex_movies", "title": "Quiet Field", "year": "", "runtime": "", "art": photo_revision(POSTER_B)},
     ]
+    # Whether its day names the year depends on today: see test_countdown_rows.py.
+    assert countdowns[0].pop("day").startswith("Fri, Jan 1")
     assert countdowns == [
-        {"title": "Trip", "text": "3D 4H 5M", "target": "2027-01-01T09:00", "active": True,
+        {"title": "Trip", "text": "3D 4H 5M", "target": "2027-01-01T09:00", "time": " · 9:00 AM", "active": True,
          "art": photo_revision(COUNTDOWN_A)},
         {"title": "Plain", "text": "NOW", "target": "", "active": False},
     ]

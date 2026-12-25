@@ -220,7 +220,7 @@ async function finger(page, key) {
 }
 
 /**
- * Two quick taps on an entry of the dock open its room once. The room comes up above the dock, so the second one meets
+ * Quick taps on an entry of the dock open its room once. The room comes up above the dock, so all but the first one meet
  * something else: a tile, or the backdrop that closes the room again. The rooms here have few devices, so what counts is
  * that no press gets through to anything but the entry and the shield.
  */
@@ -232,25 +232,25 @@ async function tapsOnDock({ page, id, observed }) {
   const state = () => page.evaluate(() => ({ hash: location.hash, way: history.length, sheets: document.querySelectorAll('[role="dialog"]').length }))
   for (let at = 0; at < all; at++) {
     await gets(page, '[data-testid="rail"]') // from here on, without the finger that closed the room before
-    // Soon after the first tap the entry still lies there, a little later the room does.
-    const second = at % 2 ? 300 : 120
+    // Soon after the first tap the entry still lies there, a little later the room does. A child taps on.
+    const [taps, gap] = [[2, 120], [2, 300], [4, 300], [6, 150]][at % 4], why = `${taps} taps ${gap} ms apart on `
     const link = dock.nth(at), href = await link.getAttribute('href'), { way } = await state()
     const { x, y } = await link.evaluate(link => {
       const { left, top, width, height } = link.getBoundingClientRect()
       return { x: left + width / 2, y: top + height / 2 }
     })
     const first = Date.now()
-    for (const gap of [0, second]) {
-      await delay(Math.max(0, first + gap - Date.now()))
+    for (let n = 0; n < taps; n++) {
+      await delay(Math.max(0, first + n * gap - Date.now()))
       for (const type of ['touchStart', 'touchEnd']) {
-        await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }], timestamp: (first + gap) / 1000 })
+        await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }], timestamp: (first + n * gap) / 1000 })
       }
     }
     await page.locator(`[data-testid="panel-room"][data-room="${href.split('/').pop()}"]`).waitFor()
     await page.locator('.sheet-exit').waitFor({ state: 'detached' })
-    assert.deepEqual(await page.evaluate(() => window.__through), [], `two taps ${second} ms apart on ${href}`)
+    assert.deepEqual(await page.evaluate(() => window.__through), [], why + href)
     // The room is a dialog itself.
-    assert.deepEqual([await state(), sent()], [{ hash: href, way: way + 1, sheets: 1 }, before], `two taps ${second} ms apart on ${href}`)
+    assert.deepEqual([await state(), sent()], [{ hash: href, way: way + 1, sheets: 1 }, before], why + href)
     // The room takes a tap as soon as nothing lies over it any more.
     await finger(page, id('panel-room').getByTestId('back'))
     await id('panel-room').waitFor({ state: 'detached' })
@@ -260,14 +260,16 @@ async function tapsOnDock({ page, id, observed }) {
 }
 
 /**
- * "Close" twice: the sheet takes 280 ms to leave, and the second tap reaches nothing of Home, before that and after. The
+ * "Close" twice or more: the sheet takes 280 ms to leave, and no tap after the first reaches anything of Home, before that and after. The
  * next tap somewhere else counts at once: it opens the sheet of the next case.
  */
 async function tapsOnClose({ page, id }) {
   const cdp = await page.context().newCDPSession(page)
   const weather = [id('group-weather'), id('detail')], room = [id('nav-primary'), id('panel-room')]
   // With reduced motion the sheet is gone at once.
-  for (const [[open, sheet], second, reducedMotion] of [[weather, 280], [weather, 400], [room, 320], [room, 520], [weather, 120, 'reduce']]) {
+  for (const [[open, sheet], gap, taps, reducedMotion] of [
+    [weather, 280, 2], [weather, 400, 2], [room, 320, 2], [room, 520, 2], [weather, 300, 4], [room, 300, 6], [weather, 120, 2, 'reduce'], [weather, 150, 4, 'reduce'],
+  ]) {
     await page.emulateMedia({ reducedMotion: reducedMotion ?? null })
     await gets(page, 'body')
     await finger(page, open)
@@ -276,25 +278,25 @@ async function tapsOnClose({ page, id }) {
     const { x, y, width, height } = await sheet.getByTestId('back').boundingBox()
     await gets(page, '[data-testid="back"]')
     const first = Date.now()
-    for (const gap of [0, second]) {
-      await delay(first + gap - Date.now())
+    for (let n = 0; n < taps; n++) {
+      await delay(first + n * gap - Date.now())
       for (const type of ['touchStart', 'touchEnd']) {
-        await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: x + width / 2, y: y + height / 2 }], timestamp: (first + gap) / 1000 })
+        await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: x + width / 2, y: y + height / 2 }], timestamp: (first + n * gap) / 1000 })
       }
     }
     await sheet.waitFor({ state: 'detached' })
     await delay(100)
-    assert.deepEqual(await page.evaluate(() => [window.__through, document.querySelectorAll('[role="dialog"]').length]), [[], 0], `Close twice, ${second} ms apart`)
+    assert.deepEqual(await page.evaluate(() => [window.__through, document.querySelectorAll('[role="dialog"]').length]), [[], 0], `Close, ${taps} taps ${gap} ms apart`)
   }
   await page.emulateMedia({ reducedMotion: null })
   await cdp.detach()
 }
 
 /**
- * Two taps 120 ms apart on `key`, `across` and `down` from its corner. The second one has the time at which a finger comes,
- * however busy the machine is, also when it waits for `between`: that gets the place.
+ * Quick taps on `key`, `gap` ms apart, `across` and `down` from its corner. Each one after the first has the time at which a
+ * finger comes, however busy the machine is, also when it waits for `between`: that gets the place.
  */
-async function twice({ page }, key, { across = 0.5, down = 0.5, between = () => {} } = {}) {
+async function quick({ page }, key, { taps = 2, gap = 120, across = 0.5, down = 0.5, between = () => {} } = {}) {
   // Before and after it a tap at the same place counts again, and what moved stands still.
   const settled = () => delay(400)
   await page.locator('.sheet-exit').waitFor({ state: 'detached' })
@@ -304,7 +306,7 @@ async function twice({ page }, key, { across = 0.5, down = 0.5, between = () => 
   const cdp = await page.context().newCDPSession(page)
   try {
     const first = Date.now()
-    for (const at of [first, first + 120]) {
+    for (let at = first; at < first + taps * gap; at += gap) {
       await delay(at - Date.now())
       for (const type of ['touchStart', 'touchEnd']) {
         await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: x + width * across, y: y + height * down }], timestamp: at / 1000 })
@@ -317,13 +319,16 @@ async function twice({ page }, key, { across = 0.5, down = 0.5, between = () => 
     await cdp.detach()
   }
 }
+const twice = (wall, key, options) => quick(wall, key, { ...options, taps: 2 })
+/** How a child taps: this often, one every so many ms. press-shield.test.ts has more of them. */
+const BURSTS = [{ taps: 3, gap: 300 }, { taps: 4, gap: 150 }, { taps: 6, gap: 300 }]
 
 /** Photo settings: a key that is gone after the first tap leaves its place to one that does something else. */
-async function tapsInPhotos(wall) {
+async function tapsInPhotos(wall, form) {
   const { id, page } = wall
   const people = ['Ada', 'Ben', 'Cleo', 'Dora', 'Emil'], posts = []
   const settings = {
-    revision: 'a'.repeat(64), status: 'idle', active: 0, empty: [], viewer: { paused: false, interval: 30, resume: 600 }, people, albums: [],
+    revision: 'a'.repeat(64), status: 'idle', active: 0, empty: [], viewer: { paused: false, interval: 30, resume: 600 }, form, people, albums: [],
     fetched: { at: '2026-11-03T17:15:20Z', text: '12 photos' },
     config: {
       filters: ['Beach', 'Lake', 'Snow'].map(name => ({ name, selection: 'all_photos' })), num_photos: 10, update_interval_minutes: 60,
@@ -343,12 +348,15 @@ async function tapsInPhotos(wall) {
   await key('Pause filter').waitFor()
   await unsaved(false, 'a filter that opens takes no second tap')
   await key('Pause filter').tap()
-  await key('Remove').tap()
-  await twice(wall, key('Cancel'))
-  await key('Remove').waitFor()
-  await unsaved(true, 'Cancel twice keeps the change made before')
-  assert.equal(await key('Resume filter').count(), 1)
-  assert.deepEqual(posts, [], 'and does not save it')
+  // "Revert" and "Save changes" come up where "Cancel" was.
+  for (const burst of [{}, ...BURSTS]) {
+    await key('Remove').tap()
+    await quick(wall, key('Cancel'), burst)
+    await key('Remove').waitFor()
+    await unsaved(true, `Cancel keeps the change made before: ${JSON.stringify(burst)}`)
+    assert.equal(await key('Resume filter').count(), 1)
+    assert.deepEqual(posts, [], 'and does not save it')
+  }
   await key('Preferences').tap()
   await twice(wall, key('Remove Ada from favorites'))
   const left = await editor.getByRole('button', { name: / from favorites$/ }).evaluateAll(all => all.map(each => each.getAttribute('aria-label').split(' ')[1]))
@@ -372,19 +380,30 @@ async function tapsInPhotos(wall) {
 
 /** The settings of an automation on the Board. */
 async function tapsOnBoard(wall) {
-  const rev = 'a'.repeat(24)
-  await checkCard(wall, 'board', 'board', () => ({
+  const rev = 'a'.repeat(24), sent = []
+  await checkCard(wall, 'board', 'board', ({ op }) => (op === 'read' || sent.push(op), {
     board: { rev, source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false }, library: null, creators: ['Guest'], ai: { off: 'Synthetic: no AI here.' }, grants: ['schedule'],
     autos: ['Weather', 'Art library', 'Rotation', 'Lunch', 'Quotes', 'Birthdays'].map(name => ({
-      auto: name.toLowerCase().replace(' ', '-'), name, about: 'Made-up words.', frame: 'TEST'.padEnd(132), rev, on: true, next: 0,
+      auto: name.toLowerCase().replace(' ', '-'), name, about: 'Made-up words.', frame: 'TEST'.padEnd(132), rev, on: sent.length % 2 === 0, next: 0,
       settings: { time_list: ['07:30', '12:00', '18:45'], ttl_minutes: 15 },
       fields: [{ key: 'time_list', label: 'Show at' }, { key: 'ttl_minutes', label: 'Time on the board', min: 1, max: 1440, unit: 'min' }],
     })),
-  }), async calls => {
+  }), async () => {
     const autos = wall.id('board-automations'), times = autos.locator('input[type="time"]')
     const key = name => autos.getByRole('button', { name, exact: true })
     await wall.id('board-tabs').getByRole('button', { name: 'Automations', exact: true }).tap()
     await autos.waitFor()
+    // A key that asks first. Only a tap after a pause is an answer.
+    for (const burst of BURSTS) {
+      const before = sent.length
+      await quick(wall, key('Turn off Weather'), burst)
+      assert.equal(sent.length, before, `Turn off does not answer its own question: ${JSON.stringify(burst)}`)
+      await key('Turn off and remove?').tap()
+      await key('Turn on Weather').tap()
+      await key('Turn off Weather').and(wall.page.locator(':enabled')).waitFor()
+      assert.deepEqual(sent.slice(before), ['toggle', 'toggle'], 'a slow tap answers it')
+    }
+    sent.length = 0
     // On the small display its own keys, in the last row, come up under the upper edge of its "Discard changes".
     for (const name of ['Weather', 'Quotes']) {
       const before = await autos.getByRole('button').allInnerTexts()
@@ -395,7 +414,7 @@ async function tapsOnBoard(wall) {
       await twice(wall, key('Discard changes'), { down: 0.15 })
       assert.deepEqual(await autos.getByRole('button').allInnerTexts(), before, 'Discard changes twice asks for nothing else')
     }
-    assert.ok(calls().every(({ op }) => op === 'read'), 'nothing is sent')
+    assert.deepEqual(sent, [], 'nothing else is sent')
   })
 }
 
@@ -430,10 +449,13 @@ async function tapsOnRings(wall, send) {
   }
   const stops = id('group-timers').locator('[data-op="stop"]')
   await stops.nth(2).waitFor()
-  await twice(wall, stops.first(), { between: nextRow(wall, stops, 2) })
-  assert.deepEqual([stopped, await stops.count()], [[1], 2], 'Stop twice stops one of three timers without a name')
+  // Nobody silences the next timer without having seen it: that takes a tap after a pause.
+  for (const [left, burst] of [[2, { taps: 6, gap: 300 }], [1, { taps: 4, gap: 150 }]]) {
+    await quick(wall, stops.first(), { ...burst, between: nextRow(wall, stops, left) })
+    assert.deepEqual([stopped, await stops.count()], [[1, 2, 3].slice(0, 3 - left), left], `Stop stops one of three timers without a name: ${JSON.stringify(burst)}`)
+  }
   await page.unroute(pattern, answer)
-  for (const slot of [2, 3]) await send('week silence ' + slot)
+  await send('week silence 3')
 }
 
 /** Two checks wait for their repair, and each row has a "Cancel". */
@@ -469,9 +491,9 @@ async function tapsOnFilm(wall) {
   })
 }
 
-async function tapsInForms(wall, send) {
+async function tapsInForms(wall, send, photoForm) {
   await send('week new_album') // the card of photos comes with an album
-  await tapsInPhotos(wall)
+  await tapsInPhotos(wall, photoForm)
   await tapsOnBoard(wall)
 }
 
@@ -493,8 +515,10 @@ async function tapsAgain(wall, { key: lamp, room, shade }, send) {
     timer: () => ({ confirmed: true, slots }), music: ({ op }) => op === 'read' ? { launcher: musicRoot, players: [speaker] } : { sent: true },
     notice: () => ({ paused: true, notice: { text: 'Recycling day', token: 'd'.repeat(32), dismissible: true } }),
   }
+  let cancelled = 0
   await page.route('**/assets/card-actions', route => {
     const { name, body } = route.request().postDataJSON()
+    if (body.op === 'cancel') cancelled++
     return route.fulfill({ json: answers[name](body) })
   })
   await page.route('**/assets/photo-settings', route => route.fulfill({ json: {} }))
@@ -502,13 +526,13 @@ async function tapsAgain(wall, { key: lamp, room, shade }, send) {
     window.__reached = []
     document.addEventListener('click', ({ target }) => { const key = target.closest('button'); if (key) window.__reached.push(key.ariaLabel || key.textContent.trim()) }, true)
   })
-  /** How many of two quick taps reach the key. */
-  const reach = async (key, count) => {
+  /** How many of the quick taps reach the key. */
+  const reach = async (key, count, burst = {}) => {
     await key.and(page.locator(':enabled')).waitFor()
     await page.evaluate(() => { window.__reached = [] })
-    await twice(wall, key)
+    await quick(wall, key, burst)
     const reached = await page.evaluate(() => window.__reached)
-    assert.equal(reached.length, count, `two quick taps reach ${JSON.stringify(reached)}`)
+    assert.equal(reached.length, count, `quick taps ${JSON.stringify(burst)} reach ${JSON.stringify(reached)}`)
   }
   const button = (scope, name) => scope.getByRole('button', { name, exact: true })
   const closed = async () => {
@@ -521,7 +545,15 @@ async function tapsAgain(wall, { key: lamp, room, shade }, send) {
     [timers, 'Add 1 minute to Bread'], [photos, 'Previous', 'Next'],
   ]) for (const name of names) await reach(button(card, name), 2)
   // Its name stays the same, so it takes care of that itself: a double tap does not answer its own question.
-  await reach(button(timers, 'Cancel Bread'), 1)
+  const cancel = button(timers, 'Cancel Bread')
+  for (const [at, burst] of BURSTS.entries()) {
+    await reach(cancel, 1, burst)
+    assert.equal(cancelled, at)
+    await reach(cancel, 1, { taps: 1 }) // after a pause, and that is the answer
+    assert.equal(cancelled, at + 1)
+  }
+  // All of them count on a key that is made for it.
+  for (const burst of BURSTS.slice(1)) await reach(button(music, 'Next track, Speaker'), burst.taps, burst)
 
   await id('timer-details').tap()
   await reach(id('timer1-add'), 2)

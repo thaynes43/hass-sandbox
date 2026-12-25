@@ -126,16 +126,24 @@ export function callsToLeaveOut(read = (file: string) => readFileSync(join(root,
 
 /**
  * Shortens what the compiler writes for each element of a view: the mark that a node holds text,
- * which Svelte asks for only when it hydrates, and the end tags that a template ends with, which
- * the HTML parser adds by itself.
+ * which Svelte asks for only when it hydrates, the end tags that a template ends with, which the
+ * HTML parser adds by itself, and the list of a component's slots. The panel passes snippets, and
+ * only `<slot>` and `$$slots` read that list, so the build stops when a view uses one of them.
  */
 export function mountOnly(code: string): string {
   const cuts: { from: number; to: number; text: string }[] = []
   function visit(node: ts.Node): void {
     ts.forEachChild(node, visit)
+    if (ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) && node.name.text === '$$slots') {
+      const { properties } = node.parent
+      const before = properties[properties.indexOf(node) - 1]
+      // Never the first: the compiler writes it after the snippets that it lists.
+      if (before) cuts.push({ from: before.end, to: node.end, text: '' })
+    }
     if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return
     const { expression: { expression: owner, name }, arguments: args } = node
     if (!ts.isIdentifier(owner) || owner.text !== '$') return
+    if (name.text === 'slot' || name.text === 'sanitize_slots') throw new Error('The build leaves out the list of slots. Pass a snippet instead')
     const [first] = args
     const last = args.at(-1)
     if (['child', 'only_child', 'first_child', 'sibling'].includes(name.text)) {
@@ -148,7 +156,7 @@ export function mountOnly(code: string): string {
       cuts.push({ from: first.end - closing.length, to: first.end, text: '`' })
     }
   }
-  visit(ts.createSourceFile('component.js', code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS))
+  visit(ts.createSourceFile('component.js', code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS))
   for (const { from, to, text } of cuts.sort((a, b) => b.from - a.from)) code = code.slice(0, from) + text + code.slice(to)
   return code
 }

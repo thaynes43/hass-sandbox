@@ -1,15 +1,18 @@
 <script lang="ts">
+  /* global addEventListener, removeEventListener */
   import Icon from '../shell/Icon.svelte'
   import { devicePress } from './device-press.ts'
 
   // One write button. It acts on what was shown when it was pressed. With `confirm`, the first
   // tap only changes the label, and the change lapses after a few seconds or on leaving it.
+  // The question comes up under the finger that asked for it, so it takes no answer before the finger has been off it for a second.
   let { act, confirm, disabled, main, label, text, path }: {
     act: () => void; confirm?: string; disabled?: boolean; main?: boolean; label?: string; text: string
     /** An outline in front of the words. */
     path?: string
   } = $props()
-  let armed = $state.raw(false)
+  /** 1 while the question is new, 2 when it takes an answer. */
+  let armed = $state.raw(0)
   const { press, move, cancel, keyPress, invoke } = devicePress()
 
   // Discard a held press if its operation changed or its confirmation expired.
@@ -18,9 +21,9 @@
     return () => {
       if (disabled || handle !== act || confirm !== prompt || text !== shown || armed !== previous) return
       if (prompt && !previous) {
-        armed = true
-      } else {
-        armed = false
+        armed = 1
+      } else if (previous !== 1) {
+        armed = 0
         handle()
       }
     }
@@ -29,18 +32,30 @@
     void act
     void confirm
     void text
-    armed = false
+    armed = 0
   })
   $effect(() => {
-    if (disabled) armed = false
+    if (disabled) armed = 0
     if (!armed) return
-    const timer = setTimeout(() => armed = false, 4000)
-    return () => clearTimeout(timer)
+    // It is not `disabled` meanwhile: the browser may take the focus away from such a key, and leaving it ends the question.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const start = () => {
+      clearTimeout(timer)
+      timer = armed === 1 ? setTimeout(() => armed = 2, 1000) : setTimeout(() => armed = 0, 3000)
+    }
+    start()
+    // Each press starts the time anew, so whoever taps on and on never answers. Heard at the window: a press that comes too
+    // early (opening.ts) never reaches the key.
+    addEventListener('pointerdown', start, true)
+    return () => {
+      clearTimeout(timer)
+      removeEventListener('pointerdown', start, true)
+    }
   })
 </script>
 
 <button type="button" class="chip" class:primary={main && !armed} class:fail={armed} {disabled}
-  aria-label={armed ? confirm : label}
+  aria-label={armed ? confirm : label} aria-disabled={armed === 1 || undefined}
   onpointerdown={event => press(event, action())} onpointermove={move} onpointercancel={cancel}
-  onkeydown={event => keyPress(event, action())} onblur={event => { cancel(event); armed = false }}
+  onkeydown={event => keyPress(event, action())} onblur={event => { cancel(event); armed = 0 }}
   onclick={event => invoke(event, action())}>{#if path}<Icon {path} />{/if}{armed ? confirm : text}</button>

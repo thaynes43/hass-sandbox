@@ -8,8 +8,7 @@
   import Icon from '../shell/Icon.svelte'
   import FirstRead from './FirstRead.svelte'
   import PhotoGlance from './PhotoGlance.svelte'
-  import PhotoFilter from './PhotoFilter.svelte'
-  import PhotoPreferences from './PhotoPreferences.svelte'
+  import PhotoForm from './PhotoForm.svelte'
 
   let { entries, keys, visible, show }: {
     entries: readonly Entry[]
@@ -242,8 +241,15 @@
   {#if asked && name}
     <div class="row left" role="alert">
       <p class="grow">Add or clear “{name}” first.</p>
-      <button type="button" onclick={clear}>Clear</button>
+      <button type="button" onclick={() => { ending(); clear() }}>Clear</button>
     </div>
+  {/if}
+{/snippet}
+{#snippet form(filter: Filter | undefined, change: (next: Filter & Config) => void)}
+  {#if model?.form && draft}
+    <PhotoForm form={model.form} people={model.people} albums={model.albums} config={draft} {filter} {change} {partial} {left} />
+  {:else}
+    <p>The panel is being updated. Open Photos again in a few minutes.</p>
   {/if}
 {/snippet}
 {#if !fresh}
@@ -329,7 +335,7 @@
               </div>
             {/each}
           {:else if page === 'preferences'}
-            <PhotoPreferences {partial} {left} config={draft} people={saved.people} {change} />
+            {@render form(undefined, change)}
           {:else if current}
             {@const item = current}
             <div class="tools">
@@ -338,7 +344,7 @@
               <button type="button" onclick={() => edit({ ...item, paused: !item.paused })}>{item.paused ? 'Resume filter' : 'Pause filter'}</button>
               <button type="button" disabled={draft.filters.length < 2} onclick={() => prompt = 'remove'}>Remove</button>
             </div>
-            <PhotoFilter {partial} {left} config={draft} filter={item} albums={saved.albums} people={saved.people} aliases={Object.keys(draft.location_aliases)} change={edit} />
+            {@render form(item, edit)}
           {/if}
         </div>
       {/key}

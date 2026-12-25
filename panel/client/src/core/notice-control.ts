@@ -1,83 +1,48 @@
 import { faultText } from './notice-tile.ts'
+import type { Notice } from './notice-view.ts'
 
 /**
  * Pause, resume and dismiss for the notice sheet. The server owns every rule: it compares
  * each request with the publisher's current list and answers only from the publisher's own
  * state. This file keeps the one confirmation on screen honest and words the outcome.
  * It never repeats a request, and it sends nothing the reader did not start.
+ *
+ * The question itself sends nothing. So however the sheet is closed under it, no display is
+ * left standing. The answer names the notice as Home's card does (`clear`), and the server
+ * pauses, dismisses and lets the rotation go again in that one request.
  */
 
 export type Send = (body: Record<string, unknown>) => Promise<unknown>
-
-/** The notice on every display, as the server names it. The token stands for this notice alone. */
-export interface DisplayNotice {
-  readonly token: string
-  readonly text: string
-  readonly createdAt?: number
-  readonly dismissible: boolean
-}
-
-export interface NoticeState {
-  readonly paused: boolean
-  readonly notice: DisplayNotice | null
-}
-
-/** What the sheet is showing as live: the publisher's own pause flag and the notice on display. */
-export interface Live {
-  readonly paused: boolean
-  readonly text?: string
-  readonly createdAt?: number
-}
 
 export interface ControlView {
   /** `off` shows nothing to press: no answer yet, or none to be had. */
   readonly phase: 'off' | 'ready' | 'busy' | 'confirm'
   /** The notice awaiting the second tap, only while confirming or sending it. */
-  readonly target: DisplayNotice | null
+  readonly target: Notice | null
   readonly note: string
 }
 
 export const OFF: ControlView = { phase: 'off', target: null, note: '' }
 
-const MOVED = 'The display changed first, so nothing was dismissed.'
-
-export function sameNotice(notice: DisplayNotice | null, live: Live): boolean {
-  return !!notice && notice.text === live.text && notice.createdAt === live.createdAt
-}
+const same = (a: Notice, b: Notice) => a.text === b.text && a.createdAt === b.createdAt
 
 export type NoticeControl = ReturnType<typeof noticeControl>
 
 export function noticeControl(send: Send, show: (view: ControlView) => void, dismissed: () => void = () => {}) {
   let view = OFF
   let closed = false
-  let wasPaused = false
-  // True while rotation is paused only so that this confirmation can be read.
-  let held = false
 
   function set(next: ControlView): void {
     view = next
     if (!closed) show(view)
   }
   const ready = (note = ''): void => set({ phase: 'ready', target: null, note })
-  const busy = (target: DisplayNotice | null = null): void => set({ phase: 'busy', target, note: '' })
+  const busy = (target: Notice | null = null): void => set({ phase: 'busy', target, note: '' })
 
-  async function ask(body: Record<string, unknown>): Promise<NoticeState> {
-    const state = await send(body) as NoticeState | null
+  async function ask(body: Record<string, unknown>): Promise<void> {
+    const state = await send(body) as { paused?: unknown } | null
     // The request was answered but its result cannot be read, so it is not known to have worked.
     if (typeof state?.paused !== 'boolean') throw new Error('unconfirmed')
-    return state
-  }
-
-  /** Undoes the pause this flow made, and says so when it cannot. */
-  async function release(note: string): Promise<string> {
-    if (!held) return note
-    held = false
-    try {
-      await ask({ op: 'pause', paused: false })
-      return note
-    } catch {
-      return `${note} Rotation may still be paused.`.trim()
-    }
   }
 
   return {
@@ -98,24 +63,9 @@ export function noticeControl(send: Send, show: (view: ControlView) => void, dis
       }
     },
 
-    /** The first tap. Rotation is held so that the notice cannot change under the second one. */
-    async arm(seen: Live): Promise<void> {
-      if (view.phase !== 'ready') return
-      busy()
-      try {
-        let state = await ask({ op: 'read' })
-        if (!state.paused) {
-          state = await ask({ op: 'pause', paused: true })
-          held = true
-        }
-        const { notice } = state
-        if (closed) await release('')
-        else if (!sameNotice(notice, seen)) ready(await release(MOVED))
-        else if (!notice?.dismissible) ready(await release('This notice or the pause is about to end. Try again in a moment.'))
-        else set({ phase: 'confirm', target: notice, note: '' })
-      } catch (error) {
-        ready(await release(faultText(error)))
-      }
+    /** The first tap asks about the notice that was on the displays then. */
+    arm(notice: Notice): void {
+      if (view.phase === 'ready') set({ phase: 'confirm', target: notice, note: '' })
     },
 
     /** The second tap: the notice named on screen, and no other. */
@@ -125,37 +75,25 @@ export function noticeControl(send: Send, show: (view: ControlView) => void, dis
       busy(target)
       let note = 'Dismissed on every display.'
       try {
-        await ask({ op: 'dismiss', notice: target.token })
+        await ask({ op: 'clear', text: target.text, createdAt: target.createdAt ?? null })
         if (!closed) dismissed()
       } catch (error) {
-        note = faultText(error)
+        note = (error as Error).message === 'conflict' ? 'Nothing was dismissed. The display changed first, or this notice is about to end.'
+          : faultText(error)
       }
-      ready(await release(note))
+      ready(note)
     },
 
-    async keep(): Promise<void> {
-      if (view.phase !== 'confirm') return
-      busy()
-      ready(await release(''))
+    keep(): void {
+      if (view.phase === 'confirm') ready()
     },
 
-    /** Takes back a confirmation once the display shows another notice or starts turning again. */
-    async follow(live: Live): Promise<void> {
-      // The feed can trail the pause just made, so only a change from paused counts as a resume.
-      const resumed = wasPaused && !live.paused
-      wasPaused = live.paused
-      if (view.phase !== 'confirm' || (!resumed && sameNotice(view.target, live))) return
-      if (resumed) held = false
-      busy()
-      ready(await release(MOVED))
+    /** Takes back a question about a notice that is gone. Turning to another one takes nothing back. */
+    follow(notices: readonly Notice[]): void {
+      const { phase, target } = view
+      if (phase === 'confirm' && !notices.some(notice => same(notice, target!))) ready('This notice is no longer there, so nothing was dismissed.')
     },
 
-    /** The sheet is gone. An unanswered confirmation counts as Keep. */
-    async close(): Promise<void> {
-      closed = true
-      if (view.phase !== 'confirm') return
-      set(OFF)
-      await release('')
-    },
+    close(): void { closed = true },
   }
 }

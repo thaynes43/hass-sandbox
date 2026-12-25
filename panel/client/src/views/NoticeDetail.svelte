@@ -22,7 +22,11 @@
   let current: string | null = null
   let root: { checkVisibility?: (options?: { visibilityProperty?: boolean }) => boolean } | undefined = $state.raw()
 
-  const sheets = $derived(entries.map((entry) => noticeSheet(entry, now, Object.hasOwn(pins, entry.key) ? pins[entry.key] : null)))
+  // The notice that a question on screen is about. The sheet stays there while the displays turn.
+  let asked: { key: string; pin: Pin | null } | undefined = $state.raw()
+
+  const sheets = $derived(entries.map((entry) => noticeSheet(entry, now,
+    asked?.key === entry.key ? asked.pin : Object.hasOwn(pins, entry.key) ? pins[entry.key] : null)))
 
   // The shared commands reach one publisher, so they show only beside its one list.
   const controlled = $derived(sheets.filter((sheet) => sheet.mode === 'list').length === 1)
@@ -44,6 +48,7 @@
     const next = { ...pins, [key]: pin }
     if (!pin) delete next[key]
     pins = next
+    asked = undefined
     current = key
   }
 
@@ -75,19 +80,20 @@
       {@const shown = sheet.shown}
       {@const count = sheet.notices.length}
       {@const slides = noticeSlides(sheet.notices)}
+      {@const asking = asked?.key === entry.key}
+      {@const live = sheet.live || (asking && shown.active)}
       <article
         class="card notice"
         data-testid="detail-{entry.key}"
         data-tone={reading.tone}
-        data-view={sheet.live ? 'live' : 'browse'}
-        data-index={sheet.index}
+        data-view={live ? 'live' : 'browse'}
         data-count={count}
         onfocusin={() => (current = entry.key)}
         onpointerdown={() => (current = entry.key)}
       >
         <!-- The sheet is already called Notifications. A list has a name only where there are several. -->
         {#if sheets.length > 1}<h2 class="ell">{entry.label}</h2>{/if}
-        {#if sheet.lost || pins[entry.key] === null}
+        {#if !asking && (sheet.lost || pins[entry.key] === null)}
           <div class="banner warn" role="status" data-testid="notice-lost">
             <Icon name="alert" />
             <span class="grow">The notice you were reading is no longer reported. This is the live view.</span>
@@ -97,21 +103,21 @@
         {#snippet foot(dots: Snippet)}
           <div class="foot">
             {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && controlled && $keys}
-              {@const onDisplay = sheet.notices[sheet.activeIndex]}
               {#key $keys}
                 <NoticeActions
                   keys={$keys}
-                  {count}
-                  live={{ paused: sheet.paused, text: onDisplay?.text, createdAt: onDisplay?.createdAt }}
-                  onDisplay={shown.active}
+                  paused={sheet.paused}
+                  notices={sheet.notices}
+                  {shown}
+                  asks={(notice) => (asked = notice ? { key: entry.key, pin: pinAt([notice], 0) } : undefined)}
                   ondismissed={() => place(entry.key, null)}
                 />
               {/key}
             {:else if sheet.paused}
-              <span class="tag" data-testid="notice-rotation-paused">Rotation paused</span>
+              <span class="tag">Rotation paused</span>
             {/if}
             {#if count > 1}
-              {#if sheet.live}
+              {#if live}
                 <button type="button" class="chip" data-testid="notice-hold" onclick={() => place(entry.key, holdPin(sheet))}>Hold here</button>
               {:else}
                 <button type="button" class="chip primary" data-testid="notice-live" onclick={() => place(entry.key, null)}>
@@ -136,9 +142,9 @@
                 <span class="mark" data-testid="notice-inactive">Not on display now</span>
               {/if}
               <span class="text {noticeScale(text)}" data-testid="notice-text">{text}</span>
-              {#if lifetime}<span class="mark" data-testid="notice-lifetime">{lifetime}</span>{/if}
+              {#if lifetime}<span class="mark">{lifetime}</span>{/if}
               {#if priority}
-                <span class="{notice?.priority === 100 ? 'tag' : 'mark'}" data-testid="notice-priority">{priority}</span>
+                <span class="{notice?.priority === 100 ? 'tag' : 'mark'}">{priority}</span>
               {/if}
             </span>
           {/snippet}
@@ -155,7 +161,7 @@
           <p class="muted">{reading.detail}</p>
         {/if}
         {#if sheet.mode === 'empty'}
-          <p class="muted" data-testid="notice-none">No new notifications.</p>
+          <p class="muted">No new notifications.</p>
         {/if}
         <Facts rows={attributeRows(entry, now)} />
       </article>
