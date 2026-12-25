@@ -431,3 +431,10 @@ def test_what_nobody_has_read_yet_is_unknown_and_not_over(source: Callable[[Hous
             ask()
     house.unread = frozenset({"another"})
     assert source(house).offer(MORNING.replace(hour=7, minute=15), {}) is None
+
+
+@pytest.mark.parametrize("by_hour, later", [(True, ""), (False, "Rainy")])
+def test_rain_whose_hour_has_passed_is_not_to_come_any_more(by_hour: bool, later: str) -> None:
+    """The weather is up to two hours old. If nobody knows all hours, more of it may still come."""
+    weather = Weather("Cloudy", 50, 60, 40, 50, 3, MORNING, "Rainy", (MORNING + timedelta(minutes=30), "Heavy rain"), by_hour)
+    assert weather.brings(MORNING) == "Heavy rain" and weather.brings(MORNING + timedelta(minutes=30)) == later
