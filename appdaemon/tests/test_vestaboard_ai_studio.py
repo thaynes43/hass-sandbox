@@ -28,6 +28,7 @@ sys.modules["hassapi"] = mock_hass
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "apps"))
 
+from conftest import until
 from providers.vestaboard.character_encoding import COLOR_CODES, decode_grid, text_to_grid, tiles_to_grid
 from vestaboard_apps._shared import ai_maker, ai_store
 from vestaboard_apps._shared.drawings import load_drawings
@@ -624,6 +625,42 @@ def test_without_a_place_to_count_nothing_is_paid(tmp_path):
         assert home.request("r1")["reason"] == "off" and ai.asked == []
 
     play(tmp_path, scenario, ai_spending_path=str(tmp_path / "file" / "spending.json"))
+
+
+def test_a_request_makes_no_file_call_on_the_event_loop(tmp_path, share):
+    """The files are on a network folder. One call that hangs there would stop every app of AppDaemon."""
+    async def scenario(home: Home) -> None:
+        share.calls.clear(), share.on_the_loop.clear()
+        with openai(words("One"), {**words("Two")}, urllib.error.HTTPError("u", 500, "down", {}, io.BytesIO(b""))) as ai:
+            for request in (home.words.make("a joke"), home.words.make("a poem", by_itself=True), home.words.pick_topic()):
+                await request
+            with pytest.raises(ai_maker.AiFailed):
+                await home.words.make("a riddle")
+        assert len(ai.asked) == 3
+        assert {Path(path).name for _, path in share.calls} >= {"words.json.tmp", "spending.json"}
+        assert share.on_the_loop == []
+
+    play(tmp_path, scenario)
+
+
+def test_a_share_that_hangs_costs_no_money_and_the_next_idea_works_again(tmp_path, share):
+    async def scenario(home: Home) -> None:
+        home.words._files._time_limit_s = 0.05
+        with openai(words("Back again")) as ai:
+            left = home.studio()["left"]
+            share.stops("spending.json")
+            with pytest.raises(ai_maker.AiFailed) as failed:
+                await home.words.make("cats")
+            assert failed.value.reason == "down" and ai.asked == []
+            assert share.waiting == 1 and home.words._files.stuck
+            assert left > 0 and home.words._store.used(False) == 0
+            share.answers()
+            await until(lambda: not home.words._files.stuck)
+            home.make("cats", "r2")
+            await home.done()
+        assert home.request("r2")["status"] == "ready"
+
+    play(tmp_path, scenario)
 
 
 def test_the_apps_as_they_are_installed_share_one_limit_and_every_model_has_a_price():

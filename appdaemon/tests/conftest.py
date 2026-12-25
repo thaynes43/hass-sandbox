@@ -146,7 +146,7 @@ class Share:
 def share(tmp_path, monkeypatch):
     """``tmp_path`` as a :class:`Share`."""
     seen = Share(tmp_path)
-    for name in ("listdir", "mkdir", "remove", "rename", "replace", "stat", "unlink"):
+    for name in ("listdir", "mkdir", "open", "remove", "rename", "replace", "stat", "unlink"):
         monkeypatch.setattr(os, name, seen.watch(name, getattr(os, name)))
     opened = seen.watch("open", io.open)
     monkeypatch.setattr(builtins, "open", opened)

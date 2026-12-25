@@ -678,8 +678,21 @@ class TestRotation:
         app.run_in.reset_mock()
         app._provision_relay = AsyncMock()
         asyncio.run(app._async_startup())
-        assert [call.args for call in app.run_in.call_args_list] == [(app._start_rotation, 0)]
+        assert [call.args for call in app.run_in.call_args_list] == [(app._on_countdown_tick, 0), (app._start_rotation, 0)]
         assert [call.args[0] for call in app.run_every.call_args_list] == [app._on_countdown_tick]
+
+    def test_startup_makes_no_file_call_on_the_event_loop(self, tmp_path, share):
+        """The images are on a network folder, and one that hangs would stop every app."""
+        app = _make_app(tmpdir=str(tmp_path))
+        app._countdowns = [_make_countdown(image_filename="photo.jpg")]
+        app._provision_relay = AsyncMock()
+        share.calls.clear()
+        asyncio.run(app._async_startup())
+        assert share.on_the_loop == []
+
+        app.run_in.call_args_list[0].args[0]({})
+        assert any(path.endswith("photo.jpg") for _, path in share.calls)
+        assert app.set_state.called
 
     def test_a_new_interval_applies_at_once_and_ends_the_old_pace(self):
         app = _make_app()

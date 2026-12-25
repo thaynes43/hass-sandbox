@@ -1887,3 +1887,75 @@ class TestComposeInTheaters:
                  "showing TMDb now-playing (1)"
             for m in messages
         )
+
+
+# ---------------------------------------------------------------------------
+# Tests: files on a network folder (OP1517)
+# ---------------------------------------------------------------------------
+
+class TestShare:
+    """One file call that hangs on the event loop would stop every app of AppDaemon."""
+
+    def _app(self, tmp_path: Path) -> MediaDashboardApp:
+        """With the real fetchers, which write the posters. Only their HTTP clients are stand-ins."""
+        app = _make_app(tmpdir=str(tmp_path))
+        with patch("providers.secrets.resolve_secret", return_value="test-key"):
+            app._tautulli = mda.TautulliFetcher("http://tautulli.test", "KEY", app._poster_dir, files=app._files)
+            app._tmdb = mda.TmdbFetcher("KEY", app._poster_dir, files=app._files)
+        self.client = MagicMock(__aexit__=AsyncMock(return_value=False), download_poster=AsyncMock(return_value=b"JPEG"))
+        self.client.__aenter__ = AsyncMock(return_value=self.client)
+        app._tautulli._create_client = app._tmdb._create_client = lambda: self.client
+        plex = _make_item("plex-7", source="plex", added_at=_now_iso())
+        playing = _make_item("tmdb-1", "Playing Movie", summary="Seen", release_type="in_theaters")
+        playing.poster_path, playing.director, playing.certification = "/poster.jpg", "Somebody", "PG"
+        app._tautulli.fetch_recently_added = AsyncMock(return_value=FetchResult(items=[plex], status="ok"))
+        app._tmdb.fetch_in_theaters = AsyncMock(return_value=FetchResult(items=[playing], status="ok"))
+        app._tmdb.fetch_coming_soon = AsyncMock(return_value=FetchResult(items=[], status="ok"))
+        app._serpapi.fetch_showtimes = AsyncMock(
+            return_value=ShowtimeCache(date=_today_iso(), films={"playing movie": [_entry(0)]})
+        )
+        return app
+
+    def test_no_file_call_runs_on_the_event_loop(self, tmp_path, share):
+        app = self._app(tmp_path)
+        share.calls.clear()
+
+        async def scenario() -> None:
+            await app._refresh_all()
+            await app._refresh_showtimes()  # today's searches are paid for
+            await app._refresh_tmdb()  # the posters are there
+            await app._handle_get_detail({"id": "tmdb-1"})
+
+        _run(scenario())
+        assert {Path(path).name for _, path in share.calls} >= {"plex-7.jpg", "tmdb-1.jpg", "showtime-cache.json"}
+        assert share.on_the_loop == []
+        assert app._serpapi.fetch_showtimes.await_count == 1
+        assert self.client.download_poster.await_count == 2
+        detail = next(c for c in app.set_state.call_args_list if c.args[0] == SENSOR_DETAIL)
+        assert "7:00pm" in str(detail)
+
+    def test_a_share_that_hangs_costs_no_search_and_what_was_shown_stays(self, tmp_path, share):
+        app = self._app(tmp_path)
+        _run(app._refresh_all())
+        shown = [item.id for item in app._categories["plex_movies"]]
+        app.set_state.reset_mock()
+        app._files._time_limit_s = 0.05
+
+        async def scenario() -> None:
+            share.stops()
+            await app._refresh_showtimes()
+            for refresh in (app._refresh_tautulli, app._refresh_tmdb):
+                await refresh()
+            assert share.waiting == 1, "one call waits, and no other one joins it"
+            share.answers()
+            while app._files.stuck:
+                await asyncio.sleep(0.005)
+
+        _run(scenario())
+        assert app._serpapi.fetch_showtimes.await_count == 1
+        assert [item.id for item in app._categories["plex_movies"]] == shown == ["plex-7"]
+        app.set_state.assert_not_called()
+
+        _run(app._refresh_all())
+        assert app._fetch_status["tautulli"] == app._fetch_status["tmdb"] == "ok"
+        assert app.set_state.called
