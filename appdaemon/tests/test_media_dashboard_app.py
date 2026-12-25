@@ -1941,6 +1941,7 @@ class TestShare:
         app = self._app(tmp_path)
         _run(app._refresh_all())
         shown = [item.id for item in app._categories["plex_movies"]]
+        app._showtime_cache = None  # as after a restart
         app.set_state.reset_mock()
         app._files._time_limit_s = 0.05
 
@@ -1975,7 +1976,11 @@ class TestShare:
             share.answers()
             while app._files.stuck:
                 await asyncio.sleep(0.005)
+            assert app._read_showtime_cache().date == _date_iso(-1), "the write was given up"
+            await app._refresh_tmdb()
+            await app._refresh_showtimes()
 
         _run(scenario())
+        assert app._serpapi.fetch_showtimes.await_count == 1, "today's searches are paid for"
         assert app._showtime_cache.date == _today_iso()
         assert [item.has_showtimes for item in app._categories["in_theaters"]] == [True]

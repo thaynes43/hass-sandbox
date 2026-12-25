@@ -483,6 +483,14 @@ class MediaDashboardApp(hass.Hass):
         except StorageStuck as exc:
             self.log(f"{work.__name__} given up: {exc}", level="WARNING")
 
+    async def _known_showtimes(self) -> Optional[ShowtimeCache]:
+        """The showtimes in memory, or else those on disk.
+
+        Only this app writes the file, so it is never the newer one. It is the older one after a
+        write that failed. A read that comes back late changes nothing.
+        """
+        return self._showtime_cache or await self._files.run(self._read_showtime_cache)
+
     async def _refresh_tautulli(self) -> None:
         """Fetch recently-added from Tautulli; retain last-good on failure."""
         self.log("Refreshing Tautulli data", level="DEBUG")
@@ -531,8 +539,7 @@ class MediaDashboardApp(hass.Hass):
             # Keep the full TMDb result; the published row is composed from it
             # against the showtime cache so the flags survive this refresh.
             self._tmdb_in_theaters_pool = list(theaters_result.items)
-            # Only the read is in the worker: one that comes back late must not change the row.
-            self._compose_in_theaters(await self._files.run(self._read_showtime_cache))
+            self._compose_in_theaters(await self._known_showtimes())
             self._categories["coming_soon"] = self._rank_items(
                 coming_result.items, "coming_soon"
             )
@@ -570,7 +577,7 @@ class MediaDashboardApp(hass.Hass):
         if not force:
             today = datetime.date.today().isoformat()
             try:
-                cached = await self._files.run(self._read_showtime_cache)
+                cached = await self._known_showtimes()
             except StorageStuck as exc:
                 # Not without the daily guard: then every try could cost searches.
                 self.log(f"Showtimes not refreshed: {exc}", level="WARNING")
@@ -601,9 +608,7 @@ class MediaDashboardApp(hass.Hass):
                     level="ERROR",
                 )
                 self._fetch_status["serpapi"] = "error"
-                self._compose_in_theaters(
-                    self._showtime_cache or await self._files.run(self._read_showtime_cache)
-                )
+                self._compose_in_theaters(await self._known_showtimes())
                 await self._in_worker(self._publish_sensor)
                 return
 
