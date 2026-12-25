@@ -161,9 +161,23 @@ async def test_the_connection_to_home_assistant_may_be_a_new_one_by_then(
         await r.sent(2)
         if already:  # the pause is about to be given back
             await room(r, client, request)
+        peek, asked = r.gateway.upstream.peek, 0
+
+        def count(entities: frozenset[str], generation: int) -> Any:
+            nonlocal asked
+            asked += 1
+            return peek(entities, generation)
+
+        monkeypatch.setattr(r.gateway.upstream, "peek", count)
+        r.ha.up = False
         r.ha.connections[0].drop()
-        await settle()
+        async with asyncio.timeout(5):
+            while asked < 3:
+                await asyncio.sleep(0.01)
+        # Nobody answers, so nothing is sent, and it goes on asking.
         assert not request.done() and r.gateway.upstream.available is False
+        assert r.commands.count("toggle_pause") == (2 if already else 1)
+        r.ha.up = True
         await r.clock.advance(5)
         assert (await request).status_code == 504
         assert r.commands == ["toggle_pause", "next", "toggle_pause"] and r.paused is False
