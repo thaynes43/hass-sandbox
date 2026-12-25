@@ -194,8 +194,9 @@ test('a change goes out beside a reading that is slow, once, and waits only for 
   const sent: unknown[] = []
   const answers: (() => void)[] = []
   const sheet = calendarSession(() => epoch, <T>(_: string, __: number, body: Record<string, unknown>) => new Promise<T>(resolve => {
-    sent.push(body.op)
     answers.push(() => resolve(page as T))
+    // One too many would wait for ever.
+    if (sent.push(body.op) > 3) resolve(page as T)
   }))
   const first = sheet.request({ op: 'read' })
   answers[0]()

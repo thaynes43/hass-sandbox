@@ -130,6 +130,13 @@ test('a dismissal goes out once although the sheet closes, and then tells nobody
 
 test('the question stays while the displays turn, and goes with its notice', async () => {
   const d = await opened()
+  // It leaves the list before the answer comes. That is no question any more, and takes nothing back.
+  d.control.arm(B)
+  const sent = d.control.confirm()
+  d.control.follow([A])
+  assert.deepEqual(d.last(), { phase: 'busy', target: B, note: '' })
+  await sent
+  d.server.sent.length = 0
   d.control.follow([A, B])
   d.control.arm(A)
   d.control.follow([{ ...A, active: false }, { ...B, active: true }])
