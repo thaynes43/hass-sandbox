@@ -258,8 +258,13 @@ def test_a_message_holds_twenty_readings_at_most() -> None:
                 asyncio.run(board.handle(ctx, body, many))
 
 
-def test_a_request_that_only_reads_makes_no_other_display_wait() -> None:
-    assert board.for_home(HOUSE).SHARED == {"readings", "library", "ideas"}
+def test_a_request_that_only_reads_makes_no_other_display_wait_and_refuses_no_change() -> None:
+    """Each of them can wait for Home Assistant, and somebody can send something meanwhile. `read` never waits."""
+    assert board.for_home(HOUSE).SHARED == {"readings", "library", "ideas", "saved"}
+    ctx = Context()
+    answer = board.handle(ctx, {"op": "read"}, HOUSE)
+    with pytest.raises(StopIteration):  # it is through in one go
+        answer.send(None)
 
 
 def test_only_these_requests_can_have_a_live_part() -> None:

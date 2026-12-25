@@ -99,7 +99,8 @@ a ring by itself, and stops doing so when the tracker names another address. Bes
 moved on use the Board. Two ask AI. One gets pictures: another one, a failure, the ten seconds its reason stays, a saved idea, and
 the keys that close when today's count is used up. The other gets words after Edit, saves them as new, and sees when a
 sent draft is no longer the one on the board. The third sends to a board that does not answer, falls asleep, or gets something else
-meanwhile, and nothing it says may be untrue. The last two tap twice, 450 or 700 ms apart: on keys that ask, on saved items,
+meanwhile, and nothing it says may be untrue. It also sends while a reading is held back, and closes the popup right after the tap:
+the frame leaves at once and once, and the late reading says nothing of it. The last two tap twice, 450 or 700 ms apart: on keys that ask, on saved items,
 and on Edit with words or a painting of somebody's own, which one Undo has to bring back. One of them also taps on for three seconds. The replies are made up.
 All command gestures, including deliberate denied probes, wait at least 550 ms
 after that display's last observed outbound command. The real gateway limits

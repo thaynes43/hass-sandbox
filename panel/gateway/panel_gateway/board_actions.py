@@ -747,7 +747,8 @@ _KEYS: dict[str, frozenset[str]] = {
 }
 # These can say what live values the cells were made from. Without it they have none.
 _WITH_LIVE = frozenset({"send", "save", "edit", "saved"})
-_SHARED = frozenset({"readings", "library", "ideas"})  # these only read, so a second display does not wait
+# These only read, and may wait for Home Assistant meanwhile. No other display waits for them, and no change is refused.
+_SHARED = frozenset({"readings", "library", "ideas", "saved"})
 
 
 def _studio(published: Mapping[str, Any]) -> dict[str, Any] | None:

@@ -265,7 +265,7 @@ test('a name or design already saved is not reported as a change made elsewhere'
   assert.equal(explain(undefined, 'save'), explain())
 })
 
-test('requests run one at a time and a failure does not hold the next', async () => {
+test('changes run one at a time and a failure does not hold the next', async () => {
   let open = 0
   const order: unknown[] = []
   const ask = serial(async body => {
@@ -279,6 +279,36 @@ test('requests run one at a time and a failure does not hold the next', async ()
   const results = await Promise.allSettled(['a', 'b', 'c'].map(op => ask({ op })))
   assert.deepEqual(results.map(({ status }) => status), ['fulfilled', 'rejected', 'fulfilled'])
   assert.deepEqual(order, ['a', 'b', 'c'])
+})
+
+test('a change leaves at once, whatever is being read, and readings keep their order', async () => {
+  const sent: unknown[] = []
+  const ends: Record<string, () => void> = {}
+  const ask = serial(body => {
+    sent.push(body.op)
+    return new Promise(resolve => ends[body.op as string] = () => resolve(body.op))
+  })
+  const order: unknown[] = []
+  const asked = (op: string) => ask({ op }).then(op => order.push(op))
+  const turn = () => new Promise(resolve => setTimeout(resolve, 0))
+  for (const op of ['read', 'library', 'readings', 'ideas', 'send', 'save']) void asked(op)
+  // Nobody has answered the first reading so far.
+  await turn()
+  assert.deepEqual(sent, ['read', 'send'])
+  ends.send()
+  await turn()
+  assert.deepEqual(sent, ['read', 'send', 'save'], 'one change waits for another')
+  ends.save()
+  await turn()
+  // What began before a change is answered before the first reading after it, so nothing old comes in later.
+  void asked('saved')
+  for (const op of ['read', 'library', 'readings', 'ideas', 'saved']) {
+    await turn()
+    assert.equal(sent.at(-1), op === 'read' ? 'save' : op)
+    ends[op]()
+  }
+  await turn()
+  assert.deepEqual(order, ['send', 'save', 'read', 'library', 'readings', 'ideas', 'saved'])
 })
 
 test('a reading waits for another screen, and a write never does', async () => {

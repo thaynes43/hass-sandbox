@@ -416,6 +416,7 @@ flap, which nobody can see on this board, are one tap away. The board stands on 
 there now, or what was chosen, in a dashed line with the words "Not on the board yet". Send to board
 is always in the same place. Its time is on the key beside it and opens there. "It is on the board now." is said once
 the board has taken the frame. If it does not answer, that is said instead, and the controller tries again by itself.
+What somebody taps leaves at once, also while a reading is slow, and also if the popup is closed right after the tap.
 The words follow the house: they change when the board takes the frame, and end when it shows something else. Whatever
 else says "On the board now" gives the reason too while the controller's frame does not hang there. When Home Assistant
 reads the flaps back, the panel shows those, and they do hang there.

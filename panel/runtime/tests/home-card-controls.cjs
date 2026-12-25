@@ -619,7 +619,7 @@ async function unwritten(wall, pass, send) {
   const NONE = 'The board does not answer. It is tried again by itself.', LATER = 'It shows when the board wakes, if its time has not ended.'
   const THERE = 'It is on the board now.', UNSEEN = 'No change seen yet. Check the board before trying again.'
   const others = 'c'.repeat(3).padEnd(132), clock = { rev: 'a'.repeat(24), source: 'clock', frame: others, manual: false, sleeping: false, waits: '' }
-  let chosen, sends = 0, arrives
+  let chosen, sends = 0, arrives, held, reads = 0
   const house = async (...words) => { for (const word of words) await send('board ' + word); await pass(0) }
   /** The controller chooses what was sent. */
   const takes = (frame, more) => { chosen = { rev: 'bcdef0123'[sends++].repeat(24), source: 'user', frame, manual: true, sleeping: false, waits: '', ...more } }
@@ -632,7 +632,10 @@ async function unwritten(wall, pass, send) {
     if (/^s(end|how)/.test(body.op)) return arrives(body) ?? { requested: true }
     if (body.op === 'saved') return { saved: true }
     if (body.op === 'library') return { page: 0, pages: 1, items: [item], filters: [] }
-    return { board: chosen, grants: ['send', 'library', 'schedule'], creators: ['Guest'], library: { message: 1, art: 0 }, autos: [auto], ai: desk }
+    const now = { board: chosen, grants: ['send', 'library', 'schedule'], creators: ['Guest'], library: { message: 1, art: 0 }, autos: [auto], ai: desk }
+    if (!held) return now
+    reads++
+    return held.then(() => now)
   }
   const note = id('board-note'), compose = id('board-compose'), tab = name => button(id('board-tabs'), name), check = button(note, 'Check again')
   const says = words => note.getByText(words, { exact: true }).waitFor()
@@ -788,6 +791,68 @@ async function unwritten(wall, pass, send) {
     // It is not said for longer than it is true, even if the same automation goes on showing.
     await pass(22_000)
     assert.equal(await note.getByText('Synthetic clock is showing for 30 seconds.').count(), 0)
+  })
+
+  // A reading that nobody answers holds back nothing that somebody taps. When it is answered at last, it tells of the time before.
+  const sent = calls => calls().filter(({ op }) => op === 'send').length
+  /** Readings are answered from the moment on that the returned key is called, each with what was so when it was asked. */
+  const hold = () => { let free; reads = 0; held = new Promise(end => { free = end }); return () => { held = undefined; free() } }
+  const pickWhileReading = async () => {
+    await button(id('board-studio'), 'Synthetic drawing').waitFor()
+    await tab('Words').tap()
+    for (let tries = 0; tries < 40 && !reads; tries++) await page.waitForTimeout(25)
+    assert.equal(reads, 1, 'or this proves nothing')
+    await tab('Pictures').tap()
+    await button(id('board-studio'), 'Synthetic drawing').tap()
+    await button(compose, 'Send to board').tap()
+  }
+  chosen = clock
+  arrives = ({ frame }) => { takes(frame) }
+  await checkCard(wall, 'board', 'board', reply, async calls => {
+    await tab('Library').waitFor()
+    const free = hold()
+    await pickWhileReading()
+    await page.waitForTimeout(300)
+    assert.equal(sent(calls), 1, 'it leaves at once')
+    await pass(6000)
+    await says('Sending…')
+    const now = chosen
+    chosen = clock // the readings after it do not show it yet
+    free()
+    for (let seconds = 0; seconds < 3; seconds++) {
+      await pass(1000)
+      assert.equal(await note.innerText(), 'Sending…', 'an old reading says nothing of what was sent after it')
+    }
+    chosen = now
+    await until(THERE, [UNSEEN, NONE])
+    assert.equal(sent(calls), 1)
+  })
+
+  // Whoever closes the popup right after the tap has sent it all the same.
+  let left = 0
+  chosen = clock
+  arrives = ({ frame }) => { left++; takes(frame) }
+  let free
+  await checkCard(wall, 'board', 'board', reply, async () => {
+    await tab('Library').waitFor()
+    free = hold()
+    await pickWhileReading()
+  })
+  await pass(3000)
+  free()
+  await pass(3000)
+  assert.equal(left, 1, 'it is sent once, though the popup is closed')
+
+  // A clear no of the gateway stays one, and nothing is sent again by itself.
+  chosen = clock
+  arrives = () => { left++; return 429 }
+  await checkCard(wall, 'board', 'board', reply, async calls => {
+    await button(id('board-studio'), 'Synthetic drawing').tap()
+    await button(compose, 'Send to board').tap()
+    await until('Busy. Try again.', [THERE, UNSEEN])
+    await pass(14_000)
+    await says('Busy. Try again.')
+    assert.equal(sent(calls), 1)
   })
 }
 

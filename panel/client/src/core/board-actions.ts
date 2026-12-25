@@ -50,11 +50,13 @@ export interface BoardPage {
 export const isTime = (value: unknown): value is string => typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)
 
 /**
- * One request at a time, in order: the gateway refuses a second while one is open, here or on
- * another screen. Only a reading that was refused for that is asked again.
+ * Changes go one at a time, in order: the gateway refuses a second while one is open, here or on another screen. Readings
+ * have a line of their own, so what somebody taps never waits for one that is slow or was refused: the popup may be closed
+ * before its turn comes. In that line the order holds as well. What began before a change is answered before the first
+ * reading after it. Only a reading that was refused is asked again.
  */
 export function serial(ask: Ask, tick = second): Ask {
-  let last: Promise<unknown> = Promise.resolve()
+  const lines: Promise<unknown>[] = [Promise.resolve(), Promise.resolve()]
   async function patient(body: Model) {
     for (let tries = 4; ; tries -= 1) {
       try {
@@ -66,8 +68,9 @@ export function serial(ask: Ask, tick = second): Ask {
     }
   }
   return body => {
-    const next = last.then(() => patient(body))
-    last = next.catch(() => {})
+    const line = +/^(?:read|library|ideas|saved)/.test(body.op as string)
+    const next = lines[line].then(() => patient(body))
+    lines[line] = next.catch(() => {})
     return next
   }
 }
