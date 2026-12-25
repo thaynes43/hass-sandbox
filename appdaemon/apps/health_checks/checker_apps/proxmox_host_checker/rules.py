@@ -62,7 +62,7 @@ def node_status(series: Iterable[Series], node: str, now: float) -> NodeStatus:
     if newest - now > CLOCK_TOLERANCE_S:
         return NodeStatus(UNKNOWN, newest=newest, detail="the time of the data is in the future")
     if not _fresh(newest, now):
-        return NodeStatus(UNKNOWN, newest=newest, detail=f"no new data for {_span(now - newest)}")
+        return NodeStatus(UNKNOWN, newest=newest, detail=f"no new data for {span(now - newest)}")
 
     current = [one.samples[-1][1] for one in found if _fresh(one.samples[-1][0], now)]
     if any(value == 1 for value in current):
@@ -144,12 +144,13 @@ def limit_hold(attempts: Collection[int], now: float, min_interval_s: float, max
     """Why it is too early for another automatic power cycle; empty when it is not."""
     ages = [now - at for at in attempts]
     if any(age < min_interval_s for age in ages):
-        return f"the last power cycle was {_span(max(0, min(ages)))} ago, and there must be {min_interval_s / HOUR:g} h between two"
+        return f"the last power cycle was {span(min(ages))} ago, and there must be {min_interval_s / HOUR:g} h between two"
     if sum(age < DAY for age in ages) >= max_per_24h:
         return f"{max_per_24h} power cycles within 24 h are the limit"
     return ""
 
 
-def _span(seconds: float) -> str:
+def span(seconds: float) -> str:
+    """A length of time in words."""
     minutes = int(seconds // 60)
-    return f"{minutes} min" if minutes < 120 else f"{minutes // 60} h"
+    return f"{max(0, minutes)} min" if minutes < 120 else f"{minutes // 60} h"

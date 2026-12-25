@@ -56,6 +56,7 @@ from health_checks.checker_apps.proxmox_host_checker.rules import (
     limit_hold,
     node_status,
     other_nodes_hold,
+    span,
 )
 from providers.ha_provisioner import HaAdminClient, HaDirectClient, HaDirectError, HAProvisioner
 from providers.prometheus import PrometheusQueryClient, PrometheusQueryError, Series
@@ -603,7 +604,7 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
         if host.state == ONLINE and host.newest > record.at:
             self._record = record.over()
             self._pending_repair_events.append({"result": "success", "duration_s": int(waited)})
-            self._set(REPAIR_SUCCESS, f"{self._node} is back {self._minutes(waited)} after the power cycle")
+            self._set(REPAIR_SUCCESS, f"{self._node} is back {span(waited)} after the power cycle")
         elif outlet == "off":
             self._record = record.failed(now)
             self._pending_repair_events.append({"result": "failed", "duration_s": int(waited)})
@@ -613,7 +614,7 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
             self._pending_repair_events.append({"result": "failed", "duration_s": int(waited)})
             self._set(
                 REPAIR_FAILED,
-                with_note(f"{self._node} is not online {self._minutes(self._recovery_s)} after the power cycle", self._note),
+                with_note(f"{self._node} is not online {span(self._recovery_s)} after the power cycle", self._note),
             )
         else:
             self._waiting_for_the_host(waited)
@@ -623,7 +624,7 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
     def _waiting_for_the_host(self, waited: float) -> None:
         self._set(
             REPAIR_IN_PROGRESS,
-            f"The power is back, waiting for {self._node} ({int(waited // 60)} of {self._minutes(self._recovery_s)})",
+            f"The power is back, waiting for {self._node} ({int(waited // 60)} of {span(self._recovery_s)})",
         )
 
     # ------------------------------------------------------------------
@@ -784,7 +785,7 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
             return {"name": CHECK_NAME, "status": "ok", "detail": "online"}
         if host.state != OFFLINE:
             return {"name": CHECK_NAME, "status": "unknown", "detail": host.detail}
-        detail = f"offline for {self._minutes(self._now() - (self._offline_since or host.since))}"
+        detail = f"offline for {span(self._now() - (self._offline_since or host.since))}"
         if self._repair_detail:
             detail = f"{detail}. {self._repair_detail}"
         return {"name": CHECK_NAME, "status": "critical", "detail": detail}
@@ -835,8 +836,3 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
     @staticmethod
     def _clock(at: float) -> str:
         return datetime.datetime.fromtimestamp(at).strftime("%H:%M")
-
-    @staticmethod
-    def _minutes(seconds: float) -> str:
-        minutes = int(max(0, seconds) // 60)
-        return f"{minutes} min" if minutes < 180 else f"{minutes // 60} h"

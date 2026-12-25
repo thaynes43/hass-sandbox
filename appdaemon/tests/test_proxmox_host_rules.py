@@ -205,3 +205,23 @@ class TestTheLimits:
     def test_an_attempt_in_the_future_holds(self):
         """The clock was set back: better no power cycle than a second one too early."""
         assert self.hold(-3)
+
+
+def test_the_night_of_25_december_2026():
+    """What Prometheus really had at 04:18 UTC, twenty minutes after pve04 hung: a clear case."""
+    now = 1798172280.0
+    times = [1798170793.647 + 60 * i for i in range(25)]
+    nodes = [
+        Series({"id": f"node/{name}"}, tuple((at, 0.0 if name == "pve04" and i >= 3 else 1.0) for i, at in enumerate(times)))
+        for name in ("HaynesIntelligence", "pve-filet02", "pve04", "twin-bottom", "twin-top")
+    ]
+    storage = [Series({"__name__": "ceph_health_status"}, ((now - 12, 0.0),))]
+    for osd in [1, 3, 6, 7, 8, 9, *range(12, 38)]:
+        for name in ("ceph_osd_up", "ceph_osd_in"):
+            storage.append(Series({"__name__": name, "ceph_daemon": f"osd.{osd}"}, ((now - 12, 0.0 if osd == 12 else 1.0),)))
+
+    seen = rules.node_status(nodes, "pve04", now)
+    assert (seen.state, seen.since) == ("offline", 1798170973.647)
+    others = ("twin-top", "twin-bottom", "HaynesIntelligence", "pve-filet02")
+    assert rules.other_nodes_hold(nodes, "pve04", others, now) == []
+    assert rules.ceph_hold(storage, OWN_OSDS, now) == []

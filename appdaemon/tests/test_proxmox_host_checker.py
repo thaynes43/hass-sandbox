@@ -33,6 +33,7 @@ from providers.ha_provisioner import HaDirectError
 from providers.prometheus import PrometheusQueryError, Series
 
 import shared.switch_power_cycle as switch_power_cycle  # noqa: E402  (the checker's import put it on the path)
+from test_repairable_device_checker import _prod_entry  # noqa: E402
 
 START = 1_800_000_000
 MINUTE, HOUR = 60, 3600
@@ -499,6 +500,25 @@ class TestARepairThatWorks:
         play(scenario())
 
 
+    def test_the_production_entry_is_complete_and_keeps_the_rules(self):
+        entry = _prod_entry("pve04_health_checker")
+
+        async def scenario():
+            house = House()
+            for name in entry["other_nodes"]:
+                house.up.setdefault(name, [(START - 10 * HOUR, 1)])
+            with patch.dict("os.environ", {"HA_URL": "http://ha.test:8123", "PROMETHEUS_HEALTH_URL": "http://prometheus.test:9090"}):
+                ad = await an_outage(house, AppDaemon(house, entry, without=("ha_url", "prometheus_url")))
+            assert ad.app._missing == ""
+            assert (ad.app._off_s, ad.app._recovery_s, ad.app._min_interval_s, ad.app._max_per_24h) == (30, 900, 21600, 2)
+            assert ad.repair["auto_repair_enabled"] is True and ad.repair["auto_repair_delay_min"] == 15
+            await asyncio.sleep(25 * MINUTE)
+            assert len(house.cuts) == 1
+            assert ad.check["status"] == "ok"
+
+        play(scenario())
+
+
 # ---------------------------------------------------------------------------
 # No power cut
 # ---------------------------------------------------------------------------
@@ -564,11 +584,9 @@ class TestNoPowerCut:
 
         play(scenario())
 
-    @pytest.mark.parametrize("name", HOLDS)
+    @pytest.mark.parametrize("name", [name for name in HOLDS if "power cycle" not in name])
     def test_when_it_goes_wrong_at_the_last_moment(self, name):
         """Everything was fine when the repair began: the second look, right before the cut, sees it."""
-        if "power cycle" in name:
-            pytest.skip("the record is the checker's own")
         spoil, _word = HOLDS[name]
 
         async def scenario():
@@ -746,6 +764,25 @@ class TestNoPowerCut:
 
 
 class TestTheWaitingTime:
+    def test_it_begins_again_when_somebody_switches_the_outlet_at_the_last_moment(self):
+        """The power was away and is back, a moment before we would have cut it."""
+
+        async def scenario():
+            house = House()
+            house.after.append(
+                (
+                    lambda what, data: what == "script/turn_on",
+                    lambda: (house.set(OUTLET, "off"), house.set(OUTLET, "on")),
+                )
+            )
+            await an_outage(house)
+            await asyncio.sleep(28 * MINUTE)
+            assert house.cuts == []
+            await asyncio.sleep(5 * MINUTE)
+            assert len(house.cuts) == 1
+
+        play(scenario())
+
     def test_it_begins_again_when_auto_repair_is_switched_on(self):
         """The end of maintenance: the server is still booting and must not lose its power."""
 
@@ -1048,6 +1085,33 @@ class TestThePowerComesBack:
             assert ad.repair["status"] == "failed"
             assert "did not turn back on" in ad.check["detail"]
             assert record(house).phase == "cut", "a restart must go on with it"
+            house.prometheus_fails = True
+            await asyncio.sleep(3 * MINUTE)
+            assert ad.check["status"] == "critical", "without data from Proxmox this is still known"
+
+        play(scenario())
+
+    def test_when_only_the_direct_way_to_home_assistant_is_broken(self):
+        async def scenario():
+            house = House()
+            ad = AppDaemon(house)
+            ad.line.fault = lambda number, what, data: "fails" if what == "switch/turn_on" else None
+            await an_outage(house, ad)
+            await until(lambda: house.cuts)
+            await asyncio.sleep(40)
+            assert house.outlet == "on"
+
+        play(scenario())
+
+    def test_a_lost_answer_does_not_make_it_longer(self):
+        async def scenario():
+            house = House()
+            ad = AppDaemon(house)
+            ad.line.fault = lambda number, what, data: "answer lost" if what == "switch/turn_off" else None
+            await an_outage(house, ad)
+            await until(lambda: house.cuts)
+            await asyncio.sleep(35)
+            assert house.outlet == "on"
 
         play(scenario())
 
@@ -1155,6 +1219,7 @@ class TestThePowerComesBack:
             assert len(house.cuts) == 1
             assert house.outlet == "on"
             assert ad.check["status"] == "ok"
+            assert any("error in the health check" in report["repair_state"]["detail"] for report in ad.reports)
 
         play(scenario())
 
@@ -1178,6 +1243,24 @@ class TestOneAttempt:
             await asyncio.sleep(3 * 24 * HOUR)
             assert len(house.cuts) == 1
             assert house.outlet == "on"
+
+        play(scenario())
+
+    def test_a_status_from_before_the_power_cycle_is_no_success(self):
+        """Proxmox needs some seconds to notice that a server has gone."""
+
+        async def scenario():
+            house = House()
+            house.boot_s = None
+
+            def seen_too_late():
+                cut = house.cuts[0]
+                house.up["pve04"] = [(START - 10 * HOUR, 1), (START + MINUTE, 0), (cut - 5, 1), (cut + 20, 0)]
+
+            house.after.append((lambda what, data: what == "switch/turn_off", seen_too_late))
+            ad = await an_outage(house)
+            await asyncio.sleep(40 * MINUTE)
+            assert [event["result"] for event in ad.events] == ["failed"]
 
         play(scenario())
 

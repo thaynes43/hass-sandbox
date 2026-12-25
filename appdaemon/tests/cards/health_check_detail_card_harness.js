@@ -366,6 +366,22 @@ function record(name, calls, extra) {
   teardown(card);
 }
 
+// (e2) what the checker says next to its auto-repair switch, and nothing when it says nothing
+{
+  const speaking = checker();
+  speaking.repair_state = Object.assign({}, speaking.repair_state, {
+    auto_repair_note: "Maintenance on <pve04>? Switch auto-repair off first.",
+  });
+  const { card, root } = mount("shade_gateway", speaking);
+  results.auto_repair_note = root.querySelector(".repair-note").innerHTML;
+  teardown(card);
+}
+{
+  const { card, root } = mount("shade_gateway", checker());
+  results.auto_repair_note_absent = root.querySelector(".repair-note") === null;
+  teardown(card);
+}
+
 // (f) the client enforces one bound and no more: 1 is a safety floor, because
 // a 0 or negative delay collapses the dwell gate altogether.
 {
