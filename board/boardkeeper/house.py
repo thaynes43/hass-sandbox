@@ -59,6 +59,15 @@ class SchoolDay:
 
 
 @dataclass(frozen=True)
+class NoSchool:
+    """Somebody said that there is no school today, or took it back. Nobody else can know of snow in the early morning."""
+
+    #: In the time of the house. It is about this day and no other.
+    at: datetime
+    on: bool = True
+
+
+@dataclass(frozen=True)
 class Menu:
     """What the kitchen of a school has on a day, in its own words."""
 
@@ -85,6 +94,8 @@ class House:
     values: Mapping[str, str] = field(default_factory=dict)
     #: What somebody will read and has not read yet: "weather", "school", "menus" and the names of the calendars.
     unread: frozenset[str] = frozenset()
+    #: What a person said last about school. It is about that day only.
+    no_school: NoSchool | None = None
 
     def needs(self, *names: str) -> None:
         """An error if one of these was not read yet. After a new start a card about it then waits, and is not over for good."""

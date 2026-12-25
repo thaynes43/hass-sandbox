@@ -1,7 +1,7 @@
 """A school day at a glance: in the morning until it is time to leave, and in the evening for tomorrow.
 
 Whether there is school is what the calendar of the school says. If a menu or the calendar of the family has doubts, the card says
-neither when to leave nor that there is no school, but only what is sure.
+neither when to leave nor that there is no school, but only what is sure. If somebody says that there is no school today, that is so.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from datetime import date, datetime, time, timedelta
 
 from boardkeeper.card import Card, Level, Seen
 from boardkeeper.flaps import COLUMNS, ROWS, Cells, plain, sheet
-from boardkeeper.house import House, Menu, SchoolDay
+from boardkeeper.house import House, Menu, NoSchool, SchoolDay, Unread
 from boardkeeper.sources.calendar import clock_time, day_name, in_two, two_lines
 from boardkeeper.sources.dish import dish
 
@@ -46,22 +46,40 @@ class School:
         self.home, self.before = home, before
 
     def offer(self, now: datetime, seen: Seen) -> Card | None:
-        leave, today = datetime.combine(now.date(), self.leave, now.tzinfo), now.date()
-        if leave - self.before <= now < leave:
-            day, until, about = today, leave, "Until it is time to leave"
-        elif EVENING[0] <= now.time() < EVENING[1]:
-            day, until, about = today + timedelta(days=1), datetime.combine(today, EVENING[1], now.tzinfo), "For tomorrow"
+        today = now.date()
+        if EVENING[0] <= now.time() < EVENING[1]:
+            day = today + timedelta(days=1)
             if self._open(day) is False and self._open(today) is False:
                 return None  # everybody knows
-        else:
-            return None
-        cells = self._face(day, now)
-        if cells is None:
-            return None
-        return Card(f"{self.key} {day} {about}", self.key, self.name, about, cells, Level.ITS_TIME, until, 30)
+            return self._card(day, "For tomorrow", datetime.combine(today, EVENING[1], now.tzinfo), now)
+        return self._before_school(now)
+
+    def answer(self, now: datetime) -> Card | None:
+        """For somebody who has just said whether there is school today: that there is none, or again when it is time to leave."""
+        said, midnight = self.said(now.date()), datetime.combine(now.date() + timedelta(days=1), time(), now.tzinfo)
+        return self._card(now.date(), "Somebody said so", midnight, now) if said and said.on else self._before_school(now)
 
     def draw(self, card: Card, now: datetime, hung: timedelta) -> Cells | None:
-        return self._face(date.fromisoformat(card.key.split()[1]), now)
+        day = self.day(card)
+        return self._face(day, now) if card.key.endswith(_mark(self.said(day))) else None  # there is a new one since somebody said something
+
+    def said(self, day: date) -> NoSchool | None:
+        """What somebody said about this day, and on this day."""
+        said = self.house.no_school
+        return said if said and said.at.date() == day else None
+
+    @staticmethod
+    def day(card: Card) -> date:
+        """The day that a card of this source is about."""
+        return date.fromisoformat(card.key.split()[1])
+
+    def _before_school(self, now: datetime) -> Card | None:
+        leave = datetime.combine(now.date(), self.leave, now.tzinfo)
+        return self._card(now.date(), "Until it is time to leave", leave, now) if leave - self.before <= now < leave else None
+
+    def _card(self, day: date, about: str, until: datetime, now: datetime) -> Card | None:
+        cells = self._face(day, now)
+        return Card(f"{self.key} {day} {about}{_mark(self.said(day))}", self.key, self.name, about, cells, Level.ITS_TIME, until, 30) if cells else None
 
     def _open(self, day: date) -> bool | None:
         """None if nobody knows it for certain."""
@@ -87,6 +105,8 @@ class School:
         return [menu[day] for menu in self.house.menus.values() if day in menu]
 
     def _face(self, day: date, now: datetime) -> Cells | None:
+        if (said := self.said(day)) and said.on:
+            return self._closed(SchoolDay(False), day, now)
         told, is_open, today = self.house.school.get(day), self._open(day), day == now.date()
         if told and is_open is False:
             return self._closed(told, day, now)
@@ -118,13 +138,21 @@ class School:
         """Why there is no school, and when it begins again, if the calendar knows each day until then."""
         why = " ".join(_NO_SCHOOL.sub(" ", _words(told.note)).split())
         why = why if any(map(str.isalnum, why)) else ""
-        back = day + timedelta(days=1)
-        while self._open(back) is False or (back.weekday() > 4 and back not in self.house.school):
-            back += timedelta(days=1)
-        name, when = day_name(back, now.date()), "today!" if day == now.date() else "tomorrow!"
-        more = [*(two_lines(why) if why else []), *([f"Back {'' if name == 'Tomorrow' else 'on '}{name}"] if self._open(back) else [])]
+        back, when = self._back(day), "today!" if day == now.date() else "tomorrow!"
+        name = day_name(back, now.date()) if back else ""
+        more = [*(two_lines(why) if why else []), *([f"Back {'' if name == 'Tomorrow' else 'on '}{name}"] if back else [])]
         lines = {0: ["", "No school", when, ""], 1: ["No school", when, "", *more], 2: ["No school", when, *more]}.get(len(more), [f"No school {when}", *more])
         return sheet(["y" * COLUMNS, *(line.upper() for line in lines), "y" * COLUMNS])
+
+    def _back(self, day: date) -> date | None:
+        """When school begins again. None if nobody knows it."""
+        back = day + timedelta(days=1)
+        try:
+            while self._open(back) is False or (back.weekday() > 4 and back not in self.house.school):
+                back += timedelta(days=1)
+            return back if self._open(back) else None
+        except Unread:  # what somebody said is true all the same
+            return None
 
     def _food(self, word: str, school: str, day: date) -> list[str]:
         menu = self.house.menus.get(school, {}).get(day)
@@ -148,6 +176,11 @@ class School:
         events.sort(key=lambda event: (not event.all_day, event.start))
         told = dict.fromkeys(("" if event.all_day else clock_time(event.start.astimezone(zone), short=True), event.title) for event in events)
         return [_lines("y" if when else "b", when, title) for when, title in told]
+
+
+def _mark(said: NoSchool | None) -> str:
+    """After each word of a person it is a new card, for the one before it may have had its time."""
+    return f" {said.at.isoformat()}" if said else ""
 
 
 def _words(text: str) -> str:

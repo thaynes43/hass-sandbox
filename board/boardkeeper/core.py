@@ -170,15 +170,15 @@ def send(state: State, card: Card, wait: bool = False) -> State:
     return _up(state, held, Why.SENT)
 
 
-def show(state: State, card: Card, minutes: float = 1) -> State:
+def show(state: State, card: Card, minutes: float = 1, until: datetime | None = None) -> State:
     """Somebody stands there and wants to see it. It goes up over everything and then counts as sent by a person.
 
-    It has its own key, so the card can still have its turn. Nobody waits for it until the next morning.
+    It has its own key, so the card can still have its turn. Nobody waits for it until the next morning, if *until* does not say so.
     """
     for held in _all(state):
         if held.card.key.startswith(card.key + SHOWN):  # tapped again
             return state if held is state.shown else show_next(state, held.card.key)
-    key, until = f"{card.key}{SHOWN}{state.at.isoformat()}", state.at + 2 * timedelta(minutes=minutes)
+    key, until = f"{card.key}{SHOWN}{state.at.isoformat()}", until or state.at + 2 * timedelta(minutes=minutes)
     card = replace(card, key=key, minutes=minutes, level=Level.PERSON, fresh_until=min(card.fresh_until, until))
     return _up(state, Held(card), Why.CALLED)
 
