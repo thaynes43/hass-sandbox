@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from boardkeeper.flaps import COLOURS, COLUMNS, EMPTY, ROWS, SIGNS, Cells, DoesNotFit, picture, words, wrap
+from boardkeeper.flaps import COLOURS, COLUMNS, EMPTY, ROWS, SIGNS, Cells, DoesNotFit, picture, sheet, words, wrap
 from boardkeeper.sources.clock import Clock
 from tests.day import MORNING
 
@@ -20,6 +20,11 @@ def rows(cells: Cells) -> list[str]:
 
 def test_words_stand_in_the_middle() -> None:
     assert rows(words("Dinner\nis ready!")) == ["." * 22, "." * 22, "........DINNER........", "......IS.READY!.......", "." * 22, "." * 22]
+
+
+def test_a_dot_is_empty_in_a_picture_and_a_full_stop_in_a_sentence() -> None:
+    assert picture(["A.r" + 19 * "."] * ROWS)[0][:3] == (1, 0, COLOURS["r"])
+    assert sheet(["A.r"] * ROWS)[0][9:13] == (1, SIGNS["."], COLOURS["r"], 0)
 
 
 def test_lines_have_about_the_same_length() -> None:

@@ -49,9 +49,12 @@ def plain(text: str) -> str:
 
 def picture(rows: Sequence[str]) -> Cells:
     """A picture or a table: small letters are colours, all else is written as it is, a dot is empty."""
-    if missing := set("".join(rows)) - COLOURS.keys() - SIGNS.keys():
-        raise ValueError(f"there is no flap for {''.join(sorted(missing))}")
-    return cells([[COLOURS[sign] if sign in COLOURS else 0 if sign == "." else SIGNS[sign] for sign in row] for row in rows])
+    return cells([_flaps(row.replace(".", " ")) for row in rows])
+
+
+def sheet(lines: Sequence[str]) -> Cells:
+    """Six lines, each in the middle. Small letters are colours, all else is written as it is, and a dot is a full stop."""
+    return cells([_flaps(line.center(COLUMNS)) for line in lines])
 
 
 def table(lines: Sequence[str]) -> Cells:
@@ -80,6 +83,12 @@ def words(text: str, frame: str = "") -> Cells:
         left = edge + (columns - len(line)) // 2
         grid[row][left : left + len(line)] = [SIGNS[sign] for sign in line]
     return cells(grid)
+
+
+def _flaps(line: str) -> list[int]:
+    if missing := {*line} - COLOURS.keys() - SIGNS.keys():
+        raise ValueError(f"there is no flap for {''.join(sorted(missing))}")
+    return [COLOURS[sign] if sign in COLOURS else SIGNS[sign] for sign in line]
 
 
 def _straight(text: str) -> str:

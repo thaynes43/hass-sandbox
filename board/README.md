@@ -66,11 +66,34 @@ that in. It only asks. Of what gives no answer the house keeps what it knew, but
 | Source | What it shows | When |
 |---|---|---|
 | Clock | the month with today in it, the date and the time | when nobody else wants the board |
-| Weather | the sky, now, high and low, wind, humidity | at breakfast and after school |
+| Weather | the sky, now, high and low, wind, humidity, and when rain or snow comes | at breakfast and after school |
 | Agenda | the next events of a calendar, as many as fit, and how many more | takes turns |
-| Today | what belongs to the whole day, as a birthday does | once, on the day |
+| Birthday | a cake with a candle for each year, confetti, a short name as high as the board, balloons | four times on the day, from breakfast on |
+| Sleeps | how many nights until a birthday, a party, a vacation, or any event with an exclamation mark at its end | each once a day, up to three weeks before |
+| Today | what else belongs to the whole day | once, on the day |
 | Reminder | what starts within half an hour. What starts together is one card | once, over all others |
+| Riddle | a riddle of our own list. The answer comes after two thirds of its time, and the card says when | takes turns |
+| Quote | a sentence from an old book, with who wrote it. The same one in the morning and in the afternoon | takes turns |
+| School day | when to leave, the main dish at lunch, what to wear, what the day brings. A day off with its reason and the day when school begins again. An early release | until it is time to leave, and in the evening for tomorrow |
 | Shelf | saved messages or pictures, the one not seen for the longest time first | takes turns |
+
+### What the school card says, and what it does not
+
+Something on the board that is not true is a fault here. So the card rather says less.
+
+- **When to leave** stands there only if the calendar of the school has the day as a school day and nobody has doubts: no menu and
+  no all-day event of the family says "no school", "holiday", "break", "closed", "canceled", "delay" or the like. Without lunch, weather and events it stands there too.
+- **NO SCHOOL** needs a day off in the calendar of the school, and no school of the house with a lunch on that day. If one has a
+  lunch, the card says neither that there is no school nor when to leave.
+- **EARLY RELEASE** comes without a time, because the calendar does not know it. Whoever knows it can set it (`early`). Any other note of the
+  school, such as a delay, stands there in its own words, and then nobody is told when to leave.
+- **A snow day that no calendar mentions** is not known here. Until somebody can tap "No school today", the card is wrong on such a morning.
+- **The calendar belongs to one school.** Where children of the house go to several, it is right for the others only as far as they keep the
+  same days. Their menus are a second opinion, but only on days with a menu.
+- **Lunch** is the first of the choices up to its first comma. A menu for several buildings ("A/B Puffs", "Hillside: Puffs") does not say
+  which one is ours, and then there is no lunch line. Nothing else goes with it.
+- A day that is in no list is unknown, and has no card.
+- **A birthday** is an all-day event that is clearly one: "Robo's 7th birthday", "Birthday of Noodle". "Buy a gift for Robo's birthday" is not.
 
 ## Look at a day
 
@@ -85,5 +108,10 @@ cd board
 uv sync --locked
 uv run --locked ruff check . && uv run --locked mypy boardkeeper preview tests && uv run --locked pytest
 ```
+
+A surprise is one tap away (`surprise` in the core): something from the sources that are fun, and each tap gives another thing.
+
+The riddles are old ones that belong to everybody, or our own. Each quote was looked up word for word in the text of its book
+at Project Gutenberg, and its author is out of copyright. Keep it so: a quote from the internet is often not what somebody said.
 
 This repository is public. No names, no calendar entries and no pictures of a real board belong in here, in tests either.

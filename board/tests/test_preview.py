@@ -3,6 +3,7 @@ from __future__ import annotations
 import itertools
 import json
 import re
+from collections import Counter
 from collections.abc import Callable, Mapping
 from datetime import datetime, time, timedelta
 from functools import partial
@@ -51,13 +52,21 @@ def test_the_page_tells_the_whole_day(day: list[Moment]) -> None:
     moments = told(day)
     assert len(moments) == len(day) and all(len(moment["cells"]) == 132 for moment in moments)
     assert {moment["why"] for moment in moments} >= {
-        "Nothing else wants the board", "It is its turn", "It is the time for it", "Somebody sent it", "It starts soon",
+        "Nothing else wants the board", "Its turn", "Right on time", "Somebody sent it", "It starts soon",
         "Somebody wanted to see it now", "It was interrupted and goes on", "The board sleeps"}
     assert any(moment["back"] for moment in moments) and any(moment["line"] for moment in moments)
 
 
 def test_the_board_is_calm(day: list[Moment]) -> None:
     assert 1 <= changes_an_hour(day) <= 12
+
+
+def test_no_card_comes_so_often_that_it_is_stale(day: list[Moment]) -> None:
+    """By itself the same picture goes up twice a day at most, and what was interrupted comes back once."""
+    ups = [now for before, now in itertools.pairwise(day) if now.awake and now.key != before.key and now.level is not Level.CLOCK and not now.act]
+    new, back = ([up for up in ups if (up.why == "It was interrupted and goes on") is again] for again in (False, True))
+    assert max(Counter(up.cells for up in new).values()) <= 2 and max(Counter(up.key for up in back).values()) == 1
+    assert max(Counter(up.title for up in new if up.at.date() == day[0].at.date()).values()) <= 4
 
 
 def test_a_sleeping_board_turns_no_flap(day: list[Moment]) -> None:

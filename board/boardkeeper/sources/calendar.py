@@ -5,8 +5,9 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta
 
 from boardkeeper.card import Card, Level, Seen
-from boardkeeper.flaps import COLUMNS, ROWS, Cells, DoesNotFit, plain, table, words
+from boardkeeper.flaps import COLUMNS, ROWS, Cells, DoesNotFit, plain, table, words, wrap
 from boardkeeper.house import Event, House
+from boardkeeper.sources.birthday import birthday
 
 #: So long after its start an event is still named.
 STARTED = timedelta(minutes=15)
@@ -36,7 +37,7 @@ class Agenda:
 
 
 class Today:
-    """What belongs to the whole day, as a birthday does. Shown once, on the day."""
+    """What belongs to the whole day. Shown once, on the day. A birthday has a source of its own."""
 
     def __init__(self, house: House, calendar: str, name: str, hours: tuple[time, time] = (time(7), time(20))) -> None:
         self.house, self.calendar, self.name, self.hours = house, calendar, name, hours
@@ -54,7 +55,8 @@ class Today:
         return self._face(now)
 
     def _face(self, now: datetime) -> Cells | None:
-        titles = list(dict.fromkeys(event.title for event in _ahead(self.house, self.calendar, now) if event.all_day and event.start <= now))
+        whole = [event.title for event in _ahead(self.house, self.calendar, now) if event.all_day and event.start <= now]
+        titles = list(dict.fromkeys(title for title in whole if not birthday(title)))
         return _fitting("Today\n\n", titles, "") if titles else None
 
 
@@ -68,7 +70,7 @@ class Reminder:
     def offer(self, now: datetime, seen: Seen) -> Card | None:
         for key, (start, titles) in self._soon(now).items():
             if key not in seen:
-                title, about = " and ".join(titles), f"Starts at {_clock(start.astimezone(now.tzinfo))}"
+                title, about = " and ".join(titles), f"At {clock_time(start.astimezone(now.tzinfo))}"
                 return Card(key, self.key, title, about, _starts(titles, start, now), Level.REMINDER, start, 5)
         return None
 
@@ -92,25 +94,25 @@ def _ahead(house: House, calendar: str, now: datetime) -> list[Event]:
 
 def _starts(titles: list[str], start: datetime, now: datetime) -> Cells:
     minutes = -int((now - start).total_seconds() // 60)
-    return _fitting("", titles, f"\n\nat {_clock(start.astimezone(now.tzinfo))}\nin {minutes} min", "o")
+    return _fitting("", titles, f"\n\nat {clock_time(start.astimezone(now.tzinfo))}\nin {minutes} min", "o")
 
 
 def _one(event: Event, now: datetime) -> Cells:
     local = event.start.astimezone(now.tzinfo)
-    when = _day(local.date(), now.date()) + ("" if event.all_day else f" at {_clock(local)}")
+    when = day_name(local.date(), now.date()) + ("" if event.all_day else f" at {clock_time(local)}")
     return _fitting("", [event.title], f"\n\n{when}\n{_until(event.start, now)}".rstrip())
 
 
 def _table(events: list[Event], now: datetime) -> Cells:
     """A line for each day, and under it a line for each event, or two for a long title. What does not fit is counted."""
-    times = {event: "" if event.all_day else f"{_clock(event.start.astimezone(now.tzinfo), short=True)} " for event in events[: ROWS - 1]}
+    times = {event: "" if event.all_day else f"{clock_time(event.start.astimezone(now.tzinfo), short=True)} " for event in events[: ROWS - 1]}
     wide = max(map(len, times.values()))
     if any(len(_line(event.title)) >= COLUMNS - (wide if when else 0) for event, when in times.items()):
         wide = 0  # no columns, the words need the room
     rows, day, told = list[str](), None, 0
     for event, when in times.items():
         date = max(event.start.astimezone(now.tzinfo).date(), now.date())
-        lines = [*([] if date == day else [_day(date, now.date())]), *_in_two(f" {when:<{wide}}" if when else " ", event.title)]
+        lines = [*([] if date == day else [day_name(date, now.date())]), *in_two(f" {when:<{wide}}" if when else " ", event.title)]
         room = ROWS - (told + 1 < len(events))  # the last line says how many more there are
         if len(rows) + len(lines) > room:
             break
@@ -124,7 +126,7 @@ def _table(events: list[Event], now: datetime) -> Cells:
 def _fitting(before: str, titles: list[str], after: str, frame: str = "") -> Cells:
     """The titles in full if they fit, rather without the empty lines than cut. If not, each loses its last words, as many as it must."""
     for width in (99, 40, 30, 20, 12):
-        text = before + "\n".join(_short(title, width) for title in titles) + after
+        text = before + "\n".join(short(title, width) for title in titles) + after
         for lines in (text, text.replace("\n\n", "\n")):
             try:
                 return words(lines, frame)
@@ -133,13 +135,24 @@ def _fitting(before: str, titles: list[str], after: str, frame: str = "") -> Cel
     return words(f"{before}{len(titles)} events{after}", frame)
 
 
-def _in_two(left: str, title: str) -> list[str]:
+def in_two(left: str, title: str) -> list[str]:
     """A long title goes on in a second line. Only one that is too long for both is cut."""
     title, room = _line(title), COLUMNS - len(left)
     if len(title) <= room or (not left.strip() and " " not in title[: room + 1]):
-        return [left + _short(title, room)]
+        return [left + short(title, room)]
     end = max(title.rfind(" ", 0, room + 1), 0)
-    return [left + title[:end], "  " + _short(title[end:].strip(), COLUMNS - 2)]
+    return [left + title[:end], "  " + short(title[end:].strip(), COLUMNS - 2)]
+
+
+def two_lines(title: str) -> list[str]:
+    """Words for the middle of the board, in one line or two. If they are too long the last ones go."""
+    for width in (99, 40, 30):
+        try:
+            if len(lines := wrap(short(title, width))) <= 2:
+                return lines
+        except DoesNotFit:
+            continue
+    return [short(title, 20)]
 
 
 def _line(title: str) -> str:
@@ -147,7 +160,7 @@ def _line(title: str) -> str:
     return " ".join(plain(title).split()) or "Something"
 
 
-def _short(title: str, width: int) -> str:
+def short(title: str, width: int) -> str:
     """Whole words only, and two dots say that there was more."""
     title = _line(title)
     if len(title) <= width:
@@ -156,12 +169,12 @@ def _short(title: str, width: int) -> str:
     return (start.rstrip(" ,.-&(:;") or title[: width - 2]) + ".."
 
 
-def _day(day: date, today: date) -> str:
+def day_name(day: date, today: date) -> str:
     away = (day - today).days
     return "Today" if not away else "Tomorrow" if away == 1 else f"{day:%A}" if 0 < away < 7 else f"{day:%a %b} {day.day}"
 
 
-def _clock(at: datetime, short: bool = False) -> str:
+def clock_time(at: datetime, short: bool = False) -> str:
     return f"{at:%I}".lstrip("0") + (f":{at:%M}" if at.minute or not short else "") + ("" if short else " ") + f"{at:%p}"
 
 

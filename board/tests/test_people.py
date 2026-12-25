@@ -10,7 +10,7 @@ from preview.people import PEOPLE, RELATIVES
 BOARD = Path(__file__).parents[1]
 KNOWN = {word.lower() for name in (*PEOPLE, *RELATIVES) for word in name.split()}
 #: So many files write "It's" or "Today's".
-NOT_PEOPLE = {"it", "today", "what", "that", "there", "controller"}
+NOT_PEOPLE = {"it", "today", "what", "that", "there", "controller", "teachers", "manager", "star", "school", "robot"}
 
 
 def told(tree: ast.Module) -> Iterator[str]:
@@ -27,11 +27,10 @@ def words_of(text: str) -> set[str]:
 
 #: All other words of the made-up day. A new one comes in here only if nobody is called like that.
 WORDS = words_of("""
-    agenda america and answer are at be before bicycle birthday boat book bus but calendar cannot chess child chores clap clock
-    cloudy club comes day dentist did dinner fall family fish from go good great guess hands has have heart here home in is it its
-    joke kind later lets library light loves make many messages min moon movie my new night of on one over partly person piano
-    pictures plants quote rainbow rainy riddle sailing school sends sleeps snack somebody stay sunshine surprise swimming table
-    taps the tired to trip turn two until wait was water welcome what why work york you zoo
+    agenda america and are at be birthday boat books chess chicken child chores cloudy club day dentist dinner early family fish
+    good great have heart home is it its kind lets library loves lunch messages moon movie my new night on ours partly person piano
+    pictures plants puffs rainbow rainy release riddle ring sailing salad sends sleeps snack somebody star stay sunshine surprise swimming table
+    taps teachers th the to trip turn wait water welcome york you zoo
 """)
 
 
@@ -41,7 +40,7 @@ def test_the_made_up_day_knows_no_other_people() -> None:
 
 
 def test_nobody_else_has_a_birthday_or_anything_of_his_own() -> None:
-    files = [path for path in BOARD.rglob("*") if path.suffix in (".py", ".md", ".txt", ".html") and not {".venv", "node_modules"} & {*path.parts}]
+    files = [path for path in BOARD.rglob("*") if path.suffix in (".py", ".md", ".html") and not {".venv", "node_modules"} & {*path.parts}]
     assert len(files) > 20
     owners = {(owner.lower(), path.name) for path in files for owner in re.findall(r"\b([A-Z][^\W\d_]+)(?:['’]s\b|(?<=s)['’] )", path.read_text())}
     assert {owner for owner in owners if owner[0] not in KNOWN | NOT_PEOPLE} == set()

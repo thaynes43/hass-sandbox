@@ -23,6 +23,8 @@ WORTH_IT = timedelta(minutes=2)
 ENOUGH = 3 / 4
 #: So long the clock has the board between two cards that take turns.
 CALM = timedelta(minutes=10)
+#: Two taps so close are one.
+TWICE = timedelta(seconds=1.5)
 #: A reminder holds the board no longer than this.
 REMINDER_MINUTES = 5.0
 #: So long a card is remembered.
@@ -31,8 +33,8 @@ MEMORY = timedelta(days=400)
 
 class Why(StrEnum):
     CLOCK = "Nothing else wants the board"
-    TURN = "It is its turn"
-    ITS_TIME = "It is the time for it"
+    TURN = "Its turn"
+    ITS_TIME = "Right on time"
     SENT = "Somebody sent it"
     REMINDER = "It starts soon"
     CALLED = "Somebody wanted to see it now"
@@ -174,6 +176,27 @@ def show(state: State, card: Card, minutes: float = 1) -> State:
     return _up(state, Held(card), Why.CALLED)
 
 
+def surprise(state: State, now: datetime, sources: Sequence[Source], minutes: float = 2) -> State:
+    """Somebody wants something, whatever it is. *sources* are those that are fun. The one that was not there for the longest
+    time gives it, and each tap gives another thing."""
+    if state.shown is not None and state.shown.this_time < TWICE and state.why is Why.CALLED:
+        return state
+    # A list gives nothing twice in a day. For a surprise all that was there today counts as yesterday's, so that no tap is for nothing.
+    seen = {key: at - timedelta(days=1) for key, at in {**state.seen, **{held.card.thing: state.at for held in _all(state)}}.items()}
+    cards = list[Card]()
+    for source in sources:
+        try:
+            cards += [card for card in [source.offer(now, seen)] if card is not None and card.source == source.key]
+        except Exception as error:  # noqa: BLE001 - one source must not stop the board
+            state = _fault(state, source, error)
+    never = datetime.min.replace(tzinfo=UTC)
+    card = min(cards, key=lambda card: max((at for key, at in seen.items() if key.startswith(card.source + " ")), default=never), default=None)
+    if card is None:
+        return state
+    # It counts as seen from the tap on, because the next tap may cut it short.
+    return show(replace(state, seen={**state.seen, card.thing: state.at}), card, minutes)
+
+
 def show_next(state: State, key: str) -> State:
     """What waits or was interrupted goes up now and keeps the rest of its time. It counts as sent by a person, if not more."""
     for held in (*state.interrupted, *state.line):
@@ -222,7 +245,9 @@ def _count(state: State, now: datetime, board: Board) -> State:
     passed = min(max(at - state.at, timedelta(0)), LONGEST)
     if at < state.at:  # somebody has put the clock right
         last, seen = ({key: min(then, at) for key, then in times.items()} for times in (state.last, state.seen))
-        state = replace(state, last=last, seen=seen, done={key: min(until, at + timedelta(days=1)) for key, until in state.done.items()})
+        state = replace(state, last=last, seen=seen)
+        if state.at - at > timedelta(hours=1):  # by days, perhaps: then nothing is over for longer than one
+            state = replace(state, done={key: min(until, at + timedelta(days=1)) for key, until in state.done.items()})
     state = replace(state, at=at)
     if shown is None or not (state.awake and board.awake and board.took):
         return state

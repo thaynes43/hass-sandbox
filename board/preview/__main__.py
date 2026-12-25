@@ -21,13 +21,14 @@ _SIGNS = {number: sign for sign, number in {**SIGNS, **COLOURS}.items()}
 
 def demo() -> list[Moment]:
     home = house(DAY)
+    own = sources(home)
 
     def world(now: datetime) -> None:
         if now.minute % 15 == 0:
             home.weather = weather(now)
         home.forget(now)
 
-    return play(START, START + LENGTH, SLEEP, sources(home), SETTINGS, acts(DAY), world)
+    return play(START, START + LENGTH, SLEEP, own, SETTINGS, acts(DAY, own), world)
 
 
 def page(moments: list[Moment]) -> str:

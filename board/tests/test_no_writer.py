@@ -6,9 +6,9 @@ import ast
 from pathlib import Path
 
 PROGRAM = Path(__file__).resolve().parents[1] / "boardkeeper"
-ALLOWED = {"__future__", "boardkeeper", "calendar", "collections", "dataclasses", "datetime", "enum", "typing", "unicodedata", "zlib"}
-#: The one that asks Home Assistant.
-ASKS = {"home_assistant.py": {"http", "json", "urllib"}}
+ALLOWED = {"__future__", "boardkeeper", "calendar", "collections", "dataclasses", "datetime", "enum", "re", "typing", "unicodedata", "zlib"}
+#: The one that asks Home Assistant, and the one that reads the lists that come with the program.
+MORE = {"home_assistant.py": {"http.client", "json", "urllib.parse", "urllib.request"}, "content/__init__.py": {"importlib.resources"}}
 
 
 def modules() -> list[Path]:
@@ -22,7 +22,8 @@ def test_nothing_here_speaks_to_a_network_or_starts_a_program() -> None:
         for node in ast.walk(ast.parse(path.read_text())):
             names = [alias.name for alias in node.names] if isinstance(node, ast.Import) else []
             names += [node.module or ""] if isinstance(node, ast.ImportFrom) else []
-            assert {name.split(".")[0] for name in names} <= ALLOWED | ASKS.get(path.name, set()), f"{path.name}:{getattr(node, 'lineno', 0)}"
+            more = MORE.get(path.relative_to(PROGRAM).as_posix(), set())
+            assert not [name for name in names if name.split(".")[0] not in ALLOWED and name not in more], f"{path}:{getattr(node, 'lineno', 0)}"
             assert not (isinstance(node, ast.Name) and node.id in {"__import__", "exec", "eval", "open"}), path.name
 
 
