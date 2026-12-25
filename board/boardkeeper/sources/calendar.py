@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
 
-from boardkeeper.card import Card, Level, Seen
+from boardkeeper.card import BETWEEN, Card, Level, Seen
 from boardkeeper.flaps import COLUMNS, ROWS, Cells, DoesNotFit, plain, table, words, wrap
 from boardkeeper.house import Event, House
 from boardkeeper.sources.birthday import birthday
@@ -49,14 +49,17 @@ class Today:
         if cells is None or not start <= now.time() < end:
             return None
         until = datetime.combine(now.date(), end, now.tzinfo)
-        return Card(f"{self.key} {now:%Y-%m-%d}", self.key, f"{self.name}: today", "The whole day", cells, Level.ITS_TIME, until, 60)
+        return Card(f"{self.key} {now:%Y-%m-%d}", self.key, BETWEEN.join(self._titles(now)), "The whole day", cells, Level.ITS_TIME, until, 60)
 
     def draw(self, card: Card, now: datetime, hung: timedelta) -> Cells | None:
         return self._face(now)
 
+    def _titles(self, now: datetime) -> list[str]:
+        whole = [event.title or "Something" for event in _ahead(self.house, self.calendar, now) if event.all_day and event.start <= now]
+        return list(dict.fromkeys(title for title in whole if not birthday(title)))
+
     def _face(self, now: datetime) -> Cells | None:
-        whole = [event.title for event in _ahead(self.house, self.calendar, now) if event.all_day and event.start <= now]
-        titles = list(dict.fromkeys(title for title in whole if not birthday(title)))
+        titles = self._titles(now)
         return _fitting("Today\n\n", titles, "") if titles else None
 
 
@@ -70,7 +73,7 @@ class Reminder:
     def offer(self, now: datetime, seen: Seen) -> Card | None:
         for key, (start, titles) in self._soon(now).items():
             if key not in seen:
-                title, about = " and ".join(titles), f"At {clock_time(start.astimezone(now.tzinfo))}"
+                title, about = BETWEEN.join(titles), f"At {clock_time(start.astimezone(now.tzinfo))}"
                 return Card(key, self.key, title, about, _starts(titles, start, now), Level.REMINDER, start, 5)
         return None
 

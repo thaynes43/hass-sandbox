@@ -77,6 +77,7 @@ class Keeper:
             except (LookupError, TypeError, ValueError) as error:  # an older program may have kept it in another way
                 self.fault(f"setting {key}", named(error))
         self.state = self.store.state() or State(now, seen={card: at for card, at in self.store.seen.items() if now - at < MEMORY})
+        self.store.missed(OWN, self.state.at, now)
         self._saved = datetime.min.replace(tzinfo=now.tzinfo)
         self._ahead: tuple[object, datetime, tuple[Next, ...]] | None = None
 
@@ -126,7 +127,7 @@ class Keeper:
             one = Hung(now, "", "", "Nothing", "", Why.NOTHING, EMPTY)
         else:
             one = Hung(now, card.key, card.source, card.title, card.about, state.why, card.cells)
-        if last is None or (last.card, last.why == Why.ASLEEP) != (one.card, one.why == Why.ASLEEP):
+        if last is None or (last.card or last.why) != (one.card or one.why):
             self.store.wrote(OWN, one)
             _log.info("%s: %s", one.source or "nobody", one.why)
         elif last.cells != one.cells:
@@ -229,7 +230,10 @@ class Keeper:
     def put(self, thing: Thing, was: Thing | None) -> None:
         """Something for the shelf, or a new version of it. *was* is what the person saw there."""
         with self._lock:
-            if next((one for one in self.store.shelf() if one.key == thing.key), None) != was:
+            there = next((one for one in self.store.shelf() if one.key == thing.key), None)
+            if there == thing:
+                return  # a double tap
+            if there != was:
                 raise Not("Somebody else has just changed it. Look again.")
             self.store.put(thing, self.clock())
 

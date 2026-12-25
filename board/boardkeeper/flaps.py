@@ -19,7 +19,8 @@ SIGNS = {
 }  # fmt: skip
 #: Colours, as they are written in a picture: red, orange, yellow, green, blue, violet, white, black.
 COLOURS = {letter: number for number, letter in enumerate("roygbvwk", 63)}
-_THERE = {*SIGNS.values(), *COLOURS.values()}
+_SIGN = {number: sign for sign, number in {**SIGNS, **COLOURS}.items()}
+_THERE = _SIGN.keys()
 
 
 #: Letters that do not fall apart into one of ours and an accent.
@@ -42,6 +43,11 @@ def cells(rows: Sequence[Sequence[int]]) -> Cells:
     if missing := {flap for row in made for flap in row} - _THERE:
         raise ValueError(f"there is no such flap: {sorted(missing)}")
     return made
+
+
+def read(cells: Cells) -> list[str]:
+    """The rows as one would write them. Small letters are colours."""
+    return ["".join(_SIGN[flap] for flap in row) for row in cells]
 
 
 def plain(text: str) -> str:

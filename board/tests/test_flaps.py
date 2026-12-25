@@ -6,16 +6,14 @@ from pathlib import Path
 
 import pytest
 
-from boardkeeper.flaps import COLOURS, COLUMNS, EMPTY, ROWS, SIGNS, Cells, DoesNotFit, picture, plain, sheet, words, wrap
+from boardkeeper.flaps import COLOURS, COLUMNS, EMPTY, ROWS, SIGNS, Cells, DoesNotFit, picture, plain, read, sheet, words, wrap
 from boardkeeper.sources.clock import Clock
 from tests.day import MORNING
 
 
 def rows(cells: Cells) -> list[str]:
     """As one would write it: small letters are colours, a dot is empty."""
-    signs = {number: sign for sign, number in {**SIGNS, **COLOURS, ".": 0}.items()}
-    signs[56] = "'full stop'"
-    return ["".join(signs[flap] for flap in row) for row in cells]
+    return ["".join({" ": ".", ".": "'full stop'"}.get(sign, sign) for sign in row) for row in read(cells)]
 
 
 def test_words_stand_in_the_middle() -> None:

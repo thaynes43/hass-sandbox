@@ -187,6 +187,7 @@ def test_the_shelf(panel: Panel) -> None:
     assert panel.tell("/v1/shelf/take", key="old 1") == theirs == panel.tell("/v1/shelf/put", key="old 1", words="Be kind", was=None)
     seen = panel.ask("/v1/shelf")["things"][0]
     assert panel.tell("/v1/shelf/put", key="a", words="Be brave", was=seen)[0] == 200
+    assert panel.tell("/v1/shelf/put", key="a", words="Be brave", was=seen)[0] == 200  # a double tap
     faster = panel.tell("/v1/shelf/put", key="a", words="Be quick", was=seen)
     assert faster[0] == 409 and "Somebody else" in faster[1]["why_not"] and panel.ask("/v1/shelf")["things"][0]["title"] == "Be brave"
     assert panel.tell("/v1/shelf/put", key="a", words="Be quick", was=None)[0] == 409

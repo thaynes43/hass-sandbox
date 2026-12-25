@@ -223,7 +223,7 @@ def test_what_starts_together_is_one_reminder_and_the_next_one_is_not_forgotten(
     house = family(event("Chess club", MORNING + HOUR), event("Piano", MORNING + HOUR), event("Bus", MORNING + HOUR + timedelta(minutes=10)))
     day = Day([Clock(), Reminder(house, "family", "Family")])
     day.run(31)
-    assert day.state.shown and day.state.shown.card.title == "Chess club and Piano"
+    assert day.state.shown and day.state.shown.card.title == "Chess club · Piano"
     day.run(35)
     assert [round(minute) for minute, _, _ in day.went_up] == [0, 30, 35, 40, 45]
 

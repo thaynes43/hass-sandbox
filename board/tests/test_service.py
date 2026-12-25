@@ -27,6 +27,7 @@ from boardkeeper.keeper import OWN
 from boardkeeper.old_board import OLD
 from boardkeeper.plan import read
 from boardkeeper.service import Service
+from boardkeeper.store import AWAY
 from tests.day import MORNING, ZONE, flaps
 from tests.test_home_assistant import FORECAST, STATE
 from tests.test_old_board import saved, shows
@@ -104,6 +105,34 @@ def test_what_gives_no_answer_is_a_fault_until_it_does(home: Fake, tmp_path: Pat
     home.answers["/api/calendars/calendar.family"] = calendar
     program.read_house()
     assert program.keeper.broken() == {}
+
+
+def test_a_time_without_the_old_one_is_said_to_be_one(home: Fake, tmp_path: Path) -> None:
+    now = [MORNING]
+    program = made(home, tmp_path, lambda: now[0])
+    program.read_old()
+    answer = home.answers.pop("/api/states/sensor.old")
+    now[0] += timedelta(minutes=2)
+    home.answers["/api/states/sensor.old"] = answer
+    program.read_old()
+    del home.answers["/api/states/sensor.old"]
+    now[0] += timedelta(minutes=20)
+    with pytest.raises(OSError):
+        program.read_old()
+    home.answers["/api/states/sensor.old"] = answer
+    program.read_old()
+
+    def old(program: Service) -> list[tuple[str, float]]:
+        return [(one.why, (one.at - MORNING) / timedelta(minutes=1)) for one in program.store.hung(OLD, MORNING, MORNING + timedelta(days=1))]
+
+    assert old(program) == [("", 0), (AWAY, 2), ("", 22)]
+    program.step()
+    program.keeper.save()
+    program.store.close()
+    now[0] += timedelta(minutes=10)
+    again = made(home, tmp_path, lambda: now[0])  # nobody has looked while it was away itself
+    again.read_old()
+    assert old(again)[3:] == [(AWAY, 22), ("", 32)]
 
 
 def test_one_that_fails_stops_no_other(home: Fake, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
