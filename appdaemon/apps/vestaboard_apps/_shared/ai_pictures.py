@@ -7,6 +7,7 @@ a model that writes letters sees its own rows line up. It never did with number 
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from providers.vestaboard.character_encoding import COLS, ROWS, tiles_to_grid
@@ -143,8 +144,47 @@ def problem_of(grid: list[list[int]], title: str = "") -> str:
     return ""
 
 
+# A row that was complete before its last letters: as much dark behind the thing as before it, and then more flaps.
+_TOO_LONG = re.compile(r"(\.{3,})#(?:.*#)?\1#+")
+
+
+def _shapes(grid: list[list[int]]) -> list[set[tuple[int, int]]]:
+    """The pieces of a picture, each with its flaps as (row, column). Flaps that touch, also at a corner, are one piece."""
+    left = {(r, c) for r, row in enumerate(grid) for c, cell in enumerate(row) if cell}
+    shapes = []
+    while left:
+        shape, todo = set(), [left.pop()]
+        while todo:
+            r, c = todo.pop()
+            shape.add((r, c))
+            near = {(r + down, c + right) for down in (-1, 0, 1) for right in (-1, 0, 1)} & left
+            left -= near
+            todo.extend(near)
+        shapes.append(shape)
+    return shapes
+
+
+def tidy(grid: list[list[int]]) -> int:
+    """Darken the flaps that only fill up a miscounted row, and say how many those were.
+
+    The form of the answer asks for 22 letters. A model that has miscounted is done after 20, as in
+    ``.....WBBWWWWBBW.....``, and what it must add is sometimes a color. That is waste when it stands apart in the last
+    three columns, each of its rows was complete before it, and the rest of the picture is one piece. So a ball beside a
+    player, a tail, snow and stars stay. The two upper rows are left alone: a sun or a moon hangs there, and a house that
+    is centered in what is left of the row has as much dark on both sides as well.
+    """
+    long = {r for r, row in enumerate(grid) if _TOO_LONG.fullmatch("".join("#" if cell else "." for cell in row))}
+    shapes = _shapes(grid)
+    waste = [shape for shape in shapes if all(r > 1 and r in long and c >= COLS - 3 for r, c in shape)]
+    if len(shapes) - len(waste) != 1:
+        return 0
+    for r, c in (flap for shape in waste for flap in shape):
+        grid[r][c] = 0
+    return sum(map(len, waste))
+
+
 def read_answer(answer: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
-    """The pictures of an answer, and what is wrong with the others."""
+    """The pictures of an answer, and what was wrong with them or with those that are left out."""
     good: list[dict[str, Any]] = []
     problems: list[str] = []
     pictures = answer.get("pictures")
@@ -154,6 +194,8 @@ def read_answer(answer: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]
         title = " ".join(str(picture.get("title") or "").split())[:80]
         try:
             grid = tiles_to_grid(picture.get("rows"))
+            if waste := tidy(grid):
+                problems.append(f"Picture {number}: a row was longer than it should be, {waste} flap(s) at its end left out.")
             problem = problem_of(grid, title)
         except ValueError as exc:
             problem = str(exc)

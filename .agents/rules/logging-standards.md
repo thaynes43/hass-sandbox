@@ -8,8 +8,8 @@ Consistent logging is critical for debugging live systems where you cannot attac
 
 | Level | Use for | Examples |
 |-------|---------|---------|
-| `ERROR` | Failures that break expected behavior — the app cannot complete its task | Provider API returned 500, board write failed, file I/O error, uncaught exception in a handler |
-| `WARNING` | Unexpected conditions the app can recover from — something is wrong but not fatal | Unknown command received, entity not found, validation failure with fallback, config key missing (using default) |
+| `ERROR` | Failures that break expected behavior — the app cannot complete its task | Provider API returned 500, file I/O error, uncaught exception in a handler |
+| `WARNING` | Unexpected conditions the app can recover from — something is wrong but not fatal | Unknown command received, entity not found, validation failure with fallback, config key missing (using default), board write failed (it is tried again) |
 | `INFO` | Significant business events a human operator would want to see in normal operation | App initialized, config persisted, automation activated/deactivated, frame pushed to board, API call made, user action received, board write with frame content |
 | `DEBUG` | Verbose detail useful only when actively investigating a specific issue | Tick no-ops, cache hits, intermediate calculation values, full entity state dumps |
 
@@ -112,9 +112,10 @@ self.log(
 
 The `decode_grid()` function converts the 6x22 integer grid to a human-readable 6-line string representation. This is the canonical way to log frame content — it's compact (6 lines) and immediately tells you what the board shows.
 
-Board write failures must be logged at `ERROR`:
+Board write failures must be logged at `WARNING`, once for an outage. The controller tries again by itself, and the tries
+that fail in between are `DEBUG`:
 ```python
-self.log(f"Board write failed: {exc!r}", level="ERROR")
+self.log(f"Board write failed (source={source!r}): {reason}", level="WARNING" if first else "DEBUG")
 ```
 
 ### 5. Provider / API Calls

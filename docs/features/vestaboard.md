@@ -60,6 +60,8 @@ The controller maintains a FIFO frame queue. Each queued frame carries:
 
 When a frame is displaced from the board (by a force-push or a new frame after TTL expiry), it moves to the fallback queue with its remaining TTL preserved. The fallback queue is consulted before the pending queue — displaced frames resume before new content shows. Fallback frames with less than 30 seconds of remaining TTL are pruned.
 
+If the board cannot be reached for a moment, the controller writes the frame that should be up again, first after seconds and later every five minutes, until it hangs there. A board that was cleared meanwhile is cleared as soon as it is back. The README of the controller app has the details.
+
 ## Live values
 
 A message can hold a reading of the house, such as a temperature or whether a door is closed. The controller fills it in when the message reaches the board. A message can also ask for new values every 1 to 60 minutes, for as long as it is up. The wall panel suggests 5. A reading that is missing shows as `N/A`. On the wall panel, choose **Live value** while writing a message and pick a reading from the list; the preview shows the line as it will hang. The README of the controller app lists the forms a placeholder can take.
