@@ -2,8 +2,8 @@
   import { onMount, tick, untrack } from 'svelte'
   import { cardRequest, link } from '../core/card-actions.ts'
   import { sheetKeys, within } from '../core/first-read.ts'
-  import { ago, daysLeft, failure, listMark, movieRequests, showDay, titleOf, withExtra, type MovieExtra, type MovieLists, type MovieTitle, type Write } from '../core/movie-actions.ts'
-  import { chosenTitle, isPicked, movieMeta, pickOf, titleFacts, type MoviePick } from '../core/movie-title.ts'
+  import { ago, daysLeft, failure, listMark, movieRequests, showDay, titleOf, type MovieExtra, type MovieLists, type MovieTitle, type Write } from '../core/movie-actions.ts'
+  import { chosenTitle, isPicked, movieMeta, pickOf, type MoviePick } from '../core/movie-title.ts'
   import { movieShelves, type MovieEntry, type MovieRow } from '../core/movie-view.ts'
   import { posters } from '../core/posters.ts'
   import FactCard from './FactCard.svelte'
@@ -13,7 +13,8 @@
 
   let { entries, now, initial }: { entries: readonly MovieEntry[]; now: number; initial?: MoviePick } = $props()
   const lists: Record<string, globalThis.HTMLDivElement> = {}
-  // Which shelves have been moved from their start, or to their end. An arrow that leads nowhere is not shown.
+  // Which shelves have been moved from their start, or to their end. An arrow that leads nowhere is not shown,
+  // but the one just used stays, pale, until the finger goes elsewhere: gone at once, its next tap would choose a film.
   let moved = $state.raw<Record<string, number>>({})
   function along(id: string, list: globalThis.HTMLElement) {
     const next = list.scrollLeft < 4 ? -1 : list.scrollLeft + list.clientWidth > list.scrollWidth - 4 ? 1 : 0
@@ -47,9 +48,15 @@
   let expanded = $state.raw<string[]>([])
   const mine = $derived(interactive ? titleOf(held, chosen?.row) : undefined)
   const more = $derived(extra && extra.key === mine?.key ? extra : null)
-  const facts = $derived(chosen?.row ? titleFacts(interactive ? withExtra(chosen.row, more) : chosen.row) : null)
+  const facts = $derived(chosen?.row ? { ...chosen.row.details, ...(interactive && more?.facts) } : null)
   const days = $derived(interactive ? daysLeft(more, now) : [])
   const can = (action: string) => !!held?.actions.includes(action)
+  /** A clear no: this session gets no keys. */
+  let refused = $derived(anew(false))
+  /** Until the first answer, what comes with it has its place already. */
+  const waiting = $derived(!!requests && !held && !refused)
+  /** This display may ask for the details of a title, or it is not known yet whether it may. */
+  const hoped = $derived(waiting || !!requests && can('detail'))
 
   // Home's titles changing is the sign that the keys, likes and hidden titles did too.
   if (interactive) {
@@ -220,25 +227,26 @@
             {/if}
             <div class="words">
               <h2>{chosen.row.title}</h2>
-              {#if facts.ratings.length}
+              {#if facts.ratings}
                 <p class="ratings">
-                  {#each facts.ratings as rating (rating.label)}
-                    <span><img src={rating.logo} alt={rating.label} />{rating.value}</span>
+                  {#each facts.ratings as [label, value, logo] (label)}
+                    <span><img src="./assets/rating/{logo}" alt={label} />{value}</span>
                   {/each}
                 </p>
               {/if}
-              {#each facts.lines as line, index (index)}
+              {#each facts.lines ?? [] as line, index (index)}
                 <p class="muted">{line}</p>
               {/each}
               <!-- `interactive` stands alone, here and below: only then does the viewer's build leave out what it guards. -->
               {#if interactive}
-                {#if mine && (can('like') || can('dismiss'))}
+                {#if waiting}<div class="actions none"></div>
+                {:else if mine && (can('like') || can('dismiss'))}
                   <div class="actions">
                     {#if asking && can('dismiss')}
                       <span>Dismiss this title?</span>
                       <!-- Keep comes first so a double tap cannot confirm Dismiss. -->
                       <button type="button" data-testid="movie-keep" onclick={() => asking = false}>Keep</button>
-                      <button type="button" class="fail" data-testid="movie-dismiss-yes" disabled={!!pending} onclick={() => write('dismiss', mine.key)}>Dismiss</button>
+                      <button type="button" class="fail" aria-label="Dismiss {mine.title}" data-testid="movie-dismiss-yes" disabled={!!pending} onclick={() => write('dismiss', mine.key)}>Dismiss</button>
                     {:else}
                       {@render actions(mine)}
                     {/if}
@@ -248,10 +256,16 @@
             </div>
           </div>
           {#if facts.tagline}<p class="muted tagline">“{facts.tagline}”</p>{/if}
-          {#if interactive && more?.facts.summary}<p class="summary" data-testid="movie-summary">{more.facts.summary}</p>{/if}
-          {#if interactive && wanted && loading && !more}<p class="muted wait" role="status">Loading details…</p>
-          {:else if interactive && missing && !more}<p class="muted" role="status">{missing}</p>{/if}
-          {#if facts.showing && !more && !loading && (!requests || missing || held && !mine)}<p>A local theater lists showtimes. The times are not available on this display.</p>{/if}
+          {#if interactive && facts.summary}<p class="summary" data-testid="movie-summary">{facts.summary}</p>{/if}
+          {#if !more}
+            <!-- Both lines have their place before it is known whether they are needed, and none on a display without them. -->
+            {#if interactive && (hoped || loading || missing)}
+              <p class="muted" class:wait={!missing} class:none={!missing && held && !loading} role="status">{missing || 'Loading details…'}</p>
+            {/if}
+            {#if facts.showing && (hoped || loading || !requests || missing || held && !mine)}
+              <p class:none={loading || hoped && !missing && (!held || mine)}>A local theater lists showtimes. The times are not available on this display.</p>
+            {/if}
+          {/if}
           {#if interactive && more && (days.length || more.showtimes.note)}
             <div class="shows" data-testid="movie-showtimes">
               <h2>Showtimes</h2>
@@ -288,8 +302,11 @@
           <div class="railwrap">
             {#if illustrated && (shelf.rows?.length ?? 0) > 2}
               {#each [-1, 1] as direction (direction)}
-                <button type="button" class="arrow" aria-label={(direction < 0 ? 'Previous ' : 'Next ') + shelf.label} disabled={direction === (moved[shelf.id] ?? -1)}
-                  onclick={() => lists[shelf.id].scrollBy({ left: direction * lists[shelf.id].clientWidth })}>
+                <button type="button" class="arrow" aria-label={(direction < 0 ? 'Previous ' : 'Next ') + shelf.label} aria-disabled={direction === (moved[shelf.id] ?? -1)}
+                  onclick={event => {
+                    event.currentTarget.focus({ preventScroll: true }) // Safari gives none to a button that is tapped
+                    lists[shelf.id].scrollBy({ left: direction * lists[shelf.id].clientWidth })
+                  }}>
                   <Icon name={direction < 0 ? 'back' : 'next'} />
                 </button>
               {/each}
@@ -306,7 +323,8 @@
                     </span>
                     {#if interactive && item?.liked}<span class="liked" role="img" aria-label="Liked"><Icon name="heart" /></span>{/if}
                   </button>
-                  {#if interactive && item}
+                  {#if interactive && waiting}<div class="quick none"></div>
+                  {:else if interactive && item}
                     <div class="quick">{@render actions(item, row)}</div>
                   {/if}
                 </div>
@@ -355,9 +373,10 @@
   </div>
 
   <!-- A write result stays visible even when the lists cannot be read after it. -->
-  {#if interactive && !held}<FirstRead what="movie buttons" {read} keys={$keys} />{/if}
-  {#if interactive && (held || note)}
-    <div class="row footer" data-testid="movie-tools">
+  {#if interactive && !held}<FirstRead what="movie buttons" {read} keys={$keys} refused={() => refused = true} />{/if}
+  {#if interactive && (waiting || held || note)}
+    <!-- Its place is kept until the answer comes. -->
+    <div class="row footer" class:none={!held && !note} data-testid="movie-tools">
       <span class="grow muted" role="status">{pending ? 'Sending…' : note || ago(held?.updated, now)}</span>
       {#if can('refresh')}<button type="button" data-testid="movie-refresh" disabled={!!pending} onclick={() => write('refresh')}>↻ Refresh</button>{/if}
     </div>
@@ -465,7 +484,8 @@
     justify-content: center;
   }
   .arrow + .arrow { left: auto; right: -4px; }
-  .arrow:disabled { visibility: hidden; }
+  .arrow[aria-disabled='true'] { opacity: .4; }
+  .arrow[aria-disabled='true']:not(:focus) { visibility: hidden; }
   @media (min-width: 1501px) {
     .railwrap:not(:has(.tile:nth-child(15))) .arrow { display: none; }
   }
@@ -514,6 +534,9 @@
   .tagline { font-style: italic; }
   .shows, .summary, .footer { border-top: 1px solid var(--line); margin-top: 8px; }
   .shows, .summary { line-height: 1.55; padding-top: 10px; }
+  .footer { min-height: calc(var(--tap) + 1px); }
+  .none { visibility: hidden; }
+  .none:empty { min-height: var(--tap); }
   .shows .ratings { color: var(--primary); margin: 4px 0 8px; }
   .dayhead { width: 100%; white-space: nowrap; border-bottom: 1px solid var(--line); }
   .dayhead .muted { font-weight: 400; }

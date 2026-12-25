@@ -1,7 +1,11 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte'
   import type { Config, Filter } from '../core/photo-settings.ts'
 
-  let { filter, config, people, albums, aliases, change }: {
+  let { filter, config, people, albums, aliases, change, partial, left }: {
+    partial: (value: boolean) => void
+    /** Says that a name is not added yet, if somebody wants to go on without it. */
+    left: Snippet<[string, () => void]>
     config: Config
     filter: Filter
     people: string[]
@@ -12,6 +16,7 @@
 
   const id = $props.id()
   let person = $state.raw('')
+  $effect(() => partial(!!person.trim()))
 
   const suggestions = $derived(people.filter(name => !filter.people?.includes(name) &&
     (!config.show_favorite_people_only || config.favorite_people.includes(name))).slice(0, config.people_cutoff))
@@ -123,6 +128,7 @@
       }} />
       <button type="button" disabled={!person.trim() || filter.people?.includes(person.trim())} onclick={addPerson}>Add</button>
     </div>
+    {@render left(person.trim(), () => person = '')}
     <datalist id="{id}-people">
       {#each people.filter(name => !filter.people?.includes(name)) as name (name)}<option value={name}></option>{/each}
     </datalist>
@@ -149,11 +155,11 @@
       <div class="date-range">
         <label>
           <span>From</span>
-          <input aria-label="Date range {index + 1} start" value={item.start} placeholder="MM-DD" maxlength="5" pattern="[0-9]{2}-[0-9]{2}" required oninput={(event) => range(index, 'start', event.currentTarget.value)} />
+          <input aria-label="Date range {index + 1} start" value={item.start} placeholder="MM-DD" maxlength="5" pattern="[0-9][0-9]-[0-9][0-9]" required oninput={(event) => range(index, 'start', event.currentTarget.value)} />
         </label>
         <label>
           <span>Through</span>
-          <input aria-label="Date range {index + 1} end" value={item.end ?? ''} placeholder="Same day" maxlength="5" pattern="[0-9]{2}-[0-9]{2}" oninput={(event) => range(index, 'end', event.currentTarget.value)} />
+          <input aria-label="Date range {index + 1} end" value={item.end ?? ''} placeholder="Same day" maxlength="5" pattern="[0-9][0-9]-[0-9][0-9]" oninput={(event) => range(index, 'end', event.currentTarget.value)} />
         </label>
         <button type="button" aria-label="Remove date range {index + 1}" onclick={() => update({ recurring_date_ranges: filter.recurring_date_ranges?.filter((_, at) => at !== index) })}>Remove</button>
       </div>

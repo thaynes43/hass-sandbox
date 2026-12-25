@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -343,6 +346,13 @@ FACTS: dict[str, object] = {
 }
 
 
+def _facts(row: Mapping[str, object]) -> dict[str, object]:
+    """What a row says of its title, without the finished lines and scores."""
+    details = row.get("details", {})
+    assert isinstance(details, dict)
+    return {name: fact for name, fact in details.items() if name not in ("lines", "ratings")}
+
+
 def sent(**categories: object) -> list[dict[str, object]]:
     kept = listing(categories)
     assert kept is not None
@@ -356,7 +366,7 @@ def test_a_title_sends_only_the_named_facts_its_list_already_carries() -> None:
     }
     [row] = sent(coming_soon=[item("Sample Harbor", **FACTS, **private)])
 
-    assert row["details"] == {
+    assert _facts(row) == {
         "subtitle": "Opens Jan 9",
         "certification": "PG-13",
         "genres": "Drama, Sci-Fi & Fantasy",
@@ -393,13 +403,26 @@ def test_a_like_on_a_hidden_title_is_not_sent() -> None:
 def test_a_content_rating_stands_in_only_without_a_certification() -> None:
     rows = sent(plex_shows=[item("One", rating="TV-14"), item("Two", rating="NR", certification="PG")])
 
-    assert [row["details"] for row in rows] == [{"certification": "TV-14"}, {"certification": "PG"}]
+    assert [_facts(row) for row in rows] == [{"certification": "TV-14"}, {"certification": "PG"}]
 
 
-def test_a_row_without_facts_keeps_its_exact_shape() -> None:
-    [row] = sent(plex_movies=[item("Plain", year=2031)])
+def test_a_row_without_facts_says_only_its_year() -> None:
+    [row, bare] = sent(plex_movies=[item("Plain", year=2031), item("Bare")])
 
-    assert row == {"category": "plex_movies", "title": "Plain", "year": "2031", "runtime": ""}
+    assert row == {"category": "plex_movies", "title": "Plain", "year": "2031", "runtime": "", "details": {"lines": ["2031"]}}
+    assert bare == {"category": "plex_movies", "title": "Bare", "year": "", "runtime": ""}
+
+
+@pytest.mark.parametrize("case", json.loads((Path(__file__).resolve().parents[2] / "client/tests/movie-words.json").read_text()))
+def test_an_opened_title_reads_as_the_home_assistant_card_words_it(case: dict[str, Any]) -> None:
+    """The display's own tests draw the first of these cases."""
+    row = {"category": "plex_movies", "title": "Kept", "year": case["year"], "runtime": case["runtime"]}
+    [found] = art_rows(MovieListing([row], ("plex_movies",), (), (case["facts"],)))
+    details = found.get("details", {})
+    assert isinstance(details, dict)
+    assert (details.get("lines", []), details.get("ratings", [])) == (case["lines"], case["ratings"])
+    # Nothing is said of what is not known, and an older display still finds the facts themselves.
+    assert _facts(found) == case["facts"] and all(details.values())
 
 
 @pytest.mark.parametrize(
@@ -438,7 +461,7 @@ def test_a_fact_that_echoes_an_identifier_is_left_out() -> None:
     }
     [row] = sent(plex_movies=[entry])
 
-    assert row["details"] == {"genres": "Drama"}
+    assert _facts(row) == {"genres": "Drama"}
 
 
 def test_long_facts_are_clipped_within_their_own_limit() -> None:
@@ -465,8 +488,8 @@ def test_facts_stay_with_their_own_row_past_hidden_duplicate_and_bad_entries() -
         plex_shows=[item("First", director="Dee")],
     )
 
-    assert [(row["title"], row.get("details")) for row in rows] == [
-        ("First", {"director": "Ada"}), ("Second", None), ("Third", {"director": "Cam"}), ("First", {"director": "Dee"}),
+    assert [(row["title"], _facts(row)) for row in rows] == [
+        ("First", {"director": "Ada"}), ("Second", {}), ("Third", {"director": "Cam"}), ("First", {"director": "Dee"}),
     ]
 
 
@@ -475,5 +498,5 @@ def test_details_that_do_not_line_up_with_the_rows_are_not_sent() -> None:
 
     assert art_rows(MovieListing([row], ("plex_movies",), (None,), ())) == [row]
     assert art_rows(MovieListing([row], ("plex_movies",), (), ({"genres": "Drama"},))) == [
-        {**row, "details": {"genres": "Drama"}}
+        {**row, "details": {"genres": "Drama", "lines": ["Drama"]}}
     ]

@@ -164,7 +164,7 @@
             {@render sign('pending')}
             <p class="grow">{entry.label} · {state && repairText(state, now)}</p>
             {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && $panel?.repairs[entry.label]}
-              <button type="button" class="chip fail" data-testid="health-cancel" disabled={busy} aria-busy={$panel.sending?.op === 'cancel' && $panel.sending.checker === entry.label}
+              <button type="button" class="chip fail" aria-label="Cancel {entry.label}" data-testid="health-cancel" disabled={busy} aria-busy={$panel.sending?.op === 'cancel' && $panel.sending.checker === entry.label}
                 onclick={() => void actions?.press({ op: 'cancel', checker: entry.label })}>Cancel</button>
             {/if}
           </div>
@@ -405,6 +405,7 @@
     display: flex;
     flex: none;
     gap: 8px;
+    min-height: var(--tap);
   }
 
   .minutes {

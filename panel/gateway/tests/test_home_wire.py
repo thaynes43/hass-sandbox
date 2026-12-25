@@ -42,6 +42,7 @@ from panel_gateway.photo_reference import photo_revision
 from panel_gateway.room_facts import references
 from panel_gateway.room_history import mount_room_history
 from panel_gateway.room_shades import SHADE_PRESETS
+from panel_gateway.row_words import _FACTS as _LISTED
 from panel_gateway.server import create_app
 from tests.fakes import FakeClock, PanelClient
 from tests.harness import Harness, async_test, make_config
@@ -212,7 +213,15 @@ def _movies(row: dict[str, Any]) -> None:
         assert re.fullmatch(r"(?:[1-9][0-9]{3})?", movie["year"], re.ASCII)
         assert re.fullmatch(r"(?:[1-9][0-9]{0,3})?", movie["runtime"], re.ASCII) and int(movie["runtime"] or 0) <= 1440
         _art(movie)
-        for name, fact in movie.get("details", {}).items():
+        facts = dict(movie.get("details", {}))
+        lines, ratings = facts.pop("lines", ["-"]), facts.pop("ratings", [["TMDb", "1.0", "tmdb/1.0"]])
+        assert 1 <= len(lines) <= 3 and 1 <= len(ratings) <= 4
+        for line in lines:
+            _plain(line, 240)
+        for name, score, logo in ratings:
+            assert name in ("TMDb", "IMDb", "RT critics", "RT audience") and logo == f"{logo.split('/')[0]}/{score.rstrip('%')}"
+            assert re.fullmatch(r"(tmdb|imdb)/\d{1,2}\.\d|(critics|audience)/\d{1,3}", logo, re.ASCII)
+        for name, fact in facts.items():
             _plain(fact, _FACTS.get(name, 80))
             assert name not in _FACTS or name not in _FACT_SHAPES
             assert name in _FACTS or re.fullmatch(_FACT_SHAPES[name], fact, re.ASCII)
@@ -326,6 +335,18 @@ def _said(row: dict[str, Any]) -> None:
         assert said == {"value": "Unknown" if row.get("unknown") else "Unavailable", "detail": "", "tone": "na", "note": False}
     else:
         assert said.get("note") is not False
+
+
+def _facts(row: dict[str, Any]) -> None:
+    """Every reading that came along is listed once, in words or as a time, and nothing else is."""
+    facts, sent = row.get("facts", []), row["attributes"]
+    assert "facts" not in row or facts
+    assert all(len(fact) in (2, 3) and all(type(part) is str for part in fact) and fact[2:] in ([], ["time"]) for fact in facts)
+    names = [name for name, *_ in facts]
+    assert len(set(names)) == len(names) and all(_short(words, 512) for _, words, *_ in facts)
+    listed = [_LISTED[name] for name in _LISTED if name in sent and (row["kind"] != "weather" or name not in ("temperature", "unit_of_measurement"))]
+    fetched = [name for name, key in (("Last fetch", "lastFetch"), ("Photos fetched", "lastFetchCount"), ("Next fetch", "nextFetch")) if key in row]
+    assert [name for name in names if row["kind"] != "weather" or name != "Temperature"] == listed + fetched
 
 
 def _climate(row: dict[str, Any]) -> None:
@@ -475,7 +496,7 @@ def _calendar_card(card: dict[str, Any]) -> None:
 
 
 # Where a field may stand. A field that is not listed is unknown here, so a new one needs its rule first.
-_ANYWHERE = {"label", "group", "kind", "state", "attributes", "unknown", "said"}
+_ANYWHERE = {"label", "group", "kind", "state", "attributes", "unknown", "said", "facts"}
 _HOME_FIELDS: dict[str, set[str]] = {
     "weather": {"forecast", "more", "night", "old", "sky"},
     "music": {"art", "muted", "past", "track"},
@@ -576,6 +597,7 @@ def check_row(view: str, key: str, row: Any) -> None:
     if kind == "climate":
         _climate(row)
     _said(row)
+    _facts(row)
     assert "members" not in row or kind == "climate"
     if "healthReport" in row:
         _health(row)

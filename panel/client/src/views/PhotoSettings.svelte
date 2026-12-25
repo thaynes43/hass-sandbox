@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import { within, type Keys } from '../core/first-read.ts'
   import { ending } from '../core/opening.ts'
   import { messages, photoSettings, type Settings, type Command, type Filter, type Config } from '../core/photo-settings.ts'
@@ -26,7 +26,10 @@
   let prompt = $derived<'remove' | 'close' | 'reload' | null>((void keys, null))
   let notice = $state.raw('')
   let failed = $state.raw(false)
+  /** Something is typed or chosen for a list, and not added to it. */
   let unfinished = $state.raw(false)
+  /** Somebody wanted to go on without it. The field then says so. */
+  let asked = $state.raw(false)
   /** The two numbers for the frame, as far as somebody has typed them. */
   let typed = $state.raw<{ interval?: number; resume?: number }>({})
   const numbers = ['interval', 'resume'] as const
@@ -51,10 +54,6 @@
   const last = $derived(fetcher?.lastFetch)
   /** No fetch can be asked for. */
   const still = $derived(paused || !!dirty || fetcher?.state === 'fetching')
-  // The row with Save, or with a question, comes up where the finger that made the change may still be.
-  // The same when it goes away. `prompt` first: with a change already made `dirty` alone would hide it from the effect.
-  let shown = false
-  $effect(() => { if (prompt || dirty || shown) shown = (ending(), true) })
   // A fetch can end while the sheet is open. What it used is then read again, and nothing else changes.
   $effect(() => {
     if (!last || !fresh || untrack(() => model?.fetched.at) === last) return
@@ -148,7 +147,20 @@
     page = next
     index = at
     prompt = null
+    unfinished = asked = false
     if (!failed) notice = ''
+  }
+
+  /** Nothing typed goes away unseen, so its field comes into view with what to do. */
+  function waits() {
+    asked = unfinished
+    if (asked) void tick().then(() => document.querySelector('.left')?.scrollIntoView({ block: 'center' }))
+    return asked
+  }
+
+  function partial(value: boolean) {
+    unfinished = value
+    if (!value) asked = false
   }
 
   async function request(body?: Command, event?: globalThis.Event) {
@@ -216,7 +228,7 @@
   }
 
   function save(event: globalThis.MouseEvent) {
-    if (!model || !draft) return
+    if (!model || !draft || waits()) return
     const invalid = document.querySelector<globalThis.HTMLInputElement>('.fetcher input:invalid')
     if (invalid) {
       invalid.reportValidity()
@@ -226,6 +238,14 @@
   }
 </script>
 
+{#snippet left(name: string, clear: () => void)}
+  {#if asked && name}
+    <div class="row left" role="alert">
+      <p class="grow">Add or clear “{name}” first.</p>
+      <button type="button" onclick={clear}>Clear</button>
+    </div>
+  {/if}
+{/snippet}
 {#if !fresh}
   <FirstRead what="photo settings" {read} {keys} />
 {/if}
@@ -282,13 +302,13 @@
         {/if}
         <button type="button" disabled={pending || still} onclick={e => request({ op: 'refresh' }, e)}>Refresh now</button>
       </header>
-      <nav aria-label="Immich settings" inert={pending || unfinished || !!prompt}>
-        <button type="button" aria-pressed={page === 'filters'} onclick={() => open('filters')}>
+      <nav aria-label="Immich settings" inert={pending || !!prompt}>
+        <button type="button" aria-pressed={page === 'filters'} onclick={() => waits() || open('filters')}>
           {#if page === 'edit'}<Icon name="back" />{/if}Filters · {draft.filters.length}
         </button>
-        <button type="button" aria-pressed={page === 'preferences'} onclick={() => open('preferences')}>Preferences</button>
+        <button type="button" aria-pressed={page === 'preferences'} onclick={() => waits() || open('preferences')}>Preferences</button>
         <span class="grow"></span>
-        <button type="button" class="add" disabled={draft.filters.length >= 64} onclick={add}>+ Add filter</button>
+        <button type="button" class="add" disabled={draft.filters.length >= 64} onclick={() => waits() || add()}>+ Add filter</button>
       </nav>
       {#key page}
         <div class="items" inert={pending || !!prompt} data-testid="photo-content">
@@ -309,7 +329,7 @@
               </div>
             {/each}
           {:else if page === 'preferences'}
-            <PhotoPreferences partial={value => unfinished = value} config={draft} people={saved.people} {change} />
+            <PhotoPreferences {partial} {left} config={draft} people={saved.people} {change} />
           {:else if current}
             {@const item = current}
             <div class="tools">
@@ -318,7 +338,7 @@
               <button type="button" onclick={() => edit({ ...item, paused: !item.paused })}>{item.paused ? 'Resume filter' : 'Pause filter'}</button>
               <button type="button" disabled={draft.filters.length < 2} onclick={() => prompt = 'remove'}>Remove</button>
             </div>
-            <PhotoFilter config={draft} filter={item} albums={saved.albums} people={saved.people} aliases={Object.keys(draft.location_aliases)} change={edit} />
+            <PhotoFilter {partial} {left} config={draft} filter={item} albums={saved.albums} people={saved.people} aliases={Object.keys(draft.location_aliases)} change={edit} />
           {/if}
         </div>
       {/key}
@@ -333,8 +353,8 @@
           <p class="grow" role="status">{pending ? 'Working…' : failed ? notice : unfinished ? 'Finish adding or clear the fields' : dirty ? 'Unsaved changes' : notice}</p>
           {#if failed}<button type="button" disabled={paused} onclick={() => dirty ? prompt = 'reload' : void request()}>Reload</button>{/if}
           {#if dirty}
-            <button type="button" onclick={() => { draft = saved.config; unfinished = false; failed &&= notice === messages[409]; open('filters') }}>Revert</button>
-            <button type="button" class="accent" disabled={paused || unfinished} onclick={save}>Save changes</button>
+            <button type="button" onclick={() => { draft = saved.config; failed &&= notice === messages[409]; open('filters') }}>Revert</button>
+            <button type="button" class="accent" disabled={paused} onclick={save}>Save changes</button>
           {/if}
         </div>
       {/if}

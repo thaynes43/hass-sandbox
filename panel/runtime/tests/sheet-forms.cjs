@@ -74,9 +74,9 @@ const forms = {
     answer: ({ op, revision, config }) => ({
       ...(op === 'check' && revision !== hex(house.changes.photos, 64) && { draft: config.filters[0].name === house.filter ? 'made' : 'taken' }),
       revision: hex(house.changes.photos, 64), status: 'idle', active: 0, empty: [], viewer: { paused: false, interval: house.every, resume: house.after },
-      people: [], albums: [], fetched: { at: null, text: '' },
+      people: ['Bea', 'Cy'], albums: [], fetched: { at: null, text: '' },
       config: {
-        filters: [{ name: house.filter, selection: 'all_photos', rating: 4 }], num_photos: 10, update_interval_minutes: 60, download_quality: 'original',
+        filters: [{ name: house.filter, selection: 'all_photos', recurring_date_ranges: [{ start: '12-20', end: '01-05' }], rating: 4 }], num_photos: 10, update_interval_minutes: 60, download_quality: 'original',
         location_aliases: {}, favorite_people: [], people_cutoff: 5, show_favorite_people_only: false,
       },
     }),
@@ -102,10 +102,10 @@ const forms = {
 
 /** The Board has more than one draft. Only what it shares with the others is looked at here, sheet-return.cjs has the rest. */
 const board = {
-  group: 'board', read: ['read'],
+  group: 'board', read: ['read', 'ideas'],
   answer: () => ({
     board: { rev: hex('a'), source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false },
-    library: { message: 0, art: 0 }, creators: ['Ada', 'Guest'], art: null, grants: ['send', 'library'], autos: [],
+    library: { message: 0, art: 0 }, creators: ['Ada', 'Guest'], ai: { off: 'Synthetic: no AI here.' }, grants: ['send', 'library'], autos: [],
   }),
   key: ({ id }) => id('board-compose').getByRole('button', { name: 'Send to board' }),
   /** How many flaps have a color. */
@@ -507,6 +507,54 @@ async function run() {
     await until('both numbers of the house', async () => await after.inputValue() === '120')
     assert.deepEqual(await every.inputValue(), '70')
 
+    // What is typed for a list and not added is not left behind unseen, whichever key somebody goes on with.
+    const sheet = photos.id('detail')
+    const line = sheet.locator('.left')
+    const key = name => sheet.getByRole('button', { name, exact: true })
+    /** The key sends nothing and leaves nothing. A line that is in view says what to do, and the text stays. */
+    async function stops(name, field, text) {
+      await key(name).tap()
+      await line.getByText(`Add or clear “${text}” first.`, { exact: true }).waitFor()
+      assert.equal(await line.count(), 1)
+      const box = await photos.id('photo-content').boundingBox()
+      for (const [what, at] of [['line', line], ['field', field]]) {
+        const { y, height } = await at.boundingBox()
+        assert.ok(y >= box.y - 1 && y + height <= box.y + box.height + 1, `${name}: the ${what} is in view`)
+      }
+      assert.equal(await field.inputValue(), text, `${name}: the text stays`)
+      quiet(photos, `${name}: a name that is not added`)
+    }
+    await photos.form.open(photos)
+    const person = sheet.getByLabel('People', { exact: true })
+    for (const name of ['Save changes', 'Filters · 1', 'Preferences', '+ Add filter']) {
+      await person.fill('Ada')
+      assert.equal(await line.count(), 0, 'nothing is said while somebody types')
+      await stops(name, person, 'Ada')
+      await key('Clear').tap()
+      await line.waitFor({ state: 'detached' })
+      assert.deepEqual([await person.inputValue(), await unsaved(photos)], ['', 0])
+    }
+    await person.fill('Ada')
+    await stops('Save changes', person, 'Ada')
+    await key('Add').tap()
+    await key('Remove Ada').waitFor()
+    assert.equal(await line.count(), 0)
+    await key('Revert').tap()
+    await key('Preferences').tap()
+    const favorite = sheet.getByLabel('Add a favorite person')
+    const city = sheet.getByRole('group', { name: 'Add a location alias', exact: true }).getByLabel('City', { exact: true })
+    await favorite.selectOption('Bea')
+    // The field is out of sight when somebody saves.
+    await city.scrollIntoViewIfNeeded()
+    await stops('Save changes', favorite, 'Bea')
+    await key('Clear').tap()
+    await city.fill('Example Town')
+    await stops('Filters · 1', city, 'Example Town')
+    await key('Clear').tap()
+    await line.waitFor({ state: 'detached' })
+    await key('Filters · 1').tap()
+    assert.equal(await unsaved(photos), 0)
+
     // A display that comes back as a viewer loses the form and the draft, and asks for nothing.
     await anew()
     await each(async wall => {
@@ -562,7 +610,7 @@ async function run() {
     }
     const reloaded = (on = page) => on.url().includes('panelVersion=')
     await id('group-board').tap()
-    await id('board-tabs').getByRole('button', { name: 'Artwork' }).tap()
+    await id('board-tabs').getByRole('button', { name: 'Paint' }).tap()
     await id('board-draw').waitFor()
     assert.equal(await unsaved(walls[0]), 0, 'an empty drawing is no draft')
     await id('board-draw').tap()

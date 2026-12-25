@@ -9,7 +9,7 @@ import { type Literal, literals, scanCss, scanScript } from './theme-colors.ts'
 const KEPT: readonly { file: string; where: RegExp; why: string }[] = [
   { file: 'styles/yard.css', where: /./, why: 'the yard map draws each light in the color it shines' },
   { file: 'views/BoardFrame.svelte', where: /./, why: 'the Vestaboard is drawn as the board on the wall: black, with its own tile colors' },
-  { file: 'views/BoardDetail.svelte', where: /\.vb\b/, why: 'the hung Vestaboard is the same black board' },
+  { file: 'views/BoardDetail.svelte', where: /\.hung > \*/, why: 'the frame of the hung Vestaboard is the same black board' },
   { file: 'views/CameraDetail.svelte', where: /./, why: 'camera pictures sit on black, with white words and a shade over the picture' },
   { file: 'views/CameraVideo.svelte', where: /./, why: 'camera pictures sit on black, with white words and a shade over the picture' },
   { file: 'views/Detail.svelte', where: /cctv/, why: 'the full-screen camera sits on black' },

@@ -12,7 +12,7 @@ const FRAME = 'MADE UP'.padEnd(132)
 let vite: ViteDevServer
 let render: typeof import('svelte/server').render
 let Detail: Component<Record<string, unknown>>
-let boardTabs: (can: (grant: string) => boolean) => [string, string, boolean, string?][]
+let boardTabs: (can: (grant: string) => boolean) => [string, string, boolean, string?, string?][]
 before(async () => {
   // The page's own session needs a document. A viewer never asks it for anything.
   const session = { name: 'no-session', enforce: 'pre' as const,
@@ -62,14 +62,14 @@ test('missing, sleeping and offline readings are said plainly', () => {
   assert.doesNotMatch(empty, /Show less|Show all/, 'an empty queue has nothing to fold')
 })
 
-test('each tab follows its own grant and a display without one gets only Now', () => {
+test('each tab follows its own grant and a display without one gets only the queue', () => {
   const ids = (...grants: string[]) => boardTabs(grant => grants.includes(grant)).map(([id]) => id)
   assert.deepEqual(ids(), [''])
-  assert.deepEqual(ids('send'), ['', 'message', 'art'])
-  assert.deepEqual(ids('art'), ['', 'ai'])
-  assert.deepEqual(ids('message'), ['', 'ai'])
-  assert.deepEqual(ids('library'), ['', 'library'])
-  assert.deepEqual(ids('send', 'art', 'message', 'library', 'schedule'), ['', 'message', 'art', 'ai', 'library', 'schedule'])
+  assert.deepEqual(ids('send'), ['pic', 'message', 'art', ''])
+  assert.deepEqual(ids('library'), ['library', ''])
+  assert.deepEqual(ids('send', 'library', 'schedule'), ['pic', 'message', 'art', 'library', 'schedule', ''])
+  // The three for everybody have a drawing, and the others stand back.
+  assert.deepEqual(boardTabs(() => true).map(([, , , icon]) => !!icon), [true, true, true, false, false, false])
 })
 
 test('a selected or open control never looks like its neighbours', () => {
@@ -77,10 +77,12 @@ test('a selected or open control never looks like its neighbours', () => {
   const rules: { selector: string; background: string }[] = []
   postcss.parse(source.slice(source.indexOf('<style>') + 7, source.lastIndexOf('</style>'))).walkDecls('background', declaration => {
     const { selector } = declaration.parent as postcss.Rule
-    if (selector.includes('.chip') || selector.includes('[aria-')) rules.push({ selector, background: declaration.value })
+    if (/\.chip|\.calm|\[aria-/.test(selector)) rules.push({ selector, background: declaration.value })
   })
   // The plain chip comes first and adds no weight for what it leaves out, so the selected state wins.
-  assert.deepEqual(rules.map(rule => rule.background), ['var(--high)', 'var(--selected)'])
+  assert.deepEqual(rules.map(rule => rule.background), ['var(--high)', 'var(--selected)', 'none'])
+  // A quiet one has no colour of its own, and leaves the chosen and the open ones theirs.
+  assert.match(rules[2].selector, /\.calm:where\(:not\(\[aria-pressed='true'\], \[aria-expanded='true'\]\)\)/)
   assert.match(rules[0].selector, /\.chip:where\(:not\(/)
   for (const state of ['pressed', 'checked', 'expanded']) assert.ok(rules[1].selector.includes(`[aria-${state}='true']`), state)
 })

@@ -4,17 +4,16 @@ import { test } from 'node:test'
 import type { Component } from 'svelte'
 import { compile } from 'svelte/compiler'
 import { render } from 'svelte/server'
-import { chosenTitle, isPicked, pickOf, titleFacts, type MoviePick } from '../src/core/movie-title.ts'
+import { chosenTitle, isPicked, pickOf, type MoviePick } from '../src/core/movie-title.ts'
 import type { MovieExtra, MovieLists } from '../src/core/movie-actions.ts'
-import type { MovieEntry, MovieRow } from '../src/core/movie-view.ts'
+import type { MovieDetails, MovieEntry, MovieRow } from '../src/core/movie-view.ts'
 import { parseEntry } from '../src/core/view-model.ts'
 
 // Every value below is made up for the test. Nothing here is household data.
 
-const FACTS = {
-  subtitle: 'Opens Jan 9', certification: 'PG-13', genres: 'Drama, Mystery', director: 'A. B. Sample', tagline: 'Every tide turns.',
-  released: '2031-01-09', tmdb: '7.4', imdb: '10.0', critics: '91', audience: '58', revenue: '120400000', showing: 'yes',
-}
+// The gateway words a title. Its test_movie_rows.py holds that each of these cases leaves it so.
+const [{ facts, lines, ratings }] = JSON.parse(readFileSync(new URL('./movie-words.json', import.meta.url), 'utf8'))
+const FACTS: MovieDetails = { ...facts, lines, ratings }
 
 function row(title: string, patch: Partial<MovieRow> = {}): MovieRow {
   return { category: 'in_theaters', title, year: '2031', runtime: '118', ...patch }
@@ -53,7 +52,7 @@ test('a remake left alone on its shelf never replaces a removed selection', () =
 
 test('a refresh that reorders or updates the list keeps the choice and reads its new facts', () => {
   const pick = pickOf(row('Harbor'))
-  const next = [row('Tide'), row('Harbor', { runtime: '121', details: { director: 'C. Sample' } })]
+  const next = [row('Tide'), row('Harbor', { runtime: '121', details: { lines: ['Dir. C. Sample'] } })]
   assert.deepEqual(chosenTitle([sensor(next)], pick).row, next[1])
   // A year filled in later is the same title. Two candidates are not guessed between.
   const late = pickOf(row('Harbor', { year: '' }))
@@ -75,38 +74,13 @@ test('a title that left the list is told apart from a list that is not reported'
   assert.equal(chosenTitle([sensor([row('Harbor')])], pick).row?.title, 'Harbor')
 })
 
-test('the facts read as the Home Assistant card words them', () => {
-  assert.deepEqual(titleFacts(row('Harbor', { details: FACTS })), {
-    ratings: [
-      { label: 'TMDb', value: '7.4', logo: './assets/rating/tmdb/7.4' }, { label: 'IMDb', value: '10.0', logo: './assets/rating/imdb/10.0' },
-      { label: 'RT critics', value: '91%', logo: './assets/rating/critics/91' }, { label: 'RT audience', value: '58%', logo: './assets/rating/audience/58' },
-    ],
-    lines: ['PG-13 · 1h 58m · Drama, Mystery', 'Dir. A. B. Sample · Jan 9, 2031 · $120M box office', 'Opens Jan 9'],
-    tagline: 'Every tide turns.',
-    showing: true,
-  })
-  const lines = (patch: Partial<MovieRow>) => titleFacts(row('Harbor', { year: '', runtime: '', ...patch })).lines
-  assert.deepEqual([lines({ runtime: '45' }), lines({ runtime: '120' }), lines({ year: '2031' })], [['45m'], ['2h'], ['2031']])
-  const box = (revenue: string) => lines({ details: { revenue } })[0]
-  assert.deepEqual(['950', '999499999', '999500000', '2300000000'].map(box),
-    ['$950 box office', '$999M box office', '$1.0B box office', '$2.3B box office'])
-})
-
-// A malformed fact never leaves the gateway: its test_home_wire.py and test_movie_rows.py hold that contract.
-test('a missing fact is left out, and nothing is invented for it', () => {
-  const none = { ratings: [], lines: [], tagline: '', showing: false }
-  const bare = { year: '', runtime: '' }
-  assert.deepEqual(titleFacts(row('Harbor', bare)), none)
-  assert.deepEqual(titleFacts(row('Harbor', { ...bare, details: {} })), none)
-})
-
 const view = readFileSync(new URL('../src/views/MovieDetail.svelte', import.meta.url), 'utf8')
 
 /** What the sheet would hold after its requests. Without it, the sheet is a display that only looks. */
 interface Held { held?: MovieLists; extra?: MovieExtra; loading?: boolean; missing?: string; asking?: boolean; note?: string; showHidden?: string; expanded?: string[] }
 
 /** The view's own server render with a title already open. The image, icon, fact card and requests are stand-ins. */
-async function drawn(entries: readonly MovieEntry[], pick: MoviePick | null, state: Held = {}, now = 0, controls = true): Promise<string> {
+async function drawn(entries: readonly MovieEntry[], pick: MoviePick | null, state: Held = {}, now = 0, controls = true, link: object = { epoch: null }): Promise<string> {
   let source = view.replaceAll('import.meta.env.VITE_PANEL_CONTROLS', controls ? "'1'" : "'0'")
   for (const [name, value] of Object.entries(state)) {
     const start = new RegExp(`(let ${name} = (?:\\$state\\.raw|\\$derived\\(anew)(?:<[^>]*>)?)\\([^)]*\\)`)
@@ -116,7 +90,7 @@ async function drawn(entries: readonly MovieEntry[], pick: MoviePick | null, sta
   const { js } = compile(source, { filename: 'MovieDetail.svelte', generate: 'server' })
   const code = js.code
     .replace(/import (\w+) from '[^']*\/(\w+)\.svelte'/g, (_, name: string, file: string) => `const ${name} = (out) => out.push('[${file}]')`)
-    .replace(/from '[^']*\/card-actions\.ts'/, () => "from 'data:text/javascript,export const link = { subscribe: run => { run({ epoch: null }); return () => {} } }; export const cardRequest = () => { throw new Error() }'")
+    .replace(/from '[^']*\/card-actions\.ts'/, () => `from 'data:text/javascript,export const link = { subscribe: run => { run(${JSON.stringify(link)}); return () => {} } }; export const cardRequest = () => { throw new Error() }'`)
     .replace(/from '(svelte[^']*)'/g, (_, name: string) => `from '${import.meta.resolve(name)}'`)
     .replace(/from '(\.\.\/core\/[^']*)'/g, (_, name: string) => `from '${new URL(name, new URL('../src/views/', import.meta.url)).href}'`)
   const module = await import(`data:text/javascript,${encodeURIComponent(code)}`) as { default: Component<{ entries: readonly MovieEntry[]; now: number; initial?: MoviePick }> }
@@ -173,7 +147,7 @@ const LISTS: MovieLists = {
   updated: null, actions: ['detail', 'like', 'dismiss', 'restore', 'refresh'],
 }
 const EXTRA: MovieExtra = {
-  key: KEY, facts: { summary: 'A port town waits.', director: 'D. Sample' },
+  key: KEY, facts: { summary: 'A port town waits.', lines: ['PG-13 · 2h', 'Dir. D. Sample'] },
   showtimes: { note: '', days: [{ date: '2031-01-10', theaters: [{ name: 'Example Cinema', times: ['7:00pm', '9:30pm'] }] }] },
 }
 const noon = new Date(2031, 0, 10, 12).getTime()
@@ -190,7 +164,7 @@ test('the viewer keeps title facts and has no commands even with prefilled list 
   assert.doesNotMatch(html, /movie-(?:tools|like|dismiss|refresh|hidden|showtimes|shelf-like|shelf-dismiss)|A port town waits/)
   // A condition with a call in it is worked out while the page runs, so the build cannot drop what it guards.
   // `interactive` alone is known to the build, and the viewer's sheet then holds no command at all.
-  assert.match(view, /\{#if interactive\}\s*\{#if mine && \(can\('like'\) \|\| can\('dismiss'\)\)\}/)
+  assert.match(view, /\{#if interactive\}\s*\{#if waiting\}<div class="actions none"><\/div>\s*\{:else if mine && \(can\('like'\) \|\| can\('dismiss'\)\)\}/)
   assert.match(view, /\{#if interactive\}\s*\{@const hidden = /)
   assert.doesNotMatch(view, /interactive && [^}\n]*(?:can|filter)\(/)
 })
@@ -225,9 +199,24 @@ test('Dismiss asks first, with Keep before it, and hidden titles open to Restore
 test('waiting and failing for details each say so', async () => {
   const entries = [sensor([row('Harbor', { details: FACTS })])]
   const waiting = await drawn(entries, open, { held: LISTS, loading: true })
-  assert.ok(waiting.includes('Loading details…') && !waiting.includes('times are not available'))
+  assert.ok(waiting.includes('Loading details…'))
+  // What may have to be said about the times has its place already, so that the shelves stay where they are.
+  assert.match(waiting, /<p class="[^"]*\bnone\b[^"]*">A local theater/)
+  assert.match(view, /\.none \{ visibility: hidden; \}/)
   const failed = await drawn(entries, open, { held: LISTS, missing: 'More details are not available right now.' })
   assert.ok(failed.includes('More details are not available right now.') && failed.includes('The times are not available'))
+  assert.doesNotMatch(failed, /class="[^"]*\bnone\b[^"]*">A local theater/)
+})
+
+test('only a display that may read details keeps a place for them', async () => {
+  const entries = [sensor([row('Harbor', { details: FACTS })])]
+  const link = { epoch: 1, phase: 'live', available: true, viewId: 'home', requestedViewId: 'home', grants: ['made-up'] }
+  const kept = (html: string) => [/<p class="[^"]*\bnone\b[^"]*"[^>]*>Loading details/.test(html), /<p class="[^"]*\bnone\b[^"]*">A local theater/.test(html)]
+  assert.deepEqual(kept(await drawn(entries, open, { held: LISTS }, 0, true, link)), [true, true])
+  const without = await drawn(entries, open, { held: { ...LISTS, actions: ['like'] } }, 0, true, link)
+  assert.doesNotMatch(without, /Loading details|A local theater/)
+  // Before the first answer nobody knows.
+  assert.match(await drawn(entries, open, {}, 0, true, link), /Loading details…/)
 })
 
 test('an unconfirmed write still says so when the lists cannot be read after it', async () => {
@@ -237,7 +226,7 @@ test('an unconfirmed write still says so when the lists cannot be read after it'
 })
 
 test('the Home choice keeps its year and the catalog marks only the liked edition', async () => {
-  const remake = row('Harbor', { year: '2036', details: { certification: 'PG' } })
+  const remake = row('Harbor', { year: '2036', details: { lines: ['PG', '2036'] } })
   const html = await drawn([sensor([row('Harbor'), remake])], pickOf(remake), { held: LISTS })
   assert.match(pane(html) ?? '', /2036/)
   assert.equal(html.match(/aria-label="Liked"/g)?.length, 1)

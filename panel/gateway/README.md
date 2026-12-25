@@ -39,6 +39,7 @@ because the gateway checks message size only after receiving a frame.
 | --- | --- |
 | `policy.py` | Feature, view, profile and action declarations. Undeclared references are rejected. |
 | `checker_rows.py` | Projects Home Health statuses and read-only results from the existing checker subscription (OP1329, OP1393). |
+| `board_ideas.py` | What the Board suggests: ready drawings (`board_drawings.json`) with a small picture of each, ready words and ideas for AI. Also the AI desk of the Vestaboard app in the words of the screen. |
 | `board_readings.py` | The readings a message on the Board can hold, by name: the list, the wording and the placeholders the controller fills in. |
 | `board_shown.py` | Reads the flaps of the Vestaboard itself (`sensor.vestaboard_message`) beside Home, in place of the frame its controller chose. |
 | `board_status.py` | Restricts the Board preview to published display status, sleep times, queue and upcoming schedule. |
@@ -412,8 +413,14 @@ countdown and notifications, which wrap over lines; it is false for one that is 
 A row has no `said` where the display knows more than its state: a door, a lock or a cover,
 which may be moving or shown as last known, and a timer, the heartbeat or a moment in time,
 whose words run with the clock. Nor has a health check, which is one plain word, or a
-reading that is missing. `panel/client/tests/row-words.json` holds the cases
-that both sides are tested with.
+reading that is missing.
+
+The list below a reading in a sheet is `facts`, made at the same place but after the
+calendar's events, which have one too: every attribute that came along, in one order, as
+its name and its words, such as `["Brightness", "78%"]`. A third part, `time`, marks a value
+that the display turns into a time of day by its own clock. The runs of the photo fetcher
+stand at its end. A row without anything to list has no `facts`.
+`panel/client/tests/row-words.json` holds the cases that both sides are tested with.
 Attributes are only the item's bound keys with bounded scalar
 values (strings up to 255, finite numbers, booleans).
 
@@ -489,10 +496,16 @@ titles each. Filtering precedes caching. Hidden records, poster paths and raw me
 stay out of the model. A control display's Movies sheet asks for the hidden titles itself. Errors remove all listings.
 A row can also carry `details`, bounded text for the title a viewer opens: subtitle,
 certification, genres, director, tagline, release date, TMDb, IMDb and Rotten Tomatoes
-ratings, box office, and `showing` when a configured theater lists the film. Only
+ratings, box office, and `showing` when a configured theater lists the film. Beside them
+stand the finished words: `lines`, up to three lines as the display shows them, and
+`ratings`, each score with its name and the place of its logo (`critics/91`). The display
+only shows these two, the tagline, the subtitle and `showing`. A display from before them
+still words the single facts itself. Only
 facts already in that status list are sent. The synopsis and the showtimes themselves
 are published only on the publisher's detail sensor after a `get_detail` command, which
-can query TMDb. The gateway neither reads that sensor nor sends the command.
+can query TMDb. The rows never cause that command. The Movies sheet of a control display
+sends it for the one film that is opened, and its answer carries the `lines` anew, made of
+the row and the detail together (`movie_actions.py`).
 
 A speaker or TV whose track has a known length carries `track`, on Home and in its
 room: `of`, the length in seconds, and `from`, the second at which it would have begun
@@ -526,6 +539,27 @@ integration reads back from the board every 15 seconds: 6 lines of 22 characters
 that become `boardFrame` when they are exactly one board. This one fixed entity needs
 no binding. It belongs to a Home that binds the publisher, and Home never waits for it:
 while it is missing or unreadable, `boardFrame` is the controller's frame.
+
+**AI and suggestions on the Board** (`board_ideas.py`). The lists are the same for every home, so the
+display asks for them once per session with `ideas`. A drawing belongs to all months or to its season.
+`board_drawings.json` is a copy of the drawings in the Vestaboard app's library, and
+`tests/test_board_ideas.py` compares the two.
+
+| Request to the `board` card | Answer |
+| --- | --- |
+| `ideas {}` | `pictures`: name, cells and a small PNG. `words`: name, text, border and outline. `ideas` for AI by kind, `picture` and `message` |
+| `make {kind, idea, id}` | AI makes one. `id` is the display's own number, 6 to 32 letters and digits. `read` then shows it in `ai` |
+| `stop {kind, id}` | Nobody waits for it any more |
+| `keep {kind, idea, on, auto}` | Saves an idea or forgets it. `auto` lets the automation use it as well. The 25th of a kind is a `conflict`, because the app keeps 24 |
+
+`ai` in `read` has for each kind what was `asked`, busy or with its cells or with the reason why there are none, and the
+saved ideas in `kept`. A saved idea that the app itself would not take (empty, too long, no text) or that is there twice is
+left out with a warning in the log, and the rest of the Board goes on. `over` says that the same idea ends the same way, and
+`head` stands over a reason that is nobody's fault. `out` is there while people have no request of that kind left today. `when` is there when the screen has that automation: what to say beside a saved idea that the
+automation may not use, and beside one that it may (when it writes next, or that it is off). Nothing goes from AI to the board: the display sends the cells it showed, like any others.
+Without the app's desk (AppDaemon before 1.33.0) `ai` is `{off}` with one sentence. `art`, `art_clear` and
+`message` are what the display asked for until then, and stay for a page that has not loaded anew. `warn` in `board` is
+the one thing to know before sending: the board sleeps, or an older app gives a second frame less time.
 
 **Live values on the Board** (`board_readings.py`). A message from a control display can
 name readings: `SHED [Shed temperature]`. The list is made from the bindings, so it is what

@@ -136,6 +136,7 @@ def test_projection_keeps_every_item_and_only_allowlisted_scalar_attributes() ->
             "state": "21.5",
             "attributes": {"temperature": 21.5, "unit_of_measurement": "°C"},
             "said": {"value": "21.5°C", "detail": "", "tone": "idle"},
+            "facts": [["Unit", "°C"], ["Temperature", "21.5°"]],
         },
         "item_002": {"label": "Missing one", "group": "health", "kind": "sensor", "state": None, "attributes": {}},
     }
@@ -315,11 +316,11 @@ async def test_home_timer_names_follow_their_slots_in_snapshots_and_diffs() -> N
         assert h.ha.subscriptions[-1] == sorted({*states, TEMP, GHOST})
         assert model["reading_a"] == {
             "label": "Steep tea", "group": "timers", "kind": "timer", "state": "active",
-            "attributes": {"finishes_at": finish}, "timerSlot": 1,
+            "attributes": {"finishes_at": finish}, "timerSlot": 1, "facts": [["Finishes", finish, "time"]],
         }
         assert model["reading_c"] == {
             "label": "Let dough rest", "group": "timers", "kind": "timer", "state": "paused",
-            "attributes": {"remaining": "0:03:00"}, "timerSlot": 3,
+            "attributes": {"remaining": "0:03:00"}, "timerSlot": 3, "facts": [["Remaining", "0:03:00"]],
         }
         assert model["bell_b"] == {
             "label": "Ringing · Toast", "group": "timers", "kind": "input_boolean", "state": "on", "attributes": {},

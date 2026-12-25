@@ -84,7 +84,7 @@ test('a sheet whose file is lost says so, offers another try and a way back, and
   try {
     for (const coming of [true, false]) for (const [group, model] of [...own, ['cameras', picture] as [string, Model]]) {
       const html = draw(coming, group, model)
-      assert.match(html, /class="[^"]*\blost\b[^"]*" role="alert"[^]*<h2>(Made up|Family Calendar|Media &amp; Movies) is unavailable<\/h2>[^]*It could not be loaded\.[^]*>Try again<[^]*>Back to Made up</, group)
+      assert.match(html, /class="[^"]*\blost\b[^"]*" role="alert"[^]*<h2>Made up is unavailable<\/h2>[^]*It could not be loaded\.[^]*>Try again<[^]*>Back to Made up</, group)
       assert.doesNotMatch(html, /Opening|Loading|data-testid="detail-/, group)
     }
     // A file that this sheet does not need takes nothing away.

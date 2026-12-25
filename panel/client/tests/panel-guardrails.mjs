@@ -38,6 +38,7 @@ const MOVIE = 'src/views/MovieDetail.svelte'
 const MOVIE_GLANCE = 'src/views/MovieGlance.svelte'
 const MOVIE_DISMISS = 'src/views/MovieDismiss.svelte'
 const POSTER = 'src/views/Poster.svelte'
+const BOARD_STUDIO = 'src/views/BoardStudio.svelte'
 const ACCESS = 'src/views/AccessDetail.svelte'
 const BOARD = 'src/views/BoardDetail.svelte'
 const DRAW = 'src/views/BoardDraw.svelte'
@@ -605,16 +606,20 @@ function inspectHome(files, components, scripts, report) {
         const poster = file === POSTER && name === 'img' && ++photos === 1 &&
           compact(variable(component.scripts[0], 'src')?.getText() ?? '') === '$derived(revision&&$held.get(revision)?.src)' &&
           compact(component.source.slice(node.start, node.end)) === "<imgclass='art'{src}alt=''decoding='sync'draggable='false'/>"
-        // The logo of a rating, from the gateway's own build and by the score it already sent. Nothing else picks it.
+        // The logo of a rating, from the gateway's own build: the path is fixed here, and the gateway names the score.
         const logo = file === MOVIE && name === 'img' && ++photos === 1 &&
-          compact(component.source.slice(node.start, node.end)) === '<imgsrc={rating.logo}alt={rating.label}/>'
+          compact(component.source.slice(node.start, node.end)) === "<imgsrc='./assets/rating/{logo}'alt={label}/>"
+        // The small picture of a ready drawing. The gateway draws it, and it comes inside the answer.
+        const drawing = file === BOARD_STUDIO && name === 'img' && ++photos === 1 &&
+          component.source.includes('{#each list?.pictures as [name, frame, image] (name)}') &&
+          compact(component.source.slice(node.start, node.end)) === "<imgsrc={image}alt=''/>"
         // Allow only the source-less video controlled by the camera driver.
         const video = file === CAMERA_VIDEO && name === 'video' && ++videos === 1 &&
           component.source.slice(node.start, node.end) ===
             "<video bind:this={video} muted playsinline class:playing={phase === 'playing'} onvolumechange={() => muted = video.muted}></video>"
         const assistant = file === MUSIC_ASSISTANT && name === 'iframe' && ++musicFrames === 1 &&
           musicFrame(component, node, parents)
-        if (!frame && !slide && !poster && !logo && !video && !assistant && !allowed.has(name) && !editorField(file, node, name)) complain(file, `unsupported <${name}>`)
+        if (!frame && !slide && !poster && !logo && !drawing && !video && !assistant && !allowed.has(name) && !editorField(file, node, name)) complain(file, `unsupported <${name}>`)
         // The gateway draws a graph from the readings. It is a path of a class, never an asset.
         const drawn = file === HISTORY && node.attributes.every(({ type, name: of }) => type === 'Attribute' &&
           (name === 'path' ? ['class', 'd'] : ['viewBox', 'preserveAspectRatio', 'aria-hidden']).includes(of))
@@ -1044,6 +1049,9 @@ export function inspectPanel(files) {
         if (value.some((part) => part.type !== 'Text')) report('R12', file, 'unreviewed dynamic inline style')
         else styles.push([file, `x { ${value.map((part) => part.data).join('')} }`])
       }
+      // Svelte takes braces in an attribute for code: "[0-9]{2}" asks for a digit and a 2, and nothing says so.
+      if (node.type === 'Attribute' && node.name.toLowerCase() === 'pattern' && Array.isArray(node.value) &&
+          node.value.some(part => part.type !== 'Text')) report('R11', file, 'braces inside a pattern are code')
       if (node.type === 'StyleDirective' && /^(?:-webkit-)?(?:filter|backdrop-filter|transition|animation)(?:-|$)/i.test(node.name)) {
         report('R12', file, `unreviewed Svelte style:${node.name}`)
       }

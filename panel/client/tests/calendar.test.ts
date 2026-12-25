@@ -18,7 +18,7 @@ test('calendar displays unreadable starts as sent and preserves all-day dates an
   const invalid = '2031-02-29T08:00:00Z'
   const now = Date.parse('2031-03-01T08:00:00Z')
   const { byGroup } = readView('home', {
-    invalid: calendar('off', invalid),
+    invalid: { ...calendar('off', invalid), facts: [['Starts', invalid]] },
     date_only: calendar('off', '2031-12-14'),
     no_start: calendar('off', '  '),
     active: calendar('on'),

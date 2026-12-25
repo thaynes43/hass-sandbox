@@ -136,8 +136,8 @@ test('the Home card uses the shared clock and native sibling buttons outside Arr
   assert.ok(carousel.includes("detail.set({ title: 'Media & Movies', group: 'movies', movie })"))
   assert.ok(carousel.includes('onclick={() => hold(each.label)}'))
   assert.ok(carousel.includes('aria-pressed={each.id === shelf.id}'))
-  assert.ok(carousel.includes('aria-label="Previous titles" disabled={!at} onclick={() => go(-1)}'))
-  assert.ok(carousel.includes('aria-label="Next titles" disabled={at + show >= rows.length} onclick={() => go(1)}'))
+  assert.ok(carousel.includes('aria-label="Previous titles" aria-disabled={!at} onclick={event => go(-1, event.currentTarget)}'))
+  assert.ok(carousel.includes('aria-label="Next titles" aria-disabled={at + show >= rows.length} onclick={event => go(1, event.currentTarget)}'))
   // The space around the posters still opens the library.
   assert.ok(carousel.includes("if (!(event.target as globalThis.Element).closest('button, .ask')) open()"))
   // One wait, for the posters of the next shelf.
@@ -208,7 +208,7 @@ test('the card adds no clock, timer, request or action and still opens the detai
   assert.doesNotMatch(source, /Date\.now|setTimeout|setInterval|requestAnimationFrame|\bfetch\b|callService|import\((?!'\.\/TimerAlarm\.svelte'\))/)
   assert.equal(markup.match(/<button\b/g)?.length, 1)
   assert.equal(source.match(/\bonclick=/g)?.length, 1)
-  assert.ok(source.includes('if (entries.length > 0) detail.set({ title: label, group, from: target })'))
+  assert.ok(source.includes('if (entries.length > 0) detail.set({ title, group, from: target })'))
   // The usual rows are still the last branch, so a card without titles reads as it did.
   assert.ok(markup.includes('{#each plan.rows as row (row.entry.key)}'))
   assert.ok(markup.includes('<span class="reading muted">Nothing reported</span>'))
@@ -235,7 +235,7 @@ test('the row scrolls natively under the finger, and a touch holds the shelf bef
   assert.ok(script.includes('if ($arrange.on) pickGroup(group)'))
   // The hold lives in the card alone: no store, storage or address is written.
   assert.ok(script.includes('let held: ShelfHold | null = $state.raw(null)'))
-  const writes = /localStorage|sessionStorage|location\.|history\.|\.set\((?!\{ title: label, group(?:, boardInfo: true|, from: target)? \}\))/
+  const writes = /localStorage|sessionStorage|location\.|history\.|\.set\((?!\{ title(?:: label, group(?:, boardInfo: true)?|, group, from: target) \}\))/
   assert.doesNotMatch(source, writes)
   // The tapped element may go along, and nothing else.
   for (const other of ['from: entries', 'from: target.dataset', 'from: target, key: group', 'movie: target']) {

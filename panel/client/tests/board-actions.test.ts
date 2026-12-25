@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  artCleared, explain, failure, hasArt, inLibrary, isSet, readBoard, serial, settingsChanges, settingsProblem, settle, showsAuto, showsSent, unread,
+  answered, explain, failure, inLibrary, isSet, keptIdea, readBoard, serial, settingsChanges, settingsProblem, settle, showsAuto, showsSent, SLOW, unread,
   type BoardField, type BoardRead, type Setting,
 } from '../src/core/board-actions.ts'
 import { BLANK, cellAt, CHARACTERS, layoutText, paint } from '../src/core/board-text.ts'
@@ -17,7 +17,7 @@ const alive = () => true
 function raw(board: Record<string, unknown> = {}, patch: Record<string, unknown> = {}) {
   return {
     board: { rev: token('a'), source: 'clock', frame: BLANK, sleeping: false, manual: false, ...board },
-    library: { message: 2, art: 1 }, creators: ['Guest'], art: null, grants: ['send', 'library'],
+    library: { message: 2, art: 1 }, creators: ['Guest'], ai: { picture: { asked: [], kept: {} }, message: { asked: [], kept: {} } }, grants: ['send', 'library'],
     autos: [{ auto: 'weather', name: 'Weather', about: '', frame: null, rev: token('c'), on: true, next: 1800000000, settings: { ttl_minutes: 60, should_expire: true, time_list: ['07:30', '15:00'] } }],
     ...patch,
   }
@@ -100,9 +100,6 @@ test('only a reading that shows the change is success', () => {
   assert.equal(showsAuto(before, 'clock')(read({ frame: HELLO })), true)
   assert.equal(showsAuto(before, 'weather')(read({ frame: HELLO })), false)
   assert.equal(showsAuto(before, 'weather')(read({ source: 'weather' })), true)
-  const art = { token: token('f'), subject: 'kite', frame: HELLO }
-  assert.equal(hasArt(before)(read({}, { art })), true)
-  assert.equal(hasArt(read({}, { art }))(read({}, { art })), false)
   assert.equal(isSet('weather', { time_list: ['15:00', '07:30'], ttl_minutes: 60 }, true)(before), true)
   assert.equal(isSet('weather', {}, false)(before), false)
   assert.equal(isSet('clock', {})(before), false)
@@ -153,11 +150,62 @@ test('an answer that was lost is looked for and never repeated', async () => {
   }
 })
 
-test('discard requires an explicitly empty preview and a working art feed', () => {
-  const grants = ['send', 'art']
-  assert.equal(artCleared(read({}, { grants, art: null })), true)
-  assert.equal(artCleared(read({}, { grants: ['send'], art: null })), false)
-  assert.equal(artCleared(read({}, { grants, art: { token: token('d'), subject: 'kite', frame: HELLO } })), false)
+const desk = (asked: unknown[], kept: Record<string, boolean> = {}) => raw({}, { ai: { picture: { asked, kept }, message: { asked: [], kept: {} } } })
+
+test('a request to AI is followed until its own answer is there', async () => {
+  const other = { id: 'other1', busy: false, frame: BLANK }
+  const readings = [desk([]), desk([other]), new Error('busy'), desk([other, { id: 'mine01', busy: true }]), desk([{ id: 'mine01', busy: false, frame: HELLO }])]
+  const seen: BoardRead[] = [], ops: unknown[] = []
+  const made = await answered(async ({ op }) => {
+    ops.push(op)
+    const next = readings.shift()
+    if (next instanceof Error) throw next
+    return next
+  }, 'picture', 'mine01', next => seen.push(next), alive, now)
+  assert.equal(made.frame, HELLO)
+  assert.deepEqual([new Set(ops), ops.length, seen.length], [new Set(['read']), 5, 4], 'it only reads, and shows what it read')
+})
+
+test('a picture that is finished while the link is away is there when it is back', async () => {
+  let away = 100
+  const made = await answered(async () => {
+    away -= 1
+    if (away > 0) throw new Error('unavailable')
+    return desk([{ id: 'mine01', busy: false, frame: HELLO }])
+  }, 'picture', 'mine01', () => {}, alive, now)
+  assert.equal(made.frame, HELLO)
+})
+
+test('a request to AI that got lost, or never ends, is told as a failure', async () => {
+  let count = 0
+  const ask = (rows: unknown[]) => async () => { count += 1; return desk(rows) }
+  assert.match((await answered(ask([]), 'picture', 'mine01', () => {}, alive, now)).why ?? '', /did not answer/)
+  assert.equal(count, 6, 'a request that nobody knows is not waited for')
+  count = 0
+  assert.match((await answered(ask([{ id: 'mine01', busy: true }]), 'picture', 'mine01', () => {}, alive, now)).why ?? '', /did not answer/)
+  assert.equal(count, SLOW.length)
+  assert.equal(SLOW[0], 1, 'what was left of an earlier answer is there at once')
+  // The app gives up after 70 seconds and the desk after 80. The screen waits longer than both.
+  assert.ok(SLOW.reduce((sum, wait) => sum + wait) > 80)
+  // Whoever closes the popup ends the readings.
+  count = 0
+  await answered(ask([{ id: 'mine01', busy: true }]), 'picture', 'mine01', () => {}, () => count < 2, now)
+  assert.equal(count, 2)
+})
+
+test('a saved idea is found whatever its capitals, and says whether AI also uses it by itself', () => {
+  const saved = readBoard(desk([], { 'A Duck': true, 'a boat': false }))
+  assert.deepEqual(keptIdea(saved, 'picture', 'a duck'), ['A Duck', true])
+  assert.deepEqual(keptIdea(saved, 'picture', 'a boat'), ['a boat', false])
+  assert.equal(keptIdea(saved, 'message', 'a duck'), undefined)
+  assert.equal(keptIdea(read({}, { ai: { off: 'Later.' } }), 'picture', 'a duck'), undefined)
+})
+
+test('a gateway from before the AI desk leaves everything else of the popup', () => {
+  const { ai, ...older } = raw({}, {}) as unknown as Record<string, unknown>
+  assert.ok(ai)
+  assert.deepEqual(readBoard(older).ai, { off: 'AI ideas come with the next update.' })
+  assert.ok(readBoard(older).can('send'))
 })
 
 test('a failed repeat send stays unconfirmed while the old manual message is visible', async () => {
@@ -204,6 +252,7 @@ test('a message with a live value that is refused says what else can be missing'
 test('a name or design already saved is not reported as a change made elsewhere', () => {
   assert.match(explain('conflict', 'save'), /already in the library/)
   assert.match(explain('conflict', 'edit'), /name is taken/)
+  assert.match(explain('conflict', 'keep'), /no room for another idea/)
   // Only those two can clash with a saved item, and only by conflict.
   for (const op of [undefined, 'send', 'delete', 'settings']) assert.equal(explain('conflict', op), explain('conflict'))
   assert.equal(explain('busy', 'save'), explain('busy'))

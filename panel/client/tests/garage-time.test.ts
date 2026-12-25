@@ -34,8 +34,14 @@ function cover(state: unknown = 'closed', changed: unknown = CHANGED, more: Raw 
   return { label: 'Sample door', group: 'garage', kind: 'cover', state, attributes: { device_class: 'garage', last_changed: changed }, ...more }
 }
 
+/** The list the gateway makes of a door's two readings. Its test_row_words.py holds the names and the mark. */
+function listed(raw: Raw): Raw {
+  const { device_class: type, last_changed: changed } = raw.attributes as Raw
+  return { ...raw, facts: [...(changed ? [[ROW, changed, 'time']] : []), ...(type ? [['Type', 'Garage']] : [])] }
+}
+
 function read(model: Record<string, Raw>, viewId = 'home'): ViewData {
-  return readView(viewId, model)
+  return readView(viewId, Object.fromEntries(Object.entries(model).map(([key, raw]) => [key, listed(raw)])))
 }
 
 function only(raw: Raw, viewId = 'home'): Entry {

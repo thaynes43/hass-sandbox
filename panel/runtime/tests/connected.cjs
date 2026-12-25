@@ -2252,6 +2252,12 @@ async function checkArtwork(display) {
   // warm the cache. Fourteen of twenty covers fit. Eight remain in view.
   const beforeLast = requests.length
   const kept = await src(cinema.locator('.film').nth(9).locator('img.art'))
+  const arrow = await next.boundingBox()
+  // As in Safari, where a tap gives a button no focus.
+  await page.evaluate(() => {
+    window.unfocused = event => event.preventDefault()
+    document.addEventListener('mousedown', window.unfocused, true)
+  })
   await next.tap()
   await loadedShelf(20)
   await decoded(lastFilm)
@@ -2260,10 +2266,18 @@ async function checkArtwork(display) {
   const lastPage = artSince(beforeLast)
   assert.equal(lastPage.length, 6)
   assert.equal(new Set(lastPage).size, 6)
+  // At the end of the row the arrow stays under a finger that taps on, which would open the film below it. It goes with the finger.
+  await page.touchscreen.tap(arrow.x + arrow.width / 2, arrow.y + arrow.height / 2)
+  await stable()
+  assert.equal(await id('movie-back').count(), 0, 'a tap past the end chooses no film')
+  assert.equal(await next.isVisible(), true)
+  await page.evaluate(() => document.removeEventListener('mousedown', window.unfocused, true))
   await previous.tap()
   assert.equal(await cinema.evaluate(el => el.scrollLeft), 0)
   await decoded(firstFilm)
   await stable()
+  await sheet.getByRole('heading', { name: 'In theaters' }).tap()
+  assert.equal(await previous.isVisible(), false)
   await lastFilm.scrollIntoViewIfNeeded()
   await decoded(lastFilm)
   await lastFilm.getByText('2020').waitFor()
@@ -3845,6 +3859,47 @@ async function checkWeek(display) {
   await id('health-glance').locator('[data-state="ok"]').first().waitFor()
   assert.deepEqual(await statuses.allTextContents(), ['MQTT Broker', 'Zigbee', 'Printer', 'Voice', 'UPS'])
   assert.deepEqual(await checkStates(), ['degraded', 'ok', 'warning', 'unknown', 'ok'])
+  // On a compact place at 1280 x 720 the checks do not all fit. Only whole rows show, wherever the card is scrolled,
+  // and the head counts the faults among the others: the top of the next row showed, and they went uncounted.
+  const beforeHealth = page.viewportSize()
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await id('arrange').tap()
+  await id('group-health').tap()
+  await id('group-garage').tap()
+  await arrangeMoved(page)
+  await id('arrange').tap()
+  await page.locator('[data-place="3"] [data-testid="group-health"]').waitFor()
+  const healthFit = () => id('group-health').evaluate((card) => {
+    const edge = card.getBoundingClientRect(), top = edge.top + card.clientTop, bottom = top + card.clientHeight
+    const rows = [...card.querySelectorAll('.checkers [data-state], .checkers .rest')].filter((row) => row.getClientRects().length)
+    const hidden = rows.filter((row) => getComputedStyle(row).visibility === 'hidden')
+    return {
+      // A row may run a pixel into its half-leading, where nothing is drawn.
+      cut: rows.filter((row) => !hidden.includes(row) && (row.getBoundingClientRect().top < top - 1 || row.getBoundingClientRect().bottom > bottom + 1))
+        .map((row) => row.textContent),
+      hidden: hidden.length,
+      faults: hidden.filter((row) => ['warning', 'degraded', 'critical'].includes(row.dataset.state)).length,
+      head: card.querySelector('.head').innerText.replace(/\s+/g, ' '),
+    }
+  })
+  const healthSettled = async (where) => {
+    for (const start = Date.now(); ; await page.waitForTimeout(50)) {
+      const fit = await healthFit()
+      const said = fit.faults ? fit.head.includes(`+${fit.faults} failing`) : !fit.head.includes('failing')
+      if ((fit.hidden || where !== 'at rest') && !fit.cut.length && said) return fit
+      assert.ok(Date.now() - start < 3000, `Health on a compact place ${where}: ${JSON.stringify(fit)}`)
+    }
+  }
+  assert.ok((await healthSettled('at rest')).faults >= 1, 'the fixture keeps a fault under the edge')
+  await id('group-health').evaluate((card) => { card.scrollTop = card.scrollHeight })
+  await healthSettled('scrolled to its end')
+  await id('group-health').evaluate((card) => { card.scrollTop = 0 })
+  await healthSettled('scrolled back')
+  await id('arrange').tap()
+  await resetHome(page)
+  await id('arrange').tap()
+  await page.locator('[data-place="3"] [data-testid="group-garage"]').waitFor()
+  await page.setViewportSize(beforeHealth)
   await id('group-health').tap()
   await id('health-detail').waitFor()
   await id('health-lane-fault').waitFor()

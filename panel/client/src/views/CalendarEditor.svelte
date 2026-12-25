@@ -1,7 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import { formFor, shift, type CalendarEvent, type CalendarSource, type Form, type Page } from '../core/calendar-range.ts'
-  import { ending } from '../core/opening.ts'
   import { devicePress } from './device-press.ts'
 
   // The choices, their words and every answer come from the gateway. The form goes back as it was typed.
@@ -40,7 +39,6 @@
   }
 
   function step(next: string): void {
-    ending() // the choice of which dates comes up under the finger
     form = formFor(date, event)
     into = [calendar!.source]
     scope = 'one'

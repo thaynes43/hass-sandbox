@@ -20,6 +20,19 @@ def notice_attributes():
     }
 
 
+def countdown_titles():
+    """Six countdowns, with titles and dates of one line and of several. The first one is active."""
+    rows = [{"title": title, "subtitle": more, "countdown_text": "12D 4H", "target_datetime": target} for title, more, target in (
+        ("Fair", "", "2031-05-02T00:00"),
+        ("The whole family drives to the snowy mountains and stays there for the holidays", "", ""),
+        ("Trip", "With everyone from next door", "2031-09-24T18:45"),
+        ("Grandparents arrive on the late evening train", "", ""),
+        ("Swim", "", ""),
+        ("A picnic by the lake with everyone from the old street and all of their children", "", "2031-11-26T10:15"),
+    )]
+    return {"active_countdown": rows[0], "countdowns": rows}
+
+
 def lunch_schools(today: date, *, long: bool = False):
     def menus(first, last=None):
         sides = [
