@@ -1,14 +1,14 @@
 """Shared auto-repair configuration machinery for the repairable checkers.
 
-Seven checkers (device, device group, fan, spa, shade gateway, Protect,
-network protocol) expose the same two HA helpers to the health dashboard
+Eight checkers (device, device group, fan, spa, shade gateway, Protect,
+network protocol, Proxmox host) expose the same two HA helpers to the health dashboard
 card:
 
 * ``input_boolean.<checker_id>_health_auto_repair`` — the kill switch
 * ``input_number.<checker_id>_health_auto_repair_delay`` — the dwell, minutes
 
 Reading them, provisioning them, clamping the delay and applying a card
-command are identical in all seven, so they live here rather than being
+command are identical in all eight, so they live here rather than being
 copy-pasted.  ``appdaemon/apps/`` may not hold shared libraries
 (``.agents/rules/appdaemon-coding-guidelines.md``), with
 ``health_checks/shared/`` as the package's established exception — the same
@@ -97,7 +97,7 @@ UNAVAILABLE_STATES = ("unavailable", "unknown", "none", "")
 #: The three repair statuses :meth:`AutoRepairConfigMixin._stand_down_pending_repair`
 #: has to reason about.
 #:
-#: They are *duplicated* here rather than imported. Each of the seven checkers
+#: They are *duplicated* here rather than imported. Each of the first seven checkers
 #: defines its own equal ``REPAIR_*`` constants at module scope, and its own
 #: test module imports them from there; the canonical home is therefore
 #: per-checker, and there is no single module the mixin could import from.
@@ -522,7 +522,7 @@ class AutoRepairConfigMixin:
         Shepherd runbooks read them.  ``auto_repair_delay_bounds`` is the
         addition: the card used to hard-code ``min=1 max=60 step=1`` on its
         delay input, which is right for six checkers and wrong for the shade
-        gateway (15/360/15).  From the card a spinner nudge on the shade row
+        gateway (15/360/15) and the Proxmox host (10/120/5).  From the card a spinner nudge on the shade row
         therefore clamped 120 down to 60, and nothing above 60 could be typed
         at all.  The backend already clamped to the real bounds, so the loss
         was the card's alone — publishing them is what lets it render the

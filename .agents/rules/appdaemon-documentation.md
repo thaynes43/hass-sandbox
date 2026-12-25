@@ -91,9 +91,10 @@ Update this map when adding new apps, providers, or docs. Agents creating new ap
 | `ai_providers/gemini` | `appdaemon/providers/ai_providers/gemini/README.md` | Google Gemini adapter (text, multimodal, image) |
 | `ai_providers/ollama` | `appdaemon/providers/ai_providers/ollama/README.md` | Ollama local adapter (text, multimodal); `_request_gate.py` keeps one AppDaemon request in flight per endpoint, process-wide, with a bounded queue wait |
 | `ai_providers/comfyui` | `appdaemon/providers/ai_providers/comfyui/README.md` | ComfyUI local adapter (image): named workflow registry (`workflow_registry.yaml` + `workflow_registry.py`), selected by name in AppDaemon config (bundle default or per-app `image_workflow`), validated at startup |
-| `ha_provisioner` | `appdaemon/providers/ha_provisioner/README.md` | Idempotent HA entity provisioning (scripts, helpers) + `HaAdminClient` (config-entry reload, template rendering) + `AssistExposureClient` (voice-assistant exposure list read/write + entity-registry platforms) + `local_file_status` / `local_file_exists` (unauthenticated `/local/...` probe: HTTP status, or a plain 200 check) |
+| `ha_provisioner` | `appdaemon/providers/ha_provisioner/README.md` | Idempotent HA entity provisioning (scripts, helpers) + `HaAdminClient` (config-entry reload, template rendering) + `AssistExposureClient` (voice-assistant exposure list read/write + entity-registry platforms) + `HaDirectClient` (states and service calls straight from Home Assistant, with a time limit) + `local_file_status` / `local_file_exists` (unauthenticated `/local/...` probe: HTTP status, or a plain 200 check) |
 | `health_probes` | `appdaemon/providers/health_probes/README.md` | HTTP status/reachability probes used by health checkers through shared compatibility exports |
 | `alertmanager` | `appdaemon/providers/alertmanager/README.md` | Minimal Prometheus Alertmanager v2 client (post/refresh/resolve alerts) |
+| `prometheus` | `appdaemon/providers/prometheus/README.md` | Read-only Prometheus query client: raw samples with their own times |
 | `metrics` | `appdaemon/providers/metrics/README.md` | Prometheus exporter for the health-check controller (`HealthMetrics`: snapshot gauges, repair events, checker-supplied metrics, per-checker series removal) |
 | `photo_providers` | `appdaemon/providers/photo_providers/README.md` | Photo source abstraction (Immich implementation) |
 | `school_menu` | `appdaemon/providers/school_menu/README.md` | Async client for the School Nutrition and Fitness API |
@@ -197,12 +198,12 @@ health_check_controller (listens for health_check_command events from all checke
   │      died or left this instance. Checkers registering from another AppDaemon are only
   │      watched as declared dependencies, never restarted or dropped
   │    — every repair-capable checker (printer, movie_room_sonos, fans, spa, shade_gateway, protect,
-  │      zwave) mixes in shared/auto_repair_config.AutoRepairConfigMixin: provisions the two auto-repair
+  │      zwave, pve04) mixes in shared/auto_repair_config.AutoRepairConfigMixin: provisions the two auto-repair
   │      helpers via ha_provisioner, reads them with the first-run guard, clamps the delay, applies card
   │      commands
   │    — the switch power-cycle checkers (repairable_device_checker, repairable_device_group_checker,
   │      spa_health_checker) share shared/switch_power_cycle.power_cycle_switch: off, wait, on +
-  │      confirm it reports on
+  │      confirm it reports on; proxmox_host_checker uses its second half, turn_on_and_confirm
   ├─ cloud_checker/cloud (root dependency)
   │    └─ depended on by: cielo, lock_batteries
   ├─ mqtt_broker_checker/mqtt_broker (root dependency)
@@ -227,6 +228,9 @@ health_check_controller (listens for health_check_command events from all checke
   │    shared/check_utils.is_implausible_battery_drop — not a registered dependency)
   ├─ protect_health_checker/protect (uses ha_provisioner HaAdminClient for discovery + config-entry reload)
   ├─ imagegen_health_checker/imagegen (uses ai_providers/comfyui status client)
+  ├─ proxmox_host_checker/pve04 (supports_repair — cuts the power of a real server at UniFi PDU outlet
+  │    switch.usp_pdu_pro_pve04 by strict rules; uses providers/prometheus for the Proxmox and Ceph
+  │    metrics and ha_provisioner HaDirectClient/HaAdminClient + its own safety script in HA)
   └─ voice_health_checker/voice (Wyoming STT/TTS + phone agent loaded + local llama-server /health)
 
 countdown_app

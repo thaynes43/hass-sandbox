@@ -1,6 +1,6 @@
 # Health Checks
 
-System health monitoring for the Home Assistant dashboard. Provides visibility into AppDaemon backend status, network protocol stack health (Zigbee, Z-Wave — with rate-limited ESPHome software-restart repair for the Z-Wave TCP serial bridge), MQTT broker and device health, environmental sensor monitoring, device health (Spa, fans, the printer, the Movie Room Sonos Port) with optional auto-repair capability, PowerView shade gateway RF-disconnect detection (with auto power-cycle repair), the UniFi Protect camera event stream (with config-entry-reload auto-heal), and the ComfyUI image-generation service. Critical checker failures can page the phone via the cluster's Alertmanager (see [Alertmanager Bridge](#alertmanager-bridge)).
+System health monitoring for the Home Assistant dashboard. Provides visibility into AppDaemon backend status, network protocol stack health (Zigbee, Z-Wave — with rate-limited ESPHome software-restart repair for the Z-Wave TCP serial bridge), MQTT broker and device health, environmental sensor monitoring, device health (Spa, fans, the printer, the Movie Room Sonos Port) with optional auto-repair capability, PowerView shade gateway RF-disconnect detection (with auto power-cycle repair), the UniFi Protect camera event stream (with config-entry-reload auto-heal), the ComfyUI image-generation service, and the Proxmox server `pve04` (with a power cycle by strict rules). Critical checker failures can page the phone via the cluster's Alertmanager (see [Alertmanager Bridge](#alertmanager-bridge)).
 
 ## Architecture
 
@@ -41,6 +41,10 @@ System health monitoring for the Home Assistant dashboard. Provides visibility i
 ├──────────────────────────┤                       │  warning  → UI only     │
 │  ImageGenHealthChecker   │ ──────────────────▶   │  ok       → resolve     │
 │  (page-only, no repair)  │  + alerting           │                         │
+├──────────────────────────┤                       │                         │
+│  ProxmoxHostChecker      │ ──────────────────▶   │                         │
+│  (supports_repair: true) │  + repair_state       │                         │
+│  ◀── health_check_repair_pve04 ──                │                         │
 └──────────────────────────┘                       │                         │
                                                    │                         │
      ◀── health_check_controller_ready ──          │                         │
@@ -127,6 +131,10 @@ Adding a new protocol (e.g. Thread) requires only a new `apps.yaml` entry — no
 
 `ImageGenHealthChecker` watches the ComfyUI image-generation service by polling `GET /prompt` (`exec_info.queue_remaining`) via `ComfyUIStatusClient`. Two checks: **API Reachable** is a warning while the endpoint is unreachable, escalating to critical after `unreachable_after_s`; **Queue Progress** goes critical when the queue counter stays > 0 without any movement for `queue_stuck_after_s`. A wedged ComfyUI is the canonical symptom of the GPU falling off the PCI bus on the Proxmox host — only a host reboot fixes that — so this checker is **page-only**: no repair support. The 30-minute stuck threshold sits safely above the ~10.5-minute cold-start generation, and ComfyUI's in-memory queue resets to 0 on restart, which simply reads as healthy.
 
+### Proxmox Host Checker
+
+`ProxmoxHostChecker` watches one server of the Proxmox cluster by what Proxmox itself says (`pve_up` in Prometheus), and cuts its power for 30 seconds when it has been offline for 15 minutes. The repair hits a real server that holds copies of our data, so it has rules the other power cycles do not have: missing or old data never cuts the power, all other servers and the storage must be fine, there is one attempt per outage, and the outlet comes back on even if AppDaemon dies in between. The only instance is `pve04`. Read `checker_apps/proxmox_host_checker/README.md` before you change anything in it.
+
 ### Voice Health Checker
 
 `VoiceHealthChecker` checks whether the voice assistant stack works, which HA's own `stt`/`tts`/`conversation` entities cannot show: they stay available while the servers behind them are down. Each configured check is one probe:
@@ -171,17 +179,18 @@ A checker that dies before it registers (a start-up exception, a bad config, a t
 
 Checkers can declare `supports_repair: true` during registration. The controller routes repair commands to the specific checker without knowing how to repair — all repair logic lives in the checker app. The detail card shows repair controls (manual button, auto-repair toggle, delay config) for repair-capable checkers.
 
-A repair-capable checker reports a `repair_state` object on every status report. Its auto-repair fields all come from `shared/auto_repair_config.py` (`_auto_repair_state_fields`), so all seven repairable checkers publish them identically:
+A repair-capable checker reports a `repair_state` object on every status report. Its auto-repair fields all come from `shared/auto_repair_config.py` (`_auto_repair_state_fields`), so all eight repairable checkers publish them identically:
 
 | Field | Type | Meaning |
 |-------|------|---------|
 | `auto_repair_enabled` | bool | The live value of `input_boolean.<checker_id>_health_auto_repair` |
 | `auto_repair_delay_min` | int | The live value of `input_number.<checker_id>_health_auto_repair_delay`, in minutes |
 | `auto_repair_delay_bounds` | `{min, max, step}` | The bounds that delay is clamped to, and that its helper was created with |
+| `auto_repair_note` | string, only from `pve04` | A line the detail card shows under the auto-repair switch: it is also the maintenance pause |
 
-The bounds are **per checker**, not global: `shade_gateway` is `15/360/15` (default 120) while the other six are `1/60/1`. The detail card renders them straight onto its delay input's `min`/`max`/`step`, which is what makes the spinner step and stop in the right places. It does **not** use them to reject what it sends: the only bound the card enforces is a floor of 1 (a zero or negative delay would collapse the dwell gate), and everything else goes to the backend, which clamps it with `_clamp_delay(loud=True)` — a WARNING plus an immediate republish of the corrected value. A card-side rejection would instead be a silent no-op, which is exactly what it was: with the bounds not yet published the fallback `1/60/1` applied to every checker, so typing a legal `180` on the shade-gateway row dropped the command with no relay call and no log. A checker that does not publish the field (or a sensor payload cached from before it existed) still makes the card fall back to `1/60/1` for rendering.
+The bounds are **per checker**, not global: `shade_gateway` is `15/360/15` (default 120) and `pve04` is `10/120/5` (default 15), while the other six are `1/60/1`. The detail card renders them straight onto its delay input's `min`/`max`/`step`, which is what makes the spinner step and stop in the right places. It does **not** use them to reject what it sends: the only bound the card enforces is a floor of 1 (a zero or negative delay would collapse the dwell gate), and everything else goes to the backend, which clamps it with `_clamp_delay(loud=True)` — a WARNING plus an immediate republish of the corrected value. A card-side rejection would instead be a silent no-op, which is exactly what it was: with the bounds not yet published the fallback `1/60/1` applied to every checker, so typing a legal `180` on the shade-gateway row dropped the command with no relay call and no log. A checker that does not publish the field (or a sensor payload cached from before it existed) still makes the card fall back to `1/60/1` for rendering.
 
-**When the delay starts.** Every repairable checker counts it from the start of the outage, also while auto-repair is off. Turning auto-repair on during a long outage therefore starts the repair at the next check, with no countdown. A recovery ends the outage whatever the repair status is, so the next one always gets its full countdown and its Cancel button. `tests/test_auto_repair_outage_clock.py` runs all seven checkers through this.
+**When the delay starts.** Every repairable checker counts it from the start of the outage, also while auto-repair is off. Turning auto-repair on during a long outage therefore starts the repair at the next check, with no countdown. A recovery ends the outage whatever the repair status is, so the next one always gets its full countdown and its Cancel button. `tests/test_auto_repair_outage_clock.py` runs seven checkers through this. The exception is `pve04`: there the delay also begins again when somebody switches auto-repair or the outlet on, because the server may be starting right then.
 
 ### Environment pointers
 
@@ -195,6 +204,7 @@ contains only the variable names. Providers resolve the values at runtime.
 | Z-Wave `web_ui_url_env` | `ZWAVE_HEALTH_URL` | Z-Wave web UI |
 | Voice agent check `reachability_url_env` | `VOICE_HEALTH_URL` | Local LLM health endpoint, including its health path |
 | ImageGen `comfyui_url_env` | `COMFYUI_URL` | ComfyUI service base URL |
+| Proxmox host `prometheus_url_env` | `PROMETHEUS_HEALTH_URL` | Prometheus of the cluster, read only |
 
 Populate these variables with the existing deployment targets before switching the
 configuration. Keep endpoint values in the runtime environment. Do not put them in
@@ -297,13 +307,14 @@ Keep custom names unit-suffixed and labels low, stable cardinality (never timest
 
 ## Dependencies
 
-- `providers/ha_provisioner` — creates HA helpers and scripts on startup; `HaAdminClient` gives ProtectHealthChecker entity discovery and config-entry reload
+- `providers/ha_provisioner` — creates HA helpers and scripts on startup; `HaAdminClient` gives ProtectHealthChecker entity discovery and config-entry reload; `HaDirectClient` gives ProxmoxHostChecker states that are not AppDaemon's copy
+- `providers/prometheus` — `PrometheusQueryClient` (ProxmoxHostChecker)
 - `providers/health_probes` — HTTP status/reachability probes, reexported by `shared/check_utils.py` for existing checker imports
 - `providers/alertmanager` — posts/resolves alerts in the cluster Alertmanager (controller, when `alertmanager_url_env` is set)
 - `providers/metrics` — Prometheus exporter; exposition server + base gauges + repair/custom metric ingest (controller)
 - `providers/ai_providers/comfyui` — `ComfyUIStatusClient` queue polling (ImageGenHealthChecker)
-- `shared/auto_repair_config` — `AutoRepairConfigMixin`: provisioning, reading, clamping and applying the auto-repair toggle/delay helpers, plus `_stand_down_pending_repair` (the one place a `pending` countdown or a stale `success` is dropped when auto-repair stops being allowed to act), mixed into all seven repair-capable checkers
-- `shared/switch_power_cycle` — `power_cycle_switch()`: turn a repair switch off, wait, turn it back on and confirm it reports `on` (one retry), shared by `RepairableDeviceChecker`, `RepairableDeviceGroupChecker` and `SpaHealthChecker`
+- `shared/auto_repair_config` — `AutoRepairConfigMixin`: provisioning, reading, clamping and applying the auto-repair toggle/delay helpers, plus `_stand_down_pending_repair` (the one place a `pending` countdown or a stale `success` is dropped when auto-repair stops being allowed to act), mixed into all eight repair-capable checkers
+- `shared/switch_power_cycle` — `power_cycle_switch()`: turn a repair switch off, wait, turn it back on and confirm it reports `on` (one retry), shared by `RepairableDeviceChecker`, `RepairableDeviceGroupChecker` and `SpaHealthChecker`; its second half, `turn_on_and_confirm()`, by `ProxmoxHostChecker`
 - `aiohttp` — HTTP health checks (in `providers/health_probes/http_checks.py`); the Wyoming probe uses plain `asyncio` streams
 - `prometheus-client` — metrics exposition (controller)
 
@@ -331,6 +342,10 @@ Keep custom names unit-suffixed and labels low, stable cardinality (never timest
 | `input_boolean.zwave_health_auto_repair` | Helper | Auto-repair toggle (provisioned by RepairableNetworkProtocolChecker per `checker_id`, default ON) |
 | `input_number.zwave_health_auto_repair_delay` | Helper | Auto-repair dwell in minutes (provisioned by RepairableNetworkProtocolChecker per `checker_id`, 1-60, default 5) |
 | `input_text.zwave_health_repair_attempts` | Helper | Rolling 24h restart log as compact JSON (provisioned by RepairableNetworkProtocolChecker per `checker_id`) -- makes the cap survive an AppDaemon restart |
+| `input_boolean.pve04_health_auto_repair` | Helper | Auto-repair toggle and maintenance pause (provisioned by ProxmoxHostChecker per `checker_id`, default ON) |
+| `input_number.pve04_health_auto_repair_delay` | Helper | Waiting time in minutes (provisioned by ProxmoxHostChecker per `checker_id`, 10-120, default 15) |
+| `input_text.pve04_health_repair_record` | Helper | Attempts and the state of a running power cycle as compact JSON (provisioned by ProxmoxHostChecker per `checker_id`) |
+| `script.pve04_health_power_back_on` | Script | Switches the outlet back on if AppDaemon dies during a power cycle (provisioned by ProxmoxHostChecker per `checker_id`) |
 
 ## Associated Cards
 
@@ -496,7 +511,7 @@ zwave_health_checker:
 3. **Add cards** to the Wall-Display dashboard (see `home-assistant/cards/wall-display/`)
 4. **Prometheus scrape** (haynes-ops, not provisionable from HA): the AppDaemon HelmRelease (`kubernetes/main/apps/home-automation/appdaemon/app/helmrelease.yaml`) exposes the controller's `metrics_port` (9100) as the Service port `metrics` and scrapes `/metrics` every minute through its `serviceMonitor` block. Change `metrics_port` in both places together.
 5. **`movie_room_sonos` network prerequisites** (UniFi, not provisionable from HA) — the Sonos Port's DHCP reservation for `192.168.0.70` (its `ping_fallback_host`) with the local DNS record `movieroomsonos.haynesnetwork` (its `ping_host`), both created 2026-09-28
-6. **Supply health targets in the AppDaemon pod** through the haynes-ops HelmRelease environment (`ALERTMANAGER_HEALTH_URL`, `ZIGBEE_HEALTH_URL`, `ZWAVE_HEALTH_URL`, `VOICE_HEALTH_URL`) and existing environment import (`COMFYUI_URL`). See [Environment pointers](#environment-pointers) for the expected destinations.
+6. **Supply health targets in the AppDaemon pod** through the haynes-ops HelmRelease environment (`ALERTMANAGER_HEALTH_URL`, `ZIGBEE_HEALTH_URL`, `ZWAVE_HEALTH_URL`, `VOICE_HEALTH_URL`, `PROMETHEUS_HEALTH_URL`) and existing environment import (`COMFYUI_URL`). See [Environment pointers](#environment-pointers) for the expected destinations.
 
 ## Folder Structure
 
@@ -563,6 +578,12 @@ health_checks/
 │   │   ├── __init__.py
 │   │   ├── imagegen_health_checker.py
 │   │   └── README.md
+│   ├── proxmox_host_checker/
+│   │   ├── __init__.py
+│   │   ├── proxmox_host_checker.py
+│   │   ├── repair_record.py         # what survives a restart
+│   │   ├── rules.py                 # when the power may be cut
+│   │   └── README.md
 │   └── voice_health_checker/
 │       ├── __init__.py
 │       ├── voice_health_checker.py
@@ -572,10 +593,10 @@ health_checks/
 │   ├── check_utils.py               # ping/Wyoming checks, HTTP provider exports + cross-check downgrade
 │   ├── alertmanager_bridge.py       # pure alert decision logic (no HTTP)
 │   ├── auto_repair_config.py        # AutoRepairConfigMixin: the auto-repair
-│   │                                # toggle/delay helpers, shared by all seven
+│   │                                # toggle/delay helpers, shared by all eight
 │   │                                # repair-capable checkers
 │   └── switch_power_cycle.py        # power-cycle a repair switch and confirm it
-│                                    # came back on (device, device group + spa checkers)
+│                                    # came back on (device, device group, spa + Proxmox host checkers)
 ├── cards/
 │   ├── health-check-card.js
 │   └── health-check-detail-card.js

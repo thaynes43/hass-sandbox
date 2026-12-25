@@ -31,6 +31,14 @@ Admin-level HA REST operations beyond provisioning. Mirrors `HAProvisioner`'s co
 
 AppDaemon cancels in-flight service calls after ~60 seconds, and a config-entry reload (e.g. UniFi Protect re-establishing its websocket) can exceed that. Going through the REST API keeps the timeout under our control and returns HA's actual response instead of a cancelled future.
 
+### `HaDirectClient(ha_url, ha_token_env, timeout_s=10)`
+
+What Home Assistant says right now. `get_state()` of an app reads AppDaemon's own copy, which is old without a sign of it while the connection is down, and `call_service()` then goes nowhere without an error. Use this client where a decision must not rest on that, for example before the power of a server is cut. For everything else the normal calls are right.
+
+- `await get_state(entity_id) -> dict | None`: the state object as Home Assistant's REST API returns it (`state`, `last_changed`, ...). `None` means that Home Assistant has no such entity.
+- `await call_service("switch/turn_on", entity_id=...)`: returns when Home Assistant has done it. Home Assistant also says yes for an entity that is missing or unavailable, so read the state afterwards if it matters.
+- No answer in time, no connection, a refusal or an unexpected answer raises `HaDirectError`. Its text contains neither the address nor the token.
+
 ### `AssistExposureClient(ha_url, ha_token_env)`
 
 Read and change Home Assistant's **Assist exposure list** — the only security boundary in front of the LLM voice agents. Same construction pattern as `HaAdminClient`, and likewise requires an **admin** token: all three WebSocket commands below are decorated `@websocket_api.require_admin`.
@@ -79,6 +87,7 @@ Rules: lowercase, non-alphanumeric chars become underscores, consecutive undersc
 |------|---------|
 | `provisioner.py` | `HAProvisioner` — high-level idempotent ensure API |
 | `ha_admin_client.py` | `HaAdminClient` — config-entry inspection/reload + server-side template rendering |
+| `ha_direct_client.py` | `HaDirectClient` + `HaDirectError` — fresh states and service calls with a time limit |
 | `exposure_client.py` | `AssistExposureClient` + `ExposureChange` — read/write the Assist exposure list, and per-id registry platform lookups |
 | `ha_rest_client.py` | `HaRestClient` — low-level async HTTP + WebSocket wrapper |
 | `local_file_check.py` | `local_file_status()` / `local_file_exists()` / `build_local_url()` — unauthenticated `/local/...` probe |
@@ -100,6 +109,11 @@ All apps that self-provision HA entities:
 
 `HaAdminClient` users:
 - `health_checks/checker_apps/protect_health_checker` — `render_template` for `integration_entities` sensor discovery; `list_config_entries` + `reload_config_entry` for the websocket-freeze auto-heal
+
+- `health_checks/checker_apps/proxmox_host_checker` — `render_template` + `reload_config_entry` when Home Assistant has lost the outlet it must switch on
+
+`HaDirectClient` users:
+- `health_checks/checker_apps/proxmox_host_checker`
 
 `local_file_status` / `local_file_exists` users:
 - `photo_frame_viewer` — staged-generation verification (uses `local_file_status` so its give-up WARNING can tell a 404 apart from a bad `ha_url`)
