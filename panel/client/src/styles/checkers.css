@@ -80,8 +80,9 @@
 
 /* How long the fault has lasted, as on the original card. */
 .checkers .failing { font-weight: 400; white-space: nowrap; }
-/* On Christmas's plate (christmas.css) the name and the time are both bold. */
-[data-palette='christmas'] .checkers [data-state='critical'], [data-palette='christmas'] .checkers [data-state='critical'] .failing { font-weight: 700; }
+/* On Christmas's plate (christmas.css) the name and the time are both bold, set closer by what the weight adds: a name
+ * that fits on one line keeps it. */
+[data-palette='christmas'] .checkers [data-state='critical'], [data-palette='christmas'] .checkers [data-state='critical'] .failing { font-weight: 700; letter-spacing: -.015em; }
 /* Half a column says how the checks are in one line. They stay in the page, for the ring round a fault. */
 [data-fit='half'] .checkers, .checkers .rest, .failing:empty { display: none; }
 
