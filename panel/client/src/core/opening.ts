@@ -32,15 +32,18 @@ export function quiet(): void {
 const hush = (on: boolean) => document.body.classList.toggle('early', on)
 
 /** Call it on every change: a sheet that closes early leaves nothing behind. */
-export function opening(open: boolean): void {
-  until = open ? performance.now() + OPENING_MS : 0
+export function opening(open: boolean, ms = OPENING_MS): void {
+  until = open ? performance.now() + ms : 0
   here = false
   look()
 }
 
-/** The same where something ends and another key comes back under the finger. A press at any other place counts, and ends it. */
-export function ending(): void {
-  opening(true)
+/**
+ * The same where something ends and another key comes back under the finger. A press at any other place counts, and ends it.
+ * `ms` is longer where a child taps on and the key there would send, move or replace something.
+ */
+export function ending(ms?: number): void {
+  opening(true, ms)
   here = true
 }
 

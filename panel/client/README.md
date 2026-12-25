@@ -436,7 +436,9 @@ Library, Automations and Queue stand back behind them and appear when the contro
 copy from Library to edit a draft, or Edit to change the item itself. Library can be sorted and filtered by creator
 and rating, and moves an item between Messages and Artwork. Sending the draft or
 saving it is a separate step. Save changes goes over the item only while its own text or drawing is
-open: what AI or a ready key brings is a new entry, and Undo has the item again. Pictures, Words and Paint each keep a name, creator and
+open: what AI or a ready key brings is a new entry, and Undo has the item again. Undo goes back one draft with each tap, for each
+tab on its own, and after the first it comes round to the last one again, so nothing that somebody wrote or painted is lost.
+Pictures, Words and Paint each keep a name, creator and
 rating of their own to save with, and a save that ends closes only its own form. The small
 board preview leads back to Queue. Paint supports single taps and strokes.
 
@@ -560,7 +562,10 @@ became "Turn off"). The time starts again when a sheet that the tap has closed i
 or its text without the numbers, so "+1 min", a step or "Next track" count however fast they are tapped.
 A key drawn anew with the same name counts as the same key. So a key whose row goes with the tap needs the name of
 that row in its `aria-label` ("Cancel Printer"), or the next row's key takes the second tap.
-A key that folds something, or asks its own question, and keeps its name calls `ending()`. The rows of a
+A key that folds something, or asks its own question, and keeps its name calls `ending()`. The Board calls `ending(1000)`
+where a slow second tap would replace, move or send something: after Edit and every other jump to another tab, when the
+keys of a saved item come up and when they go. That holds for the place alone, so any other key works at once. A key of
+the Board that turns into its question ("Delete for good?") is closed as a whole for the same second. The rows of a
 door or a lock (`entry-…` in `EntryControls.svelte`) have an order of their own, and the rule leaves them alone.
 All of it is in `core/opening.ts`.
 

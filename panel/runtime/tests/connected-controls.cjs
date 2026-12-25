@@ -8,7 +8,7 @@ const { createInterface } = require('node:readline')
 const { setTimeout: delay } = require('node:timers/promises')
 const { chromium } = require('playwright')
 const { arrowsStand } = require('./arrows-stand.cjs')
-const { chime, flickCloses, flickKeeps, homeScenes, makers, musicRoot, newWords, single, speaker } = require('./home-card-controls.cjs')
+const { chime, flickCloses, flickKeeps, homeScenes, makers, musicRoot, newWords, ownDrafts, secondTaps, single, speaker } = require('./home-card-controls.cjs')
 const { tapsAgain, tapsInForms, tapsInRoom, tapsOnClose, tapsOnDock, tapsOnFilm, tapsOnHome, tapsOnRepairs, tapsOnRings } = require('./double-tap.cjs')
 const { garageStop } = require('./garage-stop.cjs')
 const { linkLost, telling } = require('./link-lost.cjs')
@@ -1181,7 +1181,7 @@ const PARTS = {
   rooms: beside([check, keys(true), keys(false), stalled]),
   home: beside(HALVES.map((_, half) => home(half))),
   // The gateway names a chime, and a speaker in its room, only with the Home card actions, which `rooms` and `home` leave off.
-  cards: beside([cards, wishes(makers), wishes(newWords)], { PANEL_CARD_ACTIONS: '1' }),
+  cards: beside([cards, wishes(makers), wishes(newWords), wishes(secondTaps), wishes(ownDrafts)], { PANEL_CARD_ACTIONS: '1' }),
   taps: beside(['room', 'home', 'dock'].flatMap(where => [[1280, 720], [1920, 1080]].map(([width, height]) => taps({ width, height }, where))), { PANEL_CARD_ACTIONS: '1' }),
 }
 

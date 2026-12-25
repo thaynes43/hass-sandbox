@@ -16,6 +16,7 @@
     type Ask, type BoardItem, type BoardKind, type BoardPick, type BoardRead,
   } from '../core/board-actions.ts'
   import type { Model } from '../core/protocol.ts'
+  import { ending } from '../core/opening.ts'
   import { BLANK, CHARACTERS, layoutText, MAX_TEXT, minutesOf, SWATCHES } from '../core/board-text.ts'
   import Icon from '../shell/Icon.svelte'
   import BoardDraw from './BoardDraw.svelte'
@@ -79,7 +80,9 @@
   const mine = $derived(ai ? undefined : form.old)
   // Its keys are closed then, and this stands where the ideas are asked for.
   const out = $derived(kind && read.ai[kind]?.out)
-  let undo = $state.raw<{ tab: string; art: string; text: string; border: string; every: number | null; form: Form } | undefined>()
+  // The drafts of each tab that were replaced, the last one at the end.
+  interface Step { tab: string; draft: string; form: Form }
+  let steps = $state.raw<Step[]>([])
 
   const minutes = $derived(minutesOf(time))
   const layout = $derived(layoutText(text, border, values))
@@ -162,29 +165,33 @@
     const frame = old && (!old.cells || !live && !old.item.live && draft === old.item.frame) ? null : draft ?? null
     if (await run('Saving…', { ...old ? { op: 'edit', item: old.item.item } : { op: 'save', category }, frame, name: wanted.name, creator: by, rating, ...live },
       inLibrary(ask, wanted, category, frame, true, live), old ? 'Library item changed.' : 'Saved to the library.')) {
-      // The item has other cells now, so an earlier draft of it becomes one of its own.
-      if (old && undo?.form.old === old) undo = { ...undo, form: blank }
+      // The item has other cells now, so its earlier drafts become drafts of their own.
+      if (old) steps = steps.map(was => was.form.old === old ? { ...was, form: blank } : was)
       // Only the form that was saved is closed. Another one may have been opened there since.
       if (old ? forms[origin].old !== old : forms[origin].open !== open) return
       fill({ name: '', open: undefined, old: undefined }, origin)
       if (picked?.item === old?.item.item) picked = undefined
     }
   }
-  /** Remember a draft before it is replaced. Undo swaps, so pressing it twice loses nothing. */
+  const step = (of: string): Step => ({ tab: of, draft: JSON.stringify(of === 'art' ? art : [text, border, every]), form: forms[of] ?? blank })
+  /** Remember a draft before it is replaced. */
   function keep(of: string) {
-    undo = { tab: of, art, text, border, every, form: forms[of] ?? blank }
+    steps = [...steps, step(of)]
   }
+  /** One step back. What was there goes to the far end, so Undo comes round to it again and nothing is ever lost. */
   function restore() {
-    const was = undo
+    const now = step(tab)
+    // One like it would be a tap that does nothing.
+    const others = steps.filter(({ tab: of, draft, form }) => of !== tab || draft !== now.draft || form.old !== now.form.old)
+    const was = others.findLast(({ tab: of }) => of === tab)
     if (!was) return
-    const other = mine
-    keep(tab)
+    steps = [now, ...others.filter(step => step !== was)]
     // Another item has another name. For the same one, what somebody typed there stays.
-    if (was.form.old !== other) forms = { ...forms, [tab]: was.form }
-    if (tab === 'art') art = was.art
+    if (was.form.old !== now.form.old) forms = { ...forms, [tab]: was.form }
+    if (tab === 'art') art = JSON.parse(was.draft)
     else {
       aside()
-      ;({ text, border, every } = was)
+      ;[text, border, every] = JSON.parse(was.draft)
     }
   }
   function wipe() {
@@ -203,6 +210,7 @@
   }
   /** Words from a key instead of the keyboard: ready ones, or those of AI to change them. */
   function put(words: string, edge: string, own?: boolean) {
+    ending(1000) // what AI wrote is asked for again where these words were
     keep('message')
     anew('message')
     aside()
@@ -265,7 +273,12 @@
       ;({ text, border } = item.words)
     } else art = frame
     note = { text: item?.live?.note ?? `${change ? '' : 'Copied. '}Undo restores the earlier draft.`, bad: false, tab: next }
-    go?.(next)
+    jump(next)
+  }
+  /** Another tab than the finger asked for. An idea for AI may lie there now, and a second tap would put away what has just come. */
+  function jump(to: string) {
+    ending(1000)
+    go?.(to)
   }
 
   // What AI makes. It never takes the screen away: whoever waits can pick something else, go away or stop it.
@@ -375,7 +388,7 @@
 {/snippet}
 
 {#snippet undoes()}
-  <button type="button" class="chip" disabled={undo?.tab !== tab} onclick={restore}>Undo</button>
+  <button type="button" class="chip" disabled={!steps.some(was => was.tab === tab)} onclick={restore}>Undo</button>
   <button type="button" class="chip" disabled={tab === 'art' ? empty : !text} onclick={wipe}>Clear</button>
 {/snippet}
 
@@ -392,7 +405,7 @@
     {#each ['picture', 'message'] as const as of (of)}
       {@const other = wishes[of]}
       {#if other && !(of === kind && other.on) && (!other.made || (other.made.why ?? other.made.frame ?? shown) !== shown)}
-        <button type="button" class="chip" onclick={() => { anew(of); set(of, true); go?.(of === 'picture' ? 'pic' : of) }}><Icon path={SPARK} />{!other.made ? 'AI makes a' : other.made.why ? 'No AI' : 'See the AI'} {of}</button>
+        <button type="button" class="chip" onclick={() => { anew(of); set(of, true); jump(of === 'picture' ? 'pic' : of) }}><Icon path={SPARK} />{!other.made ? 'AI makes a' : other.made.why ? 'No AI' : 'See the AI'} {of}</button>
       {/if}
     {/each}
   </div>
@@ -573,6 +586,8 @@
   .paints > * { width: auto; height: var(--big, 120px); border-radius: var(--control); }
   textarea { resize: none; }
   .told { flex: 1; }
+  /* The key that leads to AI is as wide as its longest words: when it says something else it must not come up a line. */
+  .told > .chip:has(> :global(svg)) { min-width: 13.7em; }
   .studio .state { font: 600 var(--say, 20px)/1.2 var(--font); }
   .ask { display: flex; gap: 8px; }
   .ask > :global(.chip) { flex: none; height: auto; background: var(--selected); color: var(--on-selected); }

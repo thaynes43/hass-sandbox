@@ -421,6 +421,15 @@ test('a press that comes too early is stopped with its click, for a bar starts w
   opening(true)
   assert.deepEqual([tap(5100, 100), does('click', 5200, 0, 0)], [[no, no], ''], 'what opens takes no press anywhere. The keyboard always counts')
   opening(false)
+  // Longer where another key there would send, move or replace something.
+  time = 6000
+  tap(5990)
+  ending(1000)
+  assert.deepEqual([tap(6450), tap(6999), tap(7000)], [[no, no], [no, no], ['', '']], 'a slow second tap')
+  tap(7990)
+  time = 8000
+  ending(1000)
+  assert.deepEqual([tap(8100, 700), tap(8200)], [['', ''], ['', '']], 'a key at another place works at once all the same')
   clock.mock.restore()
 })
 

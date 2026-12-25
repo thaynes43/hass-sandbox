@@ -133,7 +133,7 @@
   .board :global([aria-pressed='true']), .board :global([aria-checked='true']), .board :global([aria-expanded='true']) { background: var(--selected); color: var(--on-selected); }
   /* A chosen one is ringed as well; an open fold or settings row is not a choice and keeps the tint alone. */
   .board :global([aria-pressed='true']), .board :global([aria-checked='true']) { box-shadow: inset 0 0 0 2px var(--primary); }
-  .board :global(:disabled) { opacity: 0.55; }
+  .board :global(:is(:disabled, [aria-disabled='true'])) { opacity: 0.55; }
   /* What cannot be sent has no color that calls for a finger. */
   .board :global(.primary:disabled) { background: var(--muted); }
   .board :global(:is(.warn, .tint, .fail):not(.chip)) { padding: 6px 12px; border-radius: var(--control); }
