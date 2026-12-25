@@ -49,7 +49,7 @@ def said(source: Source, now: datetime, seen: Seen | None = None) -> list[str]:
 @pytest.mark.parametrize("make", MAKERS)
 def test_what_every_source_promises(make: Callable[[House], Source]) -> None:
     dice = random.Random(1)
-    titles = ["Chess", "A very long title with many words that nobody can read in one go", "Zoë 🦷", "", "🎄", "x" * 60, "St. Mary, 2nd & 3rd"]
+    titles = ["Chess", "A very long title with many words that nobody can read in one go", "Zorblë 🦷", "", "🎄", "x" * 60, "Sir Quacks, 2nd & 3rd"]
     house = House()
     source = make(house)
     offered = 0
@@ -133,7 +133,7 @@ def test_a_very_long_title_loses_whole_words_and_says_so() -> None:
 
 
 def test_signs_that_the_board_does_not_have() -> None:
-    assert plain("Zoë’s 🦷 check—up") == "ZOE'S CHECK-UP"
+    assert plain("Zorblë’s 🦷 check—up") == "ZORBLE'S CHECK-UP"
     assert said(Agenda(family(event("🎄", MORNING + HOUR)), "family", "Family"), MORNING)[0] == "SOMETHING"
 
 
@@ -175,18 +175,18 @@ def test_what_starts_together_is_one_reminder_and_the_next_one_is_not_forgotten(
 
 
 def test_a_birthday_is_shown_on_its_day_and_not_only_before() -> None:
-    house = family(event("Grandma’s birthday", MIDNIGHT + 24 * HOUR, 24 * HOUR, all_day=True))
-    assert said(Agenda(house, "family", "Family"), MORNING) == ["GRANDMA'S.BIRTHDAY", "TOMORROW"]
+    house = family(event("Grandpa’s birthday", MIDNIGHT + 24 * HOUR, 24 * HOUR, all_day=True))
+    assert said(Agenda(house, "family", "Family"), MORNING) == ["GRANDPA'S.BIRTHDAY", "TOMORROW"]
     assert said(Today(house, "family", "Family"), MORNING) == []
-    assert said(Today(house, "family", "Family"), MORNING + 24 * HOUR) == ["TODAY", "GRANDMA'S.BIRTHDAY"]
+    assert said(Today(house, "family", "Family"), MORNING + 24 * HOUR) == ["TODAY", "GRANDPA'S.BIRTHDAY"]
     assert said(Today(house, "family", "Family"), MORNING + 38 * HOUR) == []
     assert said(Agenda(house, "family", "Family"), MORNING + 24 * HOUR) == []
 
 
 def test_what_belongs_to_the_whole_day_stands_first_under_today() -> None:
-    house = family(event("Chess club", MORNING + HOUR), event("Grandma’s birthday", MIDNIGHT, 24 * HOUR, all_day=True),
+    house = family(event("Chess club", MORNING + HOUR), event("Grandpa’s birthday", MIDNIGHT, 24 * HOUR, all_day=True),
                    event("Book fair", MIDNIGHT - 24 * HOUR, 72 * HOUR, all_day=True), event("Zoo", MIDNIGHT - 24 * HOUR, 24 * HOUR, all_day=True))  # fmt: skip
-    assert said(Agenda(house, "family", "Family"), MORNING) == ["TODAY", "BOOK.FAIR", "GRANDMA'S.BIRTHDAY", "8AM.CHESS.CLUB"]
+    assert said(Agenda(house, "family", "Family"), MORNING) == ["TODAY", "BOOK.FAIR", "GRANDPA'S.BIRTHDAY", "8AM.CHESS.CLUB"]
 
 
 def test_a_long_title_gets_the_room_of_the_columns_then_a_second_line_and_only_then_is_cut() -> None:
@@ -208,7 +208,7 @@ def test_a_reminder_rather_loses_its_empty_line_than_a_word() -> None:
 
 
 def test_an_hour_in_the_day_is_no_birthday_and_a_birthday_does_not_start_soon() -> None:
-    house = family(event("Chess club", MORNING - HOUR, 3 * HOUR), event("Grandma’s birthday", MIDNIGHT + 24 * HOUR, 24 * HOUR, all_day=True))
+    house = family(event("Chess club", MORNING - HOUR, 3 * HOUR), event("Grandpa’s birthday", MIDNIGHT + 24 * HOUR, 24 * HOUR, all_day=True))
     assert said(Today(house, "family", "Family"), MORNING) == []
     assert said(Reminder(house, "family", "Family"), MIDNIGHT + 24 * HOUR - HOUR / 4) == []
 
