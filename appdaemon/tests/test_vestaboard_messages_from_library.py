@@ -16,6 +16,7 @@ sys.modules["hassapi"] = mock_hass
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "apps"))
 
+from conftest import until
 from providers.vestaboard.character_encoding import text_to_grid
 from vestaboard_apps.automations.messages_from_library.messages_from_library_app import MessagesFromLibraryApp
 
@@ -97,6 +98,28 @@ def test_a_file_that_cannot_be_read_keeps_the_last_good_list(app, path, damage):
     assert any("last good list of 1 frame(s)" in str(call) for call in app.log.call_args_list)
     # It only reads. The configuration app owns the file and its backup.
     assert {file.name: file.read_bytes() for file in path.parent.iterdir()} == before
+
+
+def test_a_library_that_hangs_keeps_the_last_good_list_and_one_thread(app, path, share, monkeypatch):
+    """Every read that hangs in the pool of all apps takes a thread from them. Name lookups need one too."""
+    path.write_text(json.dumps([_saved("GOOD")]))
+    _shown(app)
+    path.write_text(json.dumps([_saved("NEW")]))
+    monkeypatch.setattr(app._files, "_time_limit_s", 0.05)
+    share.calls.clear()
+
+    async def scenario() -> None:
+        share.stops()
+        for _ in range(3):
+            assert await asyncio.wait_for(app.generate_frame(), 1) == text_to_grid("GOOD")
+        assert share.waiting == len(share.calls) == 1
+        assert share.on_the_loop == []
+        assert any("last good list of 1 frame(s)" in str(call) for call in app.log.call_args_list)
+        share.answers()
+        await until(lambda: not app._files.stuck)
+        assert await app.generate_frame() == text_to_grid("NEW")
+
+    asyncio.run(scenario())
 
 
 def test_without_a_library_a_curated_message_is_shown(app, path):

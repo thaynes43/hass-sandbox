@@ -629,18 +629,26 @@ def test_without_a_place_to_count_nothing_is_paid(tmp_path):
 
 def test_a_request_makes_no_file_call_on_the_event_loop(tmp_path, share):
     """The files are on a network folder. One call that hangs there would stop every app of AppDaemon."""
+    (tmp_path / "topics.yaml").write_text("[{description: a poem}]")
+
     async def scenario(home: Home) -> None:
         share.calls.clear(), share.on_the_loop.clear()
-        with openai(words("One"), {**words("Two")}, urllib.error.HTTPError("u", 500, "down", {}, io.BytesIO(b""))) as ai:
-            for request in (home.words.make("a joke"), home.words.make("a poem", by_itself=True), home.words.pick_topic()):
-                await request
+        refused = urllib.error.HTTPError("u", 500, "down", {}, io.BytesIO(b""))
+        with openai(words("One"), words("Two"), refused) as ai:
+            await home.words.make("a joke")
+            await home.words.generate_frame(by_itself=True)
+            assert ai.question()["topic"] == "a poem"
             with pytest.raises(ai_maker.AiFailed):
                 await home.words.make("a riddle")
-        assert len(ai.asked) == 3
-        assert {Path(path).name for _, path in share.calls} >= {"words.json.tmp", "spending.json"}
+            for problem in (ai_maker._NoRoom("too dear"), ValueError("no key")):
+                home.words._ask = MagicMock(side_effect=problem)
+                with pytest.raises(ai_maker.AiFailed):
+                    await home.words.make("a riddle")
+        assert len(ai.asked) == 3 and home.words._store.used(False) == 1
+        assert {Path(path).name for _, path in share.calls} >= {"topics.yaml", "words.json.tmp", "spending.json"}
         assert share.on_the_loop == []
 
-    play(tmp_path, scenario)
+    play(tmp_path, scenario, prompt_data_bundles_path=str(tmp_path / "topics.yaml"))
 
 
 def test_a_share_that_hangs_costs_no_money_and_the_next_idea_works_again(tmp_path, share):

@@ -1925,11 +1925,14 @@ class TestShare:
             await app._refresh_showtimes()  # today's searches are paid for
             await app._refresh_tmdb()  # the posters are there
             await app._handle_get_detail({"id": "tmdb-1"})
+            app._serpapi.fetch_showtimes = AsyncMock(side_effect=[ShowtimeCache(date=_today_iso(), films={}), OSError])
+            app._showtime_cache = None
+            await app._refresh_showtimes(force=True)  # nothing found
+            await app._refresh_showtimes(force=True)  # failed
 
         _run(scenario())
         assert {Path(path).name for _, path in share.calls} >= {"plex-7.jpg", "tmdb-1.jpg", "showtime-cache.json"}
         assert share.on_the_loop == []
-        assert app._serpapi.fetch_showtimes.await_count == 1
         assert self.client.download_poster.await_count == 2
         detail = next(c for c in app.set_state.call_args_list if c.args[0] == SENSOR_DETAIL)
         assert "7:00pm" in str(detail)

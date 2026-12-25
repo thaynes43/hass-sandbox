@@ -166,8 +166,8 @@ def test_a_fetch_makes_no_file_call_on_the_event_loop(tmp_path, share):
     _hang(tmp_path, "photo_0000.jpg", "photo_0007.jpg")
     share.calls.clear()
     asyncio.run(app._do_fetch())
-    assert ("replace", str(tmp_path / "photos" / ".photo_0002.jpg.tmp")) in share.calls
     assert share.on_the_loop == []
+    assert ("replace", str(tmp_path / "photos" / ".photo_0002.jpg.tmp")) in share.calls
     assert _on_disk(tmp_path) == {f"photo_000{i}.jpg": f"new asset-{i}".encode() for i in range(3)}
 
 
