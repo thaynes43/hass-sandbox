@@ -28,14 +28,14 @@ export type Send = (id: string, args: Model) => string | null
 /** Whether this sends a garage door back that is on its way. */
 export const turns = ({ also, state }: Entry, operation?: string) => operation === also && state !== 'open'
 /** Nothing else is under way for this device, or only what this Stop or this way back ends. */
-const free = ({ busy, entry }: Target, operation: string) =>
-  busy.every(id => stops(operation, id) && (/stop/.test(operation) || turns(entry, operation)))
+const free = ({ busy, again, entry }: Target, operation: string) =>
+  busy.every(id => again.includes(id) ? id.endsWith('.' + operation) : stops(operation, id) && (/stop/.test(operation) || turns(entry, operation)))
 // A shade on its way reports while a finger is on Stop. These commands name where it is to go or that it is to
 // stay, whatever it reads, so a newer reading does not take the press back. A garage door's have other names.
 const STEADY = /^(shade_(open|stop|close)|position)$/
 // The gateway refuses these only when the device no longer offers just that: it changed under the finger.
 const OFFERED = /^(key_|play$|pause$)/
-type Target = { entry: Entry; epoch: number; operations: string[]; busy: string[] }
+type Target = { entry: Entry; epoch: number; operations: string[]; busy: string[]; again: readonly string[] }
 
 /**
  * One binding per visible surface. Process every authoritative update, including
@@ -68,11 +68,12 @@ export function bindGrants(viewId: string, send: Send) {
         // A Stop or a way back may be in flight alongside one garage or shade motion. Any change
         // to that set must invalidate held handles, even while still busy.
         const busy = state.pendingActions.filter(id => id.startsWith(key + '.'))
+        const again = state.again ?? []
         const prior = targets.get(key)
         // readView reuses an Entry until that particular model value changes.
         const unchanged = prior && prior.epoch === state.epoch && prior.entry === entry &&
-          prior.operations.join() === operations.join() && prior.busy.join() === busy.join()
-        current.set(key, unchanged ? prior : { entry, epoch: state.epoch, operations, busy })
+          prior.operations.join() === operations.join() && prior.busy.join() === busy.join() && prior.again.join() === again.join()
+        current.set(key, unchanged ? prior : { entry, epoch: state.epoch, operations, busy, again })
       }
     }
     targets = current
