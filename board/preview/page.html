@@ -95,10 +95,11 @@
   const clock = minute => { const all = Math.floor(day.start + minute) % 1440, hour = Math.floor(all / 60); return `${hour % 12 || 12}:${String(all % 60).padStart(2, '0')} ${hour < 12 ? 'AM' : 'PM'}` }
   const ups = moments.filter((moment, n) => !n || moment.key !== moments[n - 1].key || moment.awake !== moments[n - 1].awake)
   const last = (list, minute) => list.findLastIndex(moment => moment.at <= minute)
+  const told = (list, minute) => list.filter(([at]) => at > minute).slice(0, 3).map(([at, title]) => `${clock(at)} ${title}`).join(', ')
   function show(minute) {
     const moment = moments[last(moments, minute)], up = ups[last(ups, minute)], next = ups[last(ups, minute) + 1]
     const plan = moments[moments.findLastIndex(one => one.at <= minute && one.coming)]
-    const acted = moments.findLast(one => one.act && one.at <= minute && one.at > minute - 6)
+    const acted = moments.findLast(one => one.act && one.at <= minute && one.at > minute - 6 && one.at >= up.at)
     id('at').value = minute
     flaps(id('board'), moment.cells)
     id('board').classList.toggle('dark', !moment.awake)
@@ -108,9 +109,9 @@
     id('why').textContent = moment.why + (moment.awake && moment.about ? ` · ${moment.about}` : '')
     id('from').textContent = `${clock(up.at)} to ${next ? clock(next.at) : clock(day.minutes)}`
     id('act').textContent = acted?.act ?? ''
-    id('back').textContent = moment.back.map(([title, left]) => left ? `${title}, ${left} min left` : title).join('; ')
+    id('back').textContent = told(plan.back, minute)
     id('line').textContent = moment.line.join('; ')
-    id('coming').textContent = plan.coming.filter(([at]) => at > minute).slice(0, 3).map(([at, title]) => `${clock(at)} ${title}`).join(', ')
+    id('coming').textContent = told(plan.coming, minute)
   }
   const parts = [['morning', 'Morning', 0], ['afternoon', 'Afternoon', 12], ['evening', 'Evening', 17], ['next-morning', 'The next morning', 30]].map(([key, name, hour]) => {
     const part = make(id('parts'), 'section')
@@ -120,10 +121,9 @@
     all.className = 'all'
     return { all, from: hour * 60 - day.start }
   })
-  const about = (up, before) => {
-    const left = before?.back.find(([title]) => title === up.title)?.[1]
+  const about = up => {
     if (up.level === 1) return 'It is there whenever nobody else wants the board'
-    return up.why === 'It was interrupted and goes on' && left ? `It comes back, with the ${left} min it had left` : up.why + (up.about ? ` · ${up.about}` : '')
+    return up.why === 'It was interrupted and goes on' && up.left ? `It comes back for its last ${up.left === 1 ? 'minute' : `${up.left} minutes`}` : up.why + (up.about ? ` · ${up.about}` : '')
   }
   id('about').textContent = day.about
   id('at').max = day.minutes
@@ -132,10 +132,10 @@
     make(id('day'), 'i', '', `left:${place(up.at)};width:${place(end - up.at)};background:${colour(up)}`).title = up.title
     // The clock is there so often that it is told once.
     if (!up.awake || (up.level === 1 && ups.find(one => one.level === 1) !== up)) return
-    const card = make(parts.findLast(part => up.at >= part.from || part === parts[0]).all, 'a', '', `--c:${colour(up)}`), told = clock(up.at).split(' ')
+    const card = make(parts.findLast(part => up.at >= part.from || part === parts[0]).all, 'a', '', `--c:${colour(up)}`), hour = clock(up.at).split(' ')
     card.href = '#board'
     card.onclick = () => { stop(); show(up.at) }
-    make(make(card, 'time', told[0]), 'small', told[1])
+    make(make(card, 'time', hour[0]), 'small', hour[1])
     const shown = make(card, 'div')
     // What turns while it hangs there, as the answer of a riddle does, is seen twice.
     const later = up.level === 2 ? moments.findLast(one => one.key === up.key && one.at < end).cells : up.cells
@@ -144,8 +144,8 @@
       hold.className = 'hold'; board.className = 'board'; flaps(board, cells)
     }
     make(shown, 'b', up.title)
-    make(shown, 'p', about(up, ups[n - 1]))
-    const stopped = ups[n - 1], returns = stopped && up.back[0]?.[0] === stopped.title && ups.slice(n + 1).find(one => one.key === stopped.key)
+    make(shown, 'p', about(up))
+    const stopped = ups[n - 1], returns = stopped?.key && stopped.level > 1 && ups.slice(n + 1).find(one => one.key === stopped.key)
     if (returns) make(shown, 'span', `“${stopped.title}” makes room and comes back at ${clock(returns.at).replace(' ', '\u00a0')}`).className = 'stops'
   })
   moments.filter(moment => moment.act).forEach(moment => { make(id('marks'), 'b', '▼', `left:${place(moment.at)}`).title = moment.act })

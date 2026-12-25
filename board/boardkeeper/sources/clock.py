@@ -5,7 +5,7 @@ from __future__ import annotations
 import calendar
 from datetime import datetime, timedelta
 
-from boardkeeper.card import Card, Level
+from boardkeeper.card import Card, Level, Seen
 from boardkeeper.flaps import COLUMNS, ROWS, Cells, picture
 
 #: The colours of the months, January first: a day, and today.
@@ -20,7 +20,7 @@ class Clock:
         #: So many minutes apart it turns its flaps.
         self.every = every
 
-    def offer(self, now: datetime) -> Card:
+    def offer(self, now: datetime, seen: Seen) -> Card:
         about = "The time, when nothing else wants the board"
         return Card(self.key, self.key, self.name, about, self._face(now), Level.CLOCK, now + timedelta(days=1), None)
 

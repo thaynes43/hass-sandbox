@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from boardkeeper.card import Card, Level, Setting
+from boardkeeper.card import Card, Level, Seen, Setting, Source
 from boardkeeper.core import Board, State, send, step
 from boardkeeper.flaps import COLUMNS, ROWS, Cells
 
@@ -36,7 +36,7 @@ class Told:
     cells: Cells = ((2,) * COLUMNS,) * ROWS
     drawn: Callable[[Card, datetime, timedelta], Cells | None] | None = None
 
-    def offer(self, now: datetime) -> Card | None:
+    def offer(self, now: datetime, seen: Seen) -> Card | None:
         self.asked += 1
         minute = (now - MORNING) / timedelta(minutes=1)
         if not self.between[0] <= minute < self.between[1]:
@@ -59,7 +59,7 @@ def message(key: str, minutes: float | None = 30, hours: float = 24, at: datetim
 
 @dataclass
 class Day:
-    sources: list[Told]
+    sources: Sequence[Source]
     settings: dict[str, Setting] = field(default_factory=dict)
     sleep: tuple[time, time] | None = None
     took: bool = True

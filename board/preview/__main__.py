@@ -9,7 +9,7 @@ from pathlib import Path
 
 from boardkeeper.flaps import COLOURS, SIGNS
 from preview.day import Moment, play
-from preview.demo import SETTINGS, SLEEP, ZONE, acts, sources
+from preview.demo import SETTINGS, SLEEP, ZONE, acts, house, sources, weather
 
 #: A Thursday. The same day gives the same page.
 DAY = date(2026, 3, 12)
@@ -20,7 +20,14 @@ _SIGNS = {number: sign for sign, number in {**SIGNS, **COLOURS}.items()}
 
 
 def demo() -> list[Moment]:
-    return play(START, START + LENGTH, SLEEP, sources(), SETTINGS, acts(DAY))
+    home = house(DAY)
+
+    def world(now: datetime) -> None:
+        if now.minute % 15 == 0:
+            home.weather = weather(now)
+        home.forget(now)
+
+    return play(START, START + LENGTH, SLEEP, sources(home), SETTINGS, acts(DAY), world)
 
 
 def page(moments: list[Moment]) -> str:
@@ -29,8 +36,8 @@ def page(moments: list[Moment]) -> str:
 
     told = [{
         "at": minute(one.at), "cells": "".join(_SIGNS[flap] for row in one.cells for flap in row), "awake": one.awake, "key": one.key,
-        "title": one.title, "about": one.about, "why": one.why, "level": one.level, "back": one.back, "line": one.line, "act": one.act,
-        "coming": one.coming and [(minute(at), title) for at, title in one.coming],
+        "title": one.title, "about": one.about, "why": one.why, "level": one.level, "left": one.left, "line": one.line, "act": one.act,
+        **{name: list and [(minute(at), title) for at, title in list] for name, list in (("coming", one.coming), ("back", one.back))},
     } for one in moments]  # fmt: skip
     about = f"{DAY:%A}, {DAY:%B} {DAY.day}. A made-up day of a made-up family, played by the program itself."
     data = json.dumps({"start": 60 * START.hour, "minutes": minute(START + LENGTH), "about": about, "moments": told})

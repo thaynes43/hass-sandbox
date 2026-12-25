@@ -24,17 +24,19 @@ forward.
 | Person | what somebody sent | at once |
 | Reminder | something starts soon | over all others, five minutes at most |
 
-A higher level interrupts a lower one. The same level waits. What somebody asks to see now goes up over everything, and after a minute only
+A higher level interrupts a lower one. The same level waits. Only among the cards that have their time, the one that is over
+soonest goes first: what helps before school does not wait for a birthday. What somebody asks to see now goes up over everything, and after a minute only
 a reminder gets past it.
 
 ## The rules, each with a test
 
-- What was interrupted comes back with the rest of its time if that is two minutes or more: the most important first,
-  then the latest.
+- What was interrupted comes back with the rest of its time if that is two minutes or more. What came by itself and was there
+  for three quarters of its time was seen, and does not come back. The most important comes first, then the latest.
 - It comes back as it is then and not as it was.
 - Time counts only while a card really hangs on an awake board. Drawing it again gives no more time, and a program that stood
   still uses nothing up.
 - Each card has an end. After it, it is not shown, wherever it waits.
+- Nothing from a list comes twice in a day, and nothing comes again before all of the list has been there.
 - By itself nothing interrupts a card in its first minute. A person may.
 - While the board sleeps nothing is asked, made or used up. What people sent is there in the morning. What was to
   stay for the day is not.
@@ -49,10 +51,26 @@ a reminder gets past it.
 
 A source is one class with `key`, `name` and two methods (`boardkeeper/card.py`):
 
-- `offer(now)` gives the card for this moment, or `None`. It must not wait for anything.
+- `offer(now, seen)` gives the card for this moment, or `None`. It must not wait for anything. `seen` says when each card last had
+  its time, so that a list repeats nothing before all of it has been there.
 - `draw(card, now, hung)` gives the flaps as they are now, or `None` when the card is not true any more.
 
 A `fresh_until` stays the same for the same `key`. A card that names a time of day must be drawn anew in `draw`.
+`tests/test_sources.py` asks every source the same questions. Put a new one in its list first.
+
+What a source knows of the house it reads from `boardkeeper/house.py`, never from the network. `boardkeeper/home_assistant.py` fills
+that in. It only asks. Of what gives no answer the house keeps what it knew, but weather no longer than two hours.
+
+## The sources
+
+| Source | What it shows | When |
+|---|---|---|
+| Clock | the month with today in it, the date and the time | when nobody else wants the board |
+| Weather | the sky, now, high and low, wind, humidity | at breakfast and after school |
+| Agenda | the next events of a calendar, as many as fit, and how many more | takes turns |
+| Today | what belongs to the whole day, as a birthday does | once, on the day |
+| Reminder | what starts within half an hour. What starts together is one card | once, over all others |
+| Shelf | saved messages or pictures, the one not seen for the longest time first | takes turns |
 
 ## Look at a day
 
