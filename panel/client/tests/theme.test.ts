@@ -1241,6 +1241,46 @@ test('a failing check on a Christmas card is a plate whose words hold in both mo
   }
 })
 
+test('on the cranberry cards a failing check is a gold plate, told from a warning by its shape and by its color', () => {
+  // Cranberry on a snow-white plate was 10:1 and still looked thin on the wall, beside a warning in louder gold (OP1521).
+  const rules: postcss.Rule[] = []
+  postcss.parse(readFileSync(join(src, 'styles', 'christmas.css'), 'utf8')).walkRules((rule) => void rules.push(rule))
+  // The places of the cranberry cards (glance.css), and only while the link holds: without it nothing says "now" by its color.
+  const [accent] = islandRules
+  assert.match(accent.selector, /:is\(\[data-place='0'\], \[data-keep='lunch'\], \[data-place='11'\]\) > \.group:not\(\.warn\)/)
+  const card = "[data-palette='christmas'] main:not(.lapsed) .place:is([data-place='0'], [data-keep='lunch'], [data-place='11']) > .group:not(.warn)"
+  const read = (end: string, prop: string) => {
+    const found = rules.filter((rule) => rule.selector === card + end)
+    assert.equal(found.length, 1, end)
+    let value = ''
+    found[0].walkDecls(prop, (declaration) => void (value = declaration.value))
+    return value
+  }
+  const mild = ":is([data-state='warning'], [data-state='degraded'])"
+  const plate = read(" .checkers [data-state='critical']", 'background')
+  const words = read(" .checkers [data-state='critical']", 'color')
+  const warning = read(` .checkers ${mild} [role='img']`, 'background')
+  const palette = palettes.get('christmas')
+  assert.ok(palette)
+  const c = islandColor(palette.values, palette.own['island-scheme'] as Scheme)
+  assert.ok(contrast(words, plate) >= 7, `the words are ${contrast(words, plate).toFixed(2)}:1`)
+  assert.ok(contrast(plate, c('surface')) >= 4.5, `the plate is ${contrast(plate, c('surface')).toFixed(2)}:1 on its card`)
+  // The cross is cut out of a dark disc, so the icon is as strong as the words.
+  assert.equal(read(" .checkers [data-state='critical'] [role='img']", 'background'), words)
+  assert.equal(read(" .checkers [data-state='critical'] [role='img']", 'color'), plate)
+  // A warning is only an icon, still clear on the card and in another color than the plate.
+  assert.equal(rules.some((rule) => rule.selector.endsWith(`.checkers ${mild}`)), false, 'a warning has no plate')
+  assert.ok(contrast(warning, c('surface')) >= 3, `a warning is ${contrast(warning, c('surface')).toFixed(2)}:1 on its card`)
+  assert.ok(contrast(warning, c('surface')) < contrast(plate, c('surface')), 'a warning is as loud as a fault')
+  assert.ok(difference(warning, plate) >= 25, `a warning is ${difference(warning, plate).toFixed(1)} from a fault`)
+  // The ring is in the plate's gold. Where a card has both, the fault's ring is the later rule.
+  const rings = [`:not([data-arr]):has(> .checkers ${mild})`, ":not([data-arr]):has(> .checkers [data-state='critical'])"]
+  assert.equal(read(rings[0], 'box-shadow'), `inset 0 0 0 2px ${warning}`)
+  assert.ok(read(rings[1], 'box-shadow').startsWith(`inset 0 0 0 2px var(--surface), inset 0 0 0 6px ${plate}, inset 0 0 0 7px var(--surface), `))
+  const [first, second] = rings.map((end) => rules.findIndex((rule) => rule.selector === card + end))
+  assert.ok(first < second)
+})
+
 test('every word of a card with a lock on its way is in ink, on --moving, in every palette and mode', () => {
   // In the dark mode the page's primary and muted were 2.77 to 4.4:1 on it (a lock's state and name, the count of more, measured).
   const glance = readFileSync(join(src, 'styles', 'glance.css'), 'utf8')

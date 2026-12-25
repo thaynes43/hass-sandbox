@@ -73,7 +73,7 @@
 [data-palette='christmas'] .home .group[data-slot='home.timers'] { background-color: var(--surface); }
 [data-palette='christmas'] .kt .kt-row:not([data-status='ringing']) { background: color-mix(in srgb, var(--high) 60%, transparent); }
 
-/* A fault on the red is a snow-white plate, and its card is ringed in snow. */
+/* A fault is a plate in the color of a fault, and its card is ringed in it. */
 [data-palette='christmas'] .home .group .checkers [data-state='critical'] {
   border-radius: 0.35em;
   background: var(--critical);
@@ -84,6 +84,23 @@
 [data-palette='christmas'] .home .group .checkers [data-state='critical'] [role='img'] { background: var(--surface); color: var(--critical); }
 [data-palette='christmas'] .home .place > .group:has(> .checkers [data-state='critical']):not([data-arr]) {
   box-shadow: inset 0 0 0 3px var(--surface), inset 0 0 0 6px var(--critical);
+}
+
+/* On the cranberry cards the plate and the ring are gold, with dark words: cranberry on snow looked thin on the wall, and
+ * its plate sank into the snow. The words' weight is in checkers.css, because a dress moves no word when it arrives.
+ * A line of cranberry on each side keeps the ring apart from the snow, which lies within it, and from the page around the
+ * card. A warning is an icon and never a plate, in a calmer apricot, so the two differ in shape and in color. Without the
+ * link the plate is snow again, as nothing says "now" by its color then (app.css). */
+[data-palette='christmas'] main:not(.lapsed) .place:is([data-place='0'], [data-keep='lunch'], [data-place='11']) > .group:not(.warn) .checkers [data-state='critical'] {
+  background: #ffc93c;
+  color: #2b1a00;
+  box-shadow: 0.2em 0 0 #ffc93c, -0.2em 0 0 #ffc93c;
+}
+[data-palette='christmas'] main:not(.lapsed) .place:is([data-place='0'], [data-keep='lunch'], [data-place='11']) > .group:not(.warn) .checkers [data-state='critical'] [role='img'] { background: #2b1a00; color: #ffc93c; }
+[data-palette='christmas'] main:not(.lapsed) .place:is([data-place='0'], [data-keep='lunch'], [data-place='11']) > .group:not(.warn) .checkers :is([data-state='warning'], [data-state='degraded']) [role='img'] { background: #f0b27a; }
+[data-palette='christmas'] main:not(.lapsed) .place:is([data-place='0'], [data-keep='lunch'], [data-place='11']) > .group:not(.warn):not([data-arr]):has(> .checkers :is([data-state='warning'], [data-state='degraded'])) { box-shadow: inset 0 0 0 2px #f0b27a; }
+[data-palette='christmas'] main:not(.lapsed) .place:is([data-place='0'], [data-keep='lunch'], [data-place='11']) > .group:not(.warn):not([data-arr]):has(> .checkers [data-state='critical']) {
+  box-shadow: inset 0 0 0 2px var(--surface), inset 0 0 0 6px #ffc93c, inset 0 0 0 7px var(--surface), inset 0 9px var(--snow);
 }
 
 /* Every warning keeps its daylight gold and dark words by night too: a gold plate, never amber-brown or olive on
