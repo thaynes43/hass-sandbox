@@ -83,6 +83,12 @@ def _stops_door(action: ActionSpec, call: ServiceCall | None) -> bool:
     )
 
 
+# A door that HA's present report still shows moving this long after HA took its Stop takes another one. This is only
+# right for an opener with a real Stop. Its controller sends a Stop of its own, and nothing while it sees no motion.
+# Where "stop" is a press of the wall button, a second one would start a door that has stopped by now.
+_STOP_AGAIN_SECONDS = 3.0
+
+
 @dataclass
 class _Queued:
     request_id: str
@@ -103,6 +109,8 @@ class _Queued:
     silent: bool = False  # nobody answered it: neither HA with a failure nor the target
     due: float | None = None  # when it is too old to go out
     overtaken: bool = False  # a door motion that still waited here when that door's Stop was given
+    taken: float | None = None  # when HA took it
+    replaced: bool = False  # a door's Stop that did not end the motion, once another one was given
     number: int = field(default_factory=itertools.count().__next__)
 
     @property
@@ -134,6 +142,10 @@ class _Queued:
     def stops(self, motion: _Queued) -> bool:
         """Whether this is the Stop for that motion: a garage's or a shade's own, never the other's."""
         return (self.door_stop and motion.door_motion) or (self.shade_stop and motion.shade_motion)
+
+    def repeats(self, stop: _Queued, now: float) -> bool:
+        """Whether this is a further Stop of a door that did not heed that one. Intake has seen that it moves."""
+        return self.door_stop and stop.door_stop and stop.taken is not None and now - stop.taken >= _STOP_AGAIN_SECONDS
 
     @property
     def turns(self) -> bool:
@@ -927,13 +939,14 @@ class Session:
         item = _Queued(cmd.request_id, cmd.epoch, self.generation, action, cmd.args, call, self._state(action, call))
         if action.timely and cmd.heard is not None and not item.door_stop:
             item.due = self._read + cmd.heard / 1000 + self.limits.press_age
-        target = item.reserved_target
+        target, now = item.reserved_target, self.gw.clock.now()
         # Only a separately granted Stop can overlap a motion: a garage's, while the
         # door moves, or a shade's. So can the opposite of a garage door's motion. It
         # holds its own reservation until its answer, even if the original command
-        # finishes first or belongs to another display.
+        # finishes first or belongs to another display. A Stop that HA took and the door did not heed
+        # gives way to the next one.
         if target is not None and any(
-            not item.ends(prior)
+            not (item.ends(prior) or item.repeats(prior, now))
             for session in self.gw._sessions for prior in session._reserved_targets.get(target, ())
         ):
             self.deny("volume_pending" if call.volume_level is not None else "target_pending")
@@ -947,6 +960,9 @@ class Session:
             for session in self.gw._sessions:
                 for prior in session._reserved_targets.get(target, ()):
                     prior.overtaken = prior.overtaken or item.stops(prior)
+                    if item.repeats(prior, now):
+                        prior.replaced = True
+                        session.upstream_changed()
             self._reserved_targets.setdefault(target, []).append(item)
             self._spawn(self._carry_out(item))
             return
@@ -1135,6 +1151,7 @@ class Session:
                     item.asked = self.gw.locks.ask(call.entity_id, call.service)
 
             dispatch = await self.gw.upstream.call_service(call, item.generation, sending)
+            item.taken = self.gw.clock.now()
         except PolicyError as exc:
             self.deny(str(exc))
             return await self._answer(item, "rejected")
@@ -1172,6 +1189,8 @@ class Session:
         while not self._closed:
             if item.interrupted:
                 return await self._answer(item, "interrupted")
+            if item.replaced:
+                return await self._answer(item, "error")
             if upstream.generation != dispatch.generation:
                 break  # HA reconnected: nothing on the new connection proves this command
             observed_rule = item.action.confirm_observation

@@ -297,6 +297,72 @@ for (const [initial, direction, moving] of [
   })
 }
 
+test('a door that goes on after its Stop was taken says so and takes another Stop, and only that', t => {
+  const { net, tile, change, commands, session } = panel(t, garage, ['open_door', 'close_door', 'stop_door'])
+  const on = () => tile().row!.buttons.filter(button => button.action?.enabled).map(button => button.op).join()
+  const stop = () => tile().controls.action(tile().entry, 'stop_door')!.invoke()
+  const sent = () => commands().filter(command => command.actionId === key + '.stop_door').length
+  const reads = () => [tile().row!.again, tile().row!.busy?.op, on()]
+  change('opening', 20, key, 'close_door')
+  change('opening', 20, other, 'close_door')
+  assert.deepEqual(reads(), [false, 'open_door', 'close_door,stop_door'])
+  stop()
+  mock.timers.tick(4000)
+  assert.deepEqual(reads(), [false, 'stop_door', ''], 'HA has not taken it yet')
+  net.last.push({ type: 'result', requestId: 'r2', status: 'accepted' })
+  mock.timers.tick(2999)
+  change('opening', 30, key, 'close_door')
+  assert.deepEqual(reads(), [false, 'stop_door', ''])
+  stop()
+  mock.timers.tick(1)
+  assert.deepEqual(reads(), [true, 'open_door', 'stop_door'], 'the way back waits for the Stop, as at the gateway')
+  assert.equal(tile(other).row!.again, false, 'another door')
+  mock.timers.tick(2000)
+  change('opening', 40, key, 'close_door')
+  assert.deepEqual([sent(), ...reads()], [1, true, 'open_door', 'stop_door'], 'nothing goes out by itself')
+  stop()
+  stop()
+  assert.deepEqual([sent(), ...reads()], [2, false, 'stop_door', ''])
+  // What the gateway says of the first one is no word on the second.
+  net.last.push({ type: 'result', requestId: 'r2', status: 'error' })
+  assert.deepEqual([tile().feedback, read(session.state).pendingActions], [{ verb: 'Stop', pending: true, note: '' }, [key + '.stop_door']])
+  net.last.push({ type: 'result', requestId: 'r3', status: 'accepted' })
+  mock.timers.tick(3000)
+  assert.equal(tile().row!.again, true)
+  change('open', 45)
+  assert.deepEqual([tile().row!.again, on()], [false, ''], 'it stands')
+  net.last.push({ type: 'result', requestId: 'r3', status: 'confirmed' })
+  assert.deepEqual([tile().feedback, on()], [undefined, 'close_door'])
+  mock.timers.tick(60_000)
+  assert.equal(sent(), 2)
+})
+
+test('a door or a lock that does not start is not told again', t => {
+  for (const [item, op] of [[garage, 'open_door'], [{ ...garage, state: 'open' }, 'close_door'], [lock, 'unlock']] as const) {
+    const { net, tile, commands } = panel(t, item, [op])
+    const press = () => tile().controls.action(tile().entry, op)!.invoke()
+    press()
+    net.last.push({ type: 'result', requestId: 'r2', status: 'accepted' })
+    mock.timers.tick(3000)
+    press()
+    assert.deepEqual([tile().row!.again, tile().row!.next, commands().length], [false, undefined, 1], op)
+  }
+})
+
+test('a Stop that HA did not take, and one that worked in time, need no second look', t => {
+  for (const [status, state, again] of [['error', 'opening', true], ['rejected', 'opening', false], ['confirmed', 'open', false], ['error', 'open', false]] as const) {
+    const { net, tile, change } = panel(t, garage, ['open_door', 'close_door', 'stop_door'])
+    change('opening', 20)
+    tile().controls.action(tile().entry, 'stop_door')!.invoke()
+    if (status === 'confirmed') net.last.push({ type: 'result', requestId: 'r2', status: 'accepted' })
+    change(state, 21)
+    net.last.push({ type: 'result', requestId: 'r2', status })
+    assert.equal(tile().row!.again, again, `${status}, ${state}`)
+    mock.timers.tick(DEFAULT_TIMINGS.feedbackMs)
+    assert.equal(tile().row!.again, false)
+  }
+})
+
 for (const [state, op, moving, also, back, end] of [
   ['closed', 'open_door', 'opening', 'close_door', 'closing', 'closed'], ['open', 'close_door', 'closing', 'open_door', 'opening', 'open'],
 ] as const) {
