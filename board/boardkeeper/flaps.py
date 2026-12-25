@@ -50,10 +50,9 @@ def words(text: str, frame: str = "") -> Cells:
     text = text.upper().replace("’", "'").replace("“", '"').replace("”", '"').replace("–", "-").replace("—", "-")
     if missing := {sign for sign in text if sign != "\n"} - SIGNS.keys():
         raise ValueError(f"there is no flap for {''.join(sorted(missing))}")
-    lines = _lines(text, columns)
+    lines = wrap(text, columns)
     if len(lines) > rows:
         raise DoesNotFit(text)
-    lines = next(even for width in range(1, columns + 1) if len(even := _lines(text, width, columns)) == len(lines))
     above = edge + (rows - len(lines)) // 2
     grid = [[COLOURS[frame] if frame and (row in (0, ROWS - 1) or column in (0, COLUMNS - 1)) else 0 for column in range(COLUMNS)] for row in range(ROWS)]
     for row, line in enumerate(lines, above):
@@ -62,18 +61,18 @@ def words(text: str, frame: str = "") -> Cells:
     return cells(grid)
 
 
-def _lines(text: str, width: int, most: int | None = None) -> list[str]:
-    """Lines of *width*, broken between words. A single word may be as long as *most*."""
-    lines = []
-    for part in text.split("\n"):
-        line = ""
-        for word in part.split():
-            if len(word) > (most or width):
-                raise DoesNotFit(word)
-            if line and len(line) + 1 + len(word) > width:
-                lines.append(line)
-                line = word
-            else:
-                line = f"{line} {word}".strip()
-        lines.append(line)
-    return lines
+def wrap(text: str, columns: int = COLUMNS) -> list[str]:
+    """As few lines as possible, broken between words, and those of about the same length."""
+    return [line for part in text.split("\n") for line in _even(part.split(), columns)]
+
+
+def _even(words: list[str], columns: int) -> tuple[str, ...]:
+    #: For the words from each place on: how many lines, how uneven they are, and the lines.
+    best: list[tuple[int, int, tuple[str, ...]]] = [(0, 0, ())]
+    for first in reversed(range(len(words))):
+        starts = [(" ".join(words[first:end]), best[end - len(words) - 1]) for end in range(first + 1, len(words) + 1)]
+        fitting = [(1 + count, len(line) ** 2 + uneven, (line, *lines)) for line, (count, uneven, lines) in starts if len(line) <= columns]
+        if not fitting:
+            raise DoesNotFit(words[first])
+        best.insert(0, min(fitting))
+    return best[0][2] or ("",)
