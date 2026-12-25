@@ -1,0 +1,59 @@
+# boardkeeper
+
+A program that decides what hangs on a split-flap board of 6 rows and 22 columns: relevant things at the right time,
+nothing old, and what was interrupted comes back. Kid friendly is a rule here and not a theme.
+
+**State: being built.** It shows nothing on a real board and has no code that could. The AppDaemon controller under
+`appdaemon/apps/vestaboard_apps/` stays the only writer.
+
+## How it thinks
+
+A *source* has cards: the clock, the weather, a riddle. When the board is free, the core asks each source what it has
+for this moment. Nothing automatic is made early and waits in a line, so nothing gets old there. Only what people send can
+wait.
+
+The core (`boardkeeper/core.py`) is a calculation. A state and a moment go in, the next state comes out, with the reason in words. It reads
+no clock and no network. So a whole day is played through in a moment, and "what comes next" is the same calculation run
+forward.
+
+| Level | Example | Reaches the board |
+|---|---|---|
+| Clock | the clock | when nobody else wants it |
+| Turn | quote, picture, joke | when the clock has had ten minutes |
+| Its time | the weather at breakfast | at its time |
+| Person | what somebody sent | at once |
+| Reminder | something starts soon | over all others, five minutes at most |
+
+A higher level interrupts a lower one. The same level waits. What somebody asks to see now beats everything for a minute.
+
+## The rules, each with a test
+
+- What was interrupted comes back with the rest of its time if that is two minutes or more: the most important first,
+  then the latest.
+- It comes back as it is then and not as it was.
+- Time counts only while a card really hangs on an awake board. Drawing it again gives no more time.
+- Each card has an end. After it, it is not shown, wherever it waits.
+- By itself nothing interrupts a card in its first minute. A person may.
+- While the board sleeps nothing is asked, made or used up. What people sent is there in the morning. What was to
+  stay for the day is not.
+- A source rests from the end of its last card. The one that has waited longest comes first.
+- A source that fails stops nobody. A card that cannot be drawn goes, because nobody knows whether it is still true.
+
+## Write a source
+
+A source is one class with `key`, `name` and two methods (`boardkeeper/card.py`):
+
+- `offer(now)` gives the card for this moment, or `None`. It must not wait for anything.
+- `draw(card, now, hung)` gives the flaps as they are now, or `None` when the card is not true any more.
+
+The same `key` of a card is the same thing: it has its time once. A card that names a time of day must be drawn anew in `draw`.
+
+## Work on it
+
+```bash
+cd board
+uv sync --locked
+uv run --locked ruff check . && uv run --locked mypy boardkeeper tests && uv run --locked pytest
+```
+
+This repository is public. No names, no calendar entries and no pictures of a real board belong in here, in tests either.

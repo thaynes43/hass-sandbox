@@ -1,0 +1,71 @@
+"""Days with everything in them, and what must be true at every moment of each."""
+
+from __future__ import annotations
+
+import random
+from datetime import time, timedelta
+
+import pytest
+
+from boardkeeper.card import Level, Setting
+from boardkeeper.core import CALM, REMINDER_MINUTES, WORTH_IT, Why, remove, show, show_next
+from tests.day import TICK, Day, Told, clock, message
+
+
+@pytest.mark.parametrize("seed", range(24))
+def test_a_random_day(seed: int) -> None:
+    dice = random.Random(seed)
+    sources = [clock()] if seed % 4 else []
+    for number in range(dice.randint(1, 6)):
+        level = dice.choice([Level.TURN, Level.TURN, Level.ITS_TIME, Level.REMINDER])
+        start = dice.randint(0, 1000)
+        sources.append(Told(f"s{number}", level, dice.choice([5, 20, 60]), (start, start + dice.randint(5, 600)), dice.choice([None, 30, 90])))
+    settings = {source.key: Setting(rest=timedelta(minutes=dice.choice([0, 30, 120]))) for source in sources}
+    day = Day(sources, settings, sleep=(time(1), time(6, 45)))
+    hung: dict[str, timedelta] = {}
+    gone: set[str] = set()
+    quiet = timedelta(0)
+    while day.minute < 26 * 60:
+        chance = dice.random()
+        if chance < 0.002:
+            day.send(message(f"m{day.minute}", dice.choice([5, 30, None]), dice.choice([1, 24]), day.now), wait=dice.random() < 0.4)
+        elif chance < 0.0025 and day.state.shown and day.state.shown.card.level is not Level.CLOCK:
+            gone.add(day.state.shown.card.key)
+            day.state = remove(day.state, day.state.shown.card.key)
+        elif chance < 0.003:
+            day.state = show(day.state, message("look", at=day.now))
+        elif chance < 0.0035 and day.state.line:
+            day.state = show_next(day.state, day.state.line[-1].card.key)
+        day.took = dice.random() > 0.01
+        before = day.state
+        day.look(day.now + TICK)
+        after, held = day.state, day.state.shown
+        assert not after.faults
+        waiting = [one.card.key for one in (*after.interrupted, *after.line)] + ([held.card.key] if held else [])
+        assert len(waiting) == len(set(waiting)), "the same card twice"
+        if before.shown and before.awake and after.awake and day.took:
+            hung[before.shown.card.key] = hung.get(before.shown.card.key, timedelta(0)) + TICK
+        if not after.awake:
+            assert after.why is Why.ASLEEP and (held is None or held.card.level is Level.PERSON)
+            assert held == before.shown or not before.awake or held is None
+            continue
+        if held is None:
+            assert not sources or sources[0].key != "clock"
+            continue
+        card = held.card
+        assert card.fresh_until > after.at, "it is not true any more"
+        assert card.key not in gone, "it was removed"
+        assert card.level is Level.CLOCK or held.hung == hung.get(card.key, timedelta(0)), "the time is not counted right"
+        assert not held.over or after.why is Why.STAYS, "it had its time"
+        assert after.why is not Why.STAYS or sources[0].key != "clock", "the clock was free"
+        if card.level is Level.REMINDER:
+            assert held.hung <= timedelta(minutes=REMINDER_MINUTES) or after.why is Why.STAYS
+        if before.shown is None or before.shown.card.key != card.key:
+            assert held.left is None or not held.hung or held.left >= WORTH_IT, "it is not worth it"
+            new_turn = card.level is Level.TURN and not held.hung and not held.called and sources[0].key == "clock"
+            assert not new_turn or quiet >= CALM, "the clock had no time"
+            above = before.shown and before.awake and before.shown.rank >= held.rank and before.shown.card.fresh_until > after.at
+            if above and before.shown and before.shown.card.key not in gone:
+                assert after.why is Why.SENT or before.shown.hung + TICK >= timedelta(minutes=before.shown.card.minutes or 10**6)
+        quiet = timedelta(0) if card.level is Level.TURN else quiet
+        quiet += TICK if card.level is Level.CLOCK else timedelta(0)
