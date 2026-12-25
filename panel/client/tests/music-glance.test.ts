@@ -32,7 +32,7 @@ test('the card names the track, artist and speaker, and the rest of it opens the
   assert.match(source, /<span class="track">\{playing\.title \|\| entry\.label\}<\/span>/)
   assert.match(source, /\{#if playing\.title\}<span class="source">\{entry\.label\}<\/span>\{\/if\}/)
   assert.match(source, /<span class="artist" role="status">\{told \|\| said\}<\/span>/)
-  assert.match(source, /onclick=\{\(\) => detail\.set\(\{ title: 'Music', group: 'music', acts \}\)\}/)
+  assert.match(source, /const open = \(\) => detail\.set\(\{ title: 'Music', group: 'music', acts \}\)/)
   assert.doesNotMatch(source, /fetch\(|callService|entity_picture|media_(?:title|artist)|<img|https?:/)
 })
 

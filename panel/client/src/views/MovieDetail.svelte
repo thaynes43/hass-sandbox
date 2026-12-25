@@ -13,7 +13,8 @@
 
   let { entries, now, initial }: { entries: readonly MovieEntry[]; now: number; initial?: MoviePick } = $props()
   const lists: Record<string, globalThis.HTMLDivElement> = {}
-  // Which shelves have been moved from their start, or to their end. An arrow that leads nowhere is not shown.
+  // Which shelves have been moved from their start, or to their end. An arrow that leads nowhere is not shown,
+  // but the one just used stays, pale, until the finger goes elsewhere: gone at once, its next tap would choose a film.
   let moved = $state.raw<Record<string, number>>({})
   function along(id: string, list: globalThis.HTMLElement) {
     const next = list.scrollLeft < 4 ? -1 : list.scrollLeft + list.clientWidth > list.scrollWidth - 4 ? 1 : 0
@@ -245,7 +246,7 @@
                       <span>Dismiss this title?</span>
                       <!-- Keep comes first so a double tap cannot confirm Dismiss. -->
                       <button type="button" data-testid="movie-keep" onclick={() => asking = false}>Keep</button>
-                      <button type="button" class="fail" data-testid="movie-dismiss-yes" disabled={!!pending} onclick={() => write('dismiss', mine.key)}>Dismiss</button>
+                      <button type="button" class="fail" aria-label="Dismiss {mine.title}" data-testid="movie-dismiss-yes" disabled={!!pending} onclick={() => write('dismiss', mine.key)}>Dismiss</button>
                     {:else}
                       {@render actions(mine)}
                     {/if}
@@ -301,8 +302,11 @@
           <div class="railwrap">
             {#if illustrated && (shelf.rows?.length ?? 0) > 2}
               {#each [-1, 1] as direction (direction)}
-                <button type="button" class="arrow" aria-label={(direction < 0 ? 'Previous ' : 'Next ') + shelf.label} disabled={direction === (moved[shelf.id] ?? -1)}
-                  onclick={() => lists[shelf.id].scrollBy({ left: direction * lists[shelf.id].clientWidth })}>
+                <button type="button" class="arrow" aria-label={(direction < 0 ? 'Previous ' : 'Next ') + shelf.label} aria-disabled={direction === (moved[shelf.id] ?? -1)}
+                  onclick={event => {
+                    event.currentTarget.focus({ preventScroll: true }) // Safari gives none to a button that is tapped
+                    lists[shelf.id].scrollBy({ left: direction * lists[shelf.id].clientWidth })
+                  }}>
                   <Icon name={direction < 0 ? 'back' : 'next'} />
                 </button>
               {/each}
@@ -480,7 +484,8 @@
     justify-content: center;
   }
   .arrow + .arrow { left: auto; right: -4px; }
-  .arrow:disabled { visibility: hidden; }
+  .arrow[aria-disabled='true'] { opacity: .4; }
+  .arrow[aria-disabled='true']:not(:focus) { visibility: hidden; }
   @media (min-width: 1501px) {
     .railwrap:not(:has(.tile:nth-child(15))) .arrow { display: none; }
   }

@@ -102,10 +102,10 @@ const forms = {
 
 /** The Board has more than one draft. Only what it shares with the others is looked at here, sheet-return.cjs has the rest. */
 const board = {
-  group: 'board', read: ['read'],
+  group: 'board', read: ['read', 'ideas'],
   answer: () => ({
     board: { rev: hex('a'), source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false },
-    library: { message: 0, art: 0 }, creators: ['Ada', 'Guest'], art: null, grants: ['send', 'library'], autos: [],
+    library: { message: 0, art: 0 }, creators: ['Ada', 'Guest'], ai: { off: 'Synthetic: no AI here.' }, grants: ['send', 'library'], autos: [],
   }),
   key: ({ id }) => id('board-compose').getByRole('button', { name: 'Send to board' }),
   /** How many flaps have a color. */
@@ -610,7 +610,7 @@ async function run() {
     }
     const reloaded = (on = page) => on.url().includes('panelVersion=')
     await id('group-board').tap()
-    await id('board-tabs').getByRole('button', { name: 'Artwork' }).tap()
+    await id('board-tabs').getByRole('button', { name: 'Paint' }).tap()
     await id('board-draw').waitFor()
     assert.equal(await unsaved(walls[0]), 0, 'an empty drawing is no draft')
     await id('board-draw').tap()

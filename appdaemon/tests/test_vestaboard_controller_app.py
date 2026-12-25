@@ -1640,6 +1640,7 @@ class TestBoardWrite:
         app._vb_ip = "192.168.1.50"
         app._vb_api_key = "test-api-key-fake"
 
+        app._queue._displayed = _make_frame()
         mock_client = AsyncMock()
         mock_client.write_frame = AsyncMock(return_value=True)
         mock_client.__aenter__ = AsyncMock(return_value=mock_client)
@@ -1661,6 +1662,7 @@ class TestBoardWrite:
         app._vb_ip = "192.168.1.50"
         app._vb_api_key = "test-api-key-fake"
 
+        app._queue._displayed = _make_frame()
         mock_client = AsyncMock()
         mock_client.write_frame = AsyncMock(side_effect=Exception("Connection refused"))
         mock_client.__aenter__ = AsyncMock(return_value=mock_client)

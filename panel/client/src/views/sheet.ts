@@ -1,5 +1,6 @@
 import { sheetGesture, type SheetPoint } from '../core/sheet-gesture.ts'
 import { cover, coverOpening } from './press-shield.ts'
+import { left } from '../core/opening.ts'
 
 interface Options { close(): void; enabled?: boolean }
 const interactive = 'a,button,input,select,textarea,label,canvas,video,audio,iframe,img,svg,[contenteditable],[role="button"],[role="slider"],[role="switch"],[role="textbox"],[role="application"],[tabindex],[data-sheet-no-drag]'
@@ -162,6 +163,7 @@ export function sheet(node: HTMLElement, initial: Options) {
       // A room is still there until its address has changed. It stays out of sight.
       motion.forEach(part => part?.finish())
       uncover()
+      left()
       options.close()
     }
     setTimeout(end, LEFT_MS)

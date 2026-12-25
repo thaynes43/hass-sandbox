@@ -111,7 +111,7 @@
       <div class="kt-row" class:kt-long={row.value.length > 5} data-timer={slot} data-status={row.status} data-testid="entry-{row.key}">
         {#if row.status === 'ringing' && !$homeHeld}
           {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && acts}
-            {@render button(row, 'stop', own, own?.sending || waits(slot, 'stop') ? 'Stopping…' : note, !!own?.sending)}
+            {@render button(row, 'stop', own, own?.sending || waits(slot, 'stop') ? 'Stopping…' : note, !!own?.sending, `Stop ${row.name}`)}
           {:else}
             <div class="kt-ring">{@render rung(row, '')}</div>
           {/if}

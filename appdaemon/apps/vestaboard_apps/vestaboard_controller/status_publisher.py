@@ -159,6 +159,8 @@ class StatusPublisher:
             "fallback_count": len(queue_state.fallback_stack),
             "all_automations": all_automations,
             "last_write_ok": board_io.last_write_ok,
+            # Whether the displayed frame hangs there: written, trying or asleep. None when the queue shows nothing.
+            "displayed_write": board_io.write_state(displayed.characters) if displayed else None,
             "sleeping": board_io.is_sleeping(),
             "sleep_end": board_io.sleep_end,
             "ai_art_preview": ai_art_preview,

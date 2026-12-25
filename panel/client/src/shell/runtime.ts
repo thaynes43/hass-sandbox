@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { GLANCE_MS, HOLD_MS, populatedShelves } from '../core/movie-view.ts'
 import { EVERYDAY_LAYOUT, loadOrder, type StorageLike } from '../core/layout.ts'
-import { ending, quiet } from '../core/opening.ts'
+import { quiet } from '../core/opening.ts'
 import { hrefFor, resolveRoute, type Route } from '../core/router.ts'
 import { HomePanelSession, ReadOnlyPanelSession, type ReadOnlySessionState, type SessionState } from '../core/session.ts'
 import { bannerText } from '../core/status.ts'
@@ -299,7 +299,6 @@ function arranging(act: (how: typeof import('./arrange.ts')) => void): void {
 
 export function toggleArrange(): void {
   detail.set(null)
-  ending() // Reset comes up right under the finger, and with Done Theme comes back there
   // Done works at once, also while the file is on its way. A tap that still waits for it then moves nothing.
   if (arrange.get().on) return arrange.set(STILL)
   arrange.set({ ...STILL, on: true })

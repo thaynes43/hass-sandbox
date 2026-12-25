@@ -1,9 +1,11 @@
 <script module lang="ts">
-  /** What this display may open, in the order a frame is made, kept and scheduled. `cut` starts a new group. */
+  /** What this display may open. The first three are for everybody, children too, and have a drawing. */
   export const boardTabs = (can: (grant: string) => boolean) => ([
-    ['', 'Now', true], ['message', 'Message', can('send'), 'cut'], ['art', 'Artwork', can('send')],
-    ['ai', 'AI', can('art') || can('message')], ['library', 'Library', can('library'), 'cut'], ['schedule', 'Automations', can('schedule')],
-  ] as [string, string, boolean, string?][]).filter(row => row[2])
+    ['pic', 'Pictures', can('send'), 'photos'],
+    ['message', 'Words', can('send'), 'words', 'M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM7 9h10M7 13h6'],
+    ['art', 'Paint', can('send'), 'palette'],
+    ['library', 'Library', can('library')], ['schedule', 'Automations', can('schedule')], ['', 'Queue', true],
+  ] as [string, string, boolean, string?, string?][]).filter(row => row[2])
 </script>
 
 <script lang="ts">
@@ -12,6 +14,7 @@
   import { boardDetail, boardTime } from '../core/board-detail.ts'
   import { cardRequest, link } from '../core/card-actions.ts'
   import { sheetKeys, within } from '../core/first-read.ts'
+  import Icon from '../shell/Icon.svelte'
   import BoardFrame from './BoardFrame.svelte'
   import FirstRead from './FirstRead.svelte'
 
@@ -39,8 +42,10 @@
   let tab = $state.raw('')
   const tabs = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && ask && first ? boardTabs(first.can) : [])
   async function read() {
+    const opens = !first
     first = readBoard(await within($keys, lasting({ op: 'read' })))
     fresh = true
+    if (opens && !tab && first.can('send')) choose('pic')
   }
   function choose(next: string) {
     tab = next
@@ -49,14 +54,17 @@
 </script>
 
 <div class="board">
-{#if import.meta.env.VITE_PANEL_CONTROLS === '1' && tabs.length}
-  <div class="choices">
-    <div class="choices grow" role="group" aria-label="Board" data-testid="board-tabs">
-      {#each tabs as [id, label, , cut] (id)}
-        <button type="button" class="chip {cut}" aria-pressed={tab === id} onclick={() => choose(id)}>{label}</button>
-      {/each}
-    </div>
-    {#if tab}
+{#if import.meta.env.VITE_PANEL_CONTROLS === '1' && ask && first !== null}
+  <!-- It has its place from the start, so nothing moves when the tabs come. -->
+  <div class="choices tabs">
+    {#if tabs.length}
+      <div class="choices grow" role="group" aria-label="Board" data-testid="board-tabs">
+        {#each tabs as [id, label, , icon, path] (id)}
+          <button type="button" class="chip {icon ? 'big' : 'calm'}" aria-pressed={tab === id} onclick={() => choose(id)}>{#if icon}<Icon name={icon} {path} />{/if}{label}</button>
+        {/each}
+      </div>
+    {/if}
+    {#if tab && tab !== 'pic' && tab !== 'message'}
       <button type="button" class="live" data-testid="board-live" onclick={() => choose('')}>
         <span class="grow"><span>{offline ? 'Last reported' : report.sleep || 'On the board now'}</span><span>{report.source ?? 'Unavailable'}</span></span>
         {#if frame}<BoardFrame {frame} />{/if}
@@ -71,7 +79,7 @@
   {/if}
 {/if}
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && ask && first && Studio}
-  <Studio ask={lasting} {first} {tab} {offline} paused={!fresh} {now} source={report.source} go={choose} />
+  <Studio ask={lasting} {first} {tab} {offline} paused={!fresh} {now} source={report.source} shown={frame} blank={note} go={choose} />
 {/if}
 {#if !(tab && Studio && tabs.length)}
 <div class="board-panel" data-testid="board-detail">
@@ -114,7 +122,7 @@
 
 <style>
   /* Shared with the editors, which only ever show in here: compact text, 48px touch targets, one look for each control. */
-  .board, .board-panel { flex: 1; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+  .board { flex: 1; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
   .board :global(.card) { padding: 14px; gap: 10px; }
   .board :global(h2) { font: 600 17px/22px var(--font); }
   .board :global(p), .board :global(label), .live { font: 400 16px/20px var(--font); }
@@ -126,15 +134,24 @@
   /* A chosen one is ringed as well; an open fold or settings row is not a choice and keeps the tint alone. */
   .board :global([aria-pressed='true']), .board :global([aria-checked='true']) { box-shadow: inset 0 0 0 2px var(--primary); }
   .board :global(:disabled) { opacity: 0.55; }
+  /* What cannot be sent has no color that calls for a finger. */
+  .board :global(.primary:disabled) { background: var(--muted); }
   .board :global(:is(.warn, .tint, .fail):not(.chip)) { padding: 6px 12px; border-radius: var(--control); }
-  .cut { margin-left: 14px; }
+  .tabs { min-height: 56px; }
+  .board .big { min-height: 56px; padding: 0 22px 0 16px; font-size: 19px; }
+  /* Not at the right edge: the small board that comes there would push them from under the finger. */
+  .board .big + .calm { margin-left: 14px; }
+  .board :global(.calm:where(:not([aria-pressed='true'], [aria-expanded='true']))) { background: none; }
   .live { display: flex; align-items: center; gap: 10px; width: 290px; min-height: 52px; text-align: right; }
   .live > .grow { display: grid; }
   .live :global(.vb) { width: 118px; }
-  .board-panel { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1.7fr) minmax(320px, 1fr); gap: var(--gap); }
-  /* The board in its own frame, as large as the space allows in either direction. */
-  .hung { flex: 1; min-height: 0; display: grid; place-items: center; container-type: size; }
-  .hung > :global(.vb) { width: min(100%, 100cqh * 2.06); padding: 2.4%; border-radius: var(--inner, 10px); background: #101112; }
+  /* The same two columns for the queue and the editors, so the board stays where it is when they come. */
+  .board > :global(:is(.board-panel, .studio):where(:not([hidden]))) { flex: 1; display: grid; grid-template: minmax(0, 1fr) / minmax(0, var(--half, 1.3fr)) minmax(340px, 1fr); gap: 8px var(--gap); min-height: 0; }
+  /* A board in its own dark frame in every theme. The large one is as large as the space allows in either direction,
+   * and a point on it still maps to its cell by proportion. */
+  .board :global(:is([role='img'], .hung > *)) { border-radius: 4px; background: #101112; box-shadow: 0 0 0 var(--frame, 4px) #101112; }
+  .board :global(.hung) { --frame: 10px; flex: 1; min-height: 0; display: grid; place-items: center; container-type: size; }
+  .board :global(.hung > *) { width: min(100% - 26px, 100cqh * 2.1346 - 56px); }
   /* A heading that folds its list, not a call to action. */
   .queue { display: flex; align-items: center; min-height: 48px; margin: -8px 0; font: 600 17px/22px var(--font); }
   .board button.queue { background: none; color: inherit; }
@@ -144,7 +161,14 @@
   .slot { padding: 6px 0; }
   .scroll { flex: 1; min-height: 0; }
   .scroll h2 { margin: 6px 0; color: var(--primary); }
+  @media (min-height: 900px) {
+    .board { --half: 1fr; }
+    .tabs { min-height: 80px; }
+    .board .big { min-height: 80px; padding: 0 34px 0 26px; font-size: 27px; }
+    .big :global(svg) { width: 38px; height: 38px; }
+  }
   @media (max-width: 860px) {
-    .board-panel { grid-template: 420px 380px / 1fr; overflow-y: auto; }
+    .board > .board-panel { grid-template: 420px 380px / 1fr; overflow-y: auto; }
+    .board > :global(.studio) { grid-template: auto / 1fr; overflow-y: auto; }
   }
 </style>

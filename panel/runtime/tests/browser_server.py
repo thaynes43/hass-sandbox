@@ -13,6 +13,7 @@ import socket
 import subprocess
 import tempfile
 import time
+from copy import deepcopy
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -31,6 +32,7 @@ from panel.runtime.tests.week_fixture import (
     PHOTO_FRAME,
     ZONE,
     calendar_events,
+    countdown_titles,
     forecast_event,
     install_week,
     lunch_schools,
@@ -747,6 +749,11 @@ async def main() -> None:
                             record["s"] = "NOW"
                             record["a"]["active_countdown"] = record["a"]["countdowns"][2]
                             change = {"s": "NOW", "a": {"active_countdown": record["a"]["active_countdown"]}}
+                        elif cmd == "week" and args[0] == "countdowns":
+                            key = "sensor.test_countdown"
+                            update = countdown_titles()
+                            records[key]["a"] = update
+                            change = {"a": update}
                         elif cmd == "week" and args[0] == "lunch_long":
                             key = "sensor.test_menu"
                             update = {"schools": lunch_schools(datetime.now(ZONE).date(), long=True)}
@@ -759,15 +766,24 @@ async def main() -> None:
                             records[key]["a"] = update
                             change = {"a": update}
                             reply["scheduleDates"] = list(update["days"])
-                        elif cmd == "week" and args[0] == "repair_due":
+                        elif cmd == "week" and args[0] in ("repair_due", "repair_off"):
+                            # The printer, or the checkers that are named. One that is not there yet is a second printer.
                             assert week
                             key = "sensor.health_check_status"
-                            printer = records[key]["a"]["checkers"]["printer"]
+                            checkers = records[key]["a"]["checkers"]
                             due = datetime.now(ZONE) + timedelta(seconds=130)
-                            printer["repair_state"].update({
-                                "status": "pending", "auto_repair_deadline": due.strftime("%Y-%m-%dT%H:%M:%S"),
-                            })
-                            change = {"a": {"checkers": records[key]["a"]["checkers"]}}
+                            update = {"status": "pending", "auto_repair_deadline": due.strftime("%Y-%m-%dT%H:%M:%S")}
+                            if args[0] == "repair_off":
+                                update = {"status": "idle", "auto_repair_deadline": None}
+                            for name in args[1:] or ["printer"]:
+                                checkers.setdefault(name, deepcopy(checkers["printer"]))["repair_state"].update(update)
+                            change = {"a": {"checkers": checkers}}
+                        elif cmd == "week" and args[0] in ("ring", "silence", "unnamed") and args[1:]:
+                            # One of the three timers. Without a slot it is the third (below).
+                            key = f"input_boolean.kitchen_timer_{args[1]}_ringing"
+                            value = "on" if args[0] == "ring" else "off"
+                            if args[0] == "unnamed":
+                                key, value = f"input_text.kitchen_timer_{args[1]}_name", ""
                         elif cmd == "week" and args[0] in ("catalog_empty", "catalog_removed"):
                             key = "sensor.media_dashboard_status"
                             if args[0] == "catalog_empty":

@@ -31,7 +31,7 @@ const answers = {
   calendar: () => calendarPage({ start: '2028-01-30', end: '2028-03-05', calendars: [{ source: 'family', label: 'Family', available: true, events: [] }] }),
   board: () => ({
     board: { rev: hex('a'), source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false },
-    library: { message: 0, art: 0 }, creators: ['Ada', 'Guest'], art: null, grants: ['send', 'library'], autos: [],
+    library: { message: 0, art: 0 }, creators: ['Ada', 'Guest'], ai: { off: 'Synthetic: no AI here.' }, grants: ['send', 'library'], autos: [],
   }),
   lunch: () => ({ revision: hex('b', 32), months: [{ title: 'North', month, previous: true, next: false }] }),
   countdown: () => ({ revision: hex('c'), seconds: 30, canAdd: true, rows: [] }),
@@ -59,9 +59,13 @@ function watch() {
     const { width, height } = element.getBoundingClientRect()
     return width > 0 && height > 0 && element.checkVisibility({ opacityProperty: true, visibilityProperty: true })
   }
-  const record = { frames: [], tapped: Infinity }
+  const record = { frames: [], tapped: Infinity, asked: 0 }
   window.record = record
-  window.addEventListener('click', event => { record.tapped = event.timeStamp }, true)
+  window.addEventListener('click', event => {
+    record.tapped = event.timeStamp
+    // What the last tap waits for goes on counting (core/opening.ts), as with a sheet that closes before its pictures came.
+    if (!document.querySelector('.wait')) record.asked = event.timeStamp
+  }, true)
   requestAnimationFrame(function look() {
     const at = performance.now()
     const words = []
@@ -148,11 +152,13 @@ async function run() {
   }
   /** Looks at every frame since the tap. `words`: what had to be said in time. A word that stood there before the tap may leave with its view. */
   async function judge({ page, size }, name, words) {
-    const all = await page.evaluate(() => record.frames.map(frame => ({ ...frame, at: Math.round(frame.at - record.tapped) })))
+    const { all, before } = await page.evaluate(() => ({
+      all: record.frames.map(frame => ({ ...frame, at: Math.round(frame.at - record.tapped) })), before: Math.round(record.tapped - record.asked),
+    }))
     const tapped = all.findIndex(({ at }) => at >= 0)
     const stood = all[tapped - 1]?.words.length ? all.findIndex(({ at, words: said }) => at >= 0 && !said.length) : tapped
     const frames = all.slice(stood < 0 ? all.length : stood)
-    const early = frames.find(({ at, words: said }) => at < WORDS_MS && said.length)
+    const early = frames.find(({ at, words: said }) => at + before < WORDS_MS && said.length)
     const first = frames.find(({ words: said }) => said.length)
     // The calendar has a head of its own, which stands there with its first answer.
     const heads = frames.map(({ head }) => head).filter(({ length }) => length === 2)

@@ -8,7 +8,7 @@
 
   let { read, now, locked, run }: {
     read: BoardRead; now: number; locked: boolean
-    run: (what: string, body: Model, seen: (read: BoardRead) => boolean | Promise<boolean>, done: string) => Promise<boolean>
+    run: (what: string, body: Model, seen: (read: BoardRead) => boolean | Promise<boolean>, done: string) => Promise<boolean | undefined>
   } = $props()
   // The one automation whose settings are open, as it was when they were opened. A change made
   // elsewhere since then is refused by the gateway and reported here.
@@ -33,7 +33,9 @@
   }
   async function save(auto: BoardAuto) {
     const set = changes
-    if (await run('Saving…', { op: 'settings', auto: auto.auto, rev: auto.rev, set }, isSet(auto.auto, set), auto.name + ' settings saved.')) open(undefined)
+    if (await run('Saving…', { op: 'settings', auto: auto.auto, rev: auto.rev, set }, isSet(auto.auto, set), auto.name + ' settings saved.'))
+      // They stay open. The next automation's keys would come up under the finger.
+      open(read.autos.find(row => row.auto === auto.auto))
   }
   const toggle = (auto: BoardAuto) => void run(auto.on ? 'Turning off…' : 'Turning on…', { op: 'toggle', auto: auto.auto, rev: auto.rev, on: !auto.on },
     isSet(auto.auto, {}, !auto.on), auto.name + (auto.on ? ' is off.' : ' is on.'))

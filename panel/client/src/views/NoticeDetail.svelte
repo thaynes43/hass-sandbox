@@ -5,7 +5,6 @@
   import NoticeActions from './NoticeActions.svelte'
   import { link } from '../core/card-actions.ts'
   import { sheetKeys } from '../core/first-read.ts'
-  import { ending } from '../core/opening.ts'
   import { holdPin, keyStep, noticeScale, noticeSheet, pinAt, priorityText, stepPin, type KeyPress, type NoticeSheet, type Pin } from '../core/notice-detail.ts'
   import { lifetimeText, noticePictures, noticeSlides } from '../core/notice-view.ts'
   import { attributeRows } from '../core/attribute-rows.ts'
@@ -46,12 +45,6 @@
     if (!pin) delete next[key]
     pins = next
     current = key
-  }
-
-  /** Hold here and Back to live stand in the same place, so a quick second tap would undo the first. */
-  function follow(key: string, pin: Pin | null): void {
-    ending()
-    place(key, pin)
   }
 
   // A step past either end goes round, as on the deployed card. Turning never pauses the publisher.
@@ -118,9 +111,9 @@
             {/if}
             {#if count > 1}
               {#if sheet.live}
-                <button type="button" class="chip" data-testid="notice-hold" onclick={() => follow(entry.key, holdPin(sheet))}>Hold here</button>
+                <button type="button" class="chip" data-testid="notice-hold" onclick={() => place(entry.key, holdPin(sheet))}>Hold here</button>
               {:else}
-                <button type="button" class="chip primary" data-testid="notice-live" onclick={() => follow(entry.key, null)}>
+                <button type="button" class="chip primary" data-testid="notice-live" onclick={() => place(entry.key, null)}>
                   <Icon name="undo" />Back to live
                 </button>
               {/if}

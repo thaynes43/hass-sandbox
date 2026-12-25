@@ -402,21 +402,44 @@ shortcuts sit below all four columns.
 | 3 | Board, Calendar, Movies |
 | 4 | Photos, then Health with the AppDaemon checks at bottom right |
 
-Tap Board for the Vestaboard controller preview, source, remaining time
-and sleep schedule. Queue status switches between the next items and the
-full reported sequence. Fallback frames resume before pending frames.
-Upcoming automations appear in time order. Hold Board or choose More info
-for the underlying readings. The preview shows what the controller selected.
-The physical display can differ while it sleeps or after a failed write.
-Authorized displays show tabs for Message, Artwork, AI, Library and Automations
-when the controller grants those actions. Open a copy from Library to edit a
-draft, or Edit to change the item itself. Library can be sorted and filtered by creator
-and rating, and moves an item between Messages and Artwork. Sending the draft or
-saving it is a separate step. Message, Artwork and AI each keep a name, creator and
-rating of their own to save with, and a save that ends closes only its own form. The small
-board preview leads back to Now. Artwork supports single taps and strokes.
+Tap Board to put something on the Vestaboard. A display that may send opens on Pictures, one that may
+not shows Queue: the controller's preview, source, remaining time and sleep schedule. Queue status
+switches between the next items and the full reported sequence. Fallback frames resume before pending
+frames. Upcoming automations appear in time order. Hold Board or choose More info for the underlying
+readings. The preview shows what the controller selected. The physical display can differ while it sleeps
+or after a failed write.
 
-Live value, in Message, puts a reading of the house in the text. Choose the card or
+Three large keys are for everybody, small children too. **Pictures** has ready drawings, those of the
+season first, and a line for what AI should draw. **Words** has ready messages with a small drawing each,
+ideas for AI, and a line for one's own words. **Paint** has seven large colors; the letters and the black
+flap, which nobody can see on this board, are one tap away. The board stands on the left and shows what is
+there now, or what was chosen, in a dashed line with the words "Not on the board yet". Send to board
+is always in the same place. Its time is on the key beside it and opens there.
+
+AI draws or writes for an idea, such as `Random film quote`, and only shows it. A person sends it. While it
+works a few colors run over the board, everything else goes on working, and on another tab or after the
+popup was closed a key leads back to it. Another one asks again: the last one stays on show until the next
+is there, which is at once when AI has one left over and otherwise takes about ten seconds. Until then it cannot
+be sent, a second tap asks for nothing more, and Stop or a failure leaves it as it was. Save idea makes a tile of the idea, and
+Also by itself lets the automation use it too: that is off at first, and the line beside it says when the next one
+comes. A failure gives its reason and never a stand-in, for ten seconds. Then the preview shows the board again,
+unless somebody has begun something else. What changes by itself never brings another key under a finger: the row
+below the preview keeps its places and widths, Try again stays until somebody does something, and the key that says
+Stop, Try again or Another one is closed for the first second after it has changed. For the same reason a new idea is
+the last tile until the popup is opened again, and the settings of an automation stay open after they were saved. When today's requests of one kind are used up, its keys are closed and
+"AI is done for today" stands where an idea would be typed. The next reading after midnight opens them, which comes
+with the next tab at the latest. Another one stays open, because it often has a finished one that costs nothing.
+An AppDaemon before 1.33.0 has no such desk. Then one sentence says so and the rest works.
+
+Library, Automations and Queue stand back behind them and appear when the controller grants them. Open a
+copy from Library to edit a draft, or Edit to change the item itself. Library can be sorted and filtered by creator
+and rating, and moves an item between Messages and Artwork. Sending the draft or
+saving it is a separate step. Save changes goes over the item only while its own text or drawing is
+open: what AI or a ready key brings is a new entry, and Undo has the item again. Pictures, Words and Paint each keep a name, creator and
+rating of their own to save with, and a save that ends closes only its own form. The small
+board preview leads back to Queue. Paint supports single taps and strokes.
+
+Live value, in Words, puts a reading of the house in the text. Choose the card or
 room, then the reading; each shows its value now. The text holds its name, such as
 `Shed [Shed temperature]`, and the preview shows the line as it will hang. The board
 gets new values every 1 to 60 minutes, 5 at first. With no minutes they are filled in
@@ -529,6 +552,16 @@ address changes, before the sheet is gone. The shade behind a sheet follows it. 
 behind a sheet. For its first 350 ms a sheet or room takes no press, so the
 second tap of a double tap neither closes it nor moves a control in it. Reduced motion skips the slide. CCTV keeps its full-screen wall.
 The gateway serves one view at a time.
+
+**A quick second tap** counts only where the same key still lies under the finger. For 350 ms after a tap, and 40 px
+around it, a press on another key does nothing, and nor does one on the same key once it has another name ("Turn on"
+became "Turn off"). The time starts again when a sheet that the tap has closed is gone. A key's name is its `aria-label`,
+or its text without the numbers, so "+1 min", a step or "Next track" count however fast they are tapped.
+A key drawn anew with the same name counts as the same key. So a key whose row goes with the tap needs the name of
+that row in its `aria-label` ("Cancel Printer"), or the next row's key takes the second tap.
+A key that folds something, or asks its own question, and keeps its name calls `ending()`. The rows of a
+door or a lock (`entry-…` in `EntryControls.svelte`) have an order of their own, and the rule leaves them alone.
+All of it is in `core/opening.ts`.
 
 **Back to Home.** Home stays drawn behind a room with the readings it had when
 the room opened. Nothing updates them there, because the gateway releases what
