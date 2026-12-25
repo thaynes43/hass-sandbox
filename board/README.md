@@ -43,7 +43,7 @@ a reminder gets past it.
   not its turn.
 - A source that fails stops nobody. A card that cannot be drawn goes, because nobody knows whether it is still true, and
   comes back when it can.
-- A source that is gone or switched off takes its cards along.
+- A source that is gone or switched off takes its cards along. One can still look at a card of a source that is switched off.
 - The same key is the same thing. It has its time once, and a double tap sends once.
 
 ## Write a source
