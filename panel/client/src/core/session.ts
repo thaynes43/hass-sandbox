@@ -414,6 +414,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
     this.#open = false
     this.#given.clear()
     this.#left.clear()
+    this.#finishes = false // The next gateway can be an older one.
     const socket = this.#socket
     this.#socket = null
     closeQuietly(socket)

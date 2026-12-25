@@ -231,6 +231,14 @@ test('the epoch of a view that was left is kept for ten seconds, and not beyond 
   mock.timers.tick(1000)
   cut.net.last.open()
   assert.deepEqual(cut.asked(), [{ ...kitchen, requestId: 'r4' }], 'the next link knows of no command')
+  const home = giving()
+  home.give()
+  home.net.last.handlers.onClose()
+  mock.timers.tick(1000)
+  home.net.last.open()
+  home.net.last.push({ ...snapshot('r2', 'home', 1), given: true })
+  home.session.setView('rooms/kitchen')
+  assert.deepEqual(home.asked(), [{ ...kitchen, requestId: 'r3' }], 'nor when it opens on Home')
 })
 
 test('a gateway from before this is not told of any command, and none is taken for kept', () => {
@@ -250,6 +258,15 @@ test('a gateway from before this is not told of any command, and none is taken f
   give()
   session.setView('rooms/kitchen')
   assert.deepEqual([asked(), session.keeps(1)], [[{ ...kitchen, requestId: 'r3' }], false])
+
+  // Not even for the room that was opened before the new link was there.
+  const away = giving()
+  away.net.last.handlers.onClose()
+  away.give()
+  away.session.setView('rooms/kitchen')
+  mock.timers.tick(1000)
+  away.net.last.open()
+  assert.deepEqual(away.asked(), [{ ...kitchen, requestId: 'r3' }])
 })
 
 test('what a device command came to after its view was left counts as no lost frame', () => {
