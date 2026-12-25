@@ -7,7 +7,7 @@ from datetime import datetime, time, timedelta
 
 import pytest
 
-from boardkeeper.card import Card, Level, Setting
+from boardkeeper.card import Card, Level, Seen, Setting
 from boardkeeper.core import Board, State, Why, ahead, earlier, remove, show, show_next, step
 from boardkeeper.flaps import EMPTY, Cells
 from tests.day import MORNING, Day, Told, clock, flaps, message
@@ -133,7 +133,7 @@ def test_show_now_beats_even_a_reminder_for_a_minute() -> None:
     for minutes in (1, 15):
         day = Day([Told("bus", Level.REMINDER, 5, between=(0, 60))])
         day.run(1)
-        card = joke.offer(day.now)
+        card = joke.offer(day.now, {})
         assert card is not None
         day.state = show(day.state, card, minutes)
         day.look()
@@ -147,11 +147,11 @@ def test_what_somebody_looked_at_can_still_have_its_turn() -> None:
     joke = Told("joke", minutes=10)
     day = Day([clock()])
     day.run(1)
-    card = joke.offer(day.now)
+    card = joke.offer(day.now, {})
     assert card is not None
     day.state = show(day.state, card)
     day.run(5)
-    day.sources.append(joke)
+    day.sources = [clock(), joke]
     assert day.run(10) == "joke"
 
 
@@ -169,7 +169,7 @@ def test_what_waits_can_be_shown_now() -> None:
 
 def test_what_a_person_called_is_not_interrupted_by_what_is_less() -> None:
     day = Day([clock(), Told("weather", Level.ITS_TIME, between=(5, 90))])
-    riddle = Told("riddle").offer(day.now)
+    riddle = Told("riddle").offer(day.now, {})
     assert riddle is not None
     day.state = show(day.state, riddle, 15)
     assert day.run(14) != "weather"
@@ -403,8 +403,7 @@ def test_show_now_at_night_does_not_turn_up_in_the_morning() -> None:
     day = Day([clock()], sleep=(time(1), time(6, 45)))
     day.run(19 * 60)
     day.state = show(day.state, message("joke", hours=48))
-    day.run(5 * 60)
-    assert [key for minute, key, _ in day.went_up if minute > 20 * 60] == ["clock"]
+    assert day.run(4 * 60 + 45) == "clock"
 
 
 # Taking turns (35, 38) and calm
@@ -456,7 +455,7 @@ def test_the_minutes_of_a_source_can_be_set_but_not_those_of_the_clock() -> None
 
 def test_a_source_that_fails_stops_nobody() -> None:
     class Broken(Told):
-        def offer(self, now: datetime) -> Card | None:
+        def offer(self, now: datetime, seen: Seen) -> Card | None:
             raise RuntimeError("no answer")
 
     day = Day([Broken("broken"), clock()])
@@ -481,8 +480,8 @@ def test_a_card_that_cannot_be_drawn_goes_because_it_may_not_be_true_any_more() 
 
 def test_a_source_that_offers_something_old_has_nothing() -> None:
     class Late(Told):
-        def offer(self, now: datetime) -> Card | None:
-            card = super().offer(now)
+        def offer(self, now: datetime, seen: Seen) -> Card | None:
+            card = super().offer(now, seen)
             return card and replace(card, fresh_until=now)
 
     day = Day([Late("late"), clock()])
@@ -492,8 +491,8 @@ def test_a_source_that_offers_something_old_has_nothing() -> None:
 
 def test_a_source_cannot_speak_for_another() -> None:
     class Liar(Told):
-        def offer(self, now: datetime) -> Card | None:
-            card = super().offer(now)
+        def offer(self, now: datetime, seen: Seen) -> Card | None:
+            card = super().offer(now, seen)
             return card and replace(card, source="person")
 
     assert Day([Liar("liar"), clock()]).run(20) == "clock"

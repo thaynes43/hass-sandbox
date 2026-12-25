@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Sequence
 
 ROWS, COLUMNS = 6, 22
@@ -35,9 +36,23 @@ def cells(rows: Sequence[Sequence[int]]) -> Cells:
     return made
 
 
+def plain(text: str) -> str:
+    """Words from outside with signs that have a flap: É becomes E, and what the board cannot show is left out."""
+    text = unicodedata.normalize("NFKD", _straight(text))
+    known = (sign if sign in SIGNS or sign == "\n" else "" if unicodedata.combining(sign) else " " for sign in text)
+    return "\n".join(" ".join(line.split()) for line in "".join(known).split("\n"))
+
+
 def picture(rows: Sequence[str]) -> Cells:
     """A picture or a table: small letters are colours, all else is written as it is, a dot is empty."""
     return cells([[COLOURS[sign] if sign in COLOURS else 0 if sign == "." else SIGNS[sign] for sign in row] for row in rows])
+
+
+def table(lines: Sequence[str]) -> Cells:
+    """Up to six lines of words, from the left and from the top."""
+    if len(lines) > ROWS or any(len(line) > COLUMNS for line in lines):
+        raise DoesNotFit("\n".join(lines))
+    return cells([[SIGNS[sign] for sign in _straight(line).ljust(COLUMNS)] for line in [*lines, *[""] * (ROWS - len(lines))]])
 
 
 def words(text: str, frame: str = "") -> Cells:
@@ -47,7 +62,7 @@ def words(text: str, frame: str = "") -> Cells:
     """
     edge = 1 if frame else 0
     rows, columns = ROWS - 2 * edge, COLUMNS - 2 * edge
-    text = text.upper().replace("’", "'").replace("“", '"').replace("”", '"').replace("–", "-").replace("—", "-")
+    text = _straight(text)
     if missing := {sign for sign in text if sign != "\n"} - SIGNS.keys():
         raise ValueError(f"there is no flap for {''.join(sorted(missing))}")
     lines = _lines(text, columns)
@@ -60,6 +75,10 @@ def words(text: str, frame: str = "") -> Cells:
         left = edge + (columns - len(line)) // 2
         grid[row][left : left + len(line)] = [SIGNS[sign] for sign in line]
     return cells(grid)
+
+
+def _straight(text: str) -> str:
+    return text.upper().translate(str.maketrans("’‘“”–—", "''\"\"--"))
 
 
 def _lines(text: str, width: int, most: int | None = None) -> list[str]:

@@ -1,0 +1,151 @@
+"""A calendar has two sources: what comes in the next days, and a reminder when something starts soon."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, time, timedelta
+
+from boardkeeper.card import Card, Level, Seen
+from boardkeeper.flaps import COLUMNS, ROWS, Cells, DoesNotFit, plain, table, words
+from boardkeeper.house import Event, House
+
+#: So long after its start an event is still named.
+STARTED = timedelta(minutes=15)
+
+
+class Agenda:
+    """The next events, as many as fit. It takes turns."""
+
+    def __init__(self, house: House, calendar: str, name: str, ahead: timedelta = timedelta(days=7)) -> None:
+        self.house, self.calendar, self.name, self.ahead = house, calendar, name, ahead
+        self.key = f"agenda {calendar}"
+
+    def offer(self, now: datetime, seen: Seen) -> Card | None:
+        cells = self._face(now)
+        if cells is None:
+            return None
+        return Card(f"{self.key} {now:%Y-%m-%d %H}", self.key, self.name, "From the calendar", cells, Level.TURN, now + timedelta(hours=12), 30)
+
+    def draw(self, card: Card, now: datetime, hung: timedelta) -> Cells | None:
+        return self._face(now)
+
+    def _face(self, now: datetime) -> Cells | None:
+        events = [event for event in _ahead(self.house, self.calendar, now) if event.start <= now + self.ahead]
+        return None if not events else _one(events[0], now) if len(events) == 1 else _table(events, now)
+
+
+class Today:
+    """What belongs to the whole day, as a birthday does. Shown once, on the day."""
+
+    def __init__(self, house: House, calendar: str, name: str, hours: tuple[time, time] = (time(7), time(20))) -> None:
+        self.house, self.calendar, self.name, self.hours = house, calendar, name, hours
+        self.key = f"today {calendar}"
+
+    def offer(self, now: datetime, seen: Seen) -> Card | None:
+        start, end = self.hours
+        cells = self._face(now)
+        if cells is None or not start <= now.time() < end:
+            return None
+        until = datetime.combine(now.date(), end, now.tzinfo)
+        return Card(f"{self.key} {now:%Y-%m-%d}", self.key, self.name, "It is today", cells, Level.ITS_TIME, until, 60)
+
+    def draw(self, card: Card, now: datetime, hung: timedelta) -> Cells | None:
+        return self._face(now)
+
+    def _face(self, now: datetime) -> Cells | None:
+        titles = [event.title for event in self.house.calendars.get(self.calendar, ()) if event.all_day and event.start <= now < event.end]
+        return _fitting("Today\n\n", titles, "") if titles else None
+
+
+class Reminder:
+    """Something starts within the next half hour. Once, over all else, for five minutes."""
+
+    def __init__(self, house: House, calendar: str, name: str, before: timedelta = timedelta(minutes=30)) -> None:
+        self.house, self.calendar, self.name, self.before = house, calendar, name, before
+        self.key = f"reminder {calendar}"
+
+    def offer(self, now: datetime, seen: Seen) -> Card | None:
+        for event in self._soon(now):
+            key = f"{self.key} {event.start.isoformat()} {event.title}"
+            return Card(key, self.key, event.title, f"Starts at {_clock(event.start)}", _soon(event, now), Level.REMINDER, event.start, 5)
+        return None
+
+    def draw(self, card: Card, now: datetime, hung: timedelta) -> Cells | None:
+        return next((_soon(event, now) for event in self._soon(now) if card.thing.endswith(f" {event.start.isoformat()} {event.title}")), None)
+
+    def _soon(self, now: datetime) -> list[Event]:
+        return [event for event in _ahead(self.house, self.calendar, now) if not event.all_day and now < event.start <= now + self.before]
+
+
+def _ahead(house: House, calendar: str, now: datetime) -> list[Event]:
+    """What has not begun yet, or only just. The next one first."""
+    events = [event for event in house.calendars.get(calendar, ()) if now < (event.start if event.all_day else event.start + STARTED)]
+    return sorted(events, key=lambda event: (event.start, event.title))
+
+
+def _soon(event: Event, now: datetime) -> Cells:
+    minutes = -int((now - event.start).total_seconds() // 60)
+    return _fitting("", [event.title], f"\n\nat {_clock(event.start)}\nin {minutes} min", "o")
+
+
+def _one(event: Event, now: datetime) -> Cells:
+    local = event.start.astimezone(now.tzinfo)
+    when = _day(local.date(), now.date()) + ("" if event.all_day else f" at {_clock(local)}")
+    return _fitting("", [event.title], f"\n\n{when}\n{_until(event.start, now)}")
+
+
+def _table(events: list[Event], now: datetime) -> Cells:
+    """A line for each day, and under it a line for each event. What does not fit is counted."""
+    times = {event: "" if event.all_day else f"{_clock(event.start.astimezone(now.tzinfo), short=True)} " for event in events[: ROWS - 1]}
+    wide = max(map(len, times.values()))
+    rows, day, told = list[str](), None, 0
+    for event, when in times.items():
+        date = event.start.astimezone(now.tzinfo).date()
+        head = [] if date == day else [_day(date, now.date())]
+        room = ROWS - (told + 1 < len(events))  # the last line says how many more there are
+        if len(rows) + len(head) + 1 > room:
+            break
+        left = f" {when:<{wide}}" if when else " "
+        rows += [*head, left + _short(event.title, COLUMNS - len(left))]
+        day, told = date, told + 1
+    if told < len(events):
+        rows.append(f" +{len(events) - told} more")
+    return table(rows)
+
+
+def _fitting(before: str, titles: list[str], after: str, frame: str = "") -> Cells:
+    """The titles in full if they fit. If not, each loses its last words, as many as it must."""
+    titles = [plain(title) or "Something" for title in titles]
+    for width in (99, 40, 30, 20, 12):
+        try:
+            return words(before + "\n".join(_short(title, width) for title in titles) + after, frame)
+        except DoesNotFit:
+            continue
+    return words(f"{before}{len(titles)} events{after}", frame)
+
+
+def _short(title: str, width: int) -> str:
+    """Whole words only, and two dots say that there was more."""
+    title = plain(title) or "Something"
+    if len(title) <= width:
+        return title
+    start = title[: width - 1].rsplit(" ", 1)[0] if " " in title[: width - 1] else title[: width - 2]
+    return start.rstrip(" ,.-&(:;") + ".."
+
+
+def _day(day: date, today: date) -> str:
+    away = (day - today).days
+    return "Today" if not away else "Tomorrow" if away == 1 else f"{day:%A}" if 0 < away < 7 else f"{day:%a %b} {day.day}"
+
+
+def _clock(at: datetime, short: bool = False) -> str:
+    return f"{at:%I}".lstrip("0") + (f":{at:%M}" if at.minute or not short else "") + ("" if short else " ") + f"{at:%p}"
+
+
+def _until(start: datetime, now: datetime) -> str:
+    """In round numbers, rather a little too early than too late. Tomorrow needs no more words."""
+    minutes, days = (start - now).total_seconds() / 60, (start.astimezone(now.tzinfo).date() - now.date()).days
+    if days:
+        return f"in {days} days" if days > 1 else ""
+    if minutes >= 120:
+        return f"in {int(minutes // 60)} hours"
+    return f"in {int(minutes // 5) * 5} min" if minutes >= 5 else "in a moment" if minutes > 0 else "now"

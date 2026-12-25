@@ -71,7 +71,7 @@ def test_the_flaps_are_the_same_as_those_of_the_controller() -> None:
 
 
 def test_the_clock() -> None:
-    card = Clock().offer(MORNING.replace(hour=16, minute=37))
+    card = Clock().offer(MORNING.replace(hour=16, minute=37), {})
     assert rows(card.cells) == [
         "SMTWTFS...............",
         "kkkkbbb..MONDAY.......",
@@ -87,7 +87,7 @@ def test_the_clock() -> None:
 def test_the_clock_shows_every_day_of_every_month() -> None:
     for number in range(366 * 6):
         now = MORNING + timedelta(days=number)
-        face = rows(Clock().draw(Clock().offer(now), now, timedelta(0)))
+        face = rows(Clock().draw(Clock().offer(now, {}), now, timedelta(0)))
         left = "".join(row[:7] for row in face)
         days = (datetime(now.year + now.month // 12, now.month % 12 + 1, 1) - datetime(now.year, now.month, 1)).days
         assert sum(sign in "roygbvw" for sign in left) == days, now

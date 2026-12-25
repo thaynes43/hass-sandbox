@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from enum import IntEnum
@@ -20,6 +21,10 @@ class Level(IntEnum):
     REMINDER = 5  #: something starts soon
 
 
+#: What somebody looked at has the key of the card, this, and when.
+SHOWN = " shown "
+
+
 @dataclass(frozen=True)
 class Card:
     #: The same key is the same thing. What has had its time does not come again.
@@ -36,6 +41,11 @@ class Card:
     #: How long it wants to hang there. None is until the board goes to sleep.
     minutes: float | None = 30
 
+    @property
+    def thing(self) -> str:
+        """The key without the mark of somebody who looked at it."""
+        return self.key.partition(SHOWN)[0]
+
     def __post_init__(self) -> None:
         cells(self.cells)
         if not self.key or not self.source or not self.title:
@@ -44,6 +54,10 @@ class Card:
             raise ValueError("a card names the time zone of its end")
         if self.minutes is not None and self.minutes <= 0:
             raise ValueError("a card has some time")
+
+
+#: When each card last had its time. With it a list repeats nothing before all of it has been there.
+Seen = Mapping[str, datetime]
 
 
 class Source(Protocol):
@@ -55,7 +69,7 @@ class Source(Protocol):
     @property
     def name(self) -> str: ...
 
-    def offer(self, now: datetime) -> Card | None:
+    def offer(self, now: datetime, seen: Seen) -> Card | None:
         """The card for this moment, or nothing. It is asked often and must be quick."""
 
     def draw(self, card: Card, now: datetime, hung: timedelta) -> Cells | None:

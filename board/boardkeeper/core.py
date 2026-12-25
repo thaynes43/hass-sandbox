@@ -11,7 +11,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
 
-from boardkeeper.card import Card, Level, Setting, Source
+from boardkeeper.card import SHOWN, Card, Level, Seen, Setting, Source
 from boardkeeper.flaps import EMPTY, Cells
 
 #: By itself nothing interrupts a card that has just gone up.
@@ -22,6 +22,8 @@ WORTH_IT = timedelta(minutes=2)
 CALM = timedelta(minutes=10)
 #: A reminder holds the board no longer than this.
 REMINDER_MINUTES = 5.0
+#: So long a card is remembered.
+MEMORY = timedelta(days=400)
 
 
 class Why(StrEnum):
@@ -81,6 +83,8 @@ class State:
     line: tuple[Held, ...] = ()
     #: What has had its time, and until when it could still be offered.
     done: Mapping[str, datetime] = field(default_factory=dict)
+    #: When each card had had its time, for as long as a list may be.
+    seen: Seen = field(default_factory=dict)
     #: When the last card of a source had had its time.
     last: Mapping[str, datetime] = field(default_factory=dict)
     #: How long the clock has hung since the last card that took a turn.
@@ -148,7 +152,7 @@ def show(state: State, card: Card, minutes: float = 1) -> State:
 
     It has its own key, so the card can still have its turn. Nobody waits for it until the next morning.
     """
-    key, until = f"{card.key}:shown {state.at.isoformat()}", state.at + 2 * timedelta(minutes=minutes)
+    key, until = f"{card.key}{SHOWN}{state.at.isoformat()}", state.at + 2 * timedelta(minutes=minutes)
     card = replace(card, key=key, minutes=minutes, level=Level.PERSON, fresh_until=min(card.fresh_until, until))
     return _up(state, Held(card), Why.CALLED)
 
@@ -249,7 +253,7 @@ def _offers(state: State, sources: Sequence[Source], settings: Mapping[str, Sett
         if not setting.allows(state.at, state.last.get(source.key)):
             continue
         try:
-            card = source.offer(state.at)
+            card = source.offer(state.at, state.seen)
         except Exception as error:  # noqa: BLE001
             state = _fault(state, source, error)
             continue
@@ -304,7 +308,8 @@ def _ended(state: State, card: Card) -> State:
     """It has had its time. The clock never has."""
     if card.level is Level.CLOCK or card.key in state.done:
         return state
-    return replace(state, done={**state.done, card.key: card.fresh_until}, last={**state.last, card.source: state.at})
+    seen = {key: at for key, at in state.seen.items() if state.at - at < MEMORY} | {card.thing: state.at}
+    return replace(state, done={**state.done, card.key: card.fresh_until}, last={**state.last, card.source: state.at}, seen=seen)
 
 
 def _without(state: State, key: str) -> State:

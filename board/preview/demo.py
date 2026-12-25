@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from boardkeeper.card import Card, Level, Setting, Source
+from boardkeeper.card import Card, Level, Seen, Setting, Source
 from boardkeeper.core import State, send, show
 from boardkeeper.flaps import COLUMNS, Cells, picture, words
 from boardkeeper.sources.clock import Clock
@@ -32,7 +32,7 @@ class MadeUp:
     minutes: float
     drawing: Drawing
 
-    def offer(self, now: datetime) -> Card | None:
+    def offer(self, now: datetime, seen: Seen) -> Card | None:
         if not self.start <= now.time() < self.end:
             return None
         cells = self.drawing(now, timedelta(0))
