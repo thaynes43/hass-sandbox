@@ -7,9 +7,11 @@ Periodically fetches photos from an [Immich](https://immich.app/) photo library 
 1. On startup, provisions a relay script and a status sensor in HA.
 2. Connects to the Immich API, caches people and album metadata.
 3. Runs a fetch cycle on a configurable interval (default 60 min).
-4. Each cycle applies the active filter (all_photos, search, or album), downloads photos, and writes them to `output_dir`.
+4. Each cycle applies the active filter (all_photos, search, or album), downloads photos, and writes them to `output_dir`. New photos get temporary names (`.photo_0000.jpg.tmp`) until all of them are written, and only then replace those of the last cycle. If none can be downloaded, the old ones stay and the status is `error`.
 5. Rotates through configured filters automatically; skips empty filters gracefully. Filters can be paused from the card (`paused: true`) — the rotation skips them until resumed, so a collection of filters can be kept configured with only some enabled. An explicit per-filter "fetch now" still works on a paused filter. If every filter is paused, the cycle idles without fetching. When a config save pauses the filter currently on display (or resumes one while the display sits on a paused filter), the app immediately fetches the next unpaused filter instead of waiting for the timer.
 6. Publishes status (last fetch, next fetch, active filter, people/albums available) via a virtual sensor.
+
+`output_dir` is on a network share. Photos are written outside AppDaemon's event loop, for two minutes at the most. When the share does not answer by then, the app logs one warning, publishes the status `error` and keeps the filter's turn. No other fetch starts until that write has come back. The first fetch after that works as usual.
 
 ## Dependencies
 

@@ -686,6 +686,7 @@ class TestRotation:
         app = _make_app(tmpdir=str(tmp_path))
         app._countdowns = [_make_countdown(image_filename="photo.jpg")]
         app._provision_relay = AsyncMock()
+        app.run_in.reset_mock()
         share.calls.clear()
         asyncio.run(app._async_startup())
         assert share.on_the_loop == []

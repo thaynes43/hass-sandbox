@@ -27,6 +27,7 @@ Before production deploy, run the security audit playbook (`.agents/playbooks/se
   - `appdaemon/providers/ha_provisioner/` (HA entity provisioning)
   - `appdaemon/providers/photo_providers/` (photo sources: Immich, etc.)
   - `appdaemon/providers/secrets.py` (env-var secret resolution)
+  - `appdaemon/providers/file_worker.py` (file calls from async code, see below)
 
 Rationale:
 
@@ -51,6 +52,14 @@ directory to the import path.
 - **Fallback fix** (in the app): append the **AppDaemon root** (not `apps/`) to `sys.path`, e.g.:
   - from a file under `appdaemon/apps/<pkg>/...`: `Path(__file__).resolve().parents[2]` is typically `appdaemon/`
   - imports use `from providers.ai_providers...`, `from providers.ha_provisioner...`, etc.
+
+### No file calls in async code
+
+`/media` is a network share. When its server does not answer, a file call blocks and cannot be interrupted. On AppDaemon's event loop, one such call stops **every** app (twice on 25 Dec 2026).
+
+- In an `async def`, a callback of `call_service(callback=...)` and every sync function they call: no `open`, `os.path.exists`, `getmtime`, `makedirs` and so on. Use `await self._files.run(...)` with a `FileWorker` from `providers/file_worker.py`, and catch `StorageStuck`.
+- A sync callback runs in the app's own thread. There a file call is fine, because it stops that app only.
+- The `share` fixture in `appdaemon/tests/conftest.py` records the file calls that ran on the event loop.
 
 ## 2) Key tenet: offload AI work from Home Assistant
 
