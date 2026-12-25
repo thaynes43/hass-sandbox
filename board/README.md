@@ -24,20 +24,26 @@ forward.
 | Person | what somebody sent | at once |
 | Reminder | something starts soon | over all others, five minutes at most |
 
-A higher level interrupts a lower one. The same level waits. What somebody asks to see now beats everything for a minute.
+A higher level interrupts a lower one. The same level waits. What somebody asks to see now goes up over everything, and after a minute only
+a reminder gets past it.
 
 ## The rules, each with a test
 
 - What was interrupted comes back with the rest of its time if that is two minutes or more: the most important first,
   then the latest.
 - It comes back as it is then and not as it was.
-- Time counts only while a card really hangs on an awake board. Drawing it again gives no more time.
+- Time counts only while a card really hangs on an awake board. Drawing it again gives no more time, and a program that stood
+  still uses nothing up.
 - Each card has an end. After it, it is not shown, wherever it waits.
 - By itself nothing interrupts a card in its first minute. A person may.
 - While the board sleeps nothing is asked, made or used up. What people sent is there in the morning. What was to
   stay for the day is not.
-- A source rests from the end of its last card. The one that has waited longest comes first.
-- A source that fails stops nobody. A card that cannot be drawn goes, because nobody knows whether it is still true.
+- A source rests from the end of its last card. The one that has waited longest comes first. If somebody only looks at a card, that is
+  not its turn.
+- A source that fails stops nobody. A card that cannot be drawn goes, because nobody knows whether it is still true, and
+  comes back when it can.
+- A source that is gone or switched off takes its cards along.
+- The same key is the same thing. It has its time once, and a double tap sends once.
 
 ## Write a source
 
@@ -46,7 +52,7 @@ A source is one class with `key`, `name` and two methods (`boardkeeper/card.py`)
 - `offer(now)` gives the card for this moment, or `None`. It must not wait for anything.
 - `draw(card, now, hung)` gives the flaps as they are now, or `None` when the card is not true any more.
 
-The same `key` of a card is the same thing: it has its time once. A card that names a time of day must be drawn anew in `draw`.
+A `fresh_until` stays the same for the same `key`. A card that names a time of day must be drawn anew in `draw`.
 
 ## Look at a day
 

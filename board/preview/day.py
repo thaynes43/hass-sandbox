@@ -53,7 +53,7 @@ def play(
         state = step(state, now, Board(awake(now)), sources, settings)
         if state.faults:
             raise RuntimeError(state.faults)
-        moment = _moment(state, act)
+        moment = _moment(state, now, act)
         last = moments[-1] if moments else None
         if last and not moment.awake:
             moment = replace(moment, cells=last.cells)  # nobody turns the flaps of a board that sleeps
@@ -71,11 +71,11 @@ def changes_an_hour(moments: Sequence[Moment]) -> int:
     return max((sum(timedelta(0) <= other - one < timedelta(hours=1) for other in ups) for one in ups), default=0)
 
 
-def _moment(state: State, act: str) -> Moment:
+def _moment(state: State, now: datetime, act: str) -> Moment:
     shown = state.shown
     card = shown.card if shown else None
     return Moment(
-        state.at, state.cells, state.awake, card.key if card else "", card.title if card else "", card.about if card else "", str(state.why),
+        now, state.cells, state.awake, card.key if card else "", card.title if card else "", card.about if card else "", str(state.why),
         card.level if card else None, tuple((held.card.title, _left(held)) for held in reversed(state.interrupted)),
         tuple(held.card.title for held in state.line), None, act)  # fmt: skip
 
@@ -86,8 +86,8 @@ def _left(held: Held) -> int | None:
 
 def _with_coming(moment: Moment, state: State, awake: Awake, sources: Sequence[Source], settings: Mapping[str, Setting]) -> Moment:
     coming = []
-    for later in ahead(state, state.at + timedelta(hours=12), awake, sources, settings):
-        coming.append((later.at, later.shown.card.title if later.shown and later.awake else "The board sleeps" if not later.awake else "Nothing"))
+    for later in ahead(state, moment.at + timedelta(hours=12), awake, sources, settings):
+        coming.append((later.at.astimezone(moment.at.tzinfo), later.shown.card.title if later.shown and later.awake else "The board sleeps" if not later.awake else "Nothing"))
         if len(coming) == 4:
             break
     return replace(moment, coming=tuple(coming))
