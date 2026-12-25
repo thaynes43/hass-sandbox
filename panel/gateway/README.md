@@ -911,6 +911,13 @@ supplies an entity ID, upstream URL or service name.
   the `text` and `createdAt` of one notice. `show` pauses the shared rotation on
   it. `clear` dismisses it and resumes a rotation it paused. Each is refused
   when the publisher's current list no longer has exactly that notice.
+  A pause that `clear` made is given back however the request ends, also when its
+  display opens a room, loses its link or closes the page meanwhile. This is the one
+  thing that outlives a display. A card has to declare for it what it may send
+  (`RETURNS`), and it sees no view then, so HA is asked for the publisher's state first.
+  Without an answer nothing is sent, and a pause that somebody set meanwhile stays:
+  its resume time is another one. The next `notice` request waits its turn until then,
+  for at most 30 seconds.
 - Verified kitchen timer and alarm pairs carry a numeric `timerSlot` from
   one to three. A complete, unique timer, name and alarm set is required.
   With Home controls enabled, authorized walls in rooms can receive

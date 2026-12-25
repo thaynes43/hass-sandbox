@@ -5,12 +5,13 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import pytest
 
 from panel_gateway import notice_actions as na
+from panel_gateway.card_context import Refused
 
 NOW = 1_900_000_000.0
 
@@ -30,6 +31,9 @@ class Publisher:
         self.before_command: Callable[[], None] = lambda: None
         self.deliver = True
         self.error: str | None = None
+        self.owed: list[Callable[[Publisher], Awaitable[None]]] = []
+        # Home Assistant answers a question of its own, whatever a view still shows.
+        self.away = False
         self.publish()
 
     @staticmethod
@@ -54,6 +58,18 @@ class Publisher:
 
     def valid(self) -> bool:
         return self.live
+
+    def owe(self, give_back: Callable[[Publisher], Awaitable[None]]) -> None:
+        self.owed.append(give_back)
+
+    def afterwards(self) -> Publisher:
+        return self
+
+    async def peek(self, entities: frozenset[str]) -> dict[str, tuple[str, dict[str, Any]]]:
+        assert entities == {na.SENSOR}
+        if self.away:
+            raise ValueError("unavailable")
+        return {na.SENSOR: (self.states[na.SENSOR], self.attributes[na.SENSOR])} if self.states else {}
 
     def command(self, name: str, payload: str = "{}") -> None:
         if name == "toggle_pause":
@@ -102,8 +118,16 @@ def no_waiting(monkeypatch: pytest.MonkeyPatch) -> list[Callable[[], None]]:
     return steps
 
 
+async def request(ctx: Publisher, body: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return await na.handle(ctx, body)
+    finally:
+        while ctx.owed:
+            await ctx.owed.pop()(ctx)
+
+
 def run(ctx: Publisher, **body: Any) -> dict[str, Any]:
-    return asyncio.run(na.handle(ctx, body))
+    return asyncio.run(request(ctx, body))
 
 
 def refused(ctx: Publisher, **body: Any) -> str:
@@ -478,6 +502,144 @@ def test_clear_of_a_notice_about_to_end_dismisses_nothing_and_resumes() -> None:
     ctx.publish()
     assert refused(ctx, op="clear", text="Sample a", createdAt=int(NOW) - 60) == "conflict"
     assert ctx.commands == ["toggle_pause", "toggle_pause"] and ctx.names == ["a", "b"] and ctx.paused is False
+
+
+CLEAR = {"op": "clear", "text": "Sample b", "createdAt": int(NOW) - 60}
+
+
+@pytest.mark.parametrize(("last", "left"), [("toggle_pause", ["a", "b", "c"]), ("next", ["a", "b", "c"]), ("dismiss_if_current", ["a", "c"])])
+@pytest.mark.parametrize("paused", [False, True])
+def test_a_display_that_leaves_during_a_dismissal_leaves_the_rotation_as_it_was(last: str, left: list[str], paused: bool) -> None:
+    ctx = Publisher("a", "b", "c", paused=paused)
+
+    def leave() -> None:
+        ctx.live = ctx.live and ctx.commands[-1] != last
+
+    ctx.before_command = leave
+    if paused and last == "toggle_pause":
+        ctx.live = False  # there is no pause to send
+        assert refused(ctx, **CLEAR) == "unavailable"
+        left = ["a", "b", "c"]
+    else:
+        assert refused(ctx, **CLEAR) == "unconfirmed"
+    assert ctx.names == left and ctx.paused is paused
+    assert ctx.commands.count("toggle_pause") == (0 if paused else 2)
+
+
+def test_a_pause_that_had_not_shown_yet_is_given_back_once_it_does(no_waiting: list[Callable[[], None]]) -> None:
+    ctx = Publisher("a", "b")
+    ctx.deliver = False
+
+    def leave() -> None:
+        ctx.live = False
+
+    ctx.before_command = leave
+
+    def arrive() -> None:
+        ctx.deliver = True
+        ctx.command("toggle_pause")
+
+    no_waiting.extend([lambda: None, lambda: None, arrive])
+    assert refused(ctx, **CLEAR) == "unconfirmed"
+    assert ctx.commands == ["toggle_pause", "toggle_pause"] and ctx.paused is False
+
+
+@pytest.mark.parametrize("again", [False, True])
+def test_a_rotation_that_somebody_set_meanwhile_stays_as_they_set_it(again: bool) -> None:
+    ctx = Publisher("a", "b", "c")
+
+    def somebody() -> None:
+        if ctx.commands[-1] != "next":
+            return
+        ctx.live = False
+        ctx.command("toggle_pause")
+        if again:
+            ctx.now += 2
+            ctx.command("toggle_pause")
+
+    ctx.before_command = somebody
+    assert refused(ctx, **CLEAR) == "unconfirmed"
+    assert ctx.commands == ["toggle_pause", "next"] and ctx.paused is again
+
+
+@pytest.mark.parametrize("error", [ValueError("unavailable"), Refused("unconfirmed", "not_found")])
+def test_a_pause_that_was_never_sent_gives_nothing_back(error: ValueError, no_waiting: list[Callable[[], None]]) -> None:
+    ctx = Publisher("a", "b")
+
+    def fail() -> None:
+        # Somebody else pauses right after.
+        no_waiting.append(lambda: ctx.command("toggle_pause"))
+        raise error
+
+    ctx.before_command = fail
+    assert refused(ctx, **CLEAR) == str(error)
+    if no_waiting:
+        no_waiting.pop()()
+    assert ctx.paused is True and ctx.commands == ["toggle_pause"]
+
+
+def test_nothing_is_sent_while_nobody_knows_what_the_publisher_shows(no_waiting: list[Callable[[], None]]) -> None:
+    ctx = Publisher("a", "b", "c")
+    kept: dict[str, str] = {}
+
+    def lose() -> None:
+        if ctx.commands[-1] == "next":
+            ctx.live, ctx.away = False, True
+
+    ctx.before_command = lose
+
+    def back(readable: bool) -> Callable[[], None]:
+        def step() -> None:
+            assert ctx.commands == ["toggle_pause", "next"]
+            ctx.away = False
+            if not readable:
+                kept.update(ctx.states)
+                ctx.states[na.SENSOR] = "unavailable"
+            else:
+                ctx.states.update(kept)
+        return step
+
+    no_waiting.extend([*[lambda: None] * (na.CHECKS + 5), back(False), lambda: None, back(True)])
+    assert refused(ctx, **CLEAR) == "unconfirmed"
+    assert ctx.commands == ["toggle_pause", "next", "toggle_pause"] and ctx.paused is False
+
+
+def test_giving_back_sends_one_toggle_and_says_when_it_changed_nothing() -> None:
+    ctx = Publisher("a", "b", "c")
+
+    def deaf() -> None:
+        ctx.deliver = ctx.commands.count("toggle_pause") < 2
+
+    ctx.before_command = deaf
+    with pytest.raises(ValueError, match="unconfirmed"):
+        run(ctx, **CLEAR)
+    assert ctx.commands == ["toggle_pause", "next", "dismiss_if_current", "toggle_pause"] and ctx.paused is True
+
+
+def test_giving_back_tries_again_only_what_never_left() -> None:
+    ctx = Publisher("a", "b", "c")
+
+    def cut() -> None:
+        if ctx.commands.count("toggle_pause") == 2:
+            raise ValueError("unavailable")
+
+    ctx.before_command = cut
+    assert named(ctx, "clear", "b")["confirmed"] is True
+    assert ctx.commands[2:] == ["dismiss_if_current", "toggle_pause", "toggle_pause"] and ctx.paused is False
+
+
+def test_a_pause_about_to_end_by_itself_is_left_to_that(no_waiting: list[Callable[[], None]]) -> None:
+    ctx = Publisher("a", "b", "c")
+
+    def late() -> None:
+        if ctx.commands[-1] == "next":
+            ctx.live = False
+            ctx.now = NOW + 600 - na.RESUME_SOON
+            no_waiting.extend([lambda: None, lambda: ctx.command("toggle_pause")])
+
+    ctx.before_command = late
+    assert refused(ctx, **CLEAR) == "unconfirmed"
+    assert ctx.commands == ["toggle_pause", "next"] and ctx.paused is False
 
 
 def test_an_undelivered_turn_is_never_reported_as_done() -> None:

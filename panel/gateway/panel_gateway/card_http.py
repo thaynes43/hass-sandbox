@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, nullcontext
@@ -36,12 +37,16 @@ from panel_gateway.lan_controls import CONTROL_PROFILE_ID
 from panel_gateway.room_power import item_key
 from panel_gateway.upstream import Upstream
 
+log = logging.getLogger(__name__)
 PATH = "/assets/card-actions"
 CALENDAR_VIEW_PATH = "/assets/calendar-view"
 _NAMES = frozenset({"board", "timer", "notice", "movie", "countdown", "calendar", "music", "climate", "lunch", "health"})
 _STATUS = {"rejected": 422, "unavailable": 503, "busy": 429, "conflict": 409, "unconfirmed": 504}
 _HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 _MAX_BODY = 65_536
+_REQUEST_SECONDS = 12
+# How long giving something back may take, with HA away in between.
+_SETTLE_SECONDS = 30
 _MAX_RESPONSE = 524_288
 _ID = re.compile(r"[a-z0-9_]+")
 _ENTITY = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
@@ -55,6 +60,8 @@ class _Handler:
     targets: frozenset[str]
     # Operations that only read, and so need no turn.
     shared: frozenset[str] = frozenset()
+    # Services that give back what a request took, also when its display has gone.
+    returns: frozenset[tuple[str, str]] = frozenset()
 
     @classmethod
     def compile(cls, module: ModuleType) -> _Handler:
@@ -62,15 +69,16 @@ class _Handler:
         services = module.SERVICES
         targets = module.TARGETS
         shared: frozenset[str] = getattr(module, "SHARED", frozenset())
+        returns: frozenset[tuple[str, str]] = getattr(module, "RETURNS", frozenset())
         if (
             not callable(module.handle) or type(services) is not frozenset or type(targets) is not frozenset
-            or type(shared) is not frozenset
+            or type(shared) is not frozenset or type(returns) is not frozenset or not returns <= services
             or any(not _ID.fullmatch(d) or not _ID.fullmatch(s) for d, s in services)
             or any(not _ENTITY.fullmatch(e) for e in fields.keys() | targets)
             or any(type(keys) is not frozenset or not all(type(k) is str and k for k in keys) for keys in fields.values())
         ):
             raise ValueError("invalid card declaration")
-        return cls(module.handle, fields, services, targets, shared)
+        return cls(module.handle, fields, services, targets, shared, returns)
 
 
 class _Reports:
@@ -188,6 +196,7 @@ def mount_card_actions(
     gateway.room_cards = {view_id: tuple(sorted(cards)) for view_id, cards in acting.items() if view_id != "home"}
     busy: set[str] = set()
     climate_turn = asyncio.Lock()
+    settling: set[asyncio.Task[None]] = set()
     requests = TokenBucket(gateway.clock, 16, 4)
     view_requests = TokenBucket(gateway.clock, 16, 4)
     viewer: _Handler | None = None
@@ -197,6 +206,16 @@ def mount_card_actions(
         if callable(reader):
             viewer = _Handler(reader, {}, frozenset(), frozenset())
             view_sources = modules["calendar"].targets & frozenset(calendar_sources(gateway.config.policy))
+
+    async def settle(ctx: CardContext, slot: str) -> None:
+        """The next request waits for this one, or it would take what is about to be given back for its own."""
+        try:
+            async with asyncio.timeout(_SETTLE_SECONDS):
+                await ctx.settle()
+        except (ValueError, TimeoutError) as exc:
+            log.warning("nothing given back card=%s kind=%s", slot, type(exc).__name__)
+        finally:
+            busy.remove(slot)
 
     async def dispatch(request: Request, *, calendar_view: bool) -> Response:
         if request.method != "POST":
@@ -259,11 +278,12 @@ def mount_card_actions(
         ctx = CardContext(
             upstream, generation, valid, sources, handler.fields, handler.services, handler.targets,
             _restricted=calendar_view or name in {"music", "climate"},
+            _returns=handler.returns if single else frozenset(), _enabled=lambda: gateway.config.lan_controls is not None,
         )
         if single:
             busy.add(slot)
         try:
-            async with asyncio.timeout(12), turn:
+            async with asyncio.timeout(_REQUEST_SECONDS), turn:
                 result = await handler.handle(ctx, body)
             if not valid():
                 return _deny(504 if ctx.dispatched else 403)
@@ -281,7 +301,13 @@ def mount_card_actions(
             return _deny(504)
         finally:
             active = False
-            if single:
+            if ctx.owes:
+                # Neither the display that left nor the end of this very request stops it.
+                task = asyncio.create_task(settle(ctx, slot))
+                settling.add(task)
+                task.add_done_callback(settling.discard)
+                await asyncio.shield(task)
+            elif single:
                 busy.remove(slot)
 
     # The route chooses the admission policy before the body is consumed.

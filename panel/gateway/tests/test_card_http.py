@@ -51,6 +51,7 @@ class FixtureModule(ModuleType):
     TARGETS: frozenset[str]
     FIELDS: dict[str, frozenset[str]]
     SHARED: frozenset[str]
+    RETURNS: frozenset[tuple[str, str]]
 
 
 def module(handler: Handler = handle) -> FixtureModule:
