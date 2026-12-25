@@ -349,7 +349,7 @@ def test_a_day_that_begins_during_a_request_begins_with_nothing() -> None:
 
     def midnight() -> None:
         clock.day += timedelta(days=1)
-        make.memory.keep("an idea")
+        make.memory.keep("message", "an idea")
         make.memory.known = make.memory._today()
 
     ai.during = midnight
@@ -390,7 +390,7 @@ def test_a_title_that_cannot_be_saved_costs_nobody_the_piece() -> None:
 
 
 def test_what_is_known_is_kept_as_it_was() -> None:
-    before = Known((Idea("Joke", True), Idea("Cats")), {"joke": ("One", "Two")}, MORNING.date(), {PEOPLE: 0.1}, {"message people": 2})
+    before = Known((Idea("message", "Joke", True), Idea("picture", "Cats")), {"joke": ("One", "Two")}, MORNING.date(), {PEOPLE: 0.1}, {"message people": 2})
     assert known(json.loads(json.dumps(told(before)))) == before and known(told(Known())) == Known()
 
 
@@ -450,10 +450,17 @@ def test_two_who_want_the_same_wait_for_one_answer() -> None:
 def test_ideas_are_kept_once_the_newest_first_and_only_so_many() -> None:
     saved = list[Known]()
     memory = Memory(saved.append, lambda: MORNING)
-    assert memory.keep(" Random  film quote ") and memory.keep("Joke", by_itself=True) and memory.keep("random film QUOTE", by_itself=True)
+    assert memory.keep("message", " Random  film quote ") and memory.keep("message", "Joke", by_itself=True) and memory.keep("message", "random film QUOTE", by_itself=True)
     assert [(idea.text, idea.by_itself) for idea in memory.known.ideas] == [("Joke", True), ("Random film quote", True)]
-    assert memory.keep("joke") and memory.known.ideas[0].by_itself  # saved again, the switch stays
-    memory.forget("JOKE")
+    assert memory.keep("message", "joke") and memory.known.ideas[0].by_itself  # saved again, the switch stays
+    memory.forget("message", "JOKE")
     assert [idea.text for idea in saved[-1].ideas] == ["Random film quote"]
-    assert not memory.keep("  ") and not memory.keep("x" * (LONGEST + 1)) and not memory.keep("a\x07b")
-    assert all(memory.keep(f"idea {n}") for n in range(IDEAS - 1)) and not memory.keep("one more")
+    assert not any(memory.keep("message", text) for text in ("  ", "x" * (LONGEST + 1), "a\x07b"))
+    assert all(memory.keep("message", f"idea {n}") for n in range(IDEAS - 1)) and not memory.keep("message", "one more")
+
+
+def test_messages_and_pictures_have_their_own_ideas() -> None:
+    memory = Memory(lambda known: None, lambda: MORNING)
+    assert all(memory.keep("message", f"idea {n}") for n in range(IDEAS)) and memory.keep("picture", "idea 1", by_itself=True)
+    memory.forget("message", "idea 1")
+    assert memory.ideas("picture") == [Idea("picture", "idea 1", True)] and len(memory.ideas("message")) == IDEAS - 1

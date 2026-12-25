@@ -11,6 +11,10 @@ from logging import getLogger
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from boardkeeper.ai.desk import Desk
+from boardkeeper.ai.memory import IDEAS, clean
+from boardkeeper.ai.memory import LONGEST as LONGEST_IDEA
+from boardkeeper.ai.studio import MESSAGE, PICTURE, Kind
 from boardkeeper.card import SHOWN, Card, Level, Setting
 from boardkeeper.core import Held
 from boardkeeper.errors import Not, named
@@ -27,6 +31,9 @@ MINUTES, TITLE = 12 * 60, 80
 #: Whoever says nothing for so many seconds is gone.
 PATIENCE = 10
 
+#: What people can ask the AI for.
+_KINDS = {kind.name: kind for kind in (MESSAGE, PICTURE)}
+
 _log = getLogger(__name__)
 _Told = dict[str, Any]
 
@@ -38,13 +45,13 @@ class _Wrong(ValueError):
 class Api:
     """The answers. What it gives and takes is plain data, so that a test needs no network."""
 
-    def __init__(self, keeper: Keeper) -> None:
-        self.keeper = keeper
+    def __init__(self, keeper: Keeper, desk: Desk) -> None:
+        self.keeper, self.desk = keeper, desk
         self.asks: Mapping[str, Callable[[Mapping[str, str]], _Told]] = {
             "/v1/board": lambda about: self.board(), "/v1/sources": lambda about: self.sources(), "/v1/history": self.history,
-            "/v1/shelf": lambda about: self.shelf(),
+            "/v1/shelf": lambda about: self.shelf(), "/v1/ai": lambda about: self.ai(), "/v1/ai/made": self.made,
         }  # fmt: skip
-        self.tells: Mapping[str, Callable[[_Told], None]] = {
+        self.tells: Mapping[str, Callable[[_Told], _Told | None]] = {
             "/v1/message": self.message, "/v1/clear": lambda told: keeper.clear(), "/v1/surprise": lambda told: keeper.surprise(),
             "/v1/look": lambda told: keeper.look(_word(told, "source")), "/v1/show": lambda told: keeper.show(_word(told, "card")),
             "/v1/remove": lambda told: keeper.remove(_word(told, "card")),
@@ -52,6 +59,8 @@ class Api:
             "/v1/quiet": lambda told: keeper.set_quiet(_hours(told, "was"), _hours(told, "is")),
             "/v1/source": lambda told: keeper.change(_word(told, "source"), _setting(told, "was"), _setting(told, "is")),
             "/v1/shelf/put": self.put, "/v1/shelf/take": lambda told: keeper.store.take(_ours(told)),
+            "/v1/ai/make": lambda told: {"number": desk.ask(_kind(told), _word(told, "wish"))}, "/v1/ai/stop": lambda told: desk.stop(_word(told, "number")),
+            "/v1/ai/keep": self.keep, "/v1/ai/forget": self.forget,
         }  # fmt: skip
 
     # What one can ask.
@@ -98,7 +107,20 @@ class Api:
     def shelf(self) -> _Told:
         return {"things": [{"key": thing.key, "title": thing.title, "cells": thing.cells} for thing in self.keeper.store.shelf()]}
 
-    # What one can tell. After each of these the answer is the board as it is then.
+    def ai(self) -> _Told:
+        """What people can ask the AI for, how many requests they have left today, and their ideas, the newest first."""
+        studio = self.desk.studio
+        return {"on": studio.ai is not None, "kinds": [
+            {"kind": kind.name, "left": studio.left(kind), "ideas": [{"idea": idea.text, "by_itself": idea.by_itself} for idea in studio.memory.ideas(kind.name)]}
+            for kind in _KINDS.values()]}  # fmt: skip
+
+    def made(self, about: Mapping[str, str]) -> _Told:
+        """What has become of a wish. A message has its words, so that one can change them."""
+        reply = self.desk.look(about["number"])
+        piece = reply.piece and {"title": reply.piece.title, "cells": reply.piece.cells, "words": reply.piece.text, "frame": reply.piece.frame, "by": reply.piece.by}
+        return {"working": reply.working, "piece": piece, "why_not": reply.why_not}
+
+    # What one can tell. After each of these the answer is the board as it is then, with what belongs to it.
 
     def message(self, told: _Told) -> None:
         minutes = told.get("minutes")
@@ -114,6 +136,21 @@ class Api:
         made, title = _made(told)
         key, was = _ours(told), told["was"]
         self.keeper.put(Thing(key, title, made), None if was is None else Thing(key, _word(was, "title"), cells(was["cells"])))
+
+    def keep(self, told: _Told) -> _Told:
+        by_itself = told.get("by_itself")
+        if by_itself is not None and type(by_itself) is not bool:
+            raise _Wrong("by_itself")
+        idea = clean(_word(told, "idea"))
+        if not idea:
+            raise Not(f"An idea is one line of at most {LONGEST_IDEA} letters.")
+        if not self.desk.studio.memory.keep(_kind(told).name, idea, by_itself):
+            raise Not(f"There are {IDEAS} ideas already. Take one away first.")
+        return self.ai()
+
+    def forget(self, told: _Told) -> _Told:
+        self.desk.studio.memory.forget(_kind(told).name, _word(told, "idea"))
+        return self.ai()
 
 
 def serve(api: Api, token: str, port: int, alive: Callable[[], bool], host: str = "") -> ThreadingHTTPServer:
@@ -143,13 +180,13 @@ def serve(api: Api, token: str, port: int, alive: Callable[[], bool], host: str 
                 self._answer(lambda: self._told(tell, told))
 
         @staticmethod
-        def _told(tell: Callable[[_Told], None], text: bytes) -> _Told:
+        def _told(tell: Callable[[_Told], _Told | None], text: bytes) -> _Told:
             told = json.loads(text or b"{}")
             json.dumps(told, ensure_ascii=False).encode()  # an error if there is half a sign in it, which nobody can keep
             if not isinstance(told, dict):
                 raise _Wrong("one thing with names")
-            tell(told)
-            return api.board()
+            more = tell(told) or {}
+            return {**api.board(), **more}
 
         def _may(self) -> bool:
             given = self.headers.get("Authorization", "").encode()
@@ -225,6 +262,10 @@ def _ours(told: _Told) -> str:
     if key.startswith(THEIRS):
         raise Not("This one is kept by the other program. Change it there.")
     return key
+
+
+def _kind(told: _Told) -> Kind:
+    return _KINDS[told["kind"]]
 
 
 def _hours(told: _Told, name: str) -> tuple[time, time] | None:

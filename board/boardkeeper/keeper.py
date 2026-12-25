@@ -241,6 +241,13 @@ class Keeper:
 
     # What comes.
 
+    def soon(self, one: Source, within: timedelta) -> bool:
+        """Whether *one*, which stands for the source with its key, would have the next turn before this time is over."""
+        with self._looking:
+            with self._lock:
+                state, now, settings, quiet = self.state, self.clock(), self.settings, self.quiet
+            return core.soon(state, now + within, lambda at: _awake(quiet, at), self.sources, settings, one)
+
     def next(self, state: State) -> tuple[Next, ...]:
         """From this state on the next cards, and when each of those that wait goes up. It is the same calculation run forward, so it is
         what will be."""

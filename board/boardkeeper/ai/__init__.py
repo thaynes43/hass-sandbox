@@ -22,6 +22,8 @@ class Piece:
     text: str = ""
     frame: str = ""
     by: str = ""
+    #: It is one of our own drawings, and no AI made it.
+    ours: bool = False
 
 
 @dataclass(frozen=True)

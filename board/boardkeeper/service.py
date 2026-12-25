@@ -7,11 +7,17 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import datetime
+from functools import partial
 from logging import getLogger
 from threading import Event, Thread
 from time import monotonic
 
 from boardkeeper import old_board
+from boardkeeper.ai import AI
+from boardkeeper.ai.desk import Desk
+from boardkeeper.ai.memory import Known, Memory, known, told
+from boardkeeper.ai.stock import BEFORE, Stock
+from boardkeeper.ai.studio import Studio
 from boardkeeper.api import Api, serve
 from boardkeeper.errors import named
 from boardkeeper.home_assistant import HomeAssistant
@@ -22,6 +28,8 @@ from boardkeeper.store import Store
 
 #: In seconds: between two steps, two looks at the house, and two at what the other program shows and has saved.
 STEP, HOUSE, OLD, LIBRARY = 5.0, 300.0, 30.0, 3600.0
+#: How often it looks whether something from the AI has its turn soon.
+MAKE = 20.0
 #: So long the first step waits for the first look at the house.
 FIRST = 30.0
 #: After a power cut everything starts at once, and the house needs some minutes. For so long after the start, what gave no answer is asked
@@ -32,19 +40,34 @@ STUCK = 120.0
 #: If somebody who reads has waited for so long, the board says so and goes on with what it knows.
 SLOW, SILENT = 120.0, "no answer for a while"
 
+#: Under this name the store has the ideas, and what today has cost.
+_MEMORY = "ai memory"
+
 _log = getLogger(__name__)
 
 
 class Service:
-    def __init__(self, plan: Plan, path: str, home_token: str, clock: Callable[[], datetime] | None = None, reader: HomeAssistant | None = None) -> None:
+    def __init__(self, plan: Plan, path: str, home_token: str, clock: Callable[[], datetime] | None = None, reader: HomeAssistant | None = None,
+                 ai: AI | None = None) -> None:  # fmt: skip
+        #: *ai* is None if there is no key for it. Then nothing is asked, and all else goes on.
         self.plan, self.store = plan, Store(path)
         self.clock = clock or (lambda: datetime.now(plan.zone))
         self.reader = reader or plan.reader(home_token)
         self.house = House(unread=self.reader.reads())
-        self.keeper = Keeper(self.store, self.house, plan.sources(self.house, self.store), plan.settings, plan.quiet, self.clock, plan.fun)
+        self.studio = Studio(ai, Memory(lambda known: self.store.surely(_MEMORY, told(known)), self.clock, self._known()))
+        self.desk, sources = Desk(self.studio), plan.sources(self.house, self.store, self.studio)
+        self.stocks = [source for source in sources if isinstance(source, Stock)]
+        self.keeper = Keeper(self.store, self.house, sources, plan.settings, plan.quiet, self.clock, plan.fun)
         self.stop, self._looked = Event(), Event()
         self._started = self._stepped = monotonic()
         self._began: dict[str, float] = {}
+
+    def _known(self) -> Known | None:
+        try:
+            return known(kept) if (kept := self.store.fact(_MEMORY)) else None
+        except (LookupError, TypeError, ValueError) as error:  # an older program may have kept it in another way
+            _log.warning("The AI has forgotten its ideas: %s", named(error))
+            return None
 
     # What goes on, each for itself.
 
@@ -75,6 +98,15 @@ class Service:
     def read_library(self) -> None:
         old_board.library(self.reader.about(self.plan.old_library), self.store, self.clock())
 
+    def make(self, stock: Stock) -> None:
+        """Something from the AI just before its turn. This takes up to a minute, and nobody waits for it."""
+        state, now = self.keeper.state, self.clock()
+        if stock.wants(state, now, lambda one: self.keeper.soon(one, BEFORE)):
+            try:
+                stock.make(now, state.seen)
+            finally:
+                self.keeper.fault(stock.key, "the AI gave no answer" if stock.reason == "down" else "")
+
     def alive(self) -> bool:
         return monotonic() - self._stepped < STUCK
 
@@ -83,7 +115,8 @@ class Service:
         tasks: list[tuple[str, Callable[[], bool | None], float]] = [("house", self._look, HOUSE)]
         tasks += [("old", self.read_old, OLD)] if self.plan.old else []
         tasks += [("library", self.read_library, LIBRARY)] if self.plan.old_library else []
-        server = serve(Api(self.keeper), token, port, self.alive)
+        tasks += [(f"make {stock.key}", partial(self.make, stock), MAKE) for stock in self.stocks if self.studio.ai]
+        server = serve(Api(self.keeper, self.desk), token, port, self.alive)
         workers = [Thread(target=self._again, args=task, daemon=True) for task in tasks] + [Thread(target=server.serve_forever, daemon=True)]
         for worker in workers:
             worker.start()

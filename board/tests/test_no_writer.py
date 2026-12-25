@@ -29,8 +29,8 @@ MORE = {
         "hmac.compare_digest", "http.server.BaseHTTPRequestHandler", "http.server.ThreadingHTTPServer", "json", "logging.getLogger", "urllib.parse.parse_qs",
         "urllib.parse.urlsplit"},
     "old_board.py": {"json"},
-    "plan.py": {"tomllib", "zoneinfo.ZoneInfo"},
-    "service.py": {"logging.getLogger", "threading.Event", "threading.Thread", "time.monotonic"},
+    "plan.py": {"functools.partial", "tomllib", "zoneinfo.ZoneInfo"},
+    "service.py": {"functools.partial", "logging.getLogger", "threading.Event", "threading.Thread", "time.monotonic"},
     "__main__.py": {"logging", "os.environ", "pathlib.Path", "signal"},
 }  # fmt: skip
 #: The only questions that go out, letter by letter. The service of the AI has an address of its own, and its answers are only read.
