@@ -1530,8 +1530,9 @@ async function lateNotice(wall, send) {
 /**
  * What was pressed on Home goes out once, whatever covers Home before its turn comes: another sheet, or a room. The
  * room is asked for at once. From then on the gateway takes only the commands that the display has named with that.
+ * So a door that moves can be stopped meanwhile.
  */
-async function leaving(wall, send, room) {
+async function leaving(wall, send, { room, garage }) {
   const { id, page, observed } = wall
   const model = Object.values(observed.current().model)
   const films = model.find(entry => entry.movieRows).movieRows.map((row, at) => ({ ...row, key: String(at).padStart(24, 'e'), liked: false }))
@@ -1559,13 +1560,14 @@ async function leaving(wall, send, room) {
       : { titles: films, hidden: [], updated: null, actions: ['detail', 'like', 'dismiss'] },
   }
   const views = () => observed.messages('sent', 'view')
-  let sent = [], slow = [], rooms
+  let sent = [], slow = [], answered = 0, rooms
   const intercept = async route => {
     const { name, body } = route.request().postDataJSON(), number = Number(route.request().headers()['x-panel-command'])
     const [left] = views().slice(rooms)
     if (left && !left.given?.includes(number)) return route.fulfill({ status: 403 })
     if (!['read', 'detail'].includes(body.op)) sent.push(name + ' ' + body.op)
     if (slow[0] === body.op) await page.waitForTimeout(slow[1])
+    answered++
     await route.fulfill({ json: answer[name](body) })
   }
   const covers = {
@@ -1644,6 +1646,22 @@ async function leaving(wall, send, room) {
         await uncover()
       }
     }
+    await send('controls door opening 40')
+    sent = []
+    slow = ['add', 2800]
+    rooms = views().length
+    await id('timer1-tile-add').tap()
+    for (let wait = 0; !sent.length && wait < 40; wait++) await page.waitForTimeout(50)
+    const before = answered
+    await page.evaluate(to => { location.hash = '#/' + to }, room)
+    await observed.wait('sent', message => message.viewId === room && views().indexOf(message) >= rooms, 'the room asked for')
+    await page.evaluate(() => { location.hash = '#/' })
+    await id('panel-room').waitFor({ state: 'detached' })
+    await id('group-garage').tap()
+    await id('detail-' + garage.key).locator('[data-op="stop_door"]:enabled').waitFor()
+    assert.deepEqual([sent, answered], [['timer add'], before], 'Stop is on while the timer still waits for its answer')
+    await back(wall)
+    await send('controls door closed 0')
     // The card follows the displays again, as whoever comes next finds it.
     await button(id('group-notifications'), 'Play').tap()
     await button(id('group-notifications'), 'Pause').waitFor()
@@ -2977,7 +2995,7 @@ async function schedule({ id }) {
 const homeScenes = {
   board, shelves, faultyBoard, countdown, timer, alarm, notices,
   lateNotice: (wall, spectator, send) => lateNotice(wall, send),
-  leaving: (wall, spectator, send, { room }) => leaving(wall, send, room),
+  leaving: (wall, spectator, send, controls) => leaving(wall, send, controls),
   movies, calendar, calendarLate, calendarBreak,
   lunch: (wall, spectator, send) => lunch(wall, send),
   schedule, music,
