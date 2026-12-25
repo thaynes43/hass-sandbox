@@ -276,19 +276,21 @@ def _draw(state: State, now: datetime, held: Held, by_key: Mapping[str, Source])
 def _offers(state: State, now: datetime, sources: Sequence[Source], settings: Mapping[str, Setting]) -> tuple[list[Held], State]:
     """What the sources have for this moment. The one that has waited longest comes first."""
     offers: list[Held] = []
+    # What is over for now counts as seen, even if it never hung there, or a list would offer it again and again.
+    seen = {**dict.fromkeys(state.done, state.at), **state.seen}
     for source in sorted(sources, key=lambda source: state.last.get(source.key, datetime.min.replace(tzinfo=UTC))):
         try:
-            if held := _offer(state, now, source, settings.get(source.key, Setting())):
+            if held := _offer(state, now, source, settings.get(source.key, Setting()), seen):
                 offers.append(held)
         except Exception as error:  # noqa: BLE001 - one source must not stop the board
             state = _fault(state, source, error)
     return offers, state
 
 
-def _offer(state: State, now: datetime, source: Source, setting: Setting) -> Held | None:
+def _offer(state: State, now: datetime, source: Source, setting: Setting, seen: Seen) -> Held | None:
     if not setting.allows(now, state.last.get(source.key)):
         return None
-    card = source.offer(now, state.seen)
+    card = source.offer(now, seen)
     if card is None or card.source != source.key or card.key in state.done or card.fresh_until <= state.at:
         return None
     minutes = setting.minutes if setting.minutes is not None else card.minutes

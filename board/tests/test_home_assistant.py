@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import threading
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
 
@@ -70,6 +70,16 @@ def test_it_reads_the_weather_and_the_calendar(server: House_) -> None:
     assert (chess.title, chess.start, chess.all_day) == ("Chess club", MORNING.replace(hour=16), False)
     assert (all_day.title, all_day.start, all_day.end - all_day.start, all_day.all_day) == (
         "Something", MORNING.replace(day=6, hour=0), timedelta(days=1), True)
+
+
+@pytest.mark.parametrize("stamp", ["2026-01-05T00:00:00+00:00", "2026-01-05T05:00:00+00:00", "2026-01-05T06:00:00-05:00", "2026-01-05T00:00:00-05:00"])
+def test_a_forecast_belongs_to_the_day_that_is_written_on_it(server: House_, stamp: str) -> None:
+    today = datetime.fromisoformat(stamp)
+    server.answers["/api/services/weather/get_forecasts"] = {"service_response": {"weather.home": {"forecast": [
+        {"datetime": (today + timedelta(days=away)).isoformat(), "temperature": 70 + away, "templow": 50 + away} for away in (-1, 0, 1)]}}}
+    house = House()
+    reader(server).read(house, MORNING)
+    assert house.weather and (house.weather.high, house.weather.low) == (70, 50)
 
 
 def test_it_only_asks(server: House_) -> None:

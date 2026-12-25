@@ -46,7 +46,7 @@ class HomeAssistant:
         today: Mapping[str, Any] = {}
         answer = self._ask(_FORECAST, {"entity_id": self.weather, "type": "daily"})["service_response"]
         for day in answer.get(self.weather, {}).get("forecast", []):
-            if datetime.fromisoformat(day["datetime"]).astimezone(now.tzinfo).date() == now.date():
+            if _date(datetime.fromisoformat(day["datetime"]), now) == now.date():
                 today = day
         return Weather(
             _SKY.get(sky, sky.replace("-", " ").capitalize()), _whole(about.get("temperature")), _whole(today.get("temperature")),
@@ -73,6 +73,11 @@ def _moment(told: Mapping[str, str], now: datetime) -> datetime:
     if "date" in told:
         return datetime.combine(date.fromisoformat(told["date"]), time(), now.tzinfo)
     return datetime.fromisoformat(told["dateTime"])
+
+
+def _date(at: datetime, now: datetime) -> date:
+    """The day of a forecast. Midnight is the date that is written there, in whatever zone, and not the evening before."""
+    return at.date() if at.time() == time() else at.astimezone(now.tzinfo).date()
 
 
 def _whole(value: float | None) -> int | None:

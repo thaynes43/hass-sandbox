@@ -57,6 +57,8 @@ def test_a_picture_needs_all_its_flaps() -> None:
     for wrong in (["." * 22] * 5, ["." * 21] * 6):
         with pytest.raises(ValueError):
             picture(wrong)
+    with pytest.raises(ValueError, match="♥"):
+        picture(["♥" * 22] * 6)
 
 
 def test_the_flaps_are_the_same_as_those_of_the_controller() -> None:

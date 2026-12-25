@@ -10,7 +10,7 @@ import pytest
 
 from boardkeeper.card import Level, Seen, Setting, Source
 from boardkeeper.core import ahead, show
-from boardkeeper.flaps import picture, plain, words
+from boardkeeper.flaps import EMPTY, picture, plain, words
 from boardkeeper.house import Event, House, Weather
 from boardkeeper.sources.calendar import Agenda, Reminder, Today
 from boardkeeper.sources.clock import Clock
@@ -195,8 +195,8 @@ def test_a_long_title_gets_the_room_of_the_columns_then_a_second_line_and_only_t
     assert said(Agenda(family(event("Library books", MORNING + HOUR), piano), "family", "Family"), MORNING) == ["TODAY", "8AM....LIBRARY.BOOKS", "3:30PM.PIANO"]
     assert said(Agenda(family(event("Library books back", MORNING + HOUR), piano), "family", "Family"), MORNING) == [
         "TODAY", "8AM.LIBRARY.BOOKS", "BACK", "3:30PM.PIANO"]
-    long = event("Swimming competition of all the schools in town", MORNING + HOUR)
-    assert said(Agenda(family(long, piano), "family", "Family"), MORNING) == ["TODAY", "8AM.SWIMMING", "COMPETITION.OF.ALL,,", "3:30PM.PIANO"]
+    long = event("Swimming competition of every school in town", MORNING + HOUR)
+    assert said(Agenda(family(long, piano), "family", "Family"), MORNING) == ["TODAY", "8AM.SWIMMING", "COMPETITION.OF,,", "3:30PM.PIANO"]
     assert said(Agenda(family(event("Swimmingcompetition", MORNING + HOUR), piano), "family", "Family"), MORNING) == [
         "TODAY", "8AM", "SWIMMINGCOMPETITION", "3:30PM.PIANO"]
 
@@ -254,6 +254,8 @@ def test_the_weather_of_the_afternoon_is_known_in_the_morning_to_come() -> None:
     told = [state.at.astimezone(MORNING.tzinfo).hour for state in ahead(day.state, MORNING + 12 * HOUR, day.awake, day.sources, {})
             if state.shown and state.shown.card.source == "weather"]
     assert told == [7, 15]
+    day.run(40)
+    assert [round(minute) for minute, _, _ in day.went_up] == [0, 10, 30]  # over well before anybody leaves
 
 
 # The shelf
@@ -278,6 +280,12 @@ def test_nothing_from_a_shelf_comes_twice_in_a_day() -> None:
 def test_the_order_is_another_one_on_another_day() -> None:
     first = {card.key for day in range(40) if (card := Shelf("messages", "Messages", lambda: THINGS).offer(MORNING + day * 24 * HOUR, {}))}
     assert len(first) == 5
+
+
+def test_a_thing_that_shows_nothing_does_not_stop_the_shelf() -> None:
+    things = [Thing(str(number), str(number), EMPTY if number else words("something")) for number in range(6)]
+    day = Day([Clock(), Shelf("messages", "Messages", lambda: things)])
+    assert day.run(15) == "messages 0"
 
 
 def test_what_somebody_looked_at_counts_as_seen_and_is_drawn_as_it_is_on_the_shelf() -> None:
