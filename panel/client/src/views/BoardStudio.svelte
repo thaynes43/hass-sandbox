@@ -115,11 +115,11 @@
   $effect(() => {
     if (tab !== 'library') pick(undefined)
   })
-  // Read again for each tab, and with each report of the house about the board (`source` is a part of it), so what is told of a
-  // send, the warnings and the revision a send is checked against are for the board as it is now. What it starts with is new already.
+  // Read again for each tab, and whenever the house reports another source or that the board has taken the frame. So what is told
+  // of a send, the warnings and the revision a send is checked against are for the board as it is now. What it starts with is new already.
   let begun = false
   $effect(() => {
-    void source
+    void [source, waits]
     if (tab && begun) void refresh()
     begun = true
   })
