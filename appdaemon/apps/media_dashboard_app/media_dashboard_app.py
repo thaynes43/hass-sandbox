@@ -531,7 +531,8 @@ class MediaDashboardApp(hass.Hass):
             # Keep the full TMDb result; the published row is composed from it
             # against the showtime cache so the flags survive this refresh.
             self._tmdb_in_theaters_pool = list(theaters_result.items)
-            await self._files.run(self._compose_in_theaters)
+            # Only the read is in the worker: one that comes back late must not change the row.
+            self._compose_in_theaters(await self._files.run(self._read_showtime_cache))
             self._categories["coming_soon"] = self._rank_items(
                 coming_result.items, "coming_soon"
             )
@@ -600,7 +601,9 @@ class MediaDashboardApp(hass.Hass):
                     level="ERROR",
                 )
                 self._fetch_status["serpapi"] = "error"
-                await self._files.run(self._compose_in_theaters, self._showtime_cache)
+                self._compose_in_theaters(
+                    self._showtime_cache or await self._files.run(self._read_showtime_cache)
+                )
                 await self._in_worker(self._publish_sensor)
                 return
 
@@ -630,7 +633,7 @@ class MediaDashboardApp(hass.Hass):
         """Configured theater names as user-facing prose ("A or B")."""
         return " or ".join(self._theaters) or "the configured theaters"
 
-    def _compose_in_theaters(self, cache: Optional[ShowtimeCache] = None) -> None:
+    def _compose_in_theaters(self, cache: Optional[ShowtimeCache]) -> None:
         """Rebuild the In Theaters row from the TMDb pool + the showtime cache.
 
         "In Theaters" means *playing at the configured theaters this week*, so
@@ -649,14 +652,12 @@ class MediaDashboardApp(hass.Hass):
         ``has_showtimes`` flags cannot be dropped by whichever runs last.
 
         Args:
-            cache: The cache to compose against.  The showtime refresh passes
-                   the one it just fetched or read, so a failed cache *write*
-                   (which is logged and swallowed) does not silently compose
-                   against a stale or missing file.  Defaults to reading disk.
+            cache: The cache to compose against, None when there is none.  The
+                   showtime refresh passes the one it just fetched or read, so
+                   a failed cache *write* (which is logged and swallowed) does
+                   not silently compose against a stale or missing file.
         """
         pool = self._tmdb_in_theaters_pool
-        if cache is None:
-            cache = self._read_showtime_cache()
         self._showtime_cache = cache
         today = datetime.date.today()
         usable, _note, reason = _classify_showtime_cache(cache, today)

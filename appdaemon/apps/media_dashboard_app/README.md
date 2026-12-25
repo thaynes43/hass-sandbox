@@ -295,7 +295,7 @@ State: selected item ID (e.g., `tmdb-11111`), or `none` when nothing is selected
 | `in_theaters` | On TMDb's US now-playing list |
 | `trending` | Only trending this week — streaming hits and months-old releases live here too |
 
-The app keeps that pool in memory (`_tmdb_in_theaters_pool`) and `_compose_in_theaters(cache=None)` builds the published row from it against the showtime cache. Both the TMDb refresh and the showtime refresh (its cached-skip path *and* its fetched path) call it, so a TMDb refresh can no longer drop the `has_showtimes` flags the showtime refresh set. The showtime refresh passes the cache it just fetched or read; only the TMDb refresh re-reads the file, so a failed cache write (logged and swallowed) cannot make the row fall back to a stale or missing file.
+The app keeps that pool in memory (`_tmdb_in_theaters_pool`) and `_compose_in_theaters(cache)` builds the published row from it against the showtime cache. Both the TMDb refresh and the showtime refresh (its cached-skip path *and* its fetched path) call it, so a TMDb refresh can no longer drop the `has_showtimes` flags the showtime refresh set. The showtime refresh passes the cache it just fetched or read; only the TMDb refresh re-reads the file, so a failed cache write (logged and swallowed) cannot make the row fall back to a stale or missing file.
 
 Two tiers:
 
