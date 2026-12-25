@@ -151,6 +151,9 @@ def show(state: State, card: Card, minutes: float = 1) -> State:
 
     It has its own key, so the card can still have its turn. Nobody waits for it until the next morning.
     """
+    for held in _all(state):
+        if held.card.key.startswith(card.key + SHOWN):  # tapped again
+            return state if held is state.shown else show_next(state, held.card.key)
     key, until = f"{card.key}{SHOWN}{state.at.isoformat()}", state.at + 2 * timedelta(minutes=minutes)
     card = replace(card, key=key, minutes=minutes, level=Level.PERSON, fresh_until=min(card.fresh_until, until))
     return _up(state, Held(card), Why.CALLED)

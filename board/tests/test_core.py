@@ -172,6 +172,21 @@ def test_show_now_beats_even_a_reminder_for_a_minute() -> None:
         assert day.run(4) != "bus" or minutes == 1
 
 
+def test_what_is_looked_at_twice_hangs_there_once() -> None:
+    day = Day([clock()])
+    riddle = message("riddle")
+    for _ in range(3):
+        day.state = show(day.state, riddle, 15)
+        day.run(0.25)
+    day.send(message("hello", 30))
+    day.run(1)
+    day.state = show(day.state, riddle, 15)
+    day.run(13)
+    assert day.shown and day.shown.startswith("riddle")
+    day.run(1.5)
+    assert day.shown == "hello" and day.run(30) == "clock"
+
+
 def test_what_somebody_looked_at_can_still_have_its_turn() -> None:
     joke = Told("joke", minutes=10)
     day = Day([clock()], {"joke": Setting(rest=timedelta(hours=5))})
