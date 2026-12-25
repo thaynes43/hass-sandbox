@@ -2931,9 +2931,8 @@ class TestShouldExpireSemantics:
 
         assert action.display_frame is not None
         assert action.display_frame.frame_id == "will-resume"
-        # Its ttl_s should be the remaining ~40s, not the original 60
-        assert action.display_frame.ttl_s <= 41
-        assert action.display_frame.ttl_s >= 39
+        # It has the remaining 40s, not the original 60
+        assert q.get_state(t2).displayed_ttl_remaining_s == 40
 
     def test_should_expire_true_no_ttl_holds_board(self):
         """should_expire=True with ttl_s=None has no auto-removal (no TTL to expire)."""

@@ -105,7 +105,11 @@ class StatusPublisher:
         # Build combined queue sequence (fallback first, then pending)
         # with estimated display times based on cumulative TTLs.
         queue_sequence: list[dict[str, Any]] = []
-        cumulative_s = queue_state.displayed_ttl_remaining_s or 0.0
+        # Its time stands still while the board sleeps.
+        remaining_s = queue_state.displayed_ttl_remaining_s
+        if remaining_s is not None:
+            remaining_s += board_io.sleeps_for_s()
+        cumulative_s = remaining_s or 0.0
         seq_num = 1
 
         # Fallback frames first (FIFO — index 0 is next)
@@ -154,7 +158,7 @@ class StatusPublisher:
                 displayed.source_label if displayed
                 else ("External / Other App" if displayed_frame_info else None)
             ),
-            "displayed_ttl_remaining_s": queue_state.displayed_ttl_remaining_s,
+            "displayed_ttl_remaining_s": remaining_s,
             "pending_count": len(queue_state.pending),
             "fallback_count": len(queue_state.fallback_stack),
             "all_automations": all_automations,

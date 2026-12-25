@@ -219,6 +219,7 @@ class WeatherScheduleApp(hass.Hass, VestaboardAutomation):
     """
 
     automation_type = "weather_schedule"
+    renews_itself = True
     display_name = "Weather Schedule"
     display_description = "Displays weather conditions at scheduled times."
     default_ttl_s = 3600  # 1 hour
@@ -363,13 +364,11 @@ class WeatherScheduleApp(hass.Hass, VestaboardAutomation):
         )
 
     async def _update_weather(self) -> None:
-        """Re-fetch weather and push updated frame (same-source replaces displayed).
+        """Re-fetch weather and push the updated frame until the TTL window ends.
 
-        Stops updating once the original TTL window has elapsed so the
-        weather frame can expire and pending frames can be promoted.
-        Also stops if we are no longer the displayed source — pushing a
-        refresh when another frame owns the board would queue a stale
-        weather frame in pending that surfaces hours later.
+        The window starts with the first push and ends at the same moment for
+        the frame wherever it is: on the board, interrupted or still waiting.
+        So a report that comes back is never older than one update.
         """
         import time as _time
 
@@ -384,30 +383,20 @@ class WeatherScheduleApp(hass.Hass, VestaboardAutomation):
             )
             return  # Don't schedule another update
 
-        # Check if we're still the displayed source — if another frame
-        # took the board, stop refreshing to avoid queuing stale frames
-        if not self.is_displayed():
-            self.log(
-                "Weather no longer on board — stopping periodic updates",
-                level="INFO",
-            )
-            return  # Don't push or schedule another update
-
         try:
             grid = await self.generate_frame()
             if grid and any(any(cell != 0 for cell in row) for row in grid):
-                # Use remaining TTL, not full TTL, so the frame actually expires
-                remaining_ttl = max(60, int(ttl_s - elapsed))
+                # The queue counts the TTL from the first push, so it is always the whole one.
                 self.push_frame(
                     grid,
-                    ttl_s=remaining_ttl,
-                    max_age_s=self.default_max_age_s,
+                    ttl_s=ttl_s,
+                    max_age_s=int(ttl_s - elapsed),
                     override_ttl=False,
                     should_expire=self.get_resolved_should_expire(),
                 )
                 self.log(
                     f"Weather update pushed (periodic refresh, "
-                    f"remaining_ttl={remaining_ttl}s)",
+                    f"{int(ttl_s - elapsed)}s left)",
                     level="INFO",
                 )
         except Exception as exc:
@@ -432,10 +421,11 @@ class WeatherScheduleApp(hass.Hass, VestaboardAutomation):
             if grid and any(any(cell != 0 for cell in row) for row in grid):
                 cfg = self.args or {}
                 force_push = bool(cfg.get("force_push", False))
+                ttl_s = self.get_resolved_ttl_s() or 3600
                 self.push_frame(
                     grid,
-                    ttl_s=self.get_resolved_ttl_s(),
-                    max_age_s=self.default_max_age_s,
+                    ttl_s=ttl_s,
+                    max_age_s=ttl_s,
                     override_ttl=force_push,
                     should_expire=self.get_resolved_should_expire(),
                 )

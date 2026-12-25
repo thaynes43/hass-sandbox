@@ -127,6 +127,7 @@ class VestaboardControllerApp(hass.Hass):
         self._external_board_frame: Optional[list[list[int]]] = None
         self._last_template_refresh: Optional[float] = None
         self._was_sleeping: bool = False
+        self._last_tick: Optional[float] = None
         self._board_lock = asyncio.Lock()
         self._writers = 0  # with those that wait: the lock itself looks free while it goes from one to the next
         self._told: tuple = ()  # what the sensor last said about the writes
@@ -413,6 +414,9 @@ class VestaboardControllerApp(hass.Hass):
             self.log("Sleep window started — suppressing board writes", level="INFO")
 
         self._was_sleeping = sleeping
+        if sleeping:
+            self._queue.stand_still(now - (self._last_tick or now), now)
+        self._last_tick = now
 
         action = self._queue.tick(now)
         if action.display_frame:
