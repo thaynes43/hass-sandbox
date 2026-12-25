@@ -1,7 +1,14 @@
 import { detail, session } from '../shell/runtime.ts'
-import { cardEpoch, homeEpoch, openEpoch, tileEpoch, timerEpoch } from './card-epoch.ts'
+import { cardEpoch, homeEpoch, openEpoch, tileEpoch } from './card-epoch.ts'
 
-export { cardEpoch, tileEpoch, timerEpoch }
+export { cardEpoch, tileEpoch }
+
+/**
+ * For what was pressed on Home: it is sent whatever covers Home next. A room that opens meanwhile
+ * gets its turn at the gateway when that has ended (`finish`).
+ */
+export const pressEpoch = () => homeEpoch() ?? session.leaving
+export const finish = <T>(command: Promise<T>) => session.finish(command)
 
 /** Tells of every change after which an epoch can be another one. */
 export const link = session.state
@@ -12,7 +19,9 @@ export const calendarEpoch = () => detail.get()?.group === 'calendar' ? openEpoc
 export async function calendarRequest<T>(name: string, epoch: number, body: Record<string, unknown>): Promise<T> {
   if (name !== 'calendar' || calendarEpoch() !== epoch) throw new Error('unavailable')
   if (import.meta.env.VITE_PANEL_CONTROLS === '1' && cardEpoch() === epoch) {
-    return cardRequest<T>(name, epoch, body)
+    const answer = cardRequest<T>(name, epoch, body)
+    // The gateway reads the event before it changes it.
+    return body.op === 'read' ? answer : finish(answer)
   }
   if (body.op !== 'read') throw new Error('rejected')
   return post<T>(name, epoch, body, calendarEpoch, './assets/calendar-view')
@@ -38,13 +47,13 @@ const tileOps = {
 
 export async function tileRequest<T = unknown>(name: keyof typeof tileOps, epoch: number, body: Record<string, unknown>): Promise<T> {
   if (!tileOps[name].includes(String(body.op))) throw new Error('rejected')
-  return post<T>(name, epoch, body, tileEpoch)
+  return post<T>(name, epoch, body, pressEpoch)
 }
 
 /** Timer rows keep their own epoch: a queued minute or a cancel outlives an opening sheet. */
 export async function timerRequest(epoch: number, body: Record<string, unknown>): Promise<unknown> {
   if (!['read', 'add', 'cancel', 'stop'].includes(String(body.op))) throw new Error('rejected')
-  return post('timer', epoch, body, timerEpoch)
+  return post('timer', epoch, body, pressEpoch)
 }
 
 /** A thermostat acts from Home and from its room. What was set just before its sheet closed is sent all the same. */
@@ -63,6 +72,6 @@ async function post<T>(
   }).catch(() => { throw new Error('unconfirmed') })
   if (!response.ok) throw new Error(errors[response.status] || 'unconfirmed', { cause: response.status })
   const result: T = await response.json()
-  if ((current !== timerEpoch && name !== 'climate' && detail.get() !== sheet) || current() !== epoch) throw new Error('unconfirmed')
+  if ((current !== pressEpoch && name !== 'climate' && detail.get() !== sheet) || current() !== epoch) throw new Error('unconfirmed')
   return result
 }

@@ -7,7 +7,7 @@
   import type { Notice } from '../core/notice-view.ts'
   import FirstRead from './FirstRead.svelte'
 
-  let { keys, paused, notices, shown, asks, ondismissed }: {
+  let { keys, paused, notices, shown, asks, ongone }: {
     /** There is one of these for each session, so a question asked in one is never answered in the next. */
     keys: Keys
     paused: boolean
@@ -16,7 +16,8 @@
     shown: Notice
     /** Tells what the question on screen is about, and then that there is none any more. */
     asks: (notice?: Notice | null) => void
-    ondismissed: () => void
+    /** It was dismissed, or went under the question. Nobody is held on it any more. */
+    ongone: () => void
   } = $props()
 
   const { epoch } = untrack(() => keys)
@@ -31,7 +32,7 @@
       if (next.target !== view.target) asks(next.target)
       view = next
     },
-    () => ondismissed(),
+    () => ongone(),
   )
   onDestroy(() => {
     control.close()

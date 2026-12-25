@@ -1,5 +1,5 @@
 import { arrange, assistant, detail, foreground, session, themeOpen } from '../shell/runtime.ts'
-import { tileEpoch, tileRequest } from './card-actions.ts'
+import { finish, pressEpoch, tileEpoch, tileRequest } from './card-actions.ts'
 import { doing, musicSheet, type Operation, type Player, type Sheet } from './music-sheet.ts'
 import type { Entry } from './view-model.ts'
 
@@ -11,10 +11,12 @@ export function homeMusic(home: string, show: (view: Sheet, told: string) => voi
   let sheet: ReturnType<typeof musicSheet>
   let stop = () => {}
   let last = ''
+  /** A press on its way. Whatever covers Home meanwhile does not stop it. */
+  let sent: Promise<void> | undefined
 
   function open() {
     stop()
-    const next = sheet = musicSheet(home, () => assistant.get() ? undefined : tileEpoch(),
+    const next = sheet = musicSheet(home, () => assistant.get() ? undefined : sent ? pressEpoch() : tileEpoch(),
       (_, epoch, body) => tileRequest('music', epoch, body), window.location.origin)
     const stops = [
       next.subscribe(view => show(view, view.pending ? doing[view.pending] : view.note)),
@@ -41,7 +43,11 @@ export function homeMusic(home: string, show: (view: Sheet, told: string) => voi
     },
     /** `since` is when it was pressed, and `same` whether the track is still the one that was shown then. */
     press(player: Player, op: Operation, percent: number | undefined, since: number, same: () => boolean) {
-      void (player.id ? sheet.act(player, op, percent, since) : ready().first(op, percent, since, same))
+      const to = player.id ? sheet : ready()
+      const mine = sent = finish(player.id ? to.act(player, op, percent, since) : to.first(op, percent, since, same)).finally(() => {
+        if (sent === mine) sent = undefined
+        to.sync()
+      })
     },
     launcher: () => ready().address(),
     close: () => stop(),

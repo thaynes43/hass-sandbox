@@ -145,6 +145,8 @@ export function musicSheet(
   function sync() {
     const next = closed ? undefined : admission()
     if (next === epoch) return
+    // Pressed, and still waiting for a reading: it never left.
+    const unsent = model.get().sending && !sending
     epoch = next
     visit++
     confirmUntil = 0
@@ -152,7 +154,7 @@ export function musicSheet(
     reading = undefined
     clearTimeout(timer)
     const { current } = model.get()
-    settle({ confirming: false, ...(current && { current: { ...current } }) })
+    settle({ confirming: false, note: unsent ? LATE : '', ...(current && { current: { ...current } }) })
     void read()
   }
 
@@ -275,7 +277,7 @@ export function musicSheet(
     // once more, except for a skip, which is relative to the track then playing.
     const absolute = !['next', 'previous', 'off'].includes(op)
     for (let retry = false; ; retry = true) {
-      const young = await inTime(since, reading)
+      const young = await inTime(since, retry ? reading : undefined)
       if (live() !== at) return
       if (!young) return settle({ note: LATE })
       // A reading that arrived since the press is newer. It is still this speaker.

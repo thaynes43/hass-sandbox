@@ -798,19 +798,47 @@ test('a press is not sent later than five seconds after it was made, however lat
   assert.equal(young.writes().length, 1)
 })
 
-test('a later press does not wait longer for a reading either, and a new one can follow', async () => {
+test('a press on a speaker that was read waits for no other reading, so nothing can come in between', async () => {
   const { sheet, input, writes, pass } = touched()
   await settled()
   input.slow = 15_000
   void sheet.read()
   void sheet.act(view(sheet).current!, 'next')
-  await pass(5000)
-  assert.deepEqual([writes(), view(sheet).pending, view(sheet).note], [[], undefined, 'Not sent · try again'])
-  await pass(10_000)
-  input.slow = 0
-  void sheet.act(view(sheet).current!, 'next')
   await settled()
+  input.epoch = undefined
+  sheet.sync()
   assert.equal(writes().length, 1)
+  await pass(15_000)
+  assert.deepEqual([writes().length, view(sheet).note], [1, ''])
+})
+
+test('a press that was refused for its reading waits for the next one, and not for longer than it is young', async () => {
+  for (const [slow, sent, note] of [[3000, 2, 'No confirmation'], [15_000, 1, 'Not sent · try again']] as const) {
+    const { sheet, input, writes, change, pass } = touched()
+    await settled()
+    Object.assign(input, { slow, writeErrors: ['conflict'] })
+    change({})
+    void sheet.act(view(sheet).current!, 'volume', 70)
+    let said = ''
+    for (let seconds = 0; seconds < 20 && !said; seconds++) {
+      await pass(1000)
+      said = view(sheet).note
+    }
+    assert.deepEqual([writes().length, said], [sent, note])
+  }
+})
+
+test('a press that still waits when its session goes says that it was not sent, and one that left does not', async () => {
+  for (const waits of [true, false]) {
+    const { sheet, input, writes } = touched({ slow: waits ? 2000 : 0 })
+    if (!waits) await settled()
+    void (waits ? sheet.first('pause', undefined, 1000, () => true) : sheet.act(view(sheet).current!, 'pause'))
+    input.slow = 2000
+    await settled()
+    input.epoch = 8
+    sheet.sync()
+    assert.deepEqual([writes().length, view(sheet).note, view(sheet).pending], waits ? [0, 'Not sent · try again', undefined] : [1, '', undefined])
+  }
 })
 
 test('Music Assistant does not open on a late answer', async () => {

@@ -737,6 +737,14 @@ latest request has been accepted, the gateway reports upstream available,
 liveness is not lost, and no outage has been reported since that snapshot. A
 refused tap sends nothing.
 
+**Leaving a view.** The gateway takes a card's command only while its display is on the view it
+was given on, and some need a moment there: a timer is read first, a dismissed notice is turned to,
+a calendar event is looked up. `session.finish(command)` therefore keeps the next `view` back until
+that command has ended, for at most 3 seconds (`leaveMs`). For the page the change has begun at once:
+the room is on screen and waits for its readings, and nothing new can be given on the view it left.
+Only `session.leaving` still names that epoch, for what was pressed before (`pressEpoch` in
+`core/card-actions.ts`). A sheet that opens over Home stops none of those presses either.
+
 **Upstream recovery.** The gateway reports a lost Home Assistant with a
 heartbeat `available:false`, then `available:true`, then a snapshot of the
 current view under a new epoch that reuses the request ID of the `hello` or

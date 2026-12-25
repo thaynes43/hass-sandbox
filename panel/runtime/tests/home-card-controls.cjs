@@ -1418,7 +1418,8 @@ async function notices(wall, spectator, send, { room }) {
     await ask()
     await single(id('notice-keep'))
     await question.waitFor({ state: 'detached' })
-    // The notice goes while the question stands. The sheet says so in one place.
+    // The notice goes while the question stands. The sheet says so in one place, also to whoever stayed on that notice.
+    await id('notice-hold').tap()
     await ask()
     await send('week notice_drop')
     await note('This notice is no longer there, so nothing was dismissed.')
@@ -1523,6 +1524,117 @@ async function lateNotice(wall, send) {
     await page.unroute(endpoint, intercept)
     await page.unroute(art, never)
     await send('week notice_restore')
+  }
+}
+
+/**
+ * What was pressed on Home goes out once, whatever covers Home before its turn comes: another sheet, or a room. The
+ * gateway takes a card's command only while its display is on Home, so the room is asked for after it.
+ */
+async function leaving(wall, send, room) {
+  const { id, page, observed } = wall
+  const model = Object.values(observed.current().model)
+  const films = model.find(entry => entry.movieRows).movieRows.map((row, at) => ({ ...row, key: String(at).padStart(24, 'e'), liked: false }))
+  const [film] = films.filter(({ category }) => category === 'in_theaters')
+  const timers = [{ slot: 1, state: 'paused', episode: 'c'.repeat(32), actions: ['add', 'cancel'] },
+    ...[2, 3].map(slot => ({ slot, state: 'idle', episode: null, actions: [] }))]
+  const player = {
+    home: Object.entries(observed.current().model).find(([, { group }]) => group === 'music')[0], id: 'item_' + 'a'.repeat(24),
+    revision: '1'.repeat(32), label: 'Kitchen', state: 'playing', title: 'Paper Sails', artist: null, percent: 40, muted: false,
+    actions: ['previous', 'pause', 'next', 'volume', 'mute'],
+  }
+  const event = {
+    title: 'Family picnic', location: '', notes: '', start: '2028-02-29', end: '2028-03-01', day: 'Tue, Feb 29, 2028', when: 'All day',
+    rank: 0, recurring: false, repeat: '', rule: '', revision: 'b'.repeat(32), edit: true, remove: true,
+  }
+  const month = calendarPage({
+    start: '2028-01-30', end: '2028-03-05', scopes: [], repeats: [['', 'Never']], weekdays: [], ends: [], into: [['family', 'Family']],
+    calendars: [{ source: 'family', label: 'Family', available: true, create: true, revision: event.revision, events: [event] }],
+  })
+  const answer = {
+    timer: () => ({ confirmed: true, slots: timers }), notice: () => ({ paused: false }),
+    music: ({ op }) => op === 'read' ? { players: [player] } : { sent: true },
+    calendar: ({ op }) => op === 'read' ? month : { confirmed: true, text: 'Done.' },
+    movie: ({ op }) => op === 'detail' ? { key: film.key, facts: {}, showtimes: { note: '', days: [] } }
+      : { titles: films, hidden: [], updated: null, actions: ['detail', 'like', 'dismiss'] },
+  }
+  const views = () => observed.messages('sent', 'view').length
+  let sent = [], slow = [], rooms
+  const intercept = async route => {
+    const { name, body } = route.request().postDataJSON()
+    if (slow[0] === body.op) await page.waitForTimeout(slow[1])
+    // Once the room is asked for, the gateway refuses what comes and stops what it has not passed on.
+    if (!['read', 'detail'].includes(body.op)) sent.push(name + ' ' + body.op + (views() === rooms ? '' : ' too late'))
+    await route.fulfill({ json: answer[name](body) })
+  }
+  const covers = {
+    async sheet() {
+      await id('group-weather').tap()
+      await id('detail').waitFor()
+      return () => back(wall)
+    },
+    async room() {
+      const { epoch } = observed.current()
+      await page.evaluate(to => { location.hash = '#/' + to }, room)
+      return async () => {
+        await observed.wait('received', message => message.type === 'snapshot' && message.viewId === room && message.epoch > epoch, 'the room after it')
+        await wall.visit('home')
+      }
+    },
+  }
+  const presses = {
+    'timer add,timer add': [['read', 700], async () => {
+      for (let taps = 0; taps < 2; taps++) await id('timer1-tile-add').tap()
+    }],
+    // The first press on the card finds out first which speaker it is.
+    'music mute': [['read', 700], () => id('group-music').getByTestId('music-mute').tap()],
+    'movie dismiss': [['read', 700], async () => {
+      // The answer to the last one stands there until the list comes without the film.
+      if (await id('movie-tile-keep').count()) await button(id('group-movies'), 'Close').tap()
+      await id('movie-tile-dismiss').first().tap()
+      await single(id('movie-tile-yes'))
+    }],
+    'notice show,notice clear': [['show', 1500], async () => {
+      await button(id('group-notifications'), 'Next').tap()
+      await page.waitForTimeout(750) // a notice that has just come up takes no dismissal
+      await id('notice-clear').tap()
+    }],
+    // Its details are still on their way.
+    'movie like': [['detail', 700], async () => {
+      await id('group-movies').getByRole('button', { name: 'All movies and shows' }).tap()
+      await id('movie-shelf-in_theaters').getByText(film.title, { exact: true }).tap()
+      await id('movie-like').tap()
+      await back(wall)
+    }],
+    'calendar delete': [['delete', 1500], async () => {
+      await id('calendar-open').tap()
+      await id('calendar-day-2028-02-29').tap()
+      await button(id('calendar-browser'), 'Family picnic').tap()
+      await button(id('calendar-editor'), 'Delete…').tap()
+      await single(id('calendar-submit'))
+      await back(wall)
+    }],
+  }
+  await send('week pause')
+  await page.locator('[data-testid="timer1-tile-add"]:enabled').waitFor()
+  await page.route(endpoint, intercept)
+  try {
+    for (const [expected, [late, press]] of Object.entries(presses)) {
+      // A press in a sheet has that sheet closed over it already.
+      for (const [cover, go] of Object.entries(covers).slice(/timer|like|calendar/.test(expected) ? 1 : 0)) {
+        sent = []
+        slow = late
+        rooms = views()
+        await press()
+        const uncover = await go()
+        for (let wait = 0; sent.length < expected.split(',').length && wait < 40; wait++) await page.waitForTimeout(100)
+        assert.equal(sent.join(), expected, `${cover} opened meanwhile`)
+        slow = []
+        await uncover()
+      }
+    }
+  } finally {
+    await page.unroute(endpoint, intercept)
   }
 }
 
@@ -2851,6 +2963,7 @@ async function schedule({ id }) {
 const homeScenes = {
   board, shelves, faultyBoard, countdown, timer, alarm, notices,
   lateNotice: (wall, spectator, send) => lateNotice(wall, send),
+  leaving: (wall, spectator, send, { room }) => leaving(wall, send, room),
   movies, calendar, calendarLate, calendarBreak,
   lunch: (wall, spectator, send) => lunch(wall, send),
   schedule, music,

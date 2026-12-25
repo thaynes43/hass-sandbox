@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { tileEpoch, tileRequest } from '../core/card-actions.ts'
+  import { finish, tileEpoch, tileRequest } from '../core/card-actions.ts'
   import { failure, movieRequests, titleOf } from '../core/movie-actions.ts'
   import type { MovieRow } from '../core/movie-view.ts'
   import Poster from './Poster.svelte'
@@ -19,7 +19,8 @@
 
   onMount(() => {
     keep.focus({ preventScroll: true })
-    return () => requests?.close()
+    // What was confirmed goes out, whatever covers Home next.
+    return () => { if (!sending) requests?.close() }
   })
 
   async function dismiss() {
@@ -42,7 +43,7 @@
   <p role="status">{note || (sending ? 'Dismissing…' : `Dismiss ${title.title}?`)}</p>
   <!-- Keep comes first and takes the focus, so a second tap on the cross cannot confirm. -->
   <button type="button" bind:this={keep} data-testid="movie-tile-keep" disabled={sending} onclick={close}>{note ? 'Close' : 'Keep'}</button>
-  {#if !note}<button type="button" class="yes" data-testid="movie-tile-yes" disabled={sending} onclick={dismiss}>Dismiss</button>{/if}
+  {#if !note}<button type="button" class="yes" data-testid="movie-tile-yes" disabled={sending} onclick={() => finish(dismiss())}>Dismiss</button>{/if}
 </div>
 
 <style>

@@ -28,7 +28,7 @@ const same = (a: Notice, b: Notice) => a.text === b.text && a.createdAt === b.cr
 
 export type NoticeControl = ReturnType<typeof noticeControl>
 
-export function noticeControl(send: Send, show: (view: ControlView) => void, dismissed: () => void = () => {}) {
+export function noticeControl(send: Send, show: (view: ControlView) => void, gone: () => void = () => {}) {
   let view = OFF
   let closed = false
 
@@ -76,7 +76,7 @@ export function noticeControl(send: Send, show: (view: ControlView) => void, dis
       let note = 'Dismissed on every display.'
       try {
         await ask({ op: 'clear', text: target.text, createdAt: target.createdAt ?? null })
-        if (!closed) dismissed()
+        if (!closed) gone()
       } catch (error) {
         note = (error as Error).message === 'conflict' ? 'Nothing was dismissed. The display changed first, or this notice is about to end.'
           : faultText(error)
@@ -88,10 +88,12 @@ export function noticeControl(send: Send, show: (view: ControlView) => void, dis
       if (view.phase === 'confirm') ready()
     },
 
-    /** Takes back a question about a notice that is gone. Turning to another one takes nothing back. */
+    /** Takes back a question about a notice that is gone, and says so in this one place. Turning to another one takes nothing back. */
     follow(notices: readonly Notice[]): void {
       const { phase, target } = view
-      if (phase === 'confirm' && !notices.some(notice => same(notice, target!))) ready('This notice is no longer there, so nothing was dismissed.')
+      if (phase !== 'confirm' || notices.some(notice => same(notice, target!))) return
+      gone()
+      ready('This notice is no longer there, so nothing was dismissed.')
     },
 
     close(): void { closed = true },

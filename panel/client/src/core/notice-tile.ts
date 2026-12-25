@@ -16,7 +16,8 @@ export function faultText(error: unknown): string {
  * first tap that needs it. Requests go one at a time, in order. The server checks each against
  * the publisher's current list and permissions, and nothing here repeats one.
  */
-export function noticeTile(request: (body: Record<string, unknown>, epoch: number | undefined) => Promise<unknown>) {
+export function noticeTile(request: (body: Record<string, unknown>, epoch: number | undefined) => Promise<unknown>,
+  finish: (sent: Promise<unknown>) => unknown = () => {}) {
   let queue: Promise<unknown> = Promise.resolve()
   let wanted: Notice | undefined
   const name = ({ text, createdAt }: Notice) => ({ text, createdAt: createdAt ?? null })
@@ -25,7 +26,7 @@ export function noticeTile(request: (body: Record<string, unknown>, epoch: numbe
   return (epoch?: number) => {
     function send(body: Record<string, unknown>, still = () => true): Promise<unknown> {
       const sent = queue.then(() => still() && request(body, epoch))
-      queue = sent.catch(() => {})
+      finish(queue = sent.catch(() => {}))
       return sent
     }
 

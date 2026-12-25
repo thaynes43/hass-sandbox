@@ -48,6 +48,11 @@ export interface Timings {
   commandTimeoutMs: number
   /** How long command feedback stays up. */
   feedbackMs: number
+  /**
+   * How long the view asked for next waits for commands that were given on this one. The gateway takes
+   * a card's command only while its display is there, and it asks Home Assistant first for some of them.
+   */
+  leaveMs: number
 }
 
 /**
@@ -66,6 +71,7 @@ export const DEFAULT_TIMINGS: Timings = {
   livenessTimeoutMs: 8000,
   commandTimeoutMs: 3000,
   feedbackMs: 5000,
+  leaveMs: 3000,
 }
 
 /**
@@ -233,6 +239,9 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
   #homeAt = -Infinity
   #recoveryTimer: Timer = null
   #livenessTimer: Timer = null
+  /** Runs while the gateway still has this display on the view it is leaving. */
+  #leaveTimer: Timer = null
+  readonly #given = new Set<Promise<unknown>>()
 
   protected constructor(
     options: SessionOptions,
@@ -280,7 +289,33 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
       this.#graceTimer = null
       this.publish()
     }, GRACE_MS)
-    this.#requestView()
+    if (this.#given.size && this.epoch !== null && !this.#awaitingSnapshot) {
+      this.#leaveTimer = setTimeout(() => this.#leave(), this.timings.leaveMs)
+      this.#latestRequestId = null
+      this.#awaitingSnapshot = true
+    }
+    if (this.#leaveTimer) this.publish()
+    else this.#requestView()
+  }
+
+  /** The view asked for next waits for a command given on this one, up to `leaveMs`. */
+  finish<T>(command: Promise<T>): Promise<T> {
+    this.#given.add(command)
+    const end = () => {
+      this.#given.delete(command)
+      if (!this.#given.size) this.#leave()
+    }
+    command.then(end, end)
+    return command
+  }
+
+  /** The epoch in which the gateway still takes such a command. Nothing new may be given in it. */
+  get leaving(): number | undefined {
+    return this.#leaveTimer ? this.epoch ?? undefined : undefined
+  }
+
+  #leave(): void {
+    if (this.#leaveTimer) this.#requestView()
   }
 
   /** Call on link return, page show or wake. Safe to call at any time. */
@@ -356,6 +391,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
 
   #requestView(): void {
     this.onAuthorityInvalidated?.()
+    this.#leaveTimer = cancel(this.#leaveTimer)
     const requestId = this.newRequestId()
     this.#latestRequestId = requestId
     this.#awaitingSnapshot = true
@@ -384,6 +420,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
     closeQuietly(socket)
     this.#syncTimer = cancel(this.#syncTimer)
     this.#graceTimer = cancel(this.#graceTimer)
+    this.#leaveTimer = cancel(this.#leaveTimer)
     this.#recoveryTimer = cancel(this.#recoveryTimer)
     this.#livenessTimer = cancel(this.#livenessTimer)
     this.#latestRequestId = null

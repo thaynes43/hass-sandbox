@@ -989,4 +989,6 @@ a line to show, and `{"op": "read", "wait": true}` is held until it is there.
 Until then, or for 30 seconds, a second tap from any display gets `busy`. A
 command that Home Assistant refuses is `rejected` at once. The gateway never
 repeats the command. Reads that a card names in `SHARED` take no
-turn, so a display that waits does not hold back the other one.
+turn, so a display that waits does not hold back the other one. For the details of a
+movie that includes a Like or a Dismiss: only a second title waits, because AppDaemon has
+one place for all of them.

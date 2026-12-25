@@ -147,6 +147,7 @@ class Context:
 def fresh(monkeypatch: pytest.MonkeyPatch) -> None:
     movies._known.clear()
     movies._refreshed.clear()
+    movies._asking.clear()
     monkeypatch.setattr(movies, "WAIT", 0.05)
     monkeypatch.setattr(movies, "POLL", 0.001)
 
@@ -419,6 +420,33 @@ def test_the_answers_kept_are_bounded(ctx: Context) -> None:
     finally:
         movies._MAX_KNOWN = limit
     assert list(movies._known) == [f"tmdb-{n}" for n in range(102, 106)]
+
+
+def test_a_slow_title_holds_back_no_like_and_the_next_title_waits_for_the_slot(ctx: Context) -> None:
+    harbor, tide = key(ctx, "Harbor"), key(ctx, "Tide")
+    assert movies.SHARED == {"read", "detail"}
+
+    async def together() -> list[Any]:
+        async def later(**body: Any) -> Item:
+            await asyncio.sleep(0)
+            return await movies.handle(ctx, body)
+
+        return list(await asyncio.gather(
+            movies.handle(ctx, {"op": "detail", "key": harbor}),
+            later(op="detail", key=tide), later(op="detail", key=harbor), later(op="like", key=tide, on=True),
+        ))
+
+    first, second, again, _ = asyncio.run(together())
+    # The other display wants the same title: that is asked for once.
+    assert ctx.sent == [("get_detail", {"id": "tmdb-1"}), ("like", {"id": "tmdb-2"}), ("get_detail", {"id": "tmdb-2"})]
+    assert [each["facts"].get("summary") for each in (first, second, again)] == ["A port town waits.", "The water rises.", "A port town waits."]
+    # One that fails, or whose display has gone, does not keep the slot.
+    ctx.app.attributes[movies.DETAIL].clear()
+    movies._known.clear()
+    ctx.lost = True
+    refused(ctx, "unconfirmed", op="detail", key=harbor)
+    ctx.live, ctx.lost = True, False
+    assert ask(ctx, op="detail", key=harbor)["facts"]["summary"] == "A port town waits."
 
 
 def test_another_displays_title_is_not_an_answer(ctx: Context) -> None:

@@ -57,6 +57,8 @@ export interface TimerControlsOptions {
   /** The epoch now. Buttons from an earlier one send nothing. */
   current: () => number | undefined
   request: (epoch: number, body: Record<string, unknown>) => Promise<unknown>
+  /** Keeps this display on Home for the gateway until a press has gone out. */
+  finish?: (sent: Promise<boolean>) => Promise<boolean>
   onStop?: (slot: TimerSlot) => void
   now?: () => number
 }
@@ -126,7 +128,7 @@ interface Press {
   settle(confirmed: boolean): void
 }
 
-export function createTimerControls({ epoch, current, request, onStop, now = Date.now }: TimerControlsOptions): TimerControls {
+export function createTimerControls({ epoch, current, request, finish = sent => sent, onStop, now = Date.now }: TimerControlsOptions): TimerControls {
   let mode: TimerControlsView['mode'] = epoch === undefined ? 'view' : 'ready'
   let live: Reports = {}
   let grants: Grants | null = null
@@ -327,7 +329,7 @@ export function createTimerControls({ epoch, current, request, onStop, now = Dat
       })
       publish()
       void work(epoch)
-      return sent
+      return finish(sent)
     },
     destroy() {
       disarm()

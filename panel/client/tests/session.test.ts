@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test } from 'node:test'
 import { PanelSession } from '../src/core/commands.ts'
-import { ReadOnlyPanelSession } from '../src/core/session.ts'
+import { DEFAULT_TIMINGS, ReadOnlyPanelSession } from '../src/core/session.ts'
 import { MockNet, read, snapshot } from './helpers.ts'
 
 beforeEach(() => mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 }))
@@ -162,6 +162,87 @@ test('navigating to the view that is already live sends nothing', () => {
   const { net, session } = live()
   session.setView('home')
   assert.equal(net.last.sent.length, 1)
+})
+
+const LEAVE_MS = DEFAULT_TIMINGS.leaveMs
+const settled = async () => { for (let n = 0; n < 5; n++) await Promise.resolve() }
+/** A live Home on which a command was given, and what ends it. */
+function giving() {
+  const ctx = live()
+  let end = () => {}, fail = () => {}
+  const command = ctx.session.finish(new Promise<void>((resolve, reject) => { end = resolve; fail = () => reject(new Error('busy')) }))
+  command.catch(() => {})
+  return { ...ctx, end, fail, asked: () => ctx.net.last.sent.slice(1) }
+}
+const kitchen = { type: 'view', viewId: 'rooms/kitchen', requestId: 'r2' }
+
+test('the next view waits until a command given on this one has ended, however it ends', async () => {
+  for (const how of ['end', 'fail'] as const) {
+    const ctx = giving(), { net, session, state, asked } = ctx
+    assert.equal(session.leaving, undefined, 'nobody is leaving yet')
+    session.setView('rooms/kitchen')
+    // For the page the change of view has begun, so nothing new is given on the old one.
+    assert.deepEqual([state().requestedViewId, state().phase, state().asking, state().controlsEnabled], ['rooms/kitchen', 'syncing', true, false])
+    assert.deepEqual([asked(), session.leaving], [[], 1])
+    const before = state().model
+    net.last.push({ type: 'diff', epoch: 1, seq: 1, changes: lampOn, removed: [] })
+    net.last.push(snapshot('r1', 'home', 2, true))
+    assert.deepEqual([state().model, state().phase], [before, 'syncing'], 'nothing of the old view comes in')
+    ctx[how]()
+    await settled()
+    assert.deepEqual([asked(), session.leaving], [[kitchen], undefined])
+    mock.timers.tick(LEAVE_MS)
+    assert.equal(asked().length, 1, 'and it is asked for once')
+    net.last.push(snapshot('r2', 'rooms/kitchen', 3))
+    assert.deepEqual([state().phase, state().viewId], ['live', 'rooms/kitchen'])
+  }
+})
+
+test('a view does not wait long for a command, nor for one of an earlier view', async () => {
+  const { session, asked, end, net } = giving()
+  session.setView('rooms/kitchen')
+  mock.timers.tick(LEAVE_MS - 1)
+  assert.deepEqual(asked(), [])
+  mock.timers.tick(1)
+  assert.deepEqual([asked(), session.leaving], [[kitchen], undefined])
+  end()
+  await settled()
+  assert.equal(asked().length, 1)
+  net.last.push(snapshot('r2', 'rooms/kitchen', 2))
+  session.setView('home')
+  assert.equal(asked().length, 2, 'without a command it waits for nothing')
+})
+
+test('of the views asked for while a command ends only the last is requested, also when that is the first again', async () => {
+  for (const last of ['rooms', 'home']) {
+    const { session, asked, end, state } = giving()
+    let also = () => {}
+    void session.finish(new Promise<void>(resolve => { also = resolve }))
+    session.setView('rooms/kitchen')
+    session.setView(last)
+    end()
+    await settled()
+    assert.deepEqual(asked(), [], 'the other command is still on its way')
+    also()
+    await settled()
+    assert.deepEqual(asked(), [{ ...kitchen, viewId: last }])
+    assert.equal(state().phase, 'syncing')
+  }
+})
+
+test('a broken link ends the wait, and the next connection asks for the view itself', async () => {
+  const { net, session, end } = giving()
+  session.setView('rooms/kitchen')
+  net.last.handlers.onClose()
+  assert.equal(session.leaving, undefined)
+  mock.timers.tick(1000)
+  net.last.open()
+  const frames = () => net.last.sent.map(frame => frame.type)
+  assert.deepEqual(frames(), ['hello', 'view'])
+  end()
+  await settled()
+  mock.timers.tick(LEAVE_MS)
+  assert.deepEqual(frames(), ['hello', 'view'])
 })
 
 test('diffs apply only in contiguous order for the active epoch', () => {

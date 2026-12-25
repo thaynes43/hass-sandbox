@@ -11,7 +11,7 @@ registerHooks({
     const { pathname } = new URL(url)
     if (pathname.endsWith('/shell/runtime.ts')) {
       return { format: 'module', shortCircuit: true, source: `import { writable } from '../core/store.ts'
-        export const session = { state: writable({}) }, route = writable({}), detail = writable(null), assistant = writable(null),
+        export const session = { state: writable({}), finish: press => (session.held.push(press), press), held: [] }, route = writable({}), detail = writable(null), assistant = writable(null),
           foreground = writable(true), themeOpen = writable(false), arrange = writable({ on: false })` }
     }
     if (pathname.endsWith('/core/card-epoch.ts')) {
@@ -21,6 +21,7 @@ registerHooks({
   },
 })
 const { connectMusic } = await import('../src/core/music-connection.ts')
+const { homeMusic } = await import('../src/core/music-home.ts')
 const sheets = await import('../src/core/music-sheet.ts')
 type Shell = Record<string, { set(value: unknown): void } & { state: { set(value: unknown): void } }>
 const runtime = await import('../src/shell/runtime.ts') as unknown as Shell
@@ -140,4 +141,47 @@ test("a room's answer keeps the other speakers of the last one", async () => {
   await settle()
   room.close()
   assert.deepEqual(sheets.lastPlayers.map(({ label, state }) => [label, state]), [['Speaker a', 'paused'], ['Speaker b', 'playing']])
+})
+
+test('a press on the card of Home goes out whatever covers Home before the first reading, and never for another session', async () => {
+  const session = runtime.session as unknown as { leaving?: number; held: Promise<unknown>[] }
+  const room = { viewId: 'home', requestedViewId: ROOM, phase: 'syncing', available: true, denied: null, stale: false, epoch: 7, grants: undefined, cards: [] }
+  /** Whoever opens a room: the page is there first, and then the session waits for what is held. */
+  const leave = (leaving?: number) => {
+    runtime.route.set({ viewId: ROOM, kind: 'room' })
+    session.leaving = leaving
+    runtime.session.state.set(room)
+  }
+  const covers: Record<string, [() => void, boolean]> = {
+    'a sheet': [() => runtime.detail.set({ key: 'another' }), true],
+    'the theme': [() => runtime.themeOpen.set(true), true],
+    'a room': [() => leave(7), true],
+    'a room that waits no longer': [() => leave(), false],
+    'Music Assistant': [() => runtime.assistant.set({}), false],
+    'another session': [() => live({ viewId: 'home', epoch: 8 }), false],
+  }
+  for (const [name, [cover, sent]] of Object.entries(covers)) {
+    Object.assign(session, { leaving: undefined, held: [] })
+    calls = []
+    runtime.themeOpen.set(false)
+    runtime.assistant.set(null)
+    runtime.detail.set(null)
+    live({ viewId: 'home' })
+    const told: string[] = []
+    const home = homeMusic(own.id, (_, text) => told.push(text))
+    home.press({ ...own, id: '' } as unknown as Parameters<typeof home.press>[0], 'pause', undefined, Date.now(), () => true)
+    assert.equal(session.held.length, 1)
+    cover()
+    await session.held[0]
+    await settle()
+    const writes = calls.filter(({ body }) => body.body.op === 'pause')
+    assert.deepEqual(writes.map(({ epoch }) => epoch), sent ? ['7'] : [], name)
+    if (!sent) assert.ok(told.includes('Not sent · try again') || told.includes('Controls unavailable'), name)
+    // Covered, the card asks nothing by itself once its press has gone.
+    const { length } = calls
+    mock.timers.tick(6000)
+    await settle()
+    if (name !== 'another session') assert.equal(calls.length, length, name)
+    home.close()
+  }
 })
