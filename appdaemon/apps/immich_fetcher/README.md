@@ -11,13 +11,14 @@ Periodically fetches photos from an [Immich](https://immich.app/) photo library 
 5. Rotates through configured filters automatically; skips empty filters gracefully. Filters can be paused from the card (`paused: true`) — the rotation skips them until resumed, so a collection of filters can be kept configured with only some enabled. An explicit per-filter "fetch now" still works on a paused filter. If every filter is paused, the cycle idles without fetching. When a config save pauses the filter currently on display (or resumes one while the display sits on a paused filter), the app immediately fetches the next unpaused filter instead of waiting for the timer.
 6. Publishes status (last fetch, next fetch, active filter, people/albums available) via a virtual sensor.
 
-`output_dir` is on a network share. Photos are written outside AppDaemon's event loop, for two minutes at the most. When the share does not answer by then, the app logs one warning, publishes the status `error` and keeps the filter's turn. No other fetch starts until that write has come back. The first fetch after that works as usual.
+`output_dir` is on a network share. Photos are written outside AppDaemon's event loop, for two minutes at the most. When the share does not answer by then, the app logs one warning, publishes the status `error` and keeps the filter's turn. No other fetch starts until that write has come back. The first fetch after that works as usual. If the share stops after the last photo is written, while they replace the old ones, the new photos still appear when it answers, but `immich_fetcher_batch_ready` comes only with the next fetch.
 
 ## Dependencies
 
 - `providers.photo_providers.ImmichDataProvider` — photo source abstraction
 - `providers.ha_provisioner.HAProvisioner` — HA entity provisioning
 - `providers.secrets.resolve_secret()` — credential resolution
+- `providers.file_worker.FileWorker` — writes the photos off AppDaemon's event loop, with a time limit
 
 ## Self-provisioned entities
 
