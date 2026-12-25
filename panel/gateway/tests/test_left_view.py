@@ -15,7 +15,16 @@ from panel_gateway import protocol as p
 from panel_gateway.card_context import CardContext
 from tests.fakes import PanelClient, settle
 from tests.harness import ORIGIN, async_test, of_type
-from tests.test_card_http import PATH, Cards, Payload, handle
+from tests.test_card_http import (
+    _KITCHEN,
+    _STUDY,
+    PATH,
+    Cards,
+    Payload,
+    handle,
+    music_cards,
+    presses,
+)
 from tests.test_command_order import (
     DOOR,
     GARAGE_ROOM,
@@ -272,6 +281,33 @@ async def test_what_it_needs_stays_subscribed_until_it_has_ended(end: str) -> No
         await settle()
         assert r.gateway.upstream.subscribed == room
         assert not of_type(client.drain(), "snapshot")[1:], "and the room gets no second reading for it"
+
+
+@async_test
+async def test_a_speaker_still_finds_the_one_that_it_plays_with() -> None:
+    """That one stands in another room, and only the speaker's own room reads it as well."""
+    async with music_cards({ROOM: {_KITCHEN: "volume"}, OTHER: {_STUDY: "volume"}}) as r:
+        client, epoch = await r.display_epoch(view=ROOM)
+        _, join = await presses(r, epoch)
+        await client.send(leave(4, to="rooms/study-foyer"))
+        assert (await r.request(epoch, raw=join, x_panel_command="4")).json() == {"sent": True}
+        assert [(call["service"], call["service_data"]) for call in r.ha.service_calls] == [("join", {"group_members": [_STUDY]})]
+        await settle()
+        assert _STUDY not in r.gateway.upstream.subscribed
+
+
+@pytest.mark.parametrize("given", [None, 4])
+@async_test
+async def test_only_a_command_that_fails_is_worth_a_line(given: int | None, caplog: pytest.LogCaptureFixture) -> None:
+    """A reading without a number was for the view that is gone."""
+    async with Home() as r:
+        client, epoch = await r.display_epoch()
+        pending = await r.begin(epoch, given, "read")
+        await client.send(leave(*[given] if given else []))
+        r.fault = "conflict"
+        r.gate.set()
+        assert await pending == 409
+        assert notes(caplog) == (["board card, conflict"] if given else [])
 
 
 @async_test

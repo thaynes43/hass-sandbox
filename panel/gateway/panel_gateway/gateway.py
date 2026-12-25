@@ -471,7 +471,7 @@ class Gateway:
     async def refresh_scope(self) -> None:
         scope = self.scope()
         # Rooms can bind the same entities. Only an active Home view needs their detail.
-        home = self.home_active or any("home" in s.left_views() for s in self._sessions)
+        home = self.home_active
         if self.calendar is not None:
             self.calendar.set_scope(scope if home else frozenset())
         # They share one subscription. The board stays in it, so that a change of view does not drop a lock's request.
@@ -815,7 +815,6 @@ class Session:
         under_way: set[CardWork | _Queued] = {*cards, *(item for item in self._line if item.epoch == epoch)}
         held = {work.given for work in cards}
         left = _Left(self.view_id, self.generation, self.gw.clock.now(), set(given - held - set(self._spent)), under_way)
-        self._spent.clear()
         for work in under_way:
             work.left = True
             if isinstance(work, _Queued) and work.entry:
@@ -867,7 +866,7 @@ class Session:
     def backs(self, work: CardWork) -> bool:
         """Whether the view that this request was made on still stands behind it."""
         if work.epoch == self.epoch:
-            return self.ready and self.view_id == work.view_id and self.generation == self.gw.upstream.generation
+            return self.ready and self.generation == self.gw.upstream.generation
         return (left := self._behind(work.epoch)) is not None and work in left.under_way
 
     # -- state stream ----------------------------------------------------------------
@@ -1310,9 +1309,7 @@ class Session:
             return await self._refuse(item, "upstream_unavailable", "error")
         if item.generation != self.gw.upstream.generation or (left is None and item.generation != self.generation):
             return await self._refuse(item, "stale_generation_at_dispatch")
-        if not (self._scope_ready() if left is None else self.gw.upstream.scope_ready(
-            self.gw.config.policy.view_entities(left.view_id)
-        )):
+        if left is None and not self._scope_ready():
             return await self._refuse(item, "scope_not_ready_at_dispatch", "error")
         try:
             call = item.action.service_call(item.args)

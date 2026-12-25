@@ -245,7 +245,7 @@ def mount_card_actions(
         try:
             _same_origin(request, gateway, origin_required=True)
             epoch = _named_epoch(request)
-            given = None if calendar_view else _given(request)
+            given = _given(request)
             session = _session_for(request, gateway, epoch, given)
         except CameraRefused as exc:
             return _deny(exc.status)

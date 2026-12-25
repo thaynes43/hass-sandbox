@@ -137,7 +137,6 @@ export class CommandDesk {
   /** Forgets every command. Returns the action of the oldest. */
   end(): string | undefined {
     const [first] = this.#pending.values()
-    if (first) this.#past.clear()
     for (const { requestId, timer } of this.#pending.values()) {
       clearTimeout(timer)
       this.#past.add(requestId)
@@ -165,7 +164,7 @@ export class CommandDesk {
 
   onResult(message: ResultMessage): boolean {
     const entry = this.#pending.get(message.requestId)
-    if (!entry) return this.#past.has(message.requestId)
+    if (!entry) return message.status === 'accepted' ? this.#past.has(message.requestId) : this.#past.delete(message.requestId)
     switch (message.status) {
       case 'accepted':
         entry.status = 'accepted'
