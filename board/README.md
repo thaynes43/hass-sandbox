@@ -58,7 +58,8 @@ A `fresh_until` stays the same for the same `key`. A card that names a time of d
 ## Look at a day
 
 `uv run --locked python -m preview day.html` plays a made-up day of a made-up family and writes it as one page: the board at
-every moment, why it shows that, what comes back and what comes next. Open it in any browser. The same command gives the same page.
+every moment, why it shows that, what comes back and what comes next, and below it everything that went up, with its time. Open it
+in any browser. The same command gives the same page.
 
 ## Work on it
 

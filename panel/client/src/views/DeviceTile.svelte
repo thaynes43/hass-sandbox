@@ -71,6 +71,8 @@
   // A tile that fills two rows has a second row for its keys, also when the gateway describes none for it.
   const row = $derived(lower.length || span! < 2 ? lower : side)
   const beside = $derived(row === side ? [] : side)
+  // While a shade's Stop waits for its answer its other keys are off, and that needs a word, as at the garage.
+  const stopping = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && shade && side.some(({ id, run }) => id === 'shade_stop' && run.pending))
   const dial = $derived<Dial | undefined>(loud && controls ? { level: controls.volume, power: () => undefined, zero: true } : controls)
   const reported = $derived(loud ? volume!.value : tileLevel(entry))
   const adjusting = $derived(dial?.level(entry))
@@ -94,7 +96,7 @@
   // A speaker with a track says which, as the original's card does.
   const playing = $derived(entry.kind === 'media_player' && reading.title !== entry.label && /^(playing|paused|buffering)$/.test(entry.state ?? ''))
   const status = $derived(draft !== null ? (draft || loud ? `Release for ${draft}%` : 'Release to turn off') :
-    waiting ? (waiting.level !== undefined ? `Setting ${waiting.level}%…` : waiting.on ? 'Turning on…' : 'Turning off…') :
+    stopping ? 'Waiting for response…' : waiting ? (waiting.level !== undefined ? `Setting ${waiting.level}%…` : waiting.on ? 'Turning on…' : 'Turning off…') :
     loud ? `Volume ${reported}%` : told && told.at === place && !note ? told.say :
     playing ? [entry.state !== 'playing' && reading.value, reading.title, entry.attributes.media_artist].filter(Boolean).join(' · ') :
     (reading.glance || reading.value) + (detailText ? ` · ${detailText}` : ''))
@@ -128,6 +130,7 @@
   })
   $effect(() => {
     if (import.meta.env.VITE_PANEL_CONTROLS !== '1' || !told) return
+    if (stopping) return void (told = '') // it is not on that way any more
     const timer = setTimeout(() => told = '', 30_000)
     return () => clearTimeout(timer)
   })

@@ -118,6 +118,13 @@ class BoardIO:
         else:
             return now >= start or now < end
 
+    def sleeps_for_s(self) -> int:
+        """Seconds until the board wakes, 0 while it is awake."""
+        if not self.is_sleeping():
+            return 0
+        now, end = dt.now(), dt.combine(dt.now(), dtime(*self.parse_time(self._sleep_end)))
+        return int((end - now).total_seconds()) % 86400
+
     @property
     def sleep_end(self) -> str | None:
         """Return the sleep end time string, or None if sleep is disabled."""

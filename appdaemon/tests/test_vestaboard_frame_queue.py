@@ -1189,10 +1189,13 @@ class TestRemainingTTL:
         assert tick.display_frame is not None
         assert tick.display_frame.source == "calendar"
 
-        # cal's effective ttl_s should now be 40 (not 60), remaining_ttl_s consumed
-        promoted = tick.display_frame
-        assert promoted.ttl_s == 40
-        assert promoted.remaining_ttl_s is None
+        # cal's effective TTL should now be 40 (not 60), remaining_ttl_s consumed
+        assert q.get_state(1031.0).displayed_ttl_remaining_s == pytest.approx(40)
+        assert tick.display_frame.remaining_ttl_s is None
+
+        # An update brings the whole 60 again, and that gives it no more time.
+        q.push(make_frame(source="calendar", ttl_s=60, created_at=1041.0), now=1041.0)
+        assert q.get_state(1041.0).displayed_ttl_remaining_s == pytest.approx(30)
 
     def test_remaining_ttl_cleared_after_promotion(self):
         """After re-promotion, remaining_ttl_s is None (consumed)."""
@@ -1475,3 +1478,74 @@ class TestRemainingTTL:
     def test_fallback_min_ttl_constant_value(self):
         """Verify the FALLBACK_MIN_TTL_S constant is 30 seconds."""
         assert FALLBACK_MIN_TTL_S == 30
+
+
+# ---------------------------------------------------------------------------
+# Frames that renew themselves, and a board that sleeps
+# ---------------------------------------------------------------------------
+
+
+def newest(source: str, code: int, at: float, **more) -> BoardFrame:
+    only_renews = more.pop("only_renews", False)
+    frame = make_frame(source=source, created_at=at, **more)
+    frame.characters, frame.renews, frame.only_renews = [[code] * 22 for _ in range(6)], True, only_renews
+    return frame
+
+
+class TestRenews:
+    def test_the_interrupted_frame_gets_cells_and_age_and_nothing_waits_twice(self):
+        q = make_queue()
+        q.push(newest("clock", 1, 1000.0, ttl_s=600, max_age_s=100), now=1000.0)
+        q.push(make_frame(source="user", ttl_s=300, override_ttl=True, created_at=1050.0), now=1050.0)
+        assert q.push(newest("clock", 2, 1090.0, ttl_s=600, max_age_s=400), now=1090.0).display_frame is None
+
+        state = q.get_state(1090.0)
+        assert not state.pending
+        assert [f.characters[0][0] for f in state.fallback_stack] == [2]
+        # The first one was good until 1100. The newest is good until 1490 and comes back with the 550 s that were left.
+        assert q.tick(1351.0).display_frame.characters[0][0] == 2
+        assert q.get_state(1351.0).displayed_ttl_remaining_s == pytest.approx(550)
+        assert q.tick(1491.0).display_frame is None
+        assert q.get_state(1491.0).displayed is None
+
+    def test_a_waiting_frame_is_renewed_when_a_newer_one_takes_the_board(self):
+        q = make_queue()
+        q.push(make_frame(source="user", ttl_s=300, created_at=1000.0), now=1000.0)
+        q.push(newest("calendar", 1, 1001.0, ttl_s=60), now=1001.0)
+        q.push(newest("calendar", 2, 1100.0, ttl_s=60, override_ttl=True), now=1100.0)
+        assert [f.characters[0][0] for f in q.get_state(1100.0).pending] == [2]
+
+
+    def test_what_only_renews_does_not_come_by_itself(self):
+        q = make_queue()
+        assert q.push(newest("calendar", 1, 1000.0, ttl_s=60, only_renews=True), now=1000.0).display_frame is None
+        q.push(make_frame(source="user", ttl_s=300, created_at=1001.0), now=1001.0)
+        q.push(newest("calendar", 1, 1002.0, ttl_s=60, only_renews=True), now=1002.0)
+        assert not q.get_state(1002.0).pending
+
+    def test_what_only_renews_does_so_on_the_board_and_in_the_line(self):
+        q = make_queue()
+        q.push(newest("calendar", 1, 1000.0, ttl_s=60), now=1000.0)
+        assert q.push(newest("calendar", 2, 1010.0, ttl_s=60, only_renews=True), now=1010.0).display_frame.characters[0][0] == 2
+        q.push(make_frame(source="user", ttl_s=300, override_ttl=True, created_at=1020.0), now=1020.0)
+        q.push(newest("calendar", 3, 1030.0, ttl_s=60, only_renews=True), now=1030.0)
+        assert [f.characters[0][0] for f in q.get_state(1030.0).fallback_stack] == [3]
+
+
+class TestStandStill:
+    def test_the_shown_frame_keeps_its_time(self):
+        q = make_queue()
+        q.push(make_frame(ttl_s=60, created_at=1000.0), now=1000.0)
+        q.stand_still(500, now=1520.0)
+        assert q.get_state(1520.0).displayed_ttl_remaining_s == pytest.approx(40)
+
+    def test_a_frame_that_came_in_the_meantime_gets_no_more_than_its_time(self):
+        q = make_queue()
+        q.push(make_frame(ttl_s=60, created_at=1010.0), now=1010.0)
+        q.stand_still(15, now=1015.0)
+        assert q.get_state(1015.0).displayed_ttl_remaining_s == pytest.approx(60)
+
+    def test_an_empty_board(self):
+        q = make_queue()
+        q.stand_still(15, now=1015.0)
+        assert q.get_state(1015.0).displayed is None

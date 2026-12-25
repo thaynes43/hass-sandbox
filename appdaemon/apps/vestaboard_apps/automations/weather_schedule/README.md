@@ -12,7 +12,7 @@ Displays weather conditions from a Home Assistant weather entity at configured d
    - Fetches today's daily forecast (high/low) via WebSocket (`HaRestClient.send_ws_command()`) because AppDaemon's `call_service` does not support `return_response`.
    - Builds a 6×22 grid with color-coded temperature tiles and wind meter.
    - Pushes the frame and starts a 15-minute periodic update timer.
-5. Every 15 minutes during the TTL window, re-fetches current weather and pushes an updated frame (same-source push replaces the displayed frame without TTL override).
+5. Every 15 minutes during the TTL window, re-fetches current weather and pushes an updated frame without TTL override. It replaces the displayed frame, or the cells of the weather frame that waits or was displaced. When the window ends, the frame is dropped wherever it is.
 
 ## Architecture
 

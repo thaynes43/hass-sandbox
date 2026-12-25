@@ -62,7 +62,10 @@ export function entryButtons(controls: DeviceControls | undefined, entry: Entry)
     op, verb, icon, current: entry.state === endpoint, moving: (entry.pending ?? entry.state) === motion, action: controls.action(entry, op),
   }))
   const moving = buttons.find(b => b.moving)
-  const stop = buttons.find(b => b.op === 'stop_door' && b.action?.pending)
+  const halt = buttons.find(b => b.op === 'stop_door')
+  // The door goes on although it was told to stop. That is what has to be read now, and Stop can be pressed again.
+  const again = !!halt?.action?.enabled && (halt.action.pending || SILENCE.has(halt.action.note))
+  const stop = !again && halt?.action?.pending ? halt : undefined
   // A door that is to turn round still moves the first way.
   const asked = buttons.filter(b => b.action?.pending)
   const pending = stop ?? asked.find(b => !b.moving) ?? asked[0]
@@ -73,7 +76,7 @@ export function entryButtons(controls: DeviceControls | undefined, entry: Entry)
     result?.action && { verb: result.verb, pending: result.action.pending, note: result.action.note }
   // Never animate over a fault or a missing reading, or suggest reverse motion.
   const busy = moving ? stop ?? moving : buttons.some(b => b.current) ? pending : undefined
-  return { buttons, next: buttons.find(b => b.action?.enabled), feedback, busy }
+  return { buttons, next: buttons.find(b => b.action?.enabled), feedback, busy, again }
 }
 
 /** What a control starts from, so only a whole number counts. A light that is only switched has none. */
