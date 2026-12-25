@@ -211,7 +211,7 @@ def test_the_weather_is_never_old_and_has_its_time() -> None:
     day = Day([Clock(), source])
     assert day.run(14.75) == "clock"
     day.run(0.25)
-    assert day.state.shown and day.state.shown.card.about == "At 7:15 AM"
+    assert day.state.shown and day.state.shown.card.about == "From 7:15 AM"
     day.send(message("hello", 30))
     house.weather = Weather("Rainy", 50, 72, 55, 45, 8.0, day.now)
     day.run(31)
