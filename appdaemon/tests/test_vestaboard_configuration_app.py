@@ -602,6 +602,7 @@ class TestStatusPublish:
         app._controller_attrs = {
             "displayed_frame": {"frame_id": "made-up", "characters": [[0]*22]*6, "source": "calendar_clock"},
             "displayed_source": "calendar_clock",
+            "displayed_write": "trying",
             "displayed_ttl_remaining_s": 30,
             "queue_state": {
                 "pending": [{"source": "garage_door"}],
@@ -617,6 +618,7 @@ class TestStatusPublish:
         assert attrs["current_source"] == "calendar_clock"
         assert attrs["current_frame"] == [[0]*22]*6
         assert attrs["current_frame_id"] == "made-up"
+        assert attrs["current_frame_write"] == "trying"
         assert attrs["current_ttl_expires"] is not None
         assert len(attrs["queue"]) == 1
         assert attrs["fallback_source"] == "user"
@@ -624,6 +626,7 @@ class TestStatusPublish:
         app._controller_attrs = {}
         app._publish_status()
         assert app.set_state.call_args[1]["attributes"]["current_frame_id"] is None
+        assert app.set_state.call_args[1]["attributes"]["current_frame_write"] is None
 
 
 class TestControllerStatusMirroring:
