@@ -164,10 +164,10 @@ def show(state: State, card: Card, minutes: float = 1) -> State:
 
 
 def show_next(state: State, key: str) -> State:
-    """What waits or was interrupted goes up now and keeps the rest of its time."""
+    """What waits or was interrupted goes up now and keeps the rest of its time. It counts as sent by a person, too."""
     for held in (*state.interrupted, *state.line):
         if held.card.key == key:
-            return _up(_without(state, key), held, Why.CALLED)
+            return _up(_without(state, key), replace(held, card=replace(held.card, level=Level.PERSON)), Why.CALLED)
     return state
 
 
@@ -231,8 +231,8 @@ def _fresh(state: State, now: datetime, by_key: Mapping[str, Source], settings: 
     """Nothing hangs or waits that is not true any more, or whose source is gone or was switched off."""
 
     def stays(held: Held) -> bool:
-        there = held.card.source in by_key or held.card.level is Level.PERSON
-        return there and held.card.fresh_until > state.at and settings.get(held.card.source, Setting()).on
+        wanted = held.card.source in by_key and settings.get(held.card.source, Setting()).on
+        return held.card.fresh_until > state.at and (wanted or held.card.level is Level.PERSON)
 
     if state.shown is not None and not stays(state.shown):
         state = _finish(state)
@@ -255,7 +255,7 @@ def _draw(state: State, now: datetime, held: Held, by_key: Mapping[str, Source])
     if source is None:
         return state, held
     try:
-        drawn = source.draw(held.card, now, held.hung)
+        drawn = source.draw(replace(held.card, key=held.card.key.partition(SHOWN)[0]), now, held.hung)
         return state, None if drawn is None or drawn == EMPTY else replace(held, card=replace(held.card, cells=drawn))
     except Exception as error:  # noqa: BLE001 - one source must not stop the board
         return _fault(state, source, error), None
