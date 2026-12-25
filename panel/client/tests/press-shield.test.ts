@@ -459,46 +459,46 @@ test('a quick second tap counts only where the same key still lies under the fin
 
   assert.ok(counts(12000))
   put('Save')
-  assert.deepEqual([counts(12120), counts(12300), counts(12380)], [false, false, true], 'Save has come up there, and takes a press 350 ms after the click')
+  assert.deepEqual([counts(12120), counts(12300), counts(12640), counts(13000)], [false, false, false, true], 'Save has come up there, and takes a press 350 ms after the last one that was dropped')
 
-  assert.ok(counts(13000))
+  assert.ok(counts(13400))
   row[0]!.textContent = 'Saved'
-  assert.deepEqual([counts(13120), counts(13380)], [false, true], 'the same key means something else now')
+  assert.deepEqual([counts(13520), counts(13880)], [false, true], 'the same key means something else now')
   row[0]!.ariaLabel = 'Turn on Lamp'
-  assert.ok(counts(13800))
+  assert.ok(counts(14300))
   row[0]!.ariaLabel = 'Turn off Lamp'
-  assert.ok(!counts(13920), 'a lamp that was switched on stays on')
+  assert.ok(!counts(14420), 'a lamp that was switched on stays on')
 
   put('+1 min')
-  assert.deepEqual([14400, 14510, 14620].map((at, n) => { const did = counts(at); row[0]!.textContent = `+${n + 2} min`; return did }), [true, true, true],
+  assert.deepEqual([14800, 14910, 15020].map((at, n) => { const did = counts(at); row[0]!.textContent = `+${n + 2} min`; return did }), [true, true, true],
     'a number in the text changes with each tap, or by itself')
   put('70°').ariaLabel = 'Raise Target'
-  assert.ok(counts(15100))
+  assert.ok(counts(15500))
   row[0]!.textContent = 'Heating to 71°'
-  assert.ok(counts(15220), 'and what stands beside a label is not its name')
+  assert.ok(counts(15620), 'and what stands beside a label is not its name')
   put('').ariaLabel = 'Cancel Timer 1'
-  assert.ok(counts(15700))
+  assert.ok(counts(16100))
   put('').ariaLabel = 'Cancel Timer 2'
-  assert.ok(!counts(15820), 'but a number in a label tells two keys apart')
+  assert.ok(!counts(16220), 'but a number in a label tells two keys apart')
 
   put('Next')
-  assert.deepEqual([16200, 16310, 16420].map(at => { const did = counts(at); put('Next'); return did }), [true, true, true], 'a key that is drawn anew')
+  assert.deepEqual([16700, 16810, 16920].map(at => { const did = counts(at); put('Next'); return did }), [true, true, true], 'a key that is drawn anew')
   const icon = put('')
   icon.ariaLabel = 'Next'
-  assert.ok(counts(17000))
+  assert.ok(counts(17400))
   put('').ariaLabel = 'Remove'
-  assert.ok(!counts(17120), 'a key with an icon is known by its label')
+  assert.ok(!counts(17520), 'a key with an icon is known by its label')
 
   put('Edit')
-  assert.ok(counts(17500))
+  assert.ok(counts(17900))
   put('Save')
-  assert.ok(counts(17620, 300), 'a key at any other place works at once')
+  assert.ok(counts(18020, 300), 'a key at any other place works at once')
 
   // The lists of a room move by a row, and the key that was there is still on the page.
   row[0] = new Key('Lamp')
-  assert.ok(counts(18000))
+  assert.ok(counts(18400))
   row[0] = new Key('Lamp')
-  assert.ok(!counts(18120), 'another lamp of the same name')
+  assert.ok(!counts(18520), 'another lamp of the same name')
 
   Object.assign(row, [new Key('-'), new Key('+')])
   assert.deepEqual([[19000, 40], [19110, 60], [19220, 40], [19330, 60]].map(([at, x]) => counts(at, x)), Array(4).fill(true), 'two keys side by side, in turn')
@@ -523,12 +523,12 @@ test('a quick second tap counts only where the same key still lies under the fin
   assert.ok(counts(22000))
   put('Weather')
   leaves(22320)
-  assert.deepEqual([counts(22400), counts(22660), counts(22700)], [false, false, true], 'what lies under the sheet')
+  assert.deepEqual([counts(22660), counts(23020)], [false, true], 'what lies under the sheet')
   put('Close')
-  assert.ok(counts(23200))
+  assert.ok(counts(23400))
   put('Weather')
-  leaves(23240)
-  assert.ok(counts(23300, 300), 'any other place works at once')
+  leaves(23440)
+  assert.ok(counts(23500, 300), 'any other place works at once')
   put('Photos')
   assert.ok(counts(24000))
   leaves(24800)
@@ -537,6 +537,53 @@ test('a quick second tap counts only where the same key still lies under the fin
   put('Lunch')
   leaves(26400)
   assert.ok(counts(26450), 'a sheet that no tap has closed')
+
+  // A child taps on and on. What comes up there gets none of it, however many there are.
+  let at = 30000
+  /** This many taps, one every `gap` ms, with `then` after the first. Which of them count? */
+  const taps = (many: number, gap: number, then: () => void) => {
+    at += 5000
+    return Array.from({ length: many }, (_, n) => {
+      now = at + n * gap
+      const did = counts(now)
+      if (!n) then()
+      return did
+    })
+  }
+  const first = (many: number) => Array.from({ length: many }, (_, n) => !n)
+  for (const gap of [150, 300]) for (const many of [3, 4, 6]) {
+    put('Close')
+    assert.deepEqual(taps(many, gap, () => put('Lamp')), first(many), `${many} taps, ${gap} ms apart, where another key comes up`)
+    put('Cancel Bread')
+    assert.deepEqual(taps(many, gap, ending), first(many), `${many} taps, ${gap} ms apart, on a key that asks and keeps its name`)
+    put('Close')
+    assert.deepEqual(taps(many, gap, () => { put('Lamp'); leaves(at + 20) }), first(many), `${many} taps, ${gap} ms apart, on a sheet that leaves`)
+    put('Next')
+    assert.deepEqual(taps(many, gap, () => put('Next')), Array(many).fill(true), `${many} taps, ${gap} ms apart, on a key for quick ones`)
+    put('Close')
+    taps(many, gap, () => put('Lamp'))
+    assert.ok(counts(at + (many - 1) * gap + 360), 'a slow tap after that')
+  }
+  put('Close')
+  const long = taps(13, 300, () => put('Lamp'))
+  assert.deepEqual(long.flatMap((did, n) => did ? n * 300 : []), [0, 1800, 2100, 2400, 2700, 3000, 3300, 3600], 'no key is dead for longer than 1.6 s')
+  put('Close')
+  taps(6, 300, () => put('Lamp'))
+  leaves(at + 1560)
+  assert.ok(counts(at + 1700), 'nor when a sheet leaves late')
+  put('Close')
+  taps(3, 300, () => put('Lamp'))
+  assert.ok(counts(at + 700, 300), 'a key at any other place, meanwhile')
+  put('Weather')
+  taps(1, 0, () => { put('Lamp'); opening(true) })
+  assert.ok(!counts(at + 200, 300), 'a sheet that has just opened takes no press anywhere')
+  assert.ok(counts(at + 500), 'and one at another place does not hold this one')
+  put('Kitchen')
+  taps(3, 300, () => row[0] = new Key('Stop', 'entry-buttons'))
+  assert.ok(counts(at + 700), 'Stop of a door')
+  // The guard of a key that asks leaves with its own time, so a door's key never waits longer than it did.
+  put('Lock')
+  assert.deepEqual(taps(3, 300, () => { row[0] = new Key('Unlock', 'entry-buttons'); ending() }), [true, false, true], 'and a lock beside such a key')
   lies.mock.restore()
   clock.mock.restore()
 })
