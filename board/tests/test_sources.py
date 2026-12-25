@@ -94,7 +94,7 @@ def test_one_event() -> None:
 
 
 @pytest.mark.parametrize("minutes, words", [
-    (150, "IN.2.HOURS"), (119, "IN.115.MIN"), (44, "IN.40.MIN"), (4, "IN.A.MOMENT"), (0, "NOW"), (-14, "NOW")])
+    (479, "IN.8.HOURS"), (150, "IN.2.HOURS"), (119, "IN.115.MIN"), (44, "IN.40.MIN"), (4, "IN.A.MOMENT"), (0, "NOW"), (-14, "NOW")])
 def test_how_long_until_then(minutes: int, words: str) -> None:
     assert said(Agenda(family(event("Chess", MORNING + timedelta(minutes=minutes))), "family", "Family"), MORNING)[-1] == words
 

@@ -148,10 +148,10 @@ def _clock(at: datetime, short: bool = False) -> str:
 
 
 def _until(start: datetime, now: datetime) -> str:
-    """In round numbers, rather a little too early than too late. Tomorrow needs no more words."""
+    """In round numbers, and minutes rather a little too early than too late. Tomorrow needs no more words."""
     minutes, days = (start - now).total_seconds() / 60, (start.astimezone(now.tzinfo).date() - now.date()).days
     if days:
         return f"in {days} days" if days > 1 else ""
     if minutes >= 120:
-        return f"in {int(minutes // 60)} hours"
+        return f"in {round(minutes / 60)} hours"
     return f"in {int(minutes // 5) * 5} min" if minutes >= 5 else "in a moment" if minutes > 0 else "now"

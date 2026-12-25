@@ -58,6 +58,17 @@ def test_of_the_cards_that_have_their_time_the_one_that_is_over_soonest_goes_fir
         (0, "birthday"), (15, "weather"), (25, "bus"), (50, "weather"), (100, "birthday"), (145, "clock")]
 
 
+def test_cards_that_come_every_half_hour_do_not_keep_off_one_that_has_the_whole_morning() -> None:
+    class Bus(Told):
+        def offer(self, now: datetime, seen: Seen) -> Card | None:
+            slot = int((now - MORNING) / timedelta(minutes=30))
+            return Card(f"bus {slot}", "bus", "Bus", "", flaps(2), Level.ITS_TIME, MORNING + timedelta(minutes=30 * (slot + 1)), 30)
+
+    day = Day([Bus("bus"), Told("birthday", Level.ITS_TIME, 30, between=(0, 240)), clock()])
+    day.run(239)
+    assert [(minute, key) for minute, key, _ in day.went_up] == [(30 * n, f"bus {n}") for n in range(7)] + [(210, "birthday")]
+
+
 def test_the_same_level_waits() -> None:
     day = Day([Told("one", minutes=30), Told("two", minutes=30)])
     assert day.run(29) == "one"
