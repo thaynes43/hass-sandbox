@@ -95,6 +95,8 @@ class Home:
             "vestaboard_ip": "192.0.2.1", "vestaboard_api_key": "test-key",
             "automation_config_path": str(tmp_path / "config.yaml")})
         self.controller._write_to_board = self._no_write
+        # Awake at any hour of the day. At night the automations make nothing, and that has its own test.
+        self.controller._board_io.is_sleeping = lambda: False
         self.configuration = self._app(VestaboardConfigurationApp, "vestaboard_configuration", {
             "frame_library_path": str(tmp_path / "library.json")})
         self.words = self._app(AiMessageGeneratorApp, "message_generated_by_ai", {

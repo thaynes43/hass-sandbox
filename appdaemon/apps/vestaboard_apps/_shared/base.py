@@ -61,6 +61,10 @@ class VestaboardAutomation:
     #: Whether frames from this automation should expire by default.
     default_should_expire: bool = False
 
+    #: Whether each frame is the newest state of one lasting thing (the time, the weather, a countdown) and not a new
+    #: item. Then it also brings up to date what is still waiting or was interrupted, so nothing old comes back.
+    renews_itself: bool = False
+
     #: Default UI-editable configuration for this automation.
     DEFAULT_UI_CONFIG: dict[str, Any] = {}
 
@@ -243,11 +247,12 @@ class VestaboardAutomation:
         # calendar_summary) also get the short TTL + override behaviour.
         preview_short = bool(generate_kwargs.get("_preview_short_ttl", False))
         override_ttl = bool(generate_kwargs.get("override_ttl", True))
-        overrides: dict[str, Any] = {}
+        # What somebody asked for is shown once. What was interrupted keeps its own cells and its own end.
+        overrides: dict[str, Any] = {"renews": False}
         if preview_short:
-            overrides = {"ttl_s": 30, "override_ttl": True, "should_expire": True}
+            overrides |= {"ttl_s": 30, "override_ttl": True, "should_expire": True}
         elif override_ttl:
-            overrides = {"override_ttl": True}
+            overrides |= {"override_ttl": True}
         token = _PUSH_OVERRIDES.set(overrides)
 
         # Strip internal keys before passing to generate_frame()
@@ -284,6 +289,7 @@ class VestaboardAutomation:
                     max_age_s=self.default_max_age_s,
                     override_ttl=override_ttl,
                     should_expire=True if preview_short else self.get_resolved_should_expire(),
+                    renews=False,
                     **self.live_fields(),
                 )
             else:
@@ -295,36 +301,6 @@ class VestaboardAutomation:
     def failure_frame(self, exc: Exception) -> list[list[int]]:
         """What a preview shows when there is no frame. It may say why."""
         return [[0] * 22 for _ in range(6)]
-
-    # ------------------------------------------------------------------
-    # Display ownership check
-    # ------------------------------------------------------------------
-
-    def is_displayed(self) -> bool:
-        """Return True if this automation is currently the displayed source.
-
-        Checks ``sensor.vestaboard_controller_status`` for the
-        ``displayed_source`` attribute.  Useful for refresh/update timers
-        that should stop pushing when another frame owns the board —
-        pushing when not displayed queues stale frames in pending.
-        """
-        try:
-            status = self.get_state(
-                "sensor.vestaboard_controller_status", attribute="all"
-            )
-            if status and isinstance(status, dict):
-                displayed = status.get("attributes", {}).get(
-                    "displayed_source", ""
-                )
-                return displayed == self.name
-        except Exception as exc:
-            self.log(
-                "is_displayed() check failed — assuming displayed: %s",
-                exc,
-                level="DEBUG",
-            )
-        # If we can't determine, assume yes (don't block pushes)
-        return True
 
     # ------------------------------------------------------------------
     # Frame pushing
@@ -339,6 +315,8 @@ class VestaboardAutomation:
         should_expire: bool = False,
         template: Optional[str] = None,
         refresh_interval_minutes: Optional[int] = None,
+        renews: Optional[bool] = None,
+        only_renews: bool = False,
     ) -> None:
         """Push a frame to the controller's queue via event.
 
@@ -351,6 +329,10 @@ class VestaboardAutomation:
             template: Optional template identifier for dynamic frame regeneration.
             refresh_interval_minutes: How often the controller should regenerate
                 this frame using the template (None = no auto-refresh).
+            renews: Whether what is there of this automation is brought up to
+                date as well (None = ``renews_itself``).
+            only_renews: Bring up to date what is there of this automation, and
+                do nothing if there is nothing.
         """
         # Apply preview overrides if set by _handle_generate_request.
         # Preview overrides intentionally do not affect template/refresh fields —
@@ -360,6 +342,7 @@ class VestaboardAutomation:
             ttl_s = overrides.get("ttl_s", ttl_s)
             override_ttl = overrides.get("override_ttl", override_ttl)
             should_expire = overrides.get("should_expire", should_expire)
+            renews = overrides.get("renews", renews)
 
         payload: dict[str, Any] = {
             "automation_id": self.name,
@@ -370,6 +353,10 @@ class VestaboardAutomation:
             "override_ttl": override_ttl,
             "should_expire": should_expire,
         }
+        if self.renews_itself if renews is None else renews:
+            payload["renews"] = True
+        if only_renews:
+            payload["only_renews"] = True
         if self._next_fire_time is not None:
             payload["next_fire_time"] = self._next_fire_time
         if template is not None:
