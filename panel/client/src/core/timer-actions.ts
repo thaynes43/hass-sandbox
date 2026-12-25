@@ -56,7 +56,9 @@ export interface TimerControlsOptions {
   epoch: number | undefined
   /** The epoch now. Buttons from an earlier one send nothing. */
   current: () => number | undefined
-  request: (epoch: number, body: Record<string, unknown>) => Promise<unknown>
+  request: (epoch: number, body: Record<string, unknown>, given?: number) => Promise<unknown>
+  /** Numbers a press, for the requests that it needs. So it is still sent after this display has left Home. */
+  give?: (press: (given?: number) => Promise<boolean>) => Promise<boolean>
   onStop?: (slot: TimerSlot) => void
   now?: () => number
 }
@@ -122,11 +124,12 @@ interface Press {
   op: TimerOp
   run: object
   episode: string | null
+  given?: number
   tries: number
   settle(confirmed: boolean): void
 }
 
-export function createTimerControls({ epoch, current, request, onStop, now = Date.now }: TimerControlsOptions): TimerControls {
+export function createTimerControls({ epoch, current, request, give = press => press(), onStop, now = Date.now }: TimerControlsOptions): TimerControls {
   let mode: TimerControlsView['mode'] = epoch === undefined ? 'view' : 'ready'
   let live: Reports = {}
   let grants: Grants | null = null
@@ -214,11 +217,11 @@ export function createTimerControls({ epoch, current, request, onStop, now = Dat
   const rest = () => new Promise<void>((resolve) => setTimeout(resolve, 2000))
 
   /** Asks what each timer is and may do. A busy gateway is asked again. */
-  async function read(at: number): Promise<void> {
+  async function read(at: number, given?: number): Promise<void> {
     for (let tries = TRIES; fresh(); await rest()) {
       const reports = live
       try {
-        grants = readGrants(await request(at, { op: 'read' }))
+        grants = readGrants(await request(at, { op: 'read' }, given))
         asked = reports
         if (grants) return
       } catch (error) {
@@ -238,7 +241,7 @@ export function createTimerControls({ epoch, current, request, onStop, now = Dat
     if (!grant.ops.includes(op)) return refuse(NOTES.unavailable)
     const reports = live
     try {
-      const reply = await request(at, { op, slot, episode: grant.episode })
+      const reply = await request(at, { op, slot, episode: grant.episode }, press.given)
       const next = isRecord(reply) && reply.confirmed === true ? readGrants(reply) : null
       if (!next || (op === 'stop' && next[slot].state !== 'idle')) throw new Error('unconfirmed')
       grants = next
@@ -261,7 +264,7 @@ export function createTimerControls({ epoch, current, request, onStop, now = Dat
       const [press] = line
       const { slot, run } = press
       if (!grantFor(slot)) {
-        await read(at)
+        await read(at, press.given)
         // It changed once more before the answer: that answer is not about it either.
         if (line.includes(press) && live[slot]?.run === run && live[slot] !== asked[slot] && --press.tries) continue
       }
@@ -320,11 +323,11 @@ export function createTimerControls({ epoch, current, request, onStop, now = Dat
         }
       }
       if (op === 'stop') onStop?.(slot)
-      const sent = new Promise<boolean>((resolve) => {
+      const sent = give(given => new Promise<boolean>((resolve) => {
         // What the gateway last said of this very run. Without a reading there is nothing to compare.
         const episode = asked[slot]?.run === run ? grants?.[slot].episode ?? null : null
-        line = [...line, { slot, op, run, episode, tries: TRIES, settle: resolve }]
-      })
+        line = [...line, { slot, op, run, episode, tries: TRIES, given, settle: resolve }]
+      }))
       publish()
       void work(epoch)
       return sent

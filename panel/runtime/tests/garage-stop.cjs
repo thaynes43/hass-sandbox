@@ -618,6 +618,38 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
     await page.clock.resume()
   }
 
+  /** In the page, for each theme, light and dark: how much Stop and the other keys differ from what is behind them. */
+  function looks(row) {
+    const root = document.documentElement, { palette, mode } = root.dataset
+    const pen = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true })
+    const light = color => {
+      pen.fillStyle = color
+      pen.fillRect(0, 0, 1, 1)
+      const [r, g, b] = [...pen.getImageData(0, 0, 1, 1).data].map(value => (value /= 255) <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    const contrast = (a, b) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05)
+    const fill = node => getComputedStyle(node).backgroundColor
+    let behind = row
+    while (/, 0\)$|transparent/.test(fill(behind))) behind = behind.parentElement
+    const names = new Set([...document.styleSheets].flatMap(sheet => [...sheet.cssRules])
+      .flatMap(rule => [...(rule.selectorText ?? '').matchAll(/data-palette=["']?([\w-]+)/g)].map(([, name]) => name)))
+    const found = {}
+    for (const name of names) for (const shade of ['light', 'dark']) {
+      Object.assign(root.dataset, { palette: name, mode: shade })
+      void fill(row)
+      document.getAnimations().forEach(motion => motion instanceof CSSTransition && motion.finish())
+      const [stop, ...others] = ['stop_door', 'open_door', 'close_door'].map(op => row.querySelector(`[data-op=${op}]`))
+      found[name + ' ' + shade] = {
+        key: contrast(fill(stop), fill(behind)), ink: contrast(getComputedStyle(stop).color, fill(stop)),
+        others: others.map(key => contrast(fill(key), fill(behind))),
+      }
+    }
+    for (const [key, value] of Object.entries({ palette, mode })) if (value === undefined) delete root.dataset[key]; else root.dataset[key] = value
+    if (names.size < 5) throw new Error('themes: ' + [...names])
+    return found
+  }
+
   /** The house takes the Stop and the door goes on. Whoever pressed it reads that, and can stop it once more. */
   async function unheeded(place) {
     const says = place.sheet.getByRole('status'), goes = 'Still moving. Stop again, or use the wall button.'
@@ -647,6 +679,9 @@ async function garageStop(wall, garage, lock, send, { card, all }) {
         assert.ok(await says.evaluate(node => node.scrollHeight <= node.clientHeight && node.scrollWidth <= node.clientWidth), `${label}: all of it can be read at ${width}`)
       }
       assert.deepEqual(await place.sheet.locator('.entry-buttons button:enabled').evaluateAll(all => all.map(key => key.dataset.op)), ['stop_door'], label)
+      if (n === 1) for (const [look, { key, ink, others }] of Object.entries(await place.sheet.locator('.entry-buttons').evaluate(looks))) {
+        assert.ok(key >= 3 && ink >= 4.5 && key > 1.5 * Math.max(...others), `${label}: Stop stands out in ${look}: ${[key, ink, ...others].map(value => value.toFixed(1))}`)
+      }
       // The gateway counts the same three seconds, on the real clock.
       await delay(Math.max(0, 3100 - (performance.now() - taken)))
       await nothing({ commands: from.commands + n, calls: [...from.calls, ...Array(n).fill('stop_cover')] }, label + ': by itself')

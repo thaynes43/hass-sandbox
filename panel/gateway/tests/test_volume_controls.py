@@ -502,6 +502,7 @@ async def test_second_step_on_a_stale_baseline_after_confirmation_is_refused() -
 
 
 async def _queue_den_behind_held_kitchen(h: Harness) -> Any:
+    h.ha.make_group(PLAYERS["kitchen"], "group_members")
     h.ha.hold_acks = True
     c, epoch = await open_view(h)
     await c.send(step("kitchen", 40, "c-kitchen", epoch))

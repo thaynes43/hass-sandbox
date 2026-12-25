@@ -87,7 +87,7 @@ limit in characters and in UTF-8 bytes, up to 4096.
 | Message | Shape |
 | --- | --- |
 | hello | `{type:"hello",version:1,viewId,requestId,build?}` (must be the first message, within 5 s). `build` is the version of the client, for the log only: `Panel connected: build 0.22.0+0a1b2c3d4e5f, control display` (or `viewer`), one line per connection, without an address or a name. A client that names none is `build not named` |
-| view | `{type:"view",viewId,requestId}` |
+| view | `{type:"view",viewId,requestId,given?}`. `given` holds the numbers of the card commands that have not ended on the view it leaves, at most 32 (see "Leaving a view") |
 | heartbeat | `{type:"heartbeat",id,available}` (echo of a gateway probe) |
 | command | `{type:"command",requestId,epoch,actionId,args,heard?}`. `heard` comes with door and lock commands only: how many ms ago the display read the last heartbeat or snapshot |
 | telemetry | `{type:"telemetry",metrics}` (fixed numeric allowlist below) |
@@ -96,7 +96,7 @@ limit in characters and in UTF-8 bytes, up to 4096.
 
 | Message | Shape |
 | --- | --- |
-| snapshot | `{type:"snapshot",requestId,viewId,epoch,seq:0,available,model,schemaVersion:1,grants?,heard?,cards?}`. `heard: true` comes with `grants` and says that a command may carry that field |
+| snapshot | `{type:"snapshot",requestId,viewId,epoch,seq:0,available,model,schemaVersion:1,grants?,heard?,given?,cards?}`. `heard: true` and `given: true` come with `grants` and say that a command and a `view` may carry these fields |
 | diff | `{type:"diff",epoch,seq,changes,removed}` (keys are top-level model keys) |
 | heartbeat | `{type:"heartbeat",id,available}` |
 | result | `{type:"result",requestId,status}` with status `accepted`, `confirmed`, `rejected` or `error` |
@@ -199,26 +199,76 @@ refused unless the request says that the display `asked` first.
      anything other than `True` causes rejection without a service call.
 
   Failing checks 1–6, 8 or 10 returns `rejected`; HA being down or check 9 returns `error`. In both
-  cases no service is called. A command that passes is queued (at most 8 per
-  session) and dispatched one at a time. At dispatch the gateway checks the
+  cases no service is called. A command that passes goes out at once, or waits for
+  earlier ones of its session (see below, at most 8 behind the first one). At dispatch the gateway checks the
   epoch, the profile, HA availability, the upstream generation, the view's
   scope and the target again, and the upstream refuses a call bound to an earlier generation,
   to an entity whose first event it has not received, or to a target HA has not
-  reported or reports unavailable, before sending it. This is how a command delayed
-  behind an in-flight one becomes `rejected` after navigation. The fixed target
+  reported or reports unavailable, before sending it. The fixed target
   is resolved server-side. The upstream refuses any `(domain, service, entity)`
   outside the declared set before sending anything.
+- **Leaving a view.** A display opens the next view at once and waits for nothing. What was
+  given on the view before still ends by itself (`Session._leave`), within these limits:
+  - Lamps, fans, switches, shades and speakers: a command that waited for its turn goes out up
+    to 5 s after the change, and is `rejected` later. A shade's Stop has 10 s, as it only ends
+    something.
+  - Open, Close, Lock and Unlock never go out after it. They are `rejected` at once.
+  - Commands of the cards of Home: 10 s. The display counts them, and each request that belongs
+    to one names its number in the header `X-Panel-Command`. With `view` it says in `given` which
+    have not ended. Only a request with one of these numbers may still name the epoch it left, one
+    at a time. Once one has gone out, its number is spent. A request whose body the gateway had
+    read before the change goes on, named or not.
+  - A display sends `given` only if the snapshot says `given: true`. A gateway from before it,
+    after a rollback, would refuse the `view` and with it the link. There a command that has not
+    got through when the view changes is lost, as it was then.
+  - This gives no new right. The display could give all of them until then, only a control display
+    can, and every other check stays. A new command for a view that was left is refused.
+  - What such a command needs of HA stays subscribed until it has ended. It ends early with the
+    display's connection or a new connection to HA.
+  - Each try after the change that comes to nothing leaves a line in the log, `Given before
+    leaving, not done`, with the kind and the reason, and no name. So a command that found its card
+    busy first, and then got through, leaves one as well.
+- **Which commands wait for each other.** HA carries out calls side by side and may
+  take 5 s to answer one. So one slow device holds up no other. Among the commands of
+  one display (`_Queued.follows`):
+  - A command for one device waits only for the answers to scenes and groups given
+    before it, and to its own device's earlier command.
+  - A scene or a group waits for everything before it, because it may reach any of
+    those devices. A group is an entity whose attributes `entity_id`, `group_entities`
+    or `group_members` list others. The gateway notes that they do, and keeps no names.
+    A kind of entity that it does not know counts as a scene.
+  - A movement of a shade waits for those of other shades before it. They share one hub,
+    and HA gives that hub one command at a time. In this line their Stop can still pass
+    them, and in HA's it could not.
+  - Open, Close, Lock and Unlock wait for everything before them, and nothing waits for
+    them. A movement that comes late is worse than one that does not come.
+  - The rate limit stays, and with it the number of calls that HA gets. No display has
+    more than 9 of them open at once, its Stops aside.
+  - An answer that takes 1 s or longer is logged as `House slow`, with the kind of device
+    and the time, and no name.
+- **The Stop of a shade waits for no answer either.** It goes out at once, also with a
+  full line and after a burst of presses. A second one for the same shade within 1 s
+  counts as any other press. A movement of that shade that still waits, on any display,
+  never goes out any more, and ends as `interrupted` at once. Two things given before the Stop on its display can still
+  move the shade and are wanted for others: a scene, and a movement of a group or, for
+  the Stop of a group, of any shade. While such a one has not left yet, the Stop waits
+  until HA has answered it. If it went first, the shade would start behind it. HA starts
+  the members of a group a moment after the call, so a Stop that follows on its heels
+  could still pass them.
 - **The Stop of a garage door waits for no other command.** HA may take 5 s to answer
-  each command, and the door moves on. So this Stop takes no place in the queue and
-  goes out at once. Neither a full queue nor the rate limit refuses it. Every other
+  each command, and the door moves on. So this Stop takes no place in the line and
+  goes out at once. Neither a full line nor the rate limit refuses it. Every other
   check above stays, at intake and just before it goes out, and each door takes one
-  Stop at a time. A motion of that door that still waits in the queue of any display
-  was given before the Stop. It is never sent, whatever becomes of the Stop:
-  `interrupted` once the Stop is confirmed, otherwise `rejected`. All other commands,
+  Stop at a time. It also goes out when the display leaves the view in the same moment.
+  A motion of that door that still waits in the line of any display
+  was given before the Stop. It is never sent, whatever becomes of the Stop, and ends as
+  `interrupted` at once. All other commands,
   Open, Close, Lock and Unlock included, keep their place.
   A door may also not heed a Stop that HA took: HA's present report still shows it
   moving 3 s later. Then the next Stop replaces that one, which ends as `error`.
-  Nothing sends a Stop again by itself, and between two there are always 3 s. This rule
+  Nothing sends a Stop again by itself. Between two there are at least 3 s, with one
+  exception: a display that loses its link takes its unanswered Stop with it, and then
+  another display's Stop goes out at once. This rule
   is only right for openers with a real Stop: their controller sends a Stop of its own,
   and nothing while it sees no motion. Where "stop" is a press of the wall button, a
   second press would start a door that has stopped by now.
@@ -928,6 +978,15 @@ supplies an entity ID, upstream URL or service name.
   the `text` and `createdAt` of one notice. `show` pauses the shared rotation on
   it. `clear` dismisses it and resumes a rotation it paused. Each is refused
   when the publisher's current list no longer has exactly that notice.
+  A pause that `clear` made is given back however the request ends, also when its
+  display opens a room, loses its link or closes the page meanwhile. This is the one
+  thing that outlives a display. A card has to declare for it what it may send
+  (`RETURNS`), and it sees no view then, so HA is asked for the publisher's state first.
+  Without an answer nothing is sent, and a pause that somebody set meanwhile stays:
+  its resume time is another one. The next `notice` request is refused as busy until
+  then, for at most 30 seconds. The reply waits for it no longer than 2 seconds. A
+  pause that could not be given back, or that had not shown after about 12 s, stands
+  for its 10 minutes, and the log has `nothing given back`.
 - Verified kitchen timer and alarm pairs carry a numeric `timerSlot` from
   one to three. A complete, unique timer, name and alarm set is required.
   With Home controls enabled, authorized walls in rooms can receive
@@ -995,4 +1054,6 @@ a line to show, and `{"op": "read", "wait": true}` is held until it is there.
 Until then, or for 30 seconds, a second tap from any display gets `busy`. A
 command that Home Assistant refuses is `rejected` at once. The gateway never
 repeats the command. Reads that a card names in `SHARED` take no
-turn, so a display that waits does not hold back the other one.
+turn, so a display that waits does not hold back the other one. For the details of a
+movie that includes a Like or a Dismiss: only a second title waits, because AppDaemon has
+one place for all of them.

@@ -94,31 +94,37 @@ export function failure(error: unknown, op: Write | 'detail'): string {
 }
 
 /**
- * The sheet's requests, one at a time and all under the epoch it opened with. A
- * read may be asked for twice: another display can hold the one place in line. A
- * write is sent once, and not at all after `close`.
+ * The sheet's requests, all under the epoch it opened with. A read waits for the one before it, and may
+ * be asked for twice: another display can hold the one place in line. A write is sent once, and at once:
+ * the sheet may be closed before a slow title has its details.
  */
 export function movieRequests(send: Send, epoch: number, pause: () => Promise<void>) {
   let line: Promise<unknown> = Promise.resolve()
   let open = true
+  let written = 0
   function next<T>(wanted: () => boolean, body: Record<string, unknown>): Promise<T | undefined> {
     const turn = line.then(() => (open && wanted() ? send<T>('movie', epoch, body) : undefined))
     line = turn.catch(() => {})
     return turn
   }
   return {
+    /** The lists, or none when a write has brought newer ones meanwhile. */
     async read(): Promise<MovieLists | undefined> {
-      try {
-        return await next<MovieLists>(() => true, { op: 'read' })
-      } catch (error) {
+      const before = written
+      const lists = await next<MovieLists>(() => true, { op: 'read' }).catch(async error => {
         if (!(error instanceof Error) || error.message !== 'busy') throw error
         await pause()
         return next<MovieLists>(() => true, { op: 'read' })
-      }
+      })
+      return before === written ? lists : undefined
     },
     /** `wanted` is asked again when its turn comes, so a title already left is not looked up. */
     detail: (key: string, wanted: () => boolean) => next<MovieExtra>(wanted, { op: 'detail', key }),
-    write: (body: { op: Write; key?: string; on?: boolean }) => next<MovieLists>(() => true, body),
+    write(body: { op: Write; key?: string; on?: boolean }): Promise<MovieLists> {
+      const turn = send<MovieLists>('movie', epoch, body)
+      line = Promise.allSettled([line, turn.then(() => written++)])
+      return turn
+    },
     close() {
       open = false
     },

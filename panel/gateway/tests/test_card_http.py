@@ -51,6 +51,7 @@ class FixtureModule(ModuleType):
     TARGETS: frozenset[str]
     FIELDS: dict[str, frozenset[str]]
     SHARED: frozenset[str]
+    RETURNS: frozenset[tuple[str, str]]
 
 
 def module(handler: Handler = handle) -> FixtureModule:
@@ -209,7 +210,7 @@ async def test_private_attributes_follow_deltas_and_do_not_widen_the_scope() -> 
 
 
 @async_test
-async def test_lock_spans_displays_and_cannot_outlive_home_admission() -> None:
+async def test_lock_spans_displays_and_ends_with_the_link() -> None:
     started, release = asyncio.Event(), asyncio.Event()
 
     async def hold(ctx: CardContext, body: Payload) -> Payload:
@@ -224,7 +225,7 @@ async def test_lock_spans_displays_and_cannot_outlive_home_admission() -> None:
         async with asyncio.timeout(2):
             await started.wait()
         assert (await r.request(other, address=SECOND)).status_code == 429
-        await client.send({"type": "view", "viewId": ROOM, "requestId": "leave"})
+        await client.disconnect()
         release.set()
         assert (await pending).status_code == 403
         assert not r.ha.service_calls
@@ -334,7 +335,7 @@ async def test_saved_context_expired_after_reply_and_epoch_loss_discards_results
         pending = asyncio.create_task(r.request(epoch))
         await settle()
         assert len(r.ha.service_calls) == 1
-        await client.send({"type": "view", "viewId": ROOM, "requestId": "leave"})
+        await client.disconnect()
         r.ha.release_acks()
         assert (await pending).status_code == 504
 

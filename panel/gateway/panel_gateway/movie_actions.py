@@ -59,6 +59,8 @@ FIELDS: dict[str, frozenset[str]] = {
 }
 SERVICES: frozenset[tuple[str, str]] = frozenset({RELAY})
 TARGETS: frozenset[str] = frozenset()
+# Neither changes a list. Details can take ten seconds, and a Like or a Dismiss does not wait for them.
+SHARED = frozenset({"read", "detail"})
 
 # The route ends a request at 12 s and the relay call may take 5 s of that.
 WAIT = 6.0
@@ -153,6 +155,8 @@ class _Known:
 
 _known: dict[str, _Known] = {}
 _refreshed: list[float] = []
+# The title that is being asked for. All of them share the one slot.
+_asking: list[str] = []
 
 
 def _titles(raw: object, *, hidden: bool = False) -> tuple[_Title, ...]:
@@ -391,6 +395,8 @@ async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
     key = body.get("key", "")
     if "key" in body and (type(key) is not str or not _KEY.fullmatch(key)):
         raise ValueError("rejected")
+    while op == "detail" and _asking:
+        await asyncio.sleep(POLL)
     lists = _lists(ctx) if ctx.valid() else None
     if lists is None:
         raise ValueError("unavailable")
@@ -405,7 +411,11 @@ async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
         # Not on that list any more: another display, or a newer list, got there first.
         raise ValueError("conflict")
     if op == "detail":
-        return await _detail(ctx, lists, title)
+        _asking.append(title.id)
+        try:
+            return await _detail(ctx, lists, title)
+        finally:
+            _asking.clear()
     item = title.id
     if op == "like":
         on: bool = body["on"]

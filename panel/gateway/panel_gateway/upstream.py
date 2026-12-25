@@ -50,6 +50,8 @@ _MAX_STATE_LEN = 255
 _MAX_CONTEXT_LEN = 64
 _OBSERVATIONS_PER_ENTITY = 8
 _NOT_CONTROLLABLE = frozenset({"unavailable", "unknown"})
+# How a group of HA itself, one of Zigbee2MQTT and players that play together list their members.
+_MEMBER_KEYS = frozenset({"entity_id", "group_entities", "group_members"})
 # The states whose change time is kept, for the entities that opt in.
 _TIMED_STATES: Mapping[str, frozenset[str]] = {
     "cover": frozenset({"open", "opening", "closed", "closing"}),
@@ -354,6 +356,8 @@ class Upstream:
         # and a refusal is not asked again on this connection.
         self._optional_entities = optional_entities - entity_ids
         self._optional_desired: frozenset[str] = frozenset()
+        # Per entity, the attributes under which HA lists others that it stands for. Their names are not kept.
+        self._listing: dict[str, frozenset[str]] = {}
         self._optional_sub: tuple[int, frozenset[str]] | None = None
         self._optional_refused: frozenset[str] = frozenset()
         self.optional: dict[str, Reading] = {}
@@ -551,6 +555,10 @@ class Upstream:
         unusable = _NOT_CONTROLLABLE - {"unknown"} if allow_unknown else _NOT_CONTROLLABLE
         state = self.states.get(entity_id)
         return self.scope_ready(frozenset({entity_id})) and state is not None and state not in unusable
+
+    def is_group(self, entity_id: str) -> bool:
+        """Whether HA lists other entities behind this one, so that a command for it reaches several devices."""
+        return entity_id in self._listing
 
     def target_state(self, entity_id: str, *, allow_unknown: bool = False) -> str | None:
         """The latest raw state HA reported for a controllable ``entity_id``, else ``None``.
@@ -939,6 +947,8 @@ class Upstream:
                     context = self._update_context(eid, data, replace=True)
                     self.attributes.pop(eid, None)
                     self.card_attributes.pop(eid, None)
+                    self._listing.pop(eid, None)
+                    self._track_members(eid, data.get("a"))
                     if state is not None:
                         self._merge_attributes(eid, data.get("a"), data.get("lu", data.get("lc")))
                     self._track_last_changed(eid, data, state, keep=False)
@@ -951,6 +961,7 @@ class Upstream:
                 if eid not in scope or eid not in self.entity_ids or not isinstance(data, dict):
                     continue
                 plus, minus = data.get("+"), data.get("-")
+                self._track_members(eid, plus.get("a") if isinstance(plus, dict) else None, minus)
                 if isinstance(minus, dict) and isinstance(minus.get("a"), list):
                     attrs = self.attributes.get(eid)
                     allowed = self._attribute_keys.get(eid, frozenset())
@@ -991,6 +1002,22 @@ class Upstream:
         # The connected policy cannot dispatch commands. It needs no history of state maps.
         if seen and self._allowed_calls:
             self._observe(seen)
+
+    def _track_members(self, eid: str, attributes: object, minus: object = None) -> None:
+        listing = set(self._listing.get(eid, ()))
+        if isinstance(minus, dict) and isinstance(minus.get("a"), list):
+            listing -= {key for key in minus["a"] if isinstance(key, str)}
+        if isinstance(attributes, dict):
+            for key in _MEMBER_KEYS & attributes.keys():
+                members = attributes[key]
+                if isinstance(members, list) and any(member != eid for member in members):
+                    listing.add(key)
+                else:
+                    listing.discard(key)
+        if listing:
+            self._listing[eid] = frozenset(listing)
+        else:
+            self._listing.pop(eid, None)
 
     def _update_context(self, eid: str, data: dict[str, Any], *, replace: bool = False) -> str | None:
         """Reconstruct only the id from HA's compact context, within one subscription."""

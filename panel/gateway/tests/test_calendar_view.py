@@ -246,7 +246,7 @@ async def test_a_change_that_waits_on_one_wall_leaves_the_calendar_open_on_the_o
         assert (await r.request(again, raw=request())).status_code == 200
         r.ha.hold_acks = False
         r.ha.release_acks()
-        assert (await late).status_code == 504
+        assert (await late).json()["confirmed"] is False
 
 
 @async_test
