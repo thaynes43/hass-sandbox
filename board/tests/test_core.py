@@ -204,6 +204,18 @@ def test_a_picture_that_was_called_back_stays_before_the_message_it_covers() -> 
     assert day.run(0.25) == "hello"
 
 
+def test_a_reminder_that_was_called_back_is_still_a_reminder() -> None:
+    day = Day([clock(), Told("event", Level.REMINDER, 5, between=(5, 30))])
+    day.run(6)
+    day.state = show(day.state, message("riddle"), 3)
+    day.run(1)
+    day.state = show_next(day.state, "event")
+    day.run(1)
+    day.send(message("hello", 30))
+    assert day.run(2.75) == "event"
+    assert day.run(0.5) == "hello"
+
+
 def test_what_is_looked_at_twice_hangs_there_once() -> None:
     day = Day([clock()])
     riddle = message("riddle")
@@ -325,12 +337,16 @@ def test_what_is_removed_goes_and_does_not_come_again(where: str) -> None:
     assert key not in [up for minute, up, _ in day.went_up if minute >= 5]
 
 
-@pytest.mark.parametrize("where", ["shown", "interrupted"])
+@pytest.mark.parametrize("where", ["shown", "interrupted", "pulled forward"])
 def test_a_source_that_is_switched_off_takes_its_cards_along(where: str) -> None:
     day = Day([clock(), Told("weather", Level.ITS_TIME, 60)])
     day.run(5)
-    if where == "interrupted":
+    if where != "shown":
         day.send(message("hello", 10))
+        day.run(1)
+    if where == "pulled forward":
+        day.state = show_next(day.state, "weather")
+        assert day.run(1) == "weather"
     day.settings["weather"] = Setting(on=False)
     assert day.run(0.25) == ("clock" if where == "shown" else "hello")
     assert day.run(30) == "clock"
