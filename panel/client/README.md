@@ -1076,7 +1076,8 @@ panel, because it uses no async components, `{#await}`, forks, `pending`
 snippets, `settled`, `getAbortSignal`, `$state.eager`, `$inspect`, transitions,
 `animate:` or custom renderers. The build writes them in, and the bundler drops
 the code behind them: about 2,200 gzip bytes of Home and of the package.
-The page is mounted once and stays, so what only `unmount` needs goes as well.
+The page is mounted once and stays, so what only `unmount` needs goes as well,
+and so does what serves `<select multiple>` and `style:…|important`.
 Rules of Svelte that the panel does run are left as they are.
 
 - To use one of these features, take what belongs to it off the lists. Until

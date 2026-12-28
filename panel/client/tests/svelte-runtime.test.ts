@@ -54,10 +54,11 @@ test('a method that is left out may not be reached in any way', () => {
 
 test('the way to unmount goes, and what mounts the page stays', () => {
   const files = [...new Set(FOR_UNMOUNT.map(([file]) => file))]
-  const [render, effects] = files.map((file) => trimmed(file, source(file)))
-  assert.equal(files.length, 2)
+  const [render, events, effects] = files.map((file) => trimmed(file, source(file)))
+  assert.equal(files.length, 3)
   assert.doesNotMatch(render, /stop_listening\?\.|mounted_components\.set/)
   assert.match(render, /var stop_listening = renderer\s+\? null\s+: listen_to_delegated_events\(.*\);\s+\}\);\s+return component;\n\}/)
+  assert.match(events, /root_event_handles\.add\(event_handle\);\n\}/)
   assert.match(effects, /export function component_root\(fn\) \{\n\tBatch\.ensure\(\);\n\tcreate_effect\(ROOT_EFFECT \| EFFECT_PRESERVED, fn\);\n\}/)
   // An effect root of its own can still be ended.
   assert.match(effects, /export function effect_root\(fn\) \{[^}]*return \(\) => \{\s+destroy_effect\(effect\);/)
@@ -78,12 +79,14 @@ test('a component that starts to use a feature which is left out stops the build
   for (const both of ['style="color: red" style:width="1px"', 'style="color: {row}" style:width="1px"', 'style={row} style:--width={row}', '{...row} style:width="1px"']) {
     await assert.rejects(built(`<script>let { row } = $props()</script><p style:color={row}>One</p><p ${both}>Two</p>`), /One\.svelte has style: beside style=/, both)
   }
+  await assert.rejects(built('<script>let { row } = $props()</script><p style:color|important={row}>One</p>'), /One\.svelte has style:…\|important/)
+  for (const many of ['multiple', 'multiple={row}']) await assert.rejects(built(`<script>let { row } = $props()</script><select ${many} value={row}><option>1</option></select>`), /One\.svelte has a <select multiple>/, many)
   await assert.rejects(built('<svelte:options runes /><script>let row = await Promise.resolve(1)</script>{row}'), /experimental\.async/)
   // And what the panel does use builds.
   const plain = await built(`<script>let on = $state(true), rows = $state.raw([1])</script>
     <svelte:boundary>{#if on}<p style:width="{rows.length}%">One</p>{/if}{#each rows as row (row)}<i>{row}</i>{/each}{#snippet failed()}<b>No</b>{/snippet}</svelte:boundary>
-    <button style="color: red" onclick={() => { on = !on; rows = [2, 1] }}>Two</button><i style={on ? 'color: red' : ''}></i><i style:width="{rows.length}px"></i>`)
-  assert.doesNotMatch(plain, /outrogroups !== null|transitions\.length > 0|strip comments/)
+    <button style="color: red" onclick={() => { on = !on; rows = [2, 1] }}>Two</button><i style={on ? 'color: red' : ''}></i><i style:width="{rows.length}px"></i><select value={rows[0]}><option>1</option></select>`)
+  assert.doesNotMatch(plain, /outrogroups !== null|transitions\.length > 0|strip comments|select_multiple/)
 })
 
 test('a proof build compares every value on the list', async () => {

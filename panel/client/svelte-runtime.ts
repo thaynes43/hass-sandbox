@@ -24,7 +24,10 @@ const batch = 'client/reactivity/batch.js'
 const boundary = 'client/dom/blocks/boundary.js'
 const each = 'client/dom/blocks/each.js'
 const effects = 'client/reactivity/effects.js'
+const events = 'client/dom/elements/events.js'
 const render = 'client/render.js'
+const select = 'client/dom/elements/bindings/select.js'
+const style = 'client/dom/elements/style.js'
 
 /**
  * The functions that switch on a feature left out here, by the file that declares them. The build
@@ -75,6 +78,13 @@ export const FACTS: [file: string, code: string | RegExp, value: string][] = [
   [each, 'state.outrogroups !== null', 'false'],
   // No element has a `style:` directive beside a `style` attribute or a spread. The build looks for one (`mixed`).
   ['shared/attributes.js', /(?<=if \()value(?=\) \{\n\t+\/\/ strip comments)/g, 'false'],
+  // And none is `|important`, which would come as a list. The build looks for one (`important`).
+  ['shared/attributes.js', 'Array.isArray(styles)', 'false'],
+  [style, 'Array.isArray(next_styles)', 'false'],
+  // No `<select>` takes several values. The build looks for one (`several`).
+  [select, 'select.multiple', 'false'],
+  // `[a, b]` takes apart lists only, never another iterable or a list-like object.
+  ['shared/utils.js', /(?<=\n\t\/\/ return arrays unchanged\n\tif \()Array\.isArray\(value\)/g, 'true'],
 ]
 
 /** Methods that nothing calls once the above is settled. The build looks for calls that are left. */
@@ -87,6 +97,7 @@ export const UNCALLED: Record<string, string[]> = {
 export const FOR_UNMOUNT: [file: string, code: RegExp][] = [
   [render, /\n\tmounted_components\.set\(component, unmount\);/],
   [render, /\n\t\treturn \(\) => \{\n\t\t\tstop_listening\?\.\(\);\n.*?\n\t\t\};(?=\n\t\}\);\n)/s],
+  [events, /\n\n\treturn \(\) => \{\n\t\tfor \(var event_name of registered_events\) \{\n.*?\n\t\};(?=\n\}\n)/s],
   [effects, /(?<=\nexport function component_root\(fn\) \{\n\tBatch\.ensure\(\);\n\t)const effect = (create_effect\([^\n]*)\n\n\treturn .*?\n\t\};(?=\n\}\n)/s],
 ]
 
@@ -96,6 +107,9 @@ const doorMark = '__PANEL_SVELTE_DOOR__'
 export const uncalled = new RegExp(`(?:\\.|\\[["'\`])(${Object.values(UNCALLED).flat().join('|')})(?![\\w$])`)
 /** What the compiler writes for a `style:` directive beside a `style` attribute or a spread. */
 const mixed = /\[\$\.STYLE\]|\bset_style\([\w$]+, (?!'', )[^;]+, (?:\{\}|styles\w*), \{/
+/** What it writes for `style:…|important`, and a `<select>` for several values in a view's markup or script. */
+const important = /\bset_style\([^;]*, \[\{/
+const several = /<select\b[^>]*\bmultiple\b|\.multiple = /
 /** The text itself, and never the end or the start of a longer name. */
 const literal = (text: string) => `${/^\w/.test(text) ? '(?<![\\w$.#])' : ''}${text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}(?![\\w$])`
 
@@ -166,6 +180,8 @@ export function svelteRuntime(version: string, proof: boolean): Plugin {
       const file = id.split('/node_modules/svelte/src/internal/')[1]
       if (file && files.has(file)) return trimmed(file, code, proof)
       if (id.endsWith('.svelte') && mixed.test(code)) this.error(`${id} has style: beside style="…" or a spread, and svelte-runtime.ts leaves that out. Use one of them for all`)
+      if (id.endsWith('.svelte') && important.test(code)) this.error(`${id} has style:…|important, and svelte-runtime.ts leaves that out. Write a rule in its styles`)
+      if (id.endsWith('.svelte') && several.test(code)) this.error(`${id} has a <select multiple>, and svelte-runtime.ts leaves that out`)
     },
     generateBundle(_, bundle) {
       for (const chunk of Object.values(bundle)) {
