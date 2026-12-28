@@ -155,6 +155,8 @@ jobs:
     if: needs.changes.outputs.should_run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
+    env:
+      VITE_PANEL_SVELTE_PROOF: "1"
     # Three independent parts on their own runners. "measured" holds the timed
     # checks, so nothing else competes with them, and after them what a missing
     # file does and what a page shows while it waits. "sheets" opens and closes every sheet, and then uses those of Home
@@ -207,7 +209,6 @@ jobs:
         timeout-minutes: 3
         env:
           RAYON_NUM_THREADS: "1"
-          VITE_PANEL_SVELTE_PROOF: "1"
         run: |
           set -euo pipefail
           nice -n 19 uv sync --directory panel/gateway --locked --no-dev
