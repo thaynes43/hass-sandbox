@@ -1083,7 +1083,8 @@ snippets, `settled`, `getAbortSignal`, `$state.eager`, `$inspect`, transitions,
 the code behind them: about 2,200 gzip bytes of Home and of the package.
 The page is mounted once and stays, so what only `unmount` needs goes as well,
 and so does what serves `<select multiple>`, a `<select>` with a `defaultValue`
-and `style:…|important`.
+and `style:…|important`. A pattern such as `[a, b]` in `{#each}`, `$state` or
+`$derived` takes apart lists only: write `[...map.keys()]` for anything else.
 Rules of Svelte that the panel does run are left as they are.
 
 - To use one of these features, take what belongs to it off the lists. Until
