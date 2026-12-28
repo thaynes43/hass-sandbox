@@ -1010,13 +1010,14 @@ functions in the installed Svelte and stops if one of them may do more. It also
 leaves out the list of slots that the compiler writes beside snippets (`mountOnly`),
 and stops if a view uses `<slot>` or `$$slots`. A button's `type="button"` goes in the
 same step and stays in the sources: only a `<form>` needs it, and the build stops when a
-view has one.
+view has one, or a `<svelte:element>`, which may become one. Styles and scripts must not
+look for that attribute, because it is missing on the page.
 
 The compiler also writes code for cases that no view here has, and the build shortens it
 (`asCalled`). `onclick={close}` is called with its event alone, because no handler reads
 `this`. A snippet's parameter loses its default where every place that draws the snippet
-passes it. The row in `{#each rows as [key, name]}` is a list already. And a component keeps
-the stores it reads by number instead of by name (`storeKeys`).
+passes it. And a component keeps the stores it reads by number instead of by name
+(`storeKeys`).
 
 In each built file the templates of its views stand together (`templatesTogether`),
 because markup compresses best beside markup. The events that the views hear at the
@@ -1085,9 +1086,7 @@ The page is mounted once and stays, so what only `unmount` needs goes as well,
 and so does what serves `<select multiple>`, a `<select>` with a `defaultValue`
 and `style:…|important`. The bundles that browser tests build for themselves
 (`runtime/tests/test-bundle.cjs`) put up many views in turn, so they keep
-`unmount`. A pattern such as `[a, b]` in `{#each}`, `$state` or `$derived` takes
-apart lists only: write `[...map.keys()]` for anything else.
-Rules of Svelte that the panel does run are left as they are.
+`unmount`. Rules of Svelte that the panel does run are left as they are.
 
 - To use one of these features, take what belongs to it off the lists. Until
   then the build stops and names the feature.

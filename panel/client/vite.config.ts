@@ -143,8 +143,9 @@ function withCuts(code: string, cuts: Cut[]): string {
  * HTML parser adds by itself, and the list of a component's slots. The panel passes snippets, and
  * only `<slot>` and `$$slots` read that list, so the build stops when a view uses one of them.
  * A button's `type="button"` goes too: it only keeps a button from sending the form around it, and
- * the build stops when a view has a form. A library build (`page` is false) keeps the types: only
- * tests make one, and one of their views has a form.
+ * the build stops when a view has a form, or a `<svelte:element>`, which may become one. It cannot
+ * see a form in `{@html}`, which the guardrails forbid, or one that a script creates. A library build
+ * (`page` is false) keeps the types: only tests make one, and one of their views has a form.
  */
 export function mountOnly(code: string, page = true): string {
   const cuts: Cut[] = []
@@ -160,6 +161,7 @@ export function mountOnly(code: string, page = true): string {
     const { expression: { expression: owner, name }, arguments: args } = node
     if (!ts.isIdentifier(owner) || owner.text !== '$') return
     if (name.text === 'slot' || name.text === 'sanitize_slots') throw new Error('The build leaves out the list of slots. Pass a snippet instead')
+    if (page && name.text === 'element') throw new Error('The build leaves out type="button", which a button in a form needs, and <svelte:element> may be a form')
     const [first] = args
     const last = args.at(-1)
     if (['child', 'only_child', 'first_child', 'sibling'].includes(name.text)) {
@@ -194,13 +196,14 @@ export function storeKeys(code: string): string {
 }
 
 /**
- * Shortens three things that the compiler writes for cases which the panel does not have.
+ * Shortens two things that the compiler writes for cases which the panel does not have.
  * - A handler that is not a function written in place, `onclick={close}`, is called with the element
  *   as `this` and with all arguments. An event has one, and no handler here reads `this`.
  * - Each parameter of a snippet has a default. It goes where the snippet is only drawn by its name,
  *   and every one of these places passes that parameter.
- * - `{#each rows as [key, name]}` first makes a list of a row that is none. Every row here is one
- *   (`to_array` in svelte-runtime.ts), so the row itself takes the name of that list.
+ *
+ * The list that `{#each rows as [key, name]}` makes of each row stays: a row may be a Set or an
+ * iterator, and without it their values are missing and nothing says so.
  */
 export function asCalled(code: string): string {
   const file = ts.createSourceFile('component.js', code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
@@ -215,17 +218,6 @@ export function asCalled(code: string): string {
       const handler = call && /^([^]+)\?\.apply\(this, \$\$args\);$/.exec(call.getText())?.[1]
       if (!handler || node.body.statements.length > 1) throw new Error('Revalidate the handlers of the Panel after upgrading Svelte')
       cuts.push({ from: node.getStart(), to: node.end, text: `($$event) => ${handler}?.($$event)` })
-    }
-    if (ts.isArrowFunction(node) && ts.isBlock(node.body)) {
-      const [first] = node.body.statements
-      const [, list, row] = /^var (\$\$array\w*) = \$\.derived\(\(\) => \$\.to_array\(\$\.get\((\$\$item)\), \d+\)\);$/.exec(first?.getText() ?? '') ?? []
-      const item = node.parameters.find(({ name }) => name.getText() === row)
-      if (first && list && item) {
-        const reads = (part: ts.Node): boolean => ts.isIdentifier(part) ? part.text === row :
-          !(ts.isArrowFunction(part) && part.parameters.some(({ name }) => name.getText() === row)) && !!ts.forEachChild(part, reads)
-        if (node.body.statements.slice(1).some(reads)) throw new Error('Revalidate the lists of the Panel after upgrading Svelte')
-        cuts.push({ from: item.getStart(), to: item.end, text: list }, { from: first.getStart(), to: first.end, text: '' })
-      }
     }
     if (!ts.isIdentifier(node)) return
     const { parent } = node
@@ -608,10 +600,11 @@ export default defineConfig(({ mode, command }) => {
     base: './',
     define: { __PANEL_VERSION__: JSON.stringify(version) },
     // The icon sprite goes first: the Svelte compiler takes the icon component it builds.
+    // Svelte writes its version on the page for browser extensions (`discloseVersion`). Nothing here reads it.
     plugins: [
       iconSprite(),
       cssNames(join(root, 'src')),
-      svelte({ compilerOptions: command === 'build' ? { cssHash: componentScope() } : {} }),
+      svelte({ compilerOptions: command === 'build' ? { cssHash: componentScope(), discloseVersion: false } : {} }),
       svelteRuntime(svelteVersion, env.VITE_PANEL_SVELTE_PROOF === '1'),
       browserRuntime(),
       versionFile(version, controls),

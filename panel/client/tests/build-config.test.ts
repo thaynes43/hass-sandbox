@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { compile } from 'svelte/compiler'
 import { build, type Plugin, type UserConfig } from 'vite'
+import { trimmed } from '../svelte-runtime.ts'
 import config, { asCalled, callsToLeaveOut, chunkGroups, collectEvents, componentScope, failuresOutside, mountOnly, onlyHydrates, storeKeys, templatesTogether, usesDeepState } from '../vite.config.ts'
 
 test('the build targets chrome134 and leaves out the modulepreload polyfill it does not need', () => {
@@ -206,6 +207,11 @@ test('a view keeps what a mounted page needs of its templates and nodes', () => 
   const form = '$.from_html(`<div><form><button type="button">One`)'
   assert.throws(() => mountOnly(form), /in a form/)
   assert.equal(mountOnly(form, false), form, 'a test bundle may have one, and keeps the types')
+  for (const tag of ['"form"', '{tag}']) {
+    const { code } = compile(`<script>let { tag } = $props()</script><svelte:element this=${tag}><button type="button">{tag}</button></svelte:element>`, { filename: 'Any.svelte', generate: 'client' }).js
+    assert.throws(() => mountOnly(code), /<svelte:element> may be a form/, tag)
+    assert.match(mountOnly(code, false), /<button type="button">/)
+  }
   // Every view, with nothing but these four gone.
   const root = join(import.meta.dirname, '..', 'src')
   let ends = 0
@@ -224,7 +230,7 @@ test('a view keeps what a mounted page needs of its templates and nodes', () => 
   assert.ok(types > 100)
 })
 
-test('a handler is called with its event, a snippet has defaults only where one may be missing, and a row is a list', () => {
+test('a handler is called with its event, and a snippet has defaults only where one may be missing', () => {
   assert.equal(asCalled("$.delegated('click', a, function (...$$args) {\n\t$$props.act.stop?.apply(this, $$args);\n});\n$.event('blur', a, function (...$$args) {\n\t(on() ? stop : undefined)?.apply(this, $$args);\n});\n$.event('focus', a, (e) => go(e));"),
     "$.delegated('click', a, ($$event) => $$props.act.stop?.($$event));\n$.event('blur', a, ($$event) => (on() ? stop : undefined)?.($$event));\n$.event('focus', a, (e) => go(e));")
   assert.throws(() => asCalled("$.event('blur', a, function (...$$args) { $.apply(() => stop, this, $$args); });"), /Revalidate the handlers/)
@@ -235,30 +241,46 @@ test('a handler is called with its event, a snippet has defaults only where one 
   for (const same of ['row(a);', 'row(a, () => 1, () => 2); $.snippet(b, () => row, () => 1);', 'row(a, () => 1, () => 2); Card(b, { get row() { return row; } });', 'row(a, () => 1, () => 2); Card(b, { row });', 'row(...list);', '']) {
     assert.equal(asCalled(row + same), row + same, same)
   }
-  // A row takes the name of the list that it is. One inside another keeps its own.
-  const rows = (name: string, inner: string) => `$.each(a, 17, b, c, ($$anchor, $$item, $$index) => {\n\tvar ${name} = $.derived(() => $.to_array($.get($$item), 2));\n\tlet one = () => $.get(${name})[0];${inner}\n});`
-  assert.equal(asCalled(rows('$$array_1', rows('$$array_2', ''))),
-    rows('$$array_1', rows('$$array_2', '')).replaceAll(/, \$\$item, (?=[^]*?(\$\$array_\d))/g, ', $1, ').replaceAll(/var \$\$array_\d = [^\n]*/g, ''))
-  assert.throws(() => asCalled(rows('$$array', 'say($$item);')), /Revalidate the lists/)
-  const single = '$.each(a, 17, b, c, ($$anchor, $$item) => { let one = () => $.get($$item)[0]; });'
-  assert.equal(asCalled(single), single)
   // In every view: no handler reads `this`, and what is left out was passed at each place that draws the snippet.
   const root = join(import.meta.dirname, '..', 'src')
-  let handlers = 0, defaults = 0, lists = 0
+  let handlers = 0, defaults = 0
   for (const file of readdirSync(root, { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.svelte'))) {
     const source = readFileSync(join(root, file), 'utf8')
     const { code } = compile(source, { filename: file, generate: 'client' }).js
     const short = asCalled(code)
     handlers += code.split('...$$args').length - short.split('...$$args').length
     defaults += code.split(' = $.noop').length - short.split(' = $.noop').length
-    lists += code.split('$.to_array($.get($$item)').length - 1
-    assert.ok(!short.includes('$.to_array($.get($$item)'), file)
     assert.doesNotMatch(short, /\$\$args/, file)
     assert.doesNotMatch(source.replace(/<style>[^]*<\/style>|\/\/.*|<!--[^]*?-->/g, ''), /(?<![\w$'"> -])this(?:\.|\[|,|\))/, file)
   }
   assert.ok(handlers > 20)
   assert.ok(defaults > 40)
-  assert.ok(lists > 10)
+  // The proof build cannot see what follows. A handler may also stand in a script file: TypeScript lets it read `this`
+  // only if it says so. And no style or script may look for the `type="button"` that the build takes away.
+  const reads = /\(\s*this\s*:|\[\s*type\s*=\s*["']?button|\.type\s*[!=]==?\s*["']button/
+  for (const one of ['function go(this: HTMLElement) {', 'button[type="button"] {', "closest('[type=button]')", "if (node.type === 'button')"]) assert.match(one, reads)
+  for (const file of readdirSync(root, { recursive: true, encoding: 'utf8' }).filter(name => /\.(?:svelte|ts|css)$/.test(name))) {
+    assert.doesNotMatch(readFileSync(join(root, file), 'utf8'), reads, file)
+  }
+})
+
+test('a Set and an iterator that a view takes apart give their values', async () => {
+  // What the build makes of a row of `{#each}` and of `$derived`, with Svelte's own `to_array` after the build's cuts.
+  const view = `<script>const ages = new Map([['front', 1], ['back', 2]]); const [first, second] = $derived(ages.keys())</script>
+    <p>{first},{second}</p>{#each [new Set(['left', 'right']), ['up', 'down'], ages.values()] as [one, two]}<p>{one},{two}</p>{/each}`
+  const code = storeKeys(asCalled(mountOnly(compile(view, { filename: 'Pairs.svelte', generate: 'client' }).js.code)))
+  const file = 'shared/utils.js'
+  const utils = readFileSync(join(import.meta.dirname, '..', 'node_modules/svelte/src/internal', file), 'utf8')
+  const { to_array } = await import(`data:text/javascript,${encodeURIComponent(trimmed(file, utils))}`)
+  const shown: string[] = []
+  const runtime: Record<string, unknown> = {
+    to_array, derived: (make: () => unknown) => { let made: unknown; return () => made ??= make() }, get: (made: () => unknown) => made(),
+    each: (_node: unknown, _flags: number, rows: () => unknown[], _key: unknown, draw: (anchor: null, row: () => unknown) => void) => rows().forEach(row => draw(null, () => row)),
+    template_effect: (draw: () => void) => draw(), set_text: (_node: unknown, text: string) => shown.push(text),
+  }
+  const $ = new Proxy(runtime, { get: (known, name: string) => known[name] ?? (() => () => null) })
+  new Function('$', `${code.replace(/^import .*$/gm, '').replace('export default function Pairs', 'return function Pairs')}`)($)(null, {})
+  assert.deepEqual(shown.sort(), ['1,2', 'front,back', 'left,right', 'up,down'])
 })
 
 test('a component keeps its stores by number, one number for each', () => {

@@ -86,8 +86,6 @@ export const FACTS: [file: string, code: string | RegExp, value: string][] = [
   [select, 'select.multiple', 'false'],
   // Only `defaultValue` on a `<select>` sets it.
   [select, "'__defaultValue' in select", 'false'],
-  // `[a, b]` takes apart lists only, never another iterable or a list-like object.
-  ['shared/utils.js', /(?<=\n\t\/\/ return arrays unchanged\n\tif \()Array\.isArray\(value\)/g, 'true'],
 ]
 
 /** Methods that nothing calls once the above is settled. The build looks for calls that are left. */
@@ -111,11 +109,14 @@ const files = new Set([...FACTS, ...FIXED, ...FOR_UNMOUNT].map(([file]) => file)
 const doorMark = '__PANEL_SVELTE_DOOR__'
 /** Any way to reach such a method by its name: `.x`, `?.x` or `['x']`. */
 export const uncalled = new RegExp(`(?:\\.|\\[["'\`])(${Object.values(UNCALLED).flat().join('|')})(?![\\w$])`)
-/** What the compiler writes for a `style:` directive beside a `style` attribute or a spread. */
+/**
+ * What the compiler writes for a `style:` directive beside a `style` attribute or a spread. A `;` in the attribute
+ * hides it from this pattern. `tests/svelte-runtime.test.ts` reads the markup of every view, so it finds that too.
+ */
 const mixed = /\[\$\.STYLE\]|\bset_style\([\w$]+, (?!'', )[^;]+, (?:\{\}|styles\w*), \{/
-/** What it writes for `style:…|important`, and a `<select>` for several values in a view's markup or script. */
+/** What it writes for `style:…|important`, and a `<select>` for several values in a view's markup or script. A `>` or a word inside quotes is no part of the tag. */
 const important = /\bset_style\([^;]*, \[\{/
-const several = /<select\b[^>]*\bmultiple\b|\.multiple = /
+const several = /<select\b(?:"[^"]*"|[^">])*\smultiple\b|\.multiple = /
 /** The text itself, and never the end or the start of a longer name. */
 const literal = (text: string) => `${/^\w/.test(text) ? '(?<![\\w$.#])' : ''}${text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}(?![\\w$])`
 

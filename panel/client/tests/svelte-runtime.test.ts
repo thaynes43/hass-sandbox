@@ -88,12 +88,12 @@ test('a component that starts to use a feature which is left out stops the build
     await assert.rejects(built(`<script>let { row } = $props()</script><p style:color={row}>One</p><p ${both}>Two</p>`), /One\.svelte has style: beside style=/, both)
   }
   await assert.rejects(built('<script>let { row } = $props()</script><p style:color|important={row}>One</p>'), /One\.svelte has style:…\|important/)
-  for (const many of ['multiple', 'multiple={row}']) await assert.rejects(built(`<script>let { row } = $props()</script><select ${many} value={row}><option>1</option></select>`), /One\.svelte has a <select multiple>/, many)
+  for (const many of ['multiple', 'multiple={row}', 'title="a > b" multiple']) await assert.rejects(built(`<script>let { row } = $props()</script><select ${many} value={row}><option>1</option></select>`), /One\.svelte has a <select multiple>/, many)
   await assert.rejects(built('<svelte:options runes /><script>let row = await Promise.resolve(1)</script>{row}'), /experimental\.async/)
   // And what the panel does use builds.
   const plain = await built(`<script>let on = $state(true), rows = $state.raw([1])</script>
     <svelte:boundary>{#if on}<p style:width="{rows.length}%">One</p>{/if}{#each rows as row (row)}<i>{row}</i>{/each}{#snippet failed()}<b>No</b>{/snippet}</svelte:boundary>
-    <button style="color: red" onclick={() => { on = !on; rows = [2, 1] }}>Two</button><i style={on ? 'color: red' : ''}></i><i style:width="{rows.length}px"></i><select value={rows[0]}><option>1</option></select>`)
+    <button style="color: red" onclick={() => { on = !on; rows = [2, 1] }}>Two</button><i style={on ? 'color: red' : ''}></i><i style:width="{rows.length}px"></i><select title="multiple" value={rows[0]}><option>1</option></select>`)
   assert.doesNotMatch(plain, /outrogroups !== null|transitions\.length > 0|strip comments|select_multiple|__defaultValue/)
 })
 
