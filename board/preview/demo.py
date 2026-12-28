@@ -16,7 +16,7 @@ from boardkeeper.sources.clock import Clock
 from boardkeeper.sources.drawings import Drawings
 from boardkeeper.sources.quote import Quote
 from boardkeeper.sources.riddle import Riddle
-from boardkeeper.sources.school import School
+from boardkeeper.sources.school import Departure, School
 from boardkeeper.sources.shelf import Shelf, Thing
 from boardkeeper.sources.sleeps import Sleeps
 from boardkeeper.sources.weather import Weather as WeatherSource
@@ -73,7 +73,7 @@ def sources(house: House) -> list[Source]:
         Drawings(),
         Shelf("messages", "Messages", lambda: _things(_MESSAGES), returns=0),
         Riddle(),
-        School(house, "family", time(8), {"Lunch": "ours"}),
+        School(house, "family", [Departure(time(8), lunch={"Lunch": "ours"})]),
         Sleeps(house, "family"),
     ]
 

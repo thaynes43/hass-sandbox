@@ -33,6 +33,18 @@ def test_the_main_dish_comes_first_and_ends_in_no_small_word(choice: str, told: 
     assert not told or (len(told[0]) <= 14 and all(len(line) <= 21 for line in told))
 
 
+@pytest.mark.parametrize("choices, building, told", [
+    (["A/B/C Comet, Dip", "D/E/F  Star's, Dip"], ["E"], ["STAR'S"]), (["A/B/C: Comet, Dip", "D/E/F: Ribbon Bar: Loops"], ["B"], ["COMET"]),
+    (["Acorn:  Comet, Dots", "Birch:  Ribbons, Extra Dust"], ["birch"], ["RIBBONS"]), (["Acorn Hill:  Comet", "Birch Hill:  Ribbons"], ["B", "Birch  Hill"], ["RIBBONS"]),
+    (["JUNE SURPRISE:  ACORN: Comets, Dip, OAK AND BIRCH: Baked Moon, Dip, ELM: Rings"], ["Birch"], ["BAKED MOON"]), (["Moon Puffs, Dust"], ["B"], ["MOON PUFFS"]),
+    (["COMET BAR: c/o Moonpuff, r/f Ice"], ["C", "F"], ["COMET BAR"]), (["Moon Puffs", "R/F Ice"], ["F"], ["MOON PUFFS"]),
+    (["A/B Comet, Dip", "D/E Rings, Dip"], ["C", "Acorn"], []), (["Acorn:  Comet, Dots", "Birch:  Ribbons"], ["Elm", "A"], []), (["Acorn:  Birch Hill:  Ribbons"], ["Acorn"], []),
+    (["M&M Moon: Vanilla"], ["M"], ["M&M MOON"]), (["M & N Moon: Vanilla", "Elm: Rings"], ["M"], []), (["M/N: Puffs", "O: Rings"], ["O"], ["RINGS"]), (["Oak & Birch: Puffs"], ["Birch"], ["PUFFS"]),
+    (["June Surprise: ACORN: Comet Day 9, BIRCH: Rings"], ["Acorn"], []), (["Birchwood: Comet", "Elm: Rings"], ["Birch"], [])])
+def test_of_a_menu_for_several_buildings_ours_has_its_own_dish(choices: list[str], building: list[str], told: list[str]) -> None:
+    assert dish(choices, 14, 21, building) == told
+
+
 @pytest.mark.parametrize("choices", [
     [], [""], ["A/B/C Comet, Dip", "D/E/F Comet, Dip"], ["A/B/C  Star's"], ["A/B Ribbons over Dust, C/D Clusters"],
     ["Acorn:  Comet, Dots", "Birch:  Ribbons"], ["Acorn: Comet"], ["Acorn Hill:  Comet", "Birch Hill:  Ribbons"], ["Acorn Middle School: Comet"],

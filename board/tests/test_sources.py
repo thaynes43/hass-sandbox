@@ -19,7 +19,7 @@ from boardkeeper.sources.clock import Clock
 from boardkeeper.sources.drawings import Drawings
 from boardkeeper.sources.quote import Quote
 from boardkeeper.sources.riddle import Riddle
-from boardkeeper.sources.school import School
+from boardkeeper.sources.school import Departure, School
 from boardkeeper.sources.shelf import Shelf, Thing, longest_ago
 from boardkeeper.sources.sleeps import Sleeps
 from boardkeeper.sources.weather import Weather as WeatherSource
@@ -40,7 +40,7 @@ MAKERS: list[Callable[[House], Source]] = [
     lambda house: Drawings(),
     lambda house: Riddle(),
     lambda house: Quote(),
-    lambda house: School(house, "family", time(7, 30), {"Lunch": "ours"}),
+    lambda house: School(house, "family", [Departure(time(7, 30), lunch={"Lunch": "ours"})]),
     lambda house: Birthday(house, "family", "Family"),
     lambda house: Sleeps(house, "family"),
 ]

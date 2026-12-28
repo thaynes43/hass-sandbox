@@ -67,7 +67,7 @@ def test_a_state_of_the_program_before_this_one_goes_on(path: str) -> None:
     with sqlite3.connect(path) as db:
         told = json.loads(db.execute("select told from facts where name = 'state'").fetchone()[0])
         for held in (told["shown"], *told["interrupted"], *told["line"]):
-            del held["cut"], held["returns"]
+            del held["cut"], held["returns"], held["due"]
         del told["turned"]
         db.execute("update facts set told = ? where name = 'state'", (json.dumps(told),))
     state = Store(path).state()

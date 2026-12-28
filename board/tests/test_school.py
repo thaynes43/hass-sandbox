@@ -14,7 +14,7 @@ from boardkeeper.sources.calendar import Reminder, Today
 from boardkeeper.sources.clock import Clock
 from boardkeeper.sources.quote import Quote
 from boardkeeper.sources.riddle import Riddle
-from boardkeeper.sources.school import School
+from boardkeeper.sources.school import Departure, School
 from boardkeeper.sources.weather import Weather as WeatherSource
 from tests.day import MORNING, Day
 from tests.test_flaps import rows
@@ -43,7 +43,8 @@ def school(*days: SchoolDay | None, events: tuple[Event, ...] = (), weather: Wea
            ours: dict[date, Menu] | None = None, other: dict[date, Menu] | None = None) -> School:  # fmt: skip
     """The days from today on, None for one that the calendar of the school does not know. *ours* is the menu of the school with the lunch."""
     known = {TODAY + away * DAYS: day for away, day in enumerate(days) if day}
-    return School(House(weather, {"family": events}, known, {"ours": ours or {}, "other": other or {}}), "family", time(7, 30), {"Lunch": "ours"}, early)
+    house = House(weather, {"family": events}, known, {"ours": ours or {}, "other": other or {}})
+    return School(house, "family", [Departure(time(7, 30), lunch={"Lunch": "ours"}, early=early)])
 
 
 def said(card: Card | None) -> list[str]:
@@ -128,6 +129,11 @@ def test_when_school_begins_again_if_each_day_until_then_is_known(days: tuple[Sc
     assert told(school(*days).offer(NOW, {}))[2:] == ([back] if back else [])
 
 
+@pytest.mark.parametrize("note", ["School not in session", "Staff only", "No School - Elmwood only", "No School except clubs"])
+def test_if_all_leave_at_one_time_a_day_off_is_for_all_of_them(note: str) -> None:
+    assert told(school(SchoolDay(False, note)).offer(NOW, {}))[0].startswith("NO SCHOOL")
+
+
 def test_in_a_long_break_nobody_needs_to_hear_it_each_evening() -> None:
     assert school(OFF, OFF).offer(EVENING, {}) is None and school(OPEN, OFF).offer(EVENING, {}) and school(None, OFF).offer(EVENING, {})
 
@@ -176,7 +182,7 @@ def test_before_the_kitchen_has_said_anything_a_day_off_is_not_certain() -> None
     source = school(OFF, events=(SOCCER,))
     source.house.menus = {}
     assert said(source.offer(NOW, {})) == ["MONDAY................", "y.4PM...........SOCCER"]
-    source.lunch = {}  # nobody asks for a menu here
+    source.departures = [Departure(time(7, 30))]  # nobody asks for a menu here
     assert told(source.offer(NOW, {})) == ["NO SCHOOL", "TODAY!"]
 
 
@@ -226,6 +232,11 @@ def test_when_school_ends_is_said_if_somebody_has_set_it() -> None:
 def test_another_note_of_the_school_is_said_and_may_be_about_the_morning(note: str, words: str) -> None:
     card = told(school(SchoolDay(True, note), events=(SOCCER,)).offer(NOW, {}))
     assert card[0] == "MONDAY" and " ".join(card[1:-1]) == " ".join(note.upper().split()) and card[-1].endswith("SOCCER") and card[1] == words
+
+
+def test_a_day_with_school_has_a_card_also_if_only_the_kitchen_is_closed() -> None:
+    assert told(school(OPEN, ours=menu(notice="Kitchen closed")).offer(NOW, {})) == ["MONDAY      LEAVE 7:30", "HAVE A GOOD DAY!"]
+    assert told(school(OPEN, ours=menu(notice="Holiday")).offer(NOW, {})) == ["MONDAY", "THE MENU SAYS:", "HOLIDAY"]
 
 
 # Lunch
@@ -295,7 +306,7 @@ def test_only_what_comes_before_school_is_over(today: str, sky: str, wet: tuple[
 
 def test_nothing_that_is_less_important_covers_the_school_card_before_it_is_time_to_leave() -> None:
     source = school(OPEN, events=(all_day("Robo’s 7th birthday"), all_day("Book fair")), weather=Weather("Clear", 50, 60, 40, 50, 3, NOW, "Rainy"))
-    source.leave, house = time(8, 10), source.house
+    source.departures, house = [Departure(time(8, 10))], source.house
     day = Day([Clock(), WeatherSource(house), Birthday(house, "family", "Family"), Today(house, "family", "Family"), Quote(), Riddle(), source])
     day.run(69.75)
     assert day.went_up[-1][0] == 40 and str(day.shown).startswith("school")

@@ -50,6 +50,9 @@ class Card:
     #: So long before its end nothing covers it by itself, not even a reminder. Then it is there until its end, whatever *minutes* says.
     #: What its source offers now counts, and not what it said when the card went up.
     firm: timedelta = timedelta(0)
+    #: It is about a time that does not come again on this day. So no rest of its source holds it back, and if it was not true for a while it comes again
+    #: as soon as it is.
+    due: bool = False
 
     @property
     def thing(self) -> str:

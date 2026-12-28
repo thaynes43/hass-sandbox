@@ -829,6 +829,24 @@ def test_it_is_there_until_its_end_whatever_its_minutes_say(setting: Setting) ->
     assert [(minute, key) for minute, key, _ in day.went_up] == [(0, "leave"), (60, "clock")]
 
 
+@pytest.mark.parametrize("due, then", [(True, [(0, "leave"), (10, "clock"), (15, "leave"), (60, "clock")]), (False, [(0, "leave"), (10, "clock")])])
+@pytest.mark.parametrize("rest", [0, 60])
+def test_what_is_due_comes_again_if_it_was_not_true_only_for_a_while(due: bool, then: list[tuple[float, str]], rest: int) -> None:
+    leave = Told("leave", Level.ITS_TIME, None, between=(0, 60), due=due)
+    leave.drawn = lambda card, now, _hung: None if 10 <= (now - MORNING) / timedelta(minutes=1) < 15 else card.cells
+    day = Day([clock(), leave], {"leave": Setting(rest=timedelta(minutes=rest))})
+    day.run(61)
+    assert [(minute, key) for minute, key, _ in day.went_up] == then
+
+
+def test_what_is_due_and_was_taken_away_or_had_its_time_does_not_come_again() -> None:
+    day = Day([clock(), Told("leave", Level.ITS_TIME, None, between=(0, 60), due=True), Told("bus", Level.ITS_TIME, 5, between=(20, 60), due=True)])
+    day.run(5)
+    day.state = remove(day.state, "leave")
+    day.run(55)
+    assert [(minute, key) for minute, key, _ in day.went_up] == [(0, "leave"), (5, "clock"), (20, "bus"), (25, "clock")]
+
+
 def test_a_look_at_it_is_a_look_like_any_other() -> None:
     """A reminder covers it, and what is left of it after another tap is not worth it."""
     leave = Told("leave", Level.ITS_TIME, 60, between=(0, 60), firm=10)

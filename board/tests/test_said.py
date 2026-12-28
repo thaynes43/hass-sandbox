@@ -13,7 +13,7 @@ from boardkeeper.house import Event, House, SchoolDay
 from boardkeeper.said import Said, events, in_full, same
 from boardkeeper.sources.birthday import Birthday
 from boardkeeper.sources.calendar import Agenda, Reminder, Today
-from boardkeeper.sources.school import School
+from boardkeeper.sources.school import Departure, School
 from boardkeeper.sources.sleeps import Sleeps
 from boardkeeper.store import Hung
 from tests.day import MORNING, ZONE
@@ -139,7 +139,7 @@ def test_a_birthday_and_the_nights_until_something() -> None:
 def test_the_school_card_has_events_too() -> None:
     home = house(("Robo's 7th birthday", MONDAY), ("The spring concert of the school", 17), ("Chess club", 40))
     home.school = {MONDAY: SchoolDay(True), MONDAY + DAY: SchoolDay(True)}
-    school = School(home, "family", time(7, 30))
+    school = School(home, "family", [Departure(time(7, 30))])
     assert {(one.text, one.day, one.at, one.own) for one in events(new(school), ZONE)} == {
         ("ROBO'S 7TH BIRTHDAY", MONDAY, None, False), ("THE SPRING CONCERT OF THE..", MONDAY, time(17), False)}
     assert events(new(school, MORNING + 11.8 * timedelta(hours=1)), ZONE)[-1] == Said("CHESS CLUB", MONDAY + DAY, FOUR, own=False)

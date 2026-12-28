@@ -37,6 +37,7 @@ class Told:
     asked: int = 0
     returns: int = 1
     firm: float = 0
+    due: bool = False
     cells: Cells = ((2,) * COLUMNS,) * ROWS
     drawn: Callable[[Card, datetime, timedelta], Cells | None] | None = None
 
@@ -47,7 +48,7 @@ class Told:
             return None
         number = "" if self.every is None else f" {int(minute // self.every)}"
         return Card(self.key + number, self.key, self.key.title(), "for a test", self.cells, self.level,
-                    MORNING + timedelta(minutes=self.between[1]), self.minutes, self.returns, timedelta(minutes=self.firm))
+                    MORNING + timedelta(minutes=self.between[1]), self.minutes, self.returns, timedelta(minutes=self.firm), due=self.due or self.firm > 0)
 
     def draw(self, card: Card, now: datetime, hung: timedelta) -> Cells | None:
         return self.drawn(card, now, hung) if self.drawn else card.cells
