@@ -130,26 +130,28 @@ class Board:
 def step(state: State, now: datetime, board: Board, sources: Sequence[Source], settings: Mapping[str, Setting]) -> State:
     """The state at *now*, which is the time of the house. By itself the board does not turn twice within a moment."""
     before, after = state.shown, _step(state, now, board, sources, settings)
-    if before is None or after.shown is None or not after.awake:
+    if not after.awake:
         return after
-    if not state.awake or not _on(before, [source.key for source in sources], settings):  # it wakes up, or a person has switched off what hangs there
-        return replace(after, turned=after.at)
-    same, level = before.card.key == after.shown.card.key, after.shown.card.level
-    if same and before.card.cells == after.cells:
+    if not state.awake or (before and not _on(before, [source.key for source in sources], settings)):
+        return replace(after, turned=after.at)  # it wakes up, or a person has switched off what hangs there
+    same = _key(state) == _key(after)
+    if same and state.cells == after.cells:
         return after
     # The old flaps stay, and if it is another card, the old card with them.
-    if same:
-        still = replace(after, shown=replace(after.shown, card=replace(after.shown.card, cells=before.card.cells)))
+    if same and after.shown:
+        still = replace(after, shown=replace(after.shown, card=replace(after.shown.card, cells=state.cells)))
     else:
         still = replace(_count(state, now, board), faults=after.faults)
+        if still.shown and (still.shown.over or still.shown.card.fresh_until <= still.at):
+            still = _ended(still, still.shown)  # it hangs on, but its rest begins, or what waits for that would never come
     if timedelta(0) < after.at - state.turned < MOMENT:
         return still
-    if (level in _COUNTS) if same else level is Level.CLOCK:
+    if before and (_level(after) in _COUNTS if same else _level(after) is Level.CLOCK):
         # A minute goes by on the card, or the clock goes up. Does something else follow at once?
-        later = _step(after, now + MOMENT, board, sources, settings).shown
-        if later is not None and later.card.key != after.shown.card.key:
+        later = _step(after, now + MOMENT, board, sources, settings)
+        if _key(later) != _key(after):
             sooner = _step(replace(state, calm=state.calm + MOMENT), now, board, sources, settings)  # perhaps it can come now
-            return still if same or sooner.shown is None or sooner.shown.card.level is Level.CLOCK else sooner
+            return still if same or _level(sooner) is Level.CLOCK else sooner
     return replace(after, turned=after.at)
 
 
@@ -174,9 +176,10 @@ def ahead(
 
     *until* is a time of the house, as *now* is in a step.
     """
-    while state.at < until:
-        before = state
-        now = (state.at + timedelta(minutes=1)).astimezone(until.tzinfo)
+    at = state.at
+    while at < until:
+        before, at = state, at + timedelta(minutes=1)
+        now = at.astimezone(until.tzinfo)
         state = step(state, now, Board(awake(now)), sources, settings)
         if _key(state) != _key(before) or state.awake != before.awake:
             yield state
@@ -257,7 +260,7 @@ def earlier(state: State, key: str) -> State:
 def remove(state: State, key: str) -> State:
     """It goes, wherever it is, and does not come again."""
     if state.shown is not None and state.shown.card.key == key:
-        return _finish(state)
+        return replace(_finish(state), turned=state.at)
     for held in (*state.interrupted, *state.line):
         if held.card.key == key:
             state = _ended(_without(state, key), held)
@@ -274,6 +277,11 @@ def was_there(state: State, keys: Iterable[str]) -> State:
 
 def _key(state: State) -> str | None:
     return None if state.shown is None else state.shown.card.key
+
+
+def _level(state: State) -> Level:
+    """A black board is no more than a clock."""
+    return Level.CLOCK if state.shown is None else state.shown.card.level
 
 
 def _why(held: Held) -> Why:
@@ -385,7 +393,11 @@ def _choose(state: State, now: datetime, offers: list[Held], by_key: Mapping[str
     firm = next((held.card.key for held in offers if held.card.fresh_until - held.card.firm <= state.at), None)
     if firm and shown is not None and not shown.over and (shown.card.key == firm or shown.card.level is Level.PERSON):
         return state
-    for held in sorted((*reversed(state.interrupted), *line, *offers), key=lambda held: (held.card.key == firm, held.rank), reverse=True):
+
+    def rank(held: Held) -> tuple[bool, bool, tuple[int, float]]:
+        return firm is not None and held.card.level is Level.PERSON, held.card.key == firm, held.rank
+
+    for held in sorted((*reversed(state.interrupted), *line, *offers), key=rank, reverse=True):
         if shown is not None and not shown.over and held.card.key != firm and held.rank <= shown.rank:
             return state
         state, drawn = _draw(state, now, held, by_key)

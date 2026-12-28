@@ -84,8 +84,8 @@ class School:
 
     def _leaves(self, day: date) -> bool:
         """Whether the card says when to leave. What the school says in other words may be about the morning."""
-        told = self.house.school.get(day)
-        return bool(told and self._open(day) and (not _words(told.note) or _EARLY.fullmatch(_words(told.note))))
+        told, said = self.house.school.get(day), self.said(day)
+        return bool(told and not (said and said.on) and self._open(day) and (not _words(told.note) or _EARLY.fullmatch(_words(told.note))))
 
     def _card(self, day: date, about: str, until: datetime, now: datetime, minutes: float | None = 30) -> Card | None:
         cells = self._face(day, now)

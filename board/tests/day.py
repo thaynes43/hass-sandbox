@@ -71,10 +71,12 @@ class Day:
     #: Minute, key and reason of each card that went up.
     went_up: list[tuple[float, str | None, str]] = field(default_factory=list)
     before: str | None = None
+    #: The day has its own time, so it ends whatever the state says.
+    looked: datetime | None = None
 
     @property
     def now(self) -> datetime:
-        return self.state.at.astimezone(ZONE)
+        return (self.looked or self.state.at).astimezone(ZONE)
 
     @property
     def minute(self) -> float:
@@ -92,8 +94,9 @@ class Day:
         return self.sleep is None or not Setting(hours=self.sleep).allows(now, None)
 
     def look(self, at: datetime | None = None) -> None:
-        now = at or self.now
+        now = self.looked = at or self.now
         self.state = step(self.state, now, Board(self.awake(now), self.took), self.sources, self.settings)
+        assert self.state.at.timestamp() == now.timestamp(), "it stands still"
         if self.shown != self.before:
             self.before = self.shown
             self.went_up.append((self.minute, self.shown, self.state.why))

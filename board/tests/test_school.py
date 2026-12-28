@@ -8,7 +8,7 @@ import pytest
 
 from boardkeeper.card import Card, Level
 from boardkeeper.core import State, Why
-from boardkeeper.house import Event, House, Menu, SchoolDay, Unread, Weather
+from boardkeeper.house import Event, House, Menu, NoSchool, SchoolDay, Unread, Weather
 from boardkeeper.sources.birthday import Birthday
 from boardkeeper.sources.calendar import Reminder, Today
 from boardkeeper.sources.clock import Clock
@@ -331,6 +331,18 @@ def test_the_card_can_be_there_for_longer_than_half_an_hour(sure: bool) -> None:
     source.house.menus = {**source.house.menus, "ours": menu("Star Puffs")}
     day.run(24)
     assert [(minute, str(key).split()[0]) for minute, key, _ in day.went_up] == [(-20, "school"), (6, "reminder"), (11, "school"), (30, "reminder"), (35, "clock")]
+
+
+def test_these_are_ten_minutes_and_no_more() -> None:
+    assert morning(29) == [(0, "reminder"), (5, "school"), (19, "reminder"), (20, "school"), (30, "clock")]
+
+
+def test_if_somebody_says_that_there_is_no_school_nothing_is_held_back() -> None:
+    source = school(OPEN, events=(Event("Piano", MORNING + timedelta(minutes=33), MORNING + DAYS / 2),))
+    source.house.no_school = NoSchool(MORNING, True)
+    day = Day([Clock(), source, Reminder(source.house, "family")])
+    day.run(35)
+    assert [minute for minute, _, why in day.went_up if why == Why.REMINDER] == [3, 23]
 
 
 def test_the_school_card_comes_back_after_each_reminder() -> None:
