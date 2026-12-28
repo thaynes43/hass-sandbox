@@ -213,7 +213,7 @@ def show(state: State, card: Card, minutes: float = 1, until: datetime | None = 
         if held.card.key.startswith(card.key + SHOWN):  # tapped again
             return state if held is state.shown else show_next(state, held.card.key)
     key, until = f"{card.key}{SHOWN}{state.at.isoformat()}", until or state.at + 2 * timedelta(minutes=minutes)
-    card = replace(card, key=key, minutes=minutes, level=Level.PERSON, fresh_until=min(card.fresh_until, until), firm=timedelta(0))
+    card = replace(card, key=key, minutes=minutes, level=Level.PERSON, fresh_until=min(card.fresh_until, until))
     return _up(state, Held(card), Why.CALLED)
 
 
@@ -365,7 +365,7 @@ def _offer(state: State, now: datetime, source: Source, setting: Setting, seen: 
     card = source.offer(now, seen)
     if card is None or card.source != source.key or card.key in state.done or card.fresh_until <= state.at:
         return None
-    minutes = setting.minutes if setting.minutes is not None else card.minutes
+    minutes = None if card.firm else setting.minutes if setting.minutes is not None else card.minutes
     if card.level is Level.REMINDER:
         minutes = min(minutes or REMINDER_MINUTES, REMINDER_MINUTES)
     return Held(replace(card, minutes=minutes))
@@ -382,7 +382,6 @@ def _choose(state: State, now: datetime, offers: list[Held], by_key: Mapping[str
         if shown.this_time < FIRST_LOOK:
             return state
         line = ()  # it is there to wait
-    # What its source says now counts, and not what it said when the card went up.
     firm = next((held.card.key for held in offers if held.card.fresh_until - held.card.firm <= state.at), None)
     if firm and shown is not None and not shown.over and (shown.card.key == firm or shown.card.level is Level.PERSON):
         return state
@@ -406,7 +405,7 @@ def _up(state: State, held: Held, why: Why) -> State:
 def _leave(state: State) -> State:
     """What hangs there goes. It comes back later if it still has time, and what takes turns only as often as it may."""
     shown = state.shown
-    if shown is None or shown.over or shown.card.level is Level.CLOCK or not (shown.worth_it or shown.card.firm):
+    if shown is None or shown.over or shown.card.level is Level.CLOCK or not shown.worth_it:
         return _finish(state)
     if shown.card.level is Level.TURN and shown.cut >= shown.card.returns:
         return _finish(state)

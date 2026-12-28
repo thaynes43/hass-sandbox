@@ -746,6 +746,15 @@ def test_somebody_who_wants_to_see_it_now_has_it_until_its_end() -> None:
     assert [(minute, key) for minute, key, _ in day.went_up] == [(0, "leave"), (48, "bus"), (49, "leave"), (60, "bus")]
 
 
+@pytest.mark.parametrize("setting", [Setting(), Setting(minutes=5)])
+def test_it_is_there_until_its_end_whatever_its_minutes_say(setting: Setting) -> None:
+    """Or its time would be over before its last minutes begin."""
+    leave = Told("leave", Level.ITS_TIME, 20, between=(0, 60), firm=10)
+    day = Day([clock(), leave, Told("bus", Level.REMINDER, 5, between=(52, 60))], {"leave": setting})
+    day.run(61)
+    assert [(minute, key) for minute, key, _ in day.went_up] == [(0, "leave"), (60, "clock")]
+
+
 def test_a_look_at_it_is_a_look_like_any_other() -> None:
     """A reminder covers it, and what is left of it after another tap is not worth it."""
     leave = Told("leave", Level.ITS_TIME, 60, between=(0, 60), firm=10)

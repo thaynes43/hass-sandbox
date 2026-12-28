@@ -320,6 +320,19 @@ def test_in_the_last_ten_minutes_nothing_covers_when_to_leave(starts: list[int],
     assert early[-1][1] == "school" and early[-1][0] <= 20 and ups[len(early) :] == then
 
 
+@pytest.mark.parametrize("sure", [True, False])
+def test_the_card_can_be_there_for_longer_than_half_an_hour(sure: bool) -> None:
+    """Also if at first nobody knows for certain when to leave."""
+    source = school(OPEN, events=(Event("Piano", MORNING + timedelta(minutes=36), MORNING + DAYS / 2),), ours=menu("Star Puffs", notice="" if sure else "No School"))
+    source.before = timedelta(minutes=50)
+    day = Day([Clock(), source, Reminder(source.house, "family")])
+    day.look(MORNING - timedelta(minutes=20))
+    day.run(35)
+    source.house.menus = {**source.house.menus, "ours": menu("Star Puffs")}
+    day.run(24)
+    assert [(minute, str(key).split()[0]) for minute, key, _ in day.went_up] == [(-20, "school"), (6, "reminder"), (11, "school"), (30, "reminder"), (35, "clock")]
+
+
 def test_the_school_card_comes_back_after_each_reminder() -> None:
     """What only takes turns comes back once. This one has something to say until its end."""
     assert morning(32, 42)[:5] == [(0, "school"), (2, "reminder"), (7, "school"), (12, "reminder"), (17, "school")]

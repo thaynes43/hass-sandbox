@@ -79,7 +79,7 @@ class School:
 
     def _before_school(self, now: datetime) -> Card | None:
         leave = datetime.combine(now.date(), self.leave, now.tzinfo)
-        card = self._card(now.date(), "Until it is time to leave", leave, now) if leave - self.before <= now < leave else None
+        card = self._card(now.date(), "Until it is time to leave", leave, now, None) if leave - self.before <= now < leave else None
         return replace(card, firm=LAST) if card and self._leaves(now.date()) else card
 
     def _leaves(self, day: date) -> bool:
@@ -87,9 +87,9 @@ class School:
         told = self.house.school.get(day)
         return bool(told and self._open(day) and (not _words(told.note) or _EARLY.fullmatch(_words(told.note))))
 
-    def _card(self, day: date, about: str, until: datetime, now: datetime) -> Card | None:
+    def _card(self, day: date, about: str, until: datetime, now: datetime, minutes: float | None = 30) -> Card | None:
         cells = self._face(day, now)
-        return Card(f"{self.key} {day} {about}{_mark(self.said(day))}", self.key, self.name, about, cells, Level.ITS_TIME, until, 30) if cells else None
+        return Card(f"{self.key} {day} {about}{_mark(self.said(day))}", self.key, self.name, about, cells, Level.ITS_TIME, until, minutes) if cells else None
 
     def _open(self, day: date) -> bool | None:
         """None if nobody knows it for certain."""

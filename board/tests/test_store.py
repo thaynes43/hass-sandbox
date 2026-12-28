@@ -42,7 +42,7 @@ def path(tmp_path: Path) -> str:
 def full_day() -> Day:
     """Something of everything: shown, interrupted, waiting, done, seen."""
     reminder = Told("reminder", Level.REMINDER, 5, between=(130, 160))
-    day = Day([clock(), Told("quote", every=60, returns=2, firm=1), reminder, Drawings()], sleep=None)
+    day = Day([clock(), Told("quote", every=60, returns=2), reminder, Drawings()], sleep=None)
     day.run(100)
     day.send(message("dinner", 45))
     day.send(message("movie", None), wait=True)
@@ -60,18 +60,18 @@ def test_a_state_comes_back_as_it_was(path: str) -> None:
 
 
 def test_a_state_of_the_program_before_this_one_goes_on(path: str) -> None:
-    """It did not know how often something goes on, nor that some cards are not covered, nor when the flaps turned."""
+    """It did not know how often something goes on, nor when the flaps turned."""
     store = Store(path)
     store.keep(full_day().state)
     store.close()
     with sqlite3.connect(path) as db:
         told = json.loads(db.execute("select told from facts where name = 'state'").fetchone()[0])
         for held in (told["shown"], *told["interrupted"], *told["line"]):
-            del held["cut"], held["returns"], held["firm"]
+            del held["cut"], held["returns"]
         del told["turned"]
         db.execute("update facts set told = ? where name = 'state'", (json.dumps(told),))
     state = Store(path).state()
-    assert state and state.interrupted and {(held.cut, held.card.returns, held.card.firm) for held in state.interrupted} == {(0, 1, timedelta(0))}
+    assert state and state.interrupted and {(held.cut, held.card.returns) for held in state.interrupted} == {(0, 1)}
     assert state.turned == state.at
 
 

@@ -369,12 +369,12 @@ def _told_held(held: Held) -> dict[str, Any]:
     return {
         "key": card.key, "source": card.source, "title": card.title, "about": card.about, "cells": card.cells, "level": card.level.name,
         "fresh_until": card.fresh_until.isoformat(), "minutes": card.minutes, "hung": held.hung.total_seconds(), "this_time": held.this_time.total_seconds(),
-        "returns": card.returns, "firm": card.firm.total_seconds(), "cut": held.cut,
+        "returns": card.returns, "cut": held.cut,
     }  # fmt: skip
 
 
 def _held(told: Mapping[str, Any]) -> Held:
     until = datetime.fromisoformat(told["fresh_until"])
     card = Card(told["key"], told["source"], told["title"], told["about"], cells(told["cells"]), Level[told["level"]], until, told["minutes"],
-                told.get("returns", 1), timedelta(seconds=told.get("firm", 0)))  # fmt: skip
+                told.get("returns", 1))  # fmt: skip
     return Held(card, timedelta(seconds=told["hung"]), timedelta(seconds=told["this_time"]), told.get("cut", 0))

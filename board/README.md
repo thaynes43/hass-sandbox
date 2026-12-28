@@ -35,7 +35,8 @@ a reminder gets past it.
 - What takes turns comes back once, not after each interruption, and a saved message not at all. The clock has the board instead. Only a
   riddle comes back until its answer was there. What has its time comes back after each interruption: a school day, a birthday, a reminder.
 - In the ten minutes before it is time to leave nothing covers the card that says so, not even a reminder. That one comes right after it if there is
-  still something to remember. Only what a person sends or wants to see goes over it, and then the card comes back.
+  still something to remember. Only what a person sends or wants to see goes over it, and then the card comes back. It is there until that time,
+  whatever the `minutes` of its settings say.
 - It comes back as it is then and not as it was.
 - Time counts only while a card really hangs on an awake board. Drawing it again gives no more time, and a program that stood
   still uses nothing up.
