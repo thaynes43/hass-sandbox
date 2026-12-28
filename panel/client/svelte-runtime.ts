@@ -96,7 +96,10 @@ export const UNCALLED: Record<string, string[]> = {
   [boundary]: ['is_ready', 'reveal', 'queue_effects', 'update_effect_pending', 'defer_effect'],
 }
 
-/** What stands ready for `unmount` alone. The page is mounted once and stays, so nothing ever asks for it. */
+/**
+ * What stands ready for `unmount` alone. The page is mounted once and stays, so nothing ever asks for it.
+ * A library build keeps this and `unmount`: only tests make one, and they put up many views in turn.
+ */
 export const FOR_UNMOUNT: [file: string, code: RegExp][] = [
   [render, /\n\tmounted_components\.set\(component, unmount\);/],
   [render, /\n\t\treturn \(\) => \{\n\t\t\tstop_listening\?\.\(\);\n.*?\n\t\t\};(?=\n\t\}\);\n)/s],
@@ -116,8 +119,8 @@ const several = /<select\b[^>]*\bmultiple\b|\.multiple = /
 /** The text itself, and never the end or the start of a longer name. */
 const literal = (text: string) => `${/^\w/.test(text) ? '(?<![\\w$.#])' : ''}${text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}(?![\\w$])`
 
-/** One file of Svelte's runtime with the lists written into it. For a proof it gets checks of them instead. */
-export function trimmed(file: string, code: string, proof = false): string {
+/** One file of Svelte's runtime with the lists written into it. For a proof it gets checks of them instead. `page` is false for a library build. */
+export function trimmed(file: string, code: string, proof = false, page = true): string {
   const edit = (pattern: RegExp, text: (found: string) => string) => {
     if (code.search(pattern) < 0) throw new Error(`Svelte's ${file} no longer has ${pattern.source}. See svelte-runtime.ts.`)
     code = code.replace(pattern, text)
@@ -143,10 +146,11 @@ export function trimmed(file: string, code: string, proof = false): string {
   for (const method of proof ? [] : UNCALLED[file] ?? []) {
     edit(new RegExp(`\\n\\t${method}\\([^\\n]*\\{\\n.*?\\n\\t\\}(?=\\n)`, 's'), () => '')
   }
-  for (const [where, text] of proof ? [] : FOR_UNMOUNT) {
+  for (const [where, text] of page && !proof ? FOR_UNMOUNT : []) {
     if (where === file) edit(text, (found) => /create_effect\([^\n]*/.exec(found)?.[0] ?? '')
   }
   for (const name of DOORS[file] ?? []) {
+    if (name === 'unmount' && !page) continue
     edit(new RegExp(`(?<=\\nexport (?:async )?function ${name}\\([^\\n]*\\) \\{)\\n.*?(?=\\n\\}\\n)`, 's'), (body) => ` ${doorMark}(${JSON.stringify(name)});${proof ? body : ''}`)
   }
   return proof && /\$\$(?:same|keep)\(/.test(code) ? `import { $$same, $$keep, $$written } from ${JSON.stringify(proofId)};\n${code}` : code
@@ -169,11 +173,13 @@ export function $$keep(name, fact) {
 `
 
 export function svelteRuntime(version: string, proof: boolean): Plugin {
+  let page = true
   return {
     name: 'panel-svelte-runtime',
     apply: 'build',
     enforce: 'post',
     applyToEnvironment: (environment) => environment.config.consumer === 'client',
+    configResolved: ({ build }) => { page = !build.lib },
     buildStart() {
       if (version !== REVIEWED) this.error(`svelte-runtime.ts was read from Svelte ${REVIEWED}, and this is ${version}. Its first comment says what to do.`)
     },
@@ -181,7 +187,7 @@ export function svelteRuntime(version: string, proof: boolean): Plugin {
     load: (id) => id === proofId ? proofCode : undefined,
     transform(code, id) {
       const file = id.split('/node_modules/svelte/src/internal/')[1]
-      if (file && files.has(file)) return trimmed(file, code, proof)
+      if (file && files.has(file)) return trimmed(file, code, proof, page)
       if (id.endsWith('.svelte') && mixed.test(code)) this.error(`${id} has style: beside style="…" or a spread, and svelte-runtime.ts leaves that out. Use one of them for all`)
       if (id.endsWith('.svelte') && important.test(code)) this.error(`${id} has style:…|important, and svelte-runtime.ts leaves that out. Write a rule in its styles`)
       if (id.endsWith('.svelte') && several.test(code)) this.error(`${id} has a <select multiple>, and svelte-runtime.ts leaves that out`)

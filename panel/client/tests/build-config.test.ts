@@ -203,7 +203,9 @@ test('a view keeps what a mounted page needs of its templates and nodes', () => 
   // A button needs its type only in a form. The words of a text and the other fields keep theirs.
   assert.equal(mountOnly('$.from_html(`<button class="a > b" type="button" aria-label="x">type="button" </button><input type="button"/><button type="button" disabled> </button>`)'),
     '$.from_html(`<button class="a > b" aria-label="x">type="button" </button><input type="button"/><button disabled> `)')
-  assert.throws(() => mountOnly('$.from_html(`<div><form><button type="button">`)'), /in a form/)
+  const form = '$.from_html(`<div><form><button type="button">One`)'
+  assert.throws(() => mountOnly(form), /in a form/)
+  assert.equal(mountOnly(form, false), form, 'a test bundle may have one, and keeps the types')
   // Every view, with nothing but these four gone.
   const root = join(import.meta.dirname, '..', 'src')
   let ends = 0

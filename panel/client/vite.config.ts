@@ -143,9 +143,10 @@ function withCuts(code: string, cuts: Cut[]): string {
  * HTML parser adds by itself, and the list of a component's slots. The panel passes snippets, and
  * only `<slot>` and `$$slots` read that list, so the build stops when a view uses one of them.
  * A button's `type="button"` goes too: it only keeps a button from sending the form around it, and
- * the build stops when a view has a form.
+ * the build stops when a view has a form. A library build (`page` is false) keeps the types: only
+ * tests make one, and one of their views has a form.
  */
-export function mountOnly(code: string): string {
+export function mountOnly(code: string, page = true): string {
   const cuts: Cut[] = []
   function visit(node: ts.Node): void {
     ts.forEachChild(node, visit)
@@ -168,10 +169,10 @@ export function mountOnly(code: string): string {
     }
     if (name.text === 'from_html' && first && ts.isNoSubstitutionTemplateLiteral(first)) {
       const html = first.getText()
-      if (html.includes('<form')) throw new Error('The build leaves out type="button", which a button in a form needs')
+      if (page && html.includes('<form')) throw new Error('The build leaves out type="button", which a button in a form needs')
       const [closing] = /(?:<\/[\w-]+>)*`$/.exec(html)!
       cuts.push({ from: first.end - closing.length, to: first.end, text: '`' })
-      for (const { 0: { length }, index } of html.matchAll(/(?<=<button(?: [\w-]+(?:="[^"]*")?)*) type="button"(?=[ >])/g)) {
+      if (page) for (const { 0: { length }, index } of html.matchAll(/(?<=<button(?: [\w-]+(?:="[^"]*")?)*) type="button"(?=[ >])/g)) {
         cuts.push({ from: first.getStart() + index, to: first.getStart() + index + length, text: '' })
       }
     }
@@ -407,11 +408,13 @@ const viewLoader = join(root, 'src/shell/load-view.ts')
 /** Specializes the production browser bundle for a mounted SPA that never hydrates server markup. */
 export function browserRuntime(): Plugin {
   const events = new Set<string>()
+  let page = true
   return {
     name: 'panel-browser-runtime',
     apply: 'build',
     enforce: 'post',
     applyToEnvironment: (environment) => environment.config.consumer === 'client',
+    configResolved: ({ build }) => { page = !build.lib },
     config(config) {
       // Keep Vite's single-file IIFE output for the browser test drivers.
       if (config.build?.lib) return
@@ -442,7 +445,7 @@ export function browserRuntime(): Plugin {
         )
       }
       // Read for this Svelte. Another version keeps what its compiler wrote until someone has checked it.
-      if (svelteVersion === '5.61.0' && id.endsWith('.svelte')) return collectEvents(storeKeys(asCalled(mountOnly(code))), events)
+      if (svelteVersion === '5.61.0' && id.endsWith('.svelte')) return collectEvents(storeKeys(asCalled(mountOnly(code, page))), events)
       if (svelteVersion === '5.61.0' && id.endsWith(`${clientRuntime}dom/elements/events.js`)) {
         const list = 'export const all_registered_events = new Set();'
         if (!code.includes(list)) this.error('Revalidate the Panel event names after upgrading Svelte')

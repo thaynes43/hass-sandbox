@@ -12,15 +12,16 @@ const root = join(import.meta.dirname, '..')
 const source = (file: string) => readFileSync(join(root, 'node_modules/svelte/src/internal', file), 'utf8')
 
 /** Builds one component the way the panel is built, and gives the code. */
-async function built(component: string, { version = VERSION, proof = false } = {}): Promise<string> {
+async function built(component: string, { version = VERSION, proof = false, lib = false } = {}): Promise<string> {
   const made: Record<string, string> = { '/made/main.js': `import { mount } from 'svelte'\nimport One from '/made/One.svelte'\nmount(One, { target: document.body })`, '/made/One.svelte': component }
   const result = await build({
     root, configFile: false, logLevel: 'silent',
-    build: { write: false, target: 'chrome134', minify: false, modulePreload: false, rolldownOptions: { input: '/made/main.js' } },
+    build: { write: false, target: 'chrome134', minify: false, modulePreload: false, ...(lib ? { lib: { entry: '/made/main.js', formats: ['es'] } } : { rolldownOptions: { input: '/made/main.js' } }) },
     plugins: [{ name: 'made', enforce: 'pre', resolveId: (id) => id in made ? id : undefined, load: (id) => made[id] }, svelte({ configFile: false }), svelteRuntime(version, proof)],
   })
-  assert.ok('output' in result)
-  return result.output.map((file) => file.type === 'chunk' ? file.code : '').join('\n')
+  const [first] = [result].flat()
+  assert.ok('output' in first)
+  return first.output.map((file) => file.type === 'chunk' ? file.code : '').join('\n')
 }
 
 test('the lists were read from the installed version of Svelte, and another one stops the build', async () => {
@@ -62,6 +63,12 @@ test('the way to unmount goes, and what mounts the page stays', () => {
   assert.match(effects, /export function component_root\(fn\) \{\n\tBatch\.ensure\(\);\n\tcreate_effect\(ROOT_EFFECT \| EFFECT_PRESERVED, fn\);\n\}/)
   // An effect root of its own can still be ended.
   assert.match(effects, /export function effect_root\(fn\) \{[^}]*return \(\) => \{\s+destroy_effect\(effect\);/)
+})
+
+test('a test bundle can still take its views down, and the page cannot', async () => {
+  const view = `<script>import { mount, unmount } from 'svelte'; const down = (one) => unmount(one)</script><button onclick={() => down(mount({}, { target: document.body }))}>One</button>`
+  await assert.rejects(built(view), /needs Svelte's unmount/)
+  assert.match(await built(view, { lib: true }), /mounted_components\.set\(component, unmount\)/)
 })
 
 test('a component that starts to use a feature which is left out stops the build', async () => {
