@@ -48,7 +48,7 @@ def house(day: date) -> House:
     }, school={
         day: SchoolDay(True), day + timedelta(days=1): SchoolDay(True, "Early Release - Teachers' day"),
     }, menus={
-        "Hillside": {day: Menu(("Star puffs, Moon ring", "Rainbow salad"))}, "Lakeside": {day: Menu(("Rocket rings, Leaves",))},
+        "ours": {day: Menu(("Star puffs, Moon ring", "Rainbow salad"))},
     })  # fmt: skip
 
 
@@ -73,7 +73,7 @@ def sources(house: House) -> list[Source]:
         Drawings(),
         Shelf("messages", "Messages", lambda: _things(_MESSAGES), returns=0),
         Riddle(),
-        School(house, "family", [Departure(time(7, 40), "Robo", lunch={"Lunch": "Hillside"}), Departure(time(8, 20), "Noodle", "bus", {"Lunch": "Lakeside"})]),
+        School(house, "family", [Departure(time(8), lunch={"Lunch": "ours"})]),
         Sleeps(house, "family"),
     ]
 

@@ -34,8 +34,7 @@ a reminder gets past it.
   for three quarters of its time was seen, and does not come back. The most important comes first, then the latest.
 - What takes turns comes back once, not after each interruption, and a saved message not at all. The clock has the board instead. Only a
   riddle comes back until its answer was there. What has its time comes back after each interruption: a school day, a birthday, a reminder.
-- In the ten minutes before it is time to leave nothing covers the card that says so, not even a reminder. If the children leave one after the
-  other, that is so before each of them. That one comes right after it if there is
+- In the ten minutes before it is time to leave nothing covers the card that says so, not even a reminder. That one comes right after it if there is
   still something to remember. Only what a person sends or wants to see goes over it, also what waited or was interrupted, and then the card comes
   back. It is there until that time, whatever the `minutes` of its settings say.
 - It comes back as it is then and not as it was.
@@ -95,7 +94,7 @@ Something on the board that is not true is a fault here. So the card rather says
 - **When to leave** stands there only if the calendar of the school has the day as a school day and nobody has doubts: no menu and
   no all-day event of the family says "no school", "holiday", "break", "closed", "canceled", "delay" or the like. Without lunch, weather and events it stands there too.
 - **Children who leave one after the other** (`[[school.departures]]`) have a card each. The first is there from half an hour before (`before`)
-  until this child leaves, the next from then until the next one leaves, with nothing in between. In the first line are the name of the child, its
+  until this child leaves, the next from then until the next one leaves, with no quote and no clock in between. The last ten minutes before each belong to its card. In the first line are the name of the child, its
   colour and its time, so nobody takes the second time for the first. `leave` and `bus` are two different times: a bus comes at its time, and one
   has to leave before. If not all has room, a dish is made shorter first, and then goes what only the other child has today, because that is on the
   other card. In the evening one card is about both, with times and lunches if there is room, or only the lunches with the names, or only the times. If one row
