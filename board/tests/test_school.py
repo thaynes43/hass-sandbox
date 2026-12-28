@@ -129,6 +129,11 @@ def test_when_school_begins_again_if_each_day_until_then_is_known(days: tuple[Sc
     assert told(school(*days).offer(NOW, {}))[2:] == ([back] if back else [])
 
 
+@pytest.mark.parametrize("note", ["School not in session", "Staff only", "No School - Elmwood only", "No School except clubs"])
+def test_if_all_leave_at_one_time_a_day_off_is_for_all_of_them(note: str) -> None:
+    assert told(school(SchoolDay(False, note)).offer(NOW, {}))[0].startswith("NO SCHOOL")
+
+
 def test_in_a_long_break_nobody_needs_to_hear_it_each_evening() -> None:
     assert school(OFF, OFF).offer(EVENING, {}) is None and school(OPEN, OFF).offer(EVENING, {}) and school(None, OFF).offer(EVENING, {})
 

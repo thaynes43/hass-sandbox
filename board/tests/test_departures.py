@@ -366,6 +366,11 @@ def test_a_day_off_for_some_is_no_day_off_for_all(note: str) -> None:
     assert told(two(OPEN, SchoolDay(False, note)).offer(EVENING, {}))[0] == "TOMORROW IS TUESDAY"
 
 
+@pytest.mark.parametrize("note", ["School not in session", "Teacher Workday - Staff Only", "No School - Other", "No School, but library open"])
+def test_a_day_off_that_names_nobody_is_for_all(note: str) -> None:
+    assert told(two(SchoolDay(False, note)).offer(NOW, {}))[0].startswith("NO SCHOOL")
+
+
 def test_a_day_off_of_one_school_in_the_calendar_is_no_day_off_for_the_other() -> None:
     for kitchen in (menu("Star Puffs"), None):
         source = two(SchoolDay(False, "Lakeside: no school"), hill=kitchen)

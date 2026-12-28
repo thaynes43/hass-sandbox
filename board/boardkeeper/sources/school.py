@@ -46,8 +46,9 @@ _NO_SCHOOL = re.compile(r"[\s(:-]*NO[ -]SCHOOLS?\b(?: DAY\b)?[\s):!.-]*")
 _EARLY = re.compile(rf"(?:EARLY (?:RELEASE|DISMISSAL)|HALF DAY)(?: DAY)?(?: ?[-:(](?!.*(?:{_LATE}|CANCEL|POSTPONED|MOVED|\b(?:NO|NOT)\b)).*)?[ .!]*")
 #: What a school may say about one of several, and nothing more.
 _TOLD = rf"{_NONE}|EARLY (?:RELEASE|DISMISSAL)|HALF DAY|(?:(?:\d|ONE|TWO|THREE)[ -]HOURS? )?(?:DELAY(?:ED (?:START|OPENING))?|LATE (?:START|OPENING|ARRIVAL))"
-#: With one of these a name may be of those who are not meant.
+#: With one of these a name may be of those who are not meant. A note without a name of the house is then perhaps for others: "Elmwood only".
 _BUT = r"\b(?:ONLY|EXCEPT|BUT|NOT|WITHOUT|OTHER|ELSE)\b"
+_OTHERS = r"(?<!STAFF )(?<!TEACHERS )(?<!STUDENTS )\bONLY\b|\bEXCEPT\b"
 
 
 #: What happens at this time, and why the card is there until then. The word must be true: a bus comes at its time, and one has to leave before.
@@ -188,10 +189,14 @@ class School:
 
     def _is_for(self, told: SchoolDay, one: Departure) -> bool | None:
         """Whether a note of the school is for this one. None if it is for some, and nobody can tell for whom."""
+        if len(self.departures) < 2:
+            return True
         named = [each for each in self.departures if _named(told.note, [each])]
-        if named and _only(_TOLD, told.note, named):
+        if not named:
+            return None if _says(_OTHERS, told.note) else True
+        if _only(_TOLD, told.note, named):
             return one in named
-        return None if _says(_BUT, told.note) or (named and one not in named) else True
+        return None if one not in named or _says(_BUT, told.note) else True
 
     def _note(self, told: SchoolDay, one: Departure) -> str:
         """What this one has to know of it. Something other than an early release that may be for it is for it."""
