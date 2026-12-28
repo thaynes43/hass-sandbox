@@ -173,7 +173,7 @@ def test_two_birthdays_on_one_day_are_one_card() -> None:
 def test_the_same_birthday_in_two_calendars_is_one(titles: tuple[str, ...]) -> None:
     card = Birthday(born(*titles), "family", "Family").offer(MORNING, {})
     assert card and [row.strip("v.") for row in rows(card.cells)[3:5]] == ["HAPPY.7TH.BIRTHDAY", "R.O.B.O"]
-    assert card.title == " and ".join(dict.fromkeys(titles))
+    assert card.title == " · ".join(dict.fromkeys(titles))
 
 
 def test_a_name_without_room_leaves_words_that_are_right_on_every_face() -> None:
@@ -219,12 +219,19 @@ def test_nobody_counts_to_what_does_not_take_place_or_is_work(title: str) -> Non
     assert Sleeps(born(title, days=3), "family").offer(MORNING, {}) is None
 
 
-@pytest.mark.parametrize("days, told", [((9, 2), ["2 sleeps: Party!"]), ((2, 9), ["2 sleeps: Party!"]), ((0, 7), [])])
+@pytest.mark.parametrize("days, told", [((9, 2), ["2 sleeps: Party!"]), ((2, 9), ["2 sleeps: Party!"]), ((0, 7), []), ((-1, 6), ["6 sleeps: Party!"])])
 def test_what_comes_every_week_is_counted_to_the_next_time_only(days: tuple[int, ...], told: list[str]) -> None:
     house = House(calendars={"family": tuple(Event("Party!", MORNING + day * DAYS, MORNING + (day + 0.1) * DAYS) for day in days)})
     card = Sleeps(house, "family").offer(MORNING, {})
     assert [card.title for card in [card] if card] == told
     assert card is None or Sleeps(house, "family").offer(MORNING, {card.key: MORNING}) is None
+
+
+def test_what_somebody_has_entered_twice_is_there_once() -> None:
+    fair = [Event("Book fair", at, at + DAYS, True) for at in (MIDNIGHT, MIDNIGHT)]
+    house = House(calendars={"family": (*fair, Event("Zoo", MIDNIGHT, MIDNIGHT + 2 * DAYS, True), Event("Zoo", MIDNIGHT - DAYS, MIDNIGHT + DAYS, True))})
+    card = Today(house, "family", "Family").offer(MORNING, {})
+    assert said(card) == ["........TODAY.........", ".........ZOO..........", "......BOOK.FAIR......."] and card and card.title == "Zoo · Book fair"
 
 
 # The surprise

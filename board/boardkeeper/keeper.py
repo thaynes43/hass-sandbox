@@ -16,7 +16,8 @@ from boardkeeper.card import Card, Level, Setting, Source
 from boardkeeper.core import MEMORY, TWICE, Board, State, Why
 from boardkeeper.errors import Not, named
 from boardkeeper.flaps import EMPTY, Cells
-from boardkeeper.house import House
+from boardkeeper.house import House, NoSchool, Unread
+from boardkeeper.sources.school import School
 from boardkeeper.sources.shelf import Thing
 from boardkeeper.store import Hung, Store
 
@@ -32,7 +33,9 @@ FRESH = timedelta(seconds=30)
 WANTED = timedelta(hours=36)
 #: So long an empty board stays empty.
 EMPTY_MINUTES = 30.0
-PERSON, _CLEAR, _SETTING, _QUIET = "person", "clear ", "setting ", "quiet"
+#: So long the board says that there is no school, after somebody has said so.
+SAID_MINUTES = 30.0
+PERSON, _CLEAR, _SETTING, _QUIET, _NO_SCHOOL = "person", "clear ", "setting ", "quiet", "no school"
 
 Hours = tuple[time, time]
 _log = getLogger(__name__)
@@ -68,15 +71,18 @@ class Keeper:
     def __post_init__(self) -> None:
         now, known = self.clock(), {source.key for source in self.sources}
         self._lock, self._looking = RLock(), RLock()
-        for key, told in [*self.store.facts(_SETTING).items(), (_QUIET, self.store.fact(_QUIET))]:
+        for key, told in [*self.store.facts(_SETTING).items(), (_QUIET, self.store.fact(_QUIET)), (_NO_SCHOOL, self.store.fact(_NO_SCHOOL))]:
             try:
                 if key == _QUIET and told is not None:
                     self.quiet = hours(told["hours"])
+                elif key == _NO_SCHOOL and told is not None:
+                    self.house.no_school = NoSchool(datetime.fromisoformat(told["at"]), told["on"] is True)
                 elif key in known:
                     self.settings = {**self.settings, key: setting(told)}
             except (LookupError, TypeError, ValueError) as error:  # an older program may have kept it in another way
                 self.fault(f"setting {key}", named(error))
         self.state = self.store.state() or State(now, seen={card: at for card, at in self.store.seen.items() if now - at < MEMORY})
+        self.store.missed(OWN, self.state.at, now)
         self._saved = datetime.min.replace(tzinfo=now.tzinfo)
         self._ahead: tuple[object, datetime, tuple[Next, ...]] | None = None
 
@@ -126,7 +132,7 @@ class Keeper:
             one = Hung(now, "", "", "Nothing", "", Why.NOTHING, EMPTY)
         else:
             one = Hung(now, card.key, card.source, card.title, card.about, state.why, card.cells)
-        if last is None or (last.card, last.why == Why.ASLEEP) != (one.card, one.why == Why.ASLEEP):
+        if last is None or (last.card or last.why) != (one.card or one.why):
             self.store.wrote(OWN, one)
             _log.info("%s: %s", one.source or "nobody", one.why)
         elif last.cells != one.cells:
@@ -226,10 +232,50 @@ class Keeper:
             self.settings = {**self.settings, source.key: now_is}
             self.tick()
 
+    def no_school(self, on: bool) -> None:
+        """Somebody says that there is no school today, or takes it back. It is over at midnight.
+
+        Who taps looks at the board. So what is true now goes up at once and over everything, whatever the settings of the card say.
+        """
+        school = self._school()
+        if school is None:
+            raise Not("This board knows no school.")
+
+        def act(state: State, now: datetime) -> State:
+            said = school.said(now.date())
+            if on is (said is not None and said.on):  # two taps are one
+                return state
+            self.store.tell(_NO_SCHOOL, {"at": now.isoformat(), "on": on})
+            self.house.no_school = NoSchool(now, on)
+            for held in (state.shown, *state.interrupted):  # what was said before about today is not true any more, also while the board sleeps
+                if held and held.card.source == school.key and school.day(held.card) == now.date():
+                    state = core.remove(state, held.card.key)
+            try:
+                card = school.answer(now)
+            except Unread:  # it comes by itself when somebody has read it
+                card = None
+            return core.show(state, card, SAID_MINUTES, card.fresh_until) if card else state
+
+        self._do(act)
+
+    def no_school_today(self) -> bool | None:
+        """None if there is no card about the school."""
+        school = self._school()
+        if school is None:
+            return None
+        said = school.said(self.clock().date())
+        return said is not None and said.on
+
+    def _school(self) -> School | None:
+        return next((source for source in self.sources if isinstance(source, School)), None)
+
     def put(self, thing: Thing, was: Thing | None) -> None:
         """Something for the shelf, or a new version of it. *was* is what the person saw there."""
         with self._lock:
-            if next((one for one in self.store.shelf() if one.key == thing.key), None) != was:
+            there = next((one for one in self.store.shelf() if one.key == thing.key), None)
+            if there == thing:
+                return  # a double tap
+            if there != was:
                 raise Not("Somebody else has just changed it. Look again.")
             self.store.put(thing, self.clock())
 
@@ -241,13 +287,20 @@ class Keeper:
 
     # What comes.
 
+    def soon(self, one: Source, within: timedelta) -> bool:
+        """Whether *one*, which stands for the source with its key, would have the next turn before this time is over."""
+        with self._looking:
+            with self._lock:
+                state, now, settings, quiet = self.state, self.clock(), self.settings, self.quiet
+            return core.soon(state, now + within, lambda at: _awake(quiet, at), self.sources, settings, one)
+
     def next(self, state: State) -> tuple[Next, ...]:
         """From this state on the next cards, and when each of those that wait goes up. It is the same calculation run forward, so it is
         what will be."""
         with self._looking:
             with self._lock:
                 now, settings, quiet = self.clock(), self.settings, self.quiet
-            mark = _mark(state), settings, quiet
+            mark = _mark(state), settings, quiet, self.house.no_school
             if self._ahead and self._ahead[0] == mark and timedelta(0) <= now - self._ahead[1] < FRESH:
                 return self._ahead[2]
             waiting = {held.card.key for held in (*state.interrupted, *state.line)}

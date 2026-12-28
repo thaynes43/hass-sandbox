@@ -16,13 +16,15 @@ from typing import Any
 from boardkeeper.card import Card, Level, Seen
 from boardkeeper.core import Held, State, Why
 from boardkeeper.errors import Not, named
-from boardkeeper.flaps import Cells, cells
+from boardkeeper.flaps import EMPTY, Cells, cells
 from boardkeeper.sources.shelf import Thing
 
 #: So long one can look at what hung there.
 KEPT = timedelta(days=90)
 #: In seconds: so long nobody worries about the disk, and so long after a failure it is tried again, or while the program ends.
 PATIENCE, AGAIN, SOON = 10.0, 5.0, 0.2
+#: Somebody stands there and waits for what must be written at once, so this is shorter.
+SURE = 5.0
 SILENT = "the disk gives no answer"
 _STATE = "state"
 
@@ -36,6 +38,10 @@ create table if not exists hung (number integer primary key, who text not null, 
 create index if not exists hung_at on hung (who, at);
 create table if not exists shelf (key text primary key, title text not null, cells text not null, at text not null) without rowid;
 """
+
+
+#: Why nobody knows what hung there: the program that writes it down was away for longer than this.
+AWAY, MISSED = "Nobody wrote it down", timedelta(minutes=5)
 
 
 @dataclass(frozen=True)
@@ -54,14 +60,43 @@ class Hung:
     turns: int = 1
 
 
-class Store:
+class Past:
+    """What hung there, read from the file of a program that may be running. This one changes nothing in it."""
+
+    #: What it could not read or keep, and never will.
+    _lost = ""
+
+    def __init__(self, path: str) -> None:
+        self._db = sqlite3.connect(f"{Path(path).absolute().as_uri()}?mode=ro", uri=True)
+
+    def hung(self, who: str, start: datetime, end: datetime) -> list[Hung]:
+        """What hung there in this time, also what was there already when it began."""
+        before = self._hung("who = ? and at <= ? order by at desc, number desc limit 1", who, _utc(start))
+        return before + self._hung("who = ? and at > ? and at < ? order by at, number", who, _utc(start), _utc(end))
+
+    def _hung(self, which: str, *values: str) -> list[Hung]:
+        def made(at: str, card: str, source: str, title: str, about: str, why: str, flaps: str, turns: int) -> Hung:
+            return Hung(datetime.fromisoformat(at), card, source, title, about, why, cells(json.loads(flaps)), turns)
+
+        return self._read(made, f"select at, card, source, title, about, why, cells, turns from hung where {which}", *values)
+
+    def _read[Row](self, made: Callable[..., Row], what: str, *values: str) -> list[Row]:
+        """A row that makes no sense takes no other along."""
+        found = list[Row]()
+        for row in self._db.execute(what, values).fetchall():
+            try:
+                found.append(made(*row))
+            except (LookupError, TypeError, ValueError) as error:
+                self._lost = f"it could not read a row: {named(error)}"
+        return found
+
+
+class Store(Past):
     """Nobody waits for the disk. All that one asks for stands in memory, except the past, and one thread writes what is new, in its order.
     So the board goes on if the disk is full or gives no answer, and what it could not write is written when it can."""
 
     def __init__(self, path: str) -> None:
         self.path = path
-        #: What it could not read or keep, and never will.
-        self._lost = ""
         try:
             self._open()
         except sqlite3.DatabaseError as error:
@@ -97,16 +132,6 @@ class Store:
             who: last[0] for (who,) in self._db.execute("select distinct who from hung").fetchall()
             if (last := self._hung("who = ? order by number desc limit 1", who))}  # fmt: skip
 
-    def _read[Row](self, made: Callable[..., Row], what: str, *values: str) -> list[Row]:
-        """A row that makes no sense takes no other along."""
-        found = list[Row]()
-        for row in self._db.execute(what, values).fetchall():
-            try:
-                found.append(made(*row))
-            except (LookupError, TypeError, ValueError) as error:
-                self._lost = f"it could not read a row: {named(error)}"
-        return found
-
     def close(self) -> None:
         """What waits is written, if the disk takes it in time."""
         with self._news:
@@ -116,10 +141,10 @@ class Store:
         if not self._writer.is_alive():
             self._db.close()
 
-    def flush(self) -> None:
+    def flush(self, seconds: float | None = None) -> None:
         """Until all is written, but not for ever."""
         with self._news:
-            self._news.wait_for(lambda: not self._waiting or self._error, PATIENCE)
+            self._news.wait_for(lambda: not self._waiting or self._error, PATIENCE if seconds is None else seconds)
 
     def trouble(self) -> str:
         """Why nothing can be written now, or what is lost. Empty if all is well."""
@@ -196,6 +221,25 @@ class Store:
         self._facts[name] = told
         self._later(name, lambda db: _tell(db, name, text))
 
+    def surely(self, name: str, told: Any) -> None:
+        """Like `tell`, but when this comes back it is on the disk. An error if the disk does not take it in time."""
+        if self.trouble() == SILENT:
+            raise OSError(SILENT)
+        self.tell(name, told)
+        self.flush(SURE)
+        if self.on_disk(name) != json.loads(json.dumps(told)):
+            raise OSError("the disk did not take it")
+
+    def on_disk(self, name: str) -> Any:
+        """The fact as it is there now, also if another program has written it. An error if the disk gives no answer."""
+        if not self._disk.acquire(timeout=0 if self.trouble() == SILENT else SURE):
+            raise OSError(SILENT)
+        try:
+            found = self._db.execute("select told from facts where name = ?", (name,)).fetchone()
+        finally:
+            self._disk.release()
+        return found and json.loads(found[0])
+
     # The state of the board.
 
     def state(self) -> State | None:
@@ -223,6 +267,14 @@ class Store:
     def last(self, who: str) -> Hung | None:
         return self._last.get(who)
 
+    def missed(self, who: str, since: datetime, now: datetime) -> None:
+        """Nobody has looked since then, so what hung there last says nothing about this time. A card that went up is written at once and may be
+        newer than *since*."""
+        last = self._last.get(who)
+        since = max(since, last.at) if last else since
+        if now - since > MISSED and not (last and last.why == AWAY):
+            self.wrote(who, Hung(since, "", "", "Nobody knows", "", AWAY, EMPTY))
+
     def wrote(self, who: str, hung: Hung) -> None:
         row = (who, _utc(hung.at), hung.card, hung.source, hung.title, hung.about, hung.why, _flaps(hung.cells), hung.turns)
 
@@ -241,21 +293,14 @@ class Store:
         self._later("hung", lambda db: db.execute(same, row))
 
     def hung(self, who: str, start: datetime, end: datetime) -> list[Hung]:
-        """What hung there in this time, also what was there already when it began. Only this one has to wait for the disk."""
+        """Only this one has to wait for the disk."""
         self.flush()
         if not self._disk.acquire(timeout=PATIENCE):
             raise Not("Nobody can look that up right now.")
         try:
-            before = self._hung("who = ? and at <= ? order by at desc, number desc limit 1", who, _utc(start))
-            return before + self._hung("who = ? and at > ? and at < ? order by at, number", who, _utc(start), _utc(end))
+            return super().hung(who, start, end)
         finally:
             self._disk.release()
-
-    def _hung(self, which: str, *values: str) -> list[Hung]:
-        def made(at: str, card: str, source: str, title: str, about: str, why: str, flaps: str, turns: int) -> Hung:
-            return Hung(datetime.fromisoformat(at), card, source, title, about, why, cells(json.loads(flaps)), turns)
-
-        return self._read(made, f"select at, card, source, title, about, why, cells, turns from hung where {which}", *values)
 
     # The things that people have put on the shelf, the latest last.
 

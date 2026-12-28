@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime, time, timedelta
 from http.client import HTTPException
 from typing import Any
 from urllib.parse import quote, urlencode
-from urllib.request import Request, urlopen
 
 from boardkeeper.house import WET, Event, House, Menu, SchoolDay, Weather
+from boardkeeper.web import ask
 
 _SKY = {
     "clear-night": "Clear", "partlycloudy": "Partly cloudy", "pouring": "Heavy rain", "snowy-rainy": "Snow and rain", "fog": "Foggy",
@@ -21,16 +20,16 @@ _FORECAST = "/api/services/weather/get_forecasts?return_response"
 #: What a weather entity says about itself if it has a forecast for each hour.
 _BY_HOUR = 2
 #: No answer, half of one, or one that makes no sense.
-_BROKEN = (OSError, HTTPException, ValueError, LookupError, TypeError, AttributeError, ArithmeticError)
+_BROKEN = (OSError, HTTPException, ValueError, LookupError, TypeError, AttributeError, ArithmeticError, RecursionError)
 
 
 class HomeAssistant:
     def __init__(self, address: str, token: str, weather: str, calendars: Mapping[str, str], school: str = "",
-                 menus: str = "", schools: Sequence[str] = (), ahead: timedelta = timedelta(days=22)) -> None:  # fmt: skip
+                 menus: str = "", schools: Sequence[str] = (), values: Mapping[str, str] | None = None, ahead: timedelta = timedelta(days=22)) -> None:  # fmt: skip
         #: *calendars* are the names in this program and the entities there. *school* is the entity with the days of the school, and
-        #: *menus* the one with the menus. Of these it reads those of the *schools* of this house.
+        #: *menus* the one with the menus. Of these it reads those of the *schools* of this house. *values* are names and entities too.
         self.address, self.token, self.weather, self.calendars = address.rstrip("/"), token, weather, calendars
-        self.school, self.menus, self.schools, self.ahead = school, menus, schools, ahead
+        self.school, self.menus, self.schools, self.values, self.ahead = school, menus, schools, values or {}, ahead
 
     def reads(self) -> frozenset[str]:
         """The names of all that it brings to the house."""
@@ -57,6 +56,14 @@ class HomeAssistant:
                     house.menus, house.unread = menus or house.menus, house.unread - {"menus"}
             except _BROKEN as error:
                 missing.append(f"menus: {type(error).__name__}")
+        values = dict[str, str]()
+        for name, entity in self.values.items():
+            try:
+                if value := self._value(entity):
+                    values[name] = value
+            except _BROKEN as error:
+                missing.append(f"{name}: {type(error).__name__}")
+        house.values = values  # an old value is a wrong one
         for name, entity in self.calendars.items():
             try:
                 house.calendars = {**house.calendars, name: self._events(entity, now)}
@@ -114,16 +121,18 @@ class HomeAssistant:
             for school in schools if school["name"] in self.schools
         }  # fmt: skip
 
+    def _value(self, entity: str) -> str:
+        told = self._ask(f"/api/states/{quote(entity)}")
+        unit = told["attributes"].get("unit_of_measurement") or ""
+        return "" if told["state"] in ("unavailable", "unknown", "") else f"{told['state']} {unit}".strip()
+
     def _events(self, entity: str, now: datetime) -> tuple[Event, ...]:
         midnight = datetime.combine(now.date(), time(), now.tzinfo)
         span = urlencode({"start": midnight.isoformat(), "end": (midnight + self.ahead).isoformat()})
         return tuple(_event(told, now) for told in self._ask(f"/api/calendars/{quote(entity)}?{span}"))
 
     def _ask(self, path: str, body: Mapping[str, str] | None = None) -> Any:
-        headers = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}
-        request = Request(self.address + path, None if body is None else json.dumps(body).encode(), headers)
-        with urlopen(request, timeout=10) as answer:
-            return json.load(answer)
+        return ask(self.address + path, self.token, body, 10)
 
 
 def _event(told: Mapping[str, Any], now: datetime) -> Event:

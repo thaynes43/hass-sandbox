@@ -148,6 +148,13 @@ def ahead(
             yield state
 
 
+def soon(state: State, until: datetime, awake: Callable[[datetime], bool], sources: Sequence[Source], settings: Mapping[str, Setting], one: Source) -> bool:
+    """Whether the next card that goes up before *until* would be that of *one*, which stands for the source with its key."""
+    sources = [one if source.key == one.key else source for source in sources]
+    later = next(ahead(state, until, awake, sources, settings), None)
+    return later is not None and later.awake and later.shown is not None and later.shown.card.source == one.key
+
+
 # What people do. First a step to this moment, so that the time before belongs to what hung there. Then one of these, and a step again.
 
 
@@ -163,15 +170,15 @@ def send(state: State, card: Card, wait: bool = False) -> State:
     return _up(state, held, Why.SENT)
 
 
-def show(state: State, card: Card, minutes: float = 1) -> State:
+def show(state: State, card: Card, minutes: float = 1, until: datetime | None = None) -> State:
     """Somebody stands there and wants to see it. It goes up over everything and then counts as sent by a person.
 
-    It has its own key, so the card can still have its turn. Nobody waits for it until the next morning.
+    It has its own key, so the card can still have its turn. Nobody waits for it until the next morning, if *until* does not say so.
     """
     for held in _all(state):
         if held.card.key.startswith(card.key + SHOWN):  # tapped again
             return state if held is state.shown else show_next(state, held.card.key)
-    key, until = f"{card.key}{SHOWN}{state.at.isoformat()}", state.at + 2 * timedelta(minutes=minutes)
+    key, until = f"{card.key}{SHOWN}{state.at.isoformat()}", until or state.at + 2 * timedelta(minutes=minutes)
     card = replace(card, key=key, minutes=minutes, level=Level.PERSON, fresh_until=min(card.fresh_until, until))
     return _up(state, Held(card), Why.CALLED)
 

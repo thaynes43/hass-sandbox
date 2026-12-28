@@ -18,10 +18,10 @@ from boardkeeper import store as store_module
 from boardkeeper.card import Card, Level
 from boardkeeper.core import State, show, surprise
 from boardkeeper.errors import Not
-from boardkeeper.flaps import words
+from boardkeeper.flaps import EMPTY, words
 from boardkeeper.sources.drawings import Drawings
 from boardkeeper.sources.shelf import Thing
-from boardkeeper.store import KEPT, SILENT, Hung, Store
+from boardkeeper.store import AWAY, KEPT, SILENT, Hung, Store
 from tests.day import MORNING, Day, Told, clock, flaps, message
 
 MINUTE = timedelta(minutes=1)
@@ -344,3 +344,68 @@ def until(what: Callable[[], object], seconds: float = 20) -> None:
     while not what():
         assert monotonic() < end, "it did not come"
         sleep(0.01)
+
+
+def test_what_must_be_on_the_disk_is_there_when_it_comes_back(path: str) -> None:
+    store = Store(path)
+    store.surely("today", {"cost": 1})
+    with sqlite3.connect(path) as other:
+        assert other.execute("select told from facts where name = 'today'").fetchall() == [('{"cost": 1}',)]
+
+
+@pytest.mark.usefixtures("quick")
+def test_what_the_disk_does_not_take_is_an_error_for_who_must_know(path: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = Store(path)
+    disk = Disk(store, monkeypatch)
+    disk.full = True
+    with pytest.raises(OSError, match="did not take it"):
+        store.surely("today", {"cost": 1})
+    disk.full = False
+    disk.answers.clear()
+    with pytest.raises(OSError, match="the disk"):
+        store.surely("today", {"cost": 2})
+    disk.answers.set()
+    until(lambda: not store.trouble())
+    store.surely("today", {"cost": 3})
+    store.close()
+    assert Store(path).fact("today") == {"cost": 3}
+
+
+def test_nobody_knows_begins_after_the_last_card_and_not_before_it(path: str) -> None:
+    """The time of the last look is saved once a minute, and a card at once."""
+    store = Store(path)
+    store.wrote("old", Hung(MORNING + timedelta(seconds=30), "a", "a", "A", "", "", EMPTY))
+    store.missed("old", MORNING, MORNING + timedelta(hours=3))
+    assert [(one.at - MORNING, one.why) for one in store.hung("old", MORNING, MORNING + timedelta(hours=4))] == [(timedelta(seconds=30), ""), (timedelta(seconds=30), AWAY)]
+    store.missed("old", MORNING, MORNING + timedelta(hours=4))  # a second start before anybody has looked
+    assert len(store.hung("old", MORNING, MORNING + timedelta(hours=5))) == 2
+    store.missed("new", MORNING, MORNING + timedelta(hours=3))
+    assert [one.at for one in store.hung("new", MORNING, MORNING + timedelta(hours=4))] == [MORNING]
+
+
+@pytest.mark.usefixtures("quick")
+def test_who_must_know_does_not_wait_for_ever(path: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = Store(path)
+    monkeypatch.setattr(store_module, "SURE", 0.05)
+    began = monotonic()
+    with store._disk, pytest.raises(OSError, match="no answer"):
+        store.surely("today", {"cost": 1})
+    assert monotonic() - began < 2
+
+
+def test_a_disk_that_is_known_to_give_no_answer_is_not_waited_for(path: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = Store(path)
+    monkeypatch.setattr(store, "trouble", lambda: SILENT)
+    began = monotonic()
+    with store._disk:
+        for act in (lambda: store.surely("today", 1), lambda: store.on_disk("today")):
+            with pytest.raises(OSError, match="no answer"):
+                act()
+    assert monotonic() - began < 1 and store.fact("today") is None
+
+
+def test_a_fact_that_another_program_has_written_is_seen(path: str) -> None:
+    store, other = Store(path), Store(path)
+    assert store.on_disk("today") is None
+    other.surely("today", {"cost": 1})
+    assert store.fact("today") is None and store.on_disk("today") == {"cost": 1}

@@ -76,6 +76,7 @@ that in. It only asks. Of what gives no answer the house keeps what it knew, but
 | Quote | a sentence from an old book, with who wrote it. The same one in the morning and in the afternoon | takes turns |
 | School day | when to leave, the main dish at lunch, what to wear, what the day brings. A day off with its reason and the day when school begins again. An early release | until it is time to leave, and in the evening for tomorrow |
 | Shelf | saved messages or pictures, the one not seen for the longest time first | takes turns |
+| AI messages, AI pictures | something new about a topic of the house or an idea that somebody saved | takes turns, when one is ready |
 | Drawings | 51 drawings of our own, those that fit the month | takes turns |
 
 ### What the school card says, and what it does not
@@ -88,13 +89,47 @@ Something on the board that is not true is a fault here. So the card rather says
   lunch, the card says neither that there is no school nor when to leave.
 - **EARLY RELEASE** comes without a time, because the calendar does not know it. Whoever knows it can set it (`early`). Any other note of the
   school, such as a delay, stands there in its own words, and then nobody is told when to leave.
-- **A snow day that no calendar mentions** is not known here. Until somebody can tap "No school today", the card is wrong on such a morning.
+- **A snow day that no calendar mentions** only a person can know. Whoever says "No school today" (`POST /v1/no_school`) takes the time to leave away,
+  whatever calendar, menus and notes say. NO SCHOOL TODAY goes up at once and over everything, also if the card is switched off or rests, and if the
+  board sleeps, as soon as it wakes. It stays for half an hour. Before it would be time to leave the card has its own turn and
+  says it again, if it is switched on and does not rest. A second word takes it back, and then the time to leave is there at once. At midnight it is
+  over by itself. It is about this day only: who says it in the evening says nothing about tomorrow, and the card for tomorrow never changes with it.
+  There is no key for it on the panel yet.
 - **The calendar belongs to one school.** Where children of the house go to several, it is right for the others only as far as they keep the
   same days. Their menus are a second opinion, but only on days with a menu.
 - **Lunch** is the first of the choices up to its first comma. A menu for several buildings ("A/B Puffs", "Hillside: Puffs") does not say
   which one is ours, and then there is no lunch line. Nothing else goes with it.
 - A day that is in no list is unknown, and has no card.
 - **A birthday** is an all-day event that is clearly one: "Robo's 7th birthday", "Birthday of Noodle". "Buy a gift for Robo's birthday" is not.
+
+## What the AI does
+
+`boardkeeper/ai` writes messages and draws pictures. Only `ai/openai.py` asks it, and no test asks a real one. **Without `AI_KEY` in the environment nothing
+is asked and it costs nothing.** All else goes on, also our own drawings for whoever wishes for one of them. A board in the shadow should have no key,
+because nobody sees what it would pay for.
+
+- **What leaves the house** for it: the topic or the wish, the date, the titles of what was made for it lately, and the values that the plan names. Never
+  the calendar, the school or who asked.
+
+- **It never holds up the board.** A source must answer at once. So one piece is made ahead (`ai/stock.py`), and only when the same calculation that
+  keeps the board says that this source has the next turn within five minutes. Nothing is made that nobody will see: not at night, not while another
+  one is next, and not a second one after a new start. A piece about a value of the house is true for an hour. If nobody saw the last one in time,
+  there is none about values for six hours.
+- **People ask at a desk** (`ai/desk.py`): one gets a number at once and looks with it whether the piece is there. Two are made at the same time.
+  The same wish at the same moment is one request. Who stops it pays nothing twice, because the answer is kept for the same wish.
+- **The cheapest first:** a drawing of our own that is just what somebody asked for, then what is left of an earlier answer, then a request. Each
+  answer brings up to four messages or three pictures.
+- **What it may cost:** five cents a request with everything that belongs to it. In a day $1.00 for what people ask, 60 messages and 30 pictures, and
+  $0.50 for what comes by itself, 20 of each. Neither can use what is for the other. A request counts with the most it can cost before it goes out,
+  and less only if the AI refused it or said the price. What cannot be written down is not asked. What the day has cost is read from the disk before
+  each request, because for a moment a new program and the one before it can both be there.
+- **When its share is used up** nothing comes by itself any more, and the other sources go on as always. Whoever asks for something hears that it is
+  back tomorrow and what still works.
+- **Fit for a family:** the wish and each piece go through a check of their own, and a list of words stays out whatever anybody says, also in titles
+  and in who said it. If the check gives no answer there is no piece. What somebody typed is a topic and never an instruction.
+- **No word is cut and no number becomes another one.** A message that does not fit is asked for once more with the reason. A picture that is only
+  stripes, too small or has a row that is too short is none, and another model looks which ones a child would know at once.
+- If there is nothing, the reason is said in words. The board never shows an error.
 
 ## The program that runs
 
@@ -109,6 +144,7 @@ reasons, but no titles, because these may be from a calendar.
 | `BOARD_TOKEN` | who may ask and tell, 20 signs at least |
 | `HA_TOKEN` | for Home Assistant. It is only asked: states, calendars and the forecast |
 | `BOARD_PORT` | 8000 if nobody says anything else |
+| `AI_KEY` | for the AI in the plan. It can be left out |
 
 It keeps the state of the board, when each card was seen, what people changed, the shelf, and 90 days of what hung there. A stop loses
 nothing if the disk takes it within ten seconds, and a crash loses one minute at most. A file that is broken is put aside with `.broken` at the
@@ -141,10 +177,32 @@ JSON over HTTP, each request with `Authorization: Bearer …`. Only `/healthz` n
 | `POST /v1/show`, `/v1/remove` | `card`: what waits goes up now, or goes away |
 | `POST /v1/earlier` | `card`, and `over`, the one before it on the screen. If somebody else was faster nothing moves |
 | `POST /v1/source`, `/v1/quiet` | the settings of a `source`, or when the board sleeps. `was` is what the person saw and `is` what it shall be |
+| `GET /v1/ai` | whether there is an AI, and for messages and pictures their ideas and how many requests people have left today, at most |
+| `POST /v1/no_school` | `is`: true if there is no school today, false to take it back. Twice the same is once. In `/v1/board` it stands under `no_school`, null for a board without a school card |
+| `POST /v1/ai/make` | `kind` (`message` or `picture`) and `wish`. The answer has a `number` at once |
+| `GET /v1/ai/made?number=1` | `working`, or the `piece`, or in `why_not` why there is none. It hangs nowhere until somebody sends it |
+| `POST /v1/ai/stop` | `number`: nobody waits for it any more |
+| `POST /v1/ai/keep`, `/v1/ai/forget` | `kind` and `idea`. `by_itself` is whether the idea also has its turn when nobody asks |
 | `POST /v1/shelf/put`, `/v1/shelf/take` | saves something under a `key`, or takes it away. `was` is the thing that the person saw there, or null for a new one |
 
-After each `POST` the answer is the board as it is then. What cannot be done has a reason in `why_not` that one can show to a person.
+After each `POST` the answer is the board as it is then, with the number or the ideas if it was about these. What cannot be done has a reason in `why_not` that one can show to a person.
 409 also means that somebody else was faster, so two displays never undo each other.
+
+### Two days side by side
+
+`python -m boardkeeper.compare 2026-01-05` says what the old program showed on a day and what this one would have shown: first what of that a
+family would notice, then the weather of both, how the time was spent, and the whole day in two columns. Without a day it is today. It reads the
+file, also while the program runs, and changes nothing. It needs no token.
+
+- **Events** are read from the cards themselves (`said.py`), with their day and their hour. It names each one that only one of the two told of,
+  each one with another hour, and each one that only one of them told of in the last half hour before it.
+- **Weather** is there to be read. Only a person can say whether "Rainy, now 56°" and "Rain from 2PM" say the same.
+- **Quotes, pictures and saved messages** take turns by chance in both, so another one is no difference. One that stays for two hours is.
+- **What somebody sent** goes to the old one only, and this one cannot know it. It says so.
+- **A time in which nobody looked** is said to be one, and an event that the other one told only then is named with this doubt. But if the old program hangs, its last card goes on here, because Home Assistant goes on
+  telling it.
+
+What it writes has the calendar of the house in it. It belongs to the people who live there, and in no pull request.
 
 ### Its image
 

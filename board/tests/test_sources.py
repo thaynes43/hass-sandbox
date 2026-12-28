@@ -223,7 +223,7 @@ def test_what_starts_together_is_one_reminder_and_the_next_one_is_not_forgotten(
     house = family(event("Chess club", MORNING + HOUR), event("Piano", MORNING + HOUR), event("Bus", MORNING + HOUR + timedelta(minutes=10)))
     day = Day([Clock(), Reminder(house, "family", "Family")])
     day.run(31)
-    assert day.state.shown and day.state.shown.card.title == "Chess club and Piano"
+    assert day.state.shown and day.state.shown.card.title == "Chess club · Piano"
     day.run(35)
     assert [round(minute) for minute, _, _ in day.went_up] == [0, 30, 35, 40, 45]
 
@@ -431,3 +431,10 @@ def test_what_nobody_has_read_yet_is_unknown_and_not_over(source: Callable[[Hous
             ask()
     house.unread = frozenset({"another"})
     assert source(house).offer(MORNING.replace(hour=7, minute=15), {}) is None
+
+
+@pytest.mark.parametrize("by_hour, later", [(True, ""), (False, "Rainy")])
+def test_rain_whose_hour_has_passed_is_not_to_come_any_more(by_hour: bool, later: str) -> None:
+    """The weather is up to two hours old. If nobody knows all hours, more of it may still come."""
+    weather = Weather("Cloudy", 50, 60, 40, 50, 3, MORNING, "Rainy", (MORNING + timedelta(minutes=30), "Heavy rain"), by_hour)
+    assert weather.brings(MORNING) == "Heavy rain" and weather.brings(MORNING + timedelta(minutes=30)) == later
