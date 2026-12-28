@@ -207,6 +207,7 @@ jobs:
         timeout-minutes: 3
         env:
           RAYON_NUM_THREADS: "1"
+          VITE_PANEL_SVELTE_PROOF: "1"
         run: |
           set -euo pipefail
           nice -n 19 uv sync --directory panel/gateway --locked --no-dev
