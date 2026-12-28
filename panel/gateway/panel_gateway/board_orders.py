@@ -196,11 +196,11 @@ class _Person:
             return await self._look(card.source)
         if order == "show":
             after = await self._tell("/v1/show", card=card.key)
-            return _done(after.shown is not None and after.shown.key == card.key, f"{card.called} went to the board.")
+            return _done(after.shown is not None and after.shown.key == card.key, "It is on the board now.")
         if order == "remove":
             after = await self._tell("/v1/remove", card=card.key)
             left = {one.card.key for one in after.waiting} | ({after.shown.key} if after.shown else set())
-            return _done(card.key not in left, f"{card.called} is taken out.")
+            return _done(card.key not in left, "It is taken out.")
         over = self._seen(names[1])
         after = await self._tell("/v1/earlier", card=card.key, over=over.key)
         line = [one.card.key for one in after.line]
@@ -209,7 +209,7 @@ class _Person:
     async def _look(self, source: str) -> dict[str, Any]:
         after = await self._tell("/v1/look", source=source)
         there = after.shown is not None and after.shown.source == source
-        return _done(there, f"{after.shown.called} went to the board for a minute." if after.shown else "")
+        return _done(there, "It is on the board for a minute.")
 
     async def _kind(self, body: Mapping[str, Any]) -> Kind:
         found = [kind for kind in await self.keeper.kinds() if kind.token == body["auto"]]

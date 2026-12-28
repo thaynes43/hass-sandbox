@@ -90,7 +90,7 @@ async function run() {
     await row('Weather').tap()
     assert.deepEqual(await Promise.all(below.map(can)), [true, false, false, true])
     await tap(key('Show it now'))
-    await says('Weather went to the board.')
+    await says('It is on the board now.')
     for (const { hangs } of [wall, viewer]) await hangs('Weather')
     assert.deepEqual(await Promise.all(below.map(can)), [false, false, false, false], 'the chosen one is no longer in the list')
 
@@ -99,7 +99,7 @@ async function run() {
     await page.waitForTimeout(1100)
     const place = await key('Take it off').boundingBox()
     for (let taps = 0; taps < 4; taps++) await page.touchscreen.tap(place.x + place.width / 2, place.y + place.height / 2)
-    await says('Weather is taken out.')
+    await says('It is taken out.')
     await page.waitForTimeout(500)
     assert.deepEqual([sent(), (await keeper()).shown], [count + 1, 'A picture'], before.join())
 
@@ -128,7 +128,7 @@ async function run() {
     await tap(key('Later'))
     await order('MADE UP ONE,MADE UP THREE,MADE UP TWO')
     await tap(key('Take it out'))
-    await says('MADE UP THREE is taken out.')
+    await says('It is taken out.')
     await order('MADE UP ONE,MADE UP TWO')
 
     // Somebody else was faster, between the tap and its request. Nothing is done, and nothing is said to be.
@@ -177,7 +177,7 @@ async function run() {
     assert.deepEqual((await keeper()).quiet, ['20:30', '06:00'])
     await tap(button(autos, 'Riddle: Show 1 min'))
     await tap(button(autos, 'Replace the board now?'))
-    await note.getByText(/^There is nothing to show now: Riddle$|^Riddle.* went to the board for a minute\.$/).waitFor()
+    await note.getByText('It is on the board for a minute.').waitFor()
 
     // The board sleeps: it says until when, and a message says when it shows.
     await keeper('go 20:31')
@@ -200,7 +200,7 @@ async function run() {
     await wall.notOld()
     await keeper('back')
     await tap(key('Take it out'))
-    await says('A picture is taken out.')
+    await says('It is taken out.')
     assert.deepEqual([...wall.faults, ...viewer.faults], [])
     console.log(JSON.stringify({ requests: wall.asked.length, plan: sent() }))
   } catch (error) {

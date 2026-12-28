@@ -245,7 +245,7 @@ def test_live_values_are_filled_in_when_the_message_goes_out(display: Display) -
 
 
 def test_the_present_card_goes_and_does_not_come_back(display: Display) -> None:
-    assert display.tap("Take it off") == "School day is taken out."
+    assert display.tap("Take it off") == "It is taken out."
     assert display.lab.shown == "Weather" and display.lab.interrupted == []
     # The clock is what hangs there when nothing else does.
     display.lab.go_until("Clock")
@@ -253,10 +253,10 @@ def test_the_present_card_goes_and_does_not_come_back(display: Display) -> None:
 
 
 def test_one_that_waits_comes_forward_and_the_present_one_waits_for_it(display: Display) -> None:
-    assert display.tap("Show it now", "Weather") == "Weather went to the board."
+    assert display.tap("Show it now", "Weather") == "It is on the board now."
     assert display.lab.shown == "Weather" and display.lab.interrupted == ["School day"]
     # What comes by itself is there for a minute, and keeps its own time.
-    assert display.tap("Show it now", "Robo’s 7th birthday") == "Robo’s 7th birthday went to the board for a minute."
+    assert display.tap("Show it now", "Robo’s 7th birthday") == "It is on the board for a minute."
     assert display.plan["why"] == "Somebody wanted to see it now"
     display.lab.go(1.5)
     assert display.lab.shown == "Weather"
@@ -279,7 +279,7 @@ def test_one_is_taken_out_and_then_all(display: Display) -> None:
     for text in ("One", "Two", "Three"):
         display.lab.api.message({"words": text, "minutes": 30, "wait": True, "number": text})
     does = display.key("Take it out", "Two")
-    assert display.said("plan", do=does) == "Two is taken out." and display.lab.line == ["One", "Three"]
+    assert display.said("plan", do=does) == "It is taken out." and display.lab.line == ["One", "Three"]
     assert display.no("plan", do=does) == "conflict", "a second tap was told as done"
     seen = display.key("Clear the queue")
     display.lab.api.message({"words": "Four", "minutes": 30, "wait": True, "number": "4"})
@@ -403,8 +403,7 @@ def test_the_settings_of_a_kind_of_card(display: Display) -> None:
 
 def test_a_look_at_what_a_kind_of_card_has_now(display: Display) -> None:
     quote = display.auto("Quote of the day")
-    said = display.said("show", auto=quote["auto"], rev=quote["rev"], board=display.rev)
-    assert said.startswith("Quote of the day") and said.endswith(" went to the board for a minute.")
+    assert display.said("show", auto=quote["auto"], rev=quote["rev"], board=display.rev) == "It is on the board for a minute."
     assert display.ask("read")["board"]["source"] == quote["auto"]
     chores = display.auto("Family: today")
     assert display.no("show", auto=chores["auto"], rev=chores["rev"], board=display.rev) == "There is nothing to show now: Family: today"

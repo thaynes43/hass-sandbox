@@ -98,7 +98,7 @@ async def test_every_display_sees_the_new_list_and_only_the_two_may_act(tmp_path
         assert (await wall.tap(epoch, READER, op="plan", do=take)).status_code == 403 and lab.shown == "School day"
 
         said = await wall.tap(epoch, op="plan", do=take)
-        assert said.json() == {"status": "sent", "said": "School day is taken out."} and lab.shown == "Weather"
+        assert said.json() == {"status": "sent", "said": "It is taken out."} and lab.shown == "Weather"
         # Everybody sees it, without another look at the program.
         for display in (client, viewer):
             assert (await wall.until(display, lambda row: source(row) == "Weather"))["boardFrame"]
