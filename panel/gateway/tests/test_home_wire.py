@@ -517,7 +517,7 @@ _HOME_FIELDS: dict[str, set[str]] = {
     "board": {"boardFrame", "boardStatus"},
     "movies": {"movieRows", "movieCategories"},
     "photos": {"photoFilter", "photoRevision", "photoRail", "lastFetch", "nextFetch", "lastFetchCount"},
-    "health": {"healthReport"},
+    "health": {"healthReport", "beat"},
     "climate": {"details", "members"},
     "calendar": {"agenda", "week"},
 }
@@ -607,6 +607,11 @@ def check_row(view: str, key: str, row: Any) -> None:
     assert "members" not in row or kind == "climate"
     if "healthReport" in row:
         _health(row)
+    # The display counts the heartbeat's age from this alone, and calls it unknown without it.
+    dated = re.fullmatch(r"20\d\d-\d\d-\d\d \d\d:\d\d:\d\d", state or "", re.ASCII)
+    assert ("beat" in row) == (home and kind == "input_datetime" and group == "health" and dated is not None)
+    if "beat" in row:
+        _whole(row["beat"], 946_684_800, 4_102_444_800)
     # Whose past the display may ask for. This house's displays only look: they get measured values alone, and no power.
     if "past" in row:
         assert row["past"] is True and not home

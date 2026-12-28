@@ -1,9 +1,8 @@
 <script lang="ts">
-  import { climateGlance } from '../core/climate-glance.ts'
   import type { Entry } from '../core/view-model.ts'
 
   let { entry }: { entry: Entry } = $props()
-  const glance = $derived(climateGlance(entry))
+  const glance = $derived(entry.details!.glance!)
   // Half degrees in a range, or a hundred and more: the line needs all the width there is.
   const long = $derived((glance.target ?? '').length > 7 || (glance.current ?? '').length > 4)
 </script>

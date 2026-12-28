@@ -313,12 +313,12 @@
 <style>
   .lunch-settings { border: 0; padding: 0; margin: 0; min-width: 0; }
   .lunch-settings legend { font: var(--label); }
-  .lunch-settings label { display: flex; align-items: center; gap: var(--gap); min-height: 52px; overflow-wrap: anywhere; }
+  .lunch-settings label { display: flex; align-items: center; gap: var(--gap); min-height: 52px; }
   .lunch-settings input { width: 24px; height: 24px; accent-color: var(--primary); flex-shrink: 0; }
   .lunch-settings button { margin-top: var(--gap); }
   .lunch-more { margin-left: auto; }
   .lunch-tabs, .lunch-months, .lunch-more { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap); }
-  .chip { min-width: 48px; min-height: max(48px, 2.8em); max-width: 100%; font: inherit; white-space: normal; overflow-wrap: anywhere; }
+  .chip { min-width: 48px; min-height: max(48px, 2.8em); max-width: 100%; font: inherit; white-space: normal; }
   .chip:not(.tint) { background: var(--high); }
   .chip:disabled { opacity: 0.4; }
   .lunch-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -326,13 +326,12 @@
   .lunch-week { display: grid; grid-template-columns: minmax(6em, max-content) repeat(5, minmax(7.5em, auto)); border: 1px solid var(--line); border-radius: var(--control); overflow: hidden; }
   .lunch-line { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
   .lunch-line + .lunch-line { border-top: 1px solid var(--line); }
-  .lunch-line > * { padding: 0.55em; overflow-wrap: anywhere; }
+  .lunch-line > * { padding: 0.55em; }
   .lunch-week [data-target] { background: var(--selected); color: var(--on-selected); }
   .lunch-option, .lunch-note, .lunch-includes, .lunch-blank { margin: 0 0 0.35em; font-weight: 400; }
   .lunch-number, .lunch-note { font-weight: 700; }
   .lunch-blank { font-style: italic; }
   .school-heading { font: 600 1.2em/1.2 var(--font); }
-  .school-title, .school-text { font: inherit; }
   .lunch-month { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
   .lunch-month[aria-busy='true'] { opacity: 0.4; }
   .lunch-month.weekend { grid-template-columns: repeat(7, minmax(0, 1fr)); }
@@ -346,7 +345,7 @@
   .lunch-date[aria-pressed='true'] { background: var(--selected); color: var(--on-selected); box-shadow: inset 0 0 0 2px var(--primary); }
   .lunch-day { font-weight: 600; }
   .lunch-brief {
-    display: -webkit-box; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere;
+    display: -webkit-box; overflow: hidden; white-space: pre-line;
     -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4;
   }
   @media (max-width: 700px) {

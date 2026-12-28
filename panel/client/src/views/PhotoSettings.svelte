@@ -246,10 +246,8 @@
   {/if}
 {/snippet}
 {#snippet form(filter: Filter | undefined, change: (next: Filter & Config) => void)}
-  {#if model?.form && draft}
+  {#if model && draft}
     <PhotoForm form={model.form} people={model.people} albums={model.albums} config={draft} {filter} {change} {partial} {left} />
-  {:else}
-    <p>The panel is being updated. Open Photos again in a few minutes.</p>
   {/if}
 {/snippet}
 {#if !fresh}

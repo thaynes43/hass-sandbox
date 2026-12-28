@@ -98,15 +98,12 @@ test('a thermostat is picked by its kind alone, never by key, label, group or po
   assert.deepEqual(others.map((entry) => entry.key), ['thermostat_01'])
 })
 
-test('a gateway from before the finished lines still gives a sheet with its mode, activity and temperature', () => {
-  // Without words: what such a gateway sends.
-  const old = (state: string | null, attributes: Record<string, AttributeValue> = {}): Entry => ({ key: 'z01', label: 'Sample', group: 'climate', kind: 'climate', state, attributes })
-  const [zone] = comfortView([old('heat_cool', { current_temperature: 68, target_temp_low: 66, target_temp_high: 72, hvac_action: 'heating' })]).zones
-  assert.deepEqual([zone.live, zone.mode, zone.temps, zone.gap, zone.rows], [true, 'Heat cool', [['Current', '68°'], ['Target', '66–72°']], null, []])
-  assert.deepEqual(zone.status, [['Mode', 'Heat cool'], ['Activity', 'Heating']])
-  const [lost] = comfortView([old(null)]).zones
-  assert.deepEqual([lost.live, lost.tone, lost.mode, lost.temps, lost.status], [false, 'na', 'Unavailable', [['Current', null], ['Target', null]], [['Mode', 'Unavailable'], ['Activity', NOT_REPORTED]]])
-  assert.equal(describe(old('heat', { current_temperature: 68, temperature: 70 }), NOW).value, 'Heat', 'its tile in a room')
+test('a thermostat that came without its words is a plain line, and takes no other with it', () => {
+  const [good, bare] = ['z01', 'z02'].map(key => item(key, 'climate', 'heat', { current_temperature: 68, temperature: 70 }))
+  delete bare.details
+  const { zones, others } = comfortView([good, bare])
+  assert.deepEqual([zones.map(({ entry }) => entry.key), others], [['z01'], [bare]])
+  assert.equal(describe(bare, NOW).value, 'Heat')
 })
 
 test('a group of sensors alone, or of nothing, has no zones and loses nothing', () => {

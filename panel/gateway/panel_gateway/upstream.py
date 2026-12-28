@@ -1242,9 +1242,10 @@ class Upstream:
     def _track_last_changed(self, eid: str, data: Mapping[str, object], state: str | None, *, keep: bool) -> None:
         """Keep or clear ``eid``'s HA last-changed time from this event's top-level ``lc`` only.
 
-        Only for opted-in garage covers, entry locks and kitchen alarm indicators. A missing or
-        unrecognized state clears it; so does a malformed ``lc``, or a replaced state that carries
-        no ``lc``. Nested HA attributes, ``lu`` and receipt time are never read.
+        Only for opted-in garage covers, entry locks, kitchen alarm indicators and the health
+        check controller's heartbeat. A missing or unrecognized state clears it; so does a
+        malformed ``lc``, or a replaced state that carries no ``lc``. Nested HA attributes,
+        ``lu`` and receipt time are never read.
         """
         if (at := last_changed_seconds(data.get("lc"))) is not None:
             self.changed[eid] = at
@@ -1252,7 +1253,8 @@ class Upstream:
             return
         seconds: int | None = None
         alarm = eid.startswith("input_boolean.kitchen_timer_") and eid.endswith("_ringing")
-        if state in (("on", "off") if alarm else _TIMED_STATES.get(eid.partition(".")[0], ())):
+        beat = eid.startswith("input_datetime.") and state not in _NOT_CONTROLLABLE
+        if beat or state in (("on", "off") if alarm else _TIMED_STATES.get(eid.partition(".")[0], ())):
             if "lc" in data:
                 seconds = last_changed_seconds(data["lc"])
             elif keep:

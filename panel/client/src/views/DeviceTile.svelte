@@ -276,7 +276,7 @@
   }
   .active[data-state='unlocked'] { --device-accent: var(--on-attention); }
   .fault { --device-accent: var(--on-error); background: color-mix(in srgb, var(--error) 48%, var(--surface)); }
-  button { position: relative; display: flex; align-items: center; min-width: 0; min-height: 48px; color: inherit; text-align: left;
+  button { position: relative; display: flex; align-items: center; min-width: 0; min-height: 48px; color: inherit;
     border-radius: inherit; touch-action: pan-y; user-select: none; -webkit-touch-callout: none; }
   /* The whole tile shows a press, at once. Its text and neighbors stay still. */
   button:active:enabled { transform: none; box-shadow: none; }
@@ -292,7 +292,7 @@
   .symbol { position: relative; justify-self: center; display: grid; place-items: center; width: var(--symbol); height: var(--symbol); font: 500 14px/1 var(--font);
     color: var(--muted); border-radius: 50%; background: color-mix(in srgb, var(--muted) 9%, transparent); }
   .symbol svg { width: max(25px, 58%); height: max(25px, 58%); overflow: visible; }
-  .symbol path { fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+  .symbol path { stroke-width: 1.65; }
   .symbol :global(.art) { position: absolute; inset: 0; height: 100%; border-radius: 50%; }
   .symbol .filled { fill: currentColor; fill-rule: evenodd; stroke: none; }
   .active .symbol { color: var(--device-accent); background: color-mix(in srgb, var(--device-accent) 14%, transparent); }
@@ -300,7 +300,7 @@
   .caption > span { display: flex; flex-direction: column; grid-area: 1 / 1; min-width: 0; gap: clamp(0px, calc((var(--snap-step) - 62px) * .1), 4px); }
   .under { visibility: hidden; }
   .under + span .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .name { color: var(--ink); font: 500 var(--name)/1.15 var(--font); overflow-wrap: anywhere; }
+  .name { font: 500 var(--name)/1.15 var(--font); overflow-wrap: anywhere; }
   .value { color: var(--muted); font: 400 var(--value)/1.15 var(--font); overflow-wrap: anywhere; }
   .active .value { color: var(--device-accent); }
   .aside { color: var(--muted); font: 400 var(--value)/1.15 var(--font); text-align: right; }

@@ -9,8 +9,11 @@ const files = new Map<string, Promise<void> | undefined>()
  * A script is only asked for ahead of its import. A view waits for its styles, so it never
  * shows without them. Styles that did not load are asked for again with the next attempt. They
  * then stand last in the head, and not in their first place as with Vite's helper.
+ *
+ * The names in `needs` are relative to `from`. Without it they are relative to the file this stands in: all files
+ * of a build are in one folder, and the build then leaves the address out of each call.
  */
-export function loadView<View>(view: () => Promise<View>, needs: readonly string[] = [], from?: string): Promise<View> {
+export function loadView<View>(view: () => Promise<View>, needs: readonly string[] = [], from = import.meta.url): Promise<View> {
   // The page's own styles are here. A second copy would come after those of the views and win.
   if (!files.size) for (const { href } of document.querySelectorAll('link')) files.set(href, undefined)
   return Promise.all(needs.map(name => {

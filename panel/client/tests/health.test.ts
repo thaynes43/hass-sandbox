@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { env } from 'node:process'
 import test from 'node:test'
 import { planCard } from '../src/core/card.ts'
 import { clockText, describe, readView, type EntryCache } from '../src/core/view-model.ts'
@@ -9,12 +8,13 @@ const at = new Date(2031, 11, 31, 23, 58).getTime()
 
 const reported = (now: number) => `Last reported ${clockText(timestamp, now)}`
 
-function dateReading(state: string | null, group = 'health') {
-  return { label: 'Test reading', group, kind: 'input_datetime', state, attributes: {} }
+/** As the gateway sends it: the state, and beside it the moment that it reads from it. */
+function dateReading(state: string | null, group = 'health', beat: unknown = at / 1000) {
+  return { label: 'Test reading', group, kind: 'input_datetime', state, ...(state && group === 'health' && { beat }), attributes: {} }
 }
 
-function describeHealth(state: string | null, now: number) {
-  const view = readView('home', { sample: dateReading(state) })
+function describeHealth(state: string | null, now: number, beat?: unknown) {
+  const view = readView('home', { sample: dateReading(state, 'health', beat) })
   return describe(view.entries[0], now)
 }
 
@@ -34,29 +34,16 @@ test('the Health timestamp uses the supplied clock and is stale only beyond 180 
   assert.equal(describeHealth(timestamp, at + 3 * 86_400_000).value, 'Stale · 3d')
 })
 
-test('the timestamp is local wall time and an impossible time in a DST gap is unknown', () => {
-  const previousZone = env.TZ
-  try {
-    env.TZ = 'America/New_York'
-    const now = Date.parse('2031-01-01T05:04:00Z')
-    assert.equal(describeHealth('2030-12-31 23:59:00', now).value, 'Stale · 5m')
-    assert.equal(describeHealth('2031-03-09 02:30:00', Date.parse('2031-03-10T00:00:00Z')).value, 'Unknown')
-  } finally {
-    if (previousZone === undefined) delete env.TZ
-    else env.TZ = previousZone
-  }
-})
-
-test('bad or future timestamps fail unknown and unavailable states keep their wording', () => {
-  for (const state of [
-    '', 'garbled', '2031-02-29 12:00:00', '2031-04-31 12:00:00', '2031-12-30 24:00:00',
-    '2031-12-30 21:60:00', '2031-12-30 21:00:60', '2031-12-31', '23:58:00',
-    '2031-12-31T23:58:00', '2031-12-31 23:58:00Z', `${timestamp}\n`, '2032-01-01 00:00:00', 'unknown',
-  ]) {
-    assert.deepEqual(describeHealth(state, at), { title: 'Test reading', value: 'Unknown', detail: '', tone: 'na' }, state)
-  }
+test('no moment or one still to come fails unknown and unavailable states keep their wording', () => {
+  const unknown = { title: 'Test reading', value: 'Unknown', detail: '', tone: 'na' }
+  // An older gateway sends no moment.
+  const { beat, ...older } = dateReading(timestamp)
+  assert.equal(beat, at / 1000)
+  assert.deepEqual(describe(readView('home', { sample: older }).entries[0], at), unknown)
+  for (const beat of ['soon', NaN, {}, at / 1000 + 6]) assert.deepEqual(describeHealth(timestamp, at, beat), unknown, String(beat))
+  assert.deepEqual(describeHealth('unknown', at), unknown)
   for (const state of [null, 'unavailable']) {
-    assert.deepEqual(describeHealth(state, at), { title: 'Test reading', value: 'Unavailable', detail: '', tone: 'na' })
+    assert.deepEqual(describeHealth(state, at), { ...unknown, value: 'Unavailable' })
   }
   assert.equal(describeHealth(timestamp, at - 5001).value, 'Unknown')
 })
@@ -113,30 +100,4 @@ test('only a sole typed Health datetime is treated as a heartbeat, including aft
   const ambiguousAgain = readView('home', ambiguous, cache)
   assert.deepEqual(ambiguousAgain.entries.map((entry) => describe(entry, now).value), unchanged)
   assert.deepEqual(sole.entries.map((entry) => describe(entry, now).value), ['Stale · 4m', timestamp])
-})
-
-test('a repeated wall time cannot prove a precise age after the clock turns back', () => {
-  const previousZone = env.TZ
-  try {
-    env.TZ = 'America/New_York'
-    const stamp = '2026-11-01 01:35:00'
-    const first = Date.parse('2026-11-01T01:35:00-04:00')
-    const second = Date.parse('2026-11-01T01:35:00-05:00')
-    assert.equal(describeHealth(stamp, first + 2000).value, '2s ago')
-    assert.equal(describeHealth(stamp, second - 5001).value, 'Stale · 59m')
-    assert.equal(describeHealth(stamp, second - 5000).value, 'Unknown')
-    assert.equal(describeHealth(stamp, second + 2000).value, 'Unknown')
-    assert.equal(describeHealth(stamp, second + 180_000).value, 'Unknown')
-    assert.equal(describeHealth(stamp, second + 180_001).value, 'Stale')
-    assert.equal(describeHealth('2026-11-01 00:35:00', second).value, 'Stale · 2h')
-    assert.equal(describeHealth('2026-11-01 02:00:00', second + 1500_000).value, '0s ago')
-
-    env.TZ = 'Australia/Lord_Howe'
-    const halfHour = Date.parse('2026-04-05T01:45:00+10:30')
-    assert.equal(describeHealth('2026-04-05 01:45:00', halfHour + 2000).value, 'Unknown')
-    assert.equal(describeHealth('2026-04-05 01:15:00', halfHour).value, 'Stale · 1h')
-  } finally {
-    if (previousZone === undefined) delete env.TZ
-    else env.TZ = previousZone
-  }
 })

@@ -25,15 +25,16 @@ export function pinAt(notices: readonly Notice[], index: number): Pin | null {
  * else the nearest position holding the same text, else -1. A list that rotates,
  * grows or reorders keeps the reader on what they were reading.
  */
-export function locate(notices: readonly Notice[], pin: Pin): number {
-  const exact = nearest(notices, pin, (notice) => notice.createdAt === pin.createdAt)
-  return exact >= 0 ? exact : nearest(notices, pin, () => true)
+export function locate(notices: readonly Notice[], { text, index, createdAt }: Pin): number {
+  const exact = nearest(notices, index, (notice) => notice.text === text && notice.createdAt === createdAt)
+  return exact >= 0 ? exact : nearest(notices, index, (notice) => notice.text === text)
 }
 
-function nearest(notices: readonly Notice[], pin: Pin, match: (notice: Notice) => boolean): number {
+/** The place nearest to this one that matches, or -1. */
+export function nearest<T>(list: readonly T[], index: number, match: (item: T) => boolean): number {
   let found = -1
-  notices.forEach((notice, index) => {
-    if (notice.text === pin.text && match(notice) && (found < 0 || Math.abs(index - pin.index) < Math.abs(found - pin.index))) found = index
+  list.forEach((item, at) => {
+    if (match(item) && (found < 0 || Math.abs(at - index) < Math.abs(found - index))) found = at
   })
   return found
 }
@@ -61,17 +62,12 @@ export interface NoticeSheet {
   /** The position shown, or -1 outside `list`. */
   index: number
   shown: Notice | null
-  /** The position on the display now, or -1 when none is. */
-  activeIndex: number
   /** True while the view follows the display. False while the reader browses. */
   live: boolean
   /** True when the reader's text is no longer reported and the view went back to the display. */
   lost: boolean
   /** True only while the publisher itself reports the shared rotation as paused. */
   paused: boolean
-  /** Summary words that are not already on screen as one of the listed texts, or an empty string. */
-  summary: string
-  scale: NoticeScale
 }
 
 /**
@@ -87,30 +83,20 @@ export function noticeSheet(entry: Entry, now: number, pin: Pin | null = null): 
     const empty = listed || (entry.kind === 'sensor' && entry.state === '0 notifications')
     return {
       entry, reading, mode: empty ? 'empty' : 'generic', notices: [], index: -1, shown: null,
-      activeIndex: -1, live: true, lost: false, paused: false, summary: '', scale: 'md',
+      live: true, lost: false, paused: false,
     }
   }
 
-  const activeIndex = listed.findIndex((notice) => notice.active)
   const held = pin ? locate(listed, pin) : -1
-  const index = held >= 0 ? held : Math.max(activeIndex, 0)
-  const shown = listed[index]
-  const texts = new Set(listed.map((notice) => notice.text))
-  const summary = [reading.value, reading.detail]
-    .map((part) => part.trim())
-    .filter((part, at, parts) => part !== '' && !texts.has(part) && parts.indexOf(part) === at)
-    .join(' · ')
+  const index = held >= 0 ? held : Math.max(listed.findIndex((notice) => notice.active), 0)
   return {
     entry, reading, notices: listed,
     mode: 'list',
     index,
-    shown,
-    activeIndex,
+    shown: listed[index],
     live: held < 0,
     lost: pin !== null && held < 0,
     paused: entry.notificationPaused === true,
-    summary,
-    scale: noticeScale(shown.text),
   }
 }
 

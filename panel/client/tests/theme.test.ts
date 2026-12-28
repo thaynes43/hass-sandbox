@@ -1259,6 +1259,8 @@ test('on the cranberry cards a failing check is a gold plate, told from a warnin
   const mild = ":is([data-state='warning'], [data-state='degraded'])"
   const plate = read(" .checkers [data-state='critical']", 'background')
   const words = read(" .checkers [data-state='critical']", 'color')
+  // The strips that widen the plate at both ends are part of it.
+  assert.equal(read(" .checkers [data-state='critical']", 'box-shadow'), `0.2em 0 0 ${plate}, -0.2em 0 0 ${plate}`)
   const warning = read(` .checkers ${mild} [role='img']`, 'background')
   const palette = palettes.get('christmas')
   assert.ok(palette)

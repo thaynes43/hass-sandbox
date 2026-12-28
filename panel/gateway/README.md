@@ -111,6 +111,8 @@ and the local time `changed`. A missing reading or time is null. The publisher
 can omit individual passing results for large groups.
 A failing report also carries `since`, the epoch second its oldest failing
 result began, so the panel can count the time on any clock.
+The group's one `input_datetime` is the controller's heartbeat. It carries its
+moment as `beat`, an epoch second, and nothing where its text is no time.
 A dependency carries its `icon`, path data that is fixed here (`_SIGNS`).
 
 Names, readings, notes and what a checker says about its repair go through
@@ -777,7 +779,7 @@ gateway = Gateway(config, transport=..., calendar_fetcher=fetcher)
   calendars without a reading, and `partial` when the feed left events out. The words depend on the time, so the
   feed has Home sent anew when an event begins or ends and at midnight, to every display at once. Without the
   feed that happens within about a minute. A client from before it ignores the field and reads the entries
-  itself; one after it says "Tap to see the calendar" when an older gateway sends none.
+  itself. The client of 28 December 2026 and later needs it: without it the card lists the calendars by name.
 - **The week that stands in.** The first calendar entry of Home also has `week`: the same entries as the
   calendar's own answer would have them (`calendar_layout.stand_in`), seven days from today with their `hours`,
   for a display that only looks. The calendar sheet shows it while the calendar cannot be read. A calendar

@@ -254,7 +254,6 @@
     justify-items: start;
     gap: 16px;
     min-height: 0;
-    text-align: left;
     touch-action: pan-y;
   }
 

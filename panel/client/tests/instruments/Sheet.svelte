@@ -5,7 +5,7 @@
   import type { AttributeValue, Entry } from '../../src/core/view-model.ts'
   import type { Readable } from '../../src/core/store.ts'
   import { readShade, type Unit, UNIT_LABELS } from '../shades/shades.ts'
-  import { readZone, type Zone } from '../climate-actions/climate-actions.ts'
+  import { MODE_LABELS, readZone, type Zone } from '../climate-actions/climate-actions.ts'
   import ShadeActions from './ShadeActions.svelte'
   import ThermostatActions from './ThermostatActions.svelte'
 
@@ -25,8 +25,16 @@
           attributes.target_temp_high = reading.high
         }
       }
-      return { key: 'zone' + target, kind: 'climate', group: 'climate', label: target === 1 ? 'First Floor' : 'Second Floor',
-        state: reading?.mode ?? null, attributes }
+      const label = target === 1 ? 'First Floor' : 'Second Floor'
+      const mode = reading ? MODE_LABELS[reading.mode] : 'Unavailable'
+      const { temperature: one, target_temp_low: low, target_temp_high: high } = attributes
+      const wanted = one ?? (low && `${low}–${high}`)
+      // The gateway sends every thermostat with its words.
+      const glance = {
+        label, mode, doing: mode, tone: reading ? 'on' : 'na', current: reading ? `${reading.current}` : null,
+        target: wanted ? `${wanted}°` : null, unit: '°', active: '',
+      } as const
+      return { key: 'zone' + target, kind: 'climate', group: 'climate', label, state: reading?.mode ?? null, attributes, details: { glance } }
     }
     const state = readShade($live, target)
     const reported = $live.model?.[target]

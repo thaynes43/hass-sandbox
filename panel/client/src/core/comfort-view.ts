@@ -1,5 +1,4 @@
-import { climateGlance } from './climate-glance.ts'
-import { words, type Entry, type Tone } from './view-model.ts'
+import type { Entry, Tone } from './view-model.ts'
 
 /**
  * The climate detail, read only. A thermostat is an entry whose kind is
@@ -40,17 +39,10 @@ export interface ComfortView {
 
 export const NOT_REPORTED = 'Not reported'
 
-/** A gateway from before these lines, as after a rollback: the mode, the activity and the temperatures. */
-function plain(entry: Entry): Sheet {
-  const { mode, tone, current, target } = climateGlance(entry)
-  const activity = words(`${entry.attributes.hvac_action ?? NOT_REPORTED}`)
-  return { tone, live: tone !== 'na', mode, temps: [['Current', current && current + '°'], ['Target', target]], gap: null, status: [['Mode', mode], ['Activity', activity]], rows: [] }
-}
-
 /** Splits a group's entries into thermostats and the rest. Each entry appears once and the list is not changed. */
 export const comfortView = (entries: readonly Entry[]): ComfortView => ({
-  zones: entries.filter(({ kind }) => kind === 'climate').map((entry) => ({ entry, ...entry.details?.sheet ?? plain(entry) })),
-  others: entries.filter(({ kind }) => kind !== 'climate'),
+  zones: entries.flatMap((entry) => entry.details?.sheet ? { entry, ...entry.details.sheet } : []),
+  others: entries.filter(({ details }) => !details?.sheet),
 })
 
 export interface SensorSection {

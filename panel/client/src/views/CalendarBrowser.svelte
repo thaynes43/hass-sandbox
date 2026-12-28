@@ -372,8 +372,8 @@
     </div>
     {#if choosing}
       <div class="tools">
-        <label>From <input type="date" bind:value={first} /></label>
-        <label>Through <input type="date" bind:value={last} /></label>
+        <label>From <input type="date" value={first} oninput={e => first = e.currentTarget.value} /></label>
+        <label>Through <input type="date" value={last} oninput={e => last = e.currentTarget.value} /></label>
         <button class="chip primary" type="button" disabled={!first || !last || !live}
           onclick={() => load({ view: 'dates', at: first, last })}>Show dates</button>
         <button class="chip" type="button" disabled={!first || !live}
@@ -558,12 +558,12 @@
 
   .list { flex: 1; min-height: 0; overflow-y: auto; touch-action: pan-y; }
   .list > section { display: grid; grid-template-columns: 8em minmax(0, 1fr); gap: var(--gap); padding-block: 8px; border-top: 1px solid var(--line); }
-  .list > section > button { display: block; align-self: start; min-height: var(--tap); padding: 4px 8px; font: 600 1.2em/1.3 var(--font); text-align: left; }
+  .list > section > button { display: block; align-self: start; padding: 4px 8px; font: 600 1.2em/1.3 var(--font); }
   /* The day has the notes whole. */
   .list p.muted { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
   .listed { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); align-items: start; gap: var(--gap); }
   .listed .card { display: grid; gap: 8px; border-top: 5px solid var(--calendar-color); overflow-wrap: anywhere; }
-  .agenda-title { display: flex; align-items: center; justify-content: space-between; font-size: 1.2em; font-weight: 600; line-height: 28px; letter-spacing: normal; text-align: left; }
+  .agenda-title { display: flex; align-items: center; justify-content: space-between; font-size: 1.2em; font-weight: 600; line-height: 28px; letter-spacing: normal; }
   /* The touch target reaches past the line, so titles stay level across cards. */
   button.agenda-title { margin-block: -10px; }
   .listed .muted { white-space: pre-line; }

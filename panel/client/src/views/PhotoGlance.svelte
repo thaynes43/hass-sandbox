@@ -109,14 +109,14 @@
   .reel :global(.deck) { width: round(down, 100%, 1px); height: round(down, 100%, 1px); }
   .reel :global(.deck-view) { border-radius: var(--inner); }
   .reel :global(.deck-bar) { min-height: 48px; }
-  .reel :global(.deck-bar svg) { flex: none; width: clamp(20px, 1.35vw, 26px); height: clamp(20px, 1.35vw, 26px); }
+  .reel :global(.deck-bar svg) { width: clamp(20px, 1.35vw, 26px); height: clamp(20px, 1.35vw, 26px); }
   .card.reel :global(.deck) {
     flex: none;
     height: round(down, 100% + var(--pad) * .7, 1px);
     grid-template-rows: minmax(0, round(133.34cqw, 1px)) minmax(48px, 1fr);
   }
   .card.reel :global(.deck-step) { flex: none; width: clamp(44px, 2.6vw, 50px); }
-  .set { display: flex; flex: 1; align-items: center; gap: .6em; min-width: 0; min-height: 48px; border-radius: var(--control); text-align: left; }
+  .set { display: flex; flex: 1; align-items: center; gap: .6em; min-width: 0; min-height: 48px; border-radius: var(--control); }
   .set:active { background: var(--high); }
   .set :global(svg), .kicker { color: var(--muted); }
   /* Two lines from the bottom up: a long name takes both, and pushes the line above it out of view. */

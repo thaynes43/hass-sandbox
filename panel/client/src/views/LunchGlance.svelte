@@ -76,7 +76,6 @@
     gap: clamp(2px, 1.1vh - 6px, 6px);
     font-size: calc(6px + 1.11vh - var(--step, 0) * 1px);
     line-height: var(--meal-line);
-    text-align: left;
   }
   /* Rows share the height, and a short menu gives the lines it does not need to a longer one. */
   .meal-school { display: grid; grid-template-rows: minmax(0, 1fr); min-height: 0; }
@@ -88,7 +87,7 @@
   .meal-scroll { --snap-step: menu; display: block; max-height: round(down, 100%, var(--meal-line)); overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: none; }
   .meal-scroll:global([data-meal-overflow]) { padding-right: 1.1em; }
   .meal-scroll:focus-visible { outline: 1px solid var(--primary); outline-offset: -1px; }
-  .meal-board .meal-school .lunch-menu { display: grid; font: inherit; line-height: var(--meal-line); overflow-wrap: anywhere; }
+  .meal-board .meal-school .lunch-menu { display: grid; line-height: var(--meal-line); overflow-wrap: anywhere; }
   .meal-board:global([data-run]) { --meal-line: round(1.16em, 1px); }
   .meal-board:global([data-run]) .lunch-menu { display: block; }
   .lunch-menu > span { margin-right: 0.1em; }

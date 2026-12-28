@@ -16,10 +16,10 @@
   type Pointer = globalThis.PointerEvent & { currentTarget: globalThis.HTMLElement }
   let draft = $state.raw<number | null>(null)
   const draw = (percent: number | null) => { draft = percent }
-  const { since, lift, step, follow } = volumeTouch(async () => (await import('../core/music-volume.ts')).volumeDrag(percent => {
+  const { since, lift, step, follow } = volumeTouch(() => import('../core/music-volume.ts').then(module => module.volumeDrag(percent => {
     draw(percent)
     preview(percent === null ? '' : `Volume ${percent}%`)
-  }), () => homeEpoch(), draw, text => preview(text))
+  })), () => homeEpoch(), draw, text => preview(text))
   const pending = $derived(view.pending === 'volume')
   const volume = $derived({
     value: player.percent ?? 0, enabled: player.actions.includes('volume'), pending: view.sending, invoke: (percent: number) => send(percent, since()),

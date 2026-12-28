@@ -78,32 +78,32 @@
         <p class="wide muted">{choice?.[4]}</p>
       {/if}
       {@render chips(event ? 'Calendar' : 'Calendars', page.into, into, value => into = op === 'edit' ? [value] : toggle(into, value))}
-      <label class="wide">Title <input autocomplete="off" bind:value={() => form.title, title => change({ title })} disabled={pending} /></label>
-      <label>Start date <input type="date" bind:value={() => form.start, start => change({ start, ...(form.end < start && { end: start }) })} disabled={pending} /></label>
-      <label>{form.allDay ? 'Last day included' : 'End date'} <input type="date" bind:value={() => form.end, end => change({ end })} disabled={pending} /></label>
+      <label class="wide">Title <input autocomplete="off" value={form.title} oninput={e => change({ title: e.currentTarget.value })} disabled={pending} /></label>
+      <label>Start date <input type="date" value={form.start} oninput={e => change({ start: e.currentTarget.value, ...(form.end < e.currentTarget.value && { end: e.currentTarget.value }) })} disabled={pending} /></label>
+      <label>{form.allDay ? 'Last day included' : 'End date'} <input type="date" value={form.end} oninput={e => change({ end: e.currentTarget.value })} disabled={pending} /></label>
       <button type="button" class="chip" class:tint={form.allDay} aria-pressed={form.allDay} disabled={pending}
         onclick={() => change({ allDay: !form.allDay })}>All day {form.allDay ? 'on' : 'off'}</button>
       {#if !form.allDay}
-        <label>Start time · New York <input type="time" bind:value={() => form.from, from => change({ from })} disabled={pending} /></label>
-        <label>End time · New York <input type="time" bind:value={() => form.to, to => change({ to })} disabled={pending} /></label>
+        <label>Start time · New York <input type="time" value={form.from} oninput={e => change({ from: e.currentTarget.value })} disabled={pending} /></label>
+        <label>End time · New York <input type="time" value={form.to} oninput={e => change({ to: e.currentTarget.value })} disabled={pending} /></label>
       {/if}
       {#if !series || scope !== 'one'}
         {@render chips('Repeat', event?.rule === 'KEEP' && op === 'edit' ? [['KEEP', 'As now'], ...page.repeats!] : page.repeats, [form.repeat], repeat => change({ repeat }))}
         {#if unit}
-          <label class="row wide">Every <input inputmode="numeric" maxlength="2" bind:value={() => form.every, every => change({ every })} disabled={pending} /> {unit}</label>
+          <label class="row wide">Every <input inputmode="numeric" maxlength="2" value={form.every} oninput={e => change({ every: e.currentTarget.value })} disabled={pending} /> {unit}</label>
           {#if form.repeat === 'WEEKLY'}
             {@render chips('Days', page.weekdays, [own, ...form.days], day => day !== own && change({ days: toggle(form.days, day) }))}
           {/if}
           {@render chips('Ends', page.ends, [form.ends], ends => change({ ends, limit: ends === 'until' ? shift(form.start, 28) : ends && '10' }))}
           {#if form.ends === 'until'}
-            <label class="row wide">Last date <input type="date" bind:value={() => form.limit, limit => change({ limit })} disabled={pending} /></label>
+            <label class="row wide">Last date <input type="date" value={form.limit} oninput={e => change({ limit: e.currentTarget.value })} disabled={pending} /></label>
           {:else if form.ends}
-            <label class="row wide">After <input inputmode="numeric" maxlength="4" bind:value={() => form.limit, limit => change({ limit })} disabled={pending} /> times</label>
+            <label class="row wide">After <input inputmode="numeric" maxlength="4" value={form.limit} oninput={e => change({ limit: e.currentTarget.value })} disabled={pending} /> times</label>
           {/if}
         {/if}
       {/if}
-      <label>Location <textarea rows="2" bind:value={() => form.location, location => change({ location })} disabled={pending}></textarea></label>
-      <label>Notes <textarea rows="2" bind:value={() => form.notes, notes => change({ notes })} disabled={pending}></textarea></label>
+      <label>Location <textarea rows="2" value={form.location} oninput={e => change({ location: e.currentTarget.value })} disabled={pending}></textarea></label>
+      <label>Notes <textarea rows="2" value={form.notes} oninput={e => change({ notes: e.currentTarget.value })} disabled={pending}></textarea></label>
     </div>
   {:else if event}
     <article class="card facts">

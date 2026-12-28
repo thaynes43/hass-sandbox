@@ -124,14 +124,31 @@ export function callsToLeaveOut(read = (file: string) => readFileSync(join(root,
   })
 }
 
+interface Cut { from: number; to: number; text: string }
+
+/** Writes `text` in place of each part. The places are those of the code as it came. */
+function withCuts(code: string, cuts: Cut[]): string {
+  let next = code.length
+  for (const { from, to, text } of cuts.sort((a, b) => b.from - a.from)) {
+    if (to > next) throw new Error('One change to the compiled code stands inside another')
+    code = code.slice(0, from) + text + code.slice(to)
+    next = from
+  }
+  return code
+}
+
 /**
  * Shortens what the compiler writes for each element of a view: the mark that a node holds text,
  * which Svelte asks for only when it hydrates, the end tags that a template ends with, which the
  * HTML parser adds by itself, and the list of a component's slots. The panel passes snippets, and
  * only `<slot>` and `$$slots` read that list, so the build stops when a view uses one of them.
+ * A button's `type="button"` goes too: it only keeps a button from sending the form around it, and
+ * the build stops when a view has a form, or a `<svelte:element>`, which may become one. It cannot
+ * see a form in `{@html}`, which the guardrails forbid, or one that a script creates. A library build
+ * (`page` is false) keeps the types: only tests make one, and one of their views has a form.
  */
-export function mountOnly(code: string): string {
-  const cuts: { from: number; to: number; text: string }[] = []
+export function mountOnly(code: string, page = true): string {
+  const cuts: Cut[] = []
   function visit(node: ts.Node): void {
     ts.forEachChild(node, visit)
     if (ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) && node.name.text === '$$slots') {
@@ -144,6 +161,7 @@ export function mountOnly(code: string): string {
     const { expression: { expression: owner, name }, arguments: args } = node
     if (!ts.isIdentifier(owner) || owner.text !== '$') return
     if (name.text === 'slot' || name.text === 'sanitize_slots') throw new Error('The build leaves out the list of slots. Pass a snippet instead')
+    if (page && name.text === 'element') throw new Error('The build leaves out type="button", which a button in a form needs, and <svelte:element> may be a form')
     const [first] = args
     const last = args.at(-1)
     if (['child', 'only_child', 'first_child', 'sibling'].includes(name.text)) {
@@ -152,13 +170,72 @@ export function mountOnly(code: string): string {
       if (name.text === 'only_child') cuts.push({ from: name.end - name.text.length, to: name.end, text: 'child' })
     }
     if (name.text === 'from_html' && first && ts.isNoSubstitutionTemplateLiteral(first)) {
-      const [closing] = /(?:<\/[\w-]+>)*`$/.exec(code.slice(0, first.end)) ?? ['`']
+      const html = first.getText()
+      if (page && html.includes('<form')) throw new Error('The build leaves out type="button", which a button in a form needs')
+      const [closing] = /(?:<\/[\w-]+>)*`$/.exec(html)!
       cuts.push({ from: first.end - closing.length, to: first.end, text: '`' })
+      if (page) for (const { 0: { length }, index } of html.matchAll(/(?<=<button(?: [\w-]+(?:="[^"]*")?)*) type="button"(?=[ >])/g)) {
+        cuts.push({ from: first.getStart() + index, to: first.getStart() + index + length, text: '' })
+      }
     }
   }
   visit(ts.createSourceFile('component.js', code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS))
-  for (const { from, to, text } of cuts.sort((a, b) => b.from - a.from)) code = code.slice(0, from) + text + code.slice(to)
-  return code
+  return withCuts(code, cuts)
+}
+
+/**
+ * A component keeps the stores it reads in an object of its own, which the compiler fills by name:
+ * `$.store_get(live, '$live', $$stores)`. Nothing else reads that object, so its keys are numbers here.
+ */
+export function storeKeys(code: string): string {
+  const names: string[] = []
+  return code.replace(/'(\$\w+)'(?=, \$\$stores\))/g, (_, name: string) => {
+    if (!names.includes(name)) names.push(name)
+    return String(names.indexOf(name))
+  })
+}
+
+/**
+ * Shortens two things that the compiler writes for cases which the panel does not have.
+ * - A handler that is not a function written in place, `onclick={close}`, is called with the element
+ *   as `this` and with all arguments. An event has one, and no handler here reads `this`.
+ * - Each parameter of a snippet has a default. It goes where the snippet is only drawn by its name,
+ *   and every one of these places passes that parameter.
+ *
+ * The list that `{#each rows as [key, name]}` makes of each row stays: a row may be a Set or an
+ * iterator, and without it their values are missing and nothing says so.
+ */
+export function asCalled(code: string): string {
+  const file = ts.createSourceFile('component.js', code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
+  const cuts: Cut[] = []
+  const snippets: { name: string; parameters: readonly ts.ParameterDeclaration[] }[] = []
+  // How many parameters each place passes that names it. One that hands it on passes none for certain.
+  const passed = new Map<string, number>()
+  function visit(node: ts.Node): void {
+    ts.forEachChild(node, visit)
+    if (ts.isFunctionExpression(node) && node.parameters[0]?.getText() === '...$$args') {
+      const [call] = node.body.statements
+      const handler = call && /^([^]+)\?\.apply\(this, \$\$args\);$/.exec(call.getText())?.[1]
+      if (!handler || node.body.statements.length > 1) throw new Error('Revalidate the handlers of the Panel after upgrading Svelte')
+      cuts.push({ from: node.getStart(), to: node.end, text: `($$event) => ${handler}?.($$event)` })
+    }
+    if (!ts.isIdentifier(node)) return
+    const { parent } = node
+    if (ts.isVariableDeclaration(parent) && parent.name === node) {
+      const made = parent.initializer
+      if (made && ts.isArrowFunction(made) && made.parameters[0]?.getText() === '$$anchor') snippets.push({ name: node.text, parameters: made.parameters })
+    } else if (!(ts.isPropertyAccessExpression(parent) && parent.name === node)) {
+      const count = ts.isCallExpression(parent) && parent.expression === node && !parent.arguments.some(ts.isSpreadElement) ? parent.arguments.length : 0
+      passed.set(node.text, Math.min(passed.get(node.text) ?? Infinity, count))
+    }
+  }
+  visit(file)
+  for (const { name, parameters } of snippets) {
+    for (const { initializer, name: { end } } of parameters.slice(0, passed.get(name) ?? 0)) {
+      if (initializer?.getText() === '$.noop') cuts.push({ from: end, to: initializer.end, text: '' })
+    }
+  }
+  return withCuts(code, cuts)
 }
 
 /**
@@ -275,7 +352,7 @@ export function failuresOutside(code: string): string {
  * it stands: `{ get default() { return Detail } }`. Code that uses the helper in another way keeps it.
  */
 export function ownExports(code: string): string {
-  const cuts: { from: number; to: number; text: string }[] = []
+  const cuts: Cut[] = []
   let uses = 0, known = 0
   function visit(node: ts.Node): void {
     ts.forEachChild(node, visit)
@@ -297,8 +374,7 @@ export function ownExports(code: string): string {
   }
   visit(ts.createSourceFile('chunk.js', code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS))
   if (known !== uses) return code
-  for (const { from, to, text } of cuts.sort((a, b) => b.from - a.from)) code = code.slice(0, from) + text + code.slice(to)
-  return code
+  return withCuts(code, cuts)
 }
 
 /** Applies `ownExports` to every file, and takes out the helper's own file once none asks for it. */
@@ -319,14 +395,18 @@ export function withoutExportHelper(): Plugin {
   }
 }
 
+const viewLoader = join(root, 'src/shell/load-view.ts')
+
 /** Specializes the production browser bundle for a mounted SPA that never hydrates server markup. */
-function browserRuntime(): Plugin {
+export function browserRuntime(): Plugin {
   const events = new Set<string>()
+  let page = true
   return {
     name: 'panel-browser-runtime',
     apply: 'build',
     enforce: 'post',
     applyToEnvironment: (environment) => environment.config.consumer === 'client',
+    configResolved: ({ build }) => { page = !build.lib },
     config(config) {
       // Keep Vite's single-file IIFE output for the browser test drivers.
       if (config.build?.lib) return
@@ -339,7 +419,7 @@ function browserRuntime(): Plugin {
       if (id === '\0vite/preload-helper.js') {
         // Every import() calls this helper. The Panel has a smaller one for the browser it targets.
         if (!code.includes('export const __vitePreload = ')) this.error('Revalidate the Panel view loader after upgrading Vite')
-        return `import { loadView } from ${JSON.stringify(join(root, 'src/shell/load-view.ts'))}\nexport const __vitePreload = loadView`
+        return `import { loadView } from ${JSON.stringify(viewLoader)}\nexport const __vitePreload = loadView`
       }
       // They only declare functions. Rolldown would have Home load their file for the
       // sake of what they import in turn, and Home has all of that already.
@@ -357,7 +437,7 @@ function browserRuntime(): Plugin {
         )
       }
       // Read for this Svelte. Another version keeps what its compiler wrote until someone has checked it.
-      if (svelteVersion === '5.61.0' && id.endsWith('.svelte')) return collectEvents(mountOnly(code), events)
+      if (svelteVersion === '5.61.0' && id.endsWith('.svelte')) return collectEvents(storeKeys(asCalled(mountOnly(code, page))), events)
       if (svelteVersion === '5.61.0' && id.endsWith(`${clientRuntime}dom/elements/events.js`)) {
         const list = 'export const all_registered_events = new Set();'
         if (!code.includes(list)) this.error('Revalidate the Panel event names after upgrading Svelte')
@@ -463,18 +543,22 @@ export function viewNeeds(): Plugin {
         return [name, ...file.imports.flatMap((other) => collect(other, seen)), ...file.viteMetadata!.importedCss]
       }
       const files = Object.values(bundle).filter((file) => file.type === 'chunk')
+      const loader = files.find(({ moduleIds }) => moduleIds.includes(viewLoader))
       const home = new Set<string>()
       for (const { fileName, isEntry } of files) if (isEntry) collect(fileName, home)
       const imported = (node: ts.Node): ts.Node | undefined => ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
         ? node.arguments[0] : ts.forEachChild(node, imported)
       for (const file of files) {
-        if (file.map || !file.code.includes('__VITE_PRELOAD__')) continue
+        if (file.map) continue
+        // Vite leaves a comment where such a script was asked for.
+        file.code = file.code.replace(/\/\* empty css +\*\//g, '')
+        if (!file.code.includes('__VITE_PRELOAD__')) continue
         const folder = posix.dirname(file.fileName), lists: { from: number; to: number; text: string }[] = []
         let known = true
         const visit = (node: ts.Node): void => {
           ts.forEachChild(node, visit)
           if (!ts.isCallExpression(node)) return
-          const [view, mark] = node.arguments
+          const [view, mark, from] = node.arguments
           if (!view || !mark || !ts.isIdentifier(mark) || !mark.text.startsWith('__VITE_PRELOAD__')) return
           // Without an import() the view is in this file already.
           const target = imported(view)
@@ -482,7 +566,9 @@ export function viewNeeds(): Plugin {
           if (target && bundle[name]?.type !== 'chunk') known = false
           const needs = [...new Set(collect(name, new Set([file.fileName, ...home])))].map((need) => `\`./${posix.relative(folder, need)}\``)
           // The import() itself asks for a view's own script. It only needs a name when it has to wait for styles or brings other scripts.
-          lists.push({ from: mark.end - mark.text.length, to: mark.end, text: `[${needs.length > 1 ? needs.join() : ''}]` })
+          // The loader takes names from its own folder without being told where they are.
+          const near = from && loader && posix.dirname(loader.fileName) === folder
+          lists.push({ from: mark.end - mark.text.length, to: (near ? from : mark).end, text: `[${needs.length > 1 ? needs.join() : ''}]` })
         }
         visit(ts.createSourceFile('chunk.js', file.code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS))
         if (known) for (const { from, to, text } of lists.sort((a, b) => b.from - a.from)) file.code = file.code.slice(0, from) + text + file.code.slice(to)
@@ -514,10 +600,11 @@ export default defineConfig(({ mode, command }) => {
     base: './',
     define: { __PANEL_VERSION__: JSON.stringify(version) },
     // The icon sprite goes first: the Svelte compiler takes the icon component it builds.
+    // Svelte writes its version on the page for browser extensions (`discloseVersion`). Nothing here reads it.
     plugins: [
       iconSprite(),
       cssNames(join(root, 'src')),
-      svelte({ compilerOptions: command === 'build' ? { cssHash: componentScope() } : {} }),
+      svelte({ compilerOptions: command === 'build' ? { cssHash: componentScope(), discloseVersion: false } : {} }),
       svelteRuntime(svelteVersion, env.VITE_PANEL_SVELTE_PROOF === '1'),
       browserRuntime(),
       versionFile(version, controls),

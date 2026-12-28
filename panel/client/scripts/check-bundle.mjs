@@ -92,11 +92,16 @@ function htmlRoots(html, assets) {
   return roots
 }
 
-// The view loader takes the view, the files it needs and the URL they are relative to.
+// The view loader takes the view, the files it needs and the URL they are relative to. `viewNeeds` in
+// vite.config.ts leaves that URL out, and then its list tells: nothing else takes an import() and a list.
 function loadsView(call) {
-  const url = ts.isCallExpression(call) && call.arguments[2]
-  return url && ts.isPropertyAccessExpression(url) && ts.isMetaProperty(url.expression) && url.name.text === 'url'
+  if (!ts.isCallExpression(call)) return false
+  const [view, needs, url] = call.arguments
+  if (url) return ts.isPropertyAccessExpression(url) && ts.isMetaProperty(url.expression) && url.name.text === 'url'
+  return Boolean(needs) && ts.isArrayLiteralExpression(needs) && imports(view)
 }
+const imports = (node) => (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword)
+  || Boolean(ts.forEachChild(node, imports))
 
 // A Vite preload callback runs with the enclosing loader. So do IIFEs and
 // promise continuations. None of those create a separate navigation.
@@ -256,36 +261,16 @@ function sizesOf(files, assets) {
   return sizes
 }
 
-/**
- * A dated exception the owner gave for a release. It names the size accepted for
- * Home's JavaScript and for the package, and never for anything else. It ends by
- * itself after its last day. `limits` and the packaged limit stay as they are.
- */
-export function acceptedSizes(exception, today = new Date().toISOString().slice(0, 10)) {
-  const { issue, from, until, accepted } = exception ?? {}
-  const day = /^\d{4}-\d{2}-\d{2}$/
-  if (!/^https:\/\/github\.com\/\S+\/issues\/\d+$/.test(issue ?? '') || !day.test(from ?? '') || !day.test(until ?? '') || until < from ||
-      !accepted || !Object.entries(accepted).every(([name, size]) => ['homeJs', 'package'].includes(name) && Number.isSafeInteger(size) && size > 0)) {
-    throw new BundleBudgetError('Invalid size exception')
-  }
-  return today <= until ? accepted : {}
-}
-
-/** Throws for a size over its limit. Gives back what is over a limit and within an accepted size. */
-function enforce({ initial, packaged, onDemand }, packagedLimit, accepted = {}) {
-  const excused = []
-  function check(sizes, label, budget, target = '', excuse = {}) {
+/** Throws for a size over its limit. */
+function enforce({ initial, packaged, onDemand }, packagedLimit) {
+  function check(sizes, label, budget, target = '') {
     for (const [asset, limit] of Object.entries(budget)) {
-      if (sizes[asset] <= limit) continue
-      const over = `${label} ${asset} is ${sizes[asset]} bytes gzip (limit ${limit})${target}`
-      if (!(sizes[asset] <= excuse[asset])) throw new BundleBudgetError(over)
-      excused.push(`${over}, accepted up to ${excuse[asset]}`)
+      if (sizes[asset] > limit) throw new BundleBudgetError(`${label} ${asset} is ${sizes[asset]} bytes gzip (limit ${limit})${target}`)
     }
   }
-  check(initial, 'Bundle', limits, '', { js: accepted.homeJs })
+  check(initial, 'Bundle', limits)
   for (const [target, sizes] of onDemand) check(sizes, 'On-demand bundle', limits, ` for ${target}`)
-  check(packaged, 'Packaged bundle', { total: packagedLimit }, '', { total: accepted.package })
-  return excused
+  check(packaged, 'Packaged bundle', { total: packagedLimit })
 }
 
 export function measureBundle(directory) {
@@ -417,24 +402,24 @@ function validateLimit(limit) {
   if (!Number.isSafeInteger(limit) || limit <= 0) throw new BundleBudgetError('Expected a positive packaged byte limit')
 }
 
-export function checkBundle(directory, { packagedLimit = defaultPackagedLimit, accepted } = {}) {
+export function checkBundle(directory, { packagedLimit = defaultPackagedLimit } = {}) {
   validateLimit(packagedLimit)
   const proof = measureBundle(directory)
-  return { ...proof, excused: enforce(proof, packagedLimit, accepted) }
+  enforce(proof, packagedLimit)
+  return proof
 }
 
 async function main() {
   const { checkLeakage } = await import('./check-leakage.mjs')
-  let output, packagedLimit, controls, exception
+  let output, packagedLimit, controls
   try {
-    const { values } = parseArgs({ options: { controls: { type: 'boolean' }, 'packaged-limit': { type: 'string' }, exception: { type: 'string' } } })
+    const { values } = parseArgs({ options: { controls: { type: 'boolean' }, 'packaged-limit': { type: 'string' } } })
     controls = values.controls ?? false
     output = controls ? 'dist-controls' : 'dist'
     packagedLimit = Number(values['packaged-limit'] ?? defaultPackagedLimit)
     validateLimit(packagedLimit)
-    if (values.exception) exception = JSON.parse(readFileSync(values.exception, 'utf8'))
   } catch {
-    console.error('Expected [--controls] [--packaged-limit=BYTES] [--exception=FILE] with a positive integer limit and a JSON file')
+    console.error('Expected [--controls] [--packaged-limit=BYTES] with a positive integer limit')
     return 1
   }
   const { source, bundle, error } = checkLeakage(process.cwd(), output)
@@ -465,11 +450,7 @@ async function main() {
     console.log(`Packaged gzip bytes — JS ${packaged.js}, CSS ${packaged.css}, total ${packaged.total} (limit ${packagedLimit})`)
     let failed = 0
     for (const check of [
-      () => {
-        const excused = enforce(proof, packagedLimit, exception && acceptedSizes(exception))
-        const mark = process.env.GITHUB_ACTIONS ? '::warning title=Over a size limit::' : 'WARNING: '
-        for (const line of excused) console.warn(`${mark}${line} until ${exception.until} (${exception.issue}, ${exception.work})`)
-      },
+      () => enforce(proof, packagedLimit),
       () => checkReleasable(output),
       () => console.log(`Independent of the sheets — ${checkIndependent(output, { controls }).join(', ')}`),
     ]) {

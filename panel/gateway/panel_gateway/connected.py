@@ -41,7 +41,8 @@ The Home health binding of the health check publisher keeps its own reading; bes
 the Home model may gain one flat entry per checker that publisher reports, from a fixed
 table of labels (kind ``dependency`` or ``checker``, state ok, warning, degraded,
 critical or null). The optional healthReport carries bounded public results and
-counts on those entries (OP1329, OP1393, see checker_rows).
+counts on those entries (OP1329, OP1393, see checker_rows). The input_datetime in that group,
+the controller's heartbeat, carries its moment as ``beat`` in epoch seconds (see beat_seconds).
 Bound Front Yard lights carry their integer ``yard`` marker (1 through 19) even
 when no state is reported. The marker identifies their position on the yard map.
 A room entry whose view, domain and complete entity match a room_facts row, and whose
@@ -87,7 +88,7 @@ from panel_gateway.checker_rows import ATTRIBUTE as _CHECKER_KEY
 from panel_gateway.checker_rows import GROUP as _CHECKER_GROUP
 from panel_gateway.checker_rows import PUBLISHED as _CHECKER_STATES
 from panel_gateway.checker_rows import PUBLISHER as _CHECKER_PUBLISHER
-from panel_gateway.checker_rows import checker_rows, row_prefix
+from panel_gateway.checker_rows import beat_seconds, checker_rows, row_prefix
 from panel_gateway.climate_facts import FLOORS as _CLIMATE_FLOORS
 from panel_gateway.climate_facts import READS as _CLIMATE_READS
 from panel_gateway.climate_facts import climate_details, climate_reading
@@ -478,6 +479,10 @@ class ConnectedFeature(FeatureSpec):
         if self.entity == _CHECKER_PUBLISHER and _CHECKER_KEY in self.attributes:
             # Let the client expire this aggregate without affecting independent sensors.
             result["kind"] = "appdaemon"
+        if self.group == "health" and self.kind == "input_datetime":
+            changed_at = last_changed_seconds((attributes or {}).get(self.entity, {}).get(LAST_CHANGED_MARKER))
+            if (beat := beat_seconds(state, changed_at)) is not None:
+                result["beat"] = beat
         if self.yard_position is not None:
             result["yard"] = self.yard_position
         # Reuse only the Home wall camera named by the Connect garage popup.
@@ -883,6 +888,8 @@ def load_policy(data: object) -> Policy:
                 feature = replace(feature, cover=True, attributes=feature.attributes | {*COVER_KEYS, *TRACK_KEYS})
             if view_id == "home" and feature.group == "garage" and feature.kind == "cover":
                 feature = replace(feature, last_changed=True)  # OP1043 H4p: Home garage covers only
+            if view_id == "home" and feature.group == "health" and feature.kind == "input_datetime":
+                feature = replace(feature, last_changed=True)  # tells the hour apart that autumn runs twice
             if view_id == "home" and feature.group == "locks" and (helper := _ENTRY_LOCK_PENDING.get(entity)) is not None:
                 # A missing lock takes only the "normally unlocked" mark from the others, so that the
                 # card cannot say all is well for three doors. Each keeps its own request and error.
