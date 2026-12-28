@@ -104,8 +104,11 @@ class DetectionSummaryStore:
             # Keep newest first and cap length
             bundles.sort(key=lambda b: _safe_float(b.get("created_at_epoch")), reverse=True)
             del bundles[self._config.max_bundles_per_key :]
-            self._save()
-            self._cv.notify_all()
+            try:
+                self._save()
+            finally:
+                # The bundle is in memory even if the disk write fails; wake waiters.
+                self._cv.notify_all()
 
     def get_best_bundle(
         self,

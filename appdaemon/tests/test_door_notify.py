@@ -1304,16 +1304,17 @@ class TestSkippedRunDoesNotDelayTheAlert:
         app.call_service.side_effect = lambda *a, **kw: app.sent_at.append((clock.t, a, kw))
         return app
 
-    def test_replay_2026_12_28_sends_at_once_with_the_published_image(self, tmp_path, monkeypatch):
-        """Times and run_ids from the AppDaemon log. Any store wait fails the test."""
-        clock = _Clock(_et("10:03:08.03"))
-        store = _real_store(tmp_path, monkeypatch)
-        app = self._app(monkeypatch, clock)
-
+    @staticmethod
+    def _at(clock: _Clock):
         def at(t: str, fn, *args):
             clock.t = _et(t)
             fn(*args)
 
+        return at
+
+    def _replay_until_second_run(self, app, store, clock: _Clock) -> None:
+        """2026-12-28 from the AppDaemon log, up to run_started of 527441c0 at 10:09:05."""
+        at = self._at(clock)
         at(
             "10:03:08.03",
             app._on_detection_summary_run_started,
@@ -1342,6 +1343,14 @@ class TestSkippedRunDoesNotDelayTheAlert:
         # It started more than 305 s after both doors' first events, so neither adopted it.
         assert app._pending[_WAGONEER]["ai_run_id"] is None
         assert app._pending[_TESLA]["ai_run_id"] is None
+
+    def test_replay_2026_12_28_sends_at_once_with_the_published_image(self, tmp_path, monkeypatch):
+        """Times and run_ids from the AppDaemon log. Any store wait fails the test."""
+        clock = _Clock(_et("10:03:08.03"))
+        store = _real_store(tmp_path, monkeypatch)
+        app = self._app(monkeypatch, clock)
+        at = self._at(clock)
+        self._replay_until_second_run(app, store, clock)
 
         # 10:09:34 Wagoneer's 300 s consolidation ends; 527441c0 is still processing.
         at("10:09:34.26", app._on_delay_expired, {"entity_id": _WAGONEER})
@@ -1390,7 +1399,7 @@ class TestSkippedRunDoesNotDelayTheAlert:
         clock = _Clock(_et("10:09:34.26"))
         store = _real_store(tmp_path, monkeypatch, forbid_waits=False)
         monkeypatch.setattr(store, "wait_for_bundle", _forbid)
-        # An earlier event's run, published before this window and already sent: not a candidate.
+        # An earlier event's run, published outside this window and already sent.
         store.publish_bundle("garage", _garage_bundle("r-earlier", _et("09:40:00")))
         store.mark_consumed("garage", "r-earlier")
         app = self._app(monkeypatch, clock)
@@ -1418,20 +1427,121 @@ class TestSkippedRunDoesNotDelayTheAlert:
         assert clock.t - _et("10:09:34.26") == pytest.approx(90.0)
         assert store.get_bundle_by_run_id("garage", _RUN_SKIPPED) is None  # consumed
 
-    def test_attached_run_still_processing_also_yields_to_a_published_run(self, tmp_path, monkeypatch):
-        clock = _Clock(_et("10:09:34.26"))
+    def test_passed_over_run_is_not_sent_later_for_a_newer_event(self, tmp_path, monkeypatch):
+        """Review of PR #581 (S2): 527441c0 publishes at 10:10:30 instead of being skipped.
+
+        Both pushes yield to a6828bfe while it processes, so it stays unconsumed.
+        The Wagoneer's next event (10:15) must not get its 10:09 picture as the latest run.
+        """
+
+        class _StopAtWindowWait(Exception):
+            pass
+
+        clock = _Clock(_et("10:03:08.03"))
         store = _real_store(tmp_path, monkeypatch)
+        app = self._app(monkeypatch, clock)
+        at = self._at(clock)
+        self._replay_until_second_run(app, store, clock)
+        at("10:09:34.26", app._on_delay_expired, {"entity_id": _WAGONEER})
+        at("10:09:56.37", app._on_delay_expired, {"entity_id": _TESLA})
+        assert all(kw["data"]["image"] == _RUN_URL.format(run_id=_RUN_PUBLISHED) for _, _, kw in app.sent_at)
+        at(
+            "10:10:30.00",
+            store.publish_bundle,
+            "garage",
+            _garage_bundle(_RUN_SKIPPED, _et("10:10:30.00"), capture_ended=_et("10:09:27.05")),
+        )
+
+        def _stop(*a, **kw):
+            raise _StopAtWindowWait
+
+        monkeypatch.setattr(store, "wait_for_bundle", _stop)
+        clock.t = _et("10:20:00.00")  # 527441c0 is still inside the 900 s lookback
+        with pytest.raises(_StopAtWindowWait):
+            app._get_detection_summary(_et("10:14:55.00"), clock.t, door_entity_id=_WAGONEER)
+        assert _logged(app, f"run_id={_RUN_SKIPPED} already sent or passed over for {_WAGONEER}")
+        assert store.get_bundle_by_run_id("garage", _RUN_SKIPPED) is not None  # still unconsumed
+
+    def test_published_run_captured_before_this_event_does_not_replace_the_latest_run(
+        self, tmp_path, monkeypatch
+    ):
+        """It published inside the window but stopped capturing before the door opened."""
+        clock = _Clock(_et("10:09:34.26"))
+        store = _real_store(tmp_path, monkeypatch, forbid_waits=False)
+        monkeypatch.setattr(store, "wait_for_bundle", _forbid)
+        store.publish_bundle("garage", _garage_bundle("r-before", _et("10:04:30.00"), capture_ended=_et("10:02:00.00")))
+        app = self._app(monkeypatch, clock)
+        app._latest_run_started = {"garage": {"run_id": _RUN_SKIPPED, "started_ts": _et("10:09:05.13")}}
+
+        def _latest_publishes(timeout=None):
+            clock.t = _et("10:10:34.26")
+            store.publish_bundle("garage", _garage_bundle(_RUN_SKIPPED, clock.t, capture_ended=_et("10:09:27.05")))
+
+        store._cv.wait = _latest_publishes
+        got = app._get_detection_summary(_et("10:03:31.99"), _et("10:09:34.26"), door_entity_id=_WAGONEER)
+
+        assert got is not None and got["run_id"] == _RUN_SKIPPED
+        assert not _logged(app, "already published in this window")
+
+    @pytest.mark.parametrize("outcome", ["publishes", "skipped"])
+    def test_attached_run_still_processing_is_awaited_not_replaced(self, tmp_path, monkeypatch, outcome):
+        """An attached run is this event's own run: a run published earlier in the window does not
+        replace it while it processes. Its skip ends the wait, and the published run goes at once."""
+        attached = "r-attached"
+        clock = _Clock(_et("10:09:34.26"))
+        store = _real_store(tmp_path, monkeypatch, forbid_waits=False)
+        monkeypatch.setattr(store, "wait_for_bundle", _forbid)
         store.publish_bundle(
             "garage", _garage_bundle(_RUN_PUBLISHED, _et("10:07:20.12"), capture_ended=_et("10:05:25.85"))
         )
         app = self._app(monkeypatch, clock)
+        app._latest_run_started = {"garage": {"run_id": attached, "started_ts": _et("10:07:40.00")}}
+        waits = []
 
+        def _run_ends(timeout=None):
+            waits.append(timeout)
+            clock.t = _et("10:10:34.26")
+            if outcome == "publishes":
+                store.publish_bundle("garage", _garage_bundle(attached, clock.t, capture_ended=_et("10:08:30.00")))
+            else:
+                store.mark_run_skipped("garage", attached)
+
+        store._cv.wait = _run_ends
+        got = app._get_detection_summary(
+            _et("10:03:31.99"), _et("10:09:34.26"), preferred_run_id=attached, door_entity_id=_WAGONEER
+        )
+
+        assert len(waits) == 1
+        assert clock.t == _et("10:10:34.26")
+        expected = attached if outcome == "publishes" else _RUN_PUBLISHED
+        assert got is not None and got["run_id"] == expected
+        assert got["image"] == _RUN_URL.format(run_id=expected)
+
+    def test_window_wait_ends_when_the_newer_run_it_waits_on_is_skipped(self, tmp_path, monkeypatch):
+        """Advisory review on PR #581: the run keeping the window wait alive is skipped mid-wait."""
+        clock = _Clock(_et("10:09:34.26"))
+        store = _real_store(tmp_path, monkeypatch, forbid_waits=False)
+        monkeypatch.setattr(store, "wait_for_run_id", _forbid)
+        store.mark_run_skipped("garage", _RUN_SKIPPED)
+        app = self._app(monkeypatch, clock)
+        app._latest_run_started = {"garage": {"run_id": "r-newer", "started_ts": _et("10:09:30.00")}}
+        slices = []
+
+        def _newer_run_skipped(timeout=None):
+            slices.append(timeout)
+            clock.t += timeout
+            store.mark_run_skipped("garage", "r-newer")
+
+        store._cv.wait = _newer_run_skipped
         got = app._get_detection_summary(
             _et("10:03:31.99"), _et("10:09:34.26"), preferred_run_id=_RUN_SKIPPED, door_entity_id=_WAGONEER
         )
 
-        assert got is not None and got["run_id"] == _RUN_PUBLISHED
-        assert store.get_bundle_by_run_id("garage", _RUN_PUBLISHED) is None  # consumed
+        assert got is None
+        assert slices == [pytest.approx(2.0)]  # one 2 s slice, not 180 s
+        assert clock.t == pytest.approx(_et("10:09:36.26"))
+        assert _logged(app, "run_id=r-newer was finalized with no bundle after")
+        assert _logged(app, "ending the window wait")
 
     def test_skipped_run_with_a_newer_run_processing_keeps_the_window_wait(self, tmp_path, monkeypatch):
         """Only "no run is processing" skips the window wait; a newer run may still publish."""

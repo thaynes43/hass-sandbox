@@ -181,3 +181,23 @@ def test_skipped_runs_are_bounded_per_key_and_not_persisted():
         # An empty run_id is ignored.
         store.mark_run_skipped("garage", "")
         assert not store.run_skipped("garage", "")
+
+
+def test_publish_wakes_waiters_even_if_the_disk_write_fails():
+    """Review of PR #581: the bundle is in memory, so a waiter must not sleep out its timeout."""
+    import pytest
+
+    with TemporaryDirectory() as td:
+        store = _store(td)
+        woken = []
+
+        def _disk_full():
+            raise OSError("disk full")
+
+        store._save = _disk_full
+        real_notify = store._cv.notify_all
+        store._cv.notify_all = lambda: (woken.append(True), real_notify())
+        with pytest.raises(OSError):
+            store.publish_bundle("garage", _bundle("a6828bfe", 1000.0, 8))
+        assert woken == [True]
+        assert store.get_bundle_by_run_id("garage", "a6828bfe") is not None

@@ -493,6 +493,17 @@ class DoorNotify(hass.Hass):
         with self._run_sent_lock_obj():
             return door_entity_id in (getattr(self, "_run_sent_by", None) or {}).get(run_id, set())
 
+    @staticmethod
+    def _seen_until(bundle: dict) -> float:
+        """When the run stopped capturing (capture end, else publish time; 0 if unknown)."""
+        seen_until = bundle.get("capture_ended_epoch")
+        if seen_until is None:
+            seen_until = bundle.get("created_at_epoch")
+        try:
+            return float(seen_until or 0.0)
+        except (TypeError, ValueError):
+            return 0.0
+
     def _consumed_run_usable(
         self,
         bundle: dict,
@@ -509,34 +520,28 @@ class DoorNotify(hass.Hass):
         DoorNotify instance and the "garage" bundle), so the other door's
         notification may already have consumed this event's run (OP1249).
 
-        - unconsumed: usable.
-        - this same door already sent it: not usable. A run that this door's
-          previous notification sent must not be sent again, even when it
-          published after the next event began.
+        - this same door already sent it, or passed it over while it was still
+          processing (OP1542): not usable. A run that this door's previous
+          notification sent must not be sent again, even when it published after
+          the next event began.
+        - otherwise unconsumed: usable.
         - attached to this notification (run_started during its window), or its
           capture was still running when this event began: it saw this event; usable.
           Capture time, not publish time: a slow run can publish after the next
           event begins although it only saw the previous one.
         - otherwise it belongs to an earlier event: not usable.
         """
-        if not bundle.get("consumed"):
-            return True
 
         def _log(msg: str) -> None:
             if not quiet:
                 self.log(msg, level="INFO")
 
         if self._door_already_sent_run(run_id, door_entity_id):
-            _log(f"AI summary: run_id={run_id} already sent for {door_entity_id}; not reusing it")
+            _log(f"AI summary: run_id={run_id} already sent or passed over for {door_entity_id}; not reusing it")
             return False
-        seen_until = bundle.get("capture_ended_epoch")
-        if seen_until is None:
-            seen_until = bundle.get("created_at_epoch")
-        try:
-            seen_until = float(seen_until or 0.0)
-        except (TypeError, ValueError):
-            seen_until = 0.0
-        if attached or seen_until >= float(window_start_epoch):
+        if not bundle.get("consumed"):
+            return True
+        if attached or self._seen_until(bundle) >= float(window_start_epoch):
             self.log(
                 f"AI summary: run_id={run_id} already consumed by another notification for this event; reusing it",
                 level="INFO",
@@ -695,10 +700,13 @@ class DoorNotify(hass.Hass):
                     attached=bool(attached_run_id),
                     door_entity_id=door_entity_id,
                 )
-                if not bundle and should_wait:
-                    # The run is still processing. A run already published in this
-                    # window has this event's picture now; send it rather than wait
-                    # for one that may be skipped (OP1542).
+                if not bundle and should_wait and not attached_run_id:
+                    # The latest run is only a guess (no run_started during this
+                    # event) and is still processing. A run already published in this
+                    # window is what the window search would send after the wait
+                    # anyway; send it now rather than wait for a run that may be
+                    # skipped (OP1542). An attached run is this event's own run, so it
+                    # is still awaited; a skip of it ends the wait at once.
                     published = self._window_bundle(
                         bundle_key,
                         window_start_epoch,
@@ -707,12 +715,17 @@ class DoorNotify(hass.Hass):
                         door_entity_id=door_entity_id,
                     )
                     published_run_id = str((published or {}).get("run_id") or "")
-                    if published_run_id:
+                    # Only a run that was still capturing when this event began saw it.
+                    if published_run_id and self._seen_until(published) >= float(window_start_epoch):
                         self.log(
                             f"AI summary(event): run_id={run_id} is still processing; using run_id={published_run_id} "
                             f"already published in this window",
                             level="INFO",
                         )
+                        # The passed-over run stays unconsumed when it publishes; this
+                        # door must not send it later as its latest run, for an event
+                        # it never saw (review of PR #581).
+                        self._record_run_sent(run_id, door_entity_id)
                         bundle, run_id, should_wait = published, published_run_id, False
                 if not bundle and should_wait:
                     timeout_s = self._ai_wait_timeout_s()
@@ -800,6 +813,8 @@ class DoorNotify(hass.Hass):
                 slice_s = 2.0
                 use_events = self._ai_use_events()
                 baseline_run_id = self._latest_run_id_raw(bundle_key) if use_events else ""
+                # Whether the run keeping this wait alive was still processing when it began.
+                baseline_processing = bool(baseline_run_id) and not self._run_skipped(bundle_key, baseline_run_id)
 
                 while time.time() < deadline and not bundle:
                     remaining = deadline - time.time()
@@ -825,6 +840,15 @@ class DoorNotify(hass.Hass):
                         continue
 
                     run_id = self._latest_run_id_raw(bundle_key)
+                    if baseline_processing and run_id == baseline_run_id and self._run_skipped(bundle_key, run_id):
+                        # The run this wait was for was finalized with no bundle, and
+                        # no newer run started: nothing more can arrive (OP1542).
+                        self.log(
+                            f"AI summary(window): run_id={run_id} was finalized with no bundle after "
+                            f"waited={time.time()-t0:.3f}s; ending the window wait",
+                            level="INFO",
+                        )
+                        break
                     if run_id and run_id != baseline_run_id:
                         self.log(
                             f"AI summary(switch): run_started observed during window-wait; switching to run_id={run_id}",
