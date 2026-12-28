@@ -321,15 +321,7 @@ class HealthMetrics:
             # Checker-supplied series (appdaemon_health_custom_*).
             with self._custom_lock:
                 custom_series = self._custom_seen.pop(checker_id, set())
-                custom_metrics = dict(self._custom)
-            for key, values in custom_series:
-                metric = custom_metrics.get(key)
-                if metric is None:
-                    continue
-                try:
-                    metric.remove(*values)
-                except KeyError:
-                    pass
+            self._drop_custom(custom_series)
         except Exception as exc:  # never let metrics break the controller
             logger.error("remove_checker failed: %r", exc)
 
@@ -410,6 +402,41 @@ class HealthMetrics:
                 bound.set(fval)
         except Exception as exc:
             logger.error("record_custom set failed for %r: %r", name, exc)
+
+    def replace_custom(
+        self, checker_id: str, metrics: Iterable[Tuple[str, float, Dict[str, str]]]
+    ) -> None:
+        """Make the gauges of *checker_id* exactly *metrics*: name, value, labels.
+
+        ``record_custom`` keeps a series until the checker is removed. Here a
+        series of an earlier call that this one does not name goes away, so a
+        value that can no longer be read does not stay at its last number.
+        """
+        if not self.enabled:
+            return
+        with self._custom_lock:
+            before = self._custom_seen.pop(checker_id, set())
+        try:
+            for name, value, labels in metrics:
+                self.record_custom(checker_id, name, value, labels=labels)
+        except Exception as exc:  # never let metrics break the caller
+            logger.error("replace_custom failed: %r", exc)
+        with self._custom_lock:
+            now = set(self._custom_seen.get(checker_id, ()))
+        self._drop_custom(before - now)
+
+    def _drop_custom(self, series: Iterable[Tuple[Any, Tuple[str, ...]]]) -> None:
+        """Remove custom series, each given as (metric key, label values)."""
+        with self._custom_lock:
+            custom_metrics = dict(self._custom)
+        for key, values in series:
+            metric = custom_metrics.get(key)
+            if metric is None:
+                continue
+            try:
+                metric.remove(*values)
+            except KeyError:
+                pass
 
     def _get_or_create_custom(
         self, name: str, metric_type: str, label_keys: Tuple[str, ...]

@@ -12,6 +12,7 @@ import json
 import re
 import sys
 import threading
+import time
 import urllib.error
 from contextlib import contextmanager
 from datetime import date, timedelta
@@ -182,6 +183,14 @@ def openai(*answers: Any, flag: str = ""):
 @pytest.fixture(autouse=True)
 def _key(monkeypatch):
     monkeypatch.setenv("OPENAPI_TOKEN", "test-key")
+
+
+async def until(happened, seconds: float = 20) -> None:
+    """Wait for the event itself: how long a thread takes depends on how busy the machine is."""
+    end = time.monotonic() + seconds
+    while not happened():
+        assert time.monotonic() < end, "it did not happen"
+        await asyncio.sleep(0.005)
 
 
 def play(tmp_path: Path, scenario, **args: Any) -> Home:
@@ -1213,20 +1222,21 @@ def test_a_scheduled_message_keeps_its_own_settings_while_somebody_waits_for_one
             await home.done()
             alone = how(home.pushed.pop())
 
-            gate, first = threading.Event(), ai.__call__
+            held, gate, first = threading.Event(), threading.Event(), ai.__call__
 
             def hold_the_first(req, timeout=None):
                 answer = first(req, timeout)
                 if b"scheduled" not in req.data and not req.full_url.endswith("moderations"):
-                    assert gate.wait(5)
+                    held.set()
+                    assert gate.wait(30)
                 return answer
 
             topics = iter(["asked for", "scheduled"])
             with patch("urllib.request.urlopen", hold_the_first):
                 home.relay(command, **payload)
-                await asyncio.sleep(0.05)
+                await until(held.is_set)
                 home.words._on_random_fire({})
-                await asyncio.sleep(0.1)
+                await until(lambda: home.pushed)
                 assert [how(pushed) for pushed in home.pushed] == [alone]
                 gate.set()
                 await home.done()
