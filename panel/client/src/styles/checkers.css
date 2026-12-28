@@ -11,7 +11,7 @@
 .checkers {
   flex: none;
   font-size: clamp(12px, 0.69vw, 16px);
-  line-height: 1.4;
+  line-height: 1.25; /* Eight rows of three fit on the wall, so up to 24 checks. */
   overflow-wrap: anywhere;
 }
 .checkers .dependency {
