@@ -89,6 +89,34 @@ def test_the_second_card_is_not_the_first_one_again(tmp_path: Path) -> None:
     assert snow.run(1.25)[0] == "ROBO      LEAVE 7 30"
 
 
+def at(hour: int, title: str) -> Event:
+    return Event(title, NOW.replace(hour=hour, minute=0), NOW.replace(hour=hour + 1))
+
+
+def test_what_only_the_other_child_has_goes_before_the_own_lunch() -> None:
+    """With room it is there. On the own card nobody needs the own name."""
+    events = at(14, "Library club"), at(15, "Robo swimming"), at(16, "Noodle: chess"), at(17, "Robo and Noodle dance")
+    source = two(OPEN, events=events[1:], hill=menu("Star Puffs"), lake=menu("Moon Rings"))
+    assert said(source.offer(NOW, {}))[1:] == ["g.LUNCH.....STAR.PUFFS", "y.3PM.........SWIMMING", "y.4PM....NOODLE:.CHESS", "y.5PM..ROBO.AND.NOODLE", "y................DANCE"]
+    source = two(OPEN, events=events, hill=menu("Star Puffs"), lake=menu("Moon Rings"))
+    both = ["y.5PM..ROBO.AND.NOODLE", "y................DANCE"]
+    assert said(source.offer(NOW, {}))[1:] == ["g.LUNCH.....STAR.PUFFS", "y.2PM.....LIBRARY.CLUB", "y.3PM.........SWIMMING", *both]
+    assert said(source.offer(THEN, {}))[1:] == ["g.LUNCH.....MOON.RINGS", "y.2PM.....LIBRARY.CLUB", "y.4PM............CHESS", *both]
+
+
+@pytest.mark.parametrize("title, own", [("Robo’s party", "ROBO'S PARTY"), ("Robo - swim", "SWIM"), ("Robot club", "ROBOT CLUB"), ("Robo", "ROBO"), ("Robo & Pickle", "ROBO & PICKLE")])
+def test_the_own_name_is_left_out_only_if_the_rest_says_all(title: str, own: str) -> None:
+    assert said(two(OPEN, events=(at(16, title),)).offer(NOW, {}))[-1] == f"y.4PM{own.replace(' ', '.').rjust(17, '.')}"
+
+
+@pytest.mark.parametrize("dish, rows", [
+    ("Ribbons with Starballs", ["g.LUNCH........RIBBONS"]), ("Extra Crunchy Moon Pie", []), ("Star Puffs or Rocket Puffs", ["g.LUNCH.....STAR.PUFFS"])])
+def test_a_lunch_of_two_lines_is_made_shorter_before_it_goes(dish: str, rows: list[str]) -> None:
+    events = tuple(at(hour, f"Club {hour}") for hour in range(12, 16))
+    assert [row for row in said(two(OPEN, events=events, hill=menu(dish)).offer(NOW, {})) if row[0] == "g"] == rows
+    assert len([row for row in said(two(OPEN, events=events[:3], hill=menu(dish)).offer(NOW, {})) if row[0] == "g"]) == 2
+
+
 # In the evening
 
 
@@ -104,11 +132,18 @@ def test_in_the_evening_both_have_their_time_and_their_lunch() -> None:
 @pytest.mark.parametrize("events, note, rows", [
     (2, "", ["g.ROBO......STAR.PUFFS", "g.NOODLE....MOON.RINGS", "y.3PM............PIANO", "b.........LIBRARY.BOOK"]),
     (2, "Early Release", ["g.ROBO......STAR.PUFFS", "g.NOODLE....MOON.RINGS", "b.........LIBRARY.BOOK", "y.3PM............PIANO"]),
+    (4, "Early Release", ["b.............SWIM.BAG", "b.........LIBRARY.BOOK", "b...............PAINTS", "y.3PM............PIANO"]),
     (3, "Early Release", ["g.ROBO......STAR.PUFFS", "b.............SWIM.BAG", "b.........LIBRARY.BOOK", "y.3PM............PIANO"])])
 def test_with_less_room_the_lunch_has_the_name_and_then_the_first_child_goes_first(events: int, note: str, rows: list[str]) -> None:
-    whole = (all_day("Library book", 1), PIANO, all_day("Swim bag", 1))
+    whole = (all_day("Library book", 1), PIANO, all_day("Swim bag", 1), all_day("Paints", 1))
     card = said(two(OPEN, SchoolDay(True, note), events=whole[:events], hill=menu("Star Puffs", day=TOMORROW), lake=menu("Moon Rings", day=TOMORROW)).offer(EVENING, {}))
     assert sorted(card[1 + bool(note) :]) == sorted(rows)
+
+
+def test_if_there_is_room_for_one_of_them_it_is_the_first() -> None:
+    clubs = tuple(all_day(f"Club {number}", 1) for number in range(4))
+    assert said(two(OPEN, OPEN, events=clubs).offer(EVENING, {}))[1] == "v.ROBO......LEAVE.7:30"
+    assert "ROBO" not in "".join(said(two(OPEN, OPEN, events=(*clubs, PIANO)).offer(EVENING, {})))
 
 
 def test_rather_the_times_of_both_than_the_lunch_of_one() -> None:

@@ -208,8 +208,7 @@ class School:
             ends = {one.early for one in go}
             end = ends.pop() if len(ends) == 1 else None
             note = f"OUT EARLY AT {_short(end)}" if end else "EARLY RELEASE"
-        lunches = [lines for one in go for lines in self._lunches(day, one, by_name=not today)]
-        events = self._events(day, now)
+        lunches, events = self._lunches(day, go, by_name=not today), self._events(day, now, go)
         if not is_open and not lunches and not (told and events):
             return None
         first = go[0]
@@ -217,11 +216,15 @@ class School:
         head = [self._whose(first, leaves) if today and first.name else _ends(f"{day:%A}", _when(first, leaves)).upper() if today else f"Tomorrow is {day:%A}".upper()]
         head += _flag(note) if note else []
         wear = [_lines("o", "Wear", self._wear(now))] if today and self._wear(now) else []
-        ways = [lunches[:end] for end in range(len(lunches), -1, -1)]
+        more, own = [*wear, *events], [*wear, *self._events(day, now, go, others=not today)]
+        kinds = [lunches, self._lunches(day, go, by_name=not today, brief=True)] if first.name else [lunches]
+        ways = [[*kind[:end], *more] for end in range(len(lunches), 0, -1) for kind in kinds]
+        ways += [[*kind, *own] for kind in kinds] if len(own) < len(more) else []  # rather the own lunch than what another one has today
         if not today and leaves and all(one.name for one in go):  # both with their times, if there is room
             whens = [[self._whose(one, True)] for one in go]
-            ways = [[line for one, when in zip(go, whens, strict=True) for line in (when, *self._lunches(day, one))], ways[0], whens, *ways[1:]]
-        rows = _fitting(ways, [*wear, *events], ROWS - len(head))
+            full = [[line for one, when in zip(go, whens, strict=True) for line in (when, *self._lunches(day, [one], brief=short))] for short in (False, True)]
+            ways = [*([*way, *more] for way in full), *ways[:2], [*whens, *more], *ways[2:], [whens[0], *more]]
+        rows = _fitting([*ways, more], ROWS - len(head))
         if not rows and not (today and leaves) and not note:
             return None
         rows = rows or ["", "HAVE A GOOD DAY!" if today else ""]
@@ -235,11 +238,11 @@ class School:
         """A line that a child finds by its colour and the own name."""
         return _ends(f"{self._colour(one)} {_words(one.name)}", _when(one, leaves).upper())
 
-    def _lunches(self, day: date, one: Departure, by_name: bool = False) -> list[list[str]]:
+    def _lunches(self, day: date, some: Sequence[Departure], by_name: bool = False, brief: bool = False) -> list[list[str]]:
+        """What the kitchens of these cook. *brief* is in one line each, if there is a dish that fits there."""
         # Without the calendar of the school the kitchen is still right about its lunch, if nobody has doubts.
-        if not (self._open(day, one) or (self.house.school.get(day) is None and not self._doubt(day, one))):
-            return []
-        found = [self._food(one.name if by_name and one.name else word, school, day, one.building) for word, school in one.lunch.items()]
+        cook = [one for one in some if self._open(day, one) or (self.house.school.get(day) is None and not self._doubt(day, one))]
+        found = [self._food(one.name if by_name and one.name else word, school, day, one.building, brief) for one in cook for word, school in one.lunch.items()]
         return [lines for lines in found if lines]
 
     def _closed(self, told: SchoolDay, day: date, now: datetime) -> Cells:
@@ -262,9 +265,10 @@ class School:
         except Unread:  # what somebody said is true all the same
             return None
 
-    def _food(self, word: str, school: str, day: date, building: Collection[str]) -> list[str]:
+    def _food(self, word: str, school: str, day: date, building: Collection[str], brief: bool) -> list[str]:
         menu = self.house.menus.get(school, {}).get(day)
-        lines = dish(menu.choices, COLUMNS - len(word) - 3, COLUMNS - 2, building) if menu else []
+        rooms = [0, COLUMNS - 2] if brief else [COLUMNS - 2]
+        lines = next((lines for room in rooms if menu and (lines := dish(menu.choices, COLUMNS - len(word) - 3, room, building))), [])
         return _rows("g", f" {word} ", lines) if lines else []
 
     def _wear(self, now: datetime) -> str:
@@ -276,12 +280,17 @@ class School:
             what = weather.today  # it fell in the night, and it still lies there
         return _WEAR.get(what.upper(), "Hat, gloves" if weather.now is not None and weather.now <= _COLD else "")
 
-    def _events(self, day: date, now: datetime) -> list[list[str]]:
-        """What belongs to the whole day first, because it may have to be packed."""
+    def _events(self, day: date, now: datetime, some: Sequence[Departure], others: bool = True) -> list[list[str]]:
+        """What belongs to the whole day first, because it may have to be packed. If the card is that of one child, what is for it needs no name,
+        and what is for *others* only may be left out."""
         zone, midnight = now.tzinfo, datetime.combine(day, time(), now.tzinfo)
         events = [event for event in self.house.calendars.get(self.calendar, ())
                   if (event.start <= midnight < event.end if event.all_day else event.start.astimezone(zone).date() == day)]  # fmt: skip
         events.sort(key=lambda event: (not event.all_day, event.start))
+        if len(some) == 1 and some[0].name:
+            rest = [one for one in self.departures if one not in some]
+            events = [event for event in events if others or not _named(event.title, rest) or _named(event.title, some)]
+            events = [event if _named(event.title, rest) else replace(event, title=_own(event.title, some[0])) for event in events]
         told = dict.fromkeys(("" if event.all_day else clock_time(event.start.astimezone(zone), short=True), event.title) for event in events)
         return [_lines("y" if when else "b", when, title) for when, title in told]
 
@@ -307,6 +316,11 @@ def _named(title: str, some: Sequence[Departure]) -> bool:
     return _says("|".join(rf"\b{re.escape(name)}\b" for one in some for name in _names(one)) or r"(?!)", title)
 
 
+def _own(title: str, one: Departure) -> str:
+    """ "Robo swimming" is "swimming" on the card of Robo. "Robo and Pickle" and "Robo's birthday" stay."""
+    return re.sub(rf"^{re.escape(_words(one.name))}[ :-]+(?!AND\b)(?=\w)", "", _words(title))
+
+
 def _alone(text: str, one: Departure | None = None) -> bool:
     """Whether this says for certain that there is no school on its day. The names in it say nothing about that."""
     text = _words(text)
@@ -323,13 +337,12 @@ def _says(what: str, *texts: str) -> bool:
     return any(re.search(what, _words(text)) for text in texts)
 
 
-def _fitting(ways: list[list[list[str]]], more: list[list[str]], room: int) -> list[str]:
-    """The first of the *ways* that fits with all of *more*. The last one is without a lunch. If that is too much too, then as many as fit
-    and how many more there are."""
-    for things in [[*way, *more] for way in ways]:
+def _fitting(ways: list[list[list[str]]], room: int) -> list[str]:
+    """The first of the *ways* that fits. If even the last one is too much, then as many of it as fit and how many more there are."""
+    for things in ways:
         if sum(map(len, things)) <= room:
             return [line for lines in things for line in lines]
-    rows = list[str]()
+    rows, more = list[str](), ways[-1]
     for number, lines in enumerate(more):
         if len(rows) + len(lines) > room - 1:  # the last line says how many more there are
             return [*rows, f"+{len(more) - number} MORE"]

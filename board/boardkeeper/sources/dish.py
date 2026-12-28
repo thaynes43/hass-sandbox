@@ -27,14 +27,15 @@ _NO_DISH = re.compile(r"\b(?:CHOICE|SCHOOL|ELEMENTARY|MIDDLE|HIGH)\b|\d")
 
 
 def dish(choices: Sequence[str], first: int, second: int, building: Collection[str] = ()) -> list[str]:
-    """One line or two, of so many letters. None if nobody can tell what it is. *building* is how the menu writes ours."""
+    """One line or two, of so many letters. None if nobody can tell what it is. *building* is how the menu writes ours. If there is no *second*
+    line only what is a dish of its own counts, and not "extra long"."""
     words = _main(of_building(choices, building))
     # "Ribbons with Stars or Comets": all of it, then without what is after "or", then without what is after "with".
     ends = {len(words), *(words.index(small) for small in _BESIDE if small in words)}
     if "OR" in words and words.index("OR") > 1:  # of "Star or Comet Puffs" nobody can cut anything off
         ends.add(words.index("OR"))
     shortest = words[: min(ends)]
-    if not {"OR", "AND", "&"} & {*shortest}:
+    if second and not {"OR", "AND", "&"} & {*shortest}:
         ends |= {*range(2, len(shortest))}  # rather "Baked Moon Pie" than nothing
     return next((lines for end in sorted(ends, reverse=True) if (lines := _lines(_bare(words[:end]), first, second))), [])
 
