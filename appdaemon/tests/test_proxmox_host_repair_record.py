@@ -20,6 +20,8 @@ def test_it_reads_what_it_wrote():
     for record in (
         RepairRecord(),
         RepairRecord().begin(NOW),
+        RepairRecord().begin(NOW).cut(NOW + 2),
+        RepairRecord().begin(NOW).release(),
         RepairRecord().begin(NOW).powered(NOW + 60),
         RepairRecord().begin(NOW).powered(NOW + 60).failed(NOW + 960),
         RepairRecord().begin(NOW).powered(NOW + 60).over(),
@@ -30,8 +32,10 @@ def test_it_reads_what_it_wrote():
 
 
 def test_the_phases_of_one_power_cycle():
-    started = RepairRecord().begin(NOW)
-    assert (started.phase, started.at, started.attempts) == ("cut", NOW, (NOW,))
+    armed = RepairRecord().begin(NOW)
+    assert (armed.phase, armed.at, armed.attempts) == ("armed", NOW, (NOW,))
+    started = armed.cut(NOW + 2)
+    assert (started.phase, started.at, started.attempts) == ("cut", NOW + 2, (NOW,))
     on = started.powered(NOW + 60)
     assert (on.phase, on.at, on.attempts) == ("wait", NOW + 60, (NOW,))
     unseen = started.powered(NOW + 60, seen=False)
@@ -40,6 +44,12 @@ def test_the_phases_of_one_power_cycle():
     assert (failed.phase, failed.attempts) == ("failed", (NOW,))
     assert failed.over().phase == ""
     assert failed.over().attempts == (NOW,), "the end of the outage does not forget the attempt"
+
+
+def test_an_attempt_that_switched_nothing_is_released():
+    before = RepairRecord(attempts=(NOW - 30_000,), cancelled=NOW - 600)
+    assert before.begin(NOW).release() == before
+    assert RepairRecord().begin(NOW).release() == RepairRecord()
 
 
 def test_attempts_older_than_a_day_go_when_a_new_one_comes():
@@ -73,6 +83,7 @@ def test_it_always_fits_into_the_helper():
         '{"v":1,"a":[-5],"p":"","t":0,"c":0}',
         '{"v":1,"a":[],"p":"asleep","t":0,"c":0}',
         '{"v":1,"a":[],"p":"cut","t":0,"c":0}',  # a cycle without a time
+        '{"v":1,"a":[],"p":"armed","t":0,"c":0}',
         '{"v":1,"a":[],"p":"","t":null,"c":0}',
         '{"v":1,"a":[],"p":"","t":0}',
     ],

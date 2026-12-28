@@ -58,6 +58,30 @@ class HAProvisioner:
             logger.info("Script %s created successfully", entity_id)
             return True
 
+    async def ensure_automation(self, automation_id: str, config: dict[str, Any]) -> bool:
+        """Ensure the automation with the unique id ``automation_id`` exists, creating it if missing.
+
+        It is looked up by that id in the automation editor
+        (``GET /api/config/automation/config/{id}``, 404 when missing), because Home Assistant names
+        the entity after the alias. Like ``ensure_script`` it never changes one that exists.
+
+        Returns True if the automation was created, False if it already existed.
+        """
+        path = f"/api/config/automation/config/{automation_id}"
+        async with HaRestClient(self._url, self._token) as client:
+            try:
+                await client.get(path)
+                logger.debug("Automation %s already exists — skipping", automation_id)
+                return False
+            except aiohttp.ClientResponseError as exc:
+                if exc.status != 404:
+                    raise
+
+            logger.info("Creating automation %s", automation_id)
+            await client.post(path, json=config)
+            logger.info("Automation %s created successfully", automation_id)
+            return True
+
     async def ensure_helper(
         self,
         helper_type: str,

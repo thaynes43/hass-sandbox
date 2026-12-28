@@ -9,12 +9,14 @@ The repair takes the power from a real server that holds copies of our data. So:
 * Wrong, old or missing data never cuts the power (``rules.py`` decides, ``_why_not`` applies it).
   Everything is read again right before the cut, from Prometheus and from Home Assistant themselves
   and not from AppDaemon's copy.
-* The outlet must never stay off. Before the power goes, two things are in place: a note in Home
+* The outlet must never stay off. Before the power goes, three things are in place: a note in Home
   Assistant that a cycle is running (``repair_record.py``), so that a restarted AppDaemon switches the
-  outlet on first of all, and a script in Home Assistant that switches it on after five minutes even
-  if AppDaemon never comes back. After the cut this app tries until the outlet reports on. An "on"
+  outlet on first of all, a script in Home Assistant that switches it on after five minutes even
+  if AppDaemon never comes back, and an automation that starts that script again when a restart of
+  Home Assistant has ended it. After the cut this app tries until the outlet reports on. An "on"
   from before the cut proves nothing: then it goes on, and the script stays.
-* One attempt per outage.
+* One attempt per outage. The note says "armed" until the moment before the "off" goes out, so a
+  run that is stopped before that is known to have switched nothing, and its attempt does not count.
 
 It uses no file at all, so it works while the shared storage hangs. Everything runs on the event loop
 and only ever awaits. The README describes the rules for people.
@@ -42,6 +44,7 @@ if _appdaemon_root not in sys.path:
 import hassapi as hass
 
 from health_checks.checker_apps.proxmox_host_checker.repair_record import (
+    ARMED,
     CUT,
     FAILED,
     MAX_LENGTH,
@@ -100,6 +103,15 @@ HA_LIMIT_S = 30
 SECOND_WAY_LIMIT_S = 8
 
 UNSEEN_NOTE = "Home Assistant never saw the outlet change, so it may be off: check it"
+
+#: An outlet that is off may be a person's, and then it stays off. It may also be ours: after a crash
+#: Home Assistant comes back with the helpers as it saved them, every 15 minutes, so the record of a
+#: power cycle can be lost. Nothing else that is safe to use knows (README, "What is left").
+OUTLET_OFF = "the outlet is off, switched off by hand or left off by an interrupted power cycle: check it"
+
+#: Home Assistant that starts again within this time after the record began to say that the outlet
+#: may be off because of us switches it on by itself. Later than that a person may be at work.
+RESTART_NET_S = 30 * 60
 
 
 @dataclass
@@ -232,6 +244,7 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
         self._connect()
         # Before anything else: did the last run leave the outlet off?
         await self._keep_record()
+        await self._settle_an_armed_cycle()
         self._finish_an_open_cycle()
 
         await self._provision_auto_repair()
@@ -282,6 +295,11 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
     def _safety_entity(self) -> str:
         return f"script.{self._checker_id}_health_power_back_on"
 
+    @property
+    def _restart_net_entity(self) -> str:
+        """Home Assistant names an automation after its alias: ``_restart_net`` keeps the two alike."""
+        return f"automation.{self._checker_id}_health_power_back_on_after_restart"
+
     async def _provision_auto_repair(self) -> None:
         """Once per start, like the other checkers: a deleted switch must not come back by itself."""
         if self._ha is None:
@@ -306,6 +324,12 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
             if self._switch:
                 await asyncio.wait_for(
                     self._provisioner.ensure_script(self._safety_entity.removeprefix("script."), self._safety_script()),
+                    HA_LIMIT_S,
+                )
+                await asyncio.wait_for(
+                    self._provisioner.ensure_automation(
+                        self._restart_net_entity.removeprefix("automation."), self._restart_net()
+                    ),
                     HA_LIMIT_S,
                 )
             self._provisioned = True
@@ -346,6 +370,43 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
                         ],
                     }
                 },
+            ],
+        }
+
+    def _restart_net(self) -> Dict[str, Any]:
+        """A restart of Home Assistant ends a running script. This starts the script again.
+
+        Only while the record says that the power may be off because of us (``armed``, ``cut``,
+        ``unseen``), and only if it has said so for less than ``RESTART_NET_S``: an outlet that is off
+        after that may be a person's. Home Assistant may start it before its helpers are
+        back, so it waits for the record. A record that is not one switches nothing.
+        """
+        record = self._record_entity
+        phases = [ARMED, CUT, UNSEEN]
+        return {
+            "alias": f"{self._checker_id} health power back on after restart",
+            "description": (
+                f"Safety net of the health check for {self._node}. When Home Assistant starts while a power "
+                f"cycle may have left {self._switch} off, it starts {self._safety_entity} again. "
+                "Do not change or disable it."
+            ),
+            "mode": "single",
+            "triggers": [{"trigger": "homeassistant", "event": "start"}],
+            "actions": [
+                {
+                    "wait_template": f"{{{{ states('{record}') not in ['unknown', 'unavailable'] }}}}",
+                    "timeout": {"minutes": 10},
+                    "continue_on_timeout": False,
+                },
+                {
+                    "condition": "template",
+                    "value_template": (
+                        f"{{% set text = states('{record}') %}}"
+                        "{% set kept = text | from_json if text.startswith('{') else {} %}"
+                        f"{{{{ kept.get('p') in {phases} and as_timestamp(now()) - kept.get('t', 0) < {RESTART_NET_S} }}}}"
+                    ),
+                },
+                {"action": "script.turn_on", "target": {"entity_id": self._safety_entity}},
             ],
         }
 
@@ -399,6 +460,8 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
         if self._record is not None:
             if text != self._record.encode():
                 self.log(f"{self._record_entity} is not what was written: writing it again", level="WARNING")
+                # An old record after a crash may have started the script again (``_restart_net``).
+                self._safety_may_run = True
                 await self._write_record()
             return
         self._record = RepairRecord.decode(text)
@@ -456,7 +519,7 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
                 self.log(f"Unknown repair action {action!r}", level="WARNING")
 
     async def _repair_pressed(self) -> None:
-        if self._cutting or (self._record and self._record.phase in (CUT, UNSEEN, WAIT)):
+        if self._cutting or (self._record and self._record.phase in (ARMED, CUT, UNSEEN, WAIT)):
             self.log("Repair requested, but one is running already", level="WARNING")
             return
         self.log("Repair requested by a person", level="INFO")
@@ -490,6 +553,7 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
             try:
                 if not self._cutting:
                     await self._keep_record()
+                    await self._settle_an_armed_cycle()
                 if self._cutting or self._finish_an_open_cycle():
                     host, _ = await self._look_at_the_host()
                 else:
@@ -526,10 +590,16 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
 
         outlet, changed = await self._read(self._switch)
         if outlet == "off":
-            view.holds.append("the outlet was switched off by hand")
+            view.holds.append(OUTLET_OFF)
         elif outlet != "on":
             view.holds.append("the outlet cannot be read in Home Assistant")
         view.not_before = max(view.not_before, changed)
+
+        net, _ = await self._read(self._restart_net_entity)
+        if net != "on":
+            view.holds.append("the safety automation in Home Assistant is missing or off")
+            if not net:
+                self._provisioned = False  # a deleted one is made again
 
         view.holds += other_nodes_hold(nodes, self._node, self._other_nodes, self._now())
         try:
@@ -719,7 +789,8 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
             self._cutting = False
 
     async def _prepare(self, before: RepairRecord, by_hand: bool) -> str:
-        """Write it down, start the safety script, look at everything once more. A reason ends it."""
+        """Write it down, start the safety script, look at everything once more, and write down that the
+        "off" goes out now. A reason ends it."""
         self._record = before.begin(self._now())
         if not await self._write_record():
             return "the record of it cannot be written to Home Assistant"
@@ -730,7 +801,36 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
             return reason
         if not by_hand and self._due(view, before) > self._now():
             return "something has changed, the waiting time begins again"
+        if self._stopping:
+            return "AppDaemon is stopping"
+        # Until this is written a run that is stopped has switched nothing, and the next one knows it.
+        self._record = self._record.cut(self._now())
+        if not await self._write_record():
+            return "the record of it cannot be written to Home Assistant"
         return ""
+
+    async def _settle_an_armed_cycle(self) -> None:
+        """The last run wrote its attempt down and was stopped before its "off".
+
+        The "off" goes out only after the record says "cut", so it never went out. An outlet that reads
+        on has had its power all along: the attempt was none, and the outage starts over by the normal
+        rules. Anything else is not sure, perhaps a record that Home Assistant brought back old: then
+        the outlet is switched on, and the attempt counts.
+        """
+        if self._cutting or self._outlet is None or not self._record or self._record.phase != ARMED:
+            return
+        outlet, _ = await self._read(self._switch)
+        if outlet == "on":
+            self.log("The last run was stopped before it switched anything: its attempt does not count", level="WARNING")
+            self._record = self._record.release()
+        else:
+            self.log(
+                f"The last run was stopped before its off, and {self._switch} reads {outlet or 'nothing'}. "
+                "Not sure: turning it on",
+                level="WARNING",
+            )
+            self._record = self._record.cut(self._now())
+        await self._write_record()
 
     def _finish_an_open_cycle(self) -> bool:
         """The record says that the outlet may be off, and nobody is at it: AppDaemon was restarted."""

@@ -3,9 +3,11 @@
 It is one line of JSON in an ``input_text`` helper of Home Assistant, at most 255 characters:
 
 ``a``  when the last automatic and manual power cycles began (unix seconds, oldest first)
-``p``  where the current outage stands: ``""`` nothing tried yet, ``"cut"`` the outlet may be off,
-       ``"unseen"`` it was switched on, but Home Assistant only shows an "on" from before the cut,
-       ``"wait"`` it is on again and the server has time to start, ``"failed"`` it did not
+``p``  where the current outage stands: ``""`` nothing tried yet, ``"armed"`` an attempt is written
+       down and nothing is switched yet, ``"cut"`` the outlet may be off (the "off" is sent only after
+       this is written), ``"unseen"`` it was switched on, but Home Assistant only shows an "on" from
+       before the cut, ``"wait"`` it is on again and the server has time to start, ``"failed"`` it
+       did not
 ``t``  since when that is so
 ``c``  when a person last cancelled a planned repair
 
@@ -26,8 +28,8 @@ MAX_LENGTH = 255
 _KEEP_S = 24 * 3600
 _KEEP = 10
 
-CUT, UNSEEN, WAIT, FAILED = "cut", "unseen", "wait", "failed"
-_PHASES = ("", CUT, UNSEEN, WAIT, FAILED)
+ARMED, CUT, UNSEEN, WAIT, FAILED = "armed", "cut", "unseen", "wait", "failed"
+_PHASES = ("", ARMED, CUT, UNSEEN, WAIT, FAILED)
 
 
 @dataclass(frozen=True)
@@ -38,9 +40,18 @@ class RepairRecord:
     cancelled: int = 0
 
     def begin(self, now: float) -> "RepairRecord":
-        """The power is about to be cut. Written down before it is."""
+        """A power cycle begins, and it counts. Written down before anything is switched."""
         kept = [at for at in self.attempts if now - at < _KEEP_S]
-        return replace(self, attempts=tuple([*kept, int(now)][-_KEEP:]), phase=CUT, at=int(now))
+        return replace(self, attempts=tuple([*kept, int(now)][-_KEEP:]), phase=ARMED, at=int(now))
+
+    def cut(self, now: float) -> "RepairRecord":
+        """The "off" goes out right after this is written. From here on the outlet may be off."""
+        return replace(self, phase=CUT, at=int(now))
+
+    def release(self) -> "RepairRecord":
+        """The attempt that ``begin`` wrote down never sent its "off": it was none."""
+        attempts = self.attempts[:-1] if self.attempts and self.attempts[-1] == self.at else self.attempts
+        return replace(self, attempts=attempts, phase="", at=0)
 
     def powered(self, now: float, seen: bool = True) -> "RepairRecord":
         return replace(self, phase=WAIT if seen else UNSEEN, at=int(now))
