@@ -200,19 +200,26 @@ test('a view keeps what a mounted page needs of its templates and nodes', () => 
     const { code } = compile(reads, { filename: 'Old.svelte', generate: 'client' }).js
     assert.throws(() => mountOnly(code), /Pass a snippet instead/, reads)
   }
-  // Every view, with nothing but these three gone.
+  // A button needs its type only in a form. The words of a text and the other fields keep theirs.
+  assert.equal(mountOnly('$.from_html(`<button class="a > b" type="button" aria-label="x">type="button" </button><input type="button"/><button type="button" disabled> </button>`)'),
+    '$.from_html(`<button class="a > b" aria-label="x">type="button" </button><input type="button"/><button disabled> `)')
+  assert.throws(() => mountOnly('$.from_html(`<div><form><button type="button">`)'), /in a form/)
+  // Every view, with nothing but these four gone.
   const root = join(import.meta.dirname, '..', 'src')
   let ends = 0
   let lists = 0
+  let types = 0
   for (const file of readdirSync(root, { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.svelte'))) {
     const { code } = compile(readFileSync(join(root, file), 'utf8'), { filename: file, generate: 'client' }).js
     const plain = (text: string) => text.replace(/(?:<\/[\w-]+>)+`(?=[,)])/g, () => { ends += 1; return '`' })
       .replaceAll('$.only_child(', '$.child(').replace(/(\$\.(?:child|first_child|sibling)\((?:[^()]|\([^()]*\))*), true\)/g, '$1)')
       .replace(/,\s*\$\$slots: \{[^{}]*\}/g, () => { lists += 1; return '' })
+      .replace(/(<button\b[^<>]*?) type="button"/g, (_, before) => { types += 1; return before })
     assert.equal(plain(mountOnly(code)), plain(code), file)
   }
   assert.ok(ends > 300)
   assert.ok(lists > 0)
+  assert.ok(types > 100)
 })
 
 test('one list names every event that a view hears at the root', () => {

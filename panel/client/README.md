@@ -1009,7 +1009,9 @@ rendered: the branches for hydration, and about 700 calls in the views that do
 nothing without it (`whileHydrating` in `vite.config.ts`). It reads those
 functions in the installed Svelte and stops if one of them may do more. It also
 leaves out the list of slots that the compiler writes beside snippets (`mountOnly`),
-and stops if a view uses `<slot>` or `$$slots`.
+and stops if a view uses `<slot>` or `$$slots`. A button's `type="button"` goes in the
+same step and stays in the sources: only a `<form>` needs it, and the build stops when a
+view has one.
 
 In each built file the templates of its views stand together (`templatesTogether`),
 because markup compresses best beside markup. The events that the views hear at the
@@ -1073,7 +1075,8 @@ to the package. Check both limits.
 panel, because it uses no async components, `{#await}`, forks, `pending`
 snippets, `settled`, `getAbortSignal`, `$state.eager`, `$inspect`, transitions,
 `animate:` or custom renderers. The build writes them in, and the bundler drops
-the code behind them: about 2,000 gzip bytes of Home and of the package.
+the code behind them: about 2,200 gzip bytes of Home and of the package.
+The page is mounted once and stays, so what only `unmount` needs goes as well.
 Rules of Svelte that the panel does run are left as they are.
 
 - To use one of these features, take what belongs to it off the lists. Until

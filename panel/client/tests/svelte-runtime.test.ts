@@ -6,7 +6,7 @@ import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { parse, VERSION } from 'svelte/compiler'
 import ts from 'typescript'
 import { build } from 'vite'
-import { DOORS, FACTS, FIXED, proofCode, REVIEWED, svelteRuntime, trimmed, UNCALLED, uncalled } from '../svelte-runtime.ts'
+import { DOORS, FACTS, FIXED, FOR_UNMOUNT, proofCode, REVIEWED, svelteRuntime, trimmed, UNCALLED, uncalled } from '../svelte-runtime.ts'
 
 const root = join(import.meta.dirname, '..')
 const source = (file: string) => readFileSync(join(root, 'node_modules/svelte/src/internal', file), 'utf8')
@@ -52,6 +52,17 @@ test('a method that is left out may not be reached in any way', () => {
   for (const file of Object.keys(UNCALLED)) assert.doesNotMatch(source(file), /\b(?:this|batch|boundary|current_batch)\[/)
 })
 
+test('the way to unmount goes, and what mounts the page stays', () => {
+  const files = [...new Set(FOR_UNMOUNT.map(([file]) => file))]
+  const [render, effects] = files.map((file) => trimmed(file, source(file)))
+  assert.equal(files.length, 2)
+  assert.doesNotMatch(render, /stop_listening\?\.|mounted_components\.set/)
+  assert.match(render, /var stop_listening = renderer\s+\? null\s+: listen_to_delegated_events\(.*\);\s+\}\);\s+return component;\n\}/)
+  assert.match(effects, /export function component_root\(fn\) \{\n\tBatch\.ensure\(\);\n\tcreate_effect\(ROOT_EFFECT \| EFFECT_PRESERVED, fn\);\n\}/)
+  // An effect root of its own can still be ended.
+  assert.match(effects, /export function effect_root\(fn\) \{[^}]*return \(\) => \{\s+destroy_effect\(effect\);/)
+})
+
 test('a component that starts to use a feature which is left out stops the build', async () => {
   const uses = {
     transition: `<script>import { fade } from 'svelte/transition'; let on = $state(true)</script>{#if on}<p transition:fade onclick={() => on = false}>One</p>{/if}`,
@@ -61,6 +72,7 @@ test('a component that starts to use a feature which is left out stops the build
     get_abort_signal: `<script>import { getAbortSignal } from 'svelte'; let row = $state(0); $effect(() => { fetch('/' + row, { signal: getAbortSignal() }) })</script><button onclick={() => row++}>One</button>`,
     settled: `<script>import { settled } from 'svelte'; let row = $state(0)</script><button onclick={async () => { row++; await settled() }}>{row}</button>`,
     fork: `<script>import { fork } from 'svelte'; let row = $state(0)</script><button onclick={() => fork(() => { row++ })}>{row}</button>`,
+    unmount: `<script>import { unmount } from 'svelte'; let { app } = $props()</script><button onclick={() => unmount(app)}>One</button>`,
   }
   for (const [name, component] of Object.entries(uses)) await assert.rejects(built(component), new RegExp(`needs Svelte's ${name}, which`), name)
   for (const both of ['style="color: red" style:width="1px"', 'style="color: {row}" style:width="1px"', 'style={row} style:--width={row}', '{...row} style:width="1px"']) {

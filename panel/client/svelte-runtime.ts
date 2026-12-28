@@ -24,6 +24,7 @@ const batch = 'client/reactivity/batch.js'
 const boundary = 'client/dom/blocks/boundary.js'
 const each = 'client/dom/blocks/each.js'
 const effects = 'client/reactivity/effects.js'
+const render = 'client/render.js'
 
 /**
  * The functions that switch on a feature left out here, by the file that declares them. The build
@@ -37,6 +38,7 @@ export const DOORS: Record<string, string[]> = {
   [batch]: ['eager', 'fork'],
   [effects]: ['async_effect', 'eager_effect'],
   'client/runtime.js': ['get_abort_signal', 'settled'],
+  [render]: ['unmount'],
 }
 
 /** Variables that keep their first value: whatever writes another one stands behind a door. */
@@ -49,6 +51,9 @@ export const FIXED: [file: string, name: string, value: string][] = [
 
 /** Expressions that always give the same. Every place with the text counts. */
 export const FACTS: [file: string, code: string | RegExp, value: string][] = [
+  // Only `fork` sets it.
+  [batch, /(?<![\w$.])(?:this|batch|later)\.is_fork(?! =)/g, 'false'],
+  ['client/runtime.js', /(?<![\w$.])(?:batch|other|target)\.is_fork/g, 'false'],
   // Without async mode this method answers on its first line.
   [batch, 'this.#is_deferred()', 'false'],
   // Only async work is counted and waited for, and only an abort signal asks batches to merge.
@@ -78,7 +83,14 @@ export const UNCALLED: Record<string, string[]> = {
   [boundary]: ['is_ready', 'reveal', 'queue_effects', 'update_effect_pending', 'defer_effect'],
 }
 
-const files = new Set([...FACTS, ...FIXED].map(([file]) => file).concat(Object.keys(UNCALLED), Object.keys(DOORS)))
+/** What stands ready for `unmount` alone. The page is mounted once and stays, so nothing ever asks for it. */
+export const FOR_UNMOUNT: [file: string, code: RegExp][] = [
+  [render, /\n\tmounted_components\.set\(component, unmount\);/],
+  [render, /\n\t\treturn \(\) => \{\n\t\t\tstop_listening\?\.\(\);\n.*?\n\t\t\};(?=\n\t\}\);\n)/s],
+  [effects, /(?<=\nexport function component_root\(fn\) \{\n\tBatch\.ensure\(\);\n\t)const effect = (create_effect\([^\n]*)\n\n\treturn .*?\n\t\};(?=\n\}\n)/s],
+]
+
+const files = new Set([...FACTS, ...FIXED, ...FOR_UNMOUNT].map(([file]) => file).concat(Object.keys(UNCALLED), Object.keys(DOORS)))
 const doorMark = '__PANEL_SVELTE_DOOR__'
 /** Any way to reach such a method by its name: `.x`, `?.x` or `['x']`. */
 export const uncalled = new RegExp(`(?:\\.|\\[["'\`])(${Object.values(UNCALLED).flat().join('|')})(?![\\w$])`)
@@ -113,6 +125,9 @@ export function trimmed(file: string, code: string, proof = false): string {
   }
   for (const method of proof ? [] : UNCALLED[file] ?? []) {
     edit(new RegExp(`\\n\\t${method}\\([^\\n]*\\{\\n.*?\\n\\t\\}(?=\\n)`, 's'), () => '')
+  }
+  for (const [where, text] of proof ? [] : FOR_UNMOUNT) {
+    if (where === file) edit(text, (found) => /create_effect\([^\n]*/.exec(found)?.[0] ?? '')
   }
   for (const name of DOORS[file] ?? []) {
     edit(new RegExp(`(?<=\\nexport (?:async )?function ${name}\\([^\\n]*\\) \\{)\\n.*?(?=\\n\\}\\n)`, 's'), (body) => ` ${doorMark}(${JSON.stringify(name)});${proof ? body : ''}`)

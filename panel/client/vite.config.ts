@@ -129,6 +129,8 @@ export function callsToLeaveOut(read = (file: string) => readFileSync(join(root,
  * which Svelte asks for only when it hydrates, the end tags that a template ends with, which the
  * HTML parser adds by itself, and the list of a component's slots. The panel passes snippets, and
  * only `<slot>` and `$$slots` read that list, so the build stops when a view uses one of them.
+ * A button's `type="button"` goes too: it only keeps a button from sending the form around it, and
+ * the build stops when a view has a form.
  */
 export function mountOnly(code: string): string {
   const cuts: { from: number; to: number; text: string }[] = []
@@ -152,8 +154,13 @@ export function mountOnly(code: string): string {
       if (name.text === 'only_child') cuts.push({ from: name.end - name.text.length, to: name.end, text: 'child' })
     }
     if (name.text === 'from_html' && first && ts.isNoSubstitutionTemplateLiteral(first)) {
-      const [closing] = /(?:<\/[\w-]+>)*`$/.exec(code.slice(0, first.end)) ?? ['`']
+      const html = first.getText()
+      if (html.includes('<form')) throw new Error('The build leaves out type="button", which a button in a form needs')
+      const [closing] = /(?:<\/[\w-]+>)*`$/.exec(html)!
       cuts.push({ from: first.end - closing.length, to: first.end, text: '`' })
+      for (const { 0: { length }, index } of html.matchAll(/(?<=<button(?: [\w-]+(?:="[^"]*")?)*) type="button"(?=[ >])/g)) {
+        cuts.push({ from: first.getStart() + index, to: first.getStart() + index + length, text: '' })
+      }
     }
   }
   visit(ts.createSourceFile('component.js', code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS))
@@ -468,7 +475,10 @@ export function viewNeeds(): Plugin {
       const imported = (node: ts.Node): ts.Node | undefined => ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
         ? node.arguments[0] : ts.forEachChild(node, imported)
       for (const file of files) {
-        if (file.map || !file.code.includes('__VITE_PRELOAD__')) continue
+        if (file.map) continue
+        // Vite leaves a comment where such a script was asked for.
+        file.code = file.code.replace(/\/\* empty css +\*\//g, '')
+        if (!file.code.includes('__VITE_PRELOAD__')) continue
         const folder = posix.dirname(file.fileName), lists: { from: number; to: number; text: string }[] = []
         let known = true
         const visit = (node: ts.Node): void => {
