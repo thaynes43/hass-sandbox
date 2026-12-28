@@ -1012,6 +1012,12 @@ and stops if a view uses `<slot>` or `$$slots`. A button's `type="button"` goes 
 same step and stays in the sources: only a `<form>` needs it, and the build stops when a
 view has one.
 
+The compiler also writes code for cases that no view here has, and the build shortens it
+(`asCalled`). `onclick={close}` is called with its event alone, because no handler reads
+`this`. A snippet's parameter loses its default where every place that draws the snippet
+passes it. The row in `{#each rows as [key, name]}` is a list already. And a component keeps
+the stores it reads by number instead of by name (`storeKeys`).
+
 In each built file the templates of its views stand together (`templatesTogether`),
 because markup compresses best beside markup. The events that the views hear at the
 root are one list in Svelte's own file (`collectEvents`), not one per view. Both
@@ -1076,7 +1082,8 @@ snippets, `settled`, `getAbortSignal`, `$state.eager`, `$inspect`, transitions,
 `animate:` or custom renderers. The build writes them in, and the bundler drops
 the code behind them: about 2,200 gzip bytes of Home and of the package.
 The page is mounted once and stays, so what only `unmount` needs goes as well,
-and so does what serves `<select multiple>` and `style:…|important`.
+and so does what serves `<select multiple>`, a `<select>` with a `defaultValue`
+and `style:…|important`.
 Rules of Svelte that the panel does run are left as they are.
 
 - To use one of these features, take what belongs to it off the lists. Until

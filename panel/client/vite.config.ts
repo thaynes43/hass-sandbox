@@ -124,6 +124,19 @@ export function callsToLeaveOut(read = (file: string) => readFileSync(join(root,
   })
 }
 
+interface Cut { from: number; to: number; text: string }
+
+/** Writes `text` in place of each part. The places are those of the code as it came. */
+function withCuts(code: string, cuts: Cut[]): string {
+  let next = code.length
+  for (const { from, to, text } of cuts.sort((a, b) => b.from - a.from)) {
+    if (to > next) throw new Error('One change to the compiled code stands inside another')
+    code = code.slice(0, from) + text + code.slice(to)
+    next = from
+  }
+  return code
+}
+
 /**
  * Shortens what the compiler writes for each element of a view: the mark that a node holds text,
  * which Svelte asks for only when it hydrates, the end tags that a template ends with, which the
@@ -133,7 +146,7 @@ export function callsToLeaveOut(read = (file: string) => readFileSync(join(root,
  * the build stops when a view has a form.
  */
 export function mountOnly(code: string): string {
-  const cuts: { from: number; to: number; text: string }[] = []
+  const cuts: Cut[] = []
   function visit(node: ts.Node): void {
     ts.forEachChild(node, visit)
     if (ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) && node.name.text === '$$slots') {
@@ -164,8 +177,72 @@ export function mountOnly(code: string): string {
     }
   }
   visit(ts.createSourceFile('component.js', code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS))
-  for (const { from, to, text } of cuts.sort((a, b) => b.from - a.from)) code = code.slice(0, from) + text + code.slice(to)
-  return code
+  return withCuts(code, cuts)
+}
+
+/**
+ * A component keeps the stores it reads in an object of its own, which the compiler fills by name:
+ * `$.store_get(live, '$live', $$stores)`. Nothing else reads that object, so its keys are numbers here.
+ */
+export function storeKeys(code: string): string {
+  const names: string[] = []
+  return code.replace(/'(\$\w+)'(?=, \$\$stores\))/g, (_, name: string) => {
+    if (!names.includes(name)) names.push(name)
+    return String(names.indexOf(name))
+  })
+}
+
+/**
+ * Shortens three things that the compiler writes for cases which the panel does not have.
+ * - A handler that is not a function written in place, `onclick={close}`, is called with the element
+ *   as `this` and with all arguments. An event has one, and no handler here reads `this`.
+ * - Each parameter of a snippet has a default. It goes where the snippet is only drawn by its name,
+ *   and every one of these places passes that parameter.
+ * - `{#each rows as [key, name]}` first makes a list of a row that is none. Every row here is one
+ *   (`to_array` in svelte-runtime.ts), so the row itself takes the name of that list.
+ */
+export function asCalled(code: string): string {
+  const file = ts.createSourceFile('component.js', code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
+  const cuts: Cut[] = []
+  const snippets: { name: string; parameters: readonly ts.ParameterDeclaration[] }[] = []
+  // How many parameters each place passes that names it. One that hands it on passes none for certain.
+  const passed = new Map<string, number>()
+  function visit(node: ts.Node): void {
+    ts.forEachChild(node, visit)
+    if (ts.isFunctionExpression(node) && node.parameters[0]?.getText() === '...$$args') {
+      const [call] = node.body.statements
+      const handler = call && /^([^]+)\?\.apply\(this, \$\$args\);$/.exec(call.getText())?.[1]
+      if (!handler || node.body.statements.length > 1) throw new Error('Revalidate the handlers of the Panel after upgrading Svelte')
+      cuts.push({ from: node.getStart(), to: node.end, text: `($$event) => ${handler}?.($$event)` })
+    }
+    if (ts.isArrowFunction(node) && ts.isBlock(node.body)) {
+      const [first] = node.body.statements
+      const [, list, row] = /^var (\$\$array\w*) = \$\.derived\(\(\) => \$\.to_array\(\$\.get\((\$\$item)\), \d+\)\);$/.exec(first?.getText() ?? '') ?? []
+      const item = node.parameters.find(({ name }) => name.getText() === row)
+      if (first && list && item) {
+        const reads = (part: ts.Node): boolean => ts.isIdentifier(part) ? part.text === row :
+          !(ts.isArrowFunction(part) && part.parameters.some(({ name }) => name.getText() === row)) && !!ts.forEachChild(part, reads)
+        if (node.body.statements.slice(1).some(reads)) throw new Error('Revalidate the lists of the Panel after upgrading Svelte')
+        cuts.push({ from: item.getStart(), to: item.end, text: list }, { from: first.getStart(), to: first.end, text: '' })
+      }
+    }
+    if (!ts.isIdentifier(node)) return
+    const { parent } = node
+    if (ts.isVariableDeclaration(parent) && parent.name === node) {
+      const made = parent.initializer
+      if (made && ts.isArrowFunction(made) && made.parameters[0]?.getText() === '$$anchor') snippets.push({ name: node.text, parameters: made.parameters })
+    } else if (!(ts.isPropertyAccessExpression(parent) && parent.name === node)) {
+      const count = ts.isCallExpression(parent) && parent.expression === node && !parent.arguments.some(ts.isSpreadElement) ? parent.arguments.length : 0
+      passed.set(node.text, Math.min(passed.get(node.text) ?? Infinity, count))
+    }
+  }
+  visit(file)
+  for (const { name, parameters } of snippets) {
+    for (const { initializer, name: { end } } of parameters.slice(0, passed.get(name) ?? 0)) {
+      if (initializer?.getText() === '$.noop') cuts.push({ from: end, to: initializer.end, text: '' })
+    }
+  }
+  return withCuts(code, cuts)
 }
 
 /**
@@ -282,7 +359,7 @@ export function failuresOutside(code: string): string {
  * it stands: `{ get default() { return Detail } }`. Code that uses the helper in another way keeps it.
  */
 export function ownExports(code: string): string {
-  const cuts: { from: number; to: number; text: string }[] = []
+  const cuts: Cut[] = []
   let uses = 0, known = 0
   function visit(node: ts.Node): void {
     ts.forEachChild(node, visit)
@@ -304,8 +381,7 @@ export function ownExports(code: string): string {
   }
   visit(ts.createSourceFile('chunk.js', code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS))
   if (known !== uses) return code
-  for (const { from, to, text } of cuts.sort((a, b) => b.from - a.from)) code = code.slice(0, from) + text + code.slice(to)
-  return code
+  return withCuts(code, cuts)
 }
 
 /** Applies `ownExports` to every file, and takes out the helper's own file once none asks for it. */
@@ -366,7 +442,7 @@ export function browserRuntime(): Plugin {
         )
       }
       // Read for this Svelte. Another version keeps what its compiler wrote until someone has checked it.
-      if (svelteVersion === '5.61.0' && id.endsWith('.svelte')) return collectEvents(mountOnly(code), events)
+      if (svelteVersion === '5.61.0' && id.endsWith('.svelte')) return collectEvents(storeKeys(asCalled(mountOnly(code))), events)
       if (svelteVersion === '5.61.0' && id.endsWith(`${clientRuntime}dom/elements/events.js`)) {
         const list = 'export const all_registered_events = new Set();'
         if (!code.includes(list)) this.error('Revalidate the Panel event names after upgrading Svelte')

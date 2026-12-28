@@ -37,7 +37,7 @@
     opening = true
     failed = false
     try {
-      CountdownEditor = (await import('./CountdownEditor.svelte')).default
+      CountdownEditor = await import('./CountdownEditor.svelte').then(module => module.default)
       reading = await channel.read()
       manage(true)
     } catch {

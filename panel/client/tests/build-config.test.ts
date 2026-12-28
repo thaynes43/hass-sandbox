@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { compile } from 'svelte/compiler'
 import { build, type Plugin, type UserConfig } from 'vite'
-import config, { callsToLeaveOut, chunkGroups, collectEvents, componentScope, failuresOutside, mountOnly, onlyHydrates, templatesTogether, usesDeepState } from '../vite.config.ts'
+import config, { asCalled, callsToLeaveOut, chunkGroups, collectEvents, componentScope, failuresOutside, mountOnly, onlyHydrates, storeKeys, templatesTogether, usesDeepState } from '../vite.config.ts'
 
 test('the build targets chrome134 and leaves out the modulepreload polyfill it does not need', () => {
   assert.equal(typeof config, 'function')
@@ -220,6 +220,66 @@ test('a view keeps what a mounted page needs of its templates and nodes', () => 
   assert.ok(ends > 300)
   assert.ok(lists > 0)
   assert.ok(types > 100)
+})
+
+test('a handler is called with its event, a snippet has defaults only where one may be missing, and a row is a list', () => {
+  assert.equal(asCalled("$.delegated('click', a, function (...$$args) {\n\t$$props.act.stop?.apply(this, $$args);\n});\n$.event('blur', a, function (...$$args) {\n\t(on() ? stop : undefined)?.apply(this, $$args);\n});\n$.event('focus', a, (e) => go(e));"),
+    "$.delegated('click', a, ($$event) => $$props.act.stop?.($$event));\n$.event('blur', a, ($$event) => (on() ? stop : undefined)?.($$event));\n$.event('focus', a, (e) => go(e));")
+  assert.throws(() => asCalled("$.event('blur', a, function (...$$args) { $.apply(() => stop, this, $$args); });"), /Revalidate the handlers/)
+  const row = 'const row = ($$anchor, name = $.noop, more = $.noop, note = () => 1) => {};\n'
+  // The least that any place passes counts, and a place that hands the snippet on may pass nothing.
+  assert.equal(asCalled(row + 'row(a, () => 1, () => 2, () => 3);'), row.replaceAll(' = $.noop', '') + 'row(a, () => 1, () => 2, () => 3);')
+  assert.equal(asCalled(row + 'row(a, () => 1, () => 2); if (b) row(c, () => 1);'), row.replace('name = $.noop', 'name') + 'row(a, () => 1, () => 2); if (b) row(c, () => 1);')
+  for (const same of ['row(a);', 'row(a, () => 1, () => 2); $.snippet(b, () => row, () => 1);', 'row(a, () => 1, () => 2); Card(b, { get row() { return row; } });', 'row(a, () => 1, () => 2); Card(b, { row });', 'row(...list);', '']) {
+    assert.equal(asCalled(row + same), row + same, same)
+  }
+  // A row takes the name of the list that it is. One inside another keeps its own.
+  const rows = (name: string, inner: string) => `$.each(a, 17, b, c, ($$anchor, $$item, $$index) => {\n\tvar ${name} = $.derived(() => $.to_array($.get($$item), 2));\n\tlet one = () => $.get(${name})[0];${inner}\n});`
+  assert.equal(asCalled(rows('$$array_1', rows('$$array_2', ''))),
+    rows('$$array_1', rows('$$array_2', '')).replaceAll(/, \$\$item, (?=[^]*?(\$\$array_\d))/g, ', $1, ').replaceAll(/var \$\$array_\d = [^\n]*/g, ''))
+  assert.throws(() => asCalled(rows('$$array', 'say($$item);')), /Revalidate the lists/)
+  const single = '$.each(a, 17, b, c, ($$anchor, $$item) => { let one = () => $.get($$item)[0]; });'
+  assert.equal(asCalled(single), single)
+  // In every view: no handler reads `this`, and what is left out was passed at each place that draws the snippet.
+  const root = join(import.meta.dirname, '..', 'src')
+  let handlers = 0, defaults = 0, lists = 0
+  for (const file of readdirSync(root, { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.svelte'))) {
+    const source = readFileSync(join(root, file), 'utf8')
+    const { code } = compile(source, { filename: file, generate: 'client' }).js
+    const short = asCalled(code)
+    handlers += code.split('...$$args').length - short.split('...$$args').length
+    defaults += code.split(' = $.noop').length - short.split(' = $.noop').length
+    lists += code.split('$.to_array($.get($$item)').length - 1
+    assert.ok(!short.includes('$.to_array($.get($$item)'), file)
+    assert.doesNotMatch(short, /\$\$args/, file)
+    assert.doesNotMatch(source.replace(/<style>[^]*<\/style>|\/\/.*|<!--[^]*?-->/g, ''), /(?<![\w$'"> -])this(?:\.|\[|,|\))/, file)
+  }
+  assert.ok(handlers > 20)
+  assert.ok(defaults > 40)
+  assert.ok(lists > 10)
+})
+
+test('a component keeps its stores by number, one number for each', () => {
+  assert.equal(storeKeys("const $now = () => $.store_get(now, '$now', $$stores), $live = () => $.store_get(live, '$live', $$stores);\n$.store_unsub(now = other, '$now', $$stores); say('$now', stores);"),
+    "const $now = () => $.store_get(now, 0, $$stores), $live = () => $.store_get(live, 1, $$stores);\n$.store_unsub(now = other, 0, $$stores); say('$now', stores);")
+  const root = join(import.meta.dirname, '..', 'src')
+  let reads = 0
+  for (const file of readdirSync(root, { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.svelte'))) {
+    const { code } = compile(readFileSync(join(root, file), 'utf8'), { filename: file, generate: 'client' }).js
+    const keys = new Map<string, string>()
+    const names = [...code.matchAll(/(\w+), '(\$\w+)', \$\$stores\)/g)], numbers = [...storeKeys(code).matchAll(/(\w+), (\d+), \$\$stores\)/g)]
+    assert.equal(names.length, numbers.length, file)
+    names.forEach(([, , name = ''], at) => {
+      const [, , number = ''] = numbers[at] ?? []
+      assert.equal(keys.get(name) ?? number, number, file)
+      keys.set(name, number)
+    })
+    assert.equal(new Set(keys.values()).size, keys.size, file)
+    // Any other use of the names would have to change with them.
+    assert.doesNotMatch(storeKeys(code), /'\$\w+'|\$\$stores\[/, file)
+    reads += names.length
+  }
+  assert.ok(reads > 100)
 })
 
 test('one list names every event that a view hears at the root', () => {
