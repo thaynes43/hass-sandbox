@@ -27,7 +27,7 @@
   })
 
   const touch = firstTouch(async () => {
-    const homeMusic = await import('../core/music-home.ts').then(module => module.homeMusic)
+    const { homeMusic } = await import('../core/music-home.ts')
     if (gone) throw new Error('gone')
     // What an earlier, failed load said is over.
     preview = ''

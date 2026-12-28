@@ -17,7 +17,7 @@
     opening = true
     failed = false
     try {
-      const View = await import('./MusicAssistant.svelte').then(module => module.default)
+      const { default: View } = await import('./MusicAssistant.svelte')
       const url = await address()
       if (here && url) assistant.set({ View, url })
       failed = !url
