@@ -124,8 +124,9 @@ def test_a_display_that_only_looks_reads_no_message_and_no_event_before_its_time
     assert said["plan"].keys() == {"why", "keys", "rows", "all"} and said["plan"]["why"] == "" and said["plan"]["keys"] == said["plan"]["all"] == []
     assert all(row.keys() == {"name", "note"} for row in said["plan"]["rows"])
     assert rows(said) == [
-        ("A message", "Waits · 8:01 AM"), ("Weather", "Continues at 8:31 AM"), ("Family: birthday", "8:50 AM"), ("Clock", "9:20 AM"),
-        ("School day", "Does not come back by itself")]  # its time is over at eight
+        ("A message", "Waits · 8:01 AM"), ("Weather", "Continues at 8:31 AM"), ("Family: birthday", "8:50 AM"), ("Clock", "9:20 AM")]
+    # The time of this one is over at eight. Only who can call it up reads of it.
+    assert rows(status(now, board.now))[-1] == ("School day", "Does not come back by itself")
     # A card that somebody has called up is no message of his.
     weather = next(one.card for one in now.interrupted if one.card.name == "Weather")
     board.keeper.show(weather.key)

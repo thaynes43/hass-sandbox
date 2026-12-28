@@ -15,7 +15,7 @@ import hashlib
 import json
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from itertools import pairwise
 from typing import Any
@@ -271,9 +271,10 @@ def _times(board: Board) -> dict[str, Any]:
 
 
 def glance(board: Board | None, now: datetime) -> dict[str, Any]:
-    """For a display that only looks."""
+    """For a display that only looks. What does not come by itself is of use only to somebody who can call it up."""
     if board is None:
         return _AWAY
+    board = replace(board, interrupted=tuple(one for one in board.interrupted if not one.lost), line=tuple(one for one in board.line if not one.lost))
     rows = [{"name": row["name"], "note": row["note"]} for row in _rows_of(board, now, lambda card: card.kind)]
     return {"source": board.shown.kind if board.shown else "Nothing", **_times(board), "plan": {"why": "", "keys": [], "rows": rows, "all": []}}
 
