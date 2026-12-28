@@ -1318,7 +1318,7 @@ class TestThePowerComesBack:
             house = House()
             house.frozen, house.lost_turn_ons = True, 2
             ad = await an_outage(house)
-            await until(lambda: "power is back" in ad.repair["detail"])
+            await until(lambda: record(house).phase == "unseen")
             await asyncio.sleep(3)
             ad.die()
             assert house.power == "off"
@@ -1337,8 +1337,9 @@ class TestThePowerComesBack:
             house = House()
             house.frozen, house.lost_turn_ons = True, 10_000
             ad = await an_outage(house)
-            await until(lambda: "power is back" in ad.repair["detail"])
+            await until(lambda: record(house).phase == "unseen")
             await asyncio.sleep(100)
+            assert "has not seen the outlet change" in ad.repair["detail"], "it does not say that the power is back"
             ad.die()
             house.lost_turn_ons = 0
             assert house.power == "off"
@@ -1395,7 +1396,7 @@ class TestThePowerComesBack:
             house = House()
             house.frozen, house.lost_turn_ons = True, 10_000
             ad = await an_outage(house)
-            await until(lambda: "power is back" in ad.repair["detail"])
+            await until(lambda: record(house).phase == "unseen")
             await asyncio.sleep(after_min * MINUTE)
             if again:
                 ad.die()

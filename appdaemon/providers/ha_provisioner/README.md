@@ -89,7 +89,7 @@ Rules: lowercase, non-alphanumeric chars become underscores, consecutive undersc
 | `ha_admin_client.py` | `HaAdminClient` — config-entry inspection/reload + server-side template rendering |
 | `ha_direct_client.py` | `HaDirectClient` + `HaDirectError` — fresh states and service calls with a time limit |
 | `exposure_client.py` | `AssistExposureClient` + `ExposureChange` — read/write the Assist exposure list, and per-id registry platform lookups |
-| `ha_rest_client.py` | `HaRestClient` — low-level async HTTP + WebSocket wrapper |
+| `ha_rest_client.py` | `HaRestClient` — low-level async HTTP + WebSocket wrapper. Takes the request headers, and so the token, out of the aiohttp errors it raises |
 | `local_file_check.py` | `local_file_status()` / `local_file_exists()` / `build_local_url()` — unauthenticated `/local/...` probe |
 | `__init__.py` | Package exports |
 

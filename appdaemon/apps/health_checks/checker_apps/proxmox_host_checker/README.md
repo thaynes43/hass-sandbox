@@ -13,7 +13,7 @@ One check, `Proxmox status`, from the metric `pve_up` that Prometheus collects o
 | Status | When |
 |--------|------|
 | ok | Proxmox says online |
-| critical | Proxmox says offline. The detail says for how long, and what happens next or why nothing does |
+| critical | Proxmox says offline. The detail says for how long, and what happens next or why nothing does. After a repair that failed it stays critical until Proxmox says online, also without data |
 | unknown | No data, data older than 150 seconds, the server is missing from the answer, Prometheus does not answer |
 
 Ping, power draw and the state of the Ceph disks are deliberately not signals: they all looked fine during the ten hours.
@@ -41,17 +41,24 @@ The waiting time counts from the last thing that happened: the outage, somebody 
 The outlet must never stay off. In this order:
 
 1. Write "a cycle is running" into the record and read it back. If that fails, nothing is switched.
-2. Start the safety script in Home Assistant and see that it runs. If AppDaemon dies, the script switches the outlet on after 5 minutes and repeats that until it is on. This matters because a new AppDaemon pod needs the shared storage to start, and that may be exactly what hangs.
+2. Start the safety script in Home Assistant and see that it runs. If AppDaemon dies, the script switches the outlet on after 5 minutes, at least 5 times and until it reports on. An error of UniFi or a missing outlet does not end it. This matters because a new AppDaemon pod needs the shared storage to start, and that may be exactly what hangs.
 3. Look at all the rules once more.
 4. Off, 30 seconds, on, and confirm it with `shared/switch_power_cycle.py`.
-5. If the outlet does not report on: the repair is `failed` at once, so the page goes out, and the checker keeps trying. Each try goes to Home Assistant directly and, if that fails, over AppDaemon's own connection. When Home Assistant has lost the outlet, the checker reloads its integration, at most 3 times and 10 minutes apart.
-6. For 3 more minutes an outlet that goes off is switched on again: that was our own "off", done late. After that an "off" is a person.
+5. If the outlet does not report on: the repair is `failed` at once, so the page goes out, and the checker keeps trying. Each try goes to Home Assistant directly and, if that fails, over AppDaemon's own connection. When Home Assistant has lost the outlet, the checker reloads its integration, at most 3 times and 10 minutes apart. It also starts the safety script again if a restart of Home Assistant has ended it.
+6. An "on" only counts if the outlet has changed since the cut. If Home Assistant still shows the "on" from before, it may have missed everything. Then the checker switches on again every minute while the server has time to start, and the safety script stays. If the outlet turns out to be off, that is still our own "off".
+7. For 3 more minutes an outlet that goes off is switched on again: that was our own "off", done late. After that an "off" is a person.
 
-When AppDaemon starts and the record says that a cycle is running, it switches the outlet on before anything else. When AppDaemon is stopped in the middle of a cycle, it switches the outlet on before it goes.
+The safety script is stopped only when the record has been read and the outlet was seen on.
 
-What is left: if AppDaemon **and** Home Assistant both die within the one or two minutes of a cycle, and Home Assistant comes back without the record (it saves such values every 15 minutes and when it stops properly), the outlet stays off. The check is then critical and says `the outlet was switched off by hand`.
+When AppDaemon starts and the record says that a cycle is running, it switches the outlet on before anything else. When AppDaemon is stopped in the middle of a cycle, it switches the outlet on before it goes. An app that is being stopped does not begin to cut.
 
-After that the server has 15 minutes to be online in Proxmox. If it is not, the repair is `failed`, the outlet stays on, and there is no second attempt in this outage.
+What is left:
+
+- If AppDaemon **and** Home Assistant both die within the one or two minutes of a cycle, and Home Assistant comes back without the record (it saves such values every 15 minutes and when it stops properly), the outlet stays off. The check is then critical and says `the outlet was switched off by hand`.
+- If Home Assistant shows "on" for the whole 15 minutes without ever seeing a change, nobody can tell whether the outlet is on. The repair is then `failed`, and the page says `it may be off: check it`.
+- If Home Assistant shows "on" for an outlet that a person has switched off, the checker cannot know that. Switch auto-repair off before you work on the server.
+
+After that the server has 15 minutes to be online in Proxmox. If it is not, the repair is `failed`, the outlet stays on, and there is no second attempt in this outage. From then on the checker does not switch the outlet any more.
 
 ## The record
 
@@ -124,6 +131,7 @@ If a required key is missing there is no repair at all, not even by hand. **When
 ## Dependencies
 
 - `providers/prometheus`: the samples
+- `providers/secrets`: `error_text()`, so that no error puts the token or an address into the log or the check
 - `providers/ha_provisioner`: `HaDirectClient` for fresh states and calls, `HAProvisioner` for the helpers and the script, `HaAdminClient` for the reload
 - `shared/auto_repair_config`, `shared/switch_power_cycle`
 - The `health_check_controller`, over events only. No other app depends on this one.

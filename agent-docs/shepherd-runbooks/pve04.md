@@ -35,11 +35,13 @@ Read `checkers.pve04` from `sensor.health_check_status`: `checks[0].detail` and
 | `idle` with `No power cycle: …` | a rule forbids it. The text names every reason | escalate with the text |
 | `failed`, `… did not turn back on … Still trying` | **the server has no power** and the outlet does not answer | escalate at once |
 | `failed`, `pve04 is not online 15 min after …` | the power cycle did not help. There is no second one | escalate |
+| the same with `it may be off: check it` | Home Assistant never saw the outlet change. **The server may have no power** | escalate at once: somebody has to look at the outlet in the UniFi app |
 | `failed`, `The outlet was switched off by hand …` | a person is working on it | escalate, change nothing |
 
 Status `unknown` means there is no fresh data from Proxmox. Look at the exporter
 (`prometheus-pve-exporter` in `observability`) and at Prometheus, whose own disk
-is on the storage that pve04 is part of. Without data there is never a repair.
+is on the storage that pve04 is part of. Without data there is never a repair. After a repair that failed the status stays
+critical, also without data.
 
 Logs: `{namespace="home-automation", app="appdaemon"} |= "pve04"`, last 1 h.
 

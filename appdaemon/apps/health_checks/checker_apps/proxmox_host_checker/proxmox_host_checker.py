@@ -665,9 +665,12 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
         await self._write_record()
 
     def _waiting_for_the_host(self, waited: float) -> None:
+        done = "The power is back"
+        if self._record.phase == UNSEEN:
+            done = "Switched on, but Home Assistant has not seen the outlet change. Trying again"
         self._set(
             REPAIR_IN_PROGRESS,
-            f"The power is back, waiting for {self._node} ({int(waited // 60)} of {span(self._recovery_s)})",
+            f"{done}, waiting for {self._node} ({int(waited // 60)} of {span(self._recovery_s)})",
         )
 
     # ------------------------------------------------------------------

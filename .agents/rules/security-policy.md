@@ -33,6 +33,8 @@ Test files must use obvious placeholder values (e.g., `"test-key"`, `"tok-123"`)
 
 Never log full tokens or API keys. If credential presence must be logged for debugging, log only a masked version (e.g., `"token: ****{last4}"`).
 
+An error can carry the token too: `repr()` of an aiohttp error shows the headers of the request, and its text names the address. Log an error that a request may have caused with `providers.secrets.error_text(exc)`, not with `{exc!r}`. `HaRestClient` already takes the headers out of its errors.
+
 ## S7 — Env-var secret resolution for API keys
 
 All API keys, tokens, and environment-specific URLs in app configs must use the `_env` key pattern (e.g., `api_key_env: OPENAPI_TOKEN`, `ha_token_env: TOKEN`, `immich_api_key_env: IMMICH_API_KEY`, `ha_url_env: HA_URL`, `immich_url_env: IMMICH_URL`). Providers resolve these at runtime via `providers.secrets.resolve_secret()`. This prevents the AppDaemon admin UI from displaying them. App configs must not use `!secret`; the HASS plugin exclusions below are the only exception.
