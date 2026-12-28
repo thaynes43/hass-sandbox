@@ -18,7 +18,7 @@ from boardkeeper.errors import Not, named
 from boardkeeper.flaps import EMPTY, Cells
 from boardkeeper.house import House, NoSchool, Unread
 from boardkeeper.sources.school import School
-from boardkeeper.sources.shelf import Thing
+from boardkeeper.sources.shelf import Shelf, Thing
 from boardkeeper.store import Hung, Store
 
 #: Under this name it writes down what it wants to hang there.
@@ -156,7 +156,8 @@ class Keeper:
     def message(self, made: Cells, title: str, minutes: float | None, wait: bool = False, number: str = "") -> None:
         """*number* is that of the request. The same one twice is one message. Without *minutes* it stays until the board sleeps."""
         key = f"message {number or uuid4().hex}"
-        self._do(lambda state, now: core.send(state, Card(key, PERSON, title, "", made, Level.PERSON, now + WANTED, minutes), wait))
+        same = [thing for source in self.sources if isinstance(source, Shelf) for thing in source.like(made)]  # it is not there by itself soon after
+        self._do(lambda state, now: core.send(core.was_there(state, same), Card(key, PERSON, title, "", made, Level.PERSON, now + WANTED, minutes), wait))
 
     def clear(self) -> None:
         """An empty board for a while. What waits is not thrown away."""

@@ -45,6 +45,8 @@ class Card:
     fresh_until: datetime
     #: How long it wants to hang there. None is until the board goes to sleep.
     minutes: float | None = 30
+    #: So often it goes on after something else came between, if it only takes its turn. More would look as if the board repeats itself.
+    returns: int = 1
 
     @property
     def thing(self) -> str:

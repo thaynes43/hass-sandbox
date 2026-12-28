@@ -79,7 +79,21 @@ def test_the_library_can_be_read_as_often_as_one_likes(store: Store) -> None:
 def test_what_is_changed_there_is_changed_here(store: Store) -> None:
     library(saved("one"), store, MORNING)
     library({"library": json.dumps([{"frame_id": "one", "name": "Another", "characters": words("two")}])}, store, MORNING)
-    assert store.shelf() == (Thing("old one", "Another", words("two")),)
+    assert store.shelf() == (Thing("old one", "Another", words("two"), by_itself=False),)
+
+
+@pytest.mark.parametrize("more, by_itself", [
+    ({"category": "message", "rating": 3}, True), ({"category": "message", "rating": 5}, True), ({"category": "message", "rating": 2}, False),
+    ({"category": "art", "rating": 5}, False), ({"category": "message"}, False), ({"category": "message", "rating": None}, False), ({"rating": 5}, False)])
+def test_only_good_messages_come_by_themselves_as_there_and_the_rest_is_on_the_shelf(store: Store, more: dict[str, Any], by_itself: bool) -> None:
+    library(saved("one", **more), store, MORNING)
+    assert [thing.by_itself for thing in store.shelf()] == [by_itself]
+
+
+def test_a_star_more_is_a_change(store: Store) -> None:
+    for stars in (2, 3):
+        library(saved("one", category="message", rating=stars), store, MORNING)
+    assert store.shelf()[0].by_itself
 
 
 def test_a_message_with_a_value_of_the_house_stays_there(store: Store) -> None:

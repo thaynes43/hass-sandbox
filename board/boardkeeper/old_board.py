@@ -16,6 +16,8 @@ from boardkeeper.sources.shelf import Thing
 from boardkeeper.store import Hung, Store
 
 OLD = "old"
+#: Of its saved messages those with so many stars came by themselves. The others, and all pictures, only when somebody wanted them.
+STARS = 3
 #: What it has saved begins like this here. As long as it goes on, these are its own.
 THEIRS = "old "
 
@@ -38,9 +40,11 @@ def look(told: Mapping[str, Any], store: Store, now: datetime) -> None:
 
 def library(told: Mapping[str, Any], store: Store, now: datetime) -> int:
     """The saved messages of the old program, as often as one likes: what is new there comes, what is gone there goes, and what was put
-    here stays. The old one is not changed. One with a value of the house in it would tell an old value, so it stays there."""
+    here stays. The old one is not changed. One with a value of the house in it would tell an old value, so it stays there. What did not
+    come by itself there does not do so here."""
     things = {
-        f"{THEIRS}{one['frame_id']}": Thing(f"{THEIRS}{one['frame_id']}", str(one.get("name") or "A message"), cells(one["characters"]))
+        f"{THEIRS}{one['frame_id']}": Thing(f"{THEIRS}{one['frame_id']}", str(one.get("name") or "A message"), cells(one["characters"]),
+                                            one.get("category") == "message" and (one.get("rating") or 0) >= STARS)
         for one in json.loads(told["library"]) if not one.get("template")}  # fmt: skip
     here = {thing.key: thing for thing in store.shelf() if thing.key.startswith(THEIRS)}
     for key, thing in things.items():

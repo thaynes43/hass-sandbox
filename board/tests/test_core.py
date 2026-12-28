@@ -105,6 +105,24 @@ def test_a_message_that_was_called_from_the_line_waits_for_a_reminder_and_for_ot
     assert day.shown == "hello"
 
 
+@pytest.mark.parametrize("returns, ups", [(0, [0]), (1, [0, 15]), (2, [0, 15, 35])])
+def test_what_takes_turns_goes_on_only_so_often(returns: int, ups: list[float]) -> None:
+    """Three times within an hour the same picture looks as if the board repeats itself."""
+    buses = [Told(f"bus {minute}", Level.ITS_TIME, 5, between=(minute, 90)) for minute in (10, 30)]
+    day = Day([Told("picture", minutes=60, returns=returns), *buses])
+    day.run(39)
+    assert [minute for minute, key, _ in day.went_up if key == "picture"] == ups
+    assert ("picture" in day.state.seen) is (returns < 2)  # it had its turn
+
+
+def test_what_a_person_wants_back_goes_on_each_time() -> None:
+    day = Day([clock(), Told("picture", minutes=60), *(Told(f"bus {minute}", Level.REMINDER, 5, between=(minute, 90)) for minute in (20, 30, 40))])
+    day.run(22)
+    day.state = show_next(day.state, "picture")
+    day.run(24)
+    assert [minute for minute, key, _ in day.went_up if key == "picture"][1:] == [22, 26, 35, 45] and day.shown == "picture"
+
+
 def test_two_people_do_not_delete_each_other() -> None:
     day = Day([clock()])
     day.send(message("first"))
@@ -574,6 +592,52 @@ def test_the_clock_has_ten_minutes_between_two_turns() -> None:
     day.run(95)
     assert [(minute, key) for minute, key, _ in day.went_up] == [
         (0, "clock"), (10, "one"), (30, "clock"), (40, "two"), (60, "clock"), (70, "three"), (90, "clock")]
+
+
+@pytest.mark.parametrize("comes, turned", [(10.25, 2), (10.5, 2), (10.75, 3), (14, 3)])
+def test_the_clock_does_not_turn_right_before_something_else_comes(comes: float, turned: int) -> None:
+    """A real board has to turn to both, one right after the other, and may lose the second."""
+    day = Day([clock(), Told("bus", Level.REMINDER, 5, between=(comes, 30), cells=flaps(9))])
+    looks = [day.state.cells]
+    while day.shown != "bus":
+        day.run(0.25)
+        looks += [day.state.cells] if day.state.cells != looks[-1] else []  # the first one is the empty board
+    assert day.minute == comes and looks[1:] == [*map(flaps, range(1, turned + 1)), flaps(9)]
+
+
+@pytest.mark.parametrize("tram, clocks", [(9.5, 2), (9.25, 3), (5, 3)])
+def test_the_clock_does_not_come_for_a_moment_only(tram: float, clocks: int) -> None:
+    """The picture could come when the clock had ten minutes. If only seconds are missing after the tram, it comes at once."""
+    day = Day([clock(), Told("picture", minutes=30), Told("tram", Level.ITS_TIME, 5, between=(tram, 60))])
+    day.run(40)
+    ups = [(minute, key) for minute, key, _ in day.went_up]
+    assert ups[:3] == ([(0, "clock"), (tram, "tram"), (tram + 5, "picture")] if clocks == 2 else [(0, "clock"), (tram, "tram"), (tram + 5, "clock")])
+
+
+def test_what_comes_soon_lets_nothing_else_go_before_it() -> None:
+    day = Day([clock(), Told("picture"), Told("tram", Level.ITS_TIME, 5, between=(5, 60)), Told("bus", Level.ITS_TIME, 5, between=(10.25, 50))])
+    day.run(12)
+    assert [key for _, key, _ in day.went_up] == ["clock", "tram", "clock", "bus"]
+
+
+def test_a_reminder_does_not_turn_its_flaps_right_before_it_ends() -> None:
+    """A reminder counts each minute, and its last one begins with its end."""
+    countdown = Told("bus", Level.REMINDER, 5, between=(10.25, 60), drawn=lambda _card, now, _hung: flaps(20 + now.minute))
+    day, seen = Day([Told("picture", minutes=60), countdown]), list[int]()
+    while day.minute < 20:
+        day.run(0.25)
+        seen += [day.state.cells[0][0]] if [day.state.cells[0][0]] != seen[-1:] else []
+    assert seen == [2, 30, 31, 32, 33, 34, 2]
+
+
+def test_the_clock_turns_a_little_later_if_what_should_have_come_does_not() -> None:
+    bus = Told("bus", Level.REMINDER, 5, between=(10.25, 30))
+    day = Day([clock(), bus])
+    day.run(10)
+    assert day.state.cells == flaps(2)
+    bus.between = (0, 0)
+    day.run(0.25)
+    assert day.state.cells == flaps(3)
 
 
 def test_an_interrupted_turn_does_not_wait_for_the_calm() -> None:

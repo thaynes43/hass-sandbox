@@ -183,7 +183,7 @@ def test_after_a_start_it_knows_the_house_before_it_judges_what_hung_there(home:
         program.stop.set()
         running.join(5)
     hung = made(home, tmp_path).store.hung(OWN, MORNING - timedelta(days=1), MORNING + timedelta(days=1))
-    assert [one.source for one in hung] == ["reminder family"]
+    assert [one.source for one in hung] == ["reminder"]
 
 
 CHESS = {"summary": "Chess club", "start": {"dateTime": (MORNING + timedelta(minutes=20)).isoformat()}, "end": {"dateTime": (MORNING + timedelta(hours=1)).isoformat()}}
@@ -215,7 +215,7 @@ def test_after_a_power_cut_the_house_is_asked_again_soon_and_nothing_is_lost(hom
     running = Thread(target=program.run, args=(TOKEN, 0), daemon=True)
     running.start()
     until(lambda: title(program) == "Clock")
-    assert [held.card.title for held in program.keeper.state.interrupted] == ["Chess club"] and program.keeper.broken()["source reminder family"] == "Unread"
+    assert [held.card.title for held in program.keeper.state.interrupted] == ["Chess club"] and program.keeper.broken()["source reminder"] == "Unread"
     home.answers = answers
     until(lambda: title(program) == "Chess club")
     until(lambda: program.keeper.broken() == {} and program.store.shelf())  # the saved messages too, and not only after an hour

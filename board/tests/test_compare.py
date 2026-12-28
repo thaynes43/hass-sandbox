@@ -34,7 +34,7 @@ def was(title: str, when: str = "4:00 PM MON", left: str = "30 MIN") -> Card:
 
 
 def remind(title: str, at: str = "4:00 PM") -> Card:
-    return "reminder family", f"{title}\nat {at}", Why.REMINDER
+    return "reminder", f"{title}\nat {at}", Why.REMINDER
 
 
 def agenda(*lines: str) -> Card:

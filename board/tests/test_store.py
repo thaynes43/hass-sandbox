@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Callable
 from dataclasses import replace
@@ -41,7 +42,7 @@ def path(tmp_path: Path) -> str:
 def full_day() -> Day:
     """Something of everything: shown, interrupted, waiting, done, seen."""
     reminder = Told("reminder", Level.REMINDER, 5, between=(130, 160))
-    day = Day([clock(), Told("quote", every=60), reminder, Drawings()], sleep=None)
+    day = Day([clock(), Told("quote", every=60, returns=2), reminder, Drawings()], sleep=None)
     day.run(100)
     day.send(message("dinner", 45))
     day.send(message("movie", None), wait=True)
@@ -56,6 +57,20 @@ def test_a_state_comes_back_as_it_was(path: str) -> None:
     store.keep(day.state)
     store.close()
     assert Store(path).state() == day.state
+
+
+def test_a_state_of_the_program_before_this_one_goes_on(path: str) -> None:
+    """It did not know how often something goes on."""
+    store = Store(path)
+    store.keep(full_day().state)
+    store.close()
+    with sqlite3.connect(path) as db:
+        told = json.loads(db.execute("select told from facts where name = 'state'").fetchone()[0])
+        for held in (told["shown"], *told["interrupted"], *told["line"]):
+            del held["cut"], held["returns"]
+        db.execute("update facts set told = ? where name = 'state'", (json.dumps(told),))
+    state = Store(path).state()
+    assert state and state.interrupted and {(held.cut, held.card.returns) for held in state.interrupted} == {(0, 1)}
 
 
 def test_a_day_with_a_restart_every_few_minutes_is_the_same_day(path: str) -> None:
@@ -157,12 +172,29 @@ def test_the_shelf(path: str) -> None:
     store.put(Thing("b", "Be kind", words("Be kind")), MORNING)
     store.put(Thing("a", "Sunshine", words("Sunshine")), MORNING + MINUTE)
     store.put(Thing("b", "Be very kind", words("Be very kind")), MORNING + 2 * MINUTE)
-    both = Thing("b", "Be very kind", words("Be very kind")), Thing("a", "Sunshine", words("Sunshine"))
+    store.put(Thing("a", "Sunshine", words("Sunshine"), by_itself=False), MORNING + 2 * MINUTE)
+    both = Thing("b", "Be very kind", words("Be very kind")), Thing("a", "Sunshine", words("Sunshine"), by_itself=False)
     assert store.shelf() == both
     store = again(store)
     assert store.shelf() == both
     store.take("b")
     assert store.shelf() == again(store).shelf() == both[1:]
+
+
+def test_a_shelf_of_the_program_before_this_one_goes_on(path: str) -> None:
+    db = sqlite3.connect(path)
+    with db:
+        db.execute("create table shelf (key text primary key, title text not null, cells text not null, at text not null) without rowid")
+        db.execute("insert into shelf values ('a', 'Be kind', ?, '2026-01-05T12:00:00.000+00:00')", (json.dumps(words("Be kind")),))
+    db.close()
+    store = Store(path)
+    assert store.shelf() == (Thing("a", "Be kind", words("Be kind")),)
+    store.put(Thing("a", "Be kind", words("Be kind"), by_itself=False), MORNING)
+    store = again(store)
+    assert not store.shelf()[0].by_itself and store.trouble() == ""
+    with sqlite3.connect(path) as db:  # and that one could go on with this file
+        db.execute("insert or replace into shelf (key, title, cells, at) values ('b', 'Hi', ?, '2026-01-05T12:01:00.000+00:00')", (json.dumps(words("Hi")),))
+    assert [thing.by_itself for thing in again(store).shelf()] == [False, True]
 
 
 @pytest.fixture

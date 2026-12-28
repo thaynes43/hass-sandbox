@@ -10,7 +10,7 @@ from preview.people import PEOPLE, RELATIVES
 BOARD = Path(__file__).parents[1]
 KNOWN = {word.lower() for name in (*PEOPLE, *RELATIVES) for word in name.split()}
 #: So many files write "It's" or "Today's".
-NOT_PEOPLE = {"it", "today", "what", "that", "there", "controller", "teachers", "manager", "star", "school", "robot"}
+NOT_PEOPLE = {"it", "today", "what", "that", "there", "controller", "teachers", "manager", "star", "school", "robot", "year"}
 
 
 def told(tree: ast.Module) -> Iterator[str]:

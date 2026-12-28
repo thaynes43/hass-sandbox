@@ -68,7 +68,7 @@ def test_what_hangs_there_is_written_down_once_with_its_reason(home: Home) -> No
     home.run(45)
     assert [(one.title, one.why, (one.at - MORNING) / MINUTE) for one in home.hung()] == [
         ("Clock", Why.CLOCK, 0.25), ("Quote", Why.TURN, 10.25), ("Clock", Why.CLOCK, 40.25)]
-    assert home.hung()[0].turns == 3  # the time turned its flaps twice
+    assert home.hung()[0].turns == 2  # the time turned its flaps once, and not again right before the quote
 
 
 def test_a_restart_loses_nothing(tmp_path: Path) -> None:
@@ -124,6 +124,15 @@ def test_the_same_request_twice_is_one_message(home: Home) -> None:
     assert home.shown == "Clock" and [one.title for one in home.hung()].count("Hello") == 1
     home.keeper.message(HELLO, "Hello", 5)
     assert home.shown == "Hello"
+
+
+def test_what_somebody_has_just_sent_does_not_come_by_itself_soon_after(tmp_path: Path) -> None:
+    things = [Thing("one", "Hello", HELLO), Thing("two", "Be kind", words("Be kind"))]
+    home = Home(tmp_path, [clock(), Shelf("messages", "Messages", lambda: things)])
+    home.run(1)
+    home.keeper.message(HELLO, "Hello", 5)
+    home.run(10 * 60)
+    assert [one.title for one in home.hung() if one.source == "messages"] == ["Be kind"]
 
 
 def test_a_message_can_wait_and_two_displays_do_not_move_it_twice(home: Home) -> None:

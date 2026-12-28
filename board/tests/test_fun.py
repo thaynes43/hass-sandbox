@@ -68,6 +68,10 @@ def test_a_short_look_at_a_riddle_has_its_answer_too() -> None:
     assert last_row(day) == "ANSWER.AT.7:03"
     day.run(1.25)
     assert last_row(day) == "ggg.A.CLOCK.ggg"
+    day.run(5)
+    day.state = show(day.state, card, 1)  # the answer has only the last seconds, and they are its own
+    day.run(0.75)
+    assert last_row(day) == "ggg.A.CLOCK.ggg"
 
 
 def test_every_riddle_fits_and_is_there_once() -> None:
@@ -217,6 +221,14 @@ def test_the_nights_before_can_be_counted() -> None:
     "Party cancelled", "CANCELED: Birthday party!", "Canceled: Robo’s birthday", "No party this year", "Party moved", "Zoo postponed!", "Party is off", "Party called off!", "Buy birthday present", "!"])
 def test_nobody_counts_to_what_does_not_take_place_or_is_work(title: str) -> None:
     assert Sleeps(born(title, days=3), "family").offer(MORNING, {}) is None
+
+
+@pytest.mark.parametrize("title, counts", [
+    ("New Year's Day", True), ("New Year’s Day", True), ("Brunch on New Year's day", True), ("New Year's Eve", False), ("Halloween", True), ("Halloweens", False),
+    ("Birthday of the old king", False), ("Lake party!", True), ("Buy Halloween candy", False), ("Halloween canceled", False)])
+def test_a_calendar_can_have_its_own_words_to_count_to(title: str, counts: bool) -> None:
+    """One with all holidays has a birthday in it that no child waits for."""
+    assert bool(Sleeps(born(title, days=3), "family", ("Halloween", "New Year's  Day")).offer(MORNING, {})) is counts
 
 
 @pytest.mark.parametrize("days, told", [((9, 2), ["2 sleeps: Party!"]), ((2, 9), ["2 sleeps: Party!"]), ((0, 7), []), ((-1, 6), ["6 sleeps: Party!"])])
