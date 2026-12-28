@@ -60,7 +60,7 @@ def test_a_state_comes_back_as_it_was(path: str) -> None:
 
 
 def test_a_state_of_the_program_before_this_one_goes_on(path: str) -> None:
-    """It did not know how often something goes on."""
+    """It did not know how often something goes on, nor when the flaps turned."""
     store = Store(path)
     store.keep(full_day().state)
     store.close()
@@ -68,9 +68,11 @@ def test_a_state_of_the_program_before_this_one_goes_on(path: str) -> None:
         told = json.loads(db.execute("select told from facts where name = 'state'").fetchone()[0])
         for held in (told["shown"], *told["interrupted"], *told["line"]):
             del held["cut"], held["returns"]
+        del told["turned"]
         db.execute("update facts set told = ? where name = 'state'", (json.dumps(told),))
     state = Store(path).state()
     assert state and state.interrupted and {(held.cut, held.card.returns) for held in state.interrupted} == {(0, 1)}
+    assert state.turned == state.at
 
 
 def test_a_day_with_a_restart_every_few_minutes_is_the_same_day(path: str) -> None:

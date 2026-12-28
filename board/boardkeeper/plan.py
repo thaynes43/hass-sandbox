@@ -123,7 +123,7 @@ def _calendar(key: str, told: Mapping[str, Any]) -> Calendar:
     one = Calendar(key, told["entity"], told["name"], tuple(told["gives"]), told.get("days", 7), tuple(told.get("count_to", WORDS)))
     if unknown := {*one.gives} - {*_OF_A_CALENDAR, "agenda", "sleeps", "reminder"} | told.keys() - {"entity", "name", "gives", "days", "count_to"}:
         raise ValueError(f"a calendar has no {', '.join(sorted(unknown))}")
-    if not one.days > 0 or not all(map(str.strip, one.count_to)):
+    if not one.days > 0 or not all(any(map(str.isalnum, word)) for word in one.count_to):
         raise ValueError("an agenda looks some days ahead, and one counts to something")
     return one
 

@@ -115,7 +115,7 @@ def test_all_schools_can_be_named_and_the_card_can_know_when_an_early_day_ends()
     ("quiet =", "quite =", "quite"), ("weather =", "wether =", "weather"), ("menus =", "menu =", "menu"), ('gives = ["agenda", "reminder"]', 'gives = ["agendas"]', "agendas"),
     ('name = "Chores"', 'name = "Chores"\ncolor = "red"', "color"), ("leave =", "leaves =", "leaves"), ('calendar = "family"', 'calendar = "work"', "one of the calendars"),
     ("[settings.riddle]", "[settings.riddles]", "riddles"), ('fun = ["riddle"', 'fun = ["joke"', "joke"), ("rest = 360", "pause = 360", "pause"), ("rest = 360", "rest = -5", "rest"),
-    ("rest = 360", "minutes = 0", "time"), ("days = 2", "day = 2", "day"), ("days = 2", "days = 0", "ahead"), ("count_to = [\"Halloween\"", "count_to = [\" \"", "counts"),
+    ("rest = 360", "minutes = 0", "time"), ("days = 2", "day = 2", "day"), ("days = 2", "days = 0", "ahead"), ("count_to = [\"Halloween\"", "count_to = [\"-\"", "counts"),
     ("weather_times = [[07:00:00, 08:30:00]", "weather_times = [[07:00:00, 07:00:00]", "from and to"), ("weather_times =", "weather_time =", "weather_time"), ("quiet = [22:00:00, 06:00:00]", "quiet = [22:00:00, 6]", "replace|tzinfo|int"), ("quiet = [22:00:00, 06:00:00]", "quiet = [01:00:00]", "values to unpack"), ("America/New_York", "America/Nowhere", "Nowhere"),
     ("messages = [\"a joke", "message = [\"a joke", "message"), ('"the pool" = ["Water"]', '"the pool" = ["Wind"]', "Wind"), ('address = "https', 'adress = "https', "adress")])
 def test_a_slip_is_an_error_that_names_it(old: str, new: str, reason: str) -> None:

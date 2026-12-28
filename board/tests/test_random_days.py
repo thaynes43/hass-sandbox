@@ -8,8 +8,8 @@ from datetime import timedelta
 import pytest
 
 from boardkeeper.card import Level, Setting
-from boardkeeper.core import CALM, REMINDER_MINUTES, WORTH_IT, Why, remove, show, show_next
-from tests.day import NIGHT, TICK, Day, Told, clock, message
+from boardkeeper.core import CALM, MOMENT, REMINDER_MINUTES, WORTH_IT, Why, remove, show, show_next
+from tests.day import NIGHT, TICK, Day, Told, clock, flaps, message
 
 
 @pytest.mark.parametrize("seed", range(24))
@@ -32,6 +32,7 @@ def test_a_random_day(seed: int) -> None:
         elif chance < 0.0025 and day.state.shown and day.state.shown.card.level is not Level.CLOCK:
             gone.add(day.state.shown.card.key)
             day.state = remove(day.state, day.state.shown.card.key)
+            day.look()  # what comes then does not wait
         elif chance < 0.003:
             day.state = show(day.state, message("look", at=day.now))
         elif chance < 0.0035 and (waits := (*day.state.interrupted, *day.state.line)):
@@ -63,9 +64,39 @@ def test_a_random_day(seed: int) -> None:
         if before.shown is None or before.shown.card.key != card.key:
             assert held.left is None or not held.hung or held.left >= WORTH_IT, "it is not worth it"
             new_turn = card.level is Level.TURN and not held.hung and sources[0].key == "clock"
-            assert not new_turn or quiet >= CALM, "the clock had no time"
+            assert not new_turn or quiet >= CALM - MOMENT, "the clock had no time"  # it does not come for the last moment only
             above = before.shown and before.awake and before.shown.card.level >= card.level and before.shown.card.fresh_until > after.at
             if above and before.shown and before.shown.card.key not in gone:
                 assert after.why in (Why.SENT, Why.CALLED) or before.shown.hung + TICK >= timedelta(minutes=before.shown.card.minutes or 10**6)
         quiet = timedelta(0) if card.level is Level.TURN else quiet
         quiet += TICK if card.level is Level.CLOCK else timedelta(0)
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_by_itself_no_random_day_has_two_turns_within_half_a_minute(seed: int) -> None:
+    """Things begin and end at odd times, and their flaps go on each minute."""
+    dice = random.Random(seed)
+    sources = [clock()] if seed % 3 else []
+    for number in range(dice.randint(2, 7)):
+        level, start = dice.choice([Level.TURN, Level.ITS_TIME, Level.ITS_TIME, Level.REMINDER]), dice.randint(0, 400) / 4
+        firm = dice.choice([0, 10]) if level is Level.ITS_TIME else 0
+        source = Told(f"s{number}", level, dice.choice([2, 5, 20]), (start, start + dice.choice([3, 10, 30])), dice.choice([None, 7]), firm=firm)
+        source.drawn = lambda _card, now, _hung, number=number: flaps(10 + number + 10 * (now.minute % 3))
+        sources.append(source)
+    day = Day(sources)
+    day.look()
+    turned = day.now - MOMENT
+    while day.minute < 130:
+        before = day.state.cells
+        day.look(day.now + TICK)
+        if day.state.cells != before:
+            assert day.now - turned >= MOMENT
+            turned = day.now
+        if dice.random() < 0.01:
+            before = day.state.cells
+            if day.state.shown and day.state.shown.card.level is not Level.CLOCK and dice.random() < 0.5:
+                day.state = remove(day.state, day.state.shown.card.key)
+            else:
+                day.state = show(day.state, message("look", at=day.now))
+            day.look()
+            turned = day.now if day.state.cells != before else turned
