@@ -244,7 +244,7 @@ def status(board: Board | None, now: datetime) -> dict[str, Any]:
 
 # A key is what stands on it, what it asks before it does that, and what it sends. Without the last it has nothing to do and
 # stays in its place.
-_Key = tuple[str, str | None, str | None]
+_Key = tuple[str, str, str | None]
 
 
 def _plan(board: Board, now: datetime) -> dict[str, Any]:
@@ -270,11 +270,11 @@ def _plan(board: Board, now: datetime) -> dict[str, Any]:
         elif all(there.get("id") != one.card.token for there in rows):  # the clock comes again and again
             rows.append(row(one.card, one.at, one.back))
     rows += [row(one.card, one.at, one.back) for one in list(waiting.values())]
-    keys: list[_Key] = [("Take it off", None, f"remove {shown.token}" if board.awake and shown and shown.source != _CLOCK else None)]
+    keys: list[_Key] = [("Take it off", "", f"remove {shown.token}" if board.awake and shown and shown.source != _CLOCK else None)]
     if board.no_school is not None:
         keys.append(("There is school today", "Is there school today?", "school") if board.no_school else ("No school today", "No school today?", "no_school"))
     every: list[_Key] = [
-        ("Show it now", None, None), ("Sooner", None, None), ("Later", None, None), ("Take it out", None, None),
+        ("Show it now", "", None), ("Sooner", "", None), ("Later", "", None), ("Take it out", "", None),
         ("Clear the queue", "Take out all that waits?", f"empty {board.queue}" if board.waiting else None),
     ]
     return {"why": board.why if board.awake else "", "keys": keys, "rows": rows, "all": every}

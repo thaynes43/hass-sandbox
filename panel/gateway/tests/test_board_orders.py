@@ -349,10 +349,10 @@ def test_the_form_begins_with_the_quiet_hours_and_has_every_kind_of_card(display
 
 
 def test_quiet_hours_are_set_turned_off_and_on_again(display: Display) -> None:
-    assert display.set("Quiet hours", **{"from": "20:30"}) == "Saved."
+    assert display.set("Quiet hours", **{"from": "20:30"}) == ""
     assert display.lab.api.board()["quiet"] == ["20:30", "06:00"]
     quiet = display.auto("Quiet hours")
-    assert display.said("toggle", auto="quiet", rev=quiet["rev"], on=False) == "Saved."
+    assert display.said("toggle", auto="quiet", rev=quiet["rev"], on=False) == ""
     off = display.auto("Quiet hours")
     assert display.lab.api.board()["quiet"] is None and (off["on"], off["about"]) == (False, "The board never sleeps.")
     assert display.no("toggle", auto="quiet", rev=quiet["rev"], on=False) == "conflict"
@@ -367,7 +367,7 @@ def test_quiet_hours_are_set_turned_off_and_on_again(display: Display) -> None:
 
 def test_a_kind_of_card_is_turned_off_and_on(display: Display) -> None:
     weather = display.auto("Weather")
-    assert display.said("toggle", auto=weather["auto"], rev=weather["rev"], on=False) == "Saved."
+    assert display.said("toggle", auto=weather["auto"], rev=weather["rev"], on=False) == ""
     assert "Weather" not in display.lab.interrupted and display.auto("Weather")["on"] is False
     assert display.no("toggle", auto=weather["auto"], rev=weather["rev"], on=False) == "conflict"
     assert display.no("toggle", auto="a" * 24, rev=weather["rev"], on=False) == "conflict"

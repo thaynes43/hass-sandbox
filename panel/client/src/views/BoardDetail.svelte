@@ -10,12 +10,13 @@
 
 <script lang="ts">
   import { untrack } from 'svelte'
-  import { readBoard, serial, type Ask, type BoardRead } from '../core/board-actions.ts'
-  import { boardDetail, boardTime } from '../core/board-detail.ts'
+  import { explain, failure, readBoard, serial, type Answer, type Ask, type BoardRead } from '../core/board-actions.ts'
+  import { boardDetail, boardTime, type BoardPlan } from '../core/board-detail.ts'
   import { cardRequest, link } from '../core/card-actions.ts'
   import { sheetKeys, within } from '../core/first-read.ts'
   import Icon from '../shell/Icon.svelte'
   import BoardFrame from './BoardFrame.svelte'
+  import BoardTap from './BoardTap.svelte'
   import FirstRead from './FirstRead.svelte'
 
   let { frame, note, raw, now, offline, more }: {
@@ -46,6 +47,19 @@
     first = readBoard(await within($keys, lasting({ op: 'read' })))
     fresh = true
     if (opens && !tab && first.can('send')) choose('pic')
+  }
+  // The card chosen among those that come, by its own name: the list moves under it.
+  let row = $state.raw('')
+  const plan = $derived(report.plan)
+  const chosen = $derived(plan?.rows.find(one => one.id === row))
+  let said = $state.raw<Partial<Answer>>({})
+  let busy = $state.raw(false)
+  /** One tap. What the board is like after it comes to every display by itself. */
+  const tell = (does?: string | null) => async () => {
+    busy = true
+    said = {}
+    said = await lasting({ op: 'plan', do: does }).catch(error => ({ said: explain(failure(error)), no: true })) as Answer
+    busy = false
   }
   function choose(next: string) {
     tab = next
@@ -79,7 +93,7 @@
   {/if}
 {/if}
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && ask && first && Studio}
-  <Studio ask={lasting} {first} {tab} {offline} paused={!fresh} {now} source={report.source} waits={report.waits} shown={frame} blank={note} go={choose} />
+  <Studio ask={lasting} {first} {tab} {offline} paused={!fresh} {now} source={report.now} waits={report.waits} shown={frame} blank={note} go={choose} />
 {/if}
 {#if !(tab && Studio && tabs.length)}
 <div class="board-panel" data-testid="board-detail">
@@ -88,14 +102,28 @@
       <div class="grow"><p class="muted">{offline ? 'Last reported frame' : report.waits || 'On the board now'}</p><h2 class="ell">{report.source ?? 'Unavailable'}</h2></div>
       <div class="end" data-testid="board-ttl"><p class="muted">Until</p><p>{boardTime(report.expires, now, offline) || 'No expiry reported'}</p></div>
     </div>
+    {#if plan?.why}<p class="muted">{plan.why}</p>{/if}
     <div class="hung"><BoardFrame {frame} {note} /></div>
     <div class="choices">
+      {#if plan && ask && first}{@render taps(plan.keys)}{/if}
       {#if report.sleep && report.sleep !== note}<p class="warn">{report.sleep}</p>{/if}
       <span class="grow"></span>
       <button type="button" class="chip" data-testid="board-info" onclick={more}>More info</button>
     </div>
   </section>
   <section class="card stack">
+  {#if plan}
+    <div class="choices">
+      <h2 class="grow">What comes</h2>
+      {#if ask && first}<p role="status" class:warn={said.no} class:tint={said.said && !said.no} class:muted={!said.said}>{said.said || 'Tap one, then a key'}</p>{/if}
+    </div>
+    <div class="scroll stack" role="group" aria-label="What comes" data-testid="board-plan">
+      {#each plan.rows as { id, name, note }, place (place)}
+        <button type="button" class="pick" aria-pressed={!!id && row === id} disabled={!id || !ask || !first} onclick={() => row = id!}>{name}<span class="muted">{note}</span></button>
+      {/each}
+    </div>
+    {#if ask && first}<div class="choices all">{@render taps(plan.all, chosen?.does)}</div>{/if}
+  {:else}
     <button type="button" class="queue" data-testid="board-queue" aria-expanded={expanded}
       disabled={!report.sequence?.length && !scheduled?.length}
       onclick={() => expanded = !expanded}>
@@ -115,10 +143,20 @@
         {/each}
       {/each}
     </div>
+  {/if}
   </section>
 </div>
 {/if}
 </div>
+
+<!-- Those below the list do nothing until a card is chosen, and then what they can do with that one. -->
+{#snippet taps(keys: BoardPlan['keys'], those?: BoardPlan['rows'][0]['does'])}
+  {#each keys as [text, confirm, own], place (place)}
+    {@const does = own ?? those?.[place]}
+    {@const act = tell(does)}
+    <BoardTap {text} {confirm} {act} disabled={!does || offline || !fresh || busy} />
+  {/each}
+{/snippet}
 
 <style>
   /* Shared with the editors, which only ever show in here: compact text, 48px touch targets, one look for each control. */
@@ -160,6 +198,9 @@
   .end { text-align: right; }
   .slot { padding: 6px 0; }
   .scroll { flex: 1; min-height: 0; }
+  .pick { display: grid; flex: none; min-height: 56px; padding: 6px 14px; border-radius: var(--control); background: var(--high); font: 500 17px/22px var(--font); text-align: left; }
+  .pick:disabled { opacity: 1; }
+  .all > :global(*) { flex: 1 0 30%; }
   .scroll h2 { margin: 6px 0; color: var(--primary); }
   @media (min-height: 900px) {
     .board { --half: 1fr; }

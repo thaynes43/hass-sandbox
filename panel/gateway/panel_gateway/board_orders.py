@@ -72,6 +72,7 @@ class CardContext(_Actions, Protocol):
 
 
 def _said(text: str) -> dict[str, Any]:
+    """Without a text the display says in its own words that it is done."""
     return {"status": "sent", "said": text}
 
 
@@ -245,7 +246,7 @@ class _Person:
         await self._tell("/v1/source", source=kind.key, was=kind.setting, **{"is": new})
         if hours:
             self.keeper.hours[kind.key] = hours
-        return _said("Saved.")
+        return _said("")
 
     async def _night(self, body: Mapping[str, Any], wanted: dict[str, Any]) -> dict[str, Any]:
         _expect(body["rev"], token(self.board.quiet))
@@ -255,7 +256,7 @@ class _Person:
         # New hours turn it on: nobody sets them for a board that never sleeps.
         hours = _hours({"from": start, "to": end, **wanted}) if wanted.get("on", True) else None
         after = await self._tell("/v1/quiet", was=self.board.quiet, **{"is": hours})
-        return _done(after.quiet == hours, "Saved.")
+        return _done(after.quiet == hours, "")
 
 
 def _hours(form: Mapping[str, Any]) -> Hours:
