@@ -61,8 +61,10 @@
     busy = true
     said = {}
     if (own) row = ''
-    said = await lasting({ op: 'plan', do: does }).catch(error => ({ said: explain(failure(error)), no: true })) as Answer
+    const told = said = await lasting({ op: 'plan', do: does }).catch(error => ({ said: explain(failure(error)), no: true })) as Answer
     busy = false
+    // It is about that moment. What hangs there and what comes goes on without it.
+    setTimeout(() => said === told && (said = {}), 20_000)
   }
   function choose(next: string) {
     tab = next
@@ -117,9 +119,9 @@
   {#if plan}
     <div class="next">
       <h2 class="grow">Coming&nbsp;up</h2>
-      {#if tabs.length}<p role="status" class:warn={said.no} class:tint={said.said} class:muted={!said.said}>{said.said || plan.tip}</p>{/if}
+      {#if tabs.length}<p role="status" class:warn={said.no} class:tint={said.said}>{said.said || plan.tip}</p>{/if}
     </div>
-    <div class="scroll stack" role="group" aria-label="Coming up" data-testid="board-plan">
+    <div class="scroll stack" data-testid="board-plan">
       {#each plan.rows as { id, name, note }, place (place)}
         <button type="button" class="pick" aria-pressed={row === id} disabled={!id} onclick={() => row = id!}>{name}<span class="muted">{note}</span></button>
       {/each}

@@ -808,15 +808,18 @@ async function unwritten(wall, pass, send) {
   await checkCard(wall, 'board', 'board', reply, async () => {
     await tab('Automations').tap()
     const show = button(id('board-automations'), 'Synthetic clock: Show 30 s'), question = button(id('board-automations'), 'Replace the board now?')
+    // Each press starts its time anew, so it does not end by itself meanwhile.
+    const beat = await page.evaluate(() => setInterval(() => document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })), 200))
     await show.tap()
     await question.waitFor()
     await house('trying')
-    await pass(0)
+    await pass(5000)
     assert.equal(await question.count(), 1)
     takes(own)
     await house('written')
     await question.waitFor({ state: 'detached' })
     await show.waitFor()
+    await page.evaluate(beat => clearInterval(beat), beat)
   })
 
   // A reading that nobody answers holds back nothing that somebody taps. When it is answered at last, it tells of the time before.

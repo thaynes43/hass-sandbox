@@ -195,6 +195,8 @@ async function run() {
     await viewer.hangs('Family')
     await tap(key('Skip this one'))
     await says(/^It is skipped\./)
+    // That is about this moment, and later it is not true any more. So it goes by itself.
+    await id('board-detail').getByRole('status').getByText('Tap a card to change it', { exact: true }).waitFor({ timeout: 25_000 })
 
     // The board sleeps: it says until when, and a message says when it shows.
     await keeper('go 20:31')

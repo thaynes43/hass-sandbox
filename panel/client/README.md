@@ -419,7 +419,8 @@ board that knows a school, **No school today**, which asks first and then turns 
 comes, each with its time, or "Waits", "Continues at" and "Again at" where that is so. A tap there only chooses. What can be done with the
 chosen one is on the keys below, which never move: **Show it now**, **Sooner**, **Later**, **Remove**. **Clear the queue** asks first and
 takes all that waits, at night with what goes on in the morning. While the board sleeps nothing can be shown, and the answer says until
-when. What the board answers stands beside the heading: done, or why not. It has room for two lines, so the list never moves. On the first level the line above the board says it all at once ("School day, until 8:00 AM. Then Weather"). The key
+when. What the board answers stands beside the heading: done, or why not. It has room for two lines, so the list never moves, and it
+goes after 20 seconds, because later it may not be true any more. On the first level the line above the board says it all at once ("School day, until 8:00 AM. Then Weather"). The key
 with the time has **After this one**, for a message that does not cover what hangs there. Automations begins with the quiet hours, and
 then has each kind of card with how long it stays, how long it rests and its hours. The gateway sends all these words, keys included, so
 `BoardDetail.svelte` only draws them. A viewer sees the same page without keys, and reads only what kinds of cards come: no title, no message.
